@@ -1,5 +1,5 @@
-go.vipengele.org/commons v0.1.0 h1:pe717TcRPQb9yfg+tbsCF+W9QtaVId/tqJIDXS5dyPw=
-go.vipengele.org/commons v0.1.0/go.mod h1:DM34W/fyPrnde4FBm4/Egs3viplEZDe/6eemUg8nSc0=
+go.vipengele.org/commons v0.2.0 h1:x+FaRnntHS9GSDLqLnYf1TabVpFDocQJ0u5UAWZGxEU=
+go.vipengele.org/commons v0.2.0/go.mod h1:DM34W/fyPrnde4FBm4/Egs3viplEZDe/6eemUg8nSc0=
 golang.org/x/mod v0.43.0 h1:MFuq5J6s35W9D3IjkwyWc9vHh0nENOrt5K8Iof4ofmg=
 golang.org/x/mod v0.43.0/go.mod h1:4ec1JnuyBz5+FIVhg86UsA39YG8BpnrZdJYSNHmGzHY=
 golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
