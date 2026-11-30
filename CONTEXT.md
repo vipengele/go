@@ -486,6 +486,17 @@ when the test advances it (ADR-0040).
 _Avoid_: timer (one pending call of a **Clock**, not the clock), time source, scheduler (the
 **Supervisor** and the **Runner**s own that word), timeout (a bound a caller puts on a wait)
 
+**Policy**:
+A named object that executes an operation under a `context.Context` and returns its result,
+applying one resilience behaviour (a timeout, a retry, a circuit breaker, a rate limiter or a
+bulkhead) through the shared contract of the `resilience` project: `resilience.Policy`, its `Do`
+method, and the generic `resilience.Execute` for an operation that returns a value. A Policy refuses
+a call with a typed refusal error and rejects bad options with a typed configuration error
+(ADR-0042).
+_Avoid_: middleware (a **Filter** wraps one request of the HTTP client), decorator, interceptor
+(both name how a behaviour is attached, not the behaviour), strategy (a Policy is the behaviour
+itself, with a name and events)
+
 ## HTTP client vocabulary
 
 These name what the `httpclient` project builds: a fluent client that sends a request through a
