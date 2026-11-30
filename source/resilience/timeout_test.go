@@ -142,7 +142,7 @@ func TestTimeoutRefusesWhenOpReturnsNilAfterTheDeadline(t *testing.T) {
 	})
 	manual.Advance(time.Second)
 
-	wantTimeoutRefusal(t, <-result)
+	_ = wantTimeoutRefusal(t, <-result)
 }
 
 func TestTimeoutDoesNotFireBeforeTheDuration(t *testing.T) {
