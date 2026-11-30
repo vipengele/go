@@ -70,7 +70,7 @@ golangci-lint run
   `WithReload[T]`, which makes `Run` load and offer it on SIGHUP.
 - `option.go` — `WithGrace`, `WithStartTimeout`, `WithHealth`, `WithPanicPolicy` (`PanicFail`,
   the default, or `PanicIsolate`), `WithInstanceLock`, which `New` rejects for an identity that
-  fails `Validate`, `WithLogger`, `WithClock` (the Clock seam), `WithReady` (the Ready seam), `WithSystemd`,
+  fails `Validate`, `WithLogger`, `WithClock` (the clock seam, a `clock.Clock`), `WithReady` (the Ready seam), `WithSystemd`,
   `WithWindowsService` and `WithUpdateGuard`. Tests: `systemd_test.go`.
 - `windows_service.go` — `WithWindowsService`'s behaviour: `Run` serves under the Windows service
   control manager when the process runs as a service, and exits with `WindowsRestartExitCode` for a
@@ -84,16 +84,17 @@ golangci-lint run
   started as the service: `SYSTEMD_EXEC_PID` equals the pid, `XPC_SERVICE_NAME` equals the label, or
   `hostIsWindowsService` reports a service (an error counts as not supervised). `underSupervisor`
   takes that check as a parameter for the test. Tests: `supervised_test.go`.
-- `clock.go` — the `Clock` interface (`Now`, `AfterFunc`), the system clock, and `withDeadline`
-  with its `clockContext`, the deadline context for any other clock. `Deadline` is the clock's
+- `clock.go` — `withDeadline`, which is `context.WithTimeout` when `clock.IsSystem` reports the
+  clock of `go.vipengele.org/commons/clock` as the real one, and otherwise returns its
+  `clockContext`, the deadline context for any other clock. `Deadline` is the clock's
   deadline or the parent's when earlier, and `Err` is `context.DeadlineExceeded` when the clock's
   timer fires, the parent's error when the parent ends, or `context.Canceled` on cancel, whichever
-  comes first. `Health` takes its own clock through `WithHealthClock`, and its check context
+  comes first. `Health` takes its own `clock.Clock` through `WithHealthClock`, and its check context
   carries no `context.Cause`, so `Health` never reads it from that context (only from the caller's).
   Tests: `clock_test.go`, and `ready_test.go` for `WithReady`.
 - `daemontest/` — package `go.vipengele.org/daemon/daemontest`, the test kit (ADR-0028), written
-  against the exported API only. `Clock` is a fake whose time moves only on `Advance`, with
-  `BlockUntilTimers` to wait until the code under test has armed its timers. `NewRunner` returns a
+  against the exported API only. It holds no clock: a test drives time with `clocktest.Manual` of
+  `go.vipengele.org/commons/clock/clocktest`, passed to `WithClock`. `NewRunner` returns a
   scripted Runner (`FailStart`, `HangStart`, `IgnoreStop`, `StopErr`, `Order`) that records its
   calls. `Start` runs a Supervisor on `127.0.0.1:0` and registers a cleanup that releases every
   hang and then stops it.
@@ -132,13 +133,13 @@ golangci-lint run
   `updatecmd.Commands` with the `Machine` as the Config's `BackupGuard` and an
   `updatecmd.WithInstalled` hook that records the update with `Machine.Begin` (rolling the install
   back when that fails), then, when the installed path and `ServiceBinary` resolve to the same file
-  and the service is running, calls `Restart` and polls `Status` every 500ms on the `Clock` until
+  and the service is running, calls `Restart` and polls `Status` every 500ms on `UpdateConfig.Clock` (a `clock.Clock`, nil meaning `clock.System()`) until
   running or `StartTimeout` (default `DefaultStartTimeout`, 15s); a restart error, failed, not
   installed or a timeout fails the command. Every other state, an unmanaged binary
   (`ErrNotInstalled`, `ErrContainer`, `ErrUnsupported`, not installed, another path) and a
   `ManagerFunc` error are messages with exit 0. Its tests (`update_test.go`, the symlink case in
   `update_unix_test.go`) run a real update against `updatetest`, never with `t.Parallel`, and drive
-  the poll with `daemontest.Clock`.
+  the poll with `clocktest.Manual`.
 - `selfupdate/` — package `go.vipengele.org/daemon/selfupdate`, the state machine of a daemon's
   update of its own binary (idle, pending, confirmed, rolled_back) over a `Store`, with `FileStore`
   as the locked JSON-file implementation; read its `doc.go` and ADR-0033. A rollback restores the
@@ -182,8 +183,13 @@ golangci-lint run
 
 ## The seams
 
-- Clock: `WithClock` for the Supervisor's start timeout, grace period and reload deadline,
-  `WithHealthClock` for `Health`. A test passes `daemontest.Clock` and advances it.
+- Clock: the seam is `clock.Clock` of `go.vipengele.org/commons/clock` (ADR-0040), defaulting to
+  `clock.System()`. `WithClock` sets the Supervisor's start timeout, grace period and reload
+  deadline, `WithHealthClock` `Health`'s, `selfupdate.WithClock` and `WithRunnerClock` the Machine's
+  and the Runner's, and `daemoncmd.UpdateConfig.Clock` the restart poll; nil means the system
+  clock, except that `daemon.WithClock(nil)` is an error from `New`. A test passes a
+  `clocktest.Manual` and advances it. `Manual` fires a deferred call synchronously inside
+  `Advance`, so the selfupdate Runner's timer callback hands each cycle to its own goroutine.
 - Ready: `WithReady` is called once per `Run`, after every `Start` has returned, synchronously on
   `Run`'s goroutine.
 - Environment: `WithSystemd` and the `systemd` package take a `lookup func(key string)
@@ -397,10 +403,10 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 ## Conventions
 
 - The root `daemon` package is not stdlib-only: it requires `go.vipengele.org/filelock` and
-  `go.vipengele.org/cli/spec` (for `spec.Identity` and `cli/spec/paths`), which bring in
-  `go.vipengele.org/commons` and `golang.org/x/sys` indirectly. Only `daemoncmd` imports any
-  other `cli/spec` package. `go.vipengele.org/update` is required, with a directory `replace`
-  (`../update`), for `selfupdate` alone.
+  `go.vipengele.org/cli/spec` (for `spec.Identity` and `cli/spec/paths`) and
+  `go.vipengele.org/commons` (for `commons/clock`, the clock seam), which brings in `golang.org/x/sys`
+  indirectly. Only `daemoncmd` imports any other `cli/spec` package. `go.vipengele.org/update` is
+  required, at its release with no `replace`, for `selfupdate` alone.
 - The grace period's context is made from `context.Background()`, never from the cancelled run context.
 - Work that outlives `Start` is never bound to the start context, which is cancelled when the start
   phase ends: `Func` and the HTTP Runner derive theirs with `context.WithoutCancel`.
@@ -411,19 +417,21 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   platform; they are compared byte for byte or parsed line by line, so a CRLF checkout fails them.
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
-  `daemon`, `daemon/service`, `daemon/httpserver` and `daemon/systemd`, `cli/spec`, `cli/spec/paths` and
-  `filelock`. A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
+  `daemon`, `daemon/service`, `daemon/httpserver` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock` and
+  `commons/clock`; in the root package's tests also `commons/clock/clocktest` (rule
+  `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
 - `selfupdate/` has its own depguard rule: the same list plus `go.vipengele.org/cli/spec/version`,
   `go.vipengele.org/cli/state`, which its file store writes through, and `go.vipengele.org/update`,
-  which `Apply` and the Runner install through; its tests also import
-  `go.vipengele.org/daemon/daemontest` and `go.vipengele.org/update/updatetest`. It imports the root
-  `daemon` for `Clock` and `Runner` (ADR-0028); the root rule allows neither `selfupdate` nor
+  which `Apply` and the Runner install through; `go.vipengele.org/commons/clock`; its tests also import
+  `go.vipengele.org/daemon/daemontest`, `go.vipengele.org/update/updatetest` and
+  `go.vipengele.org/commons/clock/clocktest`. It imports the root
+  `daemon` for `Runner` (ADR-0028); the root rule allows neither `selfupdate` nor
   `update`, so the root `daemon` never imports them. Its tests are internal (`package selfupdate`);
-  the runner and cycle tests use `daemontest.Clock`, the others their own fake clock and
-  hand-written Runners.
+  the runner and cycle tests use `clocktest.Manual`, the others hand-written Runners.
 - `daemoncmd/` has its own depguard rule: the module's own `daemon`, `daemon/service` and
-  `daemon/selfupdate`, `cli/spec`, `cli/spec/table`, `update` and `update/updatecmd`; its tests
-  also import `daemoncmd` itself, `daemontest`, `cli/spec/speccheck` and `update/updatetest`.
+  `daemon/selfupdate`, `cli/spec`, `cli/spec/table`, `update`, `update/updatecmd` and `commons/clock`; its tests
+  also import `daemoncmd` itself, `daemontest`, `cli/spec/speccheck`, `update/updatetest` and
+  `commons/clock/clocktest`.
 - A consumer protects the backup of a pending update on Windows only by building one
   `update.Config` with `BackupGuard` set to the Machine and passing it both to `NewUpdate` and to
   the pre-run `RemoveStaleBackup` hook of `UpdateCheckHooks`; `NewUpdate` sets the guard on its own

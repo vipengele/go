@@ -1,8 +1,8 @@
 # The shared clock lives in commons
 
 Status: accepted. It relates to
-`docs/adr/0028-lifecycle-time-and-readiness-are-injectable-seams.md`, whose `daemon.Clock` it
-does not replace.
+`docs/adr/0028-lifecycle-time-and-readiness-are-injectable-seams.md`, whose clock seam is the
+`Clock` of this decision.
 
 Code in several projects measures time and waits: `daemon` against deadlines and uptime, and the
 resilience policies of the platform between retries and while waiting for a permit. A test of any of
@@ -41,7 +41,8 @@ can require, and a test clock that moves only when the test says so, make those 
 
 ## Considered options
 
-- **A clock per project,** as `daemon` has (`source/daemon/clock.go`). Each project that needs one
+- **A clock per project,** as `daemon` first had (a `daemon.Clock` of `Now` and `AfterFunc`, with
+  its own fake in `daemontest`). Each project that needs one
   declares the same interface and ships its own test clock, and a consumer wiring `daemon` and a
   resilience policy into one test builds two fake clocks that cannot be advanced together.
   Rejected: one clock is passed to every project.
@@ -55,8 +56,9 @@ can require, and a test clock that moves only when the test says so, make those 
 
 - **A test controls time.** A `Manual` clock ends a sleep, fires a deferred call or expires a
   deadline without time passing.
-- **`daemon` keeps its own `Clock` interface.** Its `Now` and `AfterFunc` are a subset of the
-  shared one, so a `clock.Clock` satisfies `daemon.Clock`. Replacing the `daemon` type with the
-  shared one is work of its own, outside this decision.
+- **`daemon` takes the shared `Clock`.** `daemon.Clock` and `daemontest.Clock` do not exist: the
+  options of `daemon`, `daemon/selfupdate` and `daemon/daemoncmd` take a `clock.Clock`, default to
+  `clock.System()`, and its tests use `clocktest.Manual`. Because `Manual` fires a deferred call
+  synchronously inside `Advance`, the `selfupdate` Runner hands each cycle to its own goroutine.
 - **`Manual` departs from the interface contract in one respect,** the synchronous `AfterFunc`,
   which only a test of code that does not rely on the call running in another goroutine can assume.

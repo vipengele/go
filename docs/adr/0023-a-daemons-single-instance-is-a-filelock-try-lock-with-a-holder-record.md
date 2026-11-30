@@ -26,8 +26,9 @@ holder when it can.
   under a home root; `Options.RuntimeDir` overrides it. It is never `XDG_RUNTIME_DIR`.
 - **`daemon` resolves the directory from a `spec.Identity`.** It takes the identity, not a file
   path, so it requires `cli/spec` and `filelock`. Its `depguard` rule allows `cli/spec` and still
-  denies cobra and `cli/core/**`. It carries its own indirect `require` and directory `replace` of
-  `commons`, because the `replace` in `cli/spec`'s `go.mod` is ignored when `daemon` builds
+  denies cobra and `cli/core/**`; it also admits `commons/clock` and, in tests, `commons/clock/clocktest`
+  (ADR-0040). `commons` is a direct `require` of `daemon` at a released version, so nothing
+  depends on a `replace` in `cli/spec`'s `go.mod`, which is ignored when `daemon` builds
   (ADR-0006).
 - **Supervisor integration.** `WithInstanceLock(id, opts)` makes `Run` take the lock before the
   first `Start` and release it, deferred, when `Run` returns: after the whole stop phase and never
