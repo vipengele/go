@@ -398,3 +398,27 @@ func TestExecuteThroughATimeoutReturnsTheValue(t *testing.T) {
 		t.Errorf("Execute = %q, %v, want value, nil", got, err)
 	}
 }
+
+func TestTimeoutStopsTheDeadlineAsSoonAsTheOperationReturns(t *testing.T) {
+	clk := newManual()
+	var pendingAtFinish = -1
+	listener := func(e resilience.Event) {
+		if e.Kind != resilience.EventAttemptFinished {
+			return
+		}
+		pendingAtFinish = clk.Pending()
+		// A deadline still pending when the operation has returned would fire here and turn the
+		// finished call into a refusal.
+		clk.Advance(time.Hour)
+	}
+	p := mustTimeout(t, time.Minute, resilience.WithClock(clk), resilience.WithListener(listener))
+
+	err := p.Do(context.Background(), func(context.Context) error { return nil })
+
+	if err != nil {
+		t.Errorf("Do = %v, want nil: the operation returned before the deadline", err)
+	}
+	if pendingAtFinish != 0 {
+		t.Errorf("Pending() when the attempt finished = %d, want 0", pendingAtFinish)
+	}
+}
