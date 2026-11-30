@@ -47,6 +47,17 @@ func sdSocket(t *testing.T) (string, *net.UnixConn) {
 	return path, conn
 }
 
+// sdNotifySocket is sdSocket for a test that needs a notification to be sent: it skips the test
+// off linux, where systemd.Notify sends nothing. A test that checks only for silence uses sdSocket
+// and runs everywhere unixgram sockets exist.
+func sdNotifySocket(t *testing.T) (string, *net.UnixConn) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd notifies only on linux")
+	}
+	return sdSocket(t)
+}
+
 // sdReceive fails the test unless the next datagram on conn, within a few seconds, is want.
 func sdReceive(t *testing.T, conn *net.UnixConn, want string) {
 	t.Helper()
@@ -120,7 +131,7 @@ func TestNewRejectsANilSystemdLookup(t *testing.T) {
 }
 
 func TestSystemdReadyIsSentAfterEveryStartHasReturned(t *testing.T) {
-	path, conn := sdSocket(t)
+	path, conn := sdNotifySocket(t)
 	a, b := newScripted("a"), newScripted("b")
 	b.hangStart = true
 	h := launchRun(t, []Option{WithSystemd(sdEnv{"NOTIFY_SOCKET": path}.lookup)}, a, b)
@@ -142,7 +153,7 @@ func TestSystemdReadyIsSentAfterEveryStartHasReturned(t *testing.T) {
 }
 
 func TestSystemdStoppingIsSentAtShutdown(t *testing.T) {
-	path, conn := sdSocket(t)
+	path, conn := sdNotifySocket(t)
 	h := runScriptedWith(t, []Option{WithSystemd(sdEnv{"NOTIFY_SOCKET": path}.lookup)}, newScripted("a"))
 	sdReceive(t, conn, systemd.Ready)
 
@@ -156,7 +167,7 @@ func TestSystemdStoppingIsSentAtShutdown(t *testing.T) {
 }
 
 func TestSystemdStoppingWithoutReadyWhenAStartFails(t *testing.T) {
-	path, conn := sdSocket(t)
+	path, conn := sdNotifySocket(t)
 	boom := errors.New("boom")
 	a, b := newScripted("a"), newScripted("b")
 	b.startErr = boom
@@ -191,7 +202,7 @@ func TestSystemdSendsNothingWhenTheInstanceLockIsHeld(t *testing.T) {
 }
 
 func TestSystemdCoexistsWithReady(t *testing.T) {
-	path, conn := sdSocket(t)
+	path, conn := sdNotifySocket(t)
 	var n atomic.Int32
 	h := runScriptedWith(t, []Option{countReady(&n), WithSystemd(sdEnv{"NOTIFY_SOCKET": path}.lookup)},
 		newScripted("a"))
@@ -208,7 +219,7 @@ func TestSystemdCoexistsWithReady(t *testing.T) {
 }
 
 func TestSystemdWatchdogPingsEveryHalfInterval(t *testing.T) {
-	path, conn := sdSocket(t)
+	path, conn := sdNotifySocket(t)
 	clock := newManualClock()
 	env := sdEnv{"NOTIFY_SOCKET": path, "WATCHDOG_USEC": "2000000"}
 	h := runScriptedWith(t, []Option{WithClock(clock), WithSystemd(env.lookup)}, newScripted("a"))
@@ -233,7 +244,7 @@ func TestSystemdWatchdogPingsEveryHalfInterval(t *testing.T) {
 }
 
 func TestSystemdWatchdogStopsPingingAtStopping(t *testing.T) {
-	path, conn := sdSocket(t)
+	path, conn := sdNotifySocket(t)
 	clock := newManualClock()
 	env := sdEnv{"NOTIFY_SOCKET": path, "WATCHDOG_USEC": "2000000"}
 	h := runScriptedWith(t, []Option{WithClock(clock), WithSystemd(env.lookup)}, newScripted("a"))
@@ -251,7 +262,7 @@ func TestSystemdWatchdogStopsPingingAtStopping(t *testing.T) {
 }
 
 func TestSystemdWatchdogDoesNotPingWhileLivenessFails(t *testing.T) {
-	path, conn := sdSocket(t)
+	path, conn := sdNotifySocket(t)
 	clock := newManualClock()
 	var alive atomic.Bool
 	health := NewHealth()
@@ -314,7 +325,7 @@ func TestSystemdWatchdogTickRunningAtDisarmNeitherPingsNorRearms(t *testing.T) {
 	}
 }
 
-// firedClock is a Clock whose timers never fire on their own: AfterFunc records f, and its stop
+// firedClock is a clock.Clock whose timers never fire on their own: AfterFunc records f, and its stop
 // reports false, as for a timer that has already fired and whose f is about to run.
 type firedClock struct {
 	now   time.Time
@@ -322,6 +333,15 @@ type firedClock struct {
 }
 
 func (c *firedClock) Now() time.Time { return c.now }
+
+// Sleep returns once ctx ends, since the clock never moves; a d of zero or less returns at once.
+func (c *firedClock) Sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
 
 func (c *firedClock) AfterFunc(_ time.Duration, f func()) func() bool {
 	c.ticks = append(c.ticks, f)
@@ -378,7 +398,7 @@ func TestSystemdSendsNothingOutsideSystemd(t *testing.T) {
 }
 
 func TestSystemdMalformedWatchdogIsLoggedAndSendsNoPing(t *testing.T) {
-	path, conn := sdSocket(t)
+	path, conn := sdNotifySocket(t)
 	clock := newManualClock()
 	capture, logger := newCapture()
 	env := sdEnv{"NOTIFY_SOCKET": path, "WATCHDOG_USEC": "soon"}
@@ -402,7 +422,7 @@ func TestSystemdMalformedWatchdogIsLoggedAndSendsNoPing(t *testing.T) {
 }
 
 func TestSystemdNotifyFailureIsLoggedAndDoesNotFailRun(t *testing.T) {
-	path, conn := sdSocket(t)
+	path, conn := sdNotifySocket(t)
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}

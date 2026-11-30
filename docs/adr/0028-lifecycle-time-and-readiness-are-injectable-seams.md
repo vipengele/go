@@ -10,28 +10,24 @@ A Supervisor's deadlines and Health's timings are measured against a clock, and 
 moment at which every Runner is up and it begins waiting. A test of a start timeout, a stop grace, a
 reload round or a check timeout either waits real wall time or reaches into unexported state, and a
 package outside `go.vipengele.org/daemon` can do neither. The package therefore exports two seams:
-a `Clock` and a readiness callback. They exist so that a public test kit,
-`go.vipengele.org/daemon/daemontest`, with a fake `Clock`, a fake `Runner` and a helper that starts
-a Supervisor on `127.0.0.1:0`, can be built on exported API only.
+a clock and a readiness callback. They exist so that a test of code built on `daemon` can drive
+time with the manual clock of `go.vipengele.org/commons/clock/clocktest`, and so that a public
+test kit, `go.vipengele.org/daemon/daemontest`, with a fake `Runner` and a helper that starts a
+Supervisor on `127.0.0.1:0`, can be built on exported API only.
 
 ## The rule
 
-- **Clock.** `daemon.Clock` is an interface of two methods:
-
-  ```go
-  type Clock interface {
-      Now() time.Time
-      AfterFunc(d time.Duration, f func()) (stop func() bool)
-  }
-  ```
-
-  `AfterFunc` runs `f` once `d` has elapsed on the clock, and `stop` reports whether it prevented
-  that, as `time.Timer.Stop` does.
-- **Options.** `WithClock(Clock) Option` sets the Supervisor's clock; `WithClock(nil)` is an error
-  from `New`. `WithHealthClock(Clock) HealthOption` sets Health's clock; a `HealthOption` has no
-  error return, so nil means the real clock. Without either option the clock is the real one.
-- **One deadline constructor.** An unexported `withDeadline(clock, parent, d)` builds every
-  deadline. With the real clock it is exactly `context.WithTimeout`. With any other clock it returns
+- **Clock.** The seam is `clock.Clock` of `go.vipengele.org/commons/clock` (ADR-0040), of which
+  `daemon` uses `Now` and `AfterFunc`: `AfterFunc` runs `f` once `d` has elapsed on the clock, and
+  `stop` reports whether it prevented that, as `time.Timer.Stop` does. `daemon` declares no clock
+  type of its own.
+- **Options.** `WithClock(clock.Clock) Option` sets the Supervisor's clock; `WithClock(nil)` is an
+  error from `New`. `WithHealthClock(clock.Clock) HealthOption` sets Health's clock; a
+  `HealthOption` has no error return, so nil means the real clock. Without either option the clock
+  is `clock.System()`.
+- **One deadline constructor.** An unexported `withDeadline(clk, parent, d)` builds every
+  deadline. When `clock.IsSystem` reports the clock as the real one it is exactly
+  `context.WithTimeout`. With any other clock it returns
   a `context.Context` of its own:
   - `Deadline()` is `clock.Now().Add(d)`, or the parent's deadline when that is earlier;
   - `Err()` is `context.DeadlineExceeded` once the clock's timer has fired and the parent's error
@@ -76,7 +72,7 @@ a Supervisor on `127.0.0.1:0`, can be built on exported API only.
 
 ## Consequences
 
-- **A test controls time.** A fake `Clock` advances a start timeout, a stop grace, a reload round or
+- **A test controls time.** A `clocktest.Manual` advances a start timeout, a stop grace, a reload round or
   a check timeout without waiting, and the contexts report the deadline a Runner would see.
 - **A custom context is code to keep correct.** `withDeadline` has to stay race-safe for every order
   of timer, parent and cancel, and carries its own tests; with the real clock it adds nothing over

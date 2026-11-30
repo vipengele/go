@@ -8,6 +8,7 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/clock"
 )
 
 // PanicPolicy decides what a running Runner that exits with a *PanicError means for the other
@@ -60,14 +61,14 @@ func WithStartTimeout(timeout time.Duration) Option {
 }
 
 // WithClock sets the clock the Supervisor measures its deadlines against: the start timeout, the
-// grace period and the deadline of a reload round. The default is the system clock. A nil clock is
+// grace period and the deadline of a reload round. The default is clock.System(). A nil clock is
 // rejected by New.
-func WithClock(clock Clock) Option {
+func WithClock(clk clock.Clock) Option {
 	return func(s *Supervisor) error {
-		if clock == nil {
+		if clk == nil {
 			return errors.New("daemon: nil clock")
 		}
-		s.clock = clock
+		s.clock = clk
 		return nil
 	}
 }

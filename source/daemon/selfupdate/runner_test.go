@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/daemon"
-	"go.vipengele.org/daemon/daemontest"
 )
 
 const (
@@ -23,24 +24,24 @@ const (
 	failAfter = 10 * time.Second
 )
 
-// armingClock is a daemontest.Clock that reports the delay of every timer armed on it, so that a
+// armingClock is a clocktest.Manual that reports the delay of every timer armed on it, so that a
 // test knows the runner has armed its next wait before it advances the clock, and keeps every
 // timer, so that a test can tell whether it was stopped and run its callback itself.
 type armingClock struct {
-	*daemontest.Clock
+	*clocktest.Manual
 	armed  chan time.Duration
 	timers *timerLog
 }
 
 // newArmingClock returns an armingClock that reads start until it is advanced.
 func newArmingClock(start time.Time) armingClock {
-	return armingClock{Clock: daemontest.NewClock(start), armed: make(chan time.Duration, 64), timers: &timerLog{}}
+	return armingClock{Manual: clocktest.New(start), armed: make(chan time.Duration, 64), timers: &timerLog{}}
 }
 
-// AfterFunc arms the timer on the daemontest.Clock and keeps it before it reports its delay, so a
+// AfterFunc arms the timer on the clocktest.Manual and keeps it before it reports its delay, so a
 // test that has received the delay finds the timer with last.
 func (c armingClock) AfterFunc(d time.Duration, f func()) func() bool {
-	stop := c.Clock.AfterFunc(d, f)
+	stop := c.Manual.AfterFunc(d, f)
 	t := &armedTimer{d: d, f: f}
 	c.timers.add(t)
 	c.armed <- d
@@ -805,7 +806,7 @@ func TestNewRunnerDefaults(t *testing.T) {
 	if r.interval != DefaultInterval {
 		t.Errorf("interval = %v, want %v for a zero Interval", r.interval, DefaultInterval)
 	}
-	if _, ok := r.clock.(systemClock); !ok {
+	if !clock.IsSystem(r.clock) {
 		t.Errorf("clock = %T, want the system clock", r.clock)
 	}
 
@@ -910,5 +911,161 @@ func TestRunnerCheckContextEndsOnceTheCheckReturns(t *testing.T) {
 
 	if err := c.ctx.Err(); !errors.Is(err, context.Canceled) {
 		t.Errorf("check context Err() = %v after the check returned, want context.Canceled", err)
+	}
+}
+
+// syncClock is a clock.Clock whose time moves only through advance, which runs every callback
+// falling due synchronously on the goroutine that calls it, in deadline order. A callback that
+// blocks therefore blocks advance.
+type syncClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers []*syncTimer
+}
+
+// syncTimer is one AfterFunc call on a syncClock.
+type syncTimer struct {
+	at time.Time
+	f  func()
+}
+
+func (c *syncClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// Sleep waits on a timer armed on the clock, so it returns once advance reaches d or ctx ends.
+func (c *syncClock) Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d <= 0 {
+		return nil
+	}
+	fired := make(chan struct{})
+	stop := c.AfterFunc(d, func() { close(fired) })
+	defer stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-fired:
+		return nil
+	}
+}
+
+func (c *syncClock) AfterFunc(d time.Duration, f func()) func() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := &syncTimer{at: c.now.Add(max(d, 0)), f: f}
+	c.timers = append(c.timers, t)
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for i, x := range c.timers {
+			if x == t {
+				c.timers = append(c.timers[:i], c.timers[i+1:]...)
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// advance moves the clock forward by d and runs each callback due by then, without holding mu.
+func (c *syncClock) advance(d time.Duration) {
+	c.mu.Lock()
+	end := c.now.Add(d)
+	c.mu.Unlock()
+	for {
+		c.mu.Lock()
+		first := -1
+		for i, t := range c.timers {
+			if !t.at.After(end) && (first < 0 || t.at.Before(c.timers[first].at)) {
+				first = i
+			}
+		}
+		if first < 0 {
+			c.now = end
+			c.mu.Unlock()
+			return
+		}
+		t := c.timers[first]
+		c.timers = append(c.timers[:first], c.timers[first+1:]...)
+		c.now = t.at
+		c.mu.Unlock()
+		t.f()
+	}
+}
+
+func TestRunnerUnderASynchronousClockFiringReturnsWhileTheCheckRunsAndStopWaitsForIt(t *testing.T) {
+	t.Parallel()
+
+	clock := &syncClock{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	started := make(chan context.Context, 1)
+	release := make(chan struct{})
+	cycle := func(ctx context.Context) error {
+		started <- ctx
+		<-ctx.Done()
+		<-release
+		return ctx.Err()
+	}
+	// A path that fails makes the first check due at once, at no delay.
+	path := func() (string, error) { return "", errors.New("no path") }
+	r, err := newRunner(cycle, path, DefaultSettings(),
+		WithRunnerClock(clock), WithRunnerLogger(slog.New(slog.DiscardHandler)), WithCycleTimeout(testTimeout))
+	if err != nil {
+		t.Fatalf("newRunner() error = %v", err)
+	}
+	if err := r.Start(t.Context()); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+
+	advanced := make(chan struct{})
+	go func() {
+		defer close(advanced)
+		clock.advance(0)
+	}()
+	select {
+	case <-advanced:
+	case <-time.After(failAfter):
+		close(release)
+		t.Fatal("advance did not return while the check ran")
+	}
+
+	var ctx context.Context
+	select {
+	case ctx = <-started:
+	case <-time.After(failAfter):
+		t.Fatal("the cycle was not called")
+	}
+
+	stopped := stopAsync(r)
+	select {
+	case <-ctx.Done():
+	case <-time.After(failAfter):
+		close(release)
+		t.Fatal("Stop did not cancel the check's context")
+	}
+	select {
+	case err := <-stopped:
+		t.Fatalf("Stop() = %v before the check returned, want it to wait", err)
+	case <-r.Done():
+		t.Fatal("Done closed before the check returned")
+	default:
+	}
+
+	close(release)
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("Stop() = %v", err)
+		}
+	case <-time.After(failAfter):
+		t.Fatal("Stop did not return once the check returned")
+	}
+	waitDone(t, r)
+	if err := r.Err(); err != nil {
+		t.Errorf("Err() = %v, want nil after Stop", err)
 	}
 }

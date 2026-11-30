@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"go.vipengele.org/daemon"
+	"go.vipengele.org/commons/clock"
 )
 
 // defaultMaxBootAttempts is the number of boots the updated build gets while the update is
@@ -19,14 +19,14 @@ const defaultMaxBootAttempts = 3
 type Option func(*Machine) error
 
 // WithClock sets the clock behind the times a Machine records: StartedAt and UpdatedAt. The default
-// is the system clock. A nil clock is rejected by New.
-func WithClock(clock daemon.Clock) Option {
+// is clock.System(). A nil clock is rejected by New.
+func WithClock(clk clock.Clock) Option {
 	return func(m *Machine) error {
-		if clock == nil {
+		if clk == nil {
 			return errors.New("selfupdate: nil clock")
 		}
 
-		m.clock = clock
+		m.clock = clk
 
 		return nil
 	}
@@ -81,19 +81,6 @@ func WithSupervisorCheck(label string, lookup func(string) (string, bool)) Optio
 	}
 }
 
-// systemClock is the system clock.
-type systemClock struct{}
-
-var _ daemon.Clock = systemClock{}
-
-// Now returns time.Now().
-func (systemClock) Now() time.Time { return time.Now() }
-
-// AfterFunc runs f after d through time.AfterFunc.
-func (systemClock) AfterFunc(d time.Duration, f func()) func() bool {
-	return time.AfterFunc(d, f).Stop
-}
-
 // defaultCycleTimeout bounds one update check of a runner when WithCycleTimeout is not given.
 const defaultCycleTimeout = 10 * time.Minute
 
@@ -122,14 +109,14 @@ func WithRunnerLogger(logger *slog.Logger) RunnerOption {
 }
 
 // WithRunnerClock sets the clock the runner waits on, for the first check, the interval between
-// checks and the timeout of each. The default is the system clock. A nil clock is rejected.
-func WithRunnerClock(clock daemon.Clock) RunnerOption {
+// checks and the timeout of each. The default is clock.System(). A nil clock is rejected.
+func WithRunnerClock(clk clock.Clock) RunnerOption {
 	return func(r *runner) error {
-		if clock == nil {
+		if clk == nil {
 			return errors.New("selfupdate: nil clock")
 		}
 
-		r.clock = clock
+		r.clock = clk
 
 		return nil
 	}

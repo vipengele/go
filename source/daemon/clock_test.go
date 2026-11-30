@@ -11,9 +11,12 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/clock/clocktest"
 )
 
-// manualClock is a Clock that moves only when the test advances it. Advance runs each timer that
+// manualClock is a clock.Clock that moves only when the test advances it. Advance runs each timer that
 // falls due in the goroutine that calls it, so the contexts a timer ends have ended once Advance
 // returns.
 type manualClock struct {
@@ -52,6 +55,25 @@ func (c *manualClock) AfterFunc(d time.Duration, f func()) func() bool {
 		}
 		c.timers = slices.Delete(c.timers, i, i+1)
 		return true
+	}
+}
+
+// Sleep waits on a timer armed on the clock, so it returns once Advance reaches d or ctx ends.
+func (c *manualClock) Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d <= 0 {
+		return nil
+	}
+	fired := make(chan struct{})
+	stop := c.AfterFunc(d, func() { close(fired) })
+	defer stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-fired:
+		return nil
 	}
 }
 
@@ -121,7 +143,7 @@ func checkLive(t *testing.T, ctx context.Context) {
 }
 
 func TestWithDeadlineOnTheSystemClockIsAContextWithTimeout(t *testing.T) {
-	ctx, cancel := withDeadline(realClock{}, context.Background(), time.Minute)
+	ctx, cancel := withDeadline(clock.System(), context.Background(), time.Minute)
 	defer cancel()
 	if _, custom := ctx.(*clockContext); custom {
 		t.Fatal("withDeadline on the system clock returned its own context")
@@ -130,6 +152,16 @@ func TestWithDeadlineOnTheSystemClockIsAContextWithTimeout(t *testing.T) {
 	if !ok || time.Until(deadline) > time.Minute {
 		t.Errorf("Deadline() = %v, %t, want at most a minute away", deadline, ok)
 	}
+}
+
+func TestWithDeadlineOnAManualClockIsItsOwnContext(t *testing.T) {
+	manual := clocktest.New(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+	ctx, cancel := withDeadline(manual, context.Background(), time.Minute)
+	defer cancel()
+	if _, custom := ctx.(*clockContext); !custom {
+		t.Fatalf("withDeadline on a clocktest.Manual returned %T, want *clockContext", ctx)
+	}
+	checkDeadline(t, ctx, manual.Now().Add(time.Minute))
 }
 
 func TestWithDeadlineReadsItsDeadlineFromTheClock(t *testing.T) {
@@ -312,27 +344,7 @@ func TestWithDeadlineIsSafeForEveryOrderOfTimerParentAndCancel(t *testing.T) {
 	settle(t, baseline)
 }
 
-func TestRealClockAfterFuncRunsF(t *testing.T) {
-	fired := make(chan struct{})
-	realClock{}.AfterFunc(time.Millisecond, func() { close(fired) })
-	select {
-	case <-fired:
-	case <-time.After(10 * time.Second):
-		t.Fatal("AfterFunc never ran f")
-	}
-}
-
-func TestRealClockAfterFuncStopPreventsF(t *testing.T) {
-	stop := realClock{}.AfterFunc(time.Hour, func() { t.Error("f ran after stop") })
-	if !stop() {
-		t.Error("stop() = false before the timer fired, want true")
-	}
-	if stop() {
-		t.Error("second stop() = true, want false")
-	}
-}
-
-// firingClock is a Clock whose AfterFunc runs f before it returns, so a deadline ends its context
+// firingClock is a clock.Clock whose AfterFunc runs f before it returns, so a deadline ends its context
 // before withDeadline has recorded the stop functions. It counts the calls of each stop.
 type firingClock struct {
 	*manualClock
@@ -394,7 +406,7 @@ func TestNewDefaultsToTheSystemClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if _, ok := s.clock.(realClock); !ok {
+	if !clock.IsSystem(s.clock) {
 		t.Errorf("clock = %T, want the system clock", s.clock)
 	}
 }
@@ -410,13 +422,13 @@ type clockRun struct {
 }
 
 // runOnClock starts Run over list, whose Runners are scripted ones or types embedding one, with
-// WithClock(clock) and opts, and returns at once.
-func runOnClock(t *testing.T, clock Clock, opts []Option, list ...Runner) *clockRun {
+// WithClock(clk) and opts, and returns at once.
+func runOnClock(t *testing.T, clk clock.Clock, opts []Option, list ...Runner) *clockRun {
 	t.Helper()
 	for _, r := range list {
 		r.(interface{ script() *scriptedRunner }).script().rec = &recorder{}
 	}
-	opts = append([]Option{WithLogger(slog.New(slog.DiscardHandler)), WithClock(clock)}, opts...)
+	opts = append([]Option{WithLogger(slog.New(slog.DiscardHandler)), WithClock(clk)}, opts...)
 	s, err := New(list, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)

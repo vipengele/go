@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/daemon/daemoncmd"
-	"go.vipengele.org/daemon/daemontest"
 	"go.vipengele.org/daemon/selfupdate"
 	"go.vipengele.org/daemon/service"
 	"go.vipengele.org/update"
@@ -44,7 +44,7 @@ type updateFixture struct {
 	cfg     update.Config
 	store   *selfupdate.FileStore
 	machine *selfupdate.Machine
-	clock   *daemontest.Clock
+	clock   *clocktest.Manual
 }
 
 func newUpdateFixture(t *testing.T) updateFixture {
@@ -101,7 +101,7 @@ func newUpdateFixture(t *testing.T) updateFixture {
 		cfg:     cfg,
 		store:   store,
 		machine: m,
-		clock:   daemontest.NewClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)),
+		clock:   clocktest.New(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)),
 	}
 }
 
@@ -180,7 +180,7 @@ type result struct {
 
 // runUpdate runs the update command of cfg with --yes, advancing clock by the poll interval
 // whenever the command waits on it, until the command returns.
-func runUpdate(t *testing.T, cfg daemoncmd.UpdateConfig, clock *daemontest.Clock) result {
+func runUpdate(t *testing.T, cfg daemoncmd.UpdateConfig, clock *clocktest.Manual) result {
 	t.Helper()
 
 	cmds := daemoncmd.NewUpdate(cfg)
@@ -197,7 +197,7 @@ func runUpdate(t *testing.T, cfg daemoncmd.UpdateConfig, clock *daemontest.Clock
 		done <- result{stdout: stdout, stderr: stderr, err: err}
 	}()
 
-	for clock.BlockUntilTimers(ctx, 1) == nil {
+	for awaitTimers(ctx, clock, 1) == nil {
 		clock.Advance(500 * time.Millisecond)
 	}
 	return <-done
@@ -398,8 +398,8 @@ func TestUpdateFailsWhenTheWaitIsCancelled(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- cmds[0].Run(ctx, inv) }()
 
-	if err := f.clock.BlockUntilTimers(t.Context(), 1); err != nil {
-		t.Fatalf("BlockUntilTimers: %v", err)
+	if err := awaitTimers(t.Context(), f.clock, 1); err != nil {
+		t.Fatalf("awaitTimers: %v", err)
 	}
 	cancel()
 

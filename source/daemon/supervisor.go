@@ -18,6 +18,7 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/daemon/systemd"
 )
 
@@ -36,7 +37,7 @@ type Supervisor struct {
 	policy       PanicPolicy
 
 	// clock is what the start, stop and reload contexts measure their deadlines against.
-	clock Clock
+	clock clock.Clock
 
 	// logger is the logger given to WithLogger, nil when none was; log is what Run resolved from
 	// it.
@@ -134,7 +135,7 @@ func New(runners []Runner, opts ...Option) (*Supervisor, error) {
 		grace:        defaultGrace,
 		startTimeout: defaultStartTimeout,
 		policy:       PanicFail,
-		clock:        realClock{},
+		clock:        clock.System(),
 		ready:        func() {},
 		waiting:      func() {},
 		serviceReady: func() {},
@@ -149,15 +150,15 @@ func New(runners []Runner, opts ...Option) (*Supervisor, error) {
 		}
 	}
 
-	clock, startTimeout, grace := s.clock, s.startTimeout, s.grace
+	clk, startTimeout, grace := s.clock, s.startTimeout, s.grace
 	s.newStartContext = func(parent context.Context) (context.Context, context.CancelFunc) {
-		return withDeadline(clock, parent, startTimeout)
+		return withDeadline(clk, parent, startTimeout)
 	}
 	s.newReloadContext = s.newStartContext
 	s.notify, s.unnotify = signal.Notify, signal.Stop
 	s.isWindowsService, s.runWindowsService = hostIsWindowsService, hostRunWindowsService
 	s.newStopContext = func() (context.Context, context.CancelFunc) {
-		return withDeadline(clock, context.Background(), grace)
+		return withDeadline(clk, context.Background(), grace)
 	}
 	s.feed.track(s.runners)
 	if s.health != nil {
@@ -419,10 +420,10 @@ type watchdog struct {
 	stopped bool
 }
 
-// arm has clock call tick every period from now on: each tick asks live, outside the lock so
+// arm has clk call tick every period from now on: each tick asks live, outside the lock so
 // that a slow check never holds up disarm, then pings when it reports true and arms the next
 // tick, both under the lock and only while the watchdog is not stopped.
-func (w *watchdog) arm(clock Clock, period time.Duration, live func() bool, ping func()) {
+func (w *watchdog) arm(clk clock.Clock, period time.Duration, live func() bool, ping func()) {
 	var tick func()
 	tick = func() {
 		w.mu.Lock()
@@ -441,7 +442,7 @@ func (w *watchdog) arm(clock Clock, period time.Duration, live func() bool, ping
 		if ok {
 			ping()
 		}
-		w.stop = clock.AfterFunc(period, tick)
+		w.stop = clk.AfterFunc(period, tick)
 	}
 
 	w.mu.Lock()
@@ -449,7 +450,7 @@ func (w *watchdog) arm(clock Clock, period time.Duration, live func() bool, ping
 	if w.stopped {
 		return
 	}
-	w.stop = clock.AfterFunc(period, tick)
+	w.stop = clk.AfterFunc(period, tick)
 }
 
 // disarm stops the watchdog for good. Once it returns no tick pings or arms another. It does

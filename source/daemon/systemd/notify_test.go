@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -160,8 +161,9 @@ func TestNotifyTimesOutWhenTheReceiverStopsReading(t *testing.T) {
 	path := socketPath(t)
 	listenNotify(t, path)
 
-	// The receiver never reads, so its buffer fills within a few hundred datagrams and the next
-	// write blocks until its deadline.
+	// The receiver never reads, so its buffer fills within a few hundred datagrams. On linux the
+	// next write blocks until its deadline; the BSD kernels, darwin among them, fail it at once
+	// with ENOBUFS instead, and either way Notify returns the error with sent false.
 	const maxSends = 5000
 	for range maxSends {
 		sent, err := notify("linux", 50*time.Millisecond, env{"NOTIFY_SOCKET": path}.lookup, Watchdog)
@@ -171,7 +173,10 @@ func TestNotifyTimesOutWhenTheReceiverStopsReading(t *testing.T) {
 		if sent {
 			t.Errorf("notify = true, %v; want false with the error", err)
 		}
-		if !errors.Is(err, os.ErrDeadlineExceeded) {
+		switch {
+		case errors.Is(err, os.ErrDeadlineExceeded):
+		case runtime.GOOS != "linux" && errors.Is(err, syscall.ENOBUFS):
+		default:
 			t.Errorf("err = %v, want one matching os.ErrDeadlineExceeded", err)
 		}
 		return
