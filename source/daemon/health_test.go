@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.vipengele.org/commons/clock"
 )
 
 func pass(context.Context) error { return nil }
@@ -239,15 +241,15 @@ func TestSnapshotCallerDeadlineIsNotATimeout(t *testing.T) {
 }
 
 func TestWithHealthClock(t *testing.T) {
-	clock := newManualClock()
+	manual := newManualClock()
 	tests := []struct {
 		name string
 		opts []HealthOption
-		want Clock
+		want clock.Clock
 	}{
-		{name: "default", want: realClock{}},
-		{name: "nil is the system clock", opts: []HealthOption{WithHealthClock(nil)}, want: realClock{}},
-		{name: "a clock", opts: []HealthOption{WithHealthClock(clock)}, want: clock},
+		{name: "default", want: clock.System()},
+		{name: "nil is the system clock", opts: []HealthOption{WithHealthClock(nil)}, want: clock.System()},
+		{name: "a clock", opts: []HealthOption{WithHealthClock(manual)}, want: manual},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

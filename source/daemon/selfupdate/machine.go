@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"go.vipengele.org/daemon"
+	"go.vipengele.org/commons/clock"
 )
 
 // Pending describes an update Begin records: the binary at Target is about to be replaced by
@@ -32,7 +32,7 @@ type Pending struct {
 type Machine struct {
 	store           Store
 	running         string
-	clock           daemon.Clock
+	clock           clock.Clock
 	maxBootAttempts int
 
 	// logger is the logger given to WithLogger, nil when none was: Apply then logs through
@@ -62,7 +62,7 @@ func New(store Store, runningVersion string, opts ...Option) (*Machine, error) {
 	m := &Machine{
 		store:           store,
 		running:         runningVersion,
-		clock:           systemClock{},
+		clock:           clock.System(),
 		maxBootAttempts: defaultMaxBootAttempts,
 		restore:         func(rec Record) error { return restoreBackup(ops, rec) },
 		removeFile:      ops.remove,

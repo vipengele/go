@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.vipengele.org/cli/spec/version"
+	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/daemon"
 	"go.vipengele.org/update"
 )
@@ -47,7 +48,7 @@ type runner struct {
 
 	name         string
 	logger       *slog.Logger
-	clock        daemon.Clock
+	clock        clock.Clock
 	cycleTimeout time.Duration
 
 	// done closes once the runner has ended; err is written before it closes and read only after.
@@ -103,7 +104,7 @@ func newRunner(
 		path:         path,
 		name:         defaultRunnerName,
 		logger:       slog.Default(),
-		clock:        systemClock{},
+		clock:        clock.System(),
 		cycleTimeout: defaultCycleTimeout,
 		done:         make(chan struct{}),
 		interval:     settings.Interval,

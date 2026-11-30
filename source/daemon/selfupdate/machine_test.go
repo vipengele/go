@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.vipengele.org/cli/state"
+	"go.vipengele.org/commons/clock"
 )
 
 const (
@@ -19,12 +20,15 @@ const (
 	newVersion = "v1.1.0"
 )
 
-// fakeClock reads a fixed time. No Machine arms a timer, so AfterFunc never fires.
+// fakeClock reads a fixed time. No Machine arms a timer or sleeps, so AfterFunc never fires and
+// Sleep returns at once.
 type fakeClock struct {
 	now time.Time
 }
 
 func (c fakeClock) Now() time.Time { return c.now }
+
+func (fakeClock) Sleep(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 
 func (fakeClock) AfterFunc(time.Duration, func()) func() bool {
 	return func() bool { return false }
@@ -233,7 +237,7 @@ func TestNewDefaults(t *testing.T) {
 		t.Errorf("maxBootAttempts = %d, want 3", m.maxBootAttempts)
 	}
 
-	if _, ok := m.clock.(systemClock); !ok {
+	if !clock.IsSystem(m.clock) {
 		t.Errorf("clock = %T, want the system clock", m.clock)
 	}
 }

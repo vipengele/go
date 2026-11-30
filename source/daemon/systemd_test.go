@@ -314,7 +314,7 @@ func TestSystemdWatchdogTickRunningAtDisarmNeitherPingsNorRearms(t *testing.T) {
 	}
 }
 
-// firedClock is a Clock whose timers never fire on their own: AfterFunc records f, and its stop
+// firedClock is a clock.Clock whose timers never fire on their own: AfterFunc records f, and its stop
 // reports false, as for a timer that has already fired and whose f is about to run.
 type firedClock struct {
 	now   time.Time
@@ -322,6 +322,15 @@ type firedClock struct {
 }
 
 func (c *firedClock) Now() time.Time { return c.now }
+
+// Sleep returns once ctx ends, since the clock never moves; a d of zero or less returns at once.
+func (c *firedClock) Sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
 
 func (c *firedClock) AfterFunc(_ time.Duration, f func()) func() bool {
 	c.ticks = append(c.ticks, f)

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"go.vipengele.org/cli/spec"
-	"go.vipengele.org/daemon"
+	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/daemon/selfupdate"
 	"go.vipengele.org/daemon/service"
 	"go.vipengele.org/update"
@@ -41,8 +41,8 @@ type UpdateConfig struct {
 	// StartTimeout bounds the wait for a restarted service to run. Zero or less is
 	// [DefaultStartTimeout].
 	StartTimeout time.Duration
-	// Clock times the wait for a restarted service. Nil is the system clock.
-	Clock daemon.Clock
+	// Clock times the wait for a restarted service. Nil is clock.System().
+	Clock clock.Clock
 }
 
 // NewUpdate returns the update command of a daemon: [updatecmd.Commands] for cfg.Update with
@@ -102,7 +102,7 @@ func NewUpdate(cfg UpdateConfig) []*spec.Command {
 		u.timeout = DefaultStartTimeout
 	}
 	if u.clock == nil {
-		u.clock = systemClock{}
+		u.clock = clock.System()
 	}
 
 	ucfg := cfg.Update
@@ -116,7 +116,7 @@ type updater struct {
 	manager ManagerFunc
 	binary  string
 	timeout time.Duration
-	clock   daemon.Clock
+	clock   clock.Clock
 }
 
 // installed records a as pending and brings the service onto the installed binary.
@@ -292,17 +292,4 @@ func resolvePath(p string) string {
 		p = abs
 	}
 	return p
-}
-
-// systemClock is the system clock.
-type systemClock struct{}
-
-var _ daemon.Clock = systemClock{}
-
-// Now returns time.Now().
-func (systemClock) Now() time.Time { return time.Now() }
-
-// AfterFunc runs f after d through time.AfterFunc.
-func (systemClock) AfterFunc(d time.Duration, f func()) func() bool {
-	return time.AfterFunc(d, f).Stop
 }

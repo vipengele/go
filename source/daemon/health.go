@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.vipengele.org/commons/clock"
 )
 
 // defaultCheckTimeout is the per-check timeout when WithCheckTimeout is not given.
@@ -396,14 +398,14 @@ func WithCheckTimeout(timeout time.Duration) HealthOption {
 }
 
 // WithHealthClock sets the clock behind StartedAt, Uptime, each check's Duration and the per-check
-// timeout. A test passes a Clock it advances itself, so that a check times out without waiting for
-// it. A nil clock is the system clock, which is also the clock without this option.
-func WithHealthClock(clock Clock) HealthOption {
+// timeout. A test passes a clock.Clock it advances itself, so that a check times out without
+// waiting for it. A nil clock is clock.System(), which is also the clock without this option.
+func WithHealthClock(clk clock.Clock) HealthOption {
 	return func(h *Health) {
-		if clock == nil {
-			clock = realClock{}
+		if clk == nil {
+			clk = clock.System()
 		}
-		h.clock = clock
+		h.clock = clk
 	}
 }
 
@@ -423,7 +425,7 @@ type Health struct {
 	startedAt time.Time
 
 	// clock is the clock behind StartedAt, Uptime, each check's Duration and its timeout.
-	clock Clock
+	clock clock.Clock
 
 	// reporter is the source of a Snapshot's Update, nil when it has none. reporterState holds its
 	// abandoned calls as a check's state holds its abandoned runs.
@@ -523,7 +525,7 @@ func (s *checkState) finish(r *checkRun) {
 func NewHealth(opts ...HealthOption) *Health {
 	h := &Health{
 		timeout:       defaultCheckTimeout,
-		clock:         realClock{},
+		clock:         clock.System(),
 		checks:        make(map[string]registered),
 		reporterState: newCheckState(),
 	}

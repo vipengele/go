@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/daemon"
 )
@@ -805,7 +806,7 @@ func TestNewRunnerDefaults(t *testing.T) {
 	if r.interval != DefaultInterval {
 		t.Errorf("interval = %v, want %v for a zero Interval", r.interval, DefaultInterval)
 	}
-	if _, ok := r.clock.(systemClock); !ok {
+	if !clock.IsSystem(r.clock) {
 		t.Errorf("clock = %T, want the system clock", r.clock)
 	}
 
@@ -913,7 +914,7 @@ func TestRunnerCheckContextEndsOnceTheCheckReturns(t *testing.T) {
 	}
 }
 
-// syncClock is a daemon.Clock whose time moves only through advance, which runs every callback
+// syncClock is a clock.Clock whose time moves only through advance, which runs every callback
 // falling due synchronously on the goroutine that calls it, in deadline order. A callback that
 // blocks therefore blocks advance.
 type syncClock struct {
@@ -932,6 +933,25 @@ func (c *syncClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.now
+}
+
+// Sleep waits on a timer armed on the clock, so it returns once advance reaches d or ctx ends.
+func (c *syncClock) Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d <= 0 {
+		return nil
+	}
+	fired := make(chan struct{})
+	stop := c.AfterFunc(d, func() { close(fired) })
+	defer stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-fired:
+		return nil
+	}
 }
 
 func (c *syncClock) AfterFunc(d time.Duration, f func()) func() bool {

@@ -54,14 +54,16 @@
 // # Clock
 //
 // The start timeout, the grace period and the deadline of a reload round are measured against a
-// Clock, the system clock unless WithClock sets another. A Runner reads the deadline of the
-// context it is given from that clock, and the context reports context.DeadlineExceeded once the
-// clock reaches it. A test passes a Clock it advances itself, so a deadline expires without
-// waiting for it. A Health takes its own clock through WithHealthClock, which sets the clock behind
-// its uptime, each check's duration and the per-check timeout. The fake Clock for such tests is
-// clocktest.Manual, in go.vipengele.org/commons/clock/clocktest, whose AfterFunc runs a timer's
-// callback inside the Advance call that reaches its deadline; go.vipengele.org/daemon/daemontest
-// holds the other helpers.
+// clock.Clock, from go.vipengele.org/commons/clock: clock.System() unless WithClock sets another.
+// A Runner reads the deadline of the context it is given from that clock, and the context reports
+// context.DeadlineExceeded once the clock reaches it. While clock.IsSystem reports the clock as
+// the system clock, that context is the one context.WithTimeout returns. A test passes a
+// clock.Clock it advances itself, so a deadline expires without waiting for it. A Health takes its
+// own clock through WithHealthClock, which sets the clock behind its uptime, each check's duration
+// and the per-check timeout. The fake clock for such tests is clocktest.Manual, in
+// go.vipengele.org/commons/clock/clocktest, whose AfterFunc runs a timer's callback inside the
+// Advance call that reaches its deadline; go.vipengele.org/daemon/daemontest holds the other
+// helpers.
 //
 // # Panics
 //
