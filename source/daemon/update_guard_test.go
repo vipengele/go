@@ -249,7 +249,7 @@ func TestUpdateGuardConfirmErrorIsLoggedAndTheRunGoesOn(t *testing.T) {
 }
 
 func TestUpdateGuardConfirmRunsAfterSystemdReady(t *testing.T) {
-	path, conn := sdSocket(t)
+	path, conn := sdNotifySocket(t)
 	g := newFakeGuard(nil)
 	g.holdConfirm = true
 	h := launchRun(t, []Option{WithUpdateGuard(g), WithSystemd(sdEnv{"NOTIFY_SOCKET": path}.lookup)}, newScripted("a"))
