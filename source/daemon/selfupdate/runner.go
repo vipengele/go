@@ -33,8 +33,8 @@ var _ daemon.Runner = (*runner)(nil)
 // jitter derived from the binary's path, and then once every interval, one call at a time.
 //
 // Every wait is a timer on the clock, re-armed from the callback of the one before it; there is no
-// goroutine of the runner's own between checks. A cycle runs on the goroutine of the timer that
-// fired it, on a context derived from the Start context without its cancellation, which Stop
+// goroutine of the runner's own between checks. A cycle runs on a goroutine the timer's callback
+// starts, on a context derived from the Start context without its cancellation, which Stop
 // cancels, and bounded by the cycle timeout.
 //
 // A cycle that returns an error matching daemon.ErrRestartRequired has installed a new binary: the
@@ -299,12 +299,19 @@ func (r *runner) firstDelay(ctx context.Context, interval time.Duration) time.Du
 	return jitter(p, interval)
 }
 
-// fire runs one cycle, unless the timer numbered gen was disarmed after it fired, and then
-// schedules the next.
+// fire is the callback of the timer numbered gen. Unless that timer was disarmed after it fired, it
+// marks a cycle running, under mu, and hands the cycle to a goroutine of its own, which schedules
+// the next once the cycle returns.
+//
+// fire returns without waiting for the cycle, so a clock whose AfterFunc runs its callback
+// synchronously, inside the call that moves its time, is not held by a cycle that waits on that
+// same clock, on Stop or on reload. The cycle is marked running before fire returns, so a Stop
+// that follows the callback finds it running and waits for it instead of ending the runner under
+// it, and lastCheck reads the clock while the callback runs, at the timer's deadline.
 func (r *runner) fire(gen uint64) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if gen != r.gen || r.running || r.stopped || r.ended {
-		r.mu.Unlock()
 		return
 	}
 	r.stopTimer = nil
@@ -312,10 +319,11 @@ func (r *runner) fire(gen uint64) {
 	r.checked = true
 	r.lastCheck = r.clock.Now()
 	parent := r.ctx
-	r.mu.Unlock()
 
-	timedOut, err := r.runCycle(parent)
-	r.finishCycle(timedOut, err)
+	go func() {
+		timedOut, err := r.runCycle(parent)
+		r.finishCycle(timedOut, err)
+	}()
 }
 
 // runCycle calls cycle on a context derived from parent that ends once the cycle timeout has
