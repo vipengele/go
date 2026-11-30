@@ -36,6 +36,8 @@ dependabot:
   - ecosystem: gomod
     directory: /source/filelock
   - ecosystem: gomod
+    directory: /source/resilience
+  - ecosystem: gomod
     directory: /source/examples/greet
   - ecosystem: npm
     directory: /tools/vanity-worker

@@ -34,6 +34,8 @@ exemptions:
       - source/examples/greet/go.sum
       - source/filelock/go.mod
       - source/filelock/go.sum
+      - source/resilience/go.mod
+      - source/resilience/go.sum
       - source/update/go.mod
       - source/update/go.sum
       - tools/vanity-worker/package-lock.json

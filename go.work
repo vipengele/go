@@ -14,4 +14,5 @@ use ./source/config
 
 use ./source/cli/state
 use ./source/filelock
+use ./source/resilience
 use ./source/examples/greet
