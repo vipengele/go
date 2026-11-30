@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/daemon"
 )
 
@@ -17,7 +18,7 @@ const (
 
 // run builds a Supervisor over rs on a fake clock and runs it in a goroutine. The returned channel
 // receives Run's error.
-func run(t *testing.T, ctx context.Context, clock *Clock, rs ...daemon.Runner) <-chan error {
+func run(t *testing.T, ctx context.Context, clock *clocktest.Manual, rs ...daemon.Runner) <-chan error {
 	t.Helper()
 	s, err := daemon.New(rs,
 		daemon.WithClock(clock),
@@ -53,11 +54,11 @@ func wait(t *testing.T, ctx context.Context, ch <-chan struct{}, what string) {
 	}
 }
 
-func setup(t *testing.T) (context.Context, *Clock) {
+func setup(t *testing.T) (context.Context, *clocktest.Manual) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
-	return ctx, NewClock(time.Unix(0, 0))
+	return ctx, clocktest.New(time.Unix(0, 0))
 }
 
 func TestFailStart(t *testing.T) {
@@ -79,7 +80,7 @@ func TestHangStartTimesOut(t *testing.T) {
 	r := NewRunner(t, "a", HangStart())
 	done := run(t, ctx, clock, r)
 
-	if err := clock.BlockUntilTimers(ctx, 1); err != nil {
+	if err := awaitTimers(ctx, clock, 1); err != nil {
 		t.Fatal(err)
 	}
 	clock.Advance(startTimeout)
@@ -95,7 +96,7 @@ func TestReleaseStartsAHungStart(t *testing.T) {
 	defer cancel()
 	done := run(t, runCtx, clock, r)
 
-	if err := clock.BlockUntilTimers(ctx, 1); err != nil {
+	if err := awaitTimers(ctx, clock, 1); err != nil {
 		t.Fatal(err)
 	}
 	r.Release()
@@ -119,7 +120,7 @@ func TestIgnoreStopTimesOut(t *testing.T) {
 	wait(t, ctx, r.Started(), "start")
 	cancel()
 	wait(t, ctx, r.Stopped(), "stop")
-	if err := clock.BlockUntilTimers(ctx, 1); err != nil {
+	if err := awaitTimers(ctx, clock, 1); err != nil {
 		t.Fatal(err)
 	}
 	clock.Advance(grace)

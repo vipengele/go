@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/daemon"
-	"go.vipengele.org/daemon/daemontest"
 )
 
 const (
@@ -23,24 +23,24 @@ const (
 	failAfter = 10 * time.Second
 )
 
-// armingClock is a daemontest.Clock that reports the delay of every timer armed on it, so that a
+// armingClock is a clocktest.Manual that reports the delay of every timer armed on it, so that a
 // test knows the runner has armed its next wait before it advances the clock, and keeps every
 // timer, so that a test can tell whether it was stopped and run its callback itself.
 type armingClock struct {
-	*daemontest.Clock
+	*clocktest.Manual
 	armed  chan time.Duration
 	timers *timerLog
 }
 
 // newArmingClock returns an armingClock that reads start until it is advanced.
 func newArmingClock(start time.Time) armingClock {
-	return armingClock{Clock: daemontest.NewClock(start), armed: make(chan time.Duration, 64), timers: &timerLog{}}
+	return armingClock{Manual: clocktest.New(start), armed: make(chan time.Duration, 64), timers: &timerLog{}}
 }
 
-// AfterFunc arms the timer on the daemontest.Clock and keeps it before it reports its delay, so a
+// AfterFunc arms the timer on the clocktest.Manual and keeps it before it reports its delay, so a
 // test that has received the delay finds the timer with last.
 func (c armingClock) AfterFunc(d time.Duration, f func()) func() bool {
-	stop := c.Clock.AfterFunc(d, f)
+	stop := c.Manual.AfterFunc(d, f)
 	t := &armedTimer{d: d, f: f}
 	c.timers.add(t)
 	c.armed <- d

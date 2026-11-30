@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/daemon"
 )
 
@@ -93,7 +94,7 @@ func TestEarlyExitIsReportedByErr(t *testing.T) {
 
 func TestStopObservesStopTimeout(t *testing.T) {
 	const grace = 30 * time.Second
-	clock := NewClock(time.Unix(0, 0))
+	clock := clocktest.New(time.Unix(0, 0))
 	r := NewRunner(t, "stuck", IgnoreStop())
 	d := Start(t, Config{
 		Runners: []daemon.Runner{r},
@@ -110,7 +111,7 @@ func TestStopObservesStopTimeout(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("Stop never reached the runner")
 	}
-	if err := clock.BlockUntilTimers(ctx, 1); err != nil {
+	if err := awaitTimers(ctx, clock, 1); err != nil {
 		t.Fatal(err)
 	}
 	clock.Advance(grace)
