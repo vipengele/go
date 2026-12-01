@@ -1,0 +1,25 @@
+// Package resilience holds the resilience policies of the vipengele platform: a timeout, and the
+// retry, circuit breaker, rate limiter and bulkhead, each wrapping a call and sharing one
+// contract so that policies compose in any order. Time comes from the commons clock, so a test
+// drives a policy with manual time and never sleeps.
+//
+// # The contract
+//
+// A Policy has a Name and a Do, which calls an operation under the policy. One policy's Do can be
+// another's operation, which is how policies compose. Execute runs an operation that returns a
+// value through a Policy and hands the value back with Do's error.
+//
+// Do returns one of two kinds of error. The operation's own error passes through unchanged. When
+// the policy itself stops the call, before the operation runs or while it runs, Do returns a
+// *RefusalError naming the policy and a Reason. A constructor that rejects an option returns a
+// *ConfigError naming the policy and the option, and never panics. Callers tell them apart with
+// errors.As, never by message. A refusal for ReasonTimeout also matches context.DeadlineExceeded
+// under errors.Is.
+//
+// # Options and events
+//
+// Every policy constructor takes the shared ...Option, resolved by NewOptions: WithClock sets the
+// clock, clock.System() by default, and WithListener adds a Listener. A policy reports what it
+// does as Events to its Listeners, synchronously and in order; an Event carries the Attempt it
+// concerns, the error it reports and the time on the policy's clock. Nothing in the package logs.
+package resilience
