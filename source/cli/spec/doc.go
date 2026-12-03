@@ -8,7 +8,8 @@
 //
 // A [Command] describes a command as data: its name, descriptions, the positional arguments it
 // accepts as an [ArgPolicy], its flags, its subcommands and the function that runs it. A flag is
-// created by [BoolFlag], [StringFlag] or [IntFlag], which return a typed handle; the handle is
+// created by [BoolFlag], [StringFlag], [IntFlag], [DurationFlag], [StringSliceFlag] or
+// [Int64Flag], which return a typed handle; the handle is
 // listed in the Flags of the command that declares it, and its Get reads the flag's value from
 // the [Invocation] the run function receives, and its IsSet whether the command line sets the
 // flag explicitly, which tells --json=false from a --json not given. An Invocation carries one

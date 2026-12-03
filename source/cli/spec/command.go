@@ -29,8 +29,9 @@ type Command struct {
 	// ArgCompletion is how a shell completes the command's positional arguments. The zero value
 	// is [NoCompletion]; a command whose Args accepts no argument takes none.
 	ArgCompletion Completion
-	// Flags are the flags the command declares, created by [BoolFlag], [StringFlag] and
-	// [IntFlag]. An inherited flag is also available to every descendant.
+	// Flags are the flags the command declares, created by [BoolFlag], [StringFlag], [IntFlag],
+	// [DurationFlag], [StringSliceFlag] and [Int64Flag]. An inherited flag is also available to
+	// every descendant.
 	Flags []Flag
 	// FlagGroups constrain which of the flags visible to the command may, or must, be set
 	// together on its command line, as [FlagGroup] describes. A group applies to this command
