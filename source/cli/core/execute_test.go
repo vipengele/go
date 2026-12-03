@@ -137,6 +137,71 @@ func runTree(t *testing.T, root *spec.Command, args ...string) result {
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
+// newKindsRoot builds a tool whose command reads a duration, a string slice and an int64 flag.
+func newKindsRoot() *spec.Command {
+	poll := spec.DurationFlag("poll", "how often to poll")
+	files := spec.StringSliceFlag("files", "files to read")
+	appID := spec.Int64Flag("app-id", "the application id")
+	return &spec.Command{
+		Name: "tool",
+		Commands: []*spec.Command{{
+			Name:  "watch",
+			Flags: []spec.Flag{poll, files, appID},
+			Run: func(_ context.Context, inv *spec.Invocation) error {
+				_, _ = fmt.Fprintf(inv.Env.Stdout, "%v %q %d\n", poll.Get(inv), files.Get(inv), appID.Get(inv))
+				return nil
+			},
+		}},
+	}
+}
+
+func TestExecuteArgsDurationStringSliceAndInt64Flags(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want result
+	}{
+		{
+			name: "values reach the run function",
+			args: []string{"watch", "--poll", "30s", "--files", "a,b", "--files", "c", "--app-id", "9007199254740993"},
+			want: result{code: cli.ExitOK, stdout: "30s [\"a\" \"b\" \"c\"] 9007199254740993\n"},
+		},
+		{
+			name: "unset flags are zero",
+			args: []string{"watch"},
+			want: result{code: cli.ExitOK, stdout: "0s [] 0\n"},
+		},
+		{
+			name: "duration that does not parse",
+			args: []string{"watch", "--poll=soon"},
+			want: result{code: cli.ExitUsage,
+				stderr: "tool: watch: invalid argument \"soon\" for \"--poll\" flag: " +
+					"must be a duration like \"30s\" or \"5m\"\n"},
+		},
+		{
+			name: "int64 that does not parse",
+			args: []string{"watch", "--app-id=x"},
+			want: result{code: cli.ExitUsage,
+				stderr: "tool: watch: invalid argument \"x\" for \"--app-id\" flag: " +
+					"must be an integer\n"},
+		},
+		{
+			name: "string slice with an unbalanced quote",
+			args: []string{"watch", "--files", `a"b`},
+			want: result{code: cli.ExitUsage,
+				stderr: "tool: watch: invalid argument \"a\\\"b\" for \"--files\" flag: " +
+					"parse error on line 1, column 2: bare \" in non-quoted-field\n"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := runTree(t, newKindsRoot(), tt.args...); got != tt.want {
+				t.Errorf("ExecuteArgs(%q) = %+v, want %+v", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestExecuteArgsExitCodes(t *testing.T) {
 	tests := []struct {
 		name string

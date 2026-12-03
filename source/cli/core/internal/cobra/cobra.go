@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	spf "github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -340,6 +341,15 @@ func define(fs *pflag.FlagSet, f spec.Flag) error {
 	case spec.IntKind:
 		def, _ := f.DefaultValue().(int)
 		fs.IntP(f.Name(), f.Shorthand(), def, f.Usage())
+	case spec.DurationKind:
+		def, _ := f.DefaultValue().(time.Duration)
+		fs.DurationP(f.Name(), f.Shorthand(), def, f.Usage())
+	case spec.StringSliceKind:
+		def, _ := f.DefaultValue().([]string)
+		fs.StringSliceP(f.Name(), f.Shorthand(), def, f.Usage())
+	case spec.Int64Kind:
+		def, _ := f.DefaultValue().(int64)
+		fs.Int64P(f.Name(), f.Shorthand(), def, f.Usage())
 	default:
 		return fmt.Errorf("flag --%s has unsupported kind %s", f.Name(), f.Kind())
 	}
@@ -365,6 +375,19 @@ func read(fs *pflag.FlagSet, flags []spec.Flag) (map[string]any, []string, error
 			v, err = fs.GetString(f.Name())
 		case spec.IntKind:
 			v, err = fs.GetInt(f.Name())
+		case spec.DurationKind:
+			v, err = fs.GetDuration(f.Name())
+		case spec.StringSliceKind:
+			// pflag returns an empty, non-nil slice for an unset flag; nil is the zero value the
+			// spec's handle reports for it.
+			var ss []string
+			ss, err = fs.GetStringSlice(f.Name())
+			if len(ss) == 0 {
+				ss = nil
+			}
+			v = ss
+		case spec.Int64Kind:
+			v, err = fs.GetInt64(f.Name())
 		default:
 			err = fmt.Errorf("flag --%s has unsupported kind %s", f.Name(), f.Kind())
 		}

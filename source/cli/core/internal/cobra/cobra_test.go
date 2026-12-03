@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.vipengele.org/cli/core/internal/cobra"
 	"go.vipengele.org/cli/spec"
@@ -209,6 +210,82 @@ func TestRunFlagDefaults(t *testing.T) {
 		stdout, _, err := run(t, root, tt.args...)
 		if err != nil || stdout != tt.want {
 			t.Errorf("Run(%q): stdout %q, err %v; want %q", tt.args, stdout, err, tt.want)
+		}
+	}
+}
+
+func TestRunReadsDurationStringSliceAndInt64Flags(t *testing.T) {
+	poll := spec.DurationFlag("poll", "", spec.Default(5*time.Second))
+	files := spec.StringSliceFlag("files", "", spec.Default([]string{"x", "y"}))
+	appID := spec.Int64Flag("app-id", "", spec.Default(int64(1<<53+1)))
+	root := &spec.Command{
+		Name:  "tool",
+		Flags: []spec.Flag{poll, files, appID},
+		Run: func(_ context.Context, inv *spec.Invocation) error {
+			_, _ = fmt.Fprintf(inv.Env.Stdout, "%v %q %d %t %t %t\n", poll.Get(inv), files.Get(inv), appID.Get(inv),
+				poll.IsSet(inv), files.IsSet(inv), appID.IsSet(inv))
+			return nil
+		},
+	}
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"defaults", nil, "5s [\"x\" \"y\"] 9007199254740993 false false false\n"},
+		{"explicit values", []string{"--poll", "30s", "--files", "a,b", "--files", "c", "--app-id", "9007199254740993"},
+			"30s [\"a\" \"b\" \"c\"] 9007199254740993 true true true\n"},
+		{"quoted element keeps its comma", []string{"--files", `"a,b"`},
+			"5s [\"a,b\"] 9007199254740993 false true false\n"},
+		{"app id above 2^53", []string{"--app-id", "9007199254740995"},
+			"5s [\"x\" \"y\"] 9007199254740995 false false true\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, _, err := run(t, root, tt.args...)
+			if err != nil || stdout != tt.want {
+				t.Errorf("Run(%q): stdout %q, err %v; want %q", tt.args, stdout, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunStringSliceFlagUnsetIsNil(t *testing.T) {
+	files := spec.StringSliceFlag("files", "")
+	root := &spec.Command{
+		Name:  "tool",
+		Flags: []spec.Flag{files},
+		Run: func(_ context.Context, inv *spec.Invocation) error {
+			_, _ = fmt.Fprintln(inv.Env.Stdout, files.Get(inv) == nil, files.Get(spec.NewInvocation(inv.Env, nil, nil)) == nil)
+			return nil
+		},
+	}
+	stdout, _, err := run(t, root)
+	if err != nil || stdout != "true true\n" {
+		t.Errorf("Run: stdout %q, err %v; want %q", stdout, err, "true true\n")
+	}
+}
+
+func TestRunRejectsDurationStringSliceAndInt64ValuesAsUsageErrors(t *testing.T) {
+	root := &spec.Command{
+		Name: "tool",
+		Flags: []spec.Flag{
+			spec.DurationFlag("poll", ""),
+			spec.StringSliceFlag("files", ""),
+			spec.Int64Flag("app-id", ""),
+		},
+		Run: func(context.Context, *spec.Invocation) error { return nil },
+	}
+	for _, args := range [][]string{
+		{"--poll=soon"},
+		{"--app-id=x"},
+		{"--app-id=9223372036854775808"},
+		{"--files", `a"b`},
+	} {
+		_, _, err := run(t, root, args...)
+		var ue *cobra.UsageError
+		if !errors.As(err, &ue) {
+			t.Errorf("Run(%q) = %v, want a *cobra.UsageError", args, err)
 		}
 	}
 }
