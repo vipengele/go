@@ -269,10 +269,10 @@ func (f *FlagOf[T]) Kind() FlagKind {
 		return DurationKind
 	case []string:
 		return StringSliceKind
-	case int64:
+	default:
+		// int64 is the only remaining member of the FlagValue union.
 		return Int64Kind
 	}
-	return 0
 }
 
 // problems reports an invalid name, an invalid shorthand, a mistyped default, a completion on a
