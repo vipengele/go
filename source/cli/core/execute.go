@@ -26,7 +26,9 @@ const (
 	// flag value that does not parse, an unknown subcommand, or a number of positional arguments
 	// the command's [spec.ArgPolicy] rejects. It is also the exit code of a [spec.UsageError] a
 	// run function or a hook returns, for a command line that cannot proceed without input the
-	// user cannot give interactively.
+	// user cannot give interactively, and of a [spec.Coded] error of code 2 that the run function
+	// or a pre-run hook of a command annotated [spec.ExitsTwo] returns. No other command, and no
+	// option, can give it to an error.
 	ExitUsage = 2
 )
 
@@ -164,7 +166,8 @@ func processEnv() (*spec.Env, error) {
 //   - [ExitInterrupted], written nowhere, when an interrupt cancelled the run's context and the
 //     error is [context.Canceled];
 //   - the code of a [spec.CodedError] the error carries, when it is 1 or 3 through 125; a code
-//     outside that range is ignored;
+//     outside that range is ignored, except 2 on a command annotated [spec.ExitsTwo], which that
+//     annotation describes;
 //   - [ExitUsage] for a command line the tree does not accept, and for an error that carries a
 //     [spec.UsageError];
 //   - [ExitError] otherwise.
@@ -194,7 +197,9 @@ func executeArgs(env *spec.Env, root *spec.Command, args []string, cfg cobra.Con
 //  1. [ExitInterrupted], written nowhere, when the run's context is done, because ctx is done or
 //     an interrupt cancelled it, and the error is [context.Canceled]. A run function that cancels
 //     or times out a context of its own while the run's context is not done is not interrupted;
-//  2. the code of a [spec.CodedError] the error carries, when [registrableExitCode] accepts it;
+//  2. the code of a [spec.CodedError] the error carries, when [registrableExitCode] accepts it,
+//     and [ExitUsage] for a [*cobra.ExitTwoError]: the error of a command annotated
+//     [spec.ExitsTwo], from its run function or a PreRun, whose first [spec.CodedError] has code 2;
 //  3. the code of the first matcher of registry that matches the error;
 //  4. [ExitUsage] for a [*cobra.UsageError], and for a [spec.UsageError] the error carries;
 //  5. [ExitError].
@@ -314,6 +319,10 @@ func exitCode(err error, registry exitMatchers) int {
 	var coded *spec.CodedError
 	if errors.As(err, &coded) && registrableExitCode(coded.Code()) {
 		return coded.Code()
+	}
+	var two *cobra.ExitTwoError
+	if errors.As(err, &two) {
+		return ExitUsage
 	}
 	if code, ok := registry.code(err); ok {
 		return code

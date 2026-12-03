@@ -17,7 +17,9 @@ const maxExitCode = 125
 
 // registrableExitCode reports whether an option can give code to an error: 1, and 3 through 125.
 // 0, [ExitUsage] and [ExitInterrupted] are reserved for the runs they describe: a run function
-// asks for [ExitUsage] by returning a [spec.UsageError], never by a code.
+// asks for [ExitUsage] by returning a [spec.UsageError], and by a code only on a command annotated
+// [spec.ExitsTwo], whose [spec.Coded] of 2 the adapter marks as a cobra.ExitTwoError for
+// [exitCode] to read. No option can register [ExitUsage].
 func registrableExitCode(code int) bool {
 	return code >= ExitError && code <= maxExitCode && code != ExitUsage
 }

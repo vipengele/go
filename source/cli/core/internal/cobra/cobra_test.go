@@ -971,3 +971,107 @@ func TestRunCompletionListsTheCompletionCommandOnlyWhenSet(t *testing.T) {
 		}
 	}
 }
+
+func TestExitTwoErrorKeepsTextAndUnwraps(t *testing.T) {
+	cause := spec.Coded(2, errors.New("bad"))
+	err := &cobra.ExitTwoError{Err: cause}
+	if got := err.Error(); got != "bad" {
+		t.Errorf("Error() = %q, want %q", got, "bad")
+	}
+	if !errors.Is(err, cause) {
+		t.Errorf("errors.Is(%v, cause) = false", err)
+	}
+}
+
+// exitsTwoRoot returns a tree whose command "remote add" returns runErr, the leaf carrying
+// spec.ExitsTwo when leaf is set and its parent "remote", which has no Run, when parent is.
+func exitsTwoRoot(leaf, parent bool, runErr error) *spec.Command {
+	ann := func(on bool) map[string]string {
+		if on {
+			return map[string]string{spec.ExitsTwo: ""}
+		}
+		return nil
+	}
+	return &spec.Command{
+		Name: "tool",
+		Commands: []*spec.Command{{
+			Name:        "remote",
+			Annotations: ann(parent),
+			Commands: []*spec.Command{{
+				Name:        "add",
+				Annotations: ann(leaf),
+				Run:         func(context.Context, *spec.Invocation) error { return runErr },
+			}},
+		}},
+	}
+}
+
+func TestRunMarksAnExitsTwoCommandsCodeTwo(t *testing.T) {
+	boom := errors.New("boom")
+	two, four := spec.Coded(2, boom), spec.Coded(4, boom)
+	tests := []struct {
+		name     string
+		leaf     bool
+		parent   bool
+		runErr   error
+		preErr   error
+		postErr  error
+		wantMark bool
+	}{
+		{name: "run code 2", leaf: true, runErr: two, wantMark: true},
+		{name: "run code 2 wrapped", leaf: true, runErr: fmt.Errorf("do: %w", spec.Reported(two)), wantMark: true},
+		{name: "pre-run code 2", leaf: true, preErr: two, wantMark: true},
+		{name: "run code 2 with a failing post-run", leaf: true, runErr: two, postErr: boom, wantMark: true},
+		{name: "outer 2 over inner 4", leaf: true, runErr: spec.Coded(2, four), wantMark: true},
+		{name: "outer 4 over inner 2", leaf: true, runErr: spec.Coded(4, two)},
+		{name: "joined 2 first", leaf: true, runErr: errors.Join(two, four), wantMark: true},
+		{name: "joined 4 first", leaf: true, runErr: errors.Join(four, two)},
+		{name: "run code 4", leaf: true, runErr: four},
+		{name: "plain run error", leaf: true, runErr: boom},
+		{name: "success", leaf: true},
+		{name: "post-run code 2 after a success", leaf: true, postErr: two},
+		{name: "unannotated run code 2", runErr: two},
+		{name: "unannotated pre-run code 2", preErr: two},
+		{name: "annotated parent only", parent: true, runErr: two},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var seen []error
+			cfg := cobra.Config{
+				PreRun: []func(context.Context, *spec.Invocation, spec.CommandInfo) (context.Context, error){
+					func(ctx context.Context, _ *spec.Invocation, _ spec.CommandInfo) (context.Context, error) {
+						return ctx, tt.preErr
+					},
+				},
+				PostRun: []func(context.Context, *spec.Invocation, spec.CommandInfo, error) error{
+					func(_ context.Context, _ *spec.Invocation, _ spec.CommandInfo, runErr error) error {
+						seen = append(seen, runErr)
+						return tt.postErr
+					},
+				},
+			}
+			env := (&spec.Env{}).Resolved()
+			err := cobra.Run(context.Background(), env, exitsTwoRoot(tt.leaf, tt.parent, tt.runErr),
+				[]string{"remote", "add"}, cfg)
+			var mark *cobra.ExitTwoError
+			if got := errors.As(err, &mark); got != tt.wantMark {
+				t.Fatalf("Run = %#v, marked %t, want %t", err, got, tt.wantMark)
+			}
+			want := tt.runErr
+			if tt.preErr != nil {
+				want = tt.preErr
+			}
+			if tt.wantMark && mark.Err != want {
+				t.Errorf("mark holds %v, want %v", mark.Err, want)
+			}
+			if !tt.wantMark && tt.postErr == nil && err != want {
+				t.Errorf("Run = %#v, want %#v unchanged", err, want)
+			}
+			for _, s := range seen {
+				if s != tt.runErr {
+					t.Errorf("post-run received %#v, want %#v", s, tt.runErr)
+				}
+			}
+		})
+	}
+}

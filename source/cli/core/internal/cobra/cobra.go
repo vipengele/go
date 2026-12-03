@@ -9,6 +9,7 @@ package cobra
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -57,13 +58,15 @@ type Config struct {
 	// PreRun are called in order before the run function, after Output, with the invocation the
 	// run function is about to receive and the command that runs. Each returns the context the
 	// next PreRun, the run function and every PostRun receive; a nil context keeps the one it
-	// was given. The first error stops the run: Run returns it as it is, ignores the context
-	// returned with it and calls neither the run function nor any PostRun.
+	// was given. The first error stops the run: Run returns it as it is, or within an
+	// [*ExitTwoError] as that type describes, ignores the context returned with it and calls
+	// neither the run function nor any PostRun.
 	PreRun []func(ctx context.Context, inv *spec.Invocation, cmd spec.CommandInfo) (context.Context, error)
 	// PostRun are called in reverse order after the run function returns, every one of them,
-	// with the error the run function returned. When the run function returned an error, Run
-	// returns that error and ignores theirs. Otherwise Run returns the first error a PostRun
-	// returns, as a [*HookError], so the error is never taken for a [*UsageError].
+	// with the error the run function returned, never within an [*ExitTwoError]. When the run
+	// function returned an error, Run returns that error, within an [*ExitTwoError] as that type
+	// describes, and ignores theirs. Otherwise Run returns the first error a PostRun returns, as
+	// a [*HookError], so the error is never taken for a [*UsageError].
 	PostRun []func(ctx context.Context, inv *spec.Invocation, cmd spec.CommandInfo, runErr error) error
 	// Completion adds cobra's completion command to the root, which writes the completion
 	// script of bash, zsh, fish or powershell to env.Stdout. It is cobra's command, not a
@@ -84,6 +87,26 @@ type HookError struct {
 // Error returns the hook's error text.
 func (e *HookError) Error() string {
 	return e.Err.Error()
+}
+
+// ExitTwoError marks an error a command annotated [spec.ExitsTwo] asks to exit 2 with: one its run
+// function or a PreRun returns, whose first [*spec.CodedError] errors.As finds, depth-first, has
+// code 2. It prints as that error and unwraps to it, so the mark changes neither the text nor
+// what errors.Is and errors.As find. Run never marks an error of any other command, a
+// [*HookError], or an error whose first [*spec.CodedError] has another code or that carries none.
+type ExitTwoError struct {
+	// Err is the error the command returned.
+	Err error
+}
+
+// Error returns the text of the error the command returned.
+func (e *ExitTwoError) Error() string {
+	return e.Err.Error()
+}
+
+// Unwrap returns the error the command returned.
+func (e *ExitTwoError) Unwrap() error {
+	return e.Err
 }
 
 // Run executes root with args against env, configured by cfg, and returns the error of the command line or of the
@@ -232,15 +255,16 @@ func build(env *spec.Env, cfg Config, c *spec.Command, inherited []spec.Flag, pa
 }
 
 // runHooked calls run with inv between the PreRun and the PostRun of cfg, which receive info,
-// and returns the error [Config] describes. The first PreRun receives ctx, and each later call
-// the context the last PreRun returned that was not nil.
+// and returns the error [Config] describes, an error of a PreRun or of run marked by
+// [exitsTwo] once every PostRun has seen it as it was returned. The first PreRun receives ctx,
+// and each later call the context the last PreRun returned that was not nil.
 func runHooked(ctx context.Context, cfg Config, inv *spec.Invocation, info spec.CommandInfo,
 	run func(context.Context, *spec.Invocation) error,
 ) error {
 	for _, pre := range cfg.PreRun {
 		next, err := pre(ctx, inv, info)
 		if err != nil {
-			return err
+			return exitsTwo(info, err)
 		}
 		if next != nil {
 			ctx = next
@@ -254,9 +278,23 @@ func runHooked(ctx context.Context, cfg Config, inv *spec.Invocation, info spec.
 		}
 	}
 	if runErr != nil || hookErr == nil {
-		return runErr
+		return exitsTwo(info, runErr)
 	}
 	return &HookError{Err: hookErr}
+}
+
+// exitsTwo returns err as an [*ExitTwoError] when the command info describes carries
+// [spec.ExitsTwo] and the first [*spec.CodedError] errors.As finds in err has code 2. It returns
+// any other err, nil included, unchanged.
+func exitsTwo(info spec.CommandInfo, err error) error {
+	if _, ok := info.Annotation(spec.ExitsTwo); !ok {
+		return err
+	}
+	var coded *spec.CodedError
+	if !errors.As(err, &coded) || coded.Code() != 2 {
+		return err
+	}
+	return &ExitTwoError{Err: err}
 }
 
 // completionFunc returns the cobra completion function of c, and nil for a [spec.NoCompletion].
