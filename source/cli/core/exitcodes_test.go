@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"go.vipengele.org/cli/core/internal/cobra"
+	"go.vipengele.org/cli/spec"
 )
 
 type exitTestError struct{ code int }
@@ -112,6 +115,26 @@ func TestMatchersReturnCodeZeroWhenTheyDoNotMatch(t *testing.T) {
 		}
 		if got, ok := match(err); ok || got != 0 {
 			t.Errorf("%s: got (%d, %v), want (0, false)", name, got, ok)
+		}
+	}
+}
+
+func TestExitCodeOfAnExitTwoError(t *testing.T) {
+	sentinel := errors.New("s")
+	registry := exitMatchers{sentinelMatcher(7, sentinel)}
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"marked code 2", &cobra.ExitTwoError{Err: spec.Coded(2, sentinel)}, ExitUsage},
+		{"marked code 2 wrapped", fmt.Errorf("w: %w", &cobra.ExitTwoError{Err: spec.Coded(2, sentinel)}), ExitUsage},
+		{"unmarked code 2", spec.Coded(2, sentinel), 7},
+		{"unmarked code 2 unregistered", spec.Coded(2, errors.New("x")), ExitError},
+	}
+	for _, tt := range tests {
+		if got := exitCode(tt.err, registry); got != tt.want {
+			t.Errorf("%s: exitCode = %d, want %d", tt.name, got, tt.want)
 		}
 	}
 }

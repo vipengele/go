@@ -28,8 +28,9 @@ golangci-lint run
   them to an exit code (ADR-0010).
 - `UsageError{Question, Flag}` (`usage.go`) — the error a run function returns when a question needs
   an answer nobody can type; `cli/core` exits 2 for it, found by `errors.As` (ADR-0015). It is
-  returned by pointer, wraps nothing, and `Coded(2, err)` stays ignored: a run function claims exit 2
-  only through this type. Bare it renders as one line, `<Question> requires interactive input; pass
+  returned by pointer, wraps nothing, and `Coded(2, err)` is ignored on a command without the
+  `ExitsTwo` annotation (`command.go`): a run function claims exit 2 through this type, or through
+  `Coded(2, err)` on a command that carries the annotation (ADR-0043). Bare it renders as one line, `<Question> requires interactive input; pass
   <Flag>` (without the `; pass` clause when `Flag` is empty); wrapped it renders as a two-row tree.
 - `Invocation.Confirm(question, ConfirmOptions)` and `Invocation.Prompt(question, PromptOptions)`
   (`prompt.go`) — ask on `Env.Stderr` and read one line from `Env.Stdin`, byte by byte so nothing

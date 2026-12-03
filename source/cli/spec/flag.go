@@ -2,6 +2,8 @@ package spec
 
 import (
 	"fmt"
+	"slices"
+	"time"
 
 	"go.vipengele.org/commons/validate"
 )
@@ -17,9 +19,16 @@ const (
 	StringKind
 	// IntKind is a flag created by [IntFlag], holding an int.
 	IntKind
+	// DurationKind is a flag created by [DurationFlag], holding a [time.Duration].
+	DurationKind
+	// StringSliceKind is a flag created by [StringSliceFlag], holding a []string.
+	StringSliceKind
+	// Int64Kind is a flag created by [Int64Flag], holding an int64.
+	Int64Kind
 )
 
-// String returns "bool", "string" or "int", and "FlagKind(n)" for any other value.
+// String returns "bool", "string", "int", "duration", "stringslice" or "int64", and
+// "FlagKind(n)" for any other value.
 func (k FlagKind) String() string {
 	switch k {
 	case BoolKind:
@@ -28,13 +37,19 @@ func (k FlagKind) String() string {
 		return "string"
 	case IntKind:
 		return "int"
+	case DurationKind:
+		return "duration"
+	case StringSliceKind:
+		return "stringslice"
+	case Int64Kind:
+		return "int64"
 	}
 	return fmt.Sprintf("FlagKind(%d)", int(k))
 }
 
 // Flag describes a flag a [Command] declares in its Flags. It is implemented only by the
-// handles [BoolFlag], [StringFlag] and [IntFlag] return, so an adapter maps every Flag it is
-// given by its [FlagKind].
+// handles [BoolFlag], [StringFlag], [IntFlag], [DurationFlag], [StringSliceFlag] and [Int64Flag]
+// return, so an adapter maps every Flag it is given by its [FlagKind].
 type Flag interface {
 	// Name is the long name, used as --name, and the key of the flag's value in an [Invocation].
 	Name() string
@@ -45,7 +60,8 @@ type Flag interface {
 	// Kind is the type of the flag's value.
 	Kind() FlagKind
 	// DefaultValue is the value the flag has when an invocation does not set it: a bool, a
-	// string or an int, as Kind says.
+	// string, an int, a [time.Duration], a []string or an int64, as Kind says. A []string is
+	// a copy, nil when the default is empty.
 	DefaultValue() any
 	// Inherited reports whether the flag is available to every descendant of the command that
 	// declares it, as well as to that command.
@@ -59,7 +75,7 @@ type Flag interface {
 
 // FlagValue is the set of types a flag holds.
 type FlagValue interface {
-	bool | string | int
+	bool | string | int | time.Duration | []string | int64
 }
 
 // FlagOf is the handle of a flag holding a T. It is created once, with the command that lists
@@ -98,6 +114,10 @@ func Inherited() FlagOption {
 // Default sets the value the flag has when an invocation does not set it. Without it the
 // default is the zero value of the flag's type. A default whose type differs from the flag's is
 // ignored by [FlagOf.Get] and reported by [Command.Validate].
+//
+// T is inferred from v, and an untyped constant is an int: Default(5) on an [Int64Flag] or a
+// [DurationFlag] compiles but is mistyped. Write Default(int64(5)) or Default(30*time.Second).
+// A []string is copied, so a later change to the slice passed does not change the default.
 func Default[T FlagValue](v T) FlagOption {
 	return func(c *flagConfig) {
 		c.def = v
@@ -126,6 +146,29 @@ func IntFlag(name, usage string, opts ...FlagOption) *FlagOf[int] {
 	return newFlag[int](name, usage, opts)
 }
 
+// DurationFlag returns the handle of a [time.Duration] flag, which defaults to 0. Its value is
+// written as [time.ParseDuration] reads it: 30s, 2m, 1h30m. Its default is written
+// Default(30*time.Second): Default(30) infers an int and is reported by [Command.Validate].
+func DurationFlag(name, usage string, opts ...FlagOption) *FlagOf[time.Duration] {
+	return newFlag[time.Duration](name, usage, opts)
+}
+
+// StringSliceFlag returns the handle of a []string flag, which defaults to nil. The flag is
+// repeatable and comma-separated: --files a,b --files c is [a b c]. Each value is read as one
+// CSV record, so a value containing a comma is written in double quotes (--files '"a,b"' is one
+// element) and an unbalanced quote is a parse error. An unset or empty value is nil; a caller
+// tests len, not nil. Every slice the handle returns is a copy, so changing it changes neither
+// the default nor the value of another invocation.
+func StringSliceFlag(name, usage string, opts ...FlagOption) *FlagOf[[]string] {
+	return newFlag[[]string](name, usage, opts)
+}
+
+// Int64Flag returns the handle of an int64 flag, which defaults to 0. Its default is written
+// Default(int64(5)): Default(5) infers an int and is reported by [Command.Validate].
+func Int64Flag(name, usage string, opts ...FlagOption) *FlagOf[int64] {
+	return newFlag[int64](name, usage, opts)
+}
+
 func newFlag[T FlagValue](name, usage string, opts []FlagOption) *FlagOf[T] {
 	var cfg flagConfig
 	for _, opt := range opts {
@@ -142,7 +185,7 @@ func newFlag[T FlagValue](name, usage string, opts []FlagOption) *FlagOf[T] {
 	}
 	if cfg.hasDefault {
 		if v, ok := cfg.def.(T); ok {
-			f.def = v
+			f.def = clone(v)
 		} else {
 			f.defaultErr = fmt.Errorf("%w: default of type %T for a %s flag",
 				validate.ErrInvalid, cfg.def, f.Kind())
@@ -152,15 +195,30 @@ func newFlag[T FlagValue](name, usage string, opts []FlagOption) *FlagOf[T] {
 }
 
 // Get returns the flag's value in inv. It returns the flag's default when inv is nil, holds no
-// value for the flag, or holds a value of another type.
+// value for the flag, or holds a value of another type. A []string is a copy, nil when empty.
 func (f *FlagOf[T]) Get(inv *Invocation) T {
 	if inv == nil {
-		return f.def
+		return clone(f.def)
 	}
 	if v, ok := inv.values[f.name].(T); ok {
+		return clone(v)
+	}
+	return clone(f.def)
+}
+
+// clone returns a copy of a []string, nil when it is empty, and any other value as it is, so no
+// slice a flag holds is shared with a caller.
+func clone[T FlagValue](v T) T {
+	s, ok := any(v).([]string)
+	if !ok {
 		return v
 	}
-	return f.def
+	if len(s) == 0 {
+		var zero T
+		return zero
+	}
+	c, _ := any(slices.Clone(s)).(T)
+	return c
 }
 
 // IsSet reports whether the command line of inv sets the flag explicitly, as the adapter names
@@ -191,11 +249,12 @@ func (f *FlagOf[T]) Inherited() bool { return f.inherited }
 // Completion returns how a shell completes the flag's value, the zero [Completion] for none.
 func (f *FlagOf[T]) Completion() Completion { return f.completion }
 
-// Default returns the flag's default value.
-func (f *FlagOf[T]) Default() T { return f.def }
+// Default returns the flag's default value. A []string is a copy, nil when empty.
+func (f *FlagOf[T]) Default() T { return clone(f.def) }
 
-// DefaultValue returns the flag's default value as an any holding a T.
-func (f *FlagOf[T]) DefaultValue() any { return f.def }
+// DefaultValue returns the flag's default value as an any holding a T. A []string is a copy,
+// nil when empty.
+func (f *FlagOf[T]) DefaultValue() any { return clone(f.def) }
 
 // Kind returns the kind matching T.
 func (f *FlagOf[T]) Kind() FlagKind {
@@ -204,8 +263,15 @@ func (f *FlagOf[T]) Kind() FlagKind {
 		return BoolKind
 	case string:
 		return StringKind
-	default:
+	case int:
 		return IntKind
+	case time.Duration:
+		return DurationKind
+	case []string:
+		return StringSliceKind
+	default:
+		// int64 is the only remaining member of the FlagValue union.
+		return Int64Kind
 	}
 }
 

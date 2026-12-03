@@ -75,8 +75,10 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   the `executeArgsCtx` context, done and `context.Canceled`, nothing printed; also a second
   interrupt); 3-125 are registrable. Order, first match wins: 130,
   `spec.Coded` (1 or 3-125), `WithExitCode(code, sentinel)` / `WithExitCodeAs(fn)` in option order,
-  2 for a `*cobra.UsageError` or a `spec.UsageError` found by `errors.As`, else 1. `spec.Coded(2)` is
-  ignored and 2 is not registrable; `spec.ErrAborted` exits 1. The registry is per-`App`, read-only after `New` (a bad code panics there); the
+  2 for a `*cobra.UsageError` or a `spec.UsageError` found by `errors.As`, else 1. 2 is not
+  registrable, and `spec.Coded(2)` is ignored except on a command annotated `spec.ExitsTwo`, where
+  the first `*spec.CodedError` `errors.As` finds in what its run function or a pre-run hook returns
+  exits 2 when its code is 2 (ADR-0043); a post-run hook error stays 1. `spec.ErrAborted` exits 1. The registry is per-`App`, read-only after `New` (a bad code panics there); the
   package-level `Execute` / `ExecuteArgs` have none. Every error is written to stderr as a tree
   (`internal/errrender`, ADR-0011) unless it carries `spec.Reported` (the code is still chosen as
   above; the `invalid command tree` tree, `fmt.Errorf("invalid command tree: %w", err)` with a row per

@@ -137,6 +137,71 @@ func runTree(t *testing.T, root *spec.Command, args ...string) result {
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
+// newKindsRoot builds a tool whose command reads a duration, a string slice and an int64 flag.
+func newKindsRoot() *spec.Command {
+	poll := spec.DurationFlag("poll", "how often to poll")
+	files := spec.StringSliceFlag("files", "files to read")
+	appID := spec.Int64Flag("app-id", "the application id")
+	return &spec.Command{
+		Name: "tool",
+		Commands: []*spec.Command{{
+			Name:  "watch",
+			Flags: []spec.Flag{poll, files, appID},
+			Run: func(_ context.Context, inv *spec.Invocation) error {
+				_, _ = fmt.Fprintf(inv.Env.Stdout, "%v %q %d\n", poll.Get(inv), files.Get(inv), appID.Get(inv))
+				return nil
+			},
+		}},
+	}
+}
+
+func TestExecuteArgsDurationStringSliceAndInt64Flags(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want result
+	}{
+		{
+			name: "values reach the run function",
+			args: []string{"watch", "--poll", "30s", "--files", "a,b", "--files", "c", "--app-id", "9007199254740993"},
+			want: result{code: cli.ExitOK, stdout: "30s [\"a\" \"b\" \"c\"] 9007199254740993\n"},
+		},
+		{
+			name: "unset flags are zero",
+			args: []string{"watch"},
+			want: result{code: cli.ExitOK, stdout: "0s [] 0\n"},
+		},
+		{
+			name: "duration that does not parse",
+			args: []string{"watch", "--poll=soon"},
+			want: result{code: cli.ExitUsage,
+				stderr: "tool: watch: invalid argument \"soon\" for \"--poll\" flag: " +
+					"must be a duration like \"30s\" or \"5m\"\n"},
+		},
+		{
+			name: "int64 that does not parse",
+			args: []string{"watch", "--app-id=x"},
+			want: result{code: cli.ExitUsage,
+				stderr: "tool: watch: invalid argument \"x\" for \"--app-id\" flag: " +
+					"must be an integer\n"},
+		},
+		{
+			name: "string slice with an unbalanced quote",
+			args: []string{"watch", "--files", `a"b`},
+			want: result{code: cli.ExitUsage,
+				stderr: "tool: watch: invalid argument \"a\\\"b\" for \"--files\" flag: " +
+					"parse error on line 1, column 2: bare \" in non-quoted-field\n"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := runTree(t, newKindsRoot(), tt.args...); got != tt.want {
+				t.Errorf("ExecuteArgs(%q) = %+v, want %+v", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestExecuteArgsExitCodes(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1951,5 +2016,267 @@ func TestExecuteArgsRefusesFlagGroupsOnACommandWithoutRun(t *testing.T) {
 	if got.code != cli.ExitError || got.stdout != "" || !strings.HasPrefix(got.stderr, "tool: invalid command tree\n") ||
 		!strings.Contains(got.stderr, "FlagGroups on a command with no Run") {
 		t.Errorf("ExecuteArgs = %+v, want ExitError, no stdout and an invalid command tree naming the groups", got)
+	}
+}
+
+// exitsTwo is the annotation set that lets a command exit 2 through spec.Coded.
+func exitsTwo() map[string]string {
+	return map[string]string{spec.ExitsTwo: "yes"}
+}
+
+// exitsTwoCommands returns the commands of a tool where "do" carries spec.ExitsTwo and takes an
+// int --n, its sibling "other" does not, and the group "group" carries it while its subcommand
+// "leaf" does not. Each run function returns err.
+func exitsTwoCommands(err error) []*spec.Command {
+	run := func(context.Context, *spec.Invocation) error { return err }
+	return []*spec.Command{
+		{Name: "do", Annotations: exitsTwo(), Flags: []spec.Flag{spec.IntFlag("n", "a number")}, Run: run},
+		{Name: "other", Run: run},
+		{
+			Name:        "group",
+			Annotations: exitsTwo(),
+			Commands:    []*spec.Command{{Name: "leaf", Run: run}},
+		},
+	}
+}
+
+// exitsTwoRoot returns a tree of a tool named "tool" holding exitsTwoCommands(err).
+func exitsTwoRoot(err error) *spec.Command {
+	return &spec.Command{Name: "tool", Commands: exitsTwoCommands(err)}
+}
+
+// exitsTwoApp returns an App configured by opts holding exitsTwoCommands(err).
+func exitsTwoApp(err error, opts ...cli.Option) *cli.App {
+	app := cli.New(identity(), opts...)
+	for _, c := range exitsTwoCommands(err) {
+		app.Add(c)
+	}
+	return app
+}
+
+// exitsTwoCases are the outcomes of the commands of exitsTwoCommands, whatever runs them.
+func exitsTwoCases() []struct {
+	name string
+	err  error
+	args []string
+	want result
+} {
+	boom := errors.New("boom")
+	return []struct {
+		name string
+		err  error
+		args []string
+		want result
+	}{
+		{name: "coded 2", err: spec.Coded(2, boom), args: []string{"do"},
+			want: result{code: cli.ExitUsage, stderr: "tool: boom\n"}},
+		{name: "coded 2 wrapped", err: fmt.Errorf("check: %w", spec.Coded(2, boom)), args: []string{"do"},
+			want: result{code: cli.ExitUsage, stderr: "tool: check\n  → boom\n"}},
+		{name: "plain error", err: boom, args: []string{"do"},
+			want: result{code: cli.ExitError, stderr: "tool: boom\n"}},
+		{name: "coded 4", err: spec.Coded(4, boom), args: []string{"do"},
+			want: result{code: 4, stderr: "tool: boom\n"}},
+		{name: "reported coded 2", err: spec.Reported(spec.Coded(2, boom)), args: []string{"do"},
+			want: result{code: cli.ExitUsage}},
+		{name: "outer 2 over inner 4", err: spec.Coded(2, spec.Coded(4, boom)), args: []string{"do"},
+			want: result{code: cli.ExitUsage, stderr: "tool: boom\n"}},
+		{name: "outer 4 over inner 2", err: spec.Coded(4, spec.Coded(2, boom)), args: []string{"do"},
+			want: result{code: 4, stderr: "tool: boom\n"}},
+		{name: "joined 2 first", err: errors.Join(spec.Coded(2, boom), spec.Coded(4, boom)), args: []string{"do"},
+			want: result{code: cli.ExitUsage, stderr: "tool: 2 errors\n  • boom\n  • boom\n"}},
+		{name: "joined 4 first", err: errors.Join(spec.Coded(4, boom), spec.Coded(2, boom)), args: []string{"do"},
+			want: result{code: 4, stderr: "tool: 2 errors\n  • boom\n  • boom\n"}},
+		{name: "malformed flag", err: spec.Coded(2, boom), args: []string{"do", "--n=x"},
+			want: result{code: cli.ExitUsage, stderr: "tool: do: invalid argument \"x\" for \"--n\" flag: must be an integer\n"}},
+		{name: "unannotated sibling", err: spec.Coded(2, boom), args: []string{"other"},
+			want: result{code: cli.ExitError, stderr: "tool: boom\n"}},
+		{name: "annotated parent", err: spec.Coded(2, boom), args: []string{"group", "leaf"},
+			want: result{code: cli.ExitError, stderr: "tool: boom\n"}},
+	}
+}
+
+func TestExecuteArgsExitsTwoAnnotation(t *testing.T) {
+	for _, tt := range exitsTwoCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := runTree(t, exitsTwoRoot(tt.err), tt.args...); got != tt.want {
+				t.Errorf("got: %+v\nwant: %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAppExitsTwoAnnotation(t *testing.T) {
+	for _, tt := range exitsTwoCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := runApp(t, exitsTwoApp(tt.err), tt.args...); got != tt.want {
+				t.Errorf("got: %+v\nwant: %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExecuteArgsExitsTwoAnnotationWithHooksAndRegistry(t *testing.T) {
+	two := spec.Coded(2, errors.New("pre"))
+	registry := []func(error) (int, bool){registerSentinel(9)}
+	pre := []func(context.Context, *spec.Invocation, spec.CommandInfo) (context.Context, error){
+		func(ctx context.Context, _ *spec.Invocation, _ spec.CommandInfo) (context.Context, error) {
+			return ctx, two
+		},
+	}
+	post := func(err error) []func(context.Context, *spec.Invocation, spec.CommandInfo, error) error {
+		return []func(context.Context, *spec.Invocation, spec.CommandInfo, error) error{
+			func(context.Context, *spec.Invocation, spec.CommandInfo, error) error { return err },
+		}
+	}
+	tests := []struct {
+		name string
+		run  error
+		c    cli.ExecuteConfig
+		args []string
+		want result
+	}{
+		{name: "pre-run coded 2", c: cli.ExecuteConfig{PreRun: pre}, args: []string{"do"},
+			want: result{code: cli.ExitUsage, stderr: "tool: pre\n"}},
+		{name: "pre-run coded 2 on an unannotated command", c: cli.ExecuteConfig{PreRun: pre},
+			args: []string{"other"}, want: result{code: cli.ExitError, stderr: "tool: pre\n"}},
+		{name: "post-run error after a success", c: cli.ExecuteConfig{PostRun: post(two)},
+			args: []string{"do"}, want: result{code: cli.ExitError, stderr: "tool: pre\n"}},
+		{name: "coded 2 with a failing post-run", run: spec.Coded(2, errors.New("run")),
+			c: cli.ExecuteConfig{PostRun: post(errors.New("post"))}, args: []string{"do"},
+			want: result{code: cli.ExitUsage, stderr: "tool: run\n"}},
+		{name: "coded 2 beats a registration", run: spec.Coded(2, sentinelError{}),
+			c: cli.ExecuteConfig{Registry: registry}, args: []string{"do"},
+			want: result{code: cli.ExitUsage, stderr: "tool: sentinel\n"}},
+		{name: "registration on an unannotated command", run: spec.Coded(2, sentinelError{}),
+			c: cli.ExecuteConfig{Registry: registry}, args: []string{"other"},
+			want: result{code: 9, stderr: "tool: sentinel\n"}},
+		{name: "registration of an uncoded error", run: sentinelError{},
+			c: cli.ExecuteConfig{Registry: registry}, args: []string{"do"},
+			want: result{code: 9, stderr: "tool: sentinel\n"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := runCtx(context.Background(), exitsTwoRoot(tt.run), tt.c, tt.args...); got != tt.want {
+				t.Errorf("got: %+v\nwant: %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExitsTwoPostRunHookReceivesTheRunError(t *testing.T) {
+	runErr := spec.Coded(2, errors.New("run"))
+	var got error
+	post := cli.WithPostRun(func(_ context.Context, _ *spec.Invocation, _ spec.CommandInfo, err error) error {
+		got = err
+		return errors.New("post")
+	})
+	if res := runApp(t, exitsTwoApp(runErr, post), "do"); res.code != cli.ExitUsage {
+		t.Errorf("exit code %d, want %d (stderr %q)", res.code, cli.ExitUsage, res.stderr)
+	}
+	if got != runErr {
+		t.Errorf("post-run hook received %#v, want the run error %#v", got, runErr)
+	}
+}
+
+func TestAppExitsTwoAnnotationWithHooksAndRegistrations(t *testing.T) {
+	boom := errors.New("boom")
+	preTwo := cli.WithPreRun(func(ctx context.Context, _ *spec.Invocation, _ spec.CommandInfo) (context.Context, error) {
+		return ctx, spec.Coded(2, boom)
+	})
+	byType := cli.WithExitCodeAs(func(e exitErr) int { return e.code })
+	tests := []struct {
+		name string
+		err  error
+		opts []cli.Option
+		args []string
+		want int
+	}{
+		{name: "pre-run coded 2", opts: []cli.Option{preTwo}, args: []string{"do"}, want: cli.ExitUsage},
+		{name: "pre-run coded 2 on an unannotated command", opts: []cli.Option{preTwo},
+			args: []string{"other"}, want: cli.ExitError},
+		{name: "pre-run coded 2 on version", opts: []cli.Option{preTwo, cli.WithBuildInfo(versionInfo())},
+			args: []string{"version"}, want: cli.ExitError},
+		{name: "pre-run coded 2 on config path", opts: []cli.Option{preTwo, cli.WithConfig(toolDefaults())},
+			args: []string{"config", "path"}, want: cli.ExitError},
+		{name: "post-run error after a success", args: []string{"do"},
+			opts: []cli.Option{cli.WithPostRun(func(context.Context, *spec.Invocation, spec.CommandInfo, error) error {
+				return spec.Coded(2, boom)
+			})},
+			want: cli.ExitError},
+		{name: "coded 2 beats a registration", err: spec.Coded(2, errExitSentinel),
+			opts: []cli.Option{cli.WithExitCode(7, errExitSentinel)}, args: []string{"do"}, want: cli.ExitUsage},
+		{name: "registration on an unannotated command", err: spec.Coded(2, errExitSentinel),
+			opts: []cli.Option{cli.WithExitCode(7, errExitSentinel)}, args: []string{"other"}, want: 7},
+		{name: "a typed registration cannot give 2", err: exitErr{code: 2},
+			opts: []cli.Option{byType}, args: []string{"do"}, want: cli.ExitError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newConfigEnv(t, "")
+			if got := e.run(t, exitsTwoApp(tt.err, tt.opts...), tt.args...); got.code != tt.want {
+				t.Errorf("exit code %d, want %d (stderr %q)", got.code, tt.want, got.stderr)
+			}
+		})
+	}
+}
+
+func TestAppExitsTwoAnnotationVersionAndConfigSucceed(t *testing.T) {
+	app := exitsTwoApp(spec.Coded(2, errors.New("boom")), cli.WithBuildInfo(versionInfo()),
+		cli.WithConfig(toolDefaults()))
+	for _, args := range [][]string{{"version"}, {"config", "path"}} {
+		e := newConfigEnv(t, "")
+		if got := e.run(t, app, args...); got.code != cli.ExitOK {
+			t.Errorf("%q: exit code %d, want %d (stderr %q)", args, got.code, cli.ExitOK, got.stderr)
+		}
+	}
+}
+
+func TestAppExitsTwoAnnotationConfigLoadFailureExitsOne(t *testing.T) {
+	e := newConfigEnv(t, "port: [1]\n")
+	app := exitsTwoApp(spec.Coded(2, errors.New("boom")), cli.WithConfig(toolDefaults()))
+	if got := e.run(t, app, "do"); got.code != cli.ExitError {
+		t.Errorf("exit code %d, want %d (stderr %q)", got.code, cli.ExitError, got.stderr)
+	}
+}
+
+func TestWithExitCodeTwoPanicsBesideAnExitsTwoCommand(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("New did not panic")
+		}
+	}()
+	exitsTwoApp(nil, cli.WithExitCode(cli.ExitUsage, errExitSentinel))
+}
+
+func TestExecuteArgsExitsTwoAnnotationInterrupted(t *testing.T) {
+	tests := []struct {
+		name string
+		err  func(ctx context.Context) error
+		want result
+	}{
+		{name: "coded 2 context canceled", err: func(ctx context.Context) error { return spec.Coded(2, ctx.Err()) },
+			want: result{code: cli.ExitInterrupted}},
+		{name: "coded 2 after an interrupt", err: func(context.Context) error { return spec.Coded(2, errors.New("boom")) },
+			want: result{code: cli.ExitUsage, stderr: "tool: boom\n"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := &spec.Command{
+				Name: "tool",
+				Commands: []*spec.Command{{
+					Name:        "do",
+					Annotations: exitsTwo(),
+					Run: func(ctx context.Context, _ *spec.Invocation) error {
+						<-ctx.Done()
+						return tt.err(ctx)
+					},
+				}},
+			}
+			var stderr bytes.Buffer
+			code := cli.ExecuteArgs(&spec.Env{Stderr: &stderr, Interrupts: interrupts(1)}, root, []string{"do"})
+			if got := (result{code: code, stderr: stderr.String()}); got != tt.want {
+				t.Errorf("got: %+v\nwant: %+v", got, tt.want)
+			}
+		})
 	}
 }

@@ -257,6 +257,36 @@ func TestCommandValidateRejects(t *testing.T) {
 			wantInErr: "default of type string for a int flag",
 		},
 		{
+			name: "untyped constant default on an int64 flag",
+			cmd: func() *spec.Command {
+				c := validTree()
+				c.Commands[1].Flags = []spec.Flag{spec.Int64Flag("size", "", spec.Default(5))}
+				return c
+			},
+			wantPath:  "tool status",
+			wantInErr: "default of type int for a int64 flag",
+		},
+		{
+			name: "untyped constant default on a duration flag",
+			cmd: func() *spec.Command {
+				c := validTree()
+				c.Commands[1].Flags = []spec.Flag{spec.DurationFlag("timeout", "", spec.Default(30))}
+				return c
+			},
+			wantPath:  "tool status",
+			wantInErr: "default of type int for a duration flag",
+		},
+		{
+			name: "string default on a string slice flag",
+			cmd: func() *spec.Command {
+				c := validTree()
+				c.Commands[1].Flags = []spec.Flag{spec.StringSliceFlag("files", "", spec.Default("a"))}
+				return c
+			},
+			wantPath:  "tool status",
+			wantInErr: "default of type string for a stringslice flag",
+		},
+		{
 			name: "flag name repeated in one command",
 			cmd: func() *spec.Command {
 				c := validTree()
@@ -554,7 +584,10 @@ func TestCommandValidateAcceptsCompletions(t *testing.T) {
 	tree := validTree()
 	tree.Commands[0].Flags = append(tree.Commands[0].Flags,
 		spec.StringFlag("config", "", spec.Complete(spec.CompleteFiles("yaml"))),
-		spec.IntFlag("port", "", spec.Complete(spec.CompleteFunc(complete))))
+		spec.IntFlag("port", "", spec.Complete(spec.CompleteFunc(complete))),
+		spec.DurationFlag("timeout", "", spec.Complete(spec.CompleteChoices("30s", "2m"))),
+		spec.StringSliceFlag("files", "", spec.Complete(spec.CompleteFiles("txt"))),
+		spec.Int64Flag("size", "", spec.Complete(spec.CompleteFunc(complete))))
 	tree.Commands[0].Commands[0].ArgCompletion = spec.CompleteChoices("origin", "upstream")
 	tree.Commands[1].ArgCompletion = spec.CompleteFunc(complete)
 	tree.Commands = append(tree.Commands,

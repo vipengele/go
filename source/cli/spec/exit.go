@@ -10,6 +10,10 @@ type CodedError struct {
 
 // Coded returns err carrying the exit code code. It returns nil when err is nil. The result
 // unwraps to err, so errors.Is and errors.As reach through it.
+//
+// go.vipengele.org/cli/core honours a code of 1 or 3 through 125. It reserves 2 for a command
+// line the tree does not accept and ignores a code of 2, except on a command annotated
+// [ExitsTwo], where the first CodedError errors.As finds in the error decides, 2 included.
 func Coded(code int, err error) error {
 	if err == nil {
 		return nil

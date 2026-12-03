@@ -95,12 +95,17 @@
 //	0        success, and --help ([ExitOK])
 //	1        a general error ([ExitError])
 //	2        a usage error: a command line the tree does not accept, or a [spec.UsageError]
-//	         a run function returns ([ExitUsage])
+//	         a run function returns ([ExitUsage]); also a [spec.Coded] of 2 on a command
+//	         annotated [spec.ExitsTwo]
 //	3-125    registrable: a tool gives them to its own errors
 //	130      interrupted ([ExitInterrupted])
 //
 // 0, 2 and 130 are reserved for the runs they describe, and no registration or [spec.Coded] can
-// give them to an error; a run function exits 2 by returning a [spec.UsageError]. 1 can also
+// give them to an error, with one exception: a command annotated [spec.ExitsTwo] exits 2 when its
+// run function or a pre-run hook returns an error whose first [spec.CodedError], as errors.As
+// finds it, has code 2. The annotation applies to the command that carries it, never to its
+// subcommands, and widens only rule 2 below: an error without that code exits as on any other
+// command. A run function exits 2 otherwise by returning a [spec.UsageError]. 1 can also
 // be given to an error by registration. 125 is the highest registrable code, because a shell
 // reports 126 and above for its own failures and a code above 255 does not survive the exit
 // status.
@@ -109,8 +114,8 @@
 //  1. 130, with nothing written, when the root context is cancelled and the error is
 //     [context.Canceled]. A run function that cancels or times out a context it derived itself
 //     while the root context is live is not interrupted;
-//  2. the code of a [spec.CodedError] the error carries, when it is 1 or 3 through 125; any other
-//     code is ignored;
+//  2. the code of the first [spec.CodedError] the error carries, when it is 1 or 3 through 125,
+//     or 2 on a command annotated [spec.ExitsTwo]; any other code is ignored;
 //  3. the code of the first match among the [WithExitCode] and [WithExitCodeAs] registrations, in
 //     the order the options were given, also for an error that is a join of several;
 //  4. 2 for a usage error, the command line's or a [spec.UsageError] the error carries;
@@ -133,5 +138,14 @@
 // A [PreRunHook] error, that of the configuration hook included, is mapped as a run function's
 // error is. A [PostRunHook] error after a run
 // that succeeded is opaque: it is written and exits 1, whatever it wraps. When the run function
-// fails, its error decides, whatever a post-run hook returns.
+// fails, its error decides, whatever a post-run hook returns, and the post-run hooks receive it as
+// the run function returned it.
+//
+// On a command annotated [spec.ExitsTwo], only an error of its run function or of a pre-run hook
+// reaches 2 through [spec.Coded]. Every other failure exits as it does on any command: a
+// configuration that fails to load and any pre-run hook error not wrapped in Coded(2, ...) exit 1,
+// an invalid command tree and a working directory [Execute] cannot determine exit 1, an interrupt
+// exits 130, since rule 1 outranks rule 2, and a panic propagates. A command that must exit 2
+// whenever it fails carries [spec.SkipConfig] as well and wraps everything it returns. The
+// package-level [Execute] and [ExecuteArgs] honour the annotation as an [App] does.
 package cli

@@ -2,7 +2,9 @@ package spec_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
+	"time"
 
 	"go.vipengele.org/cli/spec"
 )
@@ -42,6 +44,41 @@ func TestFlagMetadata(t *testing.T) {
 			wantInherited: true,
 		},
 		{
+			name:     "duration without options",
+			flag:     spec.DurationFlag("timeout", "how long"),
+			wantName: "timeout", wantUsage: "how long", wantKind: spec.DurationKind, wantDefault: time.Duration(0),
+		},
+		{
+			name:     "duration with default",
+			flag:     spec.DurationFlag("timeout", "how long", spec.Default(30*time.Second)),
+			wantName: "timeout", wantUsage: "how long", wantKind: spec.DurationKind, wantDefault: 30 * time.Second,
+		},
+		{
+			name:     "string slice without options",
+			flag:     spec.StringSliceFlag("files", "inputs"),
+			wantName: "files", wantUsage: "inputs", wantKind: spec.StringSliceKind, wantDefault: []string(nil),
+		},
+		{
+			name:     "string slice with default",
+			flag:     spec.StringSliceFlag("files", "inputs", spec.Default([]string{"a", "b"})),
+			wantName: "files", wantUsage: "inputs", wantKind: spec.StringSliceKind, wantDefault: []string{"a", "b"},
+		},
+		{
+			name:     "string slice with an empty default",
+			flag:     spec.StringSliceFlag("files", "inputs", spec.Default([]string{})),
+			wantName: "files", wantUsage: "inputs", wantKind: spec.StringSliceKind, wantDefault: []string(nil),
+		},
+		{
+			name:     "int64 without options",
+			flag:     spec.Int64Flag("size", "bytes"),
+			wantName: "size", wantUsage: "bytes", wantKind: spec.Int64Kind, wantDefault: int64(0),
+		},
+		{
+			name:     "int64 with default",
+			flag:     spec.Int64Flag("size", "bytes", spec.Default(int64(5))),
+			wantName: "size", wantUsage: "bytes", wantKind: spec.Int64Kind, wantDefault: int64(5),
+		},
+		{
 			name:     "nil option is ignored",
 			flag:     spec.IntFlag("count", "how many", nil),
 			wantName: "count", wantUsage: "how many", wantKind: spec.IntKind, wantDefault: 0,
@@ -62,7 +99,7 @@ func TestFlagMetadata(t *testing.T) {
 			if got := f.Kind(); got != tc.wantKind {
 				t.Errorf("Kind() = %v, want %v", got, tc.wantKind)
 			}
-			if got := f.DefaultValue(); got != tc.wantDefault {
+			if got := f.DefaultValue(); !reflect.DeepEqual(got, tc.wantDefault) {
 				t.Errorf("DefaultValue() = %#v, want %#v", got, tc.wantDefault)
 			}
 			if got := f.Inherited(); got != tc.wantInherited {
@@ -80,6 +117,10 @@ func TestFlagKindString(t *testing.T) {
 		{spec.BoolKind, "bool"},
 		{spec.StringKind, "string"},
 		{spec.IntKind, "int"},
+		{spec.DurationKind, "duration"},
+		{spec.StringSliceKind, "stringslice"},
+		{spec.Int64Kind, "int64"},
+		{spec.FlagKind(7), "FlagKind(7)"},
 		{spec.FlagKind(0), "FlagKind(0)"},
 	}
 	for _, tc := range tests {
@@ -156,6 +197,108 @@ func TestFlagGetWithoutDefaultIsZero(t *testing.T) {
 	if got := spec.IntFlag("i", "").Get(inv); got != 0 {
 		t.Errorf("int Get = %d, want 0", got)
 	}
+	if got := spec.DurationFlag("d", "").Get(inv); got != 0 {
+		t.Errorf("duration Get = %v, want 0", got)
+	}
+	if got := spec.StringSliceFlag("l", "").Get(inv); got != nil {
+		t.Errorf("string slice Get = %#v, want nil", got)
+	}
+	if got := spec.Int64Flag("n", "").Get(inv); got != 0 {
+		t.Errorf("int64 Get = %d, want 0", got)
+	}
+}
+
+func TestFlagGetReadsTheInvocationForEveryKind(t *testing.T) {
+	timeout := spec.DurationFlag("timeout", "", spec.Default(time.Second))
+	files := spec.StringSliceFlag("files", "", spec.Default([]string{"x"}))
+	size := spec.Int64Flag("size", "", spec.Default(int64(1)))
+
+	inv := spec.NewInvocation(nil, nil, map[string]any{
+		"timeout": 2 * time.Minute,
+		"files":   []string{"a", "b"},
+		"size":    int64(1 << 40),
+	})
+	if got := timeout.Get(inv); got != 2*time.Minute {
+		t.Errorf("timeout Get = %v, want 2m", got)
+	}
+	if got := files.Get(inv); !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Errorf("files Get = %#v, want [a b]", got)
+	}
+	if got := size.Get(inv); got != 1<<40 {
+		t.Errorf("size Get = %d, want %d", got, int64(1<<40))
+	}
+}
+
+func TestStringSliceFlagEmptyIsNil(t *testing.T) {
+	files := spec.StringSliceFlag("files", "")
+	tests := []struct {
+		name string
+		inv  *spec.Invocation
+	}{
+		{"nil invocation", nil},
+		{"unset", spec.NewInvocation(nil, nil, nil)},
+		{"set to an empty slice", spec.NewInvocation(nil, nil, map[string]any{"files": []string{}})},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := files.Get(tc.inv); got != nil {
+				t.Errorf("Get = %#v, want nil", got)
+			}
+		})
+	}
+}
+
+func TestStringSliceFlagDefaultIsNotAliased(t *testing.T) {
+	want := []string{"a", "b"}
+
+	t.Run("slice passed to Default", func(t *testing.T) {
+		in := []string{"a", "b"}
+		f := spec.StringSliceFlag("files", "", spec.Default(in))
+		in[0] = "changed"
+		if got := f.Default(); !reflect.DeepEqual(got, want) {
+			t.Errorf("Default() = %#v, want %#v", got, want)
+		}
+	})
+	t.Run("Get", func(t *testing.T) {
+		f := spec.StringSliceFlag("files", "", spec.Default([]string{"a", "b"}))
+		got := f.Get(nil)
+		got[0] = "changed"
+		_ = append(got[:1], "appended")
+		if got := f.Get(nil); !reflect.DeepEqual(got, want) {
+			t.Errorf("Get(nil) after an edit = %#v, want %#v", got, want)
+		}
+	})
+	t.Run("Default", func(t *testing.T) {
+		f := spec.StringSliceFlag("files", "", spec.Default([]string{"a", "b"}))
+		got := f.Default()
+		got[0] = "changed"
+		_ = append(got[:1], "appended")
+		if got := f.Default(); !reflect.DeepEqual(got, want) {
+			t.Errorf("Default() after an edit = %#v, want %#v", got, want)
+		}
+	})
+	t.Run("DefaultValue", func(t *testing.T) {
+		f := spec.StringSliceFlag("files", "", spec.Default([]string{"a", "b"}))
+		got, ok := f.DefaultValue().([]string)
+		if !ok {
+			t.Fatalf("DefaultValue() = %T, want []string", f.DefaultValue())
+		}
+		got[0] = "changed"
+		_ = append(got[:1], "appended")
+		if got := f.DefaultValue(); !reflect.DeepEqual(got, want) {
+			t.Errorf("DefaultValue() after an edit = %#v, want %#v", got, want)
+		}
+	})
+}
+
+func TestStringSliceFlagGetIsNotAliasedAcrossInvocations(t *testing.T) {
+	files := spec.StringSliceFlag("files", "")
+	inv := spec.NewInvocation(nil, nil, map[string]any{"files": []string{"a", "b"}})
+	got := files.Get(inv)
+	got[0] = "changed"
+	if got := files.Get(inv); !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Errorf("Get after an edit = %#v, want [a b]", got)
+	}
 }
 
 func TestFlagMistypedDefaultIsIgnored(t *testing.T) {
@@ -165,6 +308,21 @@ func TestFlagMistypedDefaultIsIgnored(t *testing.T) {
 	}
 	if got := f.Get(nil); got != "" {
 		t.Errorf("Get(nil) = %q, want empty", got)
+	}
+}
+
+func TestFlagUntypedConstantDefaultIsIgnored(t *testing.T) {
+	timeout := spec.DurationFlag("timeout", "", spec.Default(5))
+	if got := timeout.Get(nil); got != 0 {
+		t.Errorf("duration Get(nil) = %v, want 0", got)
+	}
+	size := spec.Int64Flag("size", "", spec.Default(5))
+	if got := size.Get(nil); got != 0 {
+		t.Errorf("int64 Get(nil) = %d, want 0", got)
+	}
+	files := spec.StringSliceFlag("files", "", spec.Default("a"))
+	if got := files.Get(nil); got != nil {
+		t.Errorf("string slice Get(nil) = %#v, want nil", got)
 	}
 }
 

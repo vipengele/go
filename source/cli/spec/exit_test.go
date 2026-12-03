@@ -1,6 +1,7 @@
 package spec_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -133,5 +134,49 @@ func TestReportedAndCodedCompose(t *testing.T) {
 				t.Errorf("Error() = %q, want %q", tc.err.Error(), errBase.Error())
 			}
 		})
+	}
+}
+
+// The code of an error is that of the first *CodedError errors.As finds, depth-first: the outer
+// of two nested codes, and the first of a join in its order.
+func TestFirstCodedErrorDecidesTheCode(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"code 2 is kept", spec.Coded(2, errBase), 2},
+		{"outer 2 over inner 4", spec.Coded(2, spec.Coded(4, errBase)), 2},
+		{"outer 4 over inner 2", spec.Coded(4, spec.Coded(2, errBase)), 4},
+		{"joined 2 before 4", errors.Join(spec.Coded(2, errBase), spec.Coded(4, errBase)), 2},
+		{"joined 4 before 2", errors.Join(spec.Coded(4, errBase), spec.Coded(2, errBase)), 4},
+		{"nested join before a later 2",
+			errors.Join(fmt.Errorf("a: %w", errors.Join(spec.Coded(4, errBase))), spec.Coded(2, errBase)), 4},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if code, ok := codeOf(t, tc.err); !ok || code != tc.want {
+				t.Errorf("code = %d, %v, want %d, true", code, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateAcceptsExitsTwoOnAnyCommand(t *testing.T) {
+	ann := map[string]string{spec.ExitsTwo: ""}
+	root := &spec.Command{
+		Name: "tool",
+		Commands: []*spec.Command{{
+			Name:        "group",
+			Annotations: ann,
+			Commands: []*spec.Command{{
+				Name:        "leaf",
+				Annotations: ann,
+				Run:         func(context.Context, *spec.Invocation) error { return nil },
+			}},
+		}},
+	}
+	if err := root.Validate(); err != nil {
+		t.Errorf("Validate() = %v, want nil", err)
 	}
 }

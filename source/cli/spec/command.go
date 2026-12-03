@@ -29,8 +29,9 @@ type Command struct {
 	// ArgCompletion is how a shell completes the command's positional arguments. The zero value
 	// is [NoCompletion]; a command whose Args accepts no argument takes none.
 	ArgCompletion Completion
-	// Flags are the flags the command declares, created by [BoolFlag], [StringFlag] and
-	// [IntFlag]. An inherited flag is also available to every descendant.
+	// Flags are the flags the command declares, created by [BoolFlag], [StringFlag], [IntFlag],
+	// [DurationFlag], [StringSliceFlag] and [Int64Flag]. An inherited flag is also available to
+	// every descendant.
 	Flags []Flag
 	// FlagGroups constrain which of the flags visible to the command may, or must, be set
 	// together on its command line, as [FlagGroup] describes. A group applies to this command
@@ -56,6 +57,24 @@ const SkipUpdateCheck = "vipengele.skip-update-check"
 // the empty string included, exempts it. An annotation applies to the command that carries it
 // alone, not to its subcommands.
 const SkipConfig = "vipengele.skip-config"
+
+// ExitsTwo is the annotation key that lets a command exit 2 by returning [Coded] with code 2. Any
+// value, the empty string included, opts it in. An annotation applies to the command that carries
+// it alone, not to its subcommands, and a command without a Run has no error of its own to give
+// the code to, so a tool annotates each command that needs it.
+//
+// go.vipengele.org/cli/core reserves 2 for a command line the tree does not accept, and on every
+// other command ignores a [CodedError] of code 2. On a command carrying the key, the error its run
+// function or a pre-run hook returns exits 2 when the first [*CodedError] errors.As finds in it,
+// depth-first, has code 2: Coded(2, Coded(4, err)) exits 2 and Coded(4, Coded(2, err)) exits 4.
+// That code ranks as any other [CodedError] does, ahead of every exit code a tool registers. Only
+// Coded(2, ...) exits 2 this way: a run error carrying no code exits 1, one carrying another code
+// keeps it, a usage error exits 2 on every command, and an error a post-run hook returns after the
+// run succeeds exits 1. Every other failure keeps its code: a configuration that fails to load
+// and any pre-run hook error not wrapped in Coded(2, ...) exit 1, an invalid command tree exits 1,
+// an interrupt exits 130, and a panic propagates. A command that must exit 2 whenever it fails
+// therefore also carries [SkipConfig] and wraps everything it returns in Coded(2, ...).
+const ExitsTwo = "vipengele.exits-2"
 
 // CommandError reports a problem with one command of a tree.
 type CommandError struct {

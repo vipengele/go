@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.vipengele.org/cli/core/internal/cobra"
 	"go.vipengele.org/cli/spec"
@@ -209,6 +210,82 @@ func TestRunFlagDefaults(t *testing.T) {
 		stdout, _, err := run(t, root, tt.args...)
 		if err != nil || stdout != tt.want {
 			t.Errorf("Run(%q): stdout %q, err %v; want %q", tt.args, stdout, err, tt.want)
+		}
+	}
+}
+
+func TestRunReadsDurationStringSliceAndInt64Flags(t *testing.T) {
+	poll := spec.DurationFlag("poll", "", spec.Default(5*time.Second))
+	files := spec.StringSliceFlag("files", "", spec.Default([]string{"x", "y"}))
+	appID := spec.Int64Flag("app-id", "", spec.Default(int64(1<<53+1)))
+	root := &spec.Command{
+		Name:  "tool",
+		Flags: []spec.Flag{poll, files, appID},
+		Run: func(_ context.Context, inv *spec.Invocation) error {
+			_, _ = fmt.Fprintf(inv.Env.Stdout, "%v %q %d %t %t %t\n", poll.Get(inv), files.Get(inv), appID.Get(inv),
+				poll.IsSet(inv), files.IsSet(inv), appID.IsSet(inv))
+			return nil
+		},
+	}
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"defaults", nil, "5s [\"x\" \"y\"] 9007199254740993 false false false\n"},
+		{"explicit values", []string{"--poll", "30s", "--files", "a,b", "--files", "c", "--app-id", "9007199254740993"},
+			"30s [\"a\" \"b\" \"c\"] 9007199254740993 true true true\n"},
+		{"quoted element keeps its comma", []string{"--files", `"a,b"`},
+			"5s [\"a,b\"] 9007199254740993 false true false\n"},
+		{"app id above 2^53", []string{"--app-id", "9007199254740995"},
+			"5s [\"x\" \"y\"] 9007199254740995 false false true\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, _, err := run(t, root, tt.args...)
+			if err != nil || stdout != tt.want {
+				t.Errorf("Run(%q): stdout %q, err %v; want %q", tt.args, stdout, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunStringSliceFlagUnsetIsNil(t *testing.T) {
+	files := spec.StringSliceFlag("files", "")
+	root := &spec.Command{
+		Name:  "tool",
+		Flags: []spec.Flag{files},
+		Run: func(_ context.Context, inv *spec.Invocation) error {
+			_, _ = fmt.Fprintln(inv.Env.Stdout, files.Get(inv) == nil, files.Get(spec.NewInvocation(inv.Env, nil, nil)) == nil)
+			return nil
+		},
+	}
+	stdout, _, err := run(t, root)
+	if err != nil || stdout != "true true\n" {
+		t.Errorf("Run: stdout %q, err %v; want %q", stdout, err, "true true\n")
+	}
+}
+
+func TestRunRejectsDurationStringSliceAndInt64ValuesAsUsageErrors(t *testing.T) {
+	root := &spec.Command{
+		Name: "tool",
+		Flags: []spec.Flag{
+			spec.DurationFlag("poll", ""),
+			spec.StringSliceFlag("files", ""),
+			spec.Int64Flag("app-id", ""),
+		},
+		Run: func(context.Context, *spec.Invocation) error { return nil },
+	}
+	for _, args := range [][]string{
+		{"--poll=soon"},
+		{"--app-id=x"},
+		{"--app-id=9223372036854775808"},
+		{"--files", `a"b`},
+	} {
+		_, _, err := run(t, root, args...)
+		var ue *cobra.UsageError
+		if !errors.As(err, &ue) {
+			t.Errorf("Run(%q) = %v, want a *cobra.UsageError", args, err)
 		}
 	}
 }
@@ -892,5 +969,109 @@ func TestRunCompletionListsTheCompletionCommandOnlyWhenSet(t *testing.T) {
 		if want := set; slices.Contains(got, "completion\tGenerate the autocompletion script for the specified shell") != want {
 			t.Errorf("Completion %v: complete c = %q, want completion listed %v", set, got, want)
 		}
+	}
+}
+
+func TestExitTwoErrorKeepsTextAndUnwraps(t *testing.T) {
+	cause := spec.Coded(2, errors.New("bad"))
+	err := &cobra.ExitTwoError{Err: cause}
+	if got := err.Error(); got != "bad" {
+		t.Errorf("Error() = %q, want %q", got, "bad")
+	}
+	if !errors.Is(err, cause) {
+		t.Errorf("errors.Is(%v, cause) = false", err)
+	}
+}
+
+// exitsTwoRoot returns a tree whose command "remote add" returns runErr, the leaf carrying
+// spec.ExitsTwo when leaf is set and its parent "remote", which has no Run, when parent is.
+func exitsTwoRoot(leaf, parent bool, runErr error) *spec.Command {
+	ann := func(on bool) map[string]string {
+		if on {
+			return map[string]string{spec.ExitsTwo: ""}
+		}
+		return nil
+	}
+	return &spec.Command{
+		Name: "tool",
+		Commands: []*spec.Command{{
+			Name:        "remote",
+			Annotations: ann(parent),
+			Commands: []*spec.Command{{
+				Name:        "add",
+				Annotations: ann(leaf),
+				Run:         func(context.Context, *spec.Invocation) error { return runErr },
+			}},
+		}},
+	}
+}
+
+func TestRunMarksAnExitsTwoCommandsCodeTwo(t *testing.T) {
+	boom := errors.New("boom")
+	two, four := spec.Coded(2, boom), spec.Coded(4, boom)
+	tests := []struct {
+		name     string
+		leaf     bool
+		parent   bool
+		runErr   error
+		preErr   error
+		postErr  error
+		wantMark bool
+	}{
+		{name: "run code 2", leaf: true, runErr: two, wantMark: true},
+		{name: "run code 2 wrapped", leaf: true, runErr: fmt.Errorf("do: %w", spec.Reported(two)), wantMark: true},
+		{name: "pre-run code 2", leaf: true, preErr: two, wantMark: true},
+		{name: "run code 2 with a failing post-run", leaf: true, runErr: two, postErr: boom, wantMark: true},
+		{name: "outer 2 over inner 4", leaf: true, runErr: spec.Coded(2, four), wantMark: true},
+		{name: "outer 4 over inner 2", leaf: true, runErr: spec.Coded(4, two)},
+		{name: "joined 2 first", leaf: true, runErr: errors.Join(two, four), wantMark: true},
+		{name: "joined 4 first", leaf: true, runErr: errors.Join(four, two)},
+		{name: "run code 4", leaf: true, runErr: four},
+		{name: "plain run error", leaf: true, runErr: boom},
+		{name: "success", leaf: true},
+		{name: "post-run code 2 after a success", leaf: true, postErr: two},
+		{name: "unannotated run code 2", runErr: two},
+		{name: "unannotated pre-run code 2", preErr: two},
+		{name: "annotated parent only", parent: true, runErr: two},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var seen []error
+			cfg := cobra.Config{
+				PreRun: []func(context.Context, *spec.Invocation, spec.CommandInfo) (context.Context, error){
+					func(ctx context.Context, _ *spec.Invocation, _ spec.CommandInfo) (context.Context, error) {
+						return ctx, tt.preErr
+					},
+				},
+				PostRun: []func(context.Context, *spec.Invocation, spec.CommandInfo, error) error{
+					func(_ context.Context, _ *spec.Invocation, _ spec.CommandInfo, runErr error) error {
+						seen = append(seen, runErr)
+						return tt.postErr
+					},
+				},
+			}
+			env := (&spec.Env{}).Resolved()
+			err := cobra.Run(context.Background(), env, exitsTwoRoot(tt.leaf, tt.parent, tt.runErr),
+				[]string{"remote", "add"}, cfg)
+			var mark *cobra.ExitTwoError
+			if got := errors.As(err, &mark); got != tt.wantMark {
+				t.Fatalf("Run = %#v, marked %t, want %t", err, got, tt.wantMark)
+			}
+			want := tt.runErr
+			if tt.preErr != nil {
+				want = tt.preErr
+			}
+			if tt.wantMark && mark.Err != want {
+				t.Errorf("mark holds %v, want %v", mark.Err, want)
+			}
+			if !tt.wantMark && tt.postErr == nil && err != want {
+				t.Errorf("Run = %#v, want %#v unchanged", err, want)
+			}
+			for _, s := range seen {
+				if s != tt.runErr {
+					t.Errorf("post-run received %#v, want %#v", s, tt.runErr)
+				}
+			}
+		})
 	}
 }
