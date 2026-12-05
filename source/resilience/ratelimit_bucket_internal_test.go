@@ -162,3 +162,19 @@ func TestBucketCostIsExactForLargeProducts(t *testing.T) {
 		t.Errorf("cost = %v, want %v", got, want)
 	}
 }
+
+func TestBucketCostSaturatesExactlyAtTheLargestDuration(t *testing.T) {
+	t.Parallel()
+
+	b := newBucket(clocktest.New(bucketStart()), 1, 1<<62, 0)
+
+	if got := b.cost(1); got != 1<<62 {
+		t.Errorf("cost(1) = %v, want %v", got, time.Duration(1<<62))
+	}
+	if got := b.cost(2); got != saturated {
+		t.Errorf("cost(2) = %v, want the largest Duration", got)
+	}
+	if got := b.cost(4); got != saturated {
+		t.Errorf("cost(4) = %v, want the largest Duration", got)
+	}
+}

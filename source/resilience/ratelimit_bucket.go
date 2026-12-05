@@ -2,7 +2,7 @@ package resilience
 
 import (
 	"math"
-	"math/bits"
+	"math/big"
 	"sync"
 	"time"
 
@@ -36,9 +36,9 @@ const (
 // durations are saturating, so no combination of settings overflows.
 type bucket struct {
 	clock    clock.Clock
-	permits  uint64        // permits per period
+	permits  *big.Int      // permits per period
 	capacity int64         // permits the bucket holds when full
-	period   time.Duration // the refresh period
+	period   *big.Int      // the refresh period in nanoseconds
 	limit    time.Duration // the debt of a full bucket, the cost of capacity permits
 
 	mu          sync.Mutex
@@ -50,9 +50,9 @@ type bucket struct {
 func newBucket(c clock.Clock, permits int, period time.Duration, burst int) *bucket {
 	b := &bucket{
 		clock:    c,
-		permits:  uint64(permits),
+		permits:  big.NewInt(int64(permits)),
 		capacity: int64(permits) + int64(burst),
-		period:   period,
+		period:   big.NewInt(int64(period)),
 	}
 	b.limit = b.cost(b.capacity)
 	return b
@@ -62,15 +62,13 @@ func newBucket(c clock.Clock, permits int, period time.Duration, burst int) *buc
 // the largest Duration. Rounding down means a bucket of permits per period always admits permits
 // calls of one permit in a period.
 func (b *bucket) cost(n int64) time.Duration {
-	hi, lo := bits.Mul64(uint64(n), uint64(b.period))
-	if hi >= b.permits {
+	q := big.NewInt(n)
+	q.Mul(q, b.period)
+	q.Quo(q, b.permits)
+	if !q.IsInt64() {
 		return saturated
 	}
-	q, _ := bits.Div64(hi, lo, b.permits)
-	if q > math.MaxInt64 {
-		return saturated
-	}
-	return time.Duration(q)
+	return time.Duration(q.Int64())
 }
 
 // reserve takes n permits. It returns tooLarge when n exceeds the capacity, with nothing taken and
@@ -87,15 +85,9 @@ func (b *bucket) reserve(n int, maxWait time.Duration) (time.Duration, reserveOu
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
-	debt := b.theoretical.Sub(now)
-	if debt < 0 {
-		debt = 0
-	}
+	debt := max(b.theoretical.Sub(now), 0)
 	total := addSaturating(debt, cost)
-	var wait time.Duration
-	if total > b.limit {
-		wait = total - b.limit
-	}
+	wait := max(total-b.limit, 0)
 	if wait > maxWait {
 		return wait, tooLong
 	}
@@ -112,17 +104,10 @@ func (b *bucket) release(n int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
-	debt := b.theoretical.Sub(now) - cost
-	if debt < 0 {
-		debt = 0
-	}
-	b.theoretical = now.Add(debt)
+	b.theoretical = now.Add(max(b.theoretical.Sub(now)-cost, 0))
 }
 
 // addSaturating returns a+b for non-negative a and b, saturating at the largest Duration.
 func addSaturating(a, b time.Duration) time.Duration {
-	if a > saturated-b {
-		return saturated
-	}
-	return a + b
+	return min(a, saturated-b) + b
 }
