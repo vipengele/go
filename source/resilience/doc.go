@@ -47,6 +47,19 @@
 // the wait runs out with one for ReasonBulkheadWait. A queued caller whose context ends leaves
 // the queue. Available reports the free places.
 //
+// # Composition and the policy set
+//
+// Compose returns one Policy from several, the first outermost, named after its members joined with
+// ">". A PolicySet creates policies by kind and name and holds them. Get returns the policy of the
+// kind a Config type names under a name, creating it on first use; its configuration is layered:
+// the built-in defaults of the project, then WithKindDefaults, then WithNameConfig, then the
+// override given to the Get that creates it, each a modifier of a configuration struct, so a zero
+// a layer sets replaces a value below it. An override for a policy that exists is a *ConfigError.
+// Pipeline composes the kinds configured under a name, or already created, in the fixed order
+// retry, circuit breaker, rate limiter, timeout, bulkhead, and Kinds reports them. A set
+// forwards the events of every policy it created to its own listeners, and a policy created for a
+// name and kind is named "<name>/<kind>". There is no process-wide set.
+//
 // # Options and events
 //
 // Every policy constructor takes the shared ...Option, resolved by NewOptions: WithClock sets the

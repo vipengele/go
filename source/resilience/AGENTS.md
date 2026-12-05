@@ -45,3 +45,12 @@ go mod tidy
   channel is buffered and written only by whoever removes the waiter from the queue, under the
   lock. Listeners run after the lock is released. A queued caller whose context ends leaves the
   queue; a place granted in the same instant is given back.
+- `Compose` runs members first-outermost and is named `a>b>c`; one member is returned as is.
+  `PolicySet` (`policyset.go`) layers built-in defaults (`builtinDefaults()`, a function, never a
+  package variable), kind modifiers, name modifiers and the creation override (`config.go`). A
+  modifier is type-erased to `func(any)` and the kind comes from `kindOf[C]()`. `Get[C]` is a
+  package function (methods cannot be generic): it creates once per (kind, name) under a mutex and
+  names the policy `<name>/<kind>`; an override for an existing one is a `*ConfigError` with Option
+  `override`. `Pipeline` members are the kinds with name configuration (a nil modifier counts) or
+  already created, never the kind defaults alone. `NewPolicySet` builds and discards every
+  resolution it can know, so `Get` and `Pipeline` of configured names cannot fail on validation.
