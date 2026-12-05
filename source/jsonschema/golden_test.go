@@ -42,10 +42,10 @@ func TestGolden(t *testing.T) {
 			}
 			want, err := os.ReadFile(file)
 			if err != nil {
-				t.Fatalf("%v; run go test -update to write it", err)
+				t.Fatalf("%v; run JSONSCHEMA_UPDATE=1 go test to write it", err)
 			}
 			if !bytes.Equal(got, want) {
-				t.Fatalf("%s is stale; run go test -update\n got:\n%s\nwant:\n%s", file, got, want)
+				t.Fatalf("%s is stale; run JSONSCHEMA_UPDATE=1 go test\n got:\n%s\nwant:\n%s", file, got, want)
 			}
 		})
 	}
