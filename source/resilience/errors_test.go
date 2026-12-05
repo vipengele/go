@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"go.vipengele.org/resilience"
 )
@@ -91,5 +92,33 @@ func TestErrorMessagesNameThePolicy(t *testing.T) {
 	if got, want := resilience.NewConfigError("db", "WithClock", "clock is nil").Error(),
 		"resilience: db: invalid option WithClock: clock is nil"; got != want {
 		t.Errorf("config error message = %q, want %q", got, want)
+	}
+}
+
+func TestRefusalMessageAppendsOnlyNonZeroDetail(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		retryAfter time.Duration
+		permits    int
+		want       string
+	}{
+		{"none", 0, 0, "resilience: db refused the call: circuit open"},
+		{"retry after", 3 * time.Second, 0, "resilience: db refused the call: circuit open, retry after 3s"},
+		{"permits", 0, 5, "resilience: db refused the call: circuit open (5 permits)"},
+		{"both", time.Minute, 2, "resilience: db refused the call: circuit open, retry after 1m0s (2 permits)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := resilience.NewRefusal("db", resilience.ReasonCircuitOpen)
+			err.RetryAfter = tt.retryAfter
+			err.Permits = tt.permits
+			if got := err.Error(); got != tt.want {
+				t.Errorf("Error() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

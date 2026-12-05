@@ -16,6 +16,7 @@ func TestEventKindsAreDistinct(t *testing.T) {
 		resilience.EventTimeout,
 		resilience.EventRetry,
 		resilience.EventRetryExhausted,
+		resilience.EventCircuitState,
 	}
 	seen := make(map[resilience.EventKind]bool, len(kinds))
 	for _, k := range kinds {
