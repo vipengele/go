@@ -21,3 +21,10 @@ go mod tidy
   module, nothing else. Every dependent inherits what is added here.
 - `commons` is required with a directory `replace` while the two are developed together
   (`agentic/rules/a-sibling-is-developed-by-a-directory-replace.md`).
+- `NewRetry` never retries a success or a `*RefusalError` whose reason is not `ReasonTimeout`; the
+  predicate, the delay hook and the call overrides (`WithRetryPredicate`, `WithRetryDelay`, an
+  unexported context key, ADR-0045) only run for a failed attempt that is retryable. To tell a
+  timeout from a cancel use the `*RefusalError`, never `ctx.Err()`: under `clocktest.Manual` a
+  timeout cancels with `Canceled`.
+- Tests of a wait use `clocktest.Manual`: wait for `Pending()` before `Advance`, and never sleep.
+  A `Listener` may run from several goroutines, so a test's recorder takes a lock.
