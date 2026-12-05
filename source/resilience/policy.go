@@ -14,10 +14,11 @@ type Policy interface {
 	// emits.
 	Name() string
 
-	// Do calls op zero or more times under the policy and returns the outcome. When op runs and
-	// its error is the outcome, Do returns that error unchanged. When the policy refuses the call,
-	// before op runs or while it runs, Do returns a *RefusalError. Do passes op a context derived
-	// from ctx.
+	// Do calls op zero or more times under the policy and returns the outcome. It returns one of
+	// three things: nil, or the error of op unchanged when that error is the outcome; a
+	// *RefusalError, when the policy refuses the call before op runs or while it runs; or the
+	// error of ctx, when the caller's context ends and the policy stops on that account. Do passes
+	// op a context derived from ctx.
 	Do(ctx context.Context, op func(context.Context) error) error
 }
 

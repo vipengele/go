@@ -9,9 +9,11 @@
 // another's operation, which is how policies compose. Execute runs an operation that returns a
 // value through a Policy and hands the value back with Do's error.
 //
-// Do returns one of two kinds of error. The operation's own error passes through unchanged. When
+// Do returns one of three kinds of error. The operation's own error passes through unchanged. When
 // the policy itself stops the call, before the operation runs or while it runs, Do returns a
-// *RefusalError naming the policy and a Reason. A constructor that rejects an option returns a
+// *RefusalError naming the policy and a Reason. When the caller's context ends and the policy
+// stops on that account, for example a retry policy waiting out a delay, Do returns the error of
+// that context. A constructor that rejects an option returns a
 // *ConfigError naming the policy and the option, and never panics. Callers tell them apart with
 // errors.As, never by message. A refusal for ReasonTimeout also matches context.DeadlineExceeded
 // under errors.Is.
