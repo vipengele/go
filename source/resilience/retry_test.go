@@ -365,6 +365,7 @@ func TestRetryNeverRetriesAnotherRefusal(t *testing.T) {
 
 	reasons := []resilience.Reason{
 		resilience.ReasonCircuitOpen, resilience.ReasonRateLimit, resilience.ReasonBulkheadFull,
+		resilience.ReasonBulkheadWait,
 		resilience.Reason("custom"),
 	}
 	for _, reason := range reasons {

@@ -39,3 +39,9 @@ go mod tidy
   goroutine, and every duration saturates. A call that waits reserves first, so later callers queue
   behind it; a cancelled wait releases its permits, and callers already queued keep their waits.
   A refusal takes nothing. `n` above the capacity is refused with a `RetryAfter` of zero.
+- `NewBulkhead` returns the concrete `*Bulkhead` for `Available`. One mutex guards the places and
+  the FIFO queue; a place released with a waiter queued is handed to it without freeing it. Each
+  waiter owns one `AfterFunc` on the clock (so `Pending()` is the queue length), and its signal
+  channel is buffered and written only by whoever removes the waiter from the queue, under the
+  lock. Listeners run after the lock is released. A queued caller whose context ends leaves the
+  queue; a place granted in the same instant is given back.
