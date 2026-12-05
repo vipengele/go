@@ -498,6 +498,18 @@ _Avoid_: middleware (a **Filter** wraps one request of the HTTP client), decorat
 (both name how a behaviour is attached, not the behaviour), strategy (a Policy is the behaviour
 itself, with a name and events)
 
+**Contract schema**:
+The JSON Schema generated from the Go types a consumer writes as JSON, committed by the consumer and
+published as a versioned contract that readers generate their own types from. The `jsonschema`
+project produces it, and a consumer's test fails when the committed file differs from what the types
+generate (ADR-0044).
+_Avoid_: Schema (the integer first key of an **Envelope**), type definition, API spec
+
+**Enum source**:
+The method a named string type implements to return its allowed values, which every field of that type
+inherits into its **Contract schema**. It is the only place the values are declared (ADR-0044).
+_Avoid_: enum tag, value list
+
 ## HTTP client vocabulary
 
 These name what the `httpclient` project builds: a fluent client that sends a request through a
