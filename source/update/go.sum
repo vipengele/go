@@ -1,3 +1,5 @@
+go.vipengele.org/cli/spec v0.3.1 h1:tF8rNb5QRl6jyNpl/erJO90wCZNrSmdJCp68+TA/H3o=
+go.vipengele.org/cli/spec v0.3.1/go.mod h1:klhkMt2H7su9BQ6PLGqrOGF8D5EnXjDe3gmMH42GaVM=
 go.vipengele.org/cli/state v0.1.0 h1:Wwu77MuYidMkgyCWjI02LKnJNIoXA0SeLvr0X3kUtKM=
 go.vipengele.org/cli/state v0.1.0/go.mod h1:6HKM+rnHhHUSNkeNkFF/bPhUGZzH7tclZDklZN30GhU=
 go.vipengele.org/commons v0.1.0 h1:pe717TcRPQb9yfg+tbsCF+W9QtaVId/tqJIDXS5dyPw=
