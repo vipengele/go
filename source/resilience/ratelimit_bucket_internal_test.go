@@ -1,0 +1,153 @@
+package resilience
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"go.vipengele.org/commons/clock/clocktest"
+)
+
+var bucketStart = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func assertReserve(t *testing.T, b *bucket, n int, maxWait, wantWait time.Duration, want reserveOutcome) {
+	t.Helper()
+
+	wait, got := b.reserve(n, maxWait)
+	if got != want || wait != wantWait {
+		t.Errorf("reserve(%d, %v) = (%v, %v), want (%v, %v)", n, maxWait, wait, got, wantWait, want)
+	}
+}
+
+func TestBucketStartsFullAndRefillsContinuously(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(bucketStart)
+	b := newBucket(clk, 10, time.Second, 0)
+
+	for range 10 {
+		assertReserve(t, b, 1, 0, 0, reserved)
+	}
+	assertReserve(t, b, 1, 0, 100*time.Millisecond, tooLong)
+
+	clk.Advance(100 * time.Millisecond)
+	assertReserve(t, b, 1, 0, 0, reserved)
+	assertReserve(t, b, 1, 0, 100*time.Millisecond, tooLong)
+}
+
+func TestBucketNeverHoldsMoreThanItsCapacity(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(bucketStart)
+	b := newBucket(clk, 2, time.Second, 1)
+
+	clk.Advance(time.Hour)
+	for range 3 {
+		assertReserve(t, b, 1, 0, 0, reserved)
+	}
+	assertReserve(t, b, 1, 0, 500*time.Millisecond, tooLong)
+}
+
+func TestBucketBurstAddsToTheCapacity(t *testing.T) {
+	t.Parallel()
+
+	b := newBucket(clocktest.New(bucketStart), 1, time.Second, 4)
+
+	assertReserve(t, b, 5, 0, 0, reserved)
+	assertReserve(t, b, 1, 0, time.Second, tooLong)
+}
+
+func TestBucketReservationQueuesLaterCallersBehindIt(t *testing.T) {
+	t.Parallel()
+
+	b := newBucket(clocktest.New(bucketStart), 1, time.Second, 0)
+
+	assertReserve(t, b, 1, time.Minute, 0, reserved)
+	assertReserve(t, b, 1, time.Minute, time.Second, reserved)
+	assertReserve(t, b, 1, time.Minute, 2*time.Second, reserved)
+	assertReserve(t, b, 1, time.Second, 3*time.Second, tooLong)
+}
+
+func TestBucketRefusalTakesNothing(t *testing.T) {
+	t.Parallel()
+
+	b := newBucket(clocktest.New(bucketStart), 1, time.Second, 0)
+
+	assertReserve(t, b, 1, 0, 0, reserved)
+	assertReserve(t, b, 1, 0, time.Second, tooLong)
+	assertReserve(t, b, 1, 0, time.Second, tooLong)
+}
+
+func TestBucketRefusesMoreThanTheCapacity(t *testing.T) {
+	t.Parallel()
+
+	b := newBucket(clocktest.New(bucketStart), 2, time.Second, 1)
+
+	assertReserve(t, b, 4, time.Hour, 0, tooLarge)
+	assertReserve(t, b, 3, 0, 0, reserved)
+}
+
+func TestBucketReleaseGivesPermitsBack(t *testing.T) {
+	t.Parallel()
+
+	b := newBucket(clocktest.New(bucketStart), 1, time.Second, 0)
+
+	assertReserve(t, b, 1, 0, 0, reserved)
+	assertReserve(t, b, 1, time.Minute, time.Second, reserved)
+	b.release(1)
+	assertReserve(t, b, 1, time.Minute, time.Second, reserved)
+}
+
+func TestBucketReleaseNeverExceedsTheCapacity(t *testing.T) {
+	t.Parallel()
+
+	b := newBucket(clocktest.New(bucketStart), 1, time.Second, 0)
+
+	assertReserve(t, b, 1, 0, 0, reserved)
+	b.release(1)
+	b.release(1)
+	assertReserve(t, b, 1, 0, 0, reserved)
+	assertReserve(t, b, 1, 0, time.Second, tooLong)
+}
+
+func TestBucketAdmitsItsPermitsWhenThePeriodDoesNotDivide(t *testing.T) {
+	t.Parallel()
+
+	b := newBucket(clocktest.New(bucketStart), 3, time.Second, 0)
+
+	for range 3 {
+		assertReserve(t, b, 1, 0, 0, reserved)
+	}
+}
+
+func TestBucketArithmeticSaturates(t *testing.T) {
+	t.Parallel()
+
+	b := newBucket(clocktest.New(bucketStart), 1, time.Duration(math.MaxInt64), math.MaxInt32)
+
+	if got := b.cost(math.MaxInt64); got != time.Duration(math.MaxInt64) {
+		t.Errorf("cost = %v, want the largest Duration", got)
+	}
+	for range 3 {
+		if wait, _ := b.reserve(math.MaxInt32, time.Duration(math.MaxInt64)); wait < 0 {
+			t.Errorf("reserve wait = %v, want it not negative", wait)
+		}
+	}
+	b.release(math.MaxInt32)
+}
+
+func TestBucketCostIsExactForLargeProducts(t *testing.T) {
+	t.Parallel()
+
+	b := newBucket(clocktest.New(bucketStart), math.MaxInt32, 1<<40, 0)
+
+	// n*period is above 2^64 / 2^32 only through the 128-bit product; a 64-bit product wraps.
+	got := b.cost(1 << 30)
+	want := time.Duration((1 << 30) * (1 << 40) / math.MaxInt32)
+	if want <= 0 {
+		t.Fatal("test arithmetic overflowed")
+	}
+	if got != want {
+		t.Errorf("cost = %v, want %v", got, want)
+	}
+}
