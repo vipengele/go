@@ -21,8 +21,10 @@ go mod tidy
 - `depguard` in `.golangci.yml` allows the standard library and this module, nothing else. The
   conformance validator is a test file, since a validator library is not allowed.
 - `gochecknoglobals` rejects any package-level `var`, test files included: tables are functions or
-  constants, and the `-update` flag is registered inside `TestMain`.
-- `testdata/*.schema.json` are golden files; `go test -update` rewrites them.
+  constants, and the golden switch is the environment variable `JSONSCHEMA_UPDATE`, read by `updating()`.
+- `testdata/*.schema.json` are golden files; `JSONSCHEMA_UPDATE=1 go test ./...` rewrites them. The
+  `schematest` subpackage (golden assertions for a consumer's tests) reads the same variable;
+  `golden_test.go` cannot use it, since `schematest` imports this package, so it keeps its own code.
 - A type with a marshaler needs `Schemer` and a string type with an Enum source needs no marshaler;
   `known.go` holds the table of the four standard-library types, matched by exact type, as a
   function since a table variable would be a global.
