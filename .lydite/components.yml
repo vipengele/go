@@ -64,6 +64,10 @@ components:
     dir: source/resilience
     runner: go-test
     args: ["-race", "./..."]
+  - name: jsonschema
+    dir: source/jsonschema
+    runner: go-test
+    args: ["-race", "./..."]
   - name: examples-greet
     dir: source/examples/greet
     runner: go-test
