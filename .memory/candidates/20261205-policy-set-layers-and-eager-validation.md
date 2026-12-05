@@ -1,6 +1,9 @@
 ---
 about: "resilience policy set: Get[C] is a package function, name-layer validation is eager so Pipeline cannot fail on configuration"
-saw: "source/resilience/policyset.go at 66a8263"
+saw:
+  - source/resilience/policyset.go
+  - source/resilience/config.go
+  - source/resilience/circuit.go
 ---
 
 - `Get[C Config]` is a package function because methods cannot be generic
