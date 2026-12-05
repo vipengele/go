@@ -178,3 +178,30 @@ func ExampleNewRateLimiter() {
 	// <nil> <nil>
 	// search rate limit 1 true
 }
+
+// A bulkhead limits how many operations run at once and refuses a call that finds no place and no
+// room in its queue.
+func ExampleNewBulkhead() {
+	bh, err := resilience.NewBulkhead("export", resilience.BulkheadConfig{MaxConcurrent: 1})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	err = bh.Do(context.Background(), func(ctx context.Context) error {
+		fmt.Println("free places inside:", bh.Available())
+
+		// A second call while the place is held finds no queue and is refused.
+		inner := bh.Do(ctx, func(context.Context) error { return nil })
+		var re *resilience.RefusalError
+		if errors.As(inner, &re) {
+			fmt.Println(re.Policy, re.Reason)
+		}
+		return nil
+	})
+	fmt.Println(err, bh.Available())
+	// Output:
+	// free places inside: 0
+	// export bulkhead full
+	// <nil> 1
+}

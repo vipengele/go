@@ -38,6 +38,15 @@
 // whose context ends while it waits gives its reserved permits back. The limiter is a token bucket
 // computed lazily from the clock, so it owns no timer and no goroutine.
 //
+// # The bulkhead
+//
+// NewBulkhead returns a *Bulkhead, a Policy that limits how many operations run at once. A call
+// takes a place and holds it until the operation returns, also when it fails or panics. When no
+// place is free the call waits in a bounded queue, first in first out, for up to a maximum time;
+// with no room in the queue it is refused with a *RefusalError for ReasonBulkheadFull, and when
+// the wait runs out with one for ReasonBulkheadWait. A queued caller whose context ends leaves
+// the queue. Available reports the free places.
+//
 // # Options and events
 //
 // Every policy constructor takes the shared ...Option, resolved by NewOptions: WithClock sets the
