@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/collisionRoot",
+  "$defs": {
+    "Item": {
+      "type": "object",
+      "properties": {
+        "ID": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ID"
+      ]
+    },
+    "alpha.Thing": {
+      "type": "object",
+      "properties": {
+        "A": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "A"
+      ]
+    },
+    "beta.Thing": {
+      "type": "object",
+      "properties": {
+        "B": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "B"
+      ]
+    },
+    "collisionRoot": {
+      "type": "object",
+      "properties": {
+        "A": {
+          "$ref": "#/$defs/alpha.Thing"
+        },
+        "B": {
+          "$ref": "#/$defs/beta.Thing"
+        },
+        "C": {
+          "$ref": "#/$defs/Item"
+        }
+      },
+      "required": [
+        "A",
+        "B",
+        "C"
+      ]
+    }
+  }
+}

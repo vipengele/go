@@ -15,4 +15,5 @@ use ./source/config
 use ./source/cli/state
 use ./source/filelock
 use ./source/resilience
+use ./source/jsonschema
 use ./source/examples/greet

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/embeddedPtrOwner",
+  "$defs": {
+    "embeddedPtrOwner": {
+      "type": "object",
+      "properties": {
+        "ID": {
+          "type": "integer"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "Own": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "Own"
+      ]
+    }
+  }
+}

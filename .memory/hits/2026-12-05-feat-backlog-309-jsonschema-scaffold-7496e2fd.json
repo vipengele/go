@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "notes": {
+    "changed-projects-select-all-regex": {
+      "count": 1,
+      "first": "2026-12-05T06:23:53.192743Z",
+      "last": "2026-12-05T06:23:53.192743Z"
+    },
+    "dependabot-gomod-entry-per-project": {
+      "count": 1,
+      "first": "2026-12-05T06:23:53.184734Z",
+      "last": "2026-12-05T06:23:53.184734Z"
+    }
+  }
+}
