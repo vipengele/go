@@ -229,7 +229,8 @@ func (b *CircuitBreaker) Do(ctx context.Context, op func(context.Context) error)
 	started := clk.Now()
 	b.mu.Lock()
 	events := b.advance(started)
-	generation, refusal := b.admit(started)
+	refusal := b.admit(started)
+	generation := b.generation
 	if refusal != nil {
 		b.rejected++
 		events = append(events, Event{
@@ -280,23 +281,23 @@ const (
 	outcomeIgnored
 )
 
-// admit decides, under the lock and after advance, whether a call may run. It returns the
-// generation the call is admitted in, or the refusal when it may not.
-func (b *CircuitBreaker) admit(now time.Time) (uint64, *RefusalError) {
+// admit decides, under the lock and after advance, whether a call may run. It returns the refusal
+// when it may not, and otherwise takes a trial slot when the breaker is half-open.
+func (b *CircuitBreaker) admit(now time.Time) *RefusalError {
+	refusal := NewRefusal(b.name, ReasonCircuitOpen)
 	switch b.state {
 	case StateOpen:
-		refusal := NewRefusal(b.name, ReasonCircuitOpen)
 		refusal.RetryAfter = b.openedAt.Add(b.cfg.OpenFor).Sub(now)
-		return 0, refusal
+		return refusal
 	case StateForcedOpen:
-		return 0, NewRefusal(b.name, ReasonCircuitOpen)
+		return refusal
 	case StateHalfOpen:
 		if b.inFlight+b.succeeded >= b.cfg.HalfOpenCalls {
-			return 0, NewRefusal(b.name, ReasonCircuitOpen)
+			return refusal
 		}
 		b.inFlight++
 	}
-	return b.generation, nil
+	return nil
 }
 
 // record applies the outcome of a call admitted in generation, and emits the events it causes. An

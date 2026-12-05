@@ -52,8 +52,8 @@ func (w *countWindow) record(failure bool) {
 
 func (w *countWindow) counts() (int, int) { return w.calls, w.failures }
 
+// reset leaves the old outcomes in the ring: a slot is written before the window counts it again.
 func (w *countWindow) reset() {
-	clear(w.outcomes)
 	w.next, w.calls, w.failures = 0, 0, 0
 }
 
@@ -100,7 +100,7 @@ func (w *timeWindow) record(failure bool) {
 func (w *timeWindow) counts() (calls, failures int) {
 	idx := w.index()
 	for _, b := range w.buckets {
-		if b.calls > 0 && idx-b.index < timeBuckets {
+		if idx-b.index < timeBuckets {
 			calls += b.calls
 			failures += b.failures
 		}

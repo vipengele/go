@@ -792,3 +792,76 @@ func TestCircuitBreakerResetAndForceOpenEmitOneEventFromAnOpenBreakerPastItsTime
 		})
 	}
 }
+
+func TestCircuitBreakerEmptySnapshotHasAZeroFailureRate(t *testing.T) {
+	t.Parallel()
+
+	f := newCircuit(t)
+	if s := f.cb.Snapshot(); s.FailureRate != 0 {
+		t.Errorf("FailureRate = %v, want 0", s.FailureRate)
+	}
+}
+
+func TestCircuitBreakerCountsFinishedTrialsAgainstTheirSlots(t *testing.T) {
+	t.Parallel()
+
+	f := newCircuit(t) // two trial slots
+	f.open()
+	f.clock.Advance(time.Minute)
+
+	if err := f.succeed(); err != nil {
+		t.Fatalf("first trial: err = %v, want nil", err)
+	}
+	release := make(chan struct{})
+	started := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		result <- f.cb.Do(context.Background(), func(context.Context) error {
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	<-started
+
+	// One trial has succeeded and one is running: both slots are taken.
+	_ = wantRefusal(t, f.succeed())
+
+	close(release)
+	if err := <-result; err != nil {
+		t.Errorf("second trial: err = %v, want nil", err)
+	}
+	f.wantState(resilience.StateClosed)
+}
+
+func TestCircuitBreakerDiscardsAnOutcomeAdmittedBeforeItOpened(t *testing.T) {
+	t.Parallel()
+
+	f := newCircuit(t, func(c *resilience.CircuitConfig) { c.HalfOpenCalls = 1 })
+	release := make(chan struct{})
+	started := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		result <- f.cb.Do(context.Background(), func(context.Context) error {
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	<-started
+
+	f.open()
+	f.clock.Advance(time.Minute)
+	f.wantState(resilience.StateHalfOpen)
+
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+
+	// The late success belongs to the closed breaker: it neither closes this one nor takes a slot.
+	f.wantState(resilience.StateHalfOpen)
+	if got := f.cb.Snapshot().HalfOpenInFlight; got != 0 {
+		t.Errorf("HalfOpenInFlight = %d, want 0", got)
+	}
+}
