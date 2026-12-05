@@ -37,10 +37,15 @@ func wantSchema[T any](t *testing.T, want string) {
 // whose Type, Path and a fragment of Reason are as given.
 func wantError[T any](t *testing.T, typ reflect.Type, path, reason string) {
 	t.Helper()
-	_, err := For[T]()
+	wantErrorOf(t, reflect.TypeFor[T](), typ, path, reason)
+}
+
+func wantErrorOf(t *testing.T, root, typ reflect.Type, path, reason string) {
+	t.Helper()
+	_, err := Generate(root)
 	var e *Error
 	if !errors.As(err, &e) {
-		t.Fatalf("For[%s]() error = %v, want *Error", reflect.TypeFor[T](), err)
+		t.Fatalf("Generate(%s) error = %v, want *Error", root, err)
 	}
 	if e.Type != typ {
 		t.Errorf("Type = %v, want %v", e.Type, typ)
