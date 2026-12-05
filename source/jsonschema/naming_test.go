@@ -121,3 +121,18 @@ func TestCollidingPackageNamesFailNamingBothImportPaths(t *testing.T) {
 		}
 	}
 }
+
+type genericHolder struct {
+	P Page[struct{ X int }]
+}
+
+func TestGenericWithAnAnonymousStructArgumentIsRefusedWithItsPath(t *testing.T) {
+	_, err := For[genericHolder]()
+	var e *Error
+	if !errors.As(err, &e) {
+		t.Fatalf("error = %v, want *Error", err)
+	}
+	if e.Path != "genericHolder.P" || !strings.Contains(e.Reason, "type arguments") {
+		t.Fatalf("Path = %q, Reason = %q", e.Path, e.Reason)
+	}
+}

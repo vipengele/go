@@ -109,7 +109,7 @@ func (g *generator) value(t reflect.Type, path string) (*schema, error) {
 	if d, ok := g.index[t]; ok {
 		return &schema{ref: d}, nil
 	}
-	d := &def{typ: t}
+	d := &def{typ: t, path: path}
 	g.index[t] = d
 	g.defs = append(g.defs, d)
 	body, err := g.shape(t, path)

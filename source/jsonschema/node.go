@@ -40,6 +40,8 @@ type property struct {
 type def struct {
 	name string
 	typ  reflect.Type
+	// path is the Go field path at which the type was first met.
+	path string
 	body *schema
 }
 

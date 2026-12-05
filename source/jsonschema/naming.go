@@ -94,7 +94,7 @@ func (n namer) name(d *def, names map[*def]string, active map[*def]bool) (string
 		p := parser{s: strings.TrimSuffix(args, "]"), n: n, names: names, active: active}
 		rendered, err := p.list()
 		if err != nil {
-			return "", &Error{Type: d.typ, Reason: "its type arguments cannot be named: " + err.Error()}
+			return "", &Error{Type: d.typ, Path: d.path, Reason: "its type arguments cannot be named: " + err.Error()}
 		}
 		base += "[" + rendered + "]"
 	}
