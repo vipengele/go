@@ -464,3 +464,35 @@ func TestBulkheadIsSafeForConcurrentUse(t *testing.T) {
 	}
 	wantAvailable(t, bh, maxConcurrent)
 }
+
+func TestBulkheadNeverLeaksAPlaceWhenAContextEndsAsItIsHandedOver(t *testing.T) {
+	t.Parallel()
+
+	for range 200 {
+		f := newBulkhead(t, func(c *resilience.BulkheadConfig) { c.MaxConcurrent = 1; c.MaxQueue = 1 })
+		release, held := f.hold()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		queued := f.queue(ctx, 1, &orderLog{}, 1)
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); release() }()
+		go func() { defer wg.Done(); cancel() }()
+		wg.Wait()
+
+		if err := <-held; err != nil {
+			t.Fatalf("Do = %v", err)
+		}
+		if err := <-queued; err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued Do = %v, want nil or context.Canceled", err)
+		}
+		wantAvailable(t, f.bh, 1)
+		waitPending(t, f.clock, 0)
+
+		// The place is not lost: a later caller takes it.
+		if err := f.bh.Do(context.Background(), func(context.Context) error { return nil }); err != nil {
+			t.Fatalf("Do after the race = %v", err)
+		}
+	}
+}
