@@ -146,7 +146,7 @@ func NewPolicySet(opts ...SetOption) (*PolicySet, error) {
 // build resolves and constructs the policy of kind under name, without holding it.
 func (s *PolicySet) build(kind Kind, name string, override []modifier) (Policy, error) {
 	cfg := s.layers.resolve(kind, name, override)
-	return build(kind, policyName(name, kind), cfg, []Option{WithClock(s.clock), WithListener(s.forward)})
+	return build(policyName(name, kind), cfg, []Option{WithClock(s.clock), WithListener(s.forward)})
 }
 
 // forward sends e to the listeners of the set.
@@ -217,7 +217,7 @@ func (s *PolicySet) Pipeline(name string) (Policy, error) {
 	}
 
 	members := make([]Policy, len(kinds))
-	var created []policyKey
+	var created []createdPolicy
 	for i, kind := range kinds {
 		key := policyKey{kind: kind, name: name}
 		if p, ok := s.policies[key]; ok {
@@ -229,10 +229,10 @@ func (s *PolicySet) Pipeline(name string) (Policy, error) {
 			return nil, err
 		}
 		members[i] = p
-		created = append(created, key)
+		created = append(created, createdPolicy{key: key, policy: p})
 	}
-	for _, key := range created {
-		s.policies[key] = members[indexOf(kinds, key.kind)]
+	for _, c := range created {
+		s.policies[c.key] = c.policy
 	}
 	return Compose(members...)
 }
@@ -258,11 +258,8 @@ func (s *PolicySet) kinds(name string) []Kind {
 	return kinds
 }
 
-func indexOf(kinds []Kind, k Kind) int {
-	for i, x := range kinds {
-		if x == k {
-			return i
-		}
-	}
-	return -1
+// createdPolicy is a policy Pipeline has built and not yet stored.
+type createdPolicy struct {
+	key    policyKey
+	policy Policy
 }

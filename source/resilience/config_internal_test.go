@@ -3,6 +3,8 @@ package resilience
 import (
 	"testing"
 	"time"
+
+	"go.vipengele.org/commons/clock"
 )
 
 func TestBuiltinDefaultsHoldTheDocumentedNumbers(t *testing.T) {
@@ -43,7 +45,7 @@ func TestBuiltinDefaultsPassTheConstructors(t *testing.T) {
 
 	var l layers
 	for _, kind := range pipelineOrder() {
-		if _, err := build(kind, "x/"+string(kind), l.resolve(kind, "x", nil), nil); err != nil {
+		if _, err := build("x/"+string(kind), l.resolve(kind, "x", nil), nil); err != nil {
 			t.Errorf("%s: %v", kind, err)
 		}
 	}
@@ -91,5 +93,55 @@ func TestNilModifierChangesNothing(t *testing.T) {
 	got := *l.resolve(KindTimeout, "x", nil).(*TimeoutConfig)
 	if got != builtinDefaults().timeout {
 		t.Errorf("resolved = %+v, want the built-in default", got)
+	}
+}
+
+func TestBuildRejectsAnInvalidConfigOfEveryKind(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range pipelineOrder() {
+		l := layers{byName: map[string]map[Kind][]modifier{"x": {kind: {invalidate(kind)}}}}
+		if p, err := build("x/"+string(kind), l.resolve(kind, "x", nil), nil); err == nil || p != nil {
+			t.Errorf("%s: build = %v, %v; want a *ConfigError and no policy", kind, p, err)
+		}
+	}
+}
+
+// invalidate returns a modifier that makes the configuration of kind invalid.
+func invalidate(kind Kind) modifier {
+	return func(cfg any) {
+		switch c := cfg.(type) {
+		case *RetryConfig:
+			c.MaxAttempts = 0
+		case *CircuitConfig:
+			c.MinCalls = 0
+		case *RateLimitConfig:
+			c.Permits = 0
+		case *TimeoutConfig:
+			c.Duration = 0
+		case *BulkheadConfig:
+			c.MaxConcurrent = 0
+		}
+	}
+}
+
+func TestPipelineCreatesNothingWhenAMemberCannotBeBuilt(t *testing.T) {
+	t.Parallel()
+
+	// A set that NewPolicySet would refuse: the second member's configuration is invalid.
+	s := &PolicySet{
+		clock: clock.System(),
+		layers: layers{byName: map[string]map[Kind][]modifier{"x": {
+			KindRetry:          {newModifier[RetryConfig](nil)},
+			KindCircuitBreaker: {invalidate(KindCircuitBreaker)},
+		}}},
+		policies: map[policyKey]Policy{},
+	}
+
+	if p, err := s.Pipeline("x"); err == nil || p != nil {
+		t.Fatalf("Pipeline = %v, %v; want a *ConfigError", p, err)
+	}
+	if len(s.policies) != 0 {
+		t.Errorf("held policies = %d, want none", len(s.policies))
 	}
 }

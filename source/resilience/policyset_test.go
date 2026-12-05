@@ -143,7 +143,7 @@ func TestGetRejectsAnEmptyNameAndAnInvalidOverride(t *testing.T) {
 	if _, err := resilience.Get[resilience.RetryConfig](s, ""); err == nil {
 		t.Error("Get with an empty name returned no error")
 	} else {
-		asConfigError(t, err)
+		_ = asConfigError(t, err)
 	}
 
 	_, err := resilience.Get(s, "x", func(c *resilience.BulkheadConfig) { c.MaxQueue = 1 })
@@ -242,7 +242,7 @@ func TestPipelineMembersAreTheKindsConfiguredOrCreated(t *testing.T) {
 	if _, err := s.Pipeline("b"); err == nil {
 		t.Error("Pipeline of a name with no kind returned no error")
 	} else {
-		asConfigError(t, err)
+		_ = asConfigError(t, err)
 	}
 	if _, err := s.Pipeline(""); err == nil {
 		t.Error("Pipeline of an empty name returned no error")

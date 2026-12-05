@@ -119,9 +119,9 @@ func (l *layers) resolve(kind Kind, name string, override []modifier) any {
 	return cfg
 }
 
-// build constructs the policy of kind from cfg, a pointer to its configuration struct, named
+// build constructs the policy that cfg, a pointer to a configuration struct, configures, named
 // policyName.
-func build(kind Kind, policyName string, cfg any, opts []Option) (Policy, error) {
+func build(policyName string, cfg any, opts []Option) (Policy, error) {
 	switch c := cfg.(type) {
 	case *RetryConfig:
 		return NewRetry(policyName, *c, opts...)
@@ -139,14 +139,13 @@ func build(kind Kind, policyName string, cfg any, opts []Option) (Policy, error)
 		return p, nil
 	case *TimeoutConfig:
 		return NewTimeout(policyName, c.Duration, opts...)
-	case *BulkheadConfig:
-		p, err := NewBulkhead(policyName, *c, opts...)
+	default:
+		p, err := NewBulkhead(policyName, *cfg.(*BulkheadConfig), opts...)
 		if err != nil {
 			return nil, err
 		}
 		return p, nil
 	}
-	return nil, NewConfigError(policyName, "kind", "unknown kind "+string(kind))
 }
 
 // policyName returns the name of the policy of kind under name.
