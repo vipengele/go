@@ -498,6 +498,15 @@ _Avoid_: middleware (a **Filter** wraps one request of the HTTP client), decorat
 (both name how a behaviour is attached, not the behaviour), strategy (a Policy is the behaviour
 itself, with a name and events)
 
+**Call override**:
+A decision a caller supplies for one call of a **Policy** in place of the one the policy was
+configured with: which outcomes a retry repeats, how long it waits before the next attempt, or what
+the circuit breaker counts as a failure. It travels in the `context.Context` given to the call and
+changes nothing of the policy itself (ADR-0045).
+_Avoid_: per-call option (an option configures a policy when it is built), request-scoped config,
+policy override (the policy set's **override** at creation replaces configuration for the policy's
+whole life)
+
 **Contract schema**:
 The JSON Schema generated from the Go types a consumer writes as JSON, committed by the consumer and
 published as a versioned contract that readers generate their own types from. The `jsonschema`
