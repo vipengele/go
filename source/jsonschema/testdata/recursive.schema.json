@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/nodeTree",
+  "$defs": {
+    "nodeTree": {
+      "type": "object",
+      "properties": {
+        "Children": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/nodeTree"
+          }
+        },
+        "Next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/nodeTree"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "Children"
+      ]
+    }
+  }
+}

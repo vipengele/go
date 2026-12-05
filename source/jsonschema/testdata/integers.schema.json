@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/conformInts",
+  "$defs": {
+    "conformInts": {
+      "type": "object",
+      "properties": {
+        "I": {
+          "type": "integer"
+        },
+        "I8": {
+          "type": "integer",
+          "minimum": -128,
+          "maximum": 127
+        },
+        "I16": {
+          "type": "integer",
+          "minimum": -32768,
+          "maximum": 32767
+        },
+        "I32": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        "I64": {
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807
+        },
+        "U": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "U8": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "U16": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "U32": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "U64": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "UP": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "I",
+        "I8",
+        "I16",
+        "I32",
+        "I64",
+        "U",
+        "U8",
+        "U16",
+        "U32",
+        "U64",
+        "UP"
+      ]
+    }
+  }
+}

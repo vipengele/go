@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Pair[string,Page[Item]]",
+  "$defs": {
+    "Item": {
+      "type": "object",
+      "properties": {
+        "ID": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ID"
+      ]
+    },
+    "Page[Item]": {
+      "type": "object",
+      "properties": {
+        "Items": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Item"
+          }
+        }
+      },
+      "required": [
+        "Items"
+      ]
+    },
+    "Pair[string,Page[Item]]": {
+      "type": "object",
+      "properties": {
+        "Key": {
+          "type": "string"
+        },
+        "Val": {
+          "$ref": "#/$defs/Page[Item]"
+        }
+      },
+      "required": [
+        "Key",
+        "Val"
+      ]
+    }
+  }
+}

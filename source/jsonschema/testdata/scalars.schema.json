@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/conformScalars",
+  "$defs": {
+    "blob": {
+      "type": "string",
+      "contentEncoding": "base64"
+    },
+    "conformScalars": {
+      "type": "object",
+      "properties": {
+        "B": {
+          "type": "boolean"
+        },
+        "S": {
+          "type": "string"
+        },
+        "F32": {
+          "type": "number"
+        },
+        "F64": {
+          "type": "number"
+        },
+        "Any": {},
+        "Bytes": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "contentEncoding": "base64"
+        },
+        "Arr": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "Raw": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "Named": {
+          "$ref": "#/$defs/namedInt"
+        },
+        "Float": {
+          "$ref": "#/$defs/namedFloat"
+        },
+        "Blob": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/blob"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Mine": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "contentEncoding": "base64"
+        },
+        "HTML": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "B",
+        "S",
+        "F32",
+        "F64",
+        "Any",
+        "Bytes",
+        "Arr",
+        "Raw",
+        "Named",
+        "Float",
+        "Blob",
+        "Mine",
+        "HTML"
+      ]
+    },
+    "namedFloat": {
+      "type": "number"
+    },
+    "namedInt": {
+      "type": "integer",
+      "minimum": -128,
+      "maximum": 127
+    }
+  }
+}

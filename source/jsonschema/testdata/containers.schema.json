@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/conformContainers",
+  "$defs": {
+    "conformContainers": {
+      "type": "object",
+      "properties": {
+        "Ptr": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "PtrOmit": {
+          "type": "string"
+        },
+        "Slice": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          }
+        },
+        "SliceOE": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "SliceOZ": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Map": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "MapOE": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "MapOZ": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "Elems": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/rootStruct"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "Values": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/rootStruct"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "Rows": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "Lists": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "Nested": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "integer"
+            }
+          }
+        },
+        "IntKeys": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "propertyNames": {
+            "pattern": "^-?(0|[1-9][0-9]*)$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "UintKeys": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "propertyNames": {
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "NamedKey": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "propertyNames": {
+            "$ref": "#/$defs/strKey"
+          },
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "Named": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/rootNamedSlice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Struct": {
+          "$ref": "#/$defs/rootStruct"
+        },
+        "Arr": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "StructOZ": {
+          "$ref": "#/$defs/rootStruct"
+        }
+      },
+      "required": [
+        "Slice",
+        "Map",
+        "Elems",
+        "Values",
+        "Rows",
+        "Lists",
+        "Nested",
+        "IntKeys",
+        "UintKeys",
+        "NamedKey",
+        "Named",
+        "Struct",
+        "Arr"
+      ]
+    },
+    "rootNamedSlice": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rootStruct"
+      }
+    },
+    "rootStruct": {
+      "type": "object",
+      "properties": {
+        "A": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "A"
+      ]
+    },
+    "strKey": {
+      "type": "string"
+    }
+  }
+}
