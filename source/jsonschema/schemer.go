@@ -58,20 +58,18 @@ func marshalerSchema(t reflect.Type, m, path string) (*schema, error) {
 	if err != nil {
 		return nil, fail(t, path, schemerMethod+" "+err.Error())
 	}
-	raw := out.Bytes()
-	var tree any
-	if err := json.Unmarshal(raw, &tree); err != nil {
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, out.Bytes()); err != nil {
 		return nil, fail(t, path, schemerMethod+" returns invalid JSON: "+err.Error())
 	}
-	if _, ok := tree.(map[string]any); !ok {
+	// A value that is not an object does not decode into a map, and null leaves it nil.
+	var tree map[string]any
+	_ = json.Unmarshal(buf.Bytes(), &tree)
+	if tree == nil {
 		return nil, fail(t, path, schemerMethod+" must return a JSON object")
 	}
 	if key := foreignKey(tree, false); key != "" {
 		return nil, fail(t, path, schemerMethod+" returns a schema with a "+key+" key, which the generator owns")
-	}
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, raw); err != nil {
-		return nil, fail(t, path, schemerMethod+" returns invalid JSON: "+err.Error())
 	}
 	return &schema{raw: buf.Bytes()}, nil
 }

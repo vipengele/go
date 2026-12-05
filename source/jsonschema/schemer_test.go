@@ -245,3 +245,8 @@ func TestSchemerIsReindentedInItsOwnKeyOrder(t *testing.T) {
 		t.Fatal("the bytes differ between calls")
 	}
 }
+
+func TestSchemerPromotedFromAnEmbeddedTypeDescribesAnUnnamedStruct(t *testing.T) {
+	wantSchema[struct{ schemerPoint }](t, `{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}`)
+	conforms(t, struct{ schemerPoint }{schemerPoint{3, 4}})
+}
