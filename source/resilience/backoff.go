@@ -1,8 +1,9 @@
 package resilience
 
 import (
+	"crypto/rand"
+	"encoding/binary"
 	"math"
-	"math/rand/v2"
 	"time"
 )
 
@@ -113,8 +114,8 @@ func (b jitterBackoff) Delay(attempt int) time.Duration {
 }
 
 // WithJitter returns a Backoff that spreads the delays of b by kind, drawing from random, a source
-// of values in [0, 1); a value outside that range is clamped into it. A nil random uses
-// math/rand/v2.Float64. It returns a *ConfigError when b is nil or kind is not JitterFull or
+// of values in [0, 1); a value outside that range is clamped into it. A nil random draws from
+// crypto/rand. It returns a *ConfigError when b is nil or kind is not JitterFull or
 // JitterEqual.
 func WithJitter(b Backoff, kind JitterKind, random func() float64) (Backoff, error) {
 	if b == nil {
@@ -124,7 +125,20 @@ func WithJitter(b Backoff, kind JitterKind, random func() float64) (Backoff, err
 		return nil, NewConfigError(backoffPolicy, "kind", "unknown jitter kind "+string(kind))
 	}
 	if random == nil {
-		random = rand.Float64
+		random = cryptoFloat64
 	}
 	return jitterBackoff{inner: b, kind: kind, random: random}, nil
+}
+
+// cryptoFloat64 returns a uniform value in [0, 1) read from crypto/rand, the default source of a
+// jitter. crypto/rand.Read does not return an error.
+func cryptoFloat64() float64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return unitFloat(binary.BigEndian.Uint64(b[:]))
+}
+
+// unitFloat maps u onto [0, 1) with the 53 bits of precision of a float64, so no input reaches 1.
+func unitFloat(u uint64) float64 {
+	return float64(u>>11) / (1 << 53)
 }
