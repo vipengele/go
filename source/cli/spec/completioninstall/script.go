@@ -18,7 +18,8 @@ const snippetName = "@NAME@"
 //
 // _ci_clean is path.Clean: it drops empty and "." elements, resolves ".." against the element
 // before it, keeps a leading ".." of a relative path, drops one at the root, and answers "." for
-// an empty result. Each path is cleaned whole, as path.Join cleans its result, so a trailing or
+// an empty result. It splits the path at each "/" with parameter expansion, so it changes neither
+// IFS nor the noglob option. Each path is cleaned whole, as path.Join cleans its result, so a trailing or
 // doubled slash in HOME, XDG_DATA_HOME, XDG_CONFIG_HOME or HOMEBREW_PREFIX selects the path
 // Target selects.
 const snippetTemplate = `# completion_target SHELL selects where the completion script of ` + snippetName + `
@@ -34,11 +35,19 @@ _ci_clean() {
 	case $_ci_in in /*) _ci_root=/ ;; esac
 	_ci_out=
 	_ci_pop=0
-	_ci_ifs=$IFS
-	case $- in *f*) _ci_noglob=1 ;; *) _ci_noglob= ;; esac
-	set -f
-	IFS=/
-	for _ci_el in $_ci_in; do
+	_ci_rest=$_ci_in
+	_ci_more=1
+	while [ -n "$_ci_more" ]; do
+		case $_ci_rest in
+		*/*)
+			_ci_el=${_ci_rest%%/*}
+			_ci_rest=${_ci_rest#*/}
+			;;
+		*)
+			_ci_el=$_ci_rest
+			_ci_more=
+			;;
+		esac
 		case $_ci_el in
 		'' | .) ;;
 		..)
@@ -58,8 +67,6 @@ _ci_clean() {
 			;;
 		esac
 	done
-	IFS=$_ci_ifs
-	[ -n "$_ci_noglob" ] || set +f
 	_ci_out=$_ci_root$_ci_out
 	_ci_clean_out=${_ci_out:-.}
 }
@@ -147,7 +154,7 @@ completion_target() {
 // Homebrew zsh directory is usable when `[ -d ]` and `[ -w ]` both hold for it. Every path is
 // cleaned as path.Join cleans it, so a trailing or doubled slash, a "." or a ".." in any of those
 // variables yields the path Target yields. The fragment is safe under `set -u`; the function
-// restores IFS and the noglob option it changes.
+// changes neither IFS nor any shell option.
 func Snippet(name string) (string, error) {
 	if err := validate.Slug("name", name); err != nil {
 		return "", fmt.Errorf("completioninstall: invalid tool name: %w", err)

@@ -731,3 +731,42 @@ func TestScriptForUnsignedReleasesFetchesNoSignature(t *testing.T) {
 	}
 	requireVersion(t, h, harnessTag)
 }
+
+func TestScriptFindsTheInstallDirInPATH(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		path   func(tools, dir string) string
+		onPath bool
+	}{
+		{"trailing separator", func(tools, dir string) string { return tools + ":" }, false},
+		{"leading and doubled separators", func(tools, dir string) string { return ":" + tools + "::" }, false},
+		{"dot, dot-dot and glob entries", func(tools, dir string) string { return tools + ":.:..:*:" + dir }, true},
+		{"first entry", func(tools, dir string) string { return dir + ":" + tools }, true},
+		{"last entry with a trailing separator", func(tools, dir string) string { return tools + ":" + dir + ":" }, true},
+		{"entry with a trailing slash", func(tools, dir string) string { return tools + ":" + dir + "/" }, true},
+		{"entry that only starts like the directory", func(tools, dir string) string { return tools + ":" + dir + "x" }, false},
+	} {
+		for _, spaced := range []bool{false, true} {
+			name := tc.name
+			if spaced {
+				name += " in a directory with a space"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				h := newSignedHarness(t, harnessOptions{})
+				if spaced {
+					h.InstallDir += " with space"
+					h.Env[h.envVar("INSTALL_DIR")] = h.InstallDir
+				}
+				h.Env["PATH"] = tc.path(h.PathDir, h.InstallDir)
+
+				res := mustRun(t, h)
+
+				if got := !strings.Contains(res.Stderr, "not on PATH"); got != tc.onPath {
+					t.Errorf("install dir found on PATH = %v, want %v\nstderr:\n%s", got, tc.onPath, res.Stderr)
+				}
+			})
+		}
+	}
+}
