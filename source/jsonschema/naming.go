@@ -155,13 +155,12 @@ func (p *parser) typ() (string, error) {
 		p.i += 2
 		return p.wrap("[]")
 	case strings.HasPrefix(rest, "["):
-		end := strings.IndexByte(rest, ']')
-		if end < 0 {
+		length, _, closed := strings.Cut(rest, "]")
+		if !closed {
 			return "", fmt.Errorf("unterminated array length in %q", p.s)
 		}
-		prefix := rest[:end+1]
-		p.i += end + 1
-		return p.wrap(prefix)
+		p.i += len(length) + 1
+		return p.wrap(length + "]")
 	case strings.HasPrefix(rest, "map["):
 		p.i += len("map[")
 		key, err := p.typ()

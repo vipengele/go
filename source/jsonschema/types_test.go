@@ -193,3 +193,31 @@ type ledgerWithChan struct{ Entries []ledgerEntry }
 type innerEmbedded struct{ C chan int }
 
 type outerEmbedding struct{ innerEmbedded }
+
+func TestMapKeyPatternsFollowTheSignOfTheKey(t *testing.T) {
+	const signed = `{"type":"object","propertyNames":{"pattern":"^-?(0|[1-9][0-9]*)$"},"additionalProperties":{"type":"string"}}`
+	const unsigned = `{"type":"object","propertyNames":{"pattern":"^(0|[1-9][0-9]*)$"},"additionalProperties":{"type":"string"}}`
+	wantSchema[map[int]string](t, signed)
+	wantSchema[map[int8]string](t, signed)
+	wantSchema[map[int64]string](t, signed)
+	wantSchema[map[uint]string](t, unsigned)
+	wantSchema[map[uint8]string](t, unsigned)
+	wantSchema[map[uint64]string](t, unsigned)
+	wantSchema[map[uintptr]string](t, unsigned)
+}
+
+func TestIsIntegerCoversEveryIntegerKind(t *testing.T) {
+	for _, k := range []reflect.Kind{
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+	} {
+		if !isInteger(k) {
+			t.Errorf("isInteger(%s) = false", k)
+		}
+	}
+	for _, k := range []reflect.Kind{reflect.Bool, reflect.Float32, reflect.Float64, reflect.Complex64, reflect.String, reflect.UnsafePointer} {
+		if isInteger(k) {
+			t.Errorf("isInteger(%s) = true", k)
+		}
+	}
+}

@@ -136,3 +136,69 @@ func TestGenericWithAnAnonymousStructArgumentIsRefusedWithItsPath(t *testing.T) 
 		t.Fatalf("Path = %q, Reason = %q", e.Path, e.Reason)
 	}
 }
+
+func TestPackageNameSkipsAMajorVersionSuffix(t *testing.T) {
+	for path, want := range map[string]string{
+		"v2":                      "v2",
+		"example.com/foo":         "foo",
+		"example.com/foo/v2":      "foo",
+		"example.com/foo/v12":     "foo",
+		"example.com/foo/v2/bar":  "bar",
+		"example.com/foo/version": "version",
+		"example.com/foo/v2beta":  "v2beta",
+	} {
+		if got := packageName(path); got != want {
+			t.Errorf("packageName(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestParserRendersNestedGenericArguments(t *testing.T) {
+	tests := map[string]string{
+		"int":                              "int",
+		"pkg.A[pkg.B[int]],pkg.C":          "A[B[int]],C",
+		"pkg.A[pkg.B[pkg.C[int]]],pkg.D":   "A[B[C[int]]],D",
+		"[3]int,map[string]pkg.A,[]*pkg.B": "[3]int,map[string]A,[]*B",
+		"interface {},string":              "any,string",
+		"pkg.Foo[a.B":                      "Foo[B]",
+	}
+	for in, want := range tests {
+		p := parser{s: in}
+		got, err := p.list()
+		if err != nil || got != want {
+			t.Errorf("list(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
+func TestParserRefusesWhatItCannotName(t *testing.T) {
+	for _, in := range []string{
+		"struct { X int }",
+		"[3",
+		"map[string",
+		"map[string]",
+		"func()",
+		"",
+	} {
+		p := parser{s: in}
+		got, err := p.list()
+		if err == nil || got != "" {
+			t.Errorf("list(%q) = %q, %v; want an error and no name", in, got, err)
+		}
+		p = parser{s: in}
+		got, err = p.typ()
+		if err == nil || got != "" {
+			t.Errorf("typ(%q) = %q, %v; want an error and no name", in, got, err)
+		}
+	}
+}
+
+func TestNamingAGenericWithUnnameableArgumentsReturnsNoName(t *testing.T) {
+	d := &def{typ: reflect.TypeFor[Page[struct{ X int }]](), path: "p"}
+	n := namer{byType: map[string]*def{}, qualified: map[*def]bool{}}
+	got, err := n.name(d, map[*def]string{}, map[*def]bool{})
+	var e *Error
+	if !errors.As(err, &e) || got != "" || e.Path != "p" {
+		t.Fatalf("name = %q, %v", got, err)
+	}
+}

@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
-	"sort"
+	"slices"
 	"strconv"
+	"strings"
 )
 
 const schemaURI = "https://json-schema.org/draft/2020-12/schema"
@@ -209,7 +210,7 @@ func (d document) encode() ([]byte, error) {
 	doc = append(doc, d.root.members()...)
 	if len(d.defs) > 0 {
 		sorted := append([]*def(nil), d.defs...)
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i].name < sorted[j].name })
+		slices.SortFunc(sorted, func(a, b *def) int { return strings.Compare(a.name, b.name) })
 		defs := make(object, len(sorted))
 		for i, df := range sorted {
 			defs[i] = member{df.name, df.body.members()}

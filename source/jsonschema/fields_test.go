@@ -349,3 +349,61 @@ func TestEmbeddedPointerFieldKeepsItsOwnNullability(t *testing.T) {
 		t.Errorf("a field promoted through an embedded pointer is required: %s", got)
 	}
 }
+
+type plainX struct{ X int }
+
+type taggedX struct {
+	X string `json:"X"`
+}
+
+type taggedAfterPlain struct {
+	plainX
+	taggedX
+}
+
+type taggedBeforePlain struct {
+	taggedX
+	plainX
+}
+
+type shadowAmongOthers struct {
+	embeddedBase
+	ID  string
+	Own int
+}
+
+func TestTaggedFieldWinsAtEqualDepthWhicheverComesFirst(t *testing.T) {
+	for _, typ := range []reflect.Type{reflect.TypeFor[taggedAfterPlain](), reflect.TypeFor[taggedBeforePlain]()} {
+		if b := compactSchema(t, typ); !strings.Contains(b, `"X":{"type":"string"}`) {
+			t.Errorf("%s: X is not the tagged string field\n%s", typ, b)
+		}
+		raw, err := json.Marshal(reflect.New(typ).Interface())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(raw); got != `{"X":""}` {
+			t.Errorf("%s: encoding/json wrote %s", typ, got)
+		}
+	}
+}
+
+func TestShadowedFieldIsDroppedWhenOtherNamesSortBetween(t *testing.T) {
+	props, req := rootProperties(t, reflect.TypeFor[shadowAmongOthers]())
+	if want := []string{"Name", "ID", "Own"}; !slices.Equal(props, want) {
+		t.Errorf("properties = %v, want %v", props, want)
+	}
+	if b := compactSchema(t, reflect.TypeFor[shadowAmongOthers]()); !strings.Contains(b, `"ID":{"type":"string"}`) {
+		t.Errorf("ID is not the shallower string field\n%s", b)
+	}
+	raw, err := json.Marshal(shadowAmongOthers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertWrittenKeys(t, props, req, orderedKeys(t, raw))
+}
+
+func TestFieldsOfAnEmptyStructAreNone(t *testing.T) {
+	if got := structFields(reflect.TypeFor[struct{}]()); len(got) != 0 {
+		t.Errorf("structFields = %v", got)
+	}
+}

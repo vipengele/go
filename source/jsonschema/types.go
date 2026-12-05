@@ -94,9 +94,6 @@ func isDefined(t reflect.Type) bool {
 // defined type becomes a $ref to its def. A position that can be null widens
 // the result with withNull.
 func (g *generator) value(t reflect.Type, path string) (*schema, error) {
-	for t.Kind() == reflect.Pointer && t.Name() == "" {
-		t = t.Elem()
-	}
 	if knownTime(t) {
 		return nil, fail(t, path, "it is a standard-library type whose JSON form is not generated")
 	}

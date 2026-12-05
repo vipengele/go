@@ -1,8 +1,9 @@
 package jsonschema
 
 import (
+	"cmp"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -109,18 +110,13 @@ func structFields(t reflect.Type) []field {
 		}
 	}
 
-	sort.Slice(fields, func(i, j int) bool {
-		x, y := fields[i], fields[j]
-		if x.name != y.name {
-			return x.name < y.name
-		}
-		if len(x.index) != len(y.index) {
-			return len(x.index) < len(y.index)
-		}
-		if x.tagged != y.tagged {
-			return x.tagged
-		}
-		return lessIndex(x.index, y.index)
+	slices.SortFunc(fields, func(x, y field) int {
+		return cmp.Or(
+			strings.Compare(x.name, y.name),
+			cmp.Compare(len(x.index), len(y.index)),
+			cmp.Compare(taggedRank(x), taggedRank(y)),
+			slices.Compare(x.index, y.index),
+		)
 	})
 
 	out := fields[:0]
@@ -143,27 +139,21 @@ func structFields(t reflect.Type) []field {
 	}
 	fields = out
 
-	sort.Slice(fields, func(i, j int) bool { return lessIndex(fields[i].index, fields[j].index) })
+	slices.SortFunc(fields, func(x, y field) int { return slices.Compare(x.index, y.index) })
 	return fields
 }
 
-func lessIndex(a, b []int) bool {
-	for k, x := range a {
-		if k >= len(b) {
-			return false
-		}
-		if x != b[k] {
-			return x < b[k]
-		}
+// taggedRank orders a field named by its json tag before one named by its Go
+// name.
+func taggedRank(f field) int {
+	if f.tagged {
+		return 0
 	}
-	return len(a) < len(b)
+	return 1
 }
 
 // validTagName reports whether encoding/json accepts name as a key.
 func validTagName(name string) bool {
-	if name == "" {
-		return false
-	}
 	for _, c := range name {
 		switch {
 		case strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", c):
