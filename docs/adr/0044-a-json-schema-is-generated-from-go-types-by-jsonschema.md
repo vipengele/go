@@ -23,18 +23,26 @@ decides from a Go struct, so this project writes them once and tests them.
   and an embedded struct is flattened the way `encoding/json` flattens it.
 - **A field is required unless it is a pointer or carries `omitempty`.** A value `encoding/json` can
   write as `null` accepts `null`: a pointer without `omitempty` is optional and nullable, and a slice
-  or map without `omitempty` is required and nullable. With `omitempty` none of them accepts `null`.
+  or map without `omitempty` is required and nullable. With `omitempty` or `omitzero` none of them
+  accepts `null`, since a nil is then omitted. The rule holds at every position, not only at a
+  field: an element or a map value of pointer, slice or map type accepts `null`. A field promoted
+  through an embedded pointer is optional, since a nil pointer omits all of them.
 - **A map with dynamic keys becomes `additionalProperties`** carrying its value's schema. A struct
   object is open: it carries no `additionalProperties`, so a writer that adds an optional field does
   not break a reader validating against the older schema.
-- **A string enum declares its values by a method on its type.** A named string type implements a
-  small interface that returns its allowed values, and every field of that type inherits them. A
-  field tag carries no enum values, since a second place to declare them is a place for them to
-  differ.
+- **A string enum declares its values by a method on its type.** A named string type implements
+  `JSONSchemaEnum() []T`, returning its own constants in the order they are written out, and every
+  field of that type inherits them. A field tag carries no enum values, since a second place to
+  declare them is a place for them to differ. An Enum source does not describe a type that also has
+  a marshaler, which can write something other than those strings.
 - **A type whose JSON form reflection cannot know,** one with a `json.Marshaler` or
-  `encoding.TextMarshaler`, takes a known schema for the standard-library cases (`time.Time`,
-  `json.RawMessage`, `time.Duration`), or implements an interface that returns its own schema.
-  Generation fails, naming the type and the field, for any other. A schema is never guessed.
+  `encoding.TextMarshaler` on its value or its pointer, takes a known schema for the
+  standard-library cases (`time.Time`, `json.RawMessage`, `time.Duration`, and `json.Number`, which
+  `encoding/json` writes as a number although its kind is string), or implements
+  `JSONSchema() json.RawMessage`, returning a JSON object with no `$ref` or `$defs`. Generation
+  fails, naming the type and the field, for any other. A schema is never guessed, and the schema
+  method is refused on a type with no marshaler, whose reflected shape is already what
+  `encoding/json` writes.
 - **Only the `json` tag is read.** The tag keys of other libraries (`yaml`, `config`, `doc`,
   `validate`) are ignored. A `json` option the project does not know, such as `omitemtpy`, fails
   generation, since a tag is not checked at compile time and a typo would otherwise be silent.
@@ -46,15 +54,26 @@ decides from a Go struct, so this project writes them once and tests them.
   type with a custom marshaler that is neither in the known table nor implements the schema
   interface. A struct never falls back to its reflected shape when it has a marshaler.
 - **Output form is fixed:** indented by two spaces, ending in one newline, no HTML escaping, with
-  `properties` in declaration order and `$defs` sorted by name. A named type is a `$def` named by
-  its type name, qualified by package when two share a name, and the root is a `$ref` to it. A
-  nullable named type is `anyOf` of the `$ref` and `null`; a nullable scalar is a `type` array.
-  `[]byte` is a base64 string, `time.Duration` an integer, and an `int` or `uint` has no bounds.
+  `properties` in declaration order and `$defs` sorted by name. Every defined type outside the
+  known table is a `$def` named by its type name, prefixed by its package name when two share a
+  name; when the package names collide too, generation fails rather than name a def by its import
+  path. A generic instantiation is named by its base name and its arguments' def names,
+  `Page[Item]`. The root is a `$ref` to its def, and is never nullable: a pointer root is
+  dereferenced, and a root with no def is inlined beside `$schema`. A byte slice is any slice of a
+  `uint8` kind whose element has no marshaler, as in `encoding/json`. A nullable named type is `anyOf` of the `$ref` and
+  `null`; a nullable scalar is a `type` array. `[]byte` is a base64 string, `time.Duration` an
+  integer. A sized integer carries its exact range, every unsigned integer a `minimum` of 0, and an
+  `int`, `uint` or `uintptr` no maximum, since its width is the platform's. A map key of a defined
+  string type is described by `propertyNames` with its `$ref`, an integer key by a pattern for its
+  decimal form. An integer-kind key with a `TextMarshaler` fails, since `encoding/json` writes the
+  marshaled text there.
 - **A generated schema is checked against what `encoding/json` writes,** by a small validator for
   the subset the emitter produces, kept in the project's tests, since the dependency rule forbids a
   validator library there.
 - **The project ships a library and a golden-file helper,** no command. One function turns a Go type
-  into the schema bytes. A helper called from the consumer's `go test` compares those bytes with the
+  into the schema bytes: `Generate(reflect.Type)`, with `For[T]()` calling it for a type named in
+  code. A failure is an `*Error` naming the type, its field path from the root and the reason. A
+  helper called from the consumer's `go test` compares those bytes with the
   committed file, fails with a difference when it is stale and rewrites the file on request, as
   `cli/spec/speccheck` does for JSON keys.
 
