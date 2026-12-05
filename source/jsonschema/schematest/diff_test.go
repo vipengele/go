@@ -2,6 +2,8 @@ package schematest
 
 import (
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -167,4 +169,127 @@ func TestDiffAtTheCapIsNotTruncated(t *testing.T) {
 	if got := diff([]byte(committed), []byte(generated)); got != want {
 		t.Errorf("diff:\n%s\nwant:\n%s", got, want)
 	}
+}
+
+func TestSplitLinesKeepsEmptyLines(t *testing.T) {
+	got := splitLines("\na\n\nb")
+	want := []string{"\n", "a\n", "\n", "b"}
+	if !slices.Equal(got, want) {
+		t.Errorf("splitLines = %q, want %q", got, want)
+	}
+}
+
+func TestDiffWhenOneSideIsAPrefixOfTheOther(t *testing.T) {
+	tests := []struct {
+		name                 string
+		committed, generated string
+		want                 string
+	}{
+		{"generated shorter", "x\ny\n", "x\n", "@@ -1,2 +1 @@\n x\n-y\n"},
+		{"committed shorter", "x\n", "x\ny\n", "@@ -1 +1,2 @@\n x\n+y\n"},
+		{"repeated line removed", "x\nx\n", "x\n", "@@ -1,2 +1 @@\n x\n-x\n"},
+		{"repeated line added", "x\n", "x\nx\n", "@@ -1 +1,2 @@\n x\n+x\n"},
+		{"shared prefix and suffix overlap", "x\nx\nx\n", "x\nx\n", "@@ -1,3 +1,2 @@\n x\n x\n-x\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := diff([]byte(tt.committed), []byte(tt.generated)); got != tt.want {
+				t.Errorf("diff = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// diffMaxCells is a bound on the table of the differing region, so a region whose table holds
+// exactly that many cells is still aligned and one cell more is replaced outright. The regions
+// share a line, which only the alignment keeps as context.
+func TestDiffTableSizeBoundary(t *testing.T) {
+	region := func(prefix string, lines int) string {
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s first\ncommon\n", prefix)
+		for i := range lines - 3 {
+			fmt.Fprintf(&b, "%s %d\n", prefix, i)
+		}
+		fmt.Fprintf(&b, "%s last\n", prefix)
+		return b.String()
+	}
+	tests := []struct {
+		name        string
+		lines       int
+		wantAligned bool
+	}{
+		{"at the bound", 1999, true},
+		{"one line over", 2000, false},
+		{"far over", 2100, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := diff([]byte(region("old", tt.lines)), []byte(region("new", tt.lines)))
+			if aligned := strings.Contains(got, "\n common\n"); aligned != tt.wantAligned {
+				t.Errorf("common line kept as context = %v, want %v", aligned, tt.wantAligned)
+			}
+		})
+	}
+}
+
+// The first line of the committed side is the one the table's last row computes.
+func TestDiffAddsBeforeRemovingWhenTheAddedLineComesFirst(t *testing.T) {
+	got := diff([]byte("x\nz\n"), []byte("y\nx\nw\n"))
+	want := "@@ -1,2 +1,3 @@\n+y\n x\n-z\n+w\n"
+	if got != want {
+		t.Errorf("diff = %q, want %q", got, want)
+	}
+}
+
+// editScript keeps the lines of a longest common subsequence: replaying its kept and removed lines
+// gives the committed side, its kept and added lines the generated one, and the kept lines are as
+// many as the reference table finds.
+func TestEditScriptIsALongestCommonSubsequence(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	randomLines := func() []string {
+		lines := make([]string, rng.IntN(9))
+		for i := range lines {
+			lines[i] = string(rune('a'+rng.IntN(3))) + "\n"
+		}
+		return lines
+	}
+	for range 2000 {
+		a, b := randomLines(), randomLines()
+		var gotA, gotB []string
+		kept := 0
+		for _, e := range editScript(a, b) {
+			if e.kind != '+' {
+				gotA = append(gotA, e.line)
+			}
+			if e.kind != '-' {
+				gotB = append(gotB, e.line)
+			}
+			if e.kind == ' ' {
+				kept++
+			}
+		}
+		if !slices.Equal(gotA, a) || !slices.Equal(gotB, b) {
+			t.Fatalf("editScript(%q, %q) replays to %q and %q", a, b, gotA, gotB)
+		}
+		if want := lcsLength(a, b); kept != want {
+			t.Fatalf("editScript(%q, %q) keeps %d lines, want %d", a, b, kept, want)
+		}
+	}
+}
+
+func lcsLength(a, b []string) int {
+	table := make([][]int, len(a)+1)
+	for i := range table {
+		table[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				table[i][j] = table[i+1][j+1] + 1
+			} else {
+				table[i][j] = max(table[i+1][j], table[i][j+1])
+			}
+		}
+	}
+	return table[0][0]
 }

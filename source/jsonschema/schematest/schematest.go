@@ -86,11 +86,11 @@ func check(t testing.TB, typ reflect.Type, path string) {
 func write(t testing.TB, path string, generated []byte) {
 	t.Helper()
 	path = filepath.Clean(path)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatalf("schematest: write %s: %v", path, err)
 		return
 	}
-	if err := os.WriteFile(path, generated, 0o644); err != nil {
+	if err := os.WriteFile(path, generated, 0o600); err != nil {
 		t.Fatalf("schematest: write %s: %v", path, err)
 		return
 	}

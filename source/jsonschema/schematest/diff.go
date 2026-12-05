@@ -69,7 +69,7 @@ func editScript(a, b []string) []edit {
 		suffix++
 	}
 
-	script := make([]edit, 0, len(a)+len(b)-prefix-suffix)
+	script := make([]edit, 0, len(a)+len(b))
 	for _, line := range a[:prefix] {
 		script = append(script, edit{' ', line})
 	}

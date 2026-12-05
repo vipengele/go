@@ -426,3 +426,78 @@ func TestFailureEndsTheCheck(t *testing.T) {
 		})
 	}
 }
+
+// Each function on the call path marks itself a helper, so a failure is reported at the caller's
+// line: Assert and check, AssertType and check, and write on a rewrite.
+func TestHelpersMarkEveryFrameOfTheCallPath(t *testing.T) {
+	t.Setenv(updateEnv, "")
+	dir := t.TempDir()
+	fresh := filepath.Join(dir, "widget.schema.json")
+	writeFile(t, fresh, widgetSchema(t))
+
+	assertHelpers := run(&recorder{}, func(tb testing.TB) { Assert[widget](tb, fresh) }).helpers
+	typeHelpers := run(&recorder{}, func(tb testing.TB) { AssertType(tb, reflect.TypeFor[widget](), fresh) }).helpers
+	if assertHelpers != 2 {
+		t.Errorf("Assert marked %d helpers, want 2", assertHelpers)
+	}
+	if typeHelpers != 2 {
+		t.Errorf("AssertType marked %d helpers, want 2", typeHelpers)
+	}
+
+	t.Setenv(updateEnv, "1")
+	stale := filepath.Join(dir, "stale.schema.json")
+	writeFile(t, stale, staleSchema(t))
+	if got := assertWidget(stale).helpers; got != 3 {
+		t.Errorf("a rewrite marked %d helpers, want 3", got)
+	}
+}
+
+func TestAssertTypeFailsOnStaleFile(t *testing.T) {
+	t.Setenv(updateEnv, "")
+	path := filepath.Join(t.TempDir(), "widget.schema.json")
+	writeFile(t, path, staleSchema(t))
+
+	r := run(&recorder{}, func(tb testing.TB) { AssertType(tb, reflect.TypeFor[widget](), path) })
+
+	if msg := r.message(); len(r.fatals) != 1 || !strings.Contains(msg, "is stale") {
+		t.Fatalf("fatals = %q, want one saying the file is stale", r.fatals)
+	}
+}
+
+// writeFailure runs Assert in update mode against a path under a directory that cannot be written
+// to and returns what it reported. It skips where permissions do not stop the write.
+func writeFailure(t *testing.T, rel string) *recorder {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permissions do not stop this process from writing")
+	}
+	t.Setenv(updateEnv, "1")
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatalf("chmod %s: %v", dir, err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	return assertWidget(filepath.Join(dir, rel))
+}
+
+func TestAssertUpdateFailsWhenTheDirectoryCannotBeCreated(t *testing.T) {
+	r := writeFailure(t, filepath.Join("sub", "widget.schema.json"))
+
+	if msg := r.message(); len(r.fatals) != 1 || !strings.Contains(msg, "write ") {
+		t.Fatalf("fatals = %q, want one reporting the write", r.fatals)
+	}
+	if len(r.logs) != 0 {
+		t.Errorf("logs = %q, want no write", r.logs)
+	}
+}
+
+func TestAssertUpdateFailsWhenTheFileCannotBeWritten(t *testing.T) {
+	r := writeFailure(t, "widget.schema.json")
+
+	if msg := r.message(); len(r.fatals) != 1 || !strings.Contains(msg, "write ") {
+		t.Fatalf("fatals = %q, want one reporting the write", r.fatals)
+	}
+	if len(r.logs) != 0 {
+		t.Errorf("logs = %q, want no write", r.logs)
+	}
+}
