@@ -54,11 +54,44 @@
 // defined string key type adds propertyNames with its $ref, and an integer key adds a propertyNames
 // pattern for its decimal form. A map key that is not a string or integer kind fails.
 //
+// # Enum source
+//
+// A named string type declares its allowed values by a method, [Enum]: JSONSchemaEnum() []T on the
+// value type, returning its own constants in the order the schema lists them. Its $def is
+// {"type":"string","enum":[...]}, and every field, element and map key of the type inherits the
+// values, so they are declared once. A map keyed by such a type has propertyNames with the type's
+// $ref. The list must not be empty or repeat a value, the method must have a value receiver and the
+// exact signature, and the type must be of string kind and have no marshaler; each fails
+// generation. A required enum field is never valid at its zero value, since "" is not one of the
+// values.
+//
+// # Known types
+//
+// Four standard-library types, matched by exact type, are inlined with a known schema: time.Time is
+// a string with format date-time, time.Duration the int64 integer schema, json.RawMessage the empty
+// schema and json.Number a number. A type defined over one of them is not in the table. A pointer to
+// one is optional and nullable without omitempty, and time.Time stays required under omitempty.
+//
+// # Marshalers and Schemer
+//
+// A type with a json.Marshaler or encoding.TextMarshaler, on its value or its pointer, has a JSON
+// form reflection cannot know. Outside the known table it implements [Schemer], JSONSchema()
+// json.RawMessage on the type or its pointer, called on the zero value. The result must be a JSON
+// object with no $ref or $defs key, except a property named $ref or $defs directly under
+// properties. It is compacted and written in its own key order, so the output still depends only on
+// the type, and the type stays a named $def holding it. A string-kind type with an Enum source and a
+// marshaler still needs JSONSchema, since a marshaler can write something other than the enum's
+// strings. A slice or map with a marshaler is not nullable, since its marshaler writes it when nil.
+//
+// A type without a marshaler must not implement Schemer: its JSON form is the reflected shape, and
+// a second description could only diverge from it. A string-kind map key type with a marshaler
+// fails, since encoding/json writes the key as the raw string where the same type as a value goes
+// through the marshaler.
+//
 // # Refusals
 //
-// Generation fails, naming the type and the field, for a type with a json.Marshaler or
-// encoding.TextMarshaler on its value or its pointer, for time.Time, time.Duration,
-// json.RawMessage and json.Number, for channels, functions, complex numbers, unsafe.Pointer and
-// non-empty interfaces, and for an integer-kind map key with a TextMarshaler or a string-kind map
-// key type with a marshaler.
+// Generation fails, naming the type and the field, for a marshaler type outside the known table that
+// has no Schemer, for a Schemer on a type with no marshaler, for an Enum source that is refused
+// above, for channels, functions, complex numbers, unsafe.Pointer and non-empty interfaces, and for
+// an integer-kind map key with a TextMarshaler or a string-kind map key type with a marshaler.
 package jsonschema

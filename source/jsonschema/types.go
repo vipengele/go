@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
-	"time"
 )
 
 // generator converts types to schema nodes. defs holds every defined type
@@ -35,11 +34,14 @@ func joinPath(path string, names ...string) string {
 }
 
 // canBeNull reports whether encoding/json writes a value of type t as null:
-// a pointer, slice, map or interface.
+// a pointer, slice, map or interface. A slice or map with a marshaler is
+// written by the marshaler, nil or not, and only a nil pointer is null.
 func canBeNull(t reflect.Type) bool {
 	switch t.Kind() {
-	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
+	case reflect.Pointer, reflect.Interface:
 		return true
+	case reflect.Slice, reflect.Map:
+		return marshaler(t) == ""
 	}
 	return false
 }
@@ -75,43 +77,52 @@ func marshaler(t reflect.Type) string {
 	return ""
 }
 
-// knownTime reports whether t is one of the standard-library types whose JSON
-// form differs from what its kind suggests.
-func knownTime(t reflect.Type) bool {
-	switch t {
-	case reflect.TypeFor[time.Time](), reflect.TypeFor[time.Duration](),
-		reflect.TypeFor[json.RawMessage](), reflect.TypeFor[json.Number]():
-		return true
-	}
-	return false
-}
-
 func isDefined(t reflect.Type) bool {
 	return t.PkgPath() != "" && t.Name() != ""
+}
+
+// custom returns the schema a type declares for itself: its Schemer's, or its
+// Enum source's. It returns nil for a type whose JSON form is its reflected
+// shape, and an error for a marshaler type with no Schemer, a Schemer on a
+// type with no marshaler, and an Enum source the generator cannot honour. The
+// known table is consulted before it.
+func custom(t reflect.Type, path string) (*schema, error) {
+	if m := marshaler(t); m != "" {
+		return marshalerSchema(t, m, path)
+	}
+	if hasSchemer(t) {
+		return nil, fail(t, path, "it implements "+schemerMethod+"() but has no json.Marshaler or encoding.TextMarshaler, so its JSON form is its reflected shape and a second description could only diverge from it")
+	}
+	return enumSchema(t, path)
 }
 
 // value returns the schema of t without null: pointers are followed, a
 // defined type becomes a $ref to its def. A position that can be null widens
 // the result with withNull.
 func (g *generator) value(t reflect.Type, path string) (*schema, error) {
-	if knownTime(t) {
-		return nil, fail(t, path, "it is a standard-library type whose JSON form is not generated")
-	}
-	if m := marshaler(t); m != "" {
-		return nil, fail(t, path, "it implements "+m+", so its JSON form is not its reflected shape")
-	}
-	if !isDefined(t) {
-		return g.shape(t, path)
+	if s, ok := known(t); ok {
+		return s, nil
 	}
 	if d, ok := g.index[t]; ok {
 		return &schema{ref: d}, nil
 	}
+	body, err := custom(t, path)
+	if err != nil {
+		return nil, err
+	}
+	if !isDefined(t) {
+		if body != nil {
+			return body, nil
+		}
+		return g.shape(t, path)
+	}
 	d := &def{typ: t, path: path}
 	g.index[t] = d
 	g.defs = append(g.defs, d)
-	body, err := g.shape(t, path)
-	if err != nil {
-		return nil, err
+	if body == nil {
+		if body, err = g.shape(t, path); err != nil {
+			return nil, err
+		}
 	}
 	d.body = body
 	return &schema{ref: d}, nil
@@ -230,7 +241,7 @@ func (g *generator) mapShape(t reflect.Type, path string) (*schema, error) {
 		if m := marshaler(key); m != "" {
 			return nil, fail(t, path, "its key type "+key.String()+" implements "+m)
 		}
-		if isDefined(key) {
+		if _, inTable := known(key); isDefined(key) && !inTable {
 			ref, err := g.value(key, path)
 			if err != nil {
 				return nil, err

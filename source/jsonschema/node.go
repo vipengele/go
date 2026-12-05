@@ -51,6 +51,7 @@ type def struct {
 type schema struct {
 	types                []string
 	format               string
+	enum                 []string
 	contentEncoding      string
 	pattern              string
 	minimum              *bound
@@ -64,6 +65,9 @@ type schema struct {
 	additionalProperties *schema
 	anyOf                []*schema
 	ref                  *def
+	// raw is a compact JSON object a Schemer returned. It stands for the whole
+	// schema, and its members are written in the order it holds them.
+	raw json.RawMessage
 }
 
 // document is a complete schema: the dialect, the root and the $defs.
@@ -141,6 +145,9 @@ func (o object) compact() []byte {
 func (o object) MarshalJSON() ([]byte, error) { return o.compact(), nil }
 
 func (s *schema) members() object {
+	if s.raw != nil {
+		return rawMembers(s.raw)
+	}
 	var m object
 	switch len(s.types) {
 	case 0:
@@ -148,6 +155,9 @@ func (s *schema) members() object {
 		m = append(m, member{"type", s.types[0]})
 	default:
 		m = append(m, member{"type", s.types})
+	}
+	if len(s.enum) > 0 {
+		m = append(m, member{"enum", s.enum})
 	}
 	if s.format != "" {
 		m = append(m, member{"format", s.format})

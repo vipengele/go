@@ -19,6 +19,8 @@ func goldenTypes() map[string]reflect.Type {
 		"recursive":  reflect.TypeFor[nodeTree](),
 		"generic":    reflect.TypeFor[Pair[string, Page[Item]]](),
 		"collision":  reflect.TypeFor[collisionRoot](),
+		"contract":   reflect.TypeFor[fixtureContract](),
+		"marshalers": reflect.TypeFor[conformMarshalers](),
 	}
 }
 

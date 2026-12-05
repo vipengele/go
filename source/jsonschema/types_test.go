@@ -1,10 +1,8 @@
 package jsonschema
 
 import (
-	"encoding/json"
 	"reflect"
 	"testing"
-	"time"
 	"unsafe"
 )
 
@@ -114,21 +112,6 @@ func TestRefusals(t *testing.T) {
 	})
 	t.Run("a marshaler in a field", func(t *testing.T) {
 		wantError[struct{ At marshalsOnValue }](t, reflect.TypeFor[marshalsOnValue](), "At", "json.Marshaler")
-	})
-	t.Run("time.Time", func(t *testing.T) {
-		wantError[struct{ At time.Time }](t, reflect.TypeFor[time.Time](), "At", "standard-library")
-	})
-	t.Run("time.Duration", func(t *testing.T) {
-		wantError[struct{ D time.Duration }](t, reflect.TypeFor[time.Duration](), "D", "standard-library")
-	})
-	t.Run("json.RawMessage", func(t *testing.T) {
-		wantError[struct{ R json.RawMessage }](t, reflect.TypeFor[json.RawMessage](), "R", "standard-library")
-	})
-	t.Run("json.Number", func(t *testing.T) {
-		wantError[struct{ N json.Number }](t, reflect.TypeFor[json.Number](), "N", "standard-library")
-	})
-	t.Run("a pointer to time.Time", func(t *testing.T) {
-		wantError[struct{ At *time.Time }](t, reflect.TypeFor[time.Time](), "At", "standard-library")
 	})
 	t.Run("a channel", func(t *testing.T) {
 		wantError[struct{ C chan int }](t, reflect.TypeFor[chan int](), "C", "channel")
