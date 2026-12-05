@@ -154,3 +154,27 @@ func ExampleWithFailurePredicate() {
 	fmt.Println(cb.State())
 	// Output: closed
 }
+
+// A rate limiter lets a number of calls through per period and refuses a call that would wait
+// longer than its limit, saying how long until permits are available.
+func ExampleNewRateLimiter() {
+	rl, err := resilience.NewRateLimiter("search", resilience.RateLimitConfig{
+		Permits: 2,
+		Period:  time.Second,
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Println(rl.TryAcquire(1), rl.TryAcquire(1))
+
+	err = rl.TryAcquire(1)
+	var re *resilience.RefusalError
+	if errors.As(err, &re) {
+		fmt.Println(re.Policy, re.Reason, re.Permits, re.RetryAfter > 0)
+	}
+	// Output:
+	// <nil> <nil>
+	// search rate limit 1 true
+}
