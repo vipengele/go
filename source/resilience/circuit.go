@@ -197,13 +197,13 @@ func (b *CircuitBreaker) Snapshot() CircuitSnapshot {
 	return s
 }
 
-// Reset closes the breaker and empties its window, whatever state it is in. Outcomes of calls
+// Reset closes the breaker and empties its window, whatever state it is in, with one
+// EventCircuitState from the state the breaker holds. Outcomes of calls
 // admitted before it are discarded.
 func (b *CircuitBreaker) Reset() {
 	b.mu.Lock()
 	now := b.opts.Clock.Now()
-	events := b.advance(now)
-	events = b.enter(events, StateClosed, now)
+	events := b.enter(nil, StateClosed, now)
 	b.mu.Unlock()
 
 	b.emit(events)
@@ -214,8 +214,7 @@ func (b *CircuitBreaker) Reset() {
 func (b *CircuitBreaker) ForceOpen() {
 	b.mu.Lock()
 	now := b.opts.Clock.Now()
-	events := b.advance(now)
-	events = b.enter(events, StateForcedOpen, now)
+	events := b.enter(nil, StateForcedOpen, now)
 	b.mu.Unlock()
 
 	b.emit(events)

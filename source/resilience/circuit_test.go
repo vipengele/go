@@ -758,3 +758,37 @@ func TestCircuitBreakerIsAPolicy(t *testing.T) {
 		t.Errorf("Execute = (%d, %v), want (7, nil)", v, err)
 	}
 }
+
+func TestCircuitBreakerResetAndForceOpenEmitOneEventFromAnOpenBreakerPastItsTime(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		move func(*resilience.CircuitBreaker)
+		want resilience.State
+	}{
+		{"reset", (*resilience.CircuitBreaker).Reset, resilience.StateClosed},
+		{"force open", (*resilience.CircuitBreaker).ForceOpen, resilience.StateForcedOpen},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newCircuit(t)
+			f.open()
+			f.clock.Advance(time.Hour)
+			before := len(f.events.all())
+
+			tt.move(f.cb)
+
+			got := f.events.all()[before:]
+			if len(got) != 1 {
+				t.Fatalf("events = %v, want one state change", got)
+			}
+			if e := got[0]; e.Kind != resilience.EventCircuitState ||
+				e.PreviousState != resilience.StateOpen || e.State != tt.want {
+				t.Errorf("event = %+v, want open to %s", e, tt.want)
+			}
+		})
+	}
+}
