@@ -62,6 +62,7 @@ func TestOnlyATimeoutRefusalIsDeadlineExceeded(t *testing.T) {
 		{resilience.ReasonCircuitOpen, false},
 		{resilience.ReasonRateLimit, false},
 		{resilience.ReasonBulkheadFull, false},
+		{resilience.ReasonBulkheadWait, false},
 		{resilience.Reason("custom"), false},
 	}
 	for _, tt := range tests {

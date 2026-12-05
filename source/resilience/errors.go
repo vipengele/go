@@ -22,8 +22,13 @@ const (
 	// ReasonRateLimit is the refusal of a call over a rate limiter's limit.
 	ReasonRateLimit Reason = "rate limit"
 
-	// ReasonBulkheadFull is the refusal of a call while a bulkhead has no free slot.
+	// ReasonBulkheadFull is the refusal of a call that finds a bulkhead with no free place and no
+	// room in its queue.
 	ReasonBulkheadFull Reason = "bulkhead full"
+
+	// ReasonBulkheadWait is the refusal of a queued call whose wait for a place in a bulkhead ran
+	// out.
+	ReasonBulkheadWait Reason = "bulkhead wait"
 )
 
 // RefusalError reports that a policy did not let a call complete: it refused to start the call,
