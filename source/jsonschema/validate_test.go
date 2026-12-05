@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -49,6 +50,8 @@ func (v validator) check(schema map[string]any, inst any, path string) error {
 			err = v.ref(val.(string), inst, path)
 		case "type":
 			err = checkType(val, inst, path)
+		case "enum":
+			err = checkEnum(val.([]any), inst, path)
 		case "pattern":
 			err = checkPattern(val.(string), inst, path)
 		case "minimum", "maximum":
@@ -141,6 +144,13 @@ func checkType(want any, inst any, path string) error {
 		}
 	}
 	return fmt.Errorf("%s: type %v does not allow %v", path, allowed, jsonTypes(inst))
+}
+
+func checkEnum(allowed []any, inst any, path string) error {
+	if slices.ContainsFunc(allowed, func(v any) bool { return reflect.DeepEqual(v, inst) }) {
+		return nil
+	}
+	return fmt.Errorf("%s: %v is not one of %v", path, inst, allowed)
 }
 
 func checkPattern(pattern string, inst any, path string) error {
@@ -270,6 +280,9 @@ func TestValidatorRejects(t *testing.T) {
 		{"too many items", `{"type":"array","minItems":2,"maxItems":2}`, `[1,2,3]`, "maxItems"},
 		{"an item of the wrong type", `{"type":"array","items":{"type":"string"}}`, `["a",1]`, "$[1]"},
 		{"a $ref to no def", `{"$ref":"#/$defs/Nope"}`, `1`, "names no def"},
+		{"a string outside an enum", `{"type":"string","enum":["a","b"]}`, `"c"`, "is not one of"},
+		{"the empty string outside an enum", `{"type":"string","enum":["a"]}`, `""`, "is not one of"},
+		{"null outside an enum", `{"enum":["a"]}`, `null`, "is not one of"},
 		{"a keyword the emitter never writes", `{"minLength":1}`, `"x"`, "minLength"},
 	}
 	for _, tt := range tests {
@@ -282,6 +295,15 @@ func TestValidatorRejects(t *testing.T) {
 				t.Fatalf("error %q lacks %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestValidatorAcceptsEnumValues(t *testing.T) {
+	schema := `{"type":"string","enum":["a","b"]}`
+	for _, inst := range []string{`"a"`, `"b"`} {
+		if err := validate([]byte(schema), []byte(inst)); err != nil {
+			t.Errorf("%s: %v", inst, err)
+		}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"math"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // conforms marshals each value with encoding/json and checks the result
@@ -118,6 +119,43 @@ func TestConformanceOfContainers(t *testing.T) {
 		StructOZ: rootStruct{A: "a"},
 	}
 	conforms(t, conformContainers{}, populated)
+}
+
+// conformMarshalers holds the known-table types, an Enum source and a Schemer
+// type, each as the kinds of position a field can take.
+type conformMarshalers struct {
+	At       time.Time
+	AtPtr    *time.Time
+	AtOmit   time.Time `json:",omitempty"`
+	AtZero   time.Time `json:",omitzero"`
+	Timeout  time.Duration
+	Raw      json.RawMessage
+	RawOmit  json.RawMessage `json:",omitempty"`
+	Count    json.Number
+	CountPtr *json.Number
+	Level    enumLevel
+	Levels   []enumLevel
+	ByLevel  map[enumLevel]time.Duration
+	Point    schemerPoint
+	Points   []schemerPoint
+	PointPtr *schemerPoint
+	Times    map[string]time.Time
+}
+
+func TestConformanceOfMarshalers(t *testing.T) {
+	at := time.Date(2026, 12, 5, 10, 0, 0, 5, time.UTC)
+	n := json.Number("3")
+	p := schemerPoint{1, 2}
+	conforms(t,
+		conformMarshalers{Level: "low"},
+		conformMarshalers{
+			At: at, AtPtr: &at, AtOmit: at, AtZero: at, Timeout: math.MinInt64,
+			Raw: json.RawMessage(`[1,{"a":null}]`), RawOmit: json.RawMessage(`"x"`),
+			Count: "-1.5e2", CountPtr: &n, Level: "critical", Levels: []enumLevel{"high"},
+			ByLevel: map[enumLevel]time.Duration{"low": time.Second}, Point: p, Points: []schemerPoint{p}, PointPtr: &p,
+			Times: map[string]time.Time{"a": at},
+		},
+	)
 }
 
 func TestConformanceOfEmbedding(t *testing.T) {

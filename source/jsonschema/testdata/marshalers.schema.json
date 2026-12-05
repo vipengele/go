@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/conformMarshalers",
+  "$defs": {
+    "conformMarshalers": {
+      "type": "object",
+      "properties": {
+        "At": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "AtPtr": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "AtOmit": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "AtZero": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "Timeout": {
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807
+        },
+        "Raw": {},
+        "RawOmit": {},
+        "Count": {
+          "type": "number"
+        },
+        "CountPtr": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "Level": {
+          "$ref": "#/$defs/enumLevel"
+        },
+        "Levels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/enumLevel"
+          }
+        },
+        "ByLevel": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "propertyNames": {
+            "$ref": "#/$defs/enumLevel"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          }
+        },
+        "Point": {
+          "$ref": "#/$defs/schemerPoint"
+        },
+        "Points": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/schemerPoint"
+          }
+        },
+        "PointPtr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/schemerPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Times": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "required": [
+        "At",
+        "AtOmit",
+        "Timeout",
+        "Raw",
+        "Count",
+        "Level",
+        "Levels",
+        "ByLevel",
+        "Point",
+        "Points",
+        "Times"
+      ]
+    },
+    "enumLevel": {
+      "type": "string",
+      "enum": [
+        "low",
+        "high",
+        "critical"
+      ]
+    },
+    "schemerPoint": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "integer"
+      }
+    }
+  }
+}

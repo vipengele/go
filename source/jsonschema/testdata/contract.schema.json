@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/fixtureContract",
+  "$defs": {
+    "fixtureComponent": {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/fixtureOwner"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "$ref": "#/$defs/fixtureDetail"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807
+        },
+        "coverage": {
+          "type": "number"
+        },
+        "updated": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fixtureEvent"
+          }
+        }
+      },
+      "required": [
+        "bytes",
+        "coverage",
+        "updated"
+      ]
+    },
+    "fixtureContract": {
+      "type": "object",
+      "properties": {
+        "record": {
+          "$ref": "#/$defs/fixtureRecord"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/fixtureSnapshot"
+        },
+        "report": {
+          "$ref": "#/$defs/fixtureReport"
+        }
+      },
+      "required": [
+        "record",
+        "snapshot",
+        "report"
+      ]
+    },
+    "fixtureDetail": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "line"
+      ]
+    },
+    "fixtureEvent": {
+      "type": "object",
+      "properties": {
+        "finding": {
+          "type": "string"
+        },
+        "transition": {
+          "$ref": "#/$defs/fixtureTransition"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "finding",
+        "transition",
+        "at"
+      ]
+    },
+    "fixtureKind": {
+      "type": "string",
+      "enum": [
+        "scan",
+        "test",
+        "referral"
+      ]
+    },
+    "fixtureOwner": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "fixtureRecord": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/fixtureKind"
+        },
+        "events": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/fixtureEvent"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "events"
+      ]
+    },
+    "fixtureReport": {
+      "type": "object",
+      "properties": {
+        "verdict": {
+          "$ref": "#/$defs/fixtureVerdict"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/fixtureSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "verdict",
+        "notes"
+      ]
+    },
+    "fixtureSnapshot": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "components": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/fixtureComponent"
+          }
+        },
+        "counts": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "tool",
+        "components",
+        "counts"
+      ]
+    },
+    "fixtureSummary": {
+      "type": "object",
+      "properties": {
+        "passed": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "passed",
+        "failed"
+      ]
+    },
+    "fixtureTransition": {
+      "type": "string",
+      "enum": [
+        "opened",
+        "fixed",
+        "dismissed"
+      ]
+    },
+    "fixtureVerdict": {
+      "type": "string",
+      "enum": [
+        "green",
+        "referral",
+        "red"
+      ]
+    }
+  }
+}
