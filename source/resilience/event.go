@@ -36,6 +36,11 @@ const (
 	// EventCircuitState reports that a circuit breaker changed state. Its PreviousState and State
 	// are the state it left and the state it entered; it carries no Attempt and no Err.
 	EventCircuitState EventKind = "circuit state"
+
+	// EventRateLimitWaited reports that a rate limiter made a call wait for permits and the wait
+	// ended. Its Delay is the wait; it carries no Attempt and no Err. A wait the caller's context
+	// cut short reports nothing.
+	EventRateLimitWaited EventKind = "rate limit waited"
 )
 
 // Event is a notification a policy gives its Listeners while it runs a call.
@@ -52,7 +57,8 @@ type Event struct {
 	// Err is the error the event reports, nil when it reports none.
 	Err error
 
-	// Delay is the wait an EventRetry announces, zero for every event that is not a wait.
+	// Delay is the wait an EventRetry announces or an EventRateLimitWaited reports, zero for every
+	// other event.
 	Delay time.Duration
 
 	// PreviousState and State are the states an EventCircuitState leaves and enters, empty for

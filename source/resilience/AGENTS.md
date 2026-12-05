@@ -34,3 +34,8 @@ go mod tidy
   mutex guards the state and listeners run after it is released; outcomes of an earlier
   generation (bumped on open, close, reset, force) are discarded. A call override
   (`WithFailurePredicate`) only runs for a failed attempt whose outcome is not ignored.
+- `NewRateLimiter` returns the concrete `*RateLimiter` for `Acquire` and `TryAcquire`. The bucket
+  (`ratelimit_bucket.go`) is a time debt (`theoretical`, a GCRA), not a counter: no timer, no
+  goroutine, and every duration saturates. A call that waits reserves first, so later callers queue
+  behind it; a cancelled wait releases its permits, and callers already queued keep their waits.
+  A refusal takes nothing. `n` above the capacity is refused with a `RetryAfter` of zero.

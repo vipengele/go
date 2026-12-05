@@ -28,6 +28,16 @@
 // from open to half-open is read from the clock on the next call or state read. A caller's context
 // that ended is not a failure. WithFailurePredicate replaces the predicate for one call.
 //
+// # The rate limiter
+//
+// NewRateLimiter returns a *RateLimiter, a Policy that lets a number of permits through per refresh
+// period, with an optional burst above it. Acquire takes permits and waits for them up to a
+// maximum, TryAcquire takes them without waiting, and Do takes one before it calls the operation. A
+// call that would wait longer than the maximum is refused with a *RefusalError for ReasonRateLimit
+// naming the permits asked for and, in RetryAfter, how long until they are available. A caller
+// whose context ends while it waits gives its reserved permits back. The limiter is a token bucket
+// computed lazily from the clock, so it owns no timer and no goroutine.
+//
 // # Options and events
 //
 // Every policy constructor takes the shared ...Option, resolved by NewOptions: WithClock sets the

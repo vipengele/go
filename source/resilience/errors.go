@@ -71,13 +71,15 @@ func (e *RefusalError) Is(target error) bool {
 	return e.Reason == ReasonTimeout && target == context.DeadlineExceeded
 }
 
-// ConfigError reports an option a policy constructor rejected. A constructor returns it instead
-// of panicking, and returns no policy alongside it. Find it with errors.As, never by its message.
+// ConfigError reports an invalid argument or option of a policy or of its set. A constructor
+// returns it instead of panicking, and returns no policy alongside it; a method such as a rate
+// limiter's Acquire returns it for an argument outside its range. Find it with errors.As, never by
+// its message.
 type ConfigError struct {
 	// Policy is the name of the policy whose constructor rejected the option.
 	Policy string
 
-	// Option names the rejected option, such as "WithClock".
+	// Option names the rejected option or argument, such as "WithClock".
 	Option string
 
 	// Message says what is wrong with the option's value.
