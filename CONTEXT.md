@@ -498,6 +498,20 @@ _Avoid_: middleware (a **Filter** wraps one request of the HTTP client), decorat
 (both name how a behaviour is attached, not the behaviour), strategy (a Policy is the behaviour
 itself, with a name and events)
 
+**Policy set**:
+The object of the `resilience` project that creates **Policy**s by kind and name and holds them: one
+policy per kind and name, named `<name>/<kind>`. It resolves a policy's configuration from layers,
+the built-in defaults, the defaults of its kind, the configuration of its name and an override given
+when the policy is first created, and forwards the events of every policy it created to its own
+listeners (ADR-0046). There is no process-wide one.
+_Avoid_: registry, container, factory (it holds what it creates), manager
+
+**Pipeline**:
+The **Policy** a **Policy set** builds for a name by composing the policies of the kinds configured or
+created under it in the fixed order retry, circuit breaker, rate limiter, timeout, bulkhead, the first
+outermost. `resilience.Compose` is the composition it uses.
+_Avoid_: chain, stack, middleware chain
+
 **Call override**:
 A decision a caller supplies for one call of a **Policy** in place of the one the policy was
 configured with: which outcomes a retry repeats, how long it waits before the next attempt, or what

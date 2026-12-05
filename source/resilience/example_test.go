@@ -205,3 +205,47 @@ func ExampleNewBulkhead() {
 	// export bulkhead full
 	// <nil> 1
 }
+
+// A policy set layers configuration and builds a pipeline from the kinds configured under a name.
+func ExamplePolicySet_Pipeline() {
+	set, err := resilience.NewPolicySet(
+		resilience.WithKindDefaults(func(c *resilience.TimeoutConfig) { c.Duration = 2 * time.Second }),
+		resilience.WithNameConfig("payments", func(c *resilience.RetryConfig) { c.MaxAttempts = 2 }),
+		resilience.WithNameConfig("payments", func(c *resilience.BulkheadConfig) { c.MaxConcurrent = 4 }),
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	// The kind is inferred from a modifier; a call without one names it.
+	if _, err := resilience.Get[resilience.TimeoutConfig](set, "payments"); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	p, err := set.Pipeline("payments")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(set.Kinds("payments"))
+	fmt.Println(p.Name())
+	// Output:
+	// [retry timeout bulkhead]
+	// payments/retry>payments/timeout>payments/bulkhead
+}
+
+// Compose runs a call through its members, the first outermost.
+func ExampleCompose() {
+	timeout, _ := resilience.NewTimeout("lookup", time.Minute)
+	bulkhead, _ := resilience.NewBulkhead("lookup", resilience.BulkheadConfig{MaxConcurrent: 2})
+
+	p, err := resilience.Compose(bulkhead, timeout)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(p.Name(), p.Do(context.Background(), func(context.Context) error { return nil }))
+	// Output: lookup>lookup <nil>
+}
