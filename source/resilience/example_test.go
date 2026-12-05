@@ -100,3 +100,57 @@ func ExampleWithRetryPredicate() {
 	fmt.Println(err, calls)
 	// Output: not found 1
 }
+
+// A breaker opens once enough of the calls in its window have failed, and then refuses calls
+// without running them.
+func ExampleNewCircuitBreaker() {
+	cb, err := resilience.NewCircuitBreaker("payments", resilience.CircuitConfig{
+		FailureRate:   0.5,
+		WindowCalls:   10,
+		MinCalls:      2,
+		OpenFor:       time.Minute,
+		HalfOpenCalls: 1,
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	for range 2 {
+		_ = cb.Do(context.Background(), func(context.Context) error { return errors.New("unavailable") })
+	}
+	fmt.Println(cb.State())
+
+	err = cb.Do(context.Background(), func(context.Context) error { return nil })
+	var re *resilience.RefusalError
+	if errors.As(err, &re) {
+		fmt.Println(re.Policy, re.Reason)
+	}
+	// Output:
+	// open
+	// payments circuit open
+}
+
+// A call override changes what counts as a failure for one call, here to keep a caller's own error
+// from opening the circuit.
+func ExampleWithFailurePredicate() {
+	cb, err := resilience.NewCircuitBreaker("lookup", resilience.CircuitConfig{
+		FailureRate:   1,
+		WindowCalls:   1,
+		MinCalls:      1,
+		OpenFor:       time.Minute,
+		HalfOpenCalls: 1,
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	errNotFound := errors.New("not found")
+	ctx := resilience.WithFailurePredicate(context.Background(), func(a resilience.Attempt) bool {
+		return !errors.Is(a.Err, errNotFound)
+	})
+	_ = cb.Do(ctx, func(context.Context) error { return errNotFound })
+	fmt.Println(cb.State())
+	// Output: closed
+}

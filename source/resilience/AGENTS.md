@@ -28,3 +28,9 @@ go mod tidy
   timeout cancels with `Canceled`.
 - Tests of a wait use `clocktest.Manual`: wait for `Pending()` before `Advance`, and never sleep.
   A `Listener` may run from several goroutines, so a test's recorder takes a lock.
+- `NewCircuitBreaker` returns the concrete `*CircuitBreaker`, not a `Policy`, for `State`,
+  `Snapshot`, `Reset` and `ForceOpen`. Open to half-open is evaluated lazily from the clock inside
+  `Do`, `State` and `Snapshot`, so those emit `EventCircuitState` and `Pending()` stays 0. One
+  mutex guards the state and listeners run after it is released; outcomes of an earlier
+  generation (bumped on open, close, reset, force) are discarded. A call override
+  (`WithFailurePredicate`) only runs for a failed attempt whose outcome is not ignored.
