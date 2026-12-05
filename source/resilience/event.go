@@ -32,6 +32,10 @@ const (
 	// while its predicate wanted another. Its Attempt is that last call, and Err repeats that
 	// Attempt's Err, which is also the error the policy returns.
 	EventRetryExhausted EventKind = "retry exhausted"
+
+	// EventCircuitState reports that a circuit breaker changed state. Its PreviousState and State
+	// are the state it left and the state it entered; it carries no Attempt and no Err.
+	EventCircuitState EventKind = "circuit state"
 )
 
 // Event is a notification a policy gives its Listeners while it runs a call.
@@ -50,6 +54,11 @@ type Event struct {
 
 	// Delay is the wait an EventRetry announces, zero for every event that is not a wait.
 	Delay time.Duration
+
+	// PreviousState and State are the states an EventCircuitState leaves and enters, empty for
+	// every event that is not a state change.
+	PreviousState State
+	State         State
 
 	// Time is when the event happened, read from the policy's clock.
 	Time time.Time

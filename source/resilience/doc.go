@@ -18,6 +18,16 @@
 // errors.As, never by message. A refusal for ReasonTimeout also matches context.DeadlineExceeded
 // under errors.Is.
 //
+// # The circuit breaker
+//
+// NewCircuitBreaker returns a *CircuitBreaker, a Policy that stops calling an operation while it
+// fails too often. It is closed, open, half-open or forced-open (State). Closed, it records each
+// outcome in a sliding window and opens once the window's failure rate reaches the threshold; open,
+// it refuses calls with a *RefusalError for ReasonCircuitOpen whose RetryAfter is the time left;
+// half-open, it admits a few trial calls that close it or open it again. It owns no timer: the move
+// from open to half-open is read from the clock on the next call or state read. A caller's context
+// that ended is not a failure. WithFailurePredicate replaces the predicate for one call.
+//
 // # Options and events
 //
 // Every policy constructor takes the shared ...Option, resolved by NewOptions: WithClock sets the

@@ -3,6 +3,7 @@ package resilience
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 // Reason says why a policy refused a call. It is an open set: the constants below name the
@@ -34,6 +35,14 @@ type RefusalError struct {
 
 	// Reason says why the policy refused the call.
 	Reason Reason
+
+	// RetryAfter is how long the caller should wait before the policy may admit a call again,
+	// zero when the policy cannot say or the refusal has no such wait.
+	RetryAfter time.Duration
+
+	// Permits is the number of permits the refusing policy allows at once, zero when the refusal
+	// is not about a count of permits.
+	Permits int
 }
 
 // NewRefusal returns a *RefusalError of the named policy for reason.
@@ -41,9 +50,17 @@ func NewRefusal(policy string, reason Reason) *RefusalError {
 	return &RefusalError{Policy: policy, Reason: reason}
 }
 
-// Error names the policy and the reason.
+// Error names the policy and the reason, followed by ", retry after <d>" when RetryAfter is not
+// zero and " (<n> permits)" when Permits is not zero.
 func (e *RefusalError) Error() string {
-	return fmt.Sprintf("resilience: %s refused the call: %s", e.Policy, e.Reason)
+	msg := fmt.Sprintf("resilience: %s refused the call: %s", e.Policy, e.Reason)
+	if e.RetryAfter != 0 {
+		msg += ", retry after " + e.RetryAfter.String()
+	}
+	if e.Permits != 0 {
+		msg += fmt.Sprintf(" (%d permits)", e.Permits)
+	}
+	return msg
 }
 
 // Is reports whether a refusal for ReasonTimeout is matched against context.DeadlineExceeded,
