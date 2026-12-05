@@ -272,16 +272,23 @@ say "installed $install_dir/$name"
 
 on_path=
 want_dir=$(trim_slash "$install_dir")
-path_ifs=$IFS
-IFS=:
-set -f
-for entry in ${PATH:-}; do
+path_rest=${PATH:-}
+path_more=1
+while [ -n "$path_more" ]; do
+	case $path_rest in
+	*:*)
+		entry=${path_rest%%:*}
+		path_rest=${path_rest#*:}
+		;;
+	*)
+		entry=$path_rest
+		path_more=
+		;;
+	esac
 	if [ "$(trim_slash "$entry")" = "$want_dir" ]; then
 		on_path=1
 	fi
 done
-set +f
-IFS=$path_ifs
 if [ -z "$on_path" ]; then
 	warn "$install_dir is not on PATH; add it to run $name by name"
 fi
