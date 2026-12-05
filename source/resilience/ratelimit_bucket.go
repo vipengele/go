@@ -9,6 +9,9 @@ import (
 	"go.vipengele.org/commons/clock"
 )
 
+// saturated is the value every duration of the bucket stops at instead of overflowing.
+const saturated = time.Duration(math.MaxInt64)
+
 // reserveOutcome says what bucket.reserve did.
 type reserveOutcome int
 
@@ -61,11 +64,11 @@ func newBucket(c clock.Clock, permits int, period time.Duration, burst int) *buc
 func (b *bucket) cost(n int64) time.Duration {
 	hi, lo := bits.Mul64(uint64(n), uint64(b.period))
 	if hi >= b.permits {
-		return time.Duration(math.MaxInt64)
+		return saturated
 	}
 	q, _ := bits.Div64(hi, lo, b.permits)
 	if q > math.MaxInt64 {
-		return time.Duration(math.MaxInt64)
+		return saturated
 	}
 	return time.Duration(q)
 }
@@ -118,8 +121,8 @@ func (b *bucket) release(n int) {
 
 // addSaturating returns a+b for non-negative a and b, saturating at the largest Duration.
 func addSaturating(a, b time.Duration) time.Duration {
-	if a > time.Duration(math.MaxInt64)-b {
-		return time.Duration(math.MaxInt64)
+	if a > saturated-b {
+		return saturated
 	}
 	return a + b
 }

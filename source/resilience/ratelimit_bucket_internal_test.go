@@ -123,17 +123,28 @@ func TestBucketAdmitsItsPermitsWhenThePeriodDoesNotDivide(t *testing.T) {
 func TestBucketArithmeticSaturates(t *testing.T) {
 	t.Parallel()
 
-	b := newBucket(clocktest.New(bucketStart()), 1, time.Duration(math.MaxInt64), math.MaxInt32)
+	b := newBucket(clocktest.New(bucketStart()), 1, saturated/2, 0)
 
-	if got := b.cost(math.MaxInt64); got != time.Duration(math.MaxInt64) {
+	if got := b.cost(math.MaxInt64); got != saturated {
 		t.Errorf("cost = %v, want the largest Duration", got)
 	}
-	for range 3 {
-		if wait, _ := b.reserve(math.MaxInt32, time.Duration(math.MaxInt64)); wait < 0 {
-			t.Errorf("reserve wait = %v, want it not negative", wait)
-		}
+	assertReserve(t, b, 1, saturated, 0, reserved)
+	assertReserve(t, b, 1, saturated, saturated/2, reserved)
+	// The debt now saturates, and a wait is still positive rather than zero or negative.
+	if wait, got := b.reserve(1, saturated); got != reserved || wait <= saturated/2 {
+		t.Errorf("reserve = (%v, %v), want a wait above %v", wait, got, saturated/2)
 	}
-	b.release(math.MaxInt32)
+}
+
+func TestBucketAdditionSaturates(t *testing.T) {
+	t.Parallel()
+
+	if got := addSaturating(saturated-1, 2); got != saturated {
+		t.Errorf("addSaturating = %v, want the largest Duration", got)
+	}
+	if got := addSaturating(1, 2); got != 3 {
+		t.Errorf("addSaturating = %v, want 3", got)
+	}
 }
 
 func TestBucketCostIsExactForLargeProducts(t *testing.T) {

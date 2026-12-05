@@ -290,6 +290,7 @@ func TestNewRateLimiterRejectsInvalidSettings(t *testing.T) {
 		{name: "negative period", policy: "l", mutate: func(c *resilience.RateLimitConfig) { c.Period = -1 }, option: "Period"},
 		{name: "negative burst", policy: "l", mutate: func(c *resilience.RateLimitConfig) { c.Burst = -1 }, option: "Burst"},
 		{name: "overflowing burst", policy: "l", mutate: func(c *resilience.RateLimitConfig) { c.Burst = int(^uint(0) >> 1) }, option: "Burst"},
+		{name: "refill time overflows", policy: "l", mutate: func(c *resilience.RateLimitConfig) { c.Period = time.Duration(1<<63 - 1) }, option: "Period"},
 		{name: "negative max wait", policy: "l", mutate: func(c *resilience.RateLimitConfig) { c.MaxWait = -1 }, option: "MaxWait"},
 		{name: "nil clock", policy: "l", opts: []resilience.Option{resilience.WithClock(nil)}, option: "WithClock"},
 		{name: "nil listener", policy: "l", opts: []resilience.Option{resilience.WithListener(nil)}, option: "WithListener"},

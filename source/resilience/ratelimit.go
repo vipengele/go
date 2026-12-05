@@ -34,7 +34,8 @@ type RateLimiter struct {
 // NewRateLimiter returns a *RateLimiter, named name, that lets cfg.Permits permits through every
 // cfg.Period, with cfg.Burst permits of headroom above that. It returns a *ConfigError when name
 // is empty, when a field of cfg is outside the range its documentation gives, naming the field as
-// the option, or when NewOptions rejects opts.
+// the option, when Period and Burst make a full bucket take longer to refill than the largest
+// Duration, or when NewOptions rejects opts.
 //
 // The limiter is a token bucket of cfg.Permits+cfg.Burst permits that starts full and refills
 // continuously, cfg.Permits permits per cfg.Period, at a resolution of one nanosecond per refill
@@ -59,12 +60,12 @@ func NewRateLimiter(name string, cfg RateLimitConfig, opts ...Option) (*RateLimi
 		return nil, err
 	}
 
-	return &RateLimiter{
-		name:   name,
-		cfg:    cfg,
-		opts:   o,
-		bucket: newBucket(o.Clock, cfg.Permits, cfg.Period, cfg.Burst),
-	}, nil
+	b := newBucket(o.Clock, cfg.Permits, cfg.Period, cfg.Burst)
+	if b.limit == saturated {
+		return nil, NewConfigError(name, "Period", "period and burst make the time to refill a full bucket overflow")
+	}
+
+	return &RateLimiter{name: name, cfg: cfg, opts: o, bucket: b}, nil
 }
 
 // validateRateLimitConfig returns a *ConfigError for the first field of cfg out of range.
