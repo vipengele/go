@@ -23,6 +23,15 @@ const (
 	// EventTimeout reports that a call's deadline passed before the call returned. Its Err is the
 	// *RefusalError for ReasonTimeout.
 	EventTimeout EventKind = "timeout"
+
+	// EventRetry reports that a retry policy will wait Delay and then call the operation again. Its
+	// Attempt is the call that failed, and Err repeats that Attempt's Err.
+	EventRetry EventKind = "retry"
+
+	// EventRetryExhausted reports that a retry policy stopped because it made its last attempt
+	// while its predicate wanted another. Its Attempt is that last call, and Err repeats that
+	// Attempt's Err, which is also the error the policy returns.
+	EventRetryExhausted EventKind = "retry exhausted"
 )
 
 // Event is a notification a policy gives its Listeners while it runs a call.
@@ -38,6 +47,9 @@ type Event struct {
 
 	// Err is the error the event reports, nil when it reports none.
 	Err error
+
+	// Delay is the wait an EventRetry announces, zero for every event that is not a wait.
+	Delay time.Duration
 
 	// Time is when the event happened, read from the policy's clock.
 	Time time.Time
