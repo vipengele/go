@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"time"
 
 	"go.vipengele.org/resilience"
@@ -248,4 +250,35 @@ func ExampleCompose() {
 	}
 	fmt.Println(p.Name(), p.Do(context.Background(), func(context.Context) error { return nil }))
 	// Output: lookup>lookup <nil>
+}
+
+// SlogListener writes the events of a policy to a logger, at a level that follows the kind.
+func ExampleSlogListener() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if len(groups) == 0 && a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	}))
+
+	backoff, err := resilience.FixedBackoff(time.Millisecond)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	p, err := resilience.NewRetry("fetch", resilience.RetryConfig{MaxAttempts: 2, Backoff: backoff},
+		resilience.WithListener(resilience.SlogListener(logger)))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	err = p.Do(context.Background(), func(context.Context) error { return errors.New("unavailable") })
+	fmt.Println(err)
+	// Output:
+	// level=WARN msg=retry policy=fetch attempt=1 err=unavailable delay=1ms
+	// level=ERROR msg="retry exhausted" policy=fetch attempt=2 err=unavailable
+	// unavailable
 }

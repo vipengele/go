@@ -54,3 +54,7 @@ go mod tidy
   `override`. `Pipeline` members are the kinds with name configuration (a nil modifier counts) or
   already created, never the kind defaults alone. `NewPolicySet` builds and discards every
   resolution it can know, so `Get` and `Pipeline` of configured names cannot fail on validation.
+- `SlogListener` (`slog.go`) is the only logging in the package: a `Listener` that keeps no state and
+  takes no lock. A nil logger resolves to `slog.Default()` per event. Levels are fixed by kind, an
+  unnamed kind is Info, and `EventTimeout` is Debug because the same timeout also arrives as
+  `EventRefused` at Warn. A test that swaps `slog.Default` must not run in parallel.
