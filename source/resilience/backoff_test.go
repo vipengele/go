@@ -9,6 +9,9 @@ import (
 	"go.vipengele.org/resilience"
 )
 
+// maxDelay is the delay an exponential backoff saturates at.
+const maxDelay = time.Duration(math.MaxInt64 - 1023)
+
 func wantBackoffConfigError(t *testing.T, err error, option string) {
 	t.Helper()
 
@@ -82,9 +85,10 @@ func TestExponentialBackoffDelays(t *testing.T) {
 		{"below the cap is unchanged", 100 * time.Millisecond, 2, 500 * time.Millisecond, 3, 400 * time.Millisecond},
 		{"zero initial stays zero", 0, 2, 0, 50, 0},
 		{"attempt below 1 is the first", time.Second, 2, 0, 0, time.Second},
-		{"overflow saturates", time.Second, 10, 0, 100, time.Duration(math.MaxInt64)},
+		{"overflow saturates", time.Second, 10, 0, 100, maxDelay},
 		{"overflow saturates under a cap", time.Second, 10, time.Hour, 100, time.Hour},
-		{"huge attempt saturates", time.Second, 2, 0, math.MaxInt32, time.Duration(math.MaxInt64)},
+		{"result of exactly 2^63 saturates", 1 << 62, 2, 0, 2, maxDelay},
+		{"huge attempt saturates", time.Second, 2, 0, math.MaxInt32, maxDelay},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

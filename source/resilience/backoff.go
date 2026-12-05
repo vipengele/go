@@ -29,6 +29,11 @@ const (
 	JitterEqual JitterKind = "equal"
 )
 
+// maxDelay is the delay an ExponentialBackoff saturates at: 1023ns below the largest
+// time.Duration, the greatest value under 2^63 that a float64 holds, so the conversion from float64
+// cannot overflow.
+const maxDelay = time.Duration(math.MaxInt64 - 1023)
+
 type fixedBackoff struct{ d time.Duration }
 
 func (b fixedBackoff) Delay(int) time.Duration { return b.d }
@@ -49,29 +54,26 @@ type exponentialBackoff struct {
 }
 
 // Delay returns initial * multiplier^(attempt-1), capped at max when max is positive. The result
-// saturates at the largest time.Duration instead of overflowing.
+// saturates at maxDelay instead of overflowing.
 func (b exponentialBackoff) Delay(attempt int) time.Duration {
 	if b.initial == 0 {
 		return 0
 	}
 	exponent := float64(max(attempt, 1) - 1)
 
-	d := time.Duration(math.MaxInt64)
-	// 2^63 is the first float64 that no time.Duration holds; NaN and +Inf compare false and take
-	// the same branch.
-	if f := float64(b.initial) * math.Pow(b.multiplier, exponent); f < math.MaxInt64 {
-		d = time.Duration(f)
-	}
-	if b.max > 0 && d > b.max {
-		return b.max
+	// min saturates at maxDelay, the largest delay a float64 converts to a time.Duration exactly;
+	// +Inf, which math.Pow returns once the product no longer fits a float64, takes the same cap.
+	d := time.Duration(min(float64(b.initial)*math.Pow(b.multiplier, exponent), float64(maxDelay)))
+	if b.max > 0 {
+		return min(d, b.max)
 	}
 	return d
 }
 
 // ExponentialBackoff returns a Backoff whose delay after attempt n is initial * multiplier^(n-1),
-// at most max. A max of zero leaves the delay uncapped, and the arithmetic saturates at the
-// largest time.Duration. It returns a *ConfigError when initial or max is negative or multiplier
-// is below 1, not finite or not a number.
+// at most max. A max of zero leaves the delay uncapped, and the arithmetic saturates a little below
+// the largest time.Duration, 292 years, instead of overflowing. It returns a *ConfigError when
+// initial or max is negative or multiplier is below 1, not finite or not a number.
 func ExponentialBackoff(initial time.Duration, multiplier float64, max time.Duration) (Backoff, error) {
 	if initial < 0 {
 		return nil, NewConfigError(backoffPolicy, "initial", "initial "+initial.String()+" is negative")
@@ -94,10 +96,7 @@ type jitterBackoff struct {
 // Delay spreads the wrapped backoff's delay. The random source is clamped into [0, 1) so that a
 // misbehaving source never lengthens a delay or makes it negative.
 func (b jitterBackoff) Delay(attempt int) time.Duration {
-	d := b.inner.Delay(attempt)
-	if d <= 0 {
-		return 0
-	}
+	d := max(b.inner.Delay(attempt), 0)
 	r := b.random()
 	switch {
 	case !(r > 0):
