@@ -1,7 +1,9 @@
 package jsonschema_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"go.vipengele.org/jsonschema"
 )
@@ -74,6 +76,102 @@ func ExampleFor() {
 	//       "required": [
 	//         "name"
 	//       ]
+	//     }
+	//   }
+	// }
+}
+
+type Priority string
+
+func (Priority) JSONSchemaEnum() []Priority { return []Priority{"low", "normal", "urgent"} }
+
+var _ jsonschema.Enum[Priority] = Priority("")
+
+type Task struct {
+	Title    string   `json:"title"`
+	Priority Priority `json:"priority"`
+}
+
+func ExampleEnum() {
+	schema, err := jsonschema.For[Task]()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Print(string(schema))
+	// Output:
+	// {
+	//   "$schema": "https://json-schema.org/draft/2020-12/schema",
+	//   "$ref": "#/$defs/Task",
+	//   "$defs": {
+	//     "Priority": {
+	//       "type": "string",
+	//       "enum": [
+	//         "low",
+	//         "normal",
+	//         "urgent"
+	//       ]
+	//     },
+	//     "Task": {
+	//       "type": "object",
+	//       "properties": {
+	//         "title": {
+	//           "type": "string"
+	//         },
+	//         "priority": {
+	//           "$ref": "#/$defs/Priority"
+	//         }
+	//       },
+	//       "required": [
+	//         "title",
+	//         "priority"
+	//       ]
+	//     }
+	//   }
+	// }
+}
+
+// Slug marshals as a lower-case string and describes that form itself.
+type Slug string
+
+func (s Slug) MarshalText() ([]byte, error) { return []byte(strings.ToLower(string(s))), nil }
+
+func (Slug) JSONSchema() json.RawMessage {
+	return json.RawMessage(`{"type":"string","pattern":"^[a-z0-9-]+$"}`)
+}
+
+var _ jsonschema.Schemer = Slug("")
+
+type Page struct {
+	Slug Slug `json:"slug"`
+}
+
+func ExampleSchemer() {
+	schema, err := jsonschema.For[Page]()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Print(string(schema))
+	// Output:
+	// {
+	//   "$schema": "https://json-schema.org/draft/2020-12/schema",
+	//   "$ref": "#/$defs/Page",
+	//   "$defs": {
+	//     "Page": {
+	//       "type": "object",
+	//       "properties": {
+	//         "slug": {
+	//           "$ref": "#/$defs/Slug"
+	//         }
+	//       },
+	//       "required": [
+	//         "slug"
+	//       ]
+	//     },
+	//     "Slug": {
+	//       "type": "string",
+	//       "pattern": "^[a-z0-9-]+$"
 	//     }
 	//   }
 	// }

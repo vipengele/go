@@ -23,3 +23,9 @@ go mod tidy
 - `gochecknoglobals` rejects any package-level `var`, test files included: tables are functions or
   constants, and the `-update` flag is registered inside `TestMain`.
 - `testdata/*.schema.json` are golden files; `go test -update` rewrites them.
+- A type with a marshaler needs `Schemer` and a string type with an Enum source needs no marshaler;
+  `known.go` holds the table of the four standard-library types, matched by exact type, as a
+  function since a table variable would be a global.
+- A test type that implements `JSONSchemaEnum` or `JSONSchema` is picked up by every generated
+  schema that reaches it, so a fixture type is named for what it models and not reused for another
+  shape.
