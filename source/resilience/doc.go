@@ -65,5 +65,8 @@
 // Every policy constructor takes the shared ...Option, resolved by NewOptions: WithClock sets the
 // clock, clock.System() by default, and WithListener adds a Listener. A policy reports what it
 // does as Events to its Listeners, synchronously and in order; an Event carries the Attempt it
-// concerns, the error it reports and the time on the policy's clock. Nothing in the package logs.
+// concerns, the error it reports and the time on the policy's clock. No policy logs on its own;
+// SlogListener returns a Listener that writes events to a *slog.Logger, the message the kind of the
+// event, the level following the kind and the policy, attempt, error, delay and states as
+// attributes.
 package resilience
