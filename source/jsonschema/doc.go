@@ -1,6 +1,7 @@
 // Package jsonschema generates the JSON Schema (draft 2020-12) of the JSON that encoding/json
 // writes for a Go type. The bytes depend only on the type, so a consumer can commit the schema and
-// fail its own tests when the file is stale.
+// fail its own tests when the file is stale; package [go.vipengele.org/jsonschema/schematest] does
+// that check.
 //
 // [Generate] takes a [reflect.Type] and [For] a type parameter. A type the package does not
 // understand fails with an [*Error] holding the type, its Go field path from the root (the root's
