@@ -945,6 +945,22 @@ release_commit_sibling_unreleased() {
 }
 register "release-commit: prepare fails when the sibling does not resolve at the version required" release_commit_sibling_unreleased
 
+release_commit_requires_unreadable() {
+  chain_released release-commit-requires-unreadable proxy
+  local real shim="$FIXTURE.jqfail" path_before="$PATH"
+  real="$(command -v jq)"
+  mkdir -p "$shim"
+  # Fails only the sibling-requires extraction, whose filter selects on .Path.
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do\n  [[ "$a" != *"select(.Path"* ]] || exit 5\ndone\nexec %q "$@"\n' "$real" > "$shim/jq"
+  chmod +x "$shim/jq"
+  PATH="$shim:$PATH"
+  release_project prepare b v0.1.0 "$main" "$FIXTURE.release-commit"
+  PATH="$path_before"
+  expect_fail 'cannot read the sibling requires of source/b/go\.mod' || return 1
+  [[ ! -e "$FIXTURE.release-commit/go.mod" ]] || fail "go.mod was written although the requires could not be read"
+}
+register "release-commit: prepare fails when the sibling requires cannot be read" release_commit_requires_unreadable
+
 release_commit_none() {
   releasable release-commit-none
   local sha

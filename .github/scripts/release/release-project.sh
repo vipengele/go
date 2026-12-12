@@ -363,16 +363,17 @@ sibling_requires() {
 # what the proxy holds at that moment; a later sibling release would then turn
 # a tagged release commit into one no rebuild matches.
 release_files() {
-  local project="$1" dir="$2" out="$3" json r path version declared_version status=0
+  local project="$1" dir="$2" out="$3" json requires r path version declared_version status=0
   local -A declared=()
   json="$(cd "$dir" && go mod edit -json)" || release_die "source/$project/go.mod does not parse"
   mapfile -t replaced < <(jq -r --arg prefix "$RELEASE_MODULE_PREFIX" \
     '(.Replace // [])[] | select(.Old.Path | startswith($prefix))
      | .Old.Path + (if .Old.Version then "@" + .Old.Version else "" end)' <<< "$json")
   ((${#replaced[@]} > 0)) || return 0
+  requires="$(sibling_requires "$json")" || release_die "cannot read the sibling requires of source/$project/go.mod"
   while read -r path version; do
     [[ -n "$path" ]] && declared["$path"]="$version"
-  done < <(sibling_requires "$json")
+  done <<< "$requires"
   (
     cd "$dir"
     for r in "${replaced[@]}"; do
@@ -382,13 +383,14 @@ release_files() {
   ) >&2 || release_die "go mod tidy of $project without its sibling replaces failed; each sibling it requires must be released, at the version required, before $project"
 
   json="$(cd "$dir" && go mod edit -json)" || release_die "source/$project/go.mod does not parse after go mod tidy"
+  requires="$(sibling_requires "$json")" || release_die "cannot read the sibling requires of source/$project/go.mod after go mod tidy"
   while read -r path version; do
     [[ -n "$path" ]] || continue
     declared_version="${declared[$path]:-none}"
     [[ "$declared_version" != "$version" ]] || continue
     release_error "go mod tidy of $project without its sibling replaces requires $path at $version, but source/$project/go.mod requires it at $declared_version; source/$project/go.mod must require $path at $version, the version tidy needs"
     status=1
-  done < <(sibling_requires "$json")
+  done <<< "$requires"
   ((status == 0)) || release_die "source/$project/go.mod does not require each sibling at the version its packages need; the release commit would depend on which sibling versions the module proxy holds"
 
   mkdir -p "$out"
