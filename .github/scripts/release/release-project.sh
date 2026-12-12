@@ -35,8 +35,9 @@
 #                 checks: the tag source/<project>/<version> is well formed and
 #                 carries no prerelease suffix; source/<project>/go.mod exists
 #                 and is neither inside nor around another project; <sha> is
-#                 on $RELEASE_MAIN_REF, or is a release commit of <project>
-#                 (see prepare) whose single parent is on it; the notes
+#                 on $RELEASE_MAIN_REF, or is, byte for byte, the release
+#                 commit prepare builds on a single parent on it, which is
+#                 rebuilt with go mod tidy through the module proxy; the notes
 #                 docs/release-notes/<project>/<version>.md exist; the go.mod
 #                 declares go.vipengele.org/<project>, with the suffix /vN
 #                 when <version> is vN.x.y for N >= 2, replaces nothing, and
@@ -216,12 +217,14 @@ release_commit_changes() {
   return 1
 }
 
-# on_main <project> <commit>: die unless <commit> is on $main_ref, or is a
-# release commit of <project>: a commit with a single parent on $main_ref that
-# changes only the project's go.mod and go.sum. A release commit is on no
-# branch; only its tag is pushed.
+# on_main <project> <version> <commit>: die unless <commit> is on $main_ref, or
+# is the release commit of <project> <version>: the very commit prepare builds
+# on a single parent on $main_ref. Every marker of a release commit, its
+# identity, subject, date and the files it changes, can be written by hand, so
+# only byte identity with the rebuild proves it was made from what main holds.
+# A release commit is on no branch; only its tag is pushed.
 on_main() {
-  local project="$1" commit="$2" why
+  local project="$1" version="$2" commit="$3" why parent prepared
   local -a parents
   git -C "$root" rev-parse -q --verify "${main_ref}^{commit}" > /dev/null \
     || release_die "$main_ref does not exist in $root; fetch it before validating"
@@ -229,8 +232,14 @@ on_main() {
   read -r -a parents <<< "$(git -C "$root" rev-list --parents -n 1 "$commit")"
   ((${#parents[@]} == 2)) && git -C "$root" merge-base --is-ancestor "${parents[1]}" "$main_ref" \
     || release_die "$commit is not on $main_ref, nor a release commit whose single parent is; only a commit on main, or a release commit made on one, is released"
-  why="$(release_commit_changes "$project" "${parents[1]}" "$commit")" \
+  parent="${parents[1]}"
+  why="$(release_commit_changes "$project" "$parent" "$commit")" \
     || release_die "$commit is not on $main_ref, nor a release commit of $project: $why"
+  prepared="$(prepared_commit "$project" "$version" "$parent")"
+  [[ "$prepared" != "$parent" ]] \
+    || release_die "$commit is not the release commit prepare builds on its parent $parent: source/${project}/go.mod there replaces no sibling, so $parent itself is released"
+  [[ "$prepared" == "$commit" ]] \
+    || release_die "$commit is not the release commit prepare builds on its parent $parent, which is $prepared"
 }
 
 # build_release_commit <project> <version> <base> <dir>: write the release
@@ -269,6 +278,58 @@ build_release_commit() {
   printf '%s\n' "$commit"
 }
 
+# release_files <project> <dir> <out>: in the module at <dir>, drop every
+# sibling replace, go mod tidy, and copy the resulting go.mod and go.sum to
+# <out>. Sets $replaced to the replaces dropped; with none, nothing is changed
+# and <out> is not written. Without its replaces, go mod tidy resolves each
+# sibling at the version required, through the module proxy, as a consumer of
+# the tag will. That version is the sibling's tag, which an earlier tier
+# pushed and announced.
+release_files() {
+  local project="$1" dir="$2" out="$3" json r
+  json="$(cd "$dir" && go mod edit -json)" || release_die "source/$project/go.mod does not parse"
+  mapfile -t replaced < <(jq -r --arg prefix "$RELEASE_MODULE_PREFIX" \
+    '(.Replace // [])[] | select(.Old.Path | startswith($prefix))
+     | .Old.Path + (if .Old.Version then "@" + .Old.Version else "" end)' <<< "$json")
+  ((${#replaced[@]} > 0)) || return 0
+  (
+    cd "$dir"
+    for r in "${replaced[@]}"; do
+      run go mod edit -dropreplace="$r"
+    done
+    run go mod tidy
+  ) >&2 || release_die "go mod tidy of $project without its sibling replaces failed; each sibling it requires must be released, at the version required, before $project"
+
+  mkdir -p "$out"
+  rm -f "$out/go.mod" "$out/go.sum"
+  cp "$dir/go.mod" "$out/go.mod"
+  [[ ! -f "$dir/go.sum" ]] || cp "$dir/go.sum" "$out/go.sum"
+}
+
+# prepared_commit <project> <version> <base>: print the commit prepare makes
+# on <base>: <base> itself when its go.mod replaces no sibling, otherwise the
+# release commit, rebuilt from <base>'s source/<project> written out to a
+# temporary directory. Neither the repository's index nor its working tree is
+# touched.
+prepared_commit() {
+  local project="$1" version="$2" base="$3"
+  local work="$tmp/prepared" index="$tmp/prepared-index" dir
+  local -a replaced
+  rm -rf "$work" "$index"
+  mkdir -p "$work/tree"
+  GIT_INDEX_FILE="$index" git -C "$root" read-tree "$base"
+  GIT_INDEX_FILE="$index" git -C "$root" ls-files -z -- "source/${project}/" \
+    | GIT_INDEX_FILE="$index" git -C "$root" checkout-index -z --stdin --prefix="$work/tree/"
+  dir="$work/tree/source/${project}"
+  [[ -f "$dir/go.mod" ]] || release_die "source/$project/go.mod does not exist at $base"
+  release_files "$project" "$dir" "$work/out"
+  if ((${#replaced[@]} == 0)); then
+    printf '%s\n' "$base"
+    return 0
+  fi
+  build_release_commit "$project" "$version" "$base" "$work/out"
+}
+
 # check <project> <version> <commit> <mode>: every check of validate, against
 # the commit object. In mode `release` the tag must not exist on origin; in
 # mode `finish` it must, at <commit>.
@@ -304,7 +365,7 @@ check() {
   [[ -z "$nested" ]] \
     || release_die "source/${project} contains another module at ${nested%/go.mod}; a project may not contain another project"
 
-  on_main "$project" "$commit"
+  on_main "$project" "$version" "$commit"
 
   notes="docs/release-notes/${project}/${version}.md"
   git -C "$root" cat-file -e "${commit}:${notes}" 2> /dev/null \
@@ -463,7 +524,7 @@ cmd_finish_check() {
 
 cmd_prepare() {
   (($# == 4)) || usage
-  local project="$1" version="$2" out="$4" base head dir json commit artifact
+  local project="$1" version="$2" out="$4" base head dir commit artifact
   local -a replaced
   tag_name "$project" "$version" > /dev/null
   artifact="release-commit-${project//\//_}-${version}"
@@ -475,32 +536,12 @@ cmd_prepare() {
   [[ -z "$(git -C "$root" status --porcelain -- "source/$project/go.mod" "source/$project/go.sum")" ]] \
     || release_die "source/$project/go.mod or go.sum differs from $base in the checkout"
 
-  json="$(cd "$dir" && go mod edit -json)" || release_die "source/$project/go.mod does not parse"
-  mapfile -t replaced < <(jq -r --arg prefix "$RELEASE_MODULE_PREFIX" \
-    '(.Replace // [])[] | select(.Old.Path | startswith($prefix))
-     | .Old.Path + (if .Old.Version then "@" + .Old.Version else "" end)' <<< "$json")
+  release_files "$project" "$dir" "$out"
   if ((${#replaced[@]} == 0)); then
     echo "source/$project/go.mod replaces no sibling; $base is released as it is" >&2
     printf 'commit=%s\nartifact=%s\n' "$base" "$artifact"
     return 0
   fi
-
-  # Without its replaces, go mod tidy resolves each sibling at the version
-  # required, through the module proxy, as a consumer of the tag will. That
-  # version is the sibling's tag, which an earlier tier pushed and announced.
-  local r
-  (
-    cd "$dir"
-    for r in "${replaced[@]}"; do
-      run go mod edit -dropreplace="$r"
-    done
-    run go mod tidy
-  ) >&2 || release_die "go mod tidy of $project without its sibling replaces failed; each sibling it requires must be released, at the version required, before $project"
-
-  mkdir -p "$out"
-  rm -f "$out/go.mod" "$out/go.sum"
-  cp "$dir/go.mod" "$out/go.mod"
-  [[ ! -f "$dir/go.sum" ]] || cp "$dir/go.sum" "$out/go.sum"
   commit="$(build_release_commit "$project" "$version" "$base" "$out")"
 
   # The working tree already holds the commit's go.mod and go.sum; checking it

@@ -37,6 +37,10 @@ the module tidied against the sibling's new tag. Only the tag is pushed; `main` 
   creates the annotated tag on it and pushes only the tag.
 - **Validation accepts a release commit.** The commit to release is on `main`, or has a single parent
   on `main` and a diff against that parent that touches only the project's `go.mod` and `go.sum`.
+  Both `validate` and `finish-check` rebuild the release commit on that parent and accept the commit
+  only when it is that rebuild byte for byte, since every marker a release commit carries can be
+  written by hand; a parent whose `go.mod` replaces no sibling has no release commit, and only the
+  parent itself is released.
 - **A chain stopped halfway is repaired forward.** If tier 1 is tagged and the dependent fails, `main`
   still passes repository-wide CI, because the dependent is in strict mode with a `replace` and a
   tagged sibling. The fix is an ordinary pull request, and the next sweep releases what is pending.

@@ -1018,13 +1018,16 @@ release_candidate() {
   candidate="$(fixture_git rev-parse HEAD)"
 }
 
-release_commit_candidate_valid() {
-  release_candidate release-commit-candidate-valid
+# cli/core's go.mod on main replaces no sibling, so prepare releases main's
+# head itself and no child of it is a release commit, whatever it changes.
+release_commit_no_replace_child() {
+  release_candidate release-commit-no-replace-child
   fixture_worker cli/core
   release_project validate cli/core v0.1.0 "$candidate"
-  expect_ok
+  expect_fail "$candidate is not the release commit prepare builds on its parent .*replaces no sibling" || return 1
+  ! grep -q 'is valid' <<< "$out" || fail "validate passed the child: $out"
 }
-register "release-commit: validate passes a commit on main's head changing only the project's go.sum" release_commit_candidate_valid
+register "release-commit: validate fails a child of main changing only the project's go.sum when main's go.mod replaces no sibling" release_commit_no_replace_child
 
 release_commit_other_file() {
   local file
@@ -1073,6 +1076,48 @@ release_commit_empty() {
   expect_fail 'changes nothing against its parent'
 }
 register "release-commit: validate fails a commit off main that changes nothing" release_commit_empty
+
+# A release commit is a function of its parent: prepare's go.mod and go.sum,
+# under the bot identity, the subject and the parent's commit time. Every one
+# of those markers can be written by hand, so only a commit identical to the
+# one prepare builds on the parent is a release commit. Here the parent is
+# main, whose b requires a v0.2.0, and the tagged child requires a v0.1.0,
+# also tagged on origin, while carrying every marker prepare writes.
+release_commit_forged_finish() {
+  chain_released release-commit-forged-finish proxy
+  fixture_worker b
+  local tag=source/b/v0.1.0 prepared forged tree date
+  local bot='github-actions[bot]' bot_email='41898282+github-actions[bot]@users.noreply.github.com'
+  fixture_tag source/a/v0.1.0
+  fixture_push refs/tags/source/a/v0.1.0
+
+  release_project prepare b v0.1.0 "$main" "$FIXTURE.release-commit"
+  expect_ok || return 1
+  prepared="$(output_value commit)"
+  fixture_git checkout -q -f --detach "$main"
+
+  (
+    cd "$FIXTURE/source/b"
+    go mod edit -dropreplace=go.vipengele.org/a -require=go.vipengele.org/a@v0.1.0
+  )
+  fixture_git add source/b/go.mod
+  tree="$(fixture_git write-tree)"
+  date="$(fixture_git show -s --format=%ct "$main") +0000"
+  forged="$(GIT_COMMITTER_NAME="$bot" GIT_COMMITTER_EMAIL="$bot_email" \
+    GIT_AUTHOR_NAME="$bot" GIT_AUTHOR_EMAIL="$bot_email" \
+    GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" \
+    fixture_git commit-tree -p "$main" -m "chore(release): b v0.1.0" "$tree")"
+  fixture_git checkout -q -f main
+  [[ "$forged" != "$prepared" ]] || fail "the forged commit is the one prepare builds" || return 1
+
+  fixture_git tag -a -m "$tag" "$tag" "$forged"
+  fixture_git push -q origin "refs/tags/$tag"
+  fixture_git tag -d "$tag" > /dev/null
+  release_project finish-check "$tag"
+  expect_fail "$forged" || return 1
+  ! grep -q 'is valid' <<< "$out" || fail "finish-check passed the forged commit: $out"
+}
+register "release-commit: finish-check fails a tag on a child of main that is not the release commit prepare builds" release_commit_forged_finish
 
 # resolve <mode> <project> <version> <sha> <tag>: run release-project.sh
 # resolve with those inputs, from an empty directory that is no repository.

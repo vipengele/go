@@ -177,6 +177,10 @@ jobs:
       # project does with its siblings never blocks it. `verified` is the commit
       # judged here: the commit `tag` tags in mode `release`, the tag's commit in
       # mode `finish`. announce refuses the tag unless it still points there.
+      # A commit off main passes only as the release commit prepare builds on
+      # its parent, which both modes rebuild with go mod tidy through the
+      # module proxy, so this step needs the proxy as prepare does; tidy runs
+      # none of the modules' code.
       - name: The release is valid
         id: valid
         env:
