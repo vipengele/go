@@ -1240,6 +1240,8 @@ clone_without_tags() {
 # which no review saw, and cli/core on main requires it.
 release_commit_sibling_tag_off_main() {
   releasable release-commit-sibling-tag-off-main
+  fixture_notes commons v0.2.0
+  fixture_commit "commons v0.2.0 notes"
   local off
   fixture_git checkout -q --detach
   printf 'package commons\n' > "$FIXTURE/source/commons/unreviewed.go"
@@ -1259,12 +1261,36 @@ release_commit_sibling_tag_off_main() {
 }
 register "release-commit: validate fails a dependent requiring a sibling tag on a commit off main that is not a release commit" release_commit_sibling_tag_off_main
 
+# A sibling tag on a commit main holds still needs the sibling's notes for that
+# version there: source/commons/v0.2.0 is on main's head, which carries no
+# notes of commons v0.2.0, so that version never went through release approval.
+release_commit_sibling_tag_without_notes() {
+  releasable release-commit-sibling-tag-without-notes
+  local tagged
+  printf 'package commons\n' > "$FIXTURE/source/commons/extra.go"
+  fixture_commit "commons without notes"
+  tagged="$(fixture_git rev-parse HEAD)"
+  fixture_tag source/commons/v0.2.0
+  fixture_git push -q origin refs/tags/source/commons/v0.2.0
+  sed -i 's/commons v0.1.0/commons v0.2.0/' "$FIXTURE/source/cli/core/go.mod"
+  fixture_commit "require commons v0.2.0"
+  fixture_push
+  clone_without_tags release-commit-sibling-tag-without-notes-clone
+  fixture_worker cli/core
+  release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail "go\.vipengele\.org/commons v0\.2\.0 is the tag source/commons/v0\.2\.0 on origin at $tagged, which is not a release of commons: .*docs/release-notes/commons/v0\.2\.0\.md is missing at the commit, so commons v0\.2\.0 was never released through its notes" || return 1
+  ! grep -q 'is valid' <<< "$out" || fail "validate passed: $out"
+}
+register "release-commit: validate fails a dependent requiring a sibling tag on a commit without the sibling's notes for that version" release_commit_sibling_tag_without_notes
+
 # A file name is text the repository controls: here the commit off main that
 # source/commons/v0.2.0 points at adds a file whose name breaks the line and
 # continues as a workflow command. In GitHub Actions the name reaches the
 # runner inside one error annotation, never as a line of its own.
 release_commit_sibling_tag_file_name_no_command() {
   releasable release-commit-sibling-tag-file-name
+  fixture_notes commons v0.2.0
+  fixture_commit "commons v0.2.0 notes"
   local off name shown line
   name=$'source/commons/x\n::warning::x'
   fixture_git checkout -q --detach

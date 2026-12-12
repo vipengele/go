@@ -283,8 +283,11 @@ on_main() {
 # repository-settings half of this protection is a tag ruleset restricting who
 # may create `source/**` tags; this check holds whoever pushed the tag.
 #
-# A commit the checkout lacks is fetched with <tag> from origin. The ancestor
-# check comes first because on_main's rebuild runs go mod tidy, which only a
+# A commit the checkout lacks is fetched with <tag> from origin. The commit
+# must hold docs/release-notes/<project>/<version>.md: every genuine release
+# passed check() with its notes, and a release commit changes only go.mod and
+# go.sum, so a tag on a commit without them was never released through its
+# notes, even when main holds the commit. The ancestor check follows because on_main's rebuild runs go mod tidy, which only a
 # commit off main needs. on_main dies on failure, so it runs in a subshell with
 # errexit enabled, which only holds outside an `if`, `||` or `&&`: that is why
 # this function reports through a variable and always succeeds.
@@ -304,6 +307,10 @@ sibling_release_point() {
       release_point_why="the commit cannot be fetched from origin"
       return 0
     fi
+  fi
+  if ! git -C "$root" cat-file -e "${commit}:docs/release-notes/${project}/${version}.md" 2> /dev/null; then
+    release_point_why="docs/release-notes/${project}/${version}.md is missing at the commit, so ${project} ${version} was never released through its notes"
+    return 0
   fi
   git -C "$root" merge-base --is-ancestor "$commit" "$main_ref" && return 0
   set +e
