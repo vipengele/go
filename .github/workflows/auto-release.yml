@@ -18,7 +18,7 @@
 # pending.sh fails a plan deeper than that.
 #
 # Releases are calls to the reusable release.yml, not workflows triggered by a
-# tag: a tag pushed with GITHUB_TOKEN starts no workflow (ADR-0016), so nothing
+# tag: a tag pushed with GITHUB_TOKEN starts no workflow (ADR-0037), so nothing
 # downstream of a tag this workflow pushes would ever run. The permission seam
 # lives in release.yml: its `verify` job runs project code with a read-only
 # token, and only its `tag` and `announce` jobs, which run none, can write.

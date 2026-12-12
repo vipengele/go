@@ -2,7 +2,7 @@
 #
 # A release is the merge of its notes (ADR-0037): `auto-release.yml` calls this
 # workflow for every pending project, and nothing else releases one. There is
-# no tag trigger. A tag pushed with GITHUB_TOKEN starts no workflow (ADR-0016),
+# no tag trigger. A tag pushed with GITHUB_TOKEN starts no workflow (ADR-0037),
 # so a tag this workflow pushes could not start the next step, and a tag pushed
 # by hand releases nothing. The tag `source/<project>/vX.Y.Z` is the
 # publication: the Go module proxy serves a module from the tag itself, so
