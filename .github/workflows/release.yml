@@ -79,9 +79,10 @@ permissions:
 # One run per tag, and never cancel one in flight: a cancelled run can leave a
 # version tagged but unannounced. Keyed by the tag, so a dispatched finish and
 # a sweep never announce one tag at once. In a called workflow `github.*` names
-# the caller, so the group is built from the inputs.
+# the caller, so the group is built from the inputs. A dry run writes nothing
+# and is keyed apart, so it never replaces a queued run that publishes.
 concurrency:
-  group: release-${{ inputs.tag || format('source/{0}/{1}', inputs.project, inputs.version) }}
+  group: release-${{ inputs.tag || format('source/{0}/{1}', inputs.project, inputs.version) }}${{ inputs.dry_run && '-dry-run' || '' }}
   cancel-in-progress: false
 
 env:

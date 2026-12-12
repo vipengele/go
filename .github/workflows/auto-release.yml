@@ -41,9 +41,11 @@ permissions:
 # One sweep at a time, and never cancel one in flight: a cancelled release can
 # leave a version tagged but unannounced. A run that is queued and then
 # replaced by a newer push is never missed, because the newer run sweeps
-# everything the older one would have.
+# everything the older one would have. A dry run writes nothing, so it has a
+# group of its own: in the shared group it could replace a queued publishing
+# sweep and leave merged notes unreleased.
 concurrency:
-  group: auto-release
+  group: auto-release${{ inputs.dry_run && '-dry-run' || '' }}
   cancel-in-progress: false
 
 jobs:
