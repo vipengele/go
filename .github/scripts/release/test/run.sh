@@ -1498,6 +1498,14 @@ verify_major_unsuffixed_with_notes() {
 }
 register "verify-sibling-deps: a module path without /vN fails when the highest release notes are at v2 or above" verify_major_unsuffixed_with_notes
 
+verify_major_draft_notes() {
+  major_fixture verify-major-draft-notes commons v2.draft
+  verify_deps
+  expect_verified || return 1
+  ! grep -q 'commons is in strict mode' <<< "$out" || fail "a draft put commons in strict mode: $out"
+}
+register "verify-sibling-deps: a notes file not named for a release version sets no major version and no strict mode" verify_major_draft_notes
+
 verify_major_sibling() {
   major_fixture verify-major-sibling commons/v2 v2.0.0
   mkdir -p "$FIXTURE/source/cli/core"

@@ -104,6 +104,12 @@ for gomod in "${gomods[@]}"; do
   if [[ -d "$notes" ]]; then
     while IFS= read -r note; do
       version="$(basename "$note" .md)"
+      # Only a file named for a release version is release notes, as
+      # pending.sh reads them: a draft such as v2.draft.md sets no major
+      # version and puts the project in no strict mode.
+      if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+        continue
+      fi
       if [[ "$version" =~ ^v([0-9]+)\. ]] && ((10#${BASH_REMATCH[1]} > major)); then
         major=$((10#${BASH_REMATCH[1]}))
       fi
