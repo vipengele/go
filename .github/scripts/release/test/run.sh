@@ -663,6 +663,17 @@ go list -m go.vipengele.org/a@v0.1.0'
 }
 register "release-project: announce fails after the proxy attempts, creating nothing" announce_proxy_fails
 
+announce_proxy_attempt_has_deadline() {
+  announceable proxy-stalls v0.1.0
+  STUB_GO_LIST_SLEEP=30 RELEASE_PROXY_TIMEOUT=0.2 release_project announce source/a/v0.1.0
+  expect_fail 'go.vipengele.org/a@v0.1.0 is not resolvable through the module proxy' || return 1
+  expect_calls 'gh release view source/a/v0.1.0
+go list -m go.vipengele.org/a@v0.1.0
+go list -m go.vipengele.org/a@v0.1.0
+go list -m go.vipengele.org/a@v0.1.0'
+}
+register "release-project: announce counts a stalled proxy attempt as failed and retries" announce_proxy_attempt_has_deadline
+
 announce_existing_release_during_proxy_outage() {
   announceable outage v0.1.0
   STUB_GO_LIST=1 STUB_GH_VIEW=0 release_project announce source/a/v0.1.0

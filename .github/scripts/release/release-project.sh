@@ -91,6 +91,8 @@
 #   RELEASE_WORKER_INTERVAL  seconds between vanity host attempts; default: 15
 #   RELEASE_PROXY_ATTEMPTS   module proxy attempts; default: 6
 #   RELEASE_PROXY_INTERVAL   seconds between proxy attempts; default: 10
+#   RELEASE_PROXY_TIMEOUT    seconds one proxy attempt may take before it counts
+#                            as failed; default: 60
 #
 # GOWORK=off throughout: the root go.work is for local development and a
 # release never reads it (ADR-0006).
@@ -115,6 +117,7 @@ worker_timeout="${RELEASE_WORKER_TIMEOUT:-300}"
 worker_interval="${RELEASE_WORKER_INTERVAL:-15}"
 proxy_attempts="${RELEASE_PROXY_ATTEMPTS:-6}"
 proxy_interval="${RELEASE_PROXY_INTERVAL:-10}"
+proxy_timeout="${RELEASE_PROXY_TIMEOUT:-60}"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -595,9 +598,11 @@ cmd_announce() {
 
   # Asking the proxy for the version makes it fetch the tag now, so the first
   # consumer does not wait for it, and proves the module path and the tag
-  # agree. The proxy can lag the push by a moment, hence the retries.
+  # agree. The proxy can lag the push by a moment, hence the retries. Each
+  # attempt has a deadline: a stalled request would hold the job, and the
+  # release slot behind it, until the runner's own limit.
   for ((attempt = 1; ; attempt++)); do
-    if GOPROXY=https://proxy.golang.org go list -m "${module}@${version}"; then
+    if GOPROXY=https://proxy.golang.org timeout "$proxy_timeout" go list -m "${module}@${version}"; then
       break
     fi
     if ((attempt >= proxy_attempts)); then

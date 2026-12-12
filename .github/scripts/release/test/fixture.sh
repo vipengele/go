@@ -124,7 +124,8 @@ server.serve_forever()
 #                        STUB_GH_CREATE=exists it fails as GitHub does for an
 #                        existing Release, with STUB_GH_CREATE=fail it fails
 #                        otherwise
-#   go list              exits $STUB_GO_LIST (default 0); every other go
+#   go list              first sleeps $STUB_GO_LIST_SLEEP seconds when set,
+#                        then exits $STUB_GO_LIST (default 0); every other go
 #                        command runs the real go
 fixture_shims() {
   local bin="$WORK/bin" real_go
@@ -154,6 +155,7 @@ SHIM
 #!/usr/bin/env bash
 if [[ "\$1" == list ]]; then
   printf 'go %s\n' "\$*" >> "\$STUB_LOG"
+  if [[ -n "\${STUB_GO_LIST_SLEEP:-}" ]]; then exec sleep "\$STUB_GO_LIST_SLEEP"; fi
   exit "\${STUB_GO_LIST:-0}"
 fi
 exec "$real_go" "\$@"
