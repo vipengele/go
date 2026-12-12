@@ -106,6 +106,22 @@ jobs:
       verified: ${{ steps.valid.outputs.verified }}
       go-version: ${{ steps.setup-go.outputs.go-version }}
     steps:
+      # The write jobs run the release scripts of the workflow's own ref, with
+      # a token that can write, and they need this job to succeed. A run that
+      # writes is refused unless that ref is main, so a branch's scripts never
+      # reach the token; a dry run writes nothing and may run from any ref. In
+      # a run auto-release.yml calls, github.ref is the caller's, already main.
+      - name: A run that writes starts from main
+        env:
+          REF: ${{ github.ref }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          if [[ "$DRY_RUN" != "true" && "$REF" != "refs/heads/main" ]]; then
+            echo "::error::${REF} is not refs/heads/main; only a dry run may start from another ref"
+            exit 1
+          fi
+
       - name: Check out the release scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
