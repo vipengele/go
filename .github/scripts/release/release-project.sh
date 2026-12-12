@@ -37,7 +37,8 @@
 #                 and is neither inside nor around another project; <sha> is
 #                 on $RELEASE_MAIN_REF, or is, byte for byte, the release
 #                 commit prepare builds on a single parent on it, which is
-#                 rebuilt with go mod tidy through the module proxy; the notes
+#                 rebuilt with go mod tidy through the module proxy, every
+#                 sibling at the version the parent's go.mod requires; the notes
 #                 docs/release-notes/<project>/<version>.md exist; the go.mod
 #                 declares go.vipengele.org/<project>, with the suffix /vN
 #                 when <version> is vN.x.y for N >= 2, replaces nothing, and
@@ -60,8 +61,14 @@
 #                 `chore(release): <project> <version>`, authored and committed
 #                 by github-actions[bot] at <sha>'s commit time. The working
 #                 tree is left checked out at the commit printed. Fails when
-#                 the checkout is not at <sha>, and when tidy cannot resolve a
-#                 sibling, which is unreleased at the version required.
+#                 the checkout is not at <sha>, when tidy cannot resolve a
+#                 sibling, which is unreleased at the version required, and
+#                 when tidy requires a sibling at another version than the
+#                 go.mod does, or one the go.mod does not require: the go.mod
+#                 must require each sibling at the version tidy needs. Every
+#                 sibling is therefore resolved at the version the go.mod pins,
+#                 and every rebuild of the release commit is the same whatever
+#                 newer sibling versions the module proxy holds.
 #   test          Runs the project's checks in the working tree, as a consumer
 #                 of the tag would build it: go.mod and go.sum are tidy, then
 #                 go build, GOOS=windows go vet when the project holds a
@@ -278,6 +285,13 @@ build_release_commit() {
   printf '%s\n' "$commit"
 }
 
+# sibling_requires <json>: each sibling require of the `go mod edit -json`
+# output <json>, as `<path> <version>` lines.
+sibling_requires() {
+  jq -r --arg prefix "$RELEASE_MODULE_PREFIX" \
+    '(.Require // [])[] | select(.Path | startswith($prefix)) | .Path + " " + .Version' <<< "$1"
+}
+
 # release_files <project> <dir> <out>: in the module at <dir>, drop every
 # sibling replace, go mod tidy, and copy the resulting go.mod and go.sum to
 # <out>. Sets $replaced to the replaces dropped; with none, nothing is changed
@@ -285,13 +299,24 @@ build_release_commit() {
 # sibling at the version required, through the module proxy, as a consumer of
 # the tag will. That version is the sibling's tag, which an earlier tier
 # pushed and announced.
+#
+# Tidy must leave every sibling require at the version the go.mod declares and
+# add none. A package the required sibling version lacks makes tidy take the
+# newest version on the proxy that has it, so the release commit, and every
+# rebuild that validate and finish-check compare it against, would depend on
+# what the proxy holds at that moment; a later sibling release would then turn
+# a tagged release commit into one no rebuild matches.
 release_files() {
-  local project="$1" dir="$2" out="$3" json r
+  local project="$1" dir="$2" out="$3" json r path version declared_version status=0
+  local -A declared=()
   json="$(cd "$dir" && go mod edit -json)" || release_die "source/$project/go.mod does not parse"
   mapfile -t replaced < <(jq -r --arg prefix "$RELEASE_MODULE_PREFIX" \
     '(.Replace // [])[] | select(.Old.Path | startswith($prefix))
      | .Old.Path + (if .Old.Version then "@" + .Old.Version else "" end)' <<< "$json")
   ((${#replaced[@]} > 0)) || return 0
+  while read -r path version; do
+    [[ -n "$path" ]] && declared["$path"]="$version"
+  done < <(sibling_requires "$json")
   (
     cd "$dir"
     for r in "${replaced[@]}"; do
@@ -299,6 +324,16 @@ release_files() {
     done
     run go mod tidy
   ) >&2 || release_die "go mod tidy of $project without its sibling replaces failed; each sibling it requires must be released, at the version required, before $project"
+
+  json="$(cd "$dir" && go mod edit -json)" || release_die "source/$project/go.mod does not parse after go mod tidy"
+  while read -r path version; do
+    [[ -n "$path" ]] || continue
+    declared_version="${declared[$path]:-none}"
+    [[ "$declared_version" != "$version" ]] || continue
+    release_error "go mod tidy of $project without its sibling replaces requires $path at $version, but source/$project/go.mod requires it at $declared_version; source/$project/go.mod must require $path at $version, the version tidy needs"
+    status=1
+  done < <(sibling_requires "$json")
+  ((status == 0)) || release_die "source/$project/go.mod does not require each sibling at the version its packages need; the release commit would depend on which sibling versions the module proxy holds"
 
   mkdir -p "$out"
   rm -f "$out/go.mod" "$out/go.sum"

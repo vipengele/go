@@ -31,7 +31,10 @@ the module tidied against the sibling's new tag. Only the tag is pushed; `main` 
   its `go.mod` and `go.sum` as an artifact.
 - **The commit is deterministic.** The parent is the merge commit `sha`, the tree differs from it in
   `source/<project>/go.mod` and `go.sum` only, the subject is `chore(release): <project> <version>`,
-  and author and committer are `github-actions[bot]` at the commit time of `sha`.
+  and author and committer are `github-actions[bot]` at the commit time of `sha`. `prepare` fails
+  when `go mod tidy` would require a sibling at another version than the dependent's `go.mod`, or
+  add one it does not require, so every rebuild resolves each sibling at the version that `go.mod`
+  pins, whatever newer versions the module proxy holds.
 - **`tag` rebuilds the identical commit.** `tag` (write; runs no project code) takes the artifact,
   builds the commit on `sha` the same way, requires the same commit id as the one `verify` tested,
   creates the annotated tag on it and pushes only the tag.

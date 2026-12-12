@@ -931,6 +931,54 @@ release_commit_none() {
 }
 register "release-commit: prepare releases the commit itself when no sibling is replaced" release_commit_none
 
+# sibling_a_extra: on main, sibling a gains the package go.vipengele.org/a/extra,
+# committed and pushed with the tag source/a/v0.3.0, which the file:// GOPROXY
+# serves alongside a v0.2.0. Sets $main to main's head.
+sibling_a_extra() {
+  mkdir -p "$FIXTURE/source/a/extra"
+  printf 'package extra\n\n// Triple returns three times n.\nfunc Triple(n int) int { return 3 * n }\n' \
+    > "$FIXTURE/source/a/extra/extra.go"
+  fixture_notes a v0.3.0
+  fixture_commit "a/extra"
+  fixture_tag source/a/v0.3.0
+  fixture_push refs/tags/source/a/v0.3.0
+  main="$(fixture_git rev-parse HEAD)"
+  fixture_proxy a v0.3.0
+}
+
+release_commit_sibling_package_newer() {
+  chain_released release-commit-sibling-package-newer proxy
+  sibling_a_extra
+  printf 'package dependent\n\nimport "go.vipengele.org/a/extra"\n\n// Sextuple returns six times n.\nfunc Sextuple(n int) int { return extra.Triple(2 * n) }\n' \
+    > "$FIXTURE/source/b/sextuple.go"
+  fixture_commit "b uses a/extra"
+  main="$(fixture_git rev-parse HEAD)"
+  release_project prepare b v0.1.0 "$main" "$FIXTURE.release-commit"
+  expect_fail 'requires go\.vipengele\.org/a at v0\.3\.0, but source/b/go\.mod requires it at v0\.2\.0; source/b/go\.mod must require go\.vipengele\.org/a at v0\.3\.0, the version tidy needs' || return 1
+  [[ ! -e "$FIXTURE.release-commit/go.mod" ]] || fail "go.mod was written for a release commit that was refused" || return 1
+  [[ "$(fixture_git rev-parse HEAD)" == "$main" ]] || fail "the checkout moved off $main"
+}
+register "release-commit: prepare fails when the dependent needs a sibling package newer than the version its go.mod requires" release_commit_sibling_package_newer
+
+release_commit_rebuild_after_newer_sibling() {
+  chain_released release-commit-rebuild-after-newer-sibling proxy
+  fixture_worker b
+  local tag=source/b/v0.1.0 commit
+  release_project prepare b v0.1.0 "$main" "$FIXTURE.release-commit"
+  expect_ok || return 1
+  commit="$(output_value commit)"
+  fixture_git tag -a -m "$tag" "$tag" "$commit"
+  fixture_git push -q origin "refs/tags/$tag"
+  fixture_git tag -d "$tag" > /dev/null
+  fixture_git checkout -q -f main
+
+  sibling_a_extra
+  release_project finish-check "$tag"
+  expect_ok || return 1
+  grep -q "$tag at $commit is valid" <<< "$out" || fail "no success line: $out"
+}
+register "release-commit: finish-check rebuilds a tagged release commit identically after a newer sibling tag" release_commit_rebuild_after_newer_sibling
+
 # chain_two_siblings <name>: chain_released, then sibling c and b's second
 # replace of it, by directory, at c's pending version v0.3.0, which is tagged
 # and pushed on main's new head. A file:// GOPROXY serves a v0.2.0 and c
