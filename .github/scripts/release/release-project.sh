@@ -220,12 +220,13 @@ worker_answers() {
 # else. That is all a release commit may change: everything else released is
 # what was reviewed and merged to main. Otherwise print why not and fail.
 release_commit_changes() {
-  local project="$1" parent="$2" commit="$3" file changed=0
+  local project="$1" parent="$2" commit="$3" file shown changed=0
   while IFS= read -r -d '' file; do
     case "$file" in
       "source/${project}/go.mod" | "source/${project}/go.sum") changed=1 ;;
       *)
-        printf '%s\n' "against its parent $parent it changes $file; a release commit changes only source/${project}/go.mod and go.sum"
+        printf -v shown '%q' "$file"
+        printf '%s\n' "against its parent $parent it changes $shown; a release commit changes only source/${project}/go.mod and go.sum"
         return 1
         ;;
     esac
@@ -275,8 +276,15 @@ on_main() {
 # commit off main needs. on_main dies on failure, so it runs in a subshell with
 # errexit enabled, which only holds outside an `if`, `||` or `&&`: that is why
 # this function reports through a variable and always succeeds.
+#
+# Its error lines become $release_point_why, decoded from the workflow-command
+# data release_error encodes them as, so the caller's release_error encodes
+# the message once. Every other line it printed is forwarded to stderr; in
+# GitHub Actions inside a `::stop-commands::` block under a random token, so
+# the runner reads none of them as a workflow command.
 sibling_release_point() {
-  local tag="$1" project="$2" version="$3" commit="$4" status line
+  local tag="$1" project="$2" version="$3" commit="$4" status line why token
+  local -a forwarded=()
   release_point_why=""
   if ! git -C "$root" cat-file -e "${commit}^{commit}" 2> /dev/null; then
     git -C "$root" fetch -q --no-tags origin "refs/tags/$tag" 2> /dev/null || true
@@ -296,11 +304,27 @@ sibling_release_point() {
   ((status != 0)) || return 0
   while IFS= read -r line; do
     case "$line" in
-      '::error::'*) release_point_why="${release_point_why:+$release_point_why; }${line#::error::}" ;;
+      '::error::'*)
+        why="${line#::error::}"
+        why="${why//'%0D'/$'\r'}"
+        why="${why//'%0A'/$'\n'}"
+        why="${why//'%25'/%}"
+        release_point_why="${release_point_why:+$release_point_why; }$why"
+        ;;
       'error: '*) release_point_why="${release_point_why:+$release_point_why; }${line#error: }" ;;
-      *) printf '%s\n' "$line" >&2 ;;
+      *) forwarded+=("$line") ;;
     esac
   done < "$tmp/release-point.err"
+  if ((${#forwarded[@]})); then
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+      printf '::stop-commands::%s\n' "$token" >&2
+      printf '%s\n' "${forwarded[@]}" >&2
+      printf '::%s::\n' "$token" >&2
+    else
+      printf '%s\n' "${forwarded[@]}" >&2
+    fi
+  fi
   [[ -n "$release_point_why" ]] || release_point_why="on_main exited $status"
   return 0
 }
