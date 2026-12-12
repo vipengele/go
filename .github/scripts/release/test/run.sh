@@ -1192,6 +1192,63 @@ release_commit_forged_finish() {
 }
 register "release-commit: finish-check fails a tag on a child of main that is not the release commit prepare builds" release_commit_forged_finish
 
+# clone_without_tags <name>: a clone of $FIXTURE's origin that fetched no tag,
+# as $FIXTURE. --no-local copies only what the transport sends, so a commit
+# reachable only from a tag is not in it.
+clone_without_tags() {
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git clone -q --no-local --no-tags "$FIXTURE.origin.git" "$WORK/$1"
+  FIXTURE="$WORK/$1"
+}
+
+# A sibling tag counts only on a commit main holds or rebuilds: here
+# source/commons/v0.2.0 is on a child of main that changes commons' source,
+# which no review saw, and cli/core on main requires it.
+release_commit_sibling_tag_off_main() {
+  releasable release-commit-sibling-tag-off-main
+  local off
+  fixture_git checkout -q --detach
+  printf 'package commons\n' > "$FIXTURE/source/commons/unreviewed.go"
+  fixture_commit "unreviewed commons"
+  off="$(fixture_git rev-parse HEAD)"
+  fixture_tag source/commons/v0.2.0
+  fixture_git push -q origin refs/tags/source/commons/v0.2.0
+  fixture_git checkout -q main
+  sed -i 's/commons v0.1.0/commons v0.2.0/' "$FIXTURE/source/cli/core/go.mod"
+  fixture_commit "require commons v0.2.0"
+  fixture_push
+  clone_without_tags release-commit-sibling-tag-off-main-clone
+  fixture_worker cli/core
+  release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail "go\.vipengele\.org/commons v0\.2\.0 is the tag source/commons/v0\.2\.0 on origin at $off, which is not a release of commons: .*it changes source/commons/unreviewed\.go" || return 1
+  ! grep -q 'is valid' <<< "$out" || fail "validate passed: $out"
+}
+register "release-commit: validate fails a dependent requiring a sibling tag on a commit off main that is not a release commit" release_commit_sibling_tag_off_main
+
+# source/b/v0.1.0 is on b's release commit, which is on no branch, and c on
+# main requires it.
+release_commit_sibling_tag_release_commit() {
+  chain_released release-commit-sibling-tag-release-commit proxy
+  local commit
+  release_project prepare b v0.1.0 "$main" "$FIXTURE.release-commit"
+  expect_ok || return 1
+  commit="$(output_value commit)"
+  fixture_git tag -a -m source/b/v0.1.0 source/b/v0.1.0 "$commit"
+  fixture_git push -q origin refs/tags/source/b/v0.1.0
+  fixture_git checkout -q -f main
+  mkdir -p "$FIXTURE/source/c"
+  printf 'module go.vipengele.org/c\n\ngo 1.25.0\n\nrequire go.vipengele.org/b v0.1.0\n' > "$FIXTURE/source/c/go.mod"
+  fixture_notes c v0.1.0
+  fixture_commit "c"
+  fixture_push
+  clone_without_tags release-commit-sibling-tag-release-commit-clone
+  ! git -C "$FIXTURE" cat-file -e "$commit^{commit}" 2> /dev/null || fail "the clone holds $commit before validate" || return 1
+  fixture_worker c
+  release_project validate c v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_ok || return 1
+  grep -q 'source/c/v0.1.0 at .* is valid' <<< "$out" || fail "no success line: $out"
+}
+register "release-commit: validate passes a dependent requiring a sibling tag on the sibling's release commit" release_commit_sibling_tag_release_commit
+
 # resolve <mode> <project> <version> <sha> <tag>: run release-project.sh
 # resolve with those inputs, from an empty directory that is no repository.
 # Sets $out, $err and $status.

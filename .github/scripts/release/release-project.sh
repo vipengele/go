@@ -43,7 +43,9 @@
 #                 declares go.vipengele.org/<project>, with the suffix /vN
 #                 when <version> is vN.x.y for N >= 2, replaces nothing, and
 #                 requires every sibling at a version tagged on origin, never a
-#                 pseudo-version; the tag does not exist on origin; and the
+#                 pseudo-version, whose tag points at a commit on
+#                 $RELEASE_MAIN_REF or at the release commit prepare builds
+#                 for that sibling; the tag does not exist on origin; and the
 #                 vanity host answers for the module.
 #   prepare       Makes the commit to release from <sha>, checked out in the
 #                 working tree, and prints it as commit=<id> for
@@ -258,6 +260,51 @@ on_main() {
     || release_die "$commit is not the release commit prepare builds on its parent $parent, which is $prepared"
 }
 
+# sibling_release_point <tag> <project> <version> <commit>: set
+# $release_point_why to why <commit>, which the sibling tag <tag> points at on
+# origin, is not a release of <project> <version>, or to nothing when it is:
+# when it is on $main_ref, or is the release commit on_main accepts for
+# <project> <version>. Any tag on origin satisfies go mod tidy, so a dependent
+# requiring a sibling tag pushed on an unreviewed commit would release those
+# bytes; only a commit main holds, or one rebuilt from main, counts. The
+# repository-settings half of this protection is a tag ruleset restricting who
+# may create `source/**` tags; this check holds whoever pushed the tag.
+#
+# A commit the checkout lacks is fetched with <tag> from origin. The ancestor
+# check comes first because on_main's rebuild runs go mod tidy, which only a
+# commit off main needs. on_main dies on failure, so it runs in a subshell with
+# errexit enabled, which only holds outside an `if`, `||` or `&&`: that is why
+# this function reports through a variable and always succeeds.
+sibling_release_point() {
+  local tag="$1" project="$2" version="$3" commit="$4" status line
+  release_point_why=""
+  if ! git -C "$root" cat-file -e "${commit}^{commit}" 2> /dev/null; then
+    git -C "$root" fetch -q --no-tags origin "refs/tags/$tag" 2> /dev/null || true
+    if ! git -C "$root" cat-file -e "${commit}^{commit}" 2> /dev/null; then
+      release_point_why="the commit cannot be fetched from origin"
+      return 0
+    fi
+  fi
+  git -C "$root" merge-base --is-ancestor "$commit" "$main_ref" && return 0
+  set +e
+  (
+    set -e
+    on_main "$project" "$version" "$commit"
+  ) < /dev/null >&2 2> "$tmp/release-point.err"
+  status=$?
+  set -e
+  ((status != 0)) || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      '::error::'*) release_point_why="${release_point_why:+$release_point_why; }${line#::error::}" ;;
+      'error: '*) release_point_why="${release_point_why:+$release_point_why; }${line#error: }" ;;
+      *) printf '%s\n' "$line" >&2 ;;
+    esac
+  done < "$tmp/release-point.err"
+  [[ -n "$release_point_why" ]] || release_point_why="on_main exited $status"
+  return 0
+}
+
 # build_release_commit <project> <version> <base> <dir>: write the release
 # commit of <project> on <base>, with the go.mod and go.sum in <dir>, and print
 # its id. A go.sum absent from <dir> is absent from the commit. The commit is a
@@ -465,7 +512,7 @@ check() {
   # drops a major-version suffix: go.vipengele.org/a/v2 v2.1.0 is released by
   # source/a/v2.1.0. A path no project at the commit owns is looked up with
   # only its suffix dropped.
-  local all path required sibling
+  local all path required sibling release_point_why
   all="$(git -C "$root" ls-tree -r --name-only "$commit" -- source/ \
     | sed -n -e 's|^source/\(.*\)/go\.mod$|\1|p' | jq -R . | jq -sc .)"
   while read -r path required sibling; do
@@ -480,6 +527,13 @@ check() {
     elif [[ -z "${remote["source/${sibling}/${required}"]:-}" ]]; then
       release_error "$gomod: ${path} ${required} has no tag source/${sibling}/${required} on origin; release ${sibling} first, then require that tag"
       status=1
+    else
+      sha="${remote["source/${sibling}/${required}"]}"
+      sibling_release_point "source/${sibling}/${required}" "$sibling" "$required" "$sha"
+      if [[ -n "$release_point_why" ]]; then
+        release_error "$gomod: ${path} ${required} is the tag source/${sibling}/${required} on origin at ${sha}, which is not a release of ${sibling}: neither on ${main_ref} nor the release commit prepare builds on a commit on it (${release_point_why}); require a version of ${sibling} that release.yml tagged"
+        status=1
+      fi
     fi
   done < <(jq -r --arg prefix "$RELEASE_MODULE_PREFIX" --argjson all "$all" "${RELEASE_JQ_OWNER}"'
     (.Require // [])[] | select(.Path | startswith($prefix))
