@@ -121,7 +121,8 @@ go mod tidy           # CI fails when this changes go.mod or go.sum
 A release is one project, one tag (ADR-0001), made by `auto-release.yml` when the pull request that
 adds `docs/release-notes/<path>/vX.Y.Z.md` merges to `main` (ADR-0037). The tag is
 `source/<path>/vX.Y.Z`, an unsigned annotated tag created as `github-actions[bot]`; a consumer never
-types it and runs `go get go.vipengele.org/<path>@vX.Y.Z`. The release pull request carries the
+types it and runs `go get go.vipengele.org/<path>@vX.Y.Z` (`go.vipengele.org/<path>/vN@vN.Y.Z` at
+major version N of 2 or more). The release pull request carries the
 notes, and for a dependent requires each sibling at its tag or pending version and keeps its
 `replace`. One pull request releases a chain: `auto-release.yml` releases it tier by tier, and a
 dependent is tagged on a **release commit** (ADR-0038), the merge commit with only that project's

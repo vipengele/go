@@ -78,20 +78,23 @@ nor tagged, and a `replace` that is not the sibling's own directory without a ve
 A sibling developed together with the project is replaced by its directory
 (`agentic/rules/a-sibling-is-developed-by-a-directory-replace.md`). Keep the `replace` and require
 the sibling at the version it is released at, which is the version of its own notes in this pull
-request when it is released with the project, or its latest tag:
+request when it is released with the project, or its latest tag. `<sibling-module>` is the
+sibling's module path, `go.vipengele.org/<sibling>` with `/vN` at major version N of 2 or more:
 
 ```bash
 cd source/<project>
-go mod edit -require=go.vipengele.org/<sibling>@v<sibling-version>
+go mod edit -require=<sibling-module>@v<sibling-version>
 go mod tidy
+# e.g. a sibling at v2: go mod edit -require=go.vipengele.org/commons/v2@v2.0.0
 ```
 
 The notes of the project and of every sibling released with it, the raised `require`s and the tidied
 `go.sum` are one release pull request, `chore(<project>): release <version>`. `auto-release`
 releases the siblings first, then builds the project's release commit, the merge commit with only
 its `go.mod` and `go.sum` changed, the `replace`s dropped and the module tidied against the
-siblings' tags, and tags that commit. `main` keeps the `replace`. A dry run of a chain fails at the
-dependent, because the sibling's tag does not exist.
+siblings' tags, and tags that commit. `main` keeps the `replace`. A dry run verifies only the first
+tier: a dependent needs its sibling's tag, which a dry run never pushes, so later tiers are skipped
+and the run summary marks them not verified.
 
 ## 5 — Check it locally, then merge it
 
@@ -155,6 +158,6 @@ A tag pushed by hand runs nothing.
 ## 9 — Verify
 
 ```bash
-GOWORK=off GOFLAGS=-mod=mod go list -m go.vipengele.org/<project>@v<version>
+GOWORK=off GOFLAGS=-mod=mod go list -m <module>@v<version>   # <module>: go.vipengele.org/<project>, with /vN at v2+
 gh release view source/<project>/v<version>
 ```
