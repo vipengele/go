@@ -598,8 +598,8 @@ announce_creates_prerelease() {
   expect_ok || return 1
   grep -qx 'gh release create source/a/v0.3.0 --verify-tag --title a v0.3.0 --notes-file .*\.md --prerelease' "$STUB_LOG" \
     || fail "no prerelease create:" "$(cat "$STUB_LOG")" || return 1
-  [[ "$(head -2 "$STUB_LOG")" == $'go list -m go.vipengele.org/a@v0.3.0\ngh release view source/a/v0.3.0' ]] \
-    || fail "the proxy and the Release are not checked first:" "$(cat "$STUB_LOG")" || return 1
+  [[ "$(head -2 "$STUB_LOG")" == $'gh release view source/a/v0.3.0\ngo list -m go.vipengele.org/a@v0.3.0' ]] \
+    || fail "the Release and the proxy are not checked first:" "$(cat "$STUB_LOG")" || return 1
   grep -q 'The notes of a v0.3.0.' "$STUB_LOG.notes" || fail "the notes are not the tag's"
 }
 register "release-project: announce creates a prerelease for v0.x from the tag's notes" announce_creates_prerelease
@@ -624,7 +624,7 @@ announce_major_suffix() {
   fixture_push refs/tags/source/a/v2.0.0
   release_project announce source/a/v2.0.0
   expect_ok || return 1
-  [[ "$(head -1 "$STUB_LOG")" == 'go list -m go.vipengele.org/a/v2@v2.0.0' ]] \
+  grep -qx 'go list -m go.vipengele.org/a/v2@v2.0.0' "$STUB_LOG" \
     || fail "the proxy is not asked for the /v2 module path:" "$(cat "$STUB_LOG")"
 }
 register "release-project: announce asks the proxy for the /v2 module path of a v2 tag" announce_major_suffix
@@ -648,8 +648,7 @@ announce_view_exists() {
   announceable view-exists v0.1.0
   STUB_GH_VIEW=0 release_project announce source/a/v0.1.0
   expect_ok || return 1
-  expect_calls 'go list -m go.vipengele.org/a@v0.1.0
-gh release view source/a/v0.1.0'
+  expect_calls 'gh release view source/a/v0.1.0'
 }
 register "release-project: announce skips create when the Release exists" announce_view_exists
 
@@ -657,11 +656,20 @@ announce_proxy_fails() {
   announceable proxy-fails v0.1.0
   STUB_GO_LIST=1 release_project announce source/a/v0.1.0
   expect_fail 'go.vipengele.org/a@v0.1.0 is not resolvable through the module proxy' || return 1
-  expect_calls 'go list -m go.vipengele.org/a@v0.1.0
+  expect_calls 'gh release view source/a/v0.1.0
+go list -m go.vipengele.org/a@v0.1.0
 go list -m go.vipengele.org/a@v0.1.0
 go list -m go.vipengele.org/a@v0.1.0'
 }
 register "release-project: announce fails after the proxy attempts, creating nothing" announce_proxy_fails
+
+announce_existing_release_during_proxy_outage() {
+  announceable outage v0.1.0
+  STUB_GO_LIST=1 STUB_GH_VIEW=0 release_project announce source/a/v0.1.0
+  expect_ok || return 1
+  expect_calls 'gh release view source/a/v0.1.0'
+}
+register "release-project: announce succeeds on an existing Release while the proxy fails every attempt" announce_existing_release_during_proxy_outage
 
 finish_check_passes() {
   releasable finish-check-passes

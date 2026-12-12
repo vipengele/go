@@ -574,6 +574,15 @@ cmd_announce() {
   local_tag "$tag"
   cd "$root"
 
+  # A release is idempotent: finishing a partial release, or racing another
+  # run that announces the same tag, succeeds on what already exists. This
+  # comes before the proxy check, so a published tag finishes while the proxy
+  # is down.
+  if gh release view "$tag" > /dev/null 2>&1; then
+    echo "release $tag already exists"
+    return 0
+  fi
+
   # The proxy is asked for the module path the tagged go.mod declares, which
   # carries a /vN suffix at v2 and above.
   mkdir -p "$tmp/gomod"
@@ -597,13 +606,6 @@ cmd_announce() {
     echo "attempt ${attempt} failed; retrying in ${proxy_interval}s"
     sleep "$proxy_interval"
   done
-
-  # A release is idempotent: finishing a partial release, or racing another
-  # run that announces the same tag, succeeds on what already exists.
-  if gh release view "$tag" > /dev/null 2>&1; then
-    echo "release $tag already exists"
-    return 0
-  fi
 
   notes="$tmp/notes.md"
   git -C "$root" show "refs/tags/${tag}^{commit}:docs/release-notes/${project}/${version}.md" > "$notes" 2> /dev/null \
