@@ -63,7 +63,8 @@ under `source/`; tooling that is not a Go project lives in a repository of its o
   `replace` at any version, and fails a sibling with no `replace` at a version with no tag. In both
   modes it fails a `replace` naming a version or another directory, a sibling at a pseudo-version, a
   `replace` of a non-sibling, a project directory holding another `go.mod`, and a module path other
-  than `go.vipengele.org/<path>` for its directory `source/<path>`.
+  than `go.vipengele.org/<path>` for its directory `source/<path>`, with `/vN` once its highest
+  release notes are at major version N of 2 or more.
 - `docs/adr/` — architecture decision records. Read before revisiting a decision recorded there.
 - `docs/release-notes/<path>/vX.Y.Z.md` — one file per release tag. Merging it to `main` releases
   the project, and the release workflow refuses to run without it.

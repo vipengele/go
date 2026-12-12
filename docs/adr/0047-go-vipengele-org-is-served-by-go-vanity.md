@@ -40,7 +40,8 @@ ADR-0004 decides them.
   ```
 
   go-vanity's CI checks that the `go.mod` at `dir`, on this repository's default branch, declares
-  `module go.vipengele.org/<path>`.
+  `module go.vipengele.org/<path>`, or `go.vipengele.org/<path>/vN` on a major version of 2 or
+  more, which the same entry serves.
 - **A new project is added in this order.** Its `go.mod` merges to `main` here; a pull request adds
   its entry to go-vanity's `configuration/registry.yaml`, whose check needs that `go.mod` already on
   `main`; merging that pull request deploys the Worker; then the project can be released.

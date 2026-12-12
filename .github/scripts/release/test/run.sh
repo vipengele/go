@@ -1298,6 +1298,69 @@ verify_module_path() {
 }
 register "verify-sibling-deps: a module path off the vanity map fails" verify_module_path
 
+# major_fixture <name> <module> [version...]: commons declares the module
+# go.vipengele.org/<module>, is tagged v1.0.0 on origin and has the notes of
+# each given version untagged.
+major_fixture() {
+  local name="$1" module="$2" version
+  shift 2
+  fixture_repo "$name"
+  fixture_origin
+  mkdir -p "$FIXTURE/source/commons"
+  printf 'module go.vipengele.org/%s\n\ngo 1.25.0\n' "$module" > "$FIXTURE/source/commons/go.mod"
+  fixture_notes commons v1.0.0
+  fixture_commit "commons v1.0.0"
+  fixture_tag source/commons/v1.0.0
+  for version in "$@"; do
+    fixture_notes commons "$version"
+  done
+  fixture_commit "commons notes"
+  fixture_push --tags
+}
+
+verify_major_suffix_with_notes() {
+  major_fixture verify-major-suffix-with-notes commons/v2 v2.0.0
+  verify_deps
+  expect_verified
+}
+register "verify-sibling-deps: a module path ending in /vN passes when the highest release notes are at vN" verify_major_suffix_with_notes
+
+verify_major_suffix_without_notes() {
+  major_fixture verify-major-suffix-without-notes commons/v2
+  verify_deps
+  expect_rejected 'module path is go.vipengele.org/commons/v2, expected go.vipengele.org/commons;'
+}
+register "verify-sibling-deps: a module path ending in /vN fails when no release notes are at vN" verify_major_suffix_without_notes
+
+verify_major_unsuffixed_with_notes() {
+  major_fixture verify-major-unsuffixed-with-notes commons v2.0.0
+  verify_deps
+  expect_rejected 'module path is go.vipengele.org/commons, expected go.vipengele.org/commons/v2;'
+}
+register "verify-sibling-deps: a module path without /vN fails when the highest release notes are at v2 or above" verify_major_unsuffixed_with_notes
+
+verify_major_sibling() {
+  major_fixture verify-major-sibling commons/v2 v2.0.0
+  mkdir -p "$FIXTURE/source/cli/core"
+  printf 'module go.vipengele.org/cli/core\n\ngo 1.25.0\n\nrequire go.vipengele.org/commons/v2 v2.0.0\n\nreplace go.vipengele.org/commons/v2 => ../../commons\n' \
+    > "$FIXTURE/source/cli/core/go.mod"
+  fixture_notes cli/core v0.1.0
+  fixture_commit "cli/core"
+  fixture_push
+  verify_deps
+  expect_verified || return 1
+  grep -q 'cli/core is in strict mode' <<< "$out" || fail "no strict-mode notice: $out" || return 1
+
+  fixture_tag source/commons/v2.0.0
+  printf 'module go.vipengele.org/cli/core\n\ngo 1.25.0\n\nrequire go.vipengele.org/commons/v2 v2.0.0\n' \
+    > "$FIXTURE/source/cli/core/go.mod"
+  fixture_commit "cli/core requires commons/v2 v2.0.0"
+  fixture_push --tags
+  verify_deps
+  expect_verified
+}
+register "verify-sibling-deps: a sibling's /vN module path is replaced by and tagged under its project directory" verify_major_sibling
+
 verify_nested_module() {
   chain_fixture verify-nested-module v0.1.0 ''
   fixture_project commons/inner

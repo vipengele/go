@@ -47,6 +47,31 @@ is_pending() {
 }
 
 mapfile -t gomods < <(find source -name go.mod -type f 2> /dev/null | sort)
+projects=()
+for gomod in "${gomods[@]}"; do
+  project="${gomod#source/}"
+  projects+=("${project%/go.mod}")
+done
+
+# owner <path> names the project a sibling module path (without the prefix)
+# belongs to, as release-project.sh does: the project whose identifier is the
+# longest prefix of the path at a `/` boundary, so `commons/v2` is `commons`.
+# A path no project owns is taken with only a major-version suffix dropped.
+owner() {
+  local path="$1" best="" p
+  for p in "${projects[@]}"; do
+    if [[ "$path" == "$p" || "$path" == "$p/"* ]] && ((${#p} > ${#best})); then
+      best="$p"
+    fi
+  done
+  if [[ -z "$best" ]]; then
+    best="$path"
+    if [[ "$best" =~ ^(.+)/v([0-9]+)$ ]] && ((10#${BASH_REMATCH[2]} >= 2)); then
+      best="${BASH_REMATCH[1]}"
+    fi
+  fi
+  printf '%s\n' "$best"
+}
 
 # A project directory must not contain another go.mod.
 for outer in "${gomods[@]}"; do
@@ -70,25 +95,37 @@ for gomod in "${gomods[@]}"; do
     continue
   fi
 
-  want="${prefix}${project}"
-  have="$(jq -r .Module.Path <<< "$json")"
-  if [[ "$have" != "$want" ]]; then
-    echo "::error file=${gomod}::module path is ${have}, expected ${want}"
-    status=1
-  fi
-
   # Strict while any version with release notes has no tag. Notes of a nested
   # project sit in their own subdirectory, so only files directly in the
   # project's notes directory count.
   untagged=()
+  major=0
   notes="docs/release-notes/${project}"
   if [[ -d "$notes" ]]; then
     while IFS= read -r note; do
       version="$(basename "$note" .md)"
+      if [[ "$version" =~ ^v([0-9]+)\. ]] && ((10#${BASH_REMATCH[1]} > major)); then
+        major=$((10#${BASH_REMATCH[1]}))
+      fi
       if ! has_tag "source/${project}/${version}"; then
         untagged+=("$version")
       fi
     done < <(find "$notes" -mindepth 1 -maxdepth 1 -type f -name 'v*.md' | sort)
+  fi
+
+  # Go's import compatibility rule, as release-project.sh applies it to the
+  # version it tags: a module at major version 2 or above carries the suffix
+  # /vN, one at v0 or v1 carries none. The major version is the highest among
+  # the project's release notes, so the module line a release commit carries
+  # passes both this check and the release's.
+  want="${prefix}${project}"
+  if ((major >= 2)); then
+    want="${want}/v${major}"
+  fi
+  have="$(jq -r .Module.Path <<< "$json")"
+  if [[ "$have" != "$want" ]]; then
+    echo "::error file=${gomod}::module path is ${have}, expected ${want}; a module at v2 or above ends in /vN for its major version N, the highest among docs/release-notes/${project}/, and one at v0 or v1 has no suffix"
+    status=1
   fi
   strict=0
   if ((${#untagged[@]} > 0)); then
@@ -105,7 +142,7 @@ for gomod in "${gomods[@]}"; do
       status=1
       continue
     fi
-    sibling="${old#"$prefix"}"
+    sibling="$(owner "${old#"$prefix"}")"
     replaced["$old"]=1
     if [[ -n "$oldv" || -n "$newv" ]]; then
       echo "::error file=${gomod}::replace of ${old}${oldv:+ $oldv} -> ${new}${newv:+ $newv} names a version; a sibling is replaced by its project directory alone"
@@ -129,7 +166,7 @@ for gomod in "${gomods[@]}"; do
   # the replace is dropped, so it is the sibling's pending version, released
   # ahead of this project, or one already tagged.
   while read -r path version; do
-    sibling="${path#"$prefix"}"
+    sibling="$(owner "${path#"$prefix"}")"
     if [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-.*[0-9]{14}-[0-9a-f]{12}$ ]]; then
       echo "::error file=${gomod}::${path} is required at the pseudo-version ${version}; require a tagged release, or replace the sibling by its project directory"
       status=1

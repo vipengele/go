@@ -11,7 +11,7 @@ description: >-
 
 A release is one tag for one project: `source/<project>/vX.Y.Z`. It releases that project alone
 (ADR-0001). `<project>` is the project's directory relative to `source/` and may contain slashes
-(`cli/core`). The module path is `go.vipengele.org/<project>`; the tag carries `source/` because it
+(`cli/core`). The module path is `go.vipengele.org/<project>` (with `/vN` from major version N of 2 or more); the tag carries `source/` because it
 names the repository directory. The tag is the publication — the Go module proxy serves the module
 from it, resolving the path through `go.vipengele.org` — so there is no upload step and no
 credential.

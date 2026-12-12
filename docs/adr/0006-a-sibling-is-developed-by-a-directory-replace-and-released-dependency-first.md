@@ -153,13 +153,11 @@ change to the library still selects the dependent in CI.
   reaching a tag; nothing that only builds the module notices it.
 - **The tag lookup is unauthenticated.** `git ls-remote` against `https://github.com/<repository>`
   works while the repository is public and fails on a private one.
-- **Prerelease tags fail the `verify` job, and a major-version module fails CI.** `verify` accepts
-  only a version of the form `vX.Y.Z`, so a `-rc.N` suffix fails. `verify` accepts a `/vN` module
-  path for a `vN.x.y` tag, but `verify-sibling-deps` expects `go.vipengele.org/<path>` for
-  `source/<path>`, so a `/v2` module fails CI before its notes can merge.
-- **A `/v2` sibling path does not resolve to a directory.** The check maps
-  `go.vipengele.org/<path>/v2` to `source/<path>/v2`, which is not a project, and the check has no
-  longest-prefix lookup of the owning project there: a sibling on a major version above `v1` is
-  reported as untagged or misplaced rather than checked.
+- **Prerelease tags fail the `verify` job.** `verify` accepts only a version of the form `vX.Y.Z`,
+  so a `-rc.N` suffix fails.
+- **A major version above `v1` is read from the release notes.** `verify-sibling-deps` expects
+  `go.vipengele.org/<path>/vN` once the highest notes of `source/<path>` are at `vN` with N of 2 or
+  more, the path `verify` requires for a `vN.x.y` tag, and resolves a `/vN` sibling path to the
+  project owning it by the longest-prefix rule the release uses.
 - **A release commit is the only place a dependent's `replace` is dropped.** `main` keeps the
   dependent's `replace` for as long as it is developed with the sibling, its releases included.
