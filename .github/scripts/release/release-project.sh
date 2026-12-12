@@ -652,9 +652,24 @@ cmd_tag() {
   echo "pushed $tag at $commit"
 }
 
+# origin_tag_is_verified <tag>: die unless the tag on origin peels to
+# $RELEASE_VERIFIED_SHA. The runner's local tag is a fetch from an earlier
+# moment; this reads origin now. It does nothing when RELEASE_VERIFIED_SHA is
+# unset, as in a manual run.
+origin_tag_is_verified() {
+  local tag="$1" listing remote
+  [[ -n "${RELEASE_VERIFIED_SHA:-}" ]] || return 0
+  listing="$(release_remote_tags "$root")" \
+    || release_die "cannot list the tags on origin to check $tag"
+  remote="$(awk -F '\t' -v tag="$tag" '$1 == tag { print $2 }' <<< "$listing")"
+  [[ -n "$remote" ]] || release_die "$tag is not on origin, so it is not announced; verify validated $RELEASE_VERIFIED_SHA"
+  [[ "$remote" == "$RELEASE_VERIFIED_SHA" ]] \
+    || release_die "$tag points at $remote on origin, not at $RELEASE_VERIFIED_SHA, the commit verify validated; it was moved after verify, so it is not announced"
+}
+
 cmd_announce() {
   (($# == 1)) || usage
-  local tag="$1" project version module attempt notes output
+  local tag="$1" project version module attempt notes output source_ref
   project_version "$tag"
   local_tag "$tag"
   cd "$root"
@@ -663,6 +678,15 @@ cmd_announce() {
   # and a tag moved in between would publish notes and a go.mod nobody checked.
   # A moved tag fails even when its Release exists, so no run reports success
   # for a tag that no longer names the verified commit.
+  #
+  # With RELEASE_VERIFIED_SHA set, the go.mod and the notes are read from that
+  # commit rather than through the tag, and the tag on origin, which
+  # `gh release create --verify-tag` publishes against, is checked against it
+  # before the Release is looked up and again right before it is created. The
+  # window left between that last check and the create is closed only by a
+  # tag-protection ruleset on `source/**` tags. Without the variable (a manual
+  # run) the tag as fetched is what is read, and origin is not compared.
+  source_ref="refs/tags/${tag}^{commit}"
   if [[ -n "${RELEASE_VERIFIED_SHA+set}" ]]; then
     local tagged
     [[ -n "$RELEASE_VERIFIED_SHA" ]] \
@@ -670,6 +694,8 @@ cmd_announce() {
     tagged="$(commit_of "refs/tags/$tag")"
     [[ "$tagged" == "$RELEASE_VERIFIED_SHA" ]] \
       || release_die "$tag points at $tagged, not at $RELEASE_VERIFIED_SHA, the commit verify validated; it was moved after verify, so it is not announced"
+    source_ref="$RELEASE_VERIFIED_SHA"
+    origin_tag_is_verified "$tag"
   fi
 
   # A release is idempotent: finishing a partial release, or racing another
@@ -684,7 +710,7 @@ cmd_announce() {
   # The proxy is asked for the module path the tagged go.mod declares, which
   # carries a /vN suffix at v2 and above.
   mkdir -p "$tmp/gomod"
-  git -C "$root" show "refs/tags/${tag}^{commit}:source/${project}/go.mod" > "$tmp/gomod/go.mod" 2> /dev/null \
+  git -C "$root" show "${source_ref}:source/${project}/go.mod" > "$tmp/gomod/go.mod" 2> /dev/null \
     || release_die "source/${project}/go.mod is missing at $tag"
   module="$(cd "$tmp/gomod" && go mod edit -json go.mod | jq -r .Module.Path)" \
     || release_die "source/${project}/go.mod at $tag does not parse"
@@ -708,8 +734,10 @@ cmd_announce() {
   done
 
   notes="$tmp/notes.md"
-  git -C "$root" show "refs/tags/${tag}^{commit}:docs/release-notes/${project}/${version}.md" > "$notes" 2> /dev/null \
+  git -C "$root" show "${source_ref}:docs/release-notes/${project}/${version}.md" > "$notes" 2> /dev/null \
     || release_die "docs/release-notes/${project}/${version}.md is missing at $tag"
+
+  origin_tag_is_verified "$tag"
 
   local prerelease=()
   if [[ "$version" == *-* || "$version" == v0.* ]]; then prerelease=(--prerelease); fi

@@ -701,6 +701,22 @@ announce_refuses_retargeted_tag() {
 }
 register "release-project: announce refuses a tag that no longer points at the verified commit" announce_refuses_retargeted_tag
 
+announce_refuses_tag_moved_on_origin() {
+  local verified
+  announceable origin-moved v0.1.0
+  verified="$(fixture_git rev-parse HEAD)"
+  fixture_commit "moved on origin"
+  fixture_git tag -f -a -m source/a/v0.1.0 source/a/v0.1.0 > /dev/null
+  fixture_git push -q -f origin refs/tags/source/a/v0.1.0
+  fixture_git tag -f source/a/v0.1.0 "$verified" > /dev/null
+  RELEASE_VERIFIED_SHA="$verified" release_project announce source/a/v0.1.0
+  ! grep -q '^gh release create' "$STUB_LOG" \
+    || fail "a Release was created from the tag moved on origin:" "$(cat "$STUB_LOG")" \
+    || return 1
+  expect_fail "source/a/v0.1.0 .*on origin, not .* $verified"
+}
+register "release-project: announce refuses a tag moved on origin while the local tag is the verified commit" announce_refuses_tag_moved_on_origin
+
 announce_verified_tag() {
   announceable verified v0.1.0
   RELEASE_VERIFIED_SHA="$(fixture_git rev-parse HEAD)" release_project announce source/a/v0.1.0
