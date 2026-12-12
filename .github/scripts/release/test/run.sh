@@ -1618,6 +1618,18 @@ verify_major_draft_notes() {
 }
 register "verify-sibling-deps: a notes file not named for a release version sets no major version and no strict mode" verify_major_draft_notes
 
+verify_major_linked_notes() {
+  major_fixture verify-major-linked-notes commons
+  mkdir -p "$FIXTURE/notes"
+  printf 'commons v2.0.0\n' > "$FIXTURE/notes/v2.0.0.md"
+  ln -s ../../../notes/v2.0.0.md "$FIXTURE/docs/release-notes/commons/v2.0.0.md"
+  fixture_commit "commons v2.0.0 notes, linked"
+  fixture_push
+  verify_deps
+  expect_rejected 'module path is go.vipengele.org/commons, expected go.vipengele.org/commons/v2;'
+}
+register "verify-sibling-deps: release notes linked into the notes directory count as the release planner counts them" verify_major_linked_notes
+
 verify_major_sibling() {
   major_fixture verify-major-sibling commons/v2 v2.0.0
   mkdir -p "$FIXTURE/source/cli/core"

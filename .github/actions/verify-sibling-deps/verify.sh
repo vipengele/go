@@ -102,7 +102,11 @@ for gomod in "${gomods[@]}"; do
   major=0
   notes="docs/release-notes/${project}"
   if [[ -d "$notes" ]]; then
-    while IFS= read -r note; do
+    # The notes are enumerated as pending.sh enumerates them, a glob whose
+    # matches are regular files or links to one, so the two agree on which
+    # files are release notes whatever their names hold.
+    for note in "$notes"/v*.md; do
+      [[ -f "$note" ]] || continue
       version="$(basename "$note" .md)"
       # Only a file named for a release version is release notes, as
       # pending.sh reads them: a draft such as v2.draft.md sets no major
@@ -116,7 +120,7 @@ for gomod in "${gomods[@]}"; do
       if ! has_tag "source/${project}/${version}"; then
         untagged+=("$version")
       fi
-    done < <(find "$notes" -mindepth 1 -maxdepth 1 -type f -name 'v*.md' | sort)
+    done
   fi
 
   # Go's import compatibility rule, as release-project.sh applies it to the
