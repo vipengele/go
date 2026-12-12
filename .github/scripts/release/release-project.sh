@@ -187,25 +187,37 @@ local_tag() {
 # host that has yet to learn the project: waiting would not change it, so it
 # fails at once and names both repositories.
 worker_answers() {
-  local project="$1" url page content deadline
-  local -a fields
+  local project="$1" url page content deadline module matches
+  local -a fields entry
   url="${vanity_base}/${project}?go-get=1"
+  module="${RELEASE_MODULE_PREFIX}${project}"
   deadline=$((SECONDS + worker_timeout))
   while :; do
     if page="$(curl -fsS --max-time 10 "$url" 2> /dev/null)"; then
+      # Go's HTML parser skips comments, so a go-import meta inside one is not
+      # an answer.
+      page="$(perl -0pe 's/<!--.*?-->//gs' <<< "$page")"
+      matches=0
+      entry=()
       while IFS= read -r content; do
         content="${content#*content=\"}"
         content="${content%\"}"
         read -r -a fields <<< "$content"
-        if [[ "${#fields[@]}" == 4 && "${fields[0]}" == "${RELEASE_MODULE_PREFIX}${project}" \
-          && "${fields[1]}" == git && "${fields[3]}" == "source/${project}" ]]; then
-          if [[ "${fields[2]}" != "$vanity_repo" ]]; then
-            release_die "$url names the repository ${fields[2]} for ${RELEASE_MODULE_PREFIX}${project}, not ${vanity_repo}: consumers would resolve the released version from another repository. Correct the project's entry in vipengele/go-vanity's configuration/registry.yaml"
-          fi
-          echo "$url answers for ${RELEASE_MODULE_PREFIX}${project}"
-          return 0
+        if [[ "${fields[0]:-}" == "$module" ]]; then
+          matches=$((matches + 1))
+          entry=("${fields[@]}")
         fi
       done < <(grep -oE '<meta name="go-import" content="[^"]*"' <<< "$page" || true)
+      if ((matches > 1)); then
+        release_die "$url has $matches go-import entries for $module: the page is ambiguous, and Go refuses it or picks one of them. Leave one in the project's entry in vipengele/go-vanity's configuration/registry.yaml"
+      fi
+      if [[ "$matches" == 1 && "${#entry[@]}" == 4 && "${entry[1]}" == git && "${entry[3]}" == "source/${project}" ]]; then
+        if [[ "${entry[2]}" != "$vanity_repo" ]]; then
+          release_die "$url names the repository ${entry[2]} for $module, not ${vanity_repo}: consumers would resolve the released version from another repository. Correct the project's entry in vipengele/go-vanity's configuration/registry.yaml"
+        fi
+        echo "$url answers for $module"
+        return 0
+      fi
     fi
     if ((SECONDS >= deadline)); then
       return 1

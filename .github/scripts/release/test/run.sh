@@ -559,6 +559,25 @@ validate_worker_fork() {
 }
 register "release-project: validate fails at once when the vanity host names another repository" validate_worker_fork
 
+validate_worker_commented_entry() {
+  releasable validate-worker-commented-entry
+  FIXTURE_WORKER_HEAD='<!-- <meta name="go-import" content="go.vipengele.org/cli/core git https://github.com/vipengele/go source/cli/core"> -->' \
+    FIXTURE_WORKER_REPO=https://github.com/someone/go-fork fixture_worker cli/core
+  release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail 'names the repository https://github.com/someone/go-fork for go.vipengele.org/cli/core, not https://github.com/vipengele/go'
+}
+register "release-project: validate ignores a go-import entry inside an HTML comment" validate_worker_commented_entry
+
+validate_worker_ambiguous() {
+  releasable validate-worker-ambiguous
+  FIXTURE_WORKER_HEAD='<meta name="go-import" content="go.vipengele.org/cli/core git https://github.com/vipengele/go source/cli/core">' \
+    fixture_worker cli/core
+  release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail 'page is ambiguous' || return 1
+  ! grep -q 'retrying' <<< "$out" || fail "waited on an ambiguous page: $out"
+}
+register "release-project: validate fails a page with two go-import entries for the module" validate_worker_ambiguous
+
 tag_pushes() {
   releasable tag-pushes
   local sha bare="$FIXTURE.origin.git" tag=source/cli/core/v0.1.0 body
