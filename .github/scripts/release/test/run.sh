@@ -545,9 +545,10 @@ validate_worker_silent() {
   releasable validate-worker-silent
   fixture_worker commons
   release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
-  expect_fail '/cli/core\?go-get=1 does not answer for go.vipengele.org/cli/core after 1s'
+  expect_fail '/cli/core\?go-get=1 does not answer for go.vipengele.org/cli/core after 1s' || return 1
+  expect_fail "vipengele/go-vanity's configuration/registry.yaml"
 }
-register "release-project: validate fails when the Worker does not answer" validate_worker_silent
+register "release-project: validate fails when the vanity host does not answer" validate_worker_silent
 
 tag_pushes() {
   releasable tag-pushes

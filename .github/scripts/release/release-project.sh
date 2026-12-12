@@ -42,7 +42,7 @@
 #                 when <version> is vN.x.y for N >= 2, replaces nothing, and
 #                 requires every sibling at a version tagged on origin, never a
 #                 pseudo-version; the tag does not exist on origin; and the
-#                 vanity Worker answers for the module.
+#                 vanity host answers for the module.
 #   prepare       Makes the commit to release from <sha>, checked out in the
 #                 working tree, and prints it as commit=<id> for
 #                 $GITHUB_OUTPUT, with artifact=<name>, a name for <out-dir>
@@ -85,10 +85,10 @@
 #   RELEASE_ROOT             the repository; default: the current directory
 #   RELEASE_MAIN_REF         the ref a released commit must be on;
 #                            default: origin/main
-#   RELEASE_VANITY_BASE      the vanity Worker's base URL;
-#                            default: https://go.vipengele.org
-#   RELEASE_WORKER_TIMEOUT   seconds to wait for the Worker; default: 300
-#   RELEASE_WORKER_INTERVAL  seconds between Worker attempts; default: 15
+#   RELEASE_VANITY_BASE      the vanity host's base URL, served by
+#                            vipengele/go-vanity; default: https://go.vipengele.org
+#   RELEASE_WORKER_TIMEOUT   seconds to wait for the vanity host; default: 300
+#   RELEASE_WORKER_INTERVAL  seconds between vanity host attempts; default: 15
 #   RELEASE_PROXY_ATTEMPTS   module proxy attempts; default: 6
 #   RELEASE_PROXY_INTERVAL   seconds between proxy attempts; default: 10
 #
@@ -156,11 +156,11 @@ local_tag() {
     || release_die "tag $tag is neither in $root nor on origin"
 }
 
-# worker_answers <project>: succeed once the vanity Worker answers a go-get
+# worker_answers <project>: succeed once the vanity host answers a go-get
 # request for the project with the go-import meta of its module, retrying for
-# up to $worker_timeout seconds. The Worker learns a new project only after
-# publish-vanity-modules has run for its merged go.mod (ADR-0016), which can
-# trail the merge that released it.
+# up to $worker_timeout seconds. The host, served by vipengele/go-vanity, learns
+# a new project only once its entry in go-vanity's configuration/registry.yaml
+# is merged and deployed (ADR-0047), which follows the merge of its go.mod.
 worker_answers() {
   local project="$1" url page content deadline
   local -a fields
@@ -387,11 +387,11 @@ check() {
       ;;
   esac
 
-  # The Worker serves the unsuffixed path, which is also the go-import prefix
+  # The vanity host serves the unsuffixed path, which is also the go-import prefix
   # of a /vN module: the Go command finds go.vipengele.org/<project>/vN inside
   # the repository root that go.vipengele.org/<project> names.
   worker_answers "$project" \
-    || release_die "${vanity_base}/${project}?go-get=1 does not answer for ${RELEASE_MODULE_PREFIX}${project} after ${worker_timeout}s. It answers once the project's go.mod is merged and publish-vanity-modules has published the list: check that run, then re-run this one (ADR-0004, ADR-0016)"
+    || release_die "${vanity_base}/${project}?go-get=1 does not answer for ${RELEASE_MODULE_PREFIX}${project} after ${worker_timeout}s. It answers once the project has an entry in vipengele/go-vanity's configuration/registry.yaml, merged and deployed: add the entry if it is missing or check its deploy, then re-run this one (ADR-0004, ADR-0047)"
 
   echo "$tag at $commit is valid"
 }
@@ -592,7 +592,7 @@ cmd_announce() {
       break
     fi
     if ((attempt >= proxy_attempts)); then
-      release_die "${module}@${version} is not resolvable through the module proxy. The proxy resolves it through go.vipengele.org, which answers once the project's go.mod is merged and publish-vanity-modules has published the list: check that run and the Worker, then finish the release (ADR-0004, ADR-0016)"
+      release_die "${module}@${version} is not resolvable through the module proxy. The proxy resolves it through go.vipengele.org, which answers once the project has an entry in vipengele/go-vanity's configuration/registry.yaml, merged and deployed: check that entry and that go.vipengele.org answers, then finish the release (ADR-0004, ADR-0047)"
     fi
     echo "attempt ${attempt} failed; retrying in ${proxy_interval}s"
     sleep "$proxy_interval"

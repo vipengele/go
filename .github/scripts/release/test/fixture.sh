@@ -85,9 +85,9 @@ fixture_go_source() {
   printf 'package fixture\n\nimport "testing"\n\nfunc TestDouble(t *testing.T) {\n\tif Double(2) != 4 {\n\t\tt.Fatal("Double(2) != 4")\n\t}\n}\n' > "$dir/fixture_test.go"
 }
 
-# fixture_worker [project...]: a stub of the vanity Worker on a free localhost
+# fixture_worker [project...]: a stub of go.vipengele.org on a free localhost
 # port, answering a go-get request for each given project with the go-import
-# page the real Worker serves and every other path with 404. Exports
+# page vipengele/go-vanity serves and every other path with 404. Exports
 # RELEASE_VANITY_BASE. The server stops when the calling shell exits.
 fixture_worker() {
   local dir="$FIXTURE.worker" port_file="$FIXTURE.worker-port" project i

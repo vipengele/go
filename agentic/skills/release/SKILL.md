@@ -116,11 +116,12 @@ Every command must pass. Then merge the pull request; the merge is the release.
 ## 6 — The workflow validates and tags
 
 `auto-release.yml` runs on the push of the merge to `main`, plans the pending projects (notes exist,
-tag does not) as dependency tiers and calls `release.yml` for each. The Worker check is part of its
-validation: `go.vipengele.org` is a Cloudflare Worker whose module list `publish-vanity-modules.yml`
-writes from `source/**/go.mod` when a `go.mod` merges to `main`, and validation retries
-`https://go.vipengele.org/<project>?go-get=1` for up to 5 minutes before tagging. A project added
-together with its notes waits for that workflow. A tag is final: the module proxy and the checksum
+tag does not) as dependency tiers and calls `release.yml` for each. The vanity check is part of its
+validation: `go.vipengele.org` is served by vipengele/go-vanity from its registry,
+`configuration/registry.yaml`, and validation retries `https://go.vipengele.org/<project>?go-get=1`
+for up to 5 minutes before tagging. A project with no registry entry fails there: a new project's
+`go.mod` merges first, then its entry is added to go-vanity's registry (whose check needs the
+`go.mod` on `main`) and merged, which deploys it, and only then is the project released (ADR-0047). A tag is final: the module proxy and the checksum
 database keep it permanently, so a wrong release is superseded by a new version, never moved.
 
 ## 7 — Watch it
@@ -133,7 +134,7 @@ gh run watch <run-id>
 `release.yml` has three jobs: `verify` (read-only; validates the version, the project, the notes and
 the commit, which is on `main` or a release commit whose single parent is, that the project's
 `go.mod`, once the release commit has dropped the `replace`s and tidied against the tags, carries no
-`replace` and requires only tagged siblings, and the Worker answer, then runs with `GOWORK=off`
+`replace` and requires only tagged siblings, and the `go.vipengele.org` answer, then runs with `GOWORK=off`
 `go mod tidy` with no diff, `go build`, `GOOS=windows go vet` when the project holds a
 `*_windows.go` file, `go vet` and the module's suite) on the release commit, `tag` (write; rebuilds
 the identical release commit, requires the id that `verify` tested, creates the tag and pushes only

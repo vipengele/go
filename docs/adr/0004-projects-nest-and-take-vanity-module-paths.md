@@ -1,5 +1,11 @@
 # Projects nest under `source/` and take vanity module paths
 
+Status: partly superseded by ADR-0047 (`0047-go-vipengele-org-is-served-by-go-vanity.md`), which
+moves `go.vipengele.org` to vipengele/go-vanity. Superseded: the paragraphs of "How
+`go.vipengele.org/...` resolves" on the Worker and on `tools/`, the `tools/` exception to
+`all-code-lives-under-source`, the premise of the rejected option "The Worker under `source/`", and
+the consequence "A new project needs a Worker deploy before its first tag". The rest stands.
+
 A project's module path is a vanity path on the host `go.vipengele.org`, built from its directory
 under `source/`:
 

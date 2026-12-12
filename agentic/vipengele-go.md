@@ -9,7 +9,7 @@ glossary (Project, Grouping directory, Package, Release, Prefixed tag, Workspace
 naming things.
 
 **No code at the repo root** — the Go framework, everything that builds, tests or ships, lives
-under `source/`; the repository's own tooling that is not a Go project lives under `tools/`
+under `source/`; tooling that is not a Go project lives in a repository of its own
 (`agentic/rules/all-code-lives-under-source.md`).
 
 ## Layout
@@ -32,11 +32,11 @@ under `source/`; the repository's own tooling that is not a Go project lives und
 - Consumers need Go 1.27 or later, the release every project's `go` directive names.
   `go.vipengele.org` answers with the four-field `go-import` tag, whose subdirectory field releases
   before 1.25 ignore, so 1.25 is the technical minimum for the vanity path.
-- `tools/vanity-worker` — the Cloudflare Worker that serves `go.vipengele.org`. It reads its module list
-  from the R2 object `modules.json`, which `publish-vanity-modules.yml` writes from `source/**/go.mod`
-  when a `go.mod` merges to `main`, so a new project resolves once that workflow has run, with no
-  Worker deploy (ADR-0016). A `tools/vanity-worker/vX.Y.Z` tag deploys Worker code only. Repo
-  tooling, not part of the framework: no `go.mod`, deployed from CI.
+- `go.vipengele.org` is served by the separate repository vipengele/go-vanity, from its hand-edited
+  registry `configuration/registry.yaml`; merging a registry pull request deploys it (ADR-0047).
+  Nothing in this repository serves or publishes the vanity map. A new project resolves once its
+  `go.mod` is on `main` and its registry entry is merged and deployed, in that order: go-vanity's
+  check reads the `go.mod` from `main`.
 - `go.work` — lists every project for local development. CI never reads it (ADR-0006).
 - A dependency on a sibling project is a `require` of `go.vipengele.org/<path>`. While the two are
   developed together it also carries a `replace` with the sibling's own directory, relative to the
@@ -111,8 +111,9 @@ go mod tidy           # CI fails when this changes go.mod or go.sum
   stages skip.
 - A new project needs a component in `.lydite/components.yml`, a `gomod` entry in `.gt-repo.yaml`
   followed by `gt repo sync`, and a `use` line in `go.work`, each at its full nested directory
-  (`./source/cli/core`). It resolves through `go.vipengele.org` once its `go.mod` has merged and
-  `publish-vanity-modules.yml` has run; release validation waits for it.
+  (`./source/cli/core`). It resolves through `go.vipengele.org` once its `go.mod` has merged and its
+  entry in vipengele/go-vanity's `configuration/registry.yaml` is merged and deployed; release
+  validation waits up to 5 minutes for it and then fails, naming the registry.
 
 ## Release
 
@@ -135,7 +136,7 @@ release commit has dropped the sibling `replace`s and tidied against the sibling
 `replace` and requires every sibling at a tagged version — no other project's `go.mod` is read, so a
 sibling under development elsewhere never blocks the release — that the commit is on `main` or a
 release commit whose single parent is, and that `go.vipengele.org/<path>?go-get=1`
-answers, retrying the Worker for up to 5 minutes, then runs, with `GOWORK=off`, `go mod tidy`
+answers, retrying the host for up to 5 minutes, then runs, with `GOWORK=off`, `go mod tidy`
 failing on any change to `go.mod` or `go.sum`, `go build`, `GOOS=windows go vet` when the project
 holds a `*_windows.go` or `*_windows_test.go` file, `go vet` and the module's suite; `tag` (write)
 rebuilds the identical release commit, requires the id `verify` tested, tags it in release mode and
