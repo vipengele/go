@@ -38,7 +38,8 @@ creates the tag: the workflow, from the merge commit, and no person.
   projects is kept. Each matrix entry runs `setup-go` from its own project's `go.mod`.
 - **The permission seam stays.** In `release.yml`, `verify` holds `contents: read`, checks out with
   `persist-credentials: false`, validates and runs the project's tests. `tag` and `announce` hold
-  `contents: write` and run no project code.
+  `contents: write` and run no project code. `announce` publishes only the commit `verify`
+  validated: it fails when the tag no longer points at that commit.
 - **The Worker answers before the tag.** Validation retries
   `https://go.vipengele.org/<path>?go-get=1` for up to 5 minutes. A pull request that adds a project
   together with its notes waits for `publish-vanity-modules.yml` (ADR-0016) instead of tagging a

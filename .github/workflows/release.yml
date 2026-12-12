@@ -103,6 +103,7 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       commit: ${{ steps.prepare.outputs.commit }}
       artifact: ${{ steps.prepare.outputs.artifact }}
+      verified: ${{ steps.valid.outputs.verified }}
       go-version: ${{ steps.setup-go.outputs.go-version }}
     steps:
       - name: Check out the release scripts
@@ -173,8 +174,11 @@ jobs:
 
       # In mode `release` the tag must not exist yet; in mode `finish` it must,
       # at the commit checked out. Both judge the project alone: what another
-      # project does with its siblings never blocks it.
+      # project does with its siblings never blocks it. `verified` is the commit
+      # judged here: the commit `tag` tags in mode `release`, the tag's commit in
+      # mode `finish`. announce refuses the tag unless it still points there.
       - name: The release is valid
+        id: valid
         env:
           RELEASE_ROOT: release
           MODE: ${{ steps.resolve.outputs.mode }}
@@ -186,9 +190,12 @@ jobs:
           set -euo pipefail
           if [[ "$MODE" == release ]]; then
             tooling/.github/scripts/release/release-project.sh validate "$PROJECT" "$VERSION" "$COMMIT"
+            verified="$(git -C release rev-parse --verify "${COMMIT}^{commit}")"
           else
             tooling/.github/scripts/release/release-project.sh finish-check "$TAG"
+            verified="$(git -C release rev-parse --verify "refs/tags/${TAG}^{commit}")"
           fi
+          echo "verified=${verified}" >> "$GITHUB_OUTPUT"
 
       # The last step of this job: from here on the project's own code runs.
       - name: The project's suite passes
@@ -271,11 +278,14 @@ jobs:
           go-version: ${{ needs.verify.outputs.go-version }}
           cache: false
 
+      # RELEASE_VERIFIED_SHA is always set here, so a missing verify output
+      # fails announce instead of skipping the check.
       - name: The module proxy serves the version and the GitHub Release exists
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.tag }}
+          RELEASE_VERIFIED_SHA: ${{ needs.verify.outputs.verified }}
         run: |
           set -euo pipefail
           .github/scripts/release/release-project.sh announce "$TAG"

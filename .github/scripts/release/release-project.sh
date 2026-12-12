@@ -77,7 +77,9 @@
 #   announce      Asks the module proxy for the tagged version of the module
 #                 path the tag's go.mod declares, then creates the GitHub
 #                 Release from the notes in the tag's commit. An existing
-#                 Release counts as success.
+#                 Release counts as success. With RELEASE_VERIFIED_SHA set, the
+#                 tag must point at that commit before anything is read or
+#                 published, an existing Release included.
 #   finish-check  Runs validate's checks at the commit of <tag>, requiring the
 #                 tag on origin at that commit instead of its absence.
 #
@@ -93,6 +95,10 @@
 #   RELEASE_PROXY_INTERVAL   seconds between proxy attempts; default: 10
 #   RELEASE_PROXY_TIMEOUT    seconds one proxy attempt may take before it counts
 #                            as failed; default: 60
+#   RELEASE_VERIFIED_SHA     announce: the commit verify validated and tested;
+#                            announce fails unless the tag points at it. Unset,
+#                            the tag is announced wherever it points; set but
+#                            empty, announce fails. release.yml always sets it.
 #
 # GOWORK=off throughout: the root go.work is for local development and a
 # release never reads it (ADR-0006).
@@ -576,6 +582,19 @@ cmd_announce() {
   project_version "$tag"
   local_tag "$tag"
   cd "$root"
+
+  # The tag is read again here, in another job than the one that validated it,
+  # and a tag moved in between would publish notes and a go.mod nobody checked.
+  # A moved tag fails even when its Release exists, so no run reports success
+  # for a tag that no longer names the verified commit.
+  if [[ -n "${RELEASE_VERIFIED_SHA+set}" ]]; then
+    local tagged
+    [[ -n "$RELEASE_VERIFIED_SHA" ]] \
+      || release_die "RELEASE_VERIFIED_SHA is set but empty; it names the commit verify validated"
+    tagged="$(commit_of "refs/tags/$tag")"
+    [[ "$tagged" == "$RELEASE_VERIFIED_SHA" ]] \
+      || release_die "$tag points at $tagged, not at $RELEASE_VERIFIED_SHA, the commit verify validated; it was moved after verify, so it is not announced"
+  fi
 
   # A release is idempotent: finishing a partial release, or racing another
   # run that announces the same tag, succeeds on what already exists. This

@@ -682,6 +682,56 @@ announce_existing_release_during_proxy_outage() {
 }
 register "release-project: announce succeeds on an existing Release while the proxy fails every attempt" announce_existing_release_during_proxy_outage
 
+# The tag is moved from the commit verify validated to another one, on origin
+# and in the checkout, before announce runs. RELEASE_VERIFIED_SHA carries the
+# validated commit into announce, which refuses a tag that no longer names it.
+announce_refuses_retargeted_tag() {
+  local verified
+  announceable retargeted v0.1.0
+  verified="$(fixture_git rev-parse HEAD)"
+  printf 'Notes no verify checked.\n' > "$FIXTURE/docs/release-notes/a/v0.1.0.md"
+  fixture_commit "retargeted"
+  fixture_git tag -f -a -m source/a/v0.1.0 source/a/v0.1.0 > /dev/null
+  fixture_git push -q -f origin refs/tags/source/a/v0.1.0
+  RELEASE_VERIFIED_SHA="$verified" release_project announce source/a/v0.1.0
+  ! grep -q '^gh release create' "$STUB_LOG" \
+    || fail "a Release was created from the retargeted tag:" "$(cat "$STUB_LOG")" "notes:" "$(cat "$STUB_LOG.notes")" \
+    || return 1
+  expect_fail "source/a/v0.1.0 .*not.* $verified"
+}
+register "release-project: announce refuses a tag that no longer points at the verified commit" announce_refuses_retargeted_tag
+
+announce_verified_tag() {
+  announceable verified v0.1.0
+  RELEASE_VERIFIED_SHA="$(fixture_git rev-parse HEAD)" release_project announce source/a/v0.1.0
+  expect_ok || return 1
+  grep -q '^gh release create source/a/v0.1.0' "$STUB_LOG" \
+    || fail "no Release was created:" "$(cat "$STUB_LOG")"
+}
+register "release-project: announce publishes a tag that points at the verified commit" announce_verified_tag
+
+# A Release that exists does not hide a moved tag: announce checks the tag
+# before it asks whether the Release exists.
+announce_existing_release_refuses_retargeted_tag() {
+  local verified
+  announceable existing-retargeted v0.1.0
+  verified="$(fixture_git rev-parse HEAD)"
+  fixture_commit "retargeted"
+  fixture_git tag -f -a -m source/a/v0.1.0 source/a/v0.1.0 > /dev/null
+  STUB_GH_VIEW=0 RELEASE_VERIFIED_SHA="$verified" release_project announce source/a/v0.1.0
+  expect_fail "source/a/v0.1.0 .*not.* $verified" || return 1
+  expect_calls ''
+}
+register "release-project: announce refuses a moved tag even when its Release exists" announce_existing_release_refuses_retargeted_tag
+
+announce_empty_verified_sha() {
+  announceable empty-verified v0.1.0
+  RELEASE_VERIFIED_SHA="" release_project announce source/a/v0.1.0
+  expect_fail 'RELEASE_VERIFIED_SHA is set but empty' || return 1
+  expect_calls ''
+}
+register "release-project: announce fails when RELEASE_VERIFIED_SHA is set but empty" announce_empty_verified_sha
+
 finish_check_passes() {
   releasable finish-check-passes
   fixture_tag source/cli/core/v0.1.0
