@@ -88,14 +88,15 @@ fixture_go_source() {
 # fixture_worker [project...]: a stub of go.vipengele.org on a free localhost
 # port, answering a go-get request for each given project with the go-import
 # page vipengele/go-vanity serves and every other path with 404. Exports
-# RELEASE_VANITY_BASE. The server stops when the calling shell exits.
+# RELEASE_VANITY_BASE. The pages name $FIXTURE_WORKER_REPO as the repository
+# (default https://github.com/vipengele/go). The server stops when the calling shell exits.
 fixture_worker() {
   local dir="$FIXTURE.worker" port_file="$FIXTURE.worker-port" project i
   mkdir -p "$dir"
   for project in "$@"; do
     mkdir -p "$(dirname "$dir/$project")"
-    printf '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="go-import" content="go.vipengele.org/%s git https://github.com/vipengele/go source/%s">\n<title>go.vipengele.org/%s</title>\n</head>\n<body>go.vipengele.org/%s</body>\n</html>\n' \
-      "$project" "$project" "$project" "$project" > "$dir/$project"
+    printf '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="go-import" content="go.vipengele.org/%s git %s source/%s">\n<title>go.vipengele.org/%s</title>\n</head>\n<body>go.vipengele.org/%s</body>\n</html>\n' \
+      "$project" "${FIXTURE_WORKER_REPO:-https://github.com/vipengele/go}" "$project" "$project" "$project" > "$dir/$project"
   done
   python3 -I -c '
 import functools, http.server, os, sys

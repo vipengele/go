@@ -97,6 +97,8 @@
 #                            default: origin/main
 #   RELEASE_VANITY_BASE      the vanity host's base URL, served by
 #                            vipengele/go-vanity; default: https://go.vipengele.org
+#   RELEASE_VANITY_REPO      the repository the vanity host must name in its
+#                            go-import answer; default: https://github.com/vipengele/go
 #   RELEASE_WORKER_TIMEOUT   seconds to wait for the vanity host; default: 300
 #   RELEASE_WORKER_INTERVAL  seconds between vanity host attempts; default: 15
 #   RELEASE_PROXY_ATTEMPTS   module proxy attempts; default: 6
@@ -127,6 +129,7 @@ if [[ "${1:-}" != resolve ]]; then
 fi
 main_ref="${RELEASE_MAIN_REF:-origin/main}"
 vanity_base="${RELEASE_VANITY_BASE:-https://go.vipengele.org}"
+vanity_repo="${RELEASE_VANITY_REPO:-https://github.com/vipengele/go}"
 worker_timeout="${RELEASE_WORKER_TIMEOUT:-300}"
 worker_interval="${RELEASE_WORKER_INTERVAL:-15}"
 proxy_attempts="${RELEASE_PROXY_ATTEMPTS:-6}"
@@ -178,6 +181,9 @@ local_tag() {
 # up to $worker_timeout seconds. The host, served by vipengele/go-vanity, learns
 # a new project only once its entry in go-vanity's configuration/registry.yaml
 # is merged and deployed (ADR-0047), which follows the merge of its go.mod.
+# An answer that names another repository than $vanity_repo is final, not a
+# host that has yet to learn the project: waiting would not change it, so it
+# fails at once and names both repositories.
 worker_answers() {
   local project="$1" url page content deadline
   local -a fields
@@ -191,6 +197,9 @@ worker_answers() {
         read -r -a fields <<< "$content"
         if [[ "${#fields[@]}" == 4 && "${fields[0]}" == "${RELEASE_MODULE_PREFIX}${project}" \
           && "${fields[1]}" == git && "${fields[3]}" == "source/${project}" ]]; then
+          if [[ "${fields[2]}" != "$vanity_repo" ]]; then
+            release_die "$url names the repository ${fields[2]} for ${RELEASE_MODULE_PREFIX}${project}, not ${vanity_repo}: consumers would resolve the released version from another repository. Correct the project's entry in vipengele/go-vanity's configuration/registry.yaml"
+          fi
           echo "$url answers for ${RELEASE_MODULE_PREFIX}${project}"
           return 0
         fi

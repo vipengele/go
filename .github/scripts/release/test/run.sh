@@ -550,6 +550,15 @@ validate_worker_silent() {
 }
 register "release-project: validate fails when the vanity host does not answer" validate_worker_silent
 
+validate_worker_fork() {
+  releasable validate-worker-fork
+  FIXTURE_WORKER_REPO=https://github.com/someone/go-fork fixture_worker cli/core
+  release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail 'names the repository https://github.com/someone/go-fork for go.vipengele.org/cli/core, not https://github.com/vipengele/go' || return 1
+  ! grep -q 'retrying' <<< "$out" || fail "waited on a host that names another repository: $out"
+}
+register "release-project: validate fails at once when the vanity host names another repository" validate_worker_fork
+
 tag_pushes() {
   releasable tag-pushes
   local sha bare="$FIXTURE.origin.git" tag=source/cli/core/v0.1.0 body
