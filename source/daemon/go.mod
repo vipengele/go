@@ -3,7 +3,7 @@ module go.vipengele.org/daemon
 go 1.27.5
 
 require (
-	go.vipengele.org/cli/spec v0.2.0
+	go.vipengele.org/cli/spec v0.3.1
 	go.vipengele.org/cli/state v0.1.0
 	go.vipengele.org/commons v0.2.0
 	go.vipengele.org/filelock v0.1.0
