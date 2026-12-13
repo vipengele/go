@@ -138,7 +138,7 @@ jobs:
           persist-credentials: false
 
       - id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: release/source/${{ steps.resolve.outputs.project }}/go.mod
           cache: false
@@ -263,7 +263,7 @@ jobs:
       # The toolchain verify installed from the project's go.mod. It runs
       # `go list -m` against the module proxy from the repository root, which
       # holds no go.mod, so nothing of the project is built.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.verify.outputs.go-version }}
           cache: false
