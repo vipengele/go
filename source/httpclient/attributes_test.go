@@ -202,3 +202,11 @@ func TestWithAttributesConcurrentInstallOnSharedParent(t *testing.T) {
 
 	wg.Wait()
 }
+
+func TestAttemptClampBoundary(t *testing.T) {
+	for n, want := range map[int]int{-1: 1, 0: 1, 1: 1, 2: 2} {
+		if got := Attempt(WithAttempt(context.Background(), n)); got != want {
+			t.Errorf("Attempt(WithAttempt(%d)) = %d, want %d", n, got, want)
+		}
+	}
+}

@@ -580,3 +580,13 @@ func TestClientEngineLeavesTheRedirectToTheOuterClient(t *testing.T) {
 		t.Errorf("outer CheckRedirect ran %d times, want 1", n)
 	}
 }
+
+func TestDefaultDialerDurations(t *testing.T) {
+	d := defaultDialer()
+	if d.Timeout != 30*time.Second {
+		t.Errorf("Timeout = %v, want 30s", d.Timeout)
+	}
+	if d.KeepAlive != 30*time.Second {
+		t.Errorf("KeepAlive = %v, want 30s", d.KeepAlive)
+	}
+}

@@ -339,3 +339,69 @@ func TestUnscriptedCallOmitsUserinfoQueryAndFragment(t *testing.T) {
 		}
 	}
 }
+
+// helperTB counts Helper calls and captures Errorf and Cleanup.
+type helperTB struct {
+	testing.TB
+	helpers  int
+	errs     []string
+	cleanups []func()
+}
+
+func (h *helperTB) Helper() { h.helpers++ }
+
+func (h *helperTB) Errorf(format string, args ...any) {
+	h.errs = append(h.errs, fmt.Sprintf(format, args...))
+}
+
+func (h *helperTB) Cleanup(fn func()) { h.cleanups = append(h.cleanups, fn) }
+
+func TestHelperMarkedByNewOverCallAndAssertDone(t *testing.T) {
+	tb := &helperTB{}
+	tr := httpclienttest.New(tb, httpclienttest.Respond(200, ""))
+	if tb.helpers == 0 {
+		t.Error("New did not call Helper")
+	}
+
+	tb.helpers = 0
+	tr.AssertDone()
+	if tb.helpers == 0 {
+		t.Error("AssertDone did not call Helper")
+	}
+
+	resp, err := tr.RoundTrip(newReq(t, "GET", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	tb.helpers = 0
+	if _, err := tr.RoundTrip(newReq(t, "GET", "")); err == nil {
+		t.Fatal("over-call returned no error")
+	}
+	if tb.helpers == 0 {
+		t.Error("the over-call report did not call Helper")
+	}
+}
+
+func TestAssertDoneCountsUnusedSteps(t *testing.T) {
+	for used, want := range map[int]string{
+		1: "httpclienttest: 2 of 3 scripted step(s) unused",
+		2: "httpclienttest: 1 of 3 scripted step(s) unused",
+	} {
+		tb := &helperTB{}
+		tr := httpclienttest.New(tb,
+			httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+		for range used {
+			resp, err := tr.RoundTrip(newReq(t, "GET", ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+		}
+		tr.AssertDone()
+		if len(tb.errs) != 1 || tb.errs[0] != want {
+			t.Errorf("used %d: errors = %q, want [%q]", used, tb.errs, want)
+		}
+	}
+}

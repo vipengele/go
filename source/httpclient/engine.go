@@ -103,14 +103,19 @@ func newEngine(transport *http.Transport, policy RedirectPolicy) *Engine {
 	}}
 }
 
+// defaultDialer returns the dialer of defaultTransport: a 30 second connect timeout and keep-alive.
+func defaultDialer() *net.Dialer {
+	return &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+}
+
 // defaultTransport returns a net/http Transport with the settings of http.DefaultTransport. It is
 // built here rather than cloned from http.DefaultTransport, which any package can replace with a
 // RoundTripper of another type or settings.
 func defaultTransport() *http.Transport {
-	dialer := &net.Dialer{
-		Timeout:   30 * time.Second,
-		KeepAlive: 30 * time.Second,
-	}
+	dialer := defaultDialer()
 
 	return &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
