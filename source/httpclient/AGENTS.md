@@ -97,7 +97,9 @@ go mod tidy
   status 204 or 304), whose Content-Length describes a representation that is not sent, and `Response` on a status of 400 or above streams the body under
   the cap and returns no error.
 - `JSON` decodes one value with a `json.Decoder`, which buffers ahead: bytes after the first value
-  are not decoded or checked, and the rest of the body is closed without being drained.
+  are not decoded or checked, and the terminal closes the body without reading the rest, though the default Engine's transport
+  may read and discard a bounded remainder on close to reuse the connection. The cap bounds the
+  bytes delivered to the caller, not those the transport reads.
 - The client sets no overall deadline and the default Engine has no timeout: the caller's context
   bounds the whole exchange, response body reads included, so examples and callers pass a context
   with a deadline.

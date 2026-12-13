@@ -16,8 +16,9 @@ import (
 // JSON sends the Request and decodes one JSON value from the response body into out, which
 // json.Unmarshal would accept. The request carries the header Accept: application/json unless the
 // Request or the Client's default headers set Accept. An empty body is an error wrapping io.EOF.
-// Bytes after the first value are not decoded or checked, and the rest of the body is closed
-// without being drained. The Client sets no deadline: the deadline of ctx bounds the exchange,
+// Bytes after the first value are not decoded or checked: the terminal closes the body without
+// reading the rest, though the default Engine's transport may read and discard a bounded remainder
+// on close to reuse the connection. The Client sets no deadline: the deadline of ctx bounds the exchange,
 // the body read included.
 func (r *Request) JSON(ctx context.Context, out any) error {
 	send := r
@@ -125,7 +126,8 @@ func (r *Request) receive(ctx context.Context) (*http.Response, error) {
 // capped returns resp with its body capped at the Request's MaxResponseBytes, or closes the body
 // and returns a *ResponseTooLargeError when the Content-Length is above the cap. A response that
 // carries no body, to a HEAD request or of status 204 or 304, is exempt from the Content-Length
-// refusal, since its Content-Length describes the representation a GET would return.
+// refusal, since its Content-Length describes the representation a GET would return. The cap
+// bounds the bytes delivered to the caller, not those the transport reads on close.
 func (r *Request) capped(req *http.Request, resp *http.Response) (*http.Response, error) {
 	limit := r.maxResponseBytes
 	if limit < 0 {

@@ -47,7 +47,10 @@
 // answer to a HEAD request, or a status of 204 or 304, is returned whatever its Content-Length.
 // Response on a status of 400 or above refuses nothing and returns no error: the body streams under
 // the cap. The body a *StatusError carries is held to the error-body cap instead. The Client's caps
-// are the defaults of each Request, which MaxResponseBytes and MaxResponseErrorBytes override.
+// are the defaults of each Request, which MaxResponseBytes and MaxResponseErrorBytes override. A cap
+// bounds the bytes delivered to the caller; a terminal closes the body without reading the rest, and
+// the default Engine's transport may read and discard a bounded remainder on close to reuse the
+// connection.
 //
 // # Request bodies
 //
