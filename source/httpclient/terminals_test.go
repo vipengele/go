@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -933,26 +934,98 @@ func TestTerminalsPassAChainErrorOn(t *testing.T) {
 	}
 }
 
+// requestState is a deep copy of what a Request holds, taken so that a change a terminal makes in
+// place in the Request's maps, slices or query list shows up. Funcs are compared by address.
+type requestState struct {
+	client                *Client
+	method, rawURL        string
+	header                http.Header
+	query                 url.Values
+	body                  *requestBody
+	bodyType              string
+	attrs                 []uintptr
+	maxResponseBytes      int64
+	maxResponseErrorBytes int64
+}
+
+func snapshotRequest(r *Request) requestState {
+	st := requestState{
+		client:                r.client,
+		method:                r.method,
+		rawURL:                r.rawURL,
+		header:                r.header.Clone(),
+		query:                 r.query.values(),
+		body:                  r.body,
+		maxResponseBytes:      r.maxResponseBytes,
+		maxResponseErrorBytes: r.maxResponseErrorBytes,
+	}
+
+	if r.body != nil {
+		st.bodyType = r.body.contentType
+	}
+
+	for _, fn := range r.attrs {
+		st.attrs = append(st.attrs, reflect.ValueOf(fn).Pointer())
+	}
+
+	return st
+}
+
 func TestTerminalsLeaveTheRequestUnchanged(t *testing.T) {
 	t.Parallel()
 
+	build := func(c *Client) []*Request {
+		return []*Request{
+			c.Get("https://api.example.com/x"),
+			c.Post("https://api.example.com/x").
+				Header("X-Trace", "1").
+				Query("q", "v").
+				Query("q", "w").
+				BodyBytes([]byte("payload"), "text/plain").
+				Attr(func(*Attributes) {}).
+				MaxResponseBytes(4),
+		}
+	}
+
 	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
 		for _, term := range allTerminals() {
-			e := reply(status, `{}`)
-			c := clientFor(t, e)
+			for i := range 2 {
+				c := clientFor(t, reply(status, `{}`))
+				r := build(c)[i]
+				before := snapshotRequest(r)
 
-			for _, r := range []*Request{
-				c.Get("https://api.example.com/x"),
-				c.Get("https://api.example.com/x").Header("X-Trace", "1").Query("q", "v").MaxResponseBytes(4),
-			} {
-				before := *r
-				before.header = r.header.Clone()
+				err := term.run(r)
 
-				_ = term.run(r)
+				var se *StatusError
 
-				if !reflect.DeepEqual(*r, before) {
-					t.Errorf("%s on status %d changed the Request: %+v, want %+v", term.name, status, *r, before)
+				switch {
+				case status == http.StatusOK || term.name == "Response":
+					if err != nil {
+						t.Errorf("%s on status %d, request %d: error = %v, want nil", term.name, status, i, err)
+					}
+				case !errors.As(err, &se):
+					t.Errorf("%s on status %d, request %d: error = %v, want a *StatusError", term.name, status, i, err)
 				}
+
+				if after := snapshotRequest(r); !reflect.DeepEqual(after, before) {
+					t.Errorf("%s on status %d, request %d changed the Request: %+v, want %+v", term.name, status, i, after, before)
+				}
+			}
+		}
+
+		for i := range 2 {
+			c := clientFor(t, reply(status, `{}`))
+			r := build(c)[i]
+
+			resp, err := r.Response(context.Background())
+			if err != nil {
+				t.Fatalf("Response on status %d, request %d: %v", status, i, err)
+			}
+
+			_ = resp.Body.Close()
+
+			if resp.StatusCode != status {
+				t.Errorf("Response status = %d, want %d", resp.StatusCode, status)
 			}
 		}
 	}
