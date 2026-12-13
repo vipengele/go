@@ -11,7 +11,7 @@ description: >-
 
 A release is one tag for one project: `source/<project>/vX.Y.Z`. It releases that project alone
 (ADR-0001). `<project>` is the project's directory relative to `source/` and may contain slashes
-(`cli/core`). The module path is `go.vipengele.org/<project>`; the tag carries `source/` because it
+(`cli/core`). The module path is `go.vipengele.org/<project>` (with `/vN` from major version N of 2 or more); the tag carries `source/` because it
 names the repository directory. The tag is the publication — the Go module proxy serves the module
 from it, resolving the path through `go.vipengele.org` — so there is no upload step and no
 credential.
@@ -78,20 +78,23 @@ nor tagged, and a `replace` that is not the sibling's own directory without a ve
 A sibling developed together with the project is replaced by its directory
 (`agentic/rules/a-sibling-is-developed-by-a-directory-replace.md`). Keep the `replace` and require
 the sibling at the version it is released at, which is the version of its own notes in this pull
-request when it is released with the project, or its latest tag:
+request when it is released with the project, or its latest tag. `<sibling-module>` is the
+sibling's module path, `go.vipengele.org/<sibling>` with `/vN` at major version N of 2 or more:
 
 ```bash
 cd source/<project>
-go mod edit -require=go.vipengele.org/<sibling>@v<sibling-version>
+go mod edit -require=<sibling-module>@v<sibling-version>
 go mod tidy
+# e.g. a sibling at v2: go mod edit -require=go.vipengele.org/commons/v2@v2.0.0
 ```
 
 The notes of the project and of every sibling released with it, the raised `require`s and the tidied
 `go.sum` are one release pull request, `chore(<project>): release <version>`. `auto-release`
 releases the siblings first, then builds the project's release commit, the merge commit with only
 its `go.mod` and `go.sum` changed, the `replace`s dropped and the module tidied against the
-siblings' tags, and tags that commit. `main` keeps the `replace`. A dry run of a chain fails at the
-dependent, because the sibling's tag does not exist.
+siblings' tags, and tags that commit. `main` keeps the `replace`. A dry run verifies only the first
+tier: a dependent needs its sibling's tag, which a dry run never pushes, so later tiers are skipped
+and the run summary marks them not verified.
 
 ## 5 — Check it locally, then merge it
 
@@ -116,11 +119,12 @@ Every command must pass. Then merge the pull request; the merge is the release.
 ## 6 — The workflow validates and tags
 
 `auto-release.yml` runs on the push of the merge to `main`, plans the pending projects (notes exist,
-tag does not) as dependency tiers and calls `release.yml` for each. The Worker check is part of its
-validation: `go.vipengele.org` is a Cloudflare Worker whose module list `publish-vanity-modules.yml`
-writes from `source/**/go.mod` when a `go.mod` merges to `main`, and validation retries
-`https://go.vipengele.org/<project>?go-get=1` for up to 5 minutes before tagging. A project added
-together with its notes waits for that workflow. A tag is final: the module proxy and the checksum
+tag does not) as dependency tiers and calls `release.yml` for each. The vanity check is part of its
+validation: `go.vipengele.org` is served by vipengele/go-vanity from its registry,
+`configuration/registry.yaml`, and validation retries `https://go.vipengele.org/<project>?go-get=1`
+for up to 5 minutes before tagging. A project with no registry entry fails there: a new project's
+`go.mod` merges first, then its entry is added to go-vanity's registry (whose check needs the
+`go.mod` on `main`) and merged, which deploys it, and only then is the project released (ADR-0047). A tag is final: the module proxy and the checksum
 database keep it permanently, so a wrong release is superseded by a new version, never moved.
 
 ## 7 — Watch it
@@ -133,7 +137,7 @@ gh run watch <run-id>
 `release.yml` has three jobs: `verify` (read-only; validates the version, the project, the notes and
 the commit, which is on `main` or a release commit whose single parent is, that the project's
 `go.mod`, once the release commit has dropped the `replace`s and tidied against the tags, carries no
-`replace` and requires only tagged siblings, and the Worker answer, then runs with `GOWORK=off`
+`replace` and requires only tagged siblings, and the `go.vipengele.org` answer, then runs with `GOWORK=off`
 `go mod tidy` with no diff, `go build`, `GOOS=windows go vet` when the project holds a
 `*_windows.go` file, `go vet` and the module's suite) on the release commit, `tag` (write; rebuilds
 the identical release commit, requires the id that `verify` tested, creates the tag and pushes only
@@ -154,6 +158,6 @@ A tag pushed by hand runs nothing.
 ## 9 — Verify
 
 ```bash
-GOWORK=off GOFLAGS=-mod=mod go list -m go.vipengele.org/<project>@v<version>
+GOWORK=off GOFLAGS=-mod=mod go list -m <module>@v<version>   # <module>: go.vipengele.org/<project>, with /vN at v2+
 gh release view source/<project>/v<version>
 ```

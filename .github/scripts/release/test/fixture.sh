@@ -85,17 +85,19 @@ fixture_go_source() {
   printf 'package fixture\n\nimport "testing"\n\nfunc TestDouble(t *testing.T) {\n\tif Double(2) != 4 {\n\t\tt.Fatal("Double(2) != 4")\n\t}\n}\n' > "$dir/fixture_test.go"
 }
 
-# fixture_worker [project...]: a stub of the vanity Worker on a free localhost
+# fixture_worker [project...]: a stub of go.vipengele.org on a free localhost
 # port, answering a go-get request for each given project with the go-import
-# page the real Worker serves and every other path with 404. Exports
-# RELEASE_VANITY_BASE. The server stops when the calling shell exits.
+# page vipengele/go-vanity serves and every other path with 404. Exports
+# RELEASE_VANITY_BASE. The pages name $FIXTURE_WORKER_REPO as the repository
+# (default https://github.com/vipengele/go). $FIXTURE_WORKER_HEAD, when set, is
+# written into each page's head ahead of that entry. The server stops when the calling shell exits.
 fixture_worker() {
   local dir="$FIXTURE.worker" port_file="$FIXTURE.worker-port" project i
   mkdir -p "$dir"
   for project in "$@"; do
     mkdir -p "$(dirname "$dir/$project")"
-    printf '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="go-import" content="go.vipengele.org/%s git https://github.com/vipengele/go source/%s">\n<title>go.vipengele.org/%s</title>\n</head>\n<body>go.vipengele.org/%s</body>\n</html>\n' \
-      "$project" "$project" "$project" "$project" > "$dir/$project"
+    printf '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n%s<meta name="go-import" content="go.vipengele.org/%s git %s source/%s">\n<title>go.vipengele.org/%s</title>\n</head>\n<body>go.vipengele.org/%s</body>\n</html>\n' \
+      "${FIXTURE_WORKER_HEAD:+$FIXTURE_WORKER_HEAD$'\n'}" "$project" "${FIXTURE_WORKER_REPO:-https://github.com/vipengele/go}" "$project" "$project" "$project" > "$dir/$project"
   done
   python3 -I -c '
 import functools, http.server, os, sys
@@ -124,7 +126,8 @@ server.serve_forever()
 #                        STUB_GH_CREATE=exists it fails as GitHub does for an
 #                        existing Release, with STUB_GH_CREATE=fail it fails
 #                        otherwise
-#   go list              exits $STUB_GO_LIST (default 0); every other go
+#   go list              first sleeps $STUB_GO_LIST_SLEEP seconds when set,
+#                        then exits $STUB_GO_LIST (default 0); every other go
 #                        command runs the real go
 fixture_shims() {
   local bin="$WORK/bin" real_go
@@ -154,6 +157,7 @@ SHIM
 #!/usr/bin/env bash
 if [[ "\$1" == list ]]; then
   printf 'go %s\n' "\$*" >> "\$STUB_LOG"
+  if [[ -n "\${STUB_GO_LIST_SLEEP:-}" ]]; then exec sleep "\$STUB_GO_LIST_SLEEP"; fi
   exit "\${STUB_GO_LIST:-0}"
 fi
 exec "$real_go" "\$@"

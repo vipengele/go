@@ -2,7 +2,7 @@
 #
 # A release is the merge of its notes (ADR-0037): `auto-release.yml` calls this
 # workflow for every pending project, and nothing else releases one. There is
-# no tag trigger. A tag pushed with GITHUB_TOKEN starts no workflow (ADR-0016),
+# no tag trigger. A tag pushed with GITHUB_TOKEN starts no workflow (ADR-0037),
 # so a tag this workflow pushes could not start the next step, and a tag pushed
 # by hand releases nothing. The tag `source/<project>/vX.Y.Z` is the
 # publication: the Go module proxy serves a module from the tag itself, so
@@ -79,9 +79,10 @@ permissions:
 # One run per tag, and never cancel one in flight: a cancelled run can leave a
 # version tagged but unannounced. Keyed by the tag, so a dispatched finish and
 # a sweep never announce one tag at once. In a called workflow `github.*` names
-# the caller, so the group is built from the inputs.
+# the caller, so the group is built from the inputs. A dry run writes nothing
+# and is keyed apart, so it never replaces a queued run that publishes.
 concurrency:
-  group: release-${{ inputs.tag || format('source/{0}/{1}', inputs.project, inputs.version) }}
+  group: release-${{ inputs.tag || format('source/{0}/{1}', inputs.project, inputs.version) }}${{ inputs.dry_run && '-dry-run' || '' }}
   cancel-in-progress: false
 
 env:
@@ -91,6 +92,7 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -101,8 +103,25 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       commit: ${{ steps.prepare.outputs.commit }}
       artifact: ${{ steps.prepare.outputs.artifact }}
+      verified: ${{ steps.valid.outputs.verified }}
       go-version: ${{ steps.setup-go.outputs.go-version }}
     steps:
+      # The write jobs run the release scripts of the workflow's own ref, with
+      # a token that can write, and they need this job to succeed. A run that
+      # writes is refused unless that ref is main, so a branch's scripts never
+      # reach the token; a dry run writes nothing and may run from any ref. In
+      # a run auto-release.yml calls, github.ref is the caller's, already main.
+      - name: A run that writes starts from main
+        env:
+          REF: ${{ github.ref }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          if [[ "$DRY_RUN" != "true" && "$REF" != "refs/heads/main" ]]; then
+            echo "::error::${REF} is not refs/heads/main; only a dry run may start from another ref"
+            exit 1
+          fi
+
       - name: Check out the release scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,8 +190,15 @@ jobs:
 
       # In mode `release` the tag must not exist yet; in mode `finish` it must,
       # at the commit checked out. Both judge the project alone: what another
-      # project does with its siblings never blocks it.
+      # project does with its siblings never blocks it. `verified` is the commit
+      # judged here: the commit `tag` tags in mode `release`, the tag's commit in
+      # mode `finish`. announce refuses the tag unless it still points there.
+      # A commit off main passes only as the release commit prepare builds on
+      # its parent, which both modes rebuild with go mod tidy through the
+      # module proxy, so this step needs the proxy as prepare does; tidy runs
+      # none of the modules' code.
       - name: The release is valid
+        id: valid
         env:
           RELEASE_ROOT: release
           MODE: ${{ steps.resolve.outputs.mode }}
@@ -184,9 +210,12 @@ jobs:
           set -euo pipefail
           if [[ "$MODE" == release ]]; then
             tooling/.github/scripts/release/release-project.sh validate "$PROJECT" "$VERSION" "$COMMIT"
+            verified="$(git -C release rev-parse --verify "${COMMIT}^{commit}")"
           else
             tooling/.github/scripts/release/release-project.sh finish-check "$TAG"
+            verified="$(git -C release rev-parse --verify "refs/tags/${TAG}^{commit}")"
           fi
+          echo "verified=${verified}" >> "$GITHUB_OUTPUT"
 
       # The last step of this job: from here on the project's own code runs.
       - name: The project's suite passes
@@ -247,6 +276,7 @@ jobs:
       && needs.verify.result == 'success'
       && (needs.tag.result == 'success' || needs.verify.outputs.mode == 'finish')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -268,11 +298,14 @@ jobs:
           go-version: ${{ needs.verify.outputs.go-version }}
           cache: false
 
+      # RELEASE_VERIFIED_SHA is always set here, so a missing verify output
+      # fails announce instead of skipping the check.
       - name: The module proxy serves the version and the GitHub Release exists
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.tag }}
+          RELEASE_VERIFIED_SHA: ${{ needs.verify.outputs.verified }}
         run: |
           set -euo pipefail
           .github/scripts/release/release-project.sh announce "$TAG"

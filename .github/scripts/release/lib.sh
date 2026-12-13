@@ -8,13 +8,23 @@
 # (`cli/core`). The release of version vX.Y.Z of a project is the tag
 # source/<project>/vX.Y.Z, and its notes are docs/release-notes/<project>/vX.Y.Z.md.
 
-# release_error <message>: report an error on stderr, as a workflow error
-# annotation when running in GitHub Actions.
+# release_error <message>: report an error on stderr as one line, as a
+# workflow error annotation when running in GitHub Actions. The message often
+# carries text the repository controls, a file name or a go.mod field; a line
+# break in it would start a stderr line the runner reads as a workflow command
+# of its own (`::add-mask::`, `::stop-commands::`). In Actions the message is
+# encoded as workflow-command data, `%` as %25, CR as %0D and LF as %0A, which
+# the annotation shows decoded; elsewhere CR and LF become spaces.
 release_error() {
+  local message="$*"
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    printf '::error::%s\n' "$*" >&2
+    message="${message//'%'/%25}"
+    message="${message//$'\r'/%0D}"
+    message="${message//$'\n'/%0A}"
+    printf '::error::%s\n' "$message" >&2
   else
-    printf 'error: %s\n' "$*" >&2
+    message="${message//[$'\r\n']/ }"
+    printf 'error: %s\n' "$message" >&2
   fi
 }
 

@@ -4,10 +4,13 @@
 #
 # A project is a directory under source/, at any depth, holding a go.mod; its
 # identifier is that directory relative to source/ (`cli`, `cli/core`), and its
-# module path is go.vipengele.org/<project> (ADR-0004). A module path with that
-# prefix is a sibling. A project directory contains no other go.mod: Go excludes
-# a nested module from the parent's ./..., and a tag source/<outer>/vX.Y.Z would
-# publish a module missing the inner tree.
+# module path is go.vipengele.org/<project> (ADR-0004), suffixed /vN when N, the
+# highest major version among docs/release-notes/<project>/, is 2 or above: the
+# path release-project.sh requires of the version it tags. A module path with
+# that prefix is a sibling, owned by the project whose identifier is its longest
+# prefix (`commons/v2` is `commons`). A project directory contains no other
+# go.mod: Go excludes a nested module from the parent's ./..., and a tag
+# source/<outer>/vX.Y.Z would publish a module missing the inner tree.
 #
 # Each project is in one of two modes, read from the repository's files and its
 # tags and never from a diff, so every event answers the same:

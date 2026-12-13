@@ -57,9 +57,11 @@ development.
 2. Add a component to [`.lydite/components.yml`](.lydite/components.yml), a `gomod` entry to
    [`.gt-repo.yaml`](.gt-repo.yaml), and a `use` line to `go.work`.
 3. Run `gt repo sync`.
-4. Merge the new `go.mod`: `publish-vanity-modules.yml` adds the project to the `go.vipengele.org`
-   Worker's module list, and a release waits for the Worker to answer
-   ([ADR-0004](docs/adr/0004-projects-nest-and-take-vanity-module-paths.md)).
+4. Merge the new `go.mod`, then add the project to `go.vipengele.org`: a pull request to
+   [vipengele/go-vanity](https://github.com/vipengele/go-vanity) adds its entry to
+   `configuration/registry.yaml`, and merging it deploys the change. Release the project only after
+   that; a release waits for `go.vipengele.org` to answer and fails without the entry
+   ([ADR-0047](docs/adr/0047-go-vipengele-org-is-served-by-go-vanity.md)).
 
 ## Licence
 

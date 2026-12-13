@@ -1,6 +1,8 @@
 # The vanity module list is published as data to R2 from `main`
 
-Status: accepted. It amends `docs/adr/0004-projects-nest-and-take-vanity-module-paths.md`, which
+Status: superseded by ADR-0047 (`0047-go-vipengele-org-is-served-by-go-vanity.md`):
+`go.vipengele.org` is served by vipengele/go-vanity from its registry, and nothing here publishes a
+module list. It amended `docs/adr/0004-projects-nest-and-take-vanity-module-paths.md`, which
 generates the Worker's module list from `source/**/go.mod` at the commit a Worker tag points at.
 
 The set of projects is a fact about `main`: one entry for every `source/**/go.mod`. This decision

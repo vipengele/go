@@ -35,14 +35,18 @@
 #                 checks: the tag source/<project>/<version> is well formed and
 #                 carries no prerelease suffix; source/<project>/go.mod exists
 #                 and is neither inside nor around another project; <sha> is
-#                 on $RELEASE_MAIN_REF, or is a release commit of <project>
-#                 (see prepare) whose single parent is on it; the notes
+#                 on $RELEASE_MAIN_REF, or is, byte for byte, the release
+#                 commit prepare builds on a single parent on it, which is
+#                 rebuilt with go mod tidy through the module proxy, every
+#                 sibling at the version the parent's go.mod requires; the notes
 #                 docs/release-notes/<project>/<version>.md exist; the go.mod
 #                 declares go.vipengele.org/<project>, with the suffix /vN
 #                 when <version> is vN.x.y for N >= 2, replaces nothing, and
 #                 requires every sibling at a version tagged on origin, never a
-#                 pseudo-version; the tag does not exist on origin; and the
-#                 vanity Worker answers for the module.
+#                 pseudo-version, whose tag points at a commit on
+#                 $RELEASE_MAIN_REF or at the release commit prepare builds
+#                 for that sibling; the tag does not exist on origin; and the
+#                 vanity host answers for the module.
 #   prepare       Makes the commit to release from <sha>, checked out in the
 #                 working tree, and prints it as commit=<id> for
 #                 $GITHUB_OUTPUT, with artifact=<name>, a name for <out-dir>
@@ -59,8 +63,14 @@
 #                 `chore(release): <project> <version>`, authored and committed
 #                 by github-actions[bot] at <sha>'s commit time. The working
 #                 tree is left checked out at the commit printed. Fails when
-#                 the checkout is not at <sha>, and when tidy cannot resolve a
-#                 sibling, which is unreleased at the version required.
+#                 the checkout is not at <sha>, when tidy cannot resolve a
+#                 sibling, which is unreleased at the version required, and
+#                 when tidy requires a sibling at another version than the
+#                 go.mod does, or one the go.mod does not require: the go.mod
+#                 must require each sibling at the version tidy needs. Every
+#                 sibling is therefore resolved at the version the go.mod pins,
+#                 and every rebuild of the release commit is the same whatever
+#                 newer sibling versions the module proxy holds.
 #   test          Runs the project's checks in the working tree, as a consumer
 #                 of the tag would build it: go.mod and go.sum are tidy, then
 #                 go build, GOOS=windows go vet when the project holds a
@@ -77,7 +87,9 @@
 #   announce      Asks the module proxy for the tagged version of the module
 #                 path the tag's go.mod declares, then creates the GitHub
 #                 Release from the notes in the tag's commit. An existing
-#                 Release counts as success.
+#                 Release counts as success. With RELEASE_VERIFIED_SHA set, the
+#                 tag must point at that commit before anything is read or
+#                 published, an existing Release included.
 #   finish-check  Runs validate's checks at the commit of <tag>, requiring the
 #                 tag on origin at that commit instead of its absence.
 #
@@ -85,12 +97,20 @@
 #   RELEASE_ROOT             the repository; default: the current directory
 #   RELEASE_MAIN_REF         the ref a released commit must be on;
 #                            default: origin/main
-#   RELEASE_VANITY_BASE      the vanity Worker's base URL;
-#                            default: https://go.vipengele.org
-#   RELEASE_WORKER_TIMEOUT   seconds to wait for the Worker; default: 300
-#   RELEASE_WORKER_INTERVAL  seconds between Worker attempts; default: 15
+#   RELEASE_VANITY_BASE      the vanity host's base URL, served by
+#                            vipengele/go-vanity; default: https://go.vipengele.org
+#   RELEASE_VANITY_REPO      the repository the vanity host must name in its
+#                            go-import answer; default: https://github.com/vipengele/go
+#   RELEASE_WORKER_TIMEOUT   seconds to wait for the vanity host; default: 300
+#   RELEASE_WORKER_INTERVAL  seconds between vanity host attempts; default: 15
 #   RELEASE_PROXY_ATTEMPTS   module proxy attempts; default: 6
 #   RELEASE_PROXY_INTERVAL   seconds between proxy attempts; default: 10
+#   RELEASE_PROXY_TIMEOUT    seconds one proxy attempt may take before it counts
+#                            as failed; default: 60
+#   RELEASE_VERIFIED_SHA     announce: the commit verify validated and tested;
+#                            announce fails unless the tag points at it. Unset,
+#                            the tag is announced wherever it points; set but
+#                            empty, announce fails. release.yml always sets it.
 #
 # GOWORK=off throughout: the root go.work is for local development and a
 # release never reads it (ADR-0006).
@@ -111,10 +131,12 @@ if [[ "${1:-}" != resolve ]]; then
 fi
 main_ref="${RELEASE_MAIN_REF:-origin/main}"
 vanity_base="${RELEASE_VANITY_BASE:-https://go.vipengele.org}"
+vanity_repo="${RELEASE_VANITY_REPO:-https://github.com/vipengele/go}"
 worker_timeout="${RELEASE_WORKER_TIMEOUT:-300}"
 worker_interval="${RELEASE_WORKER_INTERVAL:-15}"
 proxy_attempts="${RELEASE_PROXY_ATTEMPTS:-6}"
 proxy_interval="${RELEASE_PROXY_INTERVAL:-10}"
+proxy_timeout="${RELEASE_PROXY_TIMEOUT:-60}"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -156,28 +178,46 @@ local_tag() {
     || release_die "tag $tag is neither in $root nor on origin"
 }
 
-# worker_answers <project>: succeed once the vanity Worker answers a go-get
+# worker_answers <project>: succeed once the vanity host answers a go-get
 # request for the project with the go-import meta of its module, retrying for
-# up to $worker_timeout seconds. The Worker learns a new project only after
-# publish-vanity-modules has run for its merged go.mod (ADR-0016), which can
-# trail the merge that released it.
+# up to $worker_timeout seconds. The host, served by vipengele/go-vanity, learns
+# a new project only once its entry in go-vanity's configuration/registry.yaml
+# is merged and deployed (ADR-0047), which follows the merge of its go.mod.
+# An answer that names another repository than $vanity_repo is final, not a
+# host that has yet to learn the project: waiting would not change it, so it
+# fails at once and names both repositories.
 worker_answers() {
-  local project="$1" url page content deadline
-  local -a fields
+  local project="$1" url page content deadline module matches
+  local -a fields entry
   url="${vanity_base}/${project}?go-get=1"
+  module="${RELEASE_MODULE_PREFIX}${project}"
   deadline=$((SECONDS + worker_timeout))
   while :; do
     if page="$(curl -fsS --max-time 10 "$url" 2> /dev/null)"; then
+      # Go's HTML parser skips comments, so a go-import meta inside one is not
+      # an answer.
+      page="$(perl -0pe 's/<!--.*?-->//gs' <<< "$page")"
+      matches=0
+      entry=()
       while IFS= read -r content; do
         content="${content#*content=\"}"
         content="${content%\"}"
         read -r -a fields <<< "$content"
-        if [[ "${#fields[@]}" == 4 && "${fields[0]}" == "${RELEASE_MODULE_PREFIX}${project}" \
-          && "${fields[1]}" == git && "${fields[3]}" == "source/${project}" ]]; then
-          echo "$url answers for ${RELEASE_MODULE_PREFIX}${project}"
-          return 0
+        if [[ "${fields[0]:-}" == "$module" ]]; then
+          matches=$((matches + 1))
+          entry=("${fields[@]}")
         fi
       done < <(grep -oE '<meta name="go-import" content="[^"]*"' <<< "$page" || true)
+      if ((matches > 1)); then
+        release_die "$url has $matches go-import entries for $module: the page is ambiguous, and Go refuses it or picks one of them. Leave one in the project's entry in vipengele/go-vanity's configuration/registry.yaml"
+      fi
+      if [[ "$matches" == 1 && "${#entry[@]}" == 4 && "${entry[1]}" == git && "${entry[3]}" == "source/${project}" ]]; then
+        if [[ "${entry[2]}" != "$vanity_repo" ]]; then
+          release_die "$url names the repository ${entry[2]} for $module, not ${vanity_repo}: consumers would resolve the released version from another repository. Correct the project's entry in vipengele/go-vanity's configuration/registry.yaml"
+        fi
+        echo "$url answers for $module"
+        return 0
+      fi
     fi
     if ((SECONDS >= deadline)); then
       return 1
@@ -192,12 +232,13 @@ worker_answers() {
 # else. That is all a release commit may change: everything else released is
 # what was reviewed and merged to main. Otherwise print why not and fail.
 release_commit_changes() {
-  local project="$1" parent="$2" commit="$3" file changed=0
+  local project="$1" parent="$2" commit="$3" file shown changed=0
   while IFS= read -r -d '' file; do
     case "$file" in
       "source/${project}/go.mod" | "source/${project}/go.sum") changed=1 ;;
       *)
-        printf '%s\n' "against its parent $parent it changes $file; a release commit changes only source/${project}/go.mod and go.sum"
+        printf -v shown '%q' "$file"
+        printf '%s\n' "against its parent $parent it changes $shown; a release commit changes only source/${project}/go.mod and go.sum"
         return 1
         ;;
     esac
@@ -207,12 +248,14 @@ release_commit_changes() {
   return 1
 }
 
-# on_main <project> <commit>: die unless <commit> is on $main_ref, or is a
-# release commit of <project>: a commit with a single parent on $main_ref that
-# changes only the project's go.mod and go.sum. A release commit is on no
-# branch; only its tag is pushed.
+# on_main <project> <version> <commit>: die unless <commit> is on $main_ref, or
+# is the release commit of <project> <version>: the very commit prepare builds
+# on a single parent on $main_ref. Every marker of a release commit, its
+# identity, subject, date and the files it changes, can be written by hand, so
+# only byte identity with the rebuild proves it was made from what main holds.
+# A release commit is on no branch; only its tag is pushed.
 on_main() {
-  local project="$1" commit="$2" why
+  local project="$1" version="$2" commit="$3" why parent prepared
   local -a parents
   git -C "$root" rev-parse -q --verify "${main_ref}^{commit}" > /dev/null \
     || release_die "$main_ref does not exist in $root; fetch it before validating"
@@ -220,8 +263,89 @@ on_main() {
   read -r -a parents <<< "$(git -C "$root" rev-list --parents -n 1 "$commit")"
   ((${#parents[@]} == 2)) && git -C "$root" merge-base --is-ancestor "${parents[1]}" "$main_ref" \
     || release_die "$commit is not on $main_ref, nor a release commit whose single parent is; only a commit on main, or a release commit made on one, is released"
-  why="$(release_commit_changes "$project" "${parents[1]}" "$commit")" \
+  parent="${parents[1]}"
+  why="$(release_commit_changes "$project" "$parent" "$commit")" \
     || release_die "$commit is not on $main_ref, nor a release commit of $project: $why"
+  prepared="$(prepared_commit "$project" "$version" "$parent")"
+  [[ "$prepared" != "$parent" ]] \
+    || release_die "$commit is not the release commit prepare builds on its parent $parent: source/${project}/go.mod there replaces no sibling, so $parent itself is released"
+  [[ "$prepared" == "$commit" ]] \
+    || release_die "$commit is not the release commit prepare builds on its parent $parent, which is $prepared"
+}
+
+# sibling_release_point <tag> <project> <version> <commit>: set
+# $release_point_why to why <commit>, which the sibling tag <tag> points at on
+# origin, is not a release of <project> <version>, or to nothing when it is:
+# when it is on $main_ref, or is the release commit on_main accepts for
+# <project> <version>. Any tag on origin satisfies go mod tidy, so a dependent
+# requiring a sibling tag pushed on an unreviewed commit would release those
+# bytes; only a commit main holds, or one rebuilt from main, counts. The
+# repository-settings half of this protection is a tag ruleset restricting who
+# may create `source/**` tags; this check holds whoever pushed the tag.
+#
+# A commit the checkout lacks is fetched with <tag> from origin. The commit
+# must hold docs/release-notes/<project>/<version>.md: every genuine release
+# passed check() with its notes, and a release commit changes only go.mod and
+# go.sum, so a tag on a commit without them was never released through its
+# notes, even when main holds the commit. The ancestor check follows because on_main's rebuild runs go mod tidy, which only a
+# commit off main needs. on_main dies on failure, so it runs in a subshell with
+# errexit enabled, which only holds outside an `if`, `||` or `&&`: that is why
+# this function reports through a variable and always succeeds.
+#
+# Its error lines become $release_point_why, decoded from the workflow-command
+# data release_error encodes them as, so the caller's release_error encodes
+# the message once. Every other line it printed is forwarded to stderr; in
+# GitHub Actions inside a `::stop-commands::` block under a random token, so
+# the runner reads none of them as a workflow command.
+sibling_release_point() {
+  local tag="$1" project="$2" version="$3" commit="$4" status line why token
+  local -a forwarded=()
+  release_point_why=""
+  if ! git -C "$root" cat-file -e "${commit}^{commit}" 2> /dev/null; then
+    git -C "$root" fetch -q --no-tags origin "refs/tags/$tag" 2> /dev/null || true
+    if ! git -C "$root" cat-file -e "${commit}^{commit}" 2> /dev/null; then
+      release_point_why="the commit cannot be fetched from origin"
+      return 0
+    fi
+  fi
+  if ! git -C "$root" cat-file -e "${commit}:docs/release-notes/${project}/${version}.md" 2> /dev/null; then
+    release_point_why="docs/release-notes/${project}/${version}.md is missing at the commit, so ${project} ${version} was never released through its notes"
+    return 0
+  fi
+  git -C "$root" merge-base --is-ancestor "$commit" "$main_ref" && return 0
+  set +e
+  (
+    set -e
+    on_main "$project" "$version" "$commit"
+  ) < /dev/null >&2 2> "$tmp/release-point.err"
+  status=$?
+  set -e
+  ((status != 0)) || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      '::error::'*)
+        why="${line#::error::}"
+        why="${why//'%0D'/$'\r'}"
+        why="${why//'%0A'/$'\n'}"
+        why="${why//'%25'/%}"
+        release_point_why="${release_point_why:+$release_point_why; }$why"
+        ;;
+      'error: '*) release_point_why="${release_point_why:+$release_point_why; }${line#error: }" ;;
+      *) forwarded+=("$line") ;;
+    esac
+  done < "$tmp/release-point.err"
+  if ((${#forwarded[@]})); then
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+      printf '::stop-commands::%s\n' "$token" >&2
+      printf '%s\n' "${forwarded[@]}" >&2
+      printf '::%s::\n' "$token" >&2
+    else
+      printf '%s\n' "${forwarded[@]}" >&2
+    fi
+  fi
+  [[ -n "$release_point_why" ]] || release_point_why="on_main exited $status"
+  return 0
 }
 
 # build_release_commit <project> <version> <base> <dir>: write the release
@@ -260,6 +384,88 @@ build_release_commit() {
   printf '%s\n' "$commit"
 }
 
+# sibling_requires <json>: each sibling require of the `go mod edit -json`
+# output <json>, as `<path> <version>` lines.
+sibling_requires() {
+  jq -r --arg prefix "$RELEASE_MODULE_PREFIX" \
+    '(.Require // [])[] | select(.Path | startswith($prefix)) | .Path + " " + .Version' <<< "$1"
+}
+
+# release_files <project> <dir> <out>: in the module at <dir>, drop every
+# sibling replace, go mod tidy, and copy the resulting go.mod and go.sum to
+# <out>. Sets $replaced to the replaces dropped; with none, nothing is changed
+# and <out> is not written. Without its replaces, go mod tidy resolves each
+# sibling at the version required, through the module proxy, as a consumer of
+# the tag will. That version is the sibling's tag, which an earlier tier
+# pushed and announced.
+#
+# Tidy must leave every sibling require at the version the go.mod declares and
+# add none. A package the required sibling version lacks makes tidy take the
+# newest version on the proxy that has it, so the release commit, and every
+# rebuild that validate and finish-check compare it against, would depend on
+# what the proxy holds at that moment; a later sibling release would then turn
+# a tagged release commit into one no rebuild matches.
+release_files() {
+  local project="$1" dir="$2" out="$3" json requires r path version declared_version status=0
+  local -A declared=()
+  json="$(cd "$dir" && go mod edit -json)" || release_die "source/$project/go.mod does not parse"
+  mapfile -t replaced < <(jq -r --arg prefix "$RELEASE_MODULE_PREFIX" \
+    '(.Replace // [])[] | select(.Old.Path | startswith($prefix))
+     | .Old.Path + (if .Old.Version then "@" + .Old.Version else "" end)' <<< "$json")
+  ((${#replaced[@]} > 0)) || return 0
+  requires="$(sibling_requires "$json")" || release_die "cannot read the sibling requires of source/$project/go.mod"
+  while read -r path version; do
+    [[ -n "$path" ]] && declared["$path"]="$version"
+  done <<< "$requires"
+  (
+    cd "$dir"
+    for r in "${replaced[@]}"; do
+      run go mod edit -dropreplace="$r"
+    done
+    run go mod tidy
+  ) >&2 || release_die "go mod tidy of $project without its sibling replaces failed; each sibling it requires must be released, at the version required, before $project"
+
+  json="$(cd "$dir" && go mod edit -json)" || release_die "source/$project/go.mod does not parse after go mod tidy"
+  requires="$(sibling_requires "$json")" || release_die "cannot read the sibling requires of source/$project/go.mod after go mod tidy"
+  while read -r path version; do
+    [[ -n "$path" ]] || continue
+    declared_version="${declared[$path]:-none}"
+    [[ "$declared_version" != "$version" ]] || continue
+    release_error "go mod tidy of $project without its sibling replaces requires $path at $version, but source/$project/go.mod requires it at $declared_version; source/$project/go.mod must require $path at $version, the version tidy needs"
+    status=1
+  done <<< "$requires"
+  ((status == 0)) || release_die "source/$project/go.mod does not require each sibling at the version its packages need; the release commit would depend on which sibling versions the module proxy holds"
+
+  mkdir -p "$out"
+  rm -f "$out/go.mod" "$out/go.sum"
+  cp "$dir/go.mod" "$out/go.mod"
+  [[ ! -f "$dir/go.sum" ]] || cp "$dir/go.sum" "$out/go.sum"
+}
+
+# prepared_commit <project> <version> <base>: print the commit prepare makes
+# on <base>: <base> itself when its go.mod replaces no sibling, otherwise the
+# release commit, rebuilt from <base>'s source/<project> written out to a
+# temporary directory. Neither the repository's index nor its working tree is
+# touched.
+prepared_commit() {
+  local project="$1" version="$2" base="$3"
+  local work="$tmp/prepared" index="$tmp/prepared-index" dir
+  local -a replaced
+  rm -rf "$work" "$index"
+  mkdir -p "$work/tree"
+  GIT_INDEX_FILE="$index" git -C "$root" read-tree "$base"
+  GIT_INDEX_FILE="$index" git -C "$root" ls-files -z -- "source/${project}/" \
+    | GIT_INDEX_FILE="$index" git -C "$root" checkout-index -z --stdin --prefix="$work/tree/"
+  dir="$work/tree/source/${project}"
+  [[ -f "$dir/go.mod" ]] || release_die "source/$project/go.mod does not exist at $base"
+  release_files "$project" "$dir" "$work/out"
+  if ((${#replaced[@]} == 0)); then
+    printf '%s\n' "$base"
+    return 0
+  fi
+  build_release_commit "$project" "$version" "$base" "$work/out"
+}
+
 # check <project> <version> <commit> <mode>: every check of validate, against
 # the commit object. In mode `release` the tag must not exist on origin; in
 # mode `finish` it must, at <commit>.
@@ -295,7 +501,7 @@ check() {
   [[ -z "$nested" ]] \
     || release_die "source/${project} contains another module at ${nested%/go.mod}; a project may not contain another project"
 
-  on_main "$project" "$commit"
+  on_main "$project" "$version" "$commit"
 
   notes="docs/release-notes/${project}/${version}.md"
   git -C "$root" cat-file -e "${commit}:${notes}" 2> /dev/null \
@@ -351,7 +557,7 @@ check() {
   # drops a major-version suffix: go.vipengele.org/a/v2 v2.1.0 is released by
   # source/a/v2.1.0. A path no project at the commit owns is looked up with
   # only its suffix dropped.
-  local all path required sibling
+  local all path required sibling release_point_why
   all="$(git -C "$root" ls-tree -r --name-only "$commit" -- source/ \
     | sed -n -e 's|^source/\(.*\)/go\.mod$|\1|p' | jq -R . | jq -sc .)"
   while read -r path required sibling; do
@@ -366,6 +572,13 @@ check() {
     elif [[ -z "${remote["source/${sibling}/${required}"]:-}" ]]; then
       release_error "$gomod: ${path} ${required} has no tag source/${sibling}/${required} on origin; release ${sibling} first, then require that tag"
       status=1
+    else
+      sha="${remote["source/${sibling}/${required}"]}"
+      sibling_release_point "source/${sibling}/${required}" "$sibling" "$required" "$sha"
+      if [[ -n "$release_point_why" ]]; then
+        release_error "$gomod: ${path} ${required} is the tag source/${sibling}/${required} on origin at ${sha}, which is not a release of ${sibling}: neither on ${main_ref} nor the release commit prepare builds on a commit on it (${release_point_why}); require a version of ${sibling} that release.yml tagged"
+        status=1
+      fi
     fi
   done < <(jq -r --arg prefix "$RELEASE_MODULE_PREFIX" --argjson all "$all" "${RELEASE_JQ_OWNER}"'
     (.Require // [])[] | select(.Path | startswith($prefix))
@@ -387,11 +600,11 @@ check() {
       ;;
   esac
 
-  # The Worker serves the unsuffixed path, which is also the go-import prefix
+  # The vanity host serves the unsuffixed path, which is also the go-import prefix
   # of a /vN module: the Go command finds go.vipengele.org/<project>/vN inside
   # the repository root that go.vipengele.org/<project> names.
   worker_answers "$project" \
-    || release_die "${vanity_base}/${project}?go-get=1 does not answer for ${RELEASE_MODULE_PREFIX}${project} after ${worker_timeout}s. It answers once the project's go.mod is merged and publish-vanity-modules has published the list: check that run, then re-run this one (ADR-0004, ADR-0016)"
+    || release_die "${vanity_base}/${project}?go-get=1 does not answer for ${RELEASE_MODULE_PREFIX}${project} after ${worker_timeout}s. It answers once the project has an entry in vipengele/go-vanity's configuration/registry.yaml, merged and deployed: add the entry if it is missing or check its deploy, then re-run this one (ADR-0004, ADR-0047)"
 
   echo "$tag at $commit is valid"
 }
@@ -454,7 +667,7 @@ cmd_finish_check() {
 
 cmd_prepare() {
   (($# == 4)) || usage
-  local project="$1" version="$2" out="$4" base head dir json commit artifact
+  local project="$1" version="$2" out="$4" base head dir commit artifact
   local -a replaced
   tag_name "$project" "$version" > /dev/null
   artifact="release-commit-${project//\//_}-${version}"
@@ -466,32 +679,12 @@ cmd_prepare() {
   [[ -z "$(git -C "$root" status --porcelain -- "source/$project/go.mod" "source/$project/go.sum")" ]] \
     || release_die "source/$project/go.mod or go.sum differs from $base in the checkout"
 
-  json="$(cd "$dir" && go mod edit -json)" || release_die "source/$project/go.mod does not parse"
-  mapfile -t replaced < <(jq -r --arg prefix "$RELEASE_MODULE_PREFIX" \
-    '(.Replace // [])[] | select(.Old.Path | startswith($prefix))
-     | .Old.Path + (if .Old.Version then "@" + .Old.Version else "" end)' <<< "$json")
+  release_files "$project" "$dir" "$out"
   if ((${#replaced[@]} == 0)); then
     echo "source/$project/go.mod replaces no sibling; $base is released as it is" >&2
     printf 'commit=%s\nartifact=%s\n' "$base" "$artifact"
     return 0
   fi
-
-  # Without its replaces, go mod tidy resolves each sibling at the version
-  # required, through the module proxy, as a consumer of the tag will. That
-  # version is the sibling's tag, which an earlier tier pushed and announced.
-  local r
-  (
-    cd "$dir"
-    for r in "${replaced[@]}"; do
-      run go mod edit -dropreplace="$r"
-    done
-    run go mod tidy
-  ) >&2 || release_die "go mod tidy of $project without its sibling replaces failed; each sibling it requires must be released, at the version required, before $project"
-
-  mkdir -p "$out"
-  rm -f "$out/go.mod" "$out/go.sum"
-  cp "$dir/go.mod" "$out/go.mod"
-  [[ ! -f "$dir/go.sum" ]] || cp "$dir/go.sum" "$out/go.sum"
   commit="$(build_release_commit "$project" "$version" "$base" "$out")"
 
   # The working tree already holds the commit's go.mod and go.sum; checking it
@@ -567,17 +760,65 @@ cmd_tag() {
   echo "pushed $tag at $commit"
 }
 
+# origin_tag_is_verified <tag>: die unless the tag on origin peels to
+# $RELEASE_VERIFIED_SHA. The runner's local tag is a fetch from an earlier
+# moment; this reads origin now. It does nothing when RELEASE_VERIFIED_SHA is
+# unset, as in a manual run.
+origin_tag_is_verified() {
+  local tag="$1" listing remote
+  [[ -n "${RELEASE_VERIFIED_SHA:-}" ]] || return 0
+  listing="$(release_remote_tags "$root")" \
+    || release_die "cannot list the tags on origin to check $tag"
+  remote="$(awk -F '\t' -v tag="$tag" '$1 == tag { print $2 }' <<< "$listing")"
+  [[ -n "$remote" ]] || release_die "$tag is not on origin, so it is not announced; verify validated $RELEASE_VERIFIED_SHA"
+  [[ "$remote" == "$RELEASE_VERIFIED_SHA" ]] \
+    || release_die "$tag points at $remote on origin, not at $RELEASE_VERIFIED_SHA, the commit verify validated; it was moved after verify, so it is not announced"
+}
+
 cmd_announce() {
   (($# == 1)) || usage
-  local tag="$1" project version module attempt notes output
+  local tag="$1" project version module attempt notes output source_ref
   project_version "$tag"
   local_tag "$tag"
   cd "$root"
 
+  # The tag is read again here, in another job than the one that validated it,
+  # and a tag moved in between would publish notes and a go.mod nobody checked.
+  # A moved tag fails even when its Release exists, so no run reports success
+  # for a tag that no longer names the verified commit.
+  #
+  # With RELEASE_VERIFIED_SHA set, the go.mod and the notes are read from that
+  # commit rather than through the tag, and the tag on origin, which
+  # `gh release create --verify-tag` publishes against, is checked against it
+  # before the Release is looked up and again right before it is created. The
+  # window left between that last check and the create is closed only by a
+  # tag-protection ruleset on `source/**` tags. Without the variable (a manual
+  # run) the tag as fetched is what is read, and origin is not compared.
+  source_ref="refs/tags/${tag}^{commit}"
+  if [[ -n "${RELEASE_VERIFIED_SHA+set}" ]]; then
+    local tagged
+    [[ -n "$RELEASE_VERIFIED_SHA" ]] \
+      || release_die "RELEASE_VERIFIED_SHA is set but empty; it names the commit verify validated"
+    tagged="$(commit_of "refs/tags/$tag")"
+    [[ "$tagged" == "$RELEASE_VERIFIED_SHA" ]] \
+      || release_die "$tag points at $tagged, not at $RELEASE_VERIFIED_SHA, the commit verify validated; it was moved after verify, so it is not announced"
+    source_ref="$RELEASE_VERIFIED_SHA"
+    origin_tag_is_verified "$tag"
+  fi
+
+  # A release is idempotent: finishing a partial release, or racing another
+  # run that announces the same tag, succeeds on what already exists. This
+  # comes before the proxy check, so a published tag finishes while the proxy
+  # is down.
+  if gh release view "$tag" > /dev/null 2>&1; then
+    echo "release $tag already exists"
+    return 0
+  fi
+
   # The proxy is asked for the module path the tagged go.mod declares, which
   # carries a /vN suffix at v2 and above.
   mkdir -p "$tmp/gomod"
-  git -C "$root" show "refs/tags/${tag}^{commit}:source/${project}/go.mod" > "$tmp/gomod/go.mod" 2> /dev/null \
+  git -C "$root" show "${source_ref}:source/${project}/go.mod" > "$tmp/gomod/go.mod" 2> /dev/null \
     || release_die "source/${project}/go.mod is missing at $tag"
   module="$(cd "$tmp/gomod" && go mod edit -json go.mod | jq -r .Module.Path)" \
     || release_die "source/${project}/go.mod at $tag does not parse"
@@ -586,28 +827,25 @@ cmd_announce() {
 
   # Asking the proxy for the version makes it fetch the tag now, so the first
   # consumer does not wait for it, and proves the module path and the tag
-  # agree. The proxy can lag the push by a moment, hence the retries.
+  # agree. The proxy can lag the push by a moment, hence the retries. Each
+  # attempt has a deadline: a stalled request would hold the job, and the
+  # release slot behind it, until the runner's own limit.
   for ((attempt = 1; ; attempt++)); do
-    if GOPROXY=https://proxy.golang.org go list -m "${module}@${version}"; then
+    if GOPROXY=https://proxy.golang.org timeout "$proxy_timeout" go list -m "${module}@${version}"; then
       break
     fi
     if ((attempt >= proxy_attempts)); then
-      release_die "${module}@${version} is not resolvable through the module proxy. The proxy resolves it through go.vipengele.org, which answers once the project's go.mod is merged and publish-vanity-modules has published the list: check that run and the Worker, then finish the release (ADR-0004, ADR-0016)"
+      release_die "${module}@${version} is not resolvable through the module proxy. The proxy resolves it through go.vipengele.org, which answers once the project has an entry in vipengele/go-vanity's configuration/registry.yaml, merged and deployed: check that entry and that go.vipengele.org answers, then finish the release (ADR-0004, ADR-0047)"
     fi
     echo "attempt ${attempt} failed; retrying in ${proxy_interval}s"
     sleep "$proxy_interval"
   done
 
-  # A release is idempotent: finishing a partial release, or racing another
-  # run that announces the same tag, succeeds on what already exists.
-  if gh release view "$tag" > /dev/null 2>&1; then
-    echo "release $tag already exists"
-    return 0
-  fi
-
   notes="$tmp/notes.md"
-  git -C "$root" show "refs/tags/${tag}^{commit}:docs/release-notes/${project}/${version}.md" > "$notes" 2> /dev/null \
+  git -C "$root" show "${source_ref}:docs/release-notes/${project}/${version}.md" > "$notes" 2> /dev/null \
     || release_die "docs/release-notes/${project}/${version}.md is missing at $tag"
+
+  origin_tag_is_verified "$tag"
 
   local prerelease=()
   if [[ "$version" == *-* || "$version" == v0.* ]]; then prerelease=(--prerelease); fi
