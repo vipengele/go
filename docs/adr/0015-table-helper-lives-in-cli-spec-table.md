@@ -12,7 +12,7 @@ performs no I/O of its own beyond the writer it is given, writes no JSON and own
 ## The rules
 
 - **The envelope is the command's.** `Rows()` returns the rows; the command puts them under a key of
-  its own payload and writes that with `spec.WriteJSON` and its own schema number
+  its own payload and writes that with `envelope.Write` and its own schema number
   (`0014-json-output-envelope.md`). A command pins its keys with `speccheck.AssertJSONKeys` against a
   non-empty table: an empty `rows` collapses to a different golden, so an empty table does not pin
   the row keys.
