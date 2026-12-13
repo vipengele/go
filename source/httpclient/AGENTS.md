@@ -35,7 +35,9 @@ go mod tidy
   to another authority when its URL authority (hostname plus effective port: the port as written,
   never read as a number, since `ProxyFromEnvironment`'s NO_PROXY match compares it as written,
   and only an absent port takes 80 or 443) or its HTTP authority (`Request.Host` when set, which
-  net/http leaves empty on an absolute redirect) differs from the original request's. A followed
+  net/http leaves empty on an absolute redirect) differs from the original request's. Lowercase
+  `localhost` is another authority from any other spelling (`LOCALHOST`), though the same host:
+  `ProxyFromEnvironment` bypasses the proxy for the exact literal `"localhost"` only. A followed
   redirect to another authority has Authorization, Proxy-Authorization, Www-Authenticate,
   Proxy-Authenticate, Cookie, Cookie2 and Referer deleted under every stored key that
   canonicalises to one of them (net/http copies headers under their stored keys, so `Header.Del`
@@ -47,12 +49,18 @@ go mod tidy
   original request that declares trailers is refused with one always, `AllowOtherHosts` or not:
   the trailer values live in the caller's `Trailer` map, which net/http may still be writing for
   the first hop, and they may carry a credential. The Engine shares that map with the first hop
-  only (`Clone` copies it, and the body sets the values at EOF on the caller's map). Error
+  only (`Clone` copies it, and the body sets the values at EOF on the caller's map), and records
+  `len(req.Trailer) > 0` in the clone's context before sending, which every hop shares; the policy
+  reads that record, and falls back to `len(via[0].Trailer)`, which races with the body, only
+  without an Engine. net/http calls `GetBody` before `CheckRedirect`, so on a replaying redirect
+  the factory runs first and its error, wrapped in `*url.Error`, is returned instead of a
+  `*RedirectBodyError`. Error
   `Location`s and the Engine's `*url.Error` URL keep scheme, host and path only: no userinfo,
   query or fragment; a URL that does not parse (a control character, or the unescaped username
-  net/http writes beside `***`) becomes `[unparsable URL redacted]`, and causes that quote a
-  Location header or an HTTP/2 `:path` are replaced. For a caller's own client, set
-  `CheckRedirect` to the policy's method before `NewClientEngine`.
+  net/http writes beside `:***@`, whatever it holds) becomes `[unparsable URL redacted]`, and
+  causes that quote a Location header, a malformed response header line or an HTTP/2 `:path` are
+  replaced. For a caller's own client, set `CheckRedirect` to the policy's method before
+  `NewClientEngine`.
 - `Chain` places Filters by `Order`, the lower outermost (the `Order*` bands in `filter.go`). Two
   Filters on one order are refused with a `*DuplicateOrderError` unless each is an `OrderSharer`
   reporting true. A Filter added under an existing name replaces it. Nil Filters and empty names

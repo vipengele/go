@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -678,6 +679,87 @@ func TestEngineErrorRedactsAURLWhoseUsernameHoldsAPercentSign(t *testing.T) {
 		if strings.Contains(err.Error(), secret) {
 			t.Errorf("err = %q, carries %s", err, secret)
 		}
+	}
+}
+
+func TestEngineErrorRedactsAURLWhoseUsernameHoldsASlash(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	serverURL, err := url.Parse(server.URL + "/obj?X-Amz-Signature=SECRETSIG")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverURL.User = url.UserPassword("evil.example/SECRETUSER", "SECRETPASS")
+
+	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, serverURL.String()))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the timeout")
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("err = %v, want a *url.Error", err)
+	}
+
+	if urlErr.URL != "[unparsable URL redacted]" {
+		t.Errorf("URL = %q, want the placeholder", urlErr.URL)
+	}
+
+	for _, secret := range []string{"SECRETSIG", "SECRETPASS", "SECRETUSER"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("err = %q, carries %s", err, secret)
+		}
+	}
+}
+
+func TestEngineErrorCarriesNoMalformedResponseHeaderLine(t *testing.T) {
+	t.Parallel()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = io.WriteString(conn, "HTTP/1.1 302 Found\r\n"+
+			"Location: /next?X-Amz-Signature=SECRETSIG\x01\r\n"+
+			"Content-Length: 0\r\nConnection: close\r\n\r\n")
+	}()
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "http://"+listener.Addr().String()+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the response with a malformed header was accepted")
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("err = %q, carries the query of the Location header", err)
+	}
+
+	if !strings.Contains(err.Error(), "malformed header") {
+		t.Errorf("err = %q, want it to name the malformed header", err)
 	}
 }
 

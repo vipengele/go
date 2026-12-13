@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -67,7 +68,12 @@ func NewClientEngine(client *http.Client) *Engine {
 // own client's CheckRedirect. The response is the end of the whole exchange: an outer
 // http.Client's CheckRedirect sees only a 3xx response the Engine returns unfollowed.
 func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
+	// A RedirectPolicy reads whether the request declares trailers from the context every hop
+	// shares, recorded here before the body is sent: the first hop's body may write req.Trailer
+	// while a redirect is decided.
+	ctx := context.WithValue(req.Context(), trailersDeclaredKey{}, len(req.Trailer) > 0)
+
+	clone := req.Clone(ctx)
 	// A chunked body declares its trailers in advance, and its reader sets their values on
 	// req.Trailer as it reaches EOF, after the request is sent. Clone gives the clone a copy of
 	// the map, which never sees those values, so the clone shares the caller's map instead. Only
@@ -94,11 +100,11 @@ func (e *Engine) CloseIdleConnections() {
 
 // redactURLError replaces the URL of the *url.Error in err's chain with its scheme, host and
 // path, so the error's text carries no userinfo, query or fragment, any of which can hold a
-// credential. A URL that does not parse, such as one holding a control character or the
-// unescaped username net/http writes beside a masked password, is replaced by a placeholder. A
-// cause that reports an unparsable Location header, or an invalid HTTP/2 :path, whose text quotes
-// the header or the request target, is replaced by one that does not. The *url.Error otherwise
-// keeps its cause, which errors.As still finds.
+// credential. A URL that does not parse, such as one holding a control character, and a URL
+// holding the unescaped username net/http writes beside a masked password, are replaced by a
+// placeholder. A cause that reports an unparsable Location header, a malformed response header,
+// or an invalid HTTP/2 :path, whose text quotes the header or the request target, is replaced by
+// one that does not. The *url.Error otherwise keeps its cause, which errors.As still finds.
 func redactURLError(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
@@ -113,7 +119,19 @@ func redactURLError(err error) error {
 			urlErr.Err = errors.New("httpclient: the redirect's Location header could not be parsed")
 		case strings.HasPrefix(strings.TrimPrefix(cause, "http2: "), "invalid request :path"):
 			urlErr.Err = errors.New("httpclient: the request URL is not a valid HTTP/2 request target")
+		case strings.Contains(cause, "malformed MIME header"):
+			// net/textproto quotes the malformed header line, which can be a Location carrying a
+			// query or a Set-Cookie carrying a session.
+			urlErr.Err = errors.New("httpclient: the response carried a malformed header")
 		}
+	}
+
+	// net/http masks a password by writing the decoded username beside ":***@", so a username
+	// holding '/', '?' or '#' parses into a host and path that are part of the userinfo.
+	if strings.Contains(urlErr.URL, ":***@") {
+		urlErr.URL = "[unparsable URL redacted]"
+
+		return err
 	}
 
 	parsed, parseErr := url.Parse(urlErr.URL)

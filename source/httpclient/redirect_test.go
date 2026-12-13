@@ -1111,6 +1111,159 @@ func TestEngineRefusesAnEarlyRedirectWhileTheFirstHopStillSendsItsTrailers(t *te
 	}
 }
 
+// eofTrailerBody yields one byte, then waits until answered is closed and sets X-Sum on trailer
+// as it reports EOF, so the first hop writes the Trailer map while its redirect is decided.
+type eofTrailerBody struct {
+	trailer  http.Header
+	answered <-chan struct{}
+	sent     bool
+}
+
+func (b *eofTrailerBody) Read(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		p[0] = 'a'
+
+		return 1, nil
+	}
+
+	select {
+	case <-b.answered:
+	case <-time.After(5 * time.Second):
+	}
+
+	b.trailer["X-Sum"] = []string{"first-hop"}
+
+	return 0, io.EOF
+}
+
+func (*eofTrailerBody) Close() error { return nil }
+
+func TestEngineDecidesADeclaredTrailerRedirectWithoutReadingTheTrailerMap(t *testing.T) {
+	t.Parallel()
+
+	answered := make(chan chan struct{}, 1)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+
+			return
+		}
+		defer func() { _ = conn.Close() }()
+
+		_, _ = buf.WriteString("HTTP/1.1 307 Temporary Redirect\r\nLocation: /echo\r\n" +
+			"Content-Length: 0\r\nConnection: close\r\n\r\n")
+		_ = buf.Flush()
+
+		close(<-answered)
+
+		_, _ = io.Copy(io.Discard, conn)
+	}))
+	t.Cleanup(server.Close)
+
+	engine := httpclient.NewEngine(httpclient.RedirectPolicy{})
+	t.Cleanup(engine.CloseIdleConnections)
+
+	for range 10 {
+		trailer := http.Header{"X-Sum": nil}
+		done := make(chan struct{})
+		answered <- done
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/start", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		req.Body = &eofTrailerBody{trailer: trailer, answered: done}
+		req.GetBody = func() (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("a")), nil
+		}
+		req.ContentLength = -1
+		req.Trailer = trailer
+
+		resp, err := engine.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+
+			t.Error("a response came back with the refusal")
+		}
+
+		var refused *httpclient.RedirectBodyError
+		if !errors.As(err, &refused) {
+			t.Fatalf("err = %v, want a *RedirectBodyError", err)
+		}
+	}
+}
+
+func TestRedirectPolicyTreatsLowercaseLocalhostAsItsOwnAuthority(t *testing.T) {
+	t.Parallel()
+
+	request := func(method, target string) *http.Request {
+		var body io.Reader
+		if method == http.MethodPost {
+			body = strings.NewReader("payload-body")
+		}
+
+		req, err := http.NewRequestWithContext(t.Context(), method, target, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return req
+	}
+
+	tests := []struct {
+		name    string
+		from    string
+		to      string
+		crosses bool
+	}{
+		{name: "localhost to LOCALHOST", from: "http://localhost:8080/start", to: "http://LOCALHOST:8080/end", crosses: true},
+		{name: "Localhost to localhost", from: "http://Localhost:8080/start", to: "http://localhost:8080/end", crosses: true},
+		{name: "LOCALHOST to Localhost", from: "http://LOCALHOST:8080/start", to: "http://Localhost:8080/end"},
+		{name: "localhost to localhost", from: "http://localhost:8080/start", to: "http://localhost:8080/end"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name+" GET", func(t *testing.T) {
+			t.Parallel()
+
+			req := request(http.MethodGet, tt.to)
+			req.Header.Set("Authorization", "Bearer secret-token")
+			req.Header.Set("Referer", tt.from)
+
+			err := (httpclient.RedirectPolicy{}).CheckRedirect(req, []*http.Request{request(http.MethodGet, tt.from)})
+			if err != nil {
+				t.Fatalf("err = %v, want the redirect followed", err)
+			}
+
+			for _, name := range []string{"Authorization", "Referer"} {
+				if kept := req.Header.Get(name) != ""; kept == tt.crosses {
+					t.Errorf("%s kept = %v, want %v", name, kept, !tt.crosses)
+				}
+			}
+		})
+
+		t.Run(tt.name+" 307 replay", func(t *testing.T) {
+			t.Parallel()
+
+			err := (httpclient.RedirectPolicy{}).CheckRedirect(
+				request(http.MethodPost, tt.to), []*http.Request{request(http.MethodPost, tt.from)})
+
+			var refused *httpclient.RedirectBodyError
+			if refusedReplay := errors.As(err, &refused); refusedReplay != tt.crosses {
+				t.Errorf("err = %v, want refused with a *RedirectBodyError = %v", err, tt.crosses)
+			}
+
+			if !tt.crosses && err != nil {
+				t.Errorf("err = %v, want the replay followed", err)
+			}
+		})
+	}
+}
+
 func TestEngineDropsTheRefererOnARedirectThatLeavesThePreviousAuthority(t *testing.T) {
 	t.Parallel()
 

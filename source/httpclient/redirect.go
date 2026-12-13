@@ -38,9 +38,11 @@ const defaultMaxRedirects = 10
 // written, an absent port standing for the scheme's default (80 for http, 443 for https):
 // https://example.com and https://example.com:443 are one authority, and https://example.com:0443
 // is another, since a proxy's NO_PROXY match compares the port as written and can route the two
-// differently. A request whose Host field
-// is set is sent to a second authority, its HTTP authority, which is that Host; otherwise its HTTP
-// authority is that of its URL. net/http leaves Host empty on a redirect to an absolute URL, so a
+// differently. The hostname localhost spelled in lowercase is another authority from any other
+// spelling of it, such as LOCALHOST, though the two are one host: http.ProxyFromEnvironment
+// sends only the lowercase spelling directly, and routes any other through a configured proxy.
+// A request whose Host field is set is sent to a second authority, its HTTP authority, which is
+// that Host; otherwise its HTTP authority is that of its URL. net/http leaves Host empty on a redirect to an absolute URL, so a
 // request sent to a gateway with Host naming a tenant and redirected to the gateway's own URL
 // reaches another HTTP authority. A redirect is to another authority when its URL authority or its
 // HTTP authority differs from that of the original request.
@@ -64,6 +66,17 @@ const defaultMaxRedirects = 10
 // trailer values live in the caller's Trailer map, which the original hop's body may still be
 // writing while the redirect is sent, and they may carry a credential. A redirect that sends no
 // body is not affected.
+//
+// An Engine records whether the original request declares trailers before it sends it, and the
+// policy reads that record rather than the Trailer map the first hop's body may be writing. A
+// policy set as the CheckRedirect of an *http.Client used without an Engine has no such record
+// and reads len(via[0].Trailer), which races with a body that sets a trailer value at EOF while
+// the redirect is decided.
+//
+// net/http calls the request's GetBody to build the replay body of a 307 or 308 before it calls
+// CheckRedirect, so on a redirect that replays the body GetBody runs before the policy decides,
+// even on a redirect the policy refuses. When GetBody fails, its error is what the request
+// returns, wrapped in a *url.Error, and no *RedirectBodyError is returned.
 //
 // NewEngine applies a RedirectPolicy itself. For a caller's own *http.Client, set the client's
 // CheckRedirect to the policy's CheckRedirect method before passing it to NewClientEngine.
@@ -133,7 +146,7 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 
 	// The trailer values of a replayed body are set on the original request's Trailer map, which
 	// net/http may still be writing for the first hop when the redirect is sent.
-	if replays && (len(original.Trailer) > 0 || (crosses && !p.AllowOtherHosts)) {
+	if replays && (declaresTrailers(original) || (crosses && !p.AllowOtherHosts)) {
 		from, to := differingAuthorities(original, req)
 
 		return &RedirectBodyError{From: from, To: to, Location: redirectLocation(req.URL)}
@@ -148,6 +161,21 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 	}
 
 	return nil
+}
+
+// trailersDeclaredKey is the context key under which an Engine records whether the request it
+// sends declares trailers. net/http gives every redirect the context of the original request.
+type trailersDeclaredKey struct{}
+
+// declaresTrailers reports whether original, the first request of a redirect chain, declares
+// trailers: as the Engine that sent it recorded in its context, read before the first hop's body
+// could write the Trailer map, and otherwise from that map.
+func declaresTrailers(original *http.Request) bool {
+	if declared, ok := original.Context().Value(trailersDeclaredKey{}).(bool); ok {
+		return declared
+	}
+
+	return len(original.Trailer) > 0
 }
 
 // credentialHeaders returns the canonical names of the headers a redirect to another authority
@@ -202,9 +230,14 @@ func isASCII(s string) bool {
 }
 
 // sameAuthority reports whether a and b name the same hostname, compared by sameHost, on the same
-// effective port.
+// effective port, with the lowercase hostname localhost matching only itself.
+// http.ProxyFromEnvironment bypasses the proxy for the exact hostname "localhost" and no other
+// spelling, so localhost and LOCALHOST can be routed apart.
 func sameAuthority(a, b *url.URL) bool {
-	return sameHost(a.Hostname(), b.Hostname()) && effectivePort(a) == effectivePort(b)
+	hostA, hostB := a.Hostname(), b.Hostname()
+
+	return sameHost(hostA, hostB) && (hostA == "localhost") == (hostB == "localhost") &&
+		effectivePort(a) == effectivePort(b)
 }
 
 // sameRequestAuthority reports whether a and b have the same URL authority and the same HTTP
@@ -310,6 +343,9 @@ func (e *RedirectSchemeError) Error() string {
 // RedirectPolicy that does not allow other hosts, or, by any RedirectPolicy, of an original
 // request that declares trailers, when From and To can name one authority. An Engine returns it
 // wrapped in a *url.Error, so a caller matches it with errors.As.
+//
+// net/http calls the request's GetBody before the policy decides, so when GetBody fails on such a
+// redirect the request returns that error, wrapped in a *url.Error, and no *RedirectBodyError.
 type RedirectBodyError struct {
 	// From is the host:port authority of the original request: that of its URL when the URLs
 	// differ in authority, and its HTTP authority, its Host when set, otherwise.
