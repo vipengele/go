@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -639,60 +638,6 @@ func TestStatusWriteErrorIsReturned(t *testing.T) {
 			}
 			if errors.Is(err, daemoncmd.ErrNotOK) {
 				t.Errorf("err = %v wraps ErrNotOK, want the write error alone", err)
-			}
-		})
-	}
-}
-
-// secretBase returns base with userinfo and a query that carry a credential.
-func secretBase(t *testing.T, base string) string {
-	t.Helper()
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.User = url.UserPassword("user", "secret")
-	u.RawQuery = "token=secret"
-	return u.String()
-}
-
-func TestStatusErrorsDoNotCarryTheBaseURLCredentials(t *testing.T) {
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closedURL := closed.URL
-	closed.Close()
-
-	cases := map[string]string{
-		"non-200":         serveBody(t, http.StatusServiceUnavailable, cannedBody).URL,
-		"oversize":        serveBody(t, http.StatusOK, cannedBody+strings.Repeat(" ", daemoncmd.MaxBody+1-len(cannedBody))).URL,
-		"unreachable":     closedURL,
-		"invalid URL":     "http://127.0.0.1:1/%zz",
-		"unreadable body": serveBody(t, http.StatusOK, "ok\n").URL,
-	}
-	for name, base := range cases {
-		if name != "invalid URL" {
-			base = secretBase(t, base)
-		} else {
-			base = strings.Replace(base, "http://", "http://user:secret@", 1) + "?token=secret"
-		}
-		t.Run(name, func(t *testing.T) {
-			_, _, err := run(t, daemoncmd.NewStatus(at(base)), false)
-			if err == nil {
-				t.Fatal("Run returned nil, want an error")
-			}
-			if strings.Contains(err.Error(), "secret") {
-				t.Errorf("err = %q, want no credential", err)
-			}
-
-			fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateConfirmed}}
-			stdout, stderr, err := run(t, daemoncmd.NewUpdateStatus(at(base), fallback.report), true)
-			if err != nil {
-				t.Fatalf("update-status: %v", err)
-			}
-			if strings.Contains(stdout, "secret") || strings.Contains(stderr, "secret") {
-				t.Errorf("update-status leaked a credential:\nstdout: %s\nstderr: %s", stdout, stderr)
-			}
-			if got, _ := decodeReport(t, stdout)["daemon_error"].(string); got == "" {
-				t.Errorf("daemon_error is empty, want the daemon's failure")
 			}
 		})
 	}

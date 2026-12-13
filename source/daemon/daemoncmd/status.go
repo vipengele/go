@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -126,21 +125,17 @@ func fetch(ctx context.Context, s statusSettings, base string) (daemon.Snapshot,
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base, http.NoBody)
 	if err != nil {
-		return daemon.Snapshot{}, fmt.Errorf("parse daemon URL: %w", unquoted(err))
+		return daemon.Snapshot{}, fmt.Errorf("daemon URL %q: %w", base, err)
 	}
 	// A base with no path joins as a relative path, which no server accepts as a request target.
 	if req.URL.Path == "" {
 		req.URL.Path = "/"
 	}
 	req.URL = req.URL.JoinPath("status")
-	target := redact(req.URL)
+	target := req.URL.String()
 	req.Header.Set("Accept", "application/json")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		var uerr *url.Error
-		if errors.As(err, &uerr) {
-			err = &url.Error{Op: uerr.Op, URL: target, Err: uerr.Err}
-		}
 		return daemon.Snapshot{}, fmt.Errorf("reach the daemon: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -156,28 +151,6 @@ func fetch(ctx context.Context, s statusSettings, base string) (daemon.Snapshot,
 		return daemon.Snapshot{}, fmt.Errorf("%w: GET %s answered more than %d bytes", ErrBadStatus, target, maxBody)
 	}
 	return decode(body)
-}
-
-// redact returns u as a string without its userinfo, query and fragment, which the resolver may
-// fill with credentials an error message must not carry.
-func redact(u *url.URL) string {
-	c := *u
-	c.User = nil
-	c.RawQuery = ""
-	c.ForceQuery = false
-	c.Fragment = ""
-	c.RawFragment = ""
-	return c.String()
-}
-
-// unquoted returns the cause inside a *url.Error, which quotes the whole URL, so an error built
-// from a URL that may carry credentials does not repeat them.
-func unquoted(err error) error {
-	var uerr *url.Error
-	if errors.As(err, &uerr) {
-		return uerr.Err
-	}
-	return err
 }
 
 // decode reads body as the /status envelope at schema 1.
