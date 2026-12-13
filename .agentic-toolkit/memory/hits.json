@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "notes": {
+    "changed-projects-select-all-regex": {
+      "count": 5,
+      "first": "2026-10-13T05:05:56.103596967Z",
+      "last": "2026-12-05T06:23:53.192743Z"
+    },
+    "dependabot-gomod-entry-per-project": {
+      "count": 4,
+      "first": "2026-10-14T18:32:14.378865039Z",
+      "last": "2026-12-05T06:23:53.184734Z"
+    },
+    "gt-token-cannot-touch-workflows": {
+      "count": 2,
+      "first": "2026-11-11T05:29:26.203521705Z",
+      "last": "2026-11-16T16:16:26.720055991Z"
+    },
+    "lydite-clearance-is-separate-workflow": {
+      "count": 1,
+      "first": "2026-10-16T01:57:55.570773943Z",
+      "last": "2026-10-16T01:57:55.570773943Z"
+    },
+    "lydite-job-has-no-skip-guard": {
+      "count": 3,
+      "first": "2026-10-15T04:18:15.441912755Z",
+      "last": "2026-10-16T02:18:52.835793465Z"
+    },
+    "release-prerelease-tags-always-fail": {
+      "count": 3,
+      "first": "2026-10-13T05:05:56.066257738Z",
+      "last": "2026-11-17T05:04:31.307693077Z"
+    },
+    "release-tag-exists-before-validation": {
+      "count": 4,
+      "first": "2026-10-13T05:05:56.092217031Z",
+      "last": "2026-11-17T05:04:31.302427067Z"
+    },
+    "release-v2-tags-fail-announce": {
+      "count": 2,
+      "first": "2026-10-13T05:05:56.076195509Z",
+      "last": "2026-11-16T16:16:17.027187989Z"
+    },
+    "verify-sibling-deps-tag-check-unauthenticated": {
+      "count": 2,
+      "first": "2026-10-13T05:05:56.085415367Z",
+      "last": "2026-11-16T16:16:17.03145386Z"
+    }
+  }
+}
