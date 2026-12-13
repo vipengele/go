@@ -1,0 +1,67 @@
+{
+  "cli-core": {
+    "covered": 1300,
+    "total": 1310,
+    "producer": "go 1.27.5"
+  },
+  "cli-spec": {
+    "covered": 971,
+    "total": 981,
+    "producer": "go 1.27.5"
+  },
+  "cli-state": {
+    "covered": 91,
+    "total": 93,
+    "producer": "go 1.27.5"
+  },
+  "commons": {
+    "covered": 195,
+    "total": 195,
+    "producer": "go 1.27.5"
+  },
+  "config": {
+    "covered": 1157,
+    "total": 1163,
+    "producer": "go 1.27.5"
+  },
+  "daemon": {
+    "covered": 3525,
+    "total": 3525,
+    "producer": "go 1.27.5"
+  },
+  "examples-greet": {
+    "covered": 31,
+    "total": 34,
+    "producer": "go 1.27.5"
+  },
+  "filelock": {
+    "covered": 61,
+    "total": 64,
+    "producer": "go 1.27.5"
+  },
+  "httpclient": {
+    "covered": 300,
+    "total": 305,
+    "producer": "go 1.27.5"
+  },
+  "httpserver": {
+    "covered": 287,
+    "total": 287,
+    "producer": "go 1.27.5"
+  },
+  "jsonschema": {
+    "covered": 660,
+    "total": 673,
+    "producer": "go 1.27.5"
+  },
+  "resilience": {
+    "covered": 655,
+    "total": 655,
+    "producer": "go 1.27.5"
+  },
+  "update": {
+    "covered": 2294,
+    "total": 2294,
+    "producer": "go 1.27.5"
+  }
+}
