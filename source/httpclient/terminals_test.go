@@ -2090,6 +2090,11 @@ func TestCloseWhenDoneClosesTheBodyWhenTheContextEnds(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
+	// The cancellation alone must have closed the body, before any Close of the test's own.
+	if got := src.closes.Load(); got != 1 {
+		t.Fatalf("body closed %d times after the context ended, want 1", got)
+	}
+
 	if err := body.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
