@@ -1,8 +1,10 @@
 package httpclient
 
 import (
+	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -10,9 +12,15 @@ import (
 // sends each request through an *http.Client, so the client's redirect policy, cookie jar and
 // Timeout apply beneath every Filter.
 //
+// An Engine is a whole client exchange, not a single hop. Installed as the Transport of another
+// http.Client, it follows redirects under its own policy, and the outer client's CheckRedirect
+// never sees them. A caller who wants the outer client to decide uses NewClientEngine with a client
+// whose CheckRedirect returns http.ErrUseLastResponse: the Engine then returns the 3xx response
+// itself, and the outer client follows it under its own CheckRedirect.
+//
 // An Engine meets the Transport obligations: it sends a clone of the request, because
 // http.Client.Do adds the cookie jar's cookies to the request it is given. On error, RoundTrip
-// returns a nil response.
+// returns a nil response, and the URL of a returned *url.Error carries no password.
 //
 // An Engine is safe for concurrent use.
 type Engine struct {
@@ -44,16 +52,47 @@ func NewClientEngine(client *http.Client) *Engine {
 	return &Engine{client: client}
 }
 
-// RoundTrip sends req and returns its response, after any redirects the Engine follows.
+// RoundTrip sends req and returns its response, after any redirects the Engine follows under its
+// own client's CheckRedirect. The response is the end of the whole exchange: an outer
+// http.Client's CheckRedirect sees only a 3xx response the Engine returns unfollowed.
 func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := e.client.Do(req.Clone(req.Context()))
+	clone := req.Clone(req.Context())
+	// A chunked body declares its trailers in advance, and its reader sets their values on
+	// req.Trailer as it reaches EOF, after the request is sent. Clone gives the clone a copy of
+	// the map, which never sees those values, so the clone shares the caller's map instead.
+	clone.Trailer = req.Trailer
+
+	resp, err := e.client.Do(clone)
 	if err != nil {
 		// http.Client.Do returns the last response, its body already closed, when CheckRedirect
 		// refuses a redirect. A Transport returns no response with an error.
-		return nil, err
+		return nil, redactURLError(err)
 	}
 
 	return resp, nil
+}
+
+// CloseIdleConnections closes the idle connections of the Engine's client, through its
+// Transport's CloseIdleConnections when it has one. An http.Client with the Engine as its
+// Transport reaches it from its own CloseIdleConnections.
+func (e *Engine) CloseIdleConnections() {
+	e.client.CloseIdleConnections()
+}
+
+// redactURLError replaces the URL of the *url.Error in err's chain with its redacted form, so the
+// error's text carries no userinfo password. The *url.Error keeps its cause, which errors.As still
+// finds.
+func redactURLError(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+
+	if parsed, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+		urlErr.URL = parsed.Redacted()
+	}
+
+	return err
 }
 
 // newEngine returns an Engine over transport that follows redirects as policy decides.

@@ -15,6 +15,8 @@ import (
 func TestTransportAndRoundTripperAreInterchangeable(t *testing.T) {
 	t.Parallel()
 
+	// The assignment shows type compatibility only: an Engine is a whole client exchange that
+	// follows redirects itself, not a single-hop RoundTripper.
 	var roundTripper http.RoundTripper = httpclient.NewEngine(httpclient.RedirectPolicy{})
 
 	var transport httpclient.Transport = roundTripper

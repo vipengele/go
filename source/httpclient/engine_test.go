@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -209,8 +211,12 @@ func TestDefaultTransportHasTheSettingsOfDefaultTransport(t *testing.T) {
 		got.IdleConnTimeout != want.IdleConnTimeout ||
 		got.TLSHandshakeTimeout != want.TLSHandshakeTimeout ||
 		got.ExpectContinueTimeout != want.ExpectContinueTimeout ||
-		got.Proxy == nil || got.DialContext == nil {
+		got.DialContext == nil {
 		t.Errorf("defaultTransport() = %+v, want the settings of %+v", got, want)
+	}
+
+	if got.Proxy == nil || reflect.ValueOf(got.Proxy).Pointer() != reflect.ValueOf(http.ProxyFromEnvironment).Pointer() {
+		t.Error("defaultTransport().Proxy is not http.ProxyFromEnvironment")
 	}
 }
 
@@ -388,4 +394,189 @@ func TestNewClientEnginePanicsOnANilClient(t *testing.T) {
 	}()
 
 	NewClientEngine(nil)
+}
+
+// trailerBody is a request body whose reader sets the trailer X-Checksum on trailer as it reaches
+// EOF, the way a body computes a value over what it has sent.
+type trailerBody struct {
+	data    io.Reader
+	trailer http.Header
+}
+
+func (b *trailerBody) Read(p []byte) (int, error) {
+	n, err := b.data.Read(p)
+	if errors.Is(err, io.EOF) {
+		b.trailer.Set("X-Checksum", "sum")
+	}
+
+	return n, err
+}
+
+func TestEngineSendsTrailerValuesTheBodySetsAtEOF(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+
+			return
+		}
+
+		_, _ = io.WriteString(w, r.Trailer.Get("X-Checksum"))
+	}))
+
+	trailer := http.Header{"X-Checksum": nil}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL,
+		&trailerBody{data: strings.NewReader("payload"), trailer: trailer})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.ContentLength = -1
+	req.Trailer = trailer
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if body := readAndClose(t, resp); body != "sum" {
+		t.Errorf("trailer X-Checksum received = %q, want %q", body, "sum")
+	}
+}
+
+func TestEngineErrorCarriesNoRedirectPassword(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://user:secret@other.invalid/", http.StatusFound)
+	}))
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the refusal")
+	}
+
+	if err == nil {
+		t.Fatal("the redirect to another host was followed")
+	}
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %q, carries the password of the redirect", err)
+	}
+
+	var refused *RedirectHostError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *RedirectHostError", err)
+	}
+}
+
+func TestEngineErrorCarriesNoRequestPassword(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	serverURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverURL.User = url.UserPassword("user", "secret")
+
+	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, serverURL.String()))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the timeout")
+	}
+
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %v, want an error without the password of the request", err)
+	}
+}
+
+// closeRecorder is an http.RoundTripper that records a call to CloseIdleConnections.
+type closeRecorder struct {
+	closed atomic.Bool
+}
+
+func (*closeRecorder) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("closeRecorder sends no request")
+}
+
+func (c *closeRecorder) CloseIdleConnections() {
+	c.closed.Store(true)
+}
+
+func TestEngineCloseIdleConnectionsReachesTheInnerTransport(t *testing.T) {
+	t.Parallel()
+
+	recorder := &closeRecorder{}
+	engine := NewClientEngine(&http.Client{Transport: recorder})
+
+	(&http.Client{Transport: engine}).CloseIdleConnections()
+
+	if !recorder.closed.Load() {
+		t.Error("CloseIdleConnections on a client over the Engine did not reach the Engine's transport")
+	}
+}
+
+func TestClientEngineLeavesTheRedirectToTheOuterClient(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/target", http.StatusFound)
+	})
+	mux.HandleFunc("/target", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "target")
+	})
+
+	server := newServer(t, mux)
+
+	engine := NewClientEngine(&http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAndClose(t, resp)
+
+	if resp.StatusCode != http.StatusFound {
+		t.Errorf("Engine status = %d, want the unfollowed %d", resp.StatusCode, http.StatusFound)
+	}
+
+	var checked atomic.Int32
+
+	outer := &http.Client{
+		Transport: engine,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			checked.Add(1)
+
+			return nil
+		},
+	}
+
+	resp, err = outer.Do(newRequest(t.Context(), t, server.URL+"/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if body := readAndClose(t, resp); body != "target" {
+		t.Errorf("outer client body = %q, want %q", body, "target")
+	}
+
+	if n := checked.Load(); n != 1 {
+		t.Errorf("outer CheckRedirect ran %d times, want 1", n)
+	}
 }
