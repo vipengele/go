@@ -185,6 +185,7 @@ func TestRedirectPolicyCheckRedirect(t *testing.T) {
 		req         *http.Request
 		via         []*http.Request
 		wantRefusal bool
+		wantScheme  bool
 		wantErr     bool
 	}{
 		{
@@ -218,6 +219,47 @@ func TestRedirectPolicyCheckRedirect(t *testing.T) {
 			via:    []*http.Request{request("http://example.com/")},
 		},
 		{
+			name:       "https to http on the same host",
+			req:        request("http://example.com/next"),
+			via:        []*http.Request{request("https://example.com/")},
+			wantScheme: true,
+			wantErr:    true,
+		},
+		{
+			name:       "https to http compared with the original request",
+			req:        request("http://example.com/next"),
+			via:        []*http.Request{request("HTTPS://example.com/"), request("https://example.com/a")},
+			wantScheme: true,
+			wantErr:    true,
+		},
+		{
+			name:       "https to http with other hosts allowed",
+			policy:     httpclient.RedirectPolicy{AllowOtherHosts: true},
+			req:        request("http://example.org/"),
+			via:        []*http.Request{request("https://example.com/")},
+			wantScheme: true,
+			wantErr:    true,
+		},
+		{
+			name:   "https to http with the downgrade allowed",
+			policy: httpclient.RedirectPolicy{AllowInsecureDowngrade: true},
+			req:    request("http://example.com/next"),
+			via:    []*http.Request{request("https://example.com/")},
+		},
+		{
+			name:        "https to http on another host with the downgrade allowed",
+			policy:      httpclient.RedirectPolicy{AllowInsecureDowngrade: true},
+			req:         request("http://example.org/"),
+			via:         []*http.Request{request("https://example.com/")},
+			wantRefusal: true,
+			wantErr:     true,
+		},
+		{
+			name: "https to https on the same host",
+			req:  request("https://example.com/next"),
+			via:  []*http.Request{request("https://example.com/")},
+		},
+		{
 			name:    "default limit reached",
 			req:     request("http://example.com/"),
 			via:     tenHops,
@@ -245,7 +287,126 @@ func TestRedirectPolicyCheckRedirect(t *testing.T) {
 			if errors.As(err, &refused) != tt.wantRefusal {
 				t.Errorf("err = %v, want a *RedirectHostError %t", err, tt.wantRefusal)
 			}
+
+			var downgraded *httpclient.RedirectSchemeError
+			if errors.As(err, &downgraded) != tt.wantScheme {
+				t.Errorf("err = %v, want a *RedirectSchemeError %t", err, tt.wantScheme)
+			}
 		})
+	}
+}
+
+func TestRedirectRefusalRedactsTheLocationPassword(t *testing.T) {
+	t.Parallel()
+
+	request := func(target string) *http.Request {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return req
+	}
+
+	tests := map[string]struct {
+		req *http.Request
+		via *http.Request
+	}{
+		"another host": {
+			req: request("https://svc:hunter2@other.example/p"),
+			via: request("https://example.com/"),
+		},
+		"https to http": {
+			req: request("http://svc:hunter2@example.com/p"),
+			via: request("https://example.com/"),
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := httpclient.RedirectPolicy{}.CheckRedirect(tt.req, []*http.Request{tt.via})
+			if err == nil {
+				t.Fatal("the redirect was allowed")
+			}
+
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("Error() = %q, want the password redacted", err.Error())
+			}
+
+			if !strings.Contains(err.Error(), "svc:") {
+				t.Errorf("Error() = %q, want the username kept", err.Error())
+			}
+		})
+	}
+}
+
+func TestEngineRefusesARedirectFromHTTPSToHTTPOnTheSameHost(t *testing.T) {
+	t.Parallel()
+
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "cleartext")
+	}))
+	t.Cleanup(plain.Close)
+
+	location := plain.URL + "/"
+
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, location, http.StatusFound)
+	}))
+	t.Cleanup(secure.Close)
+
+	newEngine := func(policy httpclient.RedirectPolicy) *httpclient.Engine {
+		return httpclient.NewClientEngine(&http.Client{
+			Transport:     secure.Client().Transport,
+			CheckRedirect: policy.CheckRedirect,
+		})
+	}
+
+	t.Run("refused by default", func(t *testing.T) {
+		t.Parallel()
+
+		resp, err := get(t, newEngine(httpclient.RedirectPolicy{}), secure.URL+"/")
+		if resp != nil {
+			_ = resp.Body.Close()
+
+			t.Error("a response came back with the refusal")
+		}
+
+		var refused *httpclient.RedirectSchemeError
+		if !errors.As(err, &refused) {
+			t.Fatalf("err = %v, want a *RedirectSchemeError", err)
+		}
+
+		if refused.From != "https" || refused.To != "http" || refused.Location != location {
+			t.Errorf("refusal = %+v, want from https to http at %s", refused, location)
+		}
+	})
+
+	t.Run("followed when allowed", func(t *testing.T) {
+		t.Parallel()
+
+		resp, err := get(t, newEngine(httpclient.RedirectPolicy{AllowInsecureDowngrade: true}), secure.URL+"/")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if body := readBody(t, resp); body != "cleartext" {
+			t.Errorf("body = %q, want %q", body, "cleartext")
+		}
+	})
+}
+
+func TestRedirectSchemeErrorNamesBothSchemes(t *testing.T) {
+	t.Parallel()
+
+	err := &httpclient.RedirectSchemeError{From: "https", To: "http", Location: "http://example.com/"}
+
+	for _, want := range []string{`"https"`, `"http"`, "http://example.com/"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Error() = %q, want it to contain %s", err.Error(), want)
+		}
 	}
 }
 
