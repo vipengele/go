@@ -37,7 +37,8 @@
 // not bound. Response returns it, with the connection as its body, and closes the connection when
 // the context ends, so a read of it fails at the context's deadline rather than blocking on a silent
 // peer. The body keeps the connection's write side, Write and CloseWrite included, so a caller can
-// half-close it.
+// half-close it, when the Engine's body has them: a client with a nonzero Timeout wraps every body in
+// a timer body exposing only Read and Close, so a caller who upgrades uses a client without Timeout.
 //
 // # Deadlines
 //
@@ -46,7 +47,9 @@
 // passed to a terminal bounds the whole exchange, the response body reads included, so a caller that
 // needs bounded latency sets one with context.WithTimeout. For the upgraded connection of a 101
 // Switching Protocols, which net/http no longer ties to the context, Response closes the connection
-// when the context ends.
+// when the context ends, and a client's Timeout does not bound it. Over TLS the close first sends a
+// close_notify alert, which can delay the close, and the failure of a blocked read, by up to the 5
+// seconds crypto/tls allows when the peer has stopped reading.
 //
 // # Size caps
 //

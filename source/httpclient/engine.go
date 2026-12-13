@@ -61,6 +61,12 @@ func NewEngine(policy RedirectPolicy) *Engine {
 // that of the client's Transport, and the client's CheckRedirect, Jar and Timeout apply to every
 // request. A RedirectPolicy applies to it as the client's CheckRedirect.
 //
+// A client with a nonzero Timeout is unfit for an upgrade. net/http wraps every response body, a
+// 101's included, in a timer body that exposes only Read and Close, so the upgraded connection's
+// Write and CloseWrite are hidden, and once the transport hands the connection over the Timeout no
+// longer bounds its reads. A caller who upgrades uses a client without Timeout and bounds the
+// exchange with the context passed to Response.
+//
 // NewClientEngine panics when client is nil: an Engine over no client cannot send a request, and
 // http.DefaultClient is a value any package can change.
 func NewClientEngine(client *http.Client) *Engine {

@@ -88,10 +88,16 @@ func (r *Request) Do(ctx context.Context) error {
 // response is returned whatever its Content-Length, with the body streaming under the cap. The
 // Client sets no deadline: the deadline of ctx bounds the exchange, and reads of the returned body
 // too, so a caller reading it passes a context with one. A 101 Switching Protocols response is
-// returned, its body the upgraded connection with its write side kept, Write and CloseWrite
-// included where the connection has them. net/http stops watching ctx once it hands the
+// returned, its body the upgraded connection with its write side kept: Write and CloseWrite are
+// present only when the Engine's body has them. A client with a nonzero Timeout hides them, since
+// net/http wraps every body in a timer body that exposes only Read and Close, and its Timeout no
+// longer bounds reads of the upgraded connection, so a caller who upgrades uses a client without
+// Timeout and bounds the exchange with ctx. net/http stops watching ctx once it hands the
 // connection over, so Response closes the upgraded connection when ctx ends: a read blocked on a
-// silent peer then fails. Closing the body first releases that watch.
+// silent peer then fails. Over TLS, closing first sends a close_notify alert, and when the peer has
+// stopped reading and the send buffer is full the alert can delay the close, and so the failure of
+// a blocked read, by up to the 5 seconds crypto/tls allows. Closing the body first releases that
+// watch.
 func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 	resp, req, err := r.send(ctx)
 	if err != nil {
@@ -330,6 +336,9 @@ func (c *cappedBody) Close() error {
 // net/http stops watching the request context once it hands the connection over, so without the
 // close a read on a silent peer blocks past the caller's deadline. The body is closed once, by
 // whichever of Close and the end of the context comes first; Close returns the error of that close.
+// Over TLS the close first sends a close_notify alert, which a peer that has stopped reading and a
+// full send buffer can delay by up to the 5 seconds crypto/tls allows, and the failure of a blocked
+// read with it.
 type upgradedBody struct {
 	body io.ReadCloser
 	stop func() bool

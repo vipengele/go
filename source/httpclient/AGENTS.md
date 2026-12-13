@@ -106,4 +106,7 @@ go mod tidy
   bytes delivered to the caller, not those the transport reads.
 - The client sets no overall deadline and the default Engine has no timeout: the caller's context
   bounds the whole exchange, response body reads included, so examples and callers pass a context
-  with a deadline.
+  with a deadline. An upgrade (101) needs a client without `Timeout`: net/http wraps the body in a
+  timer body exposing only Read and Close, hiding Write and CloseWrite, and the Timeout stops
+  bounding the upgraded connection, which the ctx passed to `Response` bounds. Over TLS the close
+  sends close_notify first, which can delay it by up to 5 seconds against a peer that stopped reading.
