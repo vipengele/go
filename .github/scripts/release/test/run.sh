@@ -545,9 +545,38 @@ validate_worker_silent() {
   releasable validate-worker-silent
   fixture_worker commons
   release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
-  expect_fail '/cli/core\?go-get=1 does not answer for go.vipengele.org/cli/core after 1s'
+  expect_fail '/cli/core\?go-get=1 does not answer for go.vipengele.org/cli/core after 1s' || return 1
+  expect_fail "vipengele/go-vanity's configuration/registry.yaml"
 }
-register "release-project: validate fails when the Worker does not answer" validate_worker_silent
+register "release-project: validate fails when the vanity host does not answer" validate_worker_silent
+
+validate_worker_fork() {
+  releasable validate-worker-fork
+  FIXTURE_WORKER_REPO=https://github.com/someone/go-fork fixture_worker cli/core
+  release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail 'names the repository https://github.com/someone/go-fork for go.vipengele.org/cli/core, not https://github.com/vipengele/go' || return 1
+  ! grep -q 'retrying' <<< "$out" || fail "waited on a host that names another repository: $out"
+}
+register "release-project: validate fails at once when the vanity host names another repository" validate_worker_fork
+
+validate_worker_commented_entry() {
+  releasable validate-worker-commented-entry
+  FIXTURE_WORKER_HEAD='<!-- <meta name="go-import" content="go.vipengele.org/cli/core git https://github.com/vipengele/go source/cli/core"> -->' \
+    FIXTURE_WORKER_REPO=https://github.com/someone/go-fork fixture_worker cli/core
+  release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail 'names the repository https://github.com/someone/go-fork for go.vipengele.org/cli/core, not https://github.com/vipengele/go'
+}
+register "release-project: validate ignores a go-import entry inside an HTML comment" validate_worker_commented_entry
+
+validate_worker_ambiguous() {
+  releasable validate-worker-ambiguous
+  FIXTURE_WORKER_HEAD='<meta name="go-import" content="go.vipengele.org/cli/core git https://github.com/vipengele/go source/cli/core">' \
+    fixture_worker cli/core
+  release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail 'page is ambiguous' || return 1
+  ! grep -q 'retrying' <<< "$out" || fail "waited on an ambiguous page: $out"
+}
+register "release-project: validate fails a page with two go-import entries for the module" validate_worker_ambiguous
 
 tag_pushes() {
   releasable tag-pushes
@@ -597,8 +626,8 @@ announce_creates_prerelease() {
   expect_ok || return 1
   grep -qx 'gh release create source/a/v0.3.0 --verify-tag --title a v0.3.0 --notes-file .*\.md --prerelease' "$STUB_LOG" \
     || fail "no prerelease create:" "$(cat "$STUB_LOG")" || return 1
-  [[ "$(head -2 "$STUB_LOG")" == $'go list -m go.vipengele.org/a@v0.3.0\ngh release view source/a/v0.3.0' ]] \
-    || fail "the proxy and the Release are not checked first:" "$(cat "$STUB_LOG")" || return 1
+  [[ "$(head -2 "$STUB_LOG")" == $'gh release view source/a/v0.3.0\ngo list -m go.vipengele.org/a@v0.3.0' ]] \
+    || fail "the Release and the proxy are not checked first:" "$(cat "$STUB_LOG")" || return 1
   grep -q 'The notes of a v0.3.0.' "$STUB_LOG.notes" || fail "the notes are not the tag's"
 }
 register "release-project: announce creates a prerelease for v0.x from the tag's notes" announce_creates_prerelease
@@ -623,7 +652,7 @@ announce_major_suffix() {
   fixture_push refs/tags/source/a/v2.0.0
   release_project announce source/a/v2.0.0
   expect_ok || return 1
-  [[ "$(head -1 "$STUB_LOG")" == 'go list -m go.vipengele.org/a/v2@v2.0.0' ]] \
+  grep -qx 'go list -m go.vipengele.org/a/v2@v2.0.0' "$STUB_LOG" \
     || fail "the proxy is not asked for the /v2 module path:" "$(cat "$STUB_LOG")"
 }
 register "release-project: announce asks the proxy for the /v2 module path of a v2 tag" announce_major_suffix
@@ -647,8 +676,7 @@ announce_view_exists() {
   announceable view-exists v0.1.0
   STUB_GH_VIEW=0 release_project announce source/a/v0.1.0
   expect_ok || return 1
-  expect_calls 'go list -m go.vipengele.org/a@v0.1.0
-gh release view source/a/v0.1.0'
+  expect_calls 'gh release view source/a/v0.1.0'
 }
 register "release-project: announce skips create when the Release exists" announce_view_exists
 
@@ -656,11 +684,97 @@ announce_proxy_fails() {
   announceable proxy-fails v0.1.0
   STUB_GO_LIST=1 release_project announce source/a/v0.1.0
   expect_fail 'go.vipengele.org/a@v0.1.0 is not resolvable through the module proxy' || return 1
-  expect_calls 'go list -m go.vipengele.org/a@v0.1.0
+  expect_calls 'gh release view source/a/v0.1.0
+go list -m go.vipengele.org/a@v0.1.0
 go list -m go.vipengele.org/a@v0.1.0
 go list -m go.vipengele.org/a@v0.1.0'
 }
 register "release-project: announce fails after the proxy attempts, creating nothing" announce_proxy_fails
+
+announce_proxy_attempt_has_deadline() {
+  announceable proxy-stalls v0.1.0
+  STUB_GO_LIST_SLEEP=30 RELEASE_PROXY_TIMEOUT=0.2 release_project announce source/a/v0.1.0
+  expect_fail 'go.vipengele.org/a@v0.1.0 is not resolvable through the module proxy' || return 1
+  expect_calls 'gh release view source/a/v0.1.0
+go list -m go.vipengele.org/a@v0.1.0
+go list -m go.vipengele.org/a@v0.1.0
+go list -m go.vipengele.org/a@v0.1.0'
+}
+register "release-project: announce counts a stalled proxy attempt as failed and retries" announce_proxy_attempt_has_deadline
+
+announce_existing_release_during_proxy_outage() {
+  announceable outage v0.1.0
+  STUB_GO_LIST=1 STUB_GH_VIEW=0 release_project announce source/a/v0.1.0
+  expect_ok || return 1
+  expect_calls 'gh release view source/a/v0.1.0'
+}
+register "release-project: announce succeeds on an existing Release while the proxy fails every attempt" announce_existing_release_during_proxy_outage
+
+# The tag is moved from the commit verify validated to another one, on origin
+# and in the checkout, before announce runs. RELEASE_VERIFIED_SHA carries the
+# validated commit into announce, which refuses a tag that no longer names it.
+announce_refuses_retargeted_tag() {
+  local verified
+  announceable retargeted v0.1.0
+  verified="$(fixture_git rev-parse HEAD)"
+  printf 'Notes no verify checked.\n' > "$FIXTURE/docs/release-notes/a/v0.1.0.md"
+  fixture_commit "retargeted"
+  fixture_git tag -f -a -m source/a/v0.1.0 source/a/v0.1.0 > /dev/null
+  fixture_git push -q -f origin refs/tags/source/a/v0.1.0
+  RELEASE_VERIFIED_SHA="$verified" release_project announce source/a/v0.1.0
+  ! grep -q '^gh release create' "$STUB_LOG" \
+    || fail "a Release was created from the retargeted tag:" "$(cat "$STUB_LOG")" "notes:" "$(cat "$STUB_LOG.notes")" \
+    || return 1
+  expect_fail "source/a/v0.1.0 .*not.* $verified"
+}
+register "release-project: announce refuses a tag that no longer points at the verified commit" announce_refuses_retargeted_tag
+
+announce_refuses_tag_moved_on_origin() {
+  local verified
+  announceable origin-moved v0.1.0
+  verified="$(fixture_git rev-parse HEAD)"
+  fixture_commit "moved on origin"
+  fixture_git tag -f -a -m source/a/v0.1.0 source/a/v0.1.0 > /dev/null
+  fixture_git push -q -f origin refs/tags/source/a/v0.1.0
+  fixture_git tag -f source/a/v0.1.0 "$verified" > /dev/null
+  RELEASE_VERIFIED_SHA="$verified" release_project announce source/a/v0.1.0
+  ! grep -q '^gh release create' "$STUB_LOG" \
+    || fail "a Release was created from the tag moved on origin:" "$(cat "$STUB_LOG")" \
+    || return 1
+  expect_fail "source/a/v0.1.0 .*on origin, not .* $verified"
+}
+register "release-project: announce refuses a tag moved on origin while the local tag is the verified commit" announce_refuses_tag_moved_on_origin
+
+announce_verified_tag() {
+  announceable verified v0.1.0
+  RELEASE_VERIFIED_SHA="$(fixture_git rev-parse HEAD)" release_project announce source/a/v0.1.0
+  expect_ok || return 1
+  grep -q '^gh release create source/a/v0.1.0' "$STUB_LOG" \
+    || fail "no Release was created:" "$(cat "$STUB_LOG")"
+}
+register "release-project: announce publishes a tag that points at the verified commit" announce_verified_tag
+
+# A Release that exists does not hide a moved tag: announce checks the tag
+# before it asks whether the Release exists.
+announce_existing_release_refuses_retargeted_tag() {
+  local verified
+  announceable existing-retargeted v0.1.0
+  verified="$(fixture_git rev-parse HEAD)"
+  fixture_commit "retargeted"
+  fixture_git tag -f -a -m source/a/v0.1.0 source/a/v0.1.0 > /dev/null
+  STUB_GH_VIEW=0 RELEASE_VERIFIED_SHA="$verified" release_project announce source/a/v0.1.0
+  expect_fail "source/a/v0.1.0 .*not.* $verified" || return 1
+  expect_calls ''
+}
+register "release-project: announce refuses a moved tag even when its Release exists" announce_existing_release_refuses_retargeted_tag
+
+announce_empty_verified_sha() {
+  announceable empty-verified v0.1.0
+  RELEASE_VERIFIED_SHA="" release_project announce source/a/v0.1.0
+  expect_fail 'RELEASE_VERIFIED_SHA is set but empty' || return 1
+  expect_calls ''
+}
+register "release-project: announce fails when RELEASE_VERIFIED_SHA is set but empty" announce_empty_verified_sha
 
 finish_check_passes() {
   releasable finish-check-passes
@@ -850,6 +964,22 @@ release_commit_sibling_unreleased() {
 }
 register "release-commit: prepare fails when the sibling does not resolve at the version required" release_commit_sibling_unreleased
 
+release_commit_requires_unreadable() {
+  chain_released release-commit-requires-unreadable proxy
+  local real shim="$FIXTURE.jqfail" path_before="$PATH"
+  real="$(command -v jq)"
+  mkdir -p "$shim"
+  # Fails only the sibling-requires extraction, whose filter selects on .Path.
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do\n  [[ "$a" != *"select(.Path"* ]] || exit 5\ndone\nexec %q "$@"\n' "$real" > "$shim/jq"
+  chmod +x "$shim/jq"
+  PATH="$shim:$PATH"
+  release_project prepare b v0.1.0 "$main" "$FIXTURE.release-commit"
+  PATH="$path_before"
+  expect_fail 'cannot read the sibling requires of source/b/go\.mod' || return 1
+  [[ ! -e "$FIXTURE.release-commit/go.mod" ]] || fail "go.mod was written although the requires could not be read"
+}
+register "release-commit: prepare fails when the sibling requires cannot be read" release_commit_requires_unreadable
+
 release_commit_none() {
   releasable release-commit-none
   local sha
@@ -860,6 +990,54 @@ release_commit_none() {
   [[ ! -e "$FIXTURE.release-commit" ]] || fail "go.mod and go.sum were written for a project replacing nothing"
 }
 register "release-commit: prepare releases the commit itself when no sibling is replaced" release_commit_none
+
+# sibling_a_extra: on main, sibling a gains the package go.vipengele.org/a/extra,
+# committed and pushed with the tag source/a/v0.3.0, which the file:// GOPROXY
+# serves alongside a v0.2.0. Sets $main to main's head.
+sibling_a_extra() {
+  mkdir -p "$FIXTURE/source/a/extra"
+  printf 'package extra\n\n// Triple returns three times n.\nfunc Triple(n int) int { return 3 * n }\n' \
+    > "$FIXTURE/source/a/extra/extra.go"
+  fixture_notes a v0.3.0
+  fixture_commit "a/extra"
+  fixture_tag source/a/v0.3.0
+  fixture_push refs/tags/source/a/v0.3.0
+  main="$(fixture_git rev-parse HEAD)"
+  fixture_proxy a v0.3.0
+}
+
+release_commit_sibling_package_newer() {
+  chain_released release-commit-sibling-package-newer proxy
+  sibling_a_extra
+  printf 'package dependent\n\nimport "go.vipengele.org/a/extra"\n\n// Sextuple returns six times n.\nfunc Sextuple(n int) int { return extra.Triple(2 * n) }\n' \
+    > "$FIXTURE/source/b/sextuple.go"
+  fixture_commit "b uses a/extra"
+  main="$(fixture_git rev-parse HEAD)"
+  release_project prepare b v0.1.0 "$main" "$FIXTURE.release-commit"
+  expect_fail 'requires go\.vipengele\.org/a at v0\.3\.0, but source/b/go\.mod requires it at v0\.2\.0; source/b/go\.mod must require go\.vipengele\.org/a at v0\.3\.0, the version tidy needs' || return 1
+  [[ ! -e "$FIXTURE.release-commit/go.mod" ]] || fail "go.mod was written for a release commit that was refused" || return 1
+  [[ "$(fixture_git rev-parse HEAD)" == "$main" ]] || fail "the checkout moved off $main"
+}
+register "release-commit: prepare fails when the dependent needs a sibling package newer than the version its go.mod requires" release_commit_sibling_package_newer
+
+release_commit_rebuild_after_newer_sibling() {
+  chain_released release-commit-rebuild-after-newer-sibling proxy
+  fixture_worker b
+  local tag=source/b/v0.1.0 commit
+  release_project prepare b v0.1.0 "$main" "$FIXTURE.release-commit"
+  expect_ok || return 1
+  commit="$(output_value commit)"
+  fixture_git tag -a -m "$tag" "$tag" "$commit"
+  fixture_git push -q origin "refs/tags/$tag"
+  fixture_git tag -d "$tag" > /dev/null
+  fixture_git checkout -q -f main
+
+  sibling_a_extra
+  release_project finish-check "$tag"
+  expect_ok || return 1
+  grep -q "$tag at $commit is valid" <<< "$out" || fail "no success line: $out"
+}
+register "release-commit: finish-check rebuilds a tagged release commit identically after a newer sibling tag" release_commit_rebuild_after_newer_sibling
 
 # chain_two_siblings <name>: chain_released, then sibling c and b's second
 # replace of it, by directory, at c's pending version v0.3.0, which is tagged
@@ -948,13 +1126,16 @@ release_candidate() {
   candidate="$(fixture_git rev-parse HEAD)"
 }
 
-release_commit_candidate_valid() {
-  release_candidate release-commit-candidate-valid
+# cli/core's go.mod on main replaces no sibling, so prepare releases main's
+# head itself and no child of it is a release commit, whatever it changes.
+release_commit_no_replace_child() {
+  release_candidate release-commit-no-replace-child
   fixture_worker cli/core
   release_project validate cli/core v0.1.0 "$candidate"
-  expect_ok
+  expect_fail "$candidate is not the release commit prepare builds on its parent .*replaces no sibling" || return 1
+  ! grep -q 'is valid' <<< "$out" || fail "validate passed the child: $out"
 }
-register "release-commit: validate passes a commit on main's head changing only the project's go.sum" release_commit_candidate_valid
+register "release-commit: validate fails a child of main changing only the project's go.sum when main's go.mod replaces no sibling" release_commit_no_replace_child
 
 release_commit_other_file() {
   local file
@@ -1003,6 +1184,161 @@ release_commit_empty() {
   expect_fail 'changes nothing against its parent'
 }
 register "release-commit: validate fails a commit off main that changes nothing" release_commit_empty
+
+# A release commit is a function of its parent: prepare's go.mod and go.sum,
+# under the bot identity, the subject and the parent's commit time. Every one
+# of those markers can be written by hand, so only a commit identical to the
+# one prepare builds on the parent is a release commit. Here the parent is
+# main, whose b requires a v0.2.0, and the tagged child requires a v0.1.0,
+# also tagged on origin, while carrying every marker prepare writes.
+release_commit_forged_finish() {
+  chain_released release-commit-forged-finish proxy
+  fixture_worker b
+  local tag=source/b/v0.1.0 prepared forged tree date
+  local bot='github-actions[bot]' bot_email='41898282+github-actions[bot]@users.noreply.github.com'
+  fixture_tag source/a/v0.1.0
+  fixture_push refs/tags/source/a/v0.1.0
+
+  release_project prepare b v0.1.0 "$main" "$FIXTURE.release-commit"
+  expect_ok || return 1
+  prepared="$(output_value commit)"
+  fixture_git checkout -q -f --detach "$main"
+
+  (
+    cd "$FIXTURE/source/b"
+    go mod edit -dropreplace=go.vipengele.org/a -require=go.vipengele.org/a@v0.1.0
+  )
+  fixture_git add source/b/go.mod
+  tree="$(fixture_git write-tree)"
+  date="$(fixture_git show -s --format=%ct "$main") +0000"
+  forged="$(GIT_COMMITTER_NAME="$bot" GIT_COMMITTER_EMAIL="$bot_email" \
+    GIT_AUTHOR_NAME="$bot" GIT_AUTHOR_EMAIL="$bot_email" \
+    GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" \
+    fixture_git commit-tree -p "$main" -m "chore(release): b v0.1.0" "$tree")"
+  fixture_git checkout -q -f main
+  [[ "$forged" != "$prepared" ]] || fail "the forged commit is the one prepare builds" || return 1
+
+  fixture_git tag -a -m "$tag" "$tag" "$forged"
+  fixture_git push -q origin "refs/tags/$tag"
+  fixture_git tag -d "$tag" > /dev/null
+  release_project finish-check "$tag"
+  expect_fail "$forged" || return 1
+  ! grep -q 'is valid' <<< "$out" || fail "finish-check passed the forged commit: $out"
+}
+register "release-commit: finish-check fails a tag on a child of main that is not the release commit prepare builds" release_commit_forged_finish
+
+# clone_without_tags <name>: a clone of $FIXTURE's origin that fetched no tag,
+# as $FIXTURE. --no-local copies only what the transport sends, so a commit
+# reachable only from a tag is not in it.
+clone_without_tags() {
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git clone -q --no-local --no-tags "$FIXTURE.origin.git" "$WORK/$1"
+  FIXTURE="$WORK/$1"
+}
+
+# A sibling tag counts only on a commit main holds or rebuilds: here
+# source/commons/v0.2.0 is on a child of main that changes commons' source,
+# which no review saw, and cli/core on main requires it.
+release_commit_sibling_tag_off_main() {
+  releasable release-commit-sibling-tag-off-main
+  fixture_notes commons v0.2.0
+  fixture_commit "commons v0.2.0 notes"
+  local off
+  fixture_git checkout -q --detach
+  printf 'package commons\n' > "$FIXTURE/source/commons/unreviewed.go"
+  fixture_commit "unreviewed commons"
+  off="$(fixture_git rev-parse HEAD)"
+  fixture_tag source/commons/v0.2.0
+  fixture_git push -q origin refs/tags/source/commons/v0.2.0
+  fixture_git checkout -q main
+  sed -i 's/commons v0.1.0/commons v0.2.0/' "$FIXTURE/source/cli/core/go.mod"
+  fixture_commit "require commons v0.2.0"
+  fixture_push
+  clone_without_tags release-commit-sibling-tag-off-main-clone
+  fixture_worker cli/core
+  release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail "go\.vipengele\.org/commons v0\.2\.0 is the tag source/commons/v0\.2\.0 on origin at $off, which is not a release of commons: .*it changes source/commons/unreviewed\.go" || return 1
+  ! grep -q 'is valid' <<< "$out" || fail "validate passed: $out"
+}
+register "release-commit: validate fails a dependent requiring a sibling tag on a commit off main that is not a release commit" release_commit_sibling_tag_off_main
+
+# A sibling tag on a commit main holds still needs the sibling's notes for that
+# version there: source/commons/v0.2.0 is on main's head, which carries no
+# notes of commons v0.2.0, so that version never went through release approval.
+release_commit_sibling_tag_without_notes() {
+  releasable release-commit-sibling-tag-without-notes
+  local tagged
+  printf 'package commons\n' > "$FIXTURE/source/commons/extra.go"
+  fixture_commit "commons without notes"
+  tagged="$(fixture_git rev-parse HEAD)"
+  fixture_tag source/commons/v0.2.0
+  fixture_git push -q origin refs/tags/source/commons/v0.2.0
+  sed -i 's/commons v0.1.0/commons v0.2.0/' "$FIXTURE/source/cli/core/go.mod"
+  fixture_commit "require commons v0.2.0"
+  fixture_push
+  clone_without_tags release-commit-sibling-tag-without-notes-clone
+  fixture_worker cli/core
+  release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail "go\.vipengele\.org/commons v0\.2\.0 is the tag source/commons/v0\.2\.0 on origin at $tagged, which is not a release of commons: .*docs/release-notes/commons/v0\.2\.0\.md is missing at the commit, so commons v0\.2\.0 was never released through its notes" || return 1
+  ! grep -q 'is valid' <<< "$out" || fail "validate passed: $out"
+}
+register "release-commit: validate fails a dependent requiring a sibling tag on a commit without the sibling's notes for that version" release_commit_sibling_tag_without_notes
+
+# A file name is text the repository controls: here the commit off main that
+# source/commons/v0.2.0 points at adds a file whose name breaks the line and
+# continues as a workflow command. In GitHub Actions the name reaches the
+# runner inside one error annotation, never as a line of its own.
+release_commit_sibling_tag_file_name_no_command() {
+  releasable release-commit-sibling-tag-file-name
+  fixture_notes commons v0.2.0
+  fixture_commit "commons v0.2.0 notes"
+  local off name shown line
+  name=$'source/commons/x\n::warning::x'
+  fixture_git checkout -q --detach
+  printf 'package commons\n' > "$FIXTURE/$name"
+  fixture_commit "unreviewed commons"
+  off="$(fixture_git rev-parse HEAD)"
+  fixture_tag source/commons/v0.2.0
+  fixture_git push -q origin refs/tags/source/commons/v0.2.0
+  fixture_git checkout -q main
+  sed -i 's/commons v0.1.0/commons v0.2.0/' "$FIXTURE/source/cli/core/go.mod"
+  fixture_commit "require commons v0.2.0"
+  fixture_push
+  clone_without_tags release-commit-sibling-tag-file-name-clone
+  fixture_worker cli/core
+  GITHUB_ACTIONS=true release_project validate cli/core v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_fail "^::error::source/cli/core/go\.mod: go\.vipengele\.org/commons v0\.2\.0 is the tag source/commons/v0\.2\.0 on origin at $off, which is not a release of commons" || return 1
+  printf -v shown '%q' "$name"
+  grep -qF "it changes $shown;" <<< "$err" || fail "the error does not name $shown: $err" || return 1
+  while IFS= read -r line; do
+    [[ "$line" != '::warning::'* ]] || fail "a stderr line is a workflow command: $line" || return 1
+  done <<< "$err"
+}
+register "release-commit: a sibling release commit's file name reaches the runner as no workflow command" release_commit_sibling_tag_file_name_no_command
+
+# source/b/v0.1.0 is on b's release commit, which is on no branch, and c on
+# main requires it.
+release_commit_sibling_tag_release_commit() {
+  chain_released release-commit-sibling-tag-release-commit proxy
+  local commit
+  release_project prepare b v0.1.0 "$main" "$FIXTURE.release-commit"
+  expect_ok || return 1
+  commit="$(output_value commit)"
+  fixture_git tag -a -m source/b/v0.1.0 source/b/v0.1.0 "$commit"
+  fixture_git push -q origin refs/tags/source/b/v0.1.0
+  fixture_git checkout -q -f main
+  mkdir -p "$FIXTURE/source/c"
+  printf 'module go.vipengele.org/c\n\ngo 1.25.0\n\nrequire go.vipengele.org/b v0.1.0\n' > "$FIXTURE/source/c/go.mod"
+  fixture_notes c v0.1.0
+  fixture_commit "c"
+  fixture_push
+  clone_without_tags release-commit-sibling-tag-release-commit-clone
+  ! git -C "$FIXTURE" cat-file -e "$commit^{commit}" 2> /dev/null || fail "the clone holds $commit before validate" || return 1
+  fixture_worker c
+  release_project validate c v0.1.0 "$(fixture_git rev-parse HEAD)"
+  expect_ok || return 1
+  grep -q 'source/c/v0.1.0 at .* is valid' <<< "$out" || fail "no success line: $out"
+}
+register "release-commit: validate passes a dependent requiring a sibling tag on the sibling's release commit" release_commit_sibling_tag_release_commit
 
 # resolve <mode> <project> <version> <sha> <tag>: run release-project.sh
 # resolve with those inputs, from an empty directory that is no repository.
@@ -1277,6 +1613,89 @@ verify_module_path() {
   expect_rejected 'module path is go.vipengele.org/common, expected go.vipengele.org/commons'
 }
 register "verify-sibling-deps: a module path off the vanity map fails" verify_module_path
+
+# major_fixture <name> <module> [version...]: commons declares the module
+# go.vipengele.org/<module>, is tagged v1.0.0 on origin and has the notes of
+# each given version untagged.
+major_fixture() {
+  local name="$1" module="$2" version
+  shift 2
+  fixture_repo "$name"
+  fixture_origin
+  mkdir -p "$FIXTURE/source/commons"
+  printf 'module go.vipengele.org/%s\n\ngo 1.25.0\n' "$module" > "$FIXTURE/source/commons/go.mod"
+  fixture_notes commons v1.0.0
+  fixture_commit "commons v1.0.0"
+  fixture_tag source/commons/v1.0.0
+  for version in "$@"; do
+    fixture_notes commons "$version"
+  done
+  fixture_commit "commons notes"
+  fixture_push --tags
+}
+
+verify_major_suffix_with_notes() {
+  major_fixture verify-major-suffix-with-notes commons/v2 v2.0.0
+  verify_deps
+  expect_verified
+}
+register "verify-sibling-deps: a module path ending in /vN passes when the highest release notes are at vN" verify_major_suffix_with_notes
+
+verify_major_suffix_without_notes() {
+  major_fixture verify-major-suffix-without-notes commons/v2
+  verify_deps
+  expect_rejected 'module path is go.vipengele.org/commons/v2, expected go.vipengele.org/commons;'
+}
+register "verify-sibling-deps: a module path ending in /vN fails when no release notes are at vN" verify_major_suffix_without_notes
+
+verify_major_unsuffixed_with_notes() {
+  major_fixture verify-major-unsuffixed-with-notes commons v2.0.0
+  verify_deps
+  expect_rejected 'module path is go.vipengele.org/commons, expected go.vipengele.org/commons/v2;'
+}
+register "verify-sibling-deps: a module path without /vN fails when the highest release notes are at v2 or above" verify_major_unsuffixed_with_notes
+
+verify_major_draft_notes() {
+  major_fixture verify-major-draft-notes commons v2.draft
+  verify_deps
+  expect_verified || return 1
+  ! grep -q 'commons is in strict mode' <<< "$out" || fail "a draft put commons in strict mode: $out"
+}
+register "verify-sibling-deps: a notes file not named for a release version sets no major version and no strict mode" verify_major_draft_notes
+
+verify_major_linked_notes() {
+  major_fixture verify-major-linked-notes commons
+  mkdir -p "$FIXTURE/notes"
+  printf 'commons v2.0.0\n' > "$FIXTURE/notes/v2.0.0.md"
+  ln -s ../../../notes/v2.0.0.md "$FIXTURE/docs/release-notes/commons/v2.0.0.md"
+  fixture_commit "commons v2.0.0 notes, linked"
+  fixture_push
+  verify_deps
+  expect_rejected 'module path is go.vipengele.org/commons, expected go.vipengele.org/commons/v2;'
+}
+register "verify-sibling-deps: release notes linked into the notes directory count as the release planner counts them" verify_major_linked_notes
+
+verify_major_sibling() {
+  major_fixture verify-major-sibling commons/v2 v2.0.0
+  mkdir -p "$FIXTURE/source/cli/core"
+  printf 'module go.vipengele.org/cli/core\n\ngo 1.25.0\n\nrequire go.vipengele.org/commons/v2 v2.0.0\n\nreplace go.vipengele.org/commons/v2 => ../../commons\n' \
+    > "$FIXTURE/source/cli/core/go.mod"
+  fixture_notes cli/core v0.1.0
+  fixture_commit "cli/core"
+  fixture_push
+  verify_deps
+  expect_verified || return 1
+  grep -q 'cli/core is in strict mode' <<< "$out" || fail "no strict-mode notice: $out" || return 1
+
+  fixture_tag source/commons/v2.0.0
+  printf 'module go.vipengele.org/cli/core\n\ngo 1.25.0\n\nrequire go.vipengele.org/commons/v2 v2.0.0\n' \
+    > "$FIXTURE/source/cli/core/go.mod"
+  fixture_commit "cli/core requires commons/v2 v2.0.0"
+  fixture_push --tags
+  verify_deps
+  expect_verified
+}
+register "verify-sibling-deps: a sibling's /vN module path is replaced by and tagged under its project directory" verify_major_sibling
 
 verify_nested_module() {
   chain_fixture verify-nested-module v0.1.0 ''

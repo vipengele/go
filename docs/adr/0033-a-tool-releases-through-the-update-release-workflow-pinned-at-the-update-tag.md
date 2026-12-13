@@ -95,7 +95,7 @@ permissions at startup, and the `build` job still runs under `contents: read`.
 - **The signing key is the one long-lived credential**, because the minisign scheme requires one
   (ADR-0024). Its exposure is limited to the `build` job, which runs under `contents: read`.
 - **The self-test is not a merge gate.** Only `ci-gate` is required (`ci-orchestration.yml`); the
-  self-test is path-filtered like `ci-tools.yml`, so a pull request that does not touch its paths
+  self-test is path-filtered, so a pull request that does not touch its paths
   does not run it.
 - **`publish` first runs on the first real release.** The self-test never reaches it; its idempotence
   guard makes a re-run safe.

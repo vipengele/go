@@ -15,7 +15,7 @@
 # this file stops tracking gt, which is why sync removes the ones that merely
 # restate it. Run 'gt repo config' to see the resolved spec, defaults included.
 
-gt_version: 3.0.0
+gt_version: 3.1.4
 dependabot:
   - ecosystem: github-actions
     directory: /
@@ -41,17 +41,6 @@ dependabot:
     directory: /source/jsonschema
   - ecosystem: gomod
     directory: /source/examples/greet
-  - ecosystem: npm
-    directory: /tools/vanity-worker
-    groups:
-      - name: vitest
-        patterns:
-          - vitest
-          - '@vitest/*'
-        note: |-
-          @vitest/* packages declare an exact peer dependency on the vitest
-          release of the same version, so npm ci refuses an update that moves
-          one of them without the others.
 pipeline:
   ci:
     stages:

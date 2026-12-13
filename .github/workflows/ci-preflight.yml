@@ -37,6 +37,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Every directive names one release (agentic/rules/
+      # go-directive-names-a-patched-release.md). Checked on every change,
+      # whichever projects it touches: a go.work-only change selects none.
+      # The check reads and writes directives through `go mod edit`.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: false
+
+      - name: Check every go directive names the same release
+        run: |
+          .github/scripts/set-go-version_test.sh
+          .github/scripts/set-go-version.sh --check
+
       - name: Find the projects this change affects
         id: projects
         uses: ./.github/actions/changed-projects

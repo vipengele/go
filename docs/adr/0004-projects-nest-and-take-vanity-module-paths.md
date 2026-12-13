@@ -1,5 +1,11 @@
 # Projects nest under `source/` and take vanity module paths
 
+Status: partly superseded by ADR-0047 (`0047-go-vipengele-org-is-served-by-go-vanity.md`), which
+moves `go.vipengele.org` to vipengele/go-vanity. Superseded: the paragraphs of "How
+`go.vipengele.org/...` resolves" on the Worker and on `tools/`, the `tools/` exception to
+`all-code-lives-under-source`, the premise of the rejected option "The Worker under `source/`", and
+the consequence "A new project needs a Worker deploy before its first tag". The rest stands.
+
 A project's module path is a vanity path on the host `go.vipengele.org`, built from its directory
 under `source/`:
 
@@ -10,6 +16,12 @@ go.vipengele.org/<path>
 `<path>` is the project's directory relative to `source/`. `source/cli/core` is the module
 `go.vipengele.org/cli/core`, and its packages are imported as `go.vipengele.org/cli/core/<package>`.
 `source/` organises the repository; it is not part of the namespace a consumer reads.
+
+At a major version N of 2 or above the module path carries Go's major-version suffix,
+`go.vipengele.org/<path>/vN`, and the tag stays `source/<path>/vN.x.y`. The major version is that of
+the highest release notes under `docs/release-notes/<path>/`, so the `module` line changes in the
+pull request that adds the first `vN` notes. The vanity host needs no entry of its own for the
+suffixed path: `go.vipengele.org/<path>` is its `go-import` prefix.
 
 Projects may nest. A directory under `source/` is either a project, holding a `go.mod`, or a
 grouping directory, holding projects and no `go.mod`. A project directory contains no other
@@ -169,7 +181,8 @@ stand as written for this decision.
   `https://pkg.go.dev/go.vipengele.org/<dir>@<version>` does.
 - **A module path does not equal its directory.** The rule "a module path matches its directory"
   becomes "a module path matches the vanity map": the `module` line of `source/<path>/go.mod` is
-  `go.vipengele.org/<path>`, which is what the Worker serves and what `verify-sibling-deps` checks.
+  `go.vipengele.org/<path>`, or `go.vipengele.org/<path>/vN` at a major version N of 2 or above,
+  which is what the Worker serves and what `verify-sibling-deps` and the release validation check.
 - **A renamed or moved project starts a new version history.** Its module path, its tag prefix and
   the Worker's entry change together, and tags under the old directory stay where they are.
 - **A new project** needs a `.lydite` component, a `.gt-repo.yaml` `gomod` entry and a

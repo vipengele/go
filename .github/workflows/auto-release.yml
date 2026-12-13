@@ -17,8 +17,13 @@
 # runs after the previous one whatever its result. There are 8 because
 # pending.sh fails a plan deeper than that.
 #
+# A dry run verifies tier 1 only. A dependent project's `verify` needs the tag
+# of the sibling version it requires, and a dry run tags nothing, so tiers 2 to
+# 8 are skipped: their entries are not verified, and a passing dry run says
+# nothing about them.
+#
 # Releases are calls to the reusable release.yml, not workflows triggered by a
-# tag: a tag pushed with GITHUB_TOKEN starts no workflow (ADR-0016), so nothing
+# tag: a tag pushed with GITHUB_TOKEN starts no workflow (ADR-0037), so nothing
 # downstream of a tag this workflow pushes would ever run. The permission seam
 # lives in release.yml: its `verify` job runs project code with a read-only
 # token, and only its `tag` and `announce` jobs, which run none, can write.
@@ -30,7 +35,10 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Run each release's verify alone, writing nothing.
+        description: >-
+          Run each release's verify alone, writing nothing. Only tier 1 is
+          verified: later tiers require sibling tags a dry run never creates,
+          so they are skipped and not verified.
         type: boolean
         required: false
         default: false
@@ -41,9 +49,11 @@ permissions:
 # One sweep at a time, and never cancel one in flight: a cancelled release can
 # leave a version tagged but unannounced. A run that is queued and then
 # replaced by a newer push is never missed, because the newer run sweeps
-# everything the older one would have.
+# everything the older one would have. A dry run writes nothing, so it has a
+# group of its own: in the shared group it could replace a queued publishing
+# sweep and leave merged notes unreleased.
 concurrency:
-  group: auto-release
+  group: auto-release${{ inputs.dry_run && '-dry-run' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -87,7 +97,7 @@ jobs:
 
       # pending.sh reads each project's sibling requires with `go mod edit`;
       # go.work names the version local development uses.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: false
@@ -133,12 +143,13 @@ jobs:
           set -euo pipefail
           {
             echo "## Release plan"
-            if [[ "$DRY_RUN" == true ]]; then echo; echo "Dry run: each release runs verify alone."; fi
+            if [[ "$DRY_RUN" == true ]]; then echo; echo "Dry run: each release in tier 1 runs verify alone; later tiers are not verified."; fi
             echo
-            jq -r '
+            jq -r --argjson dry "$DRY_RUN" '
               if (.tiers | length) == 0 then "No project is pending."
               else .tiers | to_entries[]
                 | "- tier \(.key + 1): \(.value | map("`source/\(.project)/\(.version)`") | join(", "))"
+                  + (if $dry and .key > 0 then " (not verified in a dry run: requires an untagged sibling)" else "" end)
               end' "${RUNNER_TEMP}/plan.json"
             echo
             jq -r '
@@ -151,7 +162,8 @@ jobs:
   # is skipped when it has nothing to release. No list of projects to skip is
   # kept: a dependent of a project that failed fails its own validation,
   # because the sibling's tag it requires does not exist. A matrix entry that
-  # fails stops nothing else in its tier.
+  # fails stops nothing else in its tier. Tiers 2 to 8 are skipped in a dry run,
+  # which creates no sibling tag for them to require.
   #
   # The calling job grants `contents: write` so that release.yml's `tag` and
   # `announce` jobs can hold it; its `verify` job narrows it to read.
@@ -175,7 +187,7 @@ jobs:
 
   tier-2:
     needs: [plan, tier-1]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-2 != '[]' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-2 != '[]' && !inputs.dry_run }}
     permissions:
       contents: write
     strategy:
@@ -192,7 +204,7 @@ jobs:
 
   tier-3:
     needs: [plan, tier-2]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-3 != '[]' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-3 != '[]' && !inputs.dry_run }}
     permissions:
       contents: write
     strategy:
@@ -209,7 +221,7 @@ jobs:
 
   tier-4:
     needs: [plan, tier-3]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-4 != '[]' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-4 != '[]' && !inputs.dry_run }}
     permissions:
       contents: write
     strategy:
@@ -226,7 +238,7 @@ jobs:
 
   tier-5:
     needs: [plan, tier-4]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-5 != '[]' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-5 != '[]' && !inputs.dry_run }}
     permissions:
       contents: write
     strategy:
@@ -243,7 +255,7 @@ jobs:
 
   tier-6:
     needs: [plan, tier-5]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-6 != '[]' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-6 != '[]' && !inputs.dry_run }}
     permissions:
       contents: write
     strategy:
@@ -260,7 +272,7 @@ jobs:
 
   tier-7:
     needs: [plan, tier-6]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-7 != '[]' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-7 != '[]' && !inputs.dry_run }}
     permissions:
       contents: write
     strategy:
@@ -277,7 +289,7 @@ jobs:
 
   tier-8:
     needs: [plan, tier-7]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-8 != '[]' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tier-8 != '[]' && !inputs.dry_run }}
     permissions:
       contents: write
     strategy:
@@ -331,9 +343,9 @@ jobs:
           set -euo pipefail
           {
             echo "## auto-release"
-            if [[ "$DRY_RUN" == true ]]; then echo; echo "Dry run: each release ran verify alone."; fi
+            if [[ "$DRY_RUN" == true ]]; then echo; echo "Dry run: each release in tier 1 ran verify alone; later tiers were skipped and are not verified."; fi
             echo
-            jq -r '
+            jq -r --argjson dry "$DRY_RUN" '
               def entries: if . == null or . == "" then [] else fromjson end;
               "plan: \(.plan.result)",
               (range(1; 9) as $i | "tier-\($i)" as $job
@@ -341,6 +353,7 @@ jobs:
                 | "\($job): \(.[$job].result)"
                   + (if ($entries | length) > 0
                      then " — " + ($entries | map("`source/\(.project)/\(.version)`") | join(", "))
+                       + (if $dry and $i > 1 then " (not verified in a dry run)" else "" end)
                      else "" end)),
               ((.plan.outputs.unannounced | entries) as $entries
                 | "finish: \(.finish.result)"

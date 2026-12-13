@@ -1,6 +1,6 @@
 module go.vipengele.org/daemon
 
-go 1.27.4
+go 1.27.5
 
 require (
 	go.vipengele.org/cli/spec v0.2.0
@@ -8,7 +8,7 @@ require (
 	go.vipengele.org/commons v0.2.0
 	go.vipengele.org/filelock v0.1.0
 	go.vipengele.org/update v0.2.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
 
 require (

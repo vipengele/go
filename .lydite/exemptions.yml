@@ -40,5 +40,4 @@ exemptions:
       - source/resilience/go.sum
       - source/update/go.mod
       - source/update/go.sum
-      - tools/vanity-worker/package-lock.json
     versions: patch-and-minor

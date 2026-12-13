@@ -34,15 +34,16 @@ _Avoid_: library (ambiguous between package and project)
 The module path `go.vipengele.org/<path>` of a project, where `<path>` is its directory relative
 to `source/` (`go.vipengele.org/cli/core` for `source/cli/core`). It differs from the repository
 path, `github.com/vipengele/go/source/<path>`, which is where the code lives and which no
-consumer writes. The Worker in the **Tools directory** serves it (ADR-0004).
+consumer writes. `go.vipengele.org` serves it from the **Vanity registry** (ADR-0004, ADR-0047).
 _Avoid_: import path (also names a package's path inside the module), repository path, short path
 
-**Module list**:
-The JSON array of project paths relative to `source/`, one for every `source/**/go.mod` on `main`,
-published to R2 as the object `modules.json` by the `publish-vanity-modules` workflow
-(ADR-0016). It is data, separate from the Worker's code: a project added, moved or removed changes
-it without a Worker tag.
-_Avoid_: project index, manifest, registry
+**Vanity registry**:
+`configuration/registry.yaml` in the separate repository vipengele/go-vanity: the hand-edited list
+of hosts and their module entries that `go.vipengele.org` serves. Each project has an entry under
+`go.vipengele.org` keyed by its path relative to `source/`, naming this repository and
+`source/<path>`. A new project's entry is added after its `go.mod` merges to `main`, and merging it
+deploys the change; a project without one does not resolve and cannot be released (ADR-0047).
+_Avoid_: module list, manifest
 
 **Release**:
 One project at one version, identified by its tag. The tag is the publication: the module proxy
@@ -80,12 +81,6 @@ notes to its tag it may keep the `replace` and require the sibling at the siblin
 tagged version; the **Release commit** drops it, so no tagged `go.mod` carries one (ADR-0006,
 ADR-0038).
 _Avoid_: local dependency
-
-**Tools directory**:
-`tools/` at the repo root: the repository's own tooling that is not part of the framework, such as
-the Worker in `tools/vanity-worker` that serves the **Vanity path**s. It has no `go.mod`, is not a
-project and is not released by tag; CI deploys it (ADR-0004).
-_Avoid_: scripts, utilities
 
 ## Library vocabulary
 

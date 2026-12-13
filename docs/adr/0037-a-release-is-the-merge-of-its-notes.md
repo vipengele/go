@@ -7,6 +7,8 @@ and amends the release pull request and `tag` job paragraphs of
 permission seam of `0033-a-tool-releases-through-the-update-release-workflow-pinned-at-the-update-tag.md`
 as the ground for how the release jobs hold their tokens. The rule that a dependency chain needs one
 pull request per tier is replaced by `0038-a-dependent-is-released-from-a-release-commit.md`.
+Since ADR-0047 (`0047-go-vipengele-org-is-served-by-go-vanity.md`), the wait below for the module
+list of ADR-0016 is a wait for the go-vanity deploy of the project's registry entry.
 
 A project is released when a pull request that adds `docs/release-notes/<path>/vX.Y.Z.md` merges to
 `main`. The workflow `auto-release.yml` then tags the project and releases it. The tag form stays
@@ -21,8 +23,9 @@ creates the tag: the workflow, from the merge commit, and no person.
 - **Tags are unsigned annotated tags** made with `GITHUB_TOKEN` as `github-actions[bot]`. The tag
   message carries the URL of the run that made it.
 - **`release.yml` has no tag-push trigger.** A tag pushed by hand runs nothing. A tag pushed with
-  `GITHUB_TOKEN` starts no workflow either (ADR-0016), so the release is a reusable workflow that
-  `auto-release.yml` calls, not one a tag triggers. A `workflow_dispatch` with the tag finishes a
+  `GITHUB_TOKEN` starts no workflow either: GitHub triggers no workflow on a push the workflow
+  token makes, and the repository has no App or personal token to push with. So the
+  release is a reusable workflow that `auto-release.yml` calls, not one a tag triggers. A `workflow_dispatch` with the tag finishes a
   partial release.
 - **Every run sweeps.** A run releases every pending project and announces every unannounced one: a
   tag whose commit carries its notes and that has no GitHub Release. A failure rolls nothing back.
@@ -35,7 +38,8 @@ creates the tag: the workflow, from the merge commit, and no person.
   projects is kept. Each matrix entry runs `setup-go` from its own project's `go.mod`.
 - **The permission seam stays.** In `release.yml`, `verify` holds `contents: read`, checks out with
   `persist-credentials: false`, validates and runs the project's tests. `tag` and `announce` hold
-  `contents: write` and run no project code.
+  `contents: write` and run no project code. `announce` publishes only the commit `verify`
+  validated: it fails when the tag no longer points at that commit.
 - **The Worker answers before the tag.** Validation retries
   `https://go.vipengele.org/<path>?go-get=1` for up to 5 minutes. A pull request that adds a project
   together with its notes waits for `publish-vanity-modules.yml` (ADR-0016) instead of tagging a

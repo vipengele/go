@@ -31,12 +31,19 @@ the module tidied against the sibling's new tag. Only the tag is pushed; `main` 
   its `go.mod` and `go.sum` as an artifact.
 - **The commit is deterministic.** The parent is the merge commit `sha`, the tree differs from it in
   `source/<project>/go.mod` and `go.sum` only, the subject is `chore(release): <project> <version>`,
-  and author and committer are `github-actions[bot]` at the commit time of `sha`.
+  and author and committer are `github-actions[bot]` at the commit time of `sha`. `prepare` fails
+  when `go mod tidy` would require a sibling at another version than the dependent's `go.mod`, or
+  add one it does not require, so every rebuild resolves each sibling at the version that `go.mod`
+  pins, whatever newer versions the module proxy holds.
 - **`tag` rebuilds the identical commit.** `tag` (write; runs no project code) takes the artifact,
   builds the commit on `sha` the same way, requires the same commit id as the one `verify` tested,
   creates the annotated tag on it and pushes only the tag.
 - **Validation accepts a release commit.** The commit to release is on `main`, or has a single parent
   on `main` and a diff against that parent that touches only the project's `go.mod` and `go.sum`.
+  Both `validate` and `finish-check` rebuild the release commit on that parent and accept the commit
+  only when it is that rebuild byte for byte, since every marker a release commit carries can be
+  written by hand; a parent whose `go.mod` replaces no sibling has no release commit, and only the
+  parent itself is released.
 - **A chain stopped halfway is repaired forward.** If tier 1 is tagged and the dependent fails, `main`
   still passes repository-wide CI, because the dependent is in strict mode with a `replace` and a
   tagged sibling. The fix is an ordinary pull request, and the next sweep releases what is pending.
