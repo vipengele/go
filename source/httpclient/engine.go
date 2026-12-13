@@ -87,7 +87,7 @@ func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
 	// with trailers, since net/http may still be writing the first hop from that map.
 	clone.Trailer = req.Trailer
 
-	resp, err := e.client.Do(clone)
+	resp, err := e.client.Do(clone) // #nosec G704 -- sending the caller's request to the URL it names is the purpose of an Engine, the last Transport of every chain; the destination is the caller's to choose, and RedirectPolicy refuses a redirect to another host and strips credentials unless the caller allows it
 	if err != nil {
 		// http.Client.Do returns the last response, its body already closed, when CheckRedirect
 		// refuses a redirect. A Transport returns no response with an error.
