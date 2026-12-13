@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -58,6 +59,9 @@ type engineReply struct {
 	// header, when set, is the Header the response carries instead of a Content-Type.
 	header http.Header
 
+	// transferEncoding is the Response.TransferEncoding the response carries.
+	transferEncoding []string
+
 	// request, when set, is the Request the response carries instead of the one received.
 	request func(*http.Request) *http.Request
 
@@ -79,11 +83,12 @@ func (e *engineReply) transport() TransportFunc {
 		}
 
 		return &http.Response{
-			StatusCode:    e.status,
-			Header:        header,
-			Body:          e.body,
-			ContentLength: e.length,
-			Request:       carried,
+			StatusCode:       e.status,
+			Header:           header,
+			Body:             e.body,
+			ContentLength:    e.length,
+			TransferEncoding: e.transferEncoding,
+			Request:          carried,
 		}, nil
 	}
 }
@@ -717,19 +722,20 @@ func TestStatusErrorCarriesFramingThatMatchesTheKeptBody(t *testing.T) {
 	body := strings.Repeat("e", 100<<10)
 
 	cases := []struct {
-		name   string
-		length int64
-		header http.Header
+		name             string
+		length           int64
+		header           http.Header
+		transferEncoding []string
 	}{
-		{"content length", int64(len(body)), http.Header{"Content-Length": {"102400"}}},
-		{"chunked", -1, http.Header{"Transfer-Encoding": {"chunked"}}},
+		{"content length", int64(len(body)), http.Header{"Content-Length": {"102400"}}, nil},
+		{"chunked", -1, http.Header{"Transfer-Encoding": {"chunked"}}, []string{"chunked"}},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			e := &engineReply{status: http.StatusInternalServerError, body: newTrackedBody(body), length: tc.length, header: tc.header.Clone()}
+			e := &engineReply{status: http.StatusInternalServerError, body: newTrackedBody(body), length: tc.length, header: tc.header.Clone(), transferEncoding: slices.Clone(tc.transferEncoding)}
 			c := clientFor(t, e)
 
 			err := c.Get("https://api.example.com/x").Do(context.Background())
@@ -758,6 +764,10 @@ func TestStatusErrorCarriesFramingThatMatchesTheKeptBody(t *testing.T) {
 
 			if !reflect.DeepEqual(e.header, tc.header) {
 				t.Errorf("the original header = %v, want %v", e.header, tc.header)
+			}
+
+			if !slices.Equal(e.transferEncoding, tc.transferEncoding) {
+				t.Errorf("the original TransferEncoding = %q, want %q", e.transferEncoding, tc.transferEncoding)
 			}
 		})
 	}
