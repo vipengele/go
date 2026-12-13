@@ -92,3 +92,6 @@ go mod tidy
   the cap and returns no error.
 - `JSON` decodes one value with a `json.Decoder`, which buffers ahead: bytes after the first value
   are not decoded or checked, and the rest of the body is closed without being drained.
+- The client sets no overall deadline and the default Engine has no timeout: the caller's context
+  bounds the whole exchange, response body reads included, so examples and callers pass a context
+  with a deadline.

@@ -14,7 +14,8 @@ import (
 // json.Unmarshal would accept. The request carries the header Accept: application/json unless the
 // Request or the Client's default headers set Accept. An empty body is an error wrapping io.EOF.
 // Bytes after the first value are not decoded or checked, and the rest of the body is closed
-// without being drained.
+// without being drained. The Client sets no deadline: the deadline of ctx bounds the exchange,
+// the body read included.
 func (r *Request) JSON(ctx context.Context, out any) error {
 	send := r
 	if len(r.header.Values("Accept")) == 0 && len(r.client.header.Values("Accept")) == 0 {
@@ -75,7 +76,9 @@ func (r *Request) Do(ctx context.Context) error {
 // *ResponseTooLargeError before the body is read, except for a response that carries no body (to a
 // HEAD request, or of status 204 or 304), whose Content-Length describes a representation that is
 // not sent. A status of 400 or above is not an error: its
-// response is returned whatever its Content-Length, with the body streaming under the cap.
+// response is returned whatever its Content-Length, with the body streaming under the cap. The
+// Client sets no deadline: the deadline of ctx bounds the exchange, and reads of the returned body
+// too, so a caller reading it passes a context with one.
 func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 	resp, req, err := r.send(ctx)
 	if err != nil {

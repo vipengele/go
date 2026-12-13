@@ -32,6 +32,13 @@
 // above is the caller's to inspect, and its body streams under the response cap. An error from the
 // chain comes back as it is, with nothing read.
 //
+// # Deadlines
+//
+// The client sets no overall deadline, and the default Engine has no timeout: a stalled upstream
+// blocks a terminal, a body read included, until the connection fails. The deadline of the context
+// passed to a terminal bounds the whole exchange, the response body reads included, so a caller that
+// needs bounded latency sets one with context.WithTimeout.
+//
 // # Size caps
 //
 // Every response body the client returns is capped at MaxResponseBytes, 10 MiB by default, and a

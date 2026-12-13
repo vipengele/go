@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	"go.vipengele.org/httpclient"
 )
@@ -23,6 +24,9 @@ func Example() {
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
 	var out struct {
 		Method string `json:"method"`
 		Path   string `json:"path"`
@@ -30,7 +34,7 @@ func Example() {
 
 	err = client.Post("/widgets").
 		BodyJSON(map[string]string{"name": "sprocket"}).
-		JSON(context.Background(), &out)
+		JSON(ctx, &out)
 	if err != nil {
 		fmt.Println(err)
 
