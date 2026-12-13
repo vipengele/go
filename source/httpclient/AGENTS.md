@@ -31,11 +31,18 @@ go mod tidy
   `MaxRedirects` is exceeded when `len(via) > MaxRedirects`. It compares a redirect's host and
   authority with the original request, and its scheme with the previous hop: an https hop to a
   non-https URL is refused unless `AllowInsecureDowngrade`, whether or not `AllowOtherHosts` is
-  set. Hostnames fold case only when both are ASCII. A followed redirect to another authority
-  (hostname plus effective port) has Authorization, Www-Authenticate, Cookie, Cookie2 and Referer
-  deleted from its headers; net/http keeps them for the same hostname on another port and for a
-  subdomain. For a caller's own client, set `CheckRedirect` to the policy's method before
-  `NewClientEngine`.
+  set. Hostnames fold case only when both are ASCII; an IPv6 zone compares exactly. A redirect is
+  to another authority when its URL authority (hostname plus effective port, read as a number) or
+  its HTTP authority (`Request.Host` when set, which net/http leaves empty on an absolute
+  redirect) differs from the original request's. A followed redirect to another authority has
+  Authorization, Proxy-Authorization, Www-Authenticate, Proxy-Authenticate, Cookie, Cookie2 and
+  Referer deleted under every stored key that canonicalises to one of them (net/http copies
+  headers under their stored keys, so `Header.Del` misses a lowercase key); net/http keeps them
+  for the same hostname on another port and for a subdomain. A redirect replaying a body to
+  another authority is refused with a `*RedirectBodyError` unless `AllowOtherHosts`, and a
+  replayed body gets `via[0].Trailer`. Error `Location`s and the Engine's `*url.Error` URL keep
+  scheme, host and path only: no userinfo, query or fragment. For a caller's own client, set
+  `CheckRedirect` to the policy's method before `NewClientEngine`.
 - `Chain` places Filters by `Order`, the lower outermost (the `Order*` bands in `filter.go`). Two
   Filters on one order are refused with a `*DuplicateOrderError` unless each is an `OrderSharer`
   reporting true. A Filter added under an existing name replaces it. Nil Filters and empty names

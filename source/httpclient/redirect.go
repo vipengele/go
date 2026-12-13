@@ -2,8 +2,11 @@ package httpclient
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -13,15 +16,17 @@ import (
 const defaultMaxRedirects = 10
 
 // A RedirectPolicy decides which redirects an Engine follows. Its zero value follows up to 10
-// redirects to the host of the original request, refuses a redirect to any other host, and
-// refuses a redirect from an https hop to a URL that is not https.
+// redirects to the host of the original request, refuses a redirect to any other host, refuses a
+// redirect from an https hop to a URL that is not https, and refuses a redirect that replays the
+// request body to another authority.
 //
 // A host is the hostname of the request's URL; the scheme and the port are not part of it, so a
 // redirect from http://example.com to https://example.com:8443 stays on the same host. Two
 // hostnames that are both ASCII are compared without regard to case. A hostname holding any
 // non-ASCII byte matches only an identical one, so two Unicode spellings that fold to the same
-// letters, such as σ and ς, are different hosts. The host of each redirect is compared with the
-// original request, not with the previous hop.
+// letters, such as σ and ς, are different hosts. The zone of an IPv6 address, after its '%', is
+// compared exactly: fe80::1%eth0 and fe80::1%ETH0 are different hosts. The host of each redirect
+// is compared with the original request, not with the previous hop.
 //
 // A redirect from an https hop to a URL that is not https is refused: what the request carries,
 // headers and a replayed body included, would go out in cleartext. The scheme of each redirect is
@@ -29,22 +34,36 @@ const defaultMaxRedirects = 10
 // second redirect. An upgrade from http to https is followed. The downgrade check applies whether
 // or not AllowOtherHosts is set.
 //
-// A followed redirect whose authority differs from that of the original request loses the
-// Authorization, Www-Authenticate, Cookie, Cookie2 and Referer headers. The authority is the
-// hostname, compared as a host is, and the port, an absent port standing for the scheme's
-// default (80 for http, 443 for https). Another port on the same hostname, a subdomain, and an
-// upgrade from http://example.com to https://example.com are each another authority; only the
-// same hostname on the same effective port keeps those headers. This applies whether or not
-// AllowOtherHosts is set. Every other header, a custom API-key header included, is forwarded on
-// every followed redirect. Cookies an *http.Client's Jar adds follow their own scope.
+// The authority of a request is the hostname of its URL, compared as a host is, and its port, read
+// as a number, an absent port standing for the scheme's default (80 for http, 443 for https):
+// https://example.com and https://example.com:0443 are one authority. A request whose Host field
+// is set is sent to a second authority, its HTTP authority, which is that Host; otherwise its HTTP
+// authority is that of its URL. net/http leaves Host empty on a redirect to an absolute URL, so a
+// request sent to a gateway with Host naming a tenant and redirected to the gateway's own URL
+// reaches another HTTP authority. A redirect is to another authority when its URL authority or its
+// HTTP authority differs from that of the original request.
+//
+// A followed redirect to another authority loses the Authorization, Proxy-Authorization,
+// Www-Authenticate, Proxy-Authenticate, Cookie, Cookie2 and Referer headers, under any spelling
+// of their names. Another port on the same hostname, a subdomain, and an upgrade from
+// http://example.com to https://example.com are each another authority; only the same hostname
+// on the same effective port, with the same HTTP authority, keeps those headers. This applies
+// whether or not AllowOtherHosts is set. Every other header, a custom API-key header included, is
+// forwarded on every followed redirect. Cookies an *http.Client's Jar adds follow their own scope.
+//
+// A redirect that replays the request body, a 307 or 308 of a request with GetBody, to another
+// authority is refused with a *RedirectBodyError unless AllowOtherHosts is set. A redirect that
+// sends no body is not affected. A replayed body declared with trailers keeps them: the redirect
+// carries the Trailer of the original request.
 //
 // NewEngine applies a RedirectPolicy itself. For a caller's own *http.Client, set the client's
 // CheckRedirect to the policy's CheckRedirect method before passing it to NewClientEngine.
 type RedirectPolicy struct {
-	// AllowOtherHosts lets a redirect reach a host other than that of the original request. Such a
-	// redirect is to another authority, so it loses the Authorization, Www-Authenticate, Cookie,
-	// Cookie2 and Referer headers; every other header the request carries is forwarded to the
-	// other host.
+	// AllowOtherHosts lets a redirect reach a host other than that of the original request, and
+	// lets a redirect replay the request body to another authority. Such a redirect is to another
+	// authority, so it loses the Authorization, Proxy-Authorization, Www-Authenticate,
+	// Proxy-Authenticate, Cookie, Cookie2 and Referer headers; every other header the request
+	// carries, and the body it replays, is forwarded to the other authority.
 	AllowOtherHosts bool
 
 	// AllowInsecureDowngrade lets a redirect take an https hop to a URL that is not https,
@@ -62,9 +81,11 @@ type RedirectPolicy struct {
 //
 // It returns an error naming the limit when via already holds the original request and
 // MaxRedirects redirects, then a *RedirectSchemeError for a downgrade from https the policy does
-// not allow, then a *RedirectHostError for a redirect to another host the policy does not allow.
+// not allow, then a *RedirectHostError for a redirect to another host the policy does not allow,
+// then a *RedirectBodyError for a body replayed to another authority the policy does not allow.
 // When it allows a redirect to another authority than via[0]'s, it deletes the credential headers
-// from req.Header.
+// from req.Header. When it allows a redirect that replays a body and req has no Trailer, it sets
+// req.Trailer to via[0].Trailer.
 func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) error {
 	limit := p.MaxRedirects
 	if limit <= 0 {
@@ -83,43 +104,83 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 
 	if !p.AllowInsecureDowngrade && strings.EqualFold(previous.Scheme, "https") &&
 		!strings.EqualFold(req.URL.Scheme, "https") {
-		return &RedirectSchemeError{From: previous.Scheme, To: req.URL.Scheme, Location: req.URL.Redacted()}
+		return &RedirectSchemeError{From: previous.Scheme, To: req.URL.Scheme, Location: redirectLocation(req.URL)}
 	}
 
-	original := via[0].URL
+	original := via[0]
 
 	if !p.AllowOtherHosts {
-		from := original.Hostname()
+		from := original.URL.Hostname()
 		to := req.URL.Hostname()
 
 		if !sameHost(from, to) {
-			return &RedirectHostError{From: from, To: to, Location: req.URL.Redacted()}
+			return &RedirectHostError{From: from, To: to, Location: redirectLocation(req.URL)}
 		}
 	}
 
-	if !sameAuthority(original, req.URL) {
-		for _, name := range credentialHeaders() {
-			req.Header.Del(name)
-		}
+	crosses := !sameRequestAuthority(original, req)
+	replays := req.Body != nil && req.Body != http.NoBody
+
+	if replays && crosses && !p.AllowOtherHosts {
+		from, to := differingAuthorities(original, req)
+
+		return &RedirectBodyError{From: from, To: to, Location: redirectLocation(req.URL)}
+	}
+
+	if crosses {
+		deleteCredentialHeaders(req.Header)
+	}
+
+	// net/http gives a redirect that replays the body a fresh request with no Trailer, so a
+	// chunked body declared with trailers would otherwise be sent without them.
+	if replays && req.Trailer == nil {
+		req.Trailer = original.Trailer
 	}
 
 	return nil
 }
 
-// credentialHeaders returns the headers a redirect to another authority loses.
+// credentialHeaders returns the canonical names of the headers a redirect to another authority
+// loses.
 func credentialHeaders() []string {
-	return []string{"Authorization", "Www-Authenticate", "Cookie", "Cookie2", "Referer"}
+	return []string{
+		"Authorization", "Proxy-Authorization", "Www-Authenticate", "Proxy-Authenticate",
+		"Cookie", "Cookie2", "Referer",
+	}
 }
 
-// sameHost reports whether the hostnames a and b name one host: without regard to case when both
-// are ASCII, and only when identical when either holds a non-ASCII byte. Unicode case folding
-// would match distinct hostnames, such as those spelled with σ and ς, that resolve apart.
+// deleteCredentialHeaders deletes from h every key whose canonical form is a credential header.
+// net/http copies the original request's headers to a redirect under their stored keys, so a key
+// such as "authorization" set directly in the map survives h.Del, which removes only the canonical
+// key.
+func deleteCredentialHeaders(h http.Header) {
+	credentials := credentialHeaders()
+
+	for key := range h {
+		if slices.Contains(credentials, http.CanonicalHeaderKey(key)) {
+			delete(h, key)
+		}
+	}
+}
+
+// sameHost reports whether the hostnames a and b name one host. The address before any '%'
+// compares without regard to case when both are ASCII, and only when identical when either holds
+// a non-ASCII byte: Unicode case folding would match distinct hostnames, such as those spelled
+// with σ and ς, that resolve apart. The IPv6 zone after the '%' compares exactly, since an
+// interface name is case-sensitive.
 func sameHost(a, b string) bool {
-	if isASCII(a) && isASCII(b) {
-		return strings.EqualFold(a, b)
+	addressA, zoneA, zonedA := strings.Cut(a, "%")
+	addressB, zoneB, zonedB := strings.Cut(b, "%")
+
+	if zonedA != zonedB || zoneA != zoneB {
+		return false
 	}
 
-	return a == b
+	if isASCII(addressA) && isASCII(addressB) {
+		return strings.EqualFold(addressA, addressB)
+	}
+
+	return addressA == addressB
 }
 
 // isASCII reports whether s holds only bytes below 0x80.
@@ -139,10 +200,47 @@ func sameAuthority(a, b *url.URL) bool {
 	return sameHost(a.Hostname(), b.Hostname()) && effectivePort(a) == effectivePort(b)
 }
 
-// effectivePort returns the port of u, or the default port of its scheme when it names none: 80
-// for http, 443 for https, and empty for any other scheme.
+// sameRequestAuthority reports whether a and b have the same URL authority and the same HTTP
+// authority, as hostAuthority gives it.
+func sameRequestAuthority(a, b *http.Request) bool {
+	return sameAuthority(a.URL, b.URL) && sameAuthority(hostAuthority(a), hostAuthority(b))
+}
+
+// hostAuthority returns the authority r is sent to over HTTP, as a URL of r's scheme: its Host
+// when set, since Host overrides the Host header the URL would give, and otherwise its URL.
+func hostAuthority(r *http.Request) *url.URL {
+	if r.Host == "" {
+		return r.URL
+	}
+
+	return &url.URL{Scheme: r.URL.Scheme, Host: r.Host}
+}
+
+// differingAuthorities returns the host:port authorities of from and to that differ: those of
+// their URLs when the URLs differ in authority, and their HTTP authorities otherwise.
+func differingAuthorities(from, to *http.Request) (string, string) {
+	a, b := from.URL, to.URL
+	if sameAuthority(a, b) {
+		a, b = hostAuthority(from), hostAuthority(to)
+	}
+
+	return authority(a), authority(b)
+}
+
+// authority returns the hostname of u and its effective port, joined as host:port.
+func authority(u *url.URL) string {
+	return net.JoinHostPort(u.Hostname(), effectivePort(u))
+}
+
+// effectivePort returns the port of u as a decimal number without leading zeros, or the default
+// port of its scheme when it names none: 80 for http, 443 for https, and empty for any other
+// scheme. A port that is not a number from 0 to 65535 is returned as written.
 func effectivePort(u *url.URL) string {
 	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err == nil {
+			return strconv.FormatUint(n, 10)
+		}
+
 		return port
 	}
 
@@ -156,6 +254,15 @@ func effectivePort(u *url.URL) string {
 	}
 }
 
+// redirectLocation returns u with its userinfo, query and fragment removed: its scheme, host and
+// path. A query or fragment can carry a credential, such as the signature of a presigned URL, and
+// an error's text reaches logs.
+func redirectLocation(u *url.URL) string {
+	stripped := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
+
+	return stripped.String()
+}
+
 // A RedirectHostError is the refusal of a redirect to a host other than that of the original
 // request, by a RedirectPolicy that does not allow other hosts. An Engine returns it wrapped in a
 // *url.Error, so a caller matches it with errors.As.
@@ -166,7 +273,7 @@ type RedirectHostError struct {
 	// To is the hostname the redirect names.
 	To string
 
-	// Location is the URL the redirect names, with the password of its userinfo redacted.
+	// Location is the URL the redirect names, with its userinfo, query and fragment removed.
 	Location string
 }
 
@@ -185,11 +292,32 @@ type RedirectSchemeError struct {
 	// To is the scheme the redirect names.
 	To string
 
-	// Location is the URL the redirect names, with the password of its userinfo redacted.
+	// Location is the URL the redirect names, with its userinfo, query and fragment removed.
 	Location string
 }
 
 // Error describes the refused redirect.
 func (e *RedirectSchemeError) Error() string {
 	return fmt.Sprintf("httpclient: redirect from scheme %q to scheme %q refused: %s", e.From, e.To, e.Location)
+}
+
+// A RedirectBodyError is the refusal of a redirect that replays the request body, a 307 or 308 of
+// a request with GetBody, to an authority other than that of the original request, by a
+// RedirectPolicy that does not allow other hosts. An Engine returns it wrapped in a *url.Error, so
+// a caller matches it with errors.As.
+type RedirectBodyError struct {
+	// From is the host:port authority of the original request: that of its URL when the URLs
+	// differ in authority, and its HTTP authority, its Host when set, otherwise.
+	From string
+
+	// To is the host:port authority the redirect names, taken as From is.
+	To string
+
+	// Location is the URL the redirect names, with its userinfo, query and fragment removed.
+	Location string
+}
+
+// Error describes the refused redirect.
+func (e *RedirectBodyError) Error() string {
+	return fmt.Sprintf("httpclient: redirect replaying the request body from %q to %q refused: %s", e.From, e.To, e.Location)
 }

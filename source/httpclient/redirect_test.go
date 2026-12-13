@@ -325,6 +325,25 @@ func TestRedirectPolicyCheckRedirect(t *testing.T) {
 			wantErr:     true,
 		},
 		{
+			name:        "IPv6 zones that differ in case are other hosts",
+			req:         request("http://[fe80::1%25ETH0]/next"),
+			via:         []*http.Request{request("http://[fe80::1%25eth0]/")},
+			wantRefusal: true,
+			wantErr:     true,
+		},
+		{
+			name: "IPv6 addresses in another case with an equal zone",
+			req:  request("http://[FE80::1%25eth0]/next"),
+			via:  []*http.Request{request("http://[fe80::1%25eth0]/")},
+		},
+		{
+			name:        "an IPv6 address with a zone and one without are other hosts",
+			req:         request("http://[fe80::1]/next"),
+			via:         []*http.Request{request("http://[fe80::1%25eth0]/")},
+			wantRefusal: true,
+			wantErr:     true,
+		},
+		{
 			name:       "https to http with other hosts allowed",
 			policy:     httpclient.RedirectPolicy{AllowOtherHosts: true},
 			req:        request("http://example.org/"),
@@ -442,7 +461,9 @@ func TestRedirectPolicyStripsCredentialsAcrossAnAuthority(t *testing.T) {
 		}
 
 		req.Header.Set("Authorization", "Bearer secret-token")
+		req.Header.Set("Proxy-Authorization", "Basic cHJveHk6c2VjcmV0")
 		req.Header.Set("Www-Authenticate", "Basic")
+		req.Header.Set("Proxy-Authenticate", "Basic")
 		req.Header.Set("Cookie", "session=secret")
 		req.Header.Set("Cookie2", "legacy=secret")
 		req.Header.Set("Referer", "https://example.com/")
@@ -451,7 +472,10 @@ func TestRedirectPolicyStripsCredentialsAcrossAnAuthority(t *testing.T) {
 		return req
 	}
 
-	credentials := []string{"Authorization", "Www-Authenticate", "Cookie", "Cookie2", "Referer"}
+	credentials := []string{
+		"Authorization", "Proxy-Authorization", "Www-Authenticate", "Proxy-Authenticate",
+		"Cookie", "Cookie2", "Referer",
+	}
 
 	tests := []struct {
 		name      string
@@ -488,6 +512,11 @@ func TestRedirectPolicyStripsCredentialsAcrossAnAuthority(t *testing.T) {
 			name:     "identical authority with the default port and another case",
 			original: "https://example.com/",
 			target:   "HTTPS://EXAMPLE.com:443/next",
+		},
+		{
+			name:     "identical authority with a leading zero in the port",
+			original: "https://example.com/",
+			target:   "https://example.com:0443/next",
 		},
 	}
 
@@ -621,8 +650,12 @@ func TestRedirectRefusalRedactsTheLocationPassword(t *testing.T) {
 				t.Errorf("Error() = %q, want the password redacted", err.Error())
 			}
 
-			if !strings.Contains(err.Error(), "svc:") {
-				t.Errorf("Error() = %q, want the username kept", err.Error())
+			if strings.Contains(err.Error(), "svc") {
+				t.Errorf("Error() = %q, want the userinfo left out", err.Error())
+			}
+
+			if !strings.Contains(err.Error(), "example") || !strings.Contains(err.Error(), "/p") {
+				t.Errorf("Error() = %q, want the host and path kept", err.Error())
 			}
 		})
 	}
@@ -705,5 +738,436 @@ func TestRedirectHostErrorNamesBothHosts(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("Error() = %q, want it to contain %s", err.Error(), want)
 		}
+	}
+}
+
+// newPost returns a POST of body to target, whose GetBody http.NewRequestWithContext sets.
+func newPost(t *testing.T, target, body string) *http.Request {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if req.GetBody == nil {
+		t.Fatal("GetBody = nil, want it set by http.NewRequestWithContext")
+	}
+
+	return req
+}
+
+func TestRedirectPolicyStripsCredentialsUnderAnySpelling(t *testing.T) {
+	t.Parallel()
+
+	original, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com:8080/next", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stored := []string{"authorization", "PROXY-AUTHORIZATION", "cookie", "Authorization"}
+	for _, key := range stored {
+		req.Header[key] = []string{"secret"}
+	}
+
+	req.Header.Set("X-Api-Key", "forwarded")
+
+	if err := (httpclient.RedirectPolicy{}).CheckRedirect(req, []*http.Request{original}); err != nil {
+		t.Fatalf("err = %v, want the redirect followed", err)
+	}
+
+	for _, key := range stored {
+		if got, ok := req.Header[key]; ok {
+			t.Errorf("header key %q = %q, want it deleted", key, got)
+		}
+	}
+
+	if got := req.Header.Get("X-Api-Key"); got != "forwarded" {
+		t.Errorf("X-Api-Key = %q, want it forwarded", got)
+	}
+}
+
+func TestEngineDropsALowercaseAuthorizationOnARedirectToAnotherPort(t *testing.T) {
+	t.Parallel()
+
+	var (
+		reached       atomic.Bool
+		authorization atomic.Value
+	)
+
+	authorization.Store("")
+
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		reached.Store(true)
+		authorization.Store(r.Header.Get("Authorization"))
+	}))
+	t.Cleanup(other.Close)
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/landing", http.StatusFound)
+	}))
+	t.Cleanup(origin.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin.URL+"/start", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Header["authorization"] = []string{"Bearer secret-token"}
+
+	resp, err := httpclient.NewEngine(httpclient.RedirectPolicy{}).RoundTrip(req)
+	if err != nil {
+		t.Fatalf("err = %v, want the redirect to the same hostname followed", err)
+	}
+
+	_ = readBody(t, resp)
+
+	if !reached.Load() {
+		t.Fatal("the redirect did not reach the server on the other port")
+	}
+
+	if got, _ := authorization.Load().(string); got != "" {
+		t.Errorf("server on the other port received Authorization %q", got)
+	}
+}
+
+func TestRedirectPolicyComparesTheHostOverride(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		redirect  string
+		hopHost   string
+		wantStrip bool
+	}{
+		{
+			name:      "absolute redirect to the gateway URL",
+			redirect:  "https://gateway.example/next",
+			wantStrip: true,
+		},
+		{
+			name:     "relative redirect keeping the tenant",
+			redirect: "https://gateway.example/next",
+			hopHost:  "tenant.example",
+		},
+		{
+			name:      "absolute redirect to the tenant's URL",
+			redirect:  "https://TENANT.example:443/next",
+			wantStrip: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			original, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://gateway.example/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			original.Host = "tenant.example"
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, tt.redirect, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			req.Host = tt.hopHost
+			req.Header.Set("Authorization", "Bearer secret-token")
+
+			policy := httpclient.RedirectPolicy{AllowOtherHosts: true}
+			if err := policy.CheckRedirect(req, []*http.Request{original}); err != nil {
+				t.Fatalf("err = %v, want the redirect followed", err)
+			}
+
+			if got := req.Header.Get("Authorization"); (got == "") != tt.wantStrip {
+				t.Errorf("Authorization = %q, want stripped %t", got, tt.wantStrip)
+			}
+		})
+	}
+}
+
+func TestEngineKeepsTrailersOnARedirectThatReplaysTheBody(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/start", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		http.Redirect(w, r, "/echo", http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+
+			return
+		}
+
+		_, _ = io.WriteString(w, string(body)+" "+r.Trailer.Get("X-Checksum"))
+	})
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	req := newPost(t, server.URL+"/start", "payload")
+	req.ContentLength = -1
+	req.Trailer = http.Header{"X-Checksum": []string{"sum"}}
+
+	resp, err := httpclient.NewEngine(httpclient.RedirectPolicy{}).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if body := readBody(t, resp); body != "payload sum" {
+		t.Errorf("body and trailer X-Checksum received = %q, want %q", body, "payload sum")
+	}
+}
+
+func TestEngineRefusesABodyReplayedToAnotherPort(t *testing.T) {
+	t.Parallel()
+
+	type received struct {
+		body          string
+		authorization string
+	}
+
+	newServers := func(t *testing.T, status int) (string, *atomic.Pointer[received]) {
+		t.Helper()
+
+		var got atomic.Pointer[received]
+
+		target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			got.Store(&received{body: string(body), authorization: r.Header.Get("Authorization")})
+		}))
+		t.Cleanup(target.Close)
+
+		origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			http.Redirect(w, r, target.URL+"/landing", status)
+		}))
+		t.Cleanup(origin.Close)
+
+		return origin.URL + "/start", &got
+	}
+
+	t.Run("refused by default", func(t *testing.T) {
+		t.Parallel()
+
+		start, got := newServers(t, http.StatusTemporaryRedirect)
+
+		resp, err := httpclient.NewEngine(httpclient.RedirectPolicy{}).RoundTrip(newPost(t, start, "payload-body"))
+		if resp != nil {
+			_ = resp.Body.Close()
+
+			t.Error("a response came back with the refusal")
+		}
+
+		var refused *httpclient.RedirectBodyError
+		if !errors.As(err, &refused) {
+			t.Fatalf("err = %v, want a *RedirectBodyError", err)
+		}
+
+		if refused.From == refused.To || !strings.HasSuffix(refused.Location, "/landing") {
+			t.Errorf("refusal = %+v, want two authorities and the landing URL", refused)
+		}
+
+		if r := got.Load(); r != nil {
+			t.Errorf("server on the other port received body %q", r.body)
+		}
+	})
+
+	t.Run("followed with other hosts allowed", func(t *testing.T) {
+		t.Parallel()
+
+		start, got := newServers(t, http.StatusTemporaryRedirect)
+
+		req := newPost(t, start, "payload-body")
+		req.Header.Set("Authorization", "Bearer secret-token")
+
+		resp, err := httpclient.NewEngine(httpclient.RedirectPolicy{AllowOtherHosts: true}).RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_ = readBody(t, resp)
+
+		r := got.Load()
+		if r == nil || r.body != "payload-body" {
+			t.Fatalf("server on the other port received %+v, want the body replayed", r)
+		}
+
+		if r.authorization != "" {
+			t.Errorf("server on the other port received Authorization %q", r.authorization)
+		}
+	})
+
+	t.Run("bodiless redirect followed", func(t *testing.T) {
+		t.Parallel()
+
+		start, got := newServers(t, http.StatusFound)
+
+		resp, err := httpclient.NewEngine(httpclient.RedirectPolicy{}).RoundTrip(newPost(t, start, "payload-body"))
+		if err != nil {
+			t.Fatalf("err = %v, want the redirect without a body followed", err)
+		}
+
+		_ = readBody(t, resp)
+
+		if r := got.Load(); r == nil || r.body != "" {
+			t.Errorf("server on the other port received %+v, want an empty request", r)
+		}
+	})
+}
+
+func TestRedirectPolicyRefusesABodyReplayedToAnotherAuthority(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		original string
+		host     string
+		target   string
+		wantFrom string
+		wantTo   string
+	}{
+		{
+			name:     "another port",
+			original: "http://example.com/",
+			target:   "http://example.com:8080/next",
+			wantFrom: "example.com:80",
+			wantTo:   "example.com:8080",
+		},
+		{
+			name:     "another HTTP authority",
+			original: "https://gateway.example/",
+			host:     "tenant.example",
+			target:   "https://gateway.example/next",
+			wantFrom: "tenant.example:443",
+			wantTo:   "gateway.example:443",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			original := newPost(t, tt.original, "payload")
+			original.Host = tt.host
+
+			req := newPost(t, tt.target, "payload")
+			req.Header.Set("Authorization", "Bearer secret-token")
+
+			err := httpclient.RedirectPolicy{}.CheckRedirect(req, []*http.Request{original})
+
+			var refused *httpclient.RedirectBodyError
+			if !errors.As(err, &refused) {
+				t.Fatalf("err = %v, want a *RedirectBodyError", err)
+			}
+
+			if refused.From != tt.wantFrom || refused.To != tt.wantTo {
+				t.Errorf("refusal = %+v, want from %s to %s", refused, tt.wantFrom, tt.wantTo)
+			}
+
+			if got := req.Header.Get("Authorization"); got == "" {
+				t.Error("a refused redirect had its headers changed")
+			}
+		})
+	}
+}
+
+func TestRedirectBodyErrorNamesBothAuthorities(t *testing.T) {
+	t.Parallel()
+
+	err := &httpclient.RedirectBodyError{From: "example.com:80", To: "example.com:8080", Location: "http://example.com:8080/"}
+
+	for _, want := range []string{`"example.com:80"`, `"example.com:8080"`, "http://example.com:8080/"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Error() = %q, want it to contain %s", err.Error(), want)
+		}
+	}
+}
+
+func TestRedirectRefusalLeavesTheQueryAndFragmentOutOfTheLocation(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		original string
+		target   string
+		body     bool
+	}{
+		"another host": {
+			original: "https://example.com/",
+			target:   "https://other.example/obj?X-Amz-Signature=SECRETSIG#SECRETFRAG",
+		},
+		"https to http": {
+			original: "https://example.com/",
+			target:   "http://example.com/obj?X-Amz-Signature=SECRETSIG#SECRETFRAG",
+		},
+		"body to another port": {
+			original: "http://example.com/",
+			target:   "http://example.com:8080/obj?X-Amz-Signature=SECRETSIG#SECRETFRAG",
+			body:     true,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			original, req := newPost(t, tt.original, ""), newPost(t, tt.target, "")
+			if tt.body {
+				original, req = newPost(t, tt.original, "payload"), newPost(t, tt.target, "payload")
+			}
+
+			err := httpclient.RedirectPolicy{}.CheckRedirect(req, []*http.Request{original})
+			if err == nil {
+				t.Fatal("the redirect was allowed")
+			}
+
+			for _, secret := range []string{"SECRETSIG", "SECRETFRAG", "?"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("Error() = %q, want the query and fragment left out", err.Error())
+				}
+			}
+
+			if !strings.Contains(err.Error(), "/obj") {
+				t.Errorf("Error() = %q, want the path kept", err.Error())
+			}
+		})
+	}
+}
+
+func TestEngineRefusalOmitsTheQueryOfTheLocation(t *testing.T) {
+	t.Parallel()
+
+	server := newRedirectingServer(t, func(*http.Request) string {
+		return "http://other.invalid/obj?X-Amz-Signature=SECRETSIG"
+	})
+
+	resp, err := get(t, httpclient.NewEngine(httpclient.RedirectPolicy{}), server.URL+"/")
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the refusal")
+	}
+
+	if err == nil {
+		t.Fatal("the redirect to another host was followed")
+	}
+
+	var refused *httpclient.RedirectHostError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *RedirectHostError", err)
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("Error() = %q, want the query of the redirect left out", err.Error())
 	}
 }

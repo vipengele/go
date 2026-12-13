@@ -79,9 +79,9 @@ func (e *Engine) CloseIdleConnections() {
 	e.client.CloseIdleConnections()
 }
 
-// redactURLError replaces the URL of the *url.Error in err's chain with its redacted form, so the
-// error's text carries no userinfo password. The *url.Error keeps its cause, which errors.As still
-// finds.
+// redactURLError replaces the URL of the *url.Error in err's chain, when it parses, with its
+// scheme, host and path, so the error's text carries no userinfo, query or fragment, any of which
+// can hold a credential. The *url.Error keeps its cause, which errors.As still finds.
 func redactURLError(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
@@ -89,7 +89,7 @@ func redactURLError(err error) error {
 	}
 
 	if parsed, parseErr := url.Parse(urlErr.URL); parseErr == nil {
-		urlErr.URL = parsed.Redacted()
+		urlErr.URL = redirectLocation(parsed)
 	}
 
 	return err

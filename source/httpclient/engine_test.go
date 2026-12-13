@@ -502,6 +502,32 @@ func TestEngineErrorCarriesNoRequestPassword(t *testing.T) {
 	}
 }
 
+func TestEngineErrorCarriesNoRequestQuery(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, server.URL+"/obj?X-Amz-Signature=SECRETSIG#frag"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the timeout")
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("err = %v, want a *url.Error", err)
+	}
+
+	if want := server.URL + "/obj"; urlErr.URL != want {
+		t.Errorf("URL = %q, want %q", urlErr.URL, want)
+	}
+}
+
 // closeRecorder is an http.RoundTripper that records a call to CloseIdleConnections.
 type closeRecorder struct {
 	closed atomic.Bool
