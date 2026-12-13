@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -593,7 +594,7 @@ func TestEngineHTTP2PathErrorCarriesNoRequestQuery(t *testing.T) {
 	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 
 	req := newRequest(t.Context(), t, server.URL)
-	req.URL.Opaque = "invalid-target"
+	req.URL.Path = "invalid-target"
 	req.URL.RawQuery = "X-Amz-Signature=SECRETSIG"
 
 	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(req)
@@ -758,6 +759,270 @@ func TestEngineErrorCarriesNoMalformedResponseHeaderLine(t *testing.T) {
 
 	if !strings.Contains(err.Error(), "malformed header") {
 		t.Errorf("err = %q, want it to name the malformed header", err)
+	}
+}
+
+func TestEngineErrorCarriesNoMalformedHTTP2ResponseHeader(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-h2-header-marker"
+
+	for caseName, field := range map[string][2]string{
+		"name":  {"bad header " + secret, "v"},
+		"value": {"x-" + secret, "bad\x01value"},
+	} {
+		t.Run(caseName, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewUnstartedServer(http.NotFoundHandler())
+			server.EnableHTTP2 = true
+			server.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+				"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) {
+					serveH2Header(conn, field[0], field[1])
+				},
+			}
+			server.StartTLS()
+			t.Cleanup(server.Close)
+
+			roots := x509.NewCertPool()
+			roots.AddCert(server.Certificate())
+
+			// The default Engine's transport, trusting the test server's certificate.
+			transport := defaultTransport()
+			transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+			t.Cleanup(transport.CloseIdleConnections)
+
+			resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL+"/x"))
+			if resp != nil {
+				_ = resp.Body.Close()
+
+				t.Error("a response came back with the failure")
+			}
+
+			if err == nil {
+				t.Fatal("the response with a malformed header was accepted")
+			}
+
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("err = %q, carries the header field", err)
+			}
+
+			if !strings.Contains(err.Error(), "malformed header") {
+				t.Errorf("err = %q, want it to name the malformed header", err)
+			}
+		})
+	}
+}
+
+func TestEngineErrorCarriesNoHTTP2GoAwayDebugData(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-h2-goaway-marker"
+
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.EnableHTTP2 = true
+	server.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+		"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) {
+			serveH2GoAway(conn, nil, secret)
+		},
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+
+	transport := defaultTransport()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	t.Cleanup(transport.CloseIdleConnections)
+
+	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL+"/x"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the request ended by a GOAWAY succeeded")
+	}
+
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("err = %q, carries the GOAWAY debug data", err)
+	}
+
+	if !strings.Contains(err.Error(), "GOAWAY") {
+		t.Errorf("err = %q, want it to name the GOAWAY", err)
+	}
+}
+
+func TestEngineErrorNamesAnInvalidRequestHeaderAsTheRequest(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-request-header-marker"
+
+	server := newServer(t, http.NotFoundHandler())
+
+	for name, header := range map[string][2]string{
+		"name":  {"X-" + secret + " bad", "v"},
+		"value": {"X-" + secret, "bad\x01value"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := newRequest(t.Context(), t, server.URL+"/")
+			req.Header[header[0]] = []string{header[1]}
+
+			resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+
+				t.Error("a response came back with the failure")
+			}
+
+			if err == nil {
+				t.Fatal("the request with an invalid header was sent")
+			}
+
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("err = %q, carries the header name", err)
+			}
+
+			if !strings.Contains(err.Error(), "the request carried an invalid header field") {
+				t.Errorf("err = %q, want it to name the request's invalid header field", err)
+			}
+
+			if strings.Contains(err.Error(), "response") {
+				t.Errorf("err = %q, names the response", err)
+			}
+		})
+	}
+}
+
+func TestEngineErrorCarriesNoConnectionSpecificRequestHeader(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-connection-header-marker"
+
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+
+	for _, name := range []string{"Upgrade", "Transfer-Encoding", "Connection"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			transport := defaultTransport()
+			transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+			t.Cleanup(transport.CloseIdleConnections)
+
+			req := newRequest(t.Context(), t, server.URL+"/")
+			req.Header.Set(name, secret)
+
+			resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+
+				t.Error("a response came back with the failure")
+			}
+
+			if err == nil {
+				t.Fatalf("the request with the %s header was sent over HTTP/2", name)
+			}
+
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("err = %q, carries the header value", err)
+			}
+
+			if !strings.Contains(err.Error(), "connection-specific header") {
+				t.Errorf("err = %q, want it to name the connection-specific header", err)
+			}
+		})
+	}
+}
+
+func TestRedactURLErrorKeepsTheTimeoutOfAReplacedCause(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-timeout-goaway-marker"
+
+	cause := &timeoutCause{text: "http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=" + secret}
+	err := redactURLError(&url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
+
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("err = %q, carries the GOAWAY debug data", err)
+	}
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want it to match context.DeadlineExceeded", err)
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) || !urlErr.Timeout() {
+		t.Errorf("err = %v, want a *url.Error reporting a timeout", err)
+	}
+}
+
+func TestRedactURLErrorKeepsTheCancellationOfAReplacedCause(t *testing.T) {
+	t.Parallel()
+
+	cause := fmt.Errorf("http2: server sent GOAWAY and closed the connection; debug=secret: %w", context.Canceled)
+	err := redactURLError(&url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %q, carries the GOAWAY debug data", err)
+	}
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want it to match context.Canceled", err)
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) || urlErr.Timeout() {
+		t.Errorf("err = %v, want a *url.Error reporting no timeout", err)
+	}
+}
+
+// timeoutCause is an error as http.Client.Do reports a request its Timeout ends: its text is the
+// underlying error's, it reports Timeout() true and it matches context.DeadlineExceeded.
+type timeoutCause struct{ text string }
+
+func (e *timeoutCause) Error() string        { return e.text }
+func (e *timeoutCause) Timeout() bool        { return true }
+func (e *timeoutCause) Is(target error) bool { return target == context.DeadlineExceeded }
+
+func TestEngineErrorCarriesNoProxyReasonPhrase(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SECRET-PROXY-REASON-MARKER"
+
+	addr := serveRawResponse(t, "HTTP/1.1 407 Denied "+secret+"\r\nContent-Length: 0\r\n\r\n")
+
+	transport := defaultTransport()
+	transport.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: addr})
+	t.Cleanup(transport.CloseIdleConnections)
+
+	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "https://origin.example/x"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the request through a proxy refusing CONNECT succeeded")
+	}
+
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("err = %q, carries the proxy's reason phrase", err)
+	}
+
+	if !strings.Contains(err.Error(), "the proxy refused CONNECT with status 407") {
+		t.Errorf("err = %q, want it to name the proxy's status", err)
 	}
 }
 
@@ -997,5 +1262,384 @@ func TestEngineErrorCarriesNoUnparsableContentLength(t *testing.T) {
 
 	if !strings.Contains(err.Error(), "framing headers") {
 		t.Errorf("err = %q, want it to name the framing headers", err)
+	}
+}
+
+func TestEngineErrorCarriesNoConflictingContentLength(t *testing.T) {
+	t.Parallel()
+
+	addr := serveRawResponse(t, "HTTP/1.1 200 OK\r\n"+
+		"Content-Length: 5\r\nContent-Length: SECRET-CL-MARKER\r\n"+
+		"Connection: close\r\n\r\n")
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "http://"+addr+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the response with conflicting Content-Length headers was accepted")
+	}
+
+	if strings.Contains(err.Error(), "SECRET-CL-MARKER") {
+		t.Errorf("err = %q, carries a Content-Length value", err)
+	}
+
+	if !strings.Contains(err.Error(), "framing headers") {
+		t.Errorf("err = %q, want it to name the framing headers", err)
+	}
+}
+
+func TestEngineErrorCarriesNoUnparsableTransferEncoding(t *testing.T) {
+	t.Parallel()
+
+	for name, header := range map[string]string{
+		"unsupported": "Transfer-Encoding: https://example.com/next?X-Amz-Signature=SECRETSIG\r\n",
+		"repeated": "Transfer-Encoding: chunked\r\n" +
+			"Transfer-Encoding: https://example.com/next?X-Amz-Signature=SECRETSIG\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			addr := serveRawResponse(t, "HTTP/1.1 200 OK\r\n"+header+"Connection: close\r\n\r\n")
+
+			resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "http://"+addr+"/"))
+			if resp != nil {
+				_ = resp.Body.Close()
+
+				t.Error("a response came back with the failure")
+			}
+
+			if err == nil {
+				t.Fatal("the response with an unparsable Transfer-Encoding was accepted")
+			}
+
+			if strings.Contains(err.Error(), "SECRETSIG") {
+				t.Errorf("err = %q, carries the query of the Transfer-Encoding", err)
+			}
+
+			if !strings.Contains(err.Error(), "framing headers") {
+				t.Errorf("err = %q, want it to name the framing headers", err)
+			}
+		})
+	}
+}
+
+func TestEngineRefusesAHostOtherThanTheURLAuthority(t *testing.T) {
+	t.Parallel()
+
+	var reached atomic.Bool
+
+	server := newServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reached.Store(true)
+	}))
+
+	for name, host := range map[string]string{
+		"another host": "other.example",
+		"another port": "127.0.0.1:1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := newRequest(t.Context(), t, server.URL+"/")
+			req.Host = host
+			req.Header.Set("Authorization", "Bearer secret-token")
+
+			before := snapshot(req)
+
+			resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+
+				t.Error("a response came back with the refusal")
+			}
+
+			var refused *ConfigError
+			if !errors.As(err, &refused) || refused.Field != "Host" {
+				t.Fatalf("err = %v, want a *ConfigError for Host", err)
+			}
+
+			if after := snapshot(req); !reflect.DeepEqual(before, after) {
+				t.Errorf("request after RoundTrip = %+v, want %+v", after, before)
+			}
+		})
+	}
+
+	t.Cleanup(func() {
+		if reached.Load() {
+			t.Error("the server received a request whose Host differs from its URL's authority")
+		}
+	})
+}
+
+func TestEngineSendsAHostEqualToTheURLAuthority(t *testing.T) {
+	t.Parallel()
+
+	var hosts sync.Map
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		hosts.Store(r.URL.Path, r.Host)
+	}))
+
+	serverURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, host := range map[string]string{
+		"empty": "",
+		"equal": serverURL.Host,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := newRequest(t.Context(), t, server.URL+"/"+name)
+			req.Host = host
+
+			resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			readAndClose(t, resp)
+
+			if got, _ := hosts.Load("/" + name); got != serverURL.Host {
+				t.Errorf("server received Host %v, want %q", got, serverURL.Host)
+			}
+		})
+	}
+}
+
+// hostRecorder is a RoundTripper that records the Host of each request it is given and answers 204.
+type hostRecorder struct {
+	hosts chan string
+}
+
+func (h hostRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	h.hosts <- req.Host
+
+	return &http.Response{
+		StatusCode: http.StatusNoContent,
+		Body:       http.NoBody,
+		Request:    req,
+	}, nil
+}
+
+func TestEngineSendsAHostEqualToTheURLAuthorityModuloTheDefaultPortAsTheURLGivesIt(t *testing.T) {
+	t.Parallel()
+
+	for target, host := range map[string]string{
+		"http://example.com/":      "example.com:80",
+		"https://example.com/":     "example.com:443",
+		"http://example.com:80/":   "example.com",
+		"https://EXAMPLE.com:443/": "example.com",
+	} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := hostRecorder{hosts: make(chan string, 1)}
+
+			req := newRequest(t.Context(), t, target)
+			req.Host = host
+
+			resp, err := NewClientEngine(&http.Client{Transport: recorder}).RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			readAndClose(t, resp)
+
+			if got := <-recorder.hosts; got != "" {
+				t.Errorf("transport received Host %q, want it empty, so the URL gives the Host header", got)
+			}
+		})
+	}
+}
+
+func TestEngineClosesTheBodyOfARefusedRequest(t *testing.T) {
+	t.Parallel()
+
+	for name, refuse := range map[string]func(req *http.Request){
+		"Host":   func(req *http.Request) { req.Host = "other.example" },
+		"opaque": func(req *http.Request) { req.URL.Opaque = "//other.example/x" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			body := &countingBody{}
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://example.com/", body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			refuse(req)
+
+			if _, err := NewEngine(RedirectPolicy{}).RoundTrip(req); err == nil {
+				t.Fatal("RoundTrip accepted the request")
+			}
+
+			if got := body.closes.Load(); got != 1 {
+				t.Errorf("body closed %d times, want 1", got)
+			}
+		})
+	}
+}
+
+func TestEngineRefusesARequestWithoutABody(t *testing.T) {
+	t.Parallel()
+
+	req := newRequest(t.Context(), t, "http://example.com/")
+	req.Host = "other.example"
+	req.Body = nil
+
+	var refused *ConfigError
+	if _, err := NewEngine(RedirectPolicy{}).RoundTrip(req); !errors.As(err, &refused) {
+		t.Fatalf("err = %v, want a *ConfigError", err)
+	}
+}
+
+func TestEngineRefusesAnOpaqueURL(t *testing.T) {
+	t.Parallel()
+
+	var reached atomic.Bool
+
+	server := newServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reached.Store(true)
+	}))
+
+	serverURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := newRequest(t.Context(), t, server.URL+"/")
+	req.URL.Opaque = "//other.example/x"
+	req.Host = serverURL.Host
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the refusal")
+	}
+
+	var refused *ConfigError
+	if !errors.As(err, &refused) || refused.Field != "URL" {
+		t.Fatalf("err = %v, want a *ConfigError for URL", err)
+	}
+
+	if reached.Load() {
+		t.Error("the server received a request whose URL is opaque")
+	}
+}
+
+// hopRecorder is a RoundTripper that answers a request to from with a redirect to location and
+// records the Cookie header and the Host header of every other request it is given.
+type hopRecorder struct {
+	from     string
+	location string
+	cookies  chan string
+	hosts    chan string
+}
+
+func (h hopRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host == h.from {
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     http.Header{"Location": {h.location}},
+			Body:       http.NoBody,
+			Request:    req,
+		}, nil
+	}
+
+	host := req.Host
+	if host == "" {
+		host = req.URL.Host
+	}
+
+	h.cookies <- req.Header.Get("Cookie")
+	h.hosts <- host
+
+	return &http.Response{
+		StatusCode: http.StatusNoContent,
+		Body:       http.NoBody,
+		Request:    req,
+	}, nil
+}
+
+func TestEngineSendsNoJarCookieOfTheOriginalHostAcrossASchemeRelativeRedirect(t *testing.T) {
+	t.Parallel()
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	jar.SetCookies(&url.URL{Scheme: "https", Host: "a.example"}, []*http.Cookie{{Name: "session", Value: "secret"}})
+
+	recorder := hopRecorder{
+		from:     "a.example",
+		location: "//b.example/x",
+		cookies:  make(chan string, 1),
+		hosts:    make(chan string, 1),
+	}
+
+	engine := NewClientEngine(&http.Client{
+		Transport:     recorder,
+		Jar:           jar,
+		CheckRedirect: RedirectPolicy{AllowOtherHosts: true}.CheckRedirect,
+	})
+
+	req := newRequest(t.Context(), t, "https://a.example/")
+	req.Host = "a.example:443"
+
+	resp, err := engine.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAndClose(t, resp)
+
+	if got := <-recorder.cookies; got != "" {
+		t.Errorf("b.example received Cookie %q, want none", got)
+	}
+
+	if got := <-recorder.hosts; got != "b.example" {
+		t.Errorf("b.example received Host %q, want %q", got, "b.example")
+	}
+}
+
+func TestEngineSendsTheRedirectURLHostAcrossASchemeRelativeRedirect(t *testing.T) {
+	t.Parallel()
+
+	recorder := hopRecorder{
+		from:     "example.com",
+		location: "//example.com:8080/x",
+		cookies:  make(chan string, 1),
+		hosts:    make(chan string, 1),
+	}
+
+	engine := NewClientEngine(&http.Client{
+		Transport:     recorder,
+		CheckRedirect: RedirectPolicy{AllowOtherHosts: true}.CheckRedirect,
+	})
+
+	req := newRequest(t.Context(), t, "http://example.com/")
+	req.Host = "example.com:80"
+
+	resp, err := engine.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAndClose(t, resp)
+
+	<-recorder.cookies
+
+	if got := <-recorder.hosts; got != "example.com:8080" {
+		t.Errorf("the redirect was sent with Host %q, want %q", got, "example.com:8080")
 	}
 }

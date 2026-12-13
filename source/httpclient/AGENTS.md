@@ -32,7 +32,7 @@ go mod tidy
   authority with the original request, and its scheme with the previous hop: an https hop to a
   non-https URL is refused unless `AllowInsecureDowngrade`, whether or not `AllowOtherHosts` is
   set. Hostnames fold case only when both are ASCII; an IPv6 zone compares exactly. A redirect is
-  to another authority when its URL authority (hostname plus effective port: the port as written,
+  to another authority when its URL authority (scheme, hostname and effective port: the port as written,
   never read as a number, since `ProxyFromEnvironment`'s NO_PROXY match compares it as written,
   and only an absent port takes 80 or 443) or its HTTP authority (`Request.Host` when set, which
   net/http leaves empty on an absolute redirect) differs from the original request's. Lowercase
@@ -41,12 +41,19 @@ go mod tidy
   redirect to another authority has Authorization, Proxy-Authorization, Www-Authenticate,
   Proxy-Authenticate, Cookie, Cookie2 and Referer deleted under every stored key that
   canonicalises to one of them (net/http copies headers under their stored keys, so `Header.Del`
-  misses a lowercase key); net/http keeps them for the same hostname on another port and for a
-  subdomain. net/http sets each hop's Referer from the previous hop's URL, query included, before
+  misses a lowercase key); net/http keeps them for the same hostname on another port, for a
+  subdomain and across a scheme change; the scheme is part of the authority, so a downgrade allowed
+  by `AllowInsecureDowngrade` to the same host and port also loses them and refuses a body replay. net/http sets each hop's Referer from the previous hop's URL, query included, before
   `CheckRedirect`, so a redirect leaving the previous hop's authority also loses Referer, even on
   a return to the original authority; a Referer a followed redirect keeps is cut at its first `#`
   under every stored key that canonicalises to Referer, into a new slice (net/http shares one
-  header slice across hops), so it never carries a fragment. A redirect replaying a body to another authority is refused
+  header slice across hops), so it never carries a fragment. A followed redirect whose URL
+  authority differs from the original request's has `req.Host` emptied: net/http keeps the previous
+  hop's `Host` on a Location without a scheme when it differs textually from the URL host, and
+  `Client.send` looks up jar cookies by `req.Host` after `CheckRedirect`, so without an Engine
+  (whose clone's `Host` is already empty) a kept `Host` would send the original host's jar cookies
+  to the other host. `RedirectBodyError` `From`/`To` are host:port, prefixed with the lowercased
+  scheme only when the host:port is equal and the schemes differ. A redirect replaying a body to another authority is refused
   with a `*RedirectBodyError` unless `AllowOtherHosts`; a redirect replaying the body of an
   original request that declares trailers is refused with one always, `AllowOtherHosts` or not:
   the trailer values live in the caller's `Trailer` map, which net/http may still be writing for
@@ -62,12 +69,33 @@ go mod tidy
   `Location`s and the Engine's `*url.Error` URL keep scheme, host and path only: no userinfo,
   query or fragment; a URL that does not parse (a control character, or the unescaped username
   net/http writes beside `:***@`, whatever it holds) becomes `[unparsable URL redacted]`, and
-  causes that quote a Location header, a malformed response header line, the status line
+  causes that quote a Location header, an invalid request header or trailer field
+  (`net/http: invalid header field`/`invalid trailer field`, checked before the response cases,
+  whose HTTP/2 texts it contains), a request `Upgrade`, `Transfer-Encoding` or `Connection` header
+  HTTP/2 refuses (`invalid Upgrade`/`Transfer-Encoding`/`Connection request header`, with or
+  without `http2: `), a malformed response header (an HTTP/1 line, or over
+  HTTP/2 a field name: `invalid header field name`/`value`, `invalid pseudo-header`), the status line
   (`malformed HTTP response`/`status code`/`version`), a Content-Length (`bad Content-Length`,
-  `invalid empty Content-Length`) or an HTTP/2 `:path` are replaced. The redaction covers only the
-  error `RoundTrip` returns: the `*url.Error` an outer `http.Client` wraps around it names the URL
-  the outer client was given, query included, and an error from reading the response `Body` (such
-  as net/http's trailer parse error) can quote a response line; a caller logging either redacts it
+  `invalid empty Content-Length`, `multiple Content-Length headers`), a Transfer-Encoding (`unsupported transfer encoding`,
+  `too many transfer encodings`), an HTTP/2 `:path` or an HTTP/2 GOAWAY's debug data
+  (`server sent GOAWAY and closed the connection`) are replaced. A replacement keeps the cause's
+  `Timeout()` and its match of `context.DeadlineExceeded` or `context.Canceled` (an unexported
+  error type; `http.Client.Do` gives a request its `Timeout` ends both), so `url.Error.Timeout()`
+  and `errors.Is` still answer. The default Engine's transport
+  answers a CONNECT the proxy refuses with an error naming only the status
+  (`OnProxyConnectResponse`), since net/http reports the proxy's reason phrase as the error text;
+  a `NewClientEngine` client's Transport reports it unless its own `OnProxyConnectResponse` fails
+  the CONNECT first.
+  The redaction covers only the
+  error `RoundTrip` returns, and the owning terminals (`Text`, `Do`, `JSON`) and a status error's
+  `BodyErr` redact the error of reading the body the same way (net/http's malformed trailer error,
+  which quotes the line over HTTP/1 and the field name over HTTP/2 (`invalid header field
+  name`/`value`, `invalid pseudo-header`), and the GOAWAY error become fixed errors). The text is
+  checked before the context passthrough: net/http's client timeout wraps a read error in one that
+  matches `context.DeadlineExceeded` and keeps its text, so a redacted error that matches
+  `context.DeadlineExceeded` or `context.Canceled` wraps that sentinel. The `*url.Error` an outer `http.Client` wraps around the `RoundTrip` error names
+  the URL the outer client was given, query included, and the body of `Response` is the caller's
+  to read, so its read error can quote a response line; a caller logging either redacts it
   itself. For a caller's own client, set `CheckRedirect` to the policy's method before
   `NewClientEngine`.
 - `Chain` places Filters by `Order`, the lower outermost (the `Order*` bands in `filter.go`). Two
@@ -78,3 +106,48 @@ go mod tidy
   compared by name). A nil stored through a `Key[T]` is present only for a `Key[T]`; any other key
   of that name, `Key[any]` included, gets `(zero, false)`. A retrying Filter records the attempt with `WithAttempt` on a context derived
   per attempt.
+- A status error's `Response` is a copy: its body is buffered (at most the error-body cap) and its
+  `Request` is redacted to the method and a URL of scheme, host and path, with no headers and no
+  redirect chain. A body longer than the cap sets `Truncated` and keeps any Content-Encoding, so
+  it is not decodable; a HEAD answer keeps the upstream Content-Length. A Content-Length above the
+  cap is read only to the cap, and a body read error is kept as `BodyErr`.
+- An absolute request URL is accepted only with the base URL's scheme and authority (hostname and
+  effective port); a path is appended to the base URL's path and refused with a `.` or `..` segment.
+- A `Host` header from `Header` or `WithHeader`, in any case, is refused by `send` with a
+  `*ConfigError` (`Field` `"Header"`) before anything is built or sent. `send` never sets
+  `req.Host`: the URL check covers only `req.URL`, and `http.ProxyFromEnvironment` addresses a plain
+  HTTP request to its forward proxy by `req.Host`, so a Host override could carry the request and
+  its `Authorization` to another origin.
+- `Engine.RoundTrip` refuses a request whose `req.Host` is set and differs from `req.URL`'s
+  authority (hostname and effective port, compared as the redirect policy does) with a
+  `*ConfigError` (`Field` `"Host"`) and a nil response, before sending: an Engine installed as
+  another `http.Client`'s Transport gets the caller's `req.Host`, which `send` never sees. It
+  refuses a request whose `req.URL.Opaque` is set with a `*ConfigError` (`Field` `"URL"`): net/http
+  writes the request target from the opaque text (`scheme:Opaque` for one starting with `//`) and
+  does not rebuild it for a forward proxy, so the target escapes the Host check. Every refusal closes
+  a non-nil `req.Body`, as the `RoundTripper` contract requires. An accepted Host is sent as the
+  URL gives it: the clone's `Host` is emptied, because net/http keeps a `Host` that differs
+  textually from `URL.Host` across a redirect to a Location without a scheme and looks up jar
+  cookies by `Host`, which would address that redirect, and its cookies, by the original authority.
+- No body method takes an `io.Reader`, which can be read once: `BodyJSON` and `BodyBytes` hold their
+  bytes, and `Body(fn, ct)` calls `fn` to re-open the body for each replay.
+- A size cap of 0 selects the default (10 MiB response, 64 KiB error body) and a negative cap
+  disables it. Every body the client returns is capped at `MaxResponseBytes`; the Content-Length
+  refusal applies only below 400 and not to a response without a body (to a HEAD request, or of
+  status 204 or 304), whose Content-Length describes a representation that is not sent, and `Response` on a status of 400 or above streams the body under
+  the cap and returns no error.
+- `JSON` decodes one value with a `json.Decoder`, which buffers ahead: bytes after the first value
+  are not decoded or checked, and the terminal closes the body without reading the rest, though the default Engine's transport
+  may read and discard a bounded remainder on close to reuse the connection. The cap bounds the
+  bytes delivered to the caller, not those the transport reads.
+- The client sets no overall deadline and the default Engine has no timeout: the caller's context
+  bounds the whole exchange, response body reads included, so examples and callers pass a context
+  with a deadline. An upgrade (101) needs a client without `Timeout`: net/http wraps the body in a
+  timer body exposing only Read and Close, hiding Write and CloseWrite, and the Timeout stops
+  bounding the upgraded connection, which the ctx passed to `Response` bounds. Over TLS the close
+  sends close_notify first, which can delay it by up to 5 seconds against a peer that stopped reading.
+  Closing an HTTP/2 body with unread data (`statusError` at the cap, `Response`'s closing) takes the
+  connection write lock to return flow control before it looks at the context, so against a stalled
+  connection writer the close can block past the context deadline; documented, with no timeout added.
+  A body read that returns flow control (WINDOW_UPDATE) takes the same write lock before it looks at
+  the context, so a read can also block past the deadline on a stalled writer; documented, likewise.

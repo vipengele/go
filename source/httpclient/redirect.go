@@ -34,8 +34,8 @@ const defaultMaxRedirects = 10
 // second redirect. An upgrade from http to https is followed. The downgrade check applies whether
 // or not AllowOtherHosts is set.
 //
-// The authority of a request is the hostname of its URL, compared as a host is, and its port as
-// written, an absent port standing for the scheme's default (80 for http, 443 for https):
+// The authority of a request is the scheme of its URL, compared without regard to case, the
+// hostname, compared as a host is, and the port as written, an absent port standing for the scheme's default (80 for http, 443 for https):
 // https://example.com and https://example.com:443 are one authority, and https://example.com:0443
 // is another, since a proxy's NO_PROXY match compares the port as written and can route the two
 // differently. The hostname localhost spelled in lowercase is another authority from any other
@@ -47,11 +47,18 @@ const defaultMaxRedirects = 10
 // reaches another HTTP authority. A redirect is to another authority when its URL authority or its
 // HTTP authority differs from that of the original request.
 //
+// net/http keeps the Host of the hop a redirect comes from when the Location has no scheme and
+// that Host differs textually from the hop's URL host, and an *http.Client's Jar adds the cookies
+// of the Host's authority, not of the URL's, after CheckRedirect returns. CheckRedirect empties the
+// Host of a followed redirect whose URL authority differs from the original request's, so the
+// redirect is addressed, and its jar cookies chosen, by its URL.
+//
 // A followed redirect to another authority loses the Authorization, Proxy-Authorization,
 // Www-Authenticate, Proxy-Authenticate, Cookie, Cookie2 and Referer headers, under any spelling
-// of their names. Another port on the same hostname, a subdomain, and an upgrade from
-// http://example.com to https://example.com are each another authority; only the same hostname
-// on the same effective port, with the same HTTP authority, keeps those headers. This applies
+// of their names. Another port on the same hostname, a subdomain, another scheme and an upgrade
+// from http://example.com to https://example.com are each another authority; only the same scheme
+// and hostname on the same effective port, with the same HTTP authority, keeps those headers, and
+// only then is a body replayed without AllowOtherHosts. This applies
 // whether or not AllowOtherHosts is set. Every other header, a custom API-key header included, is
 // forwarded on every followed redirect. Cookies an *http.Client's Jar adds follow their own scope.
 //
@@ -94,7 +101,9 @@ type RedirectPolicy struct {
 	AllowOtherHosts bool
 
 	// AllowInsecureDowngrade lets a redirect take an https hop to a URL that is not https,
-	// sending what the request carries in cleartext.
+	// sending what the request carries in cleartext. A scheme is part of the authority, so such a
+	// redirect is to another authority even on the same host and port: it loses the credential
+	// headers and the Referer, and replays a body only when AllowOtherHosts is set.
 	AllowInsecureDowngrade bool
 
 	// MaxRedirects is the number of redirects followed for one request; the redirect after them
@@ -113,7 +122,8 @@ type RedirectPolicy struct {
 // another authority the policy does not allow. When it allows a redirect to another authority
 // than via[0]'s, it deletes the credential headers from req.Header, and when it allows a redirect
 // to another authority than that of the last request in via, it deletes the Referer; a Referer it
-// keeps is cut at its first '#'.
+// keeps is cut at its first '#'. When it allows a redirect whose URL authority differs from
+// via[0]'s, it empties req.Host.
 func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) error {
 	limit := p.MaxRedirects
 	if limit <= 0 {
@@ -155,6 +165,13 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 		from, to := differingAuthorities(original, req)
 
 		return &RedirectBodyError{From: from, To: to, Location: redirectLocation(req.URL)}
+	}
+
+	// net/http keeps the previous hop's Host on a redirect to a Location with no scheme when that
+	// Host differs textually from the URL's host, and looks up the jar's cookies by Host after
+	// CheckRedirect returns: a kept Host would send the original authority's cookies to the URL's.
+	if req.Host != "" && !sameAuthority(req.URL, original.URL) {
+		req.Host = ""
 	}
 
 	if crosses {
@@ -268,10 +285,10 @@ func sameAuthority(a, b *url.URL) bool {
 		effectivePort(a) == effectivePort(b)
 }
 
-// sameRequestAuthority reports whether a and b have the same URL authority and the same HTTP
-// authority, as hostAuthority gives it.
+// sameRequestAuthority reports whether a and b have the same URL scheme, compared without regard
+// to case, the same URL authority and the same HTTP authority, as hostAuthority gives it.
 func sameRequestAuthority(a, b *http.Request) bool {
-	return sameAuthority(a.URL, b.URL) && sameAuthority(hostAuthority(a), hostAuthority(b))
+	return strings.EqualFold(a.URL.Scheme, b.URL.Scheme) && sameAuthority(a.URL, b.URL) && sameAuthority(hostAuthority(a), hostAuthority(b))
 }
 
 // hostAuthority returns the authority r is sent to over HTTP, as a URL of r's scheme: its Host
@@ -285,11 +302,17 @@ func hostAuthority(r *http.Request) *url.URL {
 }
 
 // differingAuthorities returns the host:port authorities of from and to that differ: those of
-// their URLs when the URLs differ in authority, and their HTTP authorities otherwise.
+// their URLs when the URLs differ in authority, and their HTTP authorities otherwise. When the
+// host:port authorities are equal and the schemes differ, each is prefixed with its lowercased
+// scheme so the two are distinguishable.
 func differingAuthorities(from, to *http.Request) (string, string) {
 	a, b := from.URL, to.URL
 	if sameAuthority(a, b) {
 		a, b = hostAuthority(from), hostAuthority(to)
+	}
+
+	if sameAuthority(a, b) && !strings.EqualFold(a.Scheme, b.Scheme) {
+		return strings.ToLower(a.Scheme) + "://" + authority(a), strings.ToLower(b.Scheme) + "://" + authority(b)
 	}
 
 	return authority(a), authority(b)
@@ -376,10 +399,13 @@ func (e *RedirectSchemeError) Error() string {
 // redirect the request returns that error, wrapped in a *url.Error, and no *RedirectBodyError.
 type RedirectBodyError struct {
 	// From is the host:port authority of the original request: that of its URL when the URLs
-	// differ in authority, and its HTTP authority, its Host when set, otherwise.
+	// differ in authority, and its HTTP authority, its Host when set, otherwise. When that
+	// host:port is the one To names and only the scheme differs, From is prefixed with the
+	// original request's scheme in lowercase, as in https://example.com:8443.
 	From string
 
-	// To is the host:port authority the redirect names, taken as From is.
+	// To is the host:port authority the redirect names, taken as From is, and prefixed with the
+	// redirect's scheme in lowercase when From is.
 	To string
 
 	// Location is the URL the redirect names, with its userinfo, query and fragment removed.

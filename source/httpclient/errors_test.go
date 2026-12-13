@@ -3,6 +3,9 @@ package httpclient
 import (
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +59,57 @@ func TestErrorTypesDoNotMatchEachOther(t *testing.T) {
 	var re *RedirectHostError
 	if errors.As(error(&ConfigError{}), &re) {
 		t.Error("a ConfigError matched as a RedirectHostError")
+	}
+
+	var se *StatusError
+	if errors.As(error(&ResponseTooLargeError{}), &se) {
+		t.Error("a ResponseTooLargeError matched as a StatusError")
+	}
+
+	var tl *ResponseTooLargeError
+	if errors.As(error(&StatusError{}), &tl) {
+		t.Error("a StatusError matched as a ResponseTooLargeError")
+	}
+}
+
+func TestResponseTooLargeErrorNamesTheLimit(t *testing.T) {
+	err := fmt.Errorf("decode: %w", &ResponseTooLargeError{Limit: 1024})
+
+	var tl *ResponseTooLargeError
+	if !errors.As(err, &tl) {
+		t.Fatalf("errors.As did not match %v", err)
+	}
+
+	want := "httpclient: response body exceeds the limit of 1024 bytes"
+	if got := tl.Error(); got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+}
+
+func TestStatusErrorNamesMethodURLAndStatusButNotTheBody(t *testing.T) {
+	se := &StatusError{
+		Method:     http.MethodPut,
+		StatusCode: http.StatusConflict,
+		URL:        "https://api.example.com/items/7",
+		Response: &http.Response{
+			StatusCode: http.StatusConflict,
+			Body:       io.NopCloser(strings.NewReader("version mismatch")),
+		},
+	}
+
+	err := fmt.Errorf("save: %w", se)
+
+	var got *StatusError
+	if !errors.As(err, &got) || got != se {
+		t.Fatalf("errors.As did not match %v", err)
+	}
+
+	want := "httpclient: PUT https://api.example.com/items/7: status 409"
+	if se.Error() != want {
+		t.Errorf("Error() = %q, want %q", se.Error(), want)
+	}
+
+	if strings.Contains(fmt.Sprintf("%+v", err), "version mismatch") {
+		t.Error("the error text quotes the body")
 	}
 }
