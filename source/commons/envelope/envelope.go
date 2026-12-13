@@ -39,7 +39,8 @@ func Write(w io.Writer, schema int, v any) error {
 	}
 	spliced = append(spliced, data[1:]...)
 
-	// spliced is one valid JSON object, so Indent cannot fail.
+	// Indent fails only on invalid JSON or nesting past the depth limit, and checkObject has
+	// already accepted every value of spliced at that depth.
 	var out bytes.Buffer
 	_ = json.Indent(&out, spliced, "", "  ")
 	out.WriteByte('\n')
@@ -55,12 +56,24 @@ func checkObject(data []byte) error {
 	if data[0] != '{' {
 		return fmt.Errorf("envelope: JSON value is %s, not an object", describeJSON(data))
 	}
-	// data is json.Marshal output that opens with '{', one complete JSON object, so Unmarshal
-	// cannot fail.
-	var keys map[string]json.RawMessage
-	_ = json.Unmarshal(data, &keys)
-	if _, ok := keys[schemaKey]; ok {
-		return fmt.Errorf("envelope: JSON value already has a %q key", schemaKey)
+	// Each value is skipped into a throwaway RawMessage, one at a time, so no copy of the object
+	// is kept. A value nested past encoding/json's depth limit marshals but does not decode, and
+	// that is reported rather than passed over.
+	dec := json.NewDecoder(bytes.NewReader(data))
+	// data opens with '{', so the first token is that delimiter.
+	_, _ = dec.Token()
+	for dec.More() {
+		// json.Marshal writes every key as a string, so the token is a string and reading it
+		// cannot fail.
+		tok, _ := dec.Token()
+		key, _ := tok.(string)
+		if key == schemaKey {
+			return fmt.Errorf("envelope: JSON value already has a %q key", schemaKey)
+		}
+		var skipped json.RawMessage
+		if err := dec.Decode(&skipped); err != nil {
+			return fmt.Errorf("envelope: decode JSON value of %q: %w", key, err)
+		}
 	}
 	return nil
 }

@@ -157,6 +157,23 @@ func TestWriteWrapsMarshalError(t *testing.T) {
 	}
 }
 
+func TestWriteRejectsValueNestedPastDecoderLimit(t *testing.T) {
+	// json.Marshal accepts this depth, but encoding/json's scanner refuses to read it back,
+	// so the value cannot be checked for a "schema" key.
+	var nested any = []any{}
+	for range 9_999 {
+		nested = []any{nested}
+	}
+	var buf bytes.Buffer
+	err := envelope.Write(&buf, 1, map[string]any{"deep": nested})
+	if err == nil {
+		t.Fatal("Write() = nil, want an error for a value nested past the depth limit")
+	}
+	if buf.Len() != 0 {
+		t.Errorf("Write() wrote %d bytes on error, want nothing", buf.Len())
+	}
+}
+
 // countingFailWriter counts its calls and fails each one with err.
 type countingFailWriter struct {
 	err   error
