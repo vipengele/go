@@ -109,8 +109,8 @@ func (c *Client) Request(method, rawURL string) *Request {
 // Header returns a Request that sends the header key with value, replacing any value of key the
 // Request or the Client's default headers hold.
 //
-// A Host header sets the request's Host, the authority net/http writes on the wire, in place of
-// the URL's host; the request reaches every Filter with Host set and no "Host" key in its Header.
+// A Host header is refused: the URL's authority decides where the request goes, so sending the
+// Request returns a *ConfigError for "Header" and sends nothing.
 func (r *Request) Header(key, value string) *Request {
 	next := *r
 	next.header = r.header.Clone()
@@ -192,18 +192,24 @@ func (r *Request) MaxResponseErrorBytes(n int64) *Request {
 	return &next
 }
 
+// hostRefused is the error for a Host header, which the URL's authority decides.
+func hostRefused() error {
+	return &ConfigError{Field: "Header", Reason: "sets Host, which the URL's authority decides"}
+}
+
 // send builds one *http.Request from r and sends it through the Client's chain.
 //
 // The request's context is WithAttributes(ctx): when ctx already carries Attributes, the Attr
 // functions write into those, and a caller reads them back from ctx. Its headers are the Client's
 // default headers, then the body's Content-Type, then the Request's own headers, each replacing
-// the one before under the same name. A Host header among them becomes the request's Host and is
-// removed from its Header: net/http writes Host from the field and ignores Header["Host"].
+// the one before under the same name. A Host header among them is refused with a *ConfigError
+// for "Header": a Host other than the URL's authority could carry the request, and its
+// credentials, to another origin through a forward proxy, which addresses it by Host.
 //
 // send returns the response and the *http.Request it sent with a nil error, or the error with a
 // nil response. The *http.Request is non-nil whenever the request was built, also when the chain
-// returns an error, so a caller can name its method and its URL; it is nil when the URL, the body
-// or the method is refused, and then nothing is sent. The *http.Request belongs to the chain once
+// returns an error, so a caller can name its method and its URL; it is nil when the URL, a header,
+// the body or the method is refused, and then nothing is sent. The *http.Request belongs to the chain once
 // sent: a caller reads its Method and URL and changes nothing in it. Its URL can carry a
 // credential in its userinfo or query, so a caller quoting it in an error uses redirectLocation.
 func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, error) {
@@ -214,6 +220,14 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 	u, err := resolveURL(r.client.baseURL, r.rawURL, r.query.values())
 	if err != nil {
 		return nil, nil, err
+	}
+
+	if _, ok := r.client.header["Host"]; ok {
+		return nil, nil, hostRefused()
+	}
+
+	if _, ok := r.header["Host"]; ok {
+		return nil, nil, hostRefused()
 	}
 
 	ctx = WithAttributes(ctx)
@@ -250,14 +264,6 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 
 	for key, values := range r.header {
 		req.Header[key] = slices.Clone(values)
-	}
-
-	if host, ok := req.Header["Host"]; ok {
-		if len(host) > 0 {
-			req.Host = host[0]
-		}
-
-		delete(req.Header, "Host")
 	}
 
 	attrs := AttributesFrom(ctx)
