@@ -35,8 +35,9 @@ var ErrNilHandler = errors.New("httpserver: nil handler")
 // serving.
 //
 // Without WithTLS, whatever method later serves the server, New logs a Warn when the address of
-// WithAddr is reachable beyond loopback, as CheckListener describes; with WithTLS it logs none. New returns ErrNilHandler for a nil handler, and the error of the first
-// Option that rejects its argument; a nil Option is skipped.
+// WithAddr is reachable beyond loopback, as CheckListener describes; with WithTLS it logs none.
+// New returns ErrNilHandler for a nil handler, and the error of the first Option that rejects its
+// argument; a nil Option is skipped.
 func New(handler http.Handler, opts ...Option) (*http.Server, error) {
 	if handler == nil {
 		return nil, ErrNilHandler
