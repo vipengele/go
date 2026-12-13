@@ -1,0 +1,207 @@
+package httpclient
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+)
+
+const (
+	defaultMaxResponseBytes      int64 = 10 << 20
+	defaultMaxResponseErrorBytes int64 = 64 << 10
+
+	// unlimited is the resolved value of a response cap that is disabled.
+	unlimited int64 = -1
+)
+
+// A Client sends requests through a chain of Filters to an Engine, resolving each against an
+// optional base URL and adding default headers. A Client is immutable: With returns a changed
+// copy and leaves the original as it was. It is as safe for concurrent use as its Filters and
+// Engine are.
+type Client struct {
+	cfg config
+
+	baseURL   *url.URL
+	header    http.Header
+	transport Transport
+
+	// maxResponseBytes and maxResponseErrorBytes are the resolved caps on a response body and on
+	// the part of an error response body that is kept; a negative value is no cap.
+	maxResponseBytes      int64
+	maxResponseErrorBytes int64
+}
+
+// An Option adjusts the configuration New and With build a Client from.
+type Option func(*config)
+
+// config is what a Client is built from; With applies further options to a copy of it.
+type config struct {
+	baseURL               string
+	header                http.Header
+	chain                 Chain
+	engine                Transport
+	engineSet             bool
+	maxResponseBytes      int64
+	maxResponseErrorBytes int64
+}
+
+// clone returns a copy of c that shares no slice or map with it. The Engine is shared.
+func (c config) clone() config {
+	c.header = c.header.Clone()
+	c.chain = Chain{filters: slices.Clone(c.chain.filters)}
+
+	return c
+}
+
+// WithBaseURL sets the absolute http or https URL that request paths are resolved against. It has
+// no userinfo, query or fragment; an empty string means no base URL.
+func WithBaseURL(rawURL string) Option {
+	return func(c *config) {
+		c.baseURL = rawURL
+	}
+}
+
+// WithHeader sets a header sent with every request, replacing any default header of the same name.
+func WithHeader(key, value string) Option {
+	return func(c *config) {
+		if c.header == nil {
+			c.header = http.Header{}
+		}
+
+		c.header.Set(key, value)
+	}
+}
+
+// WithFilter adds f to the chain, replacing a Filter of the same name.
+func WithFilter(f Filter) Option {
+	return func(c *config) {
+		c.chain.Add(f)
+	}
+}
+
+// WithEngine sets the Transport that ends the chain. Without it a Client uses NewEngine with the
+// zero RedirectPolicy.
+func WithEngine(engine Transport) Option {
+	return func(c *config) {
+		c.engine = engine
+		c.engineSet = true
+	}
+}
+
+// WithMaxResponseBytes caps the size of a response body, 10 MiB by default: 0 selects the default
+// and a negative n removes the cap.
+func WithMaxResponseBytes(n int64) Option {
+	return func(c *config) {
+		c.maxResponseBytes = resolveCap(n, defaultMaxResponseBytes)
+	}
+}
+
+// WithMaxResponseErrorBytes caps how much of an error response body is kept, 64 KiB by default:
+// 0 selects the default and a negative n removes the cap.
+func WithMaxResponseErrorBytes(n int64) Option {
+	return func(c *config) {
+		c.maxResponseErrorBytes = resolveCap(n, defaultMaxResponseErrorBytes)
+	}
+}
+
+func resolveCap(n, def int64) int64 {
+	switch {
+	case n == 0:
+		return def
+	case n < 0:
+		return unlimited
+	default:
+		return n
+	}
+}
+
+// New returns a Client configured by opts. It returns a *ConfigError for a base URL that is not
+// an absolute http or https URL without userinfo, query and fragment, or for a nil Engine or
+// Filter, and a *DuplicateOrderError for Filters that share an order; see Chain.Build.
+func New(opts ...Option) (*Client, error) {
+	cfg := config{
+		maxResponseBytes:      defaultMaxResponseBytes,
+		maxResponseErrorBytes: defaultMaxResponseErrorBytes,
+	}
+
+	return build(cfg, opts)
+}
+
+// With returns a Client with opts applied on top of c's configuration. It shares c's Engine and
+// its connections and leaves c unchanged. A Filter added under the name of one of c's replaces it.
+// It returns the errors New does.
+func (c *Client) With(opts ...Option) (*Client, error) {
+	return build(c.cfg.clone(), opts)
+}
+
+// CloseIdleConnections closes the idle connections of the Engine when it has a
+// CloseIdleConnections method, and does nothing otherwise.
+func (c *Client) CloseIdleConnections() {
+	if closer, ok := c.cfg.engine.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+// build applies opts to cfg and returns the Client it describes.
+func build(cfg config, opts []Option) (*Client, error) {
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+
+	base, err := parseBaseURL(cfg.baseURL)
+	if err != nil {
+		return nil, err
+	}
+
+	if !cfg.engineSet {
+		cfg.engine = NewEngine(RedirectPolicy{})
+		cfg.engineSet = true
+	}
+
+	transport, err := cfg.chain.Build(cfg.engine)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Client{
+		cfg:                   cfg,
+		baseURL:               base,
+		header:                cfg.header,
+		transport:             transport,
+		maxResponseBytes:      cfg.maxResponseBytes,
+		maxResponseErrorBytes: cfg.maxResponseErrorBytes,
+	}, nil
+}
+
+// parseBaseURL returns the parsed base URL, nil for an empty one, or a *ConfigError.
+func parseBaseURL(raw string) (*url.URL, error) {
+	if raw == "" {
+		return nil, nil //nolint:nilnil // no base URL is not an error
+	}
+
+	refuse := func(reason string) error {
+		return &ConfigError{Field: "BaseURL", Reason: reason}
+	}
+
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, refuse("is not a valid URL")
+	}
+
+	switch {
+	case u.Scheme != "http" && u.Scheme != "https":
+		return nil, refuse(fmt.Sprintf("scheme %q is not http or https", u.Scheme))
+	case u.Hostname() == "":
+		return nil, refuse("has no host")
+	case u.User != nil:
+		return nil, refuse("carries userinfo")
+	case u.RawQuery != "" || u.ForceQuery:
+		return nil, refuse("carries a query")
+	case u.Fragment != "" || strings.Contains(raw, "#"):
+		return nil, refuse("carries a fragment")
+	}
+
+	return u, nil
+}
