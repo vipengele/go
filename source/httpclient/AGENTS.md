@@ -65,7 +65,7 @@ go mod tidy
   causes that quote a Location header, a malformed response header (an HTTP/1 line, or over
   HTTP/2 a field name: `invalid header field name`/`value`, `invalid pseudo-header`), the status line
   (`malformed HTTP response`/`status code`/`version`), a Content-Length (`bad Content-Length`,
-  `invalid empty Content-Length`), a Transfer-Encoding (`unsupported transfer encoding`,
+  `invalid empty Content-Length`, `multiple Content-Length headers`), a Transfer-Encoding (`unsupported transfer encoding`,
   `too many transfer encodings`) or an HTTP/2 `:path` are replaced. The redaction covers only the
   error `RoundTrip` returns, and the owning terminals (`Text`, `Do`, `JSON`) redact the error of
   reading the body the same way (net/http's malformed trailer error, which quotes the line over

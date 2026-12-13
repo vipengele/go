@@ -1052,6 +1052,33 @@ func TestEngineErrorCarriesNoUnparsableContentLength(t *testing.T) {
 	}
 }
 
+func TestEngineErrorCarriesNoConflictingContentLength(t *testing.T) {
+	t.Parallel()
+
+	addr := serveRawResponse(t, "HTTP/1.1 200 OK\r\n"+
+		"Content-Length: 5\r\nContent-Length: SECRET-CL-MARKER\r\n"+
+		"Connection: close\r\n\r\n")
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "http://"+addr+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the response with conflicting Content-Length headers was accepted")
+	}
+
+	if strings.Contains(err.Error(), "SECRET-CL-MARKER") {
+		t.Errorf("err = %q, carries a Content-Length value", err)
+	}
+
+	if !strings.Contains(err.Error(), "framing headers") {
+		t.Errorf("err = %q, want it to name the framing headers", err)
+	}
+}
+
 func TestEngineErrorCarriesNoUnparsableTransferEncoding(t *testing.T) {
 	t.Parallel()
 

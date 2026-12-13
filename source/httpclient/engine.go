@@ -117,7 +117,7 @@ func (e *Engine) CloseIdleConnections() {
 // holding the unescaped username net/http writes beside a masked password, are replaced by a
 // placeholder. A cause that reports an unparsable Location header, a malformed response header
 // (a malformed line over HTTP/1, an invalid field name or value or an invalid pseudo-header over
-// HTTP/2), an unparsable status line, an unparsable Content-Length, an unsupported or repeated
+// HTTP/2), an unparsable status line, an unparsable or repeated Content-Length, an unsupported or repeated
 // Transfer-Encoding or an invalid HTTP/2 :path, whose text quotes the header, the line or the
 // request target, is replaced by one that does not. The
 // *url.Error otherwise keeps its cause, which errors.As still finds.
@@ -148,6 +148,7 @@ func redactURLError(err error) error {
 			urlErr.Err = errors.New("httpclient: the response's status line could not be parsed")
 		case strings.Contains(cause, "bad Content-Length "),
 			strings.Contains(cause, "invalid empty Content-Length "),
+			strings.Contains(cause, "multiple Content-Length headers"),
 			strings.Contains(cause, "unsupported transfer encoding"),
 			strings.Contains(cause, "too many transfer encodings"):
 			// net/http quotes the Content-Length or Transfer-Encoding value, which can hold any
