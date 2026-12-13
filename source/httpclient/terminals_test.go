@@ -767,6 +767,19 @@ func TestStatusErrorIgnoresTheResponseCap(t *testing.T) {
 	if errors.As(err, &tooLarge) {
 		t.Errorf("error matched a *ResponseTooLargeError: %v", err)
 	}
+
+	data, readErr := io.ReadAll(se.Response.Body)
+	if readErr != nil {
+		t.Fatalf("reading the StatusError body: %v", readErr)
+	}
+
+	if want := strings.Repeat("e", 64); string(data) != want {
+		t.Errorf("StatusError body = %q, want %q", data, want)
+	}
+
+	if se.Response.ContentLength != 64 {
+		t.Errorf("ContentLength = %d, want 64", se.Response.ContentLength)
+	}
 }
 
 func TestStatusErrorCarriesNoSecret(t *testing.T) {
