@@ -67,6 +67,10 @@ components:
     dir: source/resilience
     runner: go-test
     args: ["-race", "./..."]
+  - name: httpclient
+    dir: source/httpclient
+    runner: go-test
+    args: ["-race", "./..."]
   - name: jsonschema
     dir: source/jsonschema
     runner: go-test

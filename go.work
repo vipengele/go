@@ -18,6 +18,8 @@ use ./source/filelock
 
 use ./source/resilience
 
+use ./source/httpclient
+
 use ./source/jsonschema
 
 use ./source/examples/greet
