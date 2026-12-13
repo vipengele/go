@@ -623,6 +623,50 @@ func TestRequestQueryBranchesShareNoState(t *testing.T) {
 	}
 }
 
+func TestRequestQueryEncodingIsHeldByTheHeadOnly(t *testing.T) {
+	t.Parallel()
+
+	c, _ := newTestClient(t, WithBaseURL("https://api.example.com"))
+
+	r := c.Get("/x")
+	heads := []*Request{r}
+
+	for i := range 5 {
+		r = r.Query("k", strconv.Itoa(i))
+		heads = append(heads, r)
+	}
+
+	for _, h := range heads {
+		_ = sendOK(t, h)
+	}
+
+	// The memos belong to the Requests; the nodes carry none, so a Request holds one encoded
+	// string however many prefixes were sent.
+	for i, h := range heads {
+		if (i == 0) != (h.queryMemo == nil) {
+			t.Errorf("head %d: queryMemo nil = %v", i, h.queryMemo == nil)
+		}
+	}
+
+	branch := r.Header("X-A", "1").Query("z", "9")
+	if got, want := sendOK(t, branch).URL.RawQuery, "k=0&k=1&k=2&k=3&k=4&z=9"; got != want {
+		t.Errorf("branch query = %q, want %q", got, want)
+	}
+
+	sibling := r.Header("X-B", "2")
+	if sibling.queryMemo != r.queryMemo {
+		t.Error("a copy made by Header does not share the query memo")
+	}
+
+	if got, want := sendOK(t, sibling).URL.RawQuery, "k=0&k=1&k=2&k=3&k=4"; got != want {
+		t.Errorf("sibling query = %q, want %q", got, want)
+	}
+
+	if got, want := sendOK(t, heads[2]).URL.RawQuery, "k=0&k=1"; got != want {
+		t.Errorf("earlier head query = %q, want %q", got, want)
+	}
+}
+
 func TestRequestQueryManyParametersKeepInsertionOrder(t *testing.T) {
 	t.Parallel()
 

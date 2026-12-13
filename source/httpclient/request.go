@@ -25,8 +25,12 @@ type Request struct {
 	rawURL string
 	header http.Header
 	query  *queryNode
-	body   *requestBody
-	attrs  []func(*Attributes)
+	// queryMemo holds the encoding of query. Query gives each new head a fresh one and the other
+	// builders copy the pointer, so the encodings live once per query state and the nodes behind
+	// the head hold none. It is nil while query is.
+	queryMemo *encodedQuery
+	body      *requestBody
+	attrs     []func(*Attributes)
 
 	// maxResponseBytes and maxResponseErrorBytes are the resolved caps on the response body and
 	// on the part of an error response body that is kept; unlimited is no cap.
@@ -40,27 +44,26 @@ type Request struct {
 type queryNode struct {
 	prev       *queryNode
 	key, value string
-	memo       *encodedQuery
 }
 
-// encodedQuery holds the encoding of the list ending at one node, computed by the first send that
+// encodedQuery holds the encoding of the list ending at a Request's query head, computed by the first send that
 // needs it and shared by every later send, whichever goroutine makes it.
 type encodedQuery struct {
 	once    sync.Once
 	encoded string
 }
 
-// encoded returns the encoded query of the list ending at n, empty when n is nil.
-func (n *queryNode) encoded() string {
-	if n == nil {
+// encodedQuery returns the encoded query parameters of r, empty when it has none.
+func (r *Request) encodedQuery() string {
+	if r.queryMemo == nil {
 		return ""
 	}
 
-	n.memo.once.Do(func() {
-		n.memo.encoded = n.values().Encode()
+	r.queryMemo.once.Do(func() {
+		r.queryMemo.encoded = r.query.values().Encode()
 	})
 
-	return n.memo.encoded
+	return r.queryMemo.encoded
 }
 
 // values returns the parameters of the list ending at n, in the order they were added.
@@ -150,7 +153,8 @@ func (r *Request) Header(key, value string) *Request {
 // way are encoded and appended to any query the URL already holds.
 func (r *Request) Query(key, value string) *Request {
 	next := *r
-	next.query = &queryNode{prev: r.query, key: key, value: value, memo: new(encodedQuery)}
+	next.query = &queryNode{prev: r.query, key: key, value: value}
+	next.queryMemo = new(encodedQuery)
 
 	return &next
 }
@@ -239,7 +243,7 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 		return nil, nil, errors.New("httpclient: nil Context")
 	}
 
-	u, err := resolveURL(r.client.baseURL, r.rawURL, r.query.encoded())
+	u, err := resolveURL(r.client.baseURL, r.rawURL, r.encodedQuery())
 	if err != nil {
 		return nil, nil, err
 	}
