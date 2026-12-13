@@ -293,7 +293,7 @@ func TestResponseReturnsAnErrorStatusWithoutAnError(t *testing.T) {
 	t.Parallel()
 
 	e := reply(http.StatusInternalServerError, "boom")
-	c := clientFor(t, e, WithMaxResponseBytes(2))
+	c := clientFor(t, e)
 
 	resp, err := c.Get("https://api.example.com/x").Response(context.Background())
 	if err != nil {
@@ -308,6 +308,81 @@ func TestResponseReturnsAnErrorStatusWithoutAnError(t *testing.T) {
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil || string(data) != "boom" {
+		t.Errorf("body = %q, %v", data, err)
+	}
+}
+
+func TestResponseCapsTheBodyOfAnErrorStatus(t *testing.T) {
+	t.Parallel()
+
+	e := streaming(http.StatusInternalServerError, strings.Repeat("e", 64))
+	c := clientFor(t, e, WithMaxResponseBytes(8))
+
+	resp, err := c.Get("https://api.example.com/x").Response(context.Background())
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	data, err := io.ReadAll(resp.Body)
+
+	var tooLarge *ResponseTooLargeError
+	if !errors.As(err, &tooLarge) {
+		t.Fatalf("error = %v, want a *ResponseTooLargeError", err)
+	}
+
+	if tooLarge.Limit != 8 {
+		t.Errorf("Limit = %d, want 8", tooLarge.Limit)
+	}
+
+	if len(data) > 8 {
+		t.Errorf("read %d bytes, want at most the cap of 8", len(data))
+	}
+}
+
+func TestResponseReturnsAnErrorStatusWithAContentLengthAboveTheCap(t *testing.T) {
+	t.Parallel()
+
+	e := reply(http.StatusInternalServerError, strings.Repeat("e", 64))
+	c := clientFor(t, e, WithMaxResponseBytes(8))
+
+	resp, err := c.Get("https://api.example.com/x").Response(context.Background())
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("status = %d", resp.StatusCode)
+	}
+
+	if e.body.read.Load() != 0 || e.body.closed.Load() {
+		t.Error("the body was read or closed before Response returned")
+	}
+}
+
+func TestResponseLeavesAnErrorStatusUncappedUnderANegativeCap(t *testing.T) {
+	t.Parallel()
+
+	body := strings.Repeat("e", 64)
+	e := streaming(http.StatusInternalServerError, body)
+	c := clientFor(t, e, WithMaxResponseBytes(-1))
+
+	resp, err := c.Get("https://api.example.com/x").Response(context.Background())
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	if resp.Body != io.ReadCloser(e.body) {
+		t.Errorf("body = %T, want the response body unwrapped", resp.Body)
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || string(data) != body {
 		t.Errorf("body = %q, %v", data, err)
 	}
 }

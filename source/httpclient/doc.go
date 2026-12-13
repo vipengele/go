@@ -29,14 +29,17 @@
 // each returns a status error, a *StatusError, which carries a copy of the response holding at most
 // the error-body cap of the body, 64 KiB by default. Response returns the response with its body
 // unread, for the caller to read and close, and never returns a status error: a status of 400 or
-// above is the caller's to inspect. An error from the chain comes back as it is, with nothing read.
+// above is the caller's to inspect, and its body streams under the response cap. An error from the
+// chain comes back as it is, with nothing read.
 //
 // # Size caps
 //
-// The body of a response with a status below 400 is capped, at 10 MiB by default. A Content-Length
-// above the cap is refused before the body is read, and a body that turns out longer than the cap
-// fails its read, in both cases with a *ResponseTooLargeError. The Client's caps are the defaults of
-// each Request, which MaxResponseBytes and MaxResponseErrorBytes override.
+// Every response body the client returns is capped at MaxResponseBytes, 10 MiB by default, and a
+// body that turns out longer than the cap fails its read with a *ResponseTooLargeError. For a status
+// below 400, a Content-Length above the cap is refused before the body is read, with the same error.
+// Response on a status of 400 or above refuses nothing and returns no error: the body streams under
+// the cap. The body a *StatusError carries is held to the error-body cap instead. The Client's caps
+// are the defaults of each Request, which MaxResponseBytes and MaxResponseErrorBytes override.
 //
 // # Request bodies
 //

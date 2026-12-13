@@ -12,8 +12,9 @@ import (
 
 // JSON sends the Request and decodes one JSON value from the response body into out, which
 // json.Unmarshal would accept. The request carries the header Accept: application/json unless the
-// Request or the Client's default headers set Accept. An empty body is an error wrapping io.EOF,
-// and bytes after the first value are not read.
+// Request or the Client's default headers set Accept. An empty body is an error wrapping io.EOF.
+// Bytes after the first value are not decoded or checked, and the rest of the body is closed
+// without being drained.
 func (r *Request) JSON(ctx context.Context, out any) error {
 	send := r
 	if len(r.header.Values("Accept")) == 0 && len(r.client.header.Values("Accept")) == 0 {
@@ -69,9 +70,10 @@ func (r *Request) Do(ctx context.Context) error {
 }
 
 // Response sends the Request and returns the response with its body unread. The caller reads and
-// closes the body. The body of a status below 400 is capped, and its read fails with a
-// *ResponseTooLargeError past the cap; a status of 400 or above is not an error, and its body is
-// returned as the chain delivered it.
+// closes the body. The body is capped at MaxResponseBytes, and its read fails with a
+// *ResponseTooLargeError past the cap. Below 400, a Content-Length above the cap is refused with a
+// *ResponseTooLargeError before the body is read. A status of 400 or above is not an error: its
+// response is returned whatever its Content-Length, with the body streaming under the cap.
 func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 	resp, _, err := r.send(ctx)
 	if err != nil {
@@ -83,6 +85,10 @@ func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 	}
 
 	if resp.StatusCode >= http.StatusBadRequest {
+		if r.maxResponseBytes >= 0 {
+			resp.Body = &cappedBody{body: resp.Body, limit: r.maxResponseBytes}
+		}
+
 		return resp, nil
 	}
 
