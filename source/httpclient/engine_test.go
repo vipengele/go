@@ -813,6 +813,122 @@ func TestEngineErrorCarriesNoMalformedHTTP2ResponseHeader(t *testing.T) {
 	}
 }
 
+func TestEngineErrorCarriesNoHTTP2GoAwayDebugData(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-h2-goaway-marker"
+
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.EnableHTTP2 = true
+	server.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+		"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) {
+			serveH2GoAway(conn, nil, secret)
+		},
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+
+	transport := defaultTransport()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	t.Cleanup(transport.CloseIdleConnections)
+
+	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL+"/x"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the request ended by a GOAWAY succeeded")
+	}
+
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("err = %q, carries the GOAWAY debug data", err)
+	}
+
+	if !strings.Contains(err.Error(), "GOAWAY") {
+		t.Errorf("err = %q, want it to name the GOAWAY", err)
+	}
+}
+
+func TestEngineErrorNamesAnInvalidRequestHeaderAsTheRequest(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-request-header-marker"
+
+	server := newServer(t, http.NotFoundHandler())
+
+	for name, header := range map[string][2]string{
+		"name":  {"X-" + secret + " bad", "v"},
+		"value": {"X-" + secret, "bad\x01value"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := newRequest(t.Context(), t, server.URL+"/")
+			req.Header[header[0]] = []string{header[1]}
+
+			resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+
+				t.Error("a response came back with the failure")
+			}
+
+			if err == nil {
+				t.Fatal("the request with an invalid header was sent")
+			}
+
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("err = %q, carries the header name", err)
+			}
+
+			if !strings.Contains(err.Error(), "the request carried an invalid header field") {
+				t.Errorf("err = %q, want it to name the request's invalid header field", err)
+			}
+
+			if strings.Contains(err.Error(), "response") {
+				t.Errorf("err = %q, names the response", err)
+			}
+		})
+	}
+}
+
+func TestEngineErrorCarriesNoProxyReasonPhrase(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SECRET-PROXY-REASON-MARKER"
+
+	addr := serveRawResponse(t, "HTTP/1.1 407 Denied "+secret+"\r\nContent-Length: 0\r\n\r\n")
+
+	transport := defaultTransport()
+	transport.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: addr})
+	t.Cleanup(transport.CloseIdleConnections)
+
+	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "https://origin.example/x"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the request through a proxy refusing CONNECT succeeded")
+	}
+
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("err = %q, carries the proxy's reason phrase", err)
+	}
+
+	if !strings.Contains(err.Error(), "the proxy refused CONNECT with status 407") {
+		t.Errorf("err = %q, want it to name the proxy's status", err)
+	}
+}
+
 // closeRecorder is an http.RoundTripper that records a call to CloseIdleConnections.
 type closeRecorder struct {
 	closed atomic.Bool

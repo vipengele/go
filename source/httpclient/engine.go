@@ -3,6 +3,7 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -41,8 +42,9 @@ import (
 // The redaction covers the error RoundTrip returns and nothing beyond it. An outer http.Client
 // with the Engine as its Transport wraps that error in a *url.Error of its own, which names the
 // URL the outer client was given, query included. An error a read of the response Body returns,
-// such as net/http's error for a malformed trailer, can quote a line of the response; the owning
-// terminals of Request redact it, and a caller reading the Body itself redacts it. A caller who
+// such as net/http's error for a malformed trailer or for an HTTP/2 GOAWAY, can quote what the
+// server sent; the owning terminals of Request redact it, and a caller reading the Body itself
+// redacts it. A caller who
 // logs the *url.Error of an outer client redacts that itself.
 //
 // An Engine is safe for concurrent use.
@@ -55,6 +57,10 @@ type Engine struct {
 // It follows redirects as policy decides, keeps no cookies and sets no timeout of its own; the
 // request's context bounds each request. It refuses a request whose Host differs from its URL's
 // authority and a request whose URL is opaque, as RoundTrip describes.
+//
+// A forward proxy that answers CONNECT with a status other than 200 fails the request with an error
+// naming that status and nothing else: net/http reports the proxy's reason phrase as the error's
+// text, which is whatever text the proxy sent.
 //
 // Each call returns an Engine with a connection pool of its own, independent of
 // http.DefaultTransport.
@@ -161,12 +167,13 @@ func (e *Engine) CloseIdleConnections() {
 // path, so the error's text carries no userinfo, query or fragment, any of which can hold a
 // credential. A URL that does not parse, such as one holding a control character, and a URL
 // holding the unescaped username net/http writes beside a masked password, are replaced by a
-// placeholder. A cause that reports an unparsable Location header, a malformed response header
-// (a malformed line over HTTP/1, an invalid field name or value or an invalid pseudo-header over
-// HTTP/2), an unparsable status line, an unparsable or repeated Content-Length, an unsupported or repeated
-// Transfer-Encoding or an invalid HTTP/2 :path, whose text quotes the header, the line or the
-// request target, is replaced by one that does not. The
-// *url.Error otherwise keeps its cause, which errors.As still finds.
+// placeholder. A cause that reports an unparsable Location header, an invalid request header or
+// trailer field, a malformed response header (a malformed line over HTTP/1, an invalid field name
+// or value or an invalid pseudo-header over HTTP/2), an unparsable status line, an unparsable or
+// repeated Content-Length, an unsupported or repeated Transfer-Encoding, an invalid HTTP/2 :path
+// or an HTTP/2 GOAWAY, whose text quotes the header, the line, the request target or the GOAWAY's
+// debug data, is replaced by one that does not. The *url.Error otherwise keeps its cause, which
+// errors.As still finds.
 func redactURLError(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
@@ -181,6 +188,13 @@ func redactURLError(err error) error {
 			urlErr.Err = errors.New("httpclient: the redirect's Location header could not be parsed")
 		case strings.HasPrefix(strings.TrimPrefix(cause, "http2: "), "invalid request :path"):
 			urlErr.Err = errors.New("httpclient: the request URL is not a valid HTTP/2 request target")
+		case strings.HasPrefix(cause, "net/http: invalid header field"),
+			strings.HasPrefix(cause, "net/http: invalid trailer field"):
+			// net/http refuses an invalid field of the request before sending it, quoting its name,
+			// which the response checks below would report as the response's.
+			urlErr.Err = errors.New("httpclient: the request carried an invalid header field")
+		case reportsGoAway(cause):
+			urlErr.Err = errors.New(goAwayText)
 		case strings.Contains(cause, "malformed MIME header"), quotesHTTP2Field(cause):
 			// net/textproto quotes the malformed header line, which can be a Location carrying a
 			// query or a Set-Cookie carrying a session, and the HTTP/2 transport quotes the name
@@ -232,6 +246,16 @@ func quotesHTTP2Field(text string) bool {
 		strings.Contains(text, "invalid pseudo-header")
 }
 
+// goAwayText is the text of the error that replaces an HTTP/2 GOAWAY error.
+const goAwayText = "httpclient: the server sent GOAWAY and closed the connection"
+
+// reportsGoAway reports whether text is that of the error net/http's HTTP/2 transport returns when
+// the server closes the connection after a GOAWAY frame. It quotes the frame's debug data, which is
+// whatever text the server sent.
+func reportsGoAway(text string) bool {
+	return strings.Contains(text, "server sent GOAWAY and closed the connection")
+}
+
 // newEngine returns an Engine over transport that follows redirects as policy decides.
 func newEngine(transport *http.Transport, policy RedirectPolicy) *Engine {
 	return &Engine{client: &http.Client{
@@ -262,5 +286,18 @@ func defaultTransport() *http.Transport {
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
+		// net/http calls this before its own status check, which reports a refusal by the
+		// proxy's reason phrase.
+		OnProxyConnectResponse: refuseProxyConnect,
 	}
+}
+
+// refuseProxyConnect fails a CONNECT the proxy answers with a status other than 200, naming only
+// the status.
+func refuseProxyConnect(_ context.Context, _ *url.URL, _ *http.Request, connectRes *http.Response) error {
+	if connectRes.StatusCode != http.StatusOK {
+		return fmt.Errorf("httpclient: the proxy refused CONNECT with status %d", connectRes.StatusCode)
+	}
+
+	return nil
 }

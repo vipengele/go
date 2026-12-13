@@ -431,28 +431,39 @@ func closeWhenDone(ctx context.Context, body io.ReadCloser) io.ReadCloser {
 	return rw
 }
 
-// redactBodyError returns err, or a fixed error when err's text quotes a malformed trailer.
+// redactBodyError returns err, or a fixed error when err's text quotes what the server sent.
 // net/http reports a malformed response trailer from the body read, after Engine.RoundTrip has
-// returned, in an error that quotes what the server sent: the malformed MIME line over HTTP/1,
-// and over HTTP/2 the name of an invalid trailer field or of an unknown pseudo-header, which a
-// stream error carries in its text. Context errors, io.EOF, io.ErrUnexpectedEOF and a
-// *ResponseTooLargeError are returned as they are.
+// returned, in an error that quotes it: the malformed MIME line over HTTP/1, and over HTTP/2 the
+// name of an invalid trailer field or of an unknown pseudo-header, which a stream error carries in
+// its text. Its HTTP/2 transport ends a body the server cuts off with a GOAWAY in an error quoting
+// the frame's debug data. The text is checked before anything else, since net/http's client
+// timeout wraps a read error in one that matches context.DeadlineExceeded and keeps its text; a
+// fixed error replacing one that matches context.DeadlineExceeded or context.Canceled wraps that
+// sentinel. Other context errors, io.EOF, io.ErrUnexpectedEOF and a *ResponseTooLargeError are
+// returned as they are.
 func redactBodyError(err error) error {
-	var tooLarge *ResponseTooLargeError
-
-	switch {
-	case err == nil,
-		errors.Is(err, context.Canceled),
-		errors.Is(err, context.DeadlineExceeded),
-		errors.Is(err, io.EOF),
-		errors.Is(err, io.ErrUnexpectedEOF),
-		errors.As(err, &tooLarge):
-		return err
-	case strings.Contains(err.Error(), "malformed MIME header"), quotesHTTP2Field(err.Error()):
-		return errors.New("httpclient: the response carried a malformed trailer")
+	if err == nil {
+		return nil
 	}
 
-	return err
+	var fixed string
+
+	switch text := err.Error(); {
+	case strings.Contains(text, "malformed MIME header"), quotesHTTP2Field(text):
+		fixed = "httpclient: the response carried a malformed trailer"
+	case reportsGoAway(text):
+		fixed = goAwayText
+	default:
+		return err
+	}
+
+	for _, sentinel := range []error{context.DeadlineExceeded, context.Canceled} {
+		if errors.Is(err, sentinel) {
+			return fmt.Errorf("%s: %w", fixed, sentinel)
+		}
+	}
+
+	return errors.New(fixed)
 }
 
 // closeQuietly closes a response body whose close error has nothing left to report.

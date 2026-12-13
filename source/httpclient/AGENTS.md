@@ -62,16 +62,24 @@ go mod tidy
   `Location`s and the Engine's `*url.Error` URL keep scheme, host and path only: no userinfo,
   query or fragment; a URL that does not parse (a control character, or the unescaped username
   net/http writes beside `:***@`, whatever it holds) becomes `[unparsable URL redacted]`, and
-  causes that quote a Location header, a malformed response header (an HTTP/1 line, or over
+  causes that quote a Location header, an invalid request header or trailer field
+  (`net/http: invalid header field`/`invalid trailer field`, checked before the response cases,
+  whose HTTP/2 texts it contains), a malformed response header (an HTTP/1 line, or over
   HTTP/2 a field name: `invalid header field name`/`value`, `invalid pseudo-header`), the status line
   (`malformed HTTP response`/`status code`/`version`), a Content-Length (`bad Content-Length`,
   `invalid empty Content-Length`, `multiple Content-Length headers`), a Transfer-Encoding (`unsupported transfer encoding`,
-  `too many transfer encodings`) or an HTTP/2 `:path` are replaced. The redaction covers only the
-  error `RoundTrip` returns, and the owning terminals (`Text`, `Do`, `JSON`) redact the error of
-  reading the body the same way (net/http's malformed trailer error, which quotes the line over
-  HTTP/1 and the field name over HTTP/2 (`invalid header field name`/`value`,
-  `invalid pseudo-header`), becomes a fixed
-  error). The `*url.Error` an outer `http.Client` wraps around the `RoundTrip` error names
+  `too many transfer encodings`), an HTTP/2 `:path` or an HTTP/2 GOAWAY's debug data
+  (`server sent GOAWAY and closed the connection`) are replaced. The default Engine's transport
+  answers a CONNECT the proxy refuses with an error naming only the status
+  (`OnProxyConnectResponse`), since net/http reports the proxy's reason phrase as the error text.
+  The redaction covers only the
+  error `RoundTrip` returns, and the owning terminals (`Text`, `Do`, `JSON`) and a status error's
+  `BodyErr` redact the error of reading the body the same way (net/http's malformed trailer error,
+  which quotes the line over HTTP/1 and the field name over HTTP/2 (`invalid header field
+  name`/`value`, `invalid pseudo-header`), and the GOAWAY error become fixed errors). The text is
+  checked before the context passthrough: net/http's client timeout wraps a read error in one that
+  matches `context.DeadlineExceeded` and keeps its text, so a redacted error that matches
+  `context.DeadlineExceeded` or `context.Canceled` wraps that sentinel. The `*url.Error` an outer `http.Client` wraps around the `RoundTrip` error names
   the URL the outer client was given, query included, and the body of `Response` is the caller's
   to read, so its read error can quote a response line; a caller logging either redacts it
   itself. For a caller's own client, set `CheckRedirect` to the policy's method before

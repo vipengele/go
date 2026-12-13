@@ -1408,29 +1408,91 @@ func serveH2Header(conn *tls.Conn, name, value string) {
 	serveH2(conn, append([]byte{0x88}, hpackLiteral(name, value)...), nil)
 }
 
+// HTTP/2 frame types and flags the hand-written responders use.
+const (
+	h2FrameData     = 0x0
+	h2FrameHeaders  = 0x1
+	h2FrameSettings = 0x4
+	h2FrameGoAway   = 0x7
+	h2FlagEndStream = 0x1
+	h2FlagAck       = 0x1
+	h2FlagEndHdrs   = 0x4
+)
+
 // serveH2 speaks HTTP/2 on conn: it answers every request stream with the header block fields,
 // the body "1" and, when trailer is not nil, the trailer block trailer. net/http's HTTP/2 server
 // drops an invalid field before writing it, so the frames are written by hand.
 func serveH2(conn *tls.Conn, fields, trailer []byte) {
+	serveH2Streams(conn, func(stream uint32) error {
+		if trailer == nil {
+			return errors.Join(
+				writeH2Frame(conn, h2FrameHeaders, h2FlagEndHdrs, stream, fields),
+				writeH2Frame(conn, h2FrameData, h2FlagEndStream, stream, []byte("1")),
+			)
+		}
+
+		return errors.Join(
+			writeH2Frame(conn, h2FrameHeaders, h2FlagEndHdrs, stream, fields),
+			writeH2Frame(conn, h2FrameData, 0, stream, []byte("1")),
+			writeH2Frame(conn, h2FrameHeaders, h2FlagEndHdrs|h2FlagEndStream, stream, trailer),
+		)
+	})
+}
+
+// errH2Done ends serveH2Streams once a responder has closed the connection's write side.
+var errH2Done = errors.New("responder done")
+
+// serveH2GoAway speaks HTTP/2 on conn: it answers the first request stream with a GOAWAY frame
+// carrying debug, which names that stream as processed, and closes its side of the connection.
+// With fields not nil it first sends the header block fields and the body "1", leaving the stream
+// open, so the GOAWAY ends the body; otherwise it ends the request before its response headers.
+// net/http's HTTP/2 transport then fails the stream with an error that quotes debug.
+func serveH2GoAway(conn *tls.Conn, fields []byte, debug string) {
+	serveH2Streams(conn, func(stream uint32) error {
+		var err error
+		if fields != nil {
+			err = errors.Join(
+				writeH2Frame(conn, h2FrameHeaders, h2FlagEndHdrs, stream, fields),
+				writeH2Frame(conn, h2FrameData, 0, stream, []byte("1")),
+			)
+		}
+
+		// The payload is the last stream ID, the error code NO_ERROR and the debug data.
+		payload := binary.BigEndian.AppendUint32(nil, stream)
+		payload = binary.BigEndian.AppendUint32(payload, 0)
+		payload = append(payload, debug...)
+
+		if err = errors.Join(err, writeH2Frame(conn, h2FrameGoAway, 0, 0, payload)); err != nil {
+			return err
+		}
+
+		// A close_notify ends the client's reads at EOF, after the GOAWAY, and the client then
+		// closes the connection. Closing it here with unread client frames would reset it and could
+		// discard the GOAWAY before the client reads it.
+		if err = conn.CloseWrite(); err != nil {
+			return err
+		}
+
+		_, _ = io.Copy(io.Discard, conn)
+
+		return errH2Done
+	})
+}
+
+// serveH2Streams speaks HTTP/2 on conn: it reads the client's preface and frames, acknowledges
+// its settings and calls respond with the stream of every request header block, until a read
+// fails or respond returns an error.
+func serveH2Streams(conn *tls.Conn, respond func(stream uint32) error) {
 	defer func() { _ = conn.Close() }()
 
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-
-	const (
-		frameData     = 0x0
-		frameHeaders  = 0x1
-		frameSettings = 0x4
-		flagEndStream = 0x1
-		flagAck       = 0x1
-		flagEndHdrs   = 0x4
-	)
 
 	r := bufio.NewReader(conn)
 	if _, err := io.ReadFull(r, make([]byte, len(http2ClientPreface))); err != nil {
 		return
 	}
 
-	if writeH2Frame(conn, frameSettings, 0, 0, nil) != nil {
+	if writeH2Frame(conn, h2FrameSettings, 0, 0, nil) != nil {
 		return
 	}
 
@@ -1450,19 +1512,10 @@ func serveH2(conn *tls.Conn, fields, trailer []byte) {
 		var err error
 
 		switch {
-		case frameType == frameSettings && flags&flagAck == 0:
-			err = writeH2Frame(conn, frameSettings, flagAck, 0, nil)
-		case frameType == frameHeaders && trailer == nil:
-			err = errors.Join(
-				writeH2Frame(conn, frameHeaders, flagEndHdrs, stream, fields),
-				writeH2Frame(conn, frameData, flagEndStream, stream, []byte("1")),
-			)
-		case frameType == frameHeaders:
-			err = errors.Join(
-				writeH2Frame(conn, frameHeaders, flagEndHdrs, stream, fields),
-				writeH2Frame(conn, frameData, 0, stream, []byte("1")),
-				writeH2Frame(conn, frameHeaders, flagEndHdrs|flagEndStream, stream, trailer),
-			)
+		case frameType == h2FrameSettings && flags&h2FlagAck == 0:
+			err = writeH2Frame(conn, h2FrameSettings, h2FlagAck, 0, nil)
+		case frameType == h2FrameHeaders:
+			err = respond(stream)
 		}
 
 		if err != nil {
@@ -1521,6 +1574,133 @@ func TestOwningTerminalsRedactAMalformedHTTP2Trailer(t *testing.T) {
 				if !strings.Contains(err.Error(), "malformed trailer") {
 					t.Errorf("%s error %q, want it to name the malformed trailer", term.name, err)
 				}
+			}
+		})
+	}
+}
+
+// goAwayClient returns a Client over the default Engine's transport, trusting a TLS server whose
+// HTTP/2 connections serveH2GoAway answers with fields and debug.
+func goAwayClient(t *testing.T, fields []byte, debug string) (*Client, string) {
+	t.Helper()
+
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.EnableHTTP2 = true
+	server.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+		"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) {
+			serveH2GoAway(conn, fields, debug)
+		},
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+
+	transport := defaultTransport()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	t.Cleanup(transport.CloseIdleConnections)
+
+	c, err := New(WithEngine(newEngine(transport, RedirectPolicy{})))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	return c, server.URL + "/x"
+}
+
+func TestOwningTerminalsRedactAnHTTP2GoAwayEndingTheBody(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-h2-goaway-marker"
+
+	for _, term := range owningTerminals() {
+		t.Run(term.name, func(t *testing.T) {
+			t.Parallel()
+
+			// 0x88 is the HPACK static-table entry for ":status: 200".
+			c, url := goAwayClient(t, []byte{0x88}, secret)
+
+			err := term.run(c.Get(url))
+			if err == nil {
+				t.Fatal("error = nil, want a body read error")
+			}
+
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error %q carries the GOAWAY debug data", err)
+			}
+
+			if !strings.Contains(err.Error(), "GOAWAY") {
+				t.Errorf("error %q, want it to name the GOAWAY", err)
+			}
+		})
+	}
+}
+
+func TestStatusErrorRedactsAnHTTP2GoAwayEndingTheBody(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-h2-goaway-marker"
+
+	// 0x8e is the HPACK static-table entry for ":status: 500".
+	c, url := goAwayClient(t, []byte{0x8e}, secret)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	err := c.Get(url).Do(ctx)
+
+	var se *StatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("error = %v, want a *StatusError", err)
+	}
+
+	if se.BodyErr == nil {
+		t.Fatal("BodyErr = nil, want the GOAWAY")
+	}
+
+	if strings.Contains(se.BodyErr.Error(), secret) || strings.Contains(err.Error(), secret) {
+		t.Errorf("BodyErr %q carries the GOAWAY debug data", se.BodyErr)
+	}
+
+	if !strings.Contains(se.BodyErr.Error(), "GOAWAY") {
+		t.Errorf("BodyErr %q, want it to name the GOAWAY", se.BodyErr)
+	}
+}
+
+// timeoutReadError is a body read error shaped like the one net/http's client timeout returns: a
+// timeout that matches context.DeadlineExceeded and keeps the text of the read error it ends.
+type timeoutReadError struct {
+	text string
+}
+
+func (e *timeoutReadError) Error() string   { return e.text }
+func (*timeoutReadError) Timeout() bool     { return true }
+func (*timeoutReadError) Is(err error) bool { return err == context.DeadlineExceeded }
+
+func TestBodyErrorRedactionRedactsATimeoutQuotingWhatTheServerSent(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-timeout-marker"
+
+	for name, text := range map[string]string{
+		"HTTP/1 trailer": `malformed MIME header line: bad ` + secret,
+		"HTTP/2 trailer": `stream error: stream ID 1; PROTOCOL_ERROR; invalid header field name "` + secret + `"`,
+		"GOAWAY":         `http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug="` + secret + `"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := &timeoutReadError{text: text + " (Client.Timeout or context cancellation while reading body)"}
+
+			got := redactBodyError(err)
+
+			if strings.Contains(got.Error(), secret) {
+				t.Errorf("redactBodyError = %q, carries the quoted text", got)
+			}
+
+			if !errors.Is(got, context.DeadlineExceeded) {
+				t.Errorf("redactBodyError = %v, want it to match context.DeadlineExceeded", got)
 			}
 		})
 	}
