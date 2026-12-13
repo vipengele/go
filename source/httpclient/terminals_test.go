@@ -1198,7 +1198,7 @@ func trailerServer(t *testing.T, secret string) string {
 
 				_, _ = bufio.NewReader(conn).ReadString('\n')
 				_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-T\r\nConnection: close\r\n\r\n"+
-					"5\r\nhello\r\n0\r\n"+"bad trailer "+secret+"\r\n\r\n")
+					"5\r\n12345\r\n0\r\n"+"bad trailer "+secret+"\r\n\r\n")
 			}()
 		}
 	}()
@@ -1229,6 +1229,12 @@ func TestOwningTerminalsRedactAMalformedTrailer(t *testing.T) {
 
 			if strings.Contains(err.Error(), secret) {
 				t.Errorf("error %q carries the trailer line", err)
+			}
+
+			const want = "the response carried a malformed trailer"
+
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not contain %q", err, want)
 			}
 		})
 	}
