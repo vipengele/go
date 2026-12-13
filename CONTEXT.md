@@ -559,6 +559,33 @@ The part of an HTTP server's stop in which requests already accepted finish with
 period** before the remaining connections are closed (ADR-0021, ADR-0049).
 _Avoid_: graceful shutdown (the whole stop, of which the Drain is one step), flush
 
+## Postgres vocabulary
+
+These name what the `postgres` project builds: connections to a Postgres database, some of them
+behind a connection pooler, and a runner that applies a service's schema changes in order.
+
+**Pooled endpoint**:
+The address of a database through a connection pooler that shares server connections between
+clients, so consecutive statements of one client may run on different server connections. It carries
+application traffic and holds no session state for the client.
+_Avoid_: pooler URL, proxy endpoint, read endpoint
+
+**Direct endpoint**:
+The address of a database that gives each client its own server connection for as long as it holds
+it. It carries what needs a real session, such as the **Migration** runner's lock.
+_Avoid_: primary URL, unpooled endpoint, admin endpoint
+
+**Migration**:
+One forward change to a database's schema, a file with a version and a name, applied once and never
+changed after it is applied. There is no reverse **Migration**; a mistake is corrected by the next one.
+_Avoid_: revision, changeset, down migration
+
+**Migration ledger**:
+The record in the database of every **Migration** applied to it, each with the fingerprint of its
+file and when it was applied. The runner reports the state of a database from it and refuses a
+**Migration** whose file no longer matches its entry.
+_Avoid_: migrations table, history table, schema version
+
 ## HTTP client vocabulary
 
 These name what the `httpclient` project builds: a fluent client that sends a request through a
