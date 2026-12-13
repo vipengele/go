@@ -62,6 +62,8 @@ func (s Step) response(req *http.Request) *http.Response {
 //
 // It meets the obligations of httpclient.Transport: it never modifies the request beyond reading
 // and closing its body, and it does not return a response for a request whose context has ended.
+// A response body it returns is an in-memory reader that ignores the request's context, so ending
+// the context after RoundTrip returns does not end a read of the body.
 type Transport struct {
 	tb    testing.TB
 	steps []Step

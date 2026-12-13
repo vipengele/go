@@ -20,7 +20,8 @@ type Chain struct {
 }
 
 // Add adds f to the Chain, replacing a Filter of the same name, and returns the Chain. A nil f,
-// or one with an empty name, is kept and refused by Build.
+// or one with an empty name, is kept and refused by Build. A typed nil pointer held in a Filter is
+// not nil to Add, which calls its methods: a Filter is never a nil pointer.
 func (c *Chain) Add(f Filter) *Chain {
 	if f != nil && f.Name() != "" {
 		for i, existing := range c.filters {
