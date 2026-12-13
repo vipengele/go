@@ -62,7 +62,7 @@ func TestNewDefaults(t *testing.T) {
 	}
 }
 
-func TestNewLeavesBaseContextToTheRunner(t *testing.T) {
+func TestNewLeavesBaseContextNil(t *testing.T) {
 	srv := mustNew(t, okHandler())
 	if srv.BaseContext != nil {
 		t.Error("BaseContext is set, want nil")
