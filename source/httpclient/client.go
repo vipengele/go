@@ -64,6 +64,8 @@ func WithBaseURL(rawURL string) Option {
 }
 
 // WithHeader sets a header sent with every request, replacing any default header of the same name.
+// A Host header sets the Host of every request, the authority net/http writes on the wire, unless
+// the request sets its own; see Request.Header.
 func WithHeader(key, value string) Option {
 	return func(c *config) {
 		if c.header == nil {

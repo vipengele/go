@@ -424,6 +424,70 @@ func TestRequestHeaders(t *testing.T) {
 	}
 }
 
+func TestRequestHostHeaderReachesTheWire(t *testing.T) {
+	t.Parallel()
+
+	hosts := make(chan string, 1)
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hosts <- r.Host
+
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	for _, tc := range []struct {
+		name string
+		opts []Option
+		set  func(*Request) *Request
+	}{
+		{"Header", nil, func(r *Request) *Request { return r.Header("Host", "virtual.example") }},
+		{"WithHeader", []Option{WithHeader("Host", "virtual.example")}, func(r *Request) *Request { return r }},
+		{"Header over WithHeader", []Option{WithHeader("Host", "client.example")},
+			func(r *Request) *Request { return r.Header("host", "virtual.example") }},
+	} {
+		c, err := New(append([]Option{WithBaseURL(server.URL)}, tc.opts...)...)
+		if err != nil {
+			t.Fatalf("%s: New: %v", tc.name, err)
+		}
+
+		sendOK(t, tc.set(c.Get("/x")))
+
+		if got := <-hosts; got != "virtual.example" {
+			t.Errorf("%s: server saw Host %q, want virtual.example", tc.name, got)
+		}
+	}
+}
+
+func TestRequestHostHeaderSetsRequestHost(t *testing.T) {
+	t.Parallel()
+
+	var (
+		host   string
+		header http.Header
+	)
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		host, header = req.Host, req.Header.Clone()
+
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+
+	c, err := New(WithBaseURL("https://api.example.com"), WithEngine(engine))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	sendOK(t, c.Get("/x").Header("Host", "virtual.example"))
+
+	if host != "virtual.example" {
+		t.Errorf("req.Host = %q, want virtual.example", host)
+	}
+
+	if _, ok := header["Host"]; ok {
+		t.Errorf("req.Header holds Host %q, want no Host key", header["Host"])
+	}
+}
+
 func TestRequestAttributes(t *testing.T) {
 	t.Parallel()
 

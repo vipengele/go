@@ -108,6 +108,9 @@ func (c *Client) Request(method, rawURL string) *Request {
 
 // Header returns a Request that sends the header key with value, replacing any value of key the
 // Request or the Client's default headers hold.
+//
+// A Host header sets the request's Host, the authority net/http writes on the wire, in place of
+// the URL's host; the request reaches every Filter with Host set and no "Host" key in its Header.
 func (r *Request) Header(key, value string) *Request {
 	next := *r
 	next.header = r.header.Clone()
@@ -194,7 +197,8 @@ func (r *Request) MaxResponseErrorBytes(n int64) *Request {
 // The request's context is WithAttributes(ctx): when ctx already carries Attributes, the Attr
 // functions write into those, and a caller reads them back from ctx. Its headers are the Client's
 // default headers, then the body's Content-Type, then the Request's own headers, each replacing
-// the one before under the same name.
+// the one before under the same name. A Host header among them becomes the request's Host and is
+// removed from its Header: net/http writes Host from the field and ignores Header["Host"].
 //
 // send returns the response and the *http.Request it sent with a nil error, or the error with a
 // nil response. The *http.Request is non-nil whenever the request was built, also when the chain
@@ -246,6 +250,14 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 
 	for key, values := range r.header {
 		req.Header[key] = slices.Clone(values)
+	}
+
+	if host, ok := req.Header["Host"]; ok {
+		if len(host) > 0 {
+			req.Host = host[0]
+		}
+
+		delete(req.Header, "Host")
 	}
 
 	attrs := AttributesFrom(ctx)

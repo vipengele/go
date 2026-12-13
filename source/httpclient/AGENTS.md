@@ -83,6 +83,10 @@ go mod tidy
   redirect chain.
 - An absolute request URL is accepted only with the base URL's scheme and authority (hostname and
   effective port); a path is appended to the base URL's path and refused with a `.` or `..` segment.
+- A `Host` header from `Header` or `WithHeader` (the request's over the client's) is moved by
+  `send` into `req.Host` and deleted from `req.Header`, since net/http writes `req.Host` and
+  ignores `Header["Host"]`; Filters see what goes on the wire. It changes the HTTP authority while
+  the URL stays on the base authority, so it is the caller's explicit choice, never derived.
 - No body method takes an `io.Reader`, which can be read once: `BodyJSON` and `BodyBytes` hold their
   bytes, and `Body(fn, ct)` calls `fn` to re-open the body for each replay.
 - A size cap of 0 selects the default (10 MiB response, 64 KiB error body) and a negative cap
