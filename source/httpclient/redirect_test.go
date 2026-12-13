@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -1778,5 +1779,137 @@ func TestRedirectPolicyRefusesATrailerBodyReplayWithoutAnEngineWithoutRacingTheB
 		if !errors.As(err, &refused) {
 			t.Fatalf("err = %v, want a *RedirectBodyError", err)
 		}
+	}
+}
+
+func TestRedirectPolicyNamesTrailerRefusalAuthoritiesWithTheSchemeOnlyWhenItAloneDiffers(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		original string
+		target   string
+		wantFrom string
+		wantTo   string
+	}{
+		{
+			name:     "same scheme",
+			original: "https://example.com/",
+			target:   "https://example.com/next",
+			wantFrom: "example.com:443",
+			wantTo:   "example.com:443",
+		},
+		{
+			name:     "same scheme in another case on an explicit port",
+			original: "http://example.com:8080/",
+			target:   "HTTP://example.com:8080/next",
+			wantFrom: "example.com:8080",
+			wantTo:   "example.com:8080",
+		},
+		{
+			name:     "another scheme on the same host and port",
+			original: "http://example.com:8443/",
+			target:   "https://example.com:8443/next",
+			wantFrom: "http://example.com:8443",
+			wantTo:   "https://example.com:8443",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			original := newPost(t, tt.original, "payload")
+			original.Trailer = http.Header{"X-Signature": nil}
+
+			req := newPost(t, tt.target, "payload")
+
+			err := httpclient.RedirectPolicy{AllowOtherHosts: true}.CheckRedirect(req, []*http.Request{original})
+
+			var refused *httpclient.RedirectBodyError
+			if !errors.As(err, &refused) {
+				t.Fatalf("err = %v, want a *RedirectBodyError", err)
+			}
+
+			if refused.From != tt.wantFrom || refused.To != tt.wantTo {
+				t.Errorf("refusal = %+v, want from %s to %s", refused, tt.wantFrom, tt.wantTo)
+			}
+		})
+	}
+}
+
+// cookieHopRecorder is a RoundTripper that answers a request to from with a redirect to location
+// and records the Cookie header and the Host of every other request it is given.
+type cookieHopRecorder struct {
+	from     string
+	location string
+	cookies  chan string
+	hosts    chan string
+}
+
+func (h cookieHopRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host == h.from {
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     http.Header{"Location": {h.location}},
+			Body:       http.NoBody,
+			Request:    req,
+		}, nil
+	}
+
+	host := req.Host
+	if host == "" {
+		host = req.URL.Host
+	}
+
+	h.cookies <- req.Header.Get("Cookie")
+	h.hosts <- host
+
+	return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody, Request: req}, nil
+}
+
+func TestRedirectPolicySendsNoJarCookieOfTheOriginalHostAcrossASchemeRelativeRedirect(t *testing.T) {
+	t.Parallel()
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	jar.SetCookies(&url.URL{Scheme: "https", Host: "a.example"}, []*http.Cookie{{Name: "session", Value: "secret"}})
+
+	recorder := cookieHopRecorder{
+		from:     "a.example",
+		location: "//b.example/x",
+		cookies:  make(chan string, 1),
+		hosts:    make(chan string, 1),
+	}
+
+	client := &http.Client{
+		Transport:     recorder,
+		Jar:           jar,
+		CheckRedirect: httpclient.RedirectPolicy{AllowOtherHosts: true}.CheckRedirect,
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://a.example/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Host = "a.example:443"
+
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if got := <-recorder.cookies; got != "" {
+		t.Errorf("b.example received Cookie %q, want none", got)
+	}
+
+	if got := <-recorder.hosts; got != "b.example" {
+		t.Errorf("b.example received Host %q, want %q", got, "b.example")
 	}
 }

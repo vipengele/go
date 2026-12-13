@@ -47,6 +47,12 @@ const defaultMaxRedirects = 10
 // reaches another HTTP authority. A redirect is to another authority when its URL authority or its
 // HTTP authority differs from that of the original request.
 //
+// net/http keeps the Host of the hop a redirect comes from when the Location has no scheme and
+// that Host differs textually from the hop's URL host, and an *http.Client's Jar adds the cookies
+// of the Host's authority, not of the URL's, after CheckRedirect returns. CheckRedirect empties the
+// Host of a followed redirect whose URL authority differs from the original request's, so the
+// redirect is addressed, and its jar cookies chosen, by its URL.
+//
 // A followed redirect to another authority loses the Authorization, Proxy-Authorization,
 // Www-Authenticate, Proxy-Authenticate, Cookie, Cookie2 and Referer headers, under any spelling
 // of their names. Another port on the same hostname, a subdomain, another scheme and an upgrade
@@ -116,7 +122,8 @@ type RedirectPolicy struct {
 // another authority the policy does not allow. When it allows a redirect to another authority
 // than via[0]'s, it deletes the credential headers from req.Header, and when it allows a redirect
 // to another authority than that of the last request in via, it deletes the Referer; a Referer it
-// keeps is cut at its first '#'.
+// keeps is cut at its first '#'. When it allows a redirect whose URL authority differs from
+// via[0]'s, it empties req.Host.
 func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) error {
 	limit := p.MaxRedirects
 	if limit <= 0 {
@@ -158,6 +165,13 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 		from, to := differingAuthorities(original, req)
 
 		return &RedirectBodyError{From: from, To: to, Location: redirectLocation(req.URL)}
+	}
+
+	// net/http keeps the previous hop's Host on a redirect to a Location with no scheme when that
+	// Host differs textually from the URL's host, and looks up the jar's cookies by Host after
+	// CheckRedirect returns: a kept Host would send the original authority's cookies to the URL's.
+	if req.Host != "" && !sameAuthority(req.URL, original.URL) {
+		req.Host = ""
 	}
 
 	if crosses {
@@ -288,15 +302,16 @@ func hostAuthority(r *http.Request) *url.URL {
 }
 
 // differingAuthorities returns the host:port authorities of from and to that differ: those of
-// their URLs when the URLs differ in authority, and their HTTP authorities otherwise. When only
-// the scheme differs, each is prefixed with its scheme so the two are distinguishable.
+// their URLs when the URLs differ in authority, and their HTTP authorities otherwise. When the
+// host:port authorities are equal and the schemes differ, each is prefixed with its lowercased
+// scheme so the two are distinguishable.
 func differingAuthorities(from, to *http.Request) (string, string) {
 	a, b := from.URL, to.URL
 	if sameAuthority(a, b) {
 		a, b = hostAuthority(from), hostAuthority(to)
 	}
 
-	if sameAuthority(a, b) {
+	if sameAuthority(a, b) && !strings.EqualFold(a.Scheme, b.Scheme) {
 		return strings.ToLower(a.Scheme) + "://" + authority(a), strings.ToLower(b.Scheme) + "://" + authority(b)
 	}
 
@@ -384,10 +399,13 @@ func (e *RedirectSchemeError) Error() string {
 // redirect the request returns that error, wrapped in a *url.Error, and no *RedirectBodyError.
 type RedirectBodyError struct {
 	// From is the host:port authority of the original request: that of its URL when the URLs
-	// differ in authority, and its HTTP authority, its Host when set, otherwise.
+	// differ in authority, and its HTTP authority, its Host when set, otherwise. When that
+	// host:port is the one To names and only the scheme differs, From is prefixed with the
+	// original request's scheme in lowercase, as in https://example.com:8443.
 	From string
 
-	// To is the host:port authority the redirect names, taken as From is.
+	// To is the host:port authority the redirect names, taken as From is, and prefixed with the
+	// redirect's scheme in lowercase when From is.
 	To string
 
 	// Location is the URL the redirect names, with its userinfo, query and fragment removed.

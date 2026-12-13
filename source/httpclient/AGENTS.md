@@ -47,7 +47,13 @@ go mod tidy
   `CheckRedirect`, so a redirect leaving the previous hop's authority also loses Referer, even on
   a return to the original authority; a Referer a followed redirect keeps is cut at its first `#`
   under every stored key that canonicalises to Referer, into a new slice (net/http shares one
-  header slice across hops), so it never carries a fragment. A redirect replaying a body to another authority is refused
+  header slice across hops), so it never carries a fragment. A followed redirect whose URL
+  authority differs from the original request's has `req.Host` emptied: net/http keeps the previous
+  hop's `Host` on a Location without a scheme when it differs textually from the URL host, and
+  `Client.send` looks up jar cookies by `req.Host` after `CheckRedirect`, so without an Engine
+  (whose clone's `Host` is already empty) a kept `Host` would send the original host's jar cookies
+  to the other host. `RedirectBodyError` `From`/`To` are host:port, prefixed with the lowercased
+  scheme only when the host:port is equal and the schemes differ. A redirect replaying a body to another authority is refused
   with a `*RedirectBodyError` unless `AllowOtherHosts`; a redirect replaying the body of an
   original request that declares trailers is refused with one always, `AllowOtherHosts` or not:
   the trailer values live in the caller's `Trailer` map, which net/http may still be writing for
