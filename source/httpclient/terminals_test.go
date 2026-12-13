@@ -2308,3 +2308,109 @@ func TestCloseWhenDoneClosesTheBodyWhenTheContextEnds(t *testing.T) {
 		t.Errorf("body closed %d times, want 1", got)
 	}
 }
+
+func TestOwningTerminalsCloseTheBodyOfASwitchingProtocolsResponse(t *testing.T) {
+	t.Parallel()
+
+	for _, term := range owningTerminals() {
+		t.Run(term.name, func(t *testing.T) {
+			t.Parallel()
+
+			body := &countingBody{}
+
+			c, err := New(WithEngine(switchingProtocols(body)))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+
+			if err := term.run(c.Get("https://api.example.com/x")); err == nil {
+				t.Fatal("a switching-protocols response returned no error")
+			}
+
+			if got := body.closes.Load(); got != 1 {
+				t.Errorf("body closed %d times, want 1", got)
+			}
+		})
+	}
+}
+
+func TestStatusErrorKeepsTheWholeBodyUnderAnUnboundedCapOfMaxInt64(t *testing.T) {
+	t.Parallel()
+
+	for _, e := range []*engineReply{reply(http.StatusBadGateway, "upstream"), streaming(http.StatusBadGateway, "upstream")} {
+		c := clientFor(t, e)
+
+		_, err := c.Get("https://api.example.com/x").MaxResponseErrorBytes(math.MaxInt64).Text(context.Background())
+
+		var se *StatusError
+		if !errors.As(err, &se) {
+			t.Fatalf("error = %v, want a *StatusError", err)
+		}
+
+		data, err := io.ReadAll(se.Response.Body)
+		if err != nil || string(data) != "upstream" {
+			t.Errorf("kept %q, %v, want %q", data, err, "upstream")
+		}
+
+		if se.Truncated {
+			t.Error("Truncated = true for a body under the cap")
+		}
+	}
+}
+
+// afterFuncContext is a context that never ends and takes the callbacks context.AfterFunc
+// schedules on it, counting how many are registered and how many are stopped. context.AfterFunc
+// hands a callback to the AfterFunc method of a context whose Done channel is non-nil and is not
+// one of the context package's own.
+type afterFuncContext struct {
+	context.Context
+
+	done       chan struct{}
+	registered atomic.Int32
+	stopped    atomic.Int32
+}
+
+func newAfterFuncContext() *afterFuncContext {
+	return &afterFuncContext{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *afterFuncContext) Done() <-chan struct{} {
+	return c.done
+}
+
+func (c *afterFuncContext) AfterFunc(func()) func() bool {
+	c.registered.Add(1)
+
+	var once atomic.Bool
+
+	return func() bool {
+		if !once.CompareAndSwap(false, true) {
+			return false
+		}
+
+		c.stopped.Add(1)
+
+		return true
+	}
+}
+
+func TestCloseWhenDoneStopsWatchingTheContextOnClose(t *testing.T) {
+	t.Parallel()
+
+	ctx := newAfterFuncContext()
+
+	body := closeWhenDone(ctx, &countingBody{})
+
+	if got := ctx.registered.Load(); got != 1 {
+		t.Fatalf("%d callbacks registered on the context, want 1", got)
+	}
+
+	if err := body.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	// Without the stop, the callback and the body it closes stay held by the context until it ends.
+	if got := ctx.stopped.Load(); got != 1 {
+		t.Errorf("%d callbacks stopped by Close, want 1", got)
+	}
+}
