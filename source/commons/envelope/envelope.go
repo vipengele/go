@@ -3,7 +3,6 @@ package envelope
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -40,10 +39,9 @@ func Write(w io.Writer, schema int, v any) error {
 	}
 	spliced = append(spliced, data[1:]...)
 
+	// spliced is one valid JSON object, so Indent cannot fail.
 	var out bytes.Buffer
-	if err := json.Indent(&out, spliced, "", "  "); err != nil {
-		return fmt.Errorf("envelope: indent JSON value: %w", err)
-	}
+	_ = json.Indent(&out, spliced, "", "  ")
 	out.WriteByte('\n')
 	if _, err := w.Write(out.Bytes()); err != nil {
 		return fmt.Errorf("envelope: write JSON: %w", err)
@@ -54,30 +52,15 @@ func Write(w io.Writer, schema int, v any) error {
 // checkObject reports an error unless data is a JSON object without a "schema" key.
 // Keys are compared after unescaping, so an escaped spelling of "schema" is a "schema" key.
 func checkObject(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	tok, err := dec.Token()
-	if err != nil {
-		return fmt.Errorf("envelope: decode JSON value: %w", err)
-	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+	if data[0] != '{' {
 		return fmt.Errorf("envelope: JSON value is %s, not an object", describeJSON(data))
 	}
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return fmt.Errorf("envelope: decode JSON key: %w", err)
-		}
-		key, ok := tok.(string)
-		if !ok {
-			return errors.New("envelope: JSON object key is not a string")
-		}
-		if key == schemaKey {
-			return fmt.Errorf("envelope: JSON value already has a %q key", schemaKey)
-		}
-		var skip json.RawMessage
-		if err := dec.Decode(&skip); err != nil {
-			return fmt.Errorf("envelope: decode JSON value of %q: %w", key, err)
-		}
+	// data is json.Marshal output that opens with '{', one complete JSON object, so Unmarshal
+	// cannot fail.
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal(data, &keys)
+	if _, ok := keys[schemaKey]; ok {
+		return fmt.Errorf("envelope: JSON value already has a %q key", schemaKey)
 	}
 	return nil
 }
