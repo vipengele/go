@@ -1,6 +1,6 @@
 module go.vipengele.org/update
 
-go 1.27.4
+go 1.27.5
 
 require (
 	go.vipengele.org/cli/spec v0.3.1

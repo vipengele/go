@@ -23,9 +23,16 @@
 # change to it runs. The self-test needs go, git, jq, python3 and curl on the runner. It also tests
 # .github/actions/verify-sibling-deps/verify.sh, the bash check that action runs, which is excluded
 # for the same reason.
+#
+# .github/scripts/set-go-version.sh sets or checks every project's go directive, and
+# set-go-version_test.sh is its self-test. Both are bash, excluded for the same reason, and
+# .github/workflows/ci-preflight.yml runs the self-test and the check on every change. They need go,
+# git and jq on the runner.
 excludes:
   - ".github/scripts/release/**"
   - ".github/actions/verify-sibling-deps/verify.sh"
+  - ".github/scripts/set-go-version.sh"
+  - ".github/scripts/set-go-version_test.sh"
 
 components:
   - name: cli-core
