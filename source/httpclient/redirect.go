@@ -57,7 +57,9 @@ const defaultMaxRedirects = 10
 //
 // net/http sets the Referer of each redirect to the URL of the hop it comes from, query included,
 // so a redirect that leaves the authority of the previous hop also loses its Referer, under any
-// spelling of the name, even when it returns to the authority of the original request.
+// spelling of the name, even when it returns to the authority of the original request. A Referer
+// that a followed redirect keeps is cut at its first '#', under any spelling of the name, so it
+// never carries the fragment of the hop it names.
 //
 // A redirect that replays the request body, a 307 or 308 of a request with GetBody, to another
 // authority is refused with a *RedirectBodyError unless AllowOtherHosts is set. A redirect that
@@ -69,14 +71,16 @@ const defaultMaxRedirects = 10
 //
 // An Engine records whether the original request declares trailers before it sends it, and the
 // policy reads that record rather than the Trailer map the first hop's body may be writing. A
-// policy set as the CheckRedirect of an *http.Client used without an Engine has no such record
-// and reads len(via[0].Trailer), which races with a body that sets a trailer value at EOF while
-// the redirect is decided.
+// policy set as the CheckRedirect of an *http.Client used without an Engine has no such record:
+// it counts an original request whose Trailer field holds a non-nil map, empty or not, as
+// declaring trailers, reading the field and never the map the body writes.
 //
 // net/http calls the request's GetBody to build the replay body of a 307 or 308 before it calls
 // CheckRedirect, so on a redirect that replays the body GetBody runs before the policy decides,
 // even on a redirect the policy refuses. When GetBody fails, its error is what the request
-// returns, wrapped in a *url.Error, and no *RedirectBodyError is returned.
+// returns, wrapped in a *url.Error, and no *RedirectBodyError is returned. GetBody is called
+// synchronously and is given no context, so the request's context does not interrupt it: a
+// GetBody that can block bounds its own work.
 //
 // NewEngine applies a RedirectPolicy itself. For a caller's own *http.Client, set the client's
 // CheckRedirect to the policy's CheckRedirect method before passing it to NewClientEngine.
@@ -108,7 +112,8 @@ type RedirectPolicy struct {
 // then a *RedirectBodyError for a body replayed when via[0] declares trailers, or replayed to
 // another authority the policy does not allow. When it allows a redirect to another authority
 // than via[0]'s, it deletes the credential headers from req.Header, and when it allows a redirect
-// to another authority than that of the last request in via, it deletes the Referer.
+// to another authority than that of the last request in via, it deletes the Referer; a Referer it
+// keeps is cut at its first '#'.
 func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) error {
 	limit := p.MaxRedirects
 	if limit <= 0 {
@@ -160,7 +165,29 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 		deleteHeaders(req.Header, []string{"Referer"})
 	}
 
+	stripRefererFragments(req.Header)
+
 	return nil
+}
+
+// stripRefererFragments cuts every value of every key of h that canonicalises to Referer at its
+// first '#'. net/http builds a redirect's Referer from the previous hop's URL, fragment included,
+// and a fragment can carry a credential, such as an OAuth implicit-flow token. The cut values go
+// into a new slice: net/http copies a header to every redirect under the same slice, so writing
+// into it would change the headers of the hops after this one.
+func stripRefererFragments(h http.Header) {
+	for key, values := range h {
+		if http.CanonicalHeaderKey(key) != "Referer" {
+			continue
+		}
+
+		cut := make([]string, len(values))
+		for i, value := range values {
+			cut[i], _, _ = strings.Cut(value, "#")
+		}
+
+		h[key] = cut
+	}
 }
 
 // trailersDeclaredKey is the context key under which an Engine records whether the request it
@@ -169,13 +196,14 @@ type trailersDeclaredKey struct{}
 
 // declaresTrailers reports whether original, the first request of a redirect chain, declares
 // trailers: as the Engine that sent it recorded in its context, read before the first hop's body
-// could write the Trailer map, and otherwise from that map.
+// could write the Trailer map, and otherwise by its Trailer field holding a non-nil map. The
+// field is read and the map is not: the first hop's body may be writing the map.
 func declaresTrailers(original *http.Request) bool {
 	if declared, ok := original.Context().Value(trailersDeclaredKey{}).(bool); ok {
 		return declared
 	}
 
-	return len(original.Trailer) > 0
+	return original.Trailer != nil
 }
 
 // credentialHeaders returns the canonical names of the headers a redirect to another authority

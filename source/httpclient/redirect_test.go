@@ -1610,3 +1610,150 @@ func TestEngineRefusalOmitsTheQueryOfTheLocation(t *testing.T) {
 		t.Errorf("Error() = %q, want the query of the redirect left out", err.Error())
 	}
 }
+
+func TestEngineSendsNoFragmentInTheRefererOfAFollowedRedirect(t *testing.T) {
+	t.Parallel()
+
+	var referer atomic.Pointer[[]string]
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/end", http.StatusFound)
+
+			return
+		}
+
+		got := r.Header.Values("Referer")
+		referer.Store(&got)
+	}))
+	t.Cleanup(server.Close)
+
+	resp, err := get(t, httpclient.NewEngine(httpclient.RedirectPolicy{}), server.URL+"/start?page=1#access_token=SECRETTOKEN")
+	if err != nil {
+		t.Fatalf("err = %v, want the redirect followed", err)
+	}
+
+	_ = readBody(t, resp)
+
+	got := referer.Load()
+	if got == nil {
+		t.Fatal("the redirect was not followed")
+	}
+
+	if want := []string{server.URL + "/start?page=1"}; len(*got) != 1 || (*got)[0] != want[0] {
+		t.Errorf("Referer = %q, want %q", *got, want)
+	}
+}
+
+func TestRedirectPolicyCutsTheRefererFragmentUnderAnySpelling(t *testing.T) {
+	t.Parallel()
+
+	request := func(target string) *http.Request {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return req
+	}
+
+	shared := []string{"https://example.com/a#token=one"}
+
+	req := request("https://example.com/b")
+	req.Header["referer"] = shared
+	req.Header.Set("Referer", "https://example.com/a#token=two")
+
+	if err := (httpclient.RedirectPolicy{}).CheckRedirect(req, []*http.Request{request("https://example.com/a")}); err != nil {
+		t.Fatalf("err = %v, want the redirect followed", err)
+	}
+
+	for _, key := range []string{"referer", "Referer"} {
+		if got := req.Header[key]; len(got) != 1 || got[0] != "https://example.com/a" {
+			t.Errorf("header key %q = %q, want %q", key, got, "https://example.com/a")
+		}
+	}
+
+	if shared[0] != "https://example.com/a#token=one" {
+		t.Errorf("the slice the header was given = %q, want it unchanged", shared)
+	}
+}
+
+// lateTrailerBody yields one byte, then sets X-Sum on trailer as it reports EOF after delay.
+// Nothing orders that write with the decision of a redirect the response to the first byte
+// prompts, so the race detector reports a policy that reads the map.
+type lateTrailerBody struct {
+	trailer http.Header
+	delay   time.Duration
+	sent    bool
+}
+
+func (b *lateTrailerBody) Read(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		p[0] = 'a'
+
+		return 1, nil
+	}
+
+	time.Sleep(b.delay)
+
+	b.trailer["X-Sum"] = []string{"first-hop"}
+
+	return 0, io.EOF
+}
+
+func (*lateTrailerBody) Close() error { return nil }
+
+func TestRedirectPolicyRefusesATrailerBodyReplayWithoutAnEngineWithoutRacingTheBody(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+
+			return
+		}
+		defer func() { _ = conn.Close() }()
+
+		// The 307 carries a body, so net/http hands it to the client without first waiting for the
+		// request's body to finish.
+		_, _ = buf.WriteString("HTTP/1.1 307 Temporary Redirect\r\nLocation: /echo\r\n" +
+			"Content-Length: 1\r\nConnection: close\r\n\r\nx")
+		_ = buf.Flush()
+
+		_, _ = io.Copy(io.Discard, conn)
+	}))
+	t.Cleanup(server.Close)
+
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+
+	client := &http.Client{Transport: transport, CheckRedirect: httpclient.RedirectPolicy{}.CheckRedirect}
+
+	for range 5 {
+		trailer := http.Header{"X-Sum": nil}
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/start", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		req.Body = &lateTrailerBody{trailer: trailer, delay: 50 * time.Millisecond}
+		req.GetBody = func() (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("a")), nil
+		}
+		req.ContentLength = -1
+		req.Trailer = trailer
+
+		resp, err := client.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+
+		var refused *httpclient.RedirectBodyError
+		if !errors.As(err, &refused) {
+			t.Fatalf("err = %v, want a *RedirectBodyError", err)
+		}
+	}
+}

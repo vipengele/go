@@ -34,6 +34,12 @@ import (
 // http.Client.Do adds the cookie jar's cookies to the request it is given. On error, RoundTrip
 // returns a nil response, and the URL of a returned *url.Error carries no username, password, query or fragment.
 //
+// The redaction covers the error RoundTrip returns and nothing beyond it. An outer http.Client
+// with the Engine as its Transport wraps that error in a *url.Error of its own, which names the
+// URL the outer client was given, query included. An error a read of the response Body returns,
+// such as net/http's error for a malformed trailer, can quote a line of the response. A caller
+// who logs either error redacts it itself.
+//
 // An Engine is safe for concurrent use.
 type Engine struct {
 	client *http.Client
@@ -103,8 +109,9 @@ func (e *Engine) CloseIdleConnections() {
 // credential. A URL that does not parse, such as one holding a control character, and a URL
 // holding the unescaped username net/http writes beside a masked password, are replaced by a
 // placeholder. A cause that reports an unparsable Location header, a malformed response header,
-// or an invalid HTTP/2 :path, whose text quotes the header or the request target, is replaced by
-// one that does not. The *url.Error otherwise keeps its cause, which errors.As still finds.
+// an unparsable status line, an unparsable Content-Length or an invalid HTTP/2 :path, whose text
+// quotes the header, the line or the request target, is replaced by one that does not. The
+// *url.Error otherwise keeps its cause, which errors.As still finds.
 func redactURLError(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
@@ -123,6 +130,16 @@ func redactURLError(err error) error {
 			// net/textproto quotes the malformed header line, which can be a Location carrying a
 			// query or a Set-Cookie carrying a session.
 			urlErr.Err = errors.New("httpclient: the response carried a malformed header")
+		case strings.Contains(cause, "malformed HTTP response "),
+			strings.Contains(cause, "malformed HTTP status code "),
+			strings.Contains(cause, "malformed HTTP version "):
+			// net/http quotes the status line, or the part of it that does not parse, and a server
+			// that sends a header first puts a Location or Set-Cookie value there.
+			urlErr.Err = errors.New("httpclient: the response's status line could not be parsed")
+		case strings.Contains(cause, "bad Content-Length "),
+			strings.Contains(cause, "invalid empty Content-Length "):
+			// net/http quotes the Content-Length value, which can hold any text the server sent.
+			urlErr.Err = errors.New("httpclient: the response's framing headers could not be parsed")
 		}
 	}
 

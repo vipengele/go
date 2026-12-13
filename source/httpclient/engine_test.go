@@ -923,3 +923,81 @@ func TestDefaultDialerDurations(t *testing.T) {
 		t.Errorf("KeepAlive = %v, want 30s", d.KeepAlive)
 	}
 }
+
+// serveRawResponse accepts one connection on a new listener, reads a request from it and writes
+// response verbatim. It returns the listener's address.
+func serveRawResponse(t *testing.T, response string) string {
+	t.Helper()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = io.WriteString(conn, response)
+	}()
+
+	return listener.Addr().String()
+}
+
+func TestEngineErrorCarriesNoUnparsableStatusLine(t *testing.T) {
+	t.Parallel()
+
+	addr := serveRawResponse(t, "Location: /next?X-Amz-Signature=SECRETSIG\r\n"+
+		"Content-Length: 0\r\nConnection: close\r\n\r\n")
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "http://"+addr+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the response with an unparsable status line was accepted")
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("err = %q, carries the query of the status line", err)
+	}
+
+	if !strings.Contains(err.Error(), "status line") {
+		t.Errorf("err = %q, want it to name the status line", err)
+	}
+}
+
+func TestEngineErrorCarriesNoUnparsableContentLength(t *testing.T) {
+	t.Parallel()
+
+	addr := serveRawResponse(t, "HTTP/1.1 200 OK\r\n"+
+		"Content-Length: https://example.com/next?X-Amz-Signature=SECRETSIG\r\n"+
+		"Connection: close\r\n\r\n")
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "http://"+addr+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the response with an unparsable Content-Length was accepted")
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("err = %q, carries the query of the Content-Length", err)
+	}
+
+	if !strings.Contains(err.Error(), "framing headers") {
+		t.Errorf("err = %q, want it to name the framing headers", err)
+	}
+}
