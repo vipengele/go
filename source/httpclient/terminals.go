@@ -10,19 +10,6 @@ import (
 	"net/url"
 )
 
-// A terminal is the method that sends a Request: JSON, Text, Do or Response. Each sends the
-// Request once, through the Client's chain, and leaves the Request unchanged.
-//
-// The response body of a status below 400 is capped at the Request's MaxResponseBytes: a
-// Content-Length above the cap is refused before the body is read, and a body that turns out
-// longer than the cap fails its read, in both cases with a *ResponseTooLargeError and with the
-// body closed.
-//
-// JSON, Text and Do own the response: they read it and close its body. On a status of 400 or
-// above each returns a status error, a *StatusError, keeping at most the Request's
-// MaxResponseErrorBytes of the body; Response returns such a response as it is, with a nil error.
-// An error from the chain comes back as it is, with nothing read.
-
 // JSON sends the Request and decodes one JSON value from the response body into out, which
 // json.Unmarshal would accept. The request carries the header Accept: application/json unless the
 // Request or the Client's default headers set Accept. An empty body is an error wrapping io.EOF,

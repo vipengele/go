@@ -78,3 +78,14 @@ go mod tidy
   compared by name). A nil stored through a `Key[T]` is present only for a `Key[T]`; any other key
   of that name, `Key[any]` included, gets `(zero, false)`. A retrying Filter records the attempt with `WithAttempt` on a context derived
   per attempt.
+- A status error's `Response` is a copy: its body is buffered (at most the error-body cap) and its
+  `Request` is redacted to the method and a URL of scheme, host and path, with no headers and no
+  redirect chain.
+- An absolute request URL is accepted only with the base URL's scheme and authority (hostname and
+  effective port); a path is appended to the base URL's path and refused with a `.` or `..` segment.
+- No body method takes an `io.Reader`, which can be read once: `BodyJSON` and `BodyBytes` hold their
+  bytes, and `Body(fn, ct)` calls `fn` to re-open the body for each replay.
+- A size cap of 0 selects the default (10 MiB response, 64 KiB error body) and a negative cap
+  disables it.
+- `JSON` decodes one value with a `json.Decoder` and does not read past it; the rest of the body is
+  closed unread.

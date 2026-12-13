@@ -5,4 +5,42 @@
 // (*http.Response, error). An Engine is the innermost Transport, which owns the connections and
 // speaks the wire protocol. A Filter is a Transport that holds another Transport and adds behaviour
 // to each request and response. An http.RoundTripper is already a Transport, with no adapter.
+//
+// # Client
+//
+// New builds a Client from options: a base URL (WithBaseURL), default headers (WithHeader), Filters
+// (WithFilter), an Engine (WithEngine) and the two size caps (WithMaxResponseBytes,
+// WithMaxResponseErrorBytes). With returns a changed copy that shares the Engine and leaves the
+// original unchanged.
+//
+// # Request
+//
+// Get, Post, Put, Patch, Delete and Request return a Request, which Header, Query, the body methods,
+// Attr and the cap methods each change by returning a new Request. Nothing is sent until a terminal
+// runs, and a Request is never modified, so the same Request can be sent again.
+//
+// # Terminals
+//
+// A terminal is the method that sends a Request: JSON, Text, Do or Response. Each sends the Request
+// once, through the Client's chain. JSON decodes one JSON value from the response body, Text returns
+// the body as a string, and Do discards it.
+//
+// JSON, Text and Do own the response: they read it and close its body. On a status of 400 or above
+// each returns a status error, a *StatusError, which carries a copy of the response holding at most
+// the error-body cap of the body, 64 KiB by default. Response returns the response with its body
+// unread, for the caller to read and close, and never returns a status error: a status of 400 or
+// above is the caller's to inspect. An error from the chain comes back as it is, with nothing read.
+//
+// # Size caps
+//
+// The body of a response with a status below 400 is capped, at 10 MiB by default. A Content-Length
+// above the cap is refused before the body is read, and a body that turns out longer than the cap
+// fails its read, in both cases with a *ResponseTooLargeError. The Client's caps are the defaults of
+// each Request, which MaxResponseBytes and MaxResponseErrorBytes override.
+//
+// # Request bodies
+//
+// A body is replayable, so that a redirect or a retrying Filter can send it again. BodyJSON encodes
+// a value, BodyBytes takes a byte slice and Body takes a function that opens the body anew for each
+// send, with the content type. No body method takes an io.Reader, which can be read once.
 package httpclient
