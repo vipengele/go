@@ -46,6 +46,9 @@ type engineReply struct {
 	body   *trackedBody
 	length int64
 
+	// header, when set, is the Header the response carries instead of a Content-Type.
+	header http.Header
+
 	// request, when set, is the Request the response carries instead of the one received.
 	request func(*http.Request) *http.Request
 
@@ -61,9 +64,14 @@ func (e *engineReply) transport() TransportFunc {
 			carried = e.request(req)
 		}
 
+		header := http.Header{"Content-Type": {"text/plain"}}
+		if e.header != nil {
+			header = e.header
+		}
+
 		return &http.Response{
 			StatusCode:    e.status,
-			Header:        http.Header{"Content-Type": {"text/plain"}},
+			Header:        header,
 			Body:          e.body,
 			ContentLength: e.length,
 			Request:       carried,
@@ -685,6 +693,58 @@ func TestStatusErrorKeepsTheErrorBodyUpToItsCap(t *testing.T) {
 
 			if !e.body.closed.Load() {
 				t.Error("the original body was not closed")
+			}
+		})
+	}
+}
+
+func TestStatusErrorCarriesFramingThatMatchesTheKeptBody(t *testing.T) {
+	t.Parallel()
+
+	body := strings.Repeat("e", 100<<10)
+
+	cases := []struct {
+		name   string
+		length int64
+		header http.Header
+	}{
+		{"content length", int64(len(body)), http.Header{"Content-Length": {"102400"}}},
+		{"chunked", -1, http.Header{"Transfer-Encoding": {"chunked"}}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := &engineReply{status: http.StatusInternalServerError, body: newTrackedBody(body), length: tc.length, header: tc.header.Clone()}
+			c := clientFor(t, e)
+
+			err := c.Get("https://api.example.com/x").Do(context.Background())
+
+			var se *StatusError
+			if !errors.As(err, &se) {
+				t.Fatalf("error = %v, want a *StatusError", err)
+			}
+
+			kept := 64 << 10
+			if got := se.Response.ContentLength; got != int64(kept) {
+				t.Errorf("ContentLength = %d, want %d", got, kept)
+			}
+
+			if got := se.Response.Header.Get("Content-Length"); got != "65536" {
+				t.Errorf("Header Content-Length = %q, want %q", got, "65536")
+			}
+
+			if v := se.Response.Header.Values("Transfer-Encoding"); len(v) != 0 {
+				t.Errorf("Header Transfer-Encoding = %q, want none", v)
+			}
+
+			if len(se.Response.TransferEncoding) != 0 {
+				t.Errorf("TransferEncoding = %q, want none", se.Response.TransferEncoding)
+			}
+
+			if !reflect.DeepEqual(e.header, tc.header) {
+				t.Errorf("the original header = %v, want %v", e.header, tc.header)
 			}
 		})
 	}

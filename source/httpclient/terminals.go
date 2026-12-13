@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -160,6 +161,13 @@ func (r *Request) statusError(req *http.Request, resp *http.Response) *StatusErr
 	carried := *resp
 	carried.Body = io.NopCloser(bytes.NewReader(data))
 	carried.ContentLength = int64(len(data))
+	carried.TransferEncoding = nil
+	carried.Header = resp.Header.Clone()
+	if carried.Header == nil {
+		carried.Header = http.Header{}
+	}
+	carried.Header.Set("Content-Length", strconv.Itoa(len(data)))
+	carried.Header.Del("Transfer-Encoding")
 	carried.Request = &http.Request{Method: req.Method, URL: redacted}
 
 	return &StatusError{

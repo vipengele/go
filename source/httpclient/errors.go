@@ -71,7 +71,9 @@ type StatusError struct {
 
 	// Response is a copy of the response whose Body holds the part of the body that was kept, at
 	// most the Request's MaxResponseErrorBytes, and is already read from the wire and closed there;
-	// the rest is dropped, and ContentLength is the length kept. Its Request holds only Method and
+	// the rest is dropped, and ContentLength is the length kept. Its Header is the upstream's, framed
+	// for the kept body: Content-Length is the length kept and no Transfer-Encoding remains, so a
+	// caller that forwards the header and the body sends a consistent response. Its Request holds only Method and
 	// a URL cut like URL: no header and no redirect chain.
 	Response *http.Response
 }
