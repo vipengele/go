@@ -123,7 +123,8 @@ func TestWriteRejectsInvalidInput(t *testing.T) {
 		{"value has schema", 1, struct {
 			Schema int `json:"schema"`
 		}{Schema: 1}, `"schema" key`},
-		{"value has escaped schema", 1, json.RawMessage(`{"a":1,"schema":2}`), `"schema" key`},
+		{"value has literal schema in raw JSON", 1, json.RawMessage(`{"a":1,"schema":2}`), `"schema" key`},
+		{"value has escaped schema", 1, json.RawMessage(`{"a":1,"\u0073chema":2}`), `"schema" key`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
