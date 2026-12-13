@@ -30,6 +30,9 @@ import (
 //		return http.ErrUseLastResponse
 //	}
 //
+// An Engine refuses a request whose Host names another authority than its URL, since a forward
+// proxy addresses a plain HTTP request by Host; see RoundTrip.
+//
 // An Engine meets the Transport obligations: it sends a clone of the request, because
 // http.Client.Do adds the cookie jar's cookies to the request it is given. On error, RoundTrip
 // returns a nil response, and the URL of a returned *url.Error carries no username, password, query or fragment.
@@ -49,7 +52,8 @@ type Engine struct {
 // NewEngine returns the default Engine: net/http's Transport, with the settings of
 // http.DefaultTransport, negotiating HTTP/2 over TLS through ALPN and speaking HTTP/1.1 otherwise.
 // It follows redirects as policy decides, keeps no cookies and sets no timeout of its own; the
-// request's context bounds each request.
+// request's context bounds each request. It refuses a request whose Host differs from its URL's
+// authority, as RoundTrip describes.
 //
 // Each call returns an Engine with a connection pool of its own, independent of
 // http.DefaultTransport.
@@ -80,7 +84,17 @@ func NewClientEngine(client *http.Client) *Engine {
 // RoundTrip sends req and returns its response, after any redirects the Engine follows under its
 // own client's CheckRedirect. The response is the end of the whole exchange: an outer
 // http.Client's CheckRedirect sees only a 3xx response the Engine returns unfollowed.
+//
+// A request whose Host is set and names another authority than its URL, by hostname and effective
+// port as a RedirectPolicy compares them, is refused with a *ConfigError for "Host" before
+// anything is sent. http.ProxyFromEnvironment addresses a plain HTTP request to its forward proxy
+// by Host, so such a Host could carry the request and its credentials to another origin. A Host
+// equal to the URL's authority, or empty, is sent.
 func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL != nil && !sameAuthority(req.URL, hostAuthority(req)) {
+		return nil, &ConfigError{Field: "Host", Reason: "differs from the URL's authority"}
+	}
+
 	// A RedirectPolicy reads whether the request declares trailers from the context every hop
 	// shares, recorded here before the body is sent: the first hop's body may write req.Trailer
 	// while a redirect is decided.

@@ -96,6 +96,10 @@ go mod tidy
   `req.Host`: the URL check covers only `req.URL`, and `http.ProxyFromEnvironment` addresses a plain
   HTTP request to its forward proxy by `req.Host`, so a Host override could carry the request and
   its `Authorization` to another origin.
+- `Engine.RoundTrip` refuses a request whose `req.Host` is set and differs from `req.URL`'s
+  authority (hostname and effective port, compared as the redirect policy does) with a
+  `*ConfigError` (`Field` `"Host"`) and a nil response, before sending: an Engine installed as
+  another `http.Client`'s Transport gets the caller's `req.Host`, which `send` never sees.
 - No body method takes an `io.Reader`, which can be read once: `BodyJSON` and `BodyBytes` hold their
   bytes, and `Body(fn, ct)` calls `fn` to re-open the body for each replay.
 - A size cap of 0 selects the default (10 MiB response, 64 KiB error body) and a negative cap

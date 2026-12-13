@@ -1113,3 +1113,134 @@ func TestEngineErrorCarriesNoUnparsableTransferEncoding(t *testing.T) {
 		})
 	}
 }
+
+func TestEngineRefusesAHostOtherThanTheURLAuthority(t *testing.T) {
+	t.Parallel()
+
+	var reached atomic.Bool
+
+	server := newServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reached.Store(true)
+	}))
+
+	for name, host := range map[string]string{
+		"another host": "other.example",
+		"another port": "127.0.0.1:1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := newRequest(t.Context(), t, server.URL+"/")
+			req.Host = host
+			req.Header.Set("Authorization", "Bearer secret-token")
+
+			before := snapshot(req)
+
+			resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+
+				t.Error("a response came back with the refusal")
+			}
+
+			var refused *ConfigError
+			if !errors.As(err, &refused) || refused.Field != "Host" {
+				t.Fatalf("err = %v, want a *ConfigError for Host", err)
+			}
+
+			if after := snapshot(req); !reflect.DeepEqual(before, after) {
+				t.Errorf("request after RoundTrip = %+v, want %+v", after, before)
+			}
+		})
+	}
+
+	t.Cleanup(func() {
+		if reached.Load() {
+			t.Error("the server received a request whose Host differs from its URL's authority")
+		}
+	})
+}
+
+func TestEngineSendsAHostEqualToTheURLAuthority(t *testing.T) {
+	t.Parallel()
+
+	var hosts sync.Map
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		hosts.Store(r.URL.Path, r.Host)
+	}))
+
+	serverURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, host := range map[string]string{
+		"empty": "",
+		"equal": serverURL.Host,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := newRequest(t.Context(), t, server.URL+"/"+name)
+			req.Host = host
+
+			resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			readAndClose(t, resp)
+
+			if got, _ := hosts.Load("/" + name); got != serverURL.Host {
+				t.Errorf("server received Host %v, want %q", got, serverURL.Host)
+			}
+		})
+	}
+}
+
+// hostRecorder is a RoundTripper that records the Host of each request it is given and answers 204.
+type hostRecorder struct {
+	hosts chan string
+}
+
+func (h hostRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	h.hosts <- req.Host
+
+	return &http.Response{
+		StatusCode: http.StatusNoContent,
+		Body:       http.NoBody,
+		Request:    req,
+	}, nil
+}
+
+func TestEngineSendsAHostEqualToTheURLAuthorityModuloTheDefaultPort(t *testing.T) {
+	t.Parallel()
+
+	for target, host := range map[string]string{
+		"http://example.com/":      "example.com:80",
+		"https://example.com/":     "example.com:443",
+		"http://example.com:80/":   "example.com",
+		"https://EXAMPLE.com:443/": "example.com",
+	} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := hostRecorder{hosts: make(chan string, 1)}
+
+			req := newRequest(t.Context(), t, target)
+			req.Host = host
+
+			resp, err := NewClientEngine(&http.Client{Transport: recorder}).RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			readAndClose(t, resp)
+
+			if got := <-recorder.hosts; got != host {
+				t.Errorf("transport received Host %q, want %q", got, host)
+			}
+		})
+	}
+}
