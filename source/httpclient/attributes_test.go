@@ -146,6 +146,16 @@ func TestAStoredNilIsPresentOnlyForAKeyOfTheSameType(t *testing.T) {
 	}
 }
 
+func TestAStoredNilIsAbsentForAKeyOfTypeAny(t *testing.T) {
+	var a Attributes
+
+	NewKey[error]("x").Set(&a, nil)
+
+	if v, ok := NewKey[any]("x").Get(&a); ok || v != nil {
+		t.Errorf("Key[any]: got %v (%T), %v, want nil, false", v, v, ok)
+	}
+}
+
 func TestAttemptDefaultsToOne(t *testing.T) {
 	if n := Attempt(context.Background()); n != 1 {
 		t.Errorf("Attempt = %d, want 1", n)

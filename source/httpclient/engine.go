@@ -70,7 +70,9 @@ func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
 	// A chunked body declares its trailers in advance, and its reader sets their values on
 	// req.Trailer as it reaches EOF, after the request is sent. Clone gives the clone a copy of
-	// the map, which never sees those values, so the clone shares the caller's map instead.
+	// the map, which never sees those values, so the clone shares the caller's map instead. Only
+	// the first hop shares it: a RedirectPolicy refuses a redirect that replays a body declared
+	// with trailers, since net/http may still be writing the first hop from that map.
 	clone.Trailer = req.Trailer
 
 	resp, err := e.client.Do(clone)
@@ -90,25 +92,38 @@ func (e *Engine) CloseIdleConnections() {
 	e.client.CloseIdleConnections()
 }
 
-// redactURLError replaces the URL of the *url.Error in err's chain, when it parses, with its
-// scheme, host and path, so the error's text carries no userinfo, query or fragment, any of which
-// can hold a credential. A cause that reports an unparsable Location header, whose text quotes the
-// header, is replaced by one that does not. The *url.Error otherwise keeps its cause, which
-// errors.As still finds.
+// redactURLError replaces the URL of the *url.Error in err's chain with its scheme, host and
+// path, so the error's text carries no userinfo, query or fragment, any of which can hold a
+// credential. A URL that does not parse, such as one holding a control character or the
+// unescaped username net/http writes beside a masked password, is replaced by a placeholder. A
+// cause that reports an unparsable Location header, or an invalid HTTP/2 :path, whose text quotes
+// the header or the request target, is replaced by one that does not. The *url.Error otherwise
+// keeps its cause, which errors.As still finds.
 func redactURLError(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
 		return err
 	}
 
-	// net/http puts the unparsable Location, userinfo included, in the text of the error.
-	if urlErr.Err != nil && strings.HasPrefix(urlErr.Err.Error(), "failed to parse Location header") {
-		urlErr.Err = errors.New("httpclient: the redirect's Location header could not be parsed")
+	// net/http puts the unparsable Location, userinfo included, and the invalid :path, query
+	// included, in the text of the error; its HTTP/2 transport may prefix the latter with "http2: ".
+	if urlErr.Err != nil {
+		switch cause := urlErr.Err.Error(); {
+		case strings.HasPrefix(cause, "failed to parse Location header"):
+			urlErr.Err = errors.New("httpclient: the redirect's Location header could not be parsed")
+		case strings.HasPrefix(strings.TrimPrefix(cause, "http2: "), "invalid request :path"):
+			urlErr.Err = errors.New("httpclient: the request URL is not a valid HTTP/2 request target")
+		}
 	}
 
-	if parsed, parseErr := url.Parse(urlErr.URL); parseErr == nil {
-		urlErr.URL = redirectLocation(parsed)
+	parsed, parseErr := url.Parse(urlErr.URL)
+	if parseErr != nil {
+		urlErr.URL = "[unparsable URL redacted]"
+
+		return err
 	}
+
+	urlErr.URL = redirectLocation(parsed)
 
 	return err
 }

@@ -1,6 +1,7 @@
 package httpclient_test
 
 import (
+	"bufio"
 	"errors"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.vipengele.org/httpclient"
 )
@@ -514,9 +516,10 @@ func TestRedirectPolicyStripsCredentialsAcrossAnAuthority(t *testing.T) {
 			target:   "HTTPS://EXAMPLE.com:443/next",
 		},
 		{
-			name:     "identical authority with a leading zero in the port",
-			original: "https://example.com/",
-			target:   "https://example.com:0443/next",
+			name:      "the default port written with a leading zero",
+			original:  "https://example.com/",
+			target:    "https://example.com:0443/next",
+			wantStrip: true,
 		},
 	}
 
@@ -893,23 +896,19 @@ func TestRedirectPolicyComparesTheHostOverride(t *testing.T) {
 	}
 }
 
-func TestEngineKeepsTrailersOnARedirectThatReplaysTheBody(t *testing.T) {
+func TestEngineRefusesARedirectThatReplaysABodyDeclaredWithTrailers(t *testing.T) {
 	t.Parallel()
+
+	var replayed atomic.Bool
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/start", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		http.Redirect(w, r, "/echo", http.StatusTemporaryRedirect)
 	})
-	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-
-			return
-		}
-
-		_, _ = io.WriteString(w, string(body)+" "+r.Trailer.Get("X-Checksum"))
+	mux.HandleFunc("/echo", func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		replayed.Store(true)
 	})
 
 	server := httptest.NewServer(mux)
@@ -920,12 +919,299 @@ func TestEngineKeepsTrailersOnARedirectThatReplaysTheBody(t *testing.T) {
 	req.Trailer = http.Header{"X-Checksum": []string{"sum"}}
 
 	resp, err := httpclient.NewEngine(httpclient.RedirectPolicy{}).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the refusal")
+	}
+
+	var refused *httpclient.RedirectBodyError
+	if !errors.As(err, &refused) {
+		t.Fatalf("err = %v, want a *RedirectBodyError", err)
+	}
+
+	if !strings.HasSuffix(refused.Location, "/echo") {
+		t.Errorf("refusal = %+v, want the echo URL", refused)
+	}
+
+	if replayed.Load() {
+		t.Error("the body declared with trailers was replayed")
+	}
+}
+
+func TestRedirectPolicyRefusesATrailerBodyReplayWithOtherHostsAllowed(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]string{
+		"same authority":    "https://example.com/next",
+		"another authority": "https://other.example/next",
+	}
+
+	for name, target := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			original := newPost(t, "https://example.com/", "payload")
+			original.Trailer = http.Header{"X-Signature": nil}
+
+			req := newPost(t, target, "payload")
+
+			err := httpclient.RedirectPolicy{AllowOtherHosts: true}.CheckRedirect(req, []*http.Request{original})
+
+			var refused *httpclient.RedirectBodyError
+			if !errors.As(err, &refused) {
+				t.Fatalf("err = %v, want a *RedirectBodyError", err)
+			}
+
+			if req.Trailer != nil {
+				t.Errorf("Trailer = %v, want none set on the refused redirect", req.Trailer)
+			}
+		})
+	}
+}
+
+func TestRedirectPolicyFollowsABodilessRedirectOfARequestDeclaredWithTrailers(t *testing.T) {
+	t.Parallel()
+
+	original := newPost(t, "https://example.com/", "payload")
+	original.Trailer = http.Header{"X-Signature": nil}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com/next", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if body := readBody(t, resp); body != "payload sum" {
-		t.Errorf("body and trailer X-Checksum received = %q, want %q", body, "payload sum")
+	if err := (httpclient.RedirectPolicy{}).CheckRedirect(req, []*http.Request{original}); err != nil {
+		t.Fatalf("err = %v, want the redirect without a body followed", err)
+	}
+
+	if req.Trailer != nil {
+		t.Errorf("Trailer = %v, want none", req.Trailer)
+	}
+}
+
+// stallingBody yields one byte, then blocks until release is closed, then sets X-Sum on trailer
+// and reports EOF. Close does not unblock it, so net/http is still sending it when an early
+// response arrives.
+type stallingBody struct {
+	trailer http.Header
+	release <-chan struct{}
+	sent    bool
+}
+
+func (b *stallingBody) Read(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		p[0] = 'a'
+
+		return 1, nil
+	}
+
+	select {
+	case <-b.release:
+	case <-time.After(5 * time.Second):
+	}
+
+	b.trailer["X-Sum"] = []string{"first-hop"}
+
+	return 0, io.EOF
+}
+
+func (*stallingBody) Close() error { return nil }
+
+// trailerSettingBody yields "a", then at EOF sets X-Sum on trailer.
+type trailerSettingBody struct {
+	trailer http.Header
+	sent    bool
+}
+
+func (b *trailerSettingBody) Read(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		p[0] = 'a'
+
+		return 1, nil
+	}
+
+	b.trailer["X-Sum"] = []string{"replay"}
+
+	return 0, io.EOF
+}
+
+func (*trailerSettingBody) Close() error { return nil }
+
+func TestEngineRefusesAnEarlyRedirectWhileTheFirstHopStillSendsItsTrailers(t *testing.T) {
+	t.Parallel()
+
+	var replayed atomic.Bool
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/start", func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+
+			return
+		}
+		defer func() { _ = conn.Close() }()
+
+		_, _ = buf.WriteString("HTTP/1.1 307 Temporary Redirect\r\nLocation: /echo\r\n" +
+			"Content-Length: 0\r\nConnection: close\r\n\r\n")
+		_ = buf.Flush()
+		// The connection stays open briefly, so the first hop's body is still being sent when the
+		// redirect is decided.
+		_, _ = bufio.NewReader(conn).Peek(1)
+		time.Sleep(50 * time.Millisecond)
+	})
+	mux.HandleFunc("/echo", func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		replayed.Store(true)
+	})
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	engine := httpclient.NewEngine(httpclient.RedirectPolicy{})
+	t.Cleanup(engine.CloseIdleConnections)
+
+	for range 5 {
+		trailer := http.Header{"X-Sum": nil}
+		release := make(chan struct{})
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/start", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		req.Body = &stallingBody{trailer: trailer, release: release}
+		req.GetBody = func() (io.ReadCloser, error) {
+			return &trailerSettingBody{trailer: trailer}, nil
+		}
+		req.ContentLength = -1
+		req.Trailer = trailer
+
+		resp, err := engine.RoundTrip(req)
+
+		close(release)
+
+		if resp != nil {
+			_ = resp.Body.Close()
+
+			t.Error("a response came back with the refusal")
+		}
+
+		var refused *httpclient.RedirectBodyError
+		if !errors.As(err, &refused) {
+			t.Fatalf("err = %v, want a *RedirectBodyError", err)
+		}
+	}
+
+	if replayed.Load() {
+		t.Error("the body declared with trailers was replayed")
+	}
+}
+
+func TestEngineDropsTheRefererOnARedirectThatLeavesThePreviousAuthority(t *testing.T) {
+	t.Parallel()
+
+	var referers atomic.Pointer[[]string]
+
+	referers.Store(&[]string{})
+
+	origin := httptest.NewUnstartedServer(nil)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/one":
+			http.Redirect(w, r, "/two?token=SECRETTOKEN", http.StatusFound)
+		default:
+			http.Redirect(w, r, origin.URL+"/end", http.StatusFound)
+		}
+	}))
+	t.Cleanup(other.Close)
+
+	origin.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, other.URL+"/one", http.StatusFound)
+
+			return
+		}
+
+		got := append(*referers.Load(), r.Header.Values("Referer")...)
+		referers.Store(&got)
+	})
+	origin.Start()
+	t.Cleanup(origin.Close)
+
+	resp, err := get(t, httpclient.NewEngine(httpclient.RedirectPolicy{}), origin.URL+"/start")
+	if err != nil {
+		t.Fatalf("err = %v, want the redirects followed", err)
+	}
+
+	_ = readBody(t, resp)
+
+	if got := *referers.Load(); len(got) != 0 {
+		t.Errorf("Referer on the return to the original authority = %q, want none", got)
+	}
+}
+
+func TestRedirectPolicyDropsTheRefererUnderAnySpellingWhenLeavingThePreviousAuthority(t *testing.T) {
+	t.Parallel()
+
+	request := func(target string) *http.Request {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return req
+	}
+
+	via := []*http.Request{
+		request("http://a.example/"), request("http://b.example/"), request("http://b.example/?token=x"),
+	}
+
+	req := request("http://a.example/end")
+	req.Header["referer"] = []string{"http://b.example/?token=x"}
+	req.Header.Set("Referer", "http://b.example/?token=x")
+	req.Header.Set("Authorization", "Bearer kept-on-the-original-authority")
+
+	if err := (httpclient.RedirectPolicy{AllowOtherHosts: true}).CheckRedirect(req, via); err != nil {
+		t.Fatalf("err = %v, want the redirect followed", err)
+	}
+
+	for _, key := range []string{"referer", "Referer"} {
+		if got, ok := req.Header[key]; ok {
+			t.Errorf("header key %q = %q, want it deleted", key, got)
+		}
+	}
+
+	if got := req.Header.Get("Authorization"); got == "" {
+		t.Error("Authorization was deleted on a redirect to the original authority")
+	}
+}
+
+func TestRedirectPolicyKeepsTheRefererWithinThePreviousAuthority(t *testing.T) {
+	t.Parallel()
+
+	request := func(target string) *http.Request {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return req
+	}
+
+	req := request("https://example.com/b")
+	req.Header.Set("Referer", "https://example.com/a")
+
+	via := []*http.Request{request("https://example.com/"), request("https://example.com/a")}
+	if err := (httpclient.RedirectPolicy{}).CheckRedirect(req, via); err != nil {
+		t.Fatalf("err = %v, want the redirect followed", err)
+	}
+
+	if got := req.Header.Get("Referer"); got != "https://example.com/a" {
+		t.Errorf("Referer = %q, want it kept", got)
 	}
 }
 

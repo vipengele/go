@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -295,43 +296,112 @@ func (s *signalReader) Read(p []byte) (int, error) {
 	return s.ReadCloser.Read(p)
 }
 
-// cancelAfterRead cancels its context as its Read returns data.
-type cancelAfterRead struct {
+// cancelOnClose returns its data, then EOF, and cancels its context when it is closed, after the
+// read has returned and before RoundTrip takes the lock to consume a step.
+type cancelOnClose struct {
 	cancel context.CancelFunc
 	done   bool
+	closes atomic.Int32
 }
 
-func (c *cancelAfterRead) Read(p []byte) (int, error) {
+func (c *cancelOnClose) Read(p []byte) (int, error) {
 	if c.done {
 		return 0, io.EOF
 	}
 	c.done = true
-	n := copy(p, "data")
-	c.cancel()
-	return n, nil
+	return copy(p, "data"), nil
 }
 
-func (*cancelAfterRead) Close() error { return nil }
+func (c *cancelOnClose) Close() error {
+	c.closes.Add(1)
+	c.cancel()
+	return nil
+}
 
 func TestContextEndedAsTheBodyReadReturnsConsumesNoStep(t *testing.T) {
-	for range 50 {
-		tr := httpclienttest.New(t, httpclienttest.Respond(200, ""))
-		ctx, cancel := context.WithCancel(context.Background())
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.test/", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Body = &cancelAfterRead{cancel: cancel}
-		resp, err := tr.RoundTrip(req)
-		if !errors.Is(err, context.Canceled) || resp != nil {
-			t.Fatalf("got %v, %v", resp, err)
-		}
-		if tr.Calls() != 0 || len(tr.Requests()) != 0 {
-			t.Fatal("call with an ended context consumed a step or was recorded")
-		}
-		if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
-			t.Fatal(err)
-		}
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := &cancelOnClose{cancel: cancel}
+	req.Body = body
+	resp, err := tr.RoundTrip(req)
+	if !errors.Is(err, context.Canceled) || resp != nil {
+		t.Fatalf("got %v, %v", resp, err)
+	}
+	if tr.Calls() != 0 || len(tr.Requests()) != 0 || len(tr.Bodies()) != 0 {
+		t.Fatal("call with an ended context consumed a step or was recorded")
+	}
+	if n := body.closes.Load(); n != 1 {
+		t.Fatalf("body closed %d times, want once", n)
+	}
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// cancelAndFail cancels its context and fails its Read.
+type cancelAndFail struct {
+	cancel context.CancelFunc
+}
+
+func (c *cancelAndFail) Read([]byte) (int, error) {
+	c.cancel()
+	return 0, errors.New("read failed")
+}
+
+func (*cancelAndFail) Close() error { return nil }
+
+func TestBodyReadFailingAsTheContextEndsReturnsTheContextError(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Body = &cancelAndFail{cancel: cancel}
+	resp, err := tr.RoundTrip(req)
+	if !errors.Is(err, context.Canceled) || resp != nil {
+		t.Fatalf("got %v, %v, want context.Canceled", resp, err)
+	}
+	if tr.Calls() != 0 {
+		t.Fatalf("Calls = %d", tr.Calls())
+	}
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// endingContext is a context that has not ended the first time Err is called and has ended on
+// every later call.
+type endingContext struct {
+	context.Context
+	calls atomic.Int32
+}
+
+func (c *endingContext) Err() error {
+	if c.calls.Add(1) == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
+func TestContextEndedBeforeTheExhaustedCheckIsNotReported(t *testing.T) {
+	ftb := &fakeTB{}
+	tr := httpclienttest.New(ftb)
+	ctx := &endingContext{Context: context.Background()}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := tr.RoundTrip(req)
+	if !errors.Is(err, context.Canceled) || resp != nil {
+		t.Fatalf("got %v, %v, want context.Canceled", resp, err)
+	}
+	if len(ftb.errs) != 0 {
+		t.Fatalf("a call with an ended context was reported: %v", ftb.errs)
 	}
 }
 

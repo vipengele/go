@@ -579,6 +579,108 @@ func TestEngineErrorCarriesNoRequestQuery(t *testing.T) {
 	}
 }
 
+func TestEngineHTTP2PathErrorCarriesNoRequestQuery(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+
+	transport := defaultTransport()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+
+	req := newRequest(t.Context(), t, server.URL)
+	req.URL.Opaque = "invalid-target"
+	req.URL.RawQuery = "X-Amz-Signature=SECRETSIG"
+
+	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the request with an invalid HTTP/2 :path was sent")
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("err = %q, carries the query of the request", err)
+	}
+
+	if !strings.Contains(err.Error(), "not a valid HTTP/2 request target") {
+		t.Errorf("err = %q, want it to name the invalid request target", err)
+	}
+}
+
+func TestEngineErrorRedactsAURLWithAControlCharacter(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	req := newRequest(t.Context(), t, server.URL+"/obj")
+	req.URL.RawQuery = "X-Amz-Signature=SECRETSIG\x01"
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("err = %v, want a *url.Error", err)
+	}
+
+	if urlErr.URL != "[unparsable URL redacted]" {
+		t.Errorf("URL = %q, want the placeholder", urlErr.URL)
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("err = %q, carries the query of the request", err)
+	}
+}
+
+func TestEngineErrorRedactsAURLWhoseUsernameHoldsAPercentSign(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	serverURL, err := url.Parse(server.URL + "/obj?X-Amz-Signature=SECRETSIG")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverURL.User = url.UserPassword("us%er", "SECRETPASS")
+
+	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, serverURL.String()))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the timeout")
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("err = %v, want a *url.Error", err)
+	}
+
+	for _, secret := range []string{"SECRETSIG", "SECRETPASS", "us%er"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("err = %q, carries %s", err, secret)
+		}
+	}
+}
+
 // closeRecorder is an http.RoundTripper that records a call to CloseIdleConnections.
 type closeRecorder struct {
 	closed atomic.Bool

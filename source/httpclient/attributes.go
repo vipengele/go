@@ -56,9 +56,17 @@ func (k Key[T]) Set(a *Attributes, v T) {
 // present for another Key[error] of that name and absent for a Key[fmt.Stringer].
 type nilValue[T any] struct{}
 
+// storedNil is implemented by every nilValue, whatever its T.
+type storedNil interface {
+	storedNil()
+}
+
+func (nilValue[T]) storedNil() {}
+
 // Get returns the value stored under the key in a. It reports false, with T's zero value, when a
 // is nil, when nothing is stored, or when the value stored under the name is not a T. A nil stored
-// through a Key whose T is an interface type is a value: Get returns nil and true.
+// through a Key whose T is an interface type is a value: Get returns nil and true for a Key of that
+// T, and nil and false for a Key of any other T, any included.
 func (k Key[T]) Get(a *Attributes) (T, bool) {
 	var zero T
 
@@ -72,6 +80,12 @@ func (k Key[T]) Get(a *Attributes) (T, bool) {
 	raw := a.values[k.name]
 	if _, isNil := raw.(nilValue[T]); isNil {
 		return zero, true
+	}
+
+	// A nil stored through a Key of another type is absent, and its marker never reaches the
+	// caller, not even through a Key[any] whose type assertion would accept it.
+	if _, isNil := raw.(storedNil); isNil {
+		return zero, false
 	}
 
 	v, ok := raw.(T)

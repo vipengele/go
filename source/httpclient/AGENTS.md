@@ -32,21 +32,32 @@ go mod tidy
   authority with the original request, and its scheme with the previous hop: an https hop to a
   non-https URL is refused unless `AllowInsecureDowngrade`, whether or not `AllowOtherHosts` is
   set. Hostnames fold case only when both are ASCII; an IPv6 zone compares exactly. A redirect is
-  to another authority when its URL authority (hostname plus effective port, read as a number) or
-  its HTTP authority (`Request.Host` when set, which net/http leaves empty on an absolute
-  redirect) differs from the original request's. A followed redirect to another authority has
-  Authorization, Proxy-Authorization, Www-Authenticate, Proxy-Authenticate, Cookie, Cookie2 and
-  Referer deleted under every stored key that canonicalises to one of them (net/http copies
-  headers under their stored keys, so `Header.Del` misses a lowercase key); net/http keeps them
-  for the same hostname on another port and for a subdomain. A redirect replaying a body to
-  another authority is refused with a `*RedirectBodyError` unless `AllowOtherHosts`, and a
-  replayed body gets `via[0].Trailer`. Error `Location`s and the Engine's `*url.Error` URL keep
-  scheme, host and path only: no userinfo, query or fragment. For a caller's own client, set
+  to another authority when its URL authority (hostname plus effective port: the port as written,
+  never read as a number, since `ProxyFromEnvironment`'s NO_PROXY match compares it as written,
+  and only an absent port takes 80 or 443) or its HTTP authority (`Request.Host` when set, which
+  net/http leaves empty on an absolute redirect) differs from the original request's. A followed
+  redirect to another authority has Authorization, Proxy-Authorization, Www-Authenticate,
+  Proxy-Authenticate, Cookie, Cookie2 and Referer deleted under every stored key that
+  canonicalises to one of them (net/http copies headers under their stored keys, so `Header.Del`
+  misses a lowercase key); net/http keeps them for the same hostname on another port and for a
+  subdomain. net/http sets each hop's Referer from the previous hop's URL, query included, before
+  `CheckRedirect`, so a redirect leaving the previous hop's authority also loses Referer, even on
+  a return to the original authority. A redirect replaying a body to another authority is refused
+  with a `*RedirectBodyError` unless `AllowOtherHosts`; a redirect replaying the body of an
+  original request that declares trailers is refused with one always, `AllowOtherHosts` or not:
+  the trailer values live in the caller's `Trailer` map, which net/http may still be writing for
+  the first hop, and they may carry a credential. The Engine shares that map with the first hop
+  only (`Clone` copies it, and the body sets the values at EOF on the caller's map). Error
+  `Location`s and the Engine's `*url.Error` URL keep scheme, host and path only: no userinfo,
+  query or fragment; a URL that does not parse (a control character, or the unescaped username
+  net/http writes beside `***`) becomes `[unparsable URL redacted]`, and causes that quote a
+  Location header or an HTTP/2 `:path` are replaced. For a caller's own client, set
   `CheckRedirect` to the policy's method before `NewClientEngine`.
 - `Chain` places Filters by `Order`, the lower outermost (the `Order*` bands in `filter.go`). Two
   Filters on one order are refused with a `*DuplicateOrderError` unless each is an `OrderSharer`
   reporting true. A Filter added under an existing name replaces it. Nil Filters and empty names
   are kept by `Add` and refused by `Build` as a `*ConfigError`.
 - Request-scoped values go through `Attributes` in the context (`WithAttributes`, typed `Key[T]`,
-  compared by name). A retrying Filter records the attempt with `WithAttempt` on a context derived
+  compared by name). A nil stored through a `Key[T]` is present only for a `Key[T]`; any other key
+  of that name, `Key[any]` included, gets `(zero, false)`. A retrying Filter records the attempt with `WithAttempt` on a context derived
   per attempt.

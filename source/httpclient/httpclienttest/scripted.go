@@ -108,7 +108,7 @@ func New(tb testing.TB, steps ...Step) *Transport {
 // off the test goroutine, and returns an error describing the call so the caller does not panic;
 // the body is not read and the call is not recorded. Otherwise the request is recorded with its
 // body read in full and closed. A body read that fails, or a context that ends during the read,
-// returns an error and consumes no step. The method and the URL's scheme, host and path are all the
+// returns an error and consumes no step; the error is the context's once the context has ended. The method and the URL's scheme, host and path are all the
 // error and the report say of the request: userinfo, query and fragment are left out.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
@@ -127,15 +127,20 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		var err error
 		body, err = readBody(ctx, req.Body)
 		if err != nil {
+			// A read that fails because the context ended reports the context's error.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+
 			return nil, err
 		}
 	}
 
 	t.mu.Lock()
-	// The read result and ctx.Done can be ready together, and select may pick the result.
+	// The read result and ctx.Done can be ready together, and select may pick the result. The
+	// body is already closed by readBody.
 	if err := ctx.Err(); err != nil {
 		t.mu.Unlock()
-		closeBody(req)
 		return nil, err
 	}
 	if t.next >= len(t.steps) {
@@ -154,9 +159,15 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return step.response(req), nil
 }
 
-// exhausted reports the call as unscripted, without consuming a step, when every step is used.
+// exhausted reports the call as unscripted, without consuming a step, when every step is used. A
+// call whose context has ended by the time it holds the lock returns the context's error and is
+// not reported.
 func (t *Transport) exhausted(req *http.Request) error {
 	t.mu.Lock()
+	if err := req.Context().Err(); err != nil {
+		t.mu.Unlock()
+		return err
+	}
 	done := t.next >= len(t.steps)
 	t.mu.Unlock()
 	if !done {

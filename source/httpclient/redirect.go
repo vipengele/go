@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -17,8 +16,9 @@ const defaultMaxRedirects = 10
 
 // A RedirectPolicy decides which redirects an Engine follows. Its zero value follows up to 10
 // redirects to the host of the original request, refuses a redirect to any other host, refuses a
-// redirect from an https hop to a URL that is not https, and refuses a redirect that replays the
-// request body to another authority.
+// redirect from an https hop to a URL that is not https, refuses a redirect that replays the
+// request body to another authority, and refuses a redirect that replays a body declared with
+// trailers.
 //
 // A host is the hostname of the request's URL; the scheme and the port are not part of it, so a
 // redirect from http://example.com to https://example.com:8443 stays on the same host. Two
@@ -34,9 +34,11 @@ const defaultMaxRedirects = 10
 // second redirect. An upgrade from http to https is followed. The downgrade check applies whether
 // or not AllowOtherHosts is set.
 //
-// The authority of a request is the hostname of its URL, compared as a host is, and its port, read
-// as a number, an absent port standing for the scheme's default (80 for http, 443 for https):
-// https://example.com and https://example.com:0443 are one authority. A request whose Host field
+// The authority of a request is the hostname of its URL, compared as a host is, and its port as
+// written, an absent port standing for the scheme's default (80 for http, 443 for https):
+// https://example.com and https://example.com:443 are one authority, and https://example.com:0443
+// is another, since a proxy's NO_PROXY match compares the port as written and can route the two
+// differently. A request whose Host field
 // is set is sent to a second authority, its HTTP authority, which is that Host; otherwise its HTTP
 // authority is that of its URL. net/http leaves Host empty on a redirect to an absolute URL, so a
 // request sent to a gateway with Host naming a tenant and redirected to the gateway's own URL
@@ -51,10 +53,17 @@ const defaultMaxRedirects = 10
 // whether or not AllowOtherHosts is set. Every other header, a custom API-key header included, is
 // forwarded on every followed redirect. Cookies an *http.Client's Jar adds follow their own scope.
 //
+// net/http sets the Referer of each redirect to the URL of the hop it comes from, query included,
+// so a redirect that leaves the authority of the previous hop also loses its Referer, under any
+// spelling of the name, even when it returns to the authority of the original request.
+//
 // A redirect that replays the request body, a 307 or 308 of a request with GetBody, to another
 // authority is refused with a *RedirectBodyError unless AllowOtherHosts is set. A redirect that
-// sends no body is not affected. A replayed body declared with trailers keeps them: the redirect
-// carries the Trailer of the original request.
+// replays the body of an original request that declares trailers is refused with a
+// *RedirectBodyError whatever the authority, and whether or not AllowOtherHosts is set: the
+// trailer values live in the caller's Trailer map, which the original hop's body may still be
+// writing while the redirect is sent, and they may carry a credential. A redirect that sends no
+// body is not affected.
 //
 // NewEngine applies a RedirectPolicy itself. For a caller's own *http.Client, set the client's
 // CheckRedirect to the policy's CheckRedirect method before passing it to NewClientEngine.
@@ -63,7 +72,8 @@ type RedirectPolicy struct {
 	// lets a redirect replay the request body to another authority. Such a redirect is to another
 	// authority, so it loses the Authorization, Proxy-Authorization, Www-Authenticate,
 	// Proxy-Authenticate, Cookie, Cookie2 and Referer headers; every other header the request
-	// carries, and the body it replays, is forwarded to the other authority.
+	// carries, and the body it replays, is forwarded to the other authority. A redirect that
+	// replays a body declared with trailers is refused even so.
 	AllowOtherHosts bool
 
 	// AllowInsecureDowngrade lets a redirect take an https hop to a URL that is not https,
@@ -82,10 +92,10 @@ type RedirectPolicy struct {
 // It returns an error naming the limit when via already holds the original request and
 // MaxRedirects redirects, then a *RedirectSchemeError for a downgrade from https the policy does
 // not allow, then a *RedirectHostError for a redirect to another host the policy does not allow,
-// then a *RedirectBodyError for a body replayed to another authority the policy does not allow.
-// When it allows a redirect to another authority than via[0]'s, it deletes the credential headers
-// from req.Header. When it allows a redirect that replays a body and req has no Trailer, it sets
-// req.Trailer to via[0].Trailer.
+// then a *RedirectBodyError for a body replayed when via[0] declares trailers, or replayed to
+// another authority the policy does not allow. When it allows a redirect to another authority
+// than via[0]'s, it deletes the credential headers from req.Header, and when it allows a redirect
+// to another authority than that of the last request in via, it deletes the Referer.
 func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) error {
 	limit := p.MaxRedirects
 	if limit <= 0 {
@@ -121,20 +131,20 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 	crosses := !sameRequestAuthority(original, req)
 	replays := req.Body != nil && req.Body != http.NoBody
 
-	if replays && crosses && !p.AllowOtherHosts {
+	// The trailer values of a replayed body are set on the original request's Trailer map, which
+	// net/http may still be writing for the first hop when the redirect is sent.
+	if replays && (len(original.Trailer) > 0 || (crosses && !p.AllowOtherHosts)) {
 		from, to := differingAuthorities(original, req)
 
 		return &RedirectBodyError{From: from, To: to, Location: redirectLocation(req.URL)}
 	}
 
 	if crosses {
-		deleteCredentialHeaders(req.Header)
+		deleteHeaders(req.Header, credentialHeaders())
 	}
 
-	// net/http gives a redirect that replays the body a fresh request with no Trailer, so a
-	// chunked body declared with trailers would otherwise be sent without them.
-	if replays && req.Trailer == nil {
-		req.Trailer = original.Trailer
+	if !sameRequestAuthority(via[len(via)-1], req) {
+		deleteHeaders(req.Header, []string{"Referer"})
 	}
 
 	return nil
@@ -149,15 +159,12 @@ func credentialHeaders() []string {
 	}
 }
 
-// deleteCredentialHeaders deletes from h every key whose canonical form is a credential header.
-// net/http copies the original request's headers to a redirect under their stored keys, so a key
-// such as "authorization" set directly in the map survives h.Del, which removes only the canonical
-// key.
-func deleteCredentialHeaders(h http.Header) {
-	credentials := credentialHeaders()
-
+// deleteHeaders deletes from h every key whose canonical form is one of names. net/http copies the
+// original request's headers to a redirect under their stored keys, so a key such as
+// "authorization" set directly in the map survives h.Del, which removes only the canonical key.
+func deleteHeaders(h http.Header, names []string) {
 	for key := range h {
-		if slices.Contains(credentials, http.CanonicalHeaderKey(key)) {
+		if slices.Contains(names, http.CanonicalHeaderKey(key)) {
 			delete(h, key)
 		}
 	}
@@ -232,15 +239,12 @@ func authority(u *url.URL) string {
 	return net.JoinHostPort(u.Hostname(), effectivePort(u))
 }
 
-// effectivePort returns the port of u as a decimal number without leading zeros, or the default
-// port of its scheme when it names none: 80 for http, 443 for https, and empty for any other
-// scheme. A port that is not a number from 0 to 65535 is returned as written.
+// effectivePort returns the port of u exactly as written, or the default port of its scheme when
+// it names none: 80 for http, 443 for https, and empty for any other scheme. A port is not read as
+// a number: http.ProxyFromEnvironment matches NO_PROXY against the port as written, so 443 and
+// 0443 can be sent through different proxies.
 func effectivePort(u *url.URL) string {
 	if port := u.Port(); port != "" {
-		if n, err := strconv.ParseUint(port, 10, 16); err == nil {
-			return strconv.FormatUint(n, 10)
-		}
-
 		return port
 	}
 
@@ -302,9 +306,10 @@ func (e *RedirectSchemeError) Error() string {
 }
 
 // A RedirectBodyError is the refusal of a redirect that replays the request body, a 307 or 308 of
-// a request with GetBody, to an authority other than that of the original request, by a
-// RedirectPolicy that does not allow other hosts. An Engine returns it wrapped in a *url.Error, so
-// a caller matches it with errors.As.
+// a request with GetBody: to an authority other than that of the original request, by a
+// RedirectPolicy that does not allow other hosts, or, by any RedirectPolicy, of an original
+// request that declares trailers, when From and To can name one authority. An Engine returns it
+// wrapped in a *url.Error, so a caller matches it with errors.As.
 type RedirectBodyError struct {
 	// From is the host:port authority of the original request: that of its URL when the URLs
 	// differ in authority, and its HTTP authority, its Host when set, otherwise.
