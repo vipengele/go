@@ -182,10 +182,17 @@ func (r *Request) capped(req *http.Request, resp *http.Response) (*http.Response
 // and returns the *StatusError that carries what was read. The method and the URL are req's, the
 // request that was sent, with the URL cut to its scheme, host and path.
 //
-// The body is read one byte past the cap, so that a body longer than the cap is reported as
-// truncated rather than mistaken for one of exactly the cap; the extra byte is not kept. The answer
-// to a HEAD request has no body, so none is read and its Content-Length, which describes the
+// A Content-Length above the cap already shows the body is longer, so exactly the cap is read and
+// the body is truncated once that much arrives: net/http frames the body it exposes to a known
+// Content-Length (it reports -1 when it decompresses transparently), so a read past the cap would
+// wait on a peer that stalls after the cap's bytes. Otherwise, with the length unknown or at most
+// the cap, the body is read one byte past the cap, so that a body longer than the cap is reported
+// as truncated rather than mistaken for one of exactly the cap; the extra byte is not kept. The
+// answer to a HEAD request has no body, so none is read and its Content-Length, which describes the
 // representation a GET would return, is carried as the upstream sent it.
+//
+// The status is the error being reported, so a body that fails to read is kept as far as it read
+// and its read error, redacted like the owning terminals', is carried as BodyErr.
 func (r *Request) statusError(req *http.Request, resp *http.Response) *StatusError {
 	head := req.Method == http.MethodHead
 	limit := r.maxResponseErrorBytes
@@ -193,17 +200,33 @@ func (r *Request) statusError(req *http.Request, resp *http.Response) *StatusErr
 	var (
 		data      []byte
 		truncated bool
+		bodyErr   error
 	)
 
 	if !head {
+		capped := limit != unlimited && limit < math.MaxInt64
+		known := capped && resp.ContentLength > limit
+
 		src := io.Reader(resp.Body)
-		if limit != unlimited && limit < math.MaxInt64 {
+
+		switch {
+		case known:
+			src = io.LimitReader(resp.Body, limit)
+		case capped:
 			src = io.LimitReader(resp.Body, limit+1)
 		}
 
-		// The status is the error being reported; a body that fails to read is kept as far as it read.
-		data, _ = io.ReadAll(src)
-		if limit != unlimited && int64(len(data)) > limit {
+		var err error
+
+		data, err = io.ReadAll(src)
+		if err != nil {
+			bodyErr = redactBodyError(err)
+		}
+
+		switch {
+		case known && int64(len(data)) == limit:
+			truncated = true
+		case limit != unlimited && int64(len(data)) > limit:
 			data = data[:limit]
 			truncated = true
 		}
@@ -233,6 +256,7 @@ func (r *Request) statusError(req *http.Request, resp *http.Response) *StatusErr
 		URL:        redirectLocation(req.URL),
 		Response:   &carried,
 		Truncated:  truncated,
+		BodyErr:    bodyErr,
 	}
 }
 

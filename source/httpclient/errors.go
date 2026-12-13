@@ -73,10 +73,11 @@ type StatusError struct {
 	// most the Request's MaxResponseErrorBytes, and is already read from the wire and closed there;
 	// the rest is dropped, and ContentLength is the length kept. Its Header is the upstream's, framed
 	// for the kept body: Content-Length is the length kept and no Transfer-Encoding remains, so a
-	// caller that forwards the header and an untruncated body sends a consistent response. A
-	// truncated body (see Truncated) is a prefix of the upstream body, and the Header keeps any
-	// Content-Encoding, so a caller forwarding a truncated response that carries a Content-Encoding
-	// does not send a decodable body. The answer to a HEAD request has an empty Body, and its
+	// caller that forwards the header and a complete body sends a consistent response. The body is
+	// complete only when Truncated is false and BodyErr is nil, so a caller forwards it only then. A
+	// truncated body (see Truncated) or one whose read failed (see BodyErr) is a prefix of the
+	// upstream body, and the Header keeps any Content-Encoding, so a caller forwarding such a prefix
+	// that carries a Content-Encoding does not send a decodable body. The answer to a HEAD request has an empty Body, and its
 	// Content-Length header and ContentLength are the upstream's, which describe the representation
 	// a GET would return. Its Request holds only Method and a URL cut like URL: no header and no
 	// redirect chain.
@@ -86,6 +87,13 @@ type StatusError struct {
 	// so that Response's Body is only its first MaxResponseErrorBytes bytes. It is false for a body
 	// kept whole and for the answer to a HEAD request.
 	Truncated bool
+
+	// BodyErr is the error that ended reading the upstream body before its end or the cap, such as
+	// a connection that closed before the declared Content-Length arrived, so that Response's Body
+	// is only the prefix that was read. It is redacted like the body read errors of JSON, Text and
+	// Do, and nil when the body was read to its end or to the cap, and for the answer to a HEAD
+	// request. Error does not quote it.
+	BodyErr error
 }
 
 // Error names the method, the status and the URL. It never quotes the body.

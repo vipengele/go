@@ -850,6 +850,138 @@ func TestStatusErrorReportsATruncatedBody(t *testing.T) {
 	}
 }
 
+// rawServer answers every connection with response after reading its request line, then holds the
+// connection open until the client closes it when stall is true, or closes it at once, and returns
+// its URL.
+func rawServer(t *testing.T, response string, stall bool) string {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+
+			go func() {
+				defer func() { _ = conn.Close() }()
+
+				r := bufio.NewReader(conn)
+				_, _ = r.ReadString('\n')
+				_, _ = io.WriteString(conn, response)
+
+				if stall {
+					_, _ = io.Copy(io.Discard, r)
+				}
+			}()
+		}
+	}()
+
+	return "http://" + ln.Addr().String() + "/x"
+}
+
+func TestStatusErrorTruncatesAContentLengthAboveTheCapWithoutReadingPastIt(t *testing.T) {
+	t.Parallel()
+
+	const limit = 16
+
+	body := strings.Repeat("e", limit)
+	url := rawServer(t, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 1000\r\n\r\n"+body, true)
+
+	c, err := New(WithEngine(NewClientEngine(&http.Client{})))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	err = c.Get(url).MaxResponseErrorBytes(limit).Do(ctx)
+
+	var se *StatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("error = %v, want a *StatusError", err)
+	}
+
+	if !se.Truncated {
+		t.Error("Truncated = false, want true")
+	}
+
+	if se.BodyErr != nil {
+		t.Errorf("BodyErr = %v, want nil", se.BodyErr)
+	}
+
+	data, err := io.ReadAll(se.Response.Body)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+
+	if string(data) != body {
+		t.Errorf("body = %q, want %q", data, body)
+	}
+}
+
+func TestStatusErrorCarriesTheBodyReadError(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		response string
+		wantErr  bool
+		wantBody string
+	}{
+		{"a body cut short", "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 10\r\nConnection: close\r\n\r\nshort", true, "short"},
+		{"a whole body", "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 10\r\nConnection: close\r\n\r\nwhole body", false, "whole body"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			url := rawServer(t, tc.response, false)
+
+			c, err := New(WithEngine(NewClientEngine(&http.Client{})))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+
+			err = c.Get(url).MaxResponseErrorBytes(64).Do(ctx)
+
+			var se *StatusError
+			if !errors.As(err, &se) {
+				t.Fatalf("error = %v, want a *StatusError", err)
+			}
+
+			if (se.BodyErr != nil) != tc.wantErr {
+				t.Errorf("BodyErr = %v, want an error: %t", se.BodyErr, tc.wantErr)
+			}
+
+			if se.Truncated {
+				t.Error("Truncated = true, want false")
+			}
+
+			data, err := io.ReadAll(se.Response.Body)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+
+			if string(data) != tc.wantBody {
+				t.Errorf("body = %q, want %q", data, tc.wantBody)
+			}
+		})
+	}
+}
+
 func TestStatusErrorOfAHeadRequestKeepsTheUpstreamContentLength(t *testing.T) {
 	t.Parallel()
 
