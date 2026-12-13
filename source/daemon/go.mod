@@ -1,6 +1,6 @@
 module go.vipengele.org/daemon
 
-go 1.27.4
+go 1.27.5
 
 require (
 	go.vipengele.org/cli/spec v0.2.0

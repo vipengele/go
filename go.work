@@ -1,4 +1,4 @@
-go 1.27.4
+go 1.27.5
 
 use ./source/cli/core
 
@@ -13,7 +13,11 @@ use ./source/cli/spec
 use ./source/config
 
 use ./source/cli/state
+
 use ./source/filelock
+
 use ./source/resilience
+
 use ./source/jsonschema
+
 use ./source/examples/greet

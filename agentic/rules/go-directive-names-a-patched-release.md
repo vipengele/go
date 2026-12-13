@@ -10,8 +10,11 @@ number therefore builds and tests against a standard library that still carries 
 fixed in later patch releases, and the `govulncheck` scan in lydite reports each as a finding.
 
 Write the full version, `go 1.27.2`, and raise it when a standard-library advisory is fixed in a
-newer patch. `go mod init` writes the version of the local toolchain, which may be older than the
-latest patch; check it against `https://go.dev/dl/?mode=json` before committing.
+newer patch. Every directive names the same release, so raise them together with
+`.github/scripts/set-go-version.sh <version>`, which rewrites `go.work` and every project's
+`go.mod`; `set-go-version.sh --check` lists any directive that differs from `go.work`'s.
+`go mod init` writes the version of the local toolchain, which may be older than the latest
+patch; check it against `https://go.dev/dl/?mode=json` before committing.
 
 ## Applies to
 
