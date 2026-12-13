@@ -168,18 +168,9 @@ golangci-lint run
   consumer's `release` func. The consumer wires it twice, and `daemoncmd` does not import
   `selfupdate`: `daemon.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
   and `daemoncmd.NewUpdateStatus(resolve, selfupdate.Reporter(store, release))` on the CLI side.
-- `httpserver/` — package `go.vipengele.org/daemon/httpserver`, the hardened `*http.Server` the
-  HTTP Runner serves; read its `doc.go` and
-  `docs/adr/0026-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md`.
-  - `server.go` — `New`, which wraps the handler in the fixed middleware chain and sets the
-    timeouts and limits, `CheckListener` and the plain-HTTP exposure warning.
-  - `option.go` — `Option` and the `With...` options, and `Timeouts`.
-  - `middleware.go` — `Recover`, `Log`, `SecureHeaders`, `AllowHosts`, `AllowOrigins` and
-    `LimitBody`.
-  - `auth.go` — `Authenticator`, `BearerToken` and `RequireAuth`, which skips the canonical
-    unauthenticated paths.
-  - `errors.go` — `Error`, the JSON error envelope written by `envelope.Write`.
-  - `decode.go` — `DecodeJSON` and `*RequestError`.
+
+The hardened `*http.Server` the HTTP Runner serves is built by `go.vipengele.org/httpserver`, a
+project of its own (ADR-0049).
 
 ## The seams
 
@@ -417,7 +408,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   platform; they are compared byte for byte or parsed line by line, so a CRLF checkout fails them.
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
-  `daemon`, `daemon/service`, `daemon/httpserver` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`,
+  `daemon`, `daemon/service` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`,
   `commons/clock` and `commons/envelope`; in the root package's tests also `commons/clock/clocktest` (rule
   `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
 - `selfupdate/` has its own depguard rule: the same list plus `go.vipengele.org/cli/spec/version`,
@@ -446,10 +437,6 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 - The `/status` body and the `status` command's JSON are byte-identical: both are written by
   `envelope.Write` with the same schema, which `TestStatusJSONIsTheHandlerBody` in
   `daemoncmd/status_test.go` pins.
-- `httpserver` imports the standard library and `go.vipengele.org/commons/envelope`
-  (for `envelope.Write`) only, and its middleware order is fixed (ADR-0026): a new middleware
-  gets a position in the chain in `New`, documented under `# Middleware order` in its `doc.go`,
-  never an option that reorders.
 - A new `Run` outcome is documented in the `Errors` section of `doc.go` and tested in
   `supervisor_test.go`, or, for the instance lock, `supervisor_instance_test.go`, and, for reload,
   `reload_test.go` (the real SIGHUP in `reload_signal_test.go`). Log records are tested in

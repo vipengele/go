@@ -95,7 +95,7 @@
 // none of Certificates, GetCertificate and GetConfigForClient makes Start return ErrNoCertificate,
 // a start failure. A nil server makes Start return ErrNilServer, and a nil listener
 // ErrNilListener. A server hardened for the Runner, with the middleware, authentication and TLS
-// configuration a daemon needs, is built by New in go.vipengele.org/daemon/httpserver.
+// configuration a daemon needs, is built by New in go.vipengele.org/httpserver.
 //
 // # Systemd
 //
