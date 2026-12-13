@@ -94,7 +94,7 @@ func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 	}
 
 	if resp.StatusCode >= http.StatusBadRequest {
-		if r.maxResponseBytes >= 0 {
+		if r.maxResponseBytes != unlimited {
 			resp.Body = capBody(resp.Body, r.maxResponseBytes)
 		}
 
@@ -130,7 +130,7 @@ func (r *Request) receive(ctx context.Context) (*http.Response, error) {
 // bounds the bytes delivered to the caller, not those the transport reads on close.
 func (r *Request) capped(req *http.Request, resp *http.Response) (*http.Response, error) {
 	limit := r.maxResponseBytes
-	if limit < 0 {
+	if limit == unlimited {
 		return resp, nil
 	}
 
@@ -150,7 +150,7 @@ func (r *Request) capped(req *http.Request, resp *http.Response) (*http.Response
 // request that was sent, with the URL cut to its scheme, host and path.
 func (r *Request) statusError(req *http.Request, resp *http.Response) *StatusError {
 	src := io.Reader(resp.Body)
-	if r.maxResponseErrorBytes >= 0 {
+	if r.maxResponseErrorBytes != unlimited {
 		src = io.LimitReader(resp.Body, r.maxResponseErrorBytes)
 	}
 
@@ -228,9 +228,9 @@ func (c *cappedBody) Read(p []byte) (int, error) {
 		return 0, c.err
 	}
 
-	// One byte past the limit is enough to tell that the body exceeds it. The comparison avoids
-	// remaining+1, which overflows under a limit of math.MaxInt64.
-	if remaining := c.limit - c.read; int64(len(p))-1 > remaining {
+	// One byte past the limit is enough to tell that the body exceeds it. remaining+1 is computed
+	// only when remaining is below len(p), so it cannot overflow under a limit of math.MaxInt64.
+	if remaining := c.limit - c.read; remaining < int64(len(p)) {
 		p = p[:remaining+1]
 	}
 

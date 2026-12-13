@@ -28,7 +28,7 @@ type Request struct {
 	attrs  []func(*Attributes)
 
 	// maxResponseBytes and maxResponseErrorBytes are the resolved caps on the response body and
-	// on the part of an error response body that is kept; a negative value is no cap.
+	// on the part of an error response body that is kept; unlimited is no cap.
 	maxResponseBytes      int64
 	maxResponseErrorBytes int64
 }

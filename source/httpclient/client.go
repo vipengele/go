@@ -28,7 +28,7 @@ type Client struct {
 	transport Transport
 
 	// maxResponseBytes and maxResponseErrorBytes are the resolved caps on a response body and on
-	// the part of an error response body that is kept; a negative value is no cap.
+	// the part of an error response body that is kept; unlimited is no cap.
 	maxResponseBytes      int64
 	maxResponseErrorBytes int64
 }

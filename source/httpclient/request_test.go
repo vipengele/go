@@ -665,3 +665,32 @@ func TestRequestQueryConcurrentSends(t *testing.T) {
 
 	wg.Wait()
 }
+
+func TestBodyPrepareFailureReturnsZeroValues(t *testing.T) {
+	t.Parallel()
+
+	errEncode := errors.New("encode failed")
+
+	cases := []struct {
+		name string
+		body *requestBody
+	}{
+		{"encode error", &requestBody{encode: func() ([]byte, error) { return nil, errEncode }}},
+		{"nil body function", &requestBody{}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			getBody, length, err := tc.body.prepare()
+			if err == nil {
+				t.Fatal("prepare returned no error")
+			}
+
+			if getBody != nil || length != 0 {
+				t.Errorf("prepare = (GetBody set %v, length %d), want (nil, 0) with the error", getBody != nil, length)
+			}
+		})
+	}
+}

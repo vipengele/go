@@ -1185,3 +1185,137 @@ func TestResponseLeavesAPlainBodyWithoutAWriteSide(t *testing.T) {
 		t.Errorf("body %T is a writer", resp.Body)
 	}
 }
+
+func TestTextReturnsAnEmptyStringWithAnError(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		e    *engineReply
+		opts []Option
+	}{
+		{"status error", reply(http.StatusInternalServerError, "boom"), nil},
+		{"body over the cap", streaming(http.StatusOK, strings.Repeat("a", 64)), []Option{WithMaxResponseBytes(8)}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := clientFor(t, tc.e, tc.opts...).Get("https://api.example.com/x").Text(context.Background())
+			if err == nil {
+				t.Fatal("Text returned no error")
+			}
+
+			if got != "" {
+				t.Errorf("Text = %q with error %v, want an empty string", got, err)
+			}
+		})
+	}
+}
+
+func TestOwningTerminalsReturnAStatusErrorFor400(t *testing.T) {
+	t.Parallel()
+
+	for _, term := range owningTerminals() {
+		t.Run(term.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := reply(http.StatusBadRequest, `"bad"`)
+			c := clientFor(t, e)
+
+			var se *StatusError
+			if err := term.run(c.Get("https://api.example.com/x")); !errors.As(err, &se) || se.StatusCode != http.StatusBadRequest {
+				t.Errorf("error = %v, want a *StatusError of status 400", err)
+			}
+		})
+	}
+}
+
+func TestOwningTerminalsSucceedFor399(t *testing.T) {
+	t.Parallel()
+
+	for _, term := range owningTerminals() {
+		t.Run(term.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := reply(http.StatusBadRequest-1, `"ok"`)
+			c := clientFor(t, e)
+
+			if err := term.run(c.Get("https://api.example.com/x")); err != nil {
+				t.Errorf("error = %v, want none below 400", err)
+			}
+		})
+	}
+}
+
+func TestResponseReturnsA400WithAContentLengthAboveTheCap(t *testing.T) {
+	t.Parallel()
+
+	e := reply(http.StatusBadRequest, strings.Repeat("e", 64))
+	c := clientFor(t, e, WithMaxResponseBytes(8))
+
+	resp, err := c.Get("https://api.example.com/x").Response(context.Background())
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestTerminalsAcceptAContentLengthOfExactlyTheCap(t *testing.T) {
+	t.Parallel()
+
+	for _, term := range allTerminals() {
+		t.Run(term.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := reply(http.StatusOK, `"123"`)
+			c := clientFor(t, e, WithMaxResponseBytes(5))
+
+			if err := term.run(c.Get("https://api.example.com/x")); err != nil {
+				t.Errorf("error = %v, want a Content-Length equal to the cap accepted", err)
+			}
+		})
+	}
+}
+
+func TestCappedBodyReadFillsNoMoreThanTheBuffer(t *testing.T) {
+	t.Parallel()
+
+	// The buffer has spare capacity, so a read past len(p) would succeed and show.
+	src := newTrackedBody("abcdef")
+	body := &cappedBody{body: src, limit: 3}
+	p := make([]byte, 3, 16)
+
+	n, err := body.Read(p)
+	if n != 3 || err != nil || string(p[:n]) != "abc" {
+		t.Errorf("Read = %d, %v (%q), want 3, nil (\"abc\")", n, err, p[:n])
+	}
+
+	if got := src.read.Load(); got != 3 {
+		t.Errorf("read %d bytes of the body, want the 3 that fit the buffer", got)
+	}
+}
+
+func TestCappedBodyReadsOneBytePastTheLimitToFail(t *testing.T) {
+	t.Parallel()
+
+	src := newTrackedBody("abcdef")
+	body := &cappedBody{body: src, limit: 2}
+
+	n, err := body.Read(make([]byte, 8))
+
+	var tooLarge *ResponseTooLargeError
+	if n != 2 || !errors.As(err, &tooLarge) {
+		t.Errorf("Read = %d, %v, want 2 and a *ResponseTooLargeError", n, err)
+	}
+
+	if got := src.read.Load(); got != 3 {
+		t.Errorf("read %d bytes of the body, want the limit plus one", got)
+	}
+}
