@@ -7,8 +7,8 @@ import (
 	"runtime/debug"
 	"testing"
 
-	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/speccheck"
+	"go.vipengele.org/commons/envelope"
 )
 
 const (
@@ -257,8 +257,8 @@ func TestInfoMarshalJSONThroughPointer(t *testing.T) {
 func TestVersionJSONKeys(t *testing.T) {
 	var out bytes.Buffer
 	info := Info{Version: "v1.0.0", Commit: testSHA, Date: testTime, GoVersion: "go1.27.2", OS: "linux", Arch: "amd64"}
-	if err := spec.WriteJSON(&out, 1, info); err != nil {
-		t.Fatalf("spec.WriteJSON() error = %v", err)
+	if err := envelope.Write(&out, 1, info); err != nil {
+		t.Fatalf("envelope.Write() error = %v", err)
 	}
 	var got map[string]any
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {

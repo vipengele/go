@@ -8,13 +8,13 @@ import (
 	"os"
 
 	"go.vipengele.org/cli/core/buildinfo"
-	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/envelope"
 )
 
 func main() {
 	info := buildinfo.Read()
 	fmt.Println(info.String())
-	if err := spec.WriteJSON(os.Stdout, 1, info); err != nil {
+	if err := envelope.Write(os.Stdout, 1, info); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

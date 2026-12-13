@@ -112,7 +112,7 @@ type jsonInfo struct {
 
 // MarshalJSON encodes i as the JSON object the package documentation specifies, with the full
 // commit and the "dev" key set to [Info.IsDev]. Every key is present whatever i holds. The object
-// has no "schema" key: [go.vipengele.org/cli/spec.WriteJSON] adds it in front of the keys.
+// has no "schema" key: [go.vipengele.org/commons/envelope.Write] adds it in front of the keys.
 func (i Info) MarshalJSON() ([]byte, error) {
 	return json.Marshal(jsonInfo{
 		Version:   i.Version,

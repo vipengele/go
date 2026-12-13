@@ -37,7 +37,7 @@
 // # JSON
 //
 // [Info.MarshalJSON] encodes an Info as one object, every key always present. The "version"
-// command writes it with [go.vipengele.org/cli/spec.WriteJSON] at schema 1, which puts the
+// command writes it with [go.vipengele.org/commons/envelope.Write] at schema 1, which puts the
 // "schema" key first and indents the object, so "version --json" prints:
 //
 //	{
@@ -51,7 +51,7 @@
 //	  "dev": false
 //	}
 //
-// The object [Info.MarshalJSON] returns has no "schema" key of its own; WriteJSON refuses one.
+// The object [Info.MarshalJSON] returns has no "schema" key of its own; envelope.Write refuses one.
 // commit is the full SHA, date is passed through as given, unvalidated, and dev is
 // [Info.IsDev]. Every string value is "" when it is unknown. schema is 1. Adding a key is a
 // compatible change and leaves schema as it is; renaming, removing or retyping a key increments

@@ -6,6 +6,7 @@ import (
 
 	"go.vipengele.org/cli/core/buildinfo"
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/envelope"
 )
 
 // schema is the version of the JSON shape the command writes, as [buildinfo] documents it.
@@ -58,7 +59,7 @@ func New(info buildinfo.Info, opts ...Option) *spec.Command {
 			_, err := fmt.Fprintf(inv.Env.Stdout, "%s\n", info.String())
 			return err
 		}
-		return spec.WriteJSON(inv.Env.Stdout, schema, info)
+		return envelope.Write(inv.Env.Stdout, schema, info)
 	}
 	return cmd
 }

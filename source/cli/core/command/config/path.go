@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/envelope"
 )
 
 // pathJSON is the JSON payload of "config path".
@@ -34,7 +35,7 @@ func newPath[T any](opts Options[T]) *spec.Command {
 			if err != nil {
 				return err
 			}
-			return spec.WriteJSON(inv.Env.Stdout, schema, pathJSON{Path: opts.Path, Exists: exists})
+			return envelope.Write(inv.Env.Stdout, schema, pathJSON{Path: opts.Path, Exists: exists})
 		},
 	}
 }

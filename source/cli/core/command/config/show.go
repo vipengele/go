@@ -9,6 +9,7 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/table"
+	"go.vipengele.org/commons/envelope"
 )
 
 // ErrNotLoaded reports that the context of a command reading the configuration carries none: no
@@ -82,7 +83,7 @@ func newShow[T any](opts Options[T]) *spec.Command {
 				tbl.Add(s.Key, s.Value, s.Origin)
 			}
 			if inv.Output.Format() == spec.FormatJSON {
-				return spec.WriteJSON(inv.Env.Stdout, schema, showJSON{Path: opts.Path, Layers: all, Values: tbl.Rows()})
+				return envelope.Write(inv.Env.Stdout, schema, showJSON{Path: opts.Path, Layers: all, Values: tbl.Rows()})
 			}
 			var header strings.Builder
 			for _, l := range all {
