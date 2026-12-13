@@ -23,7 +23,7 @@ type Request struct {
 	method string
 	rawURL string
 	header http.Header
-	query  url.Values
+	query  *queryNode
 	body   *requestBody
 	attrs  []func(*Attributes)
 
@@ -31,6 +31,35 @@ type Request struct {
 	// on the part of an error response body that is kept; a negative value is no cap.
 	maxResponseBytes      int64
 	maxResponseErrorBytes int64
+}
+
+// queryNode is one query parameter added to a Request, linked to the parameters added before it.
+// A node is never changed once built, so Requests branched from one another share their common
+// nodes.
+type queryNode struct {
+	prev       *queryNode
+	key, value string
+}
+
+// values returns the parameters of the list ending at n, in the order they were added.
+func (n *queryNode) values() url.Values {
+	var nodes []*queryNode
+
+	for ; n != nil; n = n.prev {
+		nodes = append(nodes, n)
+	}
+
+	if len(nodes) == 0 {
+		return nil
+	}
+
+	out := make(url.Values)
+
+	for _, node := range slices.Backward(nodes) {
+		out.Add(node.key, node.value)
+	}
+
+	return out
 }
 
 // Get returns a GET Request for rawURL.
@@ -96,13 +125,7 @@ func (r *Request) Header(key, value string) *Request {
 // way are encoded and appended to any query the URL already holds.
 func (r *Request) Query(key, value string) *Request {
 	next := *r
-	next.query = make(url.Values, len(r.query)+1)
-
-	for k, values := range r.query {
-		next.query[k] = slices.Clone(values)
-	}
-
-	next.query.Add(key, value)
+	next.query = &queryNode{prev: r.query, key: key, value: value}
 
 	return &next
 }
@@ -184,7 +207,7 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 		return nil, nil, errors.New("httpclient: nil Context")
 	}
 
-	u, err := resolveURL(r.client.baseURL, r.rawURL, r.query)
+	u, err := resolveURL(r.client.baseURL, r.rawURL, r.query.values())
 	if err != nil {
 		return nil, nil, err
 	}

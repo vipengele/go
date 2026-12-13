@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -524,4 +526,78 @@ func TestMaxResponseOverrides(t *testing.T) {
 	if r.maxResponseBytes != 100 || r.maxResponseErrorBytes != 10 {
 		t.Errorf("original caps changed to %d, %d", r.maxResponseBytes, r.maxResponseErrorBytes)
 	}
+}
+
+func TestRequestQueryBranchesShareNoState(t *testing.T) {
+	t.Parallel()
+
+	c, _ := newTestClient(t, WithBaseURL("https://api.example.com"))
+
+	base := c.Get("/x").Query("a", "1").Query("b", "2")
+	left := base.Query("c", "left").Query("a", "3")
+	right := base.Query("c", "right")
+
+	for name, tc := range map[string]struct {
+		r    *Request
+		want string
+	}{
+		"base":  {base, "a=1&b=2"},
+		"left":  {left, "a=1&a=3&b=2&c=left"},
+		"right": {right, "a=1&b=2&c=right"},
+	} {
+		if got := sendOK(t, tc.r).URL.RawQuery; got != tc.want {
+			t.Errorf("%s: query = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestRequestQueryManyParametersKeepInsertionOrder(t *testing.T) {
+	t.Parallel()
+
+	c, _ := newTestClient(t, WithBaseURL("https://api.example.com"))
+
+	r := c.Get("/x?fixed=0")
+	want := url.Values{}
+
+	for i := range 200 {
+		key := "k" + strconv.Itoa(i%7)
+		value := strconv.Itoa(i)
+		r = r.Query(key, value)
+
+		want.Add(key, value)
+	}
+
+	if got, wantQuery := sendOK(t, r).URL.RawQuery, "fixed=0&"+want.Encode(); got != wantQuery {
+		t.Errorf("query = %q, want %q", got, wantQuery)
+	}
+}
+
+func TestRequestQueryConcurrentSends(t *testing.T) {
+	t.Parallel()
+
+	c, _ := newTestClient(t, WithBaseURL("https://api.example.com"))
+	base := c.Get("/x").Query("a", "1").Query("a", "2")
+
+	var wg sync.WaitGroup
+
+	for i := range 16 {
+		wg.Go(func() {
+			r := base.Query("n", strconv.Itoa(i))
+
+			resp, req, err := r.send(context.Background())
+			if err != nil {
+				t.Errorf("send: %v", err)
+
+				return
+			}
+
+			_ = resp.Body.Close()
+
+			if want := "a=1&a=2&n=" + strconv.Itoa(i); req.URL.RawQuery != want {
+				t.Errorf("query = %q, want %q", req.URL.RawQuery, want)
+			}
+		})
+	}
+
+	wg.Wait()
 }
