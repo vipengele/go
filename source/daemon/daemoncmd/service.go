@@ -7,6 +7,7 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/table"
+	"go.vipengele.org/commons/envelope"
 	"go.vipengele.org/daemon/service"
 )
 
@@ -230,7 +231,7 @@ func NewRestart(m ManagerFunc, _ ...ServiceOption) *spec.Command {
 //
 // The command prints a table of the state, whether the service is enabled, its process id, its
 // restart count and the service manager's detail, or, when [spec.Output.Format] is
-// [spec.FormatJSON], the [service.Status] with [spec.WriteJSON] at schema 1, under the keys
+// [spec.FormatJSON], the [service.Status] with [envelope.Write] at schema 1, under the keys
 // state, enabled, pid, restarts and detail. It returns nil for every state, not_installed
 // included, and an error only when the status cannot be read. It panics when m is nil.
 func NewServiceStatus(m ManagerFunc, _ ...ServiceOption) *spec.Command {
@@ -337,7 +338,7 @@ const serviceStatusSchema = 1
 // status at schema 1 when the output is JSON.
 func writeServiceStatus(inv *spec.Invocation, st service.Status) error {
 	if inv.Output.Format() == spec.FormatJSON {
-		return spec.WriteJSON(inv.Env.Stdout, serviceStatusSchema, st)
+		return envelope.Write(inv.Env.Stdout, serviceStatusSchema, st)
 	}
 	return renderServiceStatus(inv.Env.Stdout, inv.Output.Styler(spec.Stdout), st)
 }

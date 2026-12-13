@@ -12,6 +12,7 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/table"
+	"go.vipengele.org/commons/envelope"
 	"go.vipengele.org/daemon"
 )
 
@@ -71,7 +72,7 @@ func WithTimeout(timeout time.Duration) StatusOption {
 // "/status" below the base URL resolve returns, and prints it. It panics when resolve is nil.
 //
 // The command prints the snapshot as text tables, or, when [spec.Output.Format] is
-// [spec.FormatJSON], as the JSON envelope the daemon served, with [spec.WriteJSON] at schema 1.
+// [spec.FormatJSON], as the JSON envelope the daemon served, with [envelope.Write] at schema 1.
 // It declares no --json flag of its own. It returns nil when the snapshot is ok. When it is
 // unready or down, it prints the snapshot all the same and returns [ErrNotOK] wrapped in
 // [spec.Reported]. A daemon it cannot reach, an answer other than 200, and a body it cannot
@@ -102,7 +103,7 @@ func NewStatus(resolve Resolver, opts ...StatusOption) *spec.Command {
 				return fmt.Errorf("status: %w", err)
 			}
 			if inv.Output.Format() == spec.FormatJSON {
-				err = spec.WriteJSON(inv.Env.Stdout, schema, snap)
+				err = envelope.Write(inv.Env.Stdout, schema, snap)
 			} else {
 				err = render(inv.Env.Stdout, inv.Output.Styler(spec.Stdout), snap)
 			}

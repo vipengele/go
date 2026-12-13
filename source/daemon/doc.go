@@ -213,10 +213,10 @@
 // snapshot's status, and /livez and /readyz never call it.
 //
 // Handler serves a Health over HTTP: /livez and /readyz answer 200 or 503, and /status the
-// snapshot as the JSON envelope spec.WriteJSON writes. /livez runs only the Liveness checks, so a slow dependency cannot delay the
-// probe that decides a restart; /readyz and /status run every check. The status command of
-// package daemoncmd is a client of /status: it prints the snapshot as text, or as the same JSON
-// under the App's JSON output, and fails unless it is ok.
+// snapshot as the JSON envelope envelope.Write writes. /livez runs only the Liveness checks, so a
+// slow dependency cannot delay the probe that decides a restart; /readyz and /status run every
+// check. The status command of package daemoncmd is a client of /status: it prints the snapshot
+// as text, or as the same JSON under the App's JSON output, and fails unless it is ok.
 //
 // # Errors
 //

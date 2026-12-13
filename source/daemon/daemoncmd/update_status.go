@@ -12,6 +12,7 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/table"
+	"go.vipengele.org/commons/envelope"
 	"go.vipengele.org/daemon"
 )
 
@@ -45,7 +46,7 @@ var ErrUpdateNotOK = errors.New("self-update is not ok")
 // failure of the daemon: the command returns its error and does not ask fallback.
 //
 // The command prints a table of field and value or, when [spec.Output.Format] is
-// [spec.FormatJSON], one object with [spec.WriteJSON] at schema 1: source, which is daemon, store
+// [spec.FormatJSON], one object with [envelope.Write] at schema 1: source, which is daemon, store
 // or none, the keys of [daemon.UpdateStatus], and daemon_error, why the daemon was not used, when
 // a failure of the daemon made the command ask fallback. Such a failure is also noted on Stderr as
 // a warning, which --quiet drops.
@@ -81,7 +82,7 @@ func NewUpdateStatus(resolve Resolver, fallback daemon.UpdateReporter, opts ...S
 				inv.Warning("daemon not used (%s); read the update status from the store", report.DaemonError)
 			}
 			if inv.Output.Format() == spec.FormatJSON {
-				err = spec.WriteJSON(inv.Env.Stdout, updateStatusSchema, report)
+				err = envelope.Write(inv.Env.Stdout, updateStatusSchema, report)
 			} else {
 				err = renderUpdate(inv.Env.Stdout, inv.Output.Styler(spec.Stdout), report)
 			}

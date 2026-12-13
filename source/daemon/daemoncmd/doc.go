@@ -28,7 +28,7 @@
 // # JSON
 //
 // When [spec.Output.Format] is [spec.FormatJSON], as it is under the App's --json or --output
-// json, the command writes the snapshot with [spec.WriteJSON] at schema 1, the same bytes the
+// json, the command writes the snapshot with [envelope.Write] at schema 1, the same bytes the
 // daemon serves at "/status", including its "update" object when the daemon reports one. The
 // command declares no --json flag of its own.
 //
@@ -71,7 +71,7 @@
 //
 // # update-status JSON
 //
-// The command writes one flat object with [spec.WriteJSON] at schema 1: "source", which is
+// The command writes one flat object with [envelope.Write] at schema 1: "source", which is
 // "daemon", "store" for the fallback or "none" for a daemon that reports no update with no
 // fallback, then the keys of [daemon.UpdateStatus], none for "none", then "daemon_error", the
 // failure of the daemon that made the command read the fallback. daemon_error is absent when the
@@ -108,7 +108,7 @@
 // hooks read. Every [ServiceOption] is install-only; the other commands accept and ignore them.
 //
 // status prints the [service.Status] as a table of field and value, or, when the output is JSON,
-// with [spec.WriteJSON] at schema 1. install prints the same after installing, and a success
+// with [envelope.Write] at schema 1. install prints the same after installing, and a success
 // message on Stderr; uninstall, start, stop and restart print nothing on Stdout and a success
 // message on Stderr. uninstall leaves the service's data, account and logs in place.
 //
