@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -897,6 +898,102 @@ func TestEngineErrorNamesAnInvalidRequestHeaderAsTheRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestEngineErrorCarriesNoConnectionSpecificRequestHeader(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-connection-header-marker"
+
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+
+	for _, name := range []string{"Upgrade", "Transfer-Encoding", "Connection"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			transport := defaultTransport()
+			transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+			t.Cleanup(transport.CloseIdleConnections)
+
+			req := newRequest(t.Context(), t, server.URL+"/")
+			req.Header.Set(name, secret)
+
+			resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+
+				t.Error("a response came back with the failure")
+			}
+
+			if err == nil {
+				t.Fatalf("the request with the %s header was sent over HTTP/2", name)
+			}
+
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("err = %q, carries the header value", err)
+			}
+
+			if !strings.Contains(err.Error(), "connection-specific header") {
+				t.Errorf("err = %q, want it to name the connection-specific header", err)
+			}
+		})
+	}
+}
+
+func TestRedactURLErrorKeepsTheTimeoutOfAReplacedCause(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-timeout-goaway-marker"
+
+	cause := &timeoutCause{text: "http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=" + secret}
+	err := redactURLError(&url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
+
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("err = %q, carries the GOAWAY debug data", err)
+	}
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want it to match context.DeadlineExceeded", err)
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) || !urlErr.Timeout() {
+		t.Errorf("err = %v, want a *url.Error reporting a timeout", err)
+	}
+}
+
+func TestRedactURLErrorKeepsTheCancellationOfAReplacedCause(t *testing.T) {
+	t.Parallel()
+
+	cause := fmt.Errorf("http2: server sent GOAWAY and closed the connection; debug=secret: %w", context.Canceled)
+	err := redactURLError(&url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %q, carries the GOAWAY debug data", err)
+	}
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want it to match context.Canceled", err)
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) || urlErr.Timeout() {
+		t.Errorf("err = %v, want a *url.Error reporting no timeout", err)
+	}
+}
+
+// timeoutCause is an error as http.Client.Do reports a request its Timeout ends: its text is the
+// underlying error's, it reports Timeout() true and it matches context.DeadlineExceeded.
+type timeoutCause struct{ text string }
+
+func (e *timeoutCause) Error() string        { return e.text }
+func (e *timeoutCause) Timeout() bool        { return true }
+func (e *timeoutCause) Is(target error) bool { return target == context.DeadlineExceeded }
 
 func TestEngineErrorCarriesNoProxyReasonPhrase(t *testing.T) {
 	t.Parallel()

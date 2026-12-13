@@ -65,14 +65,21 @@ go mod tidy
   net/http writes beside `:***@`, whatever it holds) becomes `[unparsable URL redacted]`, and
   causes that quote a Location header, an invalid request header or trailer field
   (`net/http: invalid header field`/`invalid trailer field`, checked before the response cases,
-  whose HTTP/2 texts it contains), a malformed response header (an HTTP/1 line, or over
+  whose HTTP/2 texts it contains), a request `Upgrade`, `Transfer-Encoding` or `Connection` header
+  HTTP/2 refuses (`invalid Upgrade`/`Transfer-Encoding`/`Connection request header`, with or
+  without `http2: `), a malformed response header (an HTTP/1 line, or over
   HTTP/2 a field name: `invalid header field name`/`value`, `invalid pseudo-header`), the status line
   (`malformed HTTP response`/`status code`/`version`), a Content-Length (`bad Content-Length`,
   `invalid empty Content-Length`, `multiple Content-Length headers`), a Transfer-Encoding (`unsupported transfer encoding`,
   `too many transfer encodings`), an HTTP/2 `:path` or an HTTP/2 GOAWAY's debug data
-  (`server sent GOAWAY and closed the connection`) are replaced. The default Engine's transport
+  (`server sent GOAWAY and closed the connection`) are replaced. A replacement keeps the cause's
+  `Timeout()` and its match of `context.DeadlineExceeded` or `context.Canceled` (an unexported
+  error type; `http.Client.Do` gives a request its `Timeout` ends both), so `url.Error.Timeout()`
+  and `errors.Is` still answer. The default Engine's transport
   answers a CONNECT the proxy refuses with an error naming only the status
-  (`OnProxyConnectResponse`), since net/http reports the proxy's reason phrase as the error text.
+  (`OnProxyConnectResponse`), since net/http reports the proxy's reason phrase as the error text;
+  a `NewClientEngine` client's Transport reports it unless its own `OnProxyConnectResponse` fails
+  the CONNECT first.
   The redaction covers only the
   error `RoundTrip` returns, and the owning terminals (`Text`, `Do`, `JSON`) and a status error's
   `BodyErr` redact the error of reading the body the same way (net/http's malformed trailer error,
