@@ -1,6 +1,6 @@
 module go.vipengele.org/resilience
 
-go 1.27.4
+go 1.27.5
 
 require go.vipengele.org/commons v0.2.0
 
