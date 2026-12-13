@@ -34,14 +34,19 @@
 //
 // JSON, Text and Do refuse a 101 Switching Protocols response with an error and close its body
 // unread: its body is the upgraded connection, whose reads the context passed to the terminal does
-// not bound. Response returns it, with the connection as its body.
+// not bound. Response returns it, with the connection as its body, and closes the connection when
+// the context ends, so a read of it fails at the context's deadline rather than blocking on a silent
+// peer. The body keeps the connection's write side, Write and CloseWrite included, so a caller can
+// half-close it.
 //
 // # Deadlines
 //
 // The client sets no overall deadline, and the default Engine has no timeout: a stalled upstream
 // blocks a terminal, a body read included, until the connection fails. The deadline of the context
 // passed to a terminal bounds the whole exchange, the response body reads included, so a caller that
-// needs bounded latency sets one with context.WithTimeout.
+// needs bounded latency sets one with context.WithTimeout. For the upgraded connection of a 101
+// Switching Protocols, which net/http no longer ties to the context, Response closes the connection
+// when the context ends.
 //
 // # Size caps
 //

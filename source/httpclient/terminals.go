@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // JSON sends the Request and decodes one JSON value from the response body into out, which
@@ -86,7 +87,10 @@ func (r *Request) Do(ctx context.Context) error {
 // response is returned whatever its Content-Length, with the body streaming under the cap. The
 // Client sets no deadline: the deadline of ctx bounds the exchange, and reads of the returned body
 // too, so a caller reading it passes a context with one. A 101 Switching Protocols response is
-// returned, its body the upgraded connection with its write side kept.
+// returned, its body the upgraded connection with its write side kept, Write and CloseWrite
+// included where the connection has them. net/http stops watching ctx once it hands the
+// connection over, so Response closes the upgraded connection when ctx ends: a read blocked on a
+// silent peer then fails. Closing the body first releases that watch.
 func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 	resp, req, err := r.send(ctx)
 	if err != nil {
@@ -105,7 +109,16 @@ func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 		return resp, nil
 	}
 
-	return r.capped(req, resp)
+	resp, err = r.capped(req, resp)
+	if err != nil {
+		return nil, err
+	}
+
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		resp.Body = closeWhenDone(ctx, resp.Body)
+	}
+
+	return resp, nil
 }
 
 // receive sends the Request and returns a response of a status below 400, with its body capped.
@@ -223,16 +236,41 @@ func (c *cappedReadWriteBody) Write(p []byte) (int, error) {
 	return c.writer.Write(p)
 }
 
+// A closeWriter shuts down the write side of a connection, leaving its read side open. The body of
+// a 101 Switching Protocols response from net/http is one.
+type closeWriter interface {
+	CloseWrite() error
+}
+
+// A cappedHalfCloseBody is a cappedReadWriteBody over a body that can also half-close.
+type cappedHalfCloseBody struct {
+	*cappedReadWriteBody
+	closeWriter closeWriter
+}
+
+// CloseWrite shuts down the write side of the original body.
+func (c *cappedHalfCloseBody) CloseWrite() error {
+	return c.closeWriter.CloseWrite()
+}
+
 // capBody caps body at limit bytes. A body that implements io.Writer keeps its write side in the
-// result, so that a caller asserting io.ReadWriteCloser still succeeds.
+// result, so that a caller asserting io.ReadWriteCloser still succeeds, and a body that also
+// implements CloseWrite keeps it, so that a caller can half-close the connection.
 func capBody(body io.ReadCloser, limit int64) io.ReadCloser {
 	capped := &cappedBody{body: body, limit: limit}
 
-	if w, ok := body.(io.Writer); ok {
-		return &cappedReadWriteBody{cappedBody: capped, writer: w}
+	w, ok := body.(io.Writer)
+	if !ok {
+		return capped
 	}
 
-	return capped
+	rw := &cappedReadWriteBody{cappedBody: capped, writer: w}
+
+	if cw, ok := body.(closeWriter); ok {
+		return &cappedHalfCloseBody{cappedReadWriteBody: rw, closeWriter: cw}
+	}
+
+	return rw
 }
 
 // Read reads from the body, failing once the body is found to exceed the limit.
@@ -262,6 +300,78 @@ func (c *cappedBody) Read(p []byte) (int, error) {
 // Close closes the body.
 func (c *cappedBody) Close() error {
 	return c.body.Close()
+}
+
+// An upgradedBody is the body of a 101 Switching Protocols response, closed when its context ends.
+// net/http stops watching the request context once it hands the connection over, so without the
+// close a read on a silent peer blocks past the caller's deadline. The body is closed once, by
+// whichever of Close and the end of the context comes first; Close returns the error of that close.
+type upgradedBody struct {
+	body io.ReadCloser
+	stop func() bool
+	once sync.Once
+	err  error
+}
+
+// Read reads from the body.
+func (u *upgradedBody) Read(p []byte) (int, error) {
+	return u.body.Read(p)
+}
+
+// Close stops watching the context and closes the body.
+func (u *upgradedBody) Close() error {
+	u.stop()
+
+	return u.close()
+}
+
+// close closes the body the first time it is called and returns the error of that close.
+func (u *upgradedBody) close() error {
+	u.once.Do(func() { u.err = u.body.Close() })
+
+	return u.err
+}
+
+// An upgradedReadWriteBody is an upgradedBody over a body that is also an io.Writer.
+type upgradedReadWriteBody struct {
+	*upgradedBody
+	writer io.Writer
+}
+
+// Write writes to the body.
+func (u *upgradedReadWriteBody) Write(p []byte) (int, error) {
+	return u.writer.Write(p)
+}
+
+// An upgradedHalfCloseBody is an upgradedReadWriteBody over a body that can also half-close.
+type upgradedHalfCloseBody struct {
+	*upgradedReadWriteBody
+	closeWriter closeWriter
+}
+
+// CloseWrite shuts down the write side of the body.
+func (u *upgradedHalfCloseBody) CloseWrite() error {
+	return u.closeWriter.CloseWrite()
+}
+
+// closeWhenDone returns body as an upgradedBody closed when ctx ends, keeping the Write and
+// CloseWrite methods body implements.
+func closeWhenDone(ctx context.Context, body io.ReadCloser) io.ReadCloser {
+	u := &upgradedBody{body: body}
+	u.stop = context.AfterFunc(ctx, func() { _ = u.close() })
+
+	w, ok := body.(io.Writer)
+	if !ok {
+		return u
+	}
+
+	rw := &upgradedReadWriteBody{upgradedBody: u, writer: w}
+
+	if cw, ok := body.(closeWriter); ok {
+		return &upgradedHalfCloseBody{upgradedReadWriteBody: rw, closeWriter: cw}
+	}
+
+	return rw
 }
 
 // redactBodyError returns err, or a fixed error when err's text quotes a malformed MIME line.

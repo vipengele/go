@@ -1464,3 +1464,203 @@ func TestResponseReturnsASwitchingProtocolsResponse(t *testing.T) {
 		t.Error("closing the body left the upgraded connection open")
 	}
 }
+
+// halfCloseServer answers every request with a 101 Switching Protocols, then reads the connection
+// to its end and answers what it read, prefixed with "got ", before closing. A client sees the
+// answer only once it has half-closed its write side.
+func halfCloseServer(t *testing.T) string {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+
+			go func() {
+				defer func() { _ = conn.Close() }()
+
+				br := bufio.NewReader(conn)
+
+				for {
+					line, err := br.ReadString('\n')
+					if err != nil {
+						return
+					}
+
+					if line == "\r\n" {
+						break
+					}
+				}
+
+				_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n")
+
+				data, err := io.ReadAll(br)
+				if err != nil {
+					return
+				}
+
+				_, _ = io.WriteString(conn, "got "+string(data))
+			}()
+		}
+	}()
+
+	return "http://" + ln.Addr().String() + "/x"
+}
+
+func TestResponseUpgradedBodyHalfCloses(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	resp, err := upgradeRequest(t, halfCloseServer(t)).Response(ctx)
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	body, ok := resp.Body.(interface {
+		io.ReadWriteCloser
+		CloseWrite() error
+	})
+	if !ok {
+		t.Fatalf("body %T does not implement io.ReadWriteCloser and CloseWrite", resp.Body)
+	}
+
+	if _, err := io.WriteString(body, "ping"); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+
+	if err := body.CloseWrite(); err != nil {
+		t.Fatalf("CloseWrite: %v", err)
+	}
+
+	data, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+
+	if got := string(data); got != "got ping" {
+		t.Errorf("read %q, want %q", got, "got ping")
+	}
+}
+
+func TestResponseUpgradedBodyReadEndsAtTheContextDeadline(t *testing.T) {
+	t.Parallel()
+
+	url, closed := upgradeServer(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	resp, err := upgradeRequest(t, url).Response(ctx)
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := resp.Body.Read(make([]byte, 1))
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("Read on a silent peer returned no error after the deadline")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Read on an upgraded connection blocked past the context deadline")
+	}
+
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Error("the upgraded connection was not closed when the context ended")
+	}
+}
+
+// countingBody is an io.ReadWriteCloser with CloseWrite that counts its Close calls.
+type countingBody struct {
+	closes atomic.Int32
+}
+
+func (*countingBody) Read([]byte) (int, error)    { return 0, io.EOF }
+func (*countingBody) Write(p []byte) (int, error) { return len(p), nil }
+func (*countingBody) CloseWrite() error           { return nil }
+
+func (b *countingBody) Close() error {
+	b.closes.Add(1)
+
+	return nil
+}
+
+func TestCloseWhenDoneClosesTheBodyOnceWhenClosedBeforeTheContextEnds(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	src := &countingBody{}
+	body := closeWhenDone(ctx, src)
+
+	if _, ok := body.(interface {
+		io.ReadWriteCloser
+		CloseWrite() error
+	}); !ok {
+		t.Errorf("body %T does not keep Write and CloseWrite", body)
+	}
+
+	if err := body.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	cancel()
+
+	if err := body.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+
+	// The context's AfterFunc runs in its own goroutine; give a close it wrongly starts time to land.
+	time.Sleep(50 * time.Millisecond)
+
+	if got := src.closes.Load(); got != 1 {
+		t.Errorf("body closed %d times, want 1", got)
+	}
+}
+
+func TestCloseWhenDoneClosesTheBodyWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	src := &countingBody{}
+	body := closeWhenDone(ctx, src)
+
+	cancel()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for src.closes.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if err := body.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if got := src.closes.Load(); got != 1 {
+		t.Errorf("body closed %d times, want 1", got)
+	}
+}
