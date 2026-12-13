@@ -1,0 +1,734 @@
+package httpclient
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// trackedBody is a response body that records how much of it was read and whether it was closed.
+type trackedBody struct {
+	r      io.Reader
+	read   atomic.Int64
+	closed atomic.Bool
+}
+
+func newTrackedBody(s string) *trackedBody {
+	return &trackedBody{r: strings.NewReader(s)}
+}
+
+func (b *trackedBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	b.read.Add(int64(n))
+
+	return n, err
+}
+
+func (b *trackedBody) Close() error {
+	b.closed.Store(true)
+
+	return nil
+}
+
+// engineReply is an Engine that answers every request with status and body, with the
+// Content-Length length (-1 for unknown), and records the last request it received.
+type engineReply struct {
+	status int
+	body   *trackedBody
+	length int64
+
+	// request, when set, is the Request the response carries instead of the one received.
+	request func(*http.Request) *http.Request
+
+	last atomic.Pointer[http.Request]
+}
+
+func (e *engineReply) transport() TransportFunc {
+	return func(req *http.Request) (*http.Response, error) {
+		e.last.Store(req)
+
+		carried := req
+		if e.request != nil {
+			carried = e.request(req)
+		}
+
+		return &http.Response{
+			StatusCode:    e.status,
+			Header:        http.Header{"Content-Type": {"text/plain"}},
+			Body:          e.body,
+			ContentLength: e.length,
+			Request:       carried,
+		}, nil
+	}
+}
+
+func reply(status int, body string) *engineReply {
+	return &engineReply{status: status, body: newTrackedBody(body), length: int64(len(body))}
+}
+
+func streaming(status int, body string) *engineReply {
+	return &engineReply{status: status, body: newTrackedBody(body), length: -1}
+}
+
+func clientFor(t *testing.T, e *engineReply, opts ...Option) *Client {
+	t.Helper()
+
+	c, err := New(append([]Option{WithEngine(e.transport())}, opts...)...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	return c
+}
+
+// terminal runs one of the four terminals and reports its error, closing the response Response
+// returns after reading it to its end.
+type terminal struct {
+	name string
+	run  func(*Request) error
+}
+
+func allTerminals() []terminal {
+	return append(owningTerminals(), terminal{"Response", func(r *Request) error {
+		resp, err := r.Response(context.Background())
+		if err != nil {
+			if resp != nil {
+				return fmt.Errorf("non-nil response with error %w", err)
+			}
+
+			return err
+		}
+
+		defer closeQuietly(resp.Body)
+
+		_, err = io.ReadAll(resp.Body)
+
+		return err
+	}})
+}
+
+func owningTerminals() []terminal {
+	return []terminal{
+		{"JSON", func(r *Request) error {
+			var out any
+
+			return r.JSON(context.Background(), &out)
+		}},
+		{"Text", func(r *Request) error {
+			_, err := r.Text(context.Background())
+
+			return err
+		}},
+		{"Do", func(r *Request) error {
+			return r.Do(context.Background())
+		}},
+	}
+}
+
+func TestJSONDecodesTheBodyAndClosesIt(t *testing.T) {
+	t.Parallel()
+
+	e := reply(http.StatusOK, `{"name":"vipengele","count":3}`)
+	c := clientFor(t, e)
+
+	var out struct {
+		Name  string `json:"name"`
+		Count int    `json:"count"`
+	}
+
+	if err := c.Get("https://api.example.com/x").JSON(context.Background(), &out); err != nil {
+		t.Fatalf("JSON: %v", err)
+	}
+
+	if out.Name != "vipengele" || out.Count != 3 {
+		t.Errorf("decoded %+v", out)
+	}
+
+	if !e.body.closed.Load() {
+		t.Error("the body was not closed")
+	}
+
+	if got := e.last.Load().Header.Get("Accept"); got != "application/json" {
+		t.Errorf("Accept = %q, want application/json", got)
+	}
+}
+
+func TestJSONKeepsAnAcceptTheCallerSet(t *testing.T) {
+	t.Parallel()
+
+	t.Run("request", func(t *testing.T) {
+		t.Parallel()
+
+		e := reply(http.StatusOK, `{}`)
+		c := clientFor(t, e)
+
+		var out any
+		if err := c.Get("https://api.example.com/x").Header("Accept", "application/vnd.x+json").JSON(context.Background(), &out); err != nil {
+			t.Fatalf("JSON: %v", err)
+		}
+
+		if got := e.last.Load().Header.Values("Accept"); len(got) != 1 || got[0] != "application/vnd.x+json" {
+			t.Errorf("Accept = %q", got)
+		}
+	})
+
+	t.Run("client", func(t *testing.T) {
+		t.Parallel()
+
+		e := reply(http.StatusOK, `{}`)
+		c := clientFor(t, e, WithHeader("Accept", "application/problem+json"))
+
+		var out any
+		if err := c.Get("https://api.example.com/x").JSON(context.Background(), &out); err != nil {
+			t.Fatalf("JSON: %v", err)
+		}
+
+		if got := e.last.Load().Header.Values("Accept"); len(got) != 1 || got[0] != "application/problem+json" {
+			t.Errorf("Accept = %q", got)
+		}
+	})
+}
+
+func TestJSONOfAnEmptyBodyWrapsEOF(t *testing.T) {
+	t.Parallel()
+
+	e := reply(http.StatusOK, "")
+	c := clientFor(t, e)
+
+	var out any
+
+	err := c.Get("https://api.example.com/x").JSON(context.Background(), &out)
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("JSON error = %v, want one wrapping io.EOF", err)
+	}
+
+	if !e.body.closed.Load() {
+		t.Error("the body was not closed")
+	}
+}
+
+func TestTextReturnsTheBody(t *testing.T) {
+	t.Parallel()
+
+	e := reply(http.StatusOK, "hello, world")
+	c := clientFor(t, e)
+
+	got, err := c.Get("https://api.example.com/x").Text(context.Background())
+	if err != nil {
+		t.Fatalf("Text: %v", err)
+	}
+
+	if got != "hello, world" {
+		t.Errorf("Text = %q", got)
+	}
+
+	if !e.body.closed.Load() {
+		t.Error("the body was not closed")
+	}
+
+	if _, ok := e.last.Load().Header["Accept"]; ok {
+		t.Error("Text set an Accept header")
+	}
+}
+
+func TestDoReadsTheBodyToItsEndAndClosesIt(t *testing.T) {
+	t.Parallel()
+
+	e := streaming(http.StatusNoContent, "ignored")
+	c := clientFor(t, e)
+
+	if err := c.Delete("https://api.example.com/x").Do(context.Background()); err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+
+	if got := e.body.read.Load(); got != int64(len("ignored")) {
+		t.Errorf("read %d bytes, want the whole body", got)
+	}
+
+	if !e.body.closed.Load() {
+		t.Error("the body was not closed")
+	}
+}
+
+func TestResponseReturnsTheBodyUnread(t *testing.T) {
+	t.Parallel()
+
+	e := reply(http.StatusOK, "streamed")
+	c := clientFor(t, e)
+
+	resp, err := c.Get("https://api.example.com/x").Response(context.Background())
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	if e.body.read.Load() != 0 || e.body.closed.Load() {
+		t.Fatal("the body was read or closed before Response returned")
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+
+	if string(data) != "streamed" {
+		t.Errorf("body = %q", data)
+	}
+
+	if err := resp.Body.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	if !e.body.closed.Load() {
+		t.Error("closing the returned body did not close the response body")
+	}
+}
+
+func TestResponseReturnsAnErrorStatusWithoutAnError(t *testing.T) {
+	t.Parallel()
+
+	e := reply(http.StatusInternalServerError, "boom")
+	c := clientFor(t, e, WithMaxResponseBytes(2))
+
+	resp, err := c.Get("https://api.example.com/x").Response(context.Background())
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("status = %d", resp.StatusCode)
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || string(data) != "boom" {
+		t.Errorf("body = %q, %v", data, err)
+	}
+}
+
+func TestTerminalsRefuseAContentLengthAboveTheCapBeforeReading(t *testing.T) {
+	t.Parallel()
+
+	for _, term := range allTerminals() {
+		t.Run(term.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := reply(http.StatusOK, `"0123456789"`)
+			c := clientFor(t, e, WithMaxResponseBytes(5))
+
+			err := term.run(c.Get("https://api.example.com/x"))
+
+			var tooLarge *ResponseTooLargeError
+			if !errors.As(err, &tooLarge) {
+				t.Fatalf("error = %v, want a *ResponseTooLargeError", err)
+			}
+
+			if tooLarge.Limit != 5 {
+				t.Errorf("Limit = %d, want 5", tooLarge.Limit)
+			}
+
+			if got := e.body.read.Load(); got != 0 {
+				t.Errorf("read %d bytes of the body", got)
+			}
+
+			if !e.body.closed.Load() {
+				t.Error("the body was not closed")
+			}
+		})
+	}
+}
+
+func TestTerminalsCapABodyOfUnknownLength(t *testing.T) {
+	t.Parallel()
+
+	for _, term := range allTerminals() {
+		t.Run(term.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := streaming(http.StatusOK, `"`+strings.Repeat("a", 64)+`"`)
+			c := clientFor(t, e, WithMaxResponseBytes(16))
+
+			err := term.run(c.Get("https://api.example.com/x"))
+
+			var tooLarge *ResponseTooLargeError
+			if !errors.As(err, &tooLarge) {
+				t.Fatalf("error = %v, want a *ResponseTooLargeError", err)
+			}
+
+			if tooLarge.Limit != 16 {
+				t.Errorf("Limit = %d, want 16", tooLarge.Limit)
+			}
+
+			if got := e.body.read.Load(); got > 17 {
+				t.Errorf("read %d bytes, more than one past the cap", got)
+			}
+
+			if !e.body.closed.Load() {
+				t.Error("the body was not closed")
+			}
+		})
+	}
+}
+
+func TestCappedBodyYieldsAtMostTheLimit(t *testing.T) {
+	t.Parallel()
+
+	body := &cappedBody{body: newTrackedBody("abcdefgh"), limit: 5}
+
+	data, err := io.ReadAll(body)
+
+	var tooLarge *ResponseTooLargeError
+	if !errors.As(err, &tooLarge) {
+		t.Fatalf("error = %v, want a *ResponseTooLargeError", err)
+	}
+
+	if string(data) != "abcde" {
+		t.Errorf("read %q, want the first 5 bytes", data)
+	}
+
+	if _, err := body.Read(make([]byte, 4)); !errors.As(err, &tooLarge) {
+		t.Errorf("a read after the failure returned %v", err)
+	}
+}
+
+func TestCappedBodyAcceptsABodyOfExactlyTheLimit(t *testing.T) {
+	t.Parallel()
+
+	e := streaming(http.StatusOK, "12345")
+	c := clientFor(t, e, WithMaxResponseBytes(5))
+
+	got, err := c.Get("https://api.example.com/x").Text(context.Background())
+	if err != nil || got != "12345" {
+		t.Errorf("Text = %q, %v", got, err)
+	}
+}
+
+func TestCapOverrides(t *testing.T) {
+	t.Parallel()
+
+	body := strings.Repeat("x", 32)
+
+	cases := []struct {
+		name    string
+		opts    []Option
+		refine  func(*Request) *Request
+		refused bool
+	}{
+		{"client cap", []Option{WithMaxResponseBytes(8)}, nil, true},
+		{"request raises the client cap", []Option{WithMaxResponseBytes(8)}, func(r *Request) *Request { return r.MaxResponseBytes(64) }, false},
+		{"request removes the client cap", []Option{WithMaxResponseBytes(8)}, func(r *Request) *Request { return r.MaxResponseBytes(-1) }, false},
+		{"client without a cap", []Option{WithMaxResponseBytes(-1)}, nil, false},
+		{"request lowers the default", nil, func(r *Request) *Request { return r.MaxResponseBytes(8) }, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, e := range []*engineReply{reply(http.StatusOK, body), streaming(http.StatusOK, body)} {
+				r := clientFor(t, e, tc.opts...).Get("https://api.example.com/x")
+				if tc.refine != nil {
+					r = tc.refine(r)
+				}
+
+				got, err := r.Text(context.Background())
+
+				var tooLarge *ResponseTooLargeError
+				if refused := errors.As(err, &tooLarge); refused != tc.refused {
+					t.Errorf("length %d: error = %v, want refused %v", e.length, err, tc.refused)
+				}
+
+				if !tc.refused && got != body {
+					t.Errorf("length %d: Text = %q", e.length, got)
+				}
+			}
+		})
+	}
+}
+
+func TestOwningTerminalsReturnAStatusError(t *testing.T) {
+	t.Parallel()
+
+	for _, term := range owningTerminals() {
+		t.Run(term.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := reply(http.StatusNotFound, `{"error":"not found"}`)
+			c := clientFor(t, e)
+
+			err := term.run(c.Get("https://api.example.com/items/7"))
+
+			var se *StatusError
+			if !errors.As(err, &se) {
+				t.Fatalf("error = %v, want a *StatusError", err)
+			}
+
+			if se.Method != http.MethodGet || se.StatusCode != http.StatusNotFound || se.URL != "https://api.example.com/items/7" {
+				t.Errorf("got Method %q, StatusCode %d, URL %q", se.Method, se.StatusCode, se.URL)
+			}
+
+			if !e.body.closed.Load() {
+				t.Error("the original body was not closed")
+			}
+
+			data, err := io.ReadAll(se.Response.Body)
+			if err != nil || string(data) != `{"error":"not found"}` {
+				t.Errorf("carried body = %q, %v", data, err)
+			}
+
+			if se.Response.StatusCode != http.StatusNotFound || se.Response.Header.Get("Content-Type") != "text/plain" {
+				t.Errorf("carried response = %d %v", se.Response.StatusCode, se.Response.Header)
+			}
+
+			if strings.Contains(se.Error(), "not found") {
+				t.Errorf("Error() quotes the body: %q", se.Error())
+			}
+		})
+	}
+}
+
+func TestStatusErrorKeepsTheErrorBodyUpToItsCap(t *testing.T) {
+	t.Parallel()
+
+	body := strings.Repeat("e", 100<<10)
+
+	cases := []struct {
+		name   string
+		refine func(*Request) *Request
+		want   int
+	}{
+		{"default", func(r *Request) *Request { return r }, 64 << 10},
+		{"lowered", func(r *Request) *Request { return r.MaxResponseErrorBytes(3) }, 3},
+		{"removed", func(r *Request) *Request { return r.MaxResponseErrorBytes(-1) }, len(body)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := streaming(http.StatusBadGateway, body)
+			c := clientFor(t, e)
+
+			_, err := tc.refine(c.Get("https://api.example.com/x")).Text(context.Background())
+
+			var se *StatusError
+			if !errors.As(err, &se) {
+				t.Fatalf("error = %v, want a *StatusError", err)
+			}
+
+			data, err := io.ReadAll(se.Response.Body)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+
+			if len(data) != tc.want || se.Response.ContentLength != int64(tc.want) {
+				t.Errorf("kept %d bytes, ContentLength %d, want %d", len(data), se.Response.ContentLength, tc.want)
+			}
+
+			if !e.body.closed.Load() {
+				t.Error("the original body was not closed")
+			}
+		})
+	}
+}
+
+func TestStatusErrorIgnoresTheResponseCap(t *testing.T) {
+	t.Parallel()
+
+	e := reply(http.StatusInternalServerError, strings.Repeat("e", 64))
+	c := clientFor(t, e, WithMaxResponseBytes(8))
+
+	err := c.Get("https://api.example.com/x").Do(context.Background())
+
+	var se *StatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("error = %v, want a *StatusError", err)
+	}
+
+	var tooLarge *ResponseTooLargeError
+	if errors.As(err, &tooLarge) {
+		t.Errorf("error matched a *ResponseTooLargeError: %v", err)
+	}
+}
+
+func TestStatusErrorCarriesNoSecret(t *testing.T) {
+	t.Parallel()
+
+	auth := NewFilter("auth", 10, func(next Transport) Transport {
+		return TransportFunc(func(req *http.Request) (*http.Response, error) {
+			out := req.Clone(req.Context())
+			out.Header.Set("Authorization", "Bearer filter-secret")
+
+			return next.RoundTrip(out)
+		})
+	})
+
+	e := reply(http.StatusUnauthorized, "denied")
+	e.request = func(req *http.Request) *http.Request {
+		prev := &http.Response{StatusCode: http.StatusFound, Request: req}
+
+		hop := req.Clone(req.Context())
+		hop.Response = prev
+
+		return hop
+	}
+
+	c := clientFor(t, e, WithFilter(auth), WithHeader("X-Api-Key", "header-secret"))
+
+	_, err := c.Get("https://alice:pass-secret@api.example.com/v1/items?token=query-secret#frag-secret").
+		Header("Cookie", "cookie-secret").
+		Text(context.Background())
+
+	var se *StatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("error = %v, want a *StatusError", err)
+	}
+
+	if got := e.last.Load().Header.Get("Authorization"); got != "Bearer filter-secret" {
+		t.Fatalf("the filter did not authorise the request: %q", got)
+	}
+
+	carried := se.Response.Request
+	if carried == nil {
+		t.Fatal("the carried response has no Request")
+	}
+
+	texts := map[string]string{
+		"Error()":              err.Error(),
+		"%+v of the error":     fmt.Sprintf("%+v", err),
+		"%+v of the StatusErr": fmt.Sprintf("%+v", se),
+		"%#v of the URL":       fmt.Sprintf("%#v", se.URL),
+		"carried Request.URL":  carried.URL.String(),
+		"carried Request":      fmt.Sprintf("%+v", carried.Header),
+	}
+
+	for what, text := range texts {
+		for _, secret := range []string{"alice", "pass-secret", "query-secret", "frag-secret", "filter-secret", "header-secret", "cookie-secret"} {
+			if strings.Contains(text, secret) {
+				t.Errorf("%s holds %q: %s", what, secret, text)
+			}
+		}
+	}
+
+	if want := "https://api.example.com/v1/items"; se.URL != want || carried.URL.String() != want {
+		t.Errorf("URL = %q, carried URL = %q, want %q", se.URL, carried.URL, want)
+	}
+
+	if carried.Method != http.MethodGet {
+		t.Errorf("carried Method = %q", carried.Method)
+	}
+
+	if len(carried.Header) != 0 {
+		t.Errorf("carried Request has headers %v", carried.Header)
+	}
+
+	if carried.Response != nil {
+		t.Error("the carried Request keeps the redirect chain")
+	}
+}
+
+func TestStatusErrorNamesTheRequestThatWasSent(t *testing.T) {
+	t.Parallel()
+
+	e := reply(http.StatusNotFound, "")
+	e.request = func(*http.Request) *http.Request {
+		hop, err := http.NewRequest(http.MethodGet, "https://elsewhere.example.com/moved", nil)
+		if err != nil {
+			panic(err)
+		}
+
+		return hop
+	}
+
+	c := clientFor(t, e)
+
+	err := c.Post("https://api.example.com/start").BodyBytes([]byte("x"), "text/plain").Do(context.Background())
+
+	var se *StatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("error = %v, want a *StatusError", err)
+	}
+
+	if se.Method != http.MethodPost || se.URL != "https://api.example.com/start" {
+		t.Errorf("Method %q, URL %q, want the request that was sent", se.Method, se.URL)
+	}
+
+	if se.Response.Request.Method != http.MethodPost || se.Response.Request.URL.String() != "https://api.example.com/start" {
+		t.Errorf("carried Request = %s %s", se.Response.Request.Method, se.Response.Request.URL)
+	}
+}
+
+func TestStatusErrorWithoutAResponseRequest(t *testing.T) {
+	t.Parallel()
+
+	e := reply(http.StatusServiceUnavailable, "later")
+	e.request = func(*http.Request) *http.Request { return nil }
+
+	c := clientFor(t, e)
+
+	err := c.Get("https://api.example.com/x").Do(context.Background())
+
+	var se *StatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("error = %v, want a *StatusError", err)
+	}
+
+	if se.Response.Request == nil || se.Response.Request.URL.String() != "https://api.example.com/x" {
+		t.Errorf("carried Request = %+v", se.Response.Request)
+	}
+}
+
+func TestTerminalsPassAChainErrorOn(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("wire down")
+
+	c, err := New(WithEngine(TransportFunc(func(*http.Request) (*http.Response, error) {
+		return nil, failure
+	})))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	for _, term := range allTerminals() {
+		if err := term.run(c.Get("https://api.example.com/x")); !errors.Is(err, failure) {
+			t.Errorf("%s: error = %v, want the chain's error", term.name, err)
+		}
+	}
+
+	resp, err := c.Get("https://api.example.com/x").Response(context.Background())
+	if resp != nil || !errors.Is(err, failure) {
+		t.Errorf("Response = %v, %v", resp, err)
+	}
+}
+
+func TestTerminalsLeaveTheRequestUnchanged(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+		for _, term := range allTerminals() {
+			e := reply(status, `{}`)
+			c := clientFor(t, e)
+
+			for _, r := range []*Request{
+				c.Get("https://api.example.com/x"),
+				c.Get("https://api.example.com/x").Header("X-Trace", "1").Query("q", "v").MaxResponseBytes(4),
+			} {
+				before := *r
+				before.header = r.header.Clone()
+
+				_ = term.run(r)
+
+				if !reflect.DeepEqual(*r, before) {
+					t.Errorf("%s on status %d changed the Request: %+v, want %+v", term.name, status, *r, before)
+				}
+			}
+		}
+	}
+}
