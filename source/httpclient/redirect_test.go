@@ -320,6 +320,13 @@ func TestRedirectPolicyCheckRedirect(t *testing.T) {
 			wantErr:     true,
 		},
 		{
+			name:        "hosts holding the byte 0x80 in another case are other hosts",
+			req:         request("http://\x80A.example/"),
+			via:         []*http.Request{request("http://\x80a.example/")},
+			wantRefusal: true,
+			wantErr:     true,
+		},
+		{
 			name:        "Kelvin sign and k are other hosts",
 			req:         request("http://\u212aey.example/"),
 			via:         []*http.Request{request("http://key.example/")},

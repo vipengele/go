@@ -130,9 +130,6 @@ func WithAttempt(ctx context.Context, n int) context.Context {
 // WithAttempt has reached, and for one that recorded a number below 1.
 func Attempt(ctx context.Context) int {
 	n, _ := ctx.Value(attemptKey{}).(int)
-	if n < 1 {
-		return 1
-	}
 
-	return n
+	return max(n, 1)
 }

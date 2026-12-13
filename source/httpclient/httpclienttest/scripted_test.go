@@ -552,3 +552,221 @@ func TestAssertDoneCountsUnusedSteps(t *testing.T) {
 		}
 	}
 }
+
+// closeRecorder is a request body that records how often it is closed.
+type closeRecorder struct {
+	io.Reader
+	closes atomic.Int32
+}
+
+func (c *closeRecorder) Close() error {
+	c.closes.Add(1)
+	return nil
+}
+
+func TestEndedContextClosesTheRequestBody(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := &closeRecorder{Reader: strings.NewReader("payload")}
+	req.Body = body
+	if _, err := tr.RoundTrip(req); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if n := body.closes.Load(); n != 1 {
+		t.Fatalf("body closed %d times, want once", n)
+	}
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnscriptedCallClosesTheRequestBody(t *testing.T) {
+	ftb := &fakeTB{}
+	tr := httpclienttest.New(ftb)
+	req := newReq(t, http.MethodPost, "")
+	body := &closeRecorder{Reader: strings.NewReader("payload")}
+	req.Body = body
+	if _, err := tr.RoundTrip(req); err == nil || !strings.Contains(err.Error(), "unscripted call") {
+		t.Fatalf("err = %v, want an unscripted call", err)
+	}
+	if n := body.closes.Load(); n != 1 {
+		t.Fatalf("body closed %d times, want once", n)
+	}
+	if len(ftb.errs) != 1 {
+		t.Fatalf("Errorf calls = %d", len(ftb.errs))
+	}
+}
+
+func TestResponseBodyReadAfterTheContextEndsReturnsNoBytes(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, "payload"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	cancel()
+	buf := make([]byte, 16)
+	n, err := resp.Body.Read(buf)
+	if n != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Read = %d, %v, want 0, context.Canceled", n, err)
+	}
+}
+
+func TestContextEndedInTheExhaustedCheckReleasesTheTransport(t *testing.T) {
+	ftb := &fakeTB{}
+	tr := httpclienttest.New(ftb)
+	ctx := &endingContext{Context: context.Background()}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.RoundTrip(req); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	calls := make(chan int, 1)
+	go func() { calls <- tr.Calls() }()
+	select {
+	case n := <-calls:
+		if n != 0 {
+			t.Fatalf("Calls = %d, want 0", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Transport stays locked after a call whose context ended in the exhausted check")
+	}
+}
+
+// gatedBody signals started on its first Read and then blocks until release is closed, so a
+// RoundTrip reading it has already passed the exhausted check.
+type gatedBody struct {
+	once    sync.Once
+	started chan struct{}
+	release chan struct{}
+	done    bool
+}
+
+func (g *gatedBody) Read(p []byte) (int, error) {
+	g.once.Do(func() { close(g.started) })
+	<-g.release
+	if g.done {
+		return 0, io.EOF
+	}
+	g.done = true
+	return copy(p, "data"), nil
+}
+
+func (*gatedBody) Close() error { return nil }
+
+func TestCallsPastTheExhaustedCheckRaceForTheLastStep(t *testing.T) {
+	ftb := &fakeTB{}
+	tr := httpclienttest.New(ftb, httpclienttest.Respond(200, ""))
+	release := make(chan struct{})
+	bodies := []*gatedBody{
+		{started: make(chan struct{}), release: release},
+		{started: make(chan struct{}), release: release},
+	}
+
+	errs := make(chan error, len(bodies))
+	for _, body := range bodies {
+		req := newReq(t, http.MethodPost, "")
+		req.Body = body
+		go func() {
+			resp, err := tr.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			errs <- err
+		}()
+	}
+	for _, body := range bodies {
+		select {
+		case <-body.started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("RoundTrip never started reading the request body")
+		}
+	}
+	close(release)
+
+	var failed []error
+	for range bodies {
+		if err := <-errs; err != nil {
+			failed = append(failed, err)
+		}
+	}
+	if len(failed) != 1 || !strings.Contains(failed[0].Error(), "unscripted call") {
+		t.Fatalf("errors = %v, want one unscripted call", failed)
+	}
+	if len(ftb.errs) != 1 {
+		t.Fatalf("Errorf calls = %d, want 1", len(ftb.errs))
+	}
+	if tr.Calls() != 1 || len(tr.Requests()) != 1 {
+		t.Fatalf("Calls = %d, requests = %d, want 1", tr.Calls(), len(tr.Requests()))
+	}
+}
+
+// slowCloseBody blocks its Read until Close, then returns only after a delay, and records that the
+// Read has returned.
+type slowCloseBody struct {
+	once     sync.Once
+	started  chan struct{}
+	closed   chan struct{}
+	closing  sync.Once
+	finished atomic.Bool
+}
+
+func (s *slowCloseBody) Read([]byte) (int, error) {
+	s.once.Do(func() { close(s.started) })
+	<-s.closed
+	time.Sleep(20 * time.Millisecond)
+	s.finished.Store(true)
+	return 0, io.ErrClosedPipe
+}
+
+func (s *slowCloseBody) Close() error {
+	s.closing.Do(func() { close(s.closed) })
+	return nil
+}
+
+func TestCancelDuringRequestBodyReadWaitsForTheReader(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := &slowCloseBody{started: make(chan struct{}), closed: make(chan struct{})}
+	req.Body = body
+
+	errs := make(chan error, 1)
+	go func() {
+		_, err := tr.RoundTrip(req)
+		errs <- err
+	}()
+	select {
+	case <-body.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RoundTrip never started reading the request body")
+	}
+	cancel()
+
+	if err := <-errs; !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if !body.finished.Load() {
+		t.Fatal("RoundTrip returned while the request body was still being read")
+	}
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+}
