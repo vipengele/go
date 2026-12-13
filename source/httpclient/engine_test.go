@@ -6,12 +6,14 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -474,7 +476,7 @@ func TestEngineErrorCarriesNoRedirectPassword(t *testing.T) {
 	}
 }
 
-func TestEngineErrorCarriesNoRequestPassword(t *testing.T) {
+func TestEngineTimeoutErrorCarriesNoRequestPassword(t *testing.T) {
 	t.Parallel()
 
 	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -497,8 +499,57 @@ func TestEngineErrorCarriesNoRequestPassword(t *testing.T) {
 		t.Error("a response came back with the timeout")
 	}
 
-	if err == nil || strings.Contains(err.Error(), "secret") {
-		t.Errorf("err = %v, want an error without the password of the request", err)
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Fatalf("err = %v, want a timeout", err)
+	}
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %q, carries the password of the request", err)
+	}
+}
+
+func TestRedactURLErrorDropsThePasswordOfTheURL(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("cause")
+	err := redactURLError(&url.Error{Op: "Get", URL: "http://user:secret@example.test/p?q=1#f", Err: cause})
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %q, carries the password", err)
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) || urlErr.URL != "http://example.test/p" {
+		t.Errorf("err = %v, want a *url.Error with the URL http://example.test/p", err)
+	}
+
+	if !errors.Is(err, cause) {
+		t.Error("the cause was lost")
+	}
+}
+
+func TestEngineErrorCarriesNoUnparsableLocation(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://user:secret@other.invalid/%zz")
+		w.WriteHeader(http.StatusFound)
+	}))
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the unparsable Location was followed")
+	}
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %q, carries the password of the Location", err)
 	}
 }
 
@@ -605,6 +656,78 @@ func TestClientEngineLeavesTheRedirectToTheOuterClient(t *testing.T) {
 	if n := checked.Load(); n != 1 {
 		t.Errorf("outer CheckRedirect ran %d times, want 1", n)
 	}
+}
+
+func TestClientEngineClosesTheReplayBodyOfARefusedRedirect(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+
+		http.Redirect(w, r, "/target", http.StatusTemporaryRedirect)
+	}))
+
+	engine := NewClientEngine(&http.Client{
+		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+
+			return http.ErrUseLastResponse
+		},
+	})
+
+	var (
+		mu      sync.Mutex
+		replays []*closeTracker
+	)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/", strings.NewReader("payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.GetBody = func() (io.ReadCloser, error) {
+		body := &closeTracker{Reader: strings.NewReader("payload")}
+
+		mu.Lock()
+		replays = append(replays, body)
+		mu.Unlock()
+
+		return body, nil
+	}
+
+	resp, err := engine.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAndClose(t, resp)
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(replays) == 0 {
+		t.Fatal("GetBody was never called")
+	}
+
+	for i, body := range replays {
+		if !body.closed.Load() {
+			t.Errorf("replay body %d was not closed", i)
+		}
+	}
+}
+
+// closeTracker is a request body that records Close.
+type closeTracker struct {
+	io.Reader
+	closed atomic.Bool
+}
+
+func (c *closeTracker) Close() error {
+	c.closed.Store(true)
+
+	return nil
 }
 
 func TestDefaultDialerDurations(t *testing.T) {

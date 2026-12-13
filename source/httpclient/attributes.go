@@ -43,8 +43,18 @@ func (k Key[T]) Set(a *Attributes, v T) {
 		a.values = make(map[string]any)
 	}
 
+	if any(v) == nil {
+		a.values[k.name] = nilValue[T]{}
+
+		return
+	}
+
 	a.values[k.name] = v
 }
+
+// nilValue is what Set stores for a nil v. It carries T, so a nil stored through a Key[error] is
+// present for another Key[error] of that name and absent for a Key[fmt.Stringer].
+type nilValue[T any] struct{}
 
 // Get returns the value stored under the key in a. It reports false, with T's zero value, when a
 // is nil, when nothing is stored, or when the value stored under the name is not a T. A nil stored
@@ -59,8 +69,8 @@ func (k Key[T]) Get(a *Attributes) (T, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	raw, present := a.values[k.name]
-	if present && raw == nil && any(zero) == nil {
+	raw := a.values[k.name]
+	if _, isNil := raw.(nilValue[T]); isNil {
 		return zero, true
 	}
 

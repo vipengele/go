@@ -3,6 +3,7 @@ package httpclient
 import (
 	"cmp"
 	"fmt"
+	"net/http"
 	"slices"
 )
 
@@ -97,8 +98,8 @@ func NewChain(engine Transport, filters ...Filter) (Transport, error) {
 	return c.Build(engine)
 }
 
-// isNilTransport reports whether t is a nil interface or holds a nil TransportFunc or a nil
-// *Engine, which would panic at the first RoundTrip. Other typed nils are not detected.
+// isNilTransport reports whether t is a nil interface or holds a nil TransportFunc, a nil
+// *Engine or a nil *http.Transport, which would panic at the first RoundTrip. Other typed nils are not detected.
 func isNilTransport(t Transport) bool {
 	switch v := t.(type) {
 	case nil:
@@ -106,6 +107,8 @@ func isNilTransport(t Transport) bool {
 	case TransportFunc:
 		return v == nil
 	case *Engine:
+		return v == nil
+	case *http.Transport:
 		return v == nil
 	default:
 		return false

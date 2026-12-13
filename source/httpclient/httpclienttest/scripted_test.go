@@ -244,11 +244,12 @@ func TestCancelDuringRequestBodyReadReturnsWithoutConsumingAStep(t *testing.T) {
 	defer cancel()
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
+	reading := &signalReader{ReadCloser: pr, started: make(chan struct{})}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.test/", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Body = pr
+	req.Body = reading
 
 	type result struct {
 		resp *http.Response
@@ -259,6 +260,11 @@ func TestCancelDuringRequestBodyReadReturnsWithoutConsumingAStep(t *testing.T) {
 		resp, err := tr.RoundTrip(req)
 		done <- result{resp, err}
 	}()
+	select {
+	case <-reading.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RoundTrip never started reading the request body")
+	}
 	cancel()
 
 	select {
@@ -274,6 +280,58 @@ func TestCancelDuringRequestBodyReadReturnsWithoutConsumingAStep(t *testing.T) {
 	}
 	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// signalReader closes started when its first Read is called.
+type signalReader struct {
+	io.ReadCloser
+	once    sync.Once
+	started chan struct{}
+}
+
+func (s *signalReader) Read(p []byte) (int, error) {
+	s.once.Do(func() { close(s.started) })
+	return s.ReadCloser.Read(p)
+}
+
+// cancelAfterRead cancels its context as its Read returns data.
+type cancelAfterRead struct {
+	cancel context.CancelFunc
+	done   bool
+}
+
+func (c *cancelAfterRead) Read(p []byte) (int, error) {
+	if c.done {
+		return 0, io.EOF
+	}
+	c.done = true
+	n := copy(p, "data")
+	c.cancel()
+	return n, nil
+}
+
+func (*cancelAfterRead) Close() error { return nil }
+
+func TestContextEndedAsTheBodyReadReturnsConsumesNoStep(t *testing.T) {
+	for range 50 {
+		tr := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+		ctx, cancel := context.WithCancel(context.Background())
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.test/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Body = &cancelAfterRead{cancel: cancel}
+		resp, err := tr.RoundTrip(req)
+		if !errors.Is(err, context.Canceled) || resp != nil {
+			t.Fatalf("got %v, %v", resp, err)
+		}
+		if tr.Calls() != 0 || len(tr.Requests()) != 0 {
+			t.Fatal("call with an ended context consumed a step or was recorded")
+		}
+		if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -336,6 +394,25 @@ func TestUnscriptedCallOmitsUserinfoQueryAndFragment(t *testing.T) {
 		}
 		if !strings.Contains(text, "http://example.test/p") {
 			t.Errorf("%q does not name the call", text)
+		}
+	}
+}
+
+func TestUnscriptedCallOmitsTheOpaqueDataOfTheURL(t *testing.T) {
+	ftb := &fakeTB{}
+	tr := httpclienttest.New(ftb)
+	req := newReq(t, http.MethodGet, "")
+	req.URL.Scheme = "mailto"
+	req.URL.Host = ""
+	req.URL.Path = ""
+	req.URL.Opaque = "user:secret@example.test"
+	_, err := tr.RoundTrip(req)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, text := range []string{err.Error(), ftb.errs[0]} {
+		if strings.Contains(text, "secret") {
+			t.Errorf("%q contains the opaque data", text)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -16,11 +17,21 @@ import (
 // http.Client, it follows redirects under its own policy, and the outer client's CheckRedirect
 // never sees them. A caller who wants the outer client to decide uses NewClientEngine with a client
 // whose CheckRedirect returns http.ErrUseLastResponse: the Engine then returns the 3xx response
-// itself, and the outer client follows it under its own CheckRedirect.
+// itself, and the outer client follows it under its own CheckRedirect. That CheckRedirect closes
+// the request body, because net/http builds the replay body of a 307 or 308 before it calls
+// CheckRedirect and returns the last response without closing that body:
+//
+//	func(req *http.Request, _ []*http.Request) error {
+//		if req.Body != nil {
+//			_ = req.Body.Close()
+//		}
+//
+//		return http.ErrUseLastResponse
+//	}
 //
 // An Engine meets the Transport obligations: it sends a clone of the request, because
 // http.Client.Do adds the cookie jar's cookies to the request it is given. On error, RoundTrip
-// returns a nil response, and the URL of a returned *url.Error carries no password.
+// returns a nil response, and the URL of a returned *url.Error carries no username, password, query or fragment.
 //
 // An Engine is safe for concurrent use.
 type Engine struct {
@@ -81,11 +92,18 @@ func (e *Engine) CloseIdleConnections() {
 
 // redactURLError replaces the URL of the *url.Error in err's chain, when it parses, with its
 // scheme, host and path, so the error's text carries no userinfo, query or fragment, any of which
-// can hold a credential. The *url.Error keeps its cause, which errors.As still finds.
+// can hold a credential. A cause that reports an unparsable Location header, whose text quotes the
+// header, is replaced by one that does not. The *url.Error otherwise keeps its cause, which
+// errors.As still finds.
 func redactURLError(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
 		return err
+	}
+
+	// net/http puts the unparsable Location, userinfo included, in the text of the error.
+	if urlErr.Err != nil && strings.HasPrefix(urlErr.Err.Error(), "failed to parse Location header") {
+		urlErr.Err = errors.New("httpclient: the redirect's Location header could not be parsed")
 	}
 
 	if parsed, parseErr := url.Parse(urlErr.URL); parseErr == nil {

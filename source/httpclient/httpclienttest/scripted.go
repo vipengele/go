@@ -132,6 +132,12 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	t.mu.Lock()
+	// The read result and ctx.Done can be ready together, and select may pick the result.
+	if err := ctx.Err(); err != nil {
+		t.mu.Unlock()
+		closeBody(req)
+		return nil, err
+	}
 	if t.next >= len(t.steps) {
 		t.mu.Unlock()
 		return nil, t.report(req)
@@ -167,18 +173,13 @@ func (t *Transport) report(req *http.Request) error {
 	return err
 }
 
-// redactedURL formats u without its userinfo, query and fragment, which may carry credentials.
+// redactedURL formats the scheme, host and path of u and nothing else: userinfo, query, fragment
+// and opaque data may carry credentials.
 func redactedURL(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
-	c := *u
-	c.User = nil
-	c.RawQuery = ""
-	c.ForceQuery = false
-	c.Fragment = ""
-	c.RawFragment = ""
-	return c.String()
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }
 
 func closeBody(req *http.Request) {

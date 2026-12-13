@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 )
@@ -128,6 +129,20 @@ func TestKeyOfInterfaceTypeKeepsAStoredNil(t *testing.T) {
 
 	if _, ok := NewKey[error]("other").Get(&a); ok {
 		t.Error("an unset key reported present")
+	}
+}
+
+func TestAStoredNilIsPresentOnlyForAKeyOfTheSameType(t *testing.T) {
+	var a Attributes
+
+	NewKey[error]("x").Set(&a, nil)
+
+	if v, ok := NewKey[error]("x").Get(&a); !ok || v != nil {
+		t.Errorf("Key[error]: got %v, %v, want nil, true", v, ok)
+	}
+
+	if v, ok := NewKey[fmt.Stringer]("x").Get(&a); ok || v != nil {
+		t.Errorf("Key[fmt.Stringer]: got %v, %v, want nil, false", v, ok)
 	}
 }
 
