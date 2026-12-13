@@ -223,8 +223,9 @@ output. It is written as given, unstyled, and no **Output mode** suppresses it (
 _Avoid_: result, output (the **Output mode** covers both streams)
 
 **Envelope**:
-The JSON object a **Command** writes as **Data** in a JSON **Output mode**: a flat object whose first
-key is the **Schema** and whose remaining keys are the Command's own (ADR-0014).
+The JSON object a **Command** writes as **Data** in a JSON **Output mode**, and an HTTP server of
+the platform writes as the body of its own responses: a flat object whose first key is the **Schema**
+and whose remaining keys are the writer's own (ADR-0014, ADR-0049). `commons/envelope` writes it.
 _Avoid_: wrapper, payload
 
 **Schema**:
@@ -527,6 +528,36 @@ _Avoid_: Schema (the integer first key of an **Envelope**), type definition, API
 The method a named string type implements to return its allowed values, which every field of that type
 inherits into its **Contract schema**. It is the only place the values are declared (ADR-0044).
 _Avoid_: enum tag, value list
+
+## HTTP server vocabulary
+
+These name what the `httpserver` project builds: a hardened `*http.Server` that a service serves until
+its context ends, shared by a standalone service and by the **Runner** of a daemon (ADR-0049).
+
+**Request ID**:
+The identifier of one HTTP request, taken from a well-formed inbound `X-Request-Id` or generated, and
+carried in the request's context, on the response and in the log records of that request.
+_Avoid_: correlation id, trace id (a trace belongs to telemetry and may carry the Request ID, not the
+other way round)
+
+**Rejection**:
+A refusal of an HTTP request by the server: a status, a stable code, a message safe to show, the
+protocol headers its raiser requires and the cause, which is never rendered. The server's own checks
+make Rejections, and a handler returns one. *Unauthenticated* is a caller whose identity could not be
+established (401); *unauthorized* a caller who is known but not allowed (403) (ADR-0049).
+_Avoid_: error response (the **Error handler**'s output, not the refusal), failure
+
+**Error handler**:
+A link of the ordered chain a service gives its HTTP server to answer **Rejection**s: it has an order,
+says whether it handles a given Rejection and, if so, sets the response's status, headers and body.
+The first that handles a Rejection answers it. The built-in link, last, writes the **Envelope**; a
+service may add problem details, or its own; an authenticator adds its own for its scheme (ADR-0049).
+_Avoid_: exception handler, error middleware, error renderer
+
+**Drain**:
+The part of an HTTP server's stop in which requests already accepted finish within the **Grace
+period** before the remaining connections are closed (ADR-0021, ADR-0049).
+_Avoid_: graceful shutdown (the whole stop, of which the Drain is one step), flush
 
 ## HTTP client vocabulary
 
