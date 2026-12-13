@@ -1,0 +1,218 @@
+package httpclienttest_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+
+	"go.vipengele.org/httpclient"
+	"go.vipengele.org/httpclient/httpclienttest"
+)
+
+var _ httpclient.Transport = (*httpclienttest.Transport)(nil)
+
+// fakeTB captures Errorf and Cleanup instead of failing the real test.
+type fakeTB struct {
+	testing.TB
+	mu       sync.Mutex
+	errs     []string
+	cleanups []func()
+}
+
+func (f *fakeTB) Helper() {}
+
+func (f *fakeTB) Errorf(format string, args ...any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.errs = append(f.errs, strings.TrimSpace(format))
+}
+
+func (f *fakeTB) Cleanup(fn func()) { f.cleanups = append(f.cleanups, fn) }
+
+func (f *fakeTB) runCleanups() {
+	for i := len(f.cleanups) - 1; i >= 0; i-- {
+		f.cleanups[i]()
+	}
+}
+
+func newReq(t *testing.T, method, body string) *http.Request {
+	t.Helper()
+	var r io.Reader
+	if body != "" {
+		r = strings.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(context.Background(), method, "http://example.test/p", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+func TestStepsReplayInOrder(t *testing.T) {
+	tr := httpclienttest.New(t,
+		httpclienttest.Respond(200, "one", httpclienttest.Header("X-A", "1")),
+		httpclienttest.Respond(404, "two"),
+	)
+	for i, want := range []struct {
+		status int
+		body   string
+	}{{200, "one"}, {404, "two"}} {
+		req := newReq(t, http.MethodGet, "")
+		resp, err := tr.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != want.status || string(b) != want.body {
+			t.Fatalf("call %d: got %d %q", i, resp.StatusCode, b)
+		}
+		if resp.Request != req {
+			t.Fatalf("call %d: response Request is not the sent request", i)
+		}
+		if i == 0 && resp.Header.Get("X-A") != "1" {
+			t.Fatalf("header missing: %v", resp.Header)
+		}
+	}
+	if tr.Calls() != 2 {
+		t.Fatalf("Calls = %d", tr.Calls())
+	}
+}
+
+func TestFailStepReturnsErrorAndNilResponse(t *testing.T) {
+	boom := errors.New("boom")
+	tr := httpclienttest.New(t, httpclienttest.Fail(boom), httpclienttest.Respond(204, ""))
+	resp, err := tr.RoundTrip(newReq(t, http.MethodGet, ""))
+	if !errors.Is(err, boom) || resp != nil {
+		t.Fatalf("got %v, %v", resp, err)
+	}
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecordsRequestsAndBodies(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+	if _, err := tr.RoundTrip(newReq(t, http.MethodPost, "payload")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+	reqs, bodies := tr.Requests(), tr.Bodies()
+	if len(reqs) != 2 || len(bodies) != 2 {
+		t.Fatalf("recorded %d requests, %d bodies", len(reqs), len(bodies))
+	}
+	if reqs[0].Method != http.MethodPost || string(bodies[0]) != "payload" {
+		t.Fatalf("first: %s %q", reqs[0].Method, bodies[0])
+	}
+	if reqs[1].Method != http.MethodGet || bodies[1] != nil {
+		t.Fatalf("second: %s %q", reqs[1].Method, bodies[1])
+	}
+	bodies[0][0] = 'X'
+	if string(tr.Bodies()[0]) != "payload" {
+		t.Fatal("Bodies exposes internal storage")
+	}
+}
+
+func TestDoesNotModifyRequest(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+	req := newReq(t, http.MethodPost, "x")
+	body := req.Body
+	if _, err := tr.RoundTrip(req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Body != body || req.Method != http.MethodPost || req.URL.String() != "http://example.test/p" {
+		t.Fatal("request was modified")
+	}
+}
+
+func TestOverCallReportsAndReturnsError(t *testing.T) {
+	ftb := &fakeTB{}
+	tr := httpclienttest.New(ftb, httpclienttest.Respond(200, ""))
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := tr.RoundTrip(newReq(t, http.MethodGet, ""))
+	if err == nil || resp != nil {
+		t.Fatalf("got %v, %v", resp, err)
+	}
+	if len(ftb.errs) != 1 {
+		t.Fatalf("Errorf calls = %d", len(ftb.errs))
+	}
+	if tr.Calls() != 1 || len(tr.Requests()) != 1 {
+		t.Fatal("over-call was counted or recorded")
+	}
+}
+
+func TestUnusedStepsFailAtCleanup(t *testing.T) {
+	ftb := &fakeTB{}
+	tr := httpclienttest.New(ftb, httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+	ftb.runCleanups()
+	if len(ftb.errs) != 1 {
+		t.Fatalf("Errorf calls = %d", len(ftb.errs))
+	}
+
+	ok := &fakeTB{}
+	done := httpclienttest.New(ok)
+	done.AssertDone()
+	ok.runCleanups()
+	if len(ok.errs) != 0 {
+		t.Fatalf("unexpected errors: %v", ok.errs)
+	}
+}
+
+func TestEndedContextReturnsItsErrorWithoutConsumingAStep(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := tr.RoundTrip(req)
+	if !errors.Is(err, context.Canceled) || resp != nil {
+		t.Fatalf("got %v, %v", resp, err)
+	}
+	if tr.Calls() != 0 || len(tr.Requests()) != 0 {
+		t.Fatal("cancelled call consumed a step or was recorded")
+	}
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConcurrentUse(t *testing.T) {
+	const n = 50
+	steps := make([]httpclienttest.Step, n)
+	for i := range steps {
+		steps[i] = httpclienttest.Respond(200, "ok")
+	}
+	tr := httpclienttest.New(t, steps...)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := tr.RoundTrip(newReq(t, http.MethodPost, "b"))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = resp.Body.Close()
+			_ = tr.Requests()
+			_ = tr.Bodies()
+		}()
+	}
+	wg.Wait()
+	if tr.Calls() != n || len(tr.Requests()) != n {
+		t.Fatalf("Calls = %d, requests = %d", tr.Calls(), len(tr.Requests()))
+	}
+}
