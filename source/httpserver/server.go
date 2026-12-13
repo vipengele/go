@@ -31,7 +31,7 @@ var ErrNilHandler = errors.New("httpserver: nil handler")
 // Without options the server has ReadHeaderTimeout DefaultReadHeaderTimeout, ReadTimeout
 // DefaultReadTimeout, WriteTimeout DefaultWriteTimeout, IdleTimeout DefaultIdleTimeout,
 // MaxHeaderBytes DefaultMaxHeaderBytes and a request body limit of DefaultMaxBodyBytes, serves
-// plain HTTP and authenticates nothing. BaseContext is left nil: the daemon runner sets it.
+// plain HTTP and authenticates nothing. BaseContext is left nil, so the caller may set it before serving.
 //
 // Without WithTLS, New logs a Warn when the address of WithAddr is reachable beyond loopback, as
 // CheckListener describes. New returns ErrNilHandler for a nil handler, and the error of the first

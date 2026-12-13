@@ -49,7 +49,7 @@ func WithLogger(logger *slog.Logger) Option {
 }
 
 // WithAddr sets the address the server listens on, the http.Server Addr. Without it the address
-// is empty, which the daemon runner binds as ":http", every interface.
+// is empty, which ListenAndServe binds as ":http", every interface.
 func WithAddr(addr string) Option {
 	return func(c *config) error {
 		c.addr = addr

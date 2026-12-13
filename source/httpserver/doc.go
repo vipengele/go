@@ -1,7 +1,7 @@
-// Package httpserver builds the *http.Server a daemon serves its API with: New wraps a handler in
+// Package httpserver builds the *http.Server a service serves its API with: New wraps a handler in
 // a fixed chain of hardening middleware, sets conservative timeouts and limits, and leaves the
-// serving to the daemon runner (daemon.NewHTTPServer or daemon.NewHTTPServerListener). The
-// middleware are exported for a server assembled by hand.
+// serving to the caller, who serves the returned *http.Server with its ListenAndServe or Serve.
+// The middleware are exported for a server assembled by hand.
 //
 // # Middleware order
 //
@@ -36,7 +36,7 @@
 // func, rejects every request.
 //
 // RequireAuth answers 401 unauthorized with the challenge to a request the authenticator rejects.
-// The paths of WithUnauthenticatedPaths skip authentication, which is how a daemon exposes probes
+// The paths of WithUnauthenticatedPaths skip authentication, which is how a service exposes probes
 // such as /livez. Only a request whose path is canonical can match one: its URL has no RawPath, so
 // no escape such as "%2F" hides a slash, and its path is already rooted and clean. Such a path is
 // matched as http.ServeMux matches a pattern: an entry without a trailing slash matches that path
@@ -63,9 +63,9 @@
 // # TLS
 //
 // WithTLS sets the TLSConfig of the server to a clone of the configuration given, with MinVersion
-// raised to TLS 1.2 when lower. The daemon runner serves TLS when the server's TLSConfig is set,
-// and fails Start with daemon.ErrNoCertificate when that configuration holds no certificate. A
-// server with no TLSConfig serves plain HTTP. New logs a warning when the address of WithAddr is
+// raised to TLS 1.2 when lower. ServeTLS and ListenAndServeTLS serve TLS when the server's TLSConfig is set,
+// taking the certificate from it when their file arguments are empty. A server with no TLSConfig
+// serves plain HTTP. New logs a warning when the address of WithAddr is
 // reachable beyond loopback and there is no TLS; CheckListener makes the same check on the
 // address a bound listener reports.
 //

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"go.vipengele.org/daemon/httpserver"
+	"go.vipengele.org/httpserver"
 )
 
 const plainHTTPWarning = "exposed over plain HTTP beyond loopback"
