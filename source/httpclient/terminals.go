@@ -93,7 +93,7 @@ func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 
 	if resp.StatusCode >= http.StatusBadRequest {
 		if r.maxResponseBytes >= 0 {
-			resp.Body = &cappedBody{body: resp.Body, limit: r.maxResponseBytes}
+			resp.Body = capBody(resp.Body, r.maxResponseBytes)
 		}
 
 		return resp, nil
@@ -137,7 +137,7 @@ func (r *Request) capped(req *http.Request, resp *http.Response) (*http.Response
 		return nil, &ResponseTooLargeError{Limit: limit}
 	}
 
-	resp.Body = &cappedBody{body: resp.Body, limit: limit}
+	resp.Body = capBody(resp.Body, limit)
 
 	return resp, nil
 }
@@ -185,6 +185,31 @@ type cappedBody struct {
 	limit int64
 	read  int64
 	err   error
+}
+
+// A cappedReadWriteBody is a cappedBody over a body that is also an io.Writer, such as the
+// io.ReadWriteCloser of a 101 Switching Protocols response. The cap applies to reads only; Write
+// passes through to the original body unchanged.
+type cappedReadWriteBody struct {
+	*cappedBody
+	writer io.Writer
+}
+
+// Write writes to the original body.
+func (c *cappedReadWriteBody) Write(p []byte) (int, error) {
+	return c.writer.Write(p)
+}
+
+// capBody caps body at limit bytes. A body that implements io.Writer keeps its write side in the
+// result, so that a caller asserting io.ReadWriteCloser still succeeds.
+func capBody(body io.ReadCloser, limit int64) io.ReadCloser {
+	capped := &cappedBody{body: body, limit: limit}
+
+	if w, ok := body.(io.Writer); ok {
+		return &cappedReadWriteBody{cappedBody: capped, writer: w}
+	}
+
+	return capped
 }
 
 // Read reads from the body, failing once the body is found to exceed the limit.

@@ -963,3 +963,79 @@ func TestBodyErrorRedactionKeepsMatchableErrors(t *testing.T) {
 		}
 	}
 }
+
+// duplexBody is a response body with a write side, like the body of a 101 Switching Protocols
+// response.
+type duplexBody struct {
+	*trackedBody
+	written strings.Builder
+}
+
+func (d *duplexBody) Write(p []byte) (int, error) {
+	return d.written.Write(p)
+}
+
+func switchingProtocols(body io.ReadCloser) TransportFunc {
+	return func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusSwitchingProtocols,
+			Header:        http.Header{},
+			Body:          body,
+			ContentLength: -1,
+			Request:       req,
+		}, nil
+	}
+}
+
+func TestResponseKeepsTheWriteSideOfAWritableBody(t *testing.T) {
+	t.Parallel()
+
+	body := &duplexBody{trackedBody: newTrackedBody("abcdefgh")}
+
+	c, err := New(WithEngine(switchingProtocols(body)), WithMaxResponseBytes(5))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	resp, err := c.Get("https://api.example.com/x").Response(context.Background())
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	rwc, ok := resp.Body.(io.ReadWriteCloser)
+	if !ok {
+		t.Fatalf("body %T is not an io.ReadWriteCloser", resp.Body)
+	}
+
+	if _, err := rwc.Write([]byte("ping")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+
+	if body.written.String() != "ping" {
+		t.Errorf("original body received %q", body.written.String())
+	}
+
+	var tooLarge *ResponseTooLargeError
+
+	if _, err := io.ReadAll(rwc); !errors.As(err, &tooLarge) {
+		t.Errorf("read past the cap = %v, want a *ResponseTooLargeError", err)
+	}
+}
+
+func TestResponseLeavesAPlainBodyWithoutAWriteSide(t *testing.T) {
+	t.Parallel()
+
+	c, err := New(WithEngine(switchingProtocols(newTrackedBody("abc"))))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	resp, err := c.Get("https://api.example.com/x").Response(context.Background())
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	if _, ok := resp.Body.(io.Writer); ok {
+		t.Errorf("body %T is a writer", resp.Body)
+	}
+}
