@@ -40,6 +40,8 @@ dependabot:
   - ecosystem: gomod
     directory: /source/httpclient
   - ecosystem: gomod
+    directory: /source/httpserver
+  - ecosystem: gomod
     directory: /source/jsonschema
   - ecosystem: gomod
     directory: /source/examples/greet
