@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"reflect"
 	"strings"
@@ -234,6 +235,31 @@ func TestTextReturnsTheBody(t *testing.T) {
 
 	if _, ok := e.last.Load().Header["Accept"]; ok {
 		t.Error("Text set an Accept header")
+	}
+}
+
+func TestTerminalsReadABodyUnderAnUnboundedCapOfMaxInt64(t *testing.T) {
+	t.Parallel()
+
+	req := func() *Request {
+		c := clientFor(t, reply(http.StatusOK, "hello"))
+
+		return c.Get("https://api.example.com/x").MaxResponseBytes(math.MaxInt64)
+	}
+
+	got, err := req().Text(context.Background())
+	if err != nil || got != "hello" {
+		t.Errorf("Text = %q, %v", got, err)
+	}
+
+	resp, err := req().Response(context.Background())
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || string(data) != "hello" {
+		t.Errorf("ReadAll = %q, %v", data, err)
 	}
 }
 

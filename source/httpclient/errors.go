@@ -40,8 +40,9 @@ func (e *DuplicateOrderError) Error() string {
 
 // A ResponseTooLargeError is the refusal of a response body longer than the cap a terminal reads
 // it under, the Request's MaxResponseBytes. A terminal returns it before reading the body when the
-// Content-Length is above the cap, and from a read of the body once the body is found to exceed
-// it. A caller matches it with errors.As, also when it is wrapped, as in the error of JSON.
+// Content-Length is above the cap and the status is below 400, and from a read of the body once
+// the body is found to exceed it. Response on a status of 400 or above refuses nothing up front
+// and streams the body under the cap. A caller matches it with errors.As, also when it is wrapped, as in the error of JSON.
 type ResponseTooLargeError struct {
 	// Limit is the cap, in bytes.
 	Limit int64

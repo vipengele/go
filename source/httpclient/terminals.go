@@ -177,9 +177,10 @@ func (c *cappedBody) Read(p []byte) (int, error) {
 		return 0, c.err
 	}
 
-	// One byte past the limit is enough to tell that the body exceeds it.
-	if remaining := c.limit + 1 - c.read; int64(len(p)) > remaining {
-		p = p[:remaining]
+	// One byte past the limit is enough to tell that the body exceeds it. The comparison avoids
+	// remaining+1, which overflows under a limit of math.MaxInt64.
+	if remaining := c.limit - c.read; int64(len(p))-1 > remaining {
+		p = p[:remaining+1]
 	}
 
 	n, err := c.body.Read(p)
