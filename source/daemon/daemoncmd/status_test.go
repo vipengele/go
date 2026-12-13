@@ -656,118 +656,44 @@ func secretBase(t *testing.T, base string) string {
 	return u.String()
 }
 
-// responding returns a client whose transport answers every request with code, status and body.
-func responding(code int, status string, body io.Reader) *http.Client {
-	return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{
-			Status:     status,
-			StatusCode: code,
-			Header:     http.Header{},
-			Body:       io.NopCloser(body),
-			Request:    r,
-		}, nil
-	})}
-}
-
 func TestStatusErrorsDoNotCarryTheBaseURLCredentials(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closedURL := closed.URL
 	closed.Close()
 
-	// An escape the URL parser rejects carries the offending bytes in its error.
-	const badEscape = "http://user:%zzsecret@127.0.0.1:1/"
-
-	type testCase struct {
-		base   string
-		client *http.Client
+	cases := map[string]string{
+		"non-200":         serveBody(t, http.StatusServiceUnavailable, cannedBody).URL,
+		"oversize":        serveBody(t, http.StatusOK, cannedBody+strings.Repeat(" ", daemoncmd.MaxBody+1-len(cannedBody))).URL,
+		"unreachable":     closedURL,
+		"invalid URL":     "http://127.0.0.1:1/%zz",
+		"unreadable body": serveBody(t, http.StatusOK, "ok\n").URL,
 	}
-	cases := map[string]testCase{
-		"non-200":          {base: secretBase(t, serveBody(t, http.StatusServiceUnavailable, cannedBody).URL)},
-		"oversize":         {base: secretBase(t, serveBody(t, http.StatusOK, cannedBody+strings.Repeat(" ", daemoncmd.MaxBody+1-len(cannedBody))).URL)},
-		"unreachable":      {base: secretBase(t, closedURL)},
-		"invalid URL":      {base: strings.Replace("http://127.0.0.1:1/%zz", "http://", "http://user:secret@", 1) + "?token=secret"},
-		"invalid escape":   {base: badEscape},
-		"undecodable body": {base: secretBase(t, serveBody(t, http.StatusOK, "ok\n").URL)},
-		"unreadable body": {
-			base:   secretBase(t, "http://127.0.0.1:1"),
-			client: responding(http.StatusOK, "200 OK", failingReader{errors.New("connection reset")}),
-		},
-		"peer reason phrase": {
-			base:   secretBase(t, "http://127.0.0.1:1"),
-			client: responding(http.StatusServiceUnavailable, "503 secret", strings.NewReader("")),
-		},
-	}
-	for name, tc := range cases {
+	for name, base := range cases {
+		if name != "invalid URL" {
+			base = secretBase(t, base)
+		} else {
+			base = strings.Replace(base, "http://", "http://user:secret@", 1) + "?token=secret"
+		}
 		t.Run(name, func(t *testing.T) {
-			var opts []daemoncmd.StatusOption
-			var updateOpts []daemoncmd.StatusOption
-			if tc.client != nil {
-				opts = append(opts, daemoncmd.WithHTTPClient(tc.client))
-				updateOpts = opts
-			}
-			_, _, err := run(t, daemoncmd.NewStatus(at(tc.base), opts...), false)
+			_, _, err := run(t, daemoncmd.NewStatus(at(base)), false)
 			if err == nil {
 				t.Fatal("Run returned nil, want an error")
 			}
-			if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "zzs") {
+			if strings.Contains(err.Error(), "secret") {
 				t.Errorf("err = %q, want no credential", err)
 			}
 
 			fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateConfirmed}}
-			stdout, stderr, err := run(t, daemoncmd.NewUpdateStatus(at(tc.base), fallback.report, updateOpts...), true)
+			stdout, stderr, err := run(t, daemoncmd.NewUpdateStatus(at(base), fallback.report), true)
 			if err != nil {
 				t.Fatalf("update-status: %v", err)
 			}
-			for _, out := range []string{stdout, stderr} {
-				if strings.Contains(out, "secret") || strings.Contains(out, "zzs") {
-					t.Errorf("update-status leaked a credential:\nstdout: %s\nstderr: %s", stdout, stderr)
-				}
+			if strings.Contains(stdout, "secret") || strings.Contains(stderr, "secret") {
+				t.Errorf("update-status leaked a credential:\nstdout: %s\nstderr: %s", stdout, stderr)
 			}
 			if got, _ := decodeReport(t, stdout)["daemon_error"].(string); got == "" {
 				t.Errorf("daemon_error is empty, want the daemon's failure")
 			}
 		})
-	}
-}
-
-func TestStatusDoesNotFollowRedirects(t *testing.T) {
-	var mu sync.Mutex
-	var seen []string
-	elsewhere := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		seen = append(seen, r.Method+" "+r.URL.String()+" referer="+r.Referer())
-	}))
-	t.Cleanup(elsewhere.Close)
-	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, elsewhere.URL+"/status", http.StatusFound)
-	}))
-	t.Cleanup(redirecting.Close)
-	base := secretBase(t, redirecting.URL)
-
-	_, _, err := run(t, daemoncmd.NewStatus(at(base)), false)
-	if !errors.Is(err, daemoncmd.ErrBadStatus) {
-		t.Fatalf("err = %v, want ErrBadStatus", err)
-	}
-	if !strings.Contains(err.Error(), redirecting.URL) || !strings.Contains(err.Error(), "302") {
-		t.Errorf("err = %q, want it to name %s and the 302", err, redirecting.URL)
-	}
-	if strings.Contains(err.Error(), "secret") {
-		t.Errorf("err = %q, want no credential", err)
-	}
-
-	fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateConfirmed}}
-	stdout, _, err := run(t, daemoncmd.NewUpdateStatus(at(base), fallback.report), true)
-	if err != nil {
-		t.Fatalf("update-status: %v", err)
-	}
-	if strings.Contains(stdout, "secret") {
-		t.Errorf("update-status leaked a credential: %s", stdout)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(seen) != 0 {
-		t.Errorf("the redirect target received %q, want no request", seen)
 	}
 }

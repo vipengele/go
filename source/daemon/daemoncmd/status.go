@@ -50,8 +50,7 @@ type statusSettings struct {
 }
 
 // WithHTTPClient makes the command request the status with client. The default is
-// [http.DefaultClient]. A nil client leaves the default in place. The command never follows a
-// redirect, whatever the client's CheckRedirect says: a 3xx answer is a bad status.
+// [http.DefaultClient]. A nil client leaves the default in place.
 func WithHTTPClient(client *http.Client) StatusOption {
 	return func(s *statusSettings) {
 		if client != nil {
@@ -78,8 +77,7 @@ func WithTimeout(timeout time.Duration) StatusOption {
 // It declares no --json flag of its own. It returns nil when the snapshot is ok. When it is
 // unready or down, it prints the snapshot all the same and returns [ErrNotOK] wrapped in
 // [spec.Reported]. A daemon it cannot reach, an answer other than 200, and a body it cannot
-// read are ordinary errors, and it prints nothing. It does not follow redirects, so a 3xx answer
-// is an ordinary error too.
+// read are ordinary errors, and it prints nothing.
 func NewStatus(resolve Resolver, opts ...StatusOption) *spec.Command {
 	if resolve == nil {
 		panic("daemoncmd: NewStatus: resolve is nil")
@@ -128,7 +126,7 @@ func fetch(ctx context.Context, s statusSettings, base string) (daemon.Snapshot,
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base, http.NoBody)
 	if err != nil {
-		return daemon.Snapshot{}, fmt.Errorf("parse daemon URL: %s", parseFailure(err))
+		return daemon.Snapshot{}, fmt.Errorf("parse daemon URL: %w", unquoted(err))
 	}
 	// A base with no path joins as a relative path, which no server accepts as a request target.
 	if req.URL.Path == "" {
@@ -137,26 +135,18 @@ func fetch(ctx context.Context, s statusSettings, base string) (daemon.Snapshot,
 	req.URL = req.URL.JoinPath("status")
 	target := redact(req.URL)
 	req.Header.Set("Accept", "application/json")
-	// A redirect carries the request's credentials to another origin in the Referer, and the
-	// client quotes a malformed Location in its error, so the answer is taken as it comes.
-	client := *s.client
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
+	resp, err := s.client.Do(req)
 	if err != nil {
 		var uerr *url.Error
 		if errors.As(err, &uerr) {
-			failed := target
-			if u, perr := url.Parse(uerr.URL); perr == nil {
-				failed = redact(u)
-			}
-			err = &url.Error{Op: uerr.Op, URL: failed, Err: uerr.Err}
+			err = &url.Error{Op: uerr.Op, URL: target, Err: uerr.Err}
 		}
 		return daemon.Snapshot{}, fmt.Errorf("reach the daemon: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return daemon.Snapshot{}, fmt.Errorf("%w: GET %s answered %d %s", ErrBadStatus, target, resp.StatusCode, http.StatusText(resp.StatusCode))
+		return daemon.Snapshot{}, fmt.Errorf("%w: GET %s answered %s", ErrBadStatus, target, resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
@@ -180,19 +170,14 @@ func redact(u *url.URL) string {
 	return c.String()
 }
 
-// parseFailure names why a URL did not parse in words of its own, since the cause of a parse
-// error repeats the offending bytes of a URL that may carry credentials.
-func parseFailure(err error) string {
-	var escape url.EscapeError
-	var host url.InvalidHostError
-	switch {
-	case errors.As(err, &escape):
-		return "invalid percent-escape"
-	case errors.As(err, &host):
-		return "invalid host"
-	default:
-		return "malformed URL"
+// unquoted returns the cause inside a *url.Error, which quotes the whole URL, so an error built
+// from a URL that may carry credentials does not repeat them.
+func unquoted(err error) error {
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		return uerr.Err
 	}
+	return err
 }
 
 // decode reads body as the /status envelope at schema 1.
