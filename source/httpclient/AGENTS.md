@@ -82,7 +82,8 @@ go mod tidy
   per attempt.
 - A status error's `Response` is a copy: its body is buffered (at most the error-body cap) and its
   `Request` is redacted to the method and a URL of scheme, host and path, with no headers and no
-  redirect chain.
+  redirect chain. A body longer than the cap sets `Truncated` and keeps any Content-Encoding, so
+  it is not decodable; a HEAD answer keeps the upstream Content-Length.
 - An absolute request URL is accepted only with the base URL's scheme and authority (hostname and
   effective port); a path is appended to the base URL's path and refused with a `.` or `..` segment.
 - A `Host` header from `Header` or `WithHeader`, in any case, is refused by `send` with a

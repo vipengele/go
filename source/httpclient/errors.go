@@ -73,9 +73,19 @@ type StatusError struct {
 	// most the Request's MaxResponseErrorBytes, and is already read from the wire and closed there;
 	// the rest is dropped, and ContentLength is the length kept. Its Header is the upstream's, framed
 	// for the kept body: Content-Length is the length kept and no Transfer-Encoding remains, so a
-	// caller that forwards the header and the body sends a consistent response. Its Request holds only Method and
-	// a URL cut like URL: no header and no redirect chain.
+	// caller that forwards the header and an untruncated body sends a consistent response. A
+	// truncated body (see Truncated) is a prefix of the upstream body, and the Header keeps any
+	// Content-Encoding, so a caller forwarding a truncated response that carries a Content-Encoding
+	// does not send a decodable body. The answer to a HEAD request has an empty Body, and its
+	// Content-Length header and ContentLength are the upstream's, which describe the representation
+	// a GET would return. Its Request holds only Method and a URL cut like URL: no header and no
+	// redirect chain.
 	Response *http.Response
+
+	// Truncated reports that the upstream body was longer than the Request's MaxResponseErrorBytes,
+	// so that Response's Body is only its first MaxResponseErrorBytes bytes. It is false for a body
+	// kept whole and for the answer to a HEAD request.
+	Truncated bool
 }
 
 // Error names the method, the status and the URL. It never quotes the body.

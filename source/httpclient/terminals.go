@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -174,27 +175,49 @@ func (r *Request) capped(req *http.Request, resp *http.Response) (*http.Response
 // statusError closes resp's body after reading at most the Request's MaxResponseErrorBytes of it,
 // and returns the *StatusError that carries what was read. The method and the URL are req's, the
 // request that was sent, with the URL cut to its scheme, host and path.
+//
+// The body is read one byte past the cap, so that a body longer than the cap is reported as
+// truncated rather than mistaken for one of exactly the cap; the extra byte is not kept. The answer
+// to a HEAD request has no body, so none is read and its Content-Length, which describes the
+// representation a GET would return, is carried as the upstream sent it.
 func (r *Request) statusError(req *http.Request, resp *http.Response) *StatusError {
-	src := io.Reader(resp.Body)
-	if r.maxResponseErrorBytes != unlimited {
-		src = io.LimitReader(resp.Body, r.maxResponseErrorBytes)
+	head := req.Method == http.MethodHead
+	limit := r.maxResponseErrorBytes
+
+	var (
+		data      []byte
+		truncated bool
+	)
+
+	if !head {
+		src := io.Reader(resp.Body)
+		if limit != unlimited && limit < math.MaxInt64 {
+			src = io.LimitReader(resp.Body, limit+1)
+		}
+
+		// The status is the error being reported; a body that fails to read is kept as far as it read.
+		data, _ = io.ReadAll(src)
+		if limit != unlimited && int64(len(data)) > limit {
+			data = data[:limit]
+			truncated = true
+		}
 	}
 
-	// The status is the error being reported; a body that fails to read is kept as far as it read.
-	data, _ := io.ReadAll(src)
 	closeQuietly(resp.Body)
 
 	redacted := &url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host, Path: req.URL.Path, RawPath: req.URL.RawPath}
 
 	carried := *resp
 	carried.Body = io.NopCloser(bytes.NewReader(data))
-	carried.ContentLength = int64(len(data))
 	carried.TransferEncoding = nil
 	carried.Header = resp.Header.Clone()
 	if carried.Header == nil {
 		carried.Header = http.Header{}
 	}
-	carried.Header.Set("Content-Length", strconv.Itoa(len(data)))
+	if !head {
+		carried.ContentLength = int64(len(data))
+		carried.Header.Set("Content-Length", strconv.Itoa(len(data)))
+	}
 	carried.Header.Del("Transfer-Encoding")
 	carried.Request = &http.Request{Method: req.Method, URL: redacted}
 
@@ -203,6 +226,7 @@ func (r *Request) statusError(req *http.Request, resp *http.Response) *StatusErr
 		StatusCode: resp.StatusCode,
 		URL:        redirectLocation(req.URL),
 		Response:   &carried,
+		Truncated:  truncated,
 	}
 }
 

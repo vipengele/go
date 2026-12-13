@@ -2,6 +2,8 @@ package httpclient
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -693,6 +696,10 @@ func TestStatusErrorKeepsTheErrorBodyUpToItsCap(t *testing.T) {
 				t.Errorf("kept %d bytes, ContentLength %d, want %d", len(data), se.Response.ContentLength, tc.want)
 			}
 
+			if want := tc.want < len(body); se.Truncated != want {
+				t.Errorf("Truncated = %t, want %t", se.Truncated, want)
+			}
+
 			if !e.body.closed.Load() {
 				t.Error("the original body was not closed")
 			}
@@ -749,6 +756,127 @@ func TestStatusErrorCarriesFramingThatMatchesTheKeptBody(t *testing.T) {
 				t.Errorf("the original header = %v, want %v", e.header, tc.header)
 			}
 		})
+	}
+}
+
+func gzipped(t *testing.T, s string) string {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write([]byte(s)); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+
+	if err := zw.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+
+	return buf.String()
+}
+
+func TestStatusErrorReportsATruncatedBody(t *testing.T) {
+	t.Parallel()
+
+	body := gzipped(t, `{"error":"the upstream failed in a way worth describing at length"}`)
+
+	cases := []struct {
+		name          string
+		cap           int64
+		wantTruncated bool
+		wantBody      string
+	}{
+		{"above the cap", 16, true, body[:16]},
+		{"one byte above the cap", int64(len(body) - 1), true, body[:len(body)-1]},
+		{"exactly the cap", int64(len(body)), false, body},
+		{"under the cap", 0, false, body},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			header := http.Header{
+				"Content-Encoding": {"gzip"},
+				"Content-Length":   {strconv.Itoa(len(body))},
+			}
+			e := &engineReply{status: http.StatusInternalServerError, body: newTrackedBody(body), length: int64(len(body)), header: header}
+			c := clientFor(t, e)
+
+			err := c.Get("https://api.example.com/x").MaxResponseErrorBytes(tc.cap).Do(context.Background())
+
+			var se *StatusError
+			if !errors.As(err, &se) {
+				t.Fatalf("error = %v, want a *StatusError", err)
+			}
+
+			if se.Truncated != tc.wantTruncated {
+				t.Errorf("Truncated = %t, want %t", se.Truncated, tc.wantTruncated)
+			}
+
+			data, err := io.ReadAll(se.Response.Body)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+
+			if string(data) != tc.wantBody {
+				t.Errorf("body = %q, want %q", data, tc.wantBody)
+			}
+
+			if got := se.Response.Header.Get("Content-Encoding"); got != "gzip" {
+				t.Errorf("Header Content-Encoding = %q, want gzip", got)
+			}
+
+			want := strconv.Itoa(len(tc.wantBody))
+			if got := se.Response.Header.Get("Content-Length"); got != want || se.Response.ContentLength != int64(len(tc.wantBody)) {
+				t.Errorf("Content-Length = %q, ContentLength = %d, want %s", got, se.Response.ContentLength, want)
+			}
+		})
+	}
+}
+
+func TestStatusErrorOfAHeadRequestKeepsTheUpstreamContentLength(t *testing.T) {
+	t.Parallel()
+
+	e := &engineReply{
+		status: http.StatusNotFound,
+		body:   newTrackedBody(""),
+		length: 4096,
+		header: http.Header{"Content-Length": {"4096"}},
+	}
+	c := clientFor(t, e)
+
+	err := c.Request(http.MethodHead, "https://api.example.com/x").Do(context.Background())
+
+	var se *StatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("error = %v, want a *StatusError", err)
+	}
+
+	if got := se.Response.Header.Get("Content-Length"); got != "4096" {
+		t.Errorf("Header Content-Length = %q, want 4096", got)
+	}
+
+	if se.Response.ContentLength != 4096 {
+		t.Errorf("ContentLength = %d, want 4096", se.Response.ContentLength)
+	}
+
+	if se.Truncated {
+		t.Error("Truncated = true, want false")
+	}
+
+	data, err := io.ReadAll(se.Response.Body)
+	if err != nil || len(data) != 0 {
+		t.Errorf("body = %q, %v, want empty", data, err)
+	}
+
+	if len(se.Response.TransferEncoding) != 0 || len(se.Response.Header.Values("Transfer-Encoding")) != 0 {
+		t.Errorf("Transfer-Encoding = %q, %q, want none", se.Response.TransferEncoding, se.Response.Header.Values("Transfer-Encoding"))
+	}
+
+	if !e.body.closed.Load() {
+		t.Error("the original body was not closed")
 	}
 }
 
