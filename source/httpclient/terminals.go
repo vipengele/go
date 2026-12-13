@@ -22,7 +22,8 @@ import (
 // reading the rest, though the default Engine's transport may read and discard a bounded remainder
 // on close to reuse the connection. A 101 Switching Protocols response is refused with an error and
 // its body closed unread. The Client sets no deadline: the deadline of ctx bounds the exchange,
-// the body read included.
+// the body read included, except over an HTTP/2 connection whose writer is stalled (see Deadlines
+// in the package documentation).
 func (r *Request) JSON(ctx context.Context, out any) error {
 	send := r
 	if len(r.header.Values("Accept")) == 0 && len(r.client.header.Values("Accept")) == 0 {
@@ -36,15 +37,32 @@ func (r *Request) JSON(ctx context.Context, out any) error {
 
 	defer closeQuietly(resp.Body)
 
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return fmt.Errorf("httpclient: decode the response body: %w", redactBodyError(err))
+	// The decoder returns a read error as its reader returned it, so redacting at the reader
+	// leaves the decoder's own errors, a *json.UnmarshalTypeError naming a field of out or an
+	// UnmarshalJSON error, unredacted and reachable by errors.As whatever their text.
+	if err := json.NewDecoder(redactingReader{r: resp.Body}).Decode(out); err != nil {
+		return fmt.Errorf("httpclient: decode the response body: %w", err)
 	}
 
 	return nil
 }
 
+// A redactingReader reads from r and passes each read error through redactBodyError.
+type redactingReader struct {
+	r io.Reader
+}
+
+// Read reads from the underlying reader, redacting its error.
+func (r redactingReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+
+	return n, redactBodyError(err)
+}
+
 // Text sends the Request and returns the response body as a string. A 101 Switching Protocols
-// response is refused with an error and its body closed unread.
+// response is refused with an error and its body closed unread. The Client sets no deadline: the
+// deadline of ctx bounds the exchange, the body read included, except over an HTTP/2 connection
+// whose writer is stalled (see Deadlines in the package documentation).
 func (r *Request) Text(ctx context.Context) (string, error) {
 	resp, err := r.receive(ctx)
 	if err != nil {
@@ -63,7 +81,9 @@ func (r *Request) Text(ctx context.Context) (string, error) {
 
 // Do sends the Request and discards the response body, which is read to its end so that the
 // connection can be reused, and still capped. A 101 Switching Protocols response is refused with an
-// error and its body closed unread.
+// error and its body closed unread. The Client sets no deadline: the deadline of ctx bounds the
+// exchange, the body read included, except over an HTTP/2 connection whose writer is stalled (see
+// Deadlines in the package documentation).
 func (r *Request) Do(ctx context.Context) error {
 	resp, err := r.receive(ctx)
 	if err != nil {
@@ -87,7 +107,8 @@ func (r *Request) Do(ctx context.Context) error {
 // not sent. A status of 400 or above is not an error: its
 // response is returned whatever its Content-Length, with the body streaming under the cap. The
 // Client sets no deadline: the deadline of ctx bounds the exchange, and reads of the returned body
-// too, so a caller reading it passes a context with one. A 101 Switching Protocols response is
+// too, except over an HTTP/2 connection whose writer is stalled (see Deadlines in the package
+// documentation), so a caller reading it passes a context with one. A 101 Switching Protocols response is
 // returned, its body the upgraded connection with its write side kept: Write and CloseWrite are
 // present only when the Engine's body has them. A client with a nonzero Timeout hides them, since
 // net/http wraps every body in a timer body that exposes only Read and Close, and its Timeout no

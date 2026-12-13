@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -181,6 +182,30 @@ func TestJSONDecodesTheBodyAndClosesIt(t *testing.T) {
 
 	if got := e.last.Load().Header.Get("Accept"); got != "application/json" {
 		t.Errorf("Accept = %q, want application/json", got)
+	}
+}
+
+func TestJSONReturnsTheDecoderErrorWhateverItsText(t *testing.T) {
+	t.Parallel()
+
+	const field = "server sent GOAWAY and closed the connection"
+
+	e := reply(http.StatusOK, `{"`+field+`":"not a number"}`)
+	c := clientFor(t, e)
+
+	var out struct {
+		Count int `json:"server sent GOAWAY and closed the connection"`
+	}
+
+	err := c.Get("https://api.example.com/x").JSON(context.Background(), &out)
+
+	var typeErr *json.UnmarshalTypeError
+	if !errors.As(err, &typeErr) {
+		t.Fatalf("JSON error = %v, want a *json.UnmarshalTypeError", err)
+	}
+
+	if !strings.Contains(typeErr.Error(), field) {
+		t.Errorf("UnmarshalTypeError = %q, want it to name the field %q", typeErr, field)
 	}
 }
 

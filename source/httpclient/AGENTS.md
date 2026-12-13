@@ -149,3 +149,5 @@ go mod tidy
   Closing an HTTP/2 body with unread data (`statusError` at the cap, `Response`'s closing) takes the
   connection write lock to return flow control before it looks at the context, so against a stalled
   connection writer the close can block past the context deadline; documented, with no timeout added.
+  A body read that returns flow control (WINDOW_UPDATE) takes the same write lock before it looks at
+  the context, so a read can also block past the deadline on a stalled writer; documented, likewise.

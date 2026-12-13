@@ -44,8 +44,9 @@
 //
 // The client sets no overall deadline, and the default Engine has no timeout: a stalled upstream
 // blocks a terminal, a body read included, until the connection fails. The deadline of the context
-// passed to a terminal bounds the whole exchange, the response body reads included, so a caller that
-// needs bounded latency sets one with context.WithTimeout. For the upgraded connection of a 101
+// passed to a terminal bounds the whole exchange, the response body reads included except over an
+// HTTP/2 connection whose writer is stalled (below), so a caller that needs bounded latency sets one
+// with context.WithTimeout. For the upgraded connection of a 101
 // Switching Protocols, which net/http no longer ties to the context, Response closes the connection
 // when the context ends, and a client's Timeout does not bound it. Over TLS the close first sends a
 // close_notify alert, which can delay the close, and the failure of a blocked read, by up to the 5
@@ -53,9 +54,10 @@
 //
 // Closing an HTTP/2 response body that still holds unread data, which statusError does at the
 // size cap and Response does when it closes a body, first takes the connection's write lock to
-// return flow control for those bytes, and only then looks at the context. Against a connection
-// whose writer is stalled the close can block past the context's deadline; the client adds no
-// timeout of its own to bound it.
+// return flow control for those bytes, and only then looks at the context. A read of an HTTP/2
+// response body that returns flow control also takes the connection's write lock before it looks at
+// the context. Against a connection whose writer is stalled both a read and a close can block past
+// the context's deadline, and the client adds no timeout of its own to bound either.
 //
 // # Size caps
 //
