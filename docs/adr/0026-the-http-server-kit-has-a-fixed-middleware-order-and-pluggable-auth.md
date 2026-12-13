@@ -1,13 +1,14 @@
 # The HTTP server kit has a fixed middleware order and pluggable authentication
 
-Status: accepted. It decides the HTTP hardening that
+Status: accepted; superseded by ADR-0049 as to its placement, the kit being a project of its own
+and not a package of `daemon`, the rest standing. It decides the HTTP hardening that
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` leaves out. The
 Runner contract of that ADR and the health endpoints of
 `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md` stand.
 
 A daemon that serves an API needs the same protections each time: a panic must not take the process
 down, a rebound hostname or a foreign web page must not reach it, a caller must prove who it is,
-and a slow or oversize request must not hold it. `go.vipengele.org/daemon/httpserver` builds that
+and a slow or oversize request must not hold it. `go.vipengele.org/httpserver` builds that
 `*http.Server`, which the HTTP Runner then serves. ADR-0003 assigns the HTTP server kit to the
 `daemon` project, so it is a package of `daemon`, not a project of its own.
 

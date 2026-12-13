@@ -1,6 +1,7 @@
 # Health is checked on demand, with liveness and readiness kept distinct
 
-Status: accepted. It decides the health that
+Status: accepted; ADR-0049 amends its Boundary paragraph, the home of the Health model moving. It
+decides the health that
 `docs/adr/0014-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md` and
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` leave out. The
 Runner contract and the shutdown order of those ADRs stand.

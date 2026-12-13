@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"go.vipengele.org/daemon/httpserver"
+	"go.vipengele.org/httpserver"
 )
 
 type payload struct {

@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.vipengele.org/daemon/httpserver"
+	"go.vipengele.org/httpserver"
 )
 
 func TestErrorWritesTheEnvelopeAndHeaders(t *testing.T) {

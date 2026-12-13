@@ -4,11 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/http/httptest"
 
-	"go.vipengele.org/daemon"
-	"go.vipengele.org/daemon/httpserver"
+	"go.vipengele.org/httpserver"
 )
 
 // get requests url with the bearer token, when there is one, and returns the status.
@@ -32,13 +31,6 @@ func get(ctx context.Context, url, token string) (int, error) {
 }
 
 func serve(ctx context.Context) error {
-	var lc net.ListenConfig
-	l, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	base := "http://" + l.Addr().String()
-
 	mux := http.NewServeMux()
 	mux.HandleFunc("/livez", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok")
@@ -54,39 +46,30 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	server := daemon.NewHTTPServerListener(srv, l)
+	ts := httptest.NewServer(srv.Handler)
+	defer ts.Close()
 
-	client := daemon.Func("client", func(ctx context.Context) error {
-		for _, c := range []struct{ path, token string }{
-			{"/livez", ""},
-			{"/jobs", ""},
-			{"/jobs", "s3cret"},
-		} {
-			status, err := get(ctx, base+c.path, c.token)
-			if err != nil {
-				return err
-			}
-			fmt.Printf("GET %s with token %t: %d\n", c.path, c.token != "", status)
+	for _, c := range []struct{ path, token string }{
+		{"/livez", ""},
+		{"/jobs", ""},
+		{"/jobs", "s3cret"},
+	} {
+		status, err := get(ctx, ts.URL+c.path, c.token)
+		if err != nil {
+			return err
 		}
-		return daemon.ErrRestartRequired
-	}, daemon.WithOrder(daemon.DefaultHTTPOrder+1))
-
-	sup, err := daemon.New([]daemon.Runner{client, server})
-	if err != nil {
-		return err
-	}
-	if err := sup.Run(ctx); !daemon.RestartRequested(err) {
-		return err
+		fmt.Printf("GET %s with token %t: %d\n", c.path, c.token != "", status)
 	}
 	return nil
 }
 
 func Example() {
 	// The probe path is open; every other path needs the bearer token.
-	fmt.Println("serve:", serve(context.Background()))
+	if err := serve(context.Background()); err != nil {
+		fmt.Println("serve:", err)
+	}
 	// Output:
 	// GET /livez with token false: 200
 	// GET /jobs with token false: 401
 	// GET /jobs with token true: 200
-	// serve: <nil>
 }

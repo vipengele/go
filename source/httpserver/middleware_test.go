@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"go.vipengele.org/daemon/httpserver"
+	"go.vipengele.org/httpserver"
 )
 
 func okHandler() http.Handler {

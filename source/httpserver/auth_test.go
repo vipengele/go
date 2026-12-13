@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"go.vipengele.org/daemon/httpserver"
+	"go.vipengele.org/httpserver"
 )
 
 const secret = "s3cr3t-token"

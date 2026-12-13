@@ -1,6 +1,6 @@
 # A Runner starts when ready and reports its exit through Done
 
-Status: accepted. It supersedes the Runner contract of
+Status: accepted; ADR-0049 amends its HTTP clause, the serving mechanics moving. It supersedes the Runner contract of
 `docs/adr/0014-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`: the
 blocking `Start`, the early return as the failure signal, the per-Runner start context cancelled
 just before `Stop`, and the `Start` panic under a policy. Reverse stop order and one grace period

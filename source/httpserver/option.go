@@ -49,7 +49,7 @@ func WithLogger(logger *slog.Logger) Option {
 }
 
 // WithAddr sets the address the server listens on, the http.Server Addr. Without it the address
-// is empty, which the daemon runner binds as ":http", every interface.
+// is empty, which ListenAndServe binds as ":http", every interface.
 func WithAddr(addr string) Option {
 	return func(c *config) error {
 		c.addr = addr
@@ -57,9 +57,11 @@ func WithAddr(addr string) Option {
 	}
 }
 
-// WithTLS serves the server over TLS with a clone of cfg, its MinVersion raised to TLS 1.2 when
+// WithTLS sets the TLSConfig of the server to a clone of cfg, its MinVersion raised to TLS 1.2 when
 // lower; cfg itself is never changed. The clone is taken when New runs. A nil cfg is rejected by
-// New.
+// New. The server must be served with ServeTLS or ListenAndServeTLS, whose empty file arguments
+// take the certificate from cfg; Serve and ListenAndServe serve plain HTTP whatever TLSConfig
+// holds. New does not check that cfg holds a certificate.
 func WithTLS(cfg *tls.Config) Option {
 	return func(c *config) error {
 		if cfg == nil {
@@ -116,8 +118,9 @@ func WithBearerTokenFunc(token func() string) Option {
 
 // WithUnauthenticatedPaths adds paths the authenticator skips, matched as RequireAuth matches
 // them: only a request whose path is canonical, with no escaping such as "%2F" and already
-// cleaned, matches, so "/x/../livez" needs credentials where "/livez" does not. They have no effect without WithAuthenticator or WithBearerTokenFunc, as then no path is
-// authenticated. It may be given more than once; the lists add up.
+// cleaned, matches, so "/x/../livez" needs credentials where "/livez" does not. They have no
+// effect without WithAuthenticator or WithBearerTokenFunc, as then no path is authenticated. It
+// may be given more than once; the lists add up.
 func WithUnauthenticatedPaths(paths ...string) Option {
 	return func(c *config) error {
 		c.openPaths = append(c.openPaths, paths...)

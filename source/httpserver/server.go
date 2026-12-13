@@ -31,11 +31,13 @@ var ErrNilHandler = errors.New("httpserver: nil handler")
 // Without options the server has ReadHeaderTimeout DefaultReadHeaderTimeout, ReadTimeout
 // DefaultReadTimeout, WriteTimeout DefaultWriteTimeout, IdleTimeout DefaultIdleTimeout,
 // MaxHeaderBytes DefaultMaxHeaderBytes and a request body limit of DefaultMaxBodyBytes, serves
-// plain HTTP and authenticates nothing. BaseContext is left nil: the daemon runner sets it.
+// plain HTTP and authenticates nothing. BaseContext is left nil, so the caller may set it before
+// serving.
 //
-// Without WithTLS, New logs a Warn when the address of WithAddr is reachable beyond loopback, as
-// CheckListener describes. New returns ErrNilHandler for a nil handler, and the error of the first
-// Option that rejects its argument; a nil Option is skipped.
+// Without WithTLS, whatever method later serves the server, New logs a Warn when the address of
+// WithAddr is reachable beyond loopback, as CheckListener describes; with WithTLS it logs none.
+// New returns ErrNilHandler for a nil handler, and the error of the first Option that rejects its
+// argument; a nil Option is skipped.
 func New(handler http.Handler, opts ...Option) (*http.Server, error) {
 	if handler == nil {
 		return nil, ErrNilHandler

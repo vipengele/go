@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"go.vipengele.org/daemon/httpserver"
+	"go.vipengele.org/httpserver"
 )
 
 const plainHTTPWarning = "exposed over plain HTTP beyond loopback"
@@ -62,7 +62,7 @@ func TestNewDefaults(t *testing.T) {
 	}
 }
 
-func TestNewLeavesBaseContextToTheRunner(t *testing.T) {
+func TestNewLeavesBaseContextNil(t *testing.T) {
 	srv := mustNew(t, okHandler())
 	if srv.BaseContext != nil {
 		t.Error("BaseContext is set, want nil")

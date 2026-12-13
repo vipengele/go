@@ -20,6 +20,8 @@ use ./source/resilience
 
 use ./source/httpclient
 
+use ./source/httpserver
+
 use ./source/jsonschema
 
 use ./source/examples/greet
