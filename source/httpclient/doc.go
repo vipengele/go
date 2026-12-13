@@ -36,7 +36,8 @@
 //
 // Every response body the client returns is capped at MaxResponseBytes, 10 MiB by default, and a
 // body that turns out longer than the cap fails its read with a *ResponseTooLargeError. For a status
-// below 400, a Content-Length above the cap is refused before the body is read, with the same error.
+// below 400, a Content-Length above the cap is refused before the body is read, with the same error, unless the response carries no body: the
+// answer to a HEAD request, or a status of 204 or 304, is returned whatever its Content-Length.
 // Response on a status of 400 or above refuses nothing and returns no error: the body streams under
 // the cap. The body a *StatusError carries is held to the error-body cap instead. The Client's caps
 // are the defaults of each Request, which MaxResponseBytes and MaxResponseErrorBytes override.

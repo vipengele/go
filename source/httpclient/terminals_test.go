@@ -445,6 +445,55 @@ func TestTerminalsRefuseAContentLengthAboveTheCapBeforeReading(t *testing.T) {
 	}
 }
 
+func TestResponseExemptsABodylessResponseFromTheContentLengthRefusal(t *testing.T) {
+	t.Parallel()
+
+	const length = 20 << 20
+
+	tests := []struct {
+		name    string
+		method  string
+		status  int
+		wantErr bool
+	}{
+		{"HEAD", http.MethodHead, http.StatusOK, false},
+		{"GET 204", http.MethodGet, http.StatusNoContent, false},
+		{"GET 304", http.MethodGet, http.StatusNotModified, false},
+		{"GET 200", http.MethodGet, http.StatusOK, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := &engineReply{status: tt.status, body: newTrackedBody(""), length: length}
+			c := clientFor(t, e)
+
+			resp, err := c.Request(tt.method, "https://api.example.com/x").Response(context.Background())
+
+			if tt.wantErr {
+				var tooLarge *ResponseTooLargeError
+				if !errors.As(err, &tooLarge) {
+					t.Fatalf("error = %v, want a *ResponseTooLargeError", err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Response: %v", err)
+			}
+
+			defer closeQuietly(resp.Body)
+
+			data, err := io.ReadAll(resp.Body)
+			if err != nil || len(data) != 0 {
+				t.Errorf("body = %q, %v, want empty", data, err)
+			}
+		})
+	}
+}
+
 func TestTerminalsCapABodyOfUnknownLength(t *testing.T) {
 	t.Parallel()
 

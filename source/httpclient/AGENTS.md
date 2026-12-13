@@ -87,7 +87,8 @@ go mod tidy
   bytes, and `Body(fn, ct)` calls `fn` to re-open the body for each replay.
 - A size cap of 0 selects the default (10 MiB response, 64 KiB error body) and a negative cap
   disables it. Every body the client returns is capped at `MaxResponseBytes`; the Content-Length
-  refusal applies only below 400, and `Response` on a status of 400 or above streams the body under
+  refusal applies only below 400 and not to a response without a body (to a HEAD request, or of
+  status 204 or 304), whose Content-Length describes a representation that is not sent, and `Response` on a status of 400 or above streams the body under
   the cap and returns no error.
 - `JSON` decodes one value with a `json.Decoder`, which buffers ahead: bytes after the first value
   are not decoded or checked, and the rest of the body is closed without being drained.

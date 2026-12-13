@@ -72,10 +72,12 @@ func (r *Request) Do(ctx context.Context) error {
 // Response sends the Request and returns the response with its body unread. The caller reads and
 // closes the body. The body is capped at MaxResponseBytes, and its read fails with a
 // *ResponseTooLargeError past the cap. Below 400, a Content-Length above the cap is refused with a
-// *ResponseTooLargeError before the body is read. A status of 400 or above is not an error: its
+// *ResponseTooLargeError before the body is read, except for a response that carries no body (to a
+// HEAD request, or of status 204 or 304), whose Content-Length describes a representation that is
+// not sent. A status of 400 or above is not an error: its
 // response is returned whatever its Content-Length, with the body streaming under the cap.
 func (r *Request) Response(ctx context.Context) (*http.Response, error) {
-	resp, _, err := r.send(ctx)
+	resp, req, err := r.send(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +94,7 @@ func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 		return resp, nil
 	}
 
-	return r.capped(resp)
+	return r.capped(req, resp)
 }
 
 // receive sends the Request and returns a response of a status below 400, with its body capped.
@@ -111,18 +113,20 @@ func (r *Request) receive(ctx context.Context) (*http.Response, error) {
 		return nil, r.statusError(req, resp)
 	}
 
-	return r.capped(resp)
+	return r.capped(req, resp)
 }
 
 // capped returns resp with its body capped at the Request's MaxResponseBytes, or closes the body
-// and returns a *ResponseTooLargeError when the Content-Length is above the cap.
-func (r *Request) capped(resp *http.Response) (*http.Response, error) {
+// and returns a *ResponseTooLargeError when the Content-Length is above the cap. A response that
+// carries no body, to a HEAD request or of status 204 or 304, is exempt from the Content-Length
+// refusal, since its Content-Length describes the representation a GET would return.
+func (r *Request) capped(req *http.Request, resp *http.Response) (*http.Response, error) {
 	limit := r.maxResponseBytes
 	if limit < 0 {
 		return resp, nil
 	}
 
-	if resp.ContentLength > limit {
+	if resp.ContentLength > limit && !bodyless(req, resp) {
 		closeQuietly(resp.Body)
 
 		return nil, &ResponseTooLargeError{Limit: limit}
@@ -159,6 +163,13 @@ func (r *Request) statusError(req *http.Request, resp *http.Response) *StatusErr
 		URL:        redirectLocation(req.URL),
 		Response:   &carried,
 	}
+}
+
+// bodyless reports whether resp, the answer to req, carries no body whatever its Content-Length.
+func bodyless(req *http.Request, resp *http.Response) bool {
+	return (req != nil && req.Method == http.MethodHead) ||
+		resp.StatusCode == http.StatusNoContent ||
+		resp.StatusCode == http.StatusNotModified
 }
 
 // A cappedBody is a response body that fails with a *ResponseTooLargeError once the body holds
