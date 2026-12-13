@@ -18,7 +18,8 @@ import (
 // Request or the Client's default headers set Accept. An empty body is an error wrapping io.EOF.
 // Bytes after the first value are not decoded or checked: the terminal closes the body without
 // reading the rest, though the default Engine's transport may read and discard a bounded remainder
-// on close to reuse the connection. The Client sets no deadline: the deadline of ctx bounds the exchange,
+// on close to reuse the connection. A 101 Switching Protocols response is refused with an error and
+// its body closed unread. The Client sets no deadline: the deadline of ctx bounds the exchange,
 // the body read included.
 func (r *Request) JSON(ctx context.Context, out any) error {
 	send := r
@@ -40,7 +41,8 @@ func (r *Request) JSON(ctx context.Context, out any) error {
 	return nil
 }
 
-// Text sends the Request and returns the response body as a string.
+// Text sends the Request and returns the response body as a string. A 101 Switching Protocols
+// response is refused with an error and its body closed unread.
 func (r *Request) Text(ctx context.Context) (string, error) {
 	resp, err := r.receive(ctx)
 	if err != nil {
@@ -58,7 +60,8 @@ func (r *Request) Text(ctx context.Context) (string, error) {
 }
 
 // Do sends the Request and discards the response body, which is read to its end so that the
-// connection can be reused, and still capped.
+// connection can be reused, and still capped. A 101 Switching Protocols response is refused with an
+// error and its body closed unread.
 func (r *Request) Do(ctx context.Context) error {
 	resp, err := r.receive(ctx)
 	if err != nil {
@@ -82,7 +85,8 @@ func (r *Request) Do(ctx context.Context) error {
 // not sent. A status of 400 or above is not an error: its
 // response is returned whatever its Content-Length, with the body streaming under the cap. The
 // Client sets no deadline: the deadline of ctx bounds the exchange, and reads of the returned body
-// too, so a caller reading it passes a context with one.
+// too, so a caller reading it passes a context with one. A 101 Switching Protocols response is
+// returned, its body the upgraded connection with its write side kept.
 func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 	resp, req, err := r.send(ctx)
 	if err != nil {
@@ -105,7 +109,10 @@ func (r *Request) Response(ctx context.Context) (*http.Response, error) {
 }
 
 // receive sends the Request and returns a response of a status below 400, with its body capped.
-// A status of 400 or above becomes a *StatusError, and the body is closed.
+// A status of 400 or above becomes a *StatusError, and the body is closed. A 101 Switching
+// Protocols is refused and its body closed: net/http hands back the upgraded connection as the
+// body, whose reads the request context no longer bounds, so reading it could block past the
+// caller's deadline on a silent peer.
 func (r *Request) receive(ctx context.Context) (*http.Response, error) {
 	resp, req, err := r.send(ctx)
 	if err != nil {
@@ -114,6 +121,12 @@ func (r *Request) receive(ctx context.Context) (*http.Response, error) {
 
 	if resp.Body == nil {
 		resp.Body = http.NoBody
+	}
+
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		closeQuietly(resp.Body)
+
+		return nil, errors.New("httpclient: the response switched protocols")
 	}
 
 	if resp.StatusCode >= http.StatusBadRequest {

@@ -32,6 +32,10 @@
 // above is the caller's to inspect, and its body streams under the response cap. An error from the
 // chain comes back as it is, with nothing read.
 //
+// JSON, Text and Do refuse a 101 Switching Protocols response with an error and close its body
+// unread: its body is the upgraded connection, whose reads the context passed to the terminal does
+// not bound. Response returns it, with the connection as its body.
+//
 // # Deadlines
 //
 // The client sets no overall deadline, and the default Engine has no timeout: a stalled upstream

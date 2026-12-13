@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // trackedBody is a response body that records how much of it was read and whether it was closed.
@@ -1317,5 +1318,149 @@ func TestCappedBodyReadsOneBytePastTheLimitToFail(t *testing.T) {
 
 	if got := src.read.Load(); got != 3 {
 		t.Errorf("read %d bytes of the body, want the limit plus one", got)
+	}
+}
+
+// upgradeServer answers every request with a 101 Switching Protocols carrying Connection: Upgrade,
+// then stays silent on the connection. It returns its URL and a channel that receives once for each
+// connection the client closes.
+func upgradeServer(t *testing.T) (string, <-chan struct{}) {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+
+	t.Cleanup(func() { _ = ln.Close() })
+
+	closed := make(chan struct{}, 8)
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+
+			go func() {
+				defer func() { _ = conn.Close() }()
+
+				br := bufio.NewReader(conn)
+
+				for {
+					line, err := br.ReadString('\n')
+					if err != nil {
+						return
+					}
+
+					if line == "\r\n" {
+						break
+					}
+				}
+
+				_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n")
+
+				// The server sends nothing more; a read ends only when the client closes the connection.
+				_, _ = io.Copy(io.Discard, br)
+				closed <- struct{}{}
+			}()
+		}
+	}()
+
+	return "http://" + ln.Addr().String() + "/x", closed
+}
+
+func upgradeRequest(t *testing.T, url string) *Request {
+	t.Helper()
+
+	c, err := New(WithEngine(NewClientEngine(&http.Client{})))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	return c.Get(url).Header("Connection", "Upgrade").Header("Upgrade", "x")
+}
+
+func TestOwningTerminalsRefuseASwitchingProtocolsResponse(t *testing.T) {
+	t.Parallel()
+
+	terminals := []terminal{
+		{"JSON", func(r *Request) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+
+			var out any
+
+			return r.JSON(ctx, &out)
+		}},
+		{"Text", func(r *Request) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+
+			_, err := r.Text(ctx)
+
+			return err
+		}},
+		{"Do", func(r *Request) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+
+			return r.Do(ctx)
+		}},
+	}
+
+	for _, term := range terminals {
+		t.Run(term.name, func(t *testing.T) {
+			t.Parallel()
+
+			url, closed := upgradeServer(t)
+
+			done := make(chan error, 1)
+
+			go func() { done <- term.run(upgradeRequest(t, url)) }()
+
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), "switched protocols") {
+					t.Errorf("error = %v, want the switched-protocols error", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("terminal blocked past its deadline on an upgraded connection")
+			}
+
+			select {
+			case <-closed:
+			case <-time.After(2 * time.Second):
+				t.Error("the upgraded connection was not closed")
+			}
+		})
+	}
+}
+
+func TestResponseReturnsASwitchingProtocolsResponse(t *testing.T) {
+	t.Parallel()
+
+	url, closed := upgradeServer(t)
+
+	resp, err := upgradeRequest(t, url).Response(context.Background())
+	if err != nil {
+		t.Fatalf("Response: %v", err)
+	}
+
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusSwitchingProtocols)
+	}
+
+	if _, ok := resp.Body.(io.ReadWriteCloser); !ok {
+		t.Errorf("body %T is not an io.ReadWriteCloser", resp.Body)
+	}
+
+	closeQuietly(resp.Body)
+
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Error("closing the body left the upgraded connection open")
 	}
 }
