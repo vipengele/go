@@ -1,0 +1,1001 @@
+package httpclient
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// newRequest returns a GET of target bound to ctx.
+func newRequest(ctx context.Context, t *testing.T, target string) *http.Request {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return req
+}
+
+// readAndClose reads and closes the body of resp.
+func readAndClose(t *testing.T, resp *http.Response) string {
+	t.Helper()
+
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(body)
+}
+
+// newServer starts an httptest server over handler, closed when the test ends.
+func newServer(t *testing.T, handler http.Handler) *httptest.Server {
+	t.Helper()
+
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+// requestSnapshot is the part of a request a Transport must leave as it found it.
+type requestSnapshot struct {
+	Method string
+	URL    string
+	Host   string
+	Header http.Header
+}
+
+func snapshot(req *http.Request) requestSnapshot {
+	return requestSnapshot{
+		Method: req.Method,
+		URL:    req.URL.String(),
+		Host:   req.Host,
+		Header: req.Header.Clone(),
+	}
+}
+
+func TestEngineReturnsTheResponse(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Method", r.Method)
+		_, _ = io.WriteString(w, "hello")
+	}))
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if body := readAndClose(t, resp); body != "hello" {
+		t.Errorf("body = %q, want %q", body, "hello")
+	}
+
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Method") != http.MethodGet {
+		t.Errorf("status = %d, X-Method = %q", resp.StatusCode, resp.Header.Get("X-Method"))
+	}
+}
+
+func TestEngineEndsTheRequestWhenItsContextIsCancelled(t *testing.T) {
+	t.Parallel()
+
+	arrived := make(chan struct{})
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(arrived)
+		<-r.Context().Done()
+	}))
+
+	ctx, cancel := context.WithCancel(t.Context())
+
+	go func() {
+		<-arrived
+		cancel()
+	}()
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(ctx, t, server.URL))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the cancellation")
+	}
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestEngineEndsTheBodyWhenItsContextIsCancelled(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "first")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(ctx, t, server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	cancel()
+
+	if _, err := io.ReadAll(resp.Body); !errors.Is(err, context.Canceled) {
+		t.Errorf("reading the body: err = %v, want context.Canceled", err)
+	}
+}
+
+func TestEngineNegotiatesHTTP2OverTLS(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, r.Proto)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+
+	transport := defaultTransport()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+
+	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body := readAndClose(t, resp)
+
+	if resp.ProtoMajor != 2 || body != "HTTP/2.0" {
+		t.Errorf("client protocol = %s, server protocol = %s, want HTTP/2.0 on both", resp.Proto, body)
+	}
+}
+
+func TestEngineSpeaksHTTP1WithoutTLS(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, r.Proto)
+	}))
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if body := readAndClose(t, resp); body != "HTTP/1.1" {
+		t.Errorf("server protocol = %s, want HTTP/1.1", body)
+	}
+}
+
+func TestDefaultTransportHasTheSettingsOfDefaultTransport(t *testing.T) {
+	t.Parallel()
+
+	got := defaultTransport()
+
+	// The expectation is the settings net/http documents for http.DefaultTransport, written out
+	// rather than read from it, since any package can replace http.DefaultTransport.
+	if got == http.DefaultTransport {
+		t.Fatal("defaultTransport returned http.DefaultTransport itself")
+	}
+
+	if !got.ForceAttemptHTTP2 ||
+		got.MaxIdleConns != 100 ||
+		got.IdleConnTimeout != 90*time.Second ||
+		got.TLSHandshakeTimeout != 10*time.Second ||
+		got.ExpectContinueTimeout != 1*time.Second ||
+		got.DialContext == nil {
+		t.Errorf("defaultTransport() = %+v, want ForceAttemptHTTP2, MaxIdleConns 100, IdleConnTimeout 90s, "+
+			"TLSHandshakeTimeout 10s, ExpectContinueTimeout 1s and a DialContext", got)
+	}
+
+	if got.Proxy == nil || reflect.ValueOf(got.Proxy).Pointer() != reflect.ValueOf(http.ProxyFromEnvironment).Pointer() {
+		t.Error("defaultTransport().Proxy is not http.ProxyFromEnvironment")
+	}
+}
+
+func TestEngineDoesNotModifyTheRequest(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/target", http.StatusFound)
+	})
+	mux.HandleFunc("/target", func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "1"})
+	})
+
+	server := newServer(t, mux)
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	jar.SetCookies(serverURL, []*http.Cookie{{Name: "preset", Value: "1"}})
+
+	engines := map[string]*Engine{
+		"default":       NewEngine(RedirectPolicy{}),
+		"client engine": NewClientEngine(&http.Client{Jar: jar}),
+	}
+
+	for name, engine := range engines {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := newRequest(t.Context(), t, server.URL+"/")
+			req.Header.Set("X-Caller", "kept")
+
+			before := snapshot(req)
+
+			resp, err := engine.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			readAndClose(t, resp)
+
+			if after := snapshot(req); !reflect.DeepEqual(before, after) {
+				t.Errorf("request after RoundTrip = %+v, want %+v", after, before)
+			}
+		})
+	}
+}
+
+func TestClientEngineAppliesTheClientTimeout(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, server.URL))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the timeout")
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) || !urlErr.Timeout() {
+		t.Errorf("err = %v, want the client's timeout", err)
+	}
+}
+
+func TestClientEngineAppliesTheClientCheckRedirect(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+
+	engine := NewClientEngine(&http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAndClose(t, resp)
+
+	if resp.StatusCode != http.StatusFound {
+		t.Errorf("status = %d, want the unfollowed %d", resp.StatusCode, http.StatusFound)
+	}
+}
+
+func TestClientEngineAppliesARedirectPolicy(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://other.invalid/", http.StatusFound)
+	}))
+
+	engine := NewClientEngine(&http.Client{CheckRedirect: RedirectPolicy{}.CheckRedirect})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the refusal")
+	}
+
+	var refused *RedirectHostError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *RedirectHostError", err)
+	}
+}
+
+func TestClientEngineAppliesTheClientJar(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/set", func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc"})
+	})
+	mux.HandleFunc("/get", func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie("session")
+		if err != nil {
+			http.Error(w, "no session", http.StatusBadRequest)
+
+			return
+		}
+
+		_, _ = io.WriteString(w, cookie.Value)
+	})
+
+	server := newServer(t, mux)
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	engine := NewClientEngine(&http.Client{Jar: jar})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, server.URL+"/set"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAndClose(t, resp)
+
+	resp, err = engine.RoundTrip(newRequest(t.Context(), t, server.URL+"/get"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if body := readAndClose(t, resp); body != "abc" {
+		t.Errorf("cookie sent = %q, want %q", body, "abc")
+	}
+}
+
+func TestNewClientEnginePanicsOnANilClient(t *testing.T) {
+	t.Parallel()
+
+	defer func() {
+		if recover() == nil {
+			t.Error("NewClientEngine(nil) did not panic")
+		}
+	}()
+
+	NewClientEngine(nil)
+}
+
+// trailerBody is a request body whose reader sets the trailer X-Checksum on trailer as it reaches
+// EOF, the way a body computes a value over what it has sent.
+type trailerBody struct {
+	data    io.Reader
+	trailer http.Header
+}
+
+func (b *trailerBody) Read(p []byte) (int, error) {
+	n, err := b.data.Read(p)
+	if errors.Is(err, io.EOF) {
+		b.trailer.Set("X-Checksum", "sum")
+	}
+
+	return n, err
+}
+
+func TestEngineSendsTrailerValuesTheBodySetsAtEOF(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+
+			return
+		}
+
+		_, _ = io.WriteString(w, r.Trailer.Get("X-Checksum"))
+	}))
+
+	trailer := http.Header{"X-Checksum": nil}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL,
+		&trailerBody{data: strings.NewReader("payload"), trailer: trailer})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.ContentLength = -1
+	req.Trailer = trailer
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if body := readAndClose(t, resp); body != "sum" {
+		t.Errorf("trailer X-Checksum received = %q, want %q", body, "sum")
+	}
+}
+
+func TestEngineErrorCarriesNoRedirectPassword(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://user:secret@other.invalid/", http.StatusFound)
+	}))
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the refusal")
+	}
+
+	if err == nil {
+		t.Fatal("the redirect to another host was followed")
+	}
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %q, carries the password of the redirect", err)
+	}
+
+	var refused *RedirectHostError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *RedirectHostError", err)
+	}
+}
+
+func TestEngineTimeoutErrorCarriesNoRequestPassword(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	serverURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverURL.User = url.UserPassword("user", "secret")
+
+	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, serverURL.String()))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the timeout")
+	}
+
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Fatalf("err = %v, want a timeout", err)
+	}
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %q, carries the password of the request", err)
+	}
+}
+
+func TestRedactURLErrorDropsThePasswordOfTheURL(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("cause")
+	err := redactURLError(&url.Error{Op: "Get", URL: "http://user:secret@example.test/p?q=1#f", Err: cause})
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %q, carries the password", err)
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) || urlErr.URL != "http://example.test/p" {
+		t.Errorf("err = %v, want a *url.Error with the URL http://example.test/p", err)
+	}
+
+	if !errors.Is(err, cause) {
+		t.Error("the cause was lost")
+	}
+}
+
+func TestEngineErrorCarriesNoUnparsableLocation(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://user:secret@other.invalid/%zz")
+		w.WriteHeader(http.StatusFound)
+	}))
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the unparsable Location was followed")
+	}
+
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %q, carries the password of the Location", err)
+	}
+}
+
+func TestEngineErrorCarriesNoRequestQuery(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, server.URL+"/obj?X-Amz-Signature=SECRETSIG#frag"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the timeout")
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("err = %v, want a *url.Error", err)
+	}
+
+	if want := server.URL + "/obj"; urlErr.URL != want {
+		t.Errorf("URL = %q, want %q", urlErr.URL, want)
+	}
+}
+
+func TestEngineHTTP2PathErrorCarriesNoRequestQuery(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+
+	transport := defaultTransport()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+
+	req := newRequest(t.Context(), t, server.URL)
+	req.URL.Opaque = "invalid-target"
+	req.URL.RawQuery = "X-Amz-Signature=SECRETSIG"
+
+	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the request with an invalid HTTP/2 :path was sent")
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("err = %q, carries the query of the request", err)
+	}
+
+	if !strings.Contains(err.Error(), "not a valid HTTP/2 request target") {
+		t.Errorf("err = %q, want it to name the invalid request target", err)
+	}
+}
+
+func TestEngineErrorRedactsAURLWithAControlCharacter(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	req := newRequest(t.Context(), t, server.URL+"/obj")
+	req.URL.RawQuery = "X-Amz-Signature=SECRETSIG\x01"
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("err = %v, want a *url.Error", err)
+	}
+
+	if urlErr.URL != "[unparsable URL redacted]" {
+		t.Errorf("URL = %q, want the placeholder", urlErr.URL)
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("err = %q, carries the query of the request", err)
+	}
+}
+
+func TestEngineErrorRedactsAURLWhoseUsernameHoldsAPercentSign(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	serverURL, err := url.Parse(server.URL + "/obj?X-Amz-Signature=SECRETSIG")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverURL.User = url.UserPassword("us%er", "SECRETPASS")
+
+	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, serverURL.String()))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the timeout")
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("err = %v, want a *url.Error", err)
+	}
+
+	for _, secret := range []string{"SECRETSIG", "SECRETPASS", "us%er"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("err = %q, carries %s", err, secret)
+		}
+	}
+}
+
+func TestEngineErrorRedactsAURLWhoseUsernameHoldsASlash(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	serverURL, err := url.Parse(server.URL + "/obj?X-Amz-Signature=SECRETSIG")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverURL.User = url.UserPassword("evil.example/SECRETUSER", "SECRETPASS")
+
+	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, serverURL.String()))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the timeout")
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("err = %v, want a *url.Error", err)
+	}
+
+	if urlErr.URL != "[unparsable URL redacted]" {
+		t.Errorf("URL = %q, want the placeholder", urlErr.URL)
+	}
+
+	for _, secret := range []string{"SECRETSIG", "SECRETPASS", "SECRETUSER"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("err = %q, carries %s", err, secret)
+		}
+	}
+}
+
+func TestEngineErrorCarriesNoMalformedResponseHeaderLine(t *testing.T) {
+	t.Parallel()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = io.WriteString(conn, "HTTP/1.1 302 Found\r\n"+
+			"Location: /next?X-Amz-Signature=SECRETSIG\x01\r\n"+
+			"Content-Length: 0\r\nConnection: close\r\n\r\n")
+	}()
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "http://"+listener.Addr().String()+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the response with a malformed header was accepted")
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("err = %q, carries the query of the Location header", err)
+	}
+
+	if !strings.Contains(err.Error(), "malformed header") {
+		t.Errorf("err = %q, want it to name the malformed header", err)
+	}
+}
+
+// closeRecorder is an http.RoundTripper that records a call to CloseIdleConnections.
+type closeRecorder struct {
+	closed atomic.Bool
+}
+
+func (*closeRecorder) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("closeRecorder sends no request")
+}
+
+func (c *closeRecorder) CloseIdleConnections() {
+	c.closed.Store(true)
+}
+
+func TestEngineCloseIdleConnectionsReachesTheInnerTransport(t *testing.T) {
+	t.Parallel()
+
+	recorder := &closeRecorder{}
+	engine := NewClientEngine(&http.Client{Transport: recorder})
+
+	(&http.Client{Transport: engine}).CloseIdleConnections()
+
+	if !recorder.closed.Load() {
+		t.Error("CloseIdleConnections on a client over the Engine did not reach the Engine's transport")
+	}
+}
+
+func TestClientEngineLeavesTheRedirectToTheOuterClient(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/target", http.StatusFound)
+	})
+	mux.HandleFunc("/target", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "target")
+	})
+
+	server := newServer(t, mux)
+
+	engine := NewClientEngine(&http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	})
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAndClose(t, resp)
+
+	if resp.StatusCode != http.StatusFound {
+		t.Errorf("Engine status = %d, want the unfollowed %d", resp.StatusCode, http.StatusFound)
+	}
+
+	var checked atomic.Int32
+
+	outer := &http.Client{
+		Transport: engine,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			checked.Add(1)
+
+			return nil
+		},
+	}
+
+	resp, err = outer.Do(newRequest(t.Context(), t, server.URL+"/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if body := readAndClose(t, resp); body != "target" {
+		t.Errorf("outer client body = %q, want %q", body, "target")
+	}
+
+	if n := checked.Load(); n != 1 {
+		t.Errorf("outer CheckRedirect ran %d times, want 1", n)
+	}
+}
+
+func TestClientEngineClosesTheReplayBodyOfARefusedRedirect(t *testing.T) {
+	t.Parallel()
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+
+		http.Redirect(w, r, "/target", http.StatusTemporaryRedirect)
+	}))
+
+	engine := NewClientEngine(&http.Client{
+		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+
+			return http.ErrUseLastResponse
+		},
+	})
+
+	var (
+		mu      sync.Mutex
+		replays []*closeTracker
+	)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/", strings.NewReader("payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.GetBody = func() (io.ReadCloser, error) {
+		body := &closeTracker{Reader: strings.NewReader("payload")}
+
+		mu.Lock()
+		replays = append(replays, body)
+		mu.Unlock()
+
+		return body, nil
+	}
+
+	resp, err := engine.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAndClose(t, resp)
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(replays) == 0 {
+		t.Fatal("GetBody was never called")
+	}
+
+	for i, body := range replays {
+		if !body.closed.Load() {
+			t.Errorf("replay body %d was not closed", i)
+		}
+	}
+}
+
+// closeTracker is a request body that records Close.
+type closeTracker struct {
+	io.Reader
+	closed atomic.Bool
+}
+
+func (c *closeTracker) Close() error {
+	c.closed.Store(true)
+
+	return nil
+}
+
+func TestDefaultDialerDurations(t *testing.T) {
+	d := defaultDialer()
+	if d.Timeout != 30*time.Second {
+		t.Errorf("Timeout = %v, want 30s", d.Timeout)
+	}
+	if d.KeepAlive != 30*time.Second {
+		t.Errorf("KeepAlive = %v, want 30s", d.KeepAlive)
+	}
+}
+
+// serveRawResponse accepts one connection on a new listener, reads a request from it and writes
+// response verbatim. It returns the listener's address.
+func serveRawResponse(t *testing.T, response string) string {
+	t.Helper()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = io.WriteString(conn, response)
+	}()
+
+	return listener.Addr().String()
+}
+
+func TestEngineErrorCarriesNoUnparsableStatusLine(t *testing.T) {
+	t.Parallel()
+
+	addr := serveRawResponse(t, "Location: /next?X-Amz-Signature=SECRETSIG\r\n"+
+		"Content-Length: 0\r\nConnection: close\r\n\r\n")
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "http://"+addr+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the response with an unparsable status line was accepted")
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("err = %q, carries the query of the status line", err)
+	}
+
+	if !strings.Contains(err.Error(), "status line") {
+		t.Errorf("err = %q, want it to name the status line", err)
+	}
+}
+
+func TestEngineErrorCarriesNoUnparsableContentLength(t *testing.T) {
+	t.Parallel()
+
+	addr := serveRawResponse(t, "HTTP/1.1 200 OK\r\n"+
+		"Content-Length: https://example.com/next?X-Amz-Signature=SECRETSIG\r\n"+
+		"Connection: close\r\n\r\n")
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "http://"+addr+"/"))
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the failure")
+	}
+
+	if err == nil {
+		t.Fatal("the response with an unparsable Content-Length was accepted")
+	}
+
+	if strings.Contains(err.Error(), "SECRETSIG") {
+		t.Errorf("err = %q, carries the query of the Content-Length", err)
+	}
+
+	if !strings.Contains(err.Error(), "framing headers") {
+		t.Errorf("err = %q, want it to name the framing headers", err)
+	}
+}

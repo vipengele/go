@@ -1,0 +1,197 @@
+package httpclient
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// An Engine is the innermost Transport: it owns the connections and speaks the wire protocol. It
+// sends each request through an *http.Client, so the client's redirect policy, cookie jar and
+// Timeout apply beneath every Filter.
+//
+// An Engine is a whole client exchange, not a single hop. Installed as the Transport of another
+// http.Client, it follows redirects under its own policy, and the outer client's CheckRedirect
+// never sees them. A caller who wants the outer client to decide uses NewClientEngine with a client
+// whose CheckRedirect returns http.ErrUseLastResponse: the Engine then returns the 3xx response
+// itself, and the outer client follows it under its own CheckRedirect. That CheckRedirect closes
+// the request body, because net/http builds the replay body of a 307 or 308 before it calls
+// CheckRedirect and returns the last response without closing that body:
+//
+//	func(req *http.Request, _ []*http.Request) error {
+//		if req.Body != nil {
+//			_ = req.Body.Close()
+//		}
+//
+//		return http.ErrUseLastResponse
+//	}
+//
+// An Engine meets the Transport obligations: it sends a clone of the request, because
+// http.Client.Do adds the cookie jar's cookies to the request it is given. On error, RoundTrip
+// returns a nil response, and the URL of a returned *url.Error carries no username, password, query or fragment.
+//
+// The redaction covers the error RoundTrip returns and nothing beyond it. An outer http.Client
+// with the Engine as its Transport wraps that error in a *url.Error of its own, which names the
+// URL the outer client was given, query included. An error a read of the response Body returns,
+// such as net/http's error for a malformed trailer, can quote a line of the response. A caller
+// who logs either error redacts it itself.
+//
+// An Engine is safe for concurrent use.
+type Engine struct {
+	client *http.Client
+}
+
+// NewEngine returns the default Engine: net/http's Transport, with the settings of
+// http.DefaultTransport, negotiating HTTP/2 over TLS through ALPN and speaking HTTP/1.1 otherwise.
+// It follows redirects as policy decides, keeps no cookies and sets no timeout of its own; the
+// request's context bounds each request.
+//
+// Each call returns an Engine with a connection pool of its own, independent of
+// http.DefaultTransport.
+func NewEngine(policy RedirectPolicy) *Engine {
+	return newEngine(defaultTransport(), policy)
+}
+
+// NewClientEngine returns an Engine that sends each request through client.Do. The behaviour is
+// that of the client's Transport, and the client's CheckRedirect, Jar and Timeout apply to every
+// request. A RedirectPolicy applies to it as the client's CheckRedirect.
+//
+// NewClientEngine panics when client is nil: an Engine over no client cannot send a request, and
+// http.DefaultClient is a value any package can change.
+func NewClientEngine(client *http.Client) *Engine {
+	if client == nil {
+		panic("httpclient: NewClientEngine called with a nil *http.Client")
+	}
+
+	return &Engine{client: client}
+}
+
+// RoundTrip sends req and returns its response, after any redirects the Engine follows under its
+// own client's CheckRedirect. The response is the end of the whole exchange: an outer
+// http.Client's CheckRedirect sees only a 3xx response the Engine returns unfollowed.
+func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
+	// A RedirectPolicy reads whether the request declares trailers from the context every hop
+	// shares, recorded here before the body is sent: the first hop's body may write req.Trailer
+	// while a redirect is decided.
+	ctx := context.WithValue(req.Context(), trailersDeclaredKey{}, len(req.Trailer) > 0)
+
+	clone := req.Clone(ctx)
+	// A chunked body declares its trailers in advance, and its reader sets their values on
+	// req.Trailer as it reaches EOF, after the request is sent. Clone gives the clone a copy of
+	// the map, which never sees those values, so the clone shares the caller's map instead. Only
+	// the first hop shares it: a RedirectPolicy refuses a redirect that replays a body declared
+	// with trailers, since net/http may still be writing the first hop from that map.
+	clone.Trailer = req.Trailer
+
+	resp, err := e.client.Do(clone) // #nosec G704 -- sending the caller's request to the URL it names is the purpose of an Engine, the last Transport of every chain; the destination is the caller's to choose, and RedirectPolicy refuses a redirect to another host and strips credentials unless the caller allows it
+	if err != nil {
+		// http.Client.Do returns the last response, its body already closed, when CheckRedirect
+		// refuses a redirect. A Transport returns no response with an error.
+		return nil, redactURLError(err)
+	}
+
+	return resp, nil
+}
+
+// CloseIdleConnections closes the idle connections of the Engine's client, through its
+// Transport's CloseIdleConnections when it has one. An http.Client with the Engine as its
+// Transport reaches it from its own CloseIdleConnections.
+func (e *Engine) CloseIdleConnections() {
+	e.client.CloseIdleConnections()
+}
+
+// redactURLError replaces the URL of the *url.Error in err's chain with its scheme, host and
+// path, so the error's text carries no userinfo, query or fragment, any of which can hold a
+// credential. A URL that does not parse, such as one holding a control character, and a URL
+// holding the unescaped username net/http writes beside a masked password, are replaced by a
+// placeholder. A cause that reports an unparsable Location header, a malformed response header,
+// an unparsable status line, an unparsable Content-Length or an invalid HTTP/2 :path, whose text
+// quotes the header, the line or the request target, is replaced by one that does not. The
+// *url.Error otherwise keeps its cause, which errors.As still finds.
+func redactURLError(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+
+	// net/http puts the unparsable Location, userinfo included, and the invalid :path, query
+	// included, in the text of the error; its HTTP/2 transport may prefix the latter with "http2: ".
+	if urlErr.Err != nil {
+		switch cause := urlErr.Err.Error(); {
+		case strings.HasPrefix(cause, "failed to parse Location header"):
+			urlErr.Err = errors.New("httpclient: the redirect's Location header could not be parsed")
+		case strings.HasPrefix(strings.TrimPrefix(cause, "http2: "), "invalid request :path"):
+			urlErr.Err = errors.New("httpclient: the request URL is not a valid HTTP/2 request target")
+		case strings.Contains(cause, "malformed MIME header"):
+			// net/textproto quotes the malformed header line, which can be a Location carrying a
+			// query or a Set-Cookie carrying a session.
+			urlErr.Err = errors.New("httpclient: the response carried a malformed header")
+		case strings.Contains(cause, "malformed HTTP response "),
+			strings.Contains(cause, "malformed HTTP status code "),
+			strings.Contains(cause, "malformed HTTP version "):
+			// net/http quotes the status line, or the part of it that does not parse, and a server
+			// that sends a header first puts a Location or Set-Cookie value there.
+			urlErr.Err = errors.New("httpclient: the response's status line could not be parsed")
+		case strings.Contains(cause, "bad Content-Length "),
+			strings.Contains(cause, "invalid empty Content-Length "):
+			// net/http quotes the Content-Length value, which can hold any text the server sent.
+			urlErr.Err = errors.New("httpclient: the response's framing headers could not be parsed")
+		}
+	}
+
+	// net/http masks a password by writing the decoded username beside ":***@", so a username
+	// holding '/', '?' or '#' parses into a host and path that are part of the userinfo.
+	if strings.Contains(urlErr.URL, ":***@") {
+		urlErr.URL = "[unparsable URL redacted]"
+
+		return err
+	}
+
+	parsed, parseErr := url.Parse(urlErr.URL)
+	if parseErr != nil {
+		urlErr.URL = "[unparsable URL redacted]"
+
+		return err
+	}
+
+	urlErr.URL = redirectLocation(parsed)
+
+	return err
+}
+
+// newEngine returns an Engine over transport that follows redirects as policy decides.
+func newEngine(transport *http.Transport, policy RedirectPolicy) *Engine {
+	return &Engine{client: &http.Client{
+		Transport:     transport,
+		CheckRedirect: policy.CheckRedirect,
+	}}
+}
+
+// defaultDialer returns the dialer of defaultTransport: a 30 second connect timeout and keep-alive.
+func defaultDialer() *net.Dialer {
+	return &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+}
+
+// defaultTransport returns a net/http Transport with the settings of http.DefaultTransport. It is
+// built here rather than cloned from http.DefaultTransport, which any package can replace with a
+// RoundTripper of another type or settings.
+func defaultTransport() *http.Transport {
+	dialer := defaultDialer()
+
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+}
