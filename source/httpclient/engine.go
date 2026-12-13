@@ -37,8 +37,9 @@ import (
 // The redaction covers the error RoundTrip returns and nothing beyond it. An outer http.Client
 // with the Engine as its Transport wraps that error in a *url.Error of its own, which names the
 // URL the outer client was given, query included. An error a read of the response Body returns,
-// such as net/http's error for a malformed trailer, can quote a line of the response. A caller
-// who logs either error redacts it itself.
+// such as net/http's error for a malformed trailer, can quote a line of the response; the owning
+// terminals of Request redact it, and a caller reading the Body itself redacts it. A caller who
+// logs the *url.Error of an outer client redacts that itself.
 //
 // An Engine is safe for concurrent use.
 type Engine struct {

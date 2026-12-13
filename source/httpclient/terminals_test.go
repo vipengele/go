@@ -1,11 +1,13 @@
 package httpclient
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"reflect"
 	"strings"
@@ -879,6 +881,85 @@ func TestTerminalsLeaveTheRequestUnchanged(t *testing.T) {
 					t.Errorf("%s on status %d changed the Request: %+v, want %+v", term.name, status, *r, before)
 				}
 			}
+		}
+	}
+}
+
+// trailerServer serves a chunked 200 response whose trailer line is malformed and holds secret,
+// and returns its URL.
+func trailerServer(t *testing.T, secret string) string {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+
+			go func() {
+				defer func() { _ = conn.Close() }()
+
+				_, _ = bufio.NewReader(conn).ReadString('\n')
+				_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-T\r\nConnection: close\r\n\r\n"+
+					"5\r\nhello\r\n0\r\n"+"bad trailer "+secret+"\r\n\r\n")
+			}()
+		}
+	}()
+
+	return "http://" + ln.Addr().String() + "/x"
+}
+
+func TestOwningTerminalsRedactAMalformedTrailer(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SECRET-TRAILER-MARKER"
+
+	url := trailerServer(t, secret)
+
+	for _, term := range owningTerminals() {
+		t.Run(term.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, err := New(WithEngine(NewClientEngine(&http.Client{})))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+
+			err = term.run(c.Get(url))
+			if err == nil {
+				t.Fatal("error = nil, want a body read error")
+			}
+
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error %q carries the trailer line", err)
+			}
+		})
+	}
+}
+
+func TestBodyErrorRedactionKeepsMatchableErrors(t *testing.T) {
+	t.Parallel()
+
+	c := clientFor(t, reply(http.StatusOK, "0123456789"))
+
+	_, err := c.Get("https://api.example.com/x").MaxResponseBytes(4).Text(context.Background())
+
+	var tooLarge *ResponseTooLargeError
+	if !errors.As(err, &tooLarge) {
+		t.Errorf("Text error = %v, want a *ResponseTooLargeError", err)
+	}
+
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, io.ErrUnexpectedEOF} {
+		if got := redactBodyError(fmt.Errorf("wrapped: %w", cause)); !errors.Is(got, cause) {
+			t.Errorf("redactBodyError(%v) = %v, want it to match", cause, got)
 		}
 	}
 }

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // JSON sends the Request and decodes one JSON value from the response body into out, which
@@ -30,7 +32,7 @@ func (r *Request) JSON(ctx context.Context, out any) error {
 	defer closeQuietly(resp.Body)
 
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return fmt.Errorf("httpclient: decode the response body: %w", err)
+		return fmt.Errorf("httpclient: decode the response body: %w", redactBodyError(err))
 	}
 
 	return nil
@@ -47,7 +49,7 @@ func (r *Request) Text(ctx context.Context) (string, error) {
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("httpclient: read the response body: %w", err)
+		return "", fmt.Errorf("httpclient: read the response body: %w", redactBodyError(err))
 	}
 
 	return string(data), nil
@@ -64,7 +66,7 @@ func (r *Request) Do(ctx context.Context) error {
 	defer closeQuietly(resp.Body)
 
 	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-		return fmt.Errorf("httpclient: read the response body: %w", err)
+		return fmt.Errorf("httpclient: read the response body: %w", redactBodyError(err))
 	}
 
 	return nil
@@ -212,6 +214,28 @@ func (c *cappedBody) Read(p []byte) (int, error) {
 // Close closes the body.
 func (c *cappedBody) Close() error {
 	return c.body.Close()
+}
+
+// redactBodyError returns err, or a fixed error when err's text quotes a malformed MIME line.
+// net/http reports a malformed response trailer from the body read, after Engine.RoundTrip has
+// returned, in an error that quotes the line, which can hold any text the server sent. Context
+// errors, io.EOF, io.ErrUnexpectedEOF and a *ResponseTooLargeError are returned as they are.
+func redactBodyError(err error) error {
+	var tooLarge *ResponseTooLargeError
+
+	switch {
+	case err == nil,
+		errors.Is(err, context.Canceled),
+		errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, io.EOF),
+		errors.Is(err, io.ErrUnexpectedEOF),
+		errors.As(err, &tooLarge):
+		return err
+	case strings.Contains(err.Error(), "malformed MIME header"):
+		return errors.New("httpclient: the response carried a malformed trailer")
+	}
+
+	return err
 }
 
 // closeQuietly closes a response body whose close error has nothing left to report.

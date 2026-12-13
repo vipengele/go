@@ -65,9 +65,11 @@ go mod tidy
   causes that quote a Location header, a malformed response header line, the status line
   (`malformed HTTP response`/`status code`/`version`), a Content-Length (`bad Content-Length`,
   `invalid empty Content-Length`) or an HTTP/2 `:path` are replaced. The redaction covers only the
-  error `RoundTrip` returns: the `*url.Error` an outer `http.Client` wraps around it names the URL
-  the outer client was given, query included, and an error from reading the response `Body` (such
-  as net/http's trailer parse error) can quote a response line; a caller logging either redacts it
+  error `RoundTrip` returns, and the owning terminals (`Text`, `Do`, `JSON`) redact the error of
+  reading the body the same way (net/http's malformed trailer error, which quotes the line, becomes
+  a fixed error). The `*url.Error` an outer `http.Client` wraps around the `RoundTrip` error names
+  the URL the outer client was given, query included, and the body of `Response` is the caller's
+  to read, so its read error can quote a response line; a caller logging either redacts it
   itself. For a caller's own client, set `CheckRedirect` to the policy's method before
   `NewClientEngine`.
 - `Chain` places Filters by `Order`, the lower outermost (the `Order*` bands in `filter.go`). Two
