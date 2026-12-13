@@ -31,7 +31,8 @@ import (
 //	}
 //
 // An Engine refuses a request whose Host names another authority than its URL, since a forward
-// proxy addresses a plain HTTP request by Host; see RoundTrip.
+// proxy addresses a plain HTTP request by Host, and a request whose URL is opaque, whose request
+// target net/http writes from the opaque text rather than the URL's authority; see RoundTrip.
 //
 // An Engine meets the Transport obligations: it sends a clone of the request, because
 // http.Client.Do adds the cookie jar's cookies to the request it is given. On error, RoundTrip
@@ -53,7 +54,7 @@ type Engine struct {
 // http.DefaultTransport, negotiating HTTP/2 over TLS through ALPN and speaking HTTP/1.1 otherwise.
 // It follows redirects as policy decides, keeps no cookies and sets no timeout of its own; the
 // request's context bounds each request. It refuses a request whose Host differs from its URL's
-// authority, as RoundTrip describes.
+// authority and a request whose URL is opaque, as RoundTrip describes.
 //
 // Each call returns an Engine with a connection pool of its own, independent of
 // http.DefaultTransport.
@@ -89,9 +90,28 @@ func NewClientEngine(client *http.Client) *Engine {
 // port as a RedirectPolicy compares them, is refused with a *ConfigError for "Host" before
 // anything is sent. http.ProxyFromEnvironment addresses a plain HTTP request to its forward proxy
 // by Host, so such a Host could carry the request and its credentials to another origin. A Host
-// equal to the URL's authority, or empty, is sent.
+// equal to the URL's authority, or empty, is accepted, and the Engine sends it as the URL gives it:
+// the clone it sends has an empty Host, so the Host header is the URL's authority. net/http keeps a
+// Host that differs textually from the URL's host across a redirect to a Location without a scheme,
+// and looks up the cookie jar's cookies by Host, so a kept Host would address a redirect to another
+// authority by the original one and send it the original authority's cookies.
+//
+// A request whose URL is opaque (URL.Opaque set) is refused with a *ConfigError for "URL" before
+// anything is sent. net/http writes the request target from the opaque text, as scheme:Opaque when
+// it starts with "//", and leaves it as written when the request goes to a forward proxy, so the
+// target can name another authority than the URL's Host, which the Host check compares.
+//
+// RoundTrip closes the request body on every refusal, as on every other return.
 func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL != nil && req.URL.Opaque != "" {
+		closeRequestBody(req)
+
+		return nil, &ConfigError{Field: "URL", Reason: "is opaque"}
+	}
+
 	if req.URL != nil && !sameAuthority(req.URL, hostAuthority(req)) {
+		closeRequestBody(req)
+
 		return nil, &ConfigError{Field: "Host", Reason: "differs from the URL's authority"}
 	}
 
@@ -107,6 +127,9 @@ func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
 	// the first hop shares it: a RedirectPolicy refuses a redirect that replays a body declared
 	// with trailers, since net/http may still be writing the first hop from that map.
 	clone.Trailer = req.Trailer
+	// The Host check accepted req.Host only as the URL's own authority, so the URL gives an
+	// equivalent Host header, and net/http carries no Host of the caller's into a redirect.
+	clone.Host = ""
 
 	resp, err := e.client.Do(clone) // #nosec G704 -- sending the caller's request to the URL it names is the purpose of an Engine, the last Transport of every chain; the destination is the caller's to choose, and RedirectPolicy refuses a redirect to another host and strips credentials unless the caller allows it
 	if err != nil {
@@ -116,6 +139,15 @@ func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	return resp, nil
+}
+
+// closeRequestBody closes req's body when it has one. A Transport closes the request body on every
+// return, errors included, and a refusal before the client sends the request has no client to
+// close it.
+func closeRequestBody(req *http.Request) {
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
 }
 
 // CloseIdleConnections closes the idle connections of the Engine's client, through its

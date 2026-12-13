@@ -593,7 +593,7 @@ func TestEngineHTTP2PathErrorCarriesNoRequestQuery(t *testing.T) {
 	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 
 	req := newRequest(t.Context(), t, server.URL)
-	req.URL.Opaque = "invalid-target"
+	req.URL.Path = "invalid-target"
 	req.URL.RawQuery = "X-Amz-Signature=SECRETSIG"
 
 	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(req)
@@ -1214,7 +1214,7 @@ func (h hostRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	}, nil
 }
 
-func TestEngineSendsAHostEqualToTheURLAuthorityModuloTheDefaultPort(t *testing.T) {
+func TestEngineSendsAHostEqualToTheURLAuthorityModuloTheDefaultPortAsTheURLGivesIt(t *testing.T) {
 	t.Parallel()
 
 	for target, host := range map[string]string{
@@ -1238,9 +1238,195 @@ func TestEngineSendsAHostEqualToTheURLAuthorityModuloTheDefaultPort(t *testing.T
 
 			readAndClose(t, resp)
 
-			if got := <-recorder.hosts; got != host {
-				t.Errorf("transport received Host %q, want %q", got, host)
+			if got := <-recorder.hosts; got != "" {
+				t.Errorf("transport received Host %q, want it empty, so the URL gives the Host header", got)
 			}
 		})
+	}
+}
+
+func TestEngineClosesTheBodyOfARefusedRequest(t *testing.T) {
+	t.Parallel()
+
+	for name, refuse := range map[string]func(req *http.Request){
+		"Host":   func(req *http.Request) { req.Host = "other.example" },
+		"opaque": func(req *http.Request) { req.URL.Opaque = "//other.example/x" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			body := &countingBody{}
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://example.com/", body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			refuse(req)
+
+			if _, err := NewEngine(RedirectPolicy{}).RoundTrip(req); err == nil {
+				t.Fatal("RoundTrip accepted the request")
+			}
+
+			if got := body.closes.Load(); got != 1 {
+				t.Errorf("body closed %d times, want 1", got)
+			}
+		})
+	}
+}
+
+func TestEngineRefusesARequestWithoutABody(t *testing.T) {
+	t.Parallel()
+
+	req := newRequest(t.Context(), t, "http://example.com/")
+	req.Host = "other.example"
+	req.Body = nil
+
+	var refused *ConfigError
+	if _, err := NewEngine(RedirectPolicy{}).RoundTrip(req); !errors.As(err, &refused) {
+		t.Fatalf("err = %v, want a *ConfigError", err)
+	}
+}
+
+func TestEngineRefusesAnOpaqueURL(t *testing.T) {
+	t.Parallel()
+
+	var reached atomic.Bool
+
+	server := newServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reached.Store(true)
+	}))
+
+	serverURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := newRequest(t.Context(), t, server.URL+"/")
+	req.URL.Opaque = "//other.example/x"
+	req.Host = serverURL.Host
+
+	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+
+		t.Error("a response came back with the refusal")
+	}
+
+	var refused *ConfigError
+	if !errors.As(err, &refused) || refused.Field != "URL" {
+		t.Fatalf("err = %v, want a *ConfigError for URL", err)
+	}
+
+	if reached.Load() {
+		t.Error("the server received a request whose URL is opaque")
+	}
+}
+
+// hopRecorder is a RoundTripper that answers a request to from with a redirect to location and
+// records the Cookie header and the Host header of every other request it is given.
+type hopRecorder struct {
+	from     string
+	location string
+	cookies  chan string
+	hosts    chan string
+}
+
+func (h hopRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host == h.from {
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     http.Header{"Location": {h.location}},
+			Body:       http.NoBody,
+			Request:    req,
+		}, nil
+	}
+
+	host := req.Host
+	if host == "" {
+		host = req.URL.Host
+	}
+
+	h.cookies <- req.Header.Get("Cookie")
+	h.hosts <- host
+
+	return &http.Response{
+		StatusCode: http.StatusNoContent,
+		Body:       http.NoBody,
+		Request:    req,
+	}, nil
+}
+
+func TestEngineSendsNoJarCookieOfTheOriginalHostAcrossASchemeRelativeRedirect(t *testing.T) {
+	t.Parallel()
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	jar.SetCookies(&url.URL{Scheme: "https", Host: "a.example"}, []*http.Cookie{{Name: "session", Value: "secret"}})
+
+	recorder := hopRecorder{
+		from:     "a.example",
+		location: "//b.example/x",
+		cookies:  make(chan string, 1),
+		hosts:    make(chan string, 1),
+	}
+
+	engine := NewClientEngine(&http.Client{
+		Transport:     recorder,
+		Jar:           jar,
+		CheckRedirect: RedirectPolicy{AllowOtherHosts: true}.CheckRedirect,
+	})
+
+	req := newRequest(t.Context(), t, "https://a.example/")
+	req.Host = "a.example:443"
+
+	resp, err := engine.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAndClose(t, resp)
+
+	if got := <-recorder.cookies; got != "" {
+		t.Errorf("b.example received Cookie %q, want none", got)
+	}
+
+	if got := <-recorder.hosts; got != "b.example" {
+		t.Errorf("b.example received Host %q, want %q", got, "b.example")
+	}
+}
+
+func TestEngineSendsTheRedirectURLHostAcrossASchemeRelativeRedirect(t *testing.T) {
+	t.Parallel()
+
+	recorder := hopRecorder{
+		from:     "example.com",
+		location: "//example.com:8080/x",
+		cookies:  make(chan string, 1),
+		hosts:    make(chan string, 1),
+	}
+
+	engine := NewClientEngine(&http.Client{
+		Transport:     recorder,
+		CheckRedirect: RedirectPolicy{AllowOtherHosts: true}.CheckRedirect,
+	})
+
+	req := newRequest(t.Context(), t, "http://example.com/")
+	req.Host = "example.com:80"
+
+	resp, err := engine.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAndClose(t, resp)
+
+	<-recorder.cookies
+
+	if got := <-recorder.hosts; got != "example.com:8080" {
+		t.Errorf("the redirect was sent with Host %q, want %q", got, "example.com:8080")
 	}
 }

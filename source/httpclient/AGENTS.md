@@ -99,7 +99,14 @@ go mod tidy
 - `Engine.RoundTrip` refuses a request whose `req.Host` is set and differs from `req.URL`'s
   authority (hostname and effective port, compared as the redirect policy does) with a
   `*ConfigError` (`Field` `"Host"`) and a nil response, before sending: an Engine installed as
-  another `http.Client`'s Transport gets the caller's `req.Host`, which `send` never sees.
+  another `http.Client`'s Transport gets the caller's `req.Host`, which `send` never sees. It
+  refuses a request whose `req.URL.Opaque` is set with a `*ConfigError` (`Field` `"URL"`): net/http
+  writes the request target from the opaque text (`scheme:Opaque` for one starting with `//`) and
+  does not rebuild it for a forward proxy, so the target escapes the Host check. Every refusal closes
+  a non-nil `req.Body`, as the `RoundTripper` contract requires. An accepted Host is sent as the
+  URL gives it: the clone's `Host` is emptied, because net/http keeps a `Host` that differs
+  textually from `URL.Host` across a redirect to a Location without a scheme and looks up jar
+  cookies by `Host`, which would address that redirect, and its cookies, by the original authority.
 - No body method takes an `io.Reader`, which can be read once: `BodyJSON` and `BodyBytes` hold their
   bytes, and `Body(fn, ct)` calls `fn` to re-open the body for each replay.
 - A size cap of 0 selects the default (10 MiB response, 64 KiB error body) and a negative cap
