@@ -68,9 +68,9 @@ result as one **Health snapshot** over HTTP and through a `status` command.
   refuses a value that already carries one. The root `daemon` package takes from `cli/spec` only
   what the instance lock of
   `docs/adr/0023-a-daemons-single-instance-is-a-filelock-try-lock-with-a-holder-record.md` needs,
-  `spec.Identity` and `cli/spec/paths`, and `envelope.Write`: the handler and the `status` command
-  of `daemon/daemoncmd` both write the envelope with `envelope.Write` at the same schema. Tests on
-  both sides pin the same keys and bytes.
+  `spec.Identity` and `cli/spec/paths`. The envelope comes from `commons/envelope`: the handler and
+  the `status` command of `daemon/daemoncmd` both write it with `envelope.Write` at the same
+  schema. Tests on both sides pin the same keys and bytes.
 
 ## Considered options
 
