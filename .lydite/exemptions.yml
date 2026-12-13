@@ -36,8 +36,6 @@ exemptions:
       - source/filelock/go.sum
       - source/httpclient/go.mod
       - source/httpclient/go.sum
-      - source/httpserver/go.mod
-      - source/httpserver/go.sum
       - source/jsonschema/go.mod
       - source/jsonschema/go.sum
       - source/resilience/go.mod
