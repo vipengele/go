@@ -62,7 +62,7 @@ and a slow or oversize request must not hold it. `go.vipengele.org/daemon/httpse
   seconds idle, 64 KiB of headers and a 1 MiB body. A handler that streams longer than the write
   timeout raises it with `WithTimeouts` or sets a deadline per request with
   `http.ResponseController.SetWriteDeadline`.
-- **Errors.** Every rejection is the JSON envelope of `spec.WriteJSON` at schema 1, with a stable
+- **Errors.** Every rejection is the JSON envelope of `envelope.Write` at schema 1, with a stable
   `code`, so a client branches on the code and not on the message. `DecodeJSON` rejects a wrong
   media type, an unknown field, trailing data and an oversize body with a `*RequestError`.
 

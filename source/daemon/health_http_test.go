@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/envelope"
 )
 
 // healthFor returns a Health on a fixed clock holding a passing liveness check and a readiness
@@ -155,7 +155,7 @@ func TestHandlerStatusBodyIsEnvelope(t *testing.T) {
 	rec := serve(h, http.MethodGet, "/status")
 
 	var want bytes.Buffer
-	if err := spec.WriteJSON(&want, statusSchema, h.Snapshot(context.Background())); err != nil {
+	if err := envelope.Write(&want, statusSchema, h.Snapshot(context.Background())); err != nil {
 		t.Fatal(err)
 	}
 	if rec.Body.String() != want.String() {

@@ -4,8 +4,9 @@
 // A [Table] is built from its [Column] definitions with [New], filled with [Table.Add], and then
 // either rendered as text with [Table.Render] or handed to JSON output through [Table.Rows]. The
 // table writes no JSON and owns no schema: a command puts the rows under a key of its own payload
-// and writes that with [spec.WriteJSON] (docs/adr/0014-json-output-envelope.md). An empty table
-// renders its header line only; a "no results" hint is a message, and a command writes it to stderr
+// and writes that with [go.vipengele.org/commons/envelope.Write]
+// (docs/adr/0014-json-output-envelope.md). An empty table renders its header line only; a "no
+// results" hint is a message, and a command writes it to stderr
 // (docs/adr/0013-stdout-carries-data-stderr-carries-messages.md).
 //
 // # Alignment and colour

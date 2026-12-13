@@ -72,7 +72,7 @@
 // # Errors
 //
 // Error answers with a status and the JSON envelope
-// {"schema":1,"error":{"code":"...","message":"..."}}, written by spec.WriteJSON, with
+// {"schema":1,"error":{"code":"...","message":"..."}}, written by envelope.Write, with
 // "Cache-Control: no-store" and "X-Content-Type-Options: nosniff". The middleware use the codes
 // internal_error (500), unauthorized (401), misdirected_request (421) and forbidden_origin (403).
 //

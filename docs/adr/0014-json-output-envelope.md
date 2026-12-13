@@ -1,6 +1,6 @@
-# JSON output is a flat object led by `schema`, written by `spec.WriteJSON`
+# JSON output is a flat object led by `schema`, written by `envelope.Write`
 
-Status: amends ADR-0007 and ADR-0009.
+Status: amends ADR-0007 and ADR-0009. The writer lives in `go.vipengele.org/commons/envelope`.
 
 A command that writes JSON is read by a program, so the shape it writes is a contract that has to
 change visibly. Every JSON **Data** a command writes (ADR-0013) is one **Envelope**: a JSON object
@@ -15,7 +15,7 @@ The `version --json` contract of ADR-0007 is the first of them.
 - **`schema`, not `version`.** `version` is already a key of `version --json`'s payload, and a
   second meaning for the same word in the same object is a reader's trap. The version of the shape
   is `schema`.
-- **Written by a function.** `spec.WriteJSON(w, schema, v)` marshals `v`, which must be a JSON object
+- **Written by a function.** `envelope.Write(w, schema, v)` marshals `v`, which must be a JSON object
   without a `schema` key, and writes it indented by two spaces, `schema` first, with a trailing
   newline. It returns an error, and writes nothing, for a value that is not an object, a `schema`
   below 1, or a value that already carries a `schema` key. A command passes `inv.Env.Stdout` as `w`

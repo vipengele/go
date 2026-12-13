@@ -11,6 +11,7 @@ import (
 	"go.vipengele.org/cli/core/buildinfo"
 	"go.vipengele.org/cli/core/command/version"
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/envelope"
 )
 
 func root(info buildinfo.Info) *spec.Command {
@@ -32,8 +33,8 @@ func run(t *testing.T, info buildinfo.Info, args ...string) (stdout string, code
 func versionJSON(t *testing.T, info buildinfo.Info) string {
 	t.Helper()
 	var out bytes.Buffer
-	if err := spec.WriteJSON(&out, 1, info); err != nil {
-		t.Fatalf("spec.WriteJSON: %v", err)
+	if err := envelope.Write(&out, 1, info); err != nil {
+		t.Fatalf("envelope.Write: %v", err)
 	}
 	return out.String()
 }

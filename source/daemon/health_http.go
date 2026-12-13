@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/envelope"
 )
 
 // statusSchema is the schema version of the /status envelope.
@@ -70,7 +70,7 @@ func (h *Health) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		code, text = route(snap)
 		contentType = "text/plain; charset=utf-8"
 		body.WriteString(text)
-	} else if err := spec.WriteJSON(&body, statusSchema, snap); err != nil {
+	} else if err := envelope.Write(&body, statusSchema, snap); err != nil {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}

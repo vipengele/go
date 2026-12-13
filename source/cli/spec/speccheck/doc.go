@@ -1,5 +1,5 @@
 // Package speccheck pins the JSON keys of a type in a golden file, so that a test fails when the
-// shape a command writes with [go.vipengele.org/cli/spec.WriteJSON] changes. Adding a key is a
+// shape a command writes with [go.vipengele.org/commons/envelope.Write] changes. Adding a key is a
 // compatible change and shows up as a one-line addition to the golden file; renaming, removing or
 // retyping a key is not, and must increment the object's "schema" (ADR-0007). A test that pins the
 // keys makes every such change visible in review instead of reaching a reader first.

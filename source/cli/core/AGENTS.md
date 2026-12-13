@@ -125,7 +125,7 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   only when pflag reports it `Changed`.
 - `buildinfo` — `Read()` returns an `Info` (version, commit, date, Go version, OS, arch). `Info.IsDev`
   delegates to `cli/spec/version`. `Info.String()` is the one-line text form; `Info.MarshalJSON()` is the
-  JSON object without `schema`; `command/version` writes it with `spec.WriteJSON(inv.Env.Stdout, 1, info)`,
+  JSON object without `schema`; `command/version` writes it with `envelope.Write(inv.Env.Stdout, 1, info)`,
   which adds `schema` first and indents. The keys are pinned by
   `buildinfo/testdata/version-json.golden` (`speccheck.AssertJSONKeys`, `SPECCHECK_UPDATE=1`
   rewrites it). Adding a key keeps `schema`; renaming, removing or retyping a key increments it.

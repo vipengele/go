@@ -1,4 +1,4 @@
-package spec_test
+package envelope_test
 
 import (
 	"bytes"
@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/envelope"
 )
 
 // ordered marshals its fields in declaration order, which is not alphabetical.
@@ -18,11 +18,11 @@ type ordered struct {
 	Charlie any    `json:"charlie"`
 }
 
-func TestWriteJSONWritesSchemaFirstThenKeysInOrder(t *testing.T) {
+func TestWriteWritesSchemaFirstThenKeysInOrder(t *testing.T) {
 	var buf bytes.Buffer
 	v := ordered{Zulu: "z", Alpha: 1, Mike: true, Charlie: nil}
-	if err := spec.WriteJSON(&buf, 3, v); err != nil {
-		t.Fatalf("WriteJSON() = %v, want nil", err)
+	if err := envelope.Write(&buf, 3, v); err != nil {
+		t.Fatalf("Write() = %v, want nil", err)
 	}
 	want := "{\n" +
 		"  \"schema\": 3,\n" +
@@ -32,33 +32,33 @@ func TestWriteJSONWritesSchemaFirstThenKeysInOrder(t *testing.T) {
 		"  \"charlie\": null\n" +
 		"}\n"
 	if got := buf.String(); got != want {
-		t.Errorf("WriteJSON() wrote\n%s\nwant\n%s", got, want)
+		t.Errorf("Write() wrote\n%s\nwant\n%s", got, want)
 	}
 }
 
-func TestWriteJSONEndsWithOneNewline(t *testing.T) {
+func TestWriteEndsWithOneNewline(t *testing.T) {
 	var buf bytes.Buffer
-	if err := spec.WriteJSON(&buf, 1, ordered{}); err != nil {
-		t.Fatalf("WriteJSON() = %v, want nil", err)
+	if err := envelope.Write(&buf, 1, ordered{}); err != nil {
+		t.Fatalf("Write() = %v, want nil", err)
 	}
 	got := buf.String()
 	if !strings.HasSuffix(got, "}\n") || strings.HasSuffix(got, "\n\n") {
-		t.Errorf("WriteJSON() wrote %q, want it to end with exactly one newline after the object", got)
+		t.Errorf("Write() wrote %q, want it to end with exactly one newline after the object", got)
 	}
 }
 
-func TestWriteJSONEmptyObjectHoldsOnlySchema(t *testing.T) {
+func TestWriteEmptyObjectHoldsOnlySchema(t *testing.T) {
 	var buf bytes.Buffer
-	if err := spec.WriteJSON(&buf, 1, struct{}{}); err != nil {
-		t.Fatalf("WriteJSON() = %v, want nil", err)
+	if err := envelope.Write(&buf, 1, struct{}{}); err != nil {
+		t.Fatalf("Write() = %v, want nil", err)
 	}
 	want := "{\n  \"schema\": 1\n}\n"
 	if got := buf.String(); got != want {
-		t.Errorf("WriteJSON() wrote %q, want %q", got, want)
+		t.Errorf("Write() wrote %q, want %q", got, want)
 	}
 }
 
-func TestWriteJSONIndentsNestedValues(t *testing.T) {
+func TestWriteIndentsNestedValues(t *testing.T) {
 	var buf bytes.Buffer
 	v := ordered{
 		Zulu: "z",
@@ -67,8 +67,8 @@ func TestWriteJSONIndentsNestedValues(t *testing.T) {
 			Inner map[string]int `json:"inner"`
 		}{List: []int{1, 2}, Inner: map[string]int{"k": 7}},
 	}
-	if err := spec.WriteJSON(&buf, 2, v); err != nil {
-		t.Fatalf("WriteJSON() = %v, want nil", err)
+	if err := envelope.Write(&buf, 2, v); err != nil {
+		t.Fatalf("Write() = %v, want nil", err)
 	}
 	want := "{\n" +
 		"  \"schema\": 2,\n" +
@@ -86,7 +86,7 @@ func TestWriteJSONIndentsNestedValues(t *testing.T) {
 		"  }\n" +
 		"}\n"
 	if got := buf.String(); got != want {
-		t.Errorf("WriteJSON() wrote\n%s\nwant\n%s", got, want)
+		t.Errorf("Write() wrote\n%s\nwant\n%s", got, want)
 	}
 
 	var decoded struct {
@@ -104,7 +104,7 @@ func TestWriteJSONIndentsNestedValues(t *testing.T) {
 	}
 }
 
-func TestWriteJSONRejectsInvalidInput(t *testing.T) {
+func TestWriteRejectsInvalidInput(t *testing.T) {
 	tests := []struct {
 		name   string
 		schema int
@@ -123,34 +123,55 @@ func TestWriteJSONRejectsInvalidInput(t *testing.T) {
 		{"value has schema", 1, struct {
 			Schema int `json:"schema"`
 		}{Schema: 1}, `"schema" key`},
-		{"value has escaped schema", 1, json.RawMessage(`{"a":1,"schema":2}`), `"schema" key`},
+		{"value has literal schema in raw JSON", 1, json.RawMessage(`{"a":1,"schema":2}`), `"schema" key`},
+		{"value has escaped schema", 1, json.RawMessage(`{"a":1,"\u0073chema":2}`), `"schema" key`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			err := spec.WriteJSON(&buf, tc.schema, tc.v)
+			err := envelope.Write(&buf, tc.schema, tc.v)
 			if err == nil {
-				t.Fatalf("WriteJSON() = nil, want an error containing %q", tc.want)
+				t.Fatalf("Write() = nil, want an error containing %q", tc.want)
 			}
 			if !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("WriteJSON() = %q, want it to contain %q", err, tc.want)
+				t.Errorf("Write() = %q, want it to contain %q", err, tc.want)
+			}
+			if !strings.HasPrefix(err.Error(), "envelope: ") {
+				t.Errorf("Write() = %q, want it to start with %q", err, "envelope: ")
 			}
 			if buf.Len() != 0 {
-				t.Errorf("WriteJSON() wrote %q on error, want nothing", buf.String())
+				t.Errorf("Write() wrote %q on error, want nothing", buf.String())
 			}
 		})
 	}
 }
 
-func TestWriteJSONWrapsMarshalError(t *testing.T) {
+func TestWriteWrapsMarshalError(t *testing.T) {
 	var buf bytes.Buffer
-	err := spec.WriteJSON(&buf, 1, map[string]any{"f": func() {}})
+	err := envelope.Write(&buf, 1, map[string]any{"f": func() {}})
 	var unsupported *json.UnsupportedTypeError
 	if !errors.As(err, &unsupported) {
-		t.Fatalf("WriteJSON() = %v, want it to wrap a *json.UnsupportedTypeError", err)
+		t.Fatalf("Write() = %v, want it to wrap a *json.UnsupportedTypeError", err)
 	}
 	if buf.Len() != 0 {
-		t.Errorf("WriteJSON() wrote %q on error, want nothing", buf.String())
+		t.Errorf("Write() wrote %q on error, want nothing", buf.String())
+	}
+}
+
+func TestWriteRejectsValueNestedPastDecoderLimit(t *testing.T) {
+	// json.Marshal accepts this depth, but encoding/json's scanner refuses to read it back,
+	// so the value cannot be checked for a "schema" key.
+	var nested any = []any{}
+	for range 9_999 {
+		nested = []any{nested}
+	}
+	var buf bytes.Buffer
+	err := envelope.Write(&buf, 1, map[string]any{"deep": nested})
+	if err == nil {
+		t.Fatal("Write() = nil, want an error for a value nested past the depth limit")
+	}
+	if buf.Len() != 0 {
+		t.Errorf("Write() wrote %d bytes on error, want nothing", buf.Len())
 	}
 }
 
@@ -165,14 +186,14 @@ func (w *countingFailWriter) Write([]byte) (int, error) {
 	return 0, w.err
 }
 
-func TestWriteJSONReturnsWriteError(t *testing.T) {
+func TestWriteReturnsWriteError(t *testing.T) {
 	want := errors.New("write failed")
 	w := &countingFailWriter{err: want}
-	err := spec.WriteJSON(w, 1, ordered{})
+	err := envelope.Write(w, 1, ordered{})
 	if !errors.Is(err, want) {
-		t.Errorf("WriteJSON() = %v, want it to wrap %v", err, want)
+		t.Errorf("Write() = %v, want it to wrap %v", err, want)
 	}
 	if w.calls != 1 {
-		t.Errorf("WriteJSON() called Write %d times, want 1", w.calls)
+		t.Errorf("Write() called Write %d times, want 1", w.calls)
 	}
 }

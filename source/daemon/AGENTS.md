@@ -49,7 +49,7 @@ golangci-lint run
   `unknown` with an error when stuck) and is not run for the probes
   (`docs/adr/0036-daemon-update-status-is-reported-outside-the-check-model.md`).
 - `health_http.go` — `(*Health).Handler`, serving `/livez`, `/readyz` and `/status`;
-  the `/status` body is written by `spec.WriteJSON` at schema 1. `/status` alone calls the
+  the `/status` body is written by `envelope.Write` at schema 1. `/status` alone calls the
   `UpdateReporter`; `/livez` and `/readyz` never do.
 - `func.go` — `Func`, the Runner adapter for a function run in its own goroutine, and `WithOrder`
   (`OrderOption`, shared with the HTTP Runner).
@@ -111,7 +111,7 @@ golangci-lint run
   (`ErrBlankCheckName`, `ErrDuplicateCheck`, `ErrNilCheck`, `ErrUnknownKind`, `ErrCheckTimeout`);
   `ErrNilFunc` is in `func.go`, `ErrNilServer`, `ErrNilListener` and `ErrNoCertificate` in `http.go`.
 - `daemoncmd/` — `NewStatus`, the `status` command: an HTTP client of `/status` that prints the
-  snapshot as tables through `cli/spec/table`, or as the same JSON through `spec.WriteJSON` when
+  snapshot as tables through `cli/spec/table`, or as the same JSON through `envelope.Write` when
   the App's output is JSON, and returns `spec.Reported(ErrNotOK)` when the daemon is not ok.
   `testdata/status.keys` pins its JSON keys; with an update in the snapshot it adds a table of the
   update's state and error. `update_status.go` holds `NewUpdateStatus`, the flat `update-status`
@@ -178,7 +178,7 @@ golangci-lint run
     `LimitBody`.
   - `auth.go` — `Authenticator`, `BearerToken` and `RequireAuth`, which skips the canonical
     unauthenticated paths.
-  - `errors.go` — `Error`, the JSON error envelope written by `spec.WriteJSON`.
+  - `errors.go` — `Error`, the JSON error envelope written by `envelope.Write`.
   - `decode.go` — `DecodeJSON` and `*RequestError`.
 
 ## The seams
@@ -404,7 +404,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 
 - The root `daemon` package is not stdlib-only: it requires `go.vipengele.org/filelock` and
   `go.vipengele.org/cli/spec` (for `spec.Identity` and `cli/spec/paths`) and
-  `go.vipengele.org/commons` (for `commons/clock`, the clock seam), which brings in `golang.org/x/sys`
+  `go.vipengele.org/commons` (for `commons/clock`, the clock seam, and `commons/envelope`), which brings in `golang.org/x/sys`
   indirectly. Only `daemoncmd` imports any other `cli/spec` package. `go.vipengele.org/update` is
   required, at its release with no `replace`, for `selfupdate` alone.
 - The grace period's context is made from `context.Background()`, never from the cancelled run context.
@@ -417,19 +417,19 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   platform; they are compared byte for byte or parsed line by line, so a CRLF checkout fails them.
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
-  `daemon`, `daemon/service`, `daemon/httpserver` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock` and
-  `commons/clock`; in the root package's tests also `commons/clock/clocktest` (rule
+  `daemon`, `daemon/service`, `daemon/httpserver` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`,
+  `commons/clock` and `commons/envelope`; in the root package's tests also `commons/clock/clocktest` (rule
   `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
 - `selfupdate/` has its own depguard rule: the same list plus `go.vipengele.org/cli/spec/version`,
   `go.vipengele.org/cli/state`, which its file store writes through, and `go.vipengele.org/update`,
-  which `Apply` and the Runner install through; `go.vipengele.org/commons/clock`; its tests also import
+  which `Apply` and the Runner install through; `go.vipengele.org/commons/clock` and `go.vipengele.org/commons/envelope`; its tests also import
   `go.vipengele.org/daemon/daemontest`, `go.vipengele.org/update/updatetest` and
   `go.vipengele.org/commons/clock/clocktest`. It imports the root
   `daemon` for `Runner` (ADR-0028); the root rule allows neither `selfupdate` nor
   `update`, so the root `daemon` never imports them. Its tests are internal (`package selfupdate`);
   the runner and cycle tests use `clocktest.Manual`, the others hand-written Runners.
 - `daemoncmd/` has its own depguard rule: the module's own `daemon`, `daemon/service` and
-  `daemon/selfupdate`, `cli/spec`, `cli/spec/table`, `update`, `update/updatecmd` and `commons/clock`; its tests
+  `daemon/selfupdate`, `cli/spec`, `cli/spec/table`, `update`, `update/updatecmd`, `commons/clock` and `commons/envelope`; its tests
   also import `daemoncmd` itself, `daemontest`, `cli/spec/speccheck`, `update/updatetest` and
   `commons/clock/clocktest`.
 - A consumer protects the backup of a pending update on Windows only by building one
@@ -444,11 +444,12 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 - The instance lock is released only after every Runner has stopped or been abandoned at the end
   of the grace period, never between two Stops.
 - The `/status` body and the `status` command's JSON are byte-identical: both are written by
-  `spec.WriteJSON` with the same schema, which `TestStatusJSONIsTheHandlerBody` in
+  `envelope.Write` with the same schema, which `TestStatusJSONIsTheHandlerBody` in
   `daemoncmd/status_test.go` pins.
-- `httpserver` imports the standard library and `go.vipengele.org/cli/spec` (for `spec.WriteJSON`)
-  only, and its middleware order is fixed (ADR-0026): a new middleware gets a position in the chain
-  in `New`, documented under `# Middleware order` in its `doc.go`, never an option that reorders.
+- `httpserver` imports the standard library and `go.vipengele.org/commons/envelope`
+  (for `envelope.Write`) only, and its middleware order is fixed (ADR-0026): a new middleware
+  gets a position in the chain in `New`, documented under `# Middleware order` in its `doc.go`,
+  never an option that reorders.
 - A new `Run` outcome is documented in the `Errors` section of `doc.go` and tested in
   `supervisor_test.go`, or, for the instance lock, `supervisor_instance_test.go`, and, for reload,
   `reload_test.go` (the real SIGHUP in `reload_signal_test.go`). Log records are tested in

@@ -12,6 +12,7 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/speccheck"
 	"go.vipengele.org/cli/spec/table"
+	"go.vipengele.org/commons/envelope"
 )
 
 // stripSGR removes every ESC[...m sequence from s.
@@ -418,8 +419,8 @@ func TestRowKeys(t *testing.T) {
 	payload := struct {
 		Items []table.Row `json:"items"`
 	}{Items: tbl.Rows()}
-	if err := spec.WriteJSON(&out, 1, payload); err != nil {
-		t.Fatalf("spec.WriteJSON() error = %v", err)
+	if err := envelope.Write(&out, 1, payload); err != nil {
+		t.Fatalf("envelope.Write() error = %v", err)
 	}
 	var got map[string]any
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {

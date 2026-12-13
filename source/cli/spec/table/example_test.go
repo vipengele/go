@@ -6,6 +6,7 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/table"
+	"go.vipengele.org/commons/envelope"
 )
 
 func ExampleTable() {
@@ -39,7 +40,7 @@ func ExampleTable_Rows() {
 	payload := struct {
 		Items []table.Row `json:"items"`
 	}{Items: tbl.Rows()}
-	if err := spec.WriteJSON(os.Stdout, 1, payload); err != nil {
+	if err := envelope.Write(os.Stdout, 1, payload); err != nil {
 		fmt.Println(err)
 	}
 	// Output:

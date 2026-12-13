@@ -61,16 +61,16 @@ result as one **Health snapshot** over HTTP and through a `status` command.
   - `update`: an object, omitted without a reporter, that never affects `status`, `live` or `ready`.
 
   The body is the envelope `{"schema":1,...}`: a flat object with `schema` first, indented by two
-  spaces and ending in a newline, the layout `spec.WriteJSON` produces. The handler's `/status`
+  spaces and ending in a newline, the layout `envelope.Write` produces. The handler's `/status`
   body and the output of the `status` command under `--json` are byte-identical. A key renamed,
   removed or retyped increments `schema`; an added key does not.
-- **Boundary.** `Snapshot` and `CheckResult` have no `schema` field, because `spec.WriteJSON`
+- **Boundary.** `Snapshot` and `CheckResult` have no `schema` field, because `envelope.Write`
   refuses a value that already carries one. The root `daemon` package takes from `cli/spec` only
   what the instance lock of
   `docs/adr/0023-a-daemons-single-instance-is-a-filelock-try-lock-with-a-holder-record.md` needs,
-  `spec.Identity` and `cli/spec/paths`, and `spec.WriteJSON`: the handler and the `status` command
-  of `daemon/daemoncmd` both write the envelope with `spec.WriteJSON` at the same schema. Tests on
-  both sides pin the same keys and bytes.
+  `spec.Identity` and `cli/spec/paths`. The envelope comes from `commons/envelope`: the handler and
+  the `status` command of `daemon/daemoncmd` both write it with `envelope.Write` at the same
+  schema. Tests on both sides pin the same keys and bytes.
 
 ## Considered options
 
@@ -95,12 +95,12 @@ result as one **Health snapshot** over HTTP and through a `status` command.
   readiness, and cannot report live but unready: while starting, while stopping and after an
   isolated panic. Two checks, one per kind, keep the two answers apart.
 - **A `schema` field inside `Snapshot`.** The type would then be marshalled alone as a
-  different shape from the one on the wire, and `spec.WriteJSON` rejects a value that carries
+  different shape from the one on the wire, and `envelope.Write` rejects a value that carries
   `schema`. The envelope is added at the write.
 - **Downstream dependencies in liveness.** A failed dependency would restart every daemon that
   uses it, which turns one outage into a restart loop. Liveness holds only what the process knows
   of itself.
-- **A local envelope writer in the root package.** It would duplicate `spec.WriteJSON`, and the
+- **A local envelope writer in the root package.** It would duplicate `envelope.Write`, and the
   two could drift apart while the handler's body and the command's output are meant to be
   byte-identical. The root package already imports `cli/spec` for the instance lock.
 
