@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"go.vipengele.org/httpclient"
@@ -146,9 +147,16 @@ func TestEngineFollowsARedirectToAnotherHostWhenAllowed(t *testing.T) {
 func TestEngineStopsAfterMaxRedirects(t *testing.T) {
 	t.Parallel()
 
-	var server *httptest.Server
+	var (
+		server  *httptest.Server
+		handled atomic.Int64
+	)
 
-	server = newRedirectingServer(t, func(*http.Request) string { return server.URL + "/" })
+	server = newRedirectingServer(t, func(*http.Request) string {
+		handled.Add(1)
+
+		return server.URL + "/"
+	})
 
 	resp, err := get(t, httpclient.NewEngine(httpclient.RedirectPolicy{MaxRedirects: 3}), server.URL+"/")
 	if resp != nil {
@@ -159,6 +167,47 @@ func TestEngineStopsAfterMaxRedirects(t *testing.T) {
 
 	if err == nil || !strings.Contains(err.Error(), "stopped after 3 redirects") {
 		t.Errorf("err = %v, want the redirect limit of 3", err)
+	}
+
+	// The original request and the 3 redirects followed reach the server; the fourth redirect is
+	// refused before it is sent.
+	if got := handled.Load(); got != 4 {
+		t.Errorf("server handled %d requests, want 4", got)
+	}
+}
+
+func TestEngineFollowsExactlyMaxRedirects(t *testing.T) {
+	t.Parallel()
+
+	var handled atomic.Int64
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handled.Add(1)
+
+		switch r.URL.Path {
+		case "/0":
+			http.Redirect(w, r, "/1", http.StatusFound)
+		case "/1":
+			http.Redirect(w, r, "/2", http.StatusFound)
+		case "/2":
+			http.Redirect(w, r, "/3", http.StatusFound)
+		default:
+			_, _ = io.WriteString(w, "end of chain")
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	resp, err := get(t, httpclient.NewEngine(httpclient.RedirectPolicy{MaxRedirects: 3}), server.URL+"/0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if body := readBody(t, resp); body != "end of chain" {
+		t.Errorf("body = %q, want %q", body, "end of chain")
+	}
+
+	if got := handled.Load(); got != 4 {
+		t.Errorf("server handled %d requests, want 4", got)
 	}
 }
 
@@ -174,9 +223,15 @@ func TestRedirectPolicyCheckRedirect(t *testing.T) {
 		return req
 	}
 
-	tenHops := make([]*http.Request, 10)
-	for i := range tenHops {
-		tenHops[i] = request("http://example.com/")
+	// hops returns via for a request that has followed n-1 redirects: the original request and
+	// each redirect after it.
+	hops := func(n int) []*http.Request {
+		via := make([]*http.Request, n)
+		for i := range via {
+			via[i] = request("http://example.com/")
+		}
+
+		return via
 	}
 
 	tests := []struct {
@@ -226,11 +281,48 @@ func TestRedirectPolicyCheckRedirect(t *testing.T) {
 			wantErr:    true,
 		},
 		{
-			name:       "https to http compared with the original request",
+			name:       "https to http after an https hop",
 			req:        request("http://example.com/next"),
 			via:        []*http.Request{request("HTTPS://example.com/"), request("https://example.com/a")},
 			wantScheme: true,
 			wantErr:    true,
+		},
+		{
+			name:       "http to https to http on the same host",
+			req:        request("http://example.com/b"),
+			via:        []*http.Request{request("http://example.com/"), request("https://example.com/a")},
+			wantScheme: true,
+			wantErr:    true,
+		},
+		{
+			name:   "http to https to http with the downgrade allowed",
+			policy: httpclient.RedirectPolicy{AllowInsecureDowngrade: true},
+			req:    request("http://example.com/b"),
+			via:    []*http.Request{request("http://example.com/"), request("https://example.com/a")},
+		},
+		{
+			name: "http after a downgraded hop",
+			req:  request("http://example.com/b"),
+			via:  []*http.Request{request("https://example.com/"), request("http://example.com/a")},
+		},
+		{
+			name: "ASCII hosts in another case",
+			req:  request("http://Example.COM/next"),
+			via:  []*http.Request{request("http://eXAMPLE.com/")},
+		},
+		{
+			name:        "sigma and final sigma are other hosts",
+			req:         request("http://x\u03c2.example/"),
+			via:         []*http.Request{request("http://x\u03c3.example/")},
+			wantRefusal: true,
+			wantErr:     true,
+		},
+		{
+			name:        "Kelvin sign and k are other hosts",
+			req:         request("http://\u212aey.example/"),
+			via:         []*http.Request{request("http://key.example/")},
+			wantRefusal: true,
+			wantErr:     true,
 		},
 		{
 			name:       "https to http with other hosts allowed",
@@ -260,16 +352,34 @@ func TestRedirectPolicyCheckRedirect(t *testing.T) {
 			via:  []*http.Request{request("https://example.com/")},
 		},
 		{
-			name:    "default limit reached",
+			name: "tenth redirect under the default limit",
+			req:  request("http://example.com/"),
+			via:  hops(10),
+		},
+		{
+			name:    "eleventh redirect under the default limit",
 			req:     request("http://example.com/"),
-			via:     tenHops,
+			via:     hops(11),
 			wantErr: true,
 		},
 		{
-			name:   "limit raised",
+			name:   "eleventh redirect under a limit of 11",
 			policy: httpclient.RedirectPolicy{MaxRedirects: 11},
 			req:    request("http://example.com/"),
-			via:    tenHops,
+			via:    hops(11),
+		},
+		{
+			name:   "first redirect under a limit of 1",
+			policy: httpclient.RedirectPolicy{MaxRedirects: 1},
+			req:    request("http://example.com/"),
+			via:    hops(1),
+		},
+		{
+			name:    "second redirect under a limit of 1",
+			policy:  httpclient.RedirectPolicy{MaxRedirects: 1},
+			req:     request("http://example.com/"),
+			via:     hops(2),
+			wantErr: true,
 		},
 	}
 
@@ -293,6 +403,182 @@ func TestRedirectPolicyCheckRedirect(t *testing.T) {
 				t.Errorf("err = %v, want a *RedirectSchemeError %t", err, tt.wantScheme)
 			}
 		})
+	}
+}
+
+func TestRedirectSchemeErrorNamesTheSchemeOfThePreviousHop(t *testing.T) {
+	t.Parallel()
+
+	request := func(target string) *http.Request {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return req
+	}
+
+	via := []*http.Request{request("http://example.com/"), request("https://example.com/a")}
+
+	err := httpclient.RedirectPolicy{}.CheckRedirect(request("http://example.com/b"), via)
+
+	var refused *httpclient.RedirectSchemeError
+	if !errors.As(err, &refused) {
+		t.Fatalf("err = %v, want a *RedirectSchemeError", err)
+	}
+
+	if refused.From != "https" || refused.To != "http" {
+		t.Errorf("refusal = %+v, want from https to http", refused)
+	}
+}
+
+func TestRedirectPolicyStripsCredentialsAcrossAnAuthority(t *testing.T) {
+	t.Parallel()
+
+	request := func(target string) *http.Request {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		req.Header.Set("Authorization", "Bearer secret-token")
+		req.Header.Set("Www-Authenticate", "Basic")
+		req.Header.Set("Cookie", "session=secret")
+		req.Header.Set("Cookie2", "legacy=secret")
+		req.Header.Set("Referer", "https://example.com/")
+		req.Header.Set("X-Api-Key", "forwarded")
+
+		return req
+	}
+
+	credentials := []string{"Authorization", "Www-Authenticate", "Cookie", "Cookie2", "Referer"}
+
+	tests := []struct {
+		name      string
+		policy    httpclient.RedirectPolicy
+		original  string
+		target    string
+		wantStrip bool
+	}{
+		{
+			name:      "parent domain to subdomain",
+			policy:    httpclient.RedirectPolicy{AllowOtherHosts: true},
+			original:  "https://example.com/",
+			target:    "https://api.example.com/next",
+			wantStrip: true,
+		},
+		{
+			name:      "same hostname on another port",
+			original:  "http://example.com/",
+			target:    "http://example.com:8080/next",
+			wantStrip: true,
+		},
+		{
+			name:      "http to https on the default ports",
+			original:  "http://example.com/",
+			target:    "https://example.com/next",
+			wantStrip: true,
+		},
+		{
+			name:     "identical authority",
+			original: "https://example.com/",
+			target:   "https://example.com/next",
+		},
+		{
+			name:     "identical authority with the default port and another case",
+			original: "https://example.com/",
+			target:   "HTTPS://EXAMPLE.com:443/next",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := request(tt.target)
+
+			if err := tt.policy.CheckRedirect(req, []*http.Request{request(tt.original)}); err != nil {
+				t.Fatalf("err = %v, want the redirect followed", err)
+			}
+
+			for _, name := range credentials {
+				if got := req.Header.Get(name); (got == "") != tt.wantStrip {
+					t.Errorf("%s = %q, want stripped %t", name, got, tt.wantStrip)
+				}
+			}
+
+			if got := req.Header.Get("X-Api-Key"); got != "forwarded" {
+				t.Errorf("X-Api-Key = %q, want it forwarded", got)
+			}
+		})
+	}
+}
+
+func TestRedirectPolicyKeepsCredentialsOnARefusedRedirect(t *testing.T) {
+	t.Parallel()
+
+	original, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.org/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Header.Set("Authorization", "Bearer secret-token")
+
+	if err := (httpclient.RedirectPolicy{}).CheckRedirect(req, []*http.Request{original}); err == nil {
+		t.Fatal("the redirect to another host was allowed")
+	}
+
+	if got := req.Header.Get("Authorization"); got == "" {
+		t.Error("a refused redirect had its headers changed")
+	}
+}
+
+func TestEngineDropsAuthorizationOnARedirectToAnotherPort(t *testing.T) {
+	t.Parallel()
+
+	var (
+		reached       atomic.Bool
+		authorization atomic.Value
+	)
+
+	authorization.Store("")
+
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		reached.Store(true)
+		authorization.Store(r.Header.Get("Authorization"))
+	}))
+	t.Cleanup(other.Close)
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/landing", http.StatusFound)
+	}))
+	t.Cleanup(origin.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin.URL+"/start", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Header.Set("Authorization", "Bearer secret-token")
+
+	resp, err := httpclient.NewEngine(httpclient.RedirectPolicy{}).RoundTrip(req)
+	if err != nil {
+		t.Fatalf("err = %v, want the redirect to the same hostname followed", err)
+	}
+
+	_ = readBody(t, resp)
+
+	if !reached.Load() {
+		t.Fatal("the redirect did not reach the server on the other port")
+	}
+
+	if got, _ := authorization.Load().(string); got != "" {
+		t.Errorf("server on the other port received Authorization %q", got)
 	}
 }
 

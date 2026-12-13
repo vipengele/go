@@ -27,10 +27,15 @@ go mod tidy
 - `Engine` sends `req.Clone(...)` through an `*http.Client`, so the client's `CheckRedirect`, `Jar`
   and `Timeout` apply beneath every Filter. `NewEngine` builds its own `http.Transport` with
   `http.DefaultTransport`'s settings rather than cloning the global, which any package can replace.
-- `RedirectPolicy` compares each redirect with the original request, not the previous hop, and
-  refuses an https to non-https redirect unless `AllowInsecureDowngrade`, whether or not
-  `AllowOtherHosts` is set. For a caller's own client, set `CheckRedirect` to the policy's method
-  before `NewClientEngine`.
+- `RedirectPolicy.CheckRedirect` gets `via` with the original request at `via[0]`, so
+  `MaxRedirects` is exceeded when `len(via) > MaxRedirects`. It compares a redirect's host and
+  authority with the original request, and its scheme with the previous hop: an https hop to a
+  non-https URL is refused unless `AllowInsecureDowngrade`, whether or not `AllowOtherHosts` is
+  set. Hostnames fold case only when both are ASCII. A followed redirect to another authority
+  (hostname plus effective port) has Authorization, Www-Authenticate, Cookie, Cookie2 and Referer
+  deleted from its headers; net/http keeps them for the same hostname on another port and for a
+  subdomain. For a caller's own client, set `CheckRedirect` to the policy's method before
+  `NewClientEngine`.
 - `Chain` places Filters by `Order`, the lower outermost (the `Order*` bands in `filter.go`). Two
   Filters on one order are refused with a `*DuplicateOrderError` unless each is an `OrderSharer`
   reporting true. A Filter added under an existing name replaces it. Nil Filters and empty names
