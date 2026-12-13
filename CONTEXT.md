@@ -553,3 +553,17 @@ as retry or authentication. The chain of Filters sits between the fluent client 
 and it belongs to an HTTP client: a **Hook** is applied around a **Command** of an **App**, and the
 two share nothing (ADR-0041).
 _Avoid_: middleware, interceptor (a **Hook** is avoided under those names too), decorator
+
+**Terminal**:
+The call that ends a request built on the fluent client and sends it: one decodes JSON into a value,
+one returns text, one returns nothing, and one returns the response for the caller to read and
+close. A request sends nothing until a Terminal runs. A Terminal that decodes or discards the body
+closes it and turns a status of 400 or above into a **Status error**; the one that returns the
+response never does.
+_Avoid_: executor, send method
+
+**Status error**:
+The error a Terminal that owns the body returns for a status of 400 or above. It carries the
+method, the status, the response, with a capped part of the body buffered so it can still be read,
+and the request URL with its userinfo, query and fragment removed.
+_Avoid_: HTTP error, API error
