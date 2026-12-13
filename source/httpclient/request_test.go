@@ -702,3 +702,56 @@ func TestBodyPrepareFailureReturnsZeroValues(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestResendProducesTheSameURL(t *testing.T) {
+	t.Parallel()
+
+	c, _ := newTestClient(t, WithBaseURL("https://api.example.com"))
+
+	base := c.Get("/x?fixed=0").Query("a", "1").Query("b", "2")
+	left := base.Query("c", "left")
+	right := base.Query("c", "right")
+
+	for name, tc := range map[string]struct {
+		r    *Request
+		want string
+	}{
+		"base":  {base, "fixed=0&a=1&b=2"},
+		"left":  {left, "fixed=0&a=1&b=2&c=left"},
+		"right": {right, "fixed=0&a=1&b=2&c=right"},
+	} {
+		first := sendOK(t, tc.r).URL.String()
+		second := sendOK(t, tc.r).URL.String()
+
+		if first != second {
+			t.Errorf("%s: resend URL = %q, first send %q", name, second, first)
+		}
+
+		if got := sendOK(t, tc.r).URL.RawQuery; got != tc.want {
+			t.Errorf("%s: query = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func BenchmarkRequestResend(b *testing.B) {
+	c, err := New(WithEngine(&wireRecorder{}), WithBaseURL("https://api.example.com"))
+	if err != nil {
+		b.Fatalf("New: %v", err)
+	}
+
+	r := c.Get("/x")
+	for i := range 200 {
+		r = r.Query("k"+strconv.Itoa(i%7), strconv.Itoa(i))
+	}
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		resp, _, err := r.send(context.Background())
+		if err != nil {
+			b.Fatalf("send: %v", err)
+		}
+
+		_ = resp.Body.Close()
+	}
+}

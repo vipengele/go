@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // A Request describes one HTTP request a Client sends. It is built by the Client's Get, Post, Put,
@@ -39,6 +40,27 @@ type Request struct {
 type queryNode struct {
 	prev       *queryNode
 	key, value string
+	memo       *encodedQuery
+}
+
+// encodedQuery holds the encoding of the list ending at one node, computed by the first send that
+// needs it and shared by every later send, whichever goroutine makes it.
+type encodedQuery struct {
+	once    sync.Once
+	encoded string
+}
+
+// encoded returns the encoded query of the list ending at n, empty when n is nil.
+func (n *queryNode) encoded() string {
+	if n == nil {
+		return ""
+	}
+
+	n.memo.once.Do(func() {
+		n.memo.encoded = n.values().Encode()
+	})
+
+	return n.memo.encoded
 }
 
 // values returns the parameters of the list ending at n, in the order they were added.
@@ -128,7 +150,7 @@ func (r *Request) Header(key, value string) *Request {
 // way are encoded and appended to any query the URL already holds.
 func (r *Request) Query(key, value string) *Request {
 	next := *r
-	next.query = &queryNode{prev: r.query, key: key, value: value}
+	next.query = &queryNode{prev: r.query, key: key, value: value, memo: new(encodedQuery)}
 
 	return &next
 }
@@ -217,7 +239,7 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 		return nil, nil, errors.New("httpclient: nil Context")
 	}
 
-	u, err := resolveURL(r.client.baseURL, r.rawURL, r.query.values())
+	u, err := resolveURL(r.client.baseURL, r.rawURL, r.query.encoded())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -279,9 +301,9 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 	return resp, req, nil
 }
 
-// resolveURL returns the URL rawURL names against base, a nil base meaning none, with query
-// appended to its own query. It returns a *ConfigError for the field "URL" when rawURL is refused.
-func resolveURL(base *url.URL, rawURL string, query url.Values) (*url.URL, error) {
+// resolveURL returns the URL rawURL names against base, a nil base meaning none, with the encoded
+// query appended to its own query. It returns a *ConfigError for the field "URL" when rawURL is refused.
+func resolveURL(base *url.URL, rawURL string, query string) (*url.URL, error) {
 	refuse := func(reason string) error {
 		return &ConfigError{Field: "URL", Reason: reason}
 	}
@@ -339,12 +361,12 @@ func resolveURL(base *url.URL, rawURL string, query url.Values) (*url.URL, error
 		}
 	}
 
-	if len(query) > 0 {
+	if query != "" {
 		if out.RawQuery != "" {
 			out.RawQuery += "&"
 		}
 
-		out.RawQuery += query.Encode()
+		out.RawQuery += query
 	}
 
 	return out, nil
