@@ -160,6 +160,19 @@ else
 fi
 
 next
+chmod 000 "$dir/source/b"
+status=0; run "$dir" --check > /dev/null 2>&1 || status=$?
+chmod 755 "$dir/source/b"
+expect_status "refuses, not reports a mismatch, when source/ cannot be listed" 2 "$status"
+
+next
+mkdir -p "$work/bin"
+printf '#!/bin/sh\nexit 1\n' > "$work/bin/sort"
+chmod +x "$work/bin/sort"
+status=0; PATH="$work/bin:$PATH" run "$dir" --check > /dev/null 2>&1 || status=$?
+expect_status "refuses when the project list cannot be sorted" 2 "$status"
+
+next
 rm -rf "$dir/source"
 status=0; run "$dir" 1.27.5 > /dev/null 2>&1 || status=$?
 expect_status "refuses a tree with no source/ directory" 2 "$status"
