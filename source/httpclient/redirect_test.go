@@ -513,6 +513,13 @@ func TestRedirectPolicyStripsCredentialsAcrossAnAuthority(t *testing.T) {
 			wantStrip: true,
 		},
 		{
+			name:      "https to http on the same host and port with the downgrade allowed",
+			policy:    httpclient.RedirectPolicy{AllowInsecureDowngrade: true},
+			original:  "https://example.com:8443/",
+			target:    "http://example.com:8443/next",
+			wantStrip: true,
+		},
+		{
 			name:     "identical authority",
 			original: "https://example.com/",
 			target:   "https://example.com/next",
@@ -1477,6 +1484,7 @@ func TestRedirectPolicyRefusesABodyReplayedToAnotherAuthority(t *testing.T) {
 
 	tests := []struct {
 		name     string
+		policy   httpclient.RedirectPolicy
 		original string
 		host     string
 		target   string
@@ -1489,6 +1497,14 @@ func TestRedirectPolicyRefusesABodyReplayedToAnotherAuthority(t *testing.T) {
 			target:   "http://example.com:8080/next",
 			wantFrom: "example.com:80",
 			wantTo:   "example.com:8080",
+		},
+		{
+			name:     "another scheme on the same host and port",
+			policy:   httpclient.RedirectPolicy{AllowInsecureDowngrade: true},
+			original: "https://example.com:8443/",
+			target:   "http://example.com:8443/next",
+			wantFrom: "https://example.com:8443",
+			wantTo:   "http://example.com:8443",
 		},
 		{
 			name:     "another HTTP authority",
@@ -1510,7 +1526,7 @@ func TestRedirectPolicyRefusesABodyReplayedToAnotherAuthority(t *testing.T) {
 			req := newPost(t, tt.target, "payload")
 			req.Header.Set("Authorization", "Bearer secret-token")
 
-			err := httpclient.RedirectPolicy{}.CheckRedirect(req, []*http.Request{original})
+			err := tt.policy.CheckRedirect(req, []*http.Request{original})
 
 			var refused *httpclient.RedirectBodyError
 			if !errors.As(err, &refused) {

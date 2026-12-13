@@ -34,8 +34,8 @@ const defaultMaxRedirects = 10
 // second redirect. An upgrade from http to https is followed. The downgrade check applies whether
 // or not AllowOtherHosts is set.
 //
-// The authority of a request is the hostname of its URL, compared as a host is, and its port as
-// written, an absent port standing for the scheme's default (80 for http, 443 for https):
+// The authority of a request is the scheme of its URL, compared without regard to case, the
+// hostname, compared as a host is, and the port as written, an absent port standing for the scheme's default (80 for http, 443 for https):
 // https://example.com and https://example.com:443 are one authority, and https://example.com:0443
 // is another, since a proxy's NO_PROXY match compares the port as written and can route the two
 // differently. The hostname localhost spelled in lowercase is another authority from any other
@@ -49,9 +49,10 @@ const defaultMaxRedirects = 10
 //
 // A followed redirect to another authority loses the Authorization, Proxy-Authorization,
 // Www-Authenticate, Proxy-Authenticate, Cookie, Cookie2 and Referer headers, under any spelling
-// of their names. Another port on the same hostname, a subdomain, and an upgrade from
-// http://example.com to https://example.com are each another authority; only the same hostname
-// on the same effective port, with the same HTTP authority, keeps those headers. This applies
+// of their names. Another port on the same hostname, a subdomain, another scheme and an upgrade
+// from http://example.com to https://example.com are each another authority; only the same scheme
+// and hostname on the same effective port, with the same HTTP authority, keeps those headers, and
+// only then is a body replayed without AllowOtherHosts. This applies
 // whether or not AllowOtherHosts is set. Every other header, a custom API-key header included, is
 // forwarded on every followed redirect. Cookies an *http.Client's Jar adds follow their own scope.
 //
@@ -94,7 +95,9 @@ type RedirectPolicy struct {
 	AllowOtherHosts bool
 
 	// AllowInsecureDowngrade lets a redirect take an https hop to a URL that is not https,
-	// sending what the request carries in cleartext.
+	// sending what the request carries in cleartext. A scheme is part of the authority, so such a
+	// redirect is to another authority even on the same host and port: it loses the credential
+	// headers and the Referer, and replays a body only when AllowOtherHosts is set.
 	AllowInsecureDowngrade bool
 
 	// MaxRedirects is the number of redirects followed for one request; the redirect after them
@@ -268,10 +271,10 @@ func sameAuthority(a, b *url.URL) bool {
 		effectivePort(a) == effectivePort(b)
 }
 
-// sameRequestAuthority reports whether a and b have the same URL authority and the same HTTP
-// authority, as hostAuthority gives it.
+// sameRequestAuthority reports whether a and b have the same URL scheme, compared without regard
+// to case, the same URL authority and the same HTTP authority, as hostAuthority gives it.
 func sameRequestAuthority(a, b *http.Request) bool {
-	return sameAuthority(a.URL, b.URL) && sameAuthority(hostAuthority(a), hostAuthority(b))
+	return strings.EqualFold(a.URL.Scheme, b.URL.Scheme) && sameAuthority(a.URL, b.URL) && sameAuthority(hostAuthority(a), hostAuthority(b))
 }
 
 // hostAuthority returns the authority r is sent to over HTTP, as a URL of r's scheme: its Host
@@ -285,11 +288,16 @@ func hostAuthority(r *http.Request) *url.URL {
 }
 
 // differingAuthorities returns the host:port authorities of from and to that differ: those of
-// their URLs when the URLs differ in authority, and their HTTP authorities otherwise.
+// their URLs when the URLs differ in authority, and their HTTP authorities otherwise. When only
+// the scheme differs, each is prefixed with its scheme so the two are distinguishable.
 func differingAuthorities(from, to *http.Request) (string, string) {
 	a, b := from.URL, to.URL
 	if sameAuthority(a, b) {
 		a, b = hostAuthority(from), hostAuthority(to)
+	}
+
+	if sameAuthority(a, b) {
+		return strings.ToLower(a.Scheme) + "://" + authority(a), strings.ToLower(b.Scheme) + "://" + authority(b)
 	}
 
 	return authority(a), authority(b)

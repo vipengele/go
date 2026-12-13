@@ -51,6 +51,12 @@
 // close_notify alert, which can delay the close, and the failure of a blocked read, by up to the 5
 // seconds crypto/tls allows when the peer has stopped reading.
 //
+// Closing an HTTP/2 response body that still holds unread data, which statusError does at the
+// size cap and Response does when it closes a body, first takes the connection's write lock to
+// return flow control for those bytes, and only then looks at the context. Against a connection
+// whose writer is stalled the close can block past the context's deadline; the client adds no
+// timeout of its own to bound it.
+//
 // # Size caps
 //
 // Every response body the client returns is capped at MaxResponseBytes, 10 MiB by default, and a

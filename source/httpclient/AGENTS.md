@@ -32,7 +32,7 @@ go mod tidy
   authority with the original request, and its scheme with the previous hop: an https hop to a
   non-https URL is refused unless `AllowInsecureDowngrade`, whether or not `AllowOtherHosts` is
   set. Hostnames fold case only when both are ASCII; an IPv6 zone compares exactly. A redirect is
-  to another authority when its URL authority (hostname plus effective port: the port as written,
+  to another authority when its URL authority (scheme, hostname and effective port: the port as written,
   never read as a number, since `ProxyFromEnvironment`'s NO_PROXY match compares it as written,
   and only an absent port takes 80 or 443) or its HTTP authority (`Request.Host` when set, which
   net/http leaves empty on an absolute redirect) differs from the original request's. Lowercase
@@ -41,8 +41,9 @@ go mod tidy
   redirect to another authority has Authorization, Proxy-Authorization, Www-Authenticate,
   Proxy-Authenticate, Cookie, Cookie2 and Referer deleted under every stored key that
   canonicalises to one of them (net/http copies headers under their stored keys, so `Header.Del`
-  misses a lowercase key); net/http keeps them for the same hostname on another port and for a
-  subdomain. net/http sets each hop's Referer from the previous hop's URL, query included, before
+  misses a lowercase key); net/http keeps them for the same hostname on another port, for a
+  subdomain and across a scheme change; the scheme is part of the authority, so a downgrade allowed
+  by `AllowInsecureDowngrade` to the same host and port also loses them and refuses a body replay. net/http sets each hop's Referer from the previous hop's URL, query included, before
   `CheckRedirect`, so a redirect leaving the previous hop's authority also loses Referer, even on
   a return to the original authority; a Referer a followed redirect keeps is cut at its first `#`
   under every stored key that canonicalises to Referer, into a new slice (net/http shares one
@@ -132,3 +133,6 @@ go mod tidy
   timer body exposing only Read and Close, hiding Write and CloseWrite, and the Timeout stops
   bounding the upgraded connection, which the ctx passed to `Response` bounds. Over TLS the close
   sends close_notify first, which can delay it by up to 5 seconds against a peer that stopped reading.
+  Closing an HTTP/2 body with unread data (`statusError` at the cap, `Response`'s closing) takes the
+  connection write lock to return flow control before it looks at the context, so against a stalled
+  connection writer the close can block past the context deadline; documented, with no timeout added.
