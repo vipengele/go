@@ -116,6 +116,21 @@ func TestKeyStoresInterfaceAndPointerTypes(t *testing.T) {
 	}
 }
 
+func TestKeyOfInterfaceTypeKeepsAStoredNil(t *testing.T) {
+	var a Attributes
+
+	k := NewKey[error]("err")
+	k.Set(&a, nil)
+
+	if v, ok := k.Get(&a); !ok || v != nil {
+		t.Errorf("got %v, %v, want nil, true", v, ok)
+	}
+
+	if _, ok := NewKey[error]("other").Get(&a); ok {
+		t.Error("an unset key reported present")
+	}
+}
+
 func TestAttemptDefaultsToOne(t *testing.T) {
 	if n := Attempt(context.Background()); n != 1 {
 		t.Errorf("Attempt = %d, want 1", n)

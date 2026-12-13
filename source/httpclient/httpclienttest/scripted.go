@@ -2,9 +2,11 @@ package httpclienttest
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"testing"
@@ -27,7 +29,7 @@ func Header(key, value string) StepOption {
 }
 
 // Respond is a Step that returns a response with the given status and body. Each call that
-// consumes the step gets its own response, whose Body is a fresh io.NopCloser over the body and
+// consumes the step gets its own response, whose Body is a fresh in-memory reader of the body and
 // whose Request is the request that was sent.
 func Respond(status int, body string, opts ...StepOption) Step {
 	s := Step{status: status, header: http.Header{}, body: body}
@@ -50,11 +52,27 @@ func (s Step) response(req *http.Request) *http.Response {
 		ProtoMajor:    1,
 		ProtoMinor:    1,
 		Header:        s.header.Clone(),
-		Body:          io.NopCloser(bytes.NewReader([]byte(s.body))),
+		Body:          &ctxBody{Reader: bytes.NewReader([]byte(s.body)), ctx: req.Context()},
 		ContentLength: int64(len(s.body)),
 		Request:       req,
 	}
 }
+
+// ctxBody is an in-memory response body whose Read fails with the request context's error once the
+// context has ended.
+type ctxBody struct {
+	io.Reader
+	ctx context.Context
+}
+
+func (b *ctxBody) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return b.Reader.Read(p)
+}
+
+func (*ctxBody) Close() error { return nil }
 
 // A Transport replays its Steps in order, one per call, and records the requests it receives. It
 // is safe for concurrent use; under concurrency the steps are handed out in the order the calls
@@ -62,8 +80,8 @@ func (s Step) response(req *http.Request) *http.Response {
 //
 // It meets the obligations of httpclient.Transport: it never modifies the request beyond reading
 // and closing its body, and it does not return a response for a request whose context has ended.
-// A response body it returns is an in-memory reader that ignores the request's context, so ending
-// the context after RoundTrip returns does not end a read of the body.
+// A response body it returns is an in-memory reader whose Read returns the request context's error
+// once the context has ended.
 type Transport struct {
 	tb    testing.TB
 	steps []Step
@@ -86,40 +104,41 @@ func New(tb testing.TB, steps ...Step) *Transport {
 // RoundTrip returns the next step's outcome.
 //
 // A request whose context has ended returns the context's error; it consumes no step and is not
-// recorded. Otherwise the request is recorded with its body read in full and closed. A call past
-// the last step reports an error on the test, with Errorf so the call is safe off the test
-// goroutine, and returns an error describing the call so the caller does not panic; such a call is
-// not recorded.
+// recorded. A call past the last step reports an error on the test, with Errorf so the call is safe
+// off the test goroutine, and returns an error describing the call so the caller does not panic;
+// the body is not read and the call is not recorded. Otherwise the request is recorded with its
+// body read in full and closed. A body read that fails, or a context that ends during the read,
+// returns an error and consumes no step. The method and the URL's scheme, host and path are all the
+// error and the report say of the request: userinfo, query and fragment are left out.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if err := req.Context().Err(); err != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
-		}
+	ctx := req.Context()
+	if err := ctx.Err(); err != nil {
+		closeBody(req)
+		return nil, err
+	}
+
+	if err := t.exhausted(req); err != nil {
+		closeBody(req)
 		return nil, err
 	}
 
 	var body []byte
 	if req.Body != nil {
 		var err error
-		body, err = io.ReadAll(req.Body)
-		_ = req.Body.Close()
+		body, err = readBody(ctx, req.Body)
 		if err != nil {
-			return nil, fmt.Errorf("httpclienttest: read request body: %w", err)
+			return nil, err
 		}
 	}
 
 	t.mu.Lock()
 	if t.next >= len(t.steps) {
-		n := len(t.steps)
 		t.mu.Unlock()
-		err := fmt.Errorf("httpclienttest: unscripted call to %s %s: the script has %d step(s), all used", req.Method, req.URL, n)
-		t.tb.Helper()
-		t.tb.Errorf("%v", err)
-		return nil, err
+		return nil, t.report(req)
 	}
 	step := t.steps[t.next]
 	t.next++
-	t.requests = append(t.requests, req.Clone(req.Context()))
+	t.requests = append(t.requests, req.Clone(ctx))
 	t.bodies = append(t.bodies, body)
 	t.mu.Unlock()
 
@@ -127,6 +146,72 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, step.err
 	}
 	return step.response(req), nil
+}
+
+// exhausted reports the call as unscripted, without consuming a step, when every step is used.
+func (t *Transport) exhausted(req *http.Request) error {
+	t.mu.Lock()
+	done := t.next >= len(t.steps)
+	t.mu.Unlock()
+	if !done {
+		return nil
+	}
+	return t.report(req)
+}
+
+// report fails the test for an unscripted call and returns the error that describes it.
+func (t *Transport) report(req *http.Request) error {
+	err := fmt.Errorf("httpclienttest: unscripted call to %s %s: the script has %d step(s), all used", req.Method, redactedURL(req.URL), len(t.steps))
+	t.tb.Helper()
+	t.tb.Errorf("%v", err)
+	return err
+}
+
+// redactedURL formats u without its userinfo, query and fragment, which may carry credentials.
+func redactedURL(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	c := *u
+	c.User = nil
+	c.RawQuery = ""
+	c.ForceQuery = false
+	c.Fragment = ""
+	c.RawFragment = ""
+	return c.String()
+}
+
+func closeBody(req *http.Request) {
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+}
+
+// readBody reads body in full and closes it. When ctx ends first it closes body to unblock the
+// reader, waits for it and returns the context's error.
+func readBody(ctx context.Context, body io.ReadCloser) ([]byte, error) {
+	type result struct {
+		b   []byte
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		b, err := io.ReadAll(body)
+		ch <- result{b, err}
+	}()
+
+	select {
+	case r := <-ch:
+		_ = body.Close()
+		if r.err != nil {
+			return nil, fmt.Errorf("httpclienttest: read request body: %w", r.err)
+		}
+		return r.b, nil
+	case <-ctx.Done():
+		_ = body.Close()
+		<-ch
+		return nil, ctx.Err()
+	}
 }
 
 // Calls is the number of requests that consumed a step.

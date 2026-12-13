@@ -3,11 +3,13 @@ package httpclienttest_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.vipengele.org/httpclient"
 	"go.vipengele.org/httpclient/httpclienttest"
@@ -28,7 +30,7 @@ func (f *fakeTB) Helper() {}
 func (f *fakeTB) Errorf(format string, args ...any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.errs = append(f.errs, strings.TrimSpace(format))
+	f.errs = append(f.errs, strings.TrimSpace(fmt.Sprintf(format, args...)))
 }
 
 func (f *fakeTB) Cleanup(fn func()) { f.cleanups = append(f.cleanups, fn) }
@@ -214,5 +216,126 @@ func TestConcurrentUse(t *testing.T) {
 	wg.Wait()
 	if tr.Calls() != n || len(tr.Requests()) != n {
 		t.Fatalf("Calls = %d, requests = %d", tr.Calls(), len(tr.Requests()))
+	}
+}
+
+func TestResponseBodyReadFailsOnceTheRequestContextEnds(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, "payload"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := io.ReadAll(resp.Body); !errors.Is(err, context.Canceled) {
+		t.Fatalf("read error = %v, want context.Canceled", err)
+	}
+	_ = resp.Body.Close()
+}
+
+func TestCancelDuringRequestBodyReadReturnsWithoutConsumingAStep(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Body = pr
+
+	type result struct {
+		resp *http.Response
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		resp, err := tr.RoundTrip(req)
+		done <- result{resp, err}
+	}()
+	cancel()
+
+	select {
+	case r := <-done:
+		if !errors.Is(r.err, context.Canceled) || r.resp != nil {
+			t.Fatalf("got %v, %v", r.resp, r.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RoundTrip blocked in the request body read after cancellation")
+	}
+	if tr.Calls() != 0 || len(tr.Requests()) != 0 {
+		t.Fatal("cancelled call consumed a step or was recorded")
+	}
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type errBody struct{}
+
+func (errBody) Read([]byte) (int, error) { return 0, errors.New("read failed") }
+func (errBody) Close() error             { return nil }
+
+func TestExhaustedScriptIsReportedWhenTheBodyReadFails(t *testing.T) {
+	ftb := &fakeTB{}
+	tr := httpclienttest.New(ftb, httpclienttest.Respond(200, ""))
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+	req := newReq(t, http.MethodPost, "")
+	req.Body = errBody{}
+	resp, err := tr.RoundTrip(req)
+	if err == nil || resp != nil || !strings.Contains(err.Error(), "unscripted call") {
+		t.Fatalf("got %v, %v", resp, err)
+	}
+	if len(ftb.errs) != 1 {
+		t.Fatalf("Errorf calls = %d", len(ftb.errs))
+	}
+}
+
+func TestFailedBodyReadConsumesNoStep(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+	req := newReq(t, http.MethodPost, "")
+	req.Body = errBody{}
+	if _, err := tr.RoundTrip(req); err == nil {
+		t.Fatal("want a read error")
+	}
+	if tr.Calls() != 0 {
+		t.Fatalf("Calls = %d", tr.Calls())
+	}
+	if _, err := tr.RoundTrip(newReq(t, http.MethodGet, "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnscriptedCallOmitsUserinfoQueryAndFragment(t *testing.T) {
+	ftb := &fakeTB{}
+	tr := httpclienttest.New(ftb)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://user:pass@example.test/p?token=abc#frag", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tr.RoundTrip(req)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if len(ftb.errs) != 1 {
+		t.Fatalf("Errorf calls = %d", len(ftb.errs))
+	}
+	for _, text := range []string{err.Error(), ftb.errs[0]} {
+		for _, secret := range []string{"user", "pass", "token", "abc", "frag"} {
+			if strings.Contains(text, secret) {
+				t.Errorf("%q contains %q", text, secret)
+			}
+		}
+		if !strings.Contains(text, "http://example.test/p") {
+			t.Errorf("%q does not name the call", text)
+		}
 	}
 }

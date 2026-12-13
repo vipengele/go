@@ -47,7 +47,8 @@ func (k Key[T]) Set(a *Attributes, v T) {
 }
 
 // Get returns the value stored under the key in a. It reports false, with T's zero value, when a
-// is nil, when nothing is stored, or when the value stored under the name is not a T.
+// is nil, when nothing is stored, or when the value stored under the name is not a T. A nil stored
+// through a Key whose T is an interface type is a value: Get returns nil and true.
 func (k Key[T]) Get(a *Attributes) (T, bool) {
 	var zero T
 
@@ -58,7 +59,12 @@ func (k Key[T]) Get(a *Attributes) (T, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	v, ok := a.values[k.name].(T)
+	raw, present := a.values[k.name]
+	if present && raw == nil && any(zero) == nil {
+		return zero, true
+	}
+
+	v, ok := raw.(T)
 	if !ok {
 		return zero, false
 	}

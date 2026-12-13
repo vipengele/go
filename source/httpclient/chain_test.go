@@ -308,6 +308,10 @@ func TestChainConfigErrors(t *testing.T) {
 		{"nil engine", nil, nil, "Engine"},
 		{"nil filter", r.engine(http.StatusOK), []Filter{nil}, "Filter"},
 		{"empty name", r.engine(http.StatusOK), []Filter{NewFilter("", OrderAuth, identity)}, "Filter.Name"},
+		{"nil TransportFunc engine", TransportFunc(nil), nil, "Engine"},
+		{"nil *Engine engine", (*Engine)(nil), nil, "Engine"},
+		{"nil TransportFunc wrap", r.engine(http.StatusOK), []Filter{NewFilter("auth", OrderAuth, func(Transport) Transport { return TransportFunc(nil) })}, "Filter"},
+		{"nil *Engine wrap", r.engine(http.StatusOK), []Filter{NewFilter("auth", OrderAuth, func(Transport) Transport { return (*Engine)(nil) })}, "Filter"},
 		{"nil wrap", r.engine(http.StatusOK), []Filter{NewFilter("auth", OrderAuth, nil)}, "Filter"},
 	}
 

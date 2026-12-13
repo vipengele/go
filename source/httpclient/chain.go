@@ -41,11 +41,12 @@ func (c *Chain) Add(f Filter) *Chain {
 // Build returns the Transport that sends each request through the Chain's Filters and then
 // engine, which is any Transport. A Chain with no Filters returns engine itself.
 //
-// Build returns a *ConfigError when engine is nil, when a Filter is nil, has an empty name or
+// Build returns a *ConfigError when engine is nil (a nil interface, a nil TransportFunc or a nil
+// *Engine), when a Filter is nil, has an empty name or
 // wraps to a nil Transport, and a *DuplicateOrderError when Filters share an order and not every
 // one of them allows it. Of several orders shared that way, the lowest is reported.
 func (c *Chain) Build(engine Transport) (Transport, error) {
-	if engine == nil {
+	if isNilTransport(engine) {
 		return nil, &ConfigError{Field: "Engine", Reason: "is nil"}
 	}
 
@@ -71,7 +72,7 @@ func (c *Chain) Build(engine Transport) (Transport, error) {
 	t := engine
 	for i := len(sorted) - 1; i >= 0; i-- {
 		next := sorted[i].Wrap(t)
-		if next == nil {
+		if isNilTransport(next) {
 			return nil, &ConfigError{
 				Field:  "Filter",
 				Reason: fmt.Sprintf("filter %q wraps to a nil Transport", sorted[i].Name()),
@@ -94,6 +95,21 @@ func NewChain(engine Transport, filters ...Filter) (Transport, error) {
 	}
 
 	return c.Build(engine)
+}
+
+// isNilTransport reports whether t is a nil interface or holds a nil TransportFunc or a nil
+// *Engine, which would panic at the first RoundTrip. Other typed nils are not detected.
+func isNilTransport(t Transport) bool {
+	switch v := t.(type) {
+	case nil:
+		return true
+	case TransportFunc:
+		return v == nil
+	case *Engine:
+		return v == nil
+	default:
+		return false
+	}
 }
 
 // checkOrders returns a *DuplicateOrderError for the lowest order that more than one Filter of
