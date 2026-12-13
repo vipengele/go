@@ -59,7 +59,7 @@ golangci-lint run
   `CompleteFunc` with a nil function, and an `ArgCompletion` on a command that accepts no arguments
   or has no `Run`. A `CompletionFunc` runs in the shell's own completion process, outside any command
   run: no `Invocation`, configuration, logger or hook, so it closes over what it reads (ADR-0020).
-- `WriteJSON(w, schema, v)` (`json.go`) — the JSON envelope: one indented object, `schema` first,
+- `envelope.Write(w, schema, v)` (`go.vipengele.org/commons/envelope`) — the JSON envelope: one indented object, `schema` first,
   then the keys of `v`, which must marshal to an object with no `schema` key (ADR-0014). `Output.Format()` is the
   resolved `Format` (`FormatText` or `FormatJSON`). `speccheck.AssertJSONKeys(t, v, golden)`
   pins the key paths of a payload to a golden file; `SPECCHECK_UPDATE=1` rewrites it.
