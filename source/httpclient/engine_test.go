@@ -761,6 +761,58 @@ func TestEngineErrorCarriesNoMalformedResponseHeaderLine(t *testing.T) {
 	}
 }
 
+func TestEngineErrorCarriesNoMalformedHTTP2ResponseHeader(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-h2-header-marker"
+
+	for caseName, field := range map[string][2]string{
+		"name":  {"bad header " + secret, "v"},
+		"value": {"x-" + secret, "bad\x01value"},
+	} {
+		t.Run(caseName, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewUnstartedServer(http.NotFoundHandler())
+			server.EnableHTTP2 = true
+			server.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+				"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) {
+					serveH2Header(conn, field[0], field[1])
+				},
+			}
+			server.StartTLS()
+			t.Cleanup(server.Close)
+
+			roots := x509.NewCertPool()
+			roots.AddCert(server.Certificate())
+
+			// The default Engine's transport, trusting the test server's certificate.
+			transport := defaultTransport()
+			transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+			t.Cleanup(transport.CloseIdleConnections)
+
+			resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL+"/x"))
+			if resp != nil {
+				_ = resp.Body.Close()
+
+				t.Error("a response came back with the failure")
+			}
+
+			if err == nil {
+				t.Fatal("the response with a malformed header was accepted")
+			}
+
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("err = %q, carries the header field", err)
+			}
+
+			if !strings.Contains(err.Error(), "malformed header") {
+				t.Errorf("err = %q, want it to name the malformed header", err)
+			}
+		})
+	}
+}
+
 // closeRecorder is an http.RoundTripper that records a call to CloseIdleConnections.
 type closeRecorder struct {
 	closed atomic.Bool

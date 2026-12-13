@@ -1396,9 +1396,22 @@ func hpackLiteral(name, value string) []byte {
 
 // serveH2Trailer speaks HTTP/2 on conn: it answers every request stream with a 200, the body
 // "1" and a trailer block holding the field name, value. A JSON number is complete only at the
-// next byte, so the JSON terminal reads on into the trailer. net/http's HTTP/2 server drops an
-// invalid field before writing it, so the frames are written by hand.
+// next byte, so the JSON terminal reads on into the trailer.
 func serveH2Trailer(conn *tls.Conn, name, value string) {
+	// 0x88 is the HPACK static-table entry for ":status: 200".
+	serveH2(conn, []byte{0x88}, hpackLiteral(name, value))
+}
+
+// serveH2Header speaks HTTP/2 on conn: it answers every request stream with a 200 whose header
+// block also holds the field name, value, and the body "1".
+func serveH2Header(conn *tls.Conn, name, value string) {
+	serveH2(conn, append([]byte{0x88}, hpackLiteral(name, value)...), nil)
+}
+
+// serveH2 speaks HTTP/2 on conn: it answers every request stream with the header block fields,
+// the body "1" and, when trailer is not nil, the trailer block trailer. net/http's HTTP/2 server
+// drops an invalid field before writing it, so the frames are written by hand.
+func serveH2(conn *tls.Conn, fields, trailer []byte) {
 	defer func() { _ = conn.Close() }()
 
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
@@ -1439,12 +1452,16 @@ func serveH2Trailer(conn *tls.Conn, name, value string) {
 		switch {
 		case frameType == frameSettings && flags&flagAck == 0:
 			err = writeH2Frame(conn, frameSettings, flagAck, 0, nil)
-		case frameType == frameHeaders:
-			// 0x88 is the HPACK static-table entry for ":status: 200".
+		case frameType == frameHeaders && trailer == nil:
 			err = errors.Join(
-				writeH2Frame(conn, frameHeaders, flagEndHdrs, stream, []byte{0x88}),
+				writeH2Frame(conn, frameHeaders, flagEndHdrs, stream, fields),
+				writeH2Frame(conn, frameData, flagEndStream, stream, []byte("1")),
+			)
+		case frameType == frameHeaders:
+			err = errors.Join(
+				writeH2Frame(conn, frameHeaders, flagEndHdrs, stream, fields),
 				writeH2Frame(conn, frameData, 0, stream, []byte("1")),
-				writeH2Frame(conn, frameHeaders, flagEndHdrs|flagEndStream, stream, hpackLiteral(name, value)),
+				writeH2Frame(conn, frameHeaders, flagEndHdrs|flagEndStream, stream, trailer),
 			)
 		}
 
@@ -1462,8 +1479,9 @@ func TestOwningTerminalsRedactAMalformedHTTP2Trailer(t *testing.T) {
 	const secret = "secret-h2-trailer-marker"
 
 	for caseName, field := range map[string][2]string{
-		"name":  {"bad trailer " + secret, "v"},
-		"value": {"x-" + secret, "bad\x01value"},
+		"name":          {"bad trailer " + secret, "v"},
+		"value":         {"x-" + secret, "bad\x01value"},
+		"pseudo-header": {":x-" + secret, "v"},
 	} {
 		t.Run(caseName, func(t *testing.T) {
 			t.Parallel()

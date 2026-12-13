@@ -115,8 +115,9 @@ func (e *Engine) CloseIdleConnections() {
 // path, so the error's text carries no userinfo, query or fragment, any of which can hold a
 // credential. A URL that does not parse, such as one holding a control character, and a URL
 // holding the unescaped username net/http writes beside a masked password, are replaced by a
-// placeholder. A cause that reports an unparsable Location header, a malformed response header,
-// an unparsable status line, an unparsable Content-Length, an unsupported or repeated
+// placeholder. A cause that reports an unparsable Location header, a malformed response header
+// (a malformed line over HTTP/1, an invalid field name or value or an invalid pseudo-header over
+// HTTP/2), an unparsable status line, an unparsable Content-Length, an unsupported or repeated
 // Transfer-Encoding or an invalid HTTP/2 :path, whose text quotes the header, the line or the
 // request target, is replaced by one that does not. The
 // *url.Error otherwise keeps its cause, which errors.As still finds.
@@ -134,9 +135,10 @@ func redactURLError(err error) error {
 			urlErr.Err = errors.New("httpclient: the redirect's Location header could not be parsed")
 		case strings.HasPrefix(strings.TrimPrefix(cause, "http2: "), "invalid request :path"):
 			urlErr.Err = errors.New("httpclient: the request URL is not a valid HTTP/2 request target")
-		case strings.Contains(cause, "malformed MIME header"):
+		case strings.Contains(cause, "malformed MIME header"), quotesHTTP2Field(cause):
 			// net/textproto quotes the malformed header line, which can be a Location carrying a
-			// query or a Set-Cookie carrying a session.
+			// query or a Set-Cookie carrying a session, and the HTTP/2 transport quotes the name
+			// of the invalid field, which is whatever text the server sent.
 			urlErr.Err = errors.New("httpclient: the response carried a malformed header")
 		case strings.Contains(cause, "malformed HTTP response "),
 			strings.Contains(cause, "malformed HTTP status code "),
@@ -172,6 +174,15 @@ func redactURLError(err error) error {
 	urlErr.URL = redirectLocation(parsed)
 
 	return err
+}
+
+// quotesHTTP2Field reports whether text is that of an error net/http's HTTP/2 stack returns for a
+// field it refuses in a header or trailer block: an invalid field name, a field value invalid for
+// a quoted name, or an unknown pseudo-header. Each quotes the name the peer sent.
+func quotesHTTP2Field(text string) bool {
+	return strings.Contains(text, "invalid header field name") ||
+		strings.Contains(text, "invalid header field value") ||
+		strings.Contains(text, "invalid pseudo-header")
 }
 
 // newEngine returns an Engine over transport that follows redirects as policy decides.

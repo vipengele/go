@@ -62,13 +62,15 @@ go mod tidy
   `Location`s and the Engine's `*url.Error` URL keep scheme, host and path only: no userinfo,
   query or fragment; a URL that does not parse (a control character, or the unescaped username
   net/http writes beside `:***@`, whatever it holds) becomes `[unparsable URL redacted]`, and
-  causes that quote a Location header, a malformed response header line, the status line
+  causes that quote a Location header, a malformed response header (an HTTP/1 line, or over
+  HTTP/2 a field name: `invalid header field name`/`value`, `invalid pseudo-header`), the status line
   (`malformed HTTP response`/`status code`/`version`), a Content-Length (`bad Content-Length`,
   `invalid empty Content-Length`), a Transfer-Encoding (`unsupported transfer encoding`,
   `too many transfer encodings`) or an HTTP/2 `:path` are replaced. The redaction covers only the
   error `RoundTrip` returns, and the owning terminals (`Text`, `Do`, `JSON`) redact the error of
   reading the body the same way (net/http's malformed trailer error, which quotes the line over
-  HTTP/1 and the field name over HTTP/2 (`invalid header field name`/`value`), becomes a fixed
+  HTTP/1 and the field name over HTTP/2 (`invalid header field name`/`value`,
+  `invalid pseudo-header`), becomes a fixed
   error). The `*url.Error` an outer `http.Client` wraps around the `RoundTrip` error names
   the URL the outer client was given, query included, and the body of `Response` is the caller's
   to read, so its read error can quote a response line; a caller logging either redacts it
