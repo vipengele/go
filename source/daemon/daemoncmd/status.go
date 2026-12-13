@@ -37,6 +37,11 @@ var ErrBadStatus = errors.New("bad status response")
 // Resolver returns the base URL the daemon serves its health routes under, such as
 // "http://127.0.0.1:8080" or "http://127.0.0.1:8080/health". The command requests "/status"
 // below it.
+//
+// The URL carries no credential: no userinfo and no token in the query. The commands write the
+// URL, and the text net/http returns for a failed request, into their errors as they are, and a
+// request passes proxies and logs this package does not control. A credential travels in a header
+// (docs/adr/0050-a-daemons-status-url-carries-no-secret-and-its-client-policy-is-the-consumers.md).
 type Resolver func(ctx context.Context, inv *spec.Invocation) (string, error)
 
 // StatusOption configures the command [NewStatus] returns.
