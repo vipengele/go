@@ -999,3 +999,38 @@ func TestEngineErrorCarriesNoUnparsableContentLength(t *testing.T) {
 		t.Errorf("err = %q, want it to name the framing headers", err)
 	}
 }
+
+func TestEngineErrorCarriesNoUnparsableTransferEncoding(t *testing.T) {
+	t.Parallel()
+
+	for name, header := range map[string]string{
+		"unsupported": "Transfer-Encoding: https://example.com/next?X-Amz-Signature=SECRETSIG\r\n",
+		"repeated": "Transfer-Encoding: chunked\r\n" +
+			"Transfer-Encoding: https://example.com/next?X-Amz-Signature=SECRETSIG\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			addr := serveRawResponse(t, "HTTP/1.1 200 OK\r\n"+header+"Connection: close\r\n\r\n")
+
+			resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "http://"+addr+"/"))
+			if resp != nil {
+				_ = resp.Body.Close()
+
+				t.Error("a response came back with the failure")
+			}
+
+			if err == nil {
+				t.Fatal("the response with an unparsable Transfer-Encoding was accepted")
+			}
+
+			if strings.Contains(err.Error(), "SECRETSIG") {
+				t.Errorf("err = %q, carries the query of the Transfer-Encoding", err)
+			}
+
+			if !strings.Contains(err.Error(), "framing headers") {
+				t.Errorf("err = %q, want it to name the framing headers", err)
+			}
+		})
+	}
+}

@@ -110,8 +110,9 @@ func (e *Engine) CloseIdleConnections() {
 // credential. A URL that does not parse, such as one holding a control character, and a URL
 // holding the unescaped username net/http writes beside a masked password, are replaced by a
 // placeholder. A cause that reports an unparsable Location header, a malformed response header,
-// an unparsable status line, an unparsable Content-Length or an invalid HTTP/2 :path, whose text
-// quotes the header, the line or the request target, is replaced by one that does not. The
+// an unparsable status line, an unparsable Content-Length, an unsupported or repeated
+// Transfer-Encoding or an invalid HTTP/2 :path, whose text quotes the header, the line or the
+// request target, is replaced by one that does not. The
 // *url.Error otherwise keeps its cause, which errors.As still finds.
 func redactURLError(err error) error {
 	var urlErr *url.Error
@@ -138,8 +139,11 @@ func redactURLError(err error) error {
 			// that sends a header first puts a Location or Set-Cookie value there.
 			urlErr.Err = errors.New("httpclient: the response's status line could not be parsed")
 		case strings.Contains(cause, "bad Content-Length "),
-			strings.Contains(cause, "invalid empty Content-Length "):
-			// net/http quotes the Content-Length value, which can hold any text the server sent.
+			strings.Contains(cause, "invalid empty Content-Length "),
+			strings.Contains(cause, "unsupported transfer encoding"),
+			strings.Contains(cause, "too many transfer encodings"):
+			// net/http quotes the Content-Length or Transfer-Encoding value, which can hold any
+			// text the server sent.
 			urlErr.Err = errors.New("httpclient: the response's framing headers could not be parsed")
 		}
 	}

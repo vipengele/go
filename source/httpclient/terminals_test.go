@@ -5,12 +5,16 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strconv"
@@ -1215,6 +1219,142 @@ func TestOwningTerminalsRedactAMalformedTrailer(t *testing.T) {
 
 			if strings.Contains(err.Error(), secret) {
 				t.Errorf("error %q carries the trailer line", err)
+			}
+		})
+	}
+}
+
+// writeH2Frame writes one HTTP/2 frame of the given type, flags and stream to w.
+func writeH2Frame(w io.Writer, frameType, flags byte, stream uint32, payload []byte) error {
+	header := make([]byte, 9, 9+len(payload))
+	header[0], header[1], header[2] = byte(len(payload)>>16), byte(len(payload)>>8), byte(len(payload))
+	header[3], header[4] = frameType, flags
+	binary.BigEndian.PutUint32(header[5:], stream&0x7fffffff)
+
+	_, err := w.Write(append(header, payload...))
+
+	return err
+}
+
+// hpackLiteral encodes one header field as an HPACK literal without indexing, with a new name and
+// no Huffman coding. Both strings are shorter than 127 bytes.
+func hpackLiteral(name, value string) []byte {
+	field := []byte{0x00, byte(len(name))}
+	field = append(field, name...)
+	field = append(field, byte(len(value)))
+
+	return append(field, value...)
+}
+
+// serveH2Trailer speaks HTTP/2 on conn: it answers every request stream with a 200, the body
+// "1" and a trailer block holding the field name, value. A JSON number is complete only at the
+// next byte, so the JSON terminal reads on into the trailer. net/http's HTTP/2 server drops an
+// invalid field before writing it, so the frames are written by hand.
+func serveH2Trailer(conn *tls.Conn, name, value string) {
+	defer func() { _ = conn.Close() }()
+
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+
+	const (
+		frameData     = 0x0
+		frameHeaders  = 0x1
+		frameSettings = 0x4
+		flagEndStream = 0x1
+		flagAck       = 0x1
+		flagEndHdrs   = 0x4
+	)
+
+	r := bufio.NewReader(conn)
+	if _, err := io.ReadFull(r, make([]byte, len(http2ClientPreface))); err != nil {
+		return
+	}
+
+	if writeH2Frame(conn, frameSettings, 0, 0, nil) != nil {
+		return
+	}
+
+	for {
+		header := make([]byte, 9)
+		if _, err := io.ReadFull(r, header); err != nil {
+			return
+		}
+
+		length := int(header[0])<<16 | int(header[1])<<8 | int(header[2])
+		if _, err := io.ReadFull(r, make([]byte, length)); err != nil {
+			return
+		}
+
+		frameType, flags, stream := header[3], header[4], binary.BigEndian.Uint32(header[5:])&0x7fffffff
+
+		var err error
+
+		switch {
+		case frameType == frameSettings && flags&flagAck == 0:
+			err = writeH2Frame(conn, frameSettings, flagAck, 0, nil)
+		case frameType == frameHeaders:
+			// 0x88 is the HPACK static-table entry for ":status: 200".
+			err = errors.Join(
+				writeH2Frame(conn, frameHeaders, flagEndHdrs, stream, []byte{0x88}),
+				writeH2Frame(conn, frameData, 0, stream, []byte("1")),
+				writeH2Frame(conn, frameHeaders, flagEndHdrs|flagEndStream, stream, hpackLiteral(name, value)),
+			)
+		}
+
+		if err != nil {
+			return
+		}
+	}
+}
+
+const http2ClientPreface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+func TestOwningTerminalsRedactAMalformedHTTP2Trailer(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-h2-trailer-marker"
+
+	for caseName, field := range map[string][2]string{
+		"name":  {"bad trailer " + secret, "v"},
+		"value": {"x-" + secret, "bad\x01value"},
+	} {
+		t.Run(caseName, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewUnstartedServer(http.NotFoundHandler())
+			server.EnableHTTP2 = true
+			server.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+				"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) {
+					serveH2Trailer(conn, field[0], field[1])
+				},
+			}
+			server.StartTLS()
+			t.Cleanup(server.Close)
+
+			roots := x509.NewCertPool()
+			roots.AddCert(server.Certificate())
+
+			transport := defaultTransport()
+			transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+			t.Cleanup(transport.CloseIdleConnections)
+
+			c, err := New(WithEngine(newEngine(transport, RedirectPolicy{})))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+
+			for _, term := range owningTerminals() {
+				err := term.run(c.Get(server.URL + "/x"))
+				if err == nil {
+					t.Fatalf("%s error = nil, want a body read error", term.name)
+				}
+
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("%s error %q carries the trailer field", term.name, err)
+				}
+
+				if !strings.Contains(err.Error(), "malformed trailer") {
+					t.Errorf("%s error %q, want it to name the malformed trailer", term.name, err)
+				}
 			}
 		})
 	}

@@ -398,10 +398,12 @@ func closeWhenDone(ctx context.Context, body io.ReadCloser) io.ReadCloser {
 	return rw
 }
 
-// redactBodyError returns err, or a fixed error when err's text quotes a malformed MIME line.
+// redactBodyError returns err, or a fixed error when err's text quotes a malformed trailer.
 // net/http reports a malformed response trailer from the body read, after Engine.RoundTrip has
-// returned, in an error that quotes the line, which can hold any text the server sent. Context
-// errors, io.EOF, io.ErrUnexpectedEOF and a *ResponseTooLargeError are returned as they are.
+// returned, in an error that quotes what the server sent: the malformed MIME line over HTTP/1,
+// and over HTTP/2 the field name of an invalid trailer field, which a stream error carries in
+// its text. Context errors, io.EOF, io.ErrUnexpectedEOF and a *ResponseTooLargeError are returned
+// as they are.
 func redactBodyError(err error) error {
 	var tooLarge *ResponseTooLargeError
 
@@ -413,7 +415,9 @@ func redactBodyError(err error) error {
 		errors.Is(err, io.ErrUnexpectedEOF),
 		errors.As(err, &tooLarge):
 		return err
-	case strings.Contains(err.Error(), "malformed MIME header"):
+	case strings.Contains(err.Error(), "malformed MIME header"),
+		strings.Contains(err.Error(), "invalid header field name"),
+		strings.Contains(err.Error(), "invalid header field value"):
 		return errors.New("httpclient: the response carried a malformed trailer")
 	}
 
