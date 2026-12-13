@@ -199,23 +199,21 @@ func TestDefaultTransportHasTheSettingsOfDefaultTransport(t *testing.T) {
 	t.Parallel()
 
 	got := defaultTransport()
-	want, ok := http.DefaultTransport.(*http.Transport)
 
-	if !ok {
-		t.Skip("http.DefaultTransport is not an *http.Transport")
-	}
-
-	if got == want {
+	// The expectation is the settings net/http documents for http.DefaultTransport, written out
+	// rather than read from it, since any package can replace http.DefaultTransport.
+	if got == http.DefaultTransport {
 		t.Fatal("defaultTransport returned http.DefaultTransport itself")
 	}
 
 	if !got.ForceAttemptHTTP2 ||
-		got.MaxIdleConns != want.MaxIdleConns ||
-		got.IdleConnTimeout != want.IdleConnTimeout ||
-		got.TLSHandshakeTimeout != want.TLSHandshakeTimeout ||
-		got.ExpectContinueTimeout != want.ExpectContinueTimeout ||
+		got.MaxIdleConns != 100 ||
+		got.IdleConnTimeout != 90*time.Second ||
+		got.TLSHandshakeTimeout != 10*time.Second ||
+		got.ExpectContinueTimeout != 1*time.Second ||
 		got.DialContext == nil {
-		t.Errorf("defaultTransport() = %+v, want the settings of %+v", got, want)
+		t.Errorf("defaultTransport() = %+v, want ForceAttemptHTTP2, MaxIdleConns 100, IdleConnTimeout 90s, "+
+			"TLSHandshakeTimeout 10s, ExpectContinueTimeout 1s and a DialContext", got)
 	}
 
 	if got.Proxy == nil || reflect.ValueOf(got.Proxy).Pointer() != reflect.ValueOf(http.ProxyFromEnvironment).Pointer() {
