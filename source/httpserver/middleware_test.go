@@ -285,7 +285,7 @@ func TestResponseControllerFlushesThroughTheWrappers(t *testing.T) {
 
 func TestSecureHeadersSetsHeadersOnEveryResponse(t *testing.T) {
 	var seen http.Header
-	h := httpserver.SecureHeaders()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := httpserver.SecureHeaders("no-store")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		seen = w.Header().Clone()
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -300,6 +300,30 @@ func TestSecureHeadersSetsHeadersOnEveryResponse(t *testing.T) {
 		if got := seen.Get(k); got != v {
 			t.Errorf("%s seen by the handler = %q, want %q", k, got, v)
 		}
+	}
+}
+
+func TestSecureHeadersCacheControl(t *testing.T) {
+	for name, tc := range map[string]struct {
+		value string
+		want  string
+	}{
+		"custom": {value: "private, max-age=60", want: "private, max-age=60"},
+		"empty":  {value: "", want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var seen string
+			h := httpserver.SecureHeaders(tc.value)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				seen = w.Header().Get("Cache-Control")
+			}))
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+			if seen != tc.want || rec.Header().Get("Cache-Control") != tc.want {
+				t.Errorf("Cache-Control = %q (handler saw %q), want %q", rec.Header().Get("Cache-Control"), seen, tc.want)
+			}
+		})
 	}
 }
 

@@ -177,13 +177,16 @@ func (w *statusWriter) FlushError() error {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// SecureHeaders returns middleware that sets "Cache-Control: no-store" and
+// SecureHeaders returns middleware that sets "Cache-Control" to cacheControl and
 // "X-Content-Type-Options: nosniff" on every response before calling the next handler, which may
-// override either.
-func SecureHeaders() func(http.Handler) http.Handler {
+// override either. An empty cacheControl sets no Cache-Control header, leaving it to the handler.
+// A refusal answered by Reject carries "Cache-Control: no-store" whatever cacheControl is.
+func SecureHeaders(cacheControl string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Cache-Control", "no-store")
+			if cacheControl != "" {
+				w.Header().Set("Cache-Control", cacheControl)
+			}
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			next.ServeHTTP(w, r)
 		})

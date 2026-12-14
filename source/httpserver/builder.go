@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -41,6 +42,7 @@ type Builder struct {
 	authFactory  func(*Binding) Authenticator
 	timeouts     Timeouts
 	maxBodyBytes int64
+	cacheControl string
 }
 
 // New returns a Builder of a server that serves handler behind the middleware of this package. A
@@ -56,6 +58,7 @@ func New(handler http.Handler) *Builder {
 			Idle:       DefaultIdleTimeout,
 		},
 		maxBodyBytes: DefaultMaxBodyBytes,
+		cacheControl: "no-store",
 	}
 }
 
@@ -317,6 +320,20 @@ func (b *Builder) MaxBodyBytes(n int64) *Builder {
 	return b
 }
 
+// CacheControl sets the Cache-Control value SecureHeaders puts on every response, "no-store"
+// without it. An empty value leaves the header to the handlers. A refusal answered by Reject stays
+// "no-store" whatever the value. A value holding a control character is an error.
+func (b *Builder) CacheControl(value string) *Builder {
+	if b.err != nil {
+		return b
+	}
+	if strings.ContainsFunc(value, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return b.fail(fmt.Errorf("httpserver: cache control %q holds a control character", value))
+	}
+	b.cacheControl = value
+	return b
+}
+
 // Build returns a new *http.Server that serves the handler behind the middleware of this package,
 // outermost first: the step that stores the error handler chain and the logger for Reject,
 // RequestID, Recover, Log, SecureHeaders, AllowHosts, AllowOrigins, RequireAuth when an
@@ -355,6 +372,7 @@ func (b *Builder) Build() (*http.Server, error) {
 
 	var (
 		maxBodyBytes = b.maxBodyBytes
+		cacheControl = b.cacheControl
 		timeouts     = b.timeouts
 		addr         = b.addr
 		logger       = b.logger
@@ -389,7 +407,7 @@ func (b *Builder) Build() (*http.Server, error) {
 	}
 	h = AllowOrigins(slices.Clone(origins)...)(h)
 	h = AllowHosts(slices.Clone(hosts)...)(h)
-	h = SecureHeaders()(h)
+	h = SecureHeaders(cacheControl)(h)
 	h = Log(logger)(h)
 	h = Recover(logger)(h)
 	h = requestID()(h)

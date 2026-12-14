@@ -63,16 +63,17 @@ func tokenAuth() Authenticator {
 
 func TestBuilderRejectsInvalidValues(t *testing.T) {
 	for name, configure := range map[string]func(*Builder) *Builder{
-		"nil logger":            func(b *Builder) *Builder { return b.Logger(nil) },
-		"nil tls config":        func(b *Builder) *Builder { return b.TLS(nil) },
-		"nil authenticator":     func(b *Builder) *Builder { return b.Authenticator(nil) },
-		"nil token func":        func(b *Builder) *Builder { return b.BearerTokenFunc(nil) },
-		"negative read header":  func(b *Builder) *Builder { return b.Timeouts(Timeouts{ReadHeader: -time.Second}) },
-		"negative read":         func(b *Builder) *Builder { return b.Timeouts(Timeouts{Read: -time.Second}) },
-		"negative write":        func(b *Builder) *Builder { return b.Timeouts(Timeouts{Write: -time.Second}) },
-		"negative idle":         func(b *Builder) *Builder { return b.Timeouts(Timeouts{Idle: -time.Second}) },
-		"zero max body bytes":   func(b *Builder) *Builder { return b.MaxBodyBytes(0) },
-		"negative max body len": func(b *Builder) *Builder { return b.MaxBodyBytes(-1) },
+		"nil logger":                 func(b *Builder) *Builder { return b.Logger(nil) },
+		"nil tls config":             func(b *Builder) *Builder { return b.TLS(nil) },
+		"nil authenticator":          func(b *Builder) *Builder { return b.Authenticator(nil) },
+		"nil token func":             func(b *Builder) *Builder { return b.BearerTokenFunc(nil) },
+		"negative read header":       func(b *Builder) *Builder { return b.Timeouts(Timeouts{ReadHeader: -time.Second}) },
+		"negative read":              func(b *Builder) *Builder { return b.Timeouts(Timeouts{Read: -time.Second}) },
+		"negative write":             func(b *Builder) *Builder { return b.Timeouts(Timeouts{Write: -time.Second}) },
+		"negative idle":              func(b *Builder) *Builder { return b.Timeouts(Timeouts{Idle: -time.Second}) },
+		"cache control with newline": func(b *Builder) *Builder { return b.CacheControl("no-store\r\nX: y") },
+		"zero max body bytes":        func(b *Builder) *Builder { return b.MaxBodyBytes(0) },
+		"negative max body len":      func(b *Builder) *Builder { return b.MaxBodyBytes(-1) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, err := configure(New(builderHandler())).Build()
@@ -548,6 +549,40 @@ func TestBuilderMaxBodyBytesSetsTheLimit(t *testing.T) {
 	}
 	if got := post(`{"k":"` + strings.Repeat("a", 100) + `"}`); got != http.StatusRequestEntityTooLarge {
 		t.Errorf("body over the limit: status = %d, want 413", got)
+	}
+}
+
+func TestBuilderCacheControl(t *testing.T) {
+	for name, tc := range map[string]struct {
+		configure func(*Builder) *Builder
+		ok, want  string
+	}{
+		"default": {configure: func(b *Builder) *Builder { return b }, ok: "no-store", want: "no-store"},
+		"custom":  {configure: func(b *Builder) *Builder { return b.CacheControl("max-age=60") }, ok: "max-age=60", want: "no-store"},
+		"empty":   {configure: func(b *Builder) *Builder { return b.CacheControl("") }, ok: "", want: "no-store"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := mustBuild(t, tc.configure(New(builderHandler())))
+
+			rec := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Host = "127.0.0.1"
+			srv.Handler.ServeHTTP(rec, r)
+			if got := rec.Header().Get("Cache-Control"); got != tc.ok {
+				t.Errorf("served response: Cache-Control = %q, want %q", got, tc.ok)
+			}
+
+			rec = httptest.NewRecorder()
+			r = httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Host = "evil.example"
+			srv.Handler.ServeHTTP(rec, r)
+			if rec.Code != http.StatusMisdirectedRequest {
+				t.Fatalf("status = %d, want 421", rec.Code)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != tc.want {
+				t.Errorf("refusal: Cache-Control = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
