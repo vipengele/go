@@ -13,5 +13,5 @@ The files the two notes anchor live under `source/httpserver/`, not `source/daem
 - `source/httpserver/server.go` holds `New`, which leaves `BaseContext` nil (doc comment of `New`).
   The daemon HTTP Runner sets it in `Start` (`source/daemon/http.go`).
 - The plain-HTTP warning in `New` and `CheckListener` is keyed on `TLSConfig`, not on the serve
-  method, so a `WithTLS` server served with `Serve` or `ListenAndServe` is plaintext with no
+  method, so a server built with `Builder.TLS` served with `Serve` or `ListenAndServe` is plaintext with no
   warning (`source/httpserver/server.go`, `New` and `CheckListener`; tracked in vipengele/go#387).
