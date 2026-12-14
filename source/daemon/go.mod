@@ -18,7 +18,3 @@ require (
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
 )
-
-replace go.vipengele.org/commons => ../commons
-
-replace go.vipengele.org/httpserver => ../httpserver
