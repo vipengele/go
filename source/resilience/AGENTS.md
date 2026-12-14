@@ -21,6 +21,9 @@ go mod tidy
   module, nothing else. Every dependent inherits what is added here.
 - `commons` is required with a directory `replace` while the two are developed together
   (`agentic/rules/a-sibling-is-developed-by-a-directory-replace.md`).
+- `NewTimeout`'s `Policy` is also a `Deadliner`: `Do` and `Deadline` share `start`, so their
+  events are identical. `Do` defers `release` rather than calling `done`, so a panic in the
+  operation ends its context and emits no `EventAttemptFinished`.
 - `NewRetry` never retries a success or a `*RefusalError` whose reason is not `ReasonTimeout`; the
   predicate, the delay hook and the call overrides (`WithRetryPredicate`, `WithRetryDelay`, an
   unexported context key, ADR-0045) only run for a failed attempt that is retryable. To tell a
@@ -39,7 +42,8 @@ go mod tidy
   goroutine, and every duration saturates. A call that waits reserves first, so later callers queue
   behind it; a cancelled wait releases its permits, and callers already queued keep their waits.
   A refusal takes nothing. `n` above the capacity is refused with a `RetryAfter` of zero.
-- `NewBulkhead` returns the concrete `*Bulkhead` for `Available`. One mutex guards the places and
+- `NewBulkhead` returns the concrete `*Bulkhead` for `Available` and `Acquire`, whose `release`
+  is the same unexported `release` as `Do`'s, behind a `sync.Once`. One mutex guards the places and
   the FIFO queue; a place released with a waiter queued is handed to it without freeing it. Each
   waiter owns one `AfterFunc` on the clock (so `Pending()` is the queue length), and its signal
   channel is buffered and written only by whoever removes the waiter from the queue, under the

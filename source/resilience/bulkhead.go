@@ -66,7 +66,8 @@ const (
 // whose context ends leaves the queue and gets the error of its context. Each queued caller owns
 // one timer on the clock, so the clock's Pending counts the waiting callers. Every refusal is
 // emitted as EventRefused with the refusal as Err, and no listener is called while the bulkhead
-// holds its lock. No other events are emitted.
+// holds its lock. No other events are emitted. Acquire takes a place the same way and holds it
+// until the caller releases it.
 func NewBulkhead(name string, cfg BulkheadConfig, opts ...Option) (*Bulkhead, error) {
 	if name == "" {
 		return nil, NewConfigError(name, "name", "name is empty")
@@ -113,6 +114,19 @@ func (b *Bulkhead) Do(ctx context.Context, op func(context.Context) error) error
 	}
 	defer b.release()
 	return op(ctx)
+}
+
+// Acquire takes a place as Do does, for an operation the caller runs itself, and returns release,
+// which gives the place back or hands it to the first queued caller. It returns the refusal or the
+// error of ctx when no place was taken, with a nil release, and emits the events Do emits. A ctx
+// that has ended before Acquire starts takes no place. release takes effect on its first call and
+// does nothing after; a place whose release is never called stays taken.
+func (b *Bulkhead) Acquire(ctx context.Context) (release func(), err error) {
+	if err := b.acquire(ctx); err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	return func() { once.Do(b.release) }, nil
 }
 
 // acquire takes a place, waiting in the queue when there is room for it.

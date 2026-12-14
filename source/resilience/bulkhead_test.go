@@ -241,8 +241,11 @@ func TestBulkheadWithoutAQueueRefusesAtOnce(t *testing.T) {
 
 	releaseA()
 	releaseB()
-	<-heldA
-	<-heldB
+	for _, r := range []<-chan error{heldA, heldB} {
+		if err := <-r; err != nil {
+			t.Fatalf("Do = %v", err)
+		}
+	}
 }
 
 func TestBulkheadRefusesAQueuedCallWhoseWaitRunsOut(t *testing.T) {
@@ -274,7 +277,9 @@ func TestBulkheadRefusesAQueuedCallWhoseWaitRunsOut(t *testing.T) {
 	}
 
 	release()
-	<-held
+	if err := <-held; err != nil {
+		t.Fatalf("Do = %v", err)
+	}
 	wantAvailable(t, f.bh, 1)
 
 	// The room the expired callers left is free again.
@@ -304,7 +309,9 @@ func TestBulkheadQueuedCallerWhoseContextEndsLeavesTheQueue(t *testing.T) {
 	// Its slot is free: another caller queues, and is served when the place is released.
 	next := f.queue(context.Background(), 2, order, 1)
 	release()
-	<-held
+	if err := <-held; err != nil {
+		t.Fatalf("Do = %v", err)
+	}
 	if err := <-next; err != nil {
 		t.Fatalf("Do = %v", err)
 	}
@@ -347,7 +354,9 @@ func TestBulkheadDoesNotCallListenersUnderItsLock(t *testing.T) {
 		t.Errorf("Available inside the listener = %d, want 0", got)
 	}
 	close(gate)
-	<-held
+	if err := <-held; err != nil {
+		t.Fatalf("Do = %v", err)
+	}
 }
 
 func TestBulkheadRefusalsAreNotRetried(t *testing.T) {
@@ -495,4 +504,98 @@ func TestBulkheadNeverLeaksAPlaceWhenAContextEndsAsItIsHandedOver(t *testing.T) 
 			t.Fatalf("Do after the race = %v", err)
 		}
 	}
+}
+
+func TestBulkheadAcquireReleasesItsPlaceOnce(t *testing.T) {
+	t.Parallel()
+
+	f := newBulkhead(t)
+	releaseA, err := f.bh.Acquire(context.Background())
+	if err != nil {
+		t.Fatalf("Acquire = %v", err)
+	}
+	releaseB, err := f.bh.Acquire(context.Background())
+	if err != nil {
+		t.Fatalf("Acquire = %v", err)
+	}
+	wantAvailable(t, f.bh, 0)
+
+	releaseA()
+	releaseA()
+	wantAvailable(t, f.bh, 1)
+	releaseB()
+	wantAvailable(t, f.bh, 2)
+	if got := f.events.kinds(); len(got) != 0 {
+		t.Errorf("events = %v, want none", got)
+	}
+}
+
+func TestBulkheadAcquireReleaseHandsThePlaceToAQueuedCaller(t *testing.T) {
+	t.Parallel()
+
+	f := newBulkhead(t, func(c *resilience.BulkheadConfig) { c.MaxConcurrent = 1 })
+	release, err := f.bh.Acquire(context.Background())
+	if err != nil {
+		t.Fatalf("Acquire = %v", err)
+	}
+
+	type acquired struct {
+		release func()
+		err     error
+	}
+	queued := make(chan acquired, 1)
+	go func() {
+		r, err := f.bh.Acquire(context.Background())
+		queued <- acquired{r, err}
+	}()
+	waitPending(t, f.clock, 1)
+
+	release()
+	got := <-queued
+	if got.err != nil {
+		t.Fatalf("queued Acquire = %v", got.err)
+	}
+	wantAvailable(t, f.bh, 0)
+	if f.clock.Pending() != 0 {
+		t.Errorf("Pending = %d, want 0", f.clock.Pending())
+	}
+
+	release()
+	wantAvailable(t, f.bh, 0)
+	got.release()
+	wantAvailable(t, f.bh, 1)
+}
+
+func TestBulkheadAcquireRefusesWhenNoPlaceAndNoQueueRoom(t *testing.T) {
+	t.Parallel()
+
+	f := newBulkhead(t, func(c *resilience.BulkheadConfig) { c.MaxConcurrent = 1; c.MaxQueue = 0; c.MaxWait = 0 })
+	release, err := f.bh.Acquire(context.Background())
+	if err != nil {
+		t.Fatalf("Acquire = %v", err)
+	}
+	defer release()
+
+	refused, err := f.bh.Acquire(context.Background())
+	wantBulkheadRefusal(t, err, resilience.ReasonBulkheadFull, 1)
+	if refused != nil {
+		t.Error("release is not nil alongside a refusal")
+	}
+	if got := f.events.all(); len(got) != 1 || got[0].Kind != resilience.EventRefused || got[0].Err != err {
+		t.Errorf("events = %+v, want one EventRefused carrying the refusal", got)
+	}
+}
+
+func TestBulkheadAcquireWithAnEndedContextTakesNoPlace(t *testing.T) {
+	t.Parallel()
+
+	f := newBulkhead(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	release, err := f.bh.Acquire(ctx)
+	if !errors.Is(err, context.Canceled) || release != nil {
+		t.Errorf("Acquire = %v, %v, want a nil release and context.Canceled", release != nil, err)
+	}
+	wantAvailable(t, f.bh, 2)
 }
