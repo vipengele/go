@@ -301,8 +301,9 @@ func isDigits(s string) bool {
 // Origin header, as sent by a client that is not a browser, passes. Each entry is a serialised origin, "scheme://host[:port]", and matches
 // an Origin equal to it with the scheme and host compared case-insensitively and the port
 // exactly, so "https://example.com" and "https://example.com:443" are different entries. The
-// opaque origin "null" never matches, even when listed. No CORS header is written: an allowed
-// cross-origin request is served, and the browser withholds the response from the page.
+// opaque origin "null" never matches, even when listed. AllowOrigins writes no CORS header itself:
+// without the CORS handling an allowed cross-origin request is served, and the browser withholds
+// the response from the page.
 func AllowOrigins(origins ...string) func(http.Handler) http.Handler {
 	list := make([]string, 0, len(origins))
 	for _, o := range origins {
