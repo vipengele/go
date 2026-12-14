@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"reflect"
 	"slices"
 	"sync"
 )
@@ -55,7 +56,8 @@ func (b *Binding) close() ([]string, error) {
 // bind calls factory with a fresh Binding and returns the authenticator it returns and the paths
 // the Binding recorded. The Binding is dead once bind returns, whether factory returns or
 // panics. The error is the first one the Binding recorded, or ErrNilAuthenticator when factory
-// returns nil.
+// returns nil or an authenticator whose dynamic value is a nil pointer, map, slice, func, chan or
+// interface.
 func bind(factory func(*Binding) Authenticator) (Authenticator, []string, error) {
 	b := &Binding{}
 	var (
@@ -69,8 +71,22 @@ func bind(factory func(*Binding) Authenticator) (Authenticator, []string, error)
 	if err != nil {
 		return nil, nil, err
 	}
-	if a == nil {
+	if isNilAuthenticator(a) {
 		return nil, nil, ErrNilAuthenticator
 	}
 	return a, openPaths, nil
+}
+
+// isNilAuthenticator reports whether a is nil or holds a nil value of a nilable kind, such as a
+// typed nil pointer, which would panic on the first request that calls it.
+func isNilAuthenticator(a Authenticator) bool {
+	if a == nil {
+		return true
+	}
+	switch v := reflect.ValueOf(a); v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan, reflect.Interface:
+		return v.IsNil()
+	default:
+		return false
+	}
 }

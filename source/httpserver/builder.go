@@ -267,8 +267,10 @@ func (b *Builder) MaxBodyBytes(n int64) *Builder {
 //
 // Build returns ErrNilHandler for a nil handler, and otherwise the first error a method recorded.
 // Only then does it call the authenticator factory, once, and it fails with ErrNilAuthenticator
-// when the factory returns nil and with the first error of a value the factory gave the Binding.
-// A panic in the factory propagates out of Build.
+// when the factory returns nil, or a nil value of a pointer, map, slice, func or chan type, and
+// with the first error of a value the factory gave the Binding. An error the factory records on the
+// Builder, by calling one of its setters with a value it rejects, fails that Build too. Build uses
+// the Builder's values as they are when the factory is called. A panic in the factory propagates out of Build.
 func (b *Builder) Build() (*http.Server, error) {
 	if b.handler == nil {
 		return nil, ErrNilHandler
@@ -277,45 +279,57 @@ func (b *Builder) Build() (*http.Server, error) {
 		return nil, b.err
 	}
 
-	openPaths := slices.Clone(b.openPaths)
+	var (
+		maxBodyBytes = b.maxBodyBytes
+		timeouts     = b.timeouts
+		addr         = b.addr
+		logger       = b.logger
+		hosts        = slices.Clone(b.hosts)
+		origins      = slices.Clone(b.origins)
+		openPaths    = slices.Clone(b.openPaths)
+		tlsSnapshot  = b.tls
+	)
 	var auth Authenticator
 	if b.authFactory != nil {
 		a, bound, err := bind(b.authFactory)
 		if err != nil {
 			return nil, err
 		}
+		if b.err != nil {
+			return nil, b.err
+		}
 		auth = a
 		openPaths = append(openPaths, bound...)
 	}
 
 	var tlsConfig *tls.Config
-	if b.tls != nil {
-		tlsConfig = cloneTLS(b.tls)
+	if tlsSnapshot != nil {
+		tlsConfig = cloneTLS(tlsSnapshot)
 	}
 
-	h := LimitBody(b.maxBodyBytes)(b.handler)
+	h := LimitBody(maxBodyBytes)(b.handler)
 	if auth != nil {
 		h = RequireAuth(auth, openPaths...)(h)
 	}
-	h = AllowOrigins(slices.Clone(b.origins)...)(h)
-	h = AllowHosts(slices.Clone(b.hosts)...)(h)
+	h = AllowOrigins(slices.Clone(origins)...)(h)
+	h = AllowHosts(slices.Clone(hosts)...)(h)
 	h = SecureHeaders()(h)
-	h = Log(b.logger)(h)
-	h = Recover(b.logger)(h)
+	h = Log(logger)(h)
+	h = Recover(logger)(h)
 
-	if tlsConfig == nil && exposedBeyondLoopback(b.addr) {
-		warnPlainHTTP(b.logger, b.addr)
+	if tlsConfig == nil && exposedBeyondLoopback(addr) {
+		warnPlainHTTP(logger, addr)
 	}
 
 	return &http.Server{
-		Addr:              b.addr,
+		Addr:              addr,
 		Handler:           h,
 		TLSConfig:         tlsConfig,
-		ReadHeaderTimeout: b.timeouts.ReadHeader,
-		ReadTimeout:       b.timeouts.Read,
-		WriteTimeout:      b.timeouts.Write,
-		IdleTimeout:       b.timeouts.Idle,
+		ReadHeaderTimeout: timeouts.ReadHeader,
+		ReadTimeout:       timeouts.Read,
+		WriteTimeout:      timeouts.Write,
+		IdleTimeout:       timeouts.Idle,
 		MaxHeaderBytes:    DefaultMaxHeaderBytes,
-		ErrorLog:          slog.NewLogLogger(b.logger.Handler(), slog.LevelWarn),
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}, nil
 }

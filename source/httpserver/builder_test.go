@@ -578,6 +578,11 @@ func TestBuilderFailsOnANilAuthenticatorResult(t *testing.T) {
 	for name, factory := range map[string]func(*Binding) Authenticator{
 		"factory returns nil": func(*Binding) Authenticator { return nil },
 		"Static(nil)":         Static(nil),
+		"factory returns typed nil": func(*Binding) Authenticator {
+			var a *typedNilAuth
+			return a
+		},
+		"Static(typed nil)": Static((*typedNilAuth)(nil)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, err := New(builderHandler()).Authenticator(factory).Build()
@@ -588,6 +593,33 @@ func TestBuilderFailsOnANilAuthenticatorResult(t *testing.T) {
 				t.Errorf("srv = %v, want nil", srv)
 			}
 		})
+	}
+}
+
+// typedNilAuth is an Authenticator whose methods panic on a nil receiver.
+type typedNilAuth struct{ challenge string }
+
+func (a *typedNilAuth) Authenticate(*http.Request) error { return nil }
+func (a *typedNilAuth) Challenge() string                { return a.challenge }
+
+func TestBuilderFailsWhenTheFactoryRecordsAnErrorOnTheBuilder(t *testing.T) {
+	b := New(builderHandler())
+	b.Authenticator(func(*Binding) Authenticator {
+		b.MaxBodyBytes(0)
+		return tokenAuth()
+	})
+	srv, first := b.Build()
+	if first == nil {
+		t.Fatal("Build succeeded, want the max body bytes error")
+	}
+	if srv != nil {
+		t.Errorf("srv = %v, want nil", srv)
+	}
+	if !strings.Contains(first.Error(), "max body bytes") {
+		t.Errorf("err = %v, want the max body bytes error", first)
+	}
+	if _, second := b.Build(); second == nil || second.Error() != first.Error() {
+		t.Errorf("second Build err = %v, want %v", second, first)
 	}
 }
 
