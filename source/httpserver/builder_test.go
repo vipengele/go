@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -505,6 +506,71 @@ func TestBindingRetainedPastTheFactoryChangesNothing(t *testing.T) {
 	}
 	if got := serveStatus(mustBuild(t, b), "/x", ""); got != http.StatusUnauthorized {
 		t.Errorf("/x on a later server: status = %d, want 401", got)
+	}
+	if len(retained.openPaths) != 0 {
+		t.Errorf("retained binding open paths = %q, want none", retained.openPaths)
+	}
+	if retained.err != nil {
+		t.Errorf("retained binding err = %v, want nil", retained.err)
+	}
+}
+
+func TestBindingTakesRegistrationsFromGoroutinesTheFactoryWaitsFor(t *testing.T) {
+	b := New(builderHandler()).Authenticator(func(bd *Binding) Authenticator {
+		var wg sync.WaitGroup
+		for _, path := range []string{"/a", "/b"} {
+			wg.Go(func() { bd.UnauthenticatedPaths(path) })
+		}
+		wg.Wait()
+		return tokenAuth()
+	})
+	srv := mustBuild(t, b)
+
+	for _, path := range []string{"/a", "/b"} {
+		if got := serveStatus(srv, path, ""); got != http.StatusOK {
+			t.Errorf("%s without a token: status = %d, want 200", path, got)
+		}
+	}
+}
+
+func TestBindingRegistrationAfterTheFactoryReturnsIsDropped(t *testing.T) {
+	var (
+		retained *Binding
+		late     sync.WaitGroup
+		release  = make(chan struct{})
+		calls    int
+	)
+	// The first factory call leaves a goroutine that registers once the second call releases it,
+	// strictly after the first factory has returned and while the second Build runs.
+	b := New(builderHandler()).Authenticator(func(bd *Binding) Authenticator {
+		calls++
+		if calls == 1 {
+			retained = bd
+			late.Go(func() {
+				<-release
+				bd.UnauthenticatedPaths("/late")
+				bd.fail(errors.New("late"))
+			})
+		} else {
+			close(release)
+		}
+		return tokenAuth()
+	})
+
+	first := mustBuild(t, b)
+	second := mustBuild(t, b)
+	late.Wait()
+
+	for name, srv := range map[string]*http.Server{"first": first, "second": second} {
+		if got := serveStatus(srv, "/late", ""); got != http.StatusUnauthorized {
+			t.Errorf("%s server /late: status = %d, want 401", name, got)
+		}
+	}
+	if len(retained.openPaths) != 0 {
+		t.Errorf("retained binding open paths = %q, want none", retained.openPaths)
+	}
+	if retained.err != nil {
+		t.Errorf("retained binding err = %v, want nil", retained.err)
 	}
 }
 

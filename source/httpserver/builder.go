@@ -285,7 +285,7 @@ func (b *Builder) Build() (*http.Server, error) {
 			return nil, err
 		}
 		auth = a
-		openPaths = append(openPaths, bound.openPaths...)
+		openPaths = append(openPaths, bound...)
 	}
 
 	var tlsConfig *tls.Config

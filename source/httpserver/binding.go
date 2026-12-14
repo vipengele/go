@@ -1,13 +1,21 @@
 package httpserver
 
+import (
+	"slices"
+	"sync"
+)
+
 // Binding is what an authenticator factory, given to Builder.Authenticator, configures the
 // server it is built for through. What it records applies to that one server: the Builder and
 // every other server it builds are unaffected.
 //
-// A Binding is live only while the factory runs. Once the factory returns, every method is a
-// no-op, so a Binding the factory retains cannot change the server afterwards. A method given a
-// value it rejects records the error, and Build returns the first one.
+// A Binding is safe for concurrent use while the factory runs, so goroutines the factory waits
+// for may register through it. It is live only while the factory runs: once the factory returns,
+// every method is a no-op, so nothing a goroutine registers afterwards, through a Binding the
+// factory retains or hands on, has any effect on any server. A method given a value it rejects
+// records the error, and Build returns the first one.
 type Binding struct {
+	mu        sync.Mutex
 	done      bool
 	err       error
 	openPaths []string
@@ -16,6 +24,8 @@ type Binding struct {
 // UnauthenticatedPaths adds paths the authenticator skips, as Builder.UnauthenticatedPaths does.
 // They add up with the Builder's own and with those of earlier calls.
 func (b *Binding) UnauthenticatedPaths(paths ...string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.done || b.err != nil {
 		return
 	}
@@ -24,26 +34,43 @@ func (b *Binding) UnauthenticatedPaths(paths ...string) {
 
 // fail records err as the Binding's error unless one is recorded already or the Binding is dead.
 func (b *Binding) fail(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.done || b.err != nil {
 		return
 	}
 	b.err = err
 }
 
-// bind calls factory with a fresh Binding and returns the authenticator it returns and the
-// Binding, dead whether factory returns or panics. The error is the first one the Binding
-// recorded, or ErrNilAuthenticator when factory returns nil.
-func bind(factory func(*Binding) Authenticator) (Authenticator, *Binding, error) {
+// close marks the Binding dead and returns a copy of the paths and the error it recorded. Both
+// are taken under the lock that marks it dead, so a registration either lands in the copy or
+// finds the Binding dead and is dropped.
+func (b *Binding) close() ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.done = true
+	return slices.Clone(b.openPaths), b.err
+}
+
+// bind calls factory with a fresh Binding and returns the authenticator it returns and the paths
+// the Binding recorded. The Binding is dead once bind returns, whether factory returns or
+// panics. The error is the first one the Binding recorded, or ErrNilAuthenticator when factory
+// returns nil.
+func bind(factory func(*Binding) Authenticator) (Authenticator, []string, error) {
 	b := &Binding{}
+	var (
+		openPaths []string
+		err       error
+	)
 	a := func() Authenticator {
-		defer func() { b.done = true }()
+		defer func() { openPaths, err = b.close() }()
 		return factory(b)
 	}()
-	if b.err != nil {
-		return nil, nil, b.err
+	if err != nil {
+		return nil, nil, err
 	}
 	if a == nil {
 		return nil, nil, ErrNilAuthenticator
 	}
-	return a, b, nil
+	return a, openPaths, nil
 }
