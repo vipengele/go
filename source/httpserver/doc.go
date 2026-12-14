@@ -203,8 +203,10 @@
 // A service that is not a daemon mounts the probes of the go.vipengele.org/httpserver/health
 // package on its mux, next to its API, and serves the built server until its context ends:
 // health.New returns a Health, Add registers a named check as liveness, readiness or both, and
-// Handler serves /livez, /readyz and /status. The probe paths need no credentials once they are
-// listed with Builder.UnauthenticatedPaths.
+// Handler serves /livez, /readyz and /status. /livez and /readyz are the only paths to list in
+// Builder.UnauthenticatedPaths, which matches each entry exactly. /status carries each check's raw
+// error text and the update state (versions, channel, failure reason), so it stays behind the
+// Authenticator, or is served only on a loopback or admin listener.
 //
 //	mux := http.NewServeMux()
 //	mux.Handle("GET /orders/{id}", httpserver.Handler(getOrder))
@@ -213,6 +215,7 @@
 //	mux.Handle("/", checks.Handler())
 //	err := httpserver.New(mux).Addr(":8080").Logger(logger).
 //		ErrorHandler(httpserver.ProblemDetails()).
+//		BearerTokenFunc(token).UnauthenticatedPaths("/livez", "/readyz").
 //		Serve(ctx, 30*time.Second)
 //
 // # Timeouts

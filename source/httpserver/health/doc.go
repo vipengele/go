@@ -12,6 +12,10 @@
 //	}
 //	mux.Handle("/", h.Handler())
 //
+// /status returns each check's raw error text and the update state, so it is not listed as
+// unauthenticated: only /livez and /readyz are, and /status stays behind the Authenticator or on a
+// loopback or admin listener.
+//
 // Add registers one check and AddAll several, all or none. SnapshotOf runs only the checks of
 // the kinds it is given and never calls the UpdateReporter: a probe never waits on the update
 // state, and SnapshotOf(ctx, Liveness) never on a Readiness check.
