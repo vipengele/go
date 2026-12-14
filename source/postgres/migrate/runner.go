@@ -1,0 +1,354 @@
+package migrate
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"io/fs"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"go.vipengele.org/postgres"
+)
+
+// DefaultSchema is the schema that holds the Migration ledger unless WithSchema names another.
+const DefaultSchema = "vpg"
+
+// maxIdentifierLength is the longest identifier Postgres keeps; it truncates a longer one.
+const maxIdentifierLength = 63
+
+// closeTimeout bounds the close of a run's connection, which runs on a context detached from the
+// caller's so a cancelled run still ends its session and releases its lock.
+const closeTimeout = 5 * time.Second
+
+// A Runner applies the Migrations of an fs.FS to one database over the direct endpoint. Each call
+// opens a connection of its own and closes it when it returns.
+//
+// A Migration's SQL is sent as one simple-protocol query, so a file may hold several statements
+// and takes no parameters. A Migration run in a transaction must not hold BEGIN, COMMIT or
+// ROLLBACK of its own: the runner does not detect them, and one would end the transaction that
+// also records the Migration in the ledger. A Migration marked "-- migrate:no-transaction" holds
+// one statement, since several sent together run in one implicit transaction, where a statement
+// such as CREATE INDEX CONCURRENTLY fails.
+type Runner struct {
+	conn   *pgx.ConnConfig
+	files  fs.FS
+	schema string
+	logger *slog.Logger
+}
+
+// An Option configures a Runner.
+type Option func(*Runner)
+
+// WithSchema names the schema that holds the Migration ledger, DefaultSchema when it is not given.
+// The runner creates the schema when it is missing. The table's name, migrations_ledger, is fixed.
+func WithSchema(name string) Option {
+	return func(r *Runner) { r.schema = name }
+}
+
+// New returns a Runner applying the Migrations at the root of files to the database of cfg. It
+// reaches the database only through cfg's direct role, so it fails with the *postgres.ConfigError
+// of that role when no Direct URL is set, a Pooled URL alone included. It also fails when the
+// schema is empty, holds a NUL byte or is longer than 63 bytes. It dials nothing. Records of the
+// run go to cfg.Logger, and nowhere when it is nil.
+func New(cfg postgres.Config, files fs.FS, opts ...Option) (*Runner, error) {
+	cc, err := cfg.ConnConfig(postgres.Direct)
+	if err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+
+	r := &Runner{conn: cc, files: files, schema: DefaultSchema, logger: cfg.Logger}
+	for _, opt := range opts {
+		opt(r)
+	}
+
+	if r.logger == nil {
+		r.logger = slog.New(slog.DiscardHandler)
+	}
+
+	switch {
+	case r.schema == "":
+		return nil, errors.New("migrate: the schema is empty")
+	case strings.ContainsRune(r.schema, 0):
+		return nil, errors.New("migrate: the schema holds a NUL byte")
+	case len(r.schema) > maxIdentifierLength:
+		return nil, fmt.Errorf("migrate: the schema is longer than %d bytes", maxIdentifierLength)
+	}
+
+	return r, nil
+}
+
+// Migrate applies every pending Migration in version order and returns those it applied, none
+// when nothing is pending.
+//
+// It holds a session advisory lock for the whole run, so runs against the same schema started
+// together apply one after the other and the later ones find nothing pending. It waits for the
+// lock as long as ctx allows, logging at info level that it waits. It then creates the schema and
+// the ledger when they are missing, and refuses with a *DriftError, applying nothing, when the
+// ledger and the files disagree.
+//
+// Each Migration runs in one transaction with its ledger entry, or, marked no-transaction, outside
+// one and is recorded after it succeeds. The first that fails stops the run with a
+// *MigrationError, returned with the Migrations applied before it, which stay applied.
+func (r *Runner) Migrate(ctx context.Context) ([]Migration, error) {
+	migrations, err := load(r.files)
+	if err != nil {
+		return nil, err
+	}
+
+	conn, err := r.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer closeConn(ctx, conn)
+
+	if err := r.lock(ctx, conn); err != nil {
+		return nil, err
+	}
+
+	l := pgLedger{q: conn, schema: r.schema}
+	if err := l.create(ctx); err != nil {
+		return nil, err
+	}
+
+	applied, err := l.applied(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	pending, err := plan(migrations, applied)
+	if err != nil {
+		return nil, err
+	}
+
+	var done []Migration
+
+	for _, m := range pending {
+		if err := r.apply(ctx, conn, m); err != nil {
+			return done, &MigrationError{Version: m.Version, Name: m.Name, Err: err}
+		}
+
+		r.logger.LogAttrs(ctx, slog.LevelInfo, "migrate: applied",
+			slog.Int64("version", m.Version),
+			slog.String("name", m.Name),
+			slog.String("schema", r.schema),
+		)
+
+		done = append(done, m)
+	}
+
+	return done, nil
+}
+
+// A State is where a Migration stands against the Migration ledger.
+type State int
+
+const (
+	// Pending is a Migration not in the ledger.
+	Pending State = iota + 1
+
+	// Applied is a Migration in the ledger whose file matches its entry.
+	Applied
+
+	// Drifted is a Migration on which the ledger and the files disagree; Migrate refuses to run
+	// while any is.
+	Drifted
+)
+
+// String returns the name of the state.
+func (s State) String() string {
+	switch s {
+	case Pending:
+		return "pending"
+	case Applied:
+		return "applied"
+	case Drifted:
+		return "drifted"
+	default:
+		return fmt.Sprintf("State(%d)", int(s))
+	}
+}
+
+// A MigrationStatus is where one Migration stands.
+type MigrationStatus struct {
+	// Version is the Migration's version.
+	Version int64
+
+	// Name is the Migration's name, from its file, or from its ledger entry when the file is
+	// missing.
+	Name string
+
+	// State is where the Migration stands.
+	State State
+
+	// AppliedAt is when the Migration was applied, and zero when it is not in the ledger.
+	AppliedAt time.Time
+
+	// Drift is how the ledger and the files disagree when State is Drifted, and zero otherwise.
+	Drift DriftKind
+}
+
+// Status reports every Migration in the files or the ledger, ordered by version. It takes no lock
+// and writes nothing: a missing schema or ledger reports every Migration pending and creates
+// neither. Any other failure to read the ledger, a missing privilege included, is returned.
+func (r *Runner) Status(ctx context.Context) ([]MigrationStatus, error) {
+	migrations, err := load(r.files)
+	if err != nil {
+		return nil, err
+	}
+
+	conn, err := r.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer closeConn(ctx, conn)
+
+	l := pgLedger{q: conn, schema: r.schema}
+
+	found, err := l.exists(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var applied []Record
+
+	if found {
+		if applied, err = l.applied(ctx); err != nil {
+			return nil, err
+		}
+	}
+
+	return status(migrations, applied), nil
+}
+
+// status returns where each Migration of migrations and applied stands, ordered by version. An
+// applied version with no file is reported Drifted with the name and time of its entry.
+func status(migrations []Migration, applied []Record) []MigrationStatus {
+	drifts := make(map[int64]DriftKind)
+
+	if _, err := plan(migrations, applied); err != nil {
+		if de := (*DriftError)(nil); errors.As(err, &de) {
+			for _, d := range de.Drifts {
+				drifts[d.Version] = d.Kind
+			}
+		}
+	}
+
+	records := make(map[int64]Record, len(applied))
+	for _, rec := range applied {
+		records[rec.Version] = rec
+	}
+
+	out := make([]MigrationStatus, 0, len(migrations)+len(applied))
+
+	for _, m := range migrations {
+		s := MigrationStatus{Version: m.Version, Name: m.Name, State: Pending}
+
+		if rec, ok := records[m.Version]; ok {
+			s.State = Applied
+			s.AppliedAt = rec.AppliedAt
+
+			delete(records, m.Version)
+		}
+
+		if kind, ok := drifts[m.Version]; ok {
+			s.State = Drifted
+			s.Drift = kind
+		}
+
+		out = append(out, s)
+	}
+
+	for _, rec := range records {
+		out = append(out, MigrationStatus{
+			Version:   rec.Version,
+			Name:      rec.Name,
+			State:     Drifted,
+			AppliedAt: rec.AppliedAt,
+			Drift:     MissingFile,
+		})
+	}
+
+	slices.SortFunc(out, func(a, b MigrationStatus) int { return cmp.Compare(a.Version, b.Version) })
+
+	return out
+}
+
+// connect opens one connection to the direct endpoint. It is not a pool: the advisory lock is held
+// by the session, which has to be the one every statement of the run uses.
+func (r *Runner) connect(ctx context.Context) (*pgx.Conn, error) {
+	conn, err := pgx.ConnectConfig(ctx, r.conn)
+	if err != nil {
+		return nil, fmt.Errorf("migrate: connect to the direct endpoint: %w", err)
+	}
+
+	return conn, nil
+}
+
+// closeConn closes conn, ending its session and every advisory lock it holds.
+func closeConn(ctx context.Context, conn *pgx.Conn) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	defer cancel()
+
+	_ = conn.Close(ctx)
+}
+
+// lock takes the run's session advisory lock on conn, waiting as long as ctx allows. The lock is
+// released when the session ends.
+func (r *Runner) lock(ctx context.Context, conn *pgx.Conn) error {
+	key := lockKey(r.schema)
+
+	var taken bool
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&taken); err != nil {
+		return fmt.Errorf("migrate: take the migration lock: %w", err)
+	}
+
+	if taken {
+		return nil
+	}
+
+	r.logger.LogAttrs(ctx, slog.LevelInfo, "migrate: waiting for the migration lock held by another run",
+		slog.String("schema", r.schema),
+	)
+
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", key); err != nil {
+		return fmt.Errorf("migrate: wait for the migration lock: %w", err)
+	}
+
+	return nil
+}
+
+// lockKey is the advisory lock key of the ledger in schema: the 64-bit FNV-1a hash of
+// "vpg.migrations:<schema>", its bits read as the bigint the lock functions take.
+func lockKey(schema string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("vpg.migrations:" + schema))
+
+	return int64(h.Sum64())
+}
+
+// apply runs m on conn and records it in the ledger: in one transaction, or, for a no-transaction
+// Migration, the record after the Migration succeeds.
+func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
+	if m.NoTransaction {
+		if _, err := conn.PgConn().Exec(ctx, m.SQL).ReadAll(); err != nil {
+			return err
+		}
+
+		return pgLedger{q: conn, schema: r.schema}.record(ctx, m)
+	}
+
+	return postgres.InTx(ctx, conn, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Conn().PgConn().Exec(ctx, m.SQL).ReadAll(); err != nil {
+			return err
+		}
+
+		return pgLedger{q: tx, schema: r.schema}.record(ctx, m)
+	})
+}

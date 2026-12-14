@@ -1,0 +1,497 @@
+package migrate
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"go.vipengele.org/postgres"
+	"go.vipengele.org/postgres/internal/pgtest"
+)
+
+// The tests in this file that call database need the database of ../testdata/compose.yaml and
+// skip without it.
+
+// database returns the configuration of the test database and a schema of its own for t, dropped
+// with everything in it when t ends.
+func database(t *testing.T) (postgres.Config, string) {
+	t.Helper()
+
+	direct, pooled := pgtest.URLs(t)
+	cfg := postgres.Config{Direct: direct, Pooled: pooled}
+	schema := "migtest_" + strings.ToLower(rand.Text())
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		conn := dial(ctx, t, cfg)
+		if _, err := conn.Exec(ctx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
+			t.Errorf("drop schema: %v", err)
+		}
+	})
+
+	return cfg, schema
+}
+
+// dial opens a connection to the direct endpoint of cfg, closed when t ends.
+func dial(ctx context.Context, t *testing.T, cfg postgres.Config) *pgx.Conn {
+	t.Helper()
+
+	cc, err := cfg.ConnConfig(postgres.Direct)
+	if err != nil {
+		t.Fatalf("ConnConfig: %v", err)
+	}
+
+	conn, err := pgx.ConnectConfig(ctx, cc)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+	return conn
+}
+
+// files returns Migrations whose SQL names the schema as {s}, replaced by schema quoted.
+func files(schema string, sql map[string]string) fstest.MapFS {
+	fsys := fstest.MapFS{}
+	for name, body := range sql {
+		fsys[name] = &fstest.MapFile{Data: []byte(strings.ReplaceAll(body, "{s}", pgx.Identifier{schema}.Sanitize()))}
+	}
+
+	return fsys
+}
+
+func runner(t *testing.T, cfg postgres.Config, schema string, fsys fstest.MapFS) *Runner {
+	t.Helper()
+
+	r, err := New(cfg, fsys, WithSchema(schema))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	return r
+}
+
+// relations returns which of names exist as tables or indexes in schema.
+func relations(t *testing.T, conn *pgx.Conn, schema string, names ...string) map[string]bool {
+	t.Helper()
+
+	found := map[string]bool{}
+
+	for _, name := range names {
+		var ok bool
+
+		err := conn.QueryRow(t.Context(), "SELECT to_regclass($1) IS NOT NULL", pgx.Identifier{schema, name}.Sanitize()).Scan(&ok)
+		if err != nil {
+			t.Fatalf("to_regclass(%s): %v", name, err)
+		}
+
+		found[name] = ok
+	}
+
+	return found
+}
+
+// ledgerVersions returns the versions in the ledger of schema, ordered.
+func ledgerVersions(t *testing.T, conn *pgx.Conn, schema string) []int64 {
+	t.Helper()
+
+	rows, err := conn.Query(t.Context(), "SELECT version FROM "+pgx.Identifier{schema, ledgerTable}.Sanitize()+" ORDER BY version")
+	if err != nil {
+		t.Fatalf("read ledger: %v", err)
+	}
+
+	versions, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		t.Fatalf("read ledger: %v", err)
+	}
+
+	return versions
+}
+
+func versions(ms []Migration) []int64 {
+	out := make([]int64, len(ms))
+	for i, m := range ms {
+		out[i] = m.Version
+	}
+
+	return out
+}
+
+// threeTables creates one table per Migration, the second in a file of several statements.
+func threeTables(schema string) fstest.MapFS {
+	return files(schema, map[string]string{
+		"001_a.sql": "CREATE TABLE {s}.a (id int);",
+		"002_b.sql": "CREATE TABLE {s}.b (id int);\nINSERT INTO {s}.b VALUES (1);\nINSERT INTO {s}.b VALUES (2);",
+		"003_c.sql": "CREATE TABLE {s}.c (id int);",
+	})
+}
+
+// Migrate applies every Migration in order, a rerun applies none, and Status reports each applied
+// with the time it was applied.
+func TestMigrateAppliesForwardOnceAndStatusReportsEachApplied(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	r := runner(t, cfg, schema, threeTables(schema))
+	ctx := t.Context()
+	before := time.Now().Add(-time.Minute)
+
+	applied, err := r.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	if got := versions(applied); !slices.Equal(got, []int64{1, 2, 3}) {
+		t.Fatalf("applied %v, want [1 2 3]", got)
+	}
+
+	conn := dial(ctx, t, cfg)
+
+	var rows int64
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{schema, "b"}.Sanitize()).Scan(&rows); err != nil {
+		t.Fatalf("count b: %v", err)
+	}
+
+	if rows != 2 {
+		t.Fatalf("b holds %d rows, want 2", rows)
+	}
+
+	again, err := r.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("second Migrate: %v", err)
+	}
+
+	if len(again) != 0 {
+		t.Fatalf("second Migrate applied %v, want none", versions(again))
+	}
+
+	statuses, err := r.Status(ctx)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+
+	if len(statuses) != 3 {
+		t.Fatalf("Status reports %d Migrations, want 3: %+v", len(statuses), statuses)
+	}
+
+	for i, s := range statuses {
+		if s.Version != int64(i+1) || s.State != Applied || s.Drift != 0 {
+			t.Errorf("status %d: %+v, want version %d applied", i, s, i+1)
+		}
+
+		if s.AppliedAt.Before(before) || s.AppliedAt.After(time.Now().Add(time.Minute)) {
+			t.Errorf("status %d: applied at %v, not around now", i, s.AppliedAt)
+		}
+	}
+}
+
+// A failing Migration rolls back with its ledger entry and stops the run; those before it stay.
+func TestFailedMigrationRollsBackAndStopsTheRun(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	r := runner(t, cfg, schema, files(schema, map[string]string{
+		"001_a.sql": "CREATE TABLE {s}.a (id int);",
+		"002_b.sql": "CREATE TABLE {s}.b (id int);\nSELECT 1/0;",
+		"003_c.sql": "CREATE TABLE {s}.c (id int);",
+	}))
+	ctx := t.Context()
+
+	applied, err := r.Migrate(ctx)
+
+	var me *MigrationError
+	if !errors.As(err, &me) || me.Version != 2 || me.Name != "b" {
+		t.Fatalf("Migrate: got %v, want a *MigrationError for 2_b", err)
+	}
+
+	if got := versions(applied); !slices.Equal(got, []int64{1}) {
+		t.Fatalf("applied %v, want [1]", got)
+	}
+
+	conn := dial(ctx, t, cfg)
+
+	want := map[string]bool{"a": true, "b": false, "c": false}
+	if got := relations(t, conn, schema, "a", "b", "c"); !maps.Equal(got, want) {
+		t.Fatalf("tables %v, want %v", got, want)
+	}
+
+	if got := ledgerVersions(t, conn, schema); !slices.Equal(got, []int64{1}) {
+		t.Fatalf("ledger holds %v, want [1]", got)
+	}
+}
+
+// Two runners started together serialise on the lock: one applies every Migration and the other
+// finds nothing pending.
+func TestConcurrentRunnersSerialise(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	fsys := files(schema, map[string]string{
+		"001_a.sql": "CREATE TABLE {s}.a (id int);\nSELECT pg_sleep(0.5);",
+		"002_b.sql": "CREATE TABLE {s}.b (id int);",
+	})
+
+	var (
+		wg      sync.WaitGroup
+		applied [2][]Migration
+		errs    [2]error
+	)
+
+	for i := range 2 {
+		r := runner(t, cfg, schema, fsys)
+
+		wg.Go(func() { applied[i], errs[i] = r.Migrate(t.Context()) })
+	}
+
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("runner %d: %v", i, err)
+		}
+	}
+
+	first, second := versions(applied[0]), versions(applied[1])
+	if len(first) == 0 {
+		first, second = second, first
+	}
+
+	if !slices.Equal(first, []int64{1, 2}) || len(second) != 0 {
+		t.Fatalf("runners applied %v and %v, want [1 2] and none", first, second)
+	}
+
+	if got := ledgerVersions(t, dial(t.Context(), t, cfg), schema); !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("ledger holds %v, want [1 2]", got)
+	}
+}
+
+// Each kind of drift is refused with a *DriftError before any pending Migration is applied.
+func TestDriftIsRefusedBeforeAnythingIsApplied(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		initial map[string]string
+		later   map[string]string
+		kind    DriftKind
+		version int64
+	}{
+		{
+			name:    "checksum mismatch",
+			initial: map[string]string{"001_a.sql": "CREATE TABLE {s}.a (id int);"},
+			later: map[string]string{
+				"001_a.sql": "CREATE TABLE {s}.a (id bigint);",
+				"004_d.sql": "CREATE TABLE {s}.d (id int);",
+			},
+			kind:    ChecksumMismatch,
+			version: 1,
+		},
+		{
+			name:    "missing file",
+			initial: map[string]string{"001_a.sql": "CREATE TABLE {s}.a (id int);"},
+			later:   map[string]string{"004_d.sql": "CREATE TABLE {s}.d (id int);"},
+			kind:    MissingFile,
+			version: 1,
+		},
+		{
+			name: "out of order",
+			initial: map[string]string{
+				"001_a.sql": "CREATE TABLE {s}.a (id int);",
+				"003_c.sql": "CREATE TABLE {s}.c (id int);",
+			},
+			later: map[string]string{
+				"001_a.sql": "CREATE TABLE {s}.a (id int);",
+				"002_b.sql": "CREATE TABLE {s}.b (id int);",
+				"003_c.sql": "CREATE TABLE {s}.c (id int);",
+				"004_d.sql": "CREATE TABLE {s}.d (id int);",
+			},
+			kind:    OutOfOrder,
+			version: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, schema := database(t)
+			ctx := t.Context()
+
+			if _, err := runner(t, cfg, schema, files(schema, tt.initial)).Migrate(ctx); err != nil {
+				t.Fatalf("initial Migrate: %v", err)
+			}
+
+			conn := dial(ctx, t, cfg)
+			before := ledgerVersions(t, conn, schema)
+
+			applied, err := runner(t, cfg, schema, files(schema, tt.later)).Migrate(ctx)
+
+			var de *DriftError
+			if !errors.As(err, &de) {
+				t.Fatalf("Migrate: got %v, want a *DriftError", err)
+			}
+
+			if len(de.Drifts) != 1 || de.Drifts[0].Kind != tt.kind || de.Drifts[0].Version != tt.version {
+				t.Fatalf("drifts %+v, want %s at %d", de.Drifts, tt.kind, tt.version)
+			}
+
+			if len(applied) != 0 {
+				t.Fatalf("applied %v, want none", versions(applied))
+			}
+
+			if got := relations(t, conn, schema, "b", "d"); got["b"] || got["d"] {
+				t.Fatalf("tables %v, want neither b nor d", got)
+			}
+
+			if got := ledgerVersions(t, conn, schema); !slices.Equal(got, before) {
+				t.Fatalf("ledger holds %v, want %v", got, before)
+			}
+		})
+	}
+}
+
+// A no-transaction Migration runs outside a transaction, which CREATE INDEX CONCURRENTLY needs, and
+// is recorded once it succeeds; one that fails is not recorded.
+func TestNoTransactionMigrationIsRecordedAfterItSucceeds(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+
+	r := runner(t, cfg, schema, files(schema, map[string]string{
+		"001_a.sql": "CREATE TABLE {s}.a (id int);",
+		"002_a_index.sql": "-- migrate:no-transaction\n" +
+			"CREATE INDEX CONCURRENTLY a_id ON {s}.a (id);",
+		"003_missing_index.sql": "-- migrate:no-transaction\n" +
+			"CREATE INDEX CONCURRENTLY missing_id ON {s}.missing (id);",
+	}))
+
+	applied, err := r.Migrate(ctx)
+
+	var me *MigrationError
+	if !errors.As(err, &me) || me.Version != 3 {
+		t.Fatalf("Migrate: got %v, want a *MigrationError for 3", err)
+	}
+
+	if got := versions(applied); !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("applied %v, want [1 2]", got)
+	}
+
+	conn := dial(ctx, t, cfg)
+
+	if got := relations(t, conn, schema, "a_id"); !got["a_id"] {
+		t.Fatal("index a_id does not exist")
+	}
+
+	if got := ledgerVersions(t, conn, schema); !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("ledger holds %v, want [1 2]", got)
+	}
+}
+
+// Status without a ledger reports every Migration pending and creates neither the schema nor the
+// ledger.
+func TestStatusWithoutLedgerReportsEverythingPendingAndCreatesNothing(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+
+	statuses, err := runner(t, cfg, schema, threeTables(schema)).Status(ctx)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+
+	if len(statuses) != 3 {
+		t.Fatalf("Status reports %d Migrations, want 3: %+v", len(statuses), statuses)
+	}
+
+	for i, s := range statuses {
+		if s.Version != int64(i+1) || s.State != Pending || !s.AppliedAt.IsZero() {
+			t.Errorf("status %d: %+v, want version %d pending", i, s, i+1)
+		}
+	}
+
+	var exists bool
+	if err := dial(ctx, t, cfg).QueryRow(ctx, "SELECT to_regnamespace($1) IS NOT NULL", pgx.Identifier{schema}.Sanitize()).Scan(&exists); err != nil {
+		t.Fatalf("to_regnamespace: %v", err)
+	}
+
+	if exists {
+		t.Fatalf("Status created schema %s", schema)
+	}
+}
+
+// A Pooled URL alone does not serve the direct role, so New refuses it, naming the role.
+func TestNewRefusesPooledOnlyConfig(t *testing.T) {
+	t.Parallel()
+
+	_, err := New(postgres.Config{Pooled: "postgres://u:secret@pooler.invalid/db"}, fstest.MapFS{})
+
+	var ce *postgres.ConfigError
+	if !errors.As(err, &ce) || ce.Role != postgres.Direct {
+		t.Fatalf("New: got %v, want a *postgres.ConfigError for the direct role", err)
+	}
+
+	if !strings.Contains(err.Error(), "direct") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("New: %q does not name the direct role, or holds the URL", err)
+	}
+}
+
+func TestNewRefusesInvalidSchema(t *testing.T) {
+	t.Parallel()
+
+	cfg := postgres.Config{Direct: "postgres://u@db.invalid/db"}
+
+	for _, schema := range []string{"", "a\x00b", strings.Repeat("s", maxIdentifierLength+1)} {
+		if _, err := New(cfg, fstest.MapFS{}, WithSchema(schema)); err == nil {
+			t.Errorf("New(WithSchema(%q)) succeeded", schema)
+		}
+	}
+
+	if _, err := New(cfg, fstest.MapFS{}, WithSchema(strings.Repeat("s", maxIdentifierLength))); err != nil {
+		t.Errorf("New with a %d-byte schema: %v", maxIdentifierLength, err)
+	}
+}
+
+// status reports applied, pending and drifted Migrations, a missing file included, by version.
+func TestStatusStates(t *testing.T) {
+	t.Parallel()
+
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	migrations := []Migration{migration(2, "b", "cb"), migration(3, "c", "changed"), migration(4, "d", "cd")}
+	applied := []Record{
+		{Version: 1, Name: "a", Checksum: "ca", AppliedAt: at},
+		{Version: 2, Name: "b", Checksum: "cb", AppliedAt: at},
+		{Version: 3, Name: "c", Checksum: "cc", AppliedAt: at},
+	}
+
+	want := []MigrationStatus{
+		{Version: 1, Name: "a", State: Drifted, AppliedAt: at, Drift: MissingFile},
+		{Version: 2, Name: "b", State: Applied, AppliedAt: at},
+		{Version: 3, Name: "c", State: Drifted, AppliedAt: at, Drift: ChecksumMismatch},
+		{Version: 4, Name: "d", State: Pending},
+	}
+
+	got := status(migrations, applied)
+	if len(got) != len(want) {
+		t.Fatalf("status = %+v, want %+v", got, want)
+	}
+
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("status[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
