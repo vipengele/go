@@ -127,6 +127,37 @@ func TestHandlerLogsTheCauseOfA5xxRejectionOnly(t *testing.T) {
 	}
 }
 
+func TestHandlerLogsTheCauseByTheRejectionStatusNotTheAnsweredOne(t *testing.T) {
+	cause := errors.New("lookup failed")
+	tests := []struct {
+		name     string
+		status   int
+		answered int
+		logged   bool
+	}{
+		{"4xx answered as 503", http.StatusBadRequest, http.StatusServiceUnavailable, false},
+		{"unset answered as 404", 0, http.StatusNotFound, true},
+		{"out of range answered as 404", 600, http.StatusNotFound, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logger, logs := testLogger()
+			rec := serveBuilt(t, httpserver.New(httpserver.Handler(func(http.ResponseWriter, *http.Request) error {
+				return &httpserver.Rejection{Status: tt.status, Code: "failed", Err: cause}
+			})).Logger(logger).ErrorHandler(answering(1, tt.answered, "answered")))
+			if rec.Code != tt.answered {
+				t.Errorf("status = %d, want %d", rec.Code, tt.answered)
+			}
+			if got := strings.Contains(logs.String(), "http handler error"); got != tt.logged {
+				t.Errorf("logged = %t, want %t; logs = %q", got, tt.logged, logs.String())
+			}
+			if tt.logged && !strings.Contains(logs.String(), "level=ERROR") && !strings.Contains(logs.String(), `"level":"ERROR"`) {
+				t.Errorf("logs = %q, want the Error level", logs.String())
+			}
+		})
+	}
+}
+
 func TestHandlerLogsTheCauseOfARejectionWithAnUnanswerableStatus(t *testing.T) {
 	cause := errors.New("database offline")
 	rec, logs := serveHandler(t, func(http.ResponseWriter, *http.Request) error {
