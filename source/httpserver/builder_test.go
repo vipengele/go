@@ -129,6 +129,34 @@ func TestBuilderKeepsTheFirstErrorAndIgnoresLaterCalls(t *testing.T) {
 	}
 }
 
+func TestBuilderIgnoresEverySetterAfterAnError(t *testing.T) {
+	b := New(builderHandler()).MaxBodyBytes(0)
+	defaults := New(builderHandler()).timeouts
+
+	b.AllowedHosts("a.example").
+		AllowedOrigins("https://a.example").
+		Authenticator(Static(BearerToken(func() string { return "secret" }))).
+		BearerTokenFunc(func() string { return "secret" }).
+		UnauthenticatedPaths("/livez").
+		Timeouts(Timeouts{Read: time.Second})
+
+	if b.hosts != nil {
+		t.Errorf("hosts = %v, want none", b.hosts)
+	}
+	if b.origins != nil {
+		t.Errorf("origins = %v, want none", b.origins)
+	}
+	if b.authFactory != nil {
+		t.Error("authFactory set after the error, want nil")
+	}
+	if b.openPaths != nil {
+		t.Errorf("openPaths = %v, want none", b.openPaths)
+	}
+	if b.timeouts != defaults {
+		t.Errorf("timeouts = %+v, want the defaults %+v", b.timeouts, defaults)
+	}
+}
+
 func TestBuildRoutesOptionsStarThroughTheMiddleware(t *testing.T) {
 	srv := mustBuild(t, New(builderHandler()).
 		BearerTokenFunc(func() string { return "secret" }))
@@ -375,6 +403,20 @@ func TestCloneTLSRebindsNameToCertificateToItsOwnCertificates(t *testing.T) {
 	}
 	if got := cfg.NameToCertificate["c.example"]; got != &elsewhere || !bytes.Equal(got.Certificate[0], elsewhere.Certificate[0]) { //nolint:staticcheck // the deprecated map cloneTLS rebinds
 		t.Error("replacing the first clone's external entry changed the original's")
+	}
+}
+
+func TestCloneTLSKeepsANilNameToCertificateEntryNil(t *testing.T) {
+	cfg := &tls.Config{
+		MinVersion:        tls.VersionTLS12,
+		NameToCertificate: map[string]*tls.Certificate{"nil.example": nil}, //nolint:staticcheck // the deprecated map cloneTLS rebinds
+	}
+
+	clone := cloneTLS(cfg)
+
+	got, ok := clone.NameToCertificate["nil.example"] //nolint:staticcheck // the deprecated map cloneTLS rebinds
+	if !ok || got != nil {
+		t.Errorf("clone NameToCertificate[nil.example] = %v, present %t, want a present nil entry", got, ok)
 	}
 }
 
