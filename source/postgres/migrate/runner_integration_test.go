@@ -198,6 +198,89 @@ func TestMigrateAppliesForwardOnceAndStatusReportsEachApplied(t *testing.T) {
 	}
 }
 
+// A Runner over a database that already holds Migrations applies only the new ones and leaves the
+// earlier tables, their rows and their ledger entries as they were.
+func TestMigrateAppliesOnlyTheNewMigrationToAnAlreadyMigratedDatabase(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+	all := threeTables(schema)
+	first := fstest.MapFS{"001_a.sql": all["001_a.sql"], "002_b.sql": all["002_b.sql"]}
+
+	applied, err := runner(t, cfg, schema, first).Migrate(ctx)
+	if err != nil {
+		t.Fatalf("first Migrate: %v", err)
+	}
+
+	if got := versions(applied); !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("first Migrate applied %v, want [1 2]", got)
+	}
+
+	conn := dial(ctx, t, cfg)
+	if _, err := conn.Exec(ctx, "INSERT INTO "+pgx.Identifier{schema, "a"}.Sanitize()+" VALUES (42)"); err != nil {
+		t.Fatalf("insert sentinel: %v", err)
+	}
+
+	r := runner(t, cfg, schema, all)
+
+	// Status before the second Migrate records when versions 1 and 2 were applied.
+	statusBefore, err := r.Status(ctx)
+	if err != nil {
+		t.Fatalf("Status before: %v", err)
+	}
+
+	applied, err = r.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("second Migrate: %v", err)
+	}
+
+	if got := versions(applied); !slices.Equal(got, []int64{3}) {
+		t.Fatalf("second Migrate applied %v, want [3]", got)
+	}
+
+	found := relations(t, conn, schema, "a", "b", "c")
+	for name, ok := range found {
+		if !ok {
+			t.Errorf("table %s does not exist", name)
+		}
+	}
+
+	var sentinel, bRows int64
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{schema, "a"}.Sanitize()+" WHERE id = 42").Scan(&sentinel); err != nil {
+		t.Fatalf("count sentinel: %v", err)
+	}
+
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{schema, "b"}.Sanitize()).Scan(&bRows); err != nil {
+		t.Fatalf("count b: %v", err)
+	}
+
+	if sentinel != 1 || bRows != 2 {
+		t.Errorf("earlier rows changed: %d sentinel rows in a, %d rows in b, want 1 and 2", sentinel, bRows)
+	}
+
+	statuses, err := r.Status(ctx)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+
+	if len(statuses) != 3 {
+		t.Fatalf("Status reports %d Migrations, want 3: %+v", len(statuses), statuses)
+	}
+
+	for i, s := range statuses {
+		if s.Version != int64(i+1) || s.State != Applied || s.Drift != 0 {
+			t.Errorf("status %d: %+v, want version %d applied", i, s, i+1)
+		}
+	}
+
+	for i := range 2 {
+		if !statuses[i].AppliedAt.Equal(statusBefore[i].AppliedAt) {
+			t.Errorf("version %d applied at %v, was %v before the second Migrate", i+1, statuses[i].AppliedAt, statusBefore[i].AppliedAt)
+		}
+	}
+}
+
 // A failing Migration rolls back with its ledger entry and stops the run; those before it stay.
 func TestFailedMigrationRollsBackAndStopsTheRun(t *testing.T) {
 	t.Parallel()
