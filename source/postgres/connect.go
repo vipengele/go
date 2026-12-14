@@ -7,6 +7,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -64,6 +65,10 @@ func (c Config) poolConfigWith(role Role, newDialer func(time.Duration) *net.Dia
 
 	p.applyConn(role, pc.ConnConfig, newDialer)
 
+	if err := checkCache(role, pc.ConnConfig); err != nil {
+		return nil, err
+	}
+
 	if p.MaxConns > 0 {
 		pc.MaxConns = p.MaxConns
 	} else {
@@ -92,4 +97,25 @@ func (c Config) poolConfigWith(role Role, newDialer func(time.Duration) *net.Dia
 	}
 
 	return pc, nil
+}
+
+// checkCache refuses a query exec mode whose cache the URL disables. pgx allocates a cache only
+// for a capacity above zero, so Connect and Ping succeed and each later query fails.
+func checkCache(role Role, cc *pgx.ConnConfig) error {
+	refuse := func(cache, param string) error {
+		return &ConfigError{
+			Role:   role,
+			Field:  poolField(role) + ".QueryExecMode",
+			Reason: "needs a " + cache + " cache, and the URL sets " + param + " to 0",
+		}
+	}
+
+	switch {
+	case cc.DefaultQueryExecMode == pgx.QueryExecModeCacheDescribe && cc.DescriptionCacheCapacity == 0:
+		return refuse("description", "description_cache_capacity")
+	case cc.DefaultQueryExecMode == pgx.QueryExecModeCacheStatement && cc.StatementCacheCapacity == 0:
+		return refuse("statement", "statement_cache_capacity")
+	}
+
+	return nil
 }

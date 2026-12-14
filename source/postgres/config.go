@@ -96,7 +96,8 @@ type PoolConfig struct {
 	// QueryExecMode is how a query is sent. Zero is the role's default: QueryExecModeCacheDescribe
 	// for the pooled role, which holds no named prepared statement on the server connection, and
 	// for the direct role the mode the URL names, pgx's QueryExecModeCacheStatement when it names
-	// none.
+	// none. A mode that needs a cache the URL disables is refused: QueryExecModeCacheDescribe with
+	// description_cache_capacity=0, QueryExecModeCacheStatement with statement_cache_capacity=0.
 	QueryExecMode pgx.QueryExecMode
 }
 

@@ -413,3 +413,72 @@ func TestConnectTimeoutReplacesTheDial(t *testing.T) {
 		t.Fatalf("ConnectTimeout = %v, want the URL's 1s", kept.ConnConfig.ConnectTimeout)
 	}
 }
+
+func TestDisabledCacheRefusesItsQueryExecMode(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		cfg  Config
+		role Role
+	}{
+		"pooled default with no description cache": {
+			Config{Pooled: pooledURL + "&description_cache_capacity=0"}, Pooled,
+		},
+		"pooled describe with no description cache": {
+			Config{
+				Pooled:     pooledURL + "&description_cache_capacity=0",
+				PooledPool: PoolConfig{QueryExecMode: pgx.QueryExecModeCacheDescribe},
+			}, Pooled,
+		},
+		"pooled statement with no statement cache": {
+			Config{
+				Pooled:     pooledURL + "&statement_cache_capacity=0",
+				PooledPool: PoolConfig{QueryExecMode: pgx.QueryExecModeCacheStatement},
+			}, Pooled,
+		},
+		"direct default with no statement cache": {
+			Config{Direct: directURL + "&statement_cache_capacity=0"}, Direct,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			field := poolField(tc.role) + ".QueryExecMode"
+
+			_, err := tc.cfg.poolConfig(tc.role)
+			assertConfigError(t, err, tc.role, field, pooledURL, directURL, "pooledsecret", "directsecret", "example")
+
+			_, err = tc.cfg.ConnConfig(tc.role)
+			assertConfigError(t, err, tc.role, field, pooledURL, directURL, "pooledsecret", "directsecret", "example")
+		})
+	}
+}
+
+func TestDisabledCacheOfAnotherModeIsAccepted(t *testing.T) {
+	t.Parallel()
+
+	for name, cfg := range map[string]Config{
+		"pooled exec with no caches": {
+			Pooled:     pooledURL + "&description_cache_capacity=0&statement_cache_capacity=0",
+			PooledPool: PoolConfig{QueryExecMode: pgx.QueryExecModeExec},
+		},
+		"pooled default with no statement cache": {Pooled: pooledURL + "&statement_cache_capacity=0"},
+		"direct exec with no caches": {
+			Direct:     directURL + "&description_cache_capacity=0&statement_cache_capacity=0",
+			DirectPool: PoolConfig{QueryExecMode: pgx.QueryExecModeExec},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			role := Pooled
+			if cfg.Pooled == "" {
+				role = Direct
+			}
+
+			if _, err := cfg.poolConfig(role); err != nil {
+				t.Fatalf("poolConfig error = %v", err)
+			}
+		})
+	}
+}
