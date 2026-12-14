@@ -412,7 +412,16 @@ func TestMigrationStartsWithTheDefaultSessionSettings(t *testing.T) {
 	role := schema + "_role"
 	quotedRole := pgx.Identifier{role}.Sanitize()
 
-	if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedRole+" NOLOGIN"); err != nil {
+	var owner string
+	if err := conn.QueryRow(ctx, "SELECT current_user::text").Scan(&owner); err != nil {
+		t.Fatalf("read the connecting role: %v", err)
+	}
+
+	quotedOwner := pgx.Identifier{owner}.Sanitize()
+
+	// The role is a member of the connecting role, which owns the ledger, so a Migration that
+	// becomes the role as session user sets the role back to the owner and is recorded.
+	if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedRole+" NOLOGIN; GRANT "+quotedOwner+" TO "+quotedRole); err != nil {
 		t.Fatalf("create role: %v", err)
 	}
 
@@ -425,18 +434,15 @@ func TestMigrationStartsWithTheDefaultSessionSettings(t *testing.T) {
 		}
 	})
 
-	// The role may write the ledger, so a Migration that switches to it is still recorded.
-	grant := "GRANT USAGE, CREATE ON SCHEMA {s} TO " + quotedRole + ";\n" +
-		"GRANT INSERT ON {s}." + ledgerTable + " TO " + quotedRole + ";\n"
+	become := "SET SESSION AUTHORIZATION " + quotedRole + ";\nSET ROLE " + quotedOwner + ";"
 	settings := "SELECT current_user::text AS role, session_user::text AS session, " +
 		"current_setting('search_path') AS search_path, current_setting('statement_timeout') AS statement_timeout"
 
 	r := runner(t, cfg, schema, files(schema, map[string]string{
-		"001_set.sql": grant +
-			"SET search_path = pg_catalog;\nSET statement_timeout = '1h';\nSET ROLE " + quotedRole + ";",
+		"001_set.sql":  "SET search_path = pg_catalog;\nSET statement_timeout = '1h';\n" + become,
 		"002_seen.sql": "CREATE TABLE {s}.seen AS " + settings + ";",
 		"003_set_session.sql": "-- migrate:no-transaction\n" +
-			"SET SESSION AUTHORIZATION " + quotedRole + ";",
+			become,
 		"004_seen_after_no_transaction.sql": "INSERT INTO {s}.seen " + settings + ";",
 	}))
 
@@ -482,8 +488,49 @@ func TestMigrationStartsWithTheDefaultSessionSettings(t *testing.T) {
 	}
 }
 
+// startupRole creates a role that t's Direct URL sets at startup through param, and returns that
+// configuration, t's schema, a connection as the login role and the role. The role creates the
+// schema and the ledger, so it owns them as Migrate requires, and the login role is a member of it.
+func startupRole(t *testing.T, param func(role string) (key, value string)) (postgres.Config, string, *pgx.Conn, string) {
+	t.Helper()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+	role := schema + "_role"
+	quotedRole := pgx.Identifier{role}.Sanitize()
+
+	if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedRole+" NOLOGIN; GRANT "+quotedRole+" TO CURRENT_USER;\n"+
+		"DO $$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO "+role+"', current_database()); END $$"); err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if _, err := dial(ctx, t, cfg).Exec(ctx, "DROP OWNED BY "+quotedRole+"; DROP ROLE "+quotedRole); err != nil {
+			t.Errorf("drop role: %v", err)
+		}
+	})
+
+	u, err := url.Parse(cfg.Direct)
+	if err != nil {
+		t.Fatalf("parse the direct URL: %v", err)
+	}
+
+	q := u.Query()
+	q.Set(param(role))
+	// pgx reads a + in the query as itself, not as a space.
+	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
+
+	return postgres.Config{Direct: u.String()}, schema, conn, role
+}
+
+func roleParameter(role string) (string, string) { return "role", role }
+
 // A role the Direct URL sets at startup, as a role parameter or through options, is the role every
-// Migration of the run starts as, after one that set another role.
+// Migration of the run starts as, after the session is reset between them.
 func TestMigrationStartsAsTheStartupRole(t *testing.T) {
 	t.Parallel()
 
@@ -491,46 +538,18 @@ func TestMigrationStartsAsTheStartupRole(t *testing.T) {
 		name  string
 		param func(role string) (key, value string)
 	}{
-		{name: "role parameter", param: func(role string) (string, string) { return "role", role }},
+		{name: "role parameter", param: roleParameter},
 		{name: "options", param: func(role string) (string, string) { return "options", "-c role=" + role }},
 	}
 
 	for _, tt := range tests {
 		// The subtests run one at a time: concurrent grants on the database conflict.
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, schema := database(t)
+			cfg, schema, conn, role := startupRole(t, tt.param)
 			ctx := t.Context()
-			conn := dial(ctx, t, cfg)
-			role := schema + "_role"
-			quotedRole := pgx.Identifier{role}.Sanitize()
 
-			// The role creates the schema and the ledger, so it owns them as Migrate requires.
-			if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedRole+" NOLOGIN; GRANT "+quotedRole+" TO CURRENT_USER;\n"+
-				"DO $$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO "+role+"', current_database()); END $$"); err != nil {
-				t.Fatalf("create role: %v", err)
-			}
-
-			t.Cleanup(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-
-				if _, err := dial(ctx, t, cfg).Exec(ctx, "DROP OWNED BY "+quotedRole+"; DROP ROLE "+quotedRole); err != nil {
-					t.Errorf("drop role: %v", err)
-				}
-			})
-
-			u, err := url.Parse(cfg.Direct)
-			if err != nil {
-				t.Fatalf("parse the direct URL: %v", err)
-			}
-
-			q := u.Query()
-			q.Set(tt.param(role))
-			// pgx reads a + in the query as itself, not as a space.
-			u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
-
-			r := runner(t, postgres.Config{Direct: u.String()}, schema, files(schema, map[string]string{
-				"001_seen.sql": "CREATE TABLE {s}.seen AS SELECT current_user::text AS role;\nSET ROLE NONE;",
+			r := runner(t, cfg, schema, files(schema, map[string]string{
+				"001_seen.sql": "CREATE TABLE {s}.seen AS SELECT current_user::text AS role;",
 				"002_seen.sql": "INSERT INTO {s}.seen SELECT current_user::text;",
 			}))
 
@@ -550,6 +569,55 @@ func TestMigrationStartsAsTheStartupRole(t *testing.T) {
 
 			if !slices.Equal(got, []string{role, role}) {
 				t.Fatalf("Migrations ran as %v, want %s for both", got, role)
+			}
+		})
+	}
+}
+
+// A Migration that leaves a role not owning the ledger, here the login role after SET ROLE NONE
+// from the startup role that owns it, fails with a *MigrationError naming the owner and is not
+// recorded, so a trigger on the ledger never fires as that role. In a transaction its effects roll
+// back with it. It is not parallel: its grants on the database conflict with those of
+// TestMigrationStartsAsTheStartupRole run concurrently.
+func TestMigrationLeavingARoleThatDoesNotOwnTheLedgerIsRefused(t *testing.T) {
+	tests := []struct {
+		name  string
+		leave string
+	}{
+		{name: "transaction", leave: "CREATE TABLE {s}.b (id int);\nSET ROLE NONE;"},
+		{name: "no transaction", leave: "-- migrate:no-transaction\nSET ROLE NONE;"},
+	}
+
+	for _, tt := range tests {
+		// The subtests run one at a time: concurrent grants on the database conflict.
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, schema, conn, role := startupRole(t, roleParameter)
+			ctx := t.Context()
+
+			applied, err := runner(t, cfg, schema, files(schema, map[string]string{
+				"001_a.sql":     "CREATE TABLE {s}.a (id int);",
+				"002_leave.sql": tt.leave,
+			})).Migrate(ctx)
+
+			var me *MigrationError
+			if !errors.As(err, &me) || me.Version != 2 {
+				t.Fatalf("Migrate: got %v, want a *MigrationError for 2", err)
+			}
+
+			if !strings.Contains(err.Error(), "owner") || !strings.Contains(err.Error(), role) {
+				t.Fatalf("Migrate: %q does not name the owner %s", err, role)
+			}
+
+			if got := versions(applied); !slices.Equal(got, []int64{1}) {
+				t.Fatalf("applied %v, want [1]", got)
+			}
+
+			if got := ledgerVersions(t, conn, schema); !slices.Equal(got, []int64{1}) {
+				t.Fatalf("ledger holds %v, want [1]", got)
+			}
+
+			if got := relations(t, conn, schema, "b"); got["b"] {
+				t.Fatal("table b exists, want it rolled back")
 			}
 		})
 	}

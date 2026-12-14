@@ -42,7 +42,9 @@
 // opened with: a SET, SET ROLE or SET SESSION AUTHORIZATION in one Migration lasts until it ends
 // and does not reach the next, so Migrations applied together in one run behave as they do applied
 // one run at a time. Within a Migration it does apply to the statement that records it in the
-// ledger.
+// ledger, so a Migration whose SET ROLE or SET SESSION AUTHORIZATION leaves a role that does not
+// own the ledger is refused when it is recorded: it fails, and a Migration in a transaction rolls
+// back with it, while a no-transaction one has already run and stays unrecorded.
 //
 // A file whose first line is "-- migrate:no-transaction" runs outside a transaction, for a
 // statement such as CREATE INDEX CONCURRENTLY that cannot run inside one. It holds a single
@@ -73,6 +75,7 @@
 // the triggers that every ledger entry fires as the migrating role. A ledger owned by a group role
 // is used by connecting as that role, set with the startup option role in the Direct URL. The
 // public schema, owned by pg_database_owner, is accepted when the role connects as the database's
-// owner. Status refuses a schema or ledger with another owner the same way, before it reads the
+// owner. The owner is checked again as each Migration is recorded, against the role the Migration
+// left, and a Migration that left another role fails. Status refuses a schema or ledger with another owner the same way, before it reads the
 // ledger, and creates nothing.
 package migrate
