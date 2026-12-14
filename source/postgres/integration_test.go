@@ -256,7 +256,10 @@ func TestInTxCommitsAndRollsBack(t *testing.T) {
 	}
 
 	t.Cleanup(func() {
-		if _, err := direct.Exec(context.Background(), "DROP TABLE "+table); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if _, err := direct.Exec(ctx, "DROP TABLE "+table); err != nil {
 			t.Errorf("drop table: %v", err)
 		}
 	})
