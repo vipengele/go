@@ -550,6 +550,20 @@ func TestUnauthenticatedResponderTrueAnswersTheRequest(t *testing.T) {
 	}
 }
 
+func TestRequireAuthSetsNoStoreBeforeTheResponder(t *testing.T) {
+	a := responding(func(w http.ResponseWriter, _ *http.Request, _ error) bool {
+		w.WriteHeader(http.StatusSeeOther)
+		return true
+	})
+	h := httpserver.RequireAuth(a)(http.NotFoundHandler())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
+
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+}
+
 func TestUnauthenticatedResponderFalseRaisesThe401(t *testing.T) {
 	tests := map[string]httpserver.Authenticator{
 		"returns false":   responding(func(http.ResponseWriter, *http.Request, error) bool { return false }),
