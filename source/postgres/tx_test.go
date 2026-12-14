@@ -171,7 +171,7 @@ func TestInTxRollsBackAndReraisesAPanic(t *testing.T) {
 // not run in parallel. The log carries the SQLSTATE or the error type and never the error text,
 // which can hold server diagnostics.
 func TestInTxLogsAFailedRollbackAndReraisesThePanic(t *testing.T) {
-	const secret = "s3cr3t-diagnostic-detail"
+	const diagnostic = "server diagnostic text"
 
 	tests := []struct {
 		name        string
@@ -180,12 +180,12 @@ func TestInTxLogsAFailedRollbackAndReraisesThePanic(t *testing.T) {
 	}{
 		{
 			name:        "server error logs its SQLSTATE",
-			rollbackErr: &pgconn.PgError{Code: "40001", Message: secret},
+			rollbackErr: &pgconn.PgError{Code: "40001", Message: diagnostic},
 			want:        "sqlstate=40001",
 		},
 		{
 			name:        "plain error logs its type",
-			rollbackErr: errors.New(secret),
+			rollbackErr: errors.New(diagnostic),
 			want:        "error_type=*errors.errorString",
 		},
 	}
@@ -218,7 +218,7 @@ func TestInTxLogsAFailedRollbackAndReraisesThePanic(t *testing.T) {
 				t.Fatalf("log %q does not carry %q at ERROR", out, tt.want)
 			}
 
-			if strings.Contains(out, secret) {
+			if strings.Contains(out, diagnostic) {
 				t.Fatalf("log %q carries the error text", out)
 			}
 		})
@@ -345,6 +345,63 @@ func TestRollbackFailureAttrLogsOnlyAWellFormedSQLState(t *testing.T) {
 
 			if tt.want == "sqlstate=malformed" && (strings.Contains(out, injected) || strings.Count(out, "\n") != 1) {
 				t.Fatalf("log %q carries the malformed code", out)
+			}
+		})
+	}
+}
+
+func TestIsSQLState(t *testing.T) {
+	t.Parallel()
+
+	type testCase struct {
+		name string
+		code string
+		want bool
+	}
+
+	tests := []testCase{
+		{name: "digits", code: "40001", want: true},
+		{name: "letters", code: "ABCDE", want: true},
+		{name: "mixed", code: "0A9Z1", want: true},
+		{name: "empty", code: "", want: false},
+		{name: "four characters", code: "4000", want: false},
+		{name: "six characters", code: "400011", want: false},
+		{name: "lower case", code: "4000a", want: false},
+	}
+
+	// Each byte at and just outside the edge of a range, in each of the five positions.
+	edges := []struct {
+		char byte
+		want bool
+	}{
+		{'/', false},
+		{'0', true},
+		{'9', true},
+		{':', false},
+		{'@', false},
+		{'A', true},
+		{'Z', true},
+		{'[', false},
+	}
+
+	for _, edge := range edges {
+		for pos := range 5 {
+			code := []byte("10A90")
+			code[pos] = edge.char
+			tests = append(tests, testCase{
+				name: fmt.Sprintf("%q at position %d", edge.char, pos),
+				code: string(code),
+				want: edge.want,
+			})
+		}
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := isSQLState(tt.code); got != tt.want {
+				t.Fatalf("isSQLState(%q) = %v, want %v", tt.code, got, tt.want)
 			}
 		})
 	}
