@@ -401,6 +401,73 @@ func TestNoTransactionMigrationIsRecordedAfterItSucceeds(t *testing.T) {
 	}
 }
 
+// A temporary table one Migration leaves does not reach the next in the same run, in or out of a
+// transaction, so two Migrations creating the same temporary table apply together as they would in
+// runs of their own.
+func TestTemporaryTablesDoNotReachTheNextMigration(t *testing.T) {
+	t.Parallel()
+
+	for _, first := range []string{"", "-- migrate:no-transaction\n"} {
+		name := "transaction"
+		if first != "" {
+			name = "no-transaction"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, schema := database(t)
+			r := runner(t, cfg, schema, files(schema, map[string]string{
+				"001_stage.sql":       first + "CREATE TEMP TABLE stage (id int);",
+				"002_stage_again.sql": "CREATE TEMP TABLE stage (id int);\nCREATE TABLE {s}.b (id int);",
+			}))
+
+			applied, err := r.Migrate(t.Context())
+			if err != nil {
+				t.Fatalf("Migrate: %v", err)
+			}
+
+			if got := versions(applied); !slices.Equal(got, []int64{1, 2}) {
+				t.Fatalf("applied %v, want [1 2]", got)
+			}
+		})
+	}
+}
+
+// A statement that fails after it has started returning rows fails its Migration, and the rows it
+// returned are discarded.
+func TestMigrationFailingWhileReturningRowsIsNotRecorded(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	r := runner(t, cfg, schema, files(schema, map[string]string{
+		"001_rows.sql": "SELECT x FROM generate_series(1, 100000) AS x;",
+		"002_fail.sql": "CREATE TABLE {s}.b (id int);\nSELECT 1 / (50000 - x) FROM generate_series(1, 100000) AS x;",
+	}))
+	ctx := t.Context()
+
+	applied, err := r.Migrate(ctx)
+
+	var me *MigrationError
+	if !errors.As(err, &me) || me.Version != 2 {
+		t.Fatalf("Migrate: got %v, want a *MigrationError for 2", err)
+	}
+
+	if got := versions(applied); !slices.Equal(got, []int64{1}) {
+		t.Fatalf("applied %v, want [1]", got)
+	}
+
+	conn := dial(ctx, t, cfg)
+
+	if got := relations(t, conn, schema, "b"); got["b"] {
+		t.Fatal("table b exists, want it rolled back")
+	}
+
+	if got := ledgerVersions(t, conn, schema); !slices.Equal(got, []int64{1}) {
+		t.Fatalf("ledger holds %v, want [1]", got)
+	}
+}
+
 // A SET, SET ROLE or SET SESSION AUTHORIZATION in one Migration does not reach the next in the same
 // run, in or out of a transaction: each starts with the session settings of a fresh connection.
 func TestMigrationStartsWithTheDefaultSessionSettings(t *testing.T) {

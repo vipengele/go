@@ -64,8 +64,8 @@ func (l pgLedger) create(ctx context.Context) error {
 // its one implicit member, which pg_auth_members does not record. pg_database_owner is looked up by
 // name in pg_roles, so the query runs on a server without that role and matches nothing there.
 // It runs with the search_path pinned to pg_catalog, pg_temp, so its operators resolve in
-// pg_catalog, and every catalog, function and type it reads is also named with pg_catalog, so a
-// Migration's temporary table, which survives the session reset, cannot shadow a catalog it reads.
+// pg_catalog, and every catalog, function and type it reads is also named with pg_catalog, so no
+// temporary table can shadow a catalog it reads, whatever the search_path.
 const ownerQuery = `WITH runner(roleid) AS (
 	SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user
 ), owner(roleid) AS (%s)

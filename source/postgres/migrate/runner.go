@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"go.vipengele.org/postgres"
 )
@@ -383,20 +384,37 @@ func lockKey(schema string) int64 {
 	return key
 }
 
-// resetSession returns conn's session settings to those it opened with, so a SET in one Migration
-// reaches neither its ledger entry nor the next Migration, and then pins the search_path again for
-// the runner's own statements. Every statement is allowed inside a transaction block, where the
-// reset lasts past the commit. RESET ALL leaves the role and the session authorization as they are.
-// SET SESSION AUTHORIZATION DEFAULT restores the session user to the login role and, as Postgres
-// resets role together with session_authorization, the role to the one the session opened with:
-// none, or a role set at startup through the role parameter, options, or ALTER ROLE or DATABASE
-// SET. DISCARD ALL is not used: it would also release the run's advisory lock.
+// resetSession returns conn's session to the settings it opened with and drops its temporary
+// objects, so neither a SET nor a temporary table of one Migration reaches its ledger entry or the
+// next Migration, and then pins the search_path again for the runner's own statements. Every
+// statement is allowed inside a transaction block, where the reset lasts past the commit. RESET ALL
+// leaves the role and the session authorization as they are. SET SESSION AUTHORIZATION DEFAULT
+// restores the session user to the login role and, as Postgres resets role together with
+// session_authorization, the role to the one the session opened with: none, or a role set at
+// startup through the role parameter, options, or ALTER ROLE or DATABASE SET. DISCARD TEMP drops
+// every temporary table, whichever role created it. DISCARD ALL is not used: it would also release
+// the run's advisory lock, and it is refused inside a transaction block.
 func resetSession(ctx context.Context, conn *pgx.Conn) error {
-	if _, err := conn.PgConn().Exec(ctx, "SET SESSION AUTHORIZATION DEFAULT; RESET ALL; "+pinSearchPath).ReadAll(); err != nil {
+	if err := execDiscard(ctx, conn.PgConn(), "SET SESSION AUTHORIZATION DEFAULT; RESET ALL; DISCARD TEMP; "+pinSearchPath); err != nil {
 		return fmt.Errorf("migrate: reset the session settings: %w", err)
 	}
 
 	return nil
+}
+
+// execDiscard runs sql on pc as one simple-protocol query and discards every row it returns as it
+// arrives, so a Migration returning a large result is never held in memory. The error of each
+// result's Close is not kept: every message a result reads passes through the MultiResultReader,
+// which records the statement's ErrorResponse or the failure of the exchange, and its Close returns
+// that error.
+func execDiscard(ctx context.Context, pc *pgconn.PgConn, sql string) error {
+	mrr := pc.Exec(ctx, sql)
+
+	for mrr.NextResult() {
+		_, _ = mrr.ResultReader().Close()
+	}
+
+	return mrr.Close()
 }
 
 // apply runs m on conn and records it in the ledger: in one transaction, or, for a no-transaction
@@ -412,7 +430,7 @@ func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 			return err
 		}
 
-		if _, err := conn.PgConn().Exec(ctx, m.SQL).ReadAll(); err != nil {
+		if err := execDiscard(ctx, conn.PgConn(), m.SQL); err != nil {
 			return err
 		}
 
@@ -428,7 +446,7 @@ func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 			return err
 		}
 
-		if _, err := tx.Conn().PgConn().Exec(ctx, m.SQL).ReadAll(); err != nil {
+		if err := execDiscard(ctx, tx.Conn().PgConn(), m.SQL); err != nil {
 			return err
 		}
 
