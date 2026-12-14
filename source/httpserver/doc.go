@@ -166,15 +166,22 @@
 //
 // Serve binds srv.Addr, ":http" when it is empty, serves srv until its context ends and then
 // drains it: Shutdown stops accepting and lets requests in flight finish within a grace period,
-// and Close closes every connection when the grace ends first. ServeListener does the same on a
-// listener the caller bound, such as a socket-activated one. Builder.Serve is Build then Serve,
-// and returns a Build error before binding anything.
+// and Close closes every connection net/http manages when the grace ends first. A connection a
+// handler hijacks, such as a WebSocket or another upgrade, belongs to the handler, which watches its
+// request context, cancelled once the drain ends, or closes the connection itself. ServeListener
+// does the same on a listener the caller bound, such as a socket-activated one. ServeListener and
+// StartListener do not call CheckListener, so a caller serving plain HTTP on a listener it bound
+// calls CheckListener(srv, l, logger) first. Builder.Serve is Build then Serve, and returns a Build
+// error before binding anything.
 //
 //	err := httpserver.New(h).Addr(":8080").Serve(ctx, 10*time.Second)
 //
 // Serve returns nil after a drain within the grace, an error matching ErrDrainTimeout when the
 // grace ended and the server was closed, and the error the server stopped with when it stopped
-// before the context ended. Nothing subscribes to a signal: the caller cancels the context, from
+// before the context ended; the connections of such an early exit are drained within the grace too.
+// Any other error of the drain is returned without ErrDrainTimeout. When the grace runs out, Serve
+// returns at once and the server's own Serve may still be running in the background, held by a
+// hook such as ConnContext. Nothing subscribes to a signal: the caller cancels the context, from
 // signal.NotifyContext or its own shutdown.
 //
 // Start and StartListener return once the server is serving, with a Running whose Done closes when
@@ -183,8 +190,9 @@
 // a TLSConfig with no Certificates, GetCertificate or GetConfigForClient is ErrNoCertificate before
 // anything is bound or served. srv.BaseContext is replaced by one that carries the start
 // context's values but not its cancellation, so handlers outlive it, and is cancelled once the
-// drain ends. http.ErrServerClosed is a clean exit only once Stop has begun; a server closed by
-// anything else reports it. A panic in Serve is recovered into a *PanicError carrying the value and
+// drain ends. srv belongs to the Running until Done closes. http.ErrServerClosed is a clean exit
+// once Stop has begun; a server closed by anything else reports it, but only when Serve returned
+// before Stop began, since a Shutdown or Close that races a Stop reads as a clean exit. A panic in Serve is recovered into a *PanicError carrying the value and
 // the stack, which is the Running's error.
 //
 // # Timeouts

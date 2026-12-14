@@ -64,7 +64,9 @@ func NewHTTPServer(srv *http.Server, opts ...HTTPOption) Runner {
 }
 
 // NewHTTPServerListener returns a Runner that serves srv on l, a listener the caller has already
-// bound. Start does not bind: the Runner is ready as soon as it starts serving.
+// bound. Start does not bind: the Runner is ready as soon as it starts serving. Start does not
+// call httpserver.CheckListener, so a caller serving plain HTTP on a listener it bound calls
+// httpserver.CheckListener(srv, l, logger) first.
 //
 // The Runner is called "http" unless WithHTTPName names it, and has Order DefaultHTTPOrder unless
 // WithOrder places it, so by default it starts last and is stopped first.
@@ -76,9 +78,11 @@ func NewHTTPServer(srv *http.Server, opts ...HTTPOption) Runner {
 //
 // Stop calls srv.Shutdown with its context: the server stops accepting, and requests in flight
 // have until that context is done to finish. When it is done first, Stop calls srv.Close, which
-// closes every connection, cancels the base context so handlers that watch their request context
-// return, and returns the context's error, which the Supervisor reports as ErrStopTimeout. Done
-// closes once Serve has returned and the drain has ended, cut short or not.
+// closes every connection net/http manages, cancels the base context so handlers that watch their
+// request context return, and returns the context's error, which the Supervisor reports as
+// ErrStopTimeout. A connection a handler hijacks, such as a WebSocket or another upgrade, belongs to
+// the handler, which watches its request context or closes the connection itself. Done closes once
+// Serve has returned and the drain has ended, cut short or not.
 //
 // A server with a non-nil TLSConfig is served over TLS with srv.ServeTLS, and one with a nil
 // TLSConfig over plain HTTP with srv.Serve; both are called Serve below. The TLSConfig carries the
@@ -87,8 +91,9 @@ func NewHTTPServer(srv *http.Server, opts ...HTTPOption) Runner {
 //
 // After Stop has begun, Serve returning http.ErrServerClosed is a clean exit and Err reports nil.
 // Any other return from Serve, http.ErrServerClosed included when something other than Stop shut
-// the server down, is the Runner's exit and Err reports it. A panic in Serve is recovered into a
-// *PanicError, which becomes the Runner's Err.
+// the server down, is the Runner's exit and Err reports it, but only when Serve returned before Stop
+// began: a Shutdown or Close that races a Stop cannot be told from its drain and reads as a clean
+// exit. A panic in Serve is recovered into a *PanicError, which becomes the Runner's Err.
 //
 // Serve takes l over and closes it when the server stops; a listener Start never served stays the
 // caller's to close. A nil srv makes Start return ErrNilServer, and a nil l ErrNilListener.
@@ -216,7 +221,9 @@ func (r *httpRunner) Err() error {
 
 // Stop shuts the server down within ctx, closes it when ctx is done first, then cancels the base
 // context and waits for Serve to return. It returns ctx's error when the drain was cut short or
-// Serve has not returned when ctx is done. A second Stop waits for the first one's drain.
+// Serve has not returned when ctx is done, which includes a blocking hook such as ConnContext
+// keeping net/http from finishing: Stop returns at ctx's deadline while Serve may still run in the
+// background. A second Stop waits for the first one's drain.
 func (r *httpRunner) Stop(ctx context.Context) error {
 	r.mu.Lock()
 	r.stopped = true

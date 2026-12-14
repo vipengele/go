@@ -31,7 +31,11 @@ func Serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
 // ServeListener serves srv on l, a listener the caller bound, until ctx ends, and then drains it:
 // Stop is called with a context that ends grace after ctx did, carrying ctx's values. A grace of
 // zero or less closes every connection at once. When Serve returns before ctx ends, the connections
-// it accepted are drained the same way, with a grace from that moment.
+// it accepted are drained the same way, with a grace from that moment. The drain and the close cover
+// the connections net/http manages, as Running.Stop describes.
+//
+// It does not call CheckListener, so a caller serving plain HTTP on a listener it bound calls
+// CheckListener(srv, l, logger) first.
 //
 // It returns the start error of StartListener when the server never served. Otherwise it returns
 // nil when the drain ended within the grace, an error matching ErrDrainTimeout when the grace ended
@@ -119,6 +123,13 @@ func Start(ctx context.Context, srv *http.Server, _ ...StartOption) (*Running, e
 // StartListener returned an error, stays the caller's to close. A nil srv is ErrNilServer and a nil
 // l ErrNilListener. StartListener subscribes to no signal: the caller ends the server through
 // Running.Stop, or through the context of Serve and ServeListener.
+//
+// StartListener does not call CheckListener, so a caller serving plain HTTP on a listener it bound
+// calls CheckListener(srv, l, logger) first.
+//
+// srv belongs to the returned Running until Done closes. It must not be passed to another Start or
+// StartListener, or served any other way, meanwhile: Start rewrites srv.BaseContext, and Stop shuts
+// down the whole server.
 func StartListener(ctx context.Context, srv *http.Server, l net.Listener, _ ...StartOption) (*Running, error) {
 	if err := checkServer(srv); err != nil {
 		return nil, err
@@ -237,7 +248,8 @@ func (r *Running) Done() <-chan struct{} { return r.done }
 // After Stop has begun, Serve returning http.ErrServerClosed is a clean exit and Err reports nil.
 // Any other return from Serve, http.ErrServerClosed included when something other than Stop shut
 // the server down, is reported. A panic in Serve is recovered into a *PanicError, which Err
-// reports.
+// reports. A Shutdown or Close by anything other than Stop is reported only when Serve returned
+// before Stop began; one that races a Stop cannot be told from its drain and reads as a clean exit.
 func (r *Running) Err() error {
 	select {
 	case <-r.done:
@@ -249,8 +261,11 @@ func (r *Running) Err() error {
 
 // Stop calls srv.Shutdown with ctx: the server stops accepting, and requests in flight have until
 // ctx is done to finish. When ctx is done first, Stop calls srv.Close, which closes every
-// connection. It then cancels the base context, so handlers that watch their request context
-// return, and waits for Serve to return.
+// connection net/http manages. A connection a handler hijacks, such as a WebSocket or another
+// upgrade, belongs to the handler: neither the drain nor Close covers it, so the handler watches its
+// request context, cancelled once the drain ends, or closes the connection itself. Stop then cancels
+// the base context, so handlers that watch their request context return, and waits for Serve to
+// return.
 //
 // It returns ctx's error, joined to any error of Close, when the drain was cut short, and ctx's
 // error when Serve has not returned when ctx is done. A second Stop waits for the first one's drain.
