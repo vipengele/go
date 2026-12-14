@@ -1,12 +1,23 @@
-// Package httpserver builds the *http.Server a service serves its API with: New wraps a handler in
-// a fixed chain of hardening middleware, sets conservative timeouts and limits, and leaves the
-// serving to the caller, who serves the returned *http.Server: a server built without WithTLS with
-// ListenAndServe or Serve, one built with WithTLS with ListenAndServeTLS("", "") or
-// ServeTLS(l, "", ""). The middleware are exported for a server assembled by hand.
+// Package httpserver builds the *http.Server a service serves its API with: New returns a Builder
+// of a server that wraps a handler in a fixed chain of hardening middleware with conservative
+// timeouts and limits, and Build returns it, leaving the serving to the caller: a server built
+// without TLS is served with ListenAndServe or Serve, one built with TLS with
+// ListenAndServeTLS("", "") or ServeTLS(l, "", ""). The middleware are exported for a server
+// assembled by hand.
+//
+//	srv, err := httpserver.New(h).
+//		Addr(":8080").
+//		BearerTokenFunc(tok).
+//		UnauthenticatedPaths("/livez").
+//		Build()
+//
+// Every Builder method returns the Builder, so calls chain. A method given a value it rejects, such
+// as a nil logger, records the error and Build returns the first one; a nil handler is reported as
+// ErrNilHandler.
 //
 // # Middleware order
 //
-// New installs the middleware in one order, outermost first:
+// Build installs the middleware in one order, outermost first:
 //
 //	Recover → Log → SecureHeaders → AllowHosts → AllowOrigins → RequireAuth → LimitBody → handler
 //
@@ -29,15 +40,17 @@
 //
 // An Authenticator decides whether a request carries valid credentials: Authenticate returns nil
 // or an error that never contains a credential, and Challenge is the value of the
-// WWW-Authenticate header sent with a rejection. WithAuthenticator installs one;
-// WithBearerTokenFunc installs BearerToken, which matches "Authorization: Bearer <token>", the
+// WWW-Authenticate header sent with a rejection. Builder.Authenticator installs one, given as a
+// factory that Build calls once per server with a Binding through which the authenticator
+// configures that server; Static wraps an authenticator that needs nothing from it, and a factory
+// that returns nil fails Build with ErrNilAuthenticator. Builder.BearerTokenFunc installs BearerToken, which matches "Authorization: Bearer <token>", the
 // scheme case-insensitively, against the token a func returns on every request, so a rotated
 // token takes effect at once. The comparison is of SHA-256 digests in constant time, so neither
 // the content nor the length of the expected token leaks through timing. An empty token, or a nil
 // func, rejects every request.
 //
 // RequireAuth answers 401 unauthorized with the challenge to a request the authenticator rejects.
-// The paths of WithUnauthenticatedPaths skip authentication, which is how a service exposes probes
+// The paths of Builder.UnauthenticatedPaths skip authentication, which is how a service exposes probes
 // such as /livez. Only a request whose path is canonical can match one: its URL has no RawPath, so
 // no escape such as "%2F" hides a slash, and its path is already rooted and clean. Such a path is
 // matched as http.ServeMux matches a pattern: an entry without a trailing slash matches that path
@@ -51,28 +64,28 @@
 //
 // AllowHosts is the defence against DNS rebinding, which needs a hostname that a browser resolves
 // to the server's address. The host "localhost" and every IP literal, IPv4 or bracketed IPv6,
-// with any port, are therefore always allowed; a name has to be listed with WithAllowedHosts. A
+// with any port, are therefore always allowed; a name has to be listed with Builder.AllowedHosts. A
 // listed name without a port matches any port or none, one with a port matches only that port.
 // Any other Host is answered 421 misdirected_request.
 //
 // AllowOrigins answers 403 forbidden_origin to a request whose Origin header is present and not
-// listed by WithAllowedOrigins. A request with no Origin header, as a client that is not a browser
+// listed by Builder.AllowedOrigins. A request with no Origin header, as a client that is not a browser
 // sends, passes. A listed origin matches exactly, scheme and host case-insensitively and the port
 // exactly; the opaque origin "null" never matches. No CORS header is written: an allowed
 // cross-origin request is served, and the browser withholds the response from the page.
 //
 // # TLS
 //
-// WithTLS sets the TLSConfig of the server to a clone of the configuration given, with MinVersion
+// Builder.TLS sets the TLSConfig of the server to a clone of the configuration given, with MinVersion
 // raised to TLS 1.2 when lower. The method that serves the server decides whether it speaks TLS:
 // ServeTLS and ListenAndServeTLS always do, taking the certificate from the TLSConfig when their
 // file arguments are empty, while Serve and ListenAndServe serve plain HTTP even when TLSConfig is
-// set. New does not check that the configuration holds a certificate (Certificates,
+// set. Build does not check that the configuration holds a certificate (Certificates,
 // GetCertificate or GetConfigForClient); without one, ServeTLS fails.
 //
-// New logs a warning when the address of WithAddr is reachable beyond loopback and there is no
-// WithTLS; CheckListener makes the same check on the address a bound listener reports. Both are
-// skipped whenever TLSConfig is set, so a server built with WithTLS and served with Serve or
+// Build logs a warning when the address of Builder.Addr is reachable beyond loopback and there is
+// no Builder.TLS; CheckListener makes the same check on the address a bound listener reports. Both are
+// skipped whenever TLSConfig is set, so a server built with TLS and served with Serve or
 // ListenAndServe is plaintext with no warning.
 //
 // # Errors
@@ -91,8 +104,8 @@
 //
 // The server has ReadHeaderTimeout DefaultReadHeaderTimeout, ReadTimeout DefaultReadTimeout,
 // WriteTimeout DefaultWriteTimeout and IdleTimeout DefaultIdleTimeout, a header limit of
-// DefaultMaxHeaderBytes and a body limit of DefaultMaxBodyBytes. WithTimeouts, WithMaxBodyBytes
-// change them. A handler that streams a response for longer than the WriteTimeout needs a longer
-// one from WithTimeouts, or a deadline of its own per request with
+// DefaultMaxHeaderBytes and a body limit of DefaultMaxBodyBytes. Builder.Timeouts and
+// Builder.MaxBodyBytes change them. A handler that streams a response for longer than the WriteTimeout needs a longer
+// one from Builder.Timeouts, or a deadline of its own per request with
 // http.ResponseController.SetWriteDeadline.
 package httpserver
