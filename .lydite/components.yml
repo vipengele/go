@@ -5,10 +5,13 @@
 # is a `go-test` component rooted at the module's directory, run with the race
 # detector.
 #
-# A component that requires a sibling project's module resolves it from its
-# own go.mod (a directory `replace` while they are developed together, a
-# released version in strict mode, ADR-0006), so it needs no `setup` and no
-# `depends_on` to build the sibling first.
+# lydite runs each suite with the runner's environment, which leaves GOWORK
+# unset, so the go command finds the root go.work and a component that requires
+# a sibling project's module resolves it to the sibling's directory in this
+# checkout, the same workspace mode ci-build and ci-test use. It needs no
+# `setup` and no `depends_on` to build the sibling first. The examples-greet
+# component sets `GOWORK=off`: an example demonstrates the released projects and
+# its go.mod resolves alone, against their tags.
 #
 # Every project under source/ has one component with `name` (the project), `dir` (its directory),
 # `runner: go-test` and `args: ["-race", "./..."]`.
@@ -17,20 +20,11 @@
 # source/postgres/testdata/compose.yaml and sets POSTGRES_TEST_DIRECT_URL and
 # POSTGRES_TEST_POOLED_URL to them, so its database-gated tests run instead of skipping.
 #
-# .github/scripts/release/ holds the bash scripts the release workflows run and their self-test,
-# test/run.sh. lydite has no runner for a bash suite, so the directory is excluded, and
-# .github/workflows/release-selftest.yml runs the self-test in the test stage, ci-test.yml, which a
-# change to it runs. The self-test needs go, git, jq, python3 and curl on the runner. It also tests
-# .github/actions/verify-sibling-deps/verify.sh, the bash check that action runs, which is excluded
-# for the same reason.
-#
 # .github/scripts/set-go-version.sh sets or checks every project's go directive, and
-# set-go-version_test.sh is its self-test. Both are bash, excluded for the same reason, and
-# .github/workflows/ci-preflight.yml runs the self-test and the check on every change. They need go,
-# git and jq on the runner.
+# set-go-version_test.sh is its self-test. lydite has no runner for a bash suite, so both are
+# excluded, and .github/workflows/ci-preflight.yml runs the self-test and the check on every change.
+# They need go, git and jq on the runner.
 excludes:
-  - ".github/scripts/release/**"
-  - ".github/actions/verify-sibling-deps/verify.sh"
   - ".github/scripts/set-go-version.sh"
   - ".github/scripts/set-go-version_test.sh"
 
@@ -98,3 +92,5 @@ components:
     dir: source/examples/greet
     runner: go-test
     args: ["-race", "./..."]
+    env:
+      GOWORK: "off"

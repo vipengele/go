@@ -21,12 +21,14 @@
 # is the longest prefix of <path>, so a major-version suffix (`cli/v2`) resolves
 # to `cli`. Every such require is a cross-project edge.
 #
-# A change to a file every project's CI depends on (the CI stages, this action,
+# A change to a file every project's CI depends on (the CI stages, the actions,
 # the coverage config) selects all of them, since those can alter any project's
-# result. The release scripts under .github/scripts/release/ and the workflows
-# release.yml, auto-release.yml and release-selftest.yml are shared CI as well:
-# the release validates and tests every project, and the test stage runs their
-# self-test. Anything else — docs, agentic instructions — selects none.
+# result. go.work and go.work.sum are shared as well: every project builds and
+# tests in workspace mode, so they decide every project's result. So are the
+# release configuration .toleo.yaml and the toleo workflows
+# (.github/workflows/toleo*.yml, .github/actions/toleo/), which validate, build
+# and tag every project. Anything else — docs, agentic instructions — selects
+# none.
 #
 # The release-tool workflows (.github/workflows/release-tool*.yml) are owned by
 # the `update` project and are not shared CI files: a change to one selects
@@ -97,7 +99,7 @@ runs:
         changed="$(git diff --name-only "$base" HEAD)"
         echo "changed files:"; echo "$changed" | sed 's/^/  /'
 
-        if grep -qE '^(\.github/(workflows/(ci-[a-z]+|release|auto-release|release-selftest)\.yml|actions/|scripts/release/)|\.lydite/)' <<< "$changed"; then
+        if grep -qE '^(\.github/(workflows/(ci-[a-z]+|toleo[a-z-]*)\.yml|actions/)|\.lydite/|go\.work(\.sum)?$|\.toleo\.yaml$)' <<< "$changed"; then
           echo "a shared CI file changed; selecting every project"
           echo "projects=${all}" >> "$GITHUB_OUTPUT"
           exit 0
