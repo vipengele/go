@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -232,6 +234,7 @@ func TestClientCredentialsEndpointFailure(t *testing.T) {
 		{"a missing access_token", httpclienttest.Respond(200, `{"token_type":"Bearer"}`), 200},
 		{"a non-bearer token_type", httpclienttest.Respond(200, `{"access_token":"`+ccToken+`","token_type":"mac"}`), 200},
 		{"an access_token with a control character", httpclienttest.Respond(200, `{"access_token":"a\nb","token_type":"Bearer"}`), 200},
+		{"an access_token of spaces", httpclienttest.Respond(200, `{"access_token":"   ","token_type":"Bearer"}`), 200},
 		{"expires_in null", httpclienttest.Respond(200, `{"access_token":"`+ccToken+`","token_type":"Bearer","expires_in":null}`), 200},
 		{"a 101", httpclienttest.Respond(101, ""), 101},
 	}
@@ -379,8 +382,8 @@ func TestClientCredentialsRefusedRedirectLocationIsNotKept(t *testing.T) {
 	_, err = src.Token(t.Context())
 
 	var failed *TokenEndpointError
-	if !errors.As(err, &failed) || failed.StatusCode != 0 {
-		t.Fatalf("err = %v, want a *TokenEndpointError of the refused redirect", err)
+	if !errors.As(err, &failed) || failed.StatusCode != http.StatusFound {
+		t.Fatalf("err = %v, want a *TokenEndpointError of status 302", err)
 	}
 
 	assertNotInChain(t, err, "s3cretPathToken")
@@ -456,8 +459,9 @@ func (b *readRecordingBody) Close() error { return nil }
 func TestClientCredentialsSwitchingProtocolsReturnsWithoutReading(t *testing.T) {
 	t.Parallel()
 
-	src, err := ClientCredentials(ccEndpoint, ccID, ccSecret,
-		WithClientCredentialsTransport(switchingProtocols(&blockingBody{closed: make(chan struct{})})))
+	body := &blockingBody{closed: make(chan struct{})}
+
+	src, err := ClientCredentials(ccEndpoint, ccID, ccSecret, WithClientCredentialsTransport(switchingProtocols(body)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,6 +481,12 @@ func TestClientCredentialsSwitchingProtocolsReturnsWithoutReading(t *testing.T) 
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Token blocked reading the body of a 101")
+	}
+
+	select {
+	case <-body.closed:
+	default:
+		t.Error("Token did not close the 101 body")
 	}
 }
 
@@ -553,5 +563,244 @@ func TestClientCredentialsDefaultsBuildASource(t *testing.T) {
 	src, err := ClientCredentials("http://auth.test/token", ccID, "")
 	if err != nil || src == nil {
 		t.Fatalf("ClientCredentials = %v, %v; want a source", src, err)
+	}
+}
+
+func TestClientCredentialsDefaultTransportFollowsNoRedirect(t *testing.T) {
+	t.Parallel()
+
+	var reached atomic.Int32
+
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"`+ccToken+`","token_type":"Bearer"}`)
+	}))
+	t.Cleanup(target.Close)
+
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", target.URL+"/token")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(endpoint.Close)
+
+	src, err := ClientCredentials(endpoint.URL+"/token", ccID, ccSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = src.Token(t.Context())
+
+	var failed *TokenEndpointError
+	if !errors.As(err, &failed) || failed.StatusCode != http.StatusFound {
+		t.Fatalf("err = %v, want a *TokenEndpointError of status 302", err)
+	}
+
+	if n := reached.Load(); n != 0 {
+		t.Errorf("the redirect target received %d requests, want none", n)
+	}
+}
+
+func TestClientCredentialsNilResponseBodyIsAnEndpointError(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+
+			tr := TransportFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: status, Header: http.Header{}, Request: req}, nil
+			})
+
+			src, err := ClientCredentials(ccEndpoint, ccID, ccSecret, WithClientCredentialsTransport(tr))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = src.Token(t.Context())
+
+			var failed *TokenEndpointError
+			if !errors.As(err, &failed) || failed.StatusCode != status {
+				t.Fatalf("err = %v, want a *TokenEndpointError of status %d", err, status)
+			}
+		})
+	}
+}
+
+func TestClientCredentialsNilResponseIsAnEndpointError(t *testing.T) {
+	t.Parallel()
+
+	tr := TransportFunc(func(*http.Request) (*http.Response, error) {
+		return nil, nil //nolint:nilnil // a Transport breaking its contract
+	})
+
+	src, err := ClientCredentials(ccEndpoint, ccID, ccSecret, WithClientCredentialsTransport(tr))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = src.Token(t.Context())
+
+	var failed *TokenEndpointError
+	if !errors.As(err, &failed) || failed.StatusCode != 0 || failed.Err == nil {
+		t.Fatalf("err = %v, want a *TokenEndpointError with no status and a cause", err)
+	}
+}
+
+// padTo returns body followed by spaces up to n bytes.
+func padTo(body string, n int) string {
+	return body + strings.Repeat(" ", n-len(body))
+}
+
+func TestClientCredentialsResponseAtTheCapIsRead(t *testing.T) {
+	t.Parallel()
+
+	body := padTo(`{"access_token":"`+ccToken+`","token_type":"Bearer"}`, maxTokenResponseBytes)
+	src, _ := newCCSource(t, nil, httpclienttest.Respond(200, body))
+
+	tok, err := src.Token(t.Context())
+	if err != nil || tok.AccessToken != ccToken {
+		t.Fatalf("Token = %+v, %v; want %s", tok, err, ccToken)
+	}
+}
+
+func TestClientCredentialsRefusalCodeUnderTheCap(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		size int
+		code string
+	}{
+		{"at the cap", maxTokenResponseBytes, "invalid_grant"},
+		{"over the cap", maxTokenResponseBytes + 1, ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			src, _ := newCCSource(t, nil, httpclienttest.Respond(400, padTo(`{"error":"invalid_grant"}`, tc.size)))
+
+			_, err := src.Token(t.Context())
+
+			var refused *TokenRefusedError
+			if !errors.As(err, &refused) || refused.Code != tc.code {
+				t.Fatalf("err = %v, want a *TokenRefusedError of code %q", err, tc.code)
+			}
+		})
+	}
+}
+
+func TestClientCredentialsOAuthErrorCodes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		code string
+		want string
+	}{
+		{"invalid_request", "invalid_request"},
+		{"invalid_client", "invalid_client"},
+		{"invalid_grant", "invalid_grant"},
+		{"unauthorized_client", "unauthorized_client"},
+		{"unsupported_grant_type", "unsupported_grant_type"},
+		{"invalid_scope", "invalid_scope"},
+		{"Invalid_request", ""},
+		{"invalid_request ", ""},
+		{"invalid", ""},
+		{"", ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.code, func(t *testing.T) {
+			t.Parallel()
+
+			src, _ := newCCSource(t, nil, httpclienttest.Respond(400, `{"error":"`+tc.code+`"}`))
+
+			_, err := src.Token(t.Context())
+
+			var refused *TokenRefusedError
+			if !errors.As(err, &refused) || refused.Code != tc.want {
+				t.Fatalf("err = %v, want a *TokenRefusedError of code %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestClientCredentialsAccessTokenBytes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		token string
+		ok    bool
+	}{
+		{"0x1f", `a\u001fb`, false},
+		{"0x20", `a b`, false},
+		{"0x21", `a!b`, true},
+		{"0x7e", `a~b`, true},
+		{"0x7f", `a\u007fb`, false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			src, _ := newCCSource(t, nil, httpclienttest.Respond(200, `{"access_token":"`+tc.token+`","token_type":"Bearer"}`))
+
+			_, err := src.Token(t.Context())
+
+			var failed *TokenEndpointError
+			if tc.ok && err != nil {
+				t.Fatalf("err = %v, want a token", err)
+			}
+
+			if !tc.ok && !errors.As(err, &failed) {
+				t.Fatalf("err = %v, want a *TokenEndpointError", err)
+			}
+		})
+	}
+}
+
+func TestClientCredentialsExpiresInBounds(t *testing.T) {
+	t.Parallel()
+
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
+
+	tests := []struct {
+		name      string
+		expiresIn string
+		ok        bool
+	}{
+		{"-1", "-1", false},
+		{"0", "0", false},
+		{"1", "1", true},
+		{"the largest duration", strconv.FormatInt(maxSeconds, 10), true},
+		{"past the largest duration", strconv.FormatInt(maxSeconds+1, 10), false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			body := `{"access_token":"` + ccToken + `","token_type":"Bearer","expires_in":` + tc.expiresIn + `}`
+			src, _ := newCCSource(t, nil, httpclienttest.Respond(200, body))
+
+			tok, err := src.Token(t.Context())
+
+			if !tc.ok {
+				var failed *TokenEndpointError
+				if !errors.As(err, &failed) {
+					t.Fatalf("err = %v, want a *TokenEndpointError", err)
+				}
+
+				return
+			}
+
+			seconds, _ := strconv.ParseInt(tc.expiresIn, 10, 64)
+			if want := retryStart().Add(time.Duration(seconds) * time.Second); err != nil || !tok.Expiry.Equal(want) {
+				t.Fatalf("Token = %+v, %v; want an expiry of %v", tok, err, want)
+			}
+		})
 	}
 }

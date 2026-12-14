@@ -75,7 +75,8 @@ func WithClientCredentialsAuthStyle(style ClientAuthStyle) ClientCredentialsOpti
 }
 
 // WithClientCredentialsTransport sets the Transport the token request is sent through. The
-// default is an Engine of its own, NewEngine(RedirectPolicy{}). A nil t is a *ConfigError.
+// default is an Engine of its own that follows no redirect: every 3xx comes back unfollowed and
+// Token reports it as an unexpected status. A nil t is a *ConfigError.
 //
 // The token request has no GetBody, so no Transport replays its body, which can hold the client
 // secret, on a 307 or 308: net/http returns the redirect unfollowed, and Token reports it as an
@@ -112,9 +113,10 @@ func WithClientCredentialsClock(c clock.Clock) ClientCredentialsOption {
 //
 // Each call of Token POSTs a form of grant_type=client_credentials, and scope when scopes are set,
 // with the request's context, through the source's own Transport: the token request goes through
-// no Client's chain, so it never meets an auth Filter and inherits no retry or breaker. A redirect
-// never replays the token request's body: a 307 or 308 comes back unfollowed and is an unexpected
-// status. A caller's *http.Client under the Transport sets CheckRedirect to
+// no Client's chain, so it never meets an auth Filter and inherits no retry or breaker. The default
+// Transport follows no redirect: every 3xx comes back unfollowed and is an unexpected status. A
+// redirect never replays the token request's body under any Transport: a 307 or 308 comes back
+// unfollowed. A caller's *http.Client under the Transport sets CheckRedirect to
 // RedirectPolicy{}.CheckRedirect. The response body is read, under a cap of 1 MiB, only for a 2xx,
 // 400 or 401, and always closed; any other status closes it unread.
 //
@@ -123,10 +125,11 @@ func WithClientCredentialsClock(c clock.Clock) ClientCredentialsOption {
 // is absent. A 400 or 401 is a *TokenRefusedError carrying the OAuth error code of the body when
 // it is one of the codes of RFC 6749, section 5.2: invalid_request, invalid_client, invalid_grant,
 // unauthorized_client, unsupported_grant_type or invalid_scope. Anything else is a
-// *TokenEndpointError: a transport error (StatusCode 0), another status, a body that cannot be
-// read, a body over the cap, a body that is not a token response, a missing access_token, an
-// access_token holding a control character, a token_type other than Bearer, and an expires_in that
-// is null or not a positive whole number of seconds. The cause of a transport error or a failed
+// *TokenEndpointError: a transport error or a Transport returning no response (StatusCode 0),
+// another status, a body that cannot be read, a body over the cap, a body that is not a token
+// response, a missing access_token, an access_token holding a space or a control character, a
+// token_type other than Bearer, and an expires_in that is null or not a positive whole number of
+// seconds. The cause of a transport error or a failed
 // body read is a fixed text that keeps only the cause's Timeout() and its match of
 // context.DeadlineExceeded or context.Canceled, since its own text can quote a header, a URL or
 // the response. No error carries the client secret, the Authorization header, the request or
@@ -160,7 +163,12 @@ func ClientCredentials(endpoint, clientID, clientSecret string, opts ...ClientCr
 	}
 
 	if cfg.transport == nil {
-		cfg.transport = NewEngine(RedirectPolicy{})
+		cfg.transport = NewClientEngine(&http.Client{
+			Transport: defaultTransport(),
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		})
 	}
 
 	if cfg.clock == nil {
@@ -224,6 +232,14 @@ func (c *clientCredentials) Token(ctx context.Context) (Token, error) {
 	}
 
 	resp, err := c.cfg.transport.RoundTrip(req)
+	if err == nil && resp == nil {
+		return Token{}, c.failed(0, errNilResponse())
+	}
+
+	if resp != nil && resp.Body == nil {
+		resp.Body = http.NoBody
+	}
+
 	if err != nil {
 		if resp != nil {
 			closeQuietly(resp.Body)
@@ -277,7 +293,7 @@ func (c *clientCredentials) token(status int, body []byte, now time.Time) (Token
 	}
 
 	for i := range len(tr.AccessToken) {
-		if b := tr.AccessToken[i]; b < 0x20 || b == 0x7f {
+		if b := tr.AccessToken[i]; b <= 0x20 || b == 0x7f {
 			return Token{}, c.failed(status, errors.New("the response's access_token is not a valid bearer credential"))
 		}
 	}
