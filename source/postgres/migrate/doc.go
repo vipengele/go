@@ -67,5 +67,9 @@
 // names. The Runner creates the schema and the table when they are missing, with CREATE SCHEMA IF
 // NOT EXISTS, which checks the CREATE privilege on the database even when the schema exists. The
 // role of the Direct URL therefore needs that privilege, or the schema created ahead of time and
-// the privilege all the same. Status reads the ledger without creating anything.
+// the privilege all the same. A schema or table created ahead of time is owned by the role of the
+// Direct URL or by a role it is a member of, or Migrate refuses to run, even for a superuser: the
+// owner of the ledger controls its rows and the triggers that every ledger entry fires as the
+// migrating role. Status
+// reads the ledger without creating anything.
 package migrate
