@@ -22,9 +22,10 @@
 // sleep. A floor above 0 makes the pool dial in the background to reach it, which keeps the
 // database awake.
 //
-// A readiness probe that pings runs a query and so keeps a scale-to-zero compute awake for as long
-// as it runs. Probe rarely, or report readiness from pool.Stat(), which reads the pool's own
-// counters and touches no connection.
+// pool.Stat() reports pool telemetry, the connections held and the acquires made, and says nothing
+// about whether the database is reachable: at a floor of 0 a cold pool for a reachable database
+// and a pool for an unreachable one have the same counters. Reachability comes from Ping, under
+// Readiness.
 //
 // # Readiness
 //
@@ -33,6 +34,10 @@
 // unreachable database is returned without error; Ping is where that surfaces. A readiness check
 // calls Ping with a context that has a deadline (context.WithTimeout), since nothing else bounds
 // hostname resolution.
+//
+// Each Ping wakes a scale-to-zero compute, so the probe interval decides how long the database
+// stays awake. Probe rarely, or keep database reachability out of readiness when the service can
+// start without it.
 //
 // # Transactions
 //
