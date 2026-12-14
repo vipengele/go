@@ -21,7 +21,8 @@ type Token struct {
 // serve cancellation and tracing only and must not select credentials; a caller with several
 // identities uses one TokenSource, one Filter and one Client per identity. Token returns promptly
 // once ctx is done: the auth Filter stops waiting for a call that outlives its refresh timeout
-// several times over and calls the source again. A source that rotates refresh tokens can then
+// several times over and calls the source again, once while that call runs: a second call that also
+// never returns stops every later refresh. A source that rotates refresh tokens can then
 // redeem, in that second call, a refresh token the hung call already used, and an authorization
 // server that detects the reuse may revoke the whole token family.
 type TokenSource interface {

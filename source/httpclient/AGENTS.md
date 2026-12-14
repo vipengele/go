@@ -193,7 +193,8 @@ go mod tidy
   the timeout is not saved (`obtain` checks `flight.completed` under the mutex before the Save, and
   sets `saving` there). A holder with `saving` set is never abandoned, so Saves stay serialised and a
   Save that never returns stops refreshes. Only one abandoned holder runs at a time: `abandoned`
-  names its channel, no slot is replaced while it is set, and `release` clears it.
+  names its channel, no slot is replaced while it is set, and `release` clears it, so two source calls that never
+  return stop refreshes until the abandoned one returns.
 - `clocktest.Manual` runs `AfterFunc` callbacks synchronously inside `Advance`, so a callback never
   calls `Advance`, and the Filter's mutex is never held across one.
 - The concurrency tests of the auth Filter use a hand-written `TokenSource` that blocks, since

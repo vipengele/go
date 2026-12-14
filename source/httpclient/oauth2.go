@@ -163,8 +163,9 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // return, and a refresh still kept waiting when its own timeout elapses fails without calling
 // either. A refresh starting once the one still calling the source has held it three refresh
 // timeouts or more stops waiting for it and calls the source and the store itself, while no refresh
-// it stopped waiting for earlier is still running; a refresh that has called Save is always waited
-// for, so a Save that never returns stops every later refresh. The source and every Save must
+// it stopped waiting for earlier is still running, so a second source call that never returns while
+// the first is still running stops every later refresh, as a Save that never returns does; a refresh
+// that has called Save is always waited for. The source and every Save must
 // therefore return promptly once their context is done. A failed refresh is not kept: the next request that
 // needs a token tries again. A refresh of a token due for replacement that fails leaves the request
 // the stored token while it has not expired; with no unexpired token the request fails with the
@@ -530,7 +531,9 @@ func (a *oauth2Auth) join(ctx context.Context, generation uint64) *tokenRefresh 
 // keeps until they return: a refresh that cannot take the slot before its own timeout calls neither.
 // A refresh that starts once the holder has held the slot oauth2AbandonAfter refresh timeouts
 // without calling Save, while no earlier abandoned holder is still running, abandons it for a fresh
-// slot, so a source call that never returns stops refreshes for a bounded time only. The abandoned
+// slot. One source call that never returns stops refreshes for a bounded time only; a second one,
+// made after the first was abandoned and also never returning, stops refreshes until the abandoned
+// call returns, because no slot is replaced while an abandoned holder still runs. The abandoned
 // holder releases its own slot, never the fresh one, and its token is not saved. A holder that has
 // called Save is never abandoned: a Save that never returns stops refreshes until it does.
 func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
