@@ -15,4 +15,4 @@ The files the two notes anchor live under `source/httpserver/`, not `source/daem
   The daemon HTTP Runner sets it in `Start` (`source/daemon/http.go`).
 - The plain-HTTP warning in `Build` and `CheckListener` is keyed on `TLSConfig`, not on the serve
   method, so a server built with `Builder.TLS` served with `Serve` or `ListenAndServe` is plaintext with no
-  warning (`source/httpserver/builder.go`, `Build`, and `source/httpserver/server.go`, `CheckListener`; tracked in vipengele/go#387).
+  warning (`source/httpserver/builder.go`, `Build`, and `source/httpserver/server.go`, `CheckListener`).
