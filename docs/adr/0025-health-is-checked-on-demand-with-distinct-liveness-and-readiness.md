@@ -1,7 +1,7 @@
 # Health is checked on demand, with liveness and readiness kept distinct
 
-Status: accepted; ADR-0049 amends its Boundary paragraph, the home of the Health model moving. It
-decides the health that
+Status: accepted; ADR-0049 amends its Boundary paragraph: the Health model lives in
+`go.vipengele.org/httpserver/health`. It decides the health that
 `docs/adr/0014-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md` and
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` leave out. The
 Runner contract and the shutdown order of those ADRs stand.
@@ -9,8 +9,9 @@ Runner contract and the shutdown order of those ADRs stand.
 An orchestrator asks a daemon two different questions: should this process be restarted, and
 should it receive traffic. A single "healthy" answer conflates them: a database outage that makes
 the daemon unready would, read as a liveness failure, restart a process that restarting cannot
-help. `go.vipengele.org/daemon` keeps the two apart, runs its checks when asked, and publishes the
-result as one **Health snapshot** over HTTP and through a `status` command.
+help. `go.vipengele.org/httpserver/health` keeps the two apart, runs its checks when asked, and
+publishes the result as one **Health snapshot** over HTTP; `go.vipengele.org/daemon` feeds it from
+the Supervisor and reports it through a `status` command.
 
 ## The rule
 
@@ -65,13 +66,15 @@ result as one **Health snapshot** over HTTP and through a `status` command.
   spaces and ending in a newline, the layout `envelope.Write` produces. The handler's `/status`
   body and the output of the `status` command under `--json` are byte-identical. A key renamed,
   removed or retyped increments `schema`; an added key does not.
-- **Boundary.** `Snapshot` and `CheckResult` have no `schema` field, because `envelope.Write`
-  refuses a value that already carries one. The root `daemon` package takes from `cli/spec` only
-  what the instance lock of
+- **Boundary.** The Health model (`Health`, `Snapshot`, `CheckResult`, the checks, the vocabulary
+  and the handler) is the package `go.vipengele.org/httpserver/health`; the Supervisor feed and the
+  `status` command stay in `daemon`. `Snapshot` and `CheckResult` have no `schema` field, because
+  `envelope.Write` refuses a value that already carries one. The root `daemon` package takes from
+  `cli/spec` only what the instance lock of
   `docs/adr/0023-a-daemons-single-instance-is-a-filelock-try-lock-with-a-holder-record.md` needs,
-  `spec.Identity` and `cli/spec/paths`. The envelope comes from `commons/envelope`: the handler and
-  the `status` command of `daemon/daemoncmd` both write it with `envelope.Write` at the same
-  schema. Tests on both sides pin the same keys and bytes.
+  `spec.Identity` and `cli/spec/paths`. The envelope comes from `commons/envelope`: the handler of
+  `httpserver/health` and the `status` command of `daemon/daemoncmd` both write it with
+  `envelope.Write` at the same schema. Tests on both sides pin the same keys and bytes.
 
 ## Considered options
 
