@@ -347,7 +347,8 @@ func (b *Builder) CacheControl(value string) *Builder {
 // origin with 204 before authentication, and grants only the methods and headers opts lists. Build
 // fails unless AllowedOrigins lists at least one origin, none of them "*", and opts.Methods at
 // least one method, whether AllowedOrigins is called before CORS or after it. A later CORS
-// replaces opts. A negative MaxAge is an error.
+// replaces opts. A negative MaxAge is an error. CORS sets "Vary: Origin" with Add, so a handler that
+// sets Vary replaces it and must add "Origin" itself, or use Add, when it makes responses cacheable.
 func (b *Builder) CORS(opts CORSOptions) *Builder {
 	if b.err != nil {
 		return b
