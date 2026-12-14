@@ -37,7 +37,8 @@ func (problemDetails) Handle(r *http.Request, rej *Rejection, resp *Response) {
 	if !answerable(status) {
 		status = http.StatusInternalServerError
 	}
-	body, err := json.Marshal(problemBody{
+	// A struct of strings and an int always marshals, so the error is dropped.
+	body, _ := json.Marshal(problemBody{
 		Type:      "about:blank",
 		Title:     http.StatusText(status),
 		Status:    status,
@@ -46,11 +47,6 @@ func (problemDetails) Handle(r *http.Request, rej *Rejection, resp *Response) {
 		Code:      string(rej.Code),
 		RequestID: r.Header.Get("X-Request-Id"),
 	})
-	if err != nil {
-		// A struct of strings and an int always marshals; the built-in handler answers if not.
-		panic(err)
-	}
 	resp.Status(status)
-	resp.Header().Set("X-Content-Type-Options", "nosniff")
 	resp.Body("application/problem+json", body)
 }

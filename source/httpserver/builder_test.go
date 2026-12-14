@@ -627,6 +627,18 @@ func TestBindingUnauthenticatedPathsAddToTheBuilders(t *testing.T) {
 	}
 }
 
+func TestBindingNilErrorHandlerFailsTheBuild(t *testing.T) {
+	_, err := New(builderHandler()).
+		Authenticator(func(bd *Binding) Authenticator {
+			bd.ErrorHandler(nil)
+			bd.ErrorHandler(envelopeHandler{})
+			return tokenAuth()
+		}).Build()
+	if !errors.Is(err, errNilErrorHandler) {
+		t.Errorf("err = %v, want errNilErrorHandler", err)
+	}
+}
+
 func TestBuilderDoesNotCallTheFactoryWhenAnErrorIsRecorded(t *testing.T) {
 	calls := 0
 	_, err := New(builderHandler()).

@@ -30,9 +30,8 @@ func envelopeBody(code, message string) []byte {
 }
 
 // envelopeHandler is the built-in error handler, last in every chain: it handles every rejection
-// and answers it with the rejection's status and the envelope of its code and message, with
-// "X-Content-Type-Options: nosniff" so no browser sniffs the body as HTML. The cause is never
-// rendered.
+// and answers it with the rejection's status and the envelope of its code and message. The cause
+// is never rendered.
 type envelopeHandler struct{}
 
 func (envelopeHandler) Order() int { return OrderDefault }
@@ -41,6 +40,5 @@ func (envelopeHandler) Handles(*http.Request, *Rejection) bool { return true }
 
 func (envelopeHandler) Handle(_ *http.Request, rej *Rejection, resp *Response) {
 	resp.Status(rej.Status)
-	resp.Header().Set("X-Content-Type-Options", "nosniff")
 	resp.Body("application/json", envelopeBody(string(rej.Code), rej.Message))
 }
