@@ -175,3 +175,14 @@ go mod tidy
   connection writer the close can block past the context deadline; documented, with no timeout added.
   A body read that returns flow control (WINDOW_UPDATE) takes the same write lock before it looks at
   the context, so a read can also block past the deadline on a stalled writer; documented, likewise.
+- The auth Filter (`oauth2.go`) binds one origin per instance, the one `WithOAuth2BoundOrigin`
+  names or else the base URL of the Client of its first request; a Client on another base URL
+  sharing the Filter sends with no token. The token call goes through the `TokenSource`'s own
+  `Transport`, outside any chain, so it meets no auth Filter and no retry.
+- The single-flight token refresh is hand-written: `depguard` forbids `golang.org/x/sync`. The
+  refresh deadline uses the injected clock's `AfterFunc` and cancels with an explicit cause, because
+  `context.WithTimeout` reads the system clock and a fake clock would never end it.
+- `clocktest.Manual` runs `AfterFunc` callbacks synchronously inside `Advance`, so a callback never
+  calls `Advance`, and the Filter's mutex is never held across one.
+- The concurrency tests of the auth Filter use a hand-written `TokenSource` that blocks, since
+  `httpclienttest` returns each scripted step at once and cannot hold a refresh open.

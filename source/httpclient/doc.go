@@ -102,6 +102,32 @@
 // body is open: both are released when the body is closed, or at once when the send fails or the
 // response has no body to close.
 //
+// # Auth Filter
+//
+// OAuth2 returns the auth Filter (OrderAuth, 200), which sends each request with an OAuth2 bearer
+// token. A TokenSource obtains the token: ClientCredentials is one, for the client credentials
+// grant. A TokenStore keeps it between requests: NewMemoryTokenStore is the default, and
+// WithOAuth2Store sets another. The Filter replaces a token shortly before it expires, and one call
+// of the source serves every request that needs a token at once.
+//
+// The token goes only to the bound origin, the scheme, host and port that WithOAuth2BoundOrigin
+// names, else those of the Client's base URL, fixed by the first request through the Filter. A
+// request to any other origin is sent with no token. A Filter serves one origin.
+//
+// A 401 from the bound origin refreshes the token and sends the request once more, only when its
+// body is absent or replayable; otherwise the 401 is returned as it is.
+//
+// The Filter sees one request and one response: a redirect is followed by the Engine beneath it, so
+// the Filter never sees a hop, and the token is not sent along by the Filter itself. The default
+// Engine's redirect policy (RedirectPolicy) deletes credentials, Authorization included, from a
+// redirect to another authority. An Engine over a caller's *http.Client does so only when the
+// caller has set that client's CheckRedirect to the policy's CheckRedirect method; otherwise
+// net/http's own rule applies.
+//
+// A failed token request is a *TokenRefusedError when the token endpoint refuses it with a 400 or
+// a 401, and a *TokenEndpointError for any other failure. Neither carries the client secret or a
+// token.
+//
 // # Request bodies
 //
 // A body is replayable, so that a redirect or a retrying Filter can send it again. BodyJSON encodes
