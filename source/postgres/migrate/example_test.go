@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"testing/fstest"
 
 	"go.vipengele.org/postgres"
@@ -20,6 +21,24 @@ func ExampleNew() {
 
 	// New dials nothing; Migrate and Status do.
 	runner, err := migrate.New(cfg, files, migrate.WithSchema("app_migrations"))
+	fmt.Println(runner != nil, err)
+	// Output: true <nil>
+}
+
+func ExampleNew_subdirectory() {
+	// An embed.FS declared with //go:embed migrations/*.sql holds the directory migrations at its
+	// root; fs.Sub makes the directory the root.
+	embedded := fstest.MapFS{
+		"migrations/0001_create_users.sql": {Data: []byte("CREATE TABLE users (id bigint PRIMARY KEY);")},
+	}
+	files, err := fs.Sub(embedded, "migrations")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	cfg := postgres.Config{Direct: "postgres://app@db.invalid:5432/app?sslmode=verify-full"}
+
+	runner, err := migrate.New(cfg, files)
 	fmt.Println(runner != nil, err)
 	// Output: true <nil>
 }

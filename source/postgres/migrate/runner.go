@@ -52,7 +52,9 @@ func WithSchema(name string) Option {
 	return func(r *Runner) { r.schema = name }
 }
 
-// New returns a Runner applying the Migrations at the root of files to the database of cfg. It
+// New returns a Runner applying the Migrations at the root of files to the database of cfg. An
+// embed.FS of a directory holds that directory at its root, so it is passed through
+// fs.Sub(embedded, "migrations"); as it is, it holds no Migration and Migrate applies nothing. It
 // reaches the database only through cfg's direct role, so it fails with the *postgres.ConfigError
 // of that role when no Direct URL is set, a Pooled URL alone included. It also fails when the
 // schema is empty, holds a NUL byte or is longer than 63 bytes. It dials nothing. Records of the

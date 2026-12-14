@@ -15,6 +15,15 @@
 // ignored. Every "\r\n" in a file is replaced by "\n" before its checksum is taken and before it
 // runs, so a file checked out with either line ending matches its ledger entry.
 //
+// The Migrations are read from the root of the fs.FS alone. An embed.FS of a directory holds that
+// directory at its root, so the Migrations inside it are reached through fs.Sub; passed as it is,
+// the fs.FS holds no Migration, and Migrate succeeds having applied nothing:
+//
+//	//go:embed migrations/*.sql
+//	var embedded embed.FS
+//
+//	files, err := fs.Sub(embedded, "migrations")
+//
 // # Forward only
 //
 // There are no down Migrations. A Migration that has been applied is not edited: the ledger holds
