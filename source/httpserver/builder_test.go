@@ -73,6 +73,8 @@ func TestBuilderRejectsInvalidValues(t *testing.T) {
 		"negative write":             func(b *Builder) *Builder { return b.Timeouts(Timeouts{Write: -time.Second}) },
 		"negative idle":              func(b *Builder) *Builder { return b.Timeouts(Timeouts{Idle: -time.Second}) },
 		"cache control with newline": func(b *Builder) *Builder { return b.CacheControl("no-store\r\nX: y") },
+		"cache control with 0x1f":    func(b *Builder) *Builder { return b.CacheControl("no-store\x1f") },
+		"cache control with 0x7f":    func(b *Builder) *Builder { return b.CacheControl("no-store\x7f") },
 		"zero max body bytes":        func(b *Builder) *Builder { return b.MaxBodyBytes(0) },
 		"negative max body len":      func(b *Builder) *Builder { return b.MaxBodyBytes(-1) },
 	} {
@@ -561,6 +563,7 @@ func TestBuilderCacheControl(t *testing.T) {
 		"default": {configure: func(b *Builder) *Builder { return b }, ok: "no-store", want: "no-store"},
 		"custom":  {configure: func(b *Builder) *Builder { return b.CacheControl("max-age=60") }, ok: "max-age=60", want: "no-store"},
 		"empty":   {configure: func(b *Builder) *Builder { return b.CacheControl("") }, ok: "", want: "no-store"},
+		"spaced":  {configure: func(b *Builder) *Builder { return b.CacheControl("private, max-age=60") }, ok: "private, max-age=60", want: "no-store"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := mustBuild(t, tc.configure(New(builderHandler())))

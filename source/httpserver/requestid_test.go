@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestRequestIDKeepsAWellFormedInboundID(t *testing.T) {
-	for _, id := range []string{"a", "req-1", "A.b_C-9", strings.Repeat("x", 128)} {
+	for _, id := range []string{"a", "z", "A", "Z", "0", "9", "req-1", "A.b_C-9", strings.Repeat("x", 128)} {
 		t.Run(id, func(t *testing.T) {
 			var inContext, inHeader string
 			rec := httptest.NewRecorder()
@@ -41,6 +42,12 @@ func TestRequestIDReplacesAMalformedInboundID(t *testing.T) {
 		"newline":         {"a\nb"},
 		"non-ascii":       {"réq"},
 		"slash":           {"a/b"},
+		"backtick":        {"`"},
+		"left brace":      {"{"},
+		"at sign":         {"@"},
+		"left bracket":    {"["},
+		"lone slash":      {"/"},
+		"colon":           {":"},
 		"multiple values": {"a", "b"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -115,6 +122,18 @@ func TestRequestIDReachesTheRequestLog(t *testing.T) {
 
 	if out := logs.String(); !strings.Contains(out, "request_id=req-1") {
 		t.Errorf("log %q lacks request_id=req-1", out)
+	}
+}
+
+func TestWithRequestIDWithoutAttrsHoldsOnlyTheRequestID(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	if got := withRequestID(r); len(got) != 0 {
+		t.Errorf("withRequestID without an ID = %v, want empty", got)
+	}
+	r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, "req-1"))
+	got := withRequestID(r)
+	if len(got) != 1 || !got[0].(slog.Attr).Equal(slog.String("request_id", "req-1")) {
+		t.Errorf("withRequestID = %v, want [request_id=req-1]", got)
 	}
 }
 

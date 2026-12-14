@@ -146,7 +146,9 @@ func TestCORSPreflightGrantsOnlyWhatIsListed(t *testing.T) {
 			if got := rec.Header().Get("Access-Control-Allow-Methods"); got != tt.wantMethods {
 				t.Errorf("Access-Control-Allow-Methods = %q, want %q", got, tt.wantMethods)
 			}
-			if got := rec.Header().Get("Access-Control-Allow-Headers"); got != tt.wantHeaders {
+			if tt.wantHeaders == "" {
+				assertNoHeader(t, rec, "Access-Control-Allow-Headers")
+			} else if got := rec.Header().Get("Access-Control-Allow-Headers"); got != tt.wantHeaders {
 				t.Errorf("Access-Control-Allow-Headers = %q, want %q", got, tt.wantHeaders)
 			}
 		})
@@ -215,6 +217,43 @@ func TestCORSPassesARequestWithoutOrigin(t *testing.T) {
 		}
 	}
 	assertVary(t, rec, "Origin")
+}
+
+func TestCORSPassesARequestWithoutASingleListedOriginToTheNextHandler(t *testing.T) {
+	for name, origins := range map[string][]string{
+		"no origin":       nil,
+		"unlisted origin": {"https://other.example.com"},
+		"two origins":     {corsOrigin, corsOrigin},
+	} {
+		t.Run(name, func(t *testing.T) {
+			called := false
+			h := cors([]string{corsOrigin}, corsOptions())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				called = true
+			}))
+			r := httptest.NewRequest(http.MethodOptions, "/", nil)
+			r.Header["Origin"] = origins
+			r.Header.Set("Access-Control-Request-Method", http.MethodGet)
+
+			h.ServeHTTP(httptest.NewRecorder(), r)
+
+			if !called {
+				t.Error("next handler not called")
+			}
+		})
+	}
+}
+
+func TestGrantHeadersRefusesAListHoldingAnUnlistedName(t *testing.T) {
+	allowed := []string{"Content-Type", "X-Trace"}
+	if granted, ok := grantHeaders([]string{"x-trace, authorization"}, allowed); ok || granted != nil {
+		t.Errorf("grantHeaders = %q, %v, want nil, false", granted, ok)
+	}
+	if granted, ok := grantHeaders([]string{"x-trace", "content-type"}, allowed); !ok || !slices.Equal(granted, []string{"X-Trace", "Content-Type"}) {
+		t.Errorf("grantHeaders = %q, %v, want [X-Trace Content-Type], true", granted, ok)
+	}
+	if granted, ok := grantHeaders(nil, allowed); !ok || len(granted) != 0 {
+		t.Errorf("grantHeaders(nil) = %q, %v, want empty, true", granted, ok)
+	}
 }
 
 func TestCORSEchoesTheOriginAsSent(t *testing.T) {
