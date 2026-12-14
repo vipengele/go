@@ -14,8 +14,9 @@ import (
 //
 // Status and Code are independent: the raiser sets both and the kit derives neither. Err is the
 // cause, for logs, and never reaches a response body. Header holds the headers the raiser requires,
-// WWW-Authenticate on a 401 say, which Reject sets over every handler's; Content-Type,
-// Content-Length and Transfer-Encoding there are ignored.
+// WWW-Authenticate on a 401 say, which Reject sets over every handler's, unless the final status
+// is a 3xx, which gets none of it: a redirect's Location comes from the ErrorHandler that answers
+// it. Content-Type, Content-Length and Transfer-Encoding there are ignored.
 type Rejection struct {
 	Status  int
 	Code    Code
