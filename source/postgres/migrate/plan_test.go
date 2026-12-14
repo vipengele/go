@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -148,8 +149,8 @@ func TestPlan(t *testing.T) {
 
 // plan orders what is pending by version whatever order the Migrations are given in, and reports a
 // pending version out of order only when it is below an applied one. The versions below zero, which
-// no file name yields, reach the comparison with nothing applied and with a pending version above
-// every applied one.
+// no file name yields, reach the comparison with nothing applied, the lowest int64 included, and
+// with a pending version between the highest applied one and -1.
 func TestPlanOrdersPendingAndFlagsOnlyVersionsBelowTheHighestApplied(t *testing.T) {
 	t.Parallel()
 
@@ -172,14 +173,14 @@ func TestPlanOrdersPendingAndFlagsOnlyVersionsBelowTheHighestApplied(t *testing.
 		},
 		{
 			name:    "below zero, nothing applied",
-			files:   []Migration{migration(-1, "b", "cb"), migration(-5, "a", "ca")},
-			pending: []int64{-5, -1},
+			files:   []Migration{migration(-1, "b", "cb"), migration(math.MinInt64, "a", "ca")},
+			pending: []int64{math.MinInt64, -1},
 		},
 		{
 			name:    "below zero, above the applied",
-			files:   []Migration{migration(-5, "a", "ca"), migration(-1, "b", "cb")},
+			files:   []Migration{migration(-5, "a", "ca"), migration(-2, "b", "cb")},
 			applied: []Record{{Version: -5, Name: "a", Checksum: "ca"}},
-			pending: []int64{-1},
+			pending: []int64{-2},
 		},
 	}
 

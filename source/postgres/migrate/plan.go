@@ -3,6 +3,7 @@ package migrate
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
@@ -78,7 +79,7 @@ func plan(migrations []Migration, applied []Record) ([]Migration, error) {
 	var drifts []Drift
 
 	done := make(map[int64]bool, len(applied))
-	highest := int64(-1)
+	highest := int64(math.MinInt64)
 
 	for _, r := range applied {
 		done[r.Version] = true
@@ -101,7 +102,7 @@ func plan(migrations []Migration, applied []Record) ([]Migration, error) {
 			continue
 		}
 
-		if len(applied) > 0 && m.Version < highest {
+		if m.Version < highest {
 			drifts = append(drifts, Drift{Kind: OutOfOrder, Version: m.Version, Name: m.Name})
 		}
 
