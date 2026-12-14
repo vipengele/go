@@ -24,10 +24,16 @@ const defaultConnectTimeout = 2 * time.Minute
 // defaultHealthCheckPeriod is pgx's own default period of a pool's health check.
 const defaultHealthCheckPeriod = time.Minute
 
-// defaultMaxConns is pgx's own default ceiling of a pool: the larger of 4 and the number of CPUs,
-// capped at the largest int32 so the conversion cannot overflow.
+// defaultMaxConns is pgx's own default ceiling of a pool on this host: the larger of 4 and the
+// number of CPUs.
 func defaultMaxConns() int32 {
-	return int32(min(max(4, runtime.NumCPU()), math.MaxInt32))
+	return defaultMaxConnsFor(runtime.NumCPU())
+}
+
+// defaultMaxConnsFor is the larger of 4 and cpus, capped at the largest int32 so the conversion
+// cannot overflow.
+func defaultMaxConnsFor(cpus int) int32 {
+	return int32(min(max(4, cpus), math.MaxInt32))
 }
 
 // A Role is what a pool is for, and it decides the endpoint the pool reaches.

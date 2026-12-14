@@ -3,7 +3,10 @@ package postgres
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
+	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -250,8 +253,8 @@ func TestPoolDefaults(t *testing.T) {
 		t.Fatalf("floor = %d, idle floor = %d, want 0 and 0", pc.MinConns, pc.MinIdleConns)
 	}
 
-	if pc.MaxConns != defaultMaxConns() {
-		t.Fatalf("MaxConns = %d, want %d", pc.MaxConns, defaultMaxConns())
+	if want := int32(max(4, runtime.NumCPU())); pc.MaxConns != want {
+		t.Fatalf("MaxConns = %d, want %d", pc.MaxConns, want)
 	}
 
 	if pc.MaxConnIdleTime != time.Minute {
@@ -362,11 +365,38 @@ func TestFloorAboveTheDefaultCeilingIsRefused(t *testing.T) {
 	assertConfigError(t, err, Pooled, "PooledPool.MinConns", directURL, "directsecret")
 }
 
-func TestDefaultMaxConnsIsAtLeastFour(t *testing.T) {
+func TestDefaultMaxConnsFor(t *testing.T) {
 	t.Parallel()
 
-	if got := defaultMaxConns(); got < 4 {
-		t.Fatalf("defaultMaxConns() = %d, want at least 4", got)
+	tests := map[string]struct {
+		cpus int
+		want int32
+	}{
+		"one cpu":       {1, 4},
+		"four cpus":     {4, 4},
+		"five cpus":     {5, 5},
+		"sixteen cpus":  {16, 16},
+		"largest int32": {math.MaxInt32, math.MaxInt32},
+	}
+
+	if strconv.IntSize == 64 {
+		// Held in a variable so the conversion is not a constant that overflows a 32-bit int.
+		beyond := int64(math.MaxInt32)
+		beyond++
+		tests["beyond int32"] = struct {
+			cpus int
+			want int32
+		}{int(beyond), math.MaxInt32}
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := defaultMaxConnsFor(tc.cpus); got != tc.want {
+				t.Fatalf("defaultMaxConnsFor(%d) = %d, want %d", tc.cpus, got, tc.want)
+			}
+		})
 	}
 }
 
