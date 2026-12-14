@@ -262,6 +262,10 @@ func (b *Builder) MaxBodyBytes(n int64) *Builder {
 // plain HTTP and authenticates nothing. BaseContext is left nil, so the caller may set it before
 // serving.
 //
+// DisableGeneralOptionsHandler is set, so a request of `OPTIONS *` goes through the middleware
+// chain like any other and reaches the handler, instead of net/http answering it with 200 before
+// the chain runs.
+//
 // Without TLS, whatever method later serves the server, every Build logs a Warn when the address
 // of Addr is reachable beyond loopback, as CheckListener describes; with TLS it logs none.
 //
@@ -331,5 +335,7 @@ func (b *Builder) Build() (*http.Server, error) {
 		IdleTimeout:       timeouts.Idle,
 		MaxHeaderBytes:    DefaultMaxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+
+		DisableGeneralOptionsHandler: true,
 	}, nil
 }

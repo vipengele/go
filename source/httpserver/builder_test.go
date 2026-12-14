@@ -1,11 +1,13 @@
 package httpserver
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -89,6 +91,7 @@ func TestBuilderNilAuthenticatorFactoryIsErrNilAuthenticator(t *testing.T) {
 func TestBuilderKeepsTheFirstErrorAndIgnoresLaterCalls(t *testing.T) {
 	logger, logs := bufferLogger()
 	b := New(builderHandler()).MaxBodyBytes(0)
+	original := b.logger
 	_, first := b.Build()
 	if first == nil {
 		t.Fatal("Build succeeded, want an error")
@@ -106,6 +109,47 @@ func TestBuilderKeepsTheFirstErrorAndIgnoresLaterCalls(t *testing.T) {
 	}
 	if out := logs.String(); out != "" {
 		t.Errorf("log = %q, want nothing from a logger set after the error", out)
+	}
+	if b.addr != "" {
+		t.Errorf("addr = %q, want it empty", b.addr)
+	}
+	if b.tls != nil {
+		t.Errorf("tls = %v, want nil", b.tls)
+	}
+	if b.maxBodyBytes != DefaultMaxBodyBytes {
+		t.Errorf("maxBodyBytes = %d, want %d", b.maxBodyBytes, DefaultMaxBodyBytes)
+	}
+	if b.logger != original {
+		t.Error("logger changed after the error, want the logger held before the later calls")
+	}
+}
+
+func TestBuildRoutesOptionsStarThroughTheMiddleware(t *testing.T) {
+	srv := mustBuild(t, New(builderHandler()).
+		BearerTokenFunc(func() string { return "secret" }))
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	go func() { _ = srv.Serve(l) }()
+	defer func() { _ = srv.Close() }()
+
+	conn, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Write([]byte("OPTIONS * HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("ReadResponse: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("OPTIONS * without credentials: status = %d, want 401", resp.StatusCode)
 	}
 }
 
@@ -478,6 +522,9 @@ func TestBuilderUsesTheLastAuthenticator(t *testing.T) {
 	if got := serveStatus(srv, "/", "Bearer other"); got != http.StatusOK {
 		t.Errorf("token of the last BearerTokenFunc: status = %d, want 200", got)
 	}
+	if got := serveStatus(srv, "/", "Bearer secret"); got != http.StatusUnauthorized {
+		t.Errorf("token of the superseded Authenticator: status = %d, want 401", got)
+	}
 
 	srv = mustBuild(t, New(builderHandler()).
 		BearerTokenFunc(func() string { return "other" }).
@@ -487,6 +534,9 @@ func TestBuilderUsesTheLastAuthenticator(t *testing.T) {
 	}
 	if got := serveStatus(srv, "/", "Bearer secret"); got != http.StatusOK {
 		t.Errorf("token of the last Authenticator: status = %d, want 200", got)
+	}
+	if got := serveStatus(srv, "/", "Bearer other"); got != http.StatusUnauthorized {
+		t.Errorf("token of the superseded BearerTokenFunc: status = %d, want 401", got)
 	}
 }
 
