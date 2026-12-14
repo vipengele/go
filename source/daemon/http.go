@@ -77,10 +77,11 @@ func NewHTTPServer(srv *http.Server, opts ...HTTPOption) Runner {
 // cancelled only once the drain ends.
 //
 // Stop calls srv.Shutdown with its context: the server stops accepting, and requests in flight
-// have until that context is done to finish. When it is done first, Stop calls srv.Close, which
-// closes every connection net/http manages, cancels the base context so handlers that watch their
-// request context return, and returns the context's error, which the Supervisor reports as
-// ErrStopTimeout. A connection a handler hijacks, such as a WebSocket or another upgrade, belongs to
+// have until that context is done to finish. When it is done first, Stop closes the listener and
+// every connection the server accepted that no handler hijacked, even while a hook such as
+// ConnContext blocks net/http's accept loop, and calls srv.Close. It then cancels the base context
+// so handlers that watch their request context return, and returns the context's error, which the
+// Supervisor reports as ErrStopTimeout. A connection a handler hijacks, such as a WebSocket or another upgrade, belongs to
 // the handler, which watches its request context or closes the connection itself. Done closes once
 // Serve has returned and the drain has ended, cut short or not.
 //
@@ -219,8 +220,9 @@ func (r *httpRunner) Err() error {
 	}
 }
 
-// Stop shuts the server down within ctx, closes it when ctx is done first, then cancels the base
-// context and waits for Serve to return. It returns ctx's error when the drain was cut short or
+// Stop shuts the server down within ctx, closes the listener and every connection the server
+// accepted but the hijacked ones when ctx is done first, then cancels the base context and waits
+// for Serve to return. It returns ctx's error when the drain was cut short or
 // Serve has not returned when ctx is done, which includes a blocking hook such as ConnContext
 // keeping net/http from finishing: Stop returns at ctx's deadline while Serve may still run in the
 // background. A second Stop waits for the first one's drain.

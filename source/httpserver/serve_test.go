@@ -589,6 +589,73 @@ func TestATimedOutStopLeavesAHijackedConnectionOpen(t *testing.T) {
 	}
 }
 
+// lateDoneContext is a done context whose Done returns only once ready has closed and a further
+// millisecond has passed, so a select over it and another channel finds that channel ready too.
+type lateDoneContext struct {
+	context.Context
+	ready <-chan struct{}
+}
+
+func (c lateDoneContext) Done() <-chan struct{} {
+	<-c.ready
+	time.Sleep(time.Millisecond)
+	return c.Context.Done()
+}
+
+func TestShutdownReportsAShutdownThatReturnedWhenItsContextEnded(t *testing.T) {
+	l := listenLoopback(t)
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	// Shutdown of a server that never served returns nil at once, and Serve never returns, so once
+	// shutdown's first select takes ctx its second finds only Shutdown's result. The first select
+	// picks between the two at random, so the case is repeated until either outcome is all but
+	// certain to have been taken.
+	for range 64 {
+		srv := &http.Server{}
+		shutting := make(chan struct{})
+		srv.RegisterOnShutdown(func() { close(shutting) })
+		r := &Running{srv: srv, l: l, conns: make(map[net.Conn]struct{}), served: make(chan struct{})}
+		finished, err := r.shutdown(lateDoneContext{Context: ended, ready: shutting})
+		// A Shutdown slower than the millisecond reaches the close of the listener instead, which
+		// reports false with ctx's error.
+		if err == nil && !finished {
+			t.Fatal("shutdown = false, nil, want true once Shutdown returned nil")
+		}
+	}
+}
+
+func TestShutdownReportsAShutdownCutShortByItsContext(t *testing.T) {
+	l := listenLoopback(t)
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	srv := okServer()
+	srv.ConnContext = holdingAfterFirst(entered, release)
+	r, err := StartListener(context.Background(), srv, l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	if got := <-fetchPlain(l.Addr().String()); got.err != nil {
+		t.Fatalf("GET: %v", got.err)
+	}
+	dial(t, l)
+	wait(t, entered, "ConnContext holding the second connection")
+
+	// The hook holds the accept loop, so neither Shutdown nor Close returns and Serve keeps running.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	finished, err := r.shutdown(ctx)
+	if finished {
+		t.Error("shutdown reported Shutdown returned while ConnContext held the accept loop")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("shutdown = %v, want context.Canceled", err)
+	}
+	if closed(r.Done()) {
+		t.Error("Done closed while ConnContext held the accept loop")
+	}
+}
+
 func TestServeReturnsTheServeErrorWhenTheServerStopsOnItsOwn(t *testing.T) {
 	srv := okServer()
 	l := listenLoopback(t)
