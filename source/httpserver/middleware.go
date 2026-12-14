@@ -181,6 +181,11 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // "X-Content-Type-Options: nosniff" on every response before calling the next handler, which may
 // override either. An empty cacheControl sets no Cache-Control header, leaving it to the handler.
 // A refusal answered by Reject carries "Cache-Control: no-store" whatever cacheControl is.
+//
+// The value also lands on successful authenticated responses, and SecureHeaders adds neither
+// "private" nor "Vary: Authorization, Cookie". A value a shared cache may store lets it serve one
+// user's response to another, so a server that authenticates keeps "no-store", uses a value
+// containing "private", or passes "" and sets Cache-Control and Vary in its handlers.
 func SecureHeaders(cacheControl string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

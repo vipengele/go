@@ -40,7 +40,11 @@
 //   - SecureHeaders is outside the checks, so every response, rejections included, carries
 //     the Cache-Control value of Builder.CacheControl, "no-store" unless replaced, and
 //     "X-Content-Type-Options: nosniff". An empty value leaves Cache-Control to the handlers. A
-//     refusal answered by Reject is "no-store" whatever the value.
+//     refusal answered by Reject is "no-store" whatever the value. The value also covers successful
+//     authenticated responses and the kit adds neither "private" nor "Vary", so a server that
+//     authenticates keeps "no-store", uses a value containing "private", or passes an empty value
+//     and sets Cache-Control and Vary itself; otherwise a shared cache may serve one user's
+//     response to another.
 //   - AllowHosts and AllowOrigins run before authentication: a request from a rebound host or a
 //     foreign origin is refused before any credential is looked at.
 //   - CORS sits behind AllowOrigins, so a request from an unlisted origin is refused with a 403

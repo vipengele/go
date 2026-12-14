@@ -325,6 +325,12 @@ func (b *Builder) MaxBodyBytes(n int64) *Builder {
 // CacheControl sets the Cache-Control value SecureHeaders puts on every response, "no-store"
 // without it. An empty value leaves the header to the handlers. A refusal answered by Reject stays
 // "no-store" whatever the value. A value holding a control character is an error.
+//
+// The value is set on every response, successful authenticated ones included, and the kit adds
+// neither "private" nor "Vary: Authorization, Cookie". A value a shared cache may store
+// ("max-age" without "private", "public", "s-maxage") lets a CDN or reverse proxy serve one
+// user's response to another. A server that authenticates keeps "no-store", uses a value
+// containing "private", or passes an empty value and sets Cache-Control and Vary in its handlers.
 func (b *Builder) CacheControl(value string) *Builder {
 	if b.err != nil {
 		return b
