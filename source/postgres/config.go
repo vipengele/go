@@ -3,6 +3,7 @@ package postgres
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"runtime"
 	"time"
@@ -17,9 +18,10 @@ const defaultMaxConnIdleTime = time.Minute
 // defaultHealthCheckPeriod is pgx's own default period of a pool's health check.
 const defaultHealthCheckPeriod = time.Minute
 
-// defaultMaxConns is pgx's own default ceiling of a pool: the larger of 4 and the number of CPUs.
+// defaultMaxConns is pgx's own default ceiling of a pool: the larger of 4 and the number of CPUs,
+// capped at the largest int32 so the conversion cannot overflow.
 func defaultMaxConns() int32 {
-	return int32(max(4, runtime.NumCPU()))
+	return int32(min(max(4, runtime.NumCPU()), math.MaxInt32))
 }
 
 // A Role is what a pool is for, and it decides the endpoint the pool reaches.

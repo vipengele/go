@@ -107,6 +107,45 @@ func TestUnknownRoleIsRefused(t *testing.T) {
 	assertConfigError(t, err, Role(0), "Role", directURL, "directsecret")
 }
 
+func TestEndpoint(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		cfg       Config
+		role      Role
+		wantField string
+		wantURL   string
+		errField  string
+	}{
+		"pooled over the pooled URL":  {Config{Pooled: pooledURL, Direct: directURL}, Pooled, "Pooled", pooledURL, ""},
+		"pooled over the direct URL":  {Config{Direct: directURL}, Pooled, "Direct", directURL, ""},
+		"direct over the direct URL":  {Config{Pooled: pooledURL, Direct: directURL}, Direct, "Direct", directURL, ""},
+		"pooled with neither URL":     {Config{}, Pooled, "", "", "Pooled, Direct"},
+		"direct with neither URL":     {Config{}, Direct, "", "", "Pooled, Direct"},
+		"direct with the pooled only": {Config{Pooled: pooledURL}, Direct, "", "", "Direct"},
+		"unknown role":                {Config{Pooled: pooledURL, Direct: directURL}, Role(0), "", "", "Role"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			field, url, err := tc.cfg.endpoint(tc.role)
+			if field != tc.wantField || url != tc.wantURL {
+				t.Fatalf("endpoint(%s) = %q, %q, want %q, %q", tc.role, field, url, tc.wantField, tc.wantURL)
+			}
+
+			if tc.errField == "" {
+				if err != nil {
+					t.Fatalf("endpoint(%s) error = %v", tc.role, err)
+				}
+
+				return
+			}
+
+			assertConfigError(t, err, tc.role, tc.errField, pooledURL, directURL, "pooledsecret", "directsecret")
+		})
+	}
+}
+
 func TestUnparsableURLIsNotInTheError(t *testing.T) {
 	t.Parallel()
 
@@ -284,6 +323,50 @@ func TestPoolSettingsAreValidated(t *testing.T) {
 			_, err = Config{Direct: directURL, PooledPool: tc.pool}.poolConfig(Pooled)
 			assertConfigError(t, err, Pooled, "PooledPool."+tc.field, directURL, "directsecret")
 		})
+	}
+}
+
+func TestFloorAtTheDefaultCeilingIsAccepted(t *testing.T) {
+	t.Parallel()
+
+	pool := PoolConfig{MinConns: defaultMaxConns()}
+
+	for _, cfg := range []Config{
+		{Direct: directURL, DirectPool: pool, PooledPool: pool},
+		{Direct: directURL + "&pool_max_conns=1", DirectPool: pool, PooledPool: pool},
+	} {
+		for _, role := range []Role{Pooled, Direct} {
+			pc, err := cfg.poolConfig(role)
+			if err != nil {
+				t.Fatalf("poolConfig(%s) error = %v", role, err)
+			}
+
+			if pc.MinConns != defaultMaxConns() || pc.MaxConns != defaultMaxConns() {
+				t.Fatalf("poolConfig(%s) = min %d, max %d, want both %d",
+					role, pc.MinConns, pc.MaxConns, defaultMaxConns())
+			}
+		}
+	}
+}
+
+func TestFloorAboveTheDefaultCeilingIsRefused(t *testing.T) {
+	t.Parallel()
+
+	pool := PoolConfig{MinConns: defaultMaxConns() + 1}
+	cfg := Config{Direct: directURL, DirectPool: pool, PooledPool: pool}
+
+	_, err := cfg.ConnConfig(Direct)
+	assertConfigError(t, err, Direct, "DirectPool.MinConns", directURL, "directsecret")
+
+	_, err = cfg.ConnConfig(Pooled)
+	assertConfigError(t, err, Pooled, "PooledPool.MinConns", directURL, "directsecret")
+}
+
+func TestDefaultMaxConnsIsAtLeastFour(t *testing.T) {
+	t.Parallel()
+
+	if got := defaultMaxConns(); got < 4 {
+		t.Fatalf("defaultMaxConns() = %d, want at least 4", got)
 	}
 }
 
