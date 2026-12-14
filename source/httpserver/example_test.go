@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"time"
 
 	"go.vipengele.org/httpserver"
 )
@@ -249,4 +251,42 @@ func ExampleUnauthenticatedResponder() {
 	// Output:
 	// GET: 303 "/login?next=%2Forders"
 	// POST: 401 ""
+}
+
+// ExampleServeListener serves a built server on a listener the caller bound, so the port is
+// known, and stops it by cancelling the context: the server drains within the grace period and
+// the call returns nil.
+func ExampleServeListener() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/livez", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	})
+	srv, err := httpserver.New(mux).Build()
+	if err != nil {
+		fmt.Println("build:", err)
+		return
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Println("listen:", err)
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- httpserver.ServeListener(ctx, srv, l, 5*time.Second) }()
+
+	status, err := get(ctx, "http://"+l.Addr().String()+"/livez", "")
+	if err != nil {
+		fmt.Println("get:", err)
+		return
+	}
+	fmt.Println("GET /livez:", status)
+
+	cancel()
+	fmt.Println("served:", <-served)
+	// Output:
+	// GET /livez: 200
+	// served: <nil>
 }

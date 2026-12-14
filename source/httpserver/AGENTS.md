@@ -4,8 +4,7 @@
 (`Addr`, `Logger`, `TLS`, `AllowedHosts`, `AllowedOrigins`, `CORS`, `CacheControl`, `Authenticator`,
 `BearerTokenFunc`, `UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build()`
 wraps the handler in a fixed chain of hardening middleware (request ID, recover, log, secure headers,
-host and origin allow-lists, CORS when configured, authentication when configured, body limit), sets conservative timeouts and limits, and returns the `*http.Server` for the caller to
-serve (ADR-0026, ADR-0049):
+host and origin allow-lists, CORS when configured, authentication when configured, body limit), sets conservative timeouts and limits, and returns the `*http.Server` (ADR-0026, ADR-0049):
 
 ```go
 srv, err := httpserver.New(h).Addr(":8080").BearerTokenFunc(tok).UnauthenticatedPaths("/livez").Build()
@@ -24,6 +23,12 @@ embeds `Authenticator` hides it and must forward `RespondUnauthenticated`.
 or 32 random hex digits). `CORS` is opt-in, answers only the `AllowedOrigins`, never `*`, and sits
 behind `AllowOrigins` and ahead of `RequireAuth`; `Build` fails without origins or methods.
 `CacheControl` replaces the `no-store` of `SecureHeaders`, never that of a refusal.
+
+`Serve(ctx, srv, grace)` and `ServeListener` serve until `ctx` ends, then `Shutdown` within the grace
+and `Close` when it ends first (`ErrDrainTimeout`); `Builder.Serve` is `Build` then `Serve`.
+`Start`/`StartListener` return a `Running` (`Done`, `Err`, `Stop`) once bound. They bind, pick
+`ServeTLS` by `TLSConfig` (`ErrNoCertificate` without one), detach `BaseContext` from the start
+context until the drain ends, recover a panic in `Serve` into a `*PanicError` and handle no signal.
 
 A rejected value is recorded and `Build` returns the first error. Read `doc.go` first. It requires `go.vipengele.org/commons` for the
 error envelope and nothing beyond the standard library.

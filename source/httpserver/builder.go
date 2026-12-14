@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -470,4 +471,14 @@ func (b *Builder) Build() (*http.Server, error) {
 
 		DisableGeneralOptionsHandler: true,
 	}, nil
+}
+
+// Serve builds the server and serves it on its Addr until ctx ends, then drains it within grace,
+// as the package-level Serve does. A Build error is returned before anything is bound.
+func (b *Builder) Serve(ctx context.Context, grace time.Duration) error {
+	srv, err := b.Build()
+	if err != nil {
+		return err
+	}
+	return Serve(ctx, srv, grace)
 }

@@ -2,12 +2,13 @@ package daemon
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"sync"
+
+	"go.vipengele.org/httpserver"
 )
 
 // DefaultHTTPOrder is the Order of a Runner built by NewHTTPServer or NewHTTPServerListener
@@ -19,16 +20,18 @@ const DefaultHTTPOrder = 100
 // defaultHTTPName is the Name of an HTTP Runner built without WithHTTPName.
 const defaultHTTPName = "http"
 
-// ErrNilServer is what Start returns on an HTTP Runner built with a nil *http.Server.
-var ErrNilServer = errors.New("daemon: nil http server")
+// ErrNilServer is what Start returns on an HTTP Runner built with a nil *http.Server. It is
+// httpserver.ErrNilServer.
+var ErrNilServer = httpserver.ErrNilServer
 
 // ErrNoCertificate is what Start returns on an HTTP Runner whose server has a TLSConfig with no
 // Certificates, GetCertificate or GetConfigForClient: such a server has no certificate to present.
-var ErrNoCertificate = errors.New("daemon: tls config has no certificate")
+// It is httpserver.ErrNoCertificate.
+var ErrNoCertificate = httpserver.ErrNoCertificate
 
 // ErrNilListener is what Start returns on a Runner built by NewHTTPServerListener with a nil
-// listener.
-var ErrNilListener = errors.New("daemon: nil listener")
+// listener. It is httpserver.ErrNilListener.
+var ErrNilListener = httpserver.ErrNilListener
 
 // errHTTPStarted is what a second Start returns on an HTTP Runner.
 var errHTTPStarted = errors.New("daemon: http runner already started")
@@ -61,7 +64,9 @@ func NewHTTPServer(srv *http.Server, opts ...HTTPOption) Runner {
 }
 
 // NewHTTPServerListener returns a Runner that serves srv on l, a listener the caller has already
-// bound. Start does not bind: the Runner is ready as soon as it starts serving.
+// bound. Start does not bind: the Runner is ready as soon as it starts serving. Start does not
+// call httpserver.CheckListener, so a caller serving plain HTTP on a listener it bound calls
+// httpserver.CheckListener(srv, l, logger) first.
 //
 // The Runner is called "http" unless WithHTTPName names it, and has Order DefaultHTTPOrder unless
 // WithOrder places it, so by default it starts last and is stopped first.
@@ -72,20 +77,27 @@ func NewHTTPServer(srv *http.Server, opts ...HTTPOption) Runner {
 // cancelled only once the drain ends.
 //
 // Stop calls srv.Shutdown with its context: the server stops accepting, and requests in flight
-// have until that context is done to finish. When it is done first, Stop calls srv.Close, which
-// closes every connection, cancels the base context so handlers that watch their request context
-// return, and returns the context's error, which the Supervisor reports as ErrStopTimeout. Done
-// closes once Serve has returned and the drain has ended, cut short or not.
+// have until that context is done to finish. When it is done first, Stop closes the listener and
+// every connection the server accepted that no handler hijacked, even while a hook such as
+// ConnContext blocks net/http's accept loop, and calls srv.Close. It then cancels the base context
+// so handlers that watch their request context return, and returns the context's error, which the
+// Supervisor reports as ErrStopTimeout. A connection a handler hijacks, such as a WebSocket or another upgrade, belongs to
+// the handler, which watches its request context or closes the connection itself. Done closes once
+// Serve has returned and the drain has ended, cut short or not. l must unblock a blocked Accept
+// when it is closed, as net.Listener requires; when it does not, Stop returns the context's error a
+// short settle time after the context is done, while Serve keeps running in the background until
+// that Accept returns.
 //
 // A server with a non-nil TLSConfig is served over TLS with srv.ServeTLS, and one with a nil
 // TLSConfig over plain HTTP with srv.Serve; both are called Serve below. The TLSConfig carries the
 // certificate: Start returns ErrNoCertificate, before binding, when it sets none of Certificates,
 // GetCertificate and GetConfigForClient.
 //
-// After Stop has begun, Serve returning http.ErrServerClosed is a clean exit and Err reports nil.
-// Any other return from Serve, http.ErrServerClosed included when something other than Stop shut
-// the server down, is the Runner's exit and Err reports it. A panic in Serve is recovered into a
-// *PanicError, which becomes the Runner's Err.
+// After Stop has begun, Serve returning http.ErrServerClosed, or net.ErrClosed from the listener a
+// timed-out Stop closes, is a clean exit and Err reports nil. Any other return from Serve, http.ErrServerClosed included when something other than Stop shut
+// the server down, is the Runner's exit and Err reports it, but only when Serve returned before Stop
+// began: a Shutdown or Close that races a Stop cannot be told from its drain and reads as a clean
+// exit. A panic in Serve is recovered into a *PanicError, which becomes the Runner's Err.
 //
 // Serve takes l over and closes it when the server stops; a listener Start never served stays the
 // caller's to close. A nil srv makes Start return ErrNilServer, and a nil l ErrNilListener.
@@ -111,7 +123,6 @@ func newHTTPRunner(srv *http.Server, l net.Listener, supplied bool, opts []HTTPO
 		listener:    l,
 		useListener: supplied,
 		done:        make(chan struct{}),
-		drained:     make(chan struct{}),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -121,37 +132,31 @@ func newHTTPRunner(srv *http.Server, l net.Listener, supplied bool, opts []HTTPO
 	return r
 }
 
-// httpRunner is the Runner NewHTTPServer and NewHTTPServerListener build.
+// httpRunner is the Runner NewHTTPServer and NewHTTPServerListener build. It serves through
+// httpserver.Start or httpserver.StartListener and adds the Runner contract around the
+// *httpserver.Running they return.
 type httpRunner struct {
 	name  string
 	order int
 	srv   *http.Server
 
-	// useListener is set when the caller supplied listener; otherwise Start binds srv.Addr into
-	// listener.
+	// listener is the listener the caller supplied; useListener is set when there is one, and
+	// otherwise Start binds srv.Addr.
+	listener    net.Listener
 	useListener bool
 
-	// done closes once Serve has returned and, when Stop has begun, the drain has ended; err is
-	// written before it closes and read only after.
+	// done closes once the Running's Done has closed; err is written before it closes and read
+	// only after.
 	done chan struct{}
 	err  error
 
-	// drained closes once Stop's drain has ended, after the base context is cancelled.
-	drained chan struct{}
-
 	mu sync.Mutex
-	// listener is what Serve serves, set by Start when it binds.
-	listener net.Listener
 	// claimed is set by the first Start; only a Start that claims the Runner serves.
 	claimed bool
 	// stopped is set by Stop; a first Start after it neither binds nor serves.
 	stopped bool
-	// started is set once Start has launched Serve.
-	started bool
-	// stopping is set by the first Stop of a started Runner, before it shuts the server down.
-	stopping bool
-	// cancelBase cancels the context srv.BaseContext returns; it is nil until Start serves.
-	cancelBase context.CancelFunc
+	// running is the server Start launched; it is nil until Start serves.
+	running *httpserver.Running
 }
 
 // Name returns the name set by WithHTTPName, or "http".
@@ -175,64 +180,34 @@ func (r *httpRunner) Start(ctx context.Context) error {
 		return stoppedBeforeStart(r.name)
 	}
 
-	if r.srv == nil {
-		return fmt.Errorf("daemon: runner %q: %w", r.name, ErrNilServer)
+	var running *httpserver.Running
+	var err error
+	if r.useListener {
+		running, err = httpserver.StartListener(ctx, r.srv, r.listener)
+	} else {
+		running, err = httpserver.Start(ctx, r.srv)
 	}
-	if r.useListener && r.listener == nil {
-		return fmt.Errorf("daemon: runner %q: %w", r.name, ErrNilListener)
+	if err != nil {
+		return fmt.Errorf("daemon: runner %q: %w", r.name, err)
 	}
-	tlsConfig := r.srv.TLSConfig
-	if tlsConfig != nil && !hasCertificate(tlsConfig) {
-		return fmt.Errorf("daemon: runner %q: %w", r.name, ErrNoCertificate)
-	}
-	if !r.useListener {
-		var lc net.ListenConfig
-		l, err := lc.Listen(ctx, "tcp", listenAddress(r.srv.Addr))
-		if err != nil {
-			return fmt.Errorf("daemon: runner %q: %w", r.name, err)
-		}
-		r.listener = l
-	}
+	r.running = running
 
-	base, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	r.cancelBase = cancel
-	r.srv.BaseContext = func(net.Listener) context.Context { return base }
-	r.started = true
-
-	srv, l := r.srv, r.listener
-	serve := func() error { return srv.Serve(l) }
-	if tlsConfig != nil {
-		serve = func() error { return srv.ServeTLS(l, "", "") }
-	}
 	go func() {
-		o := guard(r.name, serve)
-		r.mu.Lock()
-		stopping := r.stopping
-		r.mu.Unlock()
-		err := o.err
-		if stopping {
-			<-r.drained
-			if !o.panicked && errors.Is(err, http.ErrServerClosed) {
-				err = nil
-			}
-		}
-		r.err = err
+		<-running.Done()
+		r.err = r.exit(running.Err())
 		close(r.done)
 	}()
 	return nil
 }
 
-// hasCertificate reports whether c gives a TLS server a certificate to present.
-func hasCertificate(c *tls.Config) bool {
-	return len(c.Certificates) > 0 || c.GetCertificate != nil || c.GetConfigForClient != nil
-}
-
-// listenAddress returns the address Start binds for srv.Addr addr: ":http" when addr is empty.
-func listenAddress(addr string) string {
-	if addr == "" {
-		return ":http"
+// exit returns err as the Runner's Err: an *httpserver.PanicError becomes a *PanicError naming
+// the Runner, so the Supervisor applies its panic policy to it.
+func (r *httpRunner) exit(err error) error {
+	var pe *httpserver.PanicError
+	if errors.As(err, &pe) {
+		return &PanicError{Runner: r.name, Value: pe.Value, Stack: pe.Stack}
 	}
-	return addr
+	return err
 }
 
 // Done is closed once Serve has returned and any drain Stop began has ended.
@@ -248,29 +223,22 @@ func (r *httpRunner) Err() error {
 	}
 }
 
-// Stop shuts the server down within ctx, closes it when ctx is done first, then cancels the base
-// context and waits for Serve to return. It returns ctx's error when the drain was cut short or
-// Serve has not returned when ctx is done. A second Stop waits for the first one's drain.
+// Stop shuts the server down within ctx, closes the listener and every connection the server
+// accepted but the hijacked ones when ctx is done first, then cancels the base context and waits
+// for Serve to return. It returns ctx's error when the drain was cut short or
+// Serve has not returned when ctx is done, which includes a blocking hook such as ConnContext
+// keeping net/http from finishing: Stop returns at ctx's deadline, or a short settle time after it
+// when the caller's listener does not unblock a blocked Accept on Close, while Serve may still run
+// in the background. A second Stop waits for the first one's drain.
 func (r *httpRunner) Stop(ctx context.Context) error {
 	r.mu.Lock()
 	r.stopped = true
-	started, already := r.started, r.stopping
-	r.stopping = started
+	running := r.running
 	r.mu.Unlock()
-	if !started {
+	if running == nil {
 		return nil
 	}
-	if already {
-		return r.wait(ctx)
-	}
-
-	err := r.srv.Shutdown(ctx)
-	if err != nil {
-		err = errors.Join(err, r.srv.Close())
-	}
-	r.cancelBase()
-	close(r.drained)
-	if err != nil {
+	if err := running.Stop(ctx); err != nil {
 		return err
 	}
 	return r.wait(ctx)

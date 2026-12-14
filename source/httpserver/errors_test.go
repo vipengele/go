@@ -1,6 +1,7 @@
 package httpserver_test
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -61,5 +62,19 @@ func TestTheBuiltInHandlerWritesTheEnvelopeAndHeaders(t *testing.T) {
 		if got := rec.Header().Get(k); got != v {
 			t.Errorf("%s = %q, want %q", k, got, v)
 		}
+	}
+}
+
+func TestPanicErrorNamesTheValueAndUnwrapsAnErrorValue(t *testing.T) {
+	cause := errors.New("cause")
+	pe := &httpserver.PanicError{Value: cause}
+	if got, want := pe.Error(), "httpserver: serve panicked: cause"; got != want {
+		t.Errorf("Error = %q, want %q", got, want)
+	}
+	if !errors.Is(pe, cause) {
+		t.Error("PanicError does not unwrap to an error value")
+	}
+	if got := (&httpserver.PanicError{Value: "boom"}).Unwrap(); got != nil {
+		t.Errorf("Unwrap of a non-error value = %v, want nil", got)
 	}
 }
