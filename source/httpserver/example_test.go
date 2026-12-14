@@ -203,3 +203,50 @@ func ExampleBuilder_Authenticator() {
 	// text/html: 303 "/login?next=%2Forders" ""
 	// application/json: 401 "" "application/problem+json"
 }
+
+// redirectingSessions is a sessions authenticator that redirects a navigational GET to the login
+// page itself, so it registers no error handler and needs no factory.
+type redirectingSessions struct{ *sessions }
+
+// RespondUnauthenticated answers a GET with a redirect and returns false for any other request,
+// which then gets the 401 Rejection. It writes nothing before it returns false.
+func (a redirectingSessions) RespondUnauthenticated(w http.ResponseWriter, r *http.Request, _ error) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	loc := "/login"
+	// next is sent only when it is a path on this site: one leading "/", never "//" or "/\".
+	if next := r.URL.RequestURI(); strings.HasPrefix(next, "/") && !strings.HasPrefix(next, "//") && !strings.HasPrefix(next, `/\`) {
+		loc += "?next=" + url.QueryEscape(next)
+	}
+	http.Redirect(w, r, loc, http.StatusSeeOther)
+	return true
+}
+
+// An Authenticator that implements UnauthenticatedResponder answers a request it rejects itself:
+// here a GET is redirected to the login page and a POST gets the 401 from the error handler chain.
+func ExampleUnauthenticatedResponder() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/orders", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "[]")
+	})
+
+	a := redirectingSessions{&sessions{store: noSessions{}}}
+	srv, err := httpserver.New(mux).
+		Authenticator(httpserver.Static(a)).
+		ErrorHandler(httpserver.ProblemDetails()).
+		Build()
+	if err != nil {
+		fmt.Println("build:", err)
+		return
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		req := httptest.NewRequest(method, "http://localhost/orders", nil)
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, req)
+		fmt.Printf("%s: %d %q\n", method, rec.Code, rec.Header().Get("Location"))
+	}
+	// Output:
+	// GET: 303 "/login?next=%2Forders"
+	// POST: 401 ""
+}

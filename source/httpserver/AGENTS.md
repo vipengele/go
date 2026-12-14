@@ -15,6 +15,11 @@ Every refusal is a `Rejection` answered by `Reject` through an ordered chain of 
 (`ProblemDetails()` for RFC 9457, the envelope as the fallback); `Handler` adapts a
 `func(w, r) error` so its errors go through the same chain.
 
+An `Authenticator` that also implements `UnauthenticatedResponder` answers a refused request itself
+(`RespondUnauthenticated` returns true once it wrote the response, false with nothing written to let the
+401 `Rejection` through); `Static(a)` suffices. `RequireAuth` finds it by type assertion, so a wrapper that
+embeds `Authenticator` hides it and must forward `RespondUnauthenticated`.
+
 A rejected value is recorded and `Build` returns the first error. Read `doc.go` first. It requires `go.vipengele.org/commons` for the
 error envelope and nothing beyond the standard library.
 
