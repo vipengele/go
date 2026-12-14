@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.vipengele.org/commons/clock/clocktest"
@@ -620,6 +621,122 @@ func TestOAuth2RefreshDoesNotCallTheSourceWhileATimedOutOneRuns(t *testing.T) {
 	}
 
 	assertSent(t, wire, "Bearer tok-2")
+}
+
+// sendAuth sends a GET of rawURL through tr in a goroutine and returns the channel its error arrives
+// on, closing the body of a response.
+func sendAuth(t *testing.T, tr Transport, rawURL string) <-chan error {
+	t.Helper()
+
+	errc := make(chan error, 1)
+
+	go func() {
+		resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, rawURL, nil))
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+
+		errc <- err
+	}()
+
+	return errc
+}
+
+func TestOAuth2RefreshAbandonsAWorkerHeldForThreeTimeouts(t *testing.T) {
+	t.Parallel()
+
+	const timeout = 5 * time.Second
+
+	tests := []struct {
+		name     string
+		start    time.Duration // when the last refresh starts, after the first took the worker
+		abandons bool
+	}{
+		{"one nanosecond before three timeouts", 3*timeout - time.Nanosecond, false},
+		{"at three timeouts", 3 * timeout, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				clk := clocktest.New(retryStart())
+				src := &ignoringSource{release: make(chan struct{})}
+				store := &savingStore{TokenStore: NewMemoryTokenStore()}
+				var steps []httpclienttest.Step
+				if tc.abandons {
+					steps = append(steps, httpclienttest.Respond(200, ""))
+				}
+
+				tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store), WithOAuth2RefreshTimeout(timeout)}, steps...)
+
+				// The first refresh takes the worker, and its token call never returns while it
+				// runs.
+				errc := sendAuth(t, tr, authOrigin+"/a")
+				synctest.Wait()
+				clk.Advance(timeout)
+
+				if err := <-errc; !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("first RoundTrip = %v, want an error matching context.DeadlineExceeded", err)
+				}
+
+				// A refresh starting before three timeouts waits for the worker and fails at its
+				// own timeout.
+				errc = sendAuth(t, tr, authOrigin+"/b")
+				synctest.Wait()
+				clk.Advance(timeout)
+
+				if err := <-errc; !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("second RoundTrip = %v, want an error matching context.DeadlineExceeded", err)
+				}
+
+				if n := src.calls.Load(); n != 1 {
+					t.Fatalf("token calls while the worker is held = %d, want 1", n)
+				}
+
+				clk.Advance(tc.start - 2*timeout)
+
+				errc = sendAuth(t, tr, authOrigin+"/c")
+				synctest.Wait()
+
+				if !tc.abandons {
+					clk.Advance(timeout)
+
+					if err := <-errc; !errors.Is(err, context.DeadlineExceeded) {
+						t.Fatalf("last RoundTrip = %v, want an error matching context.DeadlineExceeded", err)
+					}
+
+					if n := src.calls.Load(); n != 1 {
+						t.Fatalf("token calls = %d, want 1", n)
+					}
+
+					close(src.release)
+					synctest.Wait()
+
+					return
+				}
+
+				if err := <-errc; err != nil {
+					t.Fatalf("last RoundTrip = %v, want it to succeed", err)
+				}
+
+				assertSent(t, wire, "Bearer tok-2")
+
+				// The abandoned token call returns: its token is never saved.
+				close(src.release)
+				synctest.Wait()
+
+				if got := store.savedTokens(); len(got) != 1 || got[0] != "tok-2" {
+					t.Fatalf("saved = %q, want [tok-2]", got)
+				}
+
+				if tok, ok, _ := store.Load(context.Background()); !ok || tok.AccessToken != "tok-2" {
+					t.Fatalf("stored = %q, %v, want tok-2", tok.AccessToken, ok)
+				}
+			})
+		})
+	}
 }
 
 // swappableStore is a memory TokenStore a test can replace the token of, or empty.
@@ -1267,6 +1384,28 @@ func TestOAuth2ReturnsThe401WhenGetBodyFails(t *testing.T) {
 	}
 }
 
+func TestOAuth2RefreshesATokenA401RejectedWhenGetBodyFails(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	tr, wire := newAuth(t, src, clk, nil, httpclienttest.Respond(401, ""), httpclienttest.Respond(200, ""))
+
+	req := newAuthRequest(t, context.Background(), http.MethodPost, authOrigin+"/a", strings.NewReader("payload"))
+	req.GetBody = func() (io.ReadCloser, error) { return nil, errors.New("cannot reopen") }
+
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	roundTripStatus(t, tr, authOrigin+"/b")
+
+	assertSent(t, wire, "Bearer tok-1", "Bearer tok-2")
+}
+
 func TestOAuth2ReplaysAPostWithAReplayableBody(t *testing.T) {
 	t.Parallel()
 
@@ -1863,6 +2002,46 @@ func (s *hookedStore) Load(ctx context.Context) (Token, bool, error) {
 	return s.swappableStore.Load(ctx)
 }
 
+// loadHookedStore is a swappableStore whose first Load reads, then runs hook, and returns what it
+// read.
+type loadHookedStore struct {
+	*swappableStore
+
+	hook   func()
+	hooked atomic.Bool
+}
+
+func (s *loadHookedStore) Load(ctx context.Context) (Token, bool, error) {
+	tok, ok, err := s.swappableStore.Load(ctx)
+	if s.hooked.CompareAndSwap(false, true) {
+		s.hook()
+	}
+
+	return tok, ok, err
+}
+
+func TestOAuth2RereadsTheStoreWhenARefreshEndsAfterItsLoad(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	store := &loadHookedStore{swappableStore: &swappableStore{}}
+	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store)},
+		httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+
+	// The second request reads the empty store, and the first request then refreshes tok-1 before
+	// the second looks for a refresh in progress.
+	store.hook = func() { roundTripStatus(t, tr, authOrigin+"/a") }
+
+	roundTripStatus(t, tr, authOrigin+"/b")
+
+	if src.count() != 1 {
+		t.Fatalf("token calls = %d, want 1", src.count())
+	}
+
+	assertSent(t, wire, "Bearer tok-1", "Bearer tok-1")
+}
+
 func TestOAuth2RereadsTheStoreWhenARefreshEndsBeforeItsLoad(t *testing.T) {
 	t.Parallel()
 
@@ -1886,4 +2065,22 @@ func TestOAuth2RereadsTheStoreWhenARefreshEndsBeforeItsLoad(t *testing.T) {
 	}
 
 	assertSent(t, wire, "Bearer tok-1", "Bearer tok-2")
+}
+
+func TestCausedByTimeoutKeepsAnEndpointErrorWithAStatus(t *testing.T) {
+	t.Parallel()
+
+	cause := fmt.Errorf("refresh timed out: %w", context.DeadlineExceeded)
+
+	withStatus := &TokenEndpointError{StatusCode: http.StatusBadGateway, Err: errors.New("bad gateway")}
+	if got := causedByTimeout(withStatus, cause); got != withStatus {
+		t.Fatalf("causedByTimeout(status %d) = %v, want the error as it is", withStatus.StatusCode, got)
+	}
+
+	transport := &TokenEndpointError{Err: context.Canceled}
+
+	var got *TokenEndpointError
+	if err := causedByTimeout(transport, cause); !errors.As(err, &got) || got == transport || got.Err != cause {
+		t.Fatalf("causedByTimeout(no status) = %v, want a copy whose Err is the cause", err)
+	}
 }

@@ -183,9 +183,14 @@ go mod tidy
   refresh deadline uses the injected clock's `AfterFunc` and cancels with an explicit cause, because
   `context.WithTimeout` reads the system clock and a fake clock would never end it. A timed-out
   refresh keeps running in the background, so the source and the store are called under a
-  one-slot `worker` channel, held until the source and the Save return: the next refresh waits for
-  it, and fails at its own timeout without calling either. A token the source returns after the
-  timeout is not saved (`obtain` checks `flight.completed` under the mutex before the Save).
+  one-slot `worker` channel, read and replaced only under the mutex: the next refresh waits for
+  it, and fails at its own timeout without calling either. A refresh starting once the holder has
+  held the slot `oauth2AbandonAfter` (3) refresh timeouts, on the injected clock, replaces the
+  channel with a fresh one; each refresh releases the channel it took, never `a.worker`, and the
+  holder is recorded (`holding`, `holderSince`) only after it took the slot, so a refresh between
+  the two never abandons it. A token the source returns after the timeout is not saved (`obtain`
+  checks `flight.completed` under the mutex before the Save), but an abandoned holder inside a Save
+  that ignores its context can still finish that Save after a newer token was saved.
 - `clocktest.Manual` runs `AfterFunc` callbacks synchronously inside `Advance`, so a callback never
   calls `Advance`, and the Filter's mutex is never held across one.
 - The concurrency tests of the auth Filter use a hand-written `TokenSource` that blocks, since

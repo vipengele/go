@@ -19,7 +19,9 @@ type Token struct {
 // A TokenSource obtains a Token from the token endpoint, for one credential identity. The auth
 // Filter shares the token it returns among every request through the Filter, so the values of ctx
 // serve cancellation and tracing only and must not select credentials; a caller with several
-// identities uses one TokenSource, one Filter and one Client per identity.
+// identities uses one TokenSource, one Filter and one Client per identity. Token returns promptly
+// once ctx is done: the auth Filter stops waiting for a call that outlives its refresh timeout
+// several times over and calls the source again.
 type TokenSource interface {
 	// Token requests a fresh token. A refusal is a *TokenRefusedError and any other failure a
 	// *TokenEndpointError.
@@ -29,7 +31,9 @@ type TokenSource interface {
 // A TokenStore keeps the current Token between requests. An implementation is safe for concurrent
 // use. It holds the token of one credential identity: the auth Filter reads and replaces it for
 // every request through the Filter, so the values of ctx serve cancellation and tracing only and
-// must not select a token.
+// must not select a token. Each method returns promptly once ctx is done: the auth Filter stops
+// waiting for a Save that outlives its refresh timeout several times over, and that Save, still
+// running, can write its token over a newer one.
 type TokenStore interface {
 	// Load returns the stored token, and false when none is stored.
 	Load(ctx context.Context) (Token, bool, error)
