@@ -350,9 +350,11 @@ func lockKey(schema string) int64 {
 }
 
 // resetSession returns conn's session settings to those it opened with, so a SET in one Migration
-// does not reach the next. RESET ALL leaves the role and the session authorization as they are,
-// and SET SESSION AUTHORIZATION DEFAULT restores both. DISCARD ALL is not used: it would also
-// release the run's advisory lock.
+// does not reach the next. RESET ALL leaves the role and the session authorization as they are.
+// SET SESSION AUTHORIZATION DEFAULT restores the session user to the login role and, as Postgres
+// resets role together with session_authorization, the role to the one the session opened with:
+// none, or a role set at startup through the role parameter, options, or ALTER ROLE or DATABASE
+// SET. DISCARD ALL is not used: it would also release the run's advisory lock.
 func resetSession(ctx context.Context, conn *pgx.Conn) error {
 	if _, err := conn.PgConn().Exec(ctx, "SET SESSION AUTHORIZATION DEFAULT; RESET ALL").ReadAll(); err != nil {
 		return fmt.Errorf("migrate: reset the session settings: %w", err)

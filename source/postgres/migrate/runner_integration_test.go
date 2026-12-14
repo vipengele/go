@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -478,6 +479,79 @@ func TestMigrationStartsWithTheDefaultSessionSettings(t *testing.T) {
 		if s != want {
 			t.Errorf("seen row %d: a Migration ran with %+v, want the defaults %+v", i, s, want)
 		}
+	}
+}
+
+// A role the Direct URL sets at startup, as a role parameter or through options, is the role every
+// Migration of the run starts as, after one that set another role.
+func TestMigrationStartsAsTheStartupRole(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		param func(role string) (key, value string)
+	}{
+		{name: "role parameter", param: func(role string) (string, string) { return "role", role }},
+		{name: "options", param: func(role string) (string, string) { return "options", "-c role=" + role }},
+	}
+
+	for _, tt := range tests {
+		// The subtests run one at a time: concurrent grants on the database conflict.
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, schema := database(t)
+			ctx := t.Context()
+			conn := dial(ctx, t, cfg)
+			role := schema + "_role"
+			quotedRole := pgx.Identifier{role}.Sanitize()
+
+			// The role creates the schema and the ledger, so it owns them as Migrate requires.
+			if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedRole+" NOLOGIN; GRANT "+quotedRole+" TO CURRENT_USER;\n"+
+				"DO $$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO "+role+"', current_database()); END $$"); err != nil {
+				t.Fatalf("create role: %v", err)
+			}
+
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+
+				if _, err := dial(ctx, t, cfg).Exec(ctx, "DROP OWNED BY "+quotedRole+"; DROP ROLE "+quotedRole); err != nil {
+					t.Errorf("drop role: %v", err)
+				}
+			})
+
+			u, err := url.Parse(cfg.Direct)
+			if err != nil {
+				t.Fatalf("parse the direct URL: %v", err)
+			}
+
+			q := u.Query()
+			q.Set(tt.param(role))
+			// pgx reads a + in the query as itself, not as a space.
+			u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
+
+			r := runner(t, postgres.Config{Direct: u.String()}, schema, files(schema, map[string]string{
+				"001_seen.sql": "CREATE TABLE {s}.seen AS SELECT current_user::text AS role;\nSET ROLE NONE;",
+				"002_seen.sql": "INSERT INTO {s}.seen SELECT current_user::text;",
+			}))
+
+			if _, err := r.Migrate(ctx); err != nil {
+				t.Fatalf("Migrate: %v", err)
+			}
+
+			rows, err := conn.Query(ctx, "SELECT role FROM "+pgx.Identifier{schema, "seen"}.Sanitize())
+			if err != nil {
+				t.Fatalf("read seen: %v", err)
+			}
+
+			got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				t.Fatalf("read seen: %v", err)
+			}
+
+			if !slices.Equal(got, []string{role, role}) {
+				t.Fatalf("Migrations ran as %v, want %s for both", got, role)
+			}
+		})
 	}
 }
 
