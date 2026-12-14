@@ -1,0 +1,13 @@
+# Changelog
+
+## v0.1.1 - 2026-12-14
+
+### Fixes
+
+- build every project with go 1.27.5 (#355) (4cb4f96)
+
+### Other changes
+
+- **release:** release the projects with toleo (#420) (3750123)
+- **deps:** bump golang.org/x/sys from 0.50.0 to 0.51.0 in /source/filelock (#342) (5ad43a3)
+- **deps:** bump x/sys, yaml/v3, pflag and wrangler on current main (#228) (4caff5f)
