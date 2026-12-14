@@ -247,8 +247,9 @@ jobs:
           echo "::error::postgres and pgbouncer did not become ready"
           exit 1
       # go test exits 0 when a test is skipped or nothing matched, so the log
-      # has to show a pass and no skip: a test that skips here has lost the
-      # database it is gated on.
+      # has to show a pass for each gated test and no skip: a test that skips
+      # here has lost the database it is gated on. The list names the tests
+      # gated by internal/pgtest.URLs and changes when one is added.
       - name: test postgres
         run: |
           set -euo pipefail
@@ -258,8 +259,19 @@ jobs:
             echo "::error::a postgres test skipped"
             exit 1
           fi
-          if ! grep -q -- '--- PASS' postgres.log; then
-            echo "::error::no postgres test passed"
+          missing=0
+          for name in \
+            TestPooledRoleRunsStatementsAcrossServerConnections \
+            TestCacheStatementModeFailsThroughTransactionPooler \
+            TestDirectRoleHoldsSessionState \
+            TestInTxCommitsAndRollsBack \
+            TestIdlePooledPoolDrainsToZeroConnections; do
+            if ! grep -q -- "--- PASS: ${name} " postgres.log; then
+              echo "::error::postgres test ${name} did not pass"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
             exit 1
           fi
       - name: remove postgres containers

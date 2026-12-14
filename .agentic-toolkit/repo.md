@@ -105,7 +105,7 @@ go mod tidy           # CI fails when this changes go.mod or go.sum
   `source/postgres/testdata/pgbouncer/pgbouncer.ini`) with docker on `ubuntu-latest`, both pinned by
   digest, and runs `go test -race -shuffle=on -v ./...` in `source/postgres` with
   `POSTGRES_TEST_DIRECT_URL` and `POSTGRES_TEST_POOLED_URL` set. It fails when the log shows any
-  `--- SKIP` or no `--- PASS`, and an `always()` step removes the containers and network labelled
+  `--- SKIP` or no `--- PASS` for one of the five database-gated tests, and an `always()` step removes the containers and network labelled
   `pgtest`. `source/postgres/testdata/compose.yaml` is the local recipe for the same containers, at
   the same digests. It gates merges through the test stage.
 - `release-selftest.yml` is the offline self-test of the release scripts and workflows, including
