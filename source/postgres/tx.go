@@ -75,9 +75,15 @@ func InTx(ctx context.Context, b beginner, opts pgx.TxOptions, fn func(ctx conte
 
 // rollbackFailureAttr classifies a failed rollback without its text. A server error's message can
 // carry diagnostics a log reader should not see, so the log names the SQLSTATE of a
-// *pgconn.PgError, and otherwise the Go type of the innermost error in the chain.
+// *pgconn.PgError, and otherwise the Go type of the innermost error in the chain. The code is
+// copied from the wire unchecked, so only a well-formed SQLSTATE is logged; any other value is
+// logged as "malformed", since a non-conforming server could put arbitrary text in it.
 func rollbackFailureAttr(err error) slog.Attr {
 	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) {
+		if !isSQLState(pgErr.Code) {
+			return slog.String("sqlstate", "malformed")
+		}
+
 		return slog.String("sqlstate", pgErr.Code)
 	}
 
@@ -91,6 +97,21 @@ func rollbackFailureAttr(err error) slog.Attr {
 	}
 
 	return slog.String("error_type", fmt.Sprintf("%T", err))
+}
+
+// isSQLState reports whether code is five digits or upper-case ASCII letters, the form of a SQLSTATE.
+func isSQLState(code string) bool {
+	if len(code) != 5 {
+		return false
+	}
+
+	for i := range len(code) {
+		if c := code[i]; (c < '0' || c > '9') && (c < 'A' || c > 'Z') {
+			return false
+		}
+	}
+
+	return true
 }
 
 // rollback rolls tx back on ctx detached from its cancellation and bounded by rollbackTimeout.

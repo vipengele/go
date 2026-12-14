@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -304,5 +305,47 @@ func TestInTxRollsBackWhenTheCallerIsCancelled(t *testing.T) {
 
 	if d := deadline.Sub(tx.rollbackAt); d > rollbackTimeout {
 		t.Fatalf("rollback deadline %v away when it ran, want at most %v", d, rollbackTimeout)
+	}
+}
+
+func TestRollbackFailureAttrLogsOnlyAWellFormedSQLState(t *testing.T) {
+	t.Parallel()
+
+	const injected = "injected-text"
+
+	tests := []struct {
+		name string
+		code string
+		want string
+	}{
+		{name: "well-formed digits", code: "40001", want: "sqlstate=40001"},
+		{name: "well-formed letters", code: "XX000", want: "sqlstate=XX000"},
+		{name: "lower case", code: "4000a", want: "sqlstate=malformed"},
+		{name: "too short", code: "4000", want: "sqlstate=malformed"},
+		{name: "too long", code: "400011", want: "sqlstate=malformed"},
+		{name: "newline", code: "4\nlevel=ERROR " + injected, want: "sqlstate=malformed"},
+		{name: "empty", code: "", want: "sqlstate=malformed"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+
+			logger := slog.New(slog.NewTextHandler(&buf, nil))
+			logger.LogAttrs(t.Context(), slog.LevelError, "x",
+				rollbackFailureAttr(fmt.Errorf("wrapped: %w", &pgconn.PgError{Code: tt.code})),
+			)
+
+			out := buf.String()
+			if !strings.Contains(out, tt.want) {
+				t.Fatalf("log %q does not carry %q", out, tt.want)
+			}
+
+			if tt.want == "sqlstate=malformed" && (strings.Contains(out, injected) || strings.Count(out, "\n") != 1) {
+				t.Fatalf("log %q carries the malformed code", out)
+			}
+		})
 	}
 }
