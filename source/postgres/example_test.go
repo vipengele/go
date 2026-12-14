@@ -14,8 +14,8 @@ import (
 
 func ExampleConnect() {
 	cfg := postgres.Config{
-		Pooled:     "postgres://app@pooler.invalid:6432/app",
-		Direct:     "postgres://app@db.invalid:5432/app",
+		Pooled:     "postgres://app@pooler.invalid:6432/app?sslmode=verify-full",
+		Direct:     "postgres://app@db.invalid:5432/app?sslmode=verify-full",
 		PooledPool: postgres.PoolConfig{MaxConns: 10, MinConns: 0},
 	}
 
@@ -35,7 +35,7 @@ func ExampleConnect() {
 }
 
 func ExampleConnect_directRole() {
-	cfg := postgres.Config{Pooled: "postgres://app@pooler.invalid:6432/app"}
+	cfg := postgres.Config{Pooled: "postgres://app@pooler.invalid:6432/app?sslmode=verify-full"}
 
 	_, err := postgres.Connect(context.Background(), cfg, postgres.Direct)
 
@@ -46,7 +46,7 @@ func ExampleConnect_directRole() {
 }
 
 func ExampleConfig_ConnConfig() {
-	cfg := postgres.Config{Direct: "postgres://app@db.invalid:5432/app"}
+	cfg := postgres.Config{Direct: "postgres://app@db.invalid:5432/app?sslmode=verify-full"}
 
 	// The Direct URL serves the pooled role when no Pooled URL is set.
 	cc, err := cfg.ConnConfig(postgres.Pooled)
@@ -78,7 +78,7 @@ func ExampleInTx() {
 }
 
 func ExampleConnect_stdlib() {
-	cfg := postgres.Config{Direct: "postgres://app@db.invalid:5432/app"}
+	cfg := postgres.Config{Direct: "postgres://app@db.invalid:5432/app?sslmode=verify-full"}
 
 	pool, err := postgres.Connect(context.Background(), cfg, postgres.Pooled)
 	if err != nil {

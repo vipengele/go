@@ -39,6 +39,14 @@
 // stays awake. Probe rarely, or keep database reachability out of readiness when the service can
 // start without it.
 //
+// # TLS
+//
+// The connection string sets the TLS policy, and the library passes it to pgx unchanged. With no
+// sslmode pgx follows libpq and uses prefer, which accepts an unverified server certificate and
+// falls back to plaintext when the server does not offer TLS. A remote endpoint names
+// sslmode=verify-full, with sslrootcert or the system roots trusting the server's CA. sslmode=disable
+// is for loopback test databases only.
+//
 // # Transactions
 //
 // InTx runs a function in a transaction on a pool or a connection. It commits when the function
