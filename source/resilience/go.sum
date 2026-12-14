@@ -1,2 +1,4 @@
 go.vipengele.org/commons v0.2.0 h1:x+FaRnntHS9GSDLqLnYf1TabVpFDocQJ0u5UAWZGxEU=
 go.vipengele.org/commons v0.2.0/go.mod h1:DM34W/fyPrnde4FBm4/Egs3viplEZDe/6eemUg8nSc0=
+go.vipengele.org/commons v0.3.0 h1:u8scyZ+cT9r84UWUtAxFIIy0wp8ohYY/2E2uTBu/mFI=
+go.vipengele.org/commons v0.3.0/go.mod h1:67kfSOi2Ii6u/qGtwerv1/WdaOmZyo7NDxFmQr4Xyzs=

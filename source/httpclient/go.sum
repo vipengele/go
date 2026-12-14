@@ -1,0 +1,4 @@
+go.vipengele.org/commons v0.3.0 h1:u8scyZ+cT9r84UWUtAxFIIy0wp8ohYY/2E2uTBu/mFI=
+go.vipengele.org/commons v0.3.0/go.mod h1:67kfSOi2Ii6u/qGtwerv1/WdaOmZyo7NDxFmQr4Xyzs=
+go.vipengele.org/resilience v0.2.0 h1:C/I+DbqnWaVJ7a38VMu8R9hi8npicVJfFGnY2ZEQrgw=
+go.vipengele.org/resilience v0.2.0/go.mod h1:ompBACVAnla5dCq1BQMZw8DvNWNU9yvwABnxwRiK3BI=

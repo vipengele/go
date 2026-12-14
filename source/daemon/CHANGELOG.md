@@ -1,0 +1,27 @@
+# Changelog
+
+## v0.3.0 - 2026-12-14
+
+### Breaking changes
+
+- **httpserver:** move the health model from daemon (#419) (ad748fb)
+- **commons:** add envelope and remove cli/spec.WriteJSON (#376) (ee16ccb)
+
+### Features
+
+- **httpserver:** serve until the context ends and let the daemon runner wrap it (#418) (cd5c0aa)
+- **httpserver:** add the project with the server kit moved out of daemon (#388) (f11c409)
+
+### Fixes
+
+- build every project with go 1.27.5 (#355) (4cb4f96)
+
+### Other changes
+
+- **release:** release the projects with toleo (#420) (3750123)
+- **adr:** record that a daemon status URL carries no secret (#383) (4233410)
+- **deps:** bump go.vipengele.org/update from 0.2.0 to 0.2.1 in /source/daemon (#357) (d6228ac)
+- **deps:** bump golang.org/x/sys from 0.50.0 to 0.51.0 in /source/daemon (#341) (999870c)
+- **deps:** bump go.vipengele.org/update from 0.1.0 to 0.2.0 in /source/daemon (#271) (2ae499a)
+- Require go.vipengele.org/commons v0.3.0
+- Require go.vipengele.org/httpserver v0.1.0

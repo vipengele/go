@@ -1,0 +1,57 @@
+version: 1
+releases:
+  - path: source/commons
+    module: go.vipengele.org/commons
+    previous: v0.2.0
+    version: v0.3.0
+    level: 0
+    tree: a04f12c173c3c8b6ccff183f3878d155f0d3eb3a
+    reason: changed
+  - path: source/postgres
+    module: go.vipengele.org/postgres
+    version: v0.1.0
+    level: 0
+    tree: f5921574d0bb1dbcc4ef7b589acab7c5b2323dcc
+    reason: changed
+  - path: source/httpserver
+    module: go.vipengele.org/httpserver
+    previous: v0.0.0
+    version: v0.1.0
+    level: 1
+    tree: b40a5b4e9cd16efc9761f88aa5a89d7793afe4e7
+    reason: changed
+  - path: source/resilience
+    module: go.vipengele.org/resilience
+    previous: v0.1.0
+    version: v0.2.0
+    level: 1
+    tree: 6c6a4a130ef3c6c7922b22756234a82a8aedbc97
+    reason: changed
+  - path: source/httpclient
+    module: go.vipengele.org/httpclient
+    version: v0.1.0
+    level: 2
+    tree: a312563fb6b50c8923bd63756dfd3410d21fff31
+    reason: changed
+  - path: source/daemon
+    module: go.vipengele.org/daemon
+    previous: v0.2.0
+    version: v0.3.0
+    level: 3
+    tree: c91f072aa25608f2f41def5b859dc1898afc8726
+    reason: changed
+skipped:
+  - path: source/cli/core
+    reason: deselected when preparing the release
+  - path: source/cli/spec
+    reason: deselected when preparing the release
+  - path: source/cli/state
+    reason: deselected when preparing the release
+  - path: source/config
+    reason: deselected when preparing the release
+  - path: source/filelock
+    reason: deselected when preparing the release
+  - path: source/jsonschema
+    reason: deselected when preparing the release
+  - path: source/update
+    reason: deselected when preparing the release
