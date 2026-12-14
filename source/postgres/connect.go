@@ -66,7 +66,7 @@ func (c Config) poolConfigWith(role Role, newDialer func(time.Duration) *net.Dia
 
 	p.applyConn(role, pc.ConnConfig, newDialer)
 
-	if err := checkCache(role, pc.ConnConfig); err != nil {
+	if err := checkCache(role, field, pc.ConnConfig); err != nil {
 		return nil, err
 	}
 
@@ -108,22 +108,24 @@ const maxCacheCapacity = 1 << 16
 
 // checkCache refuses a cache capacity above maxCacheCapacity, and a query exec mode whose cache
 // the URL disables. pgx allocates a cache only for a capacity above zero, so a capacity of zero or
-// below lets Connect and Ping succeed and each later query fail.
-func checkCache(role Role, cc *pgx.ConnConfig) error {
-	refuse := func(reason string) error {
+// below lets Connect and Ping succeed and each later query fail. A capacity above the limit is the
+// URL's setting whatever the mode, so its refusal names field, the endpoint holding the URL; a
+// disabled cache is refused against the role's QueryExecMode.
+func checkCache(role Role, field string, cc *pgx.ConnConfig) error {
+	disabled := func(cache, param string) error {
 		return &ConfigError{
 			Role:   role,
 			Field:  poolField(role) + ".QueryExecMode",
-			Reason: reason,
+			Reason: "needs a " + cache + " cache, and the URL sets " + param + " to 0 or below",
 		}
 	}
 
-	disabled := func(cache, param string) error {
-		return refuse("needs a " + cache + " cache, and the URL sets " + param + " to 0 or below")
-	}
-
 	tooLarge := func(param string) error {
-		return refuse("the URL sets " + param + " above the limit of " + strconv.Itoa(maxCacheCapacity) + " entries")
+		return &ConfigError{
+			Role:   role,
+			Field:  field,
+			Reason: param + " is above the limit of " + strconv.Itoa(maxCacheCapacity) + " entries",
+		}
 	}
 
 	switch {

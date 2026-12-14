@@ -38,21 +38,36 @@
 // role's ConnectTimeout (the URL's connect_timeout, or pgx's two minutes, when it is zero), and
 // that connection holds its pool slot until it finishes.
 //
+// The bound applies to each host entry's resolution and each address's dial separately. pgx
+// resolves every entry, one after another, before the first dial: a multi-host URL has an entry
+// per host, and sslmode=prefer and allow add a second entry per host, the TLS and the plaintext
+// attempt. A construction can therefore hold its pool slot for about the number of entries times
+// ConnectTimeout, and a stalled lookup of a backup host delays the connection to a healthy
+// primary by up to ConnectTimeout per stalled entry.
+//
 // Each Ping wakes a scale-to-zero compute, so the probe interval decides how long the database
 // stays awake. Probe rarely, or keep database reachability out of readiness when the service can
 // start without it.
 //
 // # TLS
 //
-// The library passes the connection string to pgx unchanged, and pgx resolves the effective
-// sslmode from the connection string, then a service file (PGSERVICE or service=), then the PG*
+// The library passes the connection string to pgx unchanged, and pgx selects each TLS setting
+// from the connection string, then a service file (PGSERVICE or service=), then the PG*
 // environment variables (PGSSLMODE, PGSSLROOTCERT and others), then its defaults. A URL that names
 // no sslmode therefore inherits PGSSLMODE or the service file's setting, so an inherited
-// sslmode=disable applies silently. Only when none of them sets sslmode does pgx follow libpq and
-// use prefer, which accepts an unverified server certificate and falls back to plaintext when the
-// server does not offer TLS. A remote endpoint names sslmode=verify-full explicitly in its URL,
-// which overrides an inherited PGSSLMODE, with sslrootcert or the system roots trusting the
-// server's CA. sslmode=disable is for loopback test databases only.
+// sslmode=disable applies silently, unless an inherited sslrootcert=system forces verify-full.
+// Only when none of them sets sslmode does pgx follow libpq and use prefer, which accepts an
+// unverified server certificate and falls back to plaintext when the server does not offer TLS.
+//
+// From the selected settings pgx then derives the effective policy. sslrootcert=system, from the
+// URL, the service file or PGSSLROOTCERT, forces verify-full whatever sslmode says, disable
+// included. sslnegotiation=direct turns prefer into require. require with an sslrootcert behaves
+// as verify-ca, and pgx takes an sslrootcert from the user's default root.crt
+// (~/.postgresql/root.crt, %APPDATA%\postgresql\root.crt on Windows) when that file exists.
+//
+// A remote endpoint names sslmode=verify-full explicitly in its URL, which overrides an inherited
+// PGSSLMODE, with sslrootcert or the system roots trusting the server's CA. sslmode=disable is
+// for loopback test databases only.
 //
 // # Transactions
 //

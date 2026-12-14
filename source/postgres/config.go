@@ -105,10 +105,16 @@ type PoolConfig struct {
 
 	// ConnectTimeout bounds the connection to each resolved address: the TCP dial, TLS and
 	// startup. The same bound limits hostname resolution, which runs in the pool's background
-	// constructor and not on the context of the Ping or Acquire call. A caller's deadline makes
-	// Ping or Acquire return, but does not stop a construction already started, which holds its
-	// pool slot until the lookup and the dial finish. Zero keeps the URL's connect_timeout, and
-	// with none the pool bounds both at pgx's two minutes.
+	// constructor and not on the context of the Ping or Acquire call. The bound applies to each
+	// host entry's resolution and each address's dial separately: pgx resolves every entry, one
+	// after another, before the first dial. A multi-host URL has an entry per host, and
+	// sslmode=prefer and allow add a second entry per host, the TLS and the plaintext attempt. A
+	// construction can therefore hold its pool slot for about the number of entries times
+	// ConnectTimeout, and a stalled lookup of a backup host delays the connection to a healthy
+	// primary by up to ConnectTimeout per stalled entry. A caller's deadline makes Ping or Acquire
+	// return, but does not stop a construction already started, which holds its pool slot until
+	// the lookups and the dials finish. Zero keeps the URL's connect_timeout, and with none the
+	// pool bounds each at pgx's two minutes.
 	ConnectTimeout time.Duration
 
 	// QueryExecMode is how a query is sent. Zero is the role's default: QueryExecModeCacheDescribe
