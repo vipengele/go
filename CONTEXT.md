@@ -625,3 +625,27 @@ The error a Terminal that owns the body returns for a status of 400 or above. It
 method, the status, the response, with a capped part of the body buffered so it can still be read,
 and the request URL with its userinfo, query and fragment removed.
 _Avoid_: HTTP error, API error
+
+## Telemetry vocabulary
+
+These name what the `telemetry` projects build: the setup of tracing, metrics and logs for one process,
+and the wiring of the platform's other projects to it (ADR-0052).
+
+**Redacting logger**:
+The one logger type the platform's libraries accept. It is built from a destination and its redaction
+rules, so every record it writes, and every byte written to its writer, has passed the redactor, and it
+holds no way to hand back a plain `slog.Logger`. A record is handed to an extra destination, such as
+the telemetry log exporter, only after it has been redacted (ADR-0051).
+_Avoid_: safe logger, secure logger, logger (the plain `slog` type, which a library does not accept)
+
+**Telemetry**:
+The tracer, meter and logger providers of one process, built from one configuration, with the one
+operation that flushes and stops them. A process whose configuration is disabled has a Telemetry that
+does nothing and costs nothing (ADR-0052).
+_Avoid_: observability, instrumentation (the code that records into it), OTel setup
+
+**Exporter**:
+The destination a **Telemetry** sends its traces, metrics and logs to, chosen by configuration: an
+OTLP endpoint over gRPC or HTTP, standard output for development, or none. One Exporter serves all
+three signals of a process (ADR-0052).
+_Avoid_: backend, sink, collector (the receiving program, not the choice)
