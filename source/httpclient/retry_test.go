@@ -1,0 +1,1201 @@
+package httpclient
+
+import (
+	"context"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"go.vipengele.org/commons/clock/clocktest"
+	"go.vipengele.org/httpclient/httpclienttest"
+	"go.vipengele.org/resilience"
+)
+
+// retryStart is the time the manual clocks of the retry tests start at, on a whole second so an
+// HTTP date names it exactly.
+func retryStart() time.Time {
+	return time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
+}
+
+// retryHarness is a retry policy on a manual clock, with the delays of its retries recorded.
+type retryHarness struct {
+	clock *clocktest.Manual
+
+	mu     sync.Mutex
+	delays []time.Duration
+}
+
+// newRetryHarness returns a harness and a retry policy of attempts attempts waiting backoff.
+func newRetryHarness(t *testing.T, attempts int, backoff time.Duration) (*retryHarness, resilience.Policy) {
+	t.Helper()
+
+	h := &retryHarness{clock: clocktest.New(retryStart())}
+
+	b, err := resilience.FixedBackoff(backoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := resilience.NewRetry("api", resilience.RetryConfig{MaxAttempts: attempts, Backoff: b},
+		resilience.WithClock(h.clock),
+		resilience.WithListener(func(e resilience.Event) {
+			if e.Kind == resilience.EventRetry {
+				h.mu.Lock()
+				h.delays = append(h.delays, e.Delay)
+				h.mu.Unlock()
+			}
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return h, p
+}
+
+func (h *retryHarness) recordedDelays() []time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	return append([]time.Duration(nil), h.delays...)
+}
+
+// roundTrip sends req through tr, advancing the clock by step whenever something waits on it,
+// until the call returns.
+func (h *retryHarness) roundTrip(tr Transport, req *http.Request, step time.Duration) (*http.Response, error) {
+	type result struct {
+		resp *http.Response
+		err  error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		resp, err := tr.RoundTrip(req)
+		done <- result{resp, err}
+	}()
+
+	for {
+		select {
+		case r := <-done:
+			return r.resp, r.err
+		case <-time.After(time.Millisecond):
+			if h.clock.Pending() > 0 {
+				h.clock.Advance(step)
+			}
+		}
+	}
+}
+
+// retryChain returns engine behind the retry Filter of p built with opts.
+func retryChain(t *testing.T, p resilience.Policy, engine Transport, opts ...RetryOption) Transport {
+	t.Helper()
+
+	f, err := RetryFilter(p, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tr, err := NewChain(engine, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return tr
+}
+
+func newRetryRequest(t *testing.T, ctx context.Context, method string, body io.Reader) *http.Request {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(ctx, method, "http://example.test/", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return req
+}
+
+// closeTrackedBody is a response or request body that records whether it was closed.
+type closeTrackedBody struct {
+	io.Reader
+
+	closed atomic.Bool
+}
+
+func (b *closeTrackedBody) Close() error {
+	b.closed.Store(true)
+
+	return nil
+}
+
+// closeTrackedEngine answers with statuses in turn, each response carrying headers[i] when given, and
+// keeps every body it returns.
+type closeTrackedEngine struct {
+	statuses []int
+	headers  []http.Header
+
+	mu       sync.Mutex
+	bodies   []*closeTrackedBody
+	requests []*http.Request
+	payloads []string
+}
+
+func (e *closeTrackedEngine) RoundTrip(req *http.Request) (*http.Response, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	var payload string
+
+	if req.Body != nil {
+		b, _ := io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		payload = string(b)
+	}
+
+	i := len(e.bodies)
+	header := http.Header{}
+
+	if i < len(e.headers) && e.headers[i] != nil {
+		header = e.headers[i]
+	}
+
+	body := &closeTrackedBody{Reader: strings.NewReader("body")}
+	e.bodies = append(e.bodies, body)
+	e.requests = append(e.requests, req)
+	e.payloads = append(e.payloads, payload)
+
+	return &http.Response{StatusCode: e.statuses[i], Header: header, Body: body, Request: req}, nil
+}
+
+func (e *closeTrackedEngine) closed() []bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	out := make([]bool, len(e.bodies))
+	for i, b := range e.bodies {
+		out[i] = b.closed.Load()
+	}
+
+	return out
+}
+
+func retryAfterHeader(v string) http.Header {
+	return http.Header{"Retry-After": {v}}
+}
+
+func TestRetryFilterNameAndOrder(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+
+	f, err := RetryFilter(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if f.Name() != "api/retry" || f.Order() != OrderRetry {
+		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "api/retry", OrderRetry)
+	}
+}
+
+func TestRetryFilterRefusesANilPolicy(t *testing.T) {
+	t.Parallel()
+
+	var cfgErr *ConfigError
+	if _, err := RetryFilter(nil); !errors.As(err, &cfgErr) {
+		t.Errorf("err = %v; want a *ConfigError", err)
+	}
+}
+
+func TestRetryFilterRefusesAPolicyOfAnotherKind(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+
+	timeout, err := resilience.NewTimeout("deadline", time.Second, resilience.WithClock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	limiter, err := resilience.NewRateLimiter("limit", resilience.RateLimitConfig{Permits: 1, Period: time.Hour},
+		resilience.WithClock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	policies := map[string]resilience.Policy{
+		"timeout":  timeout,
+		"bulkhead": newBulkhead(t, clk, 1, 0),
+		"breaker":  newBreaker(t, breakerConfig()),
+		"limiter":  limiter,
+	}
+
+	for name, p := range policies {
+		var cfgErr *ConfigError
+		if _, err := RetryFilter(p); !errors.As(err, &cfgErr) {
+			t.Errorf("%s: err = %v; want a *ConfigError", name, err)
+		}
+	}
+
+	_, retry := newRetryHarness(t, 3, 0)
+	if _, err := RetryFilter(retry); err != nil {
+		t.Errorf("retry policy: err = %v; want nil", err)
+	}
+}
+
+func TestRetryFilterRetriesThroughAComposeHoldingARetryPolicy(t *testing.T) {
+	t.Parallel()
+
+	_, retry := newRetryHarness(t, 3, 0)
+
+	composed, err := resilience.Compose(newBreaker(t, breakerConfig()), retry)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	engine := httpclienttest.New(t,
+		httpclienttest.Respond(http.StatusServiceUnavailable, ""),
+		httpclienttest.Respond(http.StatusOK, "ok"))
+
+	resp, err := retryChain(t, composed, engine).RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK || engine.Calls() != 2 {
+		t.Errorf("status %d after %d calls; want 200 after 2", resp.StatusCode, engine.Calls())
+	}
+}
+
+// composeRetryTimeout returns a harness and a policy that retries attempts times, each attempt
+// bounded by a timeout of d on the harness's clock.
+func composeRetryTimeout(t *testing.T, attempts int, d time.Duration) (*retryHarness, resilience.Policy) {
+	t.Helper()
+
+	h, retry := newRetryHarness(t, attempts, 0)
+
+	timeout, err := resilience.NewTimeout("api", d, resilience.WithClock(h.clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	composed, err := resilience.Compose(retry, timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return h, composed
+}
+
+// contextBody is a response body whose reads fail once ctx has ended.
+type contextBody struct {
+	io.Reader
+
+	ctx context.Context
+}
+
+func (b *contextBody) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	return b.Reader.Read(p)
+}
+
+func (*contextBody) Close() error { return nil }
+
+func TestRetryFilterBoundsEachAttemptByATimeoutComposedIntoThePolicy(t *testing.T) {
+	t.Parallel()
+
+	h, p := composeRetryTimeout(t, 2, time.Second)
+
+	var calls atomic.Int32
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		<-req.Context().Done()
+
+		return nil, req.Context().Err()
+	})
+
+	resp, err := h.roundTrip(retryChain(t, p, engine), newRetryRequest(t, t.Context(), http.MethodGet, nil), 2*time.Second)
+
+	var refusal *resilience.RefusalError
+	if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout || resp != nil {
+		t.Fatalf("RoundTrip = %v, %v; want a timeout refusal", resp, err)
+	}
+
+	if calls.Load() != 2 {
+		t.Errorf("calls = %d; want 2", calls.Load())
+	}
+}
+
+func TestRetryFilterKeepsTheBodyReadableAfterATimeoutComposedIntoThePolicyReturns(t *testing.T) {
+	t.Parallel()
+
+	_, p := composeRetryTimeout(t, 2, time.Second)
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		body := &contextBody{Reader: strings.NewReader("ok"), ctx: req.Context()}
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: req}, nil
+	})
+
+	resp, err := retryChain(t, p, engine).RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	got, err := io.ReadAll(resp.Body)
+	if err != nil || string(got) != "ok" {
+		t.Errorf("body = %q, %v; want %q", got, err, "ok")
+	}
+}
+
+func TestRetryFilterRetriesSafeMethods(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{
+		http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, http.MethodPut, http.MethodDelete,
+	} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+
+			_, p := newRetryHarness(t, 3, 0)
+			engine := httpclienttest.New(t,
+				httpclienttest.Respond(http.StatusServiceUnavailable, ""),
+				httpclienttest.Fail(errors.New("reset")),
+				httpclienttest.Respond(http.StatusOK, "ok"))
+
+			resp, err := retryChain(t, p, engine).RoundTrip(newRetryRequest(t, t.Context(), method, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_ = resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK || engine.Calls() != 3 {
+				t.Errorf("status %d after %d calls; want 200 after 3", resp.StatusCode, engine.Calls())
+			}
+		})
+	}
+}
+
+func TestRetryFilterSendsAPostOnce(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	engine := httpclienttest.New(t, httpclienttest.Respond(http.StatusServiceUnavailable, ""))
+
+	resp, err := retryChain(t, p, engine).RoundTrip(newRetryRequest(t, t.Context(), http.MethodPost, strings.NewReader("x")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != http.StatusServiceUnavailable || engine.Calls() != 1 {
+		t.Errorf("status %d after %d calls; want 503 after 1", resp.StatusCode, engine.Calls())
+	}
+}
+
+func TestRetryFilterRetriesAPostMarkedIdempotent(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]func(*http.Request) *http.Request{
+		"Idempotency-Key header": func(req *http.Request) *http.Request {
+			req.Header.Set("Idempotency-Key", "k1")
+
+			return req
+		},
+		"Idempotent attribute": func(req *http.Request) *http.Request {
+			ctx := WithAttributes(req.Context())
+			Idempotent().Set(AttributesFrom(ctx), true)
+
+			return req.WithContext(ctx)
+		},
+	}
+
+	for name, mark := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, p := newRetryHarness(t, 3, 0)
+			engine := httpclienttest.New(t,
+				httpclienttest.Respond(http.StatusBadGateway, ""),
+				httpclienttest.Respond(http.StatusCreated, ""))
+
+			req := mark(newRetryRequest(t, t.Context(), http.MethodPost, strings.NewReader("x")))
+
+			resp, err := retryChain(t, p, engine).RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_ = resp.Body.Close()
+
+			if resp.StatusCode != http.StatusCreated || engine.Calls() != 2 {
+				t.Errorf("status %d after %d calls; want 201 after 2", resp.StatusCode, engine.Calls())
+			}
+		})
+	}
+}
+
+func TestRetryFilterSendsABodyWithoutGetBodyOnce(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	boom := errors.New("reset")
+	engine := httpclienttest.New(t, httpclienttest.Fail(boom))
+
+	req := newRetryRequest(t, t.Context(), http.MethodPut, nil)
+	req.Body = io.NopCloser(strings.NewReader("once"))
+
+	resp, err := retryChain(t, p, engine).RoundTrip(req)
+	if !errors.Is(err, boom) || resp != nil || engine.Calls() != 1 {
+		t.Errorf("RoundTrip = %v, %v after %d calls; want the error after 1", resp, err, engine.Calls())
+	}
+}
+
+func TestRetryFilterDoesNotRetryRefusalsAndConfigurationErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]error{
+		"bulkhead refusal":     resilience.NewRefusal("bulkhead", resilience.ReasonBulkheadFull),
+		"circuit refusal":      resilience.NewRefusal("circuit", resilience.ReasonCircuitOpen),
+		"policy configuration": resilience.NewConfigError("api", "MaxAttempts", "bad"),
+		"client configuration": &ConfigError{Field: "Host", Reason: "bad"},
+	}
+
+	for name, cause := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, p := newRetryHarness(t, 3, 0)
+			engine := httpclienttest.New(t, httpclienttest.Fail(cause))
+
+			resp, err := retryChain(t, p, engine).RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+			if !errors.Is(err, cause) || resp != nil || engine.Calls() != 1 {
+				t.Errorf("RoundTrip = %v, %v after %d calls; want %v after 1", resp, err, engine.Calls(), cause)
+			}
+		})
+	}
+}
+
+func TestRetryFilterRetriesATimeoutRefusal(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	engine := httpclienttest.New(t,
+		httpclienttest.Fail(resilience.NewRefusal("deadline", resilience.ReasonTimeout)),
+		httpclienttest.Respond(http.StatusOK, ""))
+
+	resp, err := retryChain(t, p, engine).RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if engine.Calls() != 2 {
+		t.Errorf("calls = %d; want 2", engine.Calls())
+	}
+}
+
+func TestRetryFilterStopsWhenTheContextEndsDuringTheWait(t *testing.T) {
+	t.Parallel()
+
+	h, p := newRetryHarness(t, 3, time.Hour)
+	engine := &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable}}
+	tr := retryChain(t, p, engine)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+
+	go func() {
+		resp, err := tr.RoundTrip(newRetryRequest(t, ctx, http.MethodGet, nil))
+		if resp != nil {
+			err = errors.New("a response was returned")
+		}
+		done <- err
+	}()
+
+	for h.clock.Pending() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+
+	cancel()
+
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v; want context.Canceled", err)
+	}
+
+	if closed := engine.closed(); len(closed) != 1 || !closed[0] {
+		t.Errorf("closed = %v; want the held response closed", closed)
+	}
+}
+
+// cancellingClock is a manual clock whose Now ends a context, so the context ends while the
+// predicate of a retry Filter runs, after it has checked the context.
+type cancellingClock struct {
+	*clocktest.Manual
+
+	cancel context.CancelFunc
+}
+
+func (c *cancellingClock) Now() time.Time {
+	c.cancel()
+
+	return c.Manual.Now()
+}
+
+func TestRetryFilterClosesTheHeldResponseWhenTheContextEndsAfterTheRetryDecision(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	engine := &closeTrackedEngine{
+		statuses: []int{http.StatusServiceUnavailable},
+		headers:  []http.Header{retryAfterHeader("1")},
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	clk := &cancellingClock{Manual: clocktest.New(retryStart()), cancel: cancel}
+	tr := retryChain(t, p, engine, WithRetryClock(clk))
+
+	resp, err := tr.RoundTrip(newRetryRequest(t, ctx, http.MethodGet, nil))
+	if !errors.Is(err, context.Canceled) || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want context.Canceled", resp, err)
+	}
+
+	if closed := engine.closed(); len(closed) != 1 || !closed[0] {
+		t.Errorf("closed = %v; want the held response closed", closed)
+	}
+}
+
+func TestRetryFilterClosesARequestBodyItNeverSends(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	engine := httpclienttest.New(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	body := &closeTrackedBody{Reader: strings.NewReader("x")}
+	req := newRetryRequest(t, ctx, http.MethodPut, body)
+
+	resp, err := retryChain(t, p, engine).RoundTrip(req)
+	if !errors.Is(err, context.Canceled) || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want context.Canceled", resp, err)
+	}
+
+	if !body.closed.Load() {
+		t.Error("the request body was not closed")
+	}
+}
+
+func TestRetryFilterWaitsForRetryAfter(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		value string
+		want  time.Duration
+	}{
+		"seconds":     {"7", 7 * time.Second},
+		"date":        {retryStart().Add(12 * time.Second).Format(http.TimeFormat), 12 * time.Second},
+		"past date":   {retryStart().Add(-time.Minute).Format(http.TimeFormat), 0},
+		"unparseable": {"soon", time.Hour},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h, p := newRetryHarness(t, 2, time.Hour)
+			engine := httpclienttest.New(t,
+				httpclienttest.Respond(http.StatusServiceUnavailable, "", httpclienttest.Header("Retry-After", tc.value)),
+				httpclienttest.Respond(http.StatusOK, ""))
+			tr := retryChain(t, p, engine, WithRetryClock(h.clock))
+
+			resp, err := h.roundTrip(tr, newRetryRequest(t, t.Context(), http.MethodGet, nil), time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_ = resp.Body.Close()
+
+			if delays := h.recordedDelays(); len(delays) != 1 || delays[0] != tc.want {
+				t.Errorf("delays = %v; want [%v]", delays, tc.want)
+			}
+		})
+	}
+}
+
+func TestRetryFilterRetryAfterCeiling(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		opts    []RetryOption
+		seconds int
+		retried bool
+	}{
+		"default at the ceiling":   {nil, 30, true},
+		"default above it":         {nil, 31, false},
+		"zero selects the default": {[]RetryOption{WithRetryAfterCeiling(0)}, 31, false},
+		"set at the ceiling":       {[]RetryOption{WithRetryAfterCeiling(10 * time.Second)}, 10, true},
+		"set above it":             {[]RetryOption{WithRetryAfterCeiling(10 * time.Second)}, 11, false},
+		"negative sets none":       {[]RetryOption{WithRetryAfterCeiling(-1)}, 3600, true},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h, p := newRetryHarness(t, 2, 0)
+			engine := &closeTrackedEngine{
+				statuses: []int{http.StatusTooManyRequests, http.StatusOK},
+				headers:  []http.Header{retryAfterHeader(strconv.Itoa(tc.seconds))},
+			}
+			tr := retryChain(t, p, engine, append([]RetryOption{WithRetryClock(h.clock)}, tc.opts...)...)
+
+			resp, err := h.roundTrip(tr, newRetryRequest(t, t.Context(), http.MethodGet, nil), time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			closed := engine.closed()
+
+			if tc.retried {
+				if resp.StatusCode != http.StatusOK || len(closed) != 2 || !closed[0] || closed[1] {
+					t.Errorf("status %d, closed %v; want 200 with the 429 closed", resp.StatusCode, closed)
+				}
+
+				return
+			}
+
+			if resp.StatusCode != http.StatusTooManyRequests || len(closed) != 1 || closed[0] {
+				t.Errorf("status %d, closed %v; want the 429 returned unclosed", resp.StatusCode, closed)
+			}
+		})
+	}
+}
+
+func TestRetryFilterReturnsTheLastResponseWhenAttemptsRunOut(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	engine := &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable, http.StatusBadGateway, http.StatusInternalServerError}}
+
+	resp, err := retryChain(t, p, engine).RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("status = %d; want 500", resp.StatusCode)
+	}
+
+	if closed := engine.closed(); len(closed) != 3 || !closed[0] || !closed[1] || closed[2] {
+		t.Errorf("closed = %v; want the first two closed and the last open", closed)
+	}
+}
+
+func TestRetryFilterSendsEachAttemptAsItsOwnClone(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	engine := &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusOK}}
+
+	req := newRetryRequest(t, t.Context(), http.MethodPut, strings.NewReader("payload"))
+
+	resp, err := retryChain(t, p, engine).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if len(engine.requests) != 3 {
+		t.Fatalf("attempts = %d; want 3", len(engine.requests))
+	}
+
+	for i, sent := range engine.requests {
+		if sent == req || Attempt(sent.Context()) != i+1 || engine.payloads[i] != "payload" {
+			t.Errorf("attempt %d: original %t, number %d, body %q", i+1, sent == req, Attempt(sent.Context()), engine.payloads[i])
+		}
+
+		for _, other := range engine.requests[:i] {
+			if sent == other || sent.Body == other.Body {
+				t.Errorf("attempt %d shares a request or a body with an earlier one", i+1)
+			}
+		}
+	}
+
+	if Attempt(req.Context()) != 1 {
+		t.Error("the original request's context records an attempt")
+	}
+}
+
+func TestRetryFilterRecordsTheAttemptsForAnOuterFilter(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	engine := httpclienttest.New(t,
+		httpclienttest.Respond(http.StatusServiceUnavailable, ""),
+		httpclienttest.Respond(http.StatusOK, ""))
+
+	retry, err := RetryFilter(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		got int
+		ok  bool
+	)
+
+	outer := NewFilter("observe", OrderObservability, func(next Transport) Transport {
+		return TransportFunc(func(req *http.Request) (*http.Response, error) {
+			resp, err := next.RoundTrip(req)
+			got, ok = Attempts(AttributesFrom(req.Context()))
+
+			return resp, err
+		})
+	})
+
+	tr, err := NewChain(engine, retry, outer)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := tr.RoundTrip(newRetryRequest(t, WithAttributes(t.Context()), http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if !ok || got != 2 {
+		t.Errorf("Attempts = %d, %t; want 2, true", got, ok)
+	}
+}
+
+// retrySet returns a policy set whose retries wait no time.
+func retrySet(t *testing.T) *resilience.PolicySet {
+	t.Helper()
+
+	b, err := resilience.FixedBackoff(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	set, err := resilience.NewPolicySet(
+		resilience.WithSetClock(clocktest.New(retryStart())),
+		resilience.WithKindDefaults(func(c *resilience.RetryConfig) { c.Backoff = b }))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return set
+}
+
+func TestRetryFilterByRefusesANilSetOrNamer(t *testing.T) {
+	t.Parallel()
+
+	namer := func(*http.Request) string { return "api" }
+
+	var cfgErr *ConfigError
+	if _, err := RetryFilterBy(nil, namer); !errors.As(err, &cfgErr) {
+		t.Errorf("nil set: err = %v; want a *ConfigError", err)
+	}
+
+	if _, err := RetryFilterBy(retrySet(t), nil); !errors.As(err, &cfgErr) {
+		t.Errorf("nil namer: err = %v; want a *ConfigError", err)
+	}
+}
+
+func TestRetryFilterByRetriesThroughTheNamedPolicy(t *testing.T) {
+	t.Parallel()
+
+	engine := httpclienttest.New(t,
+		httpclienttest.Respond(http.StatusServiceUnavailable, ""),
+		httpclienttest.Respond(http.StatusOK, ""))
+
+	f, err := RetryFilterBy(retrySet(t), func(*http.Request) string { return "api" })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if f.Name() != "retry" || f.Order() != OrderRetry {
+		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "retry", OrderRetry)
+	}
+
+	tr, err := NewChain(engine, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := tr.RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK || engine.Calls() != 2 {
+		t.Errorf("status %d after %d calls; want 200 after 2", resp.StatusCode, engine.Calls())
+	}
+}
+
+func TestRetryFilterByFailsARequestWithAnEmptyName(t *testing.T) {
+	t.Parallel()
+
+	engine := httpclienttest.New(t)
+
+	f, err := RetryFilterBy(retrySet(t), func(*http.Request) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tr, err := NewChain(engine, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body := &closeTrackedBody{Reader: strings.NewReader("x")}
+
+	resp, err := tr.RoundTrip(newRetryRequest(t, t.Context(), http.MethodPut, body))
+
+	var cfgErr *resilience.ConfigError
+	if !errors.As(err, &cfgErr) || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want a *resilience.ConfigError", resp, err)
+	}
+
+	if engine.Calls() != 0 || !body.closed.Load() {
+		t.Errorf("calls %d, body closed %t; want 0, true", engine.Calls(), body.closed.Load())
+	}
+}
+
+func TestRetryFilterFailsATransportReturningNeitherResponseNorError(t *testing.T) {
+	t.Parallel()
+
+	h, p := newRetryHarness(t, 2, time.Millisecond)
+	engine := TransportFunc(func(*http.Request) (*http.Response, error) { return nil, nil })
+
+	resp, err := h.roundTrip(retryChain(t, p, engine), newRetryRequest(t, t.Context(), http.MethodGet, nil), time.Millisecond)
+	if resp != nil || err == nil {
+		t.Errorf("got response %v and error %v; want a nil response and an error", resp, err)
+	}
+}
+
+func TestAttemptStatusErrorNamesTheStatus(t *testing.T) {
+	t.Parallel()
+
+	if got, want := (attemptStatusError{code: 503}).Error(), "httpclient: attempt received status 503"; got != want {
+		t.Errorf("Error = %q; want %q", got, want)
+	}
+}
+
+func TestRetryFilterReturnsTheErrorOfAGetBodyThatFailsOnARetry(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	boom := errors.New("reopen")
+	engine := &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable, http.StatusOK}}
+
+	req := newRetryRequest(t, t.Context(), http.MethodPut, strings.NewReader("payload"))
+	req.GetBody = func() (io.ReadCloser, error) { return nil, boom }
+
+	resp, err := retryChain(t, p, engine).RoundTrip(req)
+	if !errors.Is(err, boom) || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want the GetBody error and no response", resp, err)
+	}
+
+	if closed := engine.closed(); len(closed) != 1 || !closed[0] {
+		t.Errorf("closed %v; want the one 503 closed", closed)
+	}
+}
+
+func TestRetryFilterReturnsAResponseWithoutABody(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 2, 0)
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Request: req}, nil
+	})
+
+	resp, err := retryChain(t, p, engine).RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil || resp == nil || resp.Body != nil || resp.StatusCode != http.StatusNoContent {
+		t.Errorf("RoundTrip = %v, %v; want the 204 with no body", resp, err)
+	}
+}
+
+func TestRetryCallAttemptAfterTheCallEndedSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	sent := 0
+	call := &retryCall{
+		next: TransportFunc(func(*http.Request) (*http.Response, error) {
+			sent++
+
+			return nil, errors.New("sent")
+		}),
+		req:  newRetryRequest(t, t.Context(), http.MethodGet, nil),
+		done: true,
+	}
+
+	if err := call.attempt(t.Context()); !errors.Is(err, context.Canceled) || sent != 0 || call.attempts != 0 {
+		t.Errorf("attempt = %v after %d sends, %d attempts; want Canceled, 0, 0", err, sent, call.attempts)
+	}
+}
+
+func TestRetryCallDiscardsAResponseThatArrivesAfterTheCallEnded(t *testing.T) {
+	t.Parallel()
+
+	body := &closeTrackedBody{Reader: strings.NewReader("late")}
+	call := &retryCall{req: newRetryRequest(t, t.Context(), http.MethodGet, nil)}
+	call.next = TransportFunc(func(req *http.Request) (*http.Response, error) {
+		call.mu.Lock()
+		call.done = true
+		call.mu.Unlock()
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: req}, nil
+	})
+
+	if err := call.attempt(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Errorf("attempt = %v; want Canceled", err)
+	}
+
+	if !body.closed.Load() || call.held != nil {
+		t.Errorf("body closed %t, held %v; want the response closed and not held", body.closed.Load(), call.held)
+	}
+}
+
+func TestRetryAfterSecondsBeyondADurationAreTheLongestWait(t *testing.T) {
+	t.Parallel()
+
+	d, ok := retryAfter(retryAfterHeader("99999999999999"), retryStart())
+	if !ok || d != math.MaxInt64 {
+		t.Errorf("retryAfter = %v, %t; want the longest duration, true", d, ok)
+	}
+}
+
+func TestRetryCallAttemptAfterTheCallEndedReleasesTheLock(t *testing.T) {
+	t.Parallel()
+
+	call := &retryCall{req: newRetryRequest(t, t.Context(), http.MethodGet, nil), done: true}
+
+	if err := call.attempt(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("attempt = %v; want Canceled", err)
+	}
+
+	if !call.mu.TryLock() {
+		t.Fatal("the call's mutex is still held after attempt returned")
+	}
+
+	call.mu.Unlock()
+}
+
+func TestRetryCallRunReleasesTheLock(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 2, 0)
+	call := &retryCall{
+		cfg:       retryConfig{clock: clocktest.New(retryStart()), ceiling: defaultRetryAfterCeiling},
+		next:      &closeTrackedEngine{statuses: []int{http.StatusOK}},
+		req:       newRetryRequest(t, t.Context(), http.MethodGet, nil),
+		retryable: true,
+	}
+
+	resp, err := call.run(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if !call.mu.TryLock() {
+		t.Fatal("the call's mutex is still held after run returned")
+	}
+
+	call.mu.Unlock()
+}
+
+// liveCallbacks returns the callbacks registered on ctx and not stopped.
+func liveCallbacks(ctx *afterFuncContext) int32 {
+	return ctx.registered.Load() - ctx.stopped.Load()
+}
+
+func TestRetryCallAttemptReleasesTheRequestAndOperationContexts(t *testing.T) {
+	t.Parallel()
+
+	body := func() io.ReadCloser { return &closeTrackedBody{Reader: strings.NewReader("ok")} }
+
+	cases := map[string]struct {
+		next    TransportFunc
+		getBody bool
+	}{
+		"transport error": {next: func(*http.Request) (*http.Response, error) { return nil, errors.New("reset") }},
+		"nil response":    {next: func(*http.Request) (*http.Response, error) { return nil, nil }},
+		"response without a body": {next: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Request: req}, nil
+		}},
+		"GetBody error": {getBody: true, next: func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("sent")
+		}},
+		"response with a body": {next: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body(), Request: req}, nil
+		}},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			reqCtx, opCtx := newAfterFuncContext(), newAfterFuncContext()
+			call := &retryCall{next: tc.next, req: newRetryRequest(t, reqCtx, http.MethodPut, nil)}
+
+			if tc.getBody {
+				call.attempts = 1
+				call.req.GetBody = func() (io.ReadCloser, error) { return nil, errors.New("reopen") }
+			}
+
+			_ = call.attempt(opCtx)
+
+			if opCtx.registered.Load() != 1 || liveCallbacks(opCtx) != 0 {
+				t.Errorf("operation context: %d registered, %d live; want 1, 0", opCtx.registered.Load(), liveCallbacks(opCtx))
+			}
+
+			if call.held == nil || call.held.Body == nil {
+				if reqCtx.registered.Load() != 1 || liveCallbacks(reqCtx) != 0 {
+					t.Errorf("request context: %d registered, %d live; want 1, 0", reqCtx.registered.Load(), liveCallbacks(reqCtx))
+				}
+
+				return
+			}
+
+			if liveCallbacks(reqCtx) != 1 {
+				t.Errorf("request context: %d live before the body is closed; want 1", liveCallbacks(reqCtx))
+			}
+
+			_ = call.held.Body.Close()
+
+			if liveCallbacks(reqCtx) != 0 {
+				t.Errorf("request context: %d live after the body is closed; want 0", liveCallbacks(reqCtx))
+			}
+		})
+	}
+}
+
+func TestRetryCallAttemptEndedWithTheOperationContextFailsWithItsCause(t *testing.T) {
+	t.Parallel()
+
+	stopped := errors.New("operation ended")
+	boom := errors.New("reset")
+
+	opCtx, cancelOp := context.WithCancelCause(t.Context())
+	call := &retryCall{
+		next: TransportFunc(func(req *http.Request) (*http.Response, error) {
+			cancelOp(stopped)
+			<-req.Context().Done()
+
+			return nil, boom
+		}),
+		req: newRetryRequest(t, t.Context(), http.MethodGet, nil),
+	}
+
+	if err := call.attempt(opCtx); !errors.Is(err, stopped) {
+		t.Errorf("attempt = %v; want the operation context's cause", err)
+	}
+}
+
+func TestRetryCallAttemptEndedWithTheRequestContextFailsWithTheTransportError(t *testing.T) {
+	t.Parallel()
+
+	boom := errors.New("reset")
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	call := &retryCall{
+		next: TransportFunc(func(req *http.Request) (*http.Response, error) {
+			cancel(errors.New("request ended"))
+			<-req.Context().Done()
+
+			return nil, boom
+		}),
+		req: newRetryRequest(t, ctx, http.MethodGet, nil),
+	}
+
+	if err := call.attempt(t.Context()); !errors.Is(err, boom) {
+		t.Errorf("attempt = %v; want the transport's error", err)
+	}
+}
+
+func TestRetryCallWithAZeroCeilingDoesNotRetryAnyWait(t *testing.T) {
+	t.Parallel()
+
+	call := &retryCall{
+		cfg:       retryConfig{clock: clocktest.New(retryStart())},
+		req:       newRetryRequest(t, t.Context(), http.MethodGet, nil),
+		retryable: true,
+		held:      &http.Response{StatusCode: http.StatusServiceUnavailable, Header: retryAfterHeader("1")},
+	}
+
+	if call.retry(resilience.Attempt{Number: 1, Err: attemptStatusError{code: http.StatusServiceUnavailable}}) {
+		t.Error("retry = true for a Retry-After of 1s under a ceiling of 0; want false")
+	}
+}
+
+func TestRetryCallDelayWithoutAHeldResponseIsNoWait(t *testing.T) {
+	t.Parallel()
+
+	call := &retryCall{cfg: retryConfig{clock: clocktest.New(retryStart())}}
+
+	if d, ok := call.delay(resilience.Attempt{Number: 1, Err: errors.New("reset")}); d != 0 || ok {
+		t.Errorf("delay = %v, %t; want 0, false", d, ok)
+	}
+}
+
+func TestRetryAfterValues(t *testing.T) {
+	t.Parallel()
+
+	most := uint64(math.MaxInt64 / int64(time.Second))
+
+	cases := map[string]struct {
+		value string
+		want  time.Duration
+		ok    bool
+	}{
+		"absent":                    {"", 0, false},
+		"blank":                     {"  ", 0, false},
+		"unparseable":               {"soon", 0, false},
+		"zero seconds":              {"0", 0, true},
+		"past date":                 {retryStart().Add(-time.Minute).Format(http.TimeFormat), 0, true},
+		"the most seconds":          {strconv.FormatUint(most, 10), time.Duration(most) * time.Second, true},
+		"one past the most seconds": {strconv.FormatUint(most+1, 10), math.MaxInt64, true},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := http.Header{}
+			if tc.value != "" {
+				h.Set("Retry-After", tc.value)
+			}
+
+			if d, ok := retryAfter(h, retryStart()); d != tc.want || ok != tc.ok {
+				t.Errorf("retryAfter(%q) = %v, %t; want %v, %t", tc.value, d, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}

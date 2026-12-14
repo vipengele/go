@@ -72,6 +72,36 @@
 // the default Engine's transport may read and discard a bounded remainder on close to reuse the
 // connection.
 //
+// # Resilience Filters
+//
+// Five Filters apply the policies of go.vipengele.org/resilience, each at an order that fixes its
+// place in the chain, the lower outermost: RetryFilter (OrderRetry, 1000), CircuitBreakerFilter
+// (OrderCircuitBreaker, 1100), RateLimiterFilter (OrderRateLimiter, 1200), TimeoutFilter
+// (OrderTimeout, 1300) and BulkheadFilter (OrderBulkhead, 1400). Each takes a policy, and its
+// ...By form takes a resilience.PolicySet and a namer that picks the policy for each request.
+// WithPolicySet adds a Filter for every kind a set holds under one name; WithPolicySetBy adds the
+// By forms of the kinds it is given. A Filter an option cannot make is reported by New and With as
+// a *ConfigError.
+//
+// A Filter of a direct constructor is named "<policy>/<kind>", as a set names its policies, so
+// policies of different kinds sharing a name each keep their Filter, and two Filters of one kind on
+// one policy name replace each other. The By forms are named after their kind. A namer that
+// returns unbounded values, such as a full URL, makes the set create and keep a policy for each; it
+// names a host or a service.
+//
+// The retry Filter sends a failed attempt again, a transport error or a status of 5xx, 408 or 429,
+// when the method is GET, HEAD, OPTIONS, TRACE, PUT or DELETE, or the request carries an
+// Idempotency-Key header or the Idempotent attribute set to true, and its body is absent or
+// replayable. A refusal of a policy and a configuration error are never retried. The wait is the
+// response's Retry-After, in seconds or as an HTTP date, and a response asking for more than the
+// ceiling, 30 seconds by default (WithRetryAfterCeiling), is not retried. When the attempts run out
+// the last response is returned, so the terminals report its status. The Attempts attribute holds
+// the number of attempts made, and CircuitState the state of the circuit the breaker consulted.
+//
+// The timeout and bulkhead Filters hold their deadline and their place for as long as the response
+// body is open: both are released when the body is closed, or at once when the send fails or the
+// response has no body to close.
+//
 // # Request bodies
 //
 // A body is replayable, so that a redirect or a retrying Filter can send it again. BodyJSON encodes

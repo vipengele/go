@@ -33,7 +33,8 @@ type Client struct {
 	maxResponseErrorBytes int64
 }
 
-// An Option adjusts the configuration New and With build a Client from.
+// An Option adjusts the configuration New and With build a Client from. An Option that cannot be
+// applied appends its error to config.errs, and New and With return the first and build nothing.
 type Option func(*config)
 
 // config is what a Client is built from; With applies further options to a copy of it.
@@ -45,12 +46,17 @@ type config struct {
 	engineSet             bool
 	maxResponseBytes      int64
 	maxResponseErrorBytes int64
+
+	// errs holds the errors the options reported; build returns the first. A clone starts with
+	// none, so an option's error never outlives the build it failed.
+	errs []error
 }
 
 // clone returns a copy of c that shares no slice or map with it. The Engine is shared.
 func (c config) clone() config {
 	c.header = c.header.Clone()
 	c.chain = Chain{filters: slices.Clone(c.chain.filters)}
+	c.errs = nil
 
 	return c
 }
@@ -150,6 +156,10 @@ func (c *Client) CloseIdleConnections() {
 func build(cfg config, opts []Option) (*Client, error) {
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+
+	if len(cfg.errs) > 0 {
+		return nil, cfg.errs[0]
 	}
 
 	base, err := parseBaseURL(cfg.baseURL)

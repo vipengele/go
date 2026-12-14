@@ -18,6 +18,9 @@
 // errors.As, never by message. A refusal for ReasonTimeout also matches context.DeadlineExceeded
 // under errors.Is.
 //
+// The Policy NewTimeout returns is also a Deadliner, whose Deadline holds the deadline around an
+// operation the caller runs itself and returns the done function that ends it.
+//
 // # The circuit breaker
 //
 // NewCircuitBreaker returns a *CircuitBreaker, a Policy that stops calling an operation while it
@@ -45,7 +48,8 @@
 // place is free the call waits in a bounded queue, first in first out, for up to a maximum time;
 // with no room in the queue it is refused with a *RefusalError for ReasonBulkheadFull, and when
 // the wait runs out with one for ReasonBulkheadWait. A queued caller whose context ends leaves
-// the queue. Available reports the free places.
+// the queue. Acquire takes a place the same way for an operation the caller runs itself and
+// returns the function that gives it back. Available reports the free places.
 //
 // # Composition and the policy set
 //

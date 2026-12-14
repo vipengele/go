@@ -3,6 +3,7 @@ package resilience_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 
@@ -420,5 +421,132 @@ func TestTimeoutStopsTheDeadlineAsSoonAsTheOperationReturns(t *testing.T) {
 	}
 	if pendingAtFinish != 0 {
 		t.Errorf("Pending() when the attempt finished = %d, want 0", pendingAtFinish)
+	}
+}
+
+func mustDeadliner(t *testing.T, p resilience.Policy) resilience.Deadliner {
+	t.Helper()
+
+	d, ok := p.(resilience.Deadliner)
+	if !ok {
+		t.Fatalf("%T does not implement Deadliner", p)
+	}
+	return d
+}
+
+func TestDeadlineEndsTheContextOnTheClockAndNotBefore(t *testing.T) {
+	t.Parallel()
+
+	manual := newManual()
+	d := mustDeadliner(t, mustTimeout(t, time.Second, resilience.WithClock(manual)))
+
+	opCtx, done := d.Deadline(context.Background())
+	if got := manual.Pending(); got != 1 {
+		t.Fatalf("pending = %d after Deadline, want 1", got)
+	}
+	manual.Advance(time.Second - time.Nanosecond)
+	if cause := context.Cause(opCtx); cause != nil {
+		t.Fatalf("context.Cause(op context) = %v before the deadline, want nil", cause)
+	}
+
+	manual.Advance(time.Nanosecond)
+	re := wantTimeoutRefusal(t, context.Cause(opCtx))
+
+	if err := done(context.Canceled); err != error(re) {
+		t.Errorf("done = %v, want the refusal that is the context's cause", err)
+	}
+	if err := done(nil); err != nil {
+		t.Errorf("second done = %v, want nil", err)
+	}
+	if cause := context.Cause(opCtx); cause != error(re) {
+		t.Errorf("context.Cause(op context) = %v after done, want the refusal", cause)
+	}
+}
+
+func TestDeadlineDoneBeforeTheDeadlineStopsIt(t *testing.T) {
+	t.Parallel()
+
+	manual := newManual()
+	events := &recorder{}
+	d := mustDeadliner(t, mustTimeout(t, time.Second,
+		resilience.WithClock(manual), resilience.WithListener(events.listen)))
+
+	opCtx, done := d.Deadline(context.Background())
+	manual.Advance(500 * time.Millisecond)
+	if err := done(nil); err != nil {
+		t.Errorf("done = %v, want nil", err)
+	}
+	if got := manual.Pending(); got != 0 {
+		t.Errorf("pending = %d after done, want 0", got)
+	}
+	if cause := context.Cause(opCtx); cause != context.Canceled {
+		t.Errorf("context.Cause(op context) = %v after done, want context.Canceled", cause)
+	}
+
+	manual.Advance(time.Hour)
+	if err := done(nil); err != nil {
+		t.Errorf("second done = %v, want nil", err)
+	}
+	if got := len(events.all()); got != 2 {
+		t.Errorf("got %d events, want 2: the second done emits none", got)
+	}
+}
+
+func TestDeadlineEmitsTheEventsOfDo(t *testing.T) {
+	t.Parallel()
+
+	errOp := errors.New("op failed")
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name    string
+		advance time.Duration
+		err     error
+	}{
+		{"in time", 500 * time.Millisecond, errOp},
+		{"timeout", time.Second, context.Canceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			doClock, doEvents := clocktest.New(start), &recorder{}
+			p := mustTimeout(t, time.Second, resilience.WithClock(doClock), resilience.WithListener(doEvents.listen))
+			result := startDo(t, context.Background(), p, func(ctx context.Context) error {
+				if tt.err == context.Canceled {
+					<-ctx.Done()
+				} else {
+					for doClock.Now().Sub(start) < tt.advance {
+						runtime.Gosched()
+					}
+				}
+				return tt.err
+			})
+			doClock.Advance(tt.advance)
+			doErr := <-result
+
+			dlClock, dlEvents := clocktest.New(start), &recorder{}
+			d := mustDeadliner(t, mustTimeout(t, time.Second,
+				resilience.WithClock(dlClock), resilience.WithListener(dlEvents.listen)))
+			_, done := d.Deadline(context.Background())
+			dlClock.Advance(tt.advance)
+			dlErr := done(tt.err)
+
+			if tt.err == context.Canceled {
+				_ = wantTimeoutRefusal(t, dlErr)
+				_ = wantTimeoutRefusal(t, doErr)
+			} else if dlErr != nil || doErr != errOp {
+				t.Errorf("done = %v, Do = %v, want nil and the operation's error", dlErr, doErr)
+			}
+
+			// Each call creates its own refusal, so Do's events carry Deadline's in their place.
+			want := doEvents.all()
+			for i := range want {
+				if want[i].Err == doErr && doErr != errOp {
+					want[i].Err = dlErr
+				}
+			}
+			compareEvents(t, dlEvents.all(), want)
+		})
 	}
 }

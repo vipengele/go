@@ -2,8 +2,10 @@
 
 `go.vipengele.org/httpclient`: an HTTP client built as a chain of Filters ending in an Engine, over
 one seam, `Transport` (the method set of `http.RoundTripper`, so a `RoundTripper` is a `Transport`
-with no adapter). Read `doc.go` and `transport.go` first. It has no sibling dependency, and its
-tests double the wire with `httpclienttest`, the scripted `Transport` (ADR-0048).
+with no adapter). Read `doc.go` and `transport.go` first. It requires `resilience` and `commons`, each
+resolved through a directory `replace` of the sibling's project directory (ADR-0006), and its tests
+double the wire with `httpclienttest`, the scripted `Transport` (ADR-0048). The policy Filters build on `resilience`
+(ADR-0051).
 
 ## Commands (run from `source/httpclient`)
 
@@ -18,7 +20,8 @@ go mod tidy
 
 ## Gotchas
 
-- `depguard` in `.golangci.yml` allows the standard library and this module, nothing else, and
+- `depguard` in `.golangci.yml` allows the standard library, this module,
+  `go.vipengele.org/resilience` and `go.vipengele.org/commons/clock`, nothing else, and
   `gochecknoglobals` is on: defaults are built by functions (`defaultTransport()`), never package
   variables.
 - Every `Transport` meets three obligations (`transport.go`): honour the request context, leave
@@ -106,6 +109,27 @@ go mod tidy
   compared by name). A nil stored through a `Key[T]` is present only for a `Key[T]`; any other key
   of that name, `Key[any]` included, gets `(zero, false)`. A retrying Filter records the attempt with `WithAttempt` on a context derived
   per attempt.
+- The policy Filters sit at `OrderRetry` 1000, `OrderCircuitBreaker` 1100, `OrderRateLimiter` 1200,
+  `OrderTimeout` 1300 and `OrderBulkhead` 1400. A direct constructor names its Filter
+  `<policy>/<kind>` (`filterName`), keeping a name that already ends in `/<kind>`, as a `PolicySet`
+  names its policies: policies of different kinds sharing a name each keep their Filter, and two
+  Filters of one kind on one policy name replace each other. The `...By` Filters are named after
+  their kind. `WithPolicySet`
+  takes the kinds a set holds under a name when the option is applied; `WithPolicySetBy` resolves
+  per request, and each name the namer returns creates policies the set keeps, so a namer names a
+  host or a service, never a URL. A host namer is bounded only when the program chooses the hosts
+  (through `WithBaseURL`, say); one fed URLs the caller does not control maps them to a fixed set
+  of names with a shared fallback and normalises the host (lower case, no port). A Filter whose option reports an error makes `New` and `With`
+  fail with a `*ConfigError`.
+- The retry Filter retries a failed attempt (an error, or a 5xx, 408 or 429) only for a safe
+  method, an `Idempotency-Key` header or the `Idempotent` attribute, with a replayable body, never
+  after a `*resilience.RefusalError` that is not a timeout or a config error, and not when
+  `Retry-After` (seconds or a date) exceeds the 30 s ceiling. It returns the last response when
+  the attempts run out and records `Attempts`; the breaker records `CircuitState`.
+- The timeout and bulkhead Filters use `Deadline` and `Acquire` rather than `Do`, because `Do`
+  ends the context or frees the place when the call returns, with the body still unread. The
+  deadline and the place are released when the response body is closed, or at once on an error or
+  a discarded response.
 - A status error's `Response` is a copy: its body is buffered (at most the error-body cap) and its
   `Request` is redacted to the method and a URL of scheme, host and path, with no headers and no
   redirect chain. A body longer than the cap sets `Truncated` and keeps any Content-Encoding, so
