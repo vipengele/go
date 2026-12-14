@@ -16,11 +16,11 @@ import (
 
 const plainHTTPWarning = "exposed over plain HTTP beyond loopback"
 
-func mustNew(t *testing.T, handler http.Handler, opts ...httpserver.Option) *http.Server {
+func mustBuild(t *testing.T, b *httpserver.Builder) *http.Server {
 	t.Helper()
-	srv, err := httpserver.New(handler, opts...)
+	srv, err := b.Build()
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("Build: %v", err)
 	}
 	return srv
 }
@@ -33,8 +33,7 @@ func localRequest(method, target string, body io.Reader) *http.Request {
 }
 
 func TestNewDefaults(t *testing.T) {
-	srv := mustNew(t, okHandler(), httpserver.WithAddr("127.0.0.1:0"))
-
+	srv := mustBuild(t, httpserver.New(okHandler()).Addr("127.0.0.1:0"))
 	if srv.Addr != "127.0.0.1:0" {
 		t.Errorf("Addr = %q, want 127.0.0.1:0", srv.Addr)
 	}
@@ -63,14 +62,14 @@ func TestNewDefaults(t *testing.T) {
 }
 
 func TestNewLeavesBaseContextNil(t *testing.T) {
-	srv := mustNew(t, okHandler())
+	srv := mustBuild(t, httpserver.New(okHandler()))
 	if srv.BaseContext != nil {
 		t.Error("BaseContext is set, want nil")
 	}
 }
 
 func TestNewRejectsANilHandler(t *testing.T) {
-	srv, err := httpserver.New(nil)
+	srv, err := httpserver.New(nil).Build()
 	if !errors.Is(err, httpserver.ErrNilHandler) {
 		t.Errorf("err = %v, want ErrNilHandler", err)
 	}
@@ -79,23 +78,31 @@ func TestNewRejectsANilHandler(t *testing.T) {
 	}
 }
 
-func TestNewRejectsInvalidOptions(t *testing.T) {
-	for name, opt := range map[string]httpserver.Option{
-		"nil logger":            httpserver.WithLogger(nil),
-		"nil tls config":        httpserver.WithTLS(nil),
-		"nil authenticator":     httpserver.WithAuthenticator(nil),
-		"nil token func":        httpserver.WithBearerTokenFunc(nil),
-		"negative read header":  httpserver.WithTimeouts(httpserver.Timeouts{ReadHeader: -time.Second}),
-		"negative read":         httpserver.WithTimeouts(httpserver.Timeouts{Read: -time.Second}),
-		"negative write":        httpserver.WithTimeouts(httpserver.Timeouts{Write: -time.Second}),
-		"negative idle":         httpserver.WithTimeouts(httpserver.Timeouts{Idle: -time.Second}),
-		"zero max body bytes":   httpserver.WithMaxBodyBytes(0),
-		"negative max body len": httpserver.WithMaxBodyBytes(-1),
+func TestBuildRejectsInvalidSettings(t *testing.T) {
+	for name, set := range map[string]func(*httpserver.Builder) *httpserver.Builder{
+		"nil logger":        func(b *httpserver.Builder) *httpserver.Builder { return b.Logger(nil) },
+		"nil tls config":    func(b *httpserver.Builder) *httpserver.Builder { return b.TLS(nil) },
+		"nil authenticator": func(b *httpserver.Builder) *httpserver.Builder { return b.Authenticator(nil) },
+		"nil token func":    func(b *httpserver.Builder) *httpserver.Builder { return b.BearerTokenFunc(nil) },
+		"negative read header": func(b *httpserver.Builder) *httpserver.Builder {
+			return b.Timeouts(httpserver.Timeouts{ReadHeader: -time.Second})
+		},
+		"negative read": func(b *httpserver.Builder) *httpserver.Builder {
+			return b.Timeouts(httpserver.Timeouts{Read: -time.Second})
+		},
+		"negative write": func(b *httpserver.Builder) *httpserver.Builder {
+			return b.Timeouts(httpserver.Timeouts{Write: -time.Second})
+		},
+		"negative idle": func(b *httpserver.Builder) *httpserver.Builder {
+			return b.Timeouts(httpserver.Timeouts{Idle: -time.Second})
+		},
+		"zero max body bytes":   func(b *httpserver.Builder) *httpserver.Builder { return b.MaxBodyBytes(0) },
+		"negative max body len": func(b *httpserver.Builder) *httpserver.Builder { return b.MaxBodyBytes(-1) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv, err := httpserver.New(okHandler(), opt)
+			srv, err := set(httpserver.New(okHandler())).Build()
 			if err == nil {
-				t.Fatal("New succeeded, want an error")
+				t.Fatal("Build succeeded, want an error")
 			}
 			if srv != nil {
 				t.Errorf("srv = %v, want nil", srv)
@@ -104,12 +111,8 @@ func TestNewRejectsInvalidOptions(t *testing.T) {
 	}
 }
 
-func TestNewSkipsANilOption(t *testing.T) {
-	mustNew(t, okHandler(), nil)
-}
-
-func TestWithTimeoutsOverridesOnlyNonZeroFields(t *testing.T) {
-	srv := mustNew(t, okHandler(), httpserver.WithTimeouts(httpserver.Timeouts{
+func TestTimeoutsOverridesOnlyNonZeroFields(t *testing.T) {
+	srv := mustBuild(t, httpserver.New(okHandler()).Timeouts(httpserver.Timeouts{
 		ReadHeader: time.Second,
 		Idle:       time.Minute,
 	}))
@@ -128,7 +131,7 @@ func TestWithTimeoutsOverridesOnlyNonZeroFields(t *testing.T) {
 		}
 	}
 
-	srv = mustNew(t, okHandler(), httpserver.WithTimeouts(httpserver.Timeouts{
+	srv = mustBuild(t, httpserver.New(okHandler()).Timeouts(httpserver.Timeouts{
 		Read:  2 * time.Second,
 		Write: 3 * time.Second,
 	}))
@@ -169,7 +172,7 @@ func postJSON(srv *http.Server, body string) *httptest.ResponseRecorder {
 }
 
 func TestNewLimitsTheBodyToTheDefault(t *testing.T) {
-	srv := mustNew(t, decodeHandler())
+	srv := mustBuild(t, httpserver.New(decodeHandler()))
 
 	if rec := postJSON(srv, jsonBody(httpserver.DefaultMaxBodyBytes-100)); rec.Code != http.StatusNoContent {
 		t.Errorf("body under the limit: status = %d, want 204", rec.Code)
@@ -178,9 +181,8 @@ func TestNewLimitsTheBodyToTheDefault(t *testing.T) {
 	assertEnvelope(t, rec, http.StatusRequestEntityTooLarge, "body_too_large")
 }
 
-func TestWithMaxBodyBytesSetsTheBodyLimit(t *testing.T) {
-	srv := mustNew(t, decodeHandler(), httpserver.WithMaxBodyBytes(64))
-
+func TestMaxBodyBytesSetsTheBodyLimit(t *testing.T) {
+	srv := mustBuild(t, httpserver.New(decodeHandler()).MaxBodyBytes(64))
 	if rec := postJSON(srv, jsonBody(10)); rec.Code != http.StatusNoContent {
 		t.Errorf("body under the limit: status = %d, want 204", rec.Code)
 	}
@@ -188,10 +190,9 @@ func TestWithMaxBodyBytesSetsTheBodyLimit(t *testing.T) {
 	assertEnvelope(t, rec, http.StatusRequestEntityTooLarge, "body_too_large")
 }
 
-func TestWithTLSClonesAndRaisesMinVersion(t *testing.T) {
+func TestTLSClonesAndRaisesMinVersion(t *testing.T) {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS10, ServerName: "example"} //nolint:gosec // the minimum New raises
-	srv := mustNew(t, okHandler(), httpserver.WithTLS(cfg))
-
+	srv := mustBuild(t, httpserver.New(okHandler()).TLS(cfg))
 	if srv.TLSConfig == nil {
 		t.Fatal("TLSConfig is nil")
 	}
@@ -209,16 +210,16 @@ func TestWithTLSClonesAndRaisesMinVersion(t *testing.T) {
 	}
 }
 
-func TestWithTLSRaisesAnUnsetMinVersion(t *testing.T) {
-	srv := mustNew(t, okHandler(), httpserver.WithTLS(&tls.Config{})) //nolint:gosec // the minimum New raises
+func TestTLSRaisesAnUnsetMinVersion(t *testing.T) {
+	srv := mustBuild(t, httpserver.New(okHandler()).TLS(&tls.Config{})) //nolint:gosec // the minimum New raises
 	if srv.TLSConfig.MinVersion != tls.VersionTLS12 {
 		t.Errorf("MinVersion = %#x, want TLS 1.2", srv.TLSConfig.MinVersion)
 	}
 }
 
-func TestWithTLSKeepsAHigherMinVersion(t *testing.T) {
+func TestTLSKeepsAHigherMinVersion(t *testing.T) {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
-	srv := mustNew(t, okHandler(), httpserver.WithTLS(cfg))
+	srv := mustBuild(t, httpserver.New(okHandler()).TLS(cfg))
 	if srv.TLSConfig.MinVersion != tls.VersionTLS13 {
 		t.Errorf("MinVersion = %#x, want TLS 1.3", srv.TLSConfig.MinVersion)
 	}
@@ -228,7 +229,7 @@ func TestNewWarnsAboutPlainHTTPBeyondLoopback(t *testing.T) {
 	for _, addr := range []string{"", ":8080", "0.0.0.0:8080", "[::]:8080", "192.168.1.10:8080", "example.com:8080"} {
 		t.Run(addr, func(t *testing.T) {
 			logger, logs := newLogger()
-			mustNew(t, okHandler(), httpserver.WithLogger(logger), httpserver.WithAddr(addr))
+			mustBuild(t, httpserver.New(okHandler()).Logger(logger).Addr(addr))
 
 			out := logs.String()
 			if !strings.Contains(out, "level=WARN") || !strings.Contains(out, plainHTTPWarning) {
@@ -242,18 +243,22 @@ func TestNewWarnsAboutPlainHTTPBeyondLoopback(t *testing.T) {
 }
 
 func TestNewIsSilentOnLoopbackOrTLS(t *testing.T) {
-	for name, opts := range map[string][]httpserver.Option{
-		"127.0.0.1":      {httpserver.WithAddr("127.0.0.1:8080")},
-		"127.0.0.2":      {httpserver.WithAddr("127.0.0.2:8080")},
-		"::1":            {httpserver.WithAddr("[::1]:8080")},
-		"localhost":      {httpserver.WithAddr("localhost:8080")},
-		"LocalHost":      {httpserver.WithAddr("LocalHost:8080")},
-		"tls on 0.0.0.0": {httpserver.WithAddr("0.0.0.0:8443"), httpserver.WithTLS(&tls.Config{MinVersion: tls.VersionTLS12})},
-		"tls on empty":   {httpserver.WithTLS(&tls.Config{MinVersion: tls.VersionTLS12})},
+	for name, set := range map[string]func(*httpserver.Builder) *httpserver.Builder{
+		"127.0.0.1": func(b *httpserver.Builder) *httpserver.Builder { return b.Addr("127.0.0.1:8080") },
+		"127.0.0.2": func(b *httpserver.Builder) *httpserver.Builder { return b.Addr("127.0.0.2:8080") },
+		"::1":       func(b *httpserver.Builder) *httpserver.Builder { return b.Addr("[::1]:8080") },
+		"localhost": func(b *httpserver.Builder) *httpserver.Builder { return b.Addr("localhost:8080") },
+		"LocalHost": func(b *httpserver.Builder) *httpserver.Builder { return b.Addr("LocalHost:8080") },
+		"tls on 0.0.0.0": func(b *httpserver.Builder) *httpserver.Builder {
+			return b.Addr("0.0.0.0:8443").TLS(&tls.Config{MinVersion: tls.VersionTLS12})
+		},
+		"tls on empty": func(b *httpserver.Builder) *httpserver.Builder {
+			return b.TLS(&tls.Config{MinVersion: tls.VersionTLS12})
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logger, logs := newLogger()
-			mustNew(t, okHandler(), append(opts, httpserver.WithLogger(logger))...)
+			mustBuild(t, set(httpserver.New(okHandler())).Logger(logger))
 			if out := logs.String(); out != "" {
 				t.Errorf("log = %q, want nothing", out)
 			}
@@ -278,8 +283,7 @@ func TestCheckListenerIsSilentOnLoopback(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = l.Close() })
 	logger, logs := newLogger()
-	srv := mustNew(t, okHandler(), httpserver.WithAddr("127.0.0.1:0"))
-
+	srv := mustBuild(t, httpserver.New(okHandler()).Addr("127.0.0.1:0"))
 	httpserver.CheckListener(srv, l, logger)
 
 	if out := logs.String(); out != "" {
@@ -290,8 +294,7 @@ func TestCheckListenerIsSilentOnLoopback(t *testing.T) {
 func TestCheckListenerWarnsAboutPlainHTTPOnAllInterfaces(t *testing.T) {
 	l := fakeListener{addr: &net.TCPAddr{IP: net.IPv4zero, Port: 8080}}
 	logger, logs := newLogger()
-	srv := mustNew(t, okHandler(), httpserver.WithAddr("127.0.0.1:0"))
-
+	srv := mustBuild(t, httpserver.New(okHandler()).Addr("127.0.0.1:0"))
 	httpserver.CheckListener(srv, l, logger)
 
 	out := logs.String()
@@ -306,8 +309,7 @@ func TestCheckListenerWarnsAboutPlainHTTPOnAllInterfaces(t *testing.T) {
 func TestCheckListenerIsSilentForTLS(t *testing.T) {
 	l := fakeListener{addr: &net.TCPAddr{IP: net.IPv4zero, Port: 8443}}
 	logger, logs := newLogger()
-	srv := mustNew(t, okHandler(), httpserver.WithTLS(&tls.Config{MinVersion: tls.VersionTLS12}))
-
+	srv := mustBuild(t, httpserver.New(okHandler()).TLS(&tls.Config{MinVersion: tls.VersionTLS12}))
 	httpserver.CheckListener(srv, l, logger)
 
 	if out := logs.String(); out != "" {
@@ -328,7 +330,7 @@ func TestCheckListenerIsSilentForAUnixSocket(t *testing.T) {
 
 func TestNewLogsAndSecuresAHostRejection(t *testing.T) {
 	logger, logs := newLogger()
-	srv := mustNew(t, okHandler(), httpserver.WithLogger(logger), httpserver.WithAddr("127.0.0.1:0"))
+	srv := mustBuild(t, httpserver.New(okHandler()).Logger(logger).Addr("127.0.0.1:0"))
 	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
 	r.Host = "evil.example"
 	rec := httptest.NewRecorder()
@@ -348,9 +350,9 @@ func TestNewLogsAndSecuresAHostRejection(t *testing.T) {
 }
 
 func TestNewAllowsConfiguredHostsAndOrigins(t *testing.T) {
-	srv := mustNew(t, okHandler(),
-		httpserver.WithAllowedHosts("app.example"),
-		httpserver.WithAllowedOrigins("https://app.example"),
+	srv := mustBuild(t, httpserver.New(okHandler()).
+		AllowedHosts("app.example").
+		AllowedOrigins("https://app.example"),
 	)
 
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -371,9 +373,9 @@ func TestNewAllowsConfiguredHostsAndOrigins(t *testing.T) {
 
 func TestNewRecoversAHandlerPanic(t *testing.T) {
 	logger, logs := newLogger()
-	srv := mustNew(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	srv := mustBuild(t, httpserver.New(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("boom")
-	}), httpserver.WithLogger(logger), httpserver.WithAddr("127.0.0.1:0"))
+	})).Logger(logger).Addr("127.0.0.1:0"))
 	rec := httptest.NewRecorder()
 
 	srv.Handler.ServeHTTP(rec, localRequest(http.MethodGet, "/", nil))
@@ -385,9 +387,9 @@ func TestNewRecoversAHandlerPanic(t *testing.T) {
 }
 
 func TestNewAuthenticatesAllButTheUnauthenticatedPaths(t *testing.T) {
-	srv := mustNew(t, okHandler(),
-		httpserver.WithBearerTokenFunc(func() string { return "secret" }),
-		httpserver.WithUnauthenticatedPaths("/livez"),
+	srv := mustBuild(t, httpserver.New(okHandler()).
+		BearerTokenFunc(func() string { return "secret" }).
+		UnauthenticatedPaths("/livez"),
 	)
 	serve := func(path, authorization string) *httptest.ResponseRecorder {
 		r := localRequest(http.MethodGet, path, nil)
@@ -413,15 +415,15 @@ func TestNewAuthenticatesAllButTheUnauthenticatedPaths(t *testing.T) {
 	}
 }
 
-func TestNewWithAuthenticatorUsesIt(t *testing.T) {
-	srv := mustNew(t, okHandler(), httpserver.WithAuthenticator(httpserver.BearerToken(func() string { return "t" })))
+func TestNewAuthenticatorUsesIt(t *testing.T) {
+	srv := mustBuild(t, httpserver.New(okHandler()).Authenticator(httpserver.Static(httpserver.BearerToken(func() string { return "t" }))))
 	rec := httptest.NewRecorder()
 	srv.Handler.ServeHTTP(rec, localRequest(http.MethodGet, "/", nil))
 	assertEnvelope(t, rec, http.StatusUnauthorized, "unauthorized")
 }
 
 func TestNewWithoutAuthenticatorServesEveryPath(t *testing.T) {
-	srv := mustNew(t, okHandler())
+	srv := mustBuild(t, httpserver.New(okHandler()))
 	rec := httptest.NewRecorder()
 	srv.Handler.ServeHTTP(rec, localRequest(http.MethodGet, "/jobs", nil))
 	if rec.Code != http.StatusOK {
@@ -429,11 +431,10 @@ func TestNewWithoutAuthenticatorServesEveryPath(t *testing.T) {
 	}
 }
 
-func TestCheckListenerWithANilLoggerWarnsOnTheDefaultLogger(t *testing.T) {
+func TestCheckListenerGivenANilLoggerWarnsOnTheDefaultLogger(t *testing.T) {
 	logs := setDefaultLogger(t)
 	l := fakeListener{addr: &net.TCPAddr{IP: net.IPv4zero, Port: 8080}}
-	srv := mustNew(t, okHandler(), httpserver.WithAddr("127.0.0.1:0"))
-
+	srv := mustBuild(t, httpserver.New(okHandler()).Addr("127.0.0.1:0"))
 	httpserver.CheckListener(srv, l, nil)
 
 	if out := logs.String(); !strings.Contains(out, plainHTTPWarning) {
