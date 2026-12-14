@@ -206,7 +206,9 @@ type MigrationStatus struct {
 
 // Status reports every Migration in the files or the ledger, ordered by version. It takes no lock
 // and writes nothing: a missing schema or ledger reports every Migration pending and creates
-// neither. Any other failure to read the ledger, a missing privilege included, is returned.
+// neither. A schema or ledger owned by a role other than the connecting role is refused as Migrate
+// refuses it, before the ledger is read: a view in the schema resolves as the ledger, and reading
+// it runs its owner's functions as the caller. Any other failure to read the ledger, a missing privilege included, is returned.
 func (r *Runner) Status(ctx context.Context) ([]MigrationStatus, error) {
 	migrations, err := load(r.files)
 	if err != nil {
@@ -229,6 +231,10 @@ func (r *Runner) Status(ctx context.Context) ([]MigrationStatus, error) {
 	var applied []Record
 
 	if found {
+		if err = l.verifyOwner(ctx); err != nil {
+			return nil, err
+		}
+
 		if applied, err = l.applied(ctx); err != nil {
 			return nil, err
 		}

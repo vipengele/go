@@ -212,3 +212,80 @@ func TestMigrateAcceptsThePublicSchemaForTheDatabaseOwner(t *testing.T) {
 		t.Errorf("Migrate did not create public.%s", table)
 	}
 }
+
+// Status refuses a ledger owned by another role before reading it. A view named like the ledger
+// resolves as the ledger, and reading it would run its owner's functions as the caller.
+func TestStatusRefusesALedgerOwnedByAnotherRole(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+	other := schema + "_other"
+	quotedOther := pgx.Identifier{other}.Sanitize()
+	quotedSchema := pgx.Identifier{schema}.Sanitize()
+
+	if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedOther+" NOLOGIN"); err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		drop := "DROP SCHEMA IF EXISTS " + quotedSchema + " CASCADE; " +
+			"DROP OWNED BY " + quotedOther + "; DROP ROLE " + quotedOther
+		if _, err := dial(ctx, t, cfg).Exec(ctx, drop); err != nil {
+			t.Errorf("drop role: %v", err)
+		}
+	})
+
+	// The schema is created by the runner's role and the view by the other role, so only the ledger
+	// differs in owner. The view's column calls a function that records who reads it.
+	setup := strings.ReplaceAll(`CREATE SCHEMA {s};
+GRANT USAGE, CREATE ON SCHEMA {s} TO `+quotedOther+`;
+CREATE TABLE {s}.read_by (role text NOT NULL);
+GRANT INSERT ON {s}.read_by TO `+quotedOther+`;
+SET ROLE `+quotedOther+`;
+CREATE FUNCTION {s}.record_reader() RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+	INSERT INTO {s}.read_by VALUES (current_user);
+	RETURN 'x';
+END
+$$;
+CREATE VIEW {s}.`+ledgerTable+` AS
+	SELECT 1::bigint AS version, {s}.record_reader() AS name, 'x'::text AS checksum, now() AS applied_at;
+RESET ROLE;`, "{s}", quotedSchema)
+
+	if _, err := conn.Exec(ctx, setup); err != nil {
+		t.Fatalf("set up the other role's ledger: %v", err)
+	}
+
+	r := runner(t, cfg, schema, files(schema, map[string]string{
+		"001_a.sql": "CREATE TABLE {s}.a (id int);",
+	}))
+
+	_, err := r.Status(ctx)
+
+	rows, qerr := conn.Query(ctx, "SELECT role FROM "+pgx.Identifier{schema, "read_by"}.Sanitize())
+	if qerr != nil {
+		t.Fatalf("read read_by: %v", qerr)
+	}
+
+	readers, qerr := pgx.CollectRows(rows, pgx.RowTo[string])
+	if qerr != nil {
+		t.Fatalf("read read_by: %v", qerr)
+	}
+
+	if len(readers) != 0 {
+		t.Errorf("the other role's function ran as %v", readers)
+	}
+
+	if err == nil {
+		t.Fatal("Status succeeded against a ledger owned by another role, want it refused")
+	}
+
+	if !strings.Contains(err.Error(), "owner") || !strings.Contains(err.Error(), other) {
+		t.Fatalf("Status: %v, want an error naming the ledger's owner", err)
+	}
+}

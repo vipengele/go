@@ -73,5 +73,6 @@
 // the triggers that every ledger entry fires as the migrating role. A ledger owned by a group role
 // is used by connecting as that role, set with the startup option role in the Direct URL. The
 // public schema, owned by pg_database_owner, is accepted when the role connects as the database's
-// owner. Status reads the ledger without creating anything.
+// owner. Status refuses a schema or ledger with another owner the same way, before it reads the
+// ledger, and creates nothing.
 package migrate
