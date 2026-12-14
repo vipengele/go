@@ -138,8 +138,9 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // (WithOAuth2RefreshTimeout) on the Filter's clock and not by any request's context, and keeps the
 // values of that request's context. Each waiting request returns its own context's error when its
 // context ends first, and the refresh goes on for the others. A source or Save error fails the
-// refresh, and a refresh cut short by the timeout fails with the source's typed token error, or a
-// *TokenEndpointError whose Err is the timeout's cause. A failed refresh is not kept: the next
+// refresh, and a refresh cut short by the timeout fails with the source's *TokenRefusedError or its
+// *TokenEndpointError that has a status, and otherwise with a *TokenEndpointError whose Err is the
+// timeout's cause, matching context.DeadlineExceeded. A failed refresh is not kept: the next
 // request that needs a token tries again. A refresh of a token due for replacement that fails
 // leaves the request the stored token while it has not expired; with no unexpired token the
 // request fails with the refresh's error and a nil response.
@@ -411,8 +412,8 @@ func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 		err = a.cfg.store.Save(rctx, tok)
 	}
 
-	if err != nil && rctx.Err() != nil && !typedTokenError(err) {
-		err = &TokenEndpointError{Err: context.Cause(rctx)}
+	if err != nil && rctx.Err() != nil {
+		err = causedByTimeout(err, context.Cause(rctx))
 	}
 
 	obtained := a.cfg.clock.Now()
@@ -432,14 +433,36 @@ func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 	close(flight.done)
 }
 
-// typedTokenError reports whether err is a *TokenRefusedError or a *TokenEndpointError.
-func typedTokenError(err error) bool {
+// causedByTimeout returns err as a failure caused by cause, the end of the refresh's context. An
+// error that already matches cause, a *TokenRefusedError and a *TokenEndpointError with a status
+// are returned as they are; a *TokenEndpointError without a status, a transport failure whose
+// cause may be a cancellation the timeout set off, is copied with cause as its Err; any other
+// error becomes a *TokenEndpointError of cause.
+func causedByTimeout(err, cause error) error {
+	if errors.Is(err, cause) {
+		return err
+	}
+
 	var (
 		refused  *TokenRefusedError
 		endpoint *TokenEndpointError
 	)
 
-	return errors.As(err, &refused) || errors.As(err, &endpoint)
+	switch {
+	case errors.As(err, &refused):
+		return err
+	case errors.As(err, &endpoint):
+		if endpoint.StatusCode != 0 {
+			return err
+		}
+
+		c := *endpoint
+		c.Err = cause
+
+		return &c
+	default:
+		return &TokenEndpointError{Err: cause}
+	}
 }
 
 // refreshAt returns when t is due for replacement.

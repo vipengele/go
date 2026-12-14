@@ -397,6 +397,50 @@ func TestOAuth2RefreshFailsWhenItsTimeoutElapses(t *testing.T) {
 	}
 }
 
+func TestOAuth2RefreshTimeoutOverATransportCancellationMatchesDeadlineExceeded(t *testing.T) {
+	t.Parallel()
+
+	const endpointURL = "https://idp.test/token"
+
+	clk := clocktest.New(retryStart())
+	blocked := make(chan struct{})
+	idp := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		close(blocked)
+		<-req.Context().Done()
+
+		return nil, context.Canceled
+	})
+
+	src, err := ClientCredentials(endpointURL, "id", "secret", WithClientCredentialsTransport(idp), WithClientCredentialsClock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tr, _ := newAuth(t, src, clk, []OAuth2Option{WithOAuth2RefreshTimeout(5 * time.Second)})
+
+	errc := make(chan error, 1)
+
+	go func() {
+		_, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil))
+		errc <- err
+	}()
+
+	<-blocked
+	waitUntil(t, "the refresh timer", func() bool { return clk.Pending() == 1 })
+	clk.Advance(5 * time.Second)
+
+	err = <-errc
+
+	var endpoint *TokenEndpointError
+	if !errors.As(err, &endpoint) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RoundTrip = %v, want a *TokenEndpointError matching context.DeadlineExceeded", err)
+	}
+
+	if endpoint.Endpoint != endpointURL {
+		t.Fatalf("Endpoint = %q, want %q", endpoint.Endpoint, endpointURL)
+	}
+}
+
 func TestOAuth2FailedEarlyRefreshFallsBackToTheValidToken(t *testing.T) {
 	t.Parallel()
 
