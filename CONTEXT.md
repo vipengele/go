@@ -626,6 +626,22 @@ method, the status, the response, with a capped part of the body buffered so it 
 and the request URL with its userinfo, query and fragment removed.
 _Avoid_: HTTP error, API error
 
+**Token source**:
+What obtains an OAuth2 access token for `httpclient`'s authentication **Filter**, by calling a token
+endpoint. The one that ships authenticates with a client's credentials. The Filter asks it for a
+token only when the **Token store** holds none that is usable.
+_Avoid_: token provider, authenticator (an `httpserver` term)
+
+**Token store**:
+Where the authentication **Filter** keeps the current access token and its expiry. The caller can
+replace it, to share a token between clients or to keep one beyond the process.
+_Avoid_: token cache
+
+**Bound origin**:
+The origin (scheme, host and port) an access token may be sent to: the one the caller names, else the
+base URL of the client the Filter sits in. A request to any other origin carries no token.
+_Avoid_: audience, token scope (OAuth2 scopes name permissions, not hosts)
+
 ## Telemetry vocabulary
 
 These name what the `telemetry` projects build: the setup of tracing, metrics and logs for one process,
