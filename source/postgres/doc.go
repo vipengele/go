@@ -4,4 +4,44 @@
 // server connections between clients, and the direct one, which gives each client its own server
 // connection. The pooled endpoint carries application traffic; the direct endpoint carries what
 // needs a real session. A pool is a *pgxpool.Pool, which the caller owns and closes.
+//
+// # Roles
+//
+// A Role is what a pool is for. Pooled is application traffic, served by the Config's Pooled URL.
+// Direct is work that needs a real session, such as a session advisory lock, served only by the
+// Direct URL. The fallback runs one way: when Pooled is empty the Direct URL serves the pooled
+// role too, and a Pooled URL alone never serves the direct role, which fails with a *ConfigError.
+// Connect returns the pool of one role, sized by that role's PoolConfig, and Config.ConnConfig
+// returns the connection configuration the role's pool dials with.
+//
+// # Scale to zero
+//
+// The floor MinConns is 0 unless set, and 0 is valid: the pool dials only when a connection is
+// acquired, and it closes a connection above the floor once it has idled for MaxConnIdleTime, one
+// minute unless set. An idle pool then holds no connection and a scale-to-zero database can
+// sleep. A floor above 0 makes the pool dial in the background to reach it, which keeps the
+// database awake.
+//
+// A readiness probe that pings runs a query and so keeps a scale-to-zero compute awake for as long
+// as it runs. Probe rarely, or report readiness from pool.Stat(), which reads the pool's own
+// counters and touches no connection.
+//
+// # Readiness
+//
+// A service that registers a readiness check uses (*pgxpool.Pool).Ping, which acquires a
+// connection and pings the server. Connect dials nothing at a floor of 0, so a pool for an
+// unreachable database is returned without error; Ping is where that surfaces.
+//
+// # Transactions
+//
+// InTx runs a function in a transaction on a pool or a connection. It commits when the function
+// returns nil and rolls back when it returns an error or panics. It retries nothing and uses no
+// savepoints.
+//
+// # sqlc and ORMs
+//
+// pgx's own interfaces are the ones sqlc generates for with its pgx/v5 driver, which takes the
+// pool directly. A library built on database/sql attaches through stdlib.OpenDBFromPool from
+// github.com/jackc/pgx/v5/stdlib, which wraps the pool in a *sql.DB that borrows its connections.
+// The pool stays the caller's: closing the *sql.DB does not close it.
 package postgres
