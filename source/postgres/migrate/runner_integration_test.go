@@ -419,8 +419,8 @@ func TestMigrationStartsWithTheDefaultSessionSettings(t *testing.T) {
 
 	quotedOwner := pgx.Identifier{owner}.Sanitize()
 
-	// The role is a member of the connecting role, which owns the ledger, so a Migration that
-	// becomes the role as session user sets the role back to the owner and is recorded.
+	// The role is a member of the connecting role, so a Migration can become the role as session
+	// user and then set the role to the connecting role, leaving both to be reset.
 	if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedRole+" NOLOGIN; GRANT "+quotedOwner+" TO "+quotedRole); err != nil {
 		t.Fatalf("create role: %v", err)
 	}
@@ -575,11 +575,10 @@ func TestMigrationStartsAsTheStartupRole(t *testing.T) {
 }
 
 // A Migration that leaves a role not owning the ledger, here the login role after SET ROLE NONE
-// from the startup role that owns it, fails with a *MigrationError naming the owner and is not
-// recorded, so a trigger on the ledger never fires as that role. In a transaction its effects roll
-// back with it. It is not parallel: its grants on the database conflict with those of
-// TestMigrationStartsAsTheStartupRole run concurrently.
-func TestMigrationLeavingARoleThatDoesNotOwnTheLedgerIsRefused(t *testing.T) {
+// from the startup role that owns it, is still recorded, in or out of a transaction: its ledger
+// entry is written as the role the session opened with. It is not parallel: its grants on the
+// database conflict with those of TestMigrationStartsAsTheStartupRole run concurrently.
+func TestMigrationLeavingAnotherRoleIsStillRecorded(t *testing.T) {
 	tests := []struct {
 		name  string
 		leave string
@@ -591,12 +590,86 @@ func TestMigrationLeavingARoleThatDoesNotOwnTheLedgerIsRefused(t *testing.T) {
 	for _, tt := range tests {
 		// The subtests run one at a time: concurrent grants on the database conflict.
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, schema, conn, role := startupRole(t, roleParameter)
+			cfg, schema, conn, _ := startupRole(t, roleParameter)
 			ctx := t.Context()
 
 			applied, err := runner(t, cfg, schema, files(schema, map[string]string{
 				"001_a.sql":     "CREATE TABLE {s}.a (id int);",
 				"002_leave.sql": tt.leave,
+			})).Migrate(ctx)
+			if err != nil {
+				t.Fatalf("Migrate: %v", err)
+			}
+
+			if got := versions(applied); !slices.Equal(got, []int64{1, 2}) {
+				t.Fatalf("applied %v, want [1 2]", got)
+			}
+
+			if got := ledgerVersions(t, conn, schema); !slices.Equal(got, []int64{1, 2}) {
+				t.Fatalf("ledger holds %v, want [1 2]", got)
+			}
+
+			if tt.name == "transaction" {
+				if got := relations(t, conn, schema, "b"); !got["b"] {
+					t.Fatal("table b does not exist")
+				}
+			}
+		})
+	}
+}
+
+// A Migration that gives the ledger or its schema to another role is refused when it is recorded,
+// with a *MigrationError naming the new owner, so that role's trigger on the ledger never fires
+// for the entry. In a transaction its effects roll back with it.
+func TestMigrationGivingAwayTheLedgerIsRefused(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		transaction bool
+		give        string
+	}{
+		{name: "ledger in a transaction", transaction: true, give: "ALTER TABLE {s}." + ledgerTable + " OWNER TO {o};"},
+		{name: "schema in a transaction", transaction: true, give: "ALTER SCHEMA {s} OWNER TO {o};"},
+		{name: "ledger without a transaction", give: "ALTER TABLE {s}." + ledgerTable + " OWNER TO {o};"},
+		{name: "schema without a transaction", give: "ALTER SCHEMA {s} OWNER TO {o};"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, schema := database(t)
+			ctx := t.Context()
+			conn := dial(ctx, t, cfg)
+			other := schema + "_other"
+			quotedOther := pgx.Identifier{other}.Sanitize()
+
+			if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedOther+" NOLOGIN"); err != nil {
+				t.Fatalf("create role: %v", err)
+			}
+
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+
+				drop := "DROP SCHEMA IF EXISTS " + pgx.Identifier{schema}.Sanitize() + " CASCADE; " +
+					"DROP OWNED BY " + quotedOther + "; DROP ROLE " + quotedOther
+				if _, err := dial(ctx, t, cfg).Exec(ctx, drop); err != nil {
+					t.Errorf("drop role: %v", err)
+				}
+			})
+
+			give := strings.ReplaceAll(tt.give, "{o}", quotedOther)
+			if tt.transaction {
+				give = "CREATE TABLE {s}.b (id int);\n" + give
+			} else {
+				give = "-- migrate:no-transaction\n" + give
+			}
+
+			applied, err := runner(t, cfg, schema, files(schema, map[string]string{
+				"001_a.sql":    "CREATE TABLE {s}.a (id int);",
+				"002_give.sql": give,
 			})).Migrate(ctx)
 
 			var me *MigrationError
@@ -604,8 +677,8 @@ func TestMigrationLeavingARoleThatDoesNotOwnTheLedgerIsRefused(t *testing.T) {
 				t.Fatalf("Migrate: got %v, want a *MigrationError for 2", err)
 			}
 
-			if !strings.Contains(err.Error(), "owner") || !strings.Contains(err.Error(), role) {
-				t.Fatalf("Migrate: %q does not name the owner %s", err, role)
+			if !strings.Contains(err.Error(), "owner") || !strings.Contains(err.Error(), other) {
+				t.Fatalf("Migrate: %q does not name the owner %s", err, other)
 			}
 
 			if got := versions(applied); !slices.Equal(got, []int64{1}) {

@@ -350,7 +350,8 @@ func lockKey(schema string) int64 {
 }
 
 // resetSession returns conn's session settings to those it opened with, so a SET in one Migration
-// does not reach the next. RESET ALL leaves the role and the session authorization as they are.
+// reaches neither its ledger entry nor the next Migration. Both statements are allowed inside a
+// transaction block, where the reset lasts past the commit. RESET ALL leaves the role and the session authorization as they are.
 // SET SESSION AUTHORIZATION DEFAULT restores the session user to the login role and, as Postgres
 // resets role together with session_authorization, the role to the one the session opened with:
 // none, or a role set at startup through the role parameter, options, or ALTER ROLE or DATABASE
@@ -364,10 +365,16 @@ func resetSession(ctx context.Context, conn *pgx.Conn) error {
 }
 
 // apply runs m on conn and records it in the ledger: in one transaction, or, for a no-transaction
-// Migration, the record after the Migration succeeds.
+// Migration, the record after the Migration succeeds. The session is reset between m and its
+// record, so the ledger entry is written as the role the session opened with, whatever role m
+// left; a SET SESSION AUTHORIZATION or SET ROLE in m does not decide who inserts into the ledger.
 func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 	if m.NoTransaction {
 		if _, err := conn.PgConn().Exec(ctx, m.SQL).ReadAll(); err != nil {
+			return err
+		}
+
+		if err := resetSession(ctx, conn); err != nil {
 			return err
 		}
 
@@ -376,6 +383,10 @@ func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 
 	return postgres.InTx(ctx, conn, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Conn().PgConn().Exec(ctx, m.SQL).ReadAll(); err != nil {
+			return err
+		}
+
+		if err := resetSession(ctx, tx.Conn()); err != nil {
 			return err
 		}
 

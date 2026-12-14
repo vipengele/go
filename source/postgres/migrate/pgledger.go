@@ -70,9 +70,9 @@ SELECT o.roleid::regrole::text,
 		AND (SELECT datdba FROM pg_database WHERE datname = current_database()) = (SELECT roleid FROM runner))
 FROM owner o`
 
-// verifyOwner refuses a schema or ledger table not owned by the current role, which is the
-// connecting role when the run starts and, when a Migration is recorded, whatever role the
-// Migration's SET ROLE or SET SESSION AUTHORIZATION left. IF NOT EXISTS accepts objects created
+// verifyOwner refuses a schema or ledger table not owned by the current role, which is the role
+// the session opened with, both when the run starts and, once the session is reset, when a
+// Migration is recorded. IF NOT EXISTS accepts objects created
 // ahead of time by anyone, and their owner can rewrite the ledger's rows and plant a trigger, rule
 // or default on it that every ledger INSERT runs as the role doing the INSERT. Membership of the
 // owner is not enough: every other member of a shared owner role can SET ROLE to it and plant the
@@ -147,8 +147,9 @@ func (l pgLedger) applied(ctx context.Context) ([]Record, error) {
 	return records, nil
 }
 
-// record enters m in the ledger. It checks the ledger's owner again first, on the same querier,
-// since the INSERT runs as the role m left, which may not be the role checked when the run started.
+// record enters m in the ledger, as the current role, which the caller has reset to the role the
+// session opened with. It checks the ledger's owner again first, on the same querier, since m may
+// have given the ledger or its schema to another role, whose trigger the INSERT would then fire.
 func (l pgLedger) record(ctx context.Context, m Migration) error {
 	if err := l.verifyOwner(ctx); err != nil {
 		return err
