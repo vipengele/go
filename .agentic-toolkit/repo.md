@@ -100,6 +100,14 @@ go mod tidy           # CI fails when this changes go.mod or go.sum
   podman. It fails unless the log shows `--- PASS: TestSupervisor`, since a skipped test exits 0, and
   an `always()` step removes the containers labelled `servicetest`. It gates merges through the test
   stage.
+- `ci-test.yml`'s `test-postgres` job runs when `changed-projects` selects `postgres`: it starts
+  Postgres and PgBouncer (transaction mode, `max_prepared_statements = 0`,
+  `source/postgres/testdata/pgbouncer/pgbouncer.ini`) with docker on `ubuntu-latest`, both pinned by
+  digest, and runs `go test -race -shuffle=on -v ./...` in `source/postgres` with
+  `POSTGRES_TEST_DIRECT_URL` and `POSTGRES_TEST_POOLED_URL` set. It fails when the log shows any
+  `--- SKIP` or no `--- PASS`, and an `always()` step removes the containers and network labelled
+  `pgtest`. `source/postgres/testdata/compose.yaml` is the local recipe for the same containers, at
+  the same digests. It gates merges through the test stage.
 - `release-selftest.yml` is the offline self-test of the release scripts and workflows, including
   `verify-sibling-deps/verify.sh`, and actionlint over `release.yml`, `auto-release.yml`, itself and `ci-test.yml`. `ci-test.yml`'s
   `release-selftest` job calls it on every run of the test stage, so it gates `ci-gate` through that

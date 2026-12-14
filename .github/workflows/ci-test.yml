@@ -21,6 +21,10 @@
 # When daemon is affected, test-supervisor also runs its servicetest suite with
 # SERVICETEST=1, which boots podman containers with systemd as PID 1.
 #
+# When postgres is affected, test-postgres starts Postgres and PgBouncer in
+# transaction mode with docker and runs the postgres suite against them, through
+# the two URLs its database tests are gated on. It fails when any test skips.
+#
 # release-selftest runs the offline self-test of the release scripts and
 # workflows (release-selftest.yml) on every run of this stage, whichever
 # projects are affected.
@@ -185,3 +189,82 @@ jobs:
           set -uo pipefail
           # shellcheck disable=SC2086 # the command line is split on purpose
           $SERVICETEST_PODMAN ps -aq --filter label=servicetest | xargs -r $SERVICETEST_PODMAN rm -f
+
+  test-postgres:
+    name: test-postgres
+    needs: detect
+    # contains() on an array matches whole elements, so only the postgres
+    # project selects this job.
+    if: contains(fromJSON(needs.detect.outputs.projects), 'postgres')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: source/postgres
+    # The same digests as source/postgres/testdata/compose.yaml, the local
+    # recipe for these containers; a digest changes in both files together, by
+    # hand. PgBouncer has no official image: edoburu/pgbouncer v1.26.1-p0 is
+    # PgBouncer 1.26.1.
+    env:
+      POSTGRES_IMAGE: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+      PGBOUNCER_IMAGE: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+      POSTGRES_TEST_DIRECT_URL: postgres://pgtest:pgtest@127.0.0.1:15432/pgtest?sslmode=disable
+      POSTGRES_TEST_POOLED_URL: postgres://pgtest:pgtest@127.0.0.1:16432/pgtest?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: source/postgres/go.mod
+          cache-dependency-path: source/postgres/go.sum
+      # Postgres, and PgBouncer in transaction mode in front of it configured by
+      # testdata/pgbouncer/pgbouncer.ini, which reaches it as the host
+      # "postgres" on their own network.
+      - name: start postgres and pgbouncer
+        run: |
+          set -euo pipefail
+          docker network create --label pgtest pgtest
+          docker run -d --name pgtest-postgres --label pgtest \
+            --network pgtest --network-alias postgres \
+            -e POSTGRES_USER=pgtest -e POSTGRES_PASSWORD=pgtest -e POSTGRES_DB=pgtest \
+            -p 127.0.0.1:15432:5432 "$POSTGRES_IMAGE"
+          docker run -d --name pgtest-pgbouncer --label pgtest \
+            --network pgtest \
+            -v "$PWD/testdata/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro" \
+            -p 127.0.0.1:16432:6432 "$PGBOUNCER_IMAGE"
+          # Both images ship pg_isready. The pooled check passes only once
+          # PgBouncer answers for the pgtest database.
+          for _ in $(seq 60); do
+            if docker exec pgtest-postgres pg_isready -h 127.0.0.1 -U pgtest -d pgtest \
+              && docker exec pgtest-pgbouncer pg_isready -h 127.0.0.1 -p 6432 -U pgtest -d pgtest; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs pgtest-postgres
+          docker logs pgtest-pgbouncer
+          echo "::error::postgres and pgbouncer did not become ready"
+          exit 1
+      # go test exits 0 when a test is skipped or nothing matched, so the log
+      # has to show a pass and no skip: a test that skips here has lost the
+      # database it is gated on.
+      - name: test postgres
+        run: |
+          set -euo pipefail
+          go test -race -shuffle=on -v ./... 2>&1 | tee postgres.log
+          if grep -q -- '--- SKIP' postgres.log; then
+            grep -- '--- SKIP' postgres.log
+            echo "::error::a postgres test skipped"
+            exit 1
+          fi
+          if ! grep -q -- '--- PASS' postgres.log; then
+            echo "::error::no postgres test passed"
+            exit 1
+          fi
+      - name: remove postgres containers
+        if: always()
+        run: |
+          set -uo pipefail
+          docker ps -aq --filter label=pgtest | xargs -r docker rm -f
+          docker network ls -q --filter label=pgtest | xargs -r docker network rm
