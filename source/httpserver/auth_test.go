@@ -1,7 +1,12 @@
 package httpserver_test
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
+	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -461,5 +466,267 @@ func TestSessionReplacedFactoryAddsNothing(t *testing.T) {
 				t.Errorf("status = %d %q, want %d", rec.Code, rec.Body, tt.status)
 			}
 		})
+	}
+}
+
+// responding is an authenticator that rejects every request with the challenge "Bearer" and
+// answers it with respond.
+type responding func(w http.ResponseWriter, r *http.Request, err error) bool
+
+func (responding) Authenticate(*http.Request) error { return errors.New("no credentials") }
+
+func (responding) Challenge() string { return "Bearer" }
+
+func (f responding) RespondUnauthenticated(w http.ResponseWriter, r *http.Request, err error) bool {
+	return f(w, r, err)
+}
+
+// serveResponding builds a server rejecting every request through a, logging at Debug level, with
+// an error handler that answers every rejection with the body "chain", and serves it one GET of /x
+// carrying the request ID "req-1". It returns the response and the log.
+func serveResponding(t *testing.T, a httpserver.Authenticator) (*httptest.ResponseRecorder, string) {
+	t.Helper()
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	chain := testHandler{handle: func(_ *http.Request, _ *httpserver.Rejection, resp *httpserver.Response) {
+		resp.Body("text/plain", []byte("chain"))
+	}}
+	srv, err := httpserver.New(okHandler()).Logger(logger).Authenticator(httpserver.Static(a)).ErrorHandler(chain).Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	r.Host = "127.0.0.1"
+	r.Header.Set("X-Request-Id", "req-1")
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, r)
+	return rec, logs.String()
+}
+
+// assertRejected fails unless rec is the 401 the error handler chain answered, with the challenge.
+func assertRejected(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusUnauthorized || rec.Body.String() != "chain" {
+		t.Errorf("got %d %q, want the 401 from the chain", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
+		t.Errorf("WWW-Authenticate = %q, want Bearer", got)
+	}
+}
+
+func TestUnauthenticatedResponderTrueAnswersTheRequest(t *testing.T) {
+	var gotErr error
+	var gotHeader http.Header
+	rec, logs := serveResponding(t, responding(func(w http.ResponseWriter, _ *http.Request, err error) bool {
+		gotErr = err
+		gotHeader = w.Header().Clone()
+		w.Header().Set("Location", "/login")
+		w.WriteHeader(http.StatusSeeOther)
+		return true
+	}))
+
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" || rec.Body.Len() != 0 {
+		t.Errorf("got %d %q %q, want the responder's 303 alone", rec.Code, rec.Header().Get("Location"), rec.Body)
+	}
+	if got := gotHeader.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control seen by the responder = %q, want no-store", got)
+	}
+	if _, ok := gotHeader["Www-Authenticate"]; ok {
+		t.Errorf("responder saw WWW-Authenticate %q, want none", gotHeader.Values("WWW-Authenticate"))
+	}
+	if _, ok := rec.Header()["Www-Authenticate"]; ok {
+		t.Errorf("WWW-Authenticate = %q, want none", rec.Header().Values("WWW-Authenticate"))
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	if gotErr == nil || gotErr.Error() != "no credentials" {
+		t.Errorf("err = %v, want the error of Authenticate", gotErr)
+	}
+	for _, want := range []string{"level=DEBUG", "request_id=req-1", `error="no credentials"`} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("log %q lacks %q", logs, want)
+		}
+	}
+}
+
+func TestRequireAuthSetsNoStoreBeforeTheResponder(t *testing.T) {
+	a := responding(func(w http.ResponseWriter, _ *http.Request, _ error) bool {
+		w.WriteHeader(http.StatusSeeOther)
+		return true
+	})
+	h := httpserver.RequireAuth(a)(http.NotFoundHandler())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
+
+	// Result snapshots the headers at WriteHeader, which is what a client receives.
+	if got := rec.Result().Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control sent = %q, want no-store", got)
+	}
+}
+
+func TestUnauthenticatedResponderFalseRaisesThe401(t *testing.T) {
+	tests := map[string]httpserver.Authenticator{
+		"returns false":   responding(func(http.ResponseWriter, *http.Request, error) bool { return false }),
+		"not implemented": challenging("Bearer"),
+	}
+	for name, a := range tests {
+		t.Run(name, func(t *testing.T) {
+			rec, logs := serveResponding(t, a)
+
+			assertRejected(t, rec)
+			for _, want := range []string{"level=DEBUG", "request_id=req-1", `error="no credentials"`} {
+				if !strings.Contains(logs, want) {
+					t.Errorf("log %q lacks %q", logs, want)
+				}
+			}
+		})
+	}
+}
+
+func TestUnauthenticatedResponderHeadersSetBeforeFalseAreRemoved(t *testing.T) {
+	rec, _ := serveResponding(t, responding(func(w http.ResponseWriter, _ *http.Request, _ error) bool {
+		w.Header().Set("Location", "/login")
+		w.Header().Set("Set-Cookie", "next=/x")
+		w.Header().Del("X-Content-Type-Options")
+		return false
+	}))
+
+	assertRejected(t, rec)
+	for _, k := range []string{"Location", "Set-Cookie"} {
+		if v, ok := rec.Header()[k]; ok {
+			t.Errorf("%s = %q, want none on the 401", k, v)
+		}
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+}
+
+func TestUnauthenticatedResponderFalseAfterAWriteIsLoggedAndKept(t *testing.T) {
+	rec, logs := serveResponding(t, responding(func(w http.ResponseWriter, _ *http.Request, _ error) bool {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("partial"))
+		return false
+	}))
+
+	if rec.Code != http.StatusForbidden || rec.Body.String() != "partial" {
+		t.Errorf("got %d %q, want the responder's 403 partial", rec.Code, rec.Body)
+	}
+	if !strings.Contains(logs, "level=ERROR") || !strings.Contains(logs, "returned false after the response began") {
+		t.Errorf("log %q lacks the error line", logs)
+	}
+}
+
+func TestUnauthenticatedResponderPanicReachesRecover(t *testing.T) {
+	tests := map[string]struct {
+		start func(http.ResponseWriter)
+		abort bool
+	}{
+		"before a write": {start: func(w http.ResponseWriter) { w.Header().Set("Location", "/login") }},
+		"after a write":  {start: func(w http.ResponseWriter) { _, _ = w.Write([]byte("partial")) }, abort: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			a := responding(func(w http.ResponseWriter, _ *http.Request, _ error) bool {
+				tt.start(w)
+				panic("boom")
+			})
+			h := httpserver.Recover(slog.New(slog.DiscardHandler))(httpserver.RequireAuth(a)(okHandler()))
+			rec := httptest.NewRecorder()
+
+			got := recoverServe(h, rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+
+			if tt.abort {
+				if got != http.ErrAbortHandler {
+					t.Errorf("panic = %v, want http.ErrAbortHandler", got)
+				}
+				if strings.Contains(rec.Body.String(), "internal_error") {
+					t.Errorf("body %q carries an envelope after the response started", rec.Body)
+				}
+				return
+			}
+			if got != nil {
+				t.Fatalf("panic = %v, want none", got)
+			}
+			assertEnvelope(t, rec, http.StatusInternalServerError, "internal_error")
+			if v := rec.Header().Get("Location"); v != "" {
+				t.Errorf("Location = %q, want the responder's headers dropped", v)
+			}
+		})
+	}
+}
+
+func TestUnauthenticatedResponderWriterExposesTheUnderlyingWriter(t *testing.T) {
+	var unwrapped http.ResponseWriter
+	h := httpserver.RequireAuth(responding(func(w http.ResponseWriter, _ *http.Request, _ error) bool {
+		if u, ok := w.(interface{ Unwrap() http.ResponseWriter }); ok {
+			unwrapped = u.Unwrap()
+		}
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("Flush() = %v, want nil", err)
+		}
+		return true
+	}))(okHandler())
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+
+	if unwrapped != http.ResponseWriter(rec) {
+		t.Errorf("Unwrap() = %v, want the underlying recorder", unwrapped)
+	}
+	if !rec.Flushed {
+		t.Error("the flush did not reach the underlying recorder")
+	}
+}
+
+func TestUnauthenticatedResponderCanHijack(t *testing.T) {
+	const raw = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+	srv := httptest.NewServer(httpserver.RequireAuth(responding(func(w http.ResponseWriter, _ *http.Request, _ error) bool {
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("Hijack() = %v, want nil", err)
+			return false
+		}
+		_, _ = rw.WriteString(raw)
+		_ = rw.Flush()
+		_ = conn.Close()
+		return true
+	}))(okHandler()))
+	t.Cleanup(srv.Close)
+
+	var d net.Dialer
+	conn, err := d.DialContext(t.Context(), "tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_, _ = io.WriteString(conn, "GET /x HTTP/1.1\r\nHost: localhost\r\n\r\n")
+	got, _ := io.ReadAll(bufio.NewReader(conn))
+
+	if string(got) != raw {
+		t.Errorf("connection carried %q, want only the hijacked response", got)
+	}
+}
+
+func TestUnauthenticatedResponderHiddenByAnEmbeddingWrapperFallsBackTo401(t *testing.T) {
+	called := false
+	inner := responding(func(http.ResponseWriter, *http.Request, error) bool {
+		called = true
+		return true
+	})
+	wrapped := struct{ httpserver.Authenticator }{inner}
+
+	rec, _ := serveResponding(t, wrapped)
+
+	assertRejected(t, rec)
+	if called {
+		t.Error("RespondUnauthenticated was called through a wrapper that does not forward it")
+	}
+}
+
+func TestBearerTokenIsNotAnUnauthenticatedResponder(t *testing.T) {
+	if _, ok := httpserver.BearerToken(func() string { return secret }).(httpserver.UnauthenticatedResponder); ok {
+		t.Error("BearerToken implements UnauthenticatedResponder")
 	}
 }

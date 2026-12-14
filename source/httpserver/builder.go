@@ -213,7 +213,9 @@ func (b *Builder) AllowedOrigins(origins ...string) *Builder {
 }
 
 // Authenticator has the server answer 401 to every request the authenticator rejects, except on
-// the paths UnauthenticatedPaths lists. fn is the factory of the authenticator: Build calls it
+// the paths UnauthenticatedPaths lists and except where the authenticator implements
+// UnauthenticatedResponder and answers the request itself, which raises no Rejection and sends no
+// WWW-Authenticate header unless the responder sets one. fn is the factory of the authenticator: Build calls it
 // once per server, after every check of the Builder passes, with a Binding through which the
 // authenticator configures that server; Static wraps an authenticator that needs nothing from it.
 // The Binding is sealed right after fn returns, so fn must wait for every goroutine that registers

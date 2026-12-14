@@ -57,6 +57,15 @@
 // the challenge. The error handler chain decides how it looks, so an authenticator whose factory
 // registers a handler can answer a browser with a redirect. Authenticate runs before the body limit applies, so an authenticator that
 // reads the body must bound the read itself, for example with http.MaxBytesReader.
+//
+// An authenticator that also implements UnauthenticatedResponder answers a refused request
+// itself: RequireAuth first calls RespondUnauthenticated with the error, and the response it writes
+// is the answer when it returns true. It returns false, having written nothing and set no header,
+// to leave the request to the 401 above. RequireAuth finds the method by a type assertion on the
+// Authenticator, so a wrapper that embeds the Authenticator interface hides it and must forward
+// RespondUnauthenticated itself. A responder that writes a 401 sets WWW-Authenticate itself. Such an authenticator needs no factory: Static suffices.
+// BearerToken does not implement it.
+//
 // The paths of Builder.UnauthenticatedPaths skip authentication, which is how a service exposes probes
 // such as /livez. Only a request whose path is canonical can match one: its URL has no RawPath, so
 // no escape such as "%2F" hides a slash, and its path is already rooted and clean. Such a path is
