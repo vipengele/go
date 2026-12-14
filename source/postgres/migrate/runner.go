@@ -127,10 +127,14 @@ func (r *Runner) Migrate(ctx context.Context) ([]Migration, error) {
 		return nil, err
 	}
 
-	l := pgLedger{q: conn, schema: r.schema}
-	if err := l.create(ctx); err != nil {
+	err = postgres.InTx(ctx, conn, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		return pgLedger{q: tx, schema: r.schema}.create(ctx)
+	})
+	if err != nil {
 		return nil, err
 	}
+
+	l := pgLedger{q: conn, schema: r.schema}
 
 	applied, err := l.applied(ctx)
 	if err != nil {

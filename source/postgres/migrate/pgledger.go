@@ -39,7 +39,9 @@ func (l pgLedger) table() string {
 	return pgx.Identifier{l.schema, ledgerTable}.Sanitize()
 }
 
-// create creates the schema and the ledger's table when either is missing.
+// create creates the schema and the ledger's table when either is missing, and then refuses them as
+// verifyOwner does. Run in one transaction, a refusal rolls back what it created: a table created in
+// a schema another role owns does not stay behind.
 func (l pgLedger) create(ctx context.Context) error {
 	if _, err := l.q.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+l.quotedSchema()); err != nil {
 		return fmt.Errorf("migrate: create schema %s: %w", l.schema, err)
@@ -86,7 +88,9 @@ FROM owner o`
 // is refused the same way. A ledger meant to belong to a group role is used by connecting as that
 // role, set through the startup option role. The one owner accepted besides the current role is
 // pg_database_owner when the current role owns the database, since that role has no member but the
-// database's owner.
+// database's owner. A ledger carrying any trigger but the internal ones of its constraints is
+// refused as well: the owner can grant TRIGGER on it to another role, whose trigger every ledger
+// INSERT would run as the role doing the INSERT, and the ledger needs none of its own.
 func (l pgLedger) verifyOwner(ctx context.Context) error {
 	checks := []struct {
 		object string
@@ -119,6 +123,18 @@ func (l pgLedger) verifyOwner(ctx context.Context) error {
 			return fmt.Errorf("migrate: the owner of %s is role %s, which is not the current role",
 				c.object, owner)
 		}
+	}
+
+	var triggered bool
+
+	err := l.q.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger "+
+		"WHERE tgrelid = pg_catalog.to_regclass($1)::pg_catalog.oid AND NOT tgisinternal)", l.table()).Scan(&triggered)
+	if err != nil {
+		return fmt.Errorf("migrate: look up the triggers on the ledger table %s in schema %s: %w", ledgerTable, l.schema, err)
+	}
+
+	if triggered {
+		return fmt.Errorf("migrate: the ledger table %s in schema %s has a trigger", ledgerTable, l.schema)
 	}
 
 	return nil

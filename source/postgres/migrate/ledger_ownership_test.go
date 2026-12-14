@@ -289,3 +289,129 @@ RESET ROLE;`, "{s}", quotedSchema)
 		t.Fatalf("Status: %v, want an error naming the ledger's owner", err)
 	}
 }
+
+// A schema owned by another role, on which the runner's role may create objects, is refused with
+// nothing left in it: the ledger is created and its owner checked in one transaction.
+func TestMigrateCreatesNoLedgerInASchemaOwnedByAnotherRole(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+	other := schema + "_other"
+	quotedOther := pgx.Identifier{other}.Sanitize()
+	quotedSchema := pgx.Identifier{schema}.Sanitize()
+
+	if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedOther+" NOLOGIN"); err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		drop := "DROP SCHEMA IF EXISTS " + quotedSchema + " CASCADE; " +
+			"DROP OWNED BY " + quotedOther + "; DROP ROLE " + quotedOther
+		if _, err := dial(ctx, t, cfg).Exec(ctx, drop); err != nil {
+			t.Errorf("drop role: %v", err)
+		}
+	})
+
+	setup := "CREATE SCHEMA " + quotedSchema + " AUTHORIZATION " + quotedOther + "; " +
+		"GRANT USAGE, CREATE ON SCHEMA " + quotedSchema + " TO current_user"
+	if _, err := conn.Exec(ctx, setup); err != nil {
+		t.Fatalf("set up the other role's schema: %v", err)
+	}
+
+	r := runner(t, cfg, schema, files(schema, map[string]string{
+		"001_a.sql": "CREATE TABLE {s}.a (id int);",
+	}))
+
+	_, err := r.Migrate(ctx)
+	if err == nil || !strings.Contains(err.Error(), "owner of schema") || !strings.Contains(err.Error(), other) {
+		t.Fatalf("Migrate: got %v, want an error naming the schema's owner", err)
+	}
+
+	if got := relations(t, conn, schema, ledgerTable, "a"); got[ledgerTable] || got["a"] {
+		t.Fatalf("tables %v, want neither the ledger nor a", got)
+	}
+}
+
+// A trigger on the ledger, installed by a role the ledger's owner granted TRIGGER, is refused
+// before the next Migration is applied or recorded, so it never runs as the migrating role.
+func TestMigrateRefusesALedgerCarryingATrigger(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+	other := schema + "_other"
+	quotedOther := pgx.Identifier{other}.Sanitize()
+	quotedSchema := pgx.Identifier{schema}.Sanitize()
+
+	first := map[string]string{"001_a.sql": "CREATE TABLE {s}.a (id int);"}
+	if _, err := runner(t, cfg, schema, files(schema, first)).Migrate(ctx); err != nil {
+		t.Fatalf("first Migrate: %v", err)
+	}
+
+	if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedOther+" NOLOGIN"); err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		drop := "DROP SCHEMA IF EXISTS " + quotedSchema + " CASCADE; " +
+			"DROP OWNED BY " + quotedOther + "; DROP ROLE " + quotedOther
+		if _, err := dial(ctx, t, cfg).Exec(ctx, drop); err != nil {
+			t.Errorf("drop role: %v", err)
+		}
+	})
+
+	setup := strings.ReplaceAll(`CREATE TABLE {s}.inserted_by (role text NOT NULL);
+GRANT USAGE, CREATE ON SCHEMA {s} TO `+quotedOther+`;
+GRANT INSERT ON {s}.inserted_by TO `+quotedOther+`;
+GRANT TRIGGER ON {s}.`+ledgerTable+` TO `+quotedOther+`;
+SET ROLE `+quotedOther+`;
+CREATE FUNCTION {s}.record_inserter() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	INSERT INTO {s}.inserted_by VALUES (current_user);
+	RETURN NEW;
+END
+$$;
+CREATE TRIGGER record_inserter BEFORE INSERT ON {s}.`+ledgerTable+`
+	FOR EACH ROW EXECUTE FUNCTION {s}.record_inserter();
+RESET ROLE;`, "{s}", quotedSchema)
+
+	if _, err := conn.Exec(ctx, setup); err != nil {
+		t.Fatalf("set up the other role's trigger: %v", err)
+	}
+
+	later := map[string]string{
+		"001_a.sql": first["001_a.sql"],
+		"002_b.sql": "CREATE TABLE {s}.b (id int);",
+	}
+
+	applied, err := runner(t, cfg, schema, files(schema, later)).Migrate(ctx)
+	if err == nil || !strings.Contains(err.Error(), "has a trigger") || !strings.Contains(err.Error(), ledgerTable) {
+		t.Fatalf("Migrate: got %v, want an error naming the ledger's trigger", err)
+	}
+
+	if len(applied) != 0 {
+		t.Fatalf("applied %v, want none", versions(applied))
+	}
+
+	if relations(t, conn, schema, "b")["b"] {
+		t.Error("Migrate applied 2_b before refusing the ledger")
+	}
+
+	var inserted int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{schema, "inserted_by"}.Sanitize()).Scan(&inserted); err != nil {
+		t.Fatalf("read inserted_by: %v", err)
+	}
+
+	if inserted != 0 {
+		t.Errorf("the other role's trigger ran %d times", inserted)
+	}
+}
