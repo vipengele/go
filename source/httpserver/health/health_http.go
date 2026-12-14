@@ -1,4 +1,4 @@
-package daemon
+package health
 
 import (
 	"bytes"
@@ -38,10 +38,10 @@ func (h *Health) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	var route func(Snapshot) (int, string)
-	var only Kind
+	var only []Kind
 	switch r.URL.Path {
 	case "/livez":
-		only = Liveness
+		only = []Kind{Liveness}
 		route = func(s Snapshot) (int, string) { return probeCode(s.Live), string(s.Status) + "\n" }
 	case "/readyz":
 		route = func(s Snapshot) (int, string) { return probeCode(s.Ready), string(s.Status) + "\n" }
@@ -59,7 +59,7 @@ func (h *Health) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	// A probe's snapshot never calls the UpdateReporter; only /status, whose route is nil, does.
 	var snap Snapshot
 	if route != nil {
-		snap = h.snapshot(r.Context(), only)
+		snap = h.SnapshotOf(r.Context(), only...)
 	} else {
 		snap = h.Snapshot(r.Context())
 	}

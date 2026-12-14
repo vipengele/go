@@ -1,4 +1,4 @@
-package daemon
+package health
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/commons/envelope"
 )
 
@@ -20,7 +21,7 @@ import (
 // likewise.
 func healthFor(t *testing.T, liveErr, readyErr string) *Health {
 	t.Helper()
-	h := NewHealth(WithHealthClock(&manualClock{now: time.Date(2026, 11, 4, 3, 22, 0, 0, time.UTC)}))
+	h := New(WithClock(clocktest.New(time.Date(2026, 11, 4, 3, 22, 0, 0, time.UTC))))
 	live, ready := Check(pass), Check(pass)
 	if liveErr != "" {
 		live = failWith(liveErr)
@@ -93,7 +94,7 @@ func TestHandlerLivezRunsOnlyLivenessChecks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var live, both, ready atomic.Int32
-			h := NewHealth()
+			h := New()
 			liveCheck := Check(pass)
 			if tt.liveErr != "" {
 				liveCheck = failWith(tt.liveErr)
@@ -196,7 +197,7 @@ func TestHandlerStatusBodyIsEnvelope(t *testing.T) {
 }
 
 func TestHandlerStatusSchemaIsFirstKey(t *testing.T) {
-	rec := serve(NewHealth(), http.MethodGet, "/status")
+	rec := serve(New(), http.MethodGet, "/status")
 	if got := rec.Body.String(); !strings.HasPrefix(got, "{\n  \"schema\": 1,\n  \"status\"") {
 		t.Errorf("body = %q", got)
 	}
@@ -257,7 +258,7 @@ func TestHandlerUnknownPath(t *testing.T) {
 }
 
 func TestHandlerUsesRequestContext(t *testing.T) {
-	h := NewHealth()
+	h := New()
 	var got context.Context
 	if err := h.Add("ctx", func(ctx context.Context) error { got = ctx; return nil }); err != nil {
 		t.Fatal(err)
@@ -272,7 +273,7 @@ func TestHandlerUsesRequestContext(t *testing.T) {
 }
 
 func TestHandlerStatusAnswers500WhenTheSnapshotDoesNotMarshal(t *testing.T) {
-	h := NewHealth()
+	h := New()
 	// Add rejects an unknown Kind, so the check is registered past it: a Kind outside Liveness and
 	// Readiness is the one value a Snapshot cannot be marshalled with.
 	h.checks["bad"] = registered{
@@ -296,7 +297,7 @@ func TestHandlerProbesNeverCallTheUpdateReporter(t *testing.T) {
 	for _, path := range []string{"/livez", "/readyz"} {
 		t.Run(path, func(t *testing.T) {
 			var calls atomic.Int32
-			h := NewHealth(WithUpdateReporter(func(context.Context) UpdateStatus {
+			h := New(WithUpdateReporter(func(context.Context) UpdateStatus {
 				calls.Add(1)
 				return UpdateStatus{State: UpdateIdle}
 			}))
@@ -316,8 +317,8 @@ func TestHandlerProbesNeverCallTheUpdateReporter(t *testing.T) {
 
 func TestHandlerStatusCarriesTheUpdate(t *testing.T) {
 	var calls atomic.Int32
-	h := NewHealth(
-		WithHealthClock(&manualClock{now: time.Date(2026, 11, 4, 3, 22, 0, 0, time.UTC)}),
+	h := New(
+		WithClock(clocktest.New(time.Date(2026, 11, 4, 3, 22, 0, 0, time.UTC))),
 		WithUpdateReporter(func(context.Context) UpdateStatus {
 			calls.Add(1)
 			return UpdateStatus{State: UpdateRolledBack, FromVersion: "v1.4.0", ToVersion: "v1.5.0", Reason: "unconfirmed"}
@@ -351,7 +352,7 @@ func TestHandlerStatusCarriesTheUpdate(t *testing.T) {
 }
 
 func TestHandlerStatusAnswersWhenTheUpdateReporterPanics(t *testing.T) {
-	h := NewHealth(WithUpdateReporter(func(context.Context) UpdateStatus { panic("kaboom") }))
+	h := New(WithUpdateReporter(func(context.Context) UpdateStatus { panic("kaboom") }))
 	mustAdd(t, h, "self", pass, Liveness)
 
 	rec := serve(h, http.MethodGet, "/status")

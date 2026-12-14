@@ -1,4 +1,4 @@
-package daemon
+package health
 
 import (
 	"cmp"
@@ -218,7 +218,7 @@ func (s *Snapshot) UnmarshalJSON(data []byte) error {
 	}
 	startedAt, err := time.Parse(time.RFC3339, w.StartedAt)
 	if err != nil {
-		return fmt.Errorf("daemon: snapshot started_at: %w", err)
+		return fmt.Errorf("health: snapshot started_at: %w", err)
 	}
 	*s = Snapshot{
 		Status:    w.Status,
@@ -336,11 +336,11 @@ func (u *UpdateStatus) UnmarshalJSON(data []byte) error {
 	}
 	startedAt, err := parseUpdateTime(w.StartedAt)
 	if err != nil {
-		return fmt.Errorf("daemon: update started_at: %w", err)
+		return fmt.Errorf("health: update started_at: %w", err)
 	}
 	updatedAt, err := parseUpdateTime(w.UpdatedAt)
 	if err != nil {
-		return fmt.Errorf("daemon: update updated_at: %w", err)
+		return fmt.Errorf("health: update updated_at: %w", err)
 	}
 	*u = UpdateStatus{
 		State:        w.Status.known(),
@@ -384,12 +384,12 @@ func parseUpdateTime(text string) (time.Time, error) {
 // UpdateUnknown without calling it.
 type UpdateReporter func(ctx context.Context) UpdateStatus
 
-// HealthOption configures a Health in NewHealth.
-type HealthOption func(*Health)
+// Option configures a Health in New.
+type Option func(*Health)
 
 // WithCheckTimeout sets how long each check may run before it fails with ErrCheckTimeout. The
 // default is two seconds. A timeout that is zero or negative leaves the default in place.
-func WithCheckTimeout(timeout time.Duration) HealthOption {
+func WithCheckTimeout(timeout time.Duration) Option {
 	return func(h *Health) {
 		if timeout > 0 {
 			h.timeout = timeout
@@ -397,10 +397,10 @@ func WithCheckTimeout(timeout time.Duration) HealthOption {
 	}
 }
 
-// WithHealthClock sets the clock behind StartedAt, Uptime, each check's Duration and the per-check
+// WithClock sets the clock behind StartedAt, Uptime, each check's Duration and the per-check
 // timeout. A test passes a clock.Clock it advances itself, so that a check times out without
 // waiting for it. A nil clock is clock.System(), which is also the clock without this option.
-func WithHealthClock(clk clock.Clock) HealthOption {
+func WithClock(clk clock.Clock) Option {
 	return func(h *Health) {
 		if clk == nil {
 			clk = clock.System()
@@ -412,14 +412,14 @@ func WithHealthClock(clk clock.Clock) HealthOption {
 // WithUpdateReporter sets the reporter whose UpdateStatus a Snapshot carries as Update. It is
 // called for Health.Snapshot and the /status route, never for /livez or /readyz, so a slow
 // reporter cannot delay a probe. A nil reporter leaves Update nil, as without this option.
-func WithUpdateReporter(reporter UpdateReporter) HealthOption {
+func WithUpdateReporter(reporter UpdateReporter) Option {
 	return func(h *Health) {
 		h.reporter = reporter
 	}
 }
 
 // Health is a registry of health checks that runs them all when asked for a Snapshot. Build one
-// with NewHealth. Add and Snapshot are safe to call from several goroutines at once.
+// with New. Add and Snapshot are safe to call from several goroutines at once.
 type Health struct {
 	timeout   time.Duration
 	startedAt time.Time
@@ -444,13 +444,18 @@ type registered struct {
 	state *checkState
 }
 
-// namedCheck is one check to add, as Add receives it, or to run, as Snapshot takes it. state is
-// nil until the check is registered.
-type namedCheck struct {
-	name  string
-	check Check
-	kinds []Kind
-	state *checkState
+// NamedCheck is one check to register with AddAll: Check under Name, as a check of each of Kinds,
+// with the defaults and the rules of Add.
+type NamedCheck struct {
+	Name  string
+	Check Check
+	Kinds []Kind
+}
+
+// namedRegistered is one registered check under its name, as Snapshot takes it to run.
+type namedRegistered struct {
+	name string
+	registered
 }
 
 // checkState counts the runs of one registered check that a Snapshot abandoned and that have not
@@ -521,8 +526,8 @@ func (s *checkState) finish(r *checkRun) {
 	}
 }
 
-// NewHealth returns an empty Health whose uptime counts from now on its clock.
-func NewHealth(opts ...HealthOption) *Health {
+// New returns an empty Health whose uptime counts from now on its clock.
+func New(opts ...Option) *Health {
 	h := &Health{
 		timeout:       defaultCheckTimeout,
 		clock:         clock.System(),
@@ -543,40 +548,40 @@ func NewHealth(opts ...HealthOption) *Health {
 // already registered (ErrDuplicateCheck), a nil check (ErrNilCheck) and a Kind other than
 // Liveness or Readiness (ErrUnknownKind), and then registers nothing.
 func (h *Health) Add(name string, check Check, kinds ...Kind) error {
-	return h.addAll([]namedCheck{{name: name, check: check, kinds: kinds}})
+	return h.AddAll(NamedCheck{Name: name, Check: check, Kinds: kinds})
 }
 
-// addAll registers every check in checks, or, when any of them is rejected for a reason Add
-// gives, none of them. Two checks in checks with the same name are a duplicate.
-func (h *Health) addAll(checks []namedCheck) error {
+// AddAll registers every check in checks, each as Add would, or, when any of them is rejected for
+// a reason Add gives, none of them. Two checks in checks with the same name are a duplicate.
+func (h *Health) AddAll(checks ...NamedCheck) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	batch := make(map[string]registered, len(checks))
 	for _, c := range checks {
-		if strings.TrimSpace(c.name) == "" {
+		if strings.TrimSpace(c.Name) == "" {
 			return ErrBlankCheckName
 		}
-		if c.check == nil {
-			return fmt.Errorf("%w: %q", ErrNilCheck, c.name)
+		if c.Check == nil {
+			return fmt.Errorf("%w: %q", ErrNilCheck, c.Name)
 		}
-		_, held := h.checks[c.name]
-		_, repeated := batch[c.name]
+		_, held := h.checks[c.Name]
+		_, repeated := batch[c.Name]
 		if held || repeated {
-			return fmt.Errorf("%w: %q", ErrDuplicateCheck, c.name)
+			return fmt.Errorf("%w: %q", ErrDuplicateCheck, c.Name)
 		}
 		kinds := []Kind{Readiness}
-		if len(c.kinds) > 0 {
-			kinds = slices.Clone(c.kinds)
+		if len(c.Kinds) > 0 {
+			kinds = slices.Clone(c.Kinds)
 			slices.Sort(kinds)
 			kinds = slices.Compact(kinds)
 		}
 		for _, k := range kinds {
 			if !k.valid() {
-				return fmt.Errorf("%w: check %q has kind %d", ErrUnknownKind, c.name, uint8(k))
+				return fmt.Errorf("%w: check %q has kind %d", ErrUnknownKind, c.Name, uint8(k))
 			}
 		}
-		batch[c.name] = registered{check: c.check, kinds: kinds, state: newCheckState()}
+		batch[c.Name] = registered{check: c.Check, kinds: kinds, state: newCheckState()}
 	}
 	maps.Copy(h.checks, batch)
 	return nil
@@ -591,29 +596,30 @@ func (h *Health) addAll(checks []namedCheck) error {
 // same timeout, and carries its result as Update. Snapshot never fails: every problem is the
 // result of a check, or an Update of UpdateUnknown.
 func (h *Health) Snapshot(ctx context.Context) Snapshot {
-	return h.collect(ctx, 0, true)
+	return h.collect(ctx, nil, true)
 }
 
-// snapshot is the Snapshot a probe answers from: over the checks of kind only, or of every kind
-// when only is zero, a check of both kinds being of each. It never calls the UpdateReporter, so
-// its Update is nil.
-func (h *Health) snapshot(ctx context.Context, only Kind) Snapshot {
-	return h.collect(ctx, only, false)
+// SnapshotOf is the Snapshot a probe answers from: it runs, as Snapshot does, only the checks of
+// any of kinds, a check of both kinds being of each, or every check when kinds is empty. Its
+// Status, Live and Ready add up those checks alone, so SnapshotOf(ctx, Liveness).Live never waits
+// on a Readiness check. It never calls the UpdateReporter, so its Update is nil.
+func (h *Health) SnapshotOf(ctx context.Context, kinds ...Kind) Snapshot {
+	return h.collect(ctx, kinds, false)
 }
 
-// collect runs the checks of kind only, or of every kind when only is zero, and, when update is
+// collect runs the checks of any of kinds, or every check when kinds is empty, and, when update is
 // true, the UpdateReporter alongside them, and adds up the Snapshot.
-func (h *Health) collect(ctx context.Context, only Kind, update bool) Snapshot {
+func (h *Health) collect(ctx context.Context, kinds []Kind, update bool) Snapshot {
 	h.mu.Lock()
-	checks := make([]namedCheck, 0, len(h.checks))
+	checks := make([]namedRegistered, 0, len(h.checks))
 	for name, r := range h.checks {
-		if only != 0 && !slices.Contains(r.kinds, only) {
+		if len(kinds) > 0 && !slices.ContainsFunc(r.kinds, func(k Kind) bool { return slices.Contains(kinds, k) }) {
 			continue
 		}
-		checks = append(checks, namedCheck{name: name, check: r.check, kinds: r.kinds, state: r.state})
+		checks = append(checks, namedRegistered{name: name, registered: r})
 	}
 	h.mu.Unlock()
-	slices.SortFunc(checks, func(a, b namedCheck) int { return cmp.Compare(a.name, b.name) })
+	slices.SortFunc(checks, func(a, b namedRegistered) int { return cmp.Compare(a.name, b.name) })
 
 	results := make([]CheckResult, len(checks))
 	var updateStatus *UpdateStatus
@@ -655,10 +661,10 @@ func (h *Health) collect(ctx context.Context, only Kind, update bool) Snapshot {
 
 // run runs one check under its timeout and returns its result. A check with an abandoned run that
 // has not returned fails at once, without being called.
-func (h *Health) run(ctx context.Context, c namedCheck) CheckResult {
+func (h *Health) run(ctx context.Context, c namedRegistered) CheckResult {
 	result := CheckResult{Name: c.name, Kinds: slices.Clone(c.kinds), Status: CheckPass}
 	_, duration, err := bounded(h, ctx, c.state,
-		func() string { return fmt.Sprintf("health check %q", c.name) },
+		func() string { return fmt.Sprintf("check %q", c.name) },
 		func(ctx context.Context) (struct{}, error) { return struct{}{}, c.check(ctx) })
 	result.Duration = duration
 	if err != nil {
@@ -714,7 +720,7 @@ func bounded[T any](h *Health, ctx context.Context, state *checkState, what func
 		defer state.finish(cr)
 		defer func() {
 			if v := recover(); v != nil {
-				done <- callOutcome[T]{err: fmt.Errorf("daemon: %s panicked: %v", what(), v)}
+				done <- callOutcome[T]{err: fmt.Errorf("health: %s panicked: %v", what(), v)}
 			}
 		}()
 		value, err := fn(callCtx)
@@ -751,4 +757,100 @@ func (h *Health) endedErr(ctx, checkCtx context.Context) error {
 		return fmt.Errorf("%w after %v", ErrCheckTimeout, h.timeout)
 	}
 	return checkCtx.Err()
+}
+
+// withDeadline returns a context that carries the values and the cancellation of parent and
+// expires once d has elapsed on clk, and the function that releases it. When clock.IsSystem
+// reports clk as the system clock it is context.WithTimeout. With any other clock the deadline is
+// clk.Now().Add(d), or the parent's when that is earlier, and the context reports
+// context.DeadlineExceeded once the clock's timer fires. A d of zero or less returns a context
+// that has already expired.
+func withDeadline(clk clock.Clock, parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if clock.IsSystem(clk) {
+		return context.WithTimeout(parent, d)
+	}
+
+	c := &clockContext{parent: parent, deadline: clk.Now().Add(d), done: make(chan struct{})}
+	if pd, ok := parent.Deadline(); ok && pd.Before(c.deadline) {
+		c.deadline = pd
+	}
+	if err := parent.Err(); err != nil {
+		c.end(err)
+		return c, func() {}
+	}
+	if d <= 0 {
+		c.end(context.DeadlineExceeded)
+		return c, func() {}
+	}
+
+	// Either watcher may fire before both are recorded; end then finds the other unrecorded, and
+	// the check below stops it once it is.
+	stopParent := context.AfterFunc(parent, func() { c.end(parent.Err()) })
+	stopTimer := clk.AfterFunc(d, func() { c.end(context.DeadlineExceeded) })
+	c.mu.Lock()
+	c.stopParent, c.stopTimer = stopParent, stopTimer
+	ended := c.err != nil
+	c.mu.Unlock()
+	if ended {
+		c.release()
+	}
+	return c, func() { c.end(context.Canceled) }
+}
+
+// clockContext is the context withDeadline returns for a clock other than the system clock. The
+// first of the timer, the end of the parent and the cancel function sets err and closes done;
+// the ones after it change nothing. Ending it stops both watchers, so neither outlives it.
+type clockContext struct {
+	parent   context.Context
+	deadline time.Time
+	done     chan struct{}
+
+	// mu guards err and the stop functions of the two watchers, which are nil once called.
+	mu         sync.Mutex
+	err        error
+	stopParent func() bool
+	stopTimer  func() bool
+}
+
+// Deadline returns the clock's deadline, or the parent's when that is earlier.
+func (c *clockContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+// Done returns a channel that closes once the context has ended.
+func (c *clockContext) Done() <-chan struct{} { return c.done }
+
+// Err returns nil while the context is live, and then why it ended: context.DeadlineExceeded when
+// the clock's timer fired, the parent's error when the parent ended, and context.Canceled when the
+// cancel function was called, whichever came first.
+func (c *clockContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+// Value returns the parent's value for key.
+func (c *clockContext) Value(key any) any { return c.parent.Value(key) }
+
+// end ends the context with err unless it has already ended, and stops both watchers.
+func (c *clockContext) end(err error) {
+	c.mu.Lock()
+	if c.err == nil {
+		c.err = err
+		close(c.done)
+	}
+	c.mu.Unlock()
+	c.release()
+}
+
+// release stops the watchers that have been recorded and not yet stopped.
+func (c *clockContext) release() {
+	c.mu.Lock()
+	stopParent, stopTimer := c.stopParent, c.stopTimer
+	c.stopParent, c.stopTimer = nil, nil
+	c.mu.Unlock()
+	if stopParent != nil {
+		stopParent()
+	}
+	if stopTimer != nil {
+		stopTimer()
+	}
 }
