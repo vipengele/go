@@ -1,0 +1,280 @@
+package httpserver
+
+import (
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"time"
+)
+
+// Timeouts are the timeouts of the server Build builds, each set on the http.Server field of the
+// same name: ReadHeader on ReadHeaderTimeout, Read on ReadTimeout, Write on WriteTimeout and Idle
+// on IdleTimeout. A zero field keeps the default.
+type Timeouts struct {
+	ReadHeader time.Duration
+	Read       time.Duration
+	Write      time.Duration
+	Idle       time.Duration
+}
+
+// Builder configures the *http.Server that Build returns. Every method returns the Builder, so
+// calls chain. A method given a value it rejects records the error, and from then on every method
+// is a no-op, a valid value included, and Build returns that first error.
+//
+// A Builder is not safe for concurrent use. Build may be called more than once; each call returns
+// a fresh server that shares no mutable state with another.
+type Builder struct {
+	handler      http.Handler
+	err          error
+	logger       *slog.Logger
+	addr         string
+	tls          *tls.Config
+	hosts        []string
+	origins      []string
+	openPaths    []string
+	authFactory  func(*Binding) Authenticator
+	timeouts     Timeouts
+	maxBodyBytes int64
+}
+
+// New returns a Builder of a server that serves handler behind the middleware of this package. A
+// nil handler is reported by Build as ErrNilHandler.
+func New(handler http.Handler) *Builder {
+	return &Builder{
+		handler: handler,
+		logger:  slog.New(slog.DiscardHandler),
+		timeouts: Timeouts{
+			ReadHeader: DefaultReadHeaderTimeout,
+			Read:       DefaultReadTimeout,
+			Write:      DefaultWriteTimeout,
+			Idle:       DefaultIdleTimeout,
+		},
+		maxBodyBytes: DefaultMaxBodyBytes,
+	}
+}
+
+// fail records err as the Builder's error unless one is recorded already.
+func (b *Builder) fail(err error) *Builder {
+	if b.err == nil {
+		b.err = err
+	}
+	return b
+}
+
+// Logger sets the logger of the server and of every middleware Build installs. Without it they
+// log nowhere. A nil logger is an error.
+func (b *Builder) Logger(logger *slog.Logger) *Builder {
+	if b.err != nil {
+		return b
+	}
+	if logger == nil {
+		return b.fail(errors.New("httpserver: nil logger"))
+	}
+	b.logger = logger
+	return b
+}
+
+// Addr sets the address the server listens on, the http.Server Addr. Without it the address is
+// empty, which ListenAndServe binds as ":http", every interface.
+func (b *Builder) Addr(addr string) *Builder {
+	if b.err != nil {
+		return b
+	}
+	b.addr = addr
+	return b
+}
+
+// TLS sets the TLSConfig of the server to a clone of cfg, its MinVersion raised to TLS 1.2 when
+// lower; cfg itself is never changed. The clone is taken when TLS is called, and every Build
+// clones it again, so no two servers share a TLSConfig. A nil cfg is an error. The server must be
+// served with ServeTLS or ListenAndServeTLS, whose empty file arguments take the certificate from
+// cfg; Serve and ListenAndServe serve plain HTTP whatever TLSConfig holds. Build does not check
+// that cfg holds a certificate.
+func (b *Builder) TLS(cfg *tls.Config) *Builder {
+	if b.err != nil {
+		return b
+	}
+	if cfg == nil {
+		return b.fail(errors.New("httpserver: nil tls config"))
+	}
+	clone := cfg.Clone()
+	clone.MinVersion = max(clone.MinVersion, tls.VersionTLS12)
+	b.tls = clone
+	return b
+}
+
+// AllowedHosts adds hosts to those AllowHosts lets through, beyond localhost and IP literals. It
+// may be called more than once; the lists add up.
+func (b *Builder) AllowedHosts(hosts ...string) *Builder {
+	if b.err != nil {
+		return b
+	}
+	b.hosts = append(b.hosts, hosts...)
+	return b
+}
+
+// AllowedOrigins adds origins to those AllowOrigins lets through. Without it, every request that
+// carries an Origin header is refused. It may be called more than once; the lists add up.
+func (b *Builder) AllowedOrigins(origins ...string) *Builder {
+	if b.err != nil {
+		return b
+	}
+	b.origins = append(b.origins, origins...)
+	return b
+}
+
+// Authenticator has the server answer 401 to every request the authenticator rejects, except on
+// the paths UnauthenticatedPaths lists. fn is the factory of the authenticator: Build calls it
+// once per server, after every check of the Builder passes, with a Binding through which the
+// authenticator configures that server; Static wraps an authenticator that needs nothing from it.
+// A later Authenticator or BearerTokenFunc replaces fn. A nil fn is an error, and so is a nil
+// authenticator returned by fn, which Build reports as ErrNilAuthenticator.
+func (b *Builder) Authenticator(fn func(*Binding) Authenticator) *Builder {
+	if b.err != nil {
+		return b
+	}
+	if fn == nil {
+		return b.fail(fmt.Errorf("%w factory", ErrNilAuthenticator))
+	}
+	b.authFactory = fn
+	return b
+}
+
+// BearerTokenFunc is Authenticator(Static(BearerToken(token))). A nil token is an error.
+func (b *Builder) BearerTokenFunc(token func() string) *Builder {
+	if b.err != nil {
+		return b
+	}
+	if token == nil {
+		return b.fail(errors.New("httpserver: nil bearer token func"))
+	}
+	b.authFactory = Static(BearerToken(token))
+	return b
+}
+
+// UnauthenticatedPaths adds paths the authenticator skips, matched as RequireAuth matches them:
+// only a request whose path is canonical, with no escaping such as "%2F" and already cleaned,
+// matches, so "/x/../livez" needs credentials where "/livez" does not. They have no effect without
+// Authenticator or BearerTokenFunc, as then no path is authenticated. It may be called more than
+// once; the lists add up.
+func (b *Builder) UnauthenticatedPaths(paths ...string) *Builder {
+	if b.err != nil {
+		return b
+	}
+	b.openPaths = append(b.openPaths, paths...)
+	return b
+}
+
+// Timeouts overrides the server's timeouts, each non-zero field of t replacing its default. A
+// negative field is an error.
+func (b *Builder) Timeouts(t Timeouts) *Builder {
+	if b.err != nil {
+		return b
+	}
+	fields := []struct {
+		name string
+		d    time.Duration
+		dst  *time.Duration
+	}{
+		{"read header", t.ReadHeader, &b.timeouts.ReadHeader},
+		{"read", t.Read, &b.timeouts.Read},
+		{"write", t.Write, &b.timeouts.Write},
+		{"idle", t.Idle, &b.timeouts.Idle},
+	}
+	for _, f := range fields {
+		if f.d < 0 {
+			return b.fail(fmt.Errorf("httpserver: %s timeout must not be negative, got %v", f.name, f.d))
+		}
+	}
+	for _, f := range fields {
+		if f.d > 0 {
+			*f.dst = f.d
+		}
+	}
+	return b
+}
+
+// MaxBodyBytes sets the most bytes of a request body a handler may read; a read past it fails as
+// LimitBody describes. A limit that is zero or negative is an error.
+func (b *Builder) MaxBodyBytes(n int64) *Builder {
+	if b.err != nil {
+		return b
+	}
+	if n <= 0 {
+		return b.fail(fmt.Errorf("httpserver: max body bytes must be positive, got %d", n))
+	}
+	b.maxBodyBytes = n
+	return b
+}
+
+// Build returns a new *http.Server that serves the handler behind the middleware of this package,
+// outermost first: Recover, Log, SecureHeaders, AllowHosts, AllowOrigins, RequireAuth when an
+// authenticator is configured, and LimitBody. Every middleware and the server's ErrorLog, at Warn
+// level, log to the logger of Logger.
+//
+// Unconfigured, the server has ReadHeaderTimeout DefaultReadHeaderTimeout, ReadTimeout
+// DefaultReadTimeout, WriteTimeout DefaultWriteTimeout, IdleTimeout DefaultIdleTimeout,
+// MaxHeaderBytes DefaultMaxHeaderBytes and a request body limit of DefaultMaxBodyBytes, serves
+// plain HTTP and authenticates nothing. BaseContext is left nil, so the caller may set it before
+// serving.
+//
+// Without TLS, whatever method later serves the server, every Build logs a Warn when the address
+// of Addr is reachable beyond loopback, as CheckListener describes; with TLS it logs none.
+//
+// Build returns ErrNilHandler for a nil handler, and otherwise the first error a method recorded.
+// Only then does it call the authenticator factory, once, and it fails with ErrNilAuthenticator
+// when the factory returns nil and with the first error of a value the factory gave the Binding.
+// A panic in the factory propagates out of Build.
+func (b *Builder) Build() (*http.Server, error) {
+	if b.handler == nil {
+		return nil, ErrNilHandler
+	}
+	if b.err != nil {
+		return nil, b.err
+	}
+
+	openPaths := slices.Clone(b.openPaths)
+	var auth Authenticator
+	if b.authFactory != nil {
+		a, bound, err := bind(b.authFactory)
+		if err != nil {
+			return nil, err
+		}
+		auth = a
+		openPaths = append(openPaths, bound.openPaths...)
+	}
+
+	var tlsConfig *tls.Config
+	if b.tls != nil {
+		tlsConfig = b.tls.Clone()
+	}
+
+	h := LimitBody(b.maxBodyBytes)(b.handler)
+	if auth != nil {
+		h = RequireAuth(auth, openPaths...)(h)
+	}
+	h = AllowOrigins(slices.Clone(b.origins)...)(h)
+	h = AllowHosts(slices.Clone(b.hosts)...)(h)
+	h = SecureHeaders()(h)
+	h = Log(b.logger)(h)
+	h = Recover(b.logger)(h)
+
+	if tlsConfig == nil && exposedBeyondLoopback(b.addr) {
+		warnPlainHTTP(b.logger, b.addr)
+	}
+
+	return &http.Server{
+		Addr:              b.addr,
+		Handler:           h,
+		TLSConfig:         tlsConfig,
+		ReadHeaderTimeout: b.timeouts.ReadHeader,
+		ReadTimeout:       b.timeouts.Read,
+		WriteTimeout:      b.timeouts.Write,
+		IdleTimeout:       b.timeouts.Idle,
+		MaxHeaderBytes:    DefaultMaxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(b.logger.Handler(), slog.LevelWarn),
+	}, nil
+}

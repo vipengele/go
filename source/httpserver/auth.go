@@ -18,6 +18,17 @@ type Authenticator interface {
 	Challenge() string
 }
 
+// ErrNilAuthenticator is what Build returns when the authenticator factory is nil or returns a
+// nil Authenticator.
+var ErrNilAuthenticator = errors.New("httpserver: nil authenticator")
+
+// Static returns the authenticator factory, for Builder.Authenticator, of an authenticator that
+// needs nothing from the server: it returns a whatever Binding it is given. Static(nil) returns
+// nil, which Build reports as ErrNilAuthenticator.
+func Static(a Authenticator) func(*Binding) Authenticator {
+	return func(*Binding) Authenticator { return a }
+}
+
 // BearerToken authenticates a request whose Authorization header is "Bearer <token>", the scheme
 // matched case-insensitively (RFC 7235), against the token the func returns. The func is called
 // on every request, so a rotated token takes effect at once. The comparison is of SHA-256 digests

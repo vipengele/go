@@ -1,0 +1,514 @@
+package httpserver
+
+import (
+	"bytes"
+	"crypto/tls"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func builderHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+}
+
+func mustBuild(t *testing.T, b *Builder) *http.Server {
+	t.Helper()
+	srv, err := b.Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	return srv
+}
+
+// serveStatus serves a GET of path with the authorization header, when there is one, and the
+// headers given as name, value pairs, and returns the status.
+func serveStatus(srv *http.Server, path, authorization string, headers ...string) int {
+	r := httptest.NewRequest(http.MethodGet, path, nil)
+	r.Host = "127.0.0.1"
+	if authorization != "" {
+		r.Header.Set("Authorization", authorization)
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, r)
+	return rec.Code
+}
+
+func bufferLogger() (*slog.Logger, *bytes.Buffer) {
+	var buf bytes.Buffer
+	return slog.New(slog.NewTextHandler(&buf, nil)), &buf
+}
+
+func tokenAuth() Authenticator {
+	return BearerToken(func() string { return "secret" })
+}
+
+func TestBuilderRejectsInvalidValues(t *testing.T) {
+	for name, configure := range map[string]func(*Builder) *Builder{
+		"nil logger":            func(b *Builder) *Builder { return b.Logger(nil) },
+		"nil tls config":        func(b *Builder) *Builder { return b.TLS(nil) },
+		"nil authenticator":     func(b *Builder) *Builder { return b.Authenticator(nil) },
+		"nil token func":        func(b *Builder) *Builder { return b.BearerTokenFunc(nil) },
+		"negative read header":  func(b *Builder) *Builder { return b.Timeouts(Timeouts{ReadHeader: -time.Second}) },
+		"negative read":         func(b *Builder) *Builder { return b.Timeouts(Timeouts{Read: -time.Second}) },
+		"negative write":        func(b *Builder) *Builder { return b.Timeouts(Timeouts{Write: -time.Second}) },
+		"negative idle":         func(b *Builder) *Builder { return b.Timeouts(Timeouts{Idle: -time.Second}) },
+		"zero max body bytes":   func(b *Builder) *Builder { return b.MaxBodyBytes(0) },
+		"negative max body len": func(b *Builder) *Builder { return b.MaxBodyBytes(-1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, err := configure(New(builderHandler())).Build()
+			if err == nil {
+				t.Fatal("Build succeeded, want an error")
+			}
+			if srv != nil {
+				t.Errorf("srv = %v, want nil", srv)
+			}
+		})
+	}
+}
+
+func TestBuilderNilAuthenticatorFactoryIsErrNilAuthenticator(t *testing.T) {
+	_, err := New(builderHandler()).Authenticator(nil).Build()
+	if !errors.Is(err, ErrNilAuthenticator) {
+		t.Errorf("err = %v, want ErrNilAuthenticator", err)
+	}
+}
+
+func TestBuilderKeepsTheFirstErrorAndIgnoresLaterCalls(t *testing.T) {
+	logger, logs := bufferLogger()
+	b := New(builderHandler()).MaxBodyBytes(0)
+	_, first := b.Build()
+	if first == nil {
+		t.Fatal("Build succeeded, want an error")
+	}
+
+	b.Logger(nil).Logger(logger).Addr("0.0.0.0:8080").MaxBodyBytes(64)
+	b.TLS(&tls.Config{MinVersion: tls.VersionTLS12})
+
+	_, err := b.Build()
+	if err == nil || err.Error() != first.Error() {
+		t.Errorf("err = %v, want the first error %v", err, first)
+	}
+	if !strings.Contains(err.Error(), "max body bytes") {
+		t.Errorf("err = %v, want the max body bytes error", err)
+	}
+	if out := logs.String(); out != "" {
+		t.Errorf("log = %q, want nothing from a logger set after the error", out)
+	}
+}
+
+func TestBuilderReportsANilHandlerBeforeARecordedError(t *testing.T) {
+	srv, err := New(nil).Logger(nil).Build()
+	if !errors.Is(err, ErrNilHandler) {
+		t.Errorf("err = %v, want ErrNilHandler", err)
+	}
+	if srv != nil {
+		t.Errorf("srv = %v, want nil", srv)
+	}
+}
+
+func TestBuilderTimeoutsOverrideOnlyNonZeroFields(t *testing.T) {
+	srv := mustBuild(t, New(builderHandler()).
+		Timeouts(Timeouts{ReadHeader: time.Second}).
+		Timeouts(Timeouts{Idle: time.Minute}))
+
+	for _, c := range []struct {
+		name      string
+		got, want time.Duration
+	}{
+		{"ReadHeaderTimeout", srv.ReadHeaderTimeout, time.Second},
+		{"ReadTimeout", srv.ReadTimeout, DefaultReadTimeout},
+		{"WriteTimeout", srv.WriteTimeout, DefaultWriteTimeout},
+		{"IdleTimeout", srv.IdleTimeout, time.Minute},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s = %v, want %v", c.name, c.got, c.want)
+		}
+	}
+}
+
+func TestBuilderNegativeTimeoutChangesNoField(t *testing.T) {
+	b := New(builderHandler()).Timeouts(Timeouts{ReadHeader: time.Second, Idle: -time.Second})
+	if b.timeouts.ReadHeader != DefaultReadHeaderTimeout {
+		t.Errorf("ReadHeader = %v, want the default", b.timeouts.ReadHeader)
+	}
+}
+
+func TestBuilderTLSClonesAndRaisesMinVersion(t *testing.T) {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS10, ServerName: "example"} //nolint:gosec // the minimum Build raises
+	b := New(builderHandler()).TLS(cfg)
+	cfg.ServerName = "changed"
+	srv := mustBuild(t, b)
+
+	if srv.TLSConfig == nil || srv.TLSConfig == cfg {
+		t.Fatalf("TLSConfig = %p, want a clone of %p", srv.TLSConfig, cfg)
+	}
+	if srv.TLSConfig.MinVersion != tls.VersionTLS12 {
+		t.Errorf("MinVersion = %#x, want TLS 1.2", srv.TLSConfig.MinVersion)
+	}
+	if srv.TLSConfig.ServerName != "example" {
+		t.Errorf("ServerName = %q, want the value when TLS was called", srv.TLSConfig.ServerName)
+	}
+	if cfg.MinVersion != tls.VersionTLS10 {
+		t.Errorf("caller's MinVersion = %#x, want it unchanged", cfg.MinVersion)
+	}
+
+	high := mustBuild(t, New(builderHandler()).TLS(&tls.Config{MinVersion: tls.VersionTLS13}))
+	if high.TLSConfig.MinVersion != tls.VersionTLS13 {
+		t.Errorf("MinVersion = %#x, want TLS 1.3 kept", high.TLSConfig.MinVersion)
+	}
+}
+
+func TestBuilderBuildsServersThatShareNoTLSConfig(t *testing.T) {
+	b := New(builderHandler()).TLS(&tls.Config{ServerName: "example", MinVersion: tls.VersionTLS12})
+	first := mustBuild(t, b)
+	first.TLSConfig.ServerName = "mutated"
+	first.TLSConfig.MinVersion = tls.VersionTLS13
+
+	second := mustBuild(t, b)
+	if second.TLSConfig == first.TLSConfig {
+		t.Fatal("both servers share one TLSConfig")
+	}
+	if second.TLSConfig.ServerName != "example" || second.TLSConfig.MinVersion != tls.VersionTLS12 {
+		t.Errorf("second TLSConfig = %q, %#x; want example, TLS 1.2",
+			second.TLSConfig.ServerName, second.TLSConfig.MinVersion)
+	}
+}
+
+func TestBuilderCopiesTheListsItIsGiven(t *testing.T) {
+	hosts := []string{"app.example"}
+	origins := []string{"https://app.example"}
+	paths := []string{"/livez"}
+	b := New(builderHandler()).
+		AllowedHosts(hosts...).
+		AllowedOrigins(origins...).
+		UnauthenticatedPaths(paths...).
+		BearerTokenFunc(func() string { return "secret" })
+	mustBuild(t, b)
+	hosts[0], origins[0], paths[0] = "evil.example", "https://evil.example", "/jobs"
+
+	srv := mustBuild(t, b)
+	r := httptest.NewRequest(http.MethodGet, "/livez", nil)
+	r.Host = "app.example"
+	r.Header.Set("Origin", "https://app.example")
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Errorf("listed host, origin and open path: status = %d, want 200", rec.Code)
+	}
+	if got := serveStatus(srv, "/jobs", ""); got != http.StatusUnauthorized {
+		t.Errorf("/jobs without a token: status = %d, want 401", got)
+	}
+}
+
+func TestBuilderListsAddUp(t *testing.T) {
+	srv := mustBuild(t, New(builderHandler()).
+		AllowedOrigins("https://a.example").
+		AllowedOrigins("https://b.example").
+		BearerTokenFunc(func() string { return "secret" }).
+		UnauthenticatedPaths("/livez").
+		UnauthenticatedPaths("/readyz"))
+
+	for _, origin := range []string{"https://a.example", "https://b.example"} {
+		if got := serveStatus(srv, "/livez", "", "Origin", origin); got != http.StatusOK {
+			t.Errorf("origin %s: status = %d, want 200", origin, got)
+		}
+	}
+	if got := serveStatus(srv, "/readyz", ""); got != http.StatusOK {
+		t.Errorf("/readyz: status = %d, want 200", got)
+	}
+}
+
+func TestBuilderWarnsOnEveryBuildOfAnExposedPlainServer(t *testing.T) {
+	logger, logs := bufferLogger()
+	b := New(builderHandler()).Logger(logger).Addr(":8080")
+	mustBuild(t, b)
+	mustBuild(t, b)
+
+	if n := strings.Count(logs.String(), "exposed over plain HTTP beyond loopback"); n != 2 {
+		t.Errorf("log %q has %d plain HTTP warnings, want 2", logs.String(), n)
+	}
+
+	logs.Reset()
+	mustBuild(t, New(builderHandler()).Logger(logger).Addr(":8443").TLS(&tls.Config{MinVersion: tls.VersionTLS12}))
+	mustBuild(t, New(builderHandler()).Logger(logger).Addr("127.0.0.1:8080"))
+	if out := logs.String(); out != "" {
+		t.Errorf("log = %q, want nothing with TLS or on loopback", out)
+	}
+}
+
+func TestBuilderMaxBodyBytesSetsTheLimit(t *testing.T) {
+	srv := mustBuild(t, New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var v map[string]string
+		if err := DecodeJSON(r, &v); err != nil {
+			var re *RequestError
+			if errors.As(err, &re) {
+				w.WriteHeader(re.Status)
+				return
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})).MaxBodyBytes(64))
+
+	post := func(body string) int {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		r.Host = "127.0.0.1"
+		r.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	if got := post(`{"k":"` + strings.Repeat("a", 10) + `"}`); got != http.StatusNoContent {
+		t.Errorf("body under the limit: status = %d, want 204", got)
+	}
+	if got := post(`{"k":"` + strings.Repeat("a", 100) + `"}`); got != http.StatusRequestEntityTooLarge {
+		t.Errorf("body over the limit: status = %d, want 413", got)
+	}
+}
+
+func TestBuilderAuthenticatesAllButTheUnauthenticatedPaths(t *testing.T) {
+	srv := mustBuild(t, New(builderHandler()).
+		BearerTokenFunc(func() string { return "secret" }).
+		UnauthenticatedPaths("/livez"))
+
+	if got := serveStatus(srv, "/livez", ""); got != http.StatusOK {
+		t.Errorf("/livez without a token: status = %d, want 200", got)
+	}
+	if got := serveStatus(srv, "/jobs", ""); got != http.StatusUnauthorized {
+		t.Errorf("/jobs without a token: status = %d, want 401", got)
+	}
+	if got := serveStatus(srv, "/jobs", "Bearer secret"); got != http.StatusOK {
+		t.Errorf("/jobs with the token: status = %d, want 200", got)
+	}
+}
+
+func TestBuilderStaticAuthenticatorIsUsed(t *testing.T) {
+	srv := mustBuild(t, New(builderHandler()).Authenticator(Static(tokenAuth())))
+	if got := serveStatus(srv, "/", ""); got != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401", got)
+	}
+	if got := serveStatus(srv, "/", "Bearer secret"); got != http.StatusOK {
+		t.Errorf("with the token: status = %d, want 200", got)
+	}
+}
+
+func TestBuilderCallsTheFactoryOncePerBuild(t *testing.T) {
+	var bindings []*Binding
+	b := New(builderHandler()).Authenticator(func(bd *Binding) Authenticator {
+		bindings = append(bindings, bd)
+		if len(bindings) == 1 {
+			bd.UnauthenticatedPaths("/first")
+		}
+		return tokenAuth()
+	})
+
+	first := mustBuild(t, b)
+	second := mustBuild(t, b)
+
+	if len(bindings) != 2 {
+		t.Fatalf("factory called %d times, want 2", len(bindings))
+	}
+	if bindings[0] == bindings[1] {
+		t.Error("both Builds share one Binding")
+	}
+	if got := serveStatus(first, "/first", ""); got != http.StatusOK {
+		t.Errorf("first server /first: status = %d, want 200", got)
+	}
+	if got := serveStatus(second, "/first", ""); got != http.StatusUnauthorized {
+		t.Errorf("second server /first: status = %d, want 401", got)
+	}
+}
+
+func TestBindingUnauthenticatedPathsAddToTheBuilders(t *testing.T) {
+	b := New(builderHandler()).
+		UnauthenticatedPaths("/livez").
+		Authenticator(func(bd *Binding) Authenticator {
+			bd.UnauthenticatedPaths("/readyz")
+			bd.UnauthenticatedPaths("/probe/")
+			return tokenAuth()
+		})
+	srv := mustBuild(t, b)
+
+	for _, path := range []string{"/livez", "/readyz", "/probe/x"} {
+		if got := serveStatus(srv, path, ""); got != http.StatusOK {
+			t.Errorf("%s without a token: status = %d, want 200", path, got)
+		}
+	}
+	if got := serveStatus(srv, "/jobs", ""); got != http.StatusUnauthorized {
+		t.Errorf("/jobs without a token: status = %d, want 401", got)
+	}
+	if len(b.openPaths) != 1 {
+		t.Errorf("builder open paths = %q, want only its own", b.openPaths)
+	}
+}
+
+func TestBuilderDoesNotCallTheFactoryWhenAnErrorIsRecorded(t *testing.T) {
+	calls := 0
+	_, err := New(builderHandler()).
+		Authenticator(func(*Binding) Authenticator {
+			calls++
+			return tokenAuth()
+		}).
+		MaxBodyBytes(0).
+		Build()
+	if err == nil {
+		t.Fatal("Build succeeded, want an error")
+	}
+	if calls != 0 {
+		t.Errorf("factory called %d times, want 0", calls)
+	}
+
+	_, err = New(nil).Authenticator(func(*Binding) Authenticator {
+		calls++
+		return tokenAuth()
+	}).Build()
+	if !errors.Is(err, ErrNilHandler) {
+		t.Errorf("err = %v, want ErrNilHandler", err)
+	}
+	if calls != 0 {
+		t.Errorf("factory called %d times with a nil handler, want 0", calls)
+	}
+}
+
+func TestBuilderUsesTheLastAuthenticator(t *testing.T) {
+	calls := 0
+	replaced := func(*Binding) Authenticator {
+		calls++
+		return tokenAuth()
+	}
+
+	srv := mustBuild(t, New(builderHandler()).
+		Authenticator(replaced).
+		BearerTokenFunc(func() string { return "other" }))
+	if calls != 0 {
+		t.Errorf("replaced factory called %d times, want 0", calls)
+	}
+	if got := serveStatus(srv, "/", "Bearer other"); got != http.StatusOK {
+		t.Errorf("token of the last BearerTokenFunc: status = %d, want 200", got)
+	}
+
+	srv = mustBuild(t, New(builderHandler()).
+		BearerTokenFunc(func() string { return "other" }).
+		Authenticator(replaced))
+	if calls != 1 {
+		t.Errorf("last factory called %d times, want 1", calls)
+	}
+	if got := serveStatus(srv, "/", "Bearer secret"); got != http.StatusOK {
+		t.Errorf("token of the last Authenticator: status = %d, want 200", got)
+	}
+}
+
+func TestBindingRetainedPastTheFactoryChangesNothing(t *testing.T) {
+	var retained *Binding
+	b := New(builderHandler()).Authenticator(func(bd *Binding) Authenticator {
+		retained = bd
+		return tokenAuth()
+	})
+	srv := mustBuild(t, b)
+
+	retained.UnauthenticatedPaths("/x")
+	retained.fail(errors.New("late"))
+
+	if got := serveStatus(srv, "/x", ""); got != http.StatusUnauthorized {
+		t.Errorf("/x on the built server: status = %d, want 401", got)
+	}
+	if got := serveStatus(mustBuild(t, b), "/x", ""); got != http.StatusUnauthorized {
+		t.Errorf("/x on a later server: status = %d, want 401", got)
+	}
+}
+
+func TestBuilderFailsOnANilAuthenticatorResult(t *testing.T) {
+	for name, factory := range map[string]func(*Binding) Authenticator{
+		"factory returns nil": func(*Binding) Authenticator { return nil },
+		"Static(nil)":         Static(nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, err := New(builderHandler()).Authenticator(factory).Build()
+			if !errors.Is(err, ErrNilAuthenticator) {
+				t.Errorf("err = %v, want ErrNilAuthenticator", err)
+			}
+			if srv != nil {
+				t.Errorf("srv = %v, want nil", srv)
+			}
+		})
+	}
+}
+
+func TestBuilderFailsOnABindingError(t *testing.T) {
+	bad := errors.New("bad binding value")
+	b := New(builderHandler()).Authenticator(func(bd *Binding) Authenticator {
+		bd.fail(bad)
+		bd.fail(errors.New("second"))
+		return tokenAuth()
+	})
+	srv, err := b.Build()
+	if !errors.Is(err, bad) {
+		t.Errorf("err = %v, want the first Binding error", err)
+	}
+	if srv != nil {
+		t.Errorf("srv = %v, want nil", srv)
+	}
+}
+
+func TestBuilderPropagatesAFactoryPanic(t *testing.T) {
+	var retained *Binding
+	b := New(builderHandler()).Authenticator(func(bd *Binding) Authenticator {
+		retained = bd
+		panic("factory")
+	})
+
+	func() {
+		defer func() {
+			if v := recover(); v != "factory" {
+				t.Errorf("recovered %v, want the factory's panic", v)
+			}
+		}()
+		_, _ = b.Build()
+		t.Error("Build returned, want it to panic")
+	}()
+
+	retained.UnauthenticatedPaths("/x")
+	if len(retained.openPaths) != 0 {
+		t.Errorf("binding open paths = %q after the factory panicked, want none", retained.openPaths)
+	}
+}
+
+func TestBuilderDefaults(t *testing.T) {
+	srv := mustBuild(t, New(builderHandler()).Addr("127.0.0.1:0"))
+
+	if srv.Addr != "127.0.0.1:0" {
+		t.Errorf("Addr = %q, want 127.0.0.1:0", srv.Addr)
+	}
+	if srv.ReadHeaderTimeout != DefaultReadHeaderTimeout || srv.ReadTimeout != DefaultReadTimeout ||
+		srv.WriteTimeout != DefaultWriteTimeout || srv.IdleTimeout != DefaultIdleTimeout {
+		t.Errorf("timeouts = %v, %v, %v, %v; want the defaults",
+			srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout, srv.IdleTimeout)
+	}
+	if srv.MaxHeaderBytes != DefaultMaxHeaderBytes {
+		t.Errorf("MaxHeaderBytes = %d, want %d", srv.MaxHeaderBytes, DefaultMaxHeaderBytes)
+	}
+	if srv.TLSConfig != nil {
+		t.Errorf("TLSConfig = %v, want nil", srv.TLSConfig)
+	}
+	if srv.BaseContext != nil {
+		t.Error("BaseContext is set, want nil")
+	}
+	if srv.ErrorLog == nil {
+		t.Error("ErrorLog is nil, want the logger's")
+	}
+	if got := serveStatus(srv, "/jobs", ""); got != http.StatusOK {
+		t.Errorf("without an authenticator: status = %d, want 200", got)
+	}
+}
