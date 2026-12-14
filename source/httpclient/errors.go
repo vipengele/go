@@ -114,8 +114,10 @@ type TokenRefusedError struct {
 	// StatusCode is the status of the response, 400 or 401.
 	StatusCode int
 
-	// Code is the OAuth error code the endpoint answered, such as invalid_client, invalid_grant,
-	// unauthorized_client or invalid_scope. It is empty when none was parsed.
+	// Code is the OAuth error code the endpoint answered when it is one of the codes of RFC 6749,
+	// section 5.2: invalid_request, invalid_client, invalid_grant, unauthorized_client,
+	// unsupported_grant_type or invalid_scope. It is empty for any other code and when none was
+	// parsed.
 	Code string
 }
 
@@ -142,7 +144,10 @@ type TokenEndpointError struct {
 	// StatusCode is the status of the response, 0 when no response arrived.
 	StatusCode int
 
-	// Err is the cause.
+	// Err is the cause. For a transport error or a failed read of the body it is a fixed text that
+	// keeps only the underlying error's Timeout() and its match of context.DeadlineExceeded or
+	// context.Canceled, so errors.Is still matches a context's end and nothing the underlying
+	// error quoted reaches it.
 	Err error
 }
 

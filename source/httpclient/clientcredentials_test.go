@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -181,6 +185,8 @@ func TestClientCredentialsRefusal(t *testing.T) {
 		{"401 without a code", 401, `not json ` + ccToken, ""},
 		{"a code that is not a token", 400, `{"error":"invalid client ` + ccToken + `"}`, ""},
 		{"a code that is too long", 400, `{"error":"` + strings.Repeat("a", 65) + `"}`, ""},
+		{"a code outside RFC 6749", 400, `{"error":"server1"}`, ""},
+		{"invalid_scope", 400, `{"error":"invalid_scope"}`, "invalid_scope"},
 	}
 
 	for _, tc := range tests {
@@ -225,6 +231,9 @@ func TestClientCredentialsEndpointFailure(t *testing.T) {
 		{"a body of the wrong types", httpclienttest.Respond(200, `{"access_token":12345,"token_type":"Bearer"}`), 200},
 		{"a missing access_token", httpclienttest.Respond(200, `{"token_type":"Bearer"}`), 200},
 		{"a non-bearer token_type", httpclienttest.Respond(200, `{"access_token":"`+ccToken+`","token_type":"mac"}`), 200},
+		{"an access_token with a control character", httpclienttest.Respond(200, `{"access_token":"a\nb","token_type":"Bearer"}`), 200},
+		{"expires_in null", httpclienttest.Respond(200, `{"access_token":"`+ccToken+`","token_type":"Bearer","expires_in":null}`), 200},
+		{"a 101", httpclienttest.Respond(101, ""), 101},
 	}
 
 	for _, tc := range tests {
@@ -283,6 +292,219 @@ func TestClientCredentialsEndedContextMatchesItsError(t *testing.T) {
 	}
 }
 
+func TestClientCredentialsDeadlineMatchesItsError(t *testing.T) {
+	t.Parallel()
+
+	tr := TransportFunc(func(*http.Request) (*http.Response, error) {
+		return nil, &url.Error{Op: "Post", URL: ccEndpoint, Err: context.DeadlineExceeded}
+	})
+
+	src, err := ClientCredentials(ccEndpoint, ccID, ccSecret, WithClientCredentialsTransport(tr))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = src.Token(t.Context())
+
+	var timeout interface{ Timeout() bool }
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Fatalf("err = %v, want a timeout matching context.DeadlineExceeded", err)
+	}
+}
+
+// assertNotInChain fails when the text of err or of any error it wraps holds s.
+func assertNotInChain(t *testing.T, err error, s string) {
+	t.Helper()
+
+	queue := []error{err}
+	for len(queue) > 0 {
+		next := queue[0]
+		queue = queue[1:]
+
+		if strings.Contains(next.Error(), s) {
+			t.Errorf("error %q contains %q", next, s)
+		}
+
+		switch u := next.(type) {
+		case interface{ Unwrap() error }:
+			if w := u.Unwrap(); w != nil {
+				queue = append(queue, w)
+			}
+		case interface{ Unwrap() []error }:
+			queue = append(queue, u.Unwrap()...)
+		}
+	}
+}
+
+func TestClientCredentialsTransportErrorTextIsNotKept(t *testing.T) {
+	t.Parallel()
+
+	header := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("leaked-credential"))
+	tr := TransportFunc(func(*http.Request) (*http.Response, error) {
+		return nil, &url.Error{Op: "Post", URL: ccEndpoint, Err: errors.New("proxy said: " + header)}
+	})
+
+	src, err := ClientCredentials(ccEndpoint, ccID, ccSecret, WithClientCredentialsTransport(tr))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = src.Token(t.Context())
+
+	var failed *TokenEndpointError
+	if !errors.As(err, &failed) || failed.StatusCode != 0 {
+		t.Fatalf("err = %v, want a *TokenEndpointError with no status", err)
+	}
+
+	assertNotInChain(t, err, header)
+	assertNotInChain(t, err, "leaked-credential")
+}
+
+func TestClientCredentialsRefusedRedirectLocationIsNotKept(t *testing.T) {
+	t.Parallel()
+
+	const secretPath = "/callback/s3cretPathToken"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://other.test"+secretPath)
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	src, err := ClientCredentials(srv.URL+"/token", ccID, ccSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = src.Token(t.Context())
+
+	var failed *TokenEndpointError
+	if !errors.As(err, &failed) || failed.StatusCode != 0 {
+		t.Fatalf("err = %v, want a *TokenEndpointError of the refused redirect", err)
+	}
+
+	assertNotInChain(t, err, "s3cretPathToken")
+	assertNotInChain(t, err, "other.test")
+}
+
+func TestClientCredentialsBodyIsNotReplayedOnARedirect(t *testing.T) {
+	t.Parallel()
+
+	var reached atomic.Int32
+
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reached.Add(1)
+	}))
+	t.Cleanup(target.Close)
+
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", target.URL+"/token")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(endpoint.Close)
+
+	src, err := ClientCredentials(endpoint.URL+"/token", ccID, ccSecret,
+		WithClientCredentialsAuthStyle(AuthBody),
+		WithClientCredentialsTransport(NewClientEngine(&http.Client{})))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = src.Token(t.Context())
+
+	var failed *TokenEndpointError
+	if !errors.As(err, &failed) || failed.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("err = %v, want a *TokenEndpointError of status 307", err)
+	}
+
+	if n := reached.Load(); n != 0 {
+		t.Errorf("the redirect target received %d requests, want none", n)
+	}
+}
+
+// blockingBody is a body whose Read blocks until Close, like an upgraded connection's.
+type blockingBody struct {
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (b *blockingBody) Read([]byte) (int, error) {
+	<-b.closed
+
+	return 0, io.EOF
+}
+
+func (b *blockingBody) Close() error {
+	b.once.Do(func() { close(b.closed) })
+
+	return nil
+}
+
+// readRecordingBody records whether it was read.
+type readRecordingBody struct {
+	read atomic.Bool
+}
+
+func (b *readRecordingBody) Read([]byte) (int, error) {
+	b.read.Store(true)
+
+	return 0, io.EOF
+}
+
+func (b *readRecordingBody) Close() error { return nil }
+
+func TestClientCredentialsSwitchingProtocolsReturnsWithoutReading(t *testing.T) {
+	t.Parallel()
+
+	src, err := ClientCredentials(ccEndpoint, ccID, ccSecret,
+		WithClientCredentialsTransport(switchingProtocols(&blockingBody{closed: make(chan struct{})})))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := src.Token(t.Context())
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		var failed *TokenEndpointError
+		if !errors.As(err, &failed) || failed.StatusCode != http.StatusSwitchingProtocols {
+			t.Fatalf("err = %v, want a *TokenEndpointError of status 101", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Token blocked reading the body of a 101")
+	}
+}
+
+func TestClientCredentialsUnexpectedStatusBodyIsNotRead(t *testing.T) {
+	t.Parallel()
+
+	body := &readRecordingBody{}
+	tr := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: body, Request: req}, nil
+	})
+
+	src, err := ClientCredentials(ccEndpoint, ccID, ccSecret, WithClientCredentialsTransport(tr))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = src.Token(t.Context())
+
+	var failed *TokenEndpointError
+	if !errors.As(err, &failed) || failed.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("err = %v, want a *TokenEndpointError of status 503", err)
+	}
+
+	if body.read.Load() {
+		t.Error("the body of a 503 was read")
+	}
+}
+
 func TestClientCredentialsConfigErrors(t *testing.T) {
 	t.Parallel()
 
@@ -298,6 +520,7 @@ func TestClientCredentialsConfigErrors(t *testing.T) {
 		{"a relative endpoint", "/oauth/token", ccID, nil, "Endpoint"},
 		{"a non-http scheme", "ftp://auth.test/token", ccID, nil, "Endpoint"},
 		{"no host", "https:///token", ccID, nil, "Endpoint"},
+		{"userinfo", "https://user:pass@auth.test/token", ccID, nil, "Endpoint"},
 		{"an empty client id", ccEndpoint, "", nil, "ClientID"},
 		{"a nil transport", ccEndpoint, ccID, []ClientCredentialsOption{WithClientCredentialsTransport(nil)}, "Transport"},
 		{"a nil clock", ccEndpoint, ccID, []ClientCredentialsOption{WithClientCredentialsClock(nil)}, "Clock"},
