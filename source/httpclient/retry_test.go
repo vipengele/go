@@ -884,3 +884,15 @@ func TestRetryFilterByFailsARequestWithAnEmptyName(t *testing.T) {
 		t.Errorf("calls %d, body closed %t; want 0, true", engine.Calls(), body.closed.Load())
 	}
 }
+
+func TestRetryFilterFailsATransportReturningNeitherResponseNorError(t *testing.T) {
+	t.Parallel()
+
+	h, p := newRetryHarness(t, 2, time.Millisecond)
+	engine := TransportFunc(func(*http.Request) (*http.Response, error) { return nil, nil })
+
+	resp, err := h.roundTrip(retryChain(t, p, engine), newRetryRequest(t, t.Context(), http.MethodGet, nil), time.Millisecond)
+	if resp != nil || err == nil {
+		t.Errorf("got response %v and error %v; want a nil response and an error", resp, err)
+	}
+}

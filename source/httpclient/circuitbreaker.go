@@ -104,6 +104,10 @@ func newCircuitBreakerFilter(name string, breaker breakerPolicy) Filter {
 					return err
 				}
 
+				if r == nil {
+					return errNilResponse()
+				}
+
 				resp = r
 				if failedStatus(r.StatusCode) {
 					return attemptStatusError{code: r.StatusCode}

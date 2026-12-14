@@ -270,6 +270,12 @@ func (c *retryCall) attempt(opCtx context.Context) error {
 		return err
 	}
 
+	if resp == nil {
+		cancel(nil)
+
+		return errNilResponse()
+	}
+
 	if resp.Body == nil {
 		cancel(nil)
 	} else {

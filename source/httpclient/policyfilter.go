@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -32,6 +33,12 @@ func filterName(policyName, kind string) string {
 	}
 
 	return policyName + "/" + kind
+}
+
+// errNilResponse is the error of a Transport that returned neither a response nor an error, which
+// the Transport contract forbids and a Filter must not dereference.
+func errNilResponse() error {
+	return errors.New("httpclient: transport returned a nil response and a nil error")
 }
 
 func attemptsKey() Key[int] {

@@ -360,3 +360,18 @@ func TestCircuitBreakerFilterByFailsARequestWithAnEmptyName(t *testing.T) {
 		t.Errorf("calls %d, body closed %t; want 0, true", engine.Calls(), body.closed.Load())
 	}
 }
+
+func TestCircuitBreakerFilterFailsATransportReturningNeitherResponseNorError(t *testing.T) {
+	t.Parallel()
+
+	engine := TransportFunc(func(*http.Request) (*http.Response, error) { return nil, nil })
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.test/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := breakerChain(t, newBreaker(t, breakerConfig()), engine).RoundTrip(req)
+	if resp != nil || err == nil {
+		t.Errorf("got response %v and error %v; want a nil response and an error", resp, err)
+	}
+}
