@@ -434,6 +434,49 @@ func TestTemporaryTablesDoNotReachTheNextMigration(t *testing.T) {
 	}
 }
 
+// A Migration in a transaction may leave a temporary table in use when its SQL ends, by a cursor
+// still open on it or a deferred constraint check still pending on it, both of which its commit
+// ends. It is applied and recorded, and the next Migration creates the same temporary table.
+func TestTemporaryTableInUseAtTheEndOfAMigrationIsApplied(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		use  string
+	}{
+		{name: "open cursor", use: "CREATE TEMP TABLE stage (id int);\nINSERT INTO stage VALUES (1);\n" +
+			"DECLARE c CURSOR WITHOUT HOLD FOR SELECT id FROM stage;\nFETCH 1 FROM c;"},
+		{name: "pending deferred check", use: "CREATE TEMP TABLE parent (id int PRIMARY KEY);\n" +
+			"CREATE TEMP TABLE stage (id int REFERENCES parent DEFERRABLE INITIALLY DEFERRED);\n" +
+			"INSERT INTO stage VALUES (1);\nINSERT INTO parent VALUES (1);"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, schema := database(t)
+			r := runner(t, cfg, schema, files(schema, map[string]string{
+				"001_stage.sql":       tt.use,
+				"002_stage_again.sql": "CREATE TEMP TABLE stage (id int);\nCREATE TABLE {s}.b (id int);",
+			}))
+
+			applied, err := r.Migrate(t.Context())
+			if err != nil {
+				t.Fatalf("Migrate: %v", err)
+			}
+
+			if got := versions(applied); !slices.Equal(got, []int64{1, 2}) {
+				t.Fatalf("applied %v, want [1 2]", got)
+			}
+
+			if got := ledgerVersions(t, dial(t.Context(), t, cfg), schema); !slices.Equal(got, []int64{1, 2}) {
+				t.Fatalf("ledger holds %v, want [1 2]", got)
+			}
+		})
+	}
+}
+
 // A statement that fails after it has started returning rows fails its Migration, and the rows it
 // returned are discarded.
 func TestMigrationFailingWhileReturningRowsIsNotRecorded(t *testing.T) {

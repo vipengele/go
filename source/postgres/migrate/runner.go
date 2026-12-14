@@ -155,7 +155,7 @@ func (r *Runner) Migrate(ctx context.Context) ([]Migration, error) {
 
 	for _, m := range pending {
 		if len(done) > 0 {
-			if err := resetSession(ctx, conn); err != nil {
+			if err := resetSession(ctx, conn, betweenReset); err != nil {
 				return done, err
 			}
 		}
@@ -393,18 +393,27 @@ func lockKey(schema string) int64 {
 	return key
 }
 
-// resetSession returns conn's session to the settings it opened with and drops its temporary
-// objects, so neither a SET nor a temporary table of one Migration reaches its ledger entry or the
-// next Migration, and then pins the search_path again for the runner's own statements. Every
-// statement is allowed inside a transaction block, where the reset lasts past the commit. RESET ALL
-// leaves the role and the session authorization as they are. SET SESSION AUTHORIZATION DEFAULT
-// restores the session user to the login role and, as Postgres resets role together with
-// session_authorization, the role to the one the session opened with: none, or a role set at
-// startup through the role parameter, options, or ALTER ROLE or DATABASE SET. DISCARD TEMP drops
-// every temporary table, whichever role created it. DISCARD ALL is not used: it would also release
-// the run's advisory lock, and it is refused inside a transaction block.
-func resetSession(ctx context.Context, conn *pgx.Conn) error {
-	if err := execDiscard(ctx, conn.PgConn(), "SET SESSION AUTHORIZATION DEFAULT; RESET ALL; DISCARD TEMP; "+pinSearchPath); err != nil {
+// recordReset returns the session to the settings it opened with before a Migration is recorded,
+// so no SET of the Migration reaches its ledger entry, and pins the search_path again for the
+// runner's own statements. Every statement is allowed inside a transaction block, where the reset
+// lasts past the commit. RESET ALL leaves the role and the session authorization as they are. SET
+// SESSION AUTHORIZATION DEFAULT restores the session user to the login role and, as Postgres resets
+// role together with session_authorization, the role to the one the session opened with: none, or
+// a role set at startup through the role parameter, options, or ALTER ROLE or DATABASE SET.
+// DISCARD ALL is not used: it would also release the run's advisory lock, and it is refused inside
+// a transaction block.
+const recordReset = "SET SESSION AUTHORIZATION DEFAULT; RESET ALL; " + pinSearchPath
+
+// betweenReset is recordReset that also drops the session's temporary objects, run between two
+// Migrations, outside any transaction, so neither a SET nor a temporary table of one reaches the
+// next. DISCARD TEMP drops every temporary table, whichever role created it. It is not part of
+// recordReset: inside the Migration's transaction it fails on a temporary table still used by an
+// open cursor or a pending deferred trigger event, which only the end of the transaction releases.
+const betweenReset = "SET SESSION AUTHORIZATION DEFAULT; RESET ALL; DISCARD TEMP; " + pinSearchPath
+
+// resetSession runs reset on conn: recordReset or betweenReset.
+func resetSession(ctx context.Context, conn *pgx.Conn, reset string) error {
+	if err := execDiscard(ctx, conn.PgConn(), reset); err != nil {
 		return fmt.Errorf("migrate: reset the session settings: %w", err)
 	}
 
@@ -431,8 +440,10 @@ func execDiscard(ctx context.Context, pc *pgconn.PgConn, sql string) error {
 // record, so the ledger entry is written as the role the session opened with, whatever role m
 // left; a SET SESSION AUTHORIZATION or SET ROLE in m does not decide who inserts into the ledger.
 // m runs with the search_path the connection opened with, restored by RESET search_path, and the
-// reset after it pins the search_path again for the record. A transaction that fails rolls both
-// back, leaving the search_path pinned as it was before the transaction began.
+// reset after it pins the search_path again for the record. That reset leaves m's temporary
+// objects, which may still be in use until m's transaction ends, to the reset before the next
+// Migration. A transaction that fails rolls both back, leaving the search_path pinned as it was
+// before the transaction began.
 func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 	if m.NoTransaction {
 		if _, err := conn.Exec(ctx, "RESET search_path"); err != nil {
@@ -443,7 +454,7 @@ func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 			return err
 		}
 
-		if err := resetSession(ctx, conn); err != nil {
+		if err := resetSession(ctx, conn, recordReset); err != nil {
 			return err
 		}
 
@@ -459,7 +470,7 @@ func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 			return err
 		}
 
-		if err := resetSession(ctx, tx.Conn()); err != nil {
+		if err := resetSession(ctx, tx.Conn(), recordReset); err != nil {
 			return err
 		}
 
