@@ -13,7 +13,3 @@ sets the result on the request header as well as the response header and the con
 `RequireAuth` (`source/httpserver/auth.go`) read `r.Header.Get("X-Request-Id")`, so without the
 overwrite they would carry a malformed client value. Moving them to `RequestID(r.Context())`
 would make the overwrite unnecessary.
-
-`Recover` clears every response header but `X-Request-Id` before its 500, so the CORS headers
-`cors` set are lost on a panic's 500 and a cross-origin page cannot read it
-(`source/httpserver/middleware.go`, `Recover`).
