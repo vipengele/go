@@ -149,6 +149,8 @@ func TestMigrationFailsWhenTheRunnersStatementAroundItFails(t *testing.T) {
 	}{
 		{sql: "RESET search_path", body: body},
 		{sql: "RESET search_path", body: "-- migrate:no-transaction\n" + body},
+		{sql: "LOCK TABLE", body: body},
+		{sql: "LOCK TABLE", body: "-- migrate:no-transaction\n" + body, table: true},
 		{sql: "INSERT INTO", body: body},
 		{sql: "INSERT INTO", body: "-- migrate:no-transaction\n" + body, table: true},
 	}

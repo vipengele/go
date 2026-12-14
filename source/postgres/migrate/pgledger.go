@@ -164,18 +164,27 @@ func (l pgLedger) applied(ctx context.Context) ([]Record, error) {
 	return records, nil
 }
 
-// record enters m in the ledger, as the current role, which the caller has reset to the role the
-// session opened with. q is a transaction at READ COMMITTED. It first locks the ledger table in
-// SHARE ROW EXCLUSIVE mode, which conflicts with the locks CREATE TRIGGER, ALTER TABLE ENABLE
-// TRIGGER and ALTER TABLE OWNER take, so none of them commits between the checks and the INSERT,
-// and at READ COMMITTED the checks that follow read every one committed before the lock was
-// granted. The lock is held until the transaction ends. It then checks the ledger again, since m
-// may have given the ledger or its schema to another role, and another role may have planted a
-// trigger, either of which the INSERT would fire. ONLY locks the table alone: a partitioned ledger
-// is refused by the check, so its partitions need no lock.
-func (l pgLedger) record(ctx context.Context, m Migration) error {
+// lock locks the ledger table in SHARE ROW EXCLUSIVE mode until q's transaction ends. The mode
+// conflicts with the locks CREATE TRIGGER, ALTER TABLE ENABLE TRIGGER and ALTER TABLE OWNER take, so
+// none of them commits between the checks of record and its INSERT. ONLY locks the table alone: a
+// partitioned ledger is refused by the check, so its partitions need no lock.
+func (l pgLedger) lock(ctx context.Context) error {
 	if _, err := l.q.Exec(ctx, "LOCK TABLE ONLY "+l.table()+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		return fmt.Errorf("migrate: lock the ledger table %s in schema %s: %w", ledgerTable, l.schema, err)
+	}
+
+	return nil
+}
+
+// record enters m in the ledger, as the current role, which the caller has reset to the role the
+// session opened with. q is a transaction at READ COMMITTED. It first locks the ledger, which is
+// granted at once when the transaction already holds the lock, and at READ COMMITTED the checks
+// that follow read every change committed before the lock was granted. It then checks the ledger
+// again, since m may have given the ledger or its schema to another role, and another role may have
+// planted a trigger, either of which the INSERT would fire.
+func (l pgLedger) record(ctx context.Context, m Migration) error {
+	if err := l.lock(ctx); err != nil {
+		return err
 	}
 
 	if err := l.verifyOwner(ctx); err != nil {

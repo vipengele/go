@@ -361,6 +361,85 @@ func TestConcurrentRunnersSerialise(t *testing.T) {
 	}
 }
 
+// A transactional Migration runs only once its transaction holds the lock on the ledger, so a
+// session holding a lock on the ledger that conflicts with it, as VACUUM, ANALYZE and CREATE INDEX
+// do, delays the Migration and never leaves the run holding a lock on an application table.
+func TestTransactionalMigrationRunsOnlyOnceTheLedgerIsLocked(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+	ledger := pgx.Identifier{schema, ledgerTable}.Sanitize()
+
+	first := map[string]string{"001_a.sql": "CREATE TABLE {s}.a (id int);"}
+	if _, err := runner(t, cfg, schema, files(schema, first)).Migrate(ctx); err != nil {
+		t.Fatalf("first Migrate: %v", err)
+	}
+
+	holder, err := dial(ctx, t, cfg).Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+
+	defer func() { _ = holder.Rollback(context.Background()) }()
+
+	if _, err := holder.Exec(ctx, "LOCK TABLE "+ledger+" IN SHARE UPDATE EXCLUSIVE MODE"); err != nil {
+		t.Fatalf("lock the ledger: %v", err)
+	}
+
+	r := runner(t, cfg, schema, files(schema, map[string]string{
+		"001_a.sql": first["001_a.sql"],
+		"002_b.sql": "ALTER TABLE {s}.a ADD COLUMN b int;",
+	}))
+
+	type result struct {
+		applied []Migration
+		err     error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		applied, err := r.Migrate(ctx)
+		done <- result{applied: applied, err: err}
+	}()
+
+	awaitLedgerLockWait(t, conn, schema, done)
+
+	var held bool
+
+	err = conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks AS held
+	JOIN pg_catalog.pg_locks AS waiting ON waiting.pid = held.pid
+	WHERE waiting.relation = pg_catalog.to_regclass($1)::pg_catalog.oid AND NOT waiting.granted
+		AND held.relation = pg_catalog.to_regclass($2)::pg_catalog.oid AND held.granted)`,
+		ledger, pgx.Identifier{schema, "a"}.Sanitize()).Scan(&held)
+	if err != nil {
+		t.Fatalf("read pg_locks: %v", err)
+	}
+
+	if held {
+		t.Fatal("the run waits for the ledger while holding a lock on table a")
+	}
+
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatalf("release the ledger: %v", err)
+	}
+
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("Migrate: %v", res.err)
+	}
+
+	if got := versions(res.applied); !slices.Equal(got, []int64{2}) {
+		t.Fatalf("applied %v, want [2]", got)
+	}
+
+	if got := ledgerVersions(t, conn, schema); !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("ledger holds %v, want [1 2]", got)
+	}
+}
+
 // Each kind of drift is refused with a *DriftError before any pending Migration is applied.
 func TestDriftIsRefusedBeforeAnythingIsApplied(t *testing.T) {
 	t.Parallel()

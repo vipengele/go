@@ -451,9 +451,13 @@ func execDiscard(ctx context.Context, pc *pgconn.PgConn, sql string) error {
 // next Migration. A transaction that fails rolls both back, leaving the search_path pinned as it
 // was before the transaction began.
 //
+// A transactional m runs only once its transaction holds the lock on the ledger, so the lock is
+// never waited for, behind a VACUUM, ANALYZE or CREATE INDEX on the ledger, while m holds its own
+// locks on application tables. record checks the ledger again after m, before the INSERT.
+//
 // Both transactions are READ COMMITTED, whatever default_transaction_isolation says, so the checks
-// of record, which follow its lock on the ledger, read every trigger committed before the lock was
-// granted: a snapshot an earlier statement of the transaction took would not show it.
+// of record, which follow the lock on the ledger, read every trigger committed before the check
+// runs: a snapshot an earlier statement of the transaction took would not show it.
 func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 	if m.NoTransaction {
 		if _, err := conn.Exec(ctx, "RESET search_path"); err != nil {
@@ -474,6 +478,10 @@ func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 	}
 
 	return postgres.InTx(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
+		if err := (pgLedger{q: tx, schema: r.schema}).lock(ctx); err != nil {
+			return err
+		}
+
 		if _, err := tx.Exec(ctx, "RESET search_path"); err != nil {
 			return err
 		}
