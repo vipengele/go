@@ -369,12 +369,18 @@ func (r *Runner) lock(ctx context.Context, conn *pgx.Conn) error {
 }
 
 // lockKey is the advisory lock key of the ledger in schema: the 64-bit FNV-1a hash of
-// "vpg.migrations:<schema>", its bits read as the bigint the lock functions take.
+// "vpg.migrations:<schema>", its big-endian bytes read as the two's-complement bigint the lock
+// functions take.
 func lockKey(schema string) int64 {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte("vpg.migrations:" + schema))
 
-	return int64(h.Sum64())
+	var key int64
+	for _, b := range h.Sum(nil) {
+		key = key<<8 | int64(b)
+	}
+
+	return key
 }
 
 // resetSession returns conn's session settings to those it opened with, so a SET in one Migration

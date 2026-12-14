@@ -146,6 +146,64 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+// plan orders what is pending by version whatever order the Migrations are given in, and reports a
+// pending version out of order only when it is below an applied one. The versions below zero, which
+// no file name yields, reach the comparison with nothing applied and with a pending version above
+// every applied one.
+func TestPlanOrdersPendingAndFlagsOnlyVersionsBelowTheHighestApplied(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		files   []Migration
+		applied []Record
+		pending []int64
+	}{
+		{
+			name:    "unsorted, nothing applied",
+			files:   []Migration{migration(3, "c", "cc"), migration(1, "a", "ca"), migration(2, "b", "cb")},
+			pending: []int64{1, 2, 3},
+		},
+		{
+			name:    "unsorted, some applied",
+			files:   []Migration{migration(5, "e", "ce"), migration(1, "a", "ca"), migration(4, "d", "cd")},
+			applied: []Record{{Version: 1, Name: "a", Checksum: "ca"}},
+			pending: []int64{4, 5},
+		},
+		{
+			name:    "below zero, nothing applied",
+			files:   []Migration{migration(-1, "b", "cb"), migration(-5, "a", "ca")},
+			pending: []int64{-5, -1},
+		},
+		{
+			name:    "below zero, above the applied",
+			files:   []Migration{migration(-5, "a", "ca"), migration(-1, "b", "cb")},
+			applied: []Record{{Version: -5, Name: "a", Checksum: "ca"}},
+			pending: []int64{-1},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			pending, err := plan(tt.files, tt.applied)
+			if err != nil {
+				t.Fatalf("plan() error = %v", err)
+			}
+
+			versions := make([]int64, 0, len(pending))
+			for _, m := range pending {
+				versions = append(versions, m.Version)
+			}
+
+			if !slices.Equal(versions, tt.pending) {
+				t.Fatalf("pending = %v, want %v", versions, tt.pending)
+			}
+		})
+	}
+}
+
 func TestDriftErrorNamesEachDrift(t *testing.T) {
 	t.Parallel()
 
