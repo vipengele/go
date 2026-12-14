@@ -100,3 +100,74 @@ type StatusError struct {
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("httpclient: %s %s: status %d", e.Method, e.URL, e.StatusCode)
 }
+
+// A TokenRefusedError is the refusal of a token request by the token endpoint: it answered 400 or
+// 401, so the credentials or the grant are wrong and asking again with them changes nothing. A
+// caller matches it with errors.As, also when it is wrapped.
+//
+// It names the endpoint cut to its scheme, host and path and the OAuth error code, never the
+// client secret, a query string, a token or the response body.
+type TokenRefusedError struct {
+	// Endpoint is the token endpoint URL, with its userinfo, query and fragment removed.
+	Endpoint string
+
+	// StatusCode is the status of the response, 400 or 401.
+	StatusCode int
+
+	// Code is the OAuth error code the endpoint answered when it is one of the codes of RFC 6749,
+	// section 5.2: invalid_request, invalid_client, invalid_grant, unauthorized_client,
+	// unsupported_grant_type or invalid_scope. It is empty for any other code and when none was
+	// parsed.
+	Code string
+}
+
+// Error names the endpoint, the status and the code when there is one.
+func (e *TokenRefusedError) Error() string {
+	if e.Code == "" {
+		return fmt.Sprintf("httpclient: token endpoint %s refused the request: status %d", e.Endpoint, e.StatusCode)
+	}
+
+	return fmt.Sprintf("httpclient: token endpoint %s refused the request: status %d: %s", e.Endpoint, e.StatusCode, e.Code)
+}
+
+// A TokenEndpointError is the failure of a token request that is not a refusal: a transport error
+// (StatusCode 0), a 5xx or other non-2xx status, a malformed or oversize body, a body with no
+// access_token or one with a token_type other than Bearer. A caller matches it with errors.As,
+// also when it is wrapped.
+//
+// It names the endpoint cut to its scheme, host and path, never the client secret, a query
+// string, a token or the response body; Err carries the cause under the same rule.
+type TokenEndpointError struct {
+	// Endpoint is the token endpoint URL, with its userinfo, query and fragment removed.
+	Endpoint string
+
+	// StatusCode is the status of the response, 0 when no response arrived.
+	StatusCode int
+
+	// Err is the cause. For a transport error or a failed read of the body it is a fixed text that
+	// keeps only the underlying error's Timeout() and its match of context.DeadlineExceeded or
+	// context.Canceled, so errors.Is still matches a context's end and nothing the underlying
+	// error quoted reaches it.
+	Err error
+}
+
+// Error names the endpoint, the status when a response arrived, and the cause. Without an Endpoint,
+// as for a refresh the auth Filter ended at its timeout, it names the token request instead.
+func (e *TokenEndpointError) Error() string {
+	if e.Endpoint == "" {
+		if e.StatusCode == 0 {
+			return fmt.Sprintf("httpclient: token request: %v", e.Err)
+		}
+
+		return fmt.Sprintf("httpclient: token request: status %d: %v", e.StatusCode, e.Err)
+	}
+
+	if e.StatusCode == 0 {
+		return fmt.Sprintf("httpclient: token endpoint %s: %v", e.Endpoint, e.Err)
+	}
+
+	return fmt.Sprintf("httpclient: token endpoint %s: status %d: %v", e.Endpoint, e.StatusCode, e.Err)
+}
+
+// Unwrap returns the cause.
+func (e *TokenEndpointError) Unwrap() error { return e.Err }

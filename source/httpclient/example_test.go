@@ -2,6 +2,7 @@ package httpclient_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -159,4 +160,64 @@ func ExampleWithPolicySetBy() {
 	state, _ := httpclient.CircuitState(attrs)
 	fmt.Println(state)
 	// Output: closed
+}
+
+// OAuth2 sends each request to the Client's base URL with a bearer token from a TokenSource, here
+// ClientCredentials against a token endpoint. The token goes only to the bound origin, which is the
+// base URL's unless WithOAuth2BoundOrigin names another.
+func ExampleOAuth2() {
+	tokenEndpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "s3cret-token",
+			"token_type":   "Bearer",
+			"expires_in":   3600,
+		})
+	}))
+	defer tokenEndpoint.Close()
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer s3cret-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+
+			return
+		}
+
+		_, _ = fmt.Fprint(w, "authorized")
+	}))
+	defer api.Close()
+
+	source, err := httpclient.ClientCredentials(tokenEndpoint.URL+"/token", "client-id", "client-secret")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	auth, err := httpclient.OAuth2(source)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	client, err := httpclient.New(httpclient.WithBaseURL(api.URL), httpclient.WithFilter(auth))
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	body, err := client.Get("/me").Text(ctx)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println(body)
+	// Output: authorized
 }

@@ -175,3 +175,27 @@ go mod tidy
   connection writer the close can block past the context deadline; documented, with no timeout added.
   A body read that returns flow control (WINDOW_UPDATE) takes the same write lock before it looks at
   the context, so a read can also block past the deadline on a stalled writer; documented, likewise.
+- The auth Filter (`oauth2.go`) binds one origin per instance, the one `WithOAuth2BoundOrigin`
+  names or else the base URL of the Client of its first request; a Client on another base URL
+  sharing the Filter sends with no token. The token call goes through the `TokenSource`'s own
+  `Transport`, outside any chain, so it meets no auth Filter and no retry.
+- The single-flight token refresh is hand-written: `depguard` forbids `golang.org/x/sync`. The
+  refresh deadline uses the injected clock's `AfterFunc` and cancels with an explicit cause, because
+  `context.WithTimeout` reads the system clock and a fake clock would never end it. A timed-out
+  refresh keeps running in the background, so the source and the store are called under a
+  one-slot `worker` channel, read and replaced only under the mutex: the next refresh waits for
+  it, and fails at its own timeout without calling either. A refresh starting once the holder has
+  held the slot `oauth2AbandonAfter` (3) refresh timeouts, on the injected clock, replaces the
+  channel with a fresh one; each refresh releases the channel it took, never `a.worker`, and the
+  holder is recorded (`holding`, `holderSince`, read from the clock after the send succeeds and
+  before the mutex is taken) only after it took the slot, so neither a refresh between the two nor
+  the time it waited for the slot counts towards abandoning it. A token the source returns after
+  the timeout is not saved (`obtain` checks `flight.completed` under the mutex before the Save, and
+  sets `saving` there). A holder with `saving` set is never abandoned, so Saves stay serialised and a
+  Save that never returns stops refreshes. Only one abandoned holder runs at a time: `abandoned`
+  names its channel, no slot is replaced while it is set, and `release` clears it, so two source calls that never
+  return stop refreshes until the abandoned one returns.
+- `clocktest.Manual` runs `AfterFunc` callbacks synchronously inside `Advance`, so a callback never
+  calls `Advance`, and the Filter's mutex is never held across one.
+- The concurrency tests of the auth Filter use a hand-written `TokenSource` that blocks, since
+  `httpclienttest` returns each scripted step at once and cannot hold a refresh open.

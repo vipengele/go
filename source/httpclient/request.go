@@ -223,12 +223,24 @@ func hostRefused() error {
 	return &ConfigError{Field: "Header", Reason: "sets Host, which the URL's authority decides"}
 }
 
+// requestBaseURLKey is the context key of the base URL of the Client sending a request, a nil
+// *url.URL when it has none. Unlike the BaseURL attribute, it lives in the request's own context
+// and is a copy distinct from the attribute's, so no other Client and no Attr function can change
+// it.
+type requestBaseURLKey struct{}
+
 // send builds one *http.Request from r and sends it through the Client's chain.
 //
 // The request's context is WithAttributes(ctx): when ctx already carries Attributes, the Attr
 // functions write into those, and a caller reads them back from ctx. Its headers are the Client's
 // default headers, then the body's Content-Type, then the Request's own headers, each replacing
-// the one before under the same name. A Host header among them is refused with a *ConfigError
+// the one before under the same name. The request's context carries a copy of its own Client's
+// base URL, a nil one when the Client has none, and the auth Filter binds its origin from that value
+// alone; the BaseURL entry in the Attributes is another copy, so editing it changes neither.
+// The BaseURL entry in the Attributes is set before the Attr functions run, so an Attr of the same
+// name overrides it there; Attributes shared across Clients sending at once can hold another
+// Client's value, which is why nothing that sends a credential reads it. A Host header among them
+// is refused with a *ConfigError
 // for "Header": a Host other than the URL's authority could carry the request, and its
 // credentials, to another origin through a forward proxy, which addresses it by Host.
 //
@@ -256,7 +268,21 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 		return nil, nil, hostRefused()
 	}
 
-	ctx = WithAttributes(ctx)
+	var base *url.URL
+	if r.client.baseURL != nil {
+		b := *r.client.baseURL
+		base = &b
+	}
+
+	// The context holds a copy of its own: an Attr function that reads BaseURL and edits that URL in
+	// place changes the attribute's copy, never the one the auth Filter binds.
+	var bound *url.URL
+	if base != nil {
+		b := *base
+		bound = &b
+	}
+
+	ctx = context.WithValue(WithAttributes(ctx), requestBaseURLKey{}, bound)
 
 	req, err := http.NewRequestWithContext(ctx, r.method, u.String(), nil)
 	if err != nil {
@@ -293,6 +319,9 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 	}
 
 	attrs := AttributesFrom(ctx)
+
+	baseURLKey().Set(attrs, base)
+
 	for _, fn := range r.attrs {
 		fn(attrs)
 	}
