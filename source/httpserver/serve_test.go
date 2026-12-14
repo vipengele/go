@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -586,6 +587,67 @@ func TestATimedOutStopLeavesAHijackedConnectionOpen(t *testing.T) {
 	got := make([]byte, 1)
 	if _, err := io.ReadFull(c, got); err != nil || string(got) != "x" {
 		t.Errorf("read through the hijacked connection = %q, %v, want \"x\"", got, err)
+	}
+}
+
+// stuckAcceptListener accepts a connection and then blocks in Accept, as a listener reading a PROXY
+// header from a silent peer does, until release closes; its Close does not unblock that Accept.
+// accepted receives once a connection is held.
+type stuckAcceptListener struct {
+	net.Listener
+	accepted chan struct{}
+	release  chan struct{}
+}
+
+func (s *stuckAcceptListener) Accept() (net.Conn, error) {
+	c, err := s.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case s.accepted <- struct{}{}:
+	default:
+	}
+	<-s.release
+	_ = c.Close()
+	return nil, net.ErrClosed
+}
+
+func TestStopReturnsWhenTheCallersListenerIgnoresCloseInAccept(t *testing.T) {
+	l := &stuckAcceptListener{
+		Listener: listenLoopback(t),
+		accepted: make(chan struct{}, 1),
+		release:  make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(l.release) })
+	t.Cleanup(release)
+	r, err := StartListener(context.Background(), okServer(), l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	dial(t, l)
+	wait(t, l.accepted, "Accept holding the peer")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- r.Stop(ctx) }()
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Stop = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop still blocked on an Accept the listener's Close does not unblock")
+	}
+	if closed(r.Done()) {
+		t.Error("Done closed while Accept still blocks")
+	}
+
+	release()
+	wait(t, r.Done(), "Done closing once Accept returned")
+	if err := r.Err(); err != nil {
+		t.Errorf("Err = %v, want nil after Stop", err)
 	}
 }
 

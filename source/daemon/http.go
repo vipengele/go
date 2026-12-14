@@ -83,7 +83,10 @@ func NewHTTPServer(srv *http.Server, opts ...HTTPOption) Runner {
 // so handlers that watch their request context return, and returns the context's error, which the
 // Supervisor reports as ErrStopTimeout. A connection a handler hijacks, such as a WebSocket or another upgrade, belongs to
 // the handler, which watches its request context or closes the connection itself. Done closes once
-// Serve has returned and the drain has ended, cut short or not.
+// Serve has returned and the drain has ended, cut short or not. l must unblock a blocked Accept
+// when it is closed, as net.Listener requires; when it does not, Stop returns the context's error a
+// short settle time after the context is done, while Serve keeps running in the background until
+// that Accept returns.
 //
 // A server with a non-nil TLSConfig is served over TLS with srv.ServeTLS, and one with a nil
 // TLSConfig over plain HTTP with srv.Serve; both are called Serve below. The TLSConfig carries the
@@ -224,8 +227,9 @@ func (r *httpRunner) Err() error {
 // accepted but the hijacked ones when ctx is done first, then cancels the base context and waits
 // for Serve to return. It returns ctx's error when the drain was cut short or
 // Serve has not returned when ctx is done, which includes a blocking hook such as ConnContext
-// keeping net/http from finishing: Stop returns at ctx's deadline while Serve may still run in the
-// background. A second Stop waits for the first one's drain.
+// keeping net/http from finishing: Stop returns at ctx's deadline, or a short settle time after it
+// when the caller's listener does not unblock a blocked Accept on Close, while Serve may still run
+// in the background. A second Stop waits for the first one's drain.
 func (r *httpRunner) Stop(ctx context.Context) error {
 	r.mu.Lock()
 	r.stopped = true

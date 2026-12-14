@@ -49,7 +49,9 @@ func Serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
 // listener and every connection the server accepted but the hijacked ones are closed, without
 // waiting for Serve: a handler hook such as ConnContext that blocks the accept loop keeps Serve
 // running in the background until the hook returns, and an error Serve returns after that moment is
-// not reported.
+// not reported. A listener whose Close does not unblock a blocked Accept, which net.Listener
+// requires, holds Serve the same way, and ServeListener then returns a short settle time after the
+// grace ends, as Running.Stop describes.
 func ServeListener(ctx context.Context, srv *http.Server, l net.Listener, grace time.Duration) error {
 	r, err := StartListener(ctx, srv, l)
 	if err != nil {
@@ -370,6 +372,10 @@ func (r *Running) Err() error {
 // context cancelled, the listener closed and every connection the server accepted closed but the
 // hijacked ones, the one inside the hook included, while Serve may still be running in the
 // background and Done not yet closed. Serve returns, and Done closes, once that hook does.
+//
+// A caller's listener must unblock a blocked Accept when it is closed, as net.Listener requires.
+// When it does not, Stop returns ctx's error, the same way, a short settle time after ctx is done,
+// while Serve keeps running in the background until that Accept returns.
 func (r *Running) Stop(ctx context.Context) error {
 	r.mu.Lock()
 	already := r.stopping
@@ -390,15 +396,24 @@ func (r *Running) Stop(ctx context.Context) error {
 	return nil
 }
 
+// listenerCloseSettle is how long shutdown waits, once ctx is done and the listener is closed, for
+// Shutdown to return before it abandons the accept loop. An idle server's Shutdown returns within
+// microseconds of the listener closing, so only an accept loop held by caller code, a hook or an
+// Accept the listener's Close does not unblock, outlasts it.
+const listenerCloseSettle = 100 * time.Millisecond
+
 // shutdown runs srv.Shutdown with ctx and, when it fails, srv.Close, reporting whether Shutdown
 // returned. Both wait for the accept loop of Serve to exit, and a handler hook net/http runs inside
-// that loop, such as ConnContext, can hold it indefinitely.
+// that loop, such as ConnContext, can hold it indefinitely, as can the caller's listener when its
+// Close does not unblock a blocked Accept.
 //
 // Once ctx is done, shutdown closes the listener, so an accept loop waiting in Accept exits, and
-// waits for Shutdown, which returns as soon as the loop has exited. It stops waiting only when the
-// loop holds a connection Accept returned, where such a hook runs: the listener and every tracked
-// connection are then closed, Close is started and shutdown returns ctx's error, joined to Close's
-// error when Close has returned already. The abandoned calls return once the accept loop exits.
+// waits for Shutdown, which returns as soon as the loop has exited. It stops waiting when the loop
+// holds a connection Accept returned, where such a hook runs, or when Shutdown has not returned
+// listenerCloseSettle after the listener closed, because a caller's listener did not unblock Accept
+// on Close as net.Listener requires: the listener and every tracked connection are then closed,
+// Close is started and shutdown returns ctx's error, joined to Close's error when Close has
+// returned already. The abandoned calls return once the accept loop exits.
 func (r *Running) shutdown(ctx context.Context) (bool, error) {
 	shut := make(chan error, 1)
 	go func() { shut <- r.srv.Shutdown(ctx) }()
@@ -414,12 +429,15 @@ func (r *Running) shutdown(ctx context.Context) (bool, error) {
 	}
 	r.mu.Unlock()
 	_ = r.l.Close()
+	settle := time.NewTimer(listenerCloseSettle)
+	defer settle.Stop()
 	select {
 	case err := <-shut:
 		return true, r.closeOnError(err)
 	case <-r.served:
 		return true, r.closeOnError(<-shut)
 	case <-r.held:
+	case <-settle.C:
 	}
 	closed := make(chan error, 1)
 	go func() { closed <- r.srv.Close() }()
