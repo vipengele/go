@@ -299,9 +299,10 @@ func TestRoleString(t *testing.T) {
 
 // TestConnectTimeoutReplacesTheDial checks that a role's connect timeout replaces the dial
 // function the URL's connect_timeout installs with the DialContext of the dialer connectDialer
-// builds for that timeout, and that no timeout leaves the URL's dial function in place. It dials a
-// loopback listener and reads the deadline the dial runs under, so a dialer built for any other
-// timeout, or one the URL's connect_timeout caps, fails it.
+// builds for that timeout, and that no timeout leaves the very same dial function in place. It
+// dials a loopback listener and reads the deadline the dial runs under, so a dialer built for any
+// other timeout, or one the URL's connect_timeout caps, fails it. The no-timeout case installs a
+// sentinel dial function and requires it to be the one left on the configuration.
 func TestConnectTimeoutReplacesTheDial(t *testing.T) {
 	t.Parallel()
 
@@ -377,9 +378,21 @@ func TestConnectTimeoutReplacesTheDial(t *testing.T) {
 		t.Fatalf("dial deadline is %v after the start, want the 30s connect timeout", got)
 	}
 
-	built, deadlines, _ = dial(Config{Direct: url})
+	cc, err := pgx.ParseConfig(url)
+	if err != nil {
+		t.Fatalf("ParseConfig = %v", err)
+	}
 
-	if len(built) != 0 || len(deadlines) != 0 {
-		t.Fatalf("dialers built for %v and run %d times without a connect timeout, want none", built, len(deadlines))
+	errKept := errors.New("the URL's dial function ran")
+	cc.DialFunc = func(context.Context, string, string) (net.Conn, error) { return nil, errKept }
+
+	PoolConfig{}.applyConn(Direct, cc, func(d time.Duration) *net.Dialer {
+		t.Errorf("a dialer was built for %v without a connect timeout", d)
+
+		return connectDialer(d)
+	})
+
+	if _, err := cc.DialFunc(context.Background(), "tcp", addr); !errors.Is(err, errKept) {
+		t.Fatalf("DialFunc error = %v, want the dial function the URL installed", err)
 	}
 }
