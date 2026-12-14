@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -23,6 +25,25 @@ import (
 type Authenticator interface {
 	Authenticate(r *http.Request) error
 	Challenge() string
+}
+
+// UnauthenticatedResponder is implemented by an Authenticator that answers a request it rejects
+// itself, instead of through a 401 Rejection. RequireAuth calls RespondUnauthenticated with the
+// error Authenticate returned, "Cache-Control: no-store" set and no WWW-Authenticate header.
+//
+// It returns true when it has written the response, which is then the answer: no Rejection is
+// raised and the error handler chain does not run. It returns false when it has written nothing and
+// set no header, and the request is then rejected with the 401 as if the method did not exist. A
+// header set before a false is removed, so it never reaches the 401. A false after any of the
+// response was sent, its status, a byte of its body, a flush or a hijack, is logged at Error level,
+// and the response is left as written with no Rejection raised. A panic reaches Recover, which
+// answers it as it answers any other.
+//
+// RequireAuth looks for the method once, when it is built, by a type assertion on the
+// Authenticator, so a wrapper that embeds the Authenticator interface hides it and the request is
+// answered by the 401; such a wrapper must forward the method itself.
+type UnauthenticatedResponder interface {
+	RespondUnauthenticated(w http.ResponseWriter, r *http.Request, err error) bool
 }
 
 // ErrNilAuthenticator is what Build returns when the authenticator factory is nil or returns a
@@ -98,8 +119,14 @@ func (b bearerToken) Authenticate(r *http.Request) error {
 // it, would otherwise serve a protected route to a request matched as an open one. The check
 // runs before next, so an http.ServeMux behind it never gets to redirect a non-canonical path:
 // a client that sends no credentials has to request the canonical path itself.
+//
+// When a implements UnauthenticatedResponder, a rejected request is first offered to its
+// RespondUnauthenticated, and the 401 is raised only when it returns false. Whichever answers, the
+// error of a is logged at Debug level, with the method, the cleaned path and the request's
+// X-Request-Id, to the logger of the server the request came through.
 func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Handler) http.Handler {
 	open := append([]string(nil), unauthenticatedPaths...)
+	responder, _ := a.(UnauthenticatedResponder)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if canonical(r.URL) && matchesAny(r.URL.Path, open) {
@@ -107,6 +134,16 @@ func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Hand
 				return
 			}
 			if err := a.Authenticate(r); err != nil {
+				logger := errorChainFrom(r.Context()).logger
+				logger.Debug("http request unauthenticated",
+					slog.String("method", r.Method),
+					slog.String("path", cleanPath(r.URL.Path)),
+					slog.String("request_id", r.Header.Get("X-Request-Id")),
+					slog.String("error", err.Error()),
+				)
+				if responder != nil && respond(responder, w, r, err, logger) {
+					return
+				}
 				rej := &Rejection{
 					Status:  http.StatusUnauthorized,
 					Code:    CodeUnauthenticated,
@@ -122,6 +159,28 @@ func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Hand
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// respond offers the rejected request to rr and reports whether the response is answered: true when
+// rr wrote it, and when rr returned false after sending part of it, which is logged. A false
+// otherwise restores the headers w carried before the call.
+func respond(rr UnauthenticatedResponder, w http.ResponseWriter, r *http.Request, err error, logger *slog.Logger) bool {
+	before := w.Header().Clone()
+	w.Header().Set("Cache-Control", "no-store")
+	rw := &recoverWriter{ResponseWriter: w}
+	if rr.RespondUnauthenticated(rw, r, err) {
+		return true
+	}
+	if rw.written {
+		logger.Error("http unauthenticated responder returned false after the response began",
+			slog.String("method", r.Method),
+			slog.String("path", cleanPath(r.URL.Path)),
+		)
+		return true
+	}
+	clear(w.Header())
+	maps.Copy(w.Header(), before)
+	return false
 }
 
 // canonical reports whether u's path is one every handler sees alike: no escaping that differs
