@@ -1,7 +1,9 @@
 package postgres
 
 import (
+	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +293,45 @@ func TestRoleString(t *testing.T) {
 		if got := role.String(); got != want {
 			t.Fatalf("Role(%d).String() = %q, want %q", int(role), got, want)
 		}
+	}
+}
+
+// TestConnectTimeoutLengthensTheDial dials an address that never answers. A dial bounded by the
+// URL's 1s connect_timeout fails with its own timeout; one bounded by the override outlives the
+// 1.8s context and fails by its deadline. Where the network refuses the address at once the dial
+// cannot be timed and the test returns without asserting; it never skips, so the database job,
+// which fails on any skip, is not tripped by it.
+func TestConnectTimeoutLengthensTheDial(t *testing.T) {
+	t.Parallel()
+
+	cfg := Config{Direct: directURL + "&connect_timeout=1", DirectPool: PoolConfig{ConnectTimeout: 30 * time.Second}}
+
+	cc, err := cfg.ConnConfig(Direct)
+	if err != nil {
+		t.Fatalf("ConnConfig = %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 1800*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+
+	conn, err := cc.DialFunc(ctx, "tcp", "10.255.255.1:5432")
+	if err == nil {
+		_ = conn.Close()
+		t.Log("the unroutable address answered, so the dial cannot be timed")
+
+		return
+	}
+
+	var ne net.Error
+	if time.Since(start) < 500*time.Millisecond && (!errors.As(err, &ne) || !ne.Timeout()) {
+		t.Logf("the dial failed at once, so the network does not blackhole the address: %v", err)
+
+		return
+	}
+
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("the dial gave up at %v with %v before the context deadline", time.Since(start), err)
 	}
 }

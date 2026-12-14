@@ -3,6 +3,7 @@ package postgres
 import (
 	"fmt"
 	"log/slog"
+	"net"
 	"runtime"
 	"time"
 
@@ -217,10 +218,13 @@ func (p PoolConfig) validate(role Role) error {
 	return nil
 }
 
-// applyConn sets the role's ConnectTimeout and QueryExecMode on cc.
+// applyConn sets the role's ConnectTimeout and QueryExecMode on cc. A connect timeout also
+// replaces cc.DialFunc, since pgx bounds the TCP dial by a connect_timeout in the URL and
+// the environment, which would otherwise cap an override larger than it.
 func (p PoolConfig) applyConn(role Role, cc *pgx.ConnConfig) {
 	if p.ConnectTimeout > 0 {
 		cc.ConnectTimeout = p.ConnectTimeout
+		cc.DialFunc = (&net.Dialer{Timeout: p.ConnectTimeout}).DialContext
 	}
 
 	switch {
