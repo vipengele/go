@@ -170,3 +170,27 @@ func TestHandlerLogsTheCauseOfARejectionWithAnUnanswerableStatus(t *testing.T) {
 		t.Errorf("logs = %q, want the cause", logs)
 	}
 }
+
+func TestHandlerLogsTheCauseOfA5xxRequestError(t *testing.T) {
+	rec, logs := serveHandler(t, func(http.ResponseWriter, *http.Request) error {
+		return fmt.Errorf("call: %w", &httpserver.RequestError{Status: http.StatusBadGateway, Code: "upstream_failed", Message: "upstream answered garbage"})
+	})
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502", rec.Code)
+	}
+	if !strings.Contains(logs, "http handler error") || !strings.Contains(logs, "upstream_failed") {
+		t.Errorf("logs = %q, want the request error logged with its code", logs)
+	}
+}
+
+func TestHandlerLogsTheCauseFromStatus500Up(t *testing.T) {
+	cause := errors.New("disk full")
+	for status, logged := range map[int]bool{499: false, 500: true} {
+		_, logs := serveHandler(t, func(http.ResponseWriter, *http.Request) error {
+			return &httpserver.Rejection{Status: status, Code: "failed", Err: cause}
+		})
+		if got := strings.Contains(logs, cause.Error()); got != logged {
+			t.Errorf("status %d: logged = %t, want %t; logs = %q", status, got, logged, logs)
+		}
+	}
+}

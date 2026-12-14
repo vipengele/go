@@ -607,3 +607,17 @@ func (w chanWriter) Write(p []byte) (int, error) {
 	w <- string(p)
 	return len(p), nil
 }
+
+func TestRecoverAddsNoRequestIDWhenNoneWasSet(t *testing.T) {
+	rec := httptest.NewRecorder()
+	httpserver.Recover(slog.New(slog.DiscardHandler))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("boom")
+	})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", rec.Code)
+	}
+	if v, ok := rec.Header()["X-Request-Id"]; ok {
+		t.Errorf("X-Request-Id = %q, want no such key", v)
+	}
+}

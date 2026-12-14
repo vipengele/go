@@ -1,6 +1,10 @@
 package httpserver
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestCleanPath(t *testing.T) {
 	tests := map[string]string{
@@ -57,5 +61,13 @@ func TestSplitHost(t *testing.T) {
 		if host != "" || port != "" || bracketed || ok {
 			t.Errorf("splitHost(%q) = %q, %q, %t, %t; want zero values and false", in, host, port, bracketed, ok)
 		}
+	}
+}
+
+func TestEnvelopeHandlerSetsTheRejectionStatusOnItsResponse(t *testing.T) {
+	var resp Response
+	envelopeHandler{}.Handle(httptest.NewRequest(http.MethodGet, "/x", nil), &Rejection{Status: http.StatusConflict, Code: "conflict"}, &resp)
+	if resp.status != http.StatusConflict {
+		t.Errorf("status = %d, want %d", resp.status, http.StatusConflict)
 	}
 }

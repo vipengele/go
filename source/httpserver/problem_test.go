@@ -103,3 +103,13 @@ func TestProblemDetailsAnswersAnUnanswerableStatusAs500(t *testing.T) {
 		}
 	}
 }
+
+func TestProblemDetailsSetsTheAnsweredStatusOnItsResponse(t *testing.T) {
+	for status, want := range map[int]int{http.StatusConflict: http.StatusConflict, 0: http.StatusInternalServerError, 600: http.StatusInternalServerError} {
+		var resp Response
+		ProblemDetails().Handle(httptest.NewRequest(http.MethodGet, "/x", nil), &Rejection{Status: status, Code: "c"}, &resp)
+		if resp.status != want {
+			t.Errorf("rejection status %d: response status = %d, want %d", status, resp.status, want)
+		}
+	}
+}
