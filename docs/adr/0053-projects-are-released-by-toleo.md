@@ -55,8 +55,9 @@ directory, which is the prefix the go command reads (ADR-0004).
   go-vanity has deployed the entry, dispatching `toleo.yml` from `main` finishes it.
 - **go-vanity serves only what its registry lists.** `toleo publish --verify` in the announce job
   resolves the version through `go.vipengele.org`, which answers only for a project with an entry in
-  vipengele/go-vanity's `configuration/registry.yaml` (ADR-0047). vipengele/go-vanity#8 adds
-  `httpclient`, `httpserver` and `postgres`, the projects that have none.
+  vipengele/go-vanity's `configuration/registry.yaml` (ADR-0047). A project without a
+  registry entry cannot finish its announce, so `httpclient`, `httpserver` and `postgres` need one
+  before their first release.
 - **`release-tool.yml` is untouched.** It is the reusable workflow of tools built on `update`, not
   this repository's release. A tool pins it by the commit of `source/update/vX.Y.Z`, and toleo tags
   `update` in that form, so every pin stays valid and every later `update` release can be pinned the
