@@ -44,11 +44,15 @@
 //
 // # TLS
 //
-// The connection string sets the TLS policy, and the library passes it to pgx unchanged. With no
-// sslmode pgx follows libpq and uses prefer, which accepts an unverified server certificate and
-// falls back to plaintext when the server does not offer TLS. A remote endpoint names
-// sslmode=verify-full, with sslrootcert or the system roots trusting the server's CA. sslmode=disable
-// is for loopback test databases only.
+// The library passes the connection string to pgx unchanged, and pgx resolves the effective
+// sslmode from the connection string, then a service file (PGSERVICE or service=), then the PG*
+// environment variables (PGSSLMODE, PGSSLROOTCERT and others), then its defaults. A URL that names
+// no sslmode therefore inherits PGSSLMODE or the service file's setting, so an inherited
+// sslmode=disable applies silently. Only when none of them sets sslmode does pgx follow libpq and
+// use prefer, which accepts an unverified server certificate and falls back to plaintext when the
+// server does not offer TLS. A remote endpoint names sslmode=verify-full explicitly in its URL,
+// which overrides an inherited PGSSLMODE, with sslrootcert or the system roots trusting the
+// server's CA. sslmode=disable is for loopback test databases only.
 //
 // # Transactions
 //
