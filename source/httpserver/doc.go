@@ -122,10 +122,11 @@
 // answers every rejection no earlier handler took and makes a 401 problem details.
 //
 // A handler is given a copy of the Rejection and never the real writer. After Handle returns
-// the kit sets "Cache-Control: no-store" and, unless the status is a 3xx, the headers the
-// Rejection's Header requires over the handler's, so no handler drops the WWW-Authenticate
-// challenge of a 401. A final status outside 200 to 599 is replaced by the Rejection's, and a
-// panic in a handler is logged and answered by the built-in handler.
+// the kit sets "Cache-Control: no-store" and "X-Content-Type-Options: nosniff" and, unless the
+// status is a 3xx, the headers the Rejection's Header requires over the handler's, so no
+// handler drops the WWW-Authenticate challenge of a 401. A final status outside 200 to 599 is
+// replaced by the Rejection's, and a panic in a handler is logged and answered by the built-in
+// handler.
 //
 // ProblemDetails writes application/problem+json with type "about:blank", title, status,
 // detail, instance (the request path), code and, when the request has one, request_id.

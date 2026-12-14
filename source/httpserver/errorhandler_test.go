@@ -170,6 +170,22 @@ func TestTheKitSetsNoStoreAndTheRequiredHeadersAfterHandle(t *testing.T) {
 	}
 }
 
+func TestTheKitSetsNosniffWhateverTheHandlerAnswers(t *testing.T) {
+	html := testHandler{handle: func(_ *http.Request, _ *httpserver.Rejection, resp *httpserver.Response) {
+		resp.Header().Set("X-Content-Type-Options", "")
+		resp.Body("text/html", []byte("<p>oops</p>"))
+	}}
+	panicking := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })
+	rejected := rejecting(httpserver.Rejection{Status: http.StatusNotFound, Code: "not_found", Message: "m"})
+
+	for name, next := range map[string]http.Handler{"Recover": panicking, "Reject": rejected} {
+		rec := serveBuilt(t, httpserver.New(next).Logger(slog.New(slog.DiscardHandler)).ErrorHandler(html))
+		if got := rec.Header().Values("X-Content-Type-Options"); len(got) != 1 || got[0] != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options = %q, want [nosniff]", name, got)
+		}
+	}
+}
+
 func TestARedirectGetsNoStoreButNotTheRequiredHeaders(t *testing.T) {
 	rej := httpserver.Rejection{
 		Status: http.StatusUnauthorized, Code: httpserver.CodeUnauthenticated,

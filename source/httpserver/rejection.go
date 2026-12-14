@@ -49,7 +49,8 @@ func (r *Rejection) clone() *Rejection {
 //
 // The handlers are tried in order, and the first whose Handles returns true fills a Response with
 // Handle. Each is given its own copy of rej. Reject then writes the response: the handler's
-// headers over those already on w, "Cache-Control: no-store", and, unless the status is a 3xx,
+// headers over those already on w, "Cache-Control: no-store" and "X-Content-Type-Options: nosniff",
+// and, unless the status is a 3xx,
 // rej.Header over both, so no handler drops or replaces a header the raiser requires. A status the
 // handler leaves unset is rej.Status; one outside 200–599 is logged and replaced by rej.Status,
 // and by 500 when that is outside 200–599 too. A panic in a handler other than the built-in one
@@ -85,6 +86,7 @@ func Reject(w http.ResponseWriter, r *http.Request, rej *Rejection) {
 	h.Del("Content-Length")
 	h.Del("Transfer-Encoding")
 	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
 	if status < 300 || status > 399 {
 		maps.Copy(h, required)
 	}
