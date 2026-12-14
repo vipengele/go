@@ -319,9 +319,10 @@ func (b *Builder) MaxBodyBytes(n int64) *Builder {
 
 // Build returns a new *http.Server that serves the handler behind the middleware of this package,
 // outermost first: the step that stores the error handler chain and the logger for Reject,
-// Recover, Log, SecureHeaders, AllowHosts, AllowOrigins, RequireAuth when an
+// RequestID, Recover, Log, SecureHeaders, AllowHosts, AllowOrigins, RequireAuth when an
 // authenticator is configured, and LimitBody. Every middleware and the server's ErrorLog, at Warn
-// level, log to the logger of Logger.
+// level, log to the logger of Logger. RequestID runs ahead of Recover so a panic's log record
+// carries the ID and the ID header survives the header clear of Recover's 500.
 //
 // Unconfigured, the server has ReadHeaderTimeout DefaultReadHeaderTimeout, ReadTimeout
 // DefaultReadTimeout, WriteTimeout DefaultWriteTimeout, IdleTimeout DefaultIdleTimeout,
@@ -391,6 +392,7 @@ func (b *Builder) Build() (*http.Server, error) {
 	h = SecureHeaders()(h)
 	h = Log(logger)(h)
 	h = Recover(logger)(h)
+	h = requestID()(h)
 	h = withErrorChain(newErrorChain(handlers, logger))(h)
 
 	if tlsConfig == nil && exposedBeyondLoopback(addr) {

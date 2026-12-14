@@ -920,3 +920,32 @@ func TestBuilderDefaults(t *testing.T) {
 		t.Errorf("without an authenticator: status = %d, want 200", got)
 	}
 }
+
+func TestBuildInstallsRequestID(t *testing.T) {
+	serve := func(srv *http.Server, inbound string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Host = "127.0.0.1"
+		if inbound != "" {
+			r.Header.Set("X-Request-Id", inbound)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, r)
+		return rec
+	}
+	logger, _ := bufferLogger()
+	srv := mustBuild(t, New(builderHandler()).Logger(logger))
+
+	if id := serve(srv, "").Header().Get("X-Request-Id"); len(id) != 32 {
+		t.Fatalf("generated id = %q, want 32 hex digits", id)
+	}
+	if id := serve(srv, "abc-123").Header().Get("X-Request-Id"); id != "abc-123" {
+		t.Fatalf("kept id = %q, want abc-123", id)
+	}
+
+	panicking := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })
+	srv = mustBuild(t, New(panicking).Logger(logger))
+	rec := serve(srv, "abc-123")
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("X-Request-Id") != "abc-123" {
+		t.Fatalf("panic response = %d, id %q; want 500 carrying abc-123", rec.Code, rec.Header().Get("X-Request-Id"))
+	}
+}

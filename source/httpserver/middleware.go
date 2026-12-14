@@ -14,8 +14,8 @@ import (
 
 // Recover returns middleware that recovers a panic in the next handler. A panic with
 // http.ErrAbortHandler is re-raised unchanged, so the server aborts the response silently. Any
-// other panic is logged at Error level with the panic value, the stack, the method and the cleaned
-// path, and then answered: when nothing of the response has been sent, every header but
+// other panic is logged at Error level with the panic value, the stack, the method, the cleaned
+// path and the request ID when the context holds one, and then answered: when nothing of the response has been sent, every header but
 // X-Request-Id is cleared and a 500 CodeInternal Rejection, whose Err is the panic value, goes to
 // Reject; otherwise by panicking with http.ErrAbortHandler, since a response whose status is
 // already sent cannot be corrected and must not look complete. The stack is never rendered. A nil
@@ -35,12 +35,12 @@ func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
-				logger.Error("http handler panic",
+				logger.Error("http handler panic", withRequestID(r,
 					slog.String("method", r.Method),
 					slog.String("path", cleanPath(r.URL.Path)),
 					slog.Any("panic", v),
 					slog.String("stack", string(debug.Stack())),
-				)
+				)...)
 				if rw.written {
 					panic(http.ErrAbortHandler)
 				}
@@ -59,6 +59,19 @@ func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 			next.ServeHTTP(rw, r)
 		})
 	}
+}
+
+// withRequestID returns attrs as log arguments, followed by request_id when the context of r
+// carries one.
+func withRequestID(r *http.Request, attrs ...slog.Attr) []any {
+	args := make([]any, 0, len(attrs)+1)
+	for _, a := range attrs {
+		args = append(args, a)
+	}
+	if id := RequestID(r.Context()); id != "" {
+		args = append(args, slog.String("request_id", id))
+	}
+	return args
 }
 
 // panicError returns the panic value v as an error: v itself when it is one.
@@ -107,9 +120,11 @@ func (w *recoverWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 func (w *recoverWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // Log returns middleware that logs one Info line per request once the next handler returns: the
-// method, the cleaned path, the status and the duration. The status is 200 when the handler sets
-// none, as the server sends it. Neither the query string nor any header is logged, so neither can
-// leak a credential such as the Authorization value. A nil logger logs to slog.Default().
+// method, the cleaned path, the status, the duration and the request ID when the context holds
+// one. The status is 200 when the handler sets none, as the server sends it. Neither the query
+// string nor any header is logged, so neither can leak a credential such as the Authorization
+// value; the request ID is logged from the context, where only a well-formed value is kept. A
+// nil logger logs to slog.Default().
 func Log(logger *slog.Logger) func(http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
@@ -123,12 +138,12 @@ func Log(logger *slog.Logger) func(http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
-			logger.Info("http request",
+			logger.Info("http request", withRequestID(r,
 				slog.String("method", r.Method),
 				slog.String("path", cleanPath(r.URL.Path)),
 				slog.Int("status", status),
 				slog.Duration("duration", time.Since(start)),
-			)
+			)...)
 		})
 	}
 }
