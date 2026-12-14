@@ -74,6 +74,11 @@ func TestFirstMigrationRunsWithoutASessionReset(t *testing.T) {
 	fsys := threeTables(schema)
 	r := runner(t, cfg, schema, fsys)
 
+	// The recorder parses the bytes written to the socket, which TLS encrypts.
+	if r.conn.TLSConfig != nil {
+		t.Skip("the Direct URL negotiates TLS; the test records plaintext queries and needs sslmode=disable")
+	}
+
 	var queries []string
 
 	r.conn.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {

@@ -10,10 +10,19 @@ import (
 
 var errQuery = errors.New("query failed")
 
-// failingRow is a row whose Scan fails.
+// failingRow is a row whose Scan fails after setting every bool destination to true, so a caller
+// that reads a destination after a failed Scan reads true.
 type failingRow struct{}
 
-func (failingRow) Scan(...any) error { return errQuery }
+func (failingRow) Scan(dest ...any) error {
+	for _, d := range dest {
+		if b, ok := d.(*bool); ok {
+			*b = true
+		}
+	}
+
+	return errQuery
+}
 
 // failingQuerier is a querier whose every row fails to scan.
 type failingQuerier struct{ querier }

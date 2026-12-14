@@ -134,32 +134,51 @@ func TestMigrateStopsWhenTheLockWaitFails(t *testing.T) {
 }
 
 // A failing RESET search_path before a Migration, or a failing ledger INSERT after it, fails that
-// Migration and leaves it unrecorded, run in a transaction or not.
+// Migration and leaves it unrecorded, run in a transaction or not. The Migration's table is rolled
+// back with a failing transaction, and stays only when the Migration ran outside one and its
+// INSERT failed.
 func TestMigrationFailsWhenTheRunnersStatementAroundItFails(t *testing.T) {
 	t.Parallel()
 
-	for _, sql := range []string{"RESET search_path", "INSERT INTO"} {
-		for _, body := range []string{"CREATE TABLE {s}.a (id int);", "-- migrate:no-transaction\nCREATE TABLE {s}.a (id int);"} {
-			cfg, schema := database(t)
-			r := runner(t, cfg, schema, files(schema, map[string]string{"001_a.sql": body}))
-			r.conn.Tracer = failOn(sql)
+	const body = "CREATE TABLE {s}.a (id int);"
 
-			_, err := r.Migrate(t.Context())
+	tests := []struct {
+		sql   string
+		body  string
+		table bool
+	}{
+		{sql: "RESET search_path", body: body},
+		{sql: "RESET search_path", body: "-- migrate:no-transaction\n" + body},
+		{sql: "INSERT INTO", body: body},
+		{sql: "INSERT INTO", body: "-- migrate:no-transaction\n" + body, table: true},
+	}
 
-			var me *MigrationError
-			if !errors.As(err, &me) || me.Version != 1 || !errors.Is(err, context.Canceled) {
-				t.Fatalf("Migrate of %q failing %s: got %v, want a *MigrationError for 1_a", body, sql, err)
-			}
+	for _, tt := range tests {
+		cfg, schema := database(t)
+		r := runner(t, cfg, schema, files(schema, map[string]string{"001_a.sql": tt.body}))
+		r.conn.Tracer = failOn(tt.sql)
 
-			if got := ledgerVersions(t, dial(t.Context(), t, cfg), schema); len(got) != 0 {
-				t.Fatalf("ledger holds %v, want nothing", got)
-			}
+		_, err := r.Migrate(t.Context())
+
+		var me *MigrationError
+		if !errors.As(err, &me) || me.Version != 1 || !errors.Is(err, context.Canceled) {
+			t.Fatalf("Migrate of %q failing %s: got %v, want a *MigrationError for 1_a", tt.body, tt.sql, err)
+		}
+
+		conn := dial(t.Context(), t, cfg)
+
+		if got := ledgerVersions(t, conn, schema); len(got) != 0 {
+			t.Fatalf("ledger holds %v, want nothing", got)
+		}
+
+		if got := relations(t, conn, schema, "a")["a"]; got != tt.table {
+			t.Fatalf("Migrate of %q failing %s: table a exists: %v, want %v", tt.body, tt.sql, got, tt.table)
 		}
 	}
 }
 
-// pauseNotice is the notice on which a test's connection stops reading for a second, long enough
-// for the server to end an idle session.
+// pauseNotice is the notice on which a test's connection stops reading until the server has ended
+// its session, which the Migration sending it sets to end once idle.
 const pauseNotice = "pause"
 
 // A Migration after which the session is gone fails when the session is reset, before it is
@@ -173,9 +192,10 @@ func TestMigrationFailsWhenTheSessionResetAfterItFails(t *testing.T) {
 	} {
 		cfg, schema := database(t)
 		r := runner(t, cfg, schema, files(schema, map[string]string{"001_a.sql": body}))
-		r.conn.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) {
+		watcher := dial(t.Context(), t, cfg)
+		r.conn.OnNotice = func(c *pgconn.PgConn, n *pgconn.Notice) {
 			if n.Message == pauseNotice {
-				time.Sleep(time.Second)
+				awaitSessionEnd(t, watcher, c.PID())
 			}
 		}
 
@@ -189,6 +209,38 @@ func TestMigrationFailsWhenTheSessionResetAfterItFails(t *testing.T) {
 		if got := ledgerVersions(t, dial(t.Context(), t, cfg), schema); len(got) != 0 {
 			t.Fatalf("ledger holds %v, want nothing", got)
 		}
+	}
+}
+
+// awaitSessionEnd polls pg_stat_activity on conn until the backend pid is gone, and fails t when it
+// is still there after ten seconds.
+func awaitSessionEnd(t *testing.T, conn *pgx.Conn, pid uint32) {
+	t.Helper()
+
+	deadline := time.Now().Add(10 * time.Second)
+
+	for {
+		var alive bool
+
+		err := conn.QueryRow(t.Context(), "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid = $1)",
+			int64(pid)).Scan(&alive)
+		if err != nil {
+			t.Errorf("read pg_stat_activity: %v", err)
+
+			return
+		}
+
+		if !alive {
+			return
+		}
+
+		if time.Now().After(deadline) {
+			t.Errorf("session %d did not end within ten seconds", pid)
+
+			return
+		}
+
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
