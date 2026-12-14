@@ -34,8 +34,8 @@ type Runner interface {
 }
 
 // HealthChecker is the optional method through which a Runner reports whether it can serve. When
-// New is given a Health with WithHealth, it registers CheckHealth of every Runner that has it as a
-// Readiness check named after the Runner.
+// New is given a health.Health with WithHealth, it registers CheckHealth of every Runner that has
+// it as a Readiness check named after the Runner.
 //
 // The check calls CheckHealth only while the Runner is running: its Start has returned nil, Done
 // has not closed and shutdown has not begun. At any other time the check fails without calling

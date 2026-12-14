@@ -58,9 +58,9 @@
 // A Runner reads the deadline of the context it is given from that clock, and the context reports
 // context.DeadlineExceeded once the clock reaches it. While clock.IsSystem reports the clock as
 // the system clock, that context is the one context.WithTimeout returns. A test passes a
-// clock.Clock it advances itself, so a deadline expires without waiting for it. A Health takes its
-// own clock through WithHealthClock, which sets the clock behind its uptime, each check's duration
-// and the per-check timeout. The fake clock for such tests is clocktest.Manual, in
+// clock.Clock it advances itself, so a deadline expires without waiting for it. A health.Health
+// takes its own clock through health.WithClock, which sets the clock behind its uptime, each
+// check's duration and the per-check timeout. The fake clock for such tests is clocktest.Manual, in
 // go.vipengele.org/commons/clock/clocktest, whose AfterFunc runs a timer's callback inside the
 // Advance call that reaches its deadline; go.vipengele.org/daemon/daemontest holds the other
 // helpers.
@@ -180,15 +180,15 @@
 //
 // # Health
 //
-// A Health, built with NewHealth, is a registry of health checks that runs them all, concurrently
-// and each under its own timeout, whenever a Snapshot is asked for. A Liveness check says whether
-// the process should be restarted, a Readiness check whether it should receive traffic. The
-// snapshot is down when a liveness check fails, else unready when a readiness check fails, else
-// ok.
+// The health model is package health of go.vipengele.org/httpserver: a health.Health, built with
+// health.New, is a registry of health checks that runs them, concurrently and each under its own
+// timeout, whenever a snapshot is asked for. A Liveness check says whether the process should be
+// restarted, a Readiness check whether it should receive traffic, and its Handler answers /livez,
+// /readyz and /status. The status command of package daemoncmd is a client of /status.
 //
-// WithHealth has New register the Supervisor's own checks in a Health, as its last step and all
-// or none, so a New that fails leaves the Health as it was. They are fed from state Run publishes
-// at each step of the run:
+// WithHealth has New register the Supervisor's own checks in a health.Health with AddAll, as its
+// last step and all or none, so a New that fails leaves the Health as it was. They are fed from
+// state Run publishes at each step of the run:
 //
 //   - supervisor.live, a Liveness check, passes from the beginning of the start phase until Run
 //     returns. A panic isolated under PanicIsolate does not fail it: isolation keeps the process
@@ -203,22 +203,11 @@
 // and once a Runner's panic has been isolated, and ok in between. A reload round under WithReload
 // changes none of the checks: the run stays ready while its Runners reload, and a Reload failure
 // begins shutdown, which makes it unready as any failure does. A Runner name already held by
-// the Health, including supervisor.live and supervisor.ready, makes New fail with
-// ErrDuplicateCheck.
+// the Health, including supervisor.live and supervisor.ready, makes New fail with an error that
+// matches health.ErrDuplicateCheck.
 //
-// A check still running when its timeout expires fails with ErrCheckTimeout and is left to
-// return on its own; until it does, later snapshots report it as failing without running it again.
-//
-// WithUpdateReporter gives a Health the daemon's self-update state, which a Snapshot carries as
-// Update and /status as its "update" object. The reporter is bounded like a check, and one that
-// fails, panics or is still running reports UpdateUnknown, never UpdateIdle. It never changes the
-// snapshot's status, and /livez and /readyz never call it.
-//
-// Handler serves a Health over HTTP: /livez and /readyz answer 200 or 503, and /status the
-// snapshot as the JSON envelope envelope.Write writes. /livez runs only the Liveness checks, so a
-// slow dependency cannot delay the probe that decides a restart; /readyz and /status run every
-// check. The status command of package daemoncmd is a client of /status: it prints the snapshot
-// as text, or as the same JSON under the App's JSON output, and fails unless it is ok.
+// The systemd watchdog of WithSystemd asks the Health only for its Liveness checks, through
+// SnapshotOf, so a Readiness check never holds a ping back.
 //
 // # Errors
 //

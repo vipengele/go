@@ -15,6 +15,7 @@ import (
 
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/daemon/systemd"
+	"go.vipengele.org/httpserver/health"
 )
 
 // sdEnv is a lookup backed by a map, the environment a test hands to WithSystemd.
@@ -265,18 +266,18 @@ func TestSystemdWatchdogDoesNotPingWhileLivenessFails(t *testing.T) {
 	path, conn := sdNotifySocket(t)
 	clock := newManualClock()
 	var alive atomic.Bool
-	health := NewHealth()
-	err := health.Add("heart", func(context.Context) error {
+	registry := health.New()
+	err := registry.Add("heart", func(context.Context) error {
 		if !alive.Load() {
 			return errors.New("no pulse")
 		}
 		return nil
-	}, Liveness)
+	}, health.Liveness)
 	if err != nil {
 		t.Fatal(err)
 	}
 	env := sdEnv{"NOTIFY_SOCKET": path, "WATCHDOG_USEC": "2000000"}
-	h := runScriptedWith(t, []Option{WithClock(clock), WithHealth(health), WithSystemd(env.lookup)},
+	h := runScriptedWith(t, []Option{WithClock(clock), WithHealth(registry), WithSystemd(env.lookup)},
 		newScripted("a"))
 	sdReceive(t, conn, systemd.Ready)
 

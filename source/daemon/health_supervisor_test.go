@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"go.vipengele.org/httpserver/health"
 )
 
 // checkingRunner is a scripted Runner that is a HealthChecker. CheckHealth counts its calls and
@@ -48,7 +50,7 @@ func (r *checkingRunner) Err() error {
 
 // launchHealthRun starts Run through launchRun, with h given to New through WithHealth, and
 // returns at once.
-func launchHealthRun(t *testing.T, h *Health, opts []Option, list ...Runner) *harness {
+func launchHealthRun(t *testing.T, h *health.Health, opts []Option, list ...Runner) *harness {
 	t.Helper()
 	return launchRun(t, append(slices.Clone(opts), WithHealth(h)), list...)
 }
@@ -56,22 +58,22 @@ func launchHealthRun(t *testing.T, h *Health, opts []Option, list ...Runner) *ha
 // wantHealth is the expected state of a snapshot: its overall status, and the error text each
 // named check fails with, or "" for a check that passes.
 type wantHealth struct {
-	status State
+	status health.State
 	checks map[string]string
 }
 
 // checkHealth takes a snapshot of h and compares it with want. Every check of the snapshot must be
 // named in want.checks, and a failing check's error must contain the text want gives for it.
-func checkHealth(t *testing.T, phase string, h *Health, want wantHealth) {
+func checkHealth(t *testing.T, phase string, h *health.Health, want wantHealth) {
 	t.Helper()
 	snap := h.Snapshot(context.Background())
 	if snap.Status != want.status {
 		t.Errorf("%s: status = %q, want %q (checks %+v)", phase, snap.Status, want.status, snap.Checks)
 	}
-	if snap.Live != (want.status != StateDown) {
+	if snap.Live != (want.status != health.StateDown) {
 		t.Errorf("%s: live = %v with status %q", phase, snap.Live, want.status)
 	}
-	if snap.Ready != (want.status == StateOK) {
+	if snap.Ready != (want.status == health.StateOK) {
 		t.Errorf("%s: ready = %v with status %q", phase, snap.Ready, want.status)
 	}
 	if len(snap.Checks) != len(want.checks) {
@@ -82,9 +84,9 @@ func checkHealth(t *testing.T, phase string, h *Health, want wantHealth) {
 		switch {
 		case !ok:
 			t.Errorf("%s: unexpected check %q", phase, c.Name)
-		case msg == "" && c.Status != CheckPass:
+		case msg == "" && c.Status != health.CheckPass:
 			t.Errorf("%s: check %q = %s %q, want pass", phase, c.Name, c.Status, c.Error)
-		case msg != "" && (c.Status != CheckFail || !strings.Contains(c.Error, msg)):
+		case msg != "" && (c.Status != health.CheckFail || !strings.Contains(c.Error, msg)):
 			t.Errorf("%s: check %q = %s %q, want fail with %q", phase, c.Name, c.Status, c.Error, msg)
 		}
 	}
@@ -98,7 +100,7 @@ func checkCalls(t *testing.T, phase string, r *checkingRunner, want int32) {
 }
 
 func TestHealthFollowsTheRunFromStartToReturn(t *testing.T) {
-	h := NewHealth()
+	h := health.New()
 	a, b, c := newScripted("a"), newChecking("b"), newChecking("c")
 	b.hangStart = true
 
@@ -106,7 +108,7 @@ func TestHealthFollowsTheRunFromStartToReturn(t *testing.T) {
 	stopping := make(chan struct{})
 	c.onStop = func() {
 		defer close(stopping)
-		checkHealth(t, "stopping", h, wantHealth{status: StateUnready, checks: map[string]string{
+		checkHealth(t, "stopping", h, wantHealth{status: health.StateUnready, checks: map[string]string{
 			"supervisor.live":  "",
 			"supervisor.ready": "supervisor is stopping",
 			"b":                `runner "b" is not running: supervisor is stopping`,
@@ -117,7 +119,7 @@ func TestHealthFollowsTheRunFromStartToReturn(t *testing.T) {
 	hr := launchHealthRun(t, h, nil, a, b, c)
 	<-a.started
 	<-b.started
-	checkHealth(t, "starting", h, wantHealth{status: StateUnready, checks: map[string]string{
+	checkHealth(t, "starting", h, wantHealth{status: health.StateUnready, checks: map[string]string{
 		"supervisor.live":  "",
 		"supervisor.ready": `supervisor is starting runner "b"`,
 		"b":                `runner "b" is not running: starting`,
@@ -128,7 +130,7 @@ func TestHealthFollowsTheRunFromStartToReturn(t *testing.T) {
 	b.free()
 	<-c.started
 	<-hr.waiting
-	checkHealth(t, "running", h, wantHealth{status: StateOK, checks: map[string]string{
+	checkHealth(t, "running", h, wantHealth{status: health.StateOK, checks: map[string]string{
 		"supervisor.live": "", "supervisor.ready": "", "b": "", "c": "",
 	}})
 	checkCalls(t, "running", b, 1)
@@ -142,7 +144,7 @@ func TestHealthFollowsTheRunFromStartToReturn(t *testing.T) {
 	checkCalls(t, "stopping", b, 1)
 	checkCalls(t, "stopping", c, 1)
 
-	checkHealth(t, "returned", h, wantHealth{status: StateDown, checks: map[string]string{
+	checkHealth(t, "returned", h, wantHealth{status: health.StateDown, checks: map[string]string{
 		"supervisor.live":  "supervisor has stopped",
 		"supervisor.ready": "supervisor has stopped",
 		"b":                `runner "b" is not running: supervisor has stopped`,
@@ -153,17 +155,17 @@ func TestHealthFollowsTheRunFromStartToReturn(t *testing.T) {
 }
 
 func TestHealthStaysReadyThroughAReloadRoundAndAReloadFailureEndsTheRun(t *testing.T) {
-	health := NewHealth()
+	registry := health.New()
 	log := &reloadLog[int]{}
 	a, b := newReloading("a", log), newChecking("b")
 	a.hang = true
 	cause := errors.New("cannot apply")
 	var loads atomic.Int32
-	h, sub := runReloading(t, counted(&loads, 1), []Option{WithHealth(health)}, a, b)
+	h, sub := runReloading(t, counted(&loads, 1), []Option{WithHealth(registry)}, a, b)
 
 	hangup(sub)
 	<-a.reloading
-	checkHealth(t, "reloading", health, wantHealth{status: StateOK, checks: map[string]string{
+	checkHealth(t, "reloading", registry, wantHealth{status: health.StateOK, checks: map[string]string{
 		"supervisor.live": "", "supervisor.ready": "", "b": "",
 	}})
 	checkCalls(t, "reloading", b, 1)
@@ -176,7 +178,7 @@ func TestHealthStaysReadyThroughAReloadRoundAndAReloadFailureEndsTheRun(t *testi
 	if err := <-h.result; !errors.Is(err, cause) {
 		t.Errorf("Run = %v, want %v", err, cause)
 	}
-	checkHealth(t, "returned", health, wantHealth{status: StateDown, checks: map[string]string{
+	checkHealth(t, "returned", registry, wantHealth{status: health.StateDown, checks: map[string]string{
 		"supervisor.live":  "supervisor has stopped",
 		"supervisor.ready": "supervisor has stopped",
 		"b":                `runner "b" is not running: supervisor has stopped`,
@@ -185,12 +187,12 @@ func TestHealthStaysReadyThroughAReloadRoundAndAReloadFailureEndsTheRun(t *testi
 }
 
 func TestHealthIsDownBeforeRun(t *testing.T) {
-	h := NewHealth()
+	h := health.New()
 	b := newChecking("b")
 	if _, err := New([]Runner{b}, WithHealth(h)); err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	checkHealth(t, "before Run", h, wantHealth{status: StateDown, checks: map[string]string{
+	checkHealth(t, "before Run", h, wantHealth{status: health.StateDown, checks: map[string]string{
 		"supervisor.live":  "supervisor has not started",
 		"supervisor.ready": "supervisor has not started",
 		"b":                `runner "b" is not running: not started`,
@@ -199,7 +201,7 @@ func TestHealthIsDownBeforeRun(t *testing.T) {
 }
 
 func TestHealthIsolatedPanicIsUnreadyButLive(t *testing.T) {
-	h := NewHealth()
+	h := health.New()
 	a, b := newChecking("a"), newChecking("b")
 	hr := launchHealthRun(t, h, []Option{WithPanicPolicy(PanicIsolate)}, a, b)
 	<-a.started
@@ -208,7 +210,7 @@ func TestHealthIsolatedPanicIsUnreadyButLive(t *testing.T) {
 
 	b.panicExit("boom")
 	<-hr.waiting
-	checkHealth(t, "isolated", h, wantHealth{status: StateUnready, checks: map[string]string{
+	checkHealth(t, "isolated", h, wantHealth{status: health.StateUnready, checks: map[string]string{
 		"supervisor.live":  "",
 		"supervisor.ready": `runner "b" exited with a panic and is isolated`,
 		"a":                "",
@@ -223,7 +225,7 @@ func TestHealthIsolatedPanicIsUnreadyButLive(t *testing.T) {
 }
 
 func TestHealthCheckerIsNotCalledOnceItsRunnerHasExited(t *testing.T) {
-	h := NewHealth()
+	h := health.New()
 	a, b := newScripted("a"), newChecking("b")
 	b.holdErr = true
 
@@ -231,7 +233,7 @@ func TestHealthCheckerIsNotCalledOnceItsRunnerHasExited(t *testing.T) {
 	stopping := make(chan struct{})
 	a.onStop = func() {
 		defer close(stopping)
-		checkHealth(t, "stopping", h, wantHealth{status: StateUnready, checks: map[string]string{
+		checkHealth(t, "stopping", h, wantHealth{status: health.StateUnready, checks: map[string]string{
 			"supervisor.live":  "",
 			"supervisor.ready": "supervisor is stopping",
 			"b":                `runner "b" is not running: supervisor is stopping`,
@@ -246,7 +248,7 @@ func TestHealthCheckerIsNotCalledOnceItsRunnerHasExited(t *testing.T) {
 	// Run's goroutine is held in b's Err: b's Done has closed and Run has not dealt with the exit.
 	b.exit(nil)
 	<-b.errCalled
-	checkHealth(t, "exited", h, wantHealth{status: StateUnready, checks: map[string]string{
+	checkHealth(t, "exited", h, wantHealth{status: health.StateUnready, checks: map[string]string{
 		"supervisor.live":  "",
 		"supervisor.ready": `runner "b" exited`,
 		"b":                `runner "b" is not running: exited`,
@@ -264,13 +266,13 @@ func TestHealthCheckerIsNotCalledOnceItsRunnerHasExited(t *testing.T) {
 }
 
 func TestHealthReportsAFailingHealthChecker(t *testing.T) {
-	h := NewHealth()
+	h := health.New()
 	b := newChecking("b")
 	b.err = errors.New("queue unreachable")
 	hr := launchHealthRun(t, h, nil, b)
 	<-b.started
 	<-hr.waiting
-	checkHealth(t, "running", h, wantHealth{status: StateUnready, checks: map[string]string{
+	checkHealth(t, "running", h, wantHealth{status: health.StateUnready, checks: map[string]string{
 		"supervisor.live": "", "supervisor.ready": "", "b": "queue unreachable",
 	}})
 	hr.cancelRun()
@@ -281,7 +283,7 @@ func TestHealthReportsAFailingHealthChecker(t *testing.T) {
 }
 
 func TestHealthIsDownOnceAStartFailureEndsTheRun(t *testing.T) {
-	h := NewHealth()
+	h := health.New()
 	a, b := newChecking("a"), newScripted("b")
 	b.startErr = errors.New("bind failed")
 	hr := launchHealthRun(t, h, nil, a, b)
@@ -290,7 +292,7 @@ func TestHealthIsDownOnceAStartFailureEndsTheRun(t *testing.T) {
 	if err := <-hr.result; err == nil {
 		t.Fatalf("Run = nil, want the start failure")
 	}
-	checkHealth(t, "returned", h, wantHealth{status: StateDown, checks: map[string]string{
+	checkHealth(t, "returned", h, wantHealth{status: health.StateDown, checks: map[string]string{
 		"supervisor.live":  "supervisor has stopped",
 		"supervisor.ready": "supervisor has stopped",
 		"a":                "supervisor has stopped",
@@ -299,15 +301,15 @@ func TestHealthIsDownOnceAStartFailureEndsTheRun(t *testing.T) {
 }
 
 func TestNewRegistersTheSupervisorChecks(t *testing.T) {
-	h := NewHealth()
+	h := health.New()
 	if _, err := New([]Runner{&fakeRunner{"plain"}, newChecking("b")}, WithHealth(h)); err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	snap := h.Snapshot(context.Background())
-	want := map[string][]Kind{
-		"b":                {Readiness},
-		"supervisor.live":  {Liveness},
-		"supervisor.ready": {Readiness},
+	want := map[string][]health.Kind{
+		"b":                {health.Readiness},
+		"supervisor.live":  {health.Liveness},
+		"supervisor.ready": {health.Readiness},
 	}
 	if len(snap.Checks) != len(want) {
 		t.Fatalf("checks = %+v, want %v", snap.Checks, want)
@@ -337,18 +339,18 @@ func TestNewFailingLeavesTheHealthAsItWas(t *testing.T) {
 			name:    "runner name taken by a check",
 			held:    []string{"b"},
 			runners: []Runner{newChecking("a"), newChecking("b")},
-			is:      ErrDuplicateCheck,
+			is:      health.ErrDuplicateCheck,
 		},
 		{
 			name:    "runner named like a supervisor check",
 			runners: []Runner{newChecking("supervisor.ready")},
-			is:      ErrDuplicateCheck,
+			is:      health.ErrDuplicateCheck,
 		},
 		{
 			name:    "supervisor check name taken",
 			held:    []string{"supervisor.live"},
 			runners: []Runner{newChecking("a")},
-			is:      ErrDuplicateCheck,
+			is:      health.ErrDuplicateCheck,
 		},
 		{
 			name:    "invalid option",
@@ -362,7 +364,7 @@ func TestNewFailingLeavesTheHealthAsItWas(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewHealth()
+			h := health.New()
 			for _, name := range tt.held {
 				if err := h.Add(name, func(context.Context) error { return nil }); err != nil {
 					t.Fatalf("Add(%q): %v", name, err)

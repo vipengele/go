@@ -20,6 +20,7 @@ import (
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/daemon/systemd"
+	"go.vipengele.org/httpserver/health"
 )
 
 // defaultGrace is the grace period when WithGrace is not given.
@@ -48,7 +49,7 @@ type Supervisor struct {
 	instance *instanceLock
 
 	// health is the registry New registers the health checks in, or nil.
-	health *Health
+	health *health.Health
 
 	// feed is the state of the run the health checks read.
 	feed feed
@@ -162,7 +163,7 @@ func New(runners []Runner, opts ...Option) (*Supervisor, error) {
 	}
 	s.feed.track(s.runners)
 	if s.health != nil {
-		if err := s.health.addAll(s.checks()); err != nil {
+		if err := s.health.AddAll(s.checks()...); err != nil {
 			return nil, err
 		}
 	}
@@ -171,10 +172,10 @@ func New(runners []Runner, opts ...Option) (*Supervisor, error) {
 
 // checks returns the health checks of the Supervisor: supervisor.live, supervisor.ready, and one
 // Readiness check per HealthChecker Runner, in start order.
-func (s *Supervisor) checks() []namedCheck {
-	checks := []namedCheck{
-		{name: "supervisor.live", check: func(context.Context) error { return s.feed.live() }, kinds: []Kind{Liveness}},
-		{name: "supervisor.ready", check: func(context.Context) error { return s.feed.ready() }, kinds: []Kind{Readiness}},
+func (s *Supervisor) checks() []health.NamedCheck {
+	checks := []health.NamedCheck{
+		{Name: "supervisor.live", Check: func(context.Context) error { return s.feed.live() }, Kinds: []health.Kind{health.Liveness}},
+		{Name: "supervisor.ready", Check: func(context.Context) error { return s.feed.ready() }, Kinds: []health.Kind{health.Readiness}},
 	}
 	for _, r := range s.runners {
 		hc, ok := r.(HealthChecker)
@@ -182,15 +183,15 @@ func (s *Supervisor) checks() []namedCheck {
 			continue
 		}
 		name := r.Name()
-		checks = append(checks, namedCheck{
-			name: name,
-			check: func(ctx context.Context) error {
+		checks = append(checks, health.NamedCheck{
+			Name: name,
+			Check: func(ctx context.Context) error {
 				if err := s.feed.running(name); err != nil {
 					return err
 				}
 				return hc.CheckHealth(ctx)
 			},
-			kinds: []Kind{Readiness},
+			Kinds: []health.Kind{health.Readiness},
 		})
 	}
 	return checks
@@ -408,7 +409,7 @@ func (s *Supervisor) live() bool {
 	if s.health == nil {
 		return true
 	}
-	return s.health.snapshot(context.Background(), Liveness).Live
+	return s.health.SnapshotOf(context.Background(), health.Liveness).Live
 }
 
 // watchdog is the systemd watchdog timer. stop cancels the armed tick, and stopped, once set by
