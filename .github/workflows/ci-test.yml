@@ -9,9 +9,11 @@
 # every affected project's suite has to pass — independent of that gate.
 #
 # Each project under source/ is its own Go module (ADR-0001), so the suite runs
-# once per affected project, in that project's directory, with `GOWORK=off` so it
-# resolves siblings as its go.mod names them: a directory `replace` while they
-# are developed together, a released version in strict mode (ADR-0006).
+# once per affected project, in that project's directory, in workspace mode: the
+# root go.work resolves each sibling to its directory in this checkout. A project
+# under source/examples runs with `GOWORK=off` instead, since an example
+# demonstrates the released projects and its go.mod resolves alone, against
+# their tags.
 #
 # A project holding a `*_windows.go` or `*_windows_test.go` file also runs its
 # suite on windows-latest (ADR-0030). Every other project's suite exercises no
@@ -25,12 +27,7 @@
 # transaction mode with docker and runs the postgres suite against them, through
 # the two URLs its database tests are gated on. It fails when any test skips.
 #
-# release-selftest runs the offline self-test of the release scripts and
-# workflows (release-selftest.yml) on every run of this stage, whichever
-# projects are affected.
-#
-# A failed job, including one of a called workflow, fails this workflow, and
-# with it the test stage ci-gate checks.
+# A failed job fails this workflow, and with it the test stage ci-gate checks.
 name: ci-test
 
 on:
@@ -40,16 +37,7 @@ permissions:
   contents: read
   packages: read
 
-env:
-  GOWORK: "off"
-
 jobs:
-  release-selftest:
-    name: release-selftest
-    uses: ./.github/workflows/release-selftest.yml
-    permissions:
-      contents: read
-
   detect:
     name: detect
     runs-on: ubuntu-latest
@@ -94,6 +82,9 @@ jobs:
       fail-fast: false
       matrix:
         project: ${{ fromJSON(needs.detect.outputs.projects) }}
+    # An empty GOWORK is workspace mode, the go command's default.
+    env:
+      GOWORK: ${{ startsWith(matrix.project, 'examples/') && 'off' || '' }}
     defaults:
       run:
         working-directory: source/${{ matrix.project }}
@@ -124,9 +115,11 @@ jobs:
       run:
         shell: bash
         working-directory: source/${{ matrix.project }}
-    # -race needs cgo; windows-latest ships the mingw gcc it builds with.
+    # -race needs cgo; windows-latest ships the mingw gcc it builds with. An
+    # empty GOWORK is workspace mode, the go command's default.
     env:
       CGO_ENABLED: "1"
+      GOWORK: ${{ startsWith(matrix.project, 'examples/') && 'off' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -3,7 +3,7 @@
 `go.vipengele.org/httpclient`: an HTTP client built as a chain of Filters ending in an Engine, over
 one seam, `Transport` (the method set of `http.RoundTripper`, so a `RoundTripper` is a `Transport`
 with no adapter). Read `doc.go` and `transport.go` first. It requires `resilience` and `commons`, each
-resolved through a directory `replace` of the sibling's project directory (ADR-0006), and its tests
+required at its last tag and developed through the root `go.work` (ADR-0053), and its tests
 double the wire with `httpclienttest`, the scripted `Transport` (ADR-0048). The policy Filters build on `resilience`
 (ADR-0051).
 

@@ -14,11 +14,12 @@ its versions from the tags `source/<path>/vX.Y.Z`. The tag is the repository dir
 included, even though the module path is not; any other module line makes every `go get` of the
 module fail, and only after the tag is created.
 
-The major version is read from the release notes. `verify-sibling-deps` requires `/vN` when the
-highest version among `docs/release-notes/<path>/` is `vN.x.y` with N of 2 or above, and no suffix
-when there are no notes or the highest is at `v0` or `v1`; the release validation requires the same
-of the version it tags. A release that starts a major version therefore changes the `module` line
-in the pull request that adds its notes, and both checks fail any other line. The registry entry
+The major version is the version toleo releases. Its `major-path-mismatch` guardrail, in
+`toleo release` and `toleo publish`, refuses a release at `vN.x.y` with N of 2 or above unless the
+`module` line carries `/vN`, and a release at `v0` or `v1` whose `module` line carries a suffix
+(ADR-0053). A release that starts a major version therefore changes the `module` line in its
+release pull request: `toleo release` moves the module to the path of the new major, and rewrites
+every dependent's `require` and imports, once confirmed or with `--migrate`. The registry entry
 stays as it is: go-vanity answers `go.vipengele.org/<path>/vN` through the entry for `<path>`, its
 `go-import` prefix, and accepts either `module` line.
 
@@ -26,10 +27,11 @@ The registry is edited by hand, so a new project needs its entry there before it
 its `go.mod` merges to `main` here, then a pull request to go-vanity adds the entry under
 `go.vipengele.org` (key `<path>`, `repo: https://github.com/vipengele/go`, `dir: source/<path>`),
 and merging it deploys the change. go-vanity's check reads the `go.mod` from this repository's
-`main`, so the entry cannot merge first. The release validation retries
-`https://go.vipengele.org/<path>?go-get=1` for up to 5 minutes before it tags; a project with no
-deployed entry does not answer, so its release fails with a message naming the registry, and a
-re-run or a later push to `main` retries it once the entry is deployed.
+`main`, so the entry cannot merge first. The announce job of `toleo.yml` runs
+`toleo publish --finalize --verify`, which retries resolving the new version through
+`go.vipengele.org` for up to 5 minutes; a project with no deployed entry does not answer, so its
+release stops with the tag and a draft Release, and dispatching `toleo.yml` from `main` finishes it
+once the entry is deployed.
 
 ## Applies to
 
@@ -39,9 +41,9 @@ re-run or a later push to `main` retries it once the entry is deployed.
   renamed or moved project starts a new version history, and tags under the old directory stay
   where they are.
 - A major version `v2` or above: the module path gains a `/vN` suffix after the path
-  (`go.vipengele.org/<path>/v2`), set in the pull request that adds
-  `docs/release-notes/<path>/v2.0.0.md`, and the tag stays `source/<path>/v2.0.0`. A dependent
-  requires the suffixed path and replaces it by `source/<path>`, the project that owns it.
+  (`go.vipengele.org/<path>/v2`), set in the release pull request of `v2.0.0`, and the tag stays
+  `source/<path>/v2.0.0`. A dependent requires the suffixed path at its tag, and `go.work` resolves
+  it to `source/<path>`, the project that owns it.
 
 ## Example
 
@@ -51,7 +53,7 @@ re-run or a later push to `main` retries it once the entry is deployed.
 module go.vipengele.org/cli/core
 ```
 
-`source/commons/go.mod` once `docs/release-notes/commons/v2.0.0.md` exists, released by the tag
+`source/commons/go.mod` from the release pull request of `v2.0.0` on, released by the tag
 `source/commons/v2.0.0`:
 
 ```

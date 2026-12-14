@@ -5,8 +5,9 @@ command-line tools. The repo holds **projects**, each a self-contained Go module
 `source/<project>/`, at any depth. A project is released alone, by its own tag
 `source/<project>/vX.Y.Z`
 ([ADR-0001](docs/adr/0001-each-project-is-a-go-module-released-by-its-own-prefixed-tag.md)),
-which the workflow creates when the pull request adding the project's release notes merges
-([ADR-0037](docs/adr/0037-a-release-is-the-merge-of-its-notes.md)).
+which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pull request
+`toleo release` opens merges
+([ADR-0053](docs/adr/0053-projects-are-released-by-toleo.md)).
 
 | Project | Module path |
 |---------|-------------|
@@ -44,27 +45,26 @@ go test -race ./...
 golangci-lint run
 ```
 
-To work on a project and a sibling it requires together, require the sibling and replace it with
-the sibling's own directory (`replace go.vipengele.org/commons => ../commons`), in the same pull
-request as the sibling's change. A pull request that adds the notes of both releases the chain: the
-dependent requires the sibling at its pending version and keeps the `replace`, and its tag points to
-a release commit that drops it
-([ADR-0006](docs/adr/0006-a-sibling-is-developed-by-a-directory-replace-and-released-dependency-first.md),
-[ADR-0038](docs/adr/0038-a-dependent-is-released-from-a-release-commit.md)).
-CI builds each project with `GOWORK=off`; the root `go.work` lists every project for local
-development.
+A project requires a sibling at one of the sibling's tags and never replaces it; the root `go.work`
+lists every project, so a change to a project and a sibling it requires builds together, in one
+pull request, locally and in CI. A sibling with no tag yet is required at `v0.0.0`, a tag pushed by
+hand on `main` first. `toleo release` opens the release pull request, which moves each dependent's
+`require` to the sibling's planned version; merging it releases them, a sibling before its
+dependents ([ADR-0053](docs/adr/0053-projects-are-released-by-toleo.md)).
 
 ## Add a project
 
 1. `mkdir source/<project> && cd source/<project> && go mod init go.vipengele.org/<project>`
 2. Add a component to [`.lydite/components.yml`](.lydite/components.yml), a `gomod` entry to
-   [`.gt-repo.yaml`](.gt-repo.yaml), and a `use` line to `go.work`.
-3. Run `gt repo sync`.
+   [`.gt-repo.yaml`](.gt-repo.yaml), a module to [`.toleo.yaml`](.toleo.yaml) and a `use` line to
+   `go.work`.
+3. Run `gt repo sync` and `toleo repo sync`.
 4. Merge the new `go.mod`, then add the project to `go.vipengele.org`: a pull request to
    [vipengele/go-vanity](https://github.com/vipengele/go-vanity) adds its entry to
    `configuration/registry.yaml`, and merging it deploys the change. Release the project only after
-   that; a release waits for `go.vipengele.org` to answer and fails without the entry
-   ([ADR-0047](docs/adr/0047-go-vipengele-org-is-served-by-go-vanity.md)).
+   that; a release's announce waits for `go.vipengele.org` to answer and stops without the entry
+   ([ADR-0047](docs/adr/0047-go-vipengele-org-is-served-by-go-vanity.md)). Before another project
+   requires it, push the tag `source/<project>/v0.0.0` on `main`.
 
 ## Licence
 

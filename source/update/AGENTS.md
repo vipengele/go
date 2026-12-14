@@ -488,7 +488,7 @@ golangci-lint run
   `test-windows` job (ADR-0030): `install_windows_test.go` installs over a running executable in a
   path holding a space and checks `Discard` and `RemoveStaleBackup` report it locked until it exits.
   The project's `*_windows_test.go` files also turn on `GOOS=windows go vet` in `ci-build.yml` and
-  `release.yml`. The injected-error tests cover the locked-backup branch on Linux, where coverage
+  `toleo-build.yml`. The injected-error tests cover the locked-backup branch on Linux, where coverage
   is measured.
   The Windows job runs the preflight's real execution of a staged `.exe`: the release binary
   `updatetest.NewRelease` packs on Windows is a Go program (`updatetest.ReleaseExecutable`), so
@@ -553,6 +553,6 @@ golangci-lint run
   command-line framework. A depguard `pkg` entry matches by prefix, so a `/**` suffix matches
   nothing. The tool joins the command in its main by passing each command
   `updatecmd.Commands(cfg)` returns to `app.Add` (ADR-0009).
-- `cli/spec`, `cli/state`, `commons` and `filelock` are siblings reached by directory `replace`s in
-  `go.mod` (`../cli/spec`, `../cli/state`, `../commons`, `../filelock`); see the repo-root rule on
-  sibling replaces.
+- `cli/spec`, `cli/state`, `commons` and `filelock` are siblings required at their tags, with no
+  `replace`; the root `go.work` builds them from their directories (see the repo-root rule
+  `a-sibling-is-required-at-a-tag-and-developed-through-go-work`).

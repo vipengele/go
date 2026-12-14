@@ -1,6 +1,7 @@
 # A sibling is developed through a directory `replace` and released dependency-first
 
-Status: supersedes ADR-0002. Amended by `0037-a-release-is-the-merge-of-its-notes.md`, which
+Status: superseded by `0053-projects-are-released-by-toleo.md`: a sibling is required at a tag and
+developed through `go.work`, with no `replace`, and toleo releases it. It superseded ADR-0002. Amended by `0037-a-release-is-the-merge-of-its-notes.md`, which
 replaces the tag pushed after the release pull request and the `tag` job of `release.yml` in the
 Release section: merging the notes tags the merge commit.
 Amended by `0038-a-dependent-is-released-from-a-release-commit.md`, under which a dependent keeps its

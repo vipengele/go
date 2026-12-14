@@ -44,7 +44,7 @@ golangci-lint run
 - The health model — `Health`, `New`, `Check`, `Kind`, `Snapshot`, the update state, the
   `/livez`, `/readyz` and `/status` handler and the sentinels `ErrBlankCheckName`,
   `ErrDuplicateCheck`, `ErrNilCheck`, `ErrUnknownKind` and `ErrCheckTimeout` — is package `health`
-  of `go.vipengele.org/httpserver`, required with a directory `replace` of `../httpserver`. The
+  of `go.vipengele.org/httpserver`, required at its last tag and developed through the root `go.work`. The
   wire contract is
   `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md`, and the
   update state is reported outside the check model
@@ -399,7 +399,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   `go.vipengele.org/cli/spec` (for `spec.Identity` and `cli/spec/paths`) and
   `go.vipengele.org/commons` (for `commons/clock`, the clock seam, and `commons/envelope`), which brings in `golang.org/x/sys`
   indirectly. Only `daemoncmd` imports any other `cli/spec` package. `go.vipengele.org/update` is
-  required, at its release with no `replace`, for `selfupdate` alone.
+  required, at its last tag, for `selfupdate` alone.
 - The grace period's context is made from `context.Background()`, never from the cancelled run context.
 - Work that outlives `Start` is never bound to the start context, which is cancelled when the start
   phase ends: `Func` and the HTTP Runner derive theirs with `context.WithoutCancel`.

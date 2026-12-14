@@ -1,6 +1,9 @@
 # A cross-project dependency is a released version, linked locally by `go.work`
 
-Status: superseded by ADR-0006.
+Status: superseded by ADR-0006. Under `0053-projects-are-released-by-toleo.md`, which supersedes
+ADR-0006, a sibling is required at a tag and developed through `go.work` with no `replace`, as
+here, while CI builds in workspace mode, toleo creates the tag and toleo's guardrails, not
+`verify-sibling-deps`, refuse a `replace` or an untagged sibling in a released `go.mod`.
 
 A project that uses another project's packages names the module in its `go.mod` at a tagged
 release, and nothing else:

@@ -19,8 +19,8 @@ go mod tidy
 
 - `depguard` in `.golangci.yml` allows the standard library, `go.vipengele.org/commons` and this
   module, nothing else. Every dependent inherits what is added here.
-- `commons` is required with a directory `replace` while the two are developed together
-  (`agentic/rules/a-sibling-is-developed-by-a-directory-replace.md`).
+- `commons` is required at its last tag and developed through the root `go.work`
+  (`.agentic-toolkit/definitions/rules/a-sibling-is-required-at-a-tag-and-developed-through-go-work.md`).
 - `NewTimeout`'s `Policy` is also a `Deadliner`: `Do` and `Deadline` share `start`, so their
   events are identical. `Do` defers `release` rather than calling `done`, so a panic in the
   operation ends its context and emits no `EventAttemptFinished`.

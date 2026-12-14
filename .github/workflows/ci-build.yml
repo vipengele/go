@@ -7,15 +7,13 @@
 # once per affected project, in that project's directory. A project the change
 # does not reach is not built.
 #
-# `GOWORK=off` builds each module from its own go.mod and go.sum, without the
-# workspace: a sibling resolves through its directory `replace` while they are
-# developed together, and a project whose release is written may keep that
-# `replace` at the sibling's pending or tagged version (ADR-0006, ADR-0038). A
-# consumer ignores a `replace`, so the release commit, which drops it and tidies
-# against the sibling's tag, is what a tagged go.mod is built from;
-# verify-sibling-deps checks that no sibling is reached any other way.
-# go.work is a local-development convenience and never decides whether CI
-# passes.
+# Each project builds in workspace mode, through the root go.work: a sibling
+# resolves to its directory in this checkout, so go.work decides every
+# project's result and a change to it selects every project. A project under
+# source/examples runs with `GOWORK=off` instead, since an example demonstrates
+# the released projects and its go.mod resolves alone, against their tags.
+# Tidiness of each go.mod is checked by toleo-validate.yml on a release pull
+# request and by toleo-build.yml before each tag, not here.
 #
 # Running the suite is ci-test's job. The lydite stage gates coverage
 # separately, running each `.lydite/components.yml` component's suite itself.
@@ -35,9 +33,6 @@ permissions:
   contents: read
   packages: read
 
-env:
-  GOWORK: "off"
-
 jobs:
   detect:
     name: detect
@@ -49,7 +44,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/verify-sibling-deps
       - id: projects
         uses: ./.github/actions/changed-projects
 
@@ -64,6 +58,9 @@ jobs:
       fail-fast: false
       matrix:
         project: ${{ fromJSON(needs.detect.outputs.projects) }}
+    # An empty GOWORK is workspace mode, the go command's default.
+    env:
+      GOWORK: ${{ startsWith(matrix.project, 'examples/') && 'off' || '' }}
     defaults:
       run:
         working-directory: source/${{ matrix.project }}
@@ -76,10 +73,6 @@ jobs:
         with:
           go-version-file: source/${{ matrix.project }}/go.mod
           cache-dependency-path: source/${{ matrix.project }}/go.sum
-      - name: go.mod and go.sum are tidy
-        run: |
-          go mod tidy
-          git diff --exit-code -- go.mod go.sum
       - name: gofmt
         run: |
           unformatted="$(gofmt -l .)"

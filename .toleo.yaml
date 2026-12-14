@@ -1,0 +1,32 @@
+version: 1
+defaults:
+  bump_on: all
+exclude:
+  - source/examples
+modules:
+  - path: source/cli/core
+    language: go
+  - path: source/cli/spec
+    language: go
+  - path: source/cli/state
+    language: go
+  - path: source/commons
+    language: go
+  - path: source/config
+    language: go
+  - path: source/daemon
+    language: go
+  - path: source/filelock
+    language: go
+  - path: source/httpclient
+    language: go
+  - path: source/httpserver
+    language: go
+  - path: source/jsonschema
+    language: go
+  - path: source/postgres
+    language: go
+  - path: source/resilience
+    language: go
+  - path: source/update
+    language: go

@@ -3,8 +3,8 @@
 The `vipengele/go` repo: the Go libraries of the vipengele platform, holding **projects** — each a
 self-contained Go module in a directory at any depth under `source/` (ADR-0004), with the vanity
 module path `go.vipengele.org/<path>`, where `<path>` is its directory relative to `source/`. A
-project is released alone, by the tag `source/<path>/vX.Y.Z` (ADR-0001), which `auto-release`
-creates when the notes merge (ADR-0037). See `CONTEXT.md` for the
+project is released alone, by the tag `source/<path>/vX.Y.Z` (ADR-0001), which toleo creates when
+the release pull request `toleo release` opens merges (ADR-0053). See `CONTEXT.md` for the
 glossary (Project, Grouping directory, Package, Release, Prefixed tag, Workspace, Sibling) before
 naming things.
 
@@ -19,10 +19,11 @@ under `source/`; tooling that is not a Go project lives in a repository of its o
   `source/` is either a project, holding a `go.mod`, or a grouping directory (`source/cli`), holding
   projects and no `go.mod`; a project directory contains no other `go.mod` (ADR-0004).
 - `source/examples` — a grouping directory holding examples: projects that demonstrate released
-  projects. An example is never tagged and has no release notes; it requires its siblings at their
-  tags and carries no `replace`. `docs/guide/consumer.md` is checked by the tests of
-  `source/examples/greet` (`TestGuide`, `TestRelease`) and by `.github/workflows/guide-snippets.yml`,
-  which is path-filtered and not a `ci-*` file.
+  projects. An example is never tagged (`.toleo.yaml` excludes `source/examples`); it requires its
+  siblings at their tags, carries no `replace` and builds in CI with `GOWORK=off`.
+  `docs/guide/consumer.md` is checked by the tests of `source/examples/greet` (`TestGuide`,
+  `TestRelease`) and by `.github/workflows/guide-snippets.yml`, which is path-filtered and not a
+  `ci-*` file.
 - The module path is `go.vipengele.org/<path>`, not the repository path: `source/cli/core` is
   `go.vipengele.org/cli/core`, and its packages are `go.vipengele.org/cli/core/<package>`. The tag
   is the repository directory, `source/` included: `source/cli/core/vX.Y.Z`
@@ -37,37 +38,33 @@ under `source/`; tooling that is not a Go project lives in a repository of its o
   Nothing in this repository serves or publishes the vanity map. A new project resolves once its
   `go.mod` is on `main` and its registry entry is merged and deployed, in that order: go-vanity's
   check reads the `go.mod` from `main`.
-- `go.work` — lists every project for local development. CI never reads it (ADR-0006).
-- A dependency on a sibling project is a `require` of `go.vipengele.org/<path>`. While the two are
-  developed together it also carries a `replace` with the sibling's own directory, relative to the
-  dependent (`../commons` from `source/update`, `../../commons` from `source/cli/spec`), and the
-  required version is a `v0` placeholder or the last release. Otherwise it is a tagged release, never
-  a pseudo-version (`agentic/rules/a-sibling-is-developed-by-a-directory-replace.md`, ADR-0006).
+- `go.work` — committed, lists every project. Local development and CI build every project but
+  the examples through it (ADR-0053).
+- A dependency on a sibling project is a `require` of `go.vipengele.org/<path>` at one of the
+  sibling's tags, never a pseudo-version and never with a `replace`; `go.work` builds the dependent
+  against the sibling's directory. A sibling with no tag is required at `v0.0.0`, a tag pushed by hand
+  on `main` before another project requires it
+  (`agentic/rules/a-sibling-is-required-at-a-tag-and-developed-through-go-work.md`, ADR-0053).
+- `.toleo.yaml` — the release configuration: the thirteen library projects as Go modules,
+  `defaults.bump_on: all` (a sibling's release patches every project that requires it) and
+  `exclude: [source/examples]`. `.toleo/release.yaml` is the release plan a release pull request
+  carries, and each project's `CHANGELOG.md` is written by toleo.
 - `.github/actions/changed-projects` — the projects a change affects, dependents included; CI
   builds only those. A project's identifier is its path relative to `source/` (`cli/core`), a file
   belongs to the project with the longest matching directory, and a require of
   `go.vipengele.org/<path>` is an edge to the project owning `<path>`. A change to
   `.github/workflows/release-tool*.yml` selects `update`, which owns those workflows.
+- `.github/workflows/toleo*.yml` and `.github/actions/toleo` — toleo's release pipeline.
+  `toleo.yml` is managed by toleo, rendered from `.toleo.yaml` by `toleo repo sync` and never edited;
+  `toleo-validate.yml`, `toleo-build.yml` and `toleo-ship.yml` are this repository's own stages.
 - `.github/workflows/release-tool.yml` — the reusable workflow through which a tool built on
   `go.vipengele.org/update` releases: GoReleaser over its committed config, a minisign signature over
   `checksums.txt` and a GitHub Release. A tool pins it by the commit SHA of the tag
   `source/update/vX.Y.Z`, the version of its `update` require, written `@<sha> # source/update/vX.Y.Z`,
   so a change to it reaches tools only through an `update` release.
   `release-tool-selftest.yml` is its dry run against `source/update/testdata/releasefixture`; it is
-  not a merge gate (ADR-0033). This repository's own releases stay with `auto-release.yml` and `release.yml`.
-- `.github/actions/verify-sibling-deps` — checks every project's `go.mod`. A project is in strict
-  mode while some `docs/release-notes/<path>/v<version>.md` has no tag `source/<path>/v<version>`:
-  it then accepts a version-less `replace` of a sibling by that sibling's own project directory when
-  the sibling is required at its pending version (notes exist, tag does not) or at an existing tag,
-  and fails a sibling with no `replace` at a version with no tag. Otherwise it accepts the same
-  `replace` at any version, and fails a sibling with no `replace` at a version with no tag. In both
-  modes it fails a `replace` naming a version or another directory, a sibling at a pseudo-version, a
-  `replace` of a non-sibling, a project directory holding another `go.mod`, and a module path other
-  than `go.vipengele.org/<path>` for its directory `source/<path>`, with `/vN` once its highest
-  release notes are at major version N of 2 or more.
+  not a merge gate (ADR-0033). This repository's own releases are toleo's.
 - `docs/adr/` — architecture decision records. Read before revisiting a decision recorded there.
-- `docs/release-notes/<path>/vX.Y.Z.md` — one file per release tag. Merging it to `main` releases
-  the project, and the release workflow refuses to run without it.
 
 ## Commands (run from `source/<path>`)
 
@@ -77,19 +74,21 @@ go vet ./...
 go test -race -shuffle=on ./...
 gofmt -l .            # prints files gofmt would change; CI fails on any output
 golangci-lint run     # v2, the version pinned in .github/workflows/ci-build.yml
-go mod tidy           # CI fails when this changes go.mod or go.sum
+go mod tidy           # the release fails when this changes go.mod or go.sum
 ```
+
+From the repository root, `toleo status -v` shows what each project would release and why, and
+`toleo verify` checks every `go.mod` against the release guardrails and the existing tags.
 
 ## CI
 
-- `ci-build.yml` runs, per affected project with `GOWORK=off`: `go mod tidy` cleanliness, `gofmt`,
-  `golangci-lint`, `go vet`, `go build`, and `GOOS=windows go vet ./...` for a project with any
-  `*_windows.go` or `*_windows_test.go` file (ADR-0019). It first runs `verify-sibling-deps` across
-  the repo.
-  `GOWORK=off` resolves each sibling as the project's `go.mod` names it: through its directory
-  `replace` while they are developed together, and a project whose release is written may keep it
-  (ADR-0038).
-- `ci-test.yml` runs `go test -race -shuffle=on ./...` per affected project with `GOWORK=off`. The
+- `ci-build.yml` runs, per affected project in workspace mode (`GOWORK=off` for `source/examples`):
+  `gofmt`, `golangci-lint`, `go vet`, `go build`, and `GOOS=windows go vet ./...` for a project with
+  any `*_windows.go` or `*_windows_test.go` file (ADR-0019). It runs no `go mod tidy` and no check of
+  a `go.mod`'s shape: a dependent may use a sibling change no tag carries yet, and the release
+  proves tidiness and the guardrails (ADR-0053).
+- `ci-test.yml` runs `go test -race -shuffle=on ./...` per affected project in workspace mode
+  (`GOWORK=off` for `source/examples`). The
   `lydite` stage gates coverage separately, running each `.lydite/components.yml` component's suite
   itself.
   Its `test-windows` job also runs that command on `windows-latest`, for each affected project
@@ -108,49 +107,51 @@ go mod tidy           # CI fails when this changes go.mod or go.sum
   `--- SKIP` or no `--- PASS` for one of the five database-gated tests, and an `always()` step removes the containers and network labelled
   `pgtest`. `source/postgres/testdata/compose.yaml` is the local recipe for the same containers, at
   the same digests. It gates merges through the test stage.
-- `release-selftest.yml` is the offline self-test of the release scripts and workflows, including
-  `verify-sibling-deps/verify.sh`, and actionlint over `release.yml`, `auto-release.yml`, itself and `ci-test.yml`. `ci-test.yml`'s
-  `release-selftest` job calls it on every run of the test stage, so it gates `ci-gate` through that
-  stage. `ci-orchestration.yml` is rendered by `gt` from `.gt-repo.yaml`, which accepts only the
-  `preflight`, `build`, `test` and `end2end` stages, so the self-test is a job of the repo-owned
-  test stage.
-- A change to a shared CI file (`ci-*.yml`, the actions, `.lydite/`, the release scripts under
-  `.github/scripts/release/`, `release.yml`, `auto-release.yml`, `release-selftest.yml`) selects
-  every project; a change that touches no project (docs, agentic instructions) selects none and the
-  stages skip.
+- `ci-orchestration.yml` is rendered by `gt` from `.gt-repo.yaml`, which accepts only the
+  `preflight`, `build`, `test` and `end2end` stages.
+- `toleo.yml` runs only when `.toleo/release.yaml` changes: on the release pull request
+  (`release-pr`: `toleo repo check` and `toleo check --release`, then `validate`) and on its merge
+  to `main` (the release), and by `workflow_dispatch` from `main` to finish a partial release.
+  `release-pr` is never a required check, since it never starts on an ordinary pull request.
+- A change to a shared CI file (`ci-*.yml`, `toleo*.yml`, the actions, `.lydite/`, `.toleo.yaml`,
+  `go.work`, `go.work.sum`) selects every project; a change that touches no project (docs, agentic
+  instructions) selects none and the stages skip.
 - A new project needs a component in `.lydite/components.yml`, a `gomod` entry in `.gt-repo.yaml`
   followed by `gt repo sync`, and a `use` line in `go.work`, each at its full nested directory
   (`./source/cli/core`). It resolves through `go.vipengele.org` once its `go.mod` has merged and its
-  entry in vipengele/go-vanity's `configuration/registry.yaml` is merged and deployed; release
-  validation waits up to 5 minutes for it and then fails, naming the registry.
+  entry in vipengele/go-vanity's `configuration/registry.yaml` is merged and deployed; a release's
+  announce waits up to 5 minutes for it and then stops. A new library project also needs a module
+  in `.toleo.yaml` followed by `toleo repo sync`, and a `v0.0.0` tag on `main` before another
+  project requires it.
 
 ## Release
 
-A release is one project, one tag (ADR-0001), made by `auto-release.yml` when the pull request that
-adds `docs/release-notes/<path>/vX.Y.Z.md` merges to `main` (ADR-0037). The tag is
-`source/<path>/vX.Y.Z`, an unsigned annotated tag created as `github-actions[bot]`; a consumer never
-types it and runs `go get go.vipengele.org/<path>@vX.Y.Z` (`go.vipengele.org/<path>/vN@vN.Y.Z` at
-major version N of 2 or more). The release pull request carries the
-notes, and for a dependent requires each sibling at its tag or pending version and keeps its
-`replace`. One pull request releases a chain: `auto-release.yml` releases it tier by tier, and a
-dependent is tagged on a **release commit** (ADR-0038), the merge commit with only that project's
-`go.mod` and `go.sum` changed, its `replace`s dropped and tidied against the siblings' tags. The
-commit is on no branch and `main` keeps the `replace`. The `release` skill walks the whole sequence.
+A release is one or more projects, each with one tag (ADR-0001), made by toleo when the release pull
+request merges to `main` (ADR-0053). The tag is `source/<path>/vX.Y.Z`, toleo's default tag form for
+a module in that directory; a consumer never types it and runs
+`go get go.vipengele.org/<path>@vX.Y.Z` (`go.vipengele.org/<path>/vN@vN.Y.Z` at major version N of
+2 or more). The `cut-a-release` skill walks the whole sequence.
 
-`auto-release.yml` runs on every push to `main`: it plans the pending projects (notes exist, tag
-does not) as dependency tiers and calls `release.yml` for each, tier by tier. `release.yml` has no
-tag-push trigger; a tag pushed by hand runs nothing. Its jobs: `verify` (read-only) validates the
-version, the project, the notes and the commit, that the project's `go.mod` declares
-`go.vipengele.org/<path>` (with the suffix `/vN` for a `vN.x.y` tag, N of 2 or more) and, once the
-release commit has dropped the sibling `replace`s and tidied against the siblings' tags, carries no
-`replace` and requires every sibling at a tagged version — no other project's `go.mod` is read, so a
-sibling under development elsewhere never blocks the release — that the commit is on `main` or a
-release commit whose single parent is, and that `go.vipengele.org/<path>?go-get=1`
-answers, retrying the host for up to 5 minutes, then runs, with `GOWORK=off`, `go mod tidy`
-failing on any change to `go.mod` or `go.sum`, `go build`, `GOOS=windows go vet` when the project
-holds a `*_windows.go` or `*_windows_test.go` file, `go vet` and the module's suite; `tag` (write)
-rebuilds the identical release commit, requires the id `verify` tested, tags it in release mode and
-pushes only the tag; `announce` (write) asks the module proxy to fetch the version,
-which resolves through `go.vipengele.org`, and creates the GitHub Release. A partial release is
-finished by dispatching `release.yml` with the tag as its `tag` input; each run also announces any
-tag that has no GitHub Release.
+- **`toleo release`** (from a clean, up-to-date `main`; `--dry-run` first; `--yes` or `--bump`
+  without a terminal) opens the release pull request: each planned project's `CHANGELOG.md`
+  section, every dependent's sibling `require` and `go.sum` lines moved to the planned versions, and
+  the plan `.toleo/release.yaml`. A release is always its own pull request.
+- **Guardrails.** `toleo release`, `toleo check` and `toleo publish` refuse a `go.mod` with a
+  `replace`, a local path, a pseudo-version, an unreleased or stale sibling, a `go` directive lower
+  than a sibling's, or a major version its module path disagrees with (`major-path-mismatch`), before
+  any tag exists.
+- **Validate.** On the release pull request `toleo.yml` runs `toleo check --release`, then
+  `toleo-validate.yml` runs `go mod tidy -diff` and `go build ./...` with `GOWORK=off` in each
+  planned project.
+- **Merge.** On the push to `main`, `plan` lists the pending versions, and each planned project,
+  never before the siblings it requires, runs `build` (`toleo-build.yml`: `toleo init --release`,
+  which sets `GOWORK=off` and serves the siblings' planned versions from a local proxy, then
+  `go mod tidy -diff`, `gofmt`, `golangci-lint`, `GOOS=windows go vet` where a `*_windows.go` or
+  `*_windows_test.go` file exists, `go vet`, `go build` and the suite), `tag` (the tag and a draft
+  GitHub Release), `ship` (`toleo-ship.yml`, nothing to ship) and `announce`
+  (`toleo publish --finalize --verify`: publishes the Release and checks the version resolves
+  through `go.vipengele.org`, retrying for up to 5 minutes).
+- **Recovery.** A failed build leaves the project untagged: fix it forward on `main` and open a new
+  release pull request, whose plan replaces the merged one. A run that stops after `tag` is finished
+  by dispatching `toleo.yml` from `main`. Do not merge a second release pull request before the
+  first one's pipeline has finished.

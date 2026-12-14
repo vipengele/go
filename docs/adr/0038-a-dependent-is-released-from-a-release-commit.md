@@ -1,6 +1,7 @@
 # A dependent is released from a release commit
 
-Status: accepted. It amends the release pull request, strict-mode and "one pull request per tier"
+Status: superseded by `0053-projects-are-released-by-toleo.md`: no `replace` links siblings, and the
+release pull request moves a dependent's `require`s to the planned versions. It amended the release pull request, strict-mode and "one pull request per tier"
 passages of
 `0006-a-sibling-is-developed-by-a-directory-replace-and-released-dependency-first.md` and the rule of
 `0037-a-release-is-the-merge-of-its-notes.md` that a dependency chain needs one pull request per

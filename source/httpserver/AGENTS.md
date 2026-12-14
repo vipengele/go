@@ -59,5 +59,5 @@ go mod tidy
   are built by functions, never package variables.
 - The middleware order `Build` installs is fixed and each position has a reason (`doc.go`); a change to it
   is a change to what every rejected request looks like.
-- `go.mod` carries a directory `replace` of `commons` while the two are developed together
-  (ADR-0006); it is dropped on the release commit.
+- `go.mod` requires `commons` at a tag, with no `replace`; the root `go.work` builds it against
+  `source/commons` in the checkout (ADR-0053).
