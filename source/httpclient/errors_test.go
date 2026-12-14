@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -111,5 +112,61 @@ func TestStatusErrorNamesMethodURLAndStatusButNotTheBody(t *testing.T) {
 
 	if strings.Contains(fmt.Sprintf("%+v", err), "version mismatch") {
 		t.Error("the error text quotes the body")
+	}
+}
+
+func TestTokenRefusedErrorMatchesWhenWrapped(t *testing.T) {
+	u, _ := url.Parse("https://idp.example/oauth/token?client_secret=hunter2")
+	err := fmt.Errorf("auth: %w", &TokenRefusedError{Endpoint: redirectLocation(u), StatusCode: 400, Code: "invalid_grant"})
+
+	var re *TokenRefusedError
+	if !errors.As(err, &re) {
+		t.Fatalf("errors.As did not match %v", err)
+	}
+
+	if re.StatusCode != 400 || re.Code != "invalid_grant" {
+		t.Errorf("got %+v", re)
+	}
+
+	msg := re.Error()
+	if strings.Contains(msg, "hunter2") || strings.Contains(msg, "?") {
+		t.Errorf("Error() leaks: %q", msg)
+	}
+
+	if !strings.HasPrefix(msg, "httpclient: ") || !strings.Contains(msg, "https://idp.example/oauth/token") || !strings.Contains(msg, "invalid_grant") {
+		t.Errorf("Error() = %q", msg)
+	}
+
+	if msg := (&TokenRefusedError{Endpoint: "https://idp.example/t", StatusCode: 401}).Error(); strings.HasSuffix(msg, ": ") {
+		t.Errorf("Error() without a code = %q", msg)
+	}
+}
+
+func TestTokenEndpointErrorMatchesWhenWrapped(t *testing.T) {
+	u, _ := url.Parse("https://idp.example/oauth/token?client_secret=hunter2")
+	cause := errors.New("missing access_token")
+	err := fmt.Errorf("auth: %w", &TokenEndpointError{Endpoint: redirectLocation(u), StatusCode: 200, Err: cause})
+
+	var ee *TokenEndpointError
+	if !errors.As(err, &ee) {
+		t.Fatalf("errors.As did not match %v", err)
+	}
+
+	if !errors.Is(err, cause) || ee.Unwrap() != cause {
+		t.Errorf("Unwrap does not reach the cause")
+	}
+
+	msg := ee.Error()
+	if strings.Contains(msg, "hunter2") || strings.Contains(msg, "?") {
+		t.Errorf("Error() leaks: %q", msg)
+	}
+
+	if !strings.HasPrefix(msg, "httpclient: ") || !strings.Contains(msg, "status 200") {
+		t.Errorf("Error() = %q", msg)
+	}
+
+	transport := (&TokenEndpointError{Endpoint: "https://idp.example/t", Err: cause}).Error()
+	if strings.Contains(transport, "status") {
+		t.Errorf("transport Error() = %q", transport)
 	}
 }
