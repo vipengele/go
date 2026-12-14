@@ -89,8 +89,10 @@ type PoolConfig struct {
 	// their lifetime. Zero is pgx's default, one minute.
 	HealthCheckPeriod time.Duration
 
-	// ConnectTimeout bounds each dial. Zero keeps the URL's connect_timeout, and with none the
-	// pool bounds a dial at pgx's two minutes.
+	// ConnectTimeout bounds the connection to each resolved address: the TCP dial, TLS and
+	// startup. Hostname resolution runs before it, on the context of the Connect, Ping or Acquire
+	// call, so a caller that needs an overall bound puts a deadline on that context. Zero keeps
+	// the URL's connect_timeout, and with none the pool bounds a dial at pgx's two minutes.
 	ConnectTimeout time.Duration
 
 	// QueryExecMode is how a query is sent. Zero is the role's default: QueryExecModeCacheDescribe

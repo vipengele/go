@@ -30,7 +30,9 @@
 //
 // A service that registers a readiness check uses (*pgxpool.Pool).Ping, which acquires a
 // connection and pings the server. Connect dials nothing at a floor of 0, so a pool for an
-// unreachable database is returned without error; Ping is where that surfaces.
+// unreachable database is returned without error; Ping is where that surfaces. A readiness check
+// calls Ping with a context that has a deadline (context.WithTimeout), since nothing else bounds
+// hostname resolution.
 //
 // # Transactions
 //
