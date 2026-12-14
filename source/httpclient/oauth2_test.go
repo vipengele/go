@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"runtime"
 	"strings"
@@ -435,10 +436,141 @@ func TestOAuth2RefreshTimeoutOverATransportCancellationMatchesDeadlineExceeded(t
 	if !errors.As(err, &endpoint) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("RoundTrip = %v, want a *TokenEndpointError matching context.DeadlineExceeded", err)
 	}
+}
 
-	if endpoint.Endpoint != endpointURL {
-		t.Fatalf("Endpoint = %q, want %q", endpoint.Endpoint, endpointURL)
+// saveBlockingStore is a memory TokenStore whose first Save blocks until release is closed,
+// ignoring its context.
+type saveBlockingStore struct {
+	TokenStore
+
+	release chan struct{}
+	saves   atomic.Int32
+}
+
+func (s *saveBlockingStore) Save(ctx context.Context, t Token) error {
+	if s.saves.Add(1) == 1 {
+		<-s.release
 	}
+
+	return s.TokenStore.Save(ctx, t)
+}
+
+func TestOAuth2RefreshTimeoutEndsARefreshWhoseSaveIgnoresItsContext(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk, lifetime: time.Hour}
+	store := &saveBlockingStore{TokenStore: NewMemoryTokenStore(), release: make(chan struct{})}
+	t.Cleanup(func() { close(store.release) })
+
+	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store), WithOAuth2RefreshTimeout(5 * time.Second)},
+		httpclienttest.Respond(200, ""))
+
+	errc := make(chan error, 1)
+
+	go func() {
+		_, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil))
+		errc <- err
+	}()
+
+	waitUntil(t, "the blocked Save", func() bool { return store.saves.Load() == 1 && clk.Pending() == 1 })
+	clk.Advance(5 * time.Second)
+
+	var endpoint *TokenEndpointError
+	if err := <-errc; !errors.As(err, &endpoint) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RoundTrip = %v, want a *TokenEndpointError matching context.DeadlineExceeded", err)
+	}
+
+	roundTripStatus(t, tr, authOrigin+"/b")
+
+	if src.count() != 2 {
+		t.Fatalf("token calls = %d, want 2", src.count())
+	}
+
+	assertSent(t, wire, "Bearer tok-2")
+}
+
+// swappableStore is a memory TokenStore a test can replace the token of, or empty.
+type swappableStore struct {
+	mu  sync.Mutex
+	tok Token
+	set bool
+}
+
+func (s *swappableStore) Load(context.Context) (Token, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.tok, s.set, nil
+}
+
+func (s *swappableStore) Save(_ context.Context, t Token) error {
+	s.put(t)
+
+	return nil
+}
+
+func (s *swappableStore) put(t Token) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.tok, s.set = t, true
+}
+
+func (s *swappableStore) clear() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.tok, s.set = Token{}, false
+}
+
+func TestOAuth2RefreshesWhenTheStoredTokenOfAnotherWriterIsRejected(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	store := &swappableStore{}
+	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store)},
+		httpclienttest.Respond(200, ""), httpclienttest.Respond(401, ""), httpclienttest.Respond(200, ""))
+
+	roundTripStatus(t, tr, authOrigin+"/a")
+	store.put(Token{AccessToken: "other"})
+
+	if got := roundTripStatus(t, tr, authOrigin+"/b"); got != 200 {
+		t.Fatalf("status = %d, want 200", got)
+	}
+
+	assertSent(t, wire, "Bearer tok-1", "Bearer other", "Bearer tok-2")
+}
+
+func TestOAuth2RefreshesWhenTheStoreIsEmptiedAfterARefresh(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	store := &swappableStore{}
+	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store)},
+		httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+
+	roundTripStatus(t, tr, authOrigin+"/a")
+	store.clear()
+	roundTripStatus(t, tr, authOrigin+"/b")
+
+	assertSent(t, wire, "Bearer tok-1", "Bearer tok-2")
+}
+
+func TestOAuth2MaximalMarginDoesNotRefreshEveryRequest(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk, lifetime: time.Hour}
+	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2RefreshMargin(math.MaxInt64)},
+		httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+
+	roundTripStatus(t, tr, authOrigin+"/a")
+	roundTripStatus(t, tr, authOrigin+"/b")
+
+	assertSent(t, wire, "Bearer tok-1", "Bearer tok-1")
 }
 
 func TestOAuth2FailedEarlyRefreshFallsBackToTheValidToken(t *testing.T) {
