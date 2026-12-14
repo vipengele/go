@@ -1,4 +1,3 @@
-// Package migrate applies a database's Migrations forward and records each in its Migration ledger.
 package migrate
 
 import (

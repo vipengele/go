@@ -1,0 +1,52 @@
+// Package migrate applies a database's Migrations forward and records each in its Migration ledger.
+//
+// A Runner reads the Migrations at the root of an fs.FS, such as an embed.FS, and applies the ones
+// the ledger does not hold, in version order. It runs on the direct endpoint, since the session
+// advisory lock that serialises concurrent runs needs a real session: New refuses a Config whose
+// Direct URL is empty with the *postgres.ConfigError of that role, a Pooled URL alone included.
+//
+// # Files
+//
+// A Migration is a file named <version>_<name>.sql at the root of the fs.FS, such as
+// 0001_create_users.sql. The version is a non-negative integer that fits in 64 bits and orders
+// the Migrations; its zero padding is not part of it, so 0001 and 1 are the same version. A file
+// ending in ".sql" whose name does not have this form, or two files with the same version, make
+// the run fail with an error naming the file. Files with other extensions and subdirectories are
+// ignored. Every "\r\n" in a file is replaced by "\n" before its checksum is taken and before it
+// runs, so a file checked out with either line ending matches its ledger entry.
+//
+// # Forward only
+//
+// There are no down Migrations. A Migration that has been applied is not edited: the ledger holds
+// the checksum of each, and a Migration whose file has changed, an applied version whose file is
+// gone, or a pending Migration whose version is below the highest applied one is drift. While
+// there is drift Migrate applies nothing and returns a *DriftError listing every Drift, each of
+// kind ChecksumMismatch, MissingFile or OutOfOrder. A change to the schema is a new Migration.
+//
+// # Transactions
+//
+// Each Migration runs in one transaction together with its ledger entry, so a failure rolls
+// both back. The SQL must not hold BEGIN, COMMIT or ROLLBACK of its own; one would end the
+// transaction that records the Migration.
+//
+// A file whose first line is "-- migrate:no-transaction" runs outside a transaction, for a
+// statement such as CREATE INDEX CONCURRENTLY that cannot run inside one. It holds a single
+// statement, since several sent together run in one implicit transaction. It is recorded after it
+// succeeds, so a crash between the statement and its ledger entry leaves it unrecorded and the
+// next run applies it again: such a statement is written to be run twice, for instance with
+// IF NOT EXISTS.
+//
+// # Errors
+//
+// A Migration that fails stops the run with a *MigrationError holding its version, its name and
+// the cause, and Migrate returns the Migrations applied before it. Both error types are matched
+// with errors.As.
+//
+// # The ledger
+//
+// The ledger is the table migrations_ledger in the schema DefaultSchema, or the one WithSchema
+// names. The Runner creates the schema and the table when they are missing, with CREATE SCHEMA IF
+// NOT EXISTS, which checks the CREATE privilege on the database even when the schema exists. The
+// role of the Direct URL therefore needs that privilege, or the schema created ahead of time and
+// the privilege all the same. Status reads the ledger without creating anything.
+package migrate
