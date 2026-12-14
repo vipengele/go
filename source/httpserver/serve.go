@@ -69,16 +69,11 @@ func serveUntil(ctx context.Context, r *Running, grace time.Duration) error {
 	case <-ctx.Done():
 	}
 	drainErr := stopWithin(ctx, r, grace)
-	if errors.Is(drainErr, ErrDrainTimeout) {
-		// Serve may be held by a hook blocking its accept loop; the grace bounds the wait for it.
-		select {
-		case <-r.Done():
-			return errors.Join(drainErr, r.Err())
-		default:
-			return drainErr
-		}
+	if !errors.Is(drainErr, ErrDrainTimeout) {
+		<-r.Done()
 	}
-	<-r.Done()
+	// Serve may be held by a hook blocking its accept loop; the grace bounds the wait for it, and Err
+	// reports nil while Done is open.
 	return errors.Join(drainErr, r.Err())
 }
 

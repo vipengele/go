@@ -1261,3 +1261,161 @@ func TestListenAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestACallersConnStateSeesTheStatesTheTrackingAlsoSees(t *testing.T) {
+	var states sync.Map
+	srv := okServer()
+	srv.ConnState = func(_ net.Conn, s http.ConnState) { states.Store(s, true) }
+	r, err := StartListener(context.Background(), srv, listenLoopback(t))
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	if got := <-fetchPlain(r.Addr().String()); got.err != nil {
+		t.Fatalf("fetch: %v", got.err)
+	}
+	stopCleanly(t, r)
+	waitUntracked(t, r)
+	for _, s := range []http.ConnState{http.StateNew, http.StateActive, http.StateClosed} {
+		if _, ok := states.Load(s); !ok {
+			t.Errorf("the callers ConnState never saw %v", s)
+		}
+	}
+}
+
+func TestACloseHeldOfAClosedHeldIsANoOp(t *testing.T) {
+	r := &Running{held: make(chan struct{})}
+	r.closeHeld()
+	r.closeHeld()
+	if !closed(r.held) {
+		t.Error("held still open after closeHeld")
+	}
+}
+
+func TestAConnectionAcceptedOnceStopExpiredEndsTheWaitForTheAcceptLoop(t *testing.T) {
+	l := &stuckAcceptListener{
+		Listener: listenLoopback(t),
+		accepted: make(chan struct{}, 1),
+		release:  make(chan struct{}),
+		later:    make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(l.release) })
+	t.Cleanup(release)
+	t.Cleanup(func() { close(l.later) })
+	r, err := StartListener(context.Background(), okServer(), l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	dial(t, l)
+	wait(t, l.accepted, "Accept holding the peer")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- r.Stop(ctx) }()
+	// Accept returns inside the settle time, after shutdown saw ctx end and before it abandons the loop.
+	for {
+		r.mu.Lock()
+		expired := r.expired
+		r.mu.Unlock()
+		if expired {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	release()
+	if err := wait(t, stopped, "Stop returning"); !errors.Is(err, context.Canceled) {
+		t.Errorf("Stop = %v, want context.Canceled", err)
+	}
+	if !closed(r.held) {
+		t.Error("held open, want the accepted connection to end the wait for the accept loop")
+	}
+}
+
+// slowCloseConn, a pointer so that it is a usable map key, calls onClose when closed, then closes the connection a moment later.
+type slowCloseConn struct {
+	net.Conn
+	onClose func()
+}
+
+func (c *slowCloseConn) Close() error {
+	c.onClose()
+	time.Sleep(50 * time.Millisecond)
+	return c.Conn.Close()
+}
+
+type slowCloseListener struct {
+	net.Listener
+	onClose func()
+}
+
+func (l slowCloseListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &slowCloseConn{Conn: c, onClose: l.onClose}, nil
+}
+
+func TestStopJoinsTheCloseErrorOfACloseThatReturnedBeforeItDid(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+	srv := okServer()
+	srv.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
+		entered <- struct{}{}
+		<-release
+		return ctx
+	}
+	// Closing the connection ConnContext holds lets the accept loop, and so srv.Close, finish while
+	// shutdown is still closing it.
+	l := slowCloseListener{Listener: listenLoopback(t), onClose: releaseOnce}
+	r, err := StartListener(context.Background(), srv, l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	dial(t, l)
+	wait(t, entered, "ConnContext holding the connection")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.Stop(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Stop = %v, want context.Canceled", err)
+	}
+	wait(t, r.Done(), "Done closing once the accept loop exited")
+}
+
+func TestASecondStopWaitsForTheFirstAndHonoursItsOwnContext(t *testing.T) {
+	b := newBlocking()
+	released := sync.OnceFunc(func() { close(b.release) })
+	t.Cleanup(released)
+	r, err := StartListener(context.Background(), b.srv, listenLoopback(t))
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	resp := fetchPlain(r.Addr().String())
+	<-b.entered
+	first := make(chan error, 1)
+	go func() { first <- r.Stop(context.Background()) }()
+	wait(t, b.shutdown, "the first Stop beginning its drain")
+
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := r.Stop(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("second Stop = %v, want context.DeadlineExceeded", err)
+	}
+
+	second := make(chan error, 1)
+	go func() { second <- r.Stop(context.Background()) }()
+	released()
+	if err := wait(t, first, "the first Stop returning"); err != nil {
+		t.Errorf("first Stop = %v, want nil", err)
+	}
+	if err := wait(t, second, "the waiting Stop returning"); err != nil {
+		t.Errorf("waiting Stop = %v, want nil", err)
+	}
+	if err := r.Stop(context.Background()); err != nil {
+		t.Errorf("Stop of a stopped server = %v, want nil", err)
+	}
+	<-resp
+}
