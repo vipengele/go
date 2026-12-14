@@ -25,7 +25,9 @@ type Timeouts struct {
 // is a no-op, a valid value included, and Build returns that first error.
 //
 // A Builder is not safe for concurrent use. Build may be called more than once; each call returns
-// a fresh server that shares no mutable state with another.
+// a fresh server that shares no mutable state with another: each has its own handler chain, lists
+// and *tls.Config, as TLS describes. The callbacks and other reference values a *tls.Config holds
+// are shared, and stay the caller's.
 type Builder struct {
 	handler      http.Handler
 	err          error
@@ -89,10 +91,20 @@ func (b *Builder) Addr(addr string) *Builder {
 
 // TLS sets the TLSConfig of the server to a clone of cfg, its MinVersion raised to TLS 1.2 when
 // lower; cfg itself is never changed. The clone is taken when TLS is called, and every Build
-// clones it again, so no two servers share a TLSConfig. A nil cfg is an error. The server must be
-// served with ServeTLS or ListenAndServeTLS, whose empty file arguments take the certificate from
-// cfg; Serve and ListenAndServe serve plain HTTP whatever TLSConfig holds. Build does not check
-// that cfg holds a certificate.
+// clones it again, so each server has its own *tls.Config with its own NextProtos, CipherSuites,
+// CurvePreferences and Certificates slices and its own ClientCAs and RootCAs pools. Every other
+// reference value cfg holds is shared between the servers and stays owned by the caller: the
+// callbacks such as GetCertificate and VerifyPeerCertificate, the private keys and leaf
+// certificates inside Certificates, KeyLogWriter and the session caches.
+//
+// When cfg has a GetConfigForClient, the server calls a wrapper of it: a non-nil config the
+// callback returns is cloned the same way and served with its MinVersion raised to TLS 1.2 when
+// lower, so the floor holds for it too. The callback's own config is never changed, and its error
+// is returned as it is.
+//
+// A nil cfg is an error. The server must be served with ServeTLS or ListenAndServeTLS, whose empty
+// file arguments take the certificate from cfg; Serve and ListenAndServe serve plain HTTP whatever
+// TLSConfig holds. Build does not check that cfg holds a certificate.
 func (b *Builder) TLS(cfg *tls.Config) *Builder {
 	if b.err != nil {
 		return b
@@ -100,10 +112,39 @@ func (b *Builder) TLS(cfg *tls.Config) *Builder {
 	if cfg == nil {
 		return b.fail(errors.New("httpserver: nil tls config"))
 	}
-	clone := cfg.Clone()
+	clone := cloneTLS(cfg)
 	clone.MinVersion = max(clone.MinVersion, tls.VersionTLS12)
+	if get := clone.GetConfigForClient; get != nil {
+		clone.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			result, err := get(hello)
+			if result == nil {
+				return nil, err
+			}
+			served := cloneTLS(result)
+			served.MinVersion = max(served.MinVersion, tls.VersionTLS12)
+			return served, err
+		}
+	}
 	b.tls = clone
 	return b
+}
+
+// cloneTLS returns a clone of cfg that shares no slice or certificate pool with it. Config.Clone
+// alone copies the slice headers and pool pointers, so an element written through one config, or
+// a certificate added to its pool, would show in the other.
+func cloneTLS(cfg *tls.Config) *tls.Config {
+	clone := cfg.Clone()
+	clone.NextProtos = slices.Clone(cfg.NextProtos)
+	clone.CipherSuites = slices.Clone(cfg.CipherSuites)
+	clone.CurvePreferences = slices.Clone(cfg.CurvePreferences)
+	clone.Certificates = slices.Clone(cfg.Certificates)
+	if cfg.ClientCAs != nil {
+		clone.ClientCAs = cfg.ClientCAs.Clone()
+	}
+	if cfg.RootCAs != nil {
+		clone.RootCAs = cfg.RootCAs.Clone()
+	}
+	return clone
 }
 
 // AllowedHosts adds hosts to those AllowHosts lets through, beyond localhost and IP literals. It
@@ -249,7 +290,7 @@ func (b *Builder) Build() (*http.Server, error) {
 
 	var tlsConfig *tls.Config
 	if b.tls != nil {
-		tlsConfig = b.tls.Clone()
+		tlsConfig = cloneTLS(b.tls)
 	}
 
 	h := LimitBody(b.maxBodyBytes)(b.handler)

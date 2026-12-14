@@ -3,6 +3,7 @@ package httpserver
 import (
 	"bytes"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -182,6 +183,84 @@ func TestBuilderBuildsServersThatShareNoTLSConfig(t *testing.T) {
 	if second.TLSConfig.ServerName != "example" || second.TLSConfig.MinVersion != tls.VersionTLS12 {
 		t.Errorf("second TLSConfig = %q, %#x; want example, TLS 1.2",
 			second.TLSConfig.ServerName, second.TLSConfig.MinVersion)
+	}
+}
+
+func TestBuilderBuildsServersThatShareNoTLSSliceOrPool(t *testing.T) {
+	cfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		NextProtos: []string{"h2", "http/1.1"},
+		ClientCAs:  x509.NewCertPool(),
+		RootCAs:    x509.NewCertPool(),
+	}
+	b := New(builderHandler()).TLS(cfg)
+	first := mustBuild(t, b)
+	second := mustBuild(t, b)
+
+	first.TLSConfig.NextProtos[0] = "mutated"
+	first.TLSConfig.ClientCAs.AddCert(&x509.Certificate{Raw: []byte("test ca"), RawSubject: []byte("test ca")})
+	first.TLSConfig.RootCAs.AddCert(&x509.Certificate{Raw: []byte("test root"), RawSubject: []byte("test root")})
+	third := mustBuild(t, b)
+
+	empty := x509.NewCertPool()
+	if first.TLSConfig.ClientCAs.Equal(empty) || first.TLSConfig.RootCAs.Equal(empty) {
+		t.Fatal("the first server's pools are empty after AddCert")
+	}
+	for name, srv := range map[string]*http.Server{"second": second, "third": third} {
+		if got := srv.TLSConfig.NextProtos; len(got) != 2 || got[0] != "h2" || got[1] != "http/1.1" {
+			t.Errorf("%s NextProtos = %q, want [h2 http/1.1]", name, got)
+		}
+		if !srv.TLSConfig.ClientCAs.Equal(empty) {
+			t.Errorf("%s ClientCAs holds the certificate added to the first server's pool", name)
+		}
+		if !srv.TLSConfig.RootCAs.Equal(empty) {
+			t.Errorf("%s RootCAs holds the certificate added to the first server's pool", name)
+		}
+	}
+	if cfg.NextProtos[0] != "h2" || !cfg.ClientCAs.Equal(empty) || !cfg.RootCAs.Equal(empty) {
+		t.Error("the caller's config changed with the first server's")
+	}
+}
+
+func TestBuilderRaisesTheMinVersionOfAConfigForClient(t *testing.T) {
+	perClient := &tls.Config{MinVersion: tls.VersionTLS10, NextProtos: []string{"h2"}} //nolint:gosec // the minimum the wrapper raises
+	cfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			return perClient, nil
+		},
+	}
+	srv := mustBuild(t, New(builderHandler()).TLS(cfg))
+
+	got, err := srv.TLSConfig.GetConfigForClient(&tls.ClientHelloInfo{})
+	if err != nil {
+		t.Fatalf("GetConfigForClient: %v", err)
+	}
+	if got == perClient {
+		t.Fatal("GetConfigForClient returned the callback's own config, want a clone")
+	}
+	if got.MinVersion < tls.VersionTLS12 {
+		t.Errorf("MinVersion = %#x, want at least TLS 1.2", got.MinVersion)
+	}
+	got.NextProtos[0] = "mutated"
+	if perClient.MinVersion != tls.VersionTLS10 || perClient.NextProtos[0] != "h2" {
+		t.Errorf("callback's config = %#x, %q; want it unchanged", perClient.MinVersion, perClient.NextProtos)
+	}
+}
+
+func TestBuilderKeepsTheResultOfAConfigForClientThatReturnsNoConfig(t *testing.T) {
+	want := errors.New("no config")
+	cfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			return nil, want
+		},
+	}
+	srv := mustBuild(t, New(builderHandler()).TLS(cfg))
+
+	got, err := srv.TLSConfig.GetConfigForClient(&tls.ClientHelloInfo{})
+	if got != nil || !errors.Is(err, want) {
+		t.Errorf("GetConfigForClient = %v, %v; want nil, %v", got, err, want)
 	}
 }
 
