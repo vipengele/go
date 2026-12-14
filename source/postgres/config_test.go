@@ -1,0 +1,295 @@
+package postgres
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	pooledURL = "postgres://app:pooledsecret@pooler.example:6432/app?sslmode=disable"
+	directURL = "postgres://app:directsecret@db.example:5432/app?sslmode=disable"
+)
+
+// assertConfigError fails unless err is a *ConfigError for role and field that holds no secret.
+func assertConfigError(t *testing.T, err error, role Role, field string, secrets ...string) {
+	t.Helper()
+
+	var ce *ConfigError
+	if !errors.As(err, &ce) {
+		t.Fatalf("error = %v, want *ConfigError", err)
+	}
+
+	if ce.Role != role || ce.Field != field {
+		t.Fatalf("error = %+v, want role %s and field %q", ce, role, field)
+	}
+
+	if !strings.Contains(err.Error(), role.String()) {
+		t.Fatalf("error %q does not name the %s role", err, role)
+	}
+
+	for _, s := range secrets {
+		if strings.Contains(err.Error(), s) {
+			t.Fatalf("error %q contains %q", err, s)
+		}
+	}
+}
+
+func TestDirectAloneServesBothRoles(t *testing.T) {
+	t.Parallel()
+
+	cfg := Config{Direct: directURL}
+
+	for _, role := range []Role{Pooled, Direct} {
+		cc, err := cfg.ConnConfig(role)
+		if err != nil {
+			t.Fatalf("ConnConfig(%s) error = %v", role, err)
+		}
+
+		if cc.Host != "db.example" {
+			t.Fatalf("ConnConfig(%s) host = %q, want the direct host", role, cc.Host)
+		}
+	}
+}
+
+func TestPooledServesOnlyThePooledRole(t *testing.T) {
+	t.Parallel()
+
+	cfg := Config{Pooled: pooledURL, Direct: directURL}
+
+	cc, err := cfg.ConnConfig(Pooled)
+	if err != nil || cc.Host != "pooler.example" {
+		t.Fatalf("ConnConfig(pooled) = %v, %v, want the pooled host", cc, err)
+	}
+
+	cc, err = cfg.ConnConfig(Direct)
+	if err != nil || cc.Host != "db.example" {
+		t.Fatalf("ConnConfig(direct) = %v, %v, want the direct host", cc, err)
+	}
+}
+
+func TestPooledAloneRefusesTheDirectRole(t *testing.T) {
+	t.Parallel()
+
+	cfg := Config{Pooled: pooledURL}
+
+	if _, err := cfg.ConnConfig(Pooled); err != nil {
+		t.Fatalf("ConnConfig(pooled) error = %v", err)
+	}
+
+	_, err := cfg.ConnConfig(Direct)
+	assertConfigError(t, err, Direct, "Direct", pooledURL, "pooledsecret", "pooler.example")
+}
+
+func TestNoURLRefusesEveryRole(t *testing.T) {
+	t.Parallel()
+
+	for _, role := range []Role{Pooled, Direct} {
+		_, err := Config{}.ConnConfig(role)
+		assertConfigError(t, err, role, "Pooled, Direct")
+
+		if !strings.Contains(err.Error(), "Pooled") || !strings.Contains(err.Error(), "Direct") {
+			t.Fatalf("error %q does not name both URLs", err)
+		}
+	}
+}
+
+func TestUnknownRoleIsRefused(t *testing.T) {
+	t.Parallel()
+
+	_, err := Config{Direct: directURL}.ConnConfig(Role(0))
+	assertConfigError(t, err, Role(0), "Role", directURL, "directsecret")
+}
+
+func TestUnparsableURLIsNotInTheError(t *testing.T) {
+	t.Parallel()
+
+	for name, raw := range map[string]string{
+		"bad port":           "postgres://app:hunter2secret@db.example:notaport/app",
+		"bad host":           "postgres://app:hunter2secret@[::1/app",
+		"bad escape":         "postgres://app:hunter2%zzsecret@db.example/app",
+		"bad key value":      "host=db.example password=hunter2secret port=notaport",
+		"unterminated quote": "host=db.example password='hunter2secret",
+		"bad pool param":     "postgres://app:hunter2secret@db.example/app?pool_max_conns=x",
+		"bad exec mode":      "postgres://app:hunter2secret@db.example/app?default_query_exec_mode=x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Config{Direct: raw}.ConnConfig(Direct)
+			assertConfigError(t, err, Direct, "Direct", raw, "hunter2", "db.example")
+
+			_, err = Config{Pooled: raw}.ConnConfig(Pooled)
+			assertConfigError(t, err, Pooled, "Pooled", raw, "hunter2", "db.example")
+
+			_, err = Config{Direct: raw}.poolConfig(Pooled)
+			assertConfigError(t, err, Pooled, "Direct", raw, "hunter2", "db.example")
+		})
+	}
+}
+
+func TestQueryExecModeDefaultsByRole(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		cfg  Config
+		role Role
+		want pgx.QueryExecMode
+	}{
+		"pooled over the pooled URL": {Config{Pooled: pooledURL, Direct: directURL}, Pooled, pgx.QueryExecModeCacheDescribe},
+		"pooled over the direct URL": {Config{Direct: directURL}, Pooled, pgx.QueryExecModeCacheDescribe},
+		"direct":                     {Config{Direct: directURL}, Direct, pgx.QueryExecModeCacheStatement},
+		"direct with the URL's mode": {
+			Config{Direct: directURL + "&default_query_exec_mode=exec"}, Direct, pgx.QueryExecModeExec,
+		},
+		"pooled overridden": {
+			Config{Pooled: pooledURL, PooledPool: PoolConfig{QueryExecMode: pgx.QueryExecModeExec}},
+			Pooled, pgx.QueryExecModeExec,
+		},
+		"direct overridden": {
+			Config{Direct: directURL, DirectPool: PoolConfig{QueryExecMode: pgx.QueryExecModeDescribeExec}},
+			Direct, pgx.QueryExecModeDescribeExec,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cc, err := tc.cfg.ConnConfig(tc.role)
+			if err != nil {
+				t.Fatalf("ConnConfig error = %v", err)
+			}
+
+			if cc.DefaultQueryExecMode != tc.want {
+				t.Fatalf("ConnConfig mode = %v, want %v", cc.DefaultQueryExecMode, tc.want)
+			}
+
+			pc, err := tc.cfg.poolConfig(tc.role)
+			if err != nil {
+				t.Fatalf("poolConfig error = %v", err)
+			}
+
+			if pc.ConnConfig.DefaultQueryExecMode != tc.want {
+				t.Fatalf("poolConfig mode = %v, want %v", pc.ConnConfig.DefaultQueryExecMode, tc.want)
+			}
+		})
+	}
+}
+
+func TestConnectTimeoutIsApplied(t *testing.T) {
+	t.Parallel()
+
+	cfg := Config{Direct: directURL + "&connect_timeout=7", DirectPool: PoolConfig{ConnectTimeout: 3 * time.Second}}
+
+	cc, err := cfg.ConnConfig(Direct)
+	if err != nil || cc.ConnectTimeout != 3*time.Second {
+		t.Fatalf("ConnConfig = %v, %v, want a 3s connect timeout", cc, err)
+	}
+
+	cc, err = cfg.ConnConfig(Pooled)
+	if err != nil || cc.ConnectTimeout != 7*time.Second {
+		t.Fatalf("ConnConfig(pooled) = %v, %v, want the URL's 7s connect timeout", cc, err)
+	}
+}
+
+func TestPoolDefaults(t *testing.T) {
+	t.Parallel()
+
+	url := directURL + "&pool_min_conns=3&pool_min_idle_conns=2&pool_max_conn_idle_time=1h&pool_max_conns=9"
+
+	pc, err := Config{Direct: url}.poolConfig(Direct)
+	if err != nil {
+		t.Fatalf("poolConfig error = %v", err)
+	}
+
+	if pc.MinConns != 0 || pc.MinIdleConns != 0 {
+		t.Fatalf("floor = %d, idle floor = %d, want 0 and 0", pc.MinConns, pc.MinIdleConns)
+	}
+
+	if pc.MaxConns != defaultMaxConns() {
+		t.Fatalf("MaxConns = %d, want %d", pc.MaxConns, defaultMaxConns())
+	}
+
+	if pc.MaxConnIdleTime != time.Minute {
+		t.Fatalf("MaxConnIdleTime = %v, want 1m", pc.MaxConnIdleTime)
+	}
+
+	if pc.HealthCheckPeriod != time.Minute {
+		t.Fatalf("HealthCheckPeriod = %v, want 1m", pc.HealthCheckPeriod)
+	}
+}
+
+func TestPoolSettingsAreApplied(t *testing.T) {
+	t.Parallel()
+
+	cfg := Config{
+		Direct: directURL,
+		PooledPool: PoolConfig{
+			MaxConns:          10,
+			MinConns:          2,
+			MaxConnIdleTime:   30 * time.Second,
+			HealthCheckPeriod: 5 * time.Second,
+		},
+		DirectPool: PoolConfig{MaxConns: 3},
+	}
+
+	pc, err := cfg.poolConfig(Pooled)
+	if err != nil {
+		t.Fatalf("poolConfig(pooled) error = %v", err)
+	}
+
+	if pc.MaxConns != 10 || pc.MinConns != 2 || pc.MaxConnIdleTime != 30*time.Second ||
+		pc.HealthCheckPeriod != 5*time.Second {
+		t.Fatalf("pooled pool = max %d, min %d, idle %v, health %v",
+			pc.MaxConns, pc.MinConns, pc.MaxConnIdleTime, pc.HealthCheckPeriod)
+	}
+
+	pc, err = cfg.poolConfig(Direct)
+	if err != nil {
+		t.Fatalf("poolConfig(direct) error = %v", err)
+	}
+
+	if pc.MaxConns != 3 || pc.MinConns != 0 || pc.MaxConnIdleTime != time.Minute {
+		t.Fatalf("direct pool = max %d, min %d, idle %v", pc.MaxConns, pc.MinConns, pc.MaxConnIdleTime)
+	}
+}
+
+func TestPoolSettingsAreValidated(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		pool  PoolConfig
+		field string
+	}{
+		"negative MaxConns":          {PoolConfig{MaxConns: -1}, "MaxConns"},
+		"negative MinConns":          {PoolConfig{MinConns: -1}, "MinConns"},
+		"floor above ceiling":        {PoolConfig{MaxConns: 2, MinConns: 3}, "MinConns"},
+		"floor above default":        {PoolConfig{MinConns: defaultMaxConns() + 1}, "MinConns"},
+		"negative MaxConnIdleTime":   {PoolConfig{MaxConnIdleTime: -time.Second}, "MaxConnIdleTime"},
+		"negative HealthCheckPeriod": {PoolConfig{HealthCheckPeriod: -time.Second}, "HealthCheckPeriod"},
+		"negative ConnectTimeout":    {PoolConfig{ConnectTimeout: -time.Second}, "ConnectTimeout"},
+		"unknown QueryExecMode":      {PoolConfig{QueryExecMode: pgx.QueryExecMode(99)}, "QueryExecMode"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Config{Direct: directURL, DirectPool: tc.pool}.poolConfig(Direct)
+			assertConfigError(t, err, Direct, "DirectPool."+tc.field, directURL, "directsecret")
+
+			_, err = Config{Direct: directURL, PooledPool: tc.pool}.poolConfig(Pooled)
+			assertConfigError(t, err, Pooled, "PooledPool."+tc.field, directURL, "directsecret")
+		})
+	}
+}
+
+func TestRoleString(t *testing.T) {
+	t.Parallel()
+
+	for role, want := range map[Role]string{Pooled: "pooled", Direct: "direct", Role(7): "Role(7)"} {
+		if got := role.String(); got != want {
+			t.Fatalf("Role(%d).String() = %q, want %q", int(role), got, want)
+		}
+	}
+}

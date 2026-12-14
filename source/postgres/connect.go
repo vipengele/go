@@ -1,0 +1,88 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Connect returns a pool for role over the URL that serves it, configured by the role's
+// PoolConfig. The pool is the caller's, who closes it.
+//
+// With a floor of 0 Connect dials nothing and the pool dials only when a connection is acquired,
+// so a configuration that cannot reach the database still returns a pool; a caller who wants to
+// fail fast calls Ping. A floor above 0 makes the pool dial in the background to reach it. It
+// fails with a *ConfigError when no URL serves role, the URL cannot be parsed or a setting is
+// refused.
+func Connect(ctx context.Context, cfg Config, role Role) (*pgxpool.Pool, error) {
+	pc, err := cfg.poolConfig(role)
+	if err != nil {
+		return nil, err
+	}
+
+	pool, err := pgxpool.NewWithConfig(ctx, pc)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: %s role: create pool: %w", role, err)
+	}
+
+	cfg.logger().LogAttrs(ctx, slog.LevelDebug, "postgres: pool created",
+		slog.String("role", role.String()),
+		slog.Int("max_conns", int(pc.MaxConns)),
+		slog.Int("min_conns", int(pc.MinConns)),
+	)
+
+	return pool, nil
+}
+
+// poolConfig returns the pgxpool configuration of role: the URL that serves it, parsed, with the
+// role's PoolConfig replacing the URL's pool_ parameters. The URL's pool_min_idle_conns is
+// replaced by 0, so MinConns alone sets the floor.
+func (c Config) poolConfig(role Role) (*pgxpool.Config, error) {
+	field, url, err := c.endpoint(role)
+	if err != nil {
+		return nil, err
+	}
+
+	p := c.pool(role)
+	if err := p.validate(role); err != nil {
+		return nil, err
+	}
+
+	pc, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, unparsable(role, field)
+	}
+
+	p.applyConn(role, pc.ConnConfig)
+
+	if p.MaxConns > 0 {
+		pc.MaxConns = p.MaxConns
+	} else {
+		pc.MaxConns = defaultMaxConns()
+	}
+
+	if p.MinConns > pc.MaxConns {
+		return nil, &ConfigError{
+			Role:   role,
+			Field:  poolField(role) + ".MinConns",
+			Reason: "is above the default MaxConns",
+		}
+	}
+
+	pc.MinConns = p.MinConns
+	pc.MinIdleConns = 0
+
+	pc.MaxConnIdleTime = defaultMaxConnIdleTime
+	if p.MaxConnIdleTime > 0 {
+		pc.MaxConnIdleTime = p.MaxConnIdleTime
+	}
+
+	pc.HealthCheckPeriod = defaultHealthCheckPeriod
+	if p.HealthCheckPeriod > 0 {
+		pc.HealthCheckPeriod = p.HealthCheckPeriod
+	}
+
+	return pc, nil
+}
