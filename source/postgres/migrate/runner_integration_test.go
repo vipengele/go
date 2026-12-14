@@ -511,6 +511,28 @@ func TestMigrationFailingWhileReturningRowsIsNotRecorded(t *testing.T) {
 	}
 }
 
+// A Migration's result is discarded as it arrives: running a query returning 200000 rows allocates
+// far fewer times than it returns rows. It is not parallel: AllocsPerRun counts the allocations of
+// every goroutine, and a parallel test would add its own.
+func TestMigrationResultIsNotHeldInMemory(t *testing.T) {
+	cfg, _ := database(t)
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+
+	var err error
+
+	allocs := testing.AllocsPerRun(1, func() {
+		err = execDiscard(ctx, conn.PgConn(), "SELECT x FROM generate_series(1, 200000) AS x")
+	})
+	if err != nil {
+		t.Fatalf("execDiscard: %v", err)
+	}
+
+	if allocs >= 10000 {
+		t.Fatalf("a result of 200000 rows took %.0f allocations, want fewer than 10000", allocs)
+	}
+}
+
 // A SET, SET ROLE or SET SESSION AUTHORIZATION in one Migration does not reach the next in the same
 // run, in or out of a transaction: each starts with the session settings of a fresh connection.
 func TestMigrationStartsWithTheDefaultSessionSettings(t *testing.T) {

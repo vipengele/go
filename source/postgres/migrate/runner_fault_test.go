@@ -213,30 +213,29 @@ func TestMigrationFailsWhenTheSessionResetAfterItFails(t *testing.T) {
 }
 
 // awaitSessionEnd polls pg_stat_activity on conn until the backend pid is gone, and fails t when it
-// is still there after ten seconds.
+// is still there after ten seconds, a stalled query included.
 func awaitSessionEnd(t *testing.T, conn *pgx.Conn, pid uint32) {
 	t.Helper()
 
-	deadline := time.Now().Add(10 * time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 
 	for {
 		var alive bool
 
-		err := conn.QueryRow(t.Context(), "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid = $1)",
+		err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid = $1)",
 			int64(pid)).Scan(&alive)
-		if err != nil {
+
+		switch {
+		case ctx.Err() != nil:
+			t.Errorf("session %d did not end within ten seconds", pid)
+
+			return
+		case err != nil:
 			t.Errorf("read pg_stat_activity: %v", err)
 
 			return
-		}
-
-		if !alive {
-			return
-		}
-
-		if time.Now().After(deadline) {
-			t.Errorf("session %d did not end within ten seconds", pid)
-
+		case !alive:
 			return
 		}
 
