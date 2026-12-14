@@ -316,12 +316,13 @@ func closeConn(ctx context.Context, conn *pgx.Conn) {
 }
 
 // lock takes the run's session advisory lock on conn, waiting as long as ctx allows. The lock is
-// released when the session ends.
+// released when the session ends. The calls name pg_catalog and cast the key, so an overload in a
+// schema on the search_path cannot capture them and run as the migrating role.
 func (r *Runner) lock(ctx context.Context, conn *pgx.Conn) error {
 	key := lockKey(r.schema)
 
 	var taken bool
-	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&taken); err != nil {
+	if err := conn.QueryRow(ctx, "SELECT pg_catalog.pg_try_advisory_lock($1::pg_catalog.int8)", key).Scan(&taken); err != nil {
 		return fmt.Errorf("migrate: take the migration lock: %w", err)
 	}
 
@@ -333,7 +334,7 @@ func (r *Runner) lock(ctx context.Context, conn *pgx.Conn) error {
 		slog.String("schema", r.schema),
 	)
 
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", key); err != nil {
+	if _, err := conn.Exec(ctx, "SELECT pg_catalog.pg_advisory_lock($1::pg_catalog.int8)", key); err != nil {
 		return fmt.Errorf("migrate: wait for the migration lock: %w", err)
 	}
 

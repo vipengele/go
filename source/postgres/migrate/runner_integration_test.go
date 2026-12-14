@@ -527,6 +527,66 @@ func startupRole(t *testing.T, param func(role string) (key, value string)) (pos
 	return postgres.Config{Direct: u.String()}, schema, conn, role
 }
 
+// An overload of the advisory lock function in a schema on the Direct URL's search_path does not
+// capture the run's lock calls.
+func TestLockIsNotCapturedByAnOverloadOnTheSearchPath(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+	trap := schema + "_trap"
+	quotedTrap := pgx.Identifier{trap}.Sanitize()
+
+	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+quotedTrap+";\n"+
+		"CREATE TABLE "+quotedTrap+".hits (fn text);\n"+
+		"CREATE FUNCTION "+quotedTrap+".pg_try_advisory_lock(text) RETURNS boolean LANGUAGE sql AS $$ "+
+		"INSERT INTO "+quotedTrap+".hits VALUES ('pg_try_advisory_lock'); SELECT true $$;\n"+
+		"CREATE FUNCTION "+quotedTrap+".pg_advisory_lock(text) RETURNS void LANGUAGE sql AS $$ "+
+		"INSERT INTO "+quotedTrap+".hits VALUES ('pg_advisory_lock') $$"); err != nil {
+		t.Fatalf("create the overloads: %v", err)
+	}
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if _, err := dial(ctx, t, cfg).Exec(ctx, "DROP SCHEMA IF EXISTS "+quotedTrap+" CASCADE"); err != nil {
+			t.Errorf("drop trap schema: %v", err)
+		}
+	})
+
+	u, err := url.Parse(cfg.Direct)
+	if err != nil {
+		t.Fatalf("parse the direct URL: %v", err)
+	}
+
+	q := u.Query()
+	q.Set("search_path", trap+",public")
+	u.RawQuery = q.Encode()
+
+	r := runner(t, postgres.Config{Direct: u.String()}, schema, files(schema, map[string]string{
+		"001_t.sql": "CREATE TABLE {s}.t (id int);",
+	}))
+
+	if _, err := r.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	var hits int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM "+quotedTrap+".hits").Scan(&hits); err != nil {
+		t.Fatalf("read hits: %v", err)
+	}
+
+	if hits != 0 {
+		t.Fatalf("the lock calls ran an overload on the search_path %d times, want 0", hits)
+	}
+
+	if got := relations(t, conn, schema, "t"); !got["t"] {
+		t.Fatalf("the migration was not applied")
+	}
+}
+
 func roleParameter(role string) (string, string) { return "role", role }
 
 // A role the Direct URL sets at startup, as a role parameter or through options, is the role every
