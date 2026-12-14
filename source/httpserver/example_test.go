@@ -39,10 +39,10 @@ func serve(ctx context.Context) error {
 		_, _ = io.WriteString(w, "[]")
 	})
 
-	srv, err := httpserver.New(mux,
-		httpserver.WithBearerTokenFunc(func() string { return "s3cret" }),
-		httpserver.WithUnauthenticatedPaths("/livez"),
-	)
+	srv, err := httpserver.New(mux).
+		BearerTokenFunc(func() string { return "s3cret" }).
+		UnauthenticatedPaths("/livez").
+		Build()
 	if err != nil {
 		return err
 	}

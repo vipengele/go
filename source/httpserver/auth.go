@@ -13,16 +13,36 @@ import (
 // Authenticator decides whether a request carries valid credentials. Authenticate returns nil for
 // an authenticated request and an error otherwise; the error never contains a credential.
 // Challenge is the value of the WWW-Authenticate header sent with a rejection.
+//
+// A rejected request is always answered with the 401 envelope and the WWW-Authenticate challenge,
+// whatever the scheme; an authenticator cannot answer a request in another form, a redirect say.
+// Authenticate runs before the body limit applies, so an authenticator that reads the body must
+// bound the read itself, for example with http.MaxBytesReader.
 type Authenticator interface {
 	Authenticate(r *http.Request) error
 	Challenge() string
 }
 
+// ErrNilAuthenticator is what Build returns when the authenticator factory is nil or returns a
+// nil Authenticator. A nil pointer, map, slice, func or chan stored in the returned Authenticator
+// interface counts as nil too.
+var ErrNilAuthenticator = errors.New("httpserver: nil authenticator")
+
+// Static returns the authenticator factory, for Builder.Authenticator, of an authenticator that
+// needs nothing from the server: it returns a whatever Binding it is given. Static(nil) returns
+// nil, which Build reports as ErrNilAuthenticator, as it does a nil pointer, map, slice, func or
+// chan stored in a.
+func Static(a Authenticator) func(*Binding) Authenticator {
+	return func(*Binding) Authenticator { return a }
+}
+
 // BearerToken authenticates a request whose Authorization header is "Bearer <token>", the scheme
 // matched case-insensitively (RFC 7235), against the token the func returns. The func is called
 // on every request, so a rotated token takes effect at once. The comparison is of SHA-256 digests
-// in constant time, so neither the content nor the length of the expected token leaks through
-// timing. An empty expected token, or a nil func, rejects every request.
+// in constant time, which reveals the content of neither token. Hashing each token takes time that
+// follows its length, so the comparison does not hide the length of either: the length of the
+// expected token is configuration, not a secret. An empty expected token, or a nil func, rejects
+// every request.
 func BearerToken(token func() string) Authenticator {
 	return bearerToken{token: token}
 }
