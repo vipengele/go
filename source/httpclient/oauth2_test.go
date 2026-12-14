@@ -2319,3 +2319,152 @@ func TestOAuth2RefreshAtOfAnObtainedToken(t *testing.T) {
 		}
 	}
 }
+
+func TestOAuth2EndedContextFailsBeforeTheTokenCall(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	tr, wire := newAuth(t, src, clk, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	body := newTrackedBody("payload")
+	resp, err := tr.RoundTrip(newAuthRequest(t, ctx, http.MethodPost, authOrigin+"/a", body))
+
+	if resp != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("RoundTrip = %v, %v, want a nil response and context.Canceled", resp, err)
+	}
+
+	if src.count() != 0 || wire.Calls() != 0 {
+		t.Errorf("token calls, sends = %d, %d, want none", src.count(), wire.Calls())
+	}
+
+	if !body.closed.Load() {
+		t.Error("the request body was not closed")
+	}
+}
+
+func TestOAuth2ReturnsTheTransportError(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	cause := errors.New("connection reset")
+	tr := wrapAuth(t, &fakeSource{clock: clk}, clk, TransportFunc(func(*http.Request) (*http.Response, error) {
+		return nil, cause
+	}))
+
+	resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil))
+	if resp != nil || !errors.Is(err, cause) {
+		t.Fatalf("RoundTrip = %v, %v, want a nil response and the transport's error", resp, err)
+	}
+}
+
+func TestOAuth2NilResponseIsAnError(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	tr := wrapAuth(t, &fakeSource{clock: clk}, clk, TransportFunc(func(*http.Request) (*http.Response, error) {
+		return nil, nil //nolint:nilnil // a Transport breaking its contract
+	}))
+
+	resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil))
+	if resp != nil || err == nil || err.Error() != errNilResponse().Error() {
+		t.Fatalf("RoundTrip = %v, %v, want a nil response and the nil-response error", resp, err)
+	}
+}
+
+func TestOAuth2ForcedRefreshFailureClosesTheReopenedBody(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	refused := &TokenRefusedError{Endpoint: "https://auth.test/token", StatusCode: 401}
+	tr, wire := newAuth(t, &fakeSource{clock: clk, errs: []error{nil, refused}}, clk, nil, httpclienttest.Respond(401, ""))
+
+	reopened := newTrackedBody("payload")
+	req := newAuthRequest(t, context.Background(), http.MethodPost, authOrigin+"/a", strings.NewReader("payload"))
+	req.GetBody = func() (io.ReadCloser, error) { return reopened, nil }
+
+	resp, err := tr.RoundTrip(req)
+
+	var got *TokenRefusedError
+	if resp != nil || !errors.As(err, &got) {
+		t.Fatalf("RoundTrip = %v, %v, want a nil response and a *TokenRefusedError", resp, err)
+	}
+
+	if !reopened.closed.Load() || reopened.read.Load() != 0 {
+		t.Errorf("reopened body closed, bytes read = %v, %d, want closed unread", reopened.closed.Load(), reopened.read.Load())
+	}
+
+	if wire.Calls() != 1 {
+		t.Errorf("sends = %d, want 1", wire.Calls())
+	}
+}
+
+func TestOAuth2SendsATokenOnARequestWithoutHeaders(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	tr, wire := newAuth(t, &fakeSource{clock: clk}, clk, nil, httpclienttest.Respond(200, ""))
+
+	req := newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil)
+	req.Header = nil
+
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	assertSent(t, wire, "Bearer tok-1")
+
+	if req.Header != nil {
+		t.Errorf("the caller's request gained headers %v", req.Header)
+	}
+}
+
+func TestOAuth2ReplaysA401WithTheTokenAnotherWriterStored(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	store := &swappableStore{}
+
+	var (
+		mu   sync.Mutex
+		sent []string
+	)
+
+	tr := wrapAuth(t, src, clk, TransportFunc(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		sent = append(sent, req.Header.Get("Authorization"))
+		first := len(sent) == 1
+		mu.Unlock()
+
+		status := http.StatusOK
+		if first {
+			store.put(Token{AccessToken: "other"})
+
+			status = http.StatusUnauthorized
+		}
+
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+	}), WithOAuth2Store(store))
+
+	if got := roundTripStatus(t, tr, authOrigin+"/a"); got != http.StatusOK {
+		t.Fatalf("status = %d, want 200", got)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if strings.Join(sent, "|") != "Bearer tok-1|Bearer other" {
+		t.Fatalf("Authorization sent = %q, want tok-1 then other", sent)
+	}
+
+	if src.count() != 1 {
+		t.Errorf("token calls = %d, want 1", src.count())
+	}
+}

@@ -181,3 +181,13 @@ func TestTokenEndpointErrorWithoutEndpointNamesTheTokenRequest(t *testing.T) {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
+
+func TestTokenEndpointErrorWithoutEndpointNamesTheStatus(t *testing.T) {
+	t.Parallel()
+
+	err := &TokenEndpointError{StatusCode: http.StatusBadGateway, Err: errors.New("bad gateway")}
+
+	if got, want := err.Error(), "httpclient: token request: status 502: bad gateway"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+}

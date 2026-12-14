@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"go.vipengele.org/commons/clock/clocktest"
@@ -821,4 +822,73 @@ func TestClientCredentialsExpiresInBounds(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClientCredentialsNilContextIsAnEndpointError(t *testing.T) {
+	t.Parallel()
+
+	src, tr := newCCSource(t, nil)
+
+	var ctx context.Context
+
+	_, err := src.Token(ctx)
+
+	var failed *TokenEndpointError
+	if !errors.As(err, &failed) || failed.StatusCode != 0 || failed.Endpoint != ccRedacted {
+		t.Fatalf("err = %v, want a *TokenEndpointError for %s with no status", err, ccRedacted)
+	}
+
+	if tr.Calls() != 0 {
+		t.Errorf("sends = %d, want none", tr.Calls())
+	}
+}
+
+func TestClientCredentialsTransportErrorClosesAResponseItReturns(t *testing.T) {
+	t.Parallel()
+
+	body := newTrackedBody(`{"access_token":"tok"}`)
+	cause := errors.New("broken after the headers")
+	tr := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: req}, cause
+	})
+
+	src, err := ClientCredentials(ccEndpoint, ccID, ccSecret, WithClientCredentialsTransport(tr))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tok, err := src.Token(t.Context())
+
+	var failed *TokenEndpointError
+	if !errors.As(err, &failed) || failed.StatusCode != 0 || tok != (Token{}) {
+		t.Fatalf("Token = %+v, %v, want no token and a *TokenEndpointError with no status", tok, err)
+	}
+
+	if !body.closed.Load() || body.read.Load() != 0 {
+		t.Errorf("body closed, bytes read = %v, %d, want closed unread", body.closed.Load(), body.read.Load())
+	}
+}
+
+func TestClientCredentials2xxBodyReadErrorIsAnEndpointError(t *testing.T) {
+	t.Parallel()
+
+	tr := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		body := io.NopCloser(iotest.ErrReader(errors.New("reset by " + ccToken)))
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: req}, nil
+	})
+
+	src, err := ClientCredentials(ccEndpoint, ccID, ccSecret, WithClientCredentialsTransport(tr))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = src.Token(t.Context())
+
+	var failed *TokenEndpointError
+	if !errors.As(err, &failed) || failed.StatusCode != http.StatusOK {
+		t.Fatalf("err = %v, want a *TokenEndpointError of status 200", err)
+	}
+
+	assertNotInChain(t, err, ccToken)
 }
