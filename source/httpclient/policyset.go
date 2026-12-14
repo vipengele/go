@@ -42,7 +42,10 @@ func WithPolicySet(set *resilience.PolicySet, name string) Option {
 //
 // Each name namer returns creates its policies in set, which keeps them, so a namer returning
 // unbounded values, such as a full URL, grows set without limit; a namer names a host or a
-// service.
+// service. A host namer is bounded only when the program chooses the hosts, for example through
+// WithBaseURL; a namer fed URLs the caller does not control maps them to a fixed set of names
+// with a shared fallback, and normalises the host (lower case, no port), since a name that varies
+// by case or port gets its own policies and defeats per-host throttling.
 //
 // New and With return a *ConfigError when set or namer is nil, when kinds is empty or holds a kind
 // that is not one of the five. A Filter replaces one added before it under the same name, so a

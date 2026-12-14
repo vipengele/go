@@ -115,7 +115,9 @@ go mod tidy
   its policies `<name>/<kind>`, and the `...By` Filters are named after their kind. `WithPolicySet`
   takes the kinds a set holds under a name when the option is applied; `WithPolicySetBy` resolves
   per request, and each name the namer returns creates policies the set keeps, so a namer names a
-  host or a service, never a URL. A Filter whose option reports an error makes `New` and `With`
+  host or a service, never a URL. A host namer is bounded only when the program chooses the hosts
+  (through `WithBaseURL`, say); one fed URLs the caller does not control maps them to a fixed set
+  of names with a shared fallback and normalises the host (lower case, no port). A Filter whose option reports an error makes `New` and `With`
   fail with a `*ConfigError`.
 - The retry Filter retries a failed attempt (an error, or a 5xx, 408 or 429) only for a safe
   method, an `Idempotency-Key` header or the `Idempotent` attribute, with a replayable body, never

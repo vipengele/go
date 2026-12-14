@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -113,7 +114,8 @@ func ExampleWithPolicySet() {
 }
 
 // WithPolicySetBy resolves the policies per request, here by host, so each host has its own
-// circuit breaker, and the namer names a bounded set of values.
+// circuit breaker. The base URL bounds the hosts, so the namer names a bounded set of values; the
+// host is lower-cased and loses its port so one host has one name.
 func ExampleWithPolicySetBy() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, "ok")
@@ -130,7 +132,7 @@ func ExampleWithPolicySetBy() {
 	client, err := httpclient.New(
 		httpclient.WithBaseURL(server.URL),
 		httpclient.WithPolicySetBy(set,
-			func(req *http.Request) string { return req.URL.Host },
+			func(req *http.Request) string { return strings.ToLower(req.URL.Hostname()) },
 			resilience.KindCircuitBreaker,
 		),
 	)
