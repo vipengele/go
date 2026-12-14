@@ -363,6 +363,51 @@ func TestServeListenerClosesTheServerWhenTheGraceEndsFirst(t *testing.T) {
 	<-reqCtx.Done()
 }
 
+func TestServeListenerGraceBoundsStuckConnContext(t *testing.T) {
+	l := listenLoopback(t)
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+
+	srv := okServer()
+	// net/http runs ConnContext in its accept loop, which Shutdown and Close both wait for.
+	srv.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return ctx
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	grace := 100 * time.Millisecond
+	go func() { served <- ServeListener(ctx, srv, l, grace) }()
+
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ConnContext never entered")
+	}
+
+	cancel()
+	select {
+	case err := <-served:
+		if !errors.Is(err, ErrDrainTimeout) {
+			t.Errorf("ServeListener = %v, want ErrDrainTimeout", err)
+		}
+	case <-time.After(grace + 2*time.Second):
+		t.Fatal("ServeListener still blocked after the grace")
+	}
+}
+
 func TestServeReturnsTheServeErrorWhenTheServerStopsOnItsOwn(t *testing.T) {
 	srv := okServer()
 	l := listenLoopback(t)

@@ -38,7 +38,13 @@ func Serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
 // first and the server was closed, and the error Serve returned, a *PanicError included, when the
 // server stopped before ctx ended, joined to any error of its drain. Any other error of the drain is
 // returned without ErrDrainTimeout. An error Serve returns during the drain, other than the
-// http.ErrServerClosed of the drain itself, is joined to the result. It returns once Serve has returned and the drain has ended.
+// http.ErrServerClosed of the drain itself, is joined to the result. It returns once Serve has
+// returned and the drain has ended, unless the grace ends first.
+//
+// When the grace ends first it returns at once with an error matching ErrDrainTimeout, without
+// waiting for Serve: a handler hook such as ConnContext that blocks the accept loop keeps Serve
+// running in the background until the hook returns, and an error Serve returns after that moment is
+// not reported.
 func ServeListener(ctx context.Context, srv *http.Server, l net.Listener, grace time.Duration) error {
 	r, err := StartListener(ctx, srv, l)
 	if err != nil {
@@ -56,6 +62,15 @@ func serveUntil(ctx context.Context, r *Running, grace time.Duration) error {
 	case <-ctx.Done():
 	}
 	drainErr := stopWithin(ctx, r, grace)
+	if errors.Is(drainErr, ErrDrainTimeout) {
+		// Serve may be held by a hook blocking its accept loop; the grace bounds the wait for it.
+		select {
+		case <-r.Done():
+			return errors.Join(drainErr, r.Err())
+		default:
+			return drainErr
+		}
+	}
 	<-r.Done()
 	return errors.Join(drainErr, r.Err())
 }
@@ -147,6 +162,7 @@ func serve(ctx context.Context, srv *http.Server, l net.Listener) *Running {
 		srv:        srv,
 		addr:       l.Addr(),
 		cancelBase: cancel,
+		served:     make(chan struct{}),
 		done:       make(chan struct{}),
 		drained:    make(chan struct{}),
 	}
@@ -157,6 +173,7 @@ func serve(ctx context.Context, srv *http.Server, l net.Listener) *Running {
 	}
 	go func() {
 		err, panicked := guard(run)
+		close(r.served)
 		// ServeTLS can fail before it takes l over, leaving l open. When Serve has closed l
 		// already, a second Close only returns an error, which is dropped.
 		_ = l.Close()
@@ -192,6 +209,9 @@ type Running struct {
 
 	// cancelBase cancels the context srv.BaseContext returns.
 	cancelBase context.CancelFunc
+
+	// served closes once Serve has returned, and with it the accept loop.
+	served chan struct{}
 
 	// done closes once Serve has returned and, when Stop has begun, the drain has ended; err is
 	// written before it closes and read only after.
@@ -234,6 +254,11 @@ func (r *Running) Err() error {
 //
 // It returns ctx's error, joined to any error of Close, when the drain was cut short, and ctx's
 // error when Serve has not returned when ctx is done. A second Stop waits for the first one's drain.
+//
+// Stop returns once ctx is done even when net/http cannot finish closing, because a handler hook
+// such as ConnContext is blocking the accept loop: it then returns ctx's error, with the base
+// context cancelled, while Serve may still be running in the background and Done not yet closed.
+// Serve returns, and Done closes, once that hook does.
 func (r *Running) Stop(ctx context.Context) error {
 	r.mu.Lock()
 	already := r.stopping
@@ -243,16 +268,53 @@ func (r *Running) Stop(ctx context.Context) error {
 		return r.wait(ctx)
 	}
 
-	err := r.srv.Shutdown(ctx)
-	if err != nil {
-		err = errors.Join(err, r.srv.Close())
-	}
+	finished, err := r.shutdown(ctx)
 	r.cancelBase()
 	close(r.drained)
-	if err != nil {
+	if err != nil || !finished {
 		return err
 	}
 	return r.wait(ctx)
+}
+
+// shutdown runs srv.Shutdown with ctx and, when it fails, srv.Close, reporting whether Shutdown
+// returned. Both wait for the accept loop of Serve to exit, and a handler hook net/http runs inside
+// that loop, such as ConnContext, can hold it indefinitely. Once Serve has returned the loop has
+// exited, and Shutdown returns as soon as ctx is done, so it is waited for. Otherwise neither is
+// waited for past ctx: Close is started and shutdown returns ctx's error, joined to Close's error
+// when Close has returned already. The abandoned calls return once the accept loop exits.
+func (r *Running) shutdown(ctx context.Context) (bool, error) {
+	shut := make(chan error, 1)
+	go func() { shut <- r.srv.Shutdown(ctx) }()
+	select {
+	case err := <-shut:
+		return true, r.closeOnError(err)
+	case <-ctx.Done():
+	}
+	select {
+	case err := <-shut:
+		return true, r.closeOnError(err)
+	case <-r.served:
+		return true, r.closeOnError(<-shut)
+	default:
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- r.srv.Close() }()
+	select {
+	case cerr := <-closed:
+		return false, errors.Join(ctx.Err(), cerr)
+	default:
+		return false, ctx.Err()
+	}
+}
+
+// closeOnError returns err joined to srv.Close's error when err is not nil. Shutdown has returned,
+// so the accept loop has exited and Close does not wait on it.
+func (r *Running) closeOnError(err error) error {
+	if err != nil {
+		return errors.Join(err, r.srv.Close())
+	}
+	return nil
 }
 
 // wait waits for Done to close, returning ctx's error when ctx is done first.
