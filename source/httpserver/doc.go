@@ -166,9 +166,10 @@
 //
 // Serve binds srv.Addr, ":http" when it is empty, serves srv until its context ends and then
 // drains it: Shutdown stops accepting and lets requests in flight finish within a grace period,
-// and Close closes every connection net/http manages when the grace ends first. A connection a
-// handler hijacks, such as a WebSocket or another upgrade, belongs to the handler, which watches its
-// request context, cancelled once the drain ends, or closes the connection itself. ServeListener
+// and, when the grace ends first, the listener and every connection the server accepted are closed,
+// even while a hook such as ConnContext blocks the accept loop. A connection a handler hijacks, such
+// as a WebSocket or another upgrade, belongs to the handler, which watches its request context,
+// cancelled once the drain ends, or closes the connection itself. ServeListener
 // does the same on a listener the caller bound, such as a socket-activated one. ServeListener and
 // StartListener do not call CheckListener, so a caller serving plain HTTP on a listener it bound
 // calls CheckListener(srv, l, logger) first. Builder.Serve is Build then Serve, and returns a Build
@@ -190,10 +191,12 @@
 // a TLSConfig with no Certificates, GetCertificate or GetConfigForClient is ErrNoCertificate before
 // anything is bound or served. srv.BaseContext is replaced by one that carries the start
 // context's values but not its cancellation, so handlers outlive it, and is cancelled once the
-// drain ends. srv belongs to the Running until Done closes. http.ErrServerClosed is a clean exit
-// once Stop has begun; a server closed by anything else reports it, but only when Serve returned
-// before Stop began, since a Shutdown or Close that races a Stop reads as a clean exit. A panic in Serve is recovered into a *PanicError carrying the value and
-// the stack, which is the Running's error.
+// drain ends; srv.ConnState is wrapped to track the server's connections. srv belongs to the
+// Running until Done closes. http.ErrServerClosed, or net.ErrClosed from the listener Stop closes,
+// is a clean exit once Stop has begun; a server closed by anything else reports it, but only when
+// Serve returned before Stop began, since a Shutdown or Close that races a Stop reads as a clean
+// exit. A panic in Serve is recovered into a *PanicError carrying the value and the stack, which is
+// the Running's error.
 //
 // # Timeouts
 //

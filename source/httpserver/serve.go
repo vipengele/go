@@ -32,7 +32,7 @@ func Serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
 // Stop is called with a context that ends grace after ctx did, carrying ctx's values. A grace of
 // zero or less closes every connection at once. When Serve returns before ctx ends, the connections
 // it accepted are drained the same way, with a grace from that moment. The drain and the close cover
-// the connections net/http manages, as Running.Stop describes.
+// every connection the server accepted but the hijacked ones, as Running.Stop describes.
 //
 // It does not call CheckListener, so a caller serving plain HTTP on a listener it bound calls
 // CheckListener(srv, l, logger) first.
@@ -45,7 +45,8 @@ func Serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
 // http.ErrServerClosed of the drain itself, is joined to the result. It returns once Serve has
 // returned and the drain has ended, unless the grace ends first.
 //
-// When the grace ends first it returns at once with an error matching ErrDrainTimeout, without
+// When the grace ends first it returns at once with an error matching ErrDrainTimeout, once the
+// listener and every connection the server accepted but the hijacked ones are closed, without
 // waiting for Serve: a handler hook such as ConnContext that blocks the accept loop keeps Serve
 // running in the background until the hook returns, and an error Serve returns after that moment is
 // not reported.
@@ -113,6 +114,9 @@ func Start(ctx context.Context, srv *http.Server, _ ...StartOption) (*Running, e
 // It sets srv.BaseContext, replacing any function already there, to return a context that carries
 // the values of ctx but not its cancellation or deadline. Every request context derives from it, so
 // handlers keep running when ctx ends. That context is cancelled only once the drain of Stop ends.
+// It also sets srv.ConnState to a function that calls the one already there, if any, and tracks
+// the connections the server accepted until they close or are hijacked, so that a Stop whose
+// context ends first can close them.
 //
 // A server with a non-nil TLSConfig is served over TLS with srv.ServeTLS, and one with a nil
 // TLSConfig over plain HTTP with srv.Serve; both are called Serve below. The TLSConfig carries the
@@ -172,15 +176,27 @@ func serve(ctx context.Context, srv *http.Server, l net.Listener) *Running {
 	r := &Running{
 		srv:        srv,
 		addr:       l.Addr(),
+		l:          l,
+		conns:      make(map[net.Conn]struct{}),
 		cancelBase: cancel,
 		served:     make(chan struct{}),
 		done:       make(chan struct{}),
 		drained:    make(chan struct{}),
 	}
 
-	run := func() error { return srv.Serve(l) }
+	connState := srv.ConnState
+	srv.ConnState = func(c net.Conn, s http.ConnState) {
+		if connState != nil {
+			connState(c, s)
+		}
+		if s == http.StateHijacked || s == http.StateClosed {
+			r.untrack(c)
+		}
+	}
+	tl := trackingListener{Listener: l, r: r}
+	run := func() error { return srv.Serve(tl) }
 	if srv.TLSConfig != nil {
-		run = func() error { return srv.ServeTLS(l, "", "") }
+		run = func() error { return srv.ServeTLS(tl, "", "") }
 	}
 	go func() {
 		err, panicked := guard(run)
@@ -193,7 +209,9 @@ func serve(ctx context.Context, srv *http.Server, l net.Listener) *Running {
 		r.mu.Unlock()
 		if stopping {
 			<-r.drained
-			if !panicked && errors.Is(err, http.ErrServerClosed) {
+			// A Stop whose context ended closes l itself, so Accept can fail with net.ErrClosed
+			// before the Close it starts marks the server closed.
+			if !panicked && (errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed)) {
 				err = nil
 			}
 		}
@@ -213,10 +231,39 @@ func guard(f func() error) (err error, panicked bool) {
 	return f(), false
 }
 
+// trackingListener adds every connection it accepts to the tracked set of r.
+type trackingListener struct {
+	net.Listener
+	r *Running
+}
+
+func (t trackingListener) Accept() (net.Conn, error) {
+	c, err := t.Listener.Accept()
+	if err == nil {
+		t.r.mu.Lock()
+		t.r.conns[c] = struct{}{}
+		t.r.mu.Unlock()
+	}
+	return c, err
+}
+
+// untrack drops c from the tracked set. ConnState hands a TLS connection over as the *tls.Conn
+// wrapping the connection the listener accepted, which is the one tracked.
+func (r *Running) untrack(c net.Conn) {
+	if tc, ok := c.(*tls.Conn); ok {
+		c = tc.NetConn()
+	}
+	r.mu.Lock()
+	delete(r.conns, c)
+	r.mu.Unlock()
+}
+
 // Running is a server Start or StartListener is serving.
 type Running struct {
 	srv  *http.Server
 	addr net.Addr
+	// l is the listener Serve takes over.
+	l net.Listener
 
 	// cancelBase cancels the context srv.BaseContext returns.
 	cancelBase context.CancelFunc
@@ -235,6 +282,8 @@ type Running struct {
 	mu sync.Mutex
 	// stopping is set by the first Stop, before it shuts the server down.
 	stopping bool
+	// conns holds every connection the server accepted that has neither closed nor been hijacked.
+	conns map[net.Conn]struct{}
 }
 
 // Addr returns the address of the listener the server is served on.
@@ -245,7 +294,8 @@ func (r *Running) Done() <-chan struct{} { return r.done }
 
 // Err returns why the server exited once Done is closed, and nil before.
 //
-// After Stop has begun, Serve returning http.ErrServerClosed is a clean exit and Err reports nil.
+// After Stop has begun, Serve returning http.ErrServerClosed, or net.ErrClosed from the listener
+// Stop closes, is a clean exit and Err reports nil.
 // Any other return from Serve, http.ErrServerClosed included when something other than Stop shut
 // the server down, is reported. A panic in Serve is recovered into a *PanicError, which Err
 // reports. A Shutdown or Close by anything other than Stop is reported only when Serve returned
@@ -260,20 +310,21 @@ func (r *Running) Err() error {
 }
 
 // Stop calls srv.Shutdown with ctx: the server stops accepting, and requests in flight have until
-// ctx is done to finish. When ctx is done first, Stop calls srv.Close, which closes every
-// connection net/http manages. A connection a handler hijacks, such as a WebSocket or another
-// upgrade, belongs to the handler: neither the drain nor Close covers it, so the handler watches its
-// request context, cancelled once the drain ends, or closes the connection itself. Stop then cancels
-// the base context, so handlers that watch their request context return, and waits for Serve to
-// return.
+// ctx is done to finish. When ctx is done first, Stop closes the listener and every connection the
+// server accepted that no handler hijacked, and calls srv.Close. A connection a handler hijacks,
+// such as a WebSocket or another upgrade, belongs to the handler: neither the drain nor the close
+// covers it, so the handler watches its request context, cancelled once the drain ends, or closes
+// the connection itself. Stop then cancels the base context, so handlers that watch their request
+// context return, and waits for Serve to return.
 //
 // It returns ctx's error, joined to any error of Close, when the drain was cut short, and ctx's
 // error when Serve has not returned when ctx is done. A second Stop waits for the first one's drain.
 //
 // Stop returns once ctx is done even when net/http cannot finish closing, because a handler hook
 // such as ConnContext is blocking the accept loop: it then returns ctx's error, with the base
-// context cancelled, while Serve may still be running in the background and Done not yet closed.
-// Serve returns, and Done closes, once that hook does.
+// context cancelled, the listener closed and every connection the server accepted closed but the
+// hijacked ones, the one inside the hook included, while Serve may still be running in the
+// background and Done not yet closed. Serve returns, and Done closes, once that hook does.
 func (r *Running) Stop(ctx context.Context) error {
 	r.mu.Lock()
 	already := r.stopping
@@ -296,8 +347,9 @@ func (r *Running) Stop(ctx context.Context) error {
 // returned. Both wait for the accept loop of Serve to exit, and a handler hook net/http runs inside
 // that loop, such as ConnContext, can hold it indefinitely. Once Serve has returned the loop has
 // exited, and Shutdown returns as soon as ctx is done, so it is waited for. Otherwise neither is
-// waited for past ctx: Close is started and shutdown returns ctx's error, joined to Close's error
-// when Close has returned already. The abandoned calls return once the accept loop exits.
+// waited for past ctx: the listener and every tracked connection are closed, Close is started and
+// shutdown returns ctx's error, joined to Close's error when Close has returned already. The
+// abandoned calls return once the accept loop exits.
 func (r *Running) shutdown(ctx context.Context) (bool, error) {
 	shut := make(chan error, 1)
 	go func() { shut <- r.srv.Shutdown(ctx) }()
@@ -313,8 +365,18 @@ func (r *Running) shutdown(ctx context.Context) (bool, error) {
 		return true, r.closeOnError(<-shut)
 	default:
 	}
+	_ = r.l.Close()
 	closed := make(chan error, 1)
 	go func() { closed <- r.srv.Close() }()
+	r.mu.Lock()
+	conns := make([]net.Conn, 0, len(r.conns))
+	for c := range r.conns {
+		conns = append(conns, c)
+	}
+	r.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
 	select {
 	case cerr := <-closed:
 		return false, errors.Join(ctx.Err(), cerr)

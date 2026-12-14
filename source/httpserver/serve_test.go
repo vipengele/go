@@ -84,6 +84,67 @@ func stopCleanly(t *testing.T, r *Running) {
 	}
 }
 
+// waitUntracked fails the test unless every connection r tracks is dropped within five seconds.
+// net/http reports a closed connection to ConnState after it stops counting it, so the set empties
+// shortly after Stop returns.
+func waitUntracked(t *testing.T, r *Running) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r.mu.Lock()
+		n := len(r.conns)
+		r.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d connections still tracked once they closed or were hijacked", n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// dial connects to l and closes the connection when the test ends.
+func dial(t *testing.T, l net.Listener) net.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// wait fails the test unless ch receives within five seconds.
+func wait[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s never happened", what)
+		panic("unreachable")
+	}
+}
+
+// holdingAfterFirst returns a ConnContext hook that passes the first connection and holds every
+// later one, signalling entered, until release closes. net/http runs ConnContext in its accept
+// loop, which Shutdown and Close both wait for.
+func holdingAfterFirst(entered chan<- struct{}, release <-chan struct{}) func(context.Context, net.Conn) context.Context {
+	var accepted atomic.Int32
+	return func(ctx context.Context, _ net.Conn) context.Context {
+		if accepted.Add(1) == 1 {
+			return ctx
+		}
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return ctx
+	}
+}
+
 // blocking is a server whose handler reports each request's context on entered and answers "ok"
 // once release closes, ignoring its context. shutdown closes once Shutdown has begun.
 type blocking struct {
@@ -156,6 +217,7 @@ func TestStartListenerServesTheCallersListener(t *testing.T) {
 		t.Errorf("response = %q, %v, want \"ok\"", got.body, got.err)
 	}
 	stopCleanly(t, r)
+	waitUntracked(t, r)
 	if err := l.Close(); err == nil {
 		t.Error("the served listener is still open once the server stopped")
 	}
@@ -227,6 +289,7 @@ func TestStartServesTLSWhenTheServerHasATLSConfig(t *testing.T) {
 		t.Error("plain HTTP request served by a server with a TLSConfig")
 	}
 	stopCleanly(t, r)
+	waitUntracked(t, r)
 }
 
 func TestStartRefusesATLSConfigWithoutACertificate(t *testing.T) {
@@ -369,16 +432,13 @@ func TestServeListenerGraceBoundsStuckConnContext(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-
-	srv := okServer()
-	// net/http runs ConnContext in its accept loop, which Shutdown and Close both wait for.
-	srv.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
-		select {
-		case entered <- struct{}{}:
-		default:
-		}
-		<-release
-		return ctx
+	reading := make(chan struct{}, 1)
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+			reading <- struct{}{}
+			_, _ = io.ReadAll(req.Body)
+		}),
+		ConnContext: holdingAfterFirst(entered, release),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -387,16 +447,13 @@ func TestServeListenerGraceBoundsStuckConnContext(t *testing.T) {
 	grace := 100 * time.Millisecond
 	go func() { served <- ServeListener(ctx, srv, l, grace) }()
 
-	c, err := net.Dial("tcp", l.Addr().String())
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
+	waiting := dial(t, l)
+	if _, err := io.WriteString(waiting, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\n"); err != nil {
+		t.Fatalf("Write: %v", err)
 	}
-	defer func() { _ = c.Close() }()
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("ConnContext never entered")
-	}
+	wait(t, reading, "the handler reading the body")
+	held := dial(t, l)
+	wait(t, entered, "ConnContext holding the second connection")
 
 	cancel()
 	select {
@@ -406,6 +463,129 @@ func TestServeListenerGraceBoundsStuckConnContext(t *testing.T) {
 		}
 	case <-time.After(grace + 2*time.Second):
 		t.Fatal("ServeListener still blocked after the grace")
+	}
+
+	// ConnContext still holds the accept loop, so only ServeListener can have closed these.
+	for name, c := range map[string]net.Conn{"waiting for its body": waiting, "held in ConnContext": held} {
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, err := c.Read(make([]byte, 1))
+		var ne net.Error
+		if err == nil || errors.As(err, &ne) && ne.Timeout() {
+			t.Errorf("read on the connection %s = %v, want it closed by the server", name, err)
+		}
+	}
+}
+
+// closeRecordingListener records that Close was called.
+type closeRecordingListener struct {
+	net.Listener
+	closed atomic.Bool
+}
+
+func (c *closeRecordingListener) Close() error {
+	c.closed.Store(true)
+	return c.Listener.Close()
+}
+
+func TestStopClosesTheListenerBeforeItReturnsWhenItsContextEnded(t *testing.T) {
+	l := &closeRecordingListener{Listener: listenLoopback(t)}
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := okServer()
+	srv.ConnContext = holdingAfterFirst(entered, release)
+	r, err := StartListener(context.Background(), srv, l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	if got := <-fetchPlain(l.Addr().String()); got.err != nil {
+		t.Fatalf("GET: %v", got.err)
+	}
+	dial(t, l)
+	wait(t, entered, "ConnContext holding the second connection")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.Stop(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Stop = %v, want context.Canceled", err)
+	}
+	if !l.closed.Load() {
+		t.Error("the listener is still open once Stop returned")
+	}
+	if c, err := net.Dial("tcp", l.Addr().String()); err == nil {
+		_ = c.Close()
+		t.Error("a dial after Stop returned was accepted")
+	}
+
+	close(release)
+	wait(t, r.Done(), "Done closing once ConnContext returned")
+	if err := r.Err(); err != nil {
+		t.Errorf("Err = %v, want nil after Stop", err)
+	}
+}
+
+func TestAListenerClosedOnceStopBeganIsACleanExit(t *testing.T) {
+	l := listenLoopback(t)
+	r, err := StartListener(context.Background(), okServer(), l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	// A timed-out Stop closes the listener before its srv.Close marks the server closed, so
+	// Serve can return the accept error instead of http.ErrServerClosed.
+	r.mu.Lock()
+	r.stopping = true
+	r.mu.Unlock()
+	if err := l.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	<-r.served
+	close(r.drained)
+	<-r.Done()
+	if err := r.Err(); err != nil {
+		t.Errorf("Err = %v, want nil for net.ErrClosed once Stop began", err)
+	}
+}
+
+func TestATimedOutStopLeavesAHijackedConnectionOpen(t *testing.T) {
+	l := listenLoopback(t)
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	hijacked := make(chan net.Conn, 1)
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				return
+			}
+			hijacked <- conn
+		}),
+		ConnContext: holdingAfterFirst(entered, release),
+	}
+	r, err := StartListener(context.Background(), srv, l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	c := dial(t, l)
+	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	conn := wait(t, hijacked, "the handler hijacking the connection")
+	defer func() { _ = conn.Close() }()
+	dial(t, l)
+	wait(t, entered, "ConnContext holding the second connection")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := r.Stop(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Stop = %v, want context.DeadlineExceeded", err)
+	}
+	if _, err := io.WriteString(conn, "x"); err != nil {
+		t.Fatalf("write on the hijacked connection after Stop: %v", err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	got := make([]byte, 1)
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "x" {
+		t.Errorf("read through the hijacked connection = %q, %v, want \"x\"", got, err)
 	}
 }
 
@@ -625,6 +805,7 @@ func TestStopCancelsTheRequestContextOfAHijackedConnection(t *testing.T) {
 	// The drain does not cover a hijacked connection, so Shutdown returns at once and only the
 	// cancelled base context reaches the handler.
 	stopCleanly(t, r)
+	waitUntracked(t, r)
 	select {
 	case <-released:
 	case <-time.After(5 * time.Second):
