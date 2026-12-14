@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -296,42 +297,53 @@ func TestRoleString(t *testing.T) {
 	}
 }
 
-// TestConnectTimeoutLengthensTheDial dials an address that never answers. A dial bounded by the
-// URL's 1s connect_timeout fails with its own timeout; one bounded by the override outlives the
-// 1.8s context and fails by its deadline. Where the network refuses the address at once the dial
-// cannot be timed and the test returns without asserting; it never skips, so the database job,
-// which fails on any skip, is not tripped by it.
-func TestConnectTimeoutLengthensTheDial(t *testing.T) {
+// TestConnectTimeoutReplacesTheDial checks that a role's connect timeout replaces the dial
+// function the URL's connect_timeout installs, built for that timeout, and that no timeout
+// leaves the URL's dial function in place.
+func TestConnectTimeoutReplacesTheDial(t *testing.T) {
 	t.Parallel()
 
-	cfg := Config{Direct: directURL + "&connect_timeout=1", DirectPool: PoolConfig{ConnectTimeout: 30 * time.Second}}
+	errSentinel := errors.New("sentinel dial")
 
-	cc, err := cfg.ConnConfig(Direct)
-	if err != nil {
-		t.Fatalf("ConnConfig = %v", err)
+	var built []time.Duration
+
+	build := func(d time.Duration) pgconn.DialFunc {
+		built = append(built, d)
+
+		return func(context.Context, string, string) (net.Conn, error) { return nil, errSentinel }
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 1800*time.Millisecond)
-	defer cancel()
+	parse := func() *pgx.ConnConfig {
+		cc, err := pgx.ParseConfig(directURL + "&connect_timeout=1")
+		if err != nil {
+			t.Fatalf("ParseConfig = %v", err)
+		}
 
-	start := time.Now()
-
-	conn, err := cc.DialFunc(ctx, "tcp", "10.255.255.1:5432")
-	if err == nil {
-		_ = conn.Close()
-		t.Log("the unroutable address answered, so the dial cannot be timed")
-
-		return
+		return cc
 	}
 
-	var ne net.Error
-	if time.Since(start) < 500*time.Millisecond && (!errors.As(err, &ne) || !ne.Timeout()) {
-		t.Logf("the dial failed at once, so the network does not blackhole the address: %v", err)
+	cc := parse()
+	PoolConfig{ConnectTimeout: 30 * time.Second}.applyConn(Direct, cc, build)
 
-		return
+	if len(built) != 1 || built[0] != 30*time.Second {
+		t.Fatalf("dial functions built for %v, want [30s]", built)
 	}
 
-	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Fatalf("the dial gave up at %v with %v before the context deadline", time.Since(start), err)
+	if _, err := cc.DialFunc(context.Background(), "tcp", "db.example:5432"); !errors.Is(err, errSentinel) {
+		t.Fatalf("DialFunc error = %v, want the built dial function", err)
+	}
+
+	built = nil
+	errURL := errors.New("url dial")
+	cc = parse()
+	cc.DialFunc = func(context.Context, string, string) (net.Conn, error) { return nil, errURL }
+	PoolConfig{}.applyConn(Direct, cc, build)
+
+	if len(built) != 0 {
+		t.Fatalf("dial functions built for %v without a connect timeout", built)
+	}
+
+	if _, err := cc.DialFunc(context.Background(), "tcp", "db.example:5432"); !errors.Is(err, errURL) {
+		t.Fatalf("DialFunc error = %v, want the URL's dial function kept", err)
 	}
 }

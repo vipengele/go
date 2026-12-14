@@ -55,7 +55,7 @@ func (c Config) poolConfig(role Role) (*pgxpool.Config, error) {
 		return nil, unparsable(role, field)
 	}
 
-	p.applyConn(role, pc.ConnConfig)
+	p.applyConn(role, pc.ConnConfig, connectDialFunc)
 
 	if p.MaxConns > 0 {
 		pc.MaxConns = p.MaxConns
