@@ -559,8 +559,9 @@ func TestRequireAuthSetsNoStoreBeforeTheResponder(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
 
-	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", got)
+	// Result snapshots the headers at WriteHeader, which is what a client receives.
+	if got := rec.Result().Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control sent = %q, want no-store", got)
 	}
 }
 
