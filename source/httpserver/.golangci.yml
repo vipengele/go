@@ -7,11 +7,22 @@ linters:
   settings:
     depguard:
       rules:
-        stdlib-and-envelope:
+        stdlib-envelope-and-clock:
           files:
             - "**"
+            - "!$test"
           list-mode: strict
           allow:
             - $gostd
             - go.vipengele.org/commons/envelope
+            - go.vipengele.org/commons/clock$
+            - go.vipengele.org/httpserver
+        tests:
+          files:
+            - "$test"
+          list-mode: strict
+          allow:
+            - $gostd
+            - go.vipengele.org/commons/envelope
+            - go.vipengele.org/commons/clock
             - go.vipengele.org/httpserver

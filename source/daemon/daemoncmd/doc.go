@@ -1,8 +1,8 @@
 // Package daemoncmd provides the commands a tool built on cli/spec uses to manage its daemon.
 //
 // [NewStatus] returns the "status" command, an HTTP client of the "/status" route that
-// (*daemon.Health).Handler serves. The consumer supplies the base URL through a [Resolver]; the
-// command requests the snapshot, decodes it into a [daemon.Snapshot] and prints it to the Stdout
+// (*health.Health).Handler serves. The consumer supplies the base URL through a [Resolver]; the
+// command requests the snapshot, decodes it into a [health.Snapshot] and prints it to the Stdout
 // of the execution's [spec.Env].
 //
 // # Text
@@ -22,7 +22,7 @@
 //	update error  first boot exited 1
 //
 //	CHECK     KINDS               STATUS  DURATION  ERROR
-//	database  readiness           ✗ fail        2s  daemon: health check timed out after 2s
+//	database  readiness           ✗ fail        2s  health: check timed out after 2s
 //	loop      liveness,readiness  ✓ pass       3ms
 //
 // # JSON
@@ -48,7 +48,7 @@
 // asked through the same [Resolver] and [StatusOption]s as [NewStatus]. When the daemon gives no
 // update, because it cannot be resolved or reached, the request times out, it answers other than
 // 200 or with a body that is not the schema 1 envelope, or its snapshot carries no update, the
-// command asks the fallback [daemon.UpdateReporter] instead, typically one reading the state the
+// command asks the fallback [health.UpdateReporter] instead, typically one reading the state the
 // self-update keeps on disk. A cancelled context is not such a failure: the command returns its
 // error without asking the fallback.
 //
@@ -73,7 +73,7 @@
 //
 // The command writes one flat object with [envelope.Write] at schema 1: "source", which is
 // "daemon", "store" for the fallback or "none" for a daemon that reports no update with no
-// fallback, then the keys of [daemon.UpdateStatus], none for "none", then "daemon_error", the
+// fallback, then the keys of [health.UpdateStatus], none for "none", then "daemon_error", the
 // failure of the daemon that made the command read the fallback. daemon_error is absent when the
 // daemon answered without an update. The Stderr warning is written in this mode too, unless quiet.
 //

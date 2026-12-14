@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"go.vipengele.org/httpserver"
+	"go.vipengele.org/httpserver/health"
 )
 
 // get requests url with the bearer token, when there is one, and returns the status.
@@ -288,5 +290,67 @@ func ExampleServeListener() {
 	fmt.Println("served:", <-served)
 	// Output:
 	// GET /livez: 200
+	// served: <nil>
+}
+
+// A standalone service routes its API and the probes of the health package on one mux, and serves
+// it until the context ends. The service here is served on a listener the example bound so the
+// port is known; a service serving on its Addr ends the same chain with Builder.Serve.
+func Example_service() {
+	getOrder := func(w http.ResponseWriter, r *http.Request) error {
+		if r.PathValue("id") != "7" {
+			return &httpserver.Rejection{Status: http.StatusNotFound, Code: "order_not_found", Message: "order not found"}
+		}
+		_, err := io.WriteString(w, "order 7")
+		return err
+	}
+	pingDB := func(context.Context) error { return nil }
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /orders/{id}", httpserver.Handler(getOrder))
+	checks := health.New()
+	if err := checks.Add("db", pingDB, health.Readiness); err != nil {
+		fmt.Println("add:", err)
+		return
+	}
+	mux.Handle("/", checks.Handler()) // /livez, /readyz, /status
+
+	logger := slog.New(slog.DiscardHandler)
+	srv, err := httpserver.New(mux).
+		Addr(":8080").
+		Logger(logger).
+		ErrorHandler(httpserver.ProblemDetails()).
+		Build()
+	if err != nil {
+		fmt.Println("build:", err)
+		return
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Println("listen:", err)
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- httpserver.ServeListener(ctx, srv, l, 30*time.Second) }()
+
+	for _, path := range []string{"/livez", "/readyz", "/orders/7", "/orders/8"} {
+		status, err := get(ctx, "http://"+l.Addr().String()+path, "")
+		if err != nil {
+			fmt.Println("get:", err)
+			return
+		}
+		fmt.Printf("GET %s: %d\n", path, status)
+	}
+
+	cancel()
+	fmt.Println("served:", <-served)
+	// Output:
+	// GET /livez: 200
+	// GET /readyz: 200
+	// GET /orders/7: 200
+	// GET /orders/8: 404
 	// served: <nil>
 }

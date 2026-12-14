@@ -16,6 +16,7 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/httpserver/health"
 )
 
 // serve runs a daemon of three Runners: a background worker at the default Order, an HTTP server
@@ -152,14 +153,14 @@ func ExampleWithSystemd() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	health := daemon.NewHealth()
+	registry := health.New()
 	worker := daemon.Func("worker", func(ctx context.Context) error {
 		<-ctx.Done()
 		return ctx.Err()
 	})
 
 	sup, err := daemon.New([]daemon.Runner{worker},
-		daemon.WithHealth(health),
+		daemon.WithHealth(registry),
 		daemon.WithSystemd(os.LookupEnv))
 	if err != nil {
 		fmt.Println("new:", err)
@@ -224,9 +225,9 @@ func probe(ctx context.Context, base, path string) (int, string, error) {
 	return resp.StatusCode, strings.TrimSpace(string(body)), err
 }
 
-// serveHealth runs a daemon whose HTTP server mounts the Health handler, probes it, and stops the
-// daemon. The supervisor.ready check passes once every Runner has started, so the probe retries
-// until /readyz answers 200.
+// serveHealth runs a daemon whose HTTP server mounts the handler of its health.Health, probes it,
+// and stops the daemon. The supervisor.ready check passes once every Runner has started, so the
+// probe retries until /readyz answers 200.
 func serveHealth(ctx context.Context) error {
 	var lc net.ListenConfig
 	l, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
@@ -238,19 +239,19 @@ func serveHealth(ctx context.Context) error {
 	var dbUp atomic.Bool
 	dbUp.Store(true)
 
-	health := daemon.NewHealth()
-	err = health.Add("database", func(context.Context) error {
+	registry := health.New()
+	err = registry.Add("database", func(context.Context) error {
 		if !dbUp.Load() {
 			return errors.New("connection refused")
 		}
 		return nil
-	}, daemon.Readiness)
+	}, health.Readiness)
 	if err != nil {
 		return err
 	}
 
-	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: health.Handler()}
-	sup, err := daemon.New([]daemon.Runner{daemon.NewHTTPServerListener(srv, l)}, daemon.WithHealth(health))
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: registry.Handler()}
+	sup, err := daemon.New([]daemon.Runner{daemon.NewHTTPServerListener(srv, l)}, daemon.WithHealth(registry))
 	if err != nil {
 		return err
 	}
@@ -308,7 +309,7 @@ func serveHealth(ctx context.Context) error {
 	return <-runErr
 }
 
-func ExampleHealth() {
+func ExampleWithHealth() {
 	fmt.Println("serveHealth:", serveHealth(context.Background()))
 	// Output:
 	// /livez 200 ok

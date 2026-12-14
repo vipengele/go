@@ -75,8 +75,8 @@ running.
 - **After a rollback, `update-status` exits 1 until the next update begins**, though the daemon is
   healthy on the restored binary. The record stays `rolled_back` until `Begin` replaces it, and the
   exit code follows the record.
-- **A consumer wires the reporter twice.** `daemon.WithUpdateReporter(selfupdate.Reporter(store,
-  release))` on the daemon side and `daemoncmd.NewUpdateStatus(resolve,
+- **A consumer wires the reporter twice.** `health.WithUpdateReporter(selfupdate.Reporter(store,
+  release))` on the `httpserver/health` side and `daemoncmd.NewUpdateStatus(resolve,
   selfupdate.Reporter(store, release))` on the command side. `daemoncmd` does not import
   `selfupdate`: the consumer passes the reporter.
 - **The reporter only reads.** `selfupdate.Reporter` calls `Load` and writes nothing, so a status

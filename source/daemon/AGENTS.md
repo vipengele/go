@@ -29,28 +29,26 @@ golangci-lint run
   recovers panics into `*PanicError`; `launched` tracks one Runner whose `Start` was called and
   is touched only by Run's goroutine. The health feed is separate, mutex-guarded state Run
   publishes at each transition (`feed`, `runPhase`, `runnerPhase`); `New` registers
-  `supervisor.live`, `supervisor.ready` and each `HealthChecker` in the `WithHealth` registry as
-  its last step, all or none. With `WithInstanceLock`, `Run` takes the instance lock before the
-  first `Start` and releases it in a `defer`, after the stop phase, on every return path. With
+  `supervisor.live`, `supervisor.ready` and each `HealthChecker` in the `WithHealth` registry, a
+  `*health.Health` of `go.vipengele.org/httpserver/health`, as `health.NamedCheck`s through one
+  `AddAll` as its last step, all or none. With `WithInstanceLock`, `Run` takes the instance lock
+  before the first `Start` and releases it in a `defer`, after the stop phase, on every return
+  path. With
   `WithSystemd` the watchdog is a mutex-guarded `{stop, stopped}`: armed after `READY=1`, disarmed
-  when the stop phase begins, and it pings only while the unexported snapshot reports live.
+  when the stop phase begins, and it pings only while `SnapshotOf(ctx, health.Liveness)` reports
+  live.
 - `instance.go` — `AcquireInstance`, the instance lock (`instance.lock`, through
   `go.vipengele.org/filelock`) in the tool's runtime directory from `cli/spec/paths`, and the
   best-effort holder record (`instance.holder`); `Instance` with `Path` and an idempotent
   `Release`.
-- `health.go` — `Health`, built with `NewHealth` and `WithCheckTimeout`: `Add` registers a `Check`
-  of `Kind` `Liveness` and/or `Readiness`; `Snapshot` runs every check concurrently under its
-  timeout and returns a `Snapshot` (`ok`, `unready` or `down`, plus `Live`, `Ready`, uptime and a
-  `CheckResult` per check) whose JSON keys are the wire contract of
-  `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md`. `UpdateState`,
-  `UpdateStatus` and `UpdateReporter` carry the self-update state; `WithUpdateReporter` sets the
-  reporter, and `Snapshot.Update` is its result, nil without one. The reporter is bounded like a
-  check (`report` over `bounded`: the check timeout, a recovered panic, at most one call in flight,
-  `unknown` with an error when stuck) and is not run for the probes
+- The health model — `Health`, `New`, `Check`, `Kind`, `Snapshot`, the update state, the
+  `/livez`, `/readyz` and `/status` handler and the sentinels `ErrBlankCheckName`,
+  `ErrDuplicateCheck`, `ErrNilCheck`, `ErrUnknownKind` and `ErrCheckTimeout` — is package `health`
+  of `go.vipengele.org/httpserver`, required with a directory `replace` of `../httpserver`. The
+  wire contract is
+  `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md`, and the
+  update state is reported outside the check model
   (`docs/adr/0036-daemon-update-status-is-reported-outside-the-check-model.md`).
-- `health_http.go` — `(*Health).Handler`, serving `/livez`, `/readyz` and `/status`;
-  the `/status` body is written by `envelope.Write` at schema 1. `/status` alone calls the
-  `UpdateReporter`; `/livez` and `/readyz` never do.
 - `func.go` — `Func`, the Runner adapter for a function run in its own goroutine, and `WithOrder`
   (`OrderOption`, shared with the HTTP Runner).
 - `http.go` — `NewHTTPServer` and `NewHTTPServerListener`, the `*http.Server` Runner, with
@@ -90,8 +88,7 @@ golangci-lint run
   `clockContext`, the deadline context for any other clock. `Deadline` is the clock's
   deadline or the parent's when earlier, and `Err` is `context.DeadlineExceeded` when the clock's
   timer fires, the parent's error when the parent ends, or `context.Canceled` on cancel, whichever
-  comes first. `Health` takes its own `clock.Clock` through `WithHealthClock`, and its check context
-  carries no `context.Cause`, so `Health` never reads it from that context (only from the caller's).
+  comes first. `health.Health` takes its own `clock.Clock` through `health.WithClock`.
   Tests: `clock_test.go`, and `ready_test.go` for `WithReady`.
 - `daemontest/` — package `go.vipengele.org/daemon/daemontest`, the test kit (ADR-0028), written
   against the exported API only. It holds no clock: a test drives time with `clocktest.Manual` of
@@ -108,17 +105,17 @@ golangci-lint run
   test binary to pass descriptors through `ExtraFiles`, and its coverage is not counted.
 - `errors.go` — `PanicError` and the sentinel errors (`ErrRunnerExited`, `ErrStartTimeout`,
   `ErrReloadTimeout`, `ErrStopTimeout`, `ErrAlreadyRan`, `ErrRestartRequired`, `ErrAlreadyRunning`),
-  `AlreadyRunningError`, which matches `ErrAlreadyRunning`, and the health sentinels
-  (`ErrBlankCheckName`, `ErrDuplicateCheck`, `ErrNilCheck`, `ErrUnknownKind`, `ErrCheckTimeout`);
-  `ErrNilFunc` is in `func.go`. `ErrNilServer`, `ErrNilListener` and `ErrNoCertificate` are in
-  `http.go`, re-exports of the same values of `httpserver`: their messages are prefixed `httpserver:`
-  and the Runner wraps them as `daemon: runner "<name>": `.
+  and `AlreadyRunningError`, which matches `ErrAlreadyRunning`. A health check `New` fails to
+  register returns the error of `AddAll`, which matches its `health.Err*` sentinel. `ErrNilFunc`
+  is in `func.go`. `ErrNilServer`, `ErrNilListener` and `ErrNoCertificate` are in `http.go`,
+  re-exports of the same values of `httpserver`: their messages are prefixed `httpserver:` and the
+  Runner wraps them as `daemon: runner "<name>": `.
 - `daemoncmd/` — `NewStatus`, the `status` command: an HTTP client of `/status` that prints the
   snapshot as tables through `cli/spec/table`, or as the same JSON through `envelope.Write` when
   the App's output is JSON, and returns `spec.Reported(ErrNotOK)` when the daemon is not ok.
   `testdata/status.keys` pins its JSON keys; with an update in the snapshot it adds a table of the
   update's state and error. `update_status.go` holds `NewUpdateStatus`, the flat `update-status`
-  command: it asks the daemon's `/status` first and then the fallback `daemon.UpdateReporter`, on a
+  command: it asks the daemon's `/status` first and then the fallback `health.UpdateReporter`, on a
   transport error, timeout, resolve error, non-200 answer, unreadable body or a snapshot without
   `update`, never on a cancelled parent context. It prints the flat JSON of `source` (`daemon`,
   `store` or `none`), the update's keys and `daemon_error`, and returns
@@ -166,10 +163,10 @@ golangci-lint run
   `options.go`, `RunnerOption`, with `WithRunnerLogger` and `WithRunnerClock`) and ends with an
   error matching `daemon.ErrRestartRequired` after an install, keeping the backup for the
   Machine's rollback.
-  `report.go` holds `Reporter`, which turns the `Store`'s record into a `daemon.UpdateReporter` and
+  `report.go` holds `Reporter`, which turns the `Store`'s record into a `health.UpdateReporter` and
   only reads it (`Load`), and `ReleaseInfo`, the channel and watermark as strings from the
   consumer's `release` func. The consumer wires it twice, and `daemoncmd` does not import
-  `selfupdate`: `daemon.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
+  `selfupdate`: `health.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
   and `daemoncmd.NewUpdateStatus(resolve, selfupdate.Reporter(store, release))` on the CLI side.
 
 The hardened `*http.Server` the HTTP Runner serves is built by `go.vipengele.org/httpserver`, a
@@ -179,8 +176,8 @@ project of its own (ADR-0049).
 
 - Clock: the seam is `clock.Clock` of `go.vipengele.org/commons/clock` (ADR-0040), defaulting to
   `clock.System()`. `WithClock` sets the Supervisor's start timeout, grace period and reload
-  deadline, `WithHealthClock` `Health`'s, `selfupdate.WithClock` and `WithRunnerClock` the Machine's
-  and the Runner's, and `daemoncmd.UpdateConfig.Clock` the restart poll; nil means the system
+  deadline, `health.WithClock` `health.Health`'s, `selfupdate.WithClock` and `WithRunnerClock` the
+  Machine's and the Runner's, and `daemoncmd.UpdateConfig.Clock` the restart poll; nil means the system
   clock, except that `daemon.WithClock(nil)` is an error from `New`. A test passes a
   `clocktest.Manual` and advances it. `Manual` fires a deferred call synchronously inside
   `Advance`, so the selfupdate Runner's timer callback hands each cycle to its own goroutine.
@@ -397,7 +394,8 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 ## Conventions
 
 - The root `daemon` package is not stdlib-only: it requires `go.vipengele.org/filelock`,
-  `go.vipengele.org/httpserver` (the HTTP Runner's serving mechanics) and
+  `go.vipengele.org/httpserver` (the HTTP Runner's serving mechanics and, through
+  `httpserver/health`, the health model) and
   `go.vipengele.org/cli/spec` (for `spec.Identity` and `cli/spec/paths`) and
   `go.vipengele.org/commons` (for `commons/clock`, the clock seam, and `commons/envelope`), which brings in `golang.org/x/sys`
   indirectly. Only `daemoncmd` imports any other `cli/spec` package. `go.vipengele.org/update` is
@@ -413,19 +411,20 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
   `daemon`, `daemon/service` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`,
-  `httpserver`, `commons/clock` and `commons/envelope`; in the root package's tests also `commons/clock/clocktest` (rule
+  `httpserver`, `httpserver/health`, `commons/clock` and `commons/envelope`; in the root package's tests also `commons/clock/clocktest` (rule
   `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
 - `selfupdate/` has its own depguard rule: the same list plus `go.vipengele.org/cli/spec/version`,
   `go.vipengele.org/cli/state`, which its file store writes through, and `go.vipengele.org/update`,
-  which `Apply` and the Runner install through; `go.vipengele.org/commons/clock` and `go.vipengele.org/commons/envelope`; its tests also import
+  which `Apply` and the Runner install through; `go.vipengele.org/commons/clock`,
+  `go.vipengele.org/httpserver/health` and `go.vipengele.org/commons/envelope`; its tests also import
   `go.vipengele.org/daemon/daemontest`, `go.vipengele.org/update/updatetest` and
   `go.vipengele.org/commons/clock/clocktest`. It imports the root
   `daemon` for `Runner` (ADR-0028); the root rule allows neither `selfupdate` nor
   `update`, so the root `daemon` never imports them. Its tests are internal (`package selfupdate`);
   the runner and cycle tests use `clocktest.Manual`, the others hand-written Runners.
 - `daemoncmd/` has its own depguard rule: the module's own `daemon`, `daemon/service` and
-  `daemon/selfupdate`, `cli/spec`, `cli/spec/table`, `update`, `update/updatecmd`, `commons/clock` and `commons/envelope`; its tests
-  also import `daemoncmd` itself, `daemontest`, `cli/spec/speccheck`, `update/updatetest` and
+  `daemon/selfupdate`, `cli/spec`, `cli/spec/table`, `update`, `update/updatecmd`, `commons/clock`, `httpserver/health` and `commons/envelope`; its
+  tests also import `daemoncmd` itself, `daemontest`, `cli/spec/speccheck`, `update/updatetest` and
   `commons/clock/clocktest`.
 - A consumer protects the backup of a pending update on Windows only by building one
   `update.Config` with `BackupGuard` set to the Machine and passing it both to `NewUpdate` and to

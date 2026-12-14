@@ -4,27 +4,27 @@ import (
 	"context"
 	"fmt"
 
-	"go.vipengele.org/daemon"
+	"go.vipengele.org/httpserver/health"
 )
 
 // ReleaseInfo is the release channel and watermark a daemon follows, as the consumer's update
-// source knows them. Both are plain strings, copied into the reported daemon.UpdateStatus.
+// source knows them. Both are plain strings, copied into the reported health.UpdateStatus.
 type ReleaseInfo struct {
 	Channel   string
 	Watermark string
 }
 
-// Reporter returns the daemon.UpdateReporter that reports the update recorded in store. It only
+// Reporter returns the health.UpdateReporter that reports the update recorded in store. It only
 // calls Load, so it writes nothing and takes no lock.
 //
-// A missing record is daemon.UpdateIdle. A record that cannot be read, a done ctx, or any other
-// store error is daemon.UpdateUnknown with the cause in Error: an unreadable record is never
+// A missing record is health.UpdateIdle. A record that cannot be read, a done ctx, or any other
+// store error is health.UpdateUnknown with the cause in Error: an unreadable record is never
 // reported as idle. The record's paths are not reported.
 //
 // release supplies the Channel and Watermark and may be nil, which reports neither. When release
 // fails, the status read from the record stands and Error carries the failure.
-func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error)) daemon.UpdateReporter {
-	return func(ctx context.Context) daemon.UpdateStatus {
+func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error)) health.UpdateReporter {
+	return func(ctx context.Context) health.UpdateStatus {
 		if err := ctx.Err(); err != nil {
 			return unreadable(err)
 		}
@@ -34,7 +34,7 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 			return unreadable(err)
 		}
 
-		st := daemon.UpdateStatus{
+		st := health.UpdateStatus{
 			State:        updateState(rec.Status),
 			FromVersion:  rec.FromVersion,
 			ToVersion:    rec.ToVersion,
@@ -63,23 +63,23 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 }
 
 // unreadable is the status of a record that could not be read.
-func unreadable(err error) daemon.UpdateStatus {
-	return daemon.UpdateStatus{State: daemon.UpdateUnknown, Error: err.Error()}
+func unreadable(err error) health.UpdateStatus {
+	return health.UpdateStatus{State: health.UpdateUnknown, Error: err.Error()}
 }
 
-// updateState maps a Status to its daemon.UpdateState. A Status outside the four, which a decoded
-// record never holds, is daemon.UpdateUnknown.
-func updateState(s Status) daemon.UpdateState {
+// updateState maps a Status to its health.UpdateState. A Status outside the four, which a decoded
+// record never holds, is health.UpdateUnknown.
+func updateState(s Status) health.UpdateState {
 	switch s {
 	case StatusIdle:
-		return daemon.UpdateIdle
+		return health.UpdateIdle
 	case StatusPending:
-		return daemon.UpdatePending
+		return health.UpdatePending
 	case StatusConfirmed:
-		return daemon.UpdateConfirmed
+		return health.UpdateConfirmed
 	case StatusRolledBack:
-		return daemon.UpdateRolledBack
+		return health.UpdateRolledBack
 	default:
-		return daemon.UpdateUnknown
+		return health.UpdateUnknown
 	}
 }

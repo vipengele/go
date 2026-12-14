@@ -13,11 +13,11 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/table"
 	"go.vipengele.org/commons/envelope"
-	"go.vipengele.org/daemon"
+	"go.vipengele.org/httpserver/health"
 )
 
 // schema is the version of the JSON shape the command writes and reads: the envelope that
-// (*daemon.Health).Handler serves at /status.
+// (*health.Health).Handler serves at /status.
 const schema = 1
 
 // defaultTimeout bounds one request for the status when WithTimeout is not given.
@@ -115,7 +115,7 @@ func NewStatus(resolve Resolver, opts ...StatusOption) *spec.Command {
 			if err != nil {
 				return err
 			}
-			if snap.Status != daemon.StateOK {
+			if snap.Status != health.StateOK {
 				return spec.Reported(fmt.Errorf("%w: %s", ErrNotOK, snap.Status))
 			}
 			return nil
@@ -124,13 +124,13 @@ func NewStatus(resolve Resolver, opts ...StatusOption) *spec.Command {
 }
 
 // fetch requests the status at "/status" below base and decodes it.
-func fetch(ctx context.Context, s statusSettings, base string) (daemon.Snapshot, error) {
+func fetch(ctx context.Context, s statusSettings, base string) (health.Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base, http.NoBody)
 	if err != nil {
-		return daemon.Snapshot{}, fmt.Errorf("daemon URL %q: %w", base, err)
+		return health.Snapshot{}, fmt.Errorf("daemon URL %q: %w", base, err)
 	}
 	// A base with no path joins as a relative path, which no server accepts as a request target.
 	if req.URL.Path == "" {
@@ -141,52 +141,52 @@ func fetch(ctx context.Context, s statusSettings, base string) (daemon.Snapshot,
 	req.Header.Set("Accept", "application/json")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return daemon.Snapshot{}, fmt.Errorf("reach the daemon: %w", err)
+		return health.Snapshot{}, fmt.Errorf("reach the daemon: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return daemon.Snapshot{}, fmt.Errorf("%w: GET %s answered %s", ErrBadStatus, target, resp.Status)
+		return health.Snapshot{}, fmt.Errorf("%w: GET %s answered %s", ErrBadStatus, target, resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return daemon.Snapshot{}, fmt.Errorf("read the status from %s: %w", target, err)
+		return health.Snapshot{}, fmt.Errorf("read the status from %s: %w", target, err)
 	}
 	if len(body) > maxBody {
-		return daemon.Snapshot{}, fmt.Errorf("%w: GET %s answered more than %d bytes", ErrBadStatus, target, maxBody)
+		return health.Snapshot{}, fmt.Errorf("%w: GET %s answered more than %d bytes", ErrBadStatus, target, maxBody)
 	}
 	return decode(body)
 }
 
 // decode reads body as the /status envelope at schema 1.
-func decode(body []byte) (daemon.Snapshot, error) {
+func decode(body []byte) (health.Snapshot, error) {
 	var envelope struct {
 		Schema *int `json:"schema"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
-		return daemon.Snapshot{}, fmt.Errorf("%w: %w", ErrBadStatus, err)
+		return health.Snapshot{}, fmt.Errorf("%w: %w", ErrBadStatus, err)
 	}
 	switch {
 	case envelope.Schema == nil:
-		return daemon.Snapshot{}, fmt.Errorf("%w: no schema", ErrBadStatus)
+		return health.Snapshot{}, fmt.Errorf("%w: no schema", ErrBadStatus)
 	case *envelope.Schema != schema:
-		return daemon.Snapshot{}, fmt.Errorf("%w: schema %d, want %d", ErrBadStatus, *envelope.Schema, schema)
+		return health.Snapshot{}, fmt.Errorf("%w: schema %d, want %d", ErrBadStatus, *envelope.Schema, schema)
 	}
-	var snap daemon.Snapshot
+	var snap health.Snapshot
 	if err := json.Unmarshal(body, &snap); err != nil {
-		return daemon.Snapshot{}, fmt.Errorf("%w: %w", ErrBadStatus, err)
+		return health.Snapshot{}, fmt.Errorf("%w: %w", ErrBadStatus, err)
 	}
 	switch snap.Status {
-	case daemon.StateOK, daemon.StateUnready, daemon.StateDown:
+	case health.StateOK, health.StateUnready, health.StateDown:
 	default:
-		return daemon.Snapshot{}, fmt.Errorf("%w: unknown status %q", ErrBadStatus, snap.Status)
+		return health.Snapshot{}, fmt.Errorf("%w: unknown status %q", ErrBadStatus, snap.Status)
 	}
 	return snap, nil
 }
 
 // render writes snap as tables separated by blank lines: the overall status, then, when the
 // snapshot carries an update, its state and error as field and value rows, then one row per check.
-func render(w io.Writer, st spec.Styler, snap daemon.Snapshot) error {
+func render(w io.Writer, st spec.Styler, snap health.Snapshot) error {
 	overall := table.New(
 		table.Column{Key: "status", Header: "STATUS", Style: styleState},
 		table.Column{Key: "live", Header: "LIVE"},
@@ -239,10 +239,10 @@ func render(w io.Writer, st spec.Styler, snap daemon.Snapshot) error {
 
 // styleState marks an overall status: ok as a success, unready as a warning, down as an error.
 func styleState(st spec.Styler, text string) string {
-	switch daemon.State(text) {
-	case daemon.StateOK:
+	switch health.State(text) {
+	case health.StateOK:
 		return st.Success(text)
-	case daemon.StateUnready:
+	case health.StateUnready:
 		return st.Warning(text)
 	default:
 		return st.Error(text)
@@ -251,7 +251,7 @@ func styleState(st spec.Styler, text string) string {
 
 // styleCheck marks a check's status: pass as a success, fail as an error.
 func styleCheck(st spec.Styler, text string) string {
-	if daemon.CheckStatus(text) == daemon.CheckPass {
+	if health.CheckStatus(text) == health.CheckPass {
 		return st.Success(text)
 	}
 	return st.Error(text)

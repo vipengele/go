@@ -1,10 +1,11 @@
-package daemon
+package health
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -13,9 +14,33 @@ import (
 	"time"
 
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/clock/clocktest"
 )
 
 func pass(context.Context) error { return nil }
+
+// isClosed reports whether ch is closed, without blocking.
+func isClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+// awaitNoTimers yields until clock has no pending timer, and fails the test when a bounded number
+// of yields does not get it there.
+func awaitNoTimers(t *testing.T, clock *clocktest.Manual) {
+	t.Helper()
+	for range 1_000_000 {
+		if clock.Pending() == 0 {
+			return
+		}
+		runtime.Gosched()
+	}
+	t.Errorf("%d timers pending, want none", clock.Pending())
+}
 
 func failWith(msg string) Check {
 	return func(context.Context) error { return errors.New(msg) }
@@ -76,7 +101,7 @@ func TestSnapshotOverallState(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewHealth()
+			h := New()
 			tt.add(t, h)
 			snap := h.Snapshot(t.Context())
 			if snap.Status != tt.status || snap.Live != tt.live || snap.Ready != tt.ready {
@@ -95,8 +120,8 @@ func mustAdd(t *testing.T, h *Health, name string, check Check, kinds ...Kind) {
 }
 
 func TestSnapshotCheckResults(t *testing.T) {
-	clock := &manualClock{now: time.Date(2026, 11, 4, 3, 22, 0, 0, time.UTC)}
-	h := NewHealth(WithHealthClock(clock))
+	clock := clocktest.New(time.Date(2026, 11, 4, 3, 22, 0, 0, time.UTC))
+	h := New(WithClock(clock))
 	mustAdd(t, h, "zeta", pass)
 	mustAdd(t, h, "alpha", failWith("refused"), Readiness, Liveness, Readiness)
 	mustAdd(t, h, "mid", pass, Liveness)
@@ -105,7 +130,7 @@ func TestSnapshotCheckResults(t *testing.T) {
 	snap := h.Snapshot(t.Context())
 
 	if !snap.StartedAt.Equal(time.Date(2026, 11, 4, 3, 22, 0, 0, time.UTC)) {
-		t.Errorf("StartedAt = %v, want the clock at NewHealth", snap.StartedAt)
+		t.Errorf("StartedAt = %v, want the clock at New", snap.StartedAt)
 	}
 	if snap.Uptime != 90*time.Second+500*time.Millisecond {
 		t.Errorf("Uptime = %v, want 1m30.5s", snap.Uptime)
@@ -131,7 +156,7 @@ func TestSnapshotTimeout(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 
-	h := NewHealth(WithCheckTimeout(time.Millisecond))
+	h := New(WithCheckTimeout(time.Millisecond))
 	mustAdd(t, h, "ignores-context", func(context.Context) error {
 		<-release
 		return nil
@@ -178,8 +203,8 @@ func snapshotAsync(h *Health, ctx context.Context) <-chan Snapshot {
 }
 
 func TestSnapshotTimeoutExpiresOnTheClock(t *testing.T) {
-	clock := newManualClock()
-	h := NewHealth(WithHealthClock(clock), WithCheckTimeout(time.Minute))
+	clock := clocktest.New(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+	h := New(WithClock(clock), WithCheckTimeout(time.Minute))
 	entered := make(chan struct{}, 1)
 	mustAdd(t, h, "waits", blockingCheck(entered))
 
@@ -205,8 +230,8 @@ func TestSnapshotTimeoutExpiresOnTheClock(t *testing.T) {
 }
 
 func TestSnapshotCallerCancelIsNotATimeout(t *testing.T) {
-	clock := newManualClock()
-	h := NewHealth(WithHealthClock(clock), WithCheckTimeout(time.Minute))
+	clock := clocktest.New(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+	h := New(WithClock(clock), WithCheckTimeout(time.Minute))
 	entered := make(chan struct{}, 1)
 	mustAdd(t, h, "waits", blockingCheck(entered))
 	ctx, cancel := context.WithCancel(t.Context())
@@ -223,8 +248,8 @@ func TestSnapshotCallerCancelIsNotATimeout(t *testing.T) {
 }
 
 func TestSnapshotCallerDeadlineIsNotATimeout(t *testing.T) {
-	clock := newManualClock()
-	h := NewHealth(WithHealthClock(clock), WithCheckTimeout(time.Minute))
+	clock := clocktest.New(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+	h := New(WithClock(clock), WithCheckTimeout(time.Minute))
 	entered := make(chan struct{}, 1)
 	mustAdd(t, h, "waits", blockingCheck(entered))
 	ctx, cancel := withDeadline(clock, t.Context(), time.Second)
@@ -240,20 +265,20 @@ func TestSnapshotCallerDeadlineIsNotATimeout(t *testing.T) {
 	}
 }
 
-func TestWithHealthClock(t *testing.T) {
-	manual := newManualClock()
+func TestWithClock(t *testing.T) {
+	manual := clocktest.New(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
 	tests := []struct {
 		name string
-		opts []HealthOption
+		opts []Option
 		want clock.Clock
 	}{
 		{name: "default", want: clock.System()},
-		{name: "nil is the system clock", opts: []HealthOption{WithHealthClock(nil)}, want: clock.System()},
-		{name: "a clock", opts: []HealthOption{WithHealthClock(manual)}, want: manual},
+		{name: "nil is the system clock", opts: []Option{WithClock(nil)}, want: clock.System()},
+		{name: "a clock", opts: []Option{WithClock(manual)}, want: manual},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := NewHealth(tt.opts...).clock; got != tt.want {
+			if got := New(tt.opts...).clock; got != tt.want {
 				t.Errorf("clock = %#v, want %#v", got, tt.want)
 			}
 		})
@@ -263,7 +288,7 @@ func TestWithHealthClock(t *testing.T) {
 func TestSnapshotDoesNotRerunCheckWithAbandonedRun(t *testing.T) {
 	release, returned := make(chan struct{}), make(chan struct{}, 1)
 	var calls atomic.Int32
-	h := NewHealth(WithCheckTimeout(time.Millisecond))
+	h := New(WithCheckTimeout(time.Millisecond))
 	mustAdd(t, h, "stuck", func(context.Context) error {
 		defer func() { returned <- struct{}{} }()
 		if calls.Add(1) == 1 {
@@ -306,7 +331,7 @@ func TestSnapshotDoesNotRerunCheckWithAbandonedRun(t *testing.T) {
 }
 
 func TestSnapshotCancelledContext(t *testing.T) {
-	h := NewHealth()
+	h := New()
 	mustAdd(t, h, "waits", func(ctx context.Context) error {
 		<-ctx.Done()
 		return ctx.Err()
@@ -322,7 +347,7 @@ func TestSnapshotCancelledContext(t *testing.T) {
 }
 
 func TestSnapshotPanic(t *testing.T) {
-	h := NewHealth()
+	h := New()
 	mustAdd(t, h, "boom", func(context.Context) error { panic("kaboom") }, Liveness)
 	mustAdd(t, h, "fine", pass)
 
@@ -343,7 +368,7 @@ func TestSnapshotPanic(t *testing.T) {
 func TestSnapshotRunsChecksConcurrently(t *testing.T) {
 	// Each check returns only once the other has started, so running them in turn deadlocks.
 	a, b := make(chan struct{}), make(chan struct{})
-	h := NewHealth()
+	h := New()
 	mustAdd(t, h, "a", func(context.Context) error {
 		close(a)
 		<-b
@@ -377,7 +402,7 @@ func TestAddRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewHealth()
+			h := New()
 			mustAdd(t, h, "taken", pass)
 
 			if err := h.Add(tt.checkName, tt.check, tt.kinds...); !errors.Is(err, tt.want) {
@@ -390,41 +415,173 @@ func TestAddRejects(t *testing.T) {
 	}
 }
 
-func TestAddAllIsAtomic(t *testing.T) {
-	h := NewHealth()
-	mustAdd(t, h, "taken", pass)
+func TestAddAllRegistersNoneWhenOneIsRejected(t *testing.T) {
+	tests := []struct {
+		name   string
+		checks []NamedCheck
+		want   error
+	}{
+		{
+			name:   "name already held",
+			checks: []NamedCheck{{Name: "first", Check: pass}, {Name: "taken", Check: pass}},
+			want:   ErrDuplicateCheck,
+		},
+		{
+			name:   "name given twice",
+			checks: []NamedCheck{{Name: "twice", Check: pass}, {Name: "twice", Check: pass}},
+			want:   ErrDuplicateCheck,
+		},
+		{
+			name:   "blank name",
+			checks: []NamedCheck{{Name: "first", Check: pass}, {Name: " ", Check: pass}},
+			want:   ErrBlankCheckName,
+		},
+		{
+			name:   "nil check",
+			checks: []NamedCheck{{Name: "first", Check: pass}, {Name: "second"}},
+			want:   ErrNilCheck,
+		},
+		{
+			name:   "unknown kind",
+			checks: []NamedCheck{{Name: "first", Check: pass}, {Name: "second", Check: pass, Kinds: []Kind{Liveness, 7}}},
+			want:   ErrUnknownKind,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := New()
+			mustAdd(t, h, "taken", pass)
 
-	err := h.addAll([]namedCheck{
-		{name: "first", check: pass},
-		{name: "taken", check: pass},
-	})
-	if !errors.Is(err, ErrDuplicateCheck) {
-		t.Fatalf("addAll = %v, want %v", err, ErrDuplicateCheck)
+			if err := h.AddAll(tt.checks...); !errors.Is(err, tt.want) {
+				t.Fatalf("AddAll = %v, want %v", err, tt.want)
+			}
+			if snap := h.Snapshot(t.Context()); len(snap.Checks) != 1 || snap.Checks[0].Name != "taken" {
+				t.Errorf("Checks = %+v, want only the check added before", snap.Checks)
+			}
+		})
 	}
-	err = h.addAll([]namedCheck{
-		{name: "twice", check: pass},
-		{name: "twice", check: pass},
-	})
-	if !errors.Is(err, ErrDuplicateCheck) {
-		t.Fatalf("addAll = %v, want %v", err, ErrDuplicateCheck)
-	}
-	if snap := h.Snapshot(t.Context()); len(snap.Checks) != 1 {
-		t.Errorf("Checks = %+v, want only the check added before", snap.Checks)
+}
+
+func TestAddAllRegistersEveryCheck(t *testing.T) {
+	h := New()
+	if err := h.AddAll(
+		NamedCheck{Name: "supervisor", Check: pass, Kinds: []Kind{Readiness, Liveness}},
+		NamedCheck{Name: "db", Check: pass},
+	); err != nil {
+		t.Fatalf("AddAll = %v", err)
 	}
 
-	if err := h.addAll([]namedCheck{
-		{name: "supervisor", check: pass, kinds: []Kind{Liveness, Readiness}},
-		{name: "db", check: pass},
-	}); err != nil {
-		t.Fatalf("addAll = %v", err)
+	snap := h.Snapshot(t.Context())
+
+	want := []CheckResult{
+		{Name: "db", Kinds: []Kind{Readiness}, Status: CheckPass},
+		{Name: "supervisor", Kinds: []Kind{Liveness, Readiness}, Status: CheckPass},
 	}
-	if snap := h.Snapshot(t.Context()); len(snap.Checks) != 3 {
-		t.Errorf("Checks = %+v, want three", snap.Checks)
+	if len(snap.Checks) != len(want) {
+		t.Fatalf("Checks = %+v, want %+v", snap.Checks, want)
+	}
+	for i := range want {
+		if got := snap.Checks[i]; got.Name != want[i].Name || !slices.Equal(got.Kinds, want[i].Kinds) {
+			t.Errorf("Checks[%d] = %+v, want %+v", i, got, want[i])
+		}
+	}
+}
+
+func TestSnapshotOfRunsOnlyTheChecksOfItsKinds(t *testing.T) {
+	tests := []struct {
+		name      string
+		kinds     []Kind
+		want      []string
+		status    State
+		live      bool
+		ready     bool
+		notCalled []string
+	}{
+		{
+			name:   "liveness",
+			kinds:  []Kind{Liveness},
+			want:   []string{"both", "loop"},
+			status: StateOK, live: true, ready: true,
+			notCalled: []string{"db"},
+		},
+		{
+			name:   "readiness",
+			kinds:  []Kind{Readiness},
+			want:   []string{"both", "db"},
+			status: StateUnready, live: true, ready: false,
+			notCalled: []string{"loop"},
+		},
+		{
+			name:   "no kinds is every check",
+			want:   []string{"both", "db", "loop"},
+			status: StateUnready, live: true, ready: false,
+		},
+		{
+			name:   "both kinds is every check",
+			kinds:  []Kind{Readiness, Liveness},
+			want:   []string{"both", "db", "loop"},
+			status: StateUnready, live: true, ready: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			called := map[string]bool{}
+			record := func(name string, err error) Check {
+				return func(context.Context) error {
+					mu.Lock()
+					defer mu.Unlock()
+					called[name] = true
+					return err
+				}
+			}
+			h := New()
+			mustAdd(t, h, "loop", record("loop", nil), Liveness)
+			mustAdd(t, h, "db", record("db", errors.New("refused")), Readiness)
+			mustAdd(t, h, "both", record("both", nil), Liveness, Readiness)
+
+			snap := h.SnapshotOf(t.Context(), tt.kinds...)
+
+			var got []string
+			for _, r := range snap.Checks {
+				got = append(got, r.Name)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("Checks = %v, want %v", got, tt.want)
+			}
+			if snap.Status != tt.status || snap.Live != tt.live || snap.Ready != tt.ready {
+				t.Errorf("SnapshotOf = status %q, live %v, ready %v; want %q, %v, %v",
+					snap.Status, snap.Live, snap.Ready, tt.status, tt.live, tt.ready)
+			}
+			for _, name := range tt.notCalled {
+				if called[name] {
+					t.Errorf("check %q ran, want it left out of the snapshot", name)
+				}
+			}
+		})
+	}
+}
+
+func TestSnapshotOfNeverCallsTheUpdateReporter(t *testing.T) {
+	var calls atomic.Int32
+	h := New(WithUpdateReporter(func(context.Context) UpdateStatus {
+		calls.Add(1)
+		return UpdateStatus{State: UpdateIdle}
+	}))
+	mustAdd(t, h, "loop", pass, Liveness)
+
+	for _, kinds := range [][]Kind{nil, {Liveness}, {Readiness}} {
+		if snap := h.SnapshotOf(t.Context(), kinds...); snap.Update != nil {
+			t.Errorf("SnapshotOf(%v).Update = %+v, want nil", kinds, snap.Update)
+		}
+	}
+	if got := calls.Load(); got != 0 {
+		t.Errorf("reporter called %d times, want 0", got)
 	}
 }
 
 func TestAddAndSnapshotConcurrently(t *testing.T) {
-	h := NewHealth()
+	h := New()
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
@@ -453,7 +610,7 @@ func TestWithCheckTimeout(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := NewHealth(WithCheckTimeout(tt.timeout)).timeout; got != tt.want {
+			if got := New(WithCheckTimeout(tt.timeout)).timeout; got != tt.want {
 				t.Errorf("timeout = %v, want %v", got, tt.want)
 			}
 		})
@@ -626,7 +783,7 @@ func TestCheckStateAbandonBeforeFinishIsStuckUntilFinish(t *testing.T) {
 }
 
 func TestEndedErr(t *testing.T) {
-	h := NewHealth(WithCheckTimeout(time.Minute))
+	h := New(WithCheckTimeout(time.Minute))
 	live := context.Background()
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -639,7 +796,7 @@ func TestEndedErr(t *testing.T) {
 	// its nearest standard cancellable ancestor is live and carries none either.
 	liveParent, cancelLiveParent := context.WithCancel(context.Background())
 	defer cancelLiveParent()
-	causeless, cancelCauseless := withDeadline(newManualClock(), liveParent, 0)
+	causeless, cancelCauseless := withDeadline(clocktest.New(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)), liveParent, 0)
 	defer cancelCauseless()
 
 	tests := []struct {
@@ -823,12 +980,12 @@ func TestSnapshotWithoutUpdateDecodesToNil(t *testing.T) {
 }
 
 func TestSnapshotUpdateAbsentWithoutReporter(t *testing.T) {
-	for name, opts := range map[string][]HealthOption{
+	for name, opts := range map[string][]Option{
 		"no option":  nil,
 		"nil option": {WithUpdateReporter(nil)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			snap := NewHealth(opts...).Snapshot(t.Context())
+			snap := New(opts...).Snapshot(t.Context())
 			if snap.Update != nil {
 				t.Errorf("Update = %+v, want nil", snap.Update)
 			}
@@ -844,7 +1001,7 @@ func TestSnapshotUpdateAbsentWithoutReporter(t *testing.T) {
 }
 
 func TestSnapshotCarriesTheReportedUpdate(t *testing.T) {
-	h := NewHealth(WithUpdateReporter(func(context.Context) UpdateStatus { return fixedUpdate() }))
+	h := New(WithUpdateReporter(func(context.Context) UpdateStatus { return fixedUpdate() }))
 
 	snap := h.Snapshot(t.Context())
 
@@ -854,7 +1011,7 @@ func TestSnapshotCarriesTheReportedUpdate(t *testing.T) {
 }
 
 func TestSnapshotReportedEmptyStateIsUnknown(t *testing.T) {
-	h := NewHealth(WithUpdateReporter(func(context.Context) UpdateStatus {
+	h := New(WithUpdateReporter(func(context.Context) UpdateStatus {
 		return UpdateStatus{Reason: "no record"}
 	}))
 
@@ -870,7 +1027,7 @@ func TestSnapshotUpdateNeverChangesTheOverallState(t *testing.T) {
 	for _, readyErr := range []string{"", "refused"} {
 		for _, state := range states {
 			t.Run(fmt.Sprintf("%q with readiness error %q", state, readyErr), func(t *testing.T) {
-				h := NewHealth(WithUpdateReporter(func(context.Context) UpdateStatus {
+				h := New(WithUpdateReporter(func(context.Context) UpdateStatus {
 					return UpdateStatus{State: state, Error: "update failed"}
 				}))
 				ready := Check(pass)
@@ -894,10 +1051,10 @@ func TestSnapshotUpdateNeverChangesTheOverallState(t *testing.T) {
 }
 
 func TestSnapshotUpdateReporterTimeout(t *testing.T) {
-	clock := newManualClock()
+	clock := clocktest.New(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
 	entered, release, returned := make(chan struct{}, 1), make(chan struct{}), make(chan struct{}, 1)
 	var calls atomic.Int32
-	h := NewHealth(WithHealthClock(clock), WithCheckTimeout(time.Minute),
+	h := New(WithClock(clock), WithCheckTimeout(time.Minute),
 		WithUpdateReporter(func(context.Context) UpdateStatus {
 			defer func() { returned <- struct{}{} }()
 			if calls.Add(1) == 1 {
@@ -949,8 +1106,8 @@ func TestSnapshotUpdateReporterTimeout(t *testing.T) {
 }
 
 func TestSnapshotUpdateReporterGetsTheCheckDeadline(t *testing.T) {
-	clock := newManualClock()
-	h := NewHealth(WithHealthClock(clock), WithCheckTimeout(time.Minute),
+	clock := clocktest.New(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+	h := New(WithClock(clock), WithCheckTimeout(time.Minute),
 		WithUpdateReporter(func(ctx context.Context) UpdateStatus {
 			deadline, ok := ctx.Deadline()
 			if !ok || !deadline.Equal(clock.Now().Add(time.Minute)) {
@@ -965,7 +1122,7 @@ func TestSnapshotUpdateReporterGetsTheCheckDeadline(t *testing.T) {
 }
 
 func TestSnapshotUpdateReporterPanic(t *testing.T) {
-	h := NewHealth(WithUpdateReporter(func(context.Context) UpdateStatus { panic("kaboom") }))
+	h := New(WithUpdateReporter(func(context.Context) UpdateStatus { panic("kaboom") }))
 	mustAdd(t, h, "db", pass)
 
 	snap := h.Snapshot(t.Context())

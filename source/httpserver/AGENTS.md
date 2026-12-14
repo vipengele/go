@@ -31,7 +31,14 @@ and `Close` when it ends first (`ErrDrainTimeout`); `Builder.Serve` is `Build` t
 context until the drain ends, recover a panic in `Serve` into a `*PanicError` and handle no signal.
 
 A rejected value is recorded and `Build` returns the first error. Read `doc.go` first. It requires `go.vipengele.org/commons` for the
-error envelope and nothing beyond the standard library.
+error envelope and the clock, and nothing beyond the standard library.
+
+`health` (`go.vipengele.org/httpserver/health`) is the Health model of ADR-0025 and ADR-0049:
+`health.New(opts...)` (`WithCheckTimeout`, `WithClock`, `WithUpdateReporter`), `Add`, `AddAll`
+(all or none), `Snapshot`, `SnapshotOf(ctx, kinds...)` (only those kinds, never the
+`UpdateReporter`) and `Handler` for `/livez`, `/readyz` and `/status`. Its JSON keys, the `/status`
+envelope written with `envelope.Write` and `daemon`'s `status --json` are one wire contract, pinned
+by tests on both sides.
 
 ## Commands (run from `source/httpserver`)
 
@@ -46,9 +53,10 @@ go mod tidy
 
 ## Gotchas
 
-- `depguard` in `.golangci.yml` allows the standard library, `go.vipengele.org/commons/envelope`
-  and this module, nothing else, and `gochecknoglobals` is on: defaults are built by functions,
-  never package variables.
+- `depguard` in `.golangci.yml` allows the standard library, `go.vipengele.org/commons/envelope`,
+  `go.vipengele.org/commons/clock` and this module, nothing else, with
+  `go.vipengele.org/commons/clock/clocktest` in tests only, and `gochecknoglobals` is on: defaults
+  are built by functions, never package variables.
 - The middleware order `Build` installs is fixed and each position has a reason (`doc.go`); a change to it
   is a change to what every rejected request looks like.
 - `go.mod` carries a directory `replace` of `commons` while the two are developed together

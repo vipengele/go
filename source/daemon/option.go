@@ -9,6 +9,7 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/httpserver/health"
 )
 
 // PanicPolicy decides what a running Runner that exits with a *PanicError means for the other
@@ -167,7 +168,7 @@ func WithWindowsService() Option {
 // check, supervisor.ready, a Readiness check, and a Readiness check named after each Runner that
 // is a HealthChecker. New registers them as its last step, all or none, so a New that fails leaves
 // h as it was. A nil h is rejected by New.
-func WithHealth(h *Health) Option {
+func WithHealth(h *health.Health) Option {
 	return func(s *Supervisor) error {
 		if h == nil {
 			return errors.New("daemon: nil health")
