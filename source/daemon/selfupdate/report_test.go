@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"go.vipengele.org/daemon"
+	"go.vipengele.org/httpserver/health"
 )
 
 // loadStore is a Store whose Load returns rec and err; Update must not be called.
@@ -28,7 +28,7 @@ func TestReporterMissingFileIsIdle(t *testing.T) {
 
 	got := Reporter(NewFileStore(recordPath(t)), nil)(t.Context())
 
-	if got.State != daemon.UpdateIdle || got.Error != "" {
+	if got.State != health.UpdateIdle || got.Error != "" {
 		t.Errorf("status = %+v, want idle without error", got)
 	}
 }
@@ -38,12 +38,12 @@ func TestReporterMapsStatuses(t *testing.T) {
 
 	tests := []struct {
 		status Status
-		want   daemon.UpdateState
+		want   health.UpdateState
 	}{
-		{StatusIdle, daemon.UpdateIdle},
-		{StatusPending, daemon.UpdatePending},
-		{StatusConfirmed, daemon.UpdateConfirmed},
-		{StatusRolledBack, daemon.UpdateRolledBack},
+		{StatusIdle, health.UpdateIdle},
+		{StatusPending, health.UpdatePending},
+		{StatusConfirmed, health.UpdateConfirmed},
+		{StatusRolledBack, health.UpdateRolledBack},
 	}
 
 	for _, tt := range tests {
@@ -61,8 +61,8 @@ func TestReporterMapsStatuses(t *testing.T) {
 func TestUpdateStateOfAnUnknownStatusIsUnknown(t *testing.T) {
 	t.Parallel()
 
-	if got := updateState(Status("upgrading")); got != daemon.UpdateUnknown {
-		t.Errorf("updateState(upgrading) = %q, want %q", got, daemon.UpdateUnknown)
+	if got := updateState(Status("upgrading")); got != health.UpdateUnknown {
+		t.Errorf("updateState(upgrading) = %q, want %q", got, health.UpdateUnknown)
 	}
 }
 
@@ -83,8 +83,8 @@ func TestReporterCopiesRecordFields(t *testing.T) {
 	}
 
 	got := Reporter(loadStore{rec: rec}, nil)(t.Context())
-	want := daemon.UpdateStatus{
-		State:        daemon.UpdateRolledBack,
+	want := health.UpdateStatus{
+		State:        health.UpdateRolledBack,
 		FromVersion:  "v1.0.0",
 		ToVersion:    "v1.1.0",
 		BootAttempts: 3,
@@ -106,7 +106,7 @@ func TestReporterCorruptFileIsUnknown(t *testing.T) {
 
 	got := Reporter(NewFileStore(path), nil)(t.Context())
 
-	if got.State != daemon.UpdateUnknown || got.Error == "" {
+	if got.State != health.UpdateUnknown || got.Error == "" {
 		t.Errorf("status = %+v, want unknown with an error", got)
 	}
 }
@@ -116,7 +116,7 @@ func TestReporterStoreErrorIsUnknown(t *testing.T) {
 
 	got := Reporter(loadStore{err: errors.New("disk on fire")}, nil)(t.Context())
 
-	if got.State != daemon.UpdateUnknown || !strings.Contains(got.Error, "disk on fire") {
+	if got.State != health.UpdateUnknown || !strings.Contains(got.Error, "disk on fire") {
 		t.Errorf("status = %+v, want unknown carrying the store error", got)
 	}
 }
@@ -129,7 +129,7 @@ func TestReporterDoneContextIsUnknown(t *testing.T) {
 
 	got := Reporter(loadStore{rec: Record{Status: StatusPending}}, nil)(ctx)
 
-	if got.State != daemon.UpdateUnknown || got.Error == "" {
+	if got.State != health.UpdateUnknown || got.Error == "" {
 		t.Errorf("status = %+v, want unknown with an error", got)
 	}
 }
@@ -143,7 +143,7 @@ func TestReporterCopiesReleaseInfo(t *testing.T) {
 
 	got := Reporter(loadStore{rec: Record{Status: StatusConfirmed}}, release)(t.Context())
 
-	if got.State != daemon.UpdateConfirmed || got.Channel != "stable" || got.Watermark != "v1.2.0" || got.Error != "" {
+	if got.State != health.UpdateConfirmed || got.Channel != "stable" || got.Watermark != "v1.2.0" || got.Error != "" {
 		t.Errorf("status = %+v, want confirmed on stable at v1.2.0", got)
 	}
 }
@@ -158,7 +158,7 @@ func TestReporterReleaseErrorKeepsStatus(t *testing.T) {
 	rec := Record{Status: StatusPending, ToVersion: "v1.1.0"}
 	got := Reporter(loadStore{rec: rec}, release)(t.Context())
 
-	if got.State != daemon.UpdatePending || got.ToVersion != "v1.1.0" {
+	if got.State != health.UpdatePending || got.ToVersion != "v1.1.0" {
 		t.Errorf("status = %+v, want the pending record", got)
 	}
 
@@ -196,7 +196,7 @@ func TestReporterLeavesStoreUntouched(t *testing.T) {
 	}
 
 	got := Reporter(store, nil)(t.Context())
-	if got.State != daemon.UpdatePending {
+	if got.State != health.UpdatePending {
 		t.Fatalf("status = %+v, want pending", got)
 	}
 

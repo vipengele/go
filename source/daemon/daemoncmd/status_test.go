@@ -15,8 +15,8 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/speccheck"
-	"go.vipengele.org/daemon"
 	"go.vipengele.org/daemon/daemoncmd"
+	"go.vipengele.org/httpserver/health"
 )
 
 // recorder serves a Health's handler and keeps the last /status body it served, so a test
@@ -51,7 +51,7 @@ func (rec *recorder) last() []byte {
 }
 
 // serveHealth starts a server answering with h's handler and returns it with its recorder.
-func serveHealth(t *testing.T, h *daemon.Health) (*httptest.Server, *recorder) {
+func serveHealth(t *testing.T, h *health.Health) (*httptest.Server, *recorder) {
 	t.Helper()
 	rec := &recorder{handler: h.Handler()}
 	srv := httptest.NewServer(rec)
@@ -61,23 +61,23 @@ func serveHealth(t *testing.T, h *daemon.Health) (*httptest.Server, *recorder) {
 
 // newHealth returns a Health holding the checks state asks for: all passing for ok, a failing
 // readiness check for unready, and a failing liveness check as well for down.
-func newHealth(t *testing.T, state daemon.State) *daemon.Health {
+func newHealth(t *testing.T, state health.State) *health.Health {
 	t.Helper()
-	h := daemon.NewHealth()
-	add := func(name string, check daemon.Check, kinds ...daemon.Kind) {
+	h := health.New()
+	add := func(name string, check health.Check, kinds ...health.Kind) {
 		if err := h.Add(name, check, kinds...); err != nil {
 			t.Fatalf("Add(%q): %v", name, err)
 		}
 	}
 	pass := func(context.Context) error { return nil }
-	add("loop", pass, daemon.Liveness, daemon.Readiness)
+	add("loop", pass, health.Liveness, health.Readiness)
 	add("cache", pass)
 	switch state {
-	case daemon.StateUnready:
+	case health.StateUnready:
 		add("database", func(context.Context) error { return errors.New("connection refused") })
-	case daemon.StateDown:
+	case health.StateDown:
 		add("database", func(context.Context) error { return errors.New("connection refused") })
-		add("heartbeat", func(context.Context) error { return errors.New("stalled") }, daemon.Liveness)
+		add("heartbeat", func(context.Context) error { return errors.New("stalled") }, health.Liveness)
 	}
 	return h
 }
@@ -112,7 +112,7 @@ const cannedBody = `{
         "readiness"
       ],
       "status": "fail",
-      "error": "daemon: health check timed out after 2s",
+      "error": "health: check timed out after 2s",
       "duration_ms": 2000
     },
     {
@@ -173,7 +173,7 @@ func TestStatusTextRendersOverallAndChecks(t *testing.T) {
 		"⚠ unready  true  false  1h2m3s\n" +
 		"\n" +
 		"CHECK     KINDS               STATUS  DURATION  ERROR\n" +
-		"database  readiness           ✗ fail        2s  daemon: health check timed out after 2s\n" +
+		"database  readiness           ✗ fail        2s  health: check timed out after 2s\n" +
 		"loop      liveness,readiness  ✓ pass       3ms\n"
 	if stdout != want {
 		t.Errorf("stdout:\n%s\nwant:\n%s", stdout, want)
@@ -200,7 +200,7 @@ func TestStatusTextShowsTheUpdate(t *testing.T) {
 		"update error  first boot exited 1\n" +
 		"\n" +
 		"CHECK     KINDS               STATUS  DURATION  ERROR\n" +
-		"database  readiness           ✗ fail        2s  daemon: health check timed out after 2s\n" +
+		"database  readiness           ✗ fail        2s  health: check timed out after 2s\n" +
 		"loop      liveness,readiness  ✓ pass       3ms\n"
 	if stdout != want {
 		t.Errorf("stdout:\n%s\nwant:\n%s", stdout, want)
@@ -241,7 +241,7 @@ func TestStatusUpdateStateDoesNotChangeTheExitCode(t *testing.T) {
 }
 
 func TestStatusTextAgainstHandlerListsEveryCheck(t *testing.T) {
-	srv, _ := serveHealth(t, newHealth(t, daemon.StateOK))
+	srv, _ := serveHealth(t, newHealth(t, health.StateOK))
 	stdout, _, err := run(t, daemoncmd.NewStatus(at(srv.URL)), false)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -262,7 +262,7 @@ func TestStatusTextAgainstHandlerListsEveryCheck(t *testing.T) {
 }
 
 func TestStatusJSONIsTheHandlerBody(t *testing.T) {
-	for _, state := range []daemon.State{daemon.StateOK, daemon.StateUnready, daemon.StateDown} {
+	for _, state := range []health.State{health.StateOK, health.StateUnready, health.StateDown} {
 		t.Run(string(state), func(t *testing.T) {
 			srv, rec := serveHealth(t, newHealth(t, state))
 			stdout, stderr, _ := run(t, daemoncmd.NewStatus(at(srv.URL)), true)
@@ -277,8 +277,8 @@ func TestStatusJSONIsTheHandlerBody(t *testing.T) {
 }
 
 func TestStatusJSONIsTheHandlerBodyWithAnUpdate(t *testing.T) {
-	update := daemon.UpdateStatus{
-		State:        daemon.UpdatePending,
+	update := health.UpdateStatus{
+		State:        health.UpdatePending,
 		FromVersion:  "v1.4.0",
 		ToVersion:    "v1.5.0",
 		BootAttempts: 2,
@@ -289,8 +289,8 @@ func TestStatusJSONIsTheHandlerBodyWithAnUpdate(t *testing.T) {
 		Watermark:    "v1.5.0",
 		Error:        "first boot exited 1",
 	}
-	h := daemon.NewHealth(daemon.WithUpdateReporter(func(context.Context) daemon.UpdateStatus { return update }))
-	if err := h.Add("loop", func(context.Context) error { return nil }, daemon.Liveness, daemon.Readiness); err != nil {
+	h := health.New(health.WithUpdateReporter(func(context.Context) health.UpdateStatus { return update }))
+	if err := h.Add("loop", func(context.Context) error { return nil }, health.Liveness, health.Readiness); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	srv, rec := serveHealth(t, h)
@@ -318,8 +318,8 @@ func TestStatusJSONIsTheHandlerBodyWithAnUpdate(t *testing.T) {
 }
 
 func TestStatusJSONKeys(t *testing.T) {
-	update := daemon.UpdateStatus{
-		State:        daemon.UpdatePending,
+	update := health.UpdateStatus{
+		State:        health.UpdatePending,
 		FromVersion:  "v1.4.0",
 		ToVersion:    "v1.5.0",
 		BootAttempts: 2,
@@ -330,8 +330,8 @@ func TestStatusJSONKeys(t *testing.T) {
 		Watermark:    "v1.5.0",
 		Error:        "first boot exited 1",
 	}
-	h := newHealth(t, daemon.StateUnready)
-	daemon.WithUpdateReporter(func(context.Context) daemon.UpdateStatus { return update })(h)
+	h := newHealth(t, health.StateUnready)
+	health.WithUpdateReporter(func(context.Context) health.UpdateStatus { return update })(h)
 	srv, _ := serveHealth(t, h)
 	stdout, _, _ := run(t, daemoncmd.NewStatus(at(srv.URL)), true)
 	speccheck.AssertJSONKeys(t, json.RawMessage(stdout), "testdata/status.keys")
@@ -339,7 +339,7 @@ func TestStatusJSONKeys(t *testing.T) {
 
 func TestStatusOKReturnsNil(t *testing.T) {
 	for _, asJSON := range []bool{false, true} {
-		srv, _ := serveHealth(t, newHealth(t, daemon.StateOK))
+		srv, _ := serveHealth(t, newHealth(t, health.StateOK))
 		stdout, _, err := run(t, daemoncmd.NewStatus(at(srv.URL)), asJSON)
 		if err != nil {
 			t.Errorf("json=%v: Run = %v, want nil", asJSON, err)
@@ -351,7 +351,7 @@ func TestStatusOKReturnsNil(t *testing.T) {
 }
 
 func TestStatusNotOKIsReportedAfterPrinting(t *testing.T) {
-	for _, state := range []daemon.State{daemon.StateUnready, daemon.StateDown} {
+	for _, state := range []health.State{health.StateUnready, health.StateDown} {
 		for _, asJSON := range []bool{false, true} {
 			name := string(state) + "/text"
 			if asJSON {
@@ -455,7 +455,7 @@ func TestStatusResolverErrorIsReturned(t *testing.T) {
 }
 
 func TestStatusRequestsStatusBelowTheBaseURLPath(t *testing.T) {
-	h := newHealth(t, daemon.StateOK)
+	h := newHealth(t, health.StateOK)
 	mux := http.NewServeMux()
 	mux.Handle("/health/", http.StripPrefix("/health", h.Handler()))
 	srv := httptest.NewServer(mux)
@@ -469,7 +469,7 @@ func TestStatusRequestsStatusBelowTheBaseURLPath(t *testing.T) {
 }
 
 func TestStatusUsesTheGivenClient(t *testing.T) {
-	srv, _ := serveHealth(t, newHealth(t, daemon.StateOK))
+	srv, _ := serveHealth(t, newHealth(t, health.StateOK))
 	var calls int
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
@@ -504,7 +504,7 @@ func TestStatusTimeoutIsAnOrdinaryError(t *testing.T) {
 // serveOK starts a server answering /status with an ok snapshot, and calls seen with each request.
 func serveOK(t *testing.T, seen func(*http.Request)) *httptest.Server {
 	t.Helper()
-	handler := newHealth(t, daemon.StateOK).Handler()
+	handler := newHealth(t, health.StateOK).Handler()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen(r)
 		handler.ServeHTTP(w, r)

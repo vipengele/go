@@ -115,7 +115,7 @@ golangci-lint run
   the App's output is JSON, and returns `spec.Reported(ErrNotOK)` when the daemon is not ok.
   `testdata/status.keys` pins its JSON keys; with an update in the snapshot it adds a table of the
   update's state and error. `update_status.go` holds `NewUpdateStatus`, the flat `update-status`
-  command: it asks the daemon's `/status` first and then the fallback `daemon.UpdateReporter`, on a
+  command: it asks the daemon's `/status` first and then the fallback `health.UpdateReporter`, on a
   transport error, timeout, resolve error, non-200 answer, unreadable body or a snapshot without
   `update`, never on a cancelled parent context. It prints the flat JSON of `source` (`daemon`,
   `store` or `none`), the update's keys and `daemon_error`, and returns
@@ -163,10 +163,10 @@ golangci-lint run
   `options.go`, `RunnerOption`, with `WithRunnerLogger` and `WithRunnerClock`) and ends with an
   error matching `daemon.ErrRestartRequired` after an install, keeping the backup for the
   Machine's rollback.
-  `report.go` holds `Reporter`, which turns the `Store`'s record into a `daemon.UpdateReporter` and
+  `report.go` holds `Reporter`, which turns the `Store`'s record into a `health.UpdateReporter` and
   only reads it (`Load`), and `ReleaseInfo`, the channel and watermark as strings from the
   consumer's `release` func. The consumer wires it twice, and `daemoncmd` does not import
-  `selfupdate`: `daemon.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
+  `selfupdate`: `health.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
   and `daemoncmd.NewUpdateStatus(resolve, selfupdate.Reporter(store, release))` on the CLI side.
 
 The hardened `*http.Server` the HTTP Runner serves is built by `go.vipengele.org/httpserver`, a

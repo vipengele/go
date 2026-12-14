@@ -12,13 +12,13 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/speccheck"
-	"go.vipengele.org/daemon"
 	"go.vipengele.org/daemon/daemoncmd"
+	"go.vipengele.org/httpserver/health"
 )
 
 // fullUpdate is an update status with every field set.
-func fullUpdate(state daemon.UpdateState) daemon.UpdateStatus {
-	return daemon.UpdateStatus{
+func fullUpdate(state health.UpdateState) health.UpdateStatus {
+	return health.UpdateStatus{
 		State:        state,
 		FromVersion:  "v1.4.0",
 		ToVersion:    "v1.5.0",
@@ -33,15 +33,15 @@ func fullUpdate(state daemon.UpdateState) daemon.UpdateStatus {
 }
 
 // serveUpdate starts a daemon whose /status carries update, or no update when update is nil.
-func serveUpdate(t *testing.T, update *daemon.UpdateStatus) *httptest.Server {
+func serveUpdate(t *testing.T, update *health.UpdateStatus) *httptest.Server {
 	t.Helper()
-	var opts []daemon.HealthOption
+	var opts []health.Option
 	if update != nil {
 		u := *update
-		opts = append(opts, daemon.WithUpdateReporter(func(context.Context) daemon.UpdateStatus { return u }))
+		opts = append(opts, health.WithUpdateReporter(func(context.Context) health.UpdateStatus { return u }))
 	}
-	h := daemon.NewHealth(opts...)
-	if err := h.Add("loop", func(context.Context) error { return nil }, daemon.Liveness, daemon.Readiness); err != nil {
+	h := health.New(opts...)
+	if err := h.Add("loop", func(context.Context) error { return nil }, health.Liveness, health.Readiness); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	srv, _ := serveHealth(t, h)
@@ -50,11 +50,11 @@ func serveUpdate(t *testing.T, update *daemon.UpdateStatus) *httptest.Server {
 
 // store is a fake fallback that returns status and counts its calls.
 type store struct {
-	status daemon.UpdateStatus
+	status health.UpdateStatus
 	calls  int
 }
 
-func (s *store) report(context.Context) daemon.UpdateStatus {
+func (s *store) report(context.Context) health.UpdateStatus {
 	s.calls++
 	return s.status
 }
@@ -104,9 +104,9 @@ func TestNewUpdateStatusPanicsOnNilResolver(t *testing.T) {
 }
 
 func TestUpdateStatusReadsTheDaemonFirst(t *testing.T) {
-	update := daemon.UpdateStatus{State: daemon.UpdateConfirmed, FromVersion: "v1.4.0", ToVersion: "v1.5.0"}
+	update := health.UpdateStatus{State: health.UpdateConfirmed, FromVersion: "v1.4.0", ToVersion: "v1.5.0"}
 	srv := serveUpdate(t, &update)
-	fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateIdle}}
+	fallback := &store{status: health.UpdateStatus{State: health.UpdateIdle}}
 
 	stdout, stderr, err := run(t, daemoncmd.NewUpdateStatus(at(srv.URL), fallback.report), true)
 	if err != nil {
@@ -128,7 +128,7 @@ func TestUpdateStatusReadsTheDaemonFirst(t *testing.T) {
 }
 
 func TestUpdateStatusJSONIsFlatWithSchemaFirst(t *testing.T) {
-	update := daemon.UpdateStatus{State: daemon.UpdatePending, ToVersion: "v1.5.0"}
+	update := health.UpdateStatus{State: health.UpdatePending, ToVersion: "v1.5.0"}
 	srv := serveUpdate(t, &update)
 	stdout, _, err := run(t, daemoncmd.NewUpdateStatus(at(srv.URL), nil), true)
 	if err != nil {
@@ -142,7 +142,7 @@ func TestUpdateStatusJSONIsFlatWithSchemaFirst(t *testing.T) {
 
 func TestUpdateStatusDaemonWithoutUpdateReadsTheStore(t *testing.T) {
 	srv := serveUpdate(t, nil)
-	fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateIdle, Channel: "stable"}}
+	fallback := &store{status: health.UpdateStatus{State: health.UpdateIdle, Channel: "stable"}}
 
 	stdout, stderr, err := run(t, daemoncmd.NewUpdateStatus(at(srv.URL), fallback.report), true)
 	if err != nil {
@@ -189,7 +189,7 @@ func TestUpdateStatusDaemonWithoutUpdateAndNoFallbackIsNone(t *testing.T) {
 // failingDaemons returns the ways a daemon fails to give an update, each as the command to run
 // with fallback, and what the daemon_error says.
 func failingDaemons(t *testing.T) map[string]struct {
-	cmd  func(fallback daemon.UpdateReporter) *spec.Command
+	cmd  func(fallback health.UpdateReporter) *spec.Command
 	want string
 } {
 	t.Helper()
@@ -206,29 +206,29 @@ func failingDaemons(t *testing.T) map[string]struct {
 	bad := serveBody(t, http.StatusOK, "ok\n")
 
 	return map[string]struct {
-		cmd  func(fallback daemon.UpdateReporter) *spec.Command
+		cmd  func(fallback health.UpdateReporter) *spec.Command
 		want string
 	}{
 		"connection refused": {
-			cmd:  func(f daemon.UpdateReporter) *spec.Command { return daemoncmd.NewUpdateStatus(at(refused), f) },
+			cmd:  func(f health.UpdateReporter) *spec.Command { return daemoncmd.NewUpdateStatus(at(refused), f) },
 			want: "reach the daemon",
 		},
 		"timeout": {
-			cmd: func(f daemon.UpdateReporter) *spec.Command {
+			cmd: func(f health.UpdateReporter) *spec.Command {
 				return daemoncmd.NewUpdateStatus(at(hang.URL), f, daemoncmd.WithTimeout(10*time.Millisecond))
 			},
 			want: "deadline exceeded",
 		},
 		"non-200": {
-			cmd:  func(f daemon.UpdateReporter) *spec.Command { return daemoncmd.NewUpdateStatus(at(unavailable.URL), f) },
+			cmd:  func(f health.UpdateReporter) *spec.Command { return daemoncmd.NewUpdateStatus(at(unavailable.URL), f) },
 			want: "503",
 		},
 		"bad body": {
-			cmd:  func(f daemon.UpdateReporter) *spec.Command { return daemoncmd.NewUpdateStatus(at(bad.URL), f) },
+			cmd:  func(f health.UpdateReporter) *spec.Command { return daemoncmd.NewUpdateStatus(at(bad.URL), f) },
 			want: "bad status response",
 		},
 		"resolve error": {
-			cmd: func(f daemon.UpdateReporter) *spec.Command {
+			cmd: func(f health.UpdateReporter) *spec.Command {
 				return daemoncmd.NewUpdateStatus(func(context.Context, *spec.Invocation) (string, error) {
 					return "", errors.New("no listen address configured")
 				}, f)
@@ -241,7 +241,7 @@ func failingDaemons(t *testing.T) map[string]struct {
 func TestUpdateStatusFailingDaemonReadsTheStore(t *testing.T) {
 	for name, tt := range failingDaemons(t) {
 		t.Run(name+"/json", func(t *testing.T) {
-			fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateConfirmed}}
+			fallback := &store{status: health.UpdateStatus{State: health.UpdateConfirmed}}
 			stdout, stderr, err := run(t, tt.cmd(fallback.report), true)
 			if err != nil {
 				t.Fatalf("Run: %v", err)
@@ -262,7 +262,7 @@ func TestUpdateStatusFailingDaemonReadsTheStore(t *testing.T) {
 			}
 		})
 		t.Run(name+"/text", func(t *testing.T) {
-			fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateConfirmed}}
+			fallback := &store{status: health.UpdateStatus{State: health.UpdateConfirmed}}
 			stdout, stderr, err := run(t, tt.cmd(fallback.report), false)
 			if err != nil {
 				t.Fatalf("Run: %v", err)
@@ -309,7 +309,7 @@ func TestUpdateStatusCancelledContextDoesNotReadTheStore(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	t.Cleanup(srv.Close)
-	fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateIdle}}
+	fallback := &store{status: health.UpdateStatus{State: health.UpdateIdle}}
 
 	var out, errOut strings.Builder
 	inv := spec.NewInvocation(&spec.Env{Stdout: &out, Stderr: &errOut}, nil, nil)
@@ -334,7 +334,7 @@ func TestUpdateStatusCancelledContextBeforeResolveDoesNotReadTheStore(t *testing
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	resolve := func(ctx context.Context, _ *spec.Invocation) (string, error) { return "", ctx.Err() }
-	fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateIdle}}
+	fallback := &store{status: health.UpdateStatus{State: health.UpdateIdle}}
 
 	inv := spec.NewInvocation(&spec.Env{Stdout: &strings.Builder{}, Stderr: &strings.Builder{}}, nil, nil)
 	err := daemoncmd.NewUpdateStatus(resolve, fallback.report).Run(ctx, inv)
@@ -347,10 +347,10 @@ func TestUpdateStatusCancelledContextBeforeResolveDoesNotReadTheStore(t *testing
 }
 
 func TestUpdateStatusFailedUpdateIsReportedAfterPrinting(t *testing.T) {
-	tests := map[string]daemon.UpdateStatus{
-		"rolled_back":   {State: daemon.UpdateRolledBack, Reason: "boot attempts exhausted"},
-		"unknown":       {State: daemon.UpdateUnknown},
-		"error on idle": {State: daemon.UpdateIdle, Error: "check for updates: connection refused"},
+	tests := map[string]health.UpdateStatus{
+		"rolled_back":   {State: health.UpdateRolledBack, Reason: "boot attempts exhausted"},
+		"unknown":       {State: health.UpdateUnknown},
+		"error on idle": {State: health.UpdateIdle, Error: "check for updates: connection refused"},
 	}
 	for name, update := range tests {
 		for _, asJSON := range []bool{false, true} {
@@ -381,7 +381,7 @@ func TestUpdateStatusFailedUpdateIsReportedAfterPrinting(t *testing.T) {
 
 func TestUpdateStatusFailedUpdateFromTheStoreIsReported(t *testing.T) {
 	srv := serveUpdate(t, nil)
-	fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateRolledBack}}
+	fallback := &store{status: health.UpdateStatus{State: health.UpdateRolledBack}}
 	stdout, _, err := run(t, daemoncmd.NewUpdateStatus(at(srv.URL), fallback.report), false)
 	assertReported(t, err)
 	if !strings.Contains(stdout, "rolled_back") {
@@ -390,9 +390,9 @@ func TestUpdateStatusFailedUpdateFromTheStoreIsReported(t *testing.T) {
 }
 
 func TestUpdateStatusHealthyUpdateReturnsNil(t *testing.T) {
-	for _, state := range []daemon.UpdateState{daemon.UpdateIdle, daemon.UpdatePending, daemon.UpdateConfirmed} {
+	for _, state := range []health.UpdateState{health.UpdateIdle, health.UpdatePending, health.UpdateConfirmed} {
 		for _, asJSON := range []bool{false, true} {
-			update := daemon.UpdateStatus{State: state}
+			update := health.UpdateStatus{State: state}
 			srv := serveUpdate(t, &update)
 			stdout, _, err := run(t, daemoncmd.NewUpdateStatus(at(srv.URL), nil), asJSON)
 			if err != nil {
@@ -406,7 +406,7 @@ func TestUpdateStatusHealthyUpdateReturnsNil(t *testing.T) {
 }
 
 func TestUpdateStatusTextShowsEverySetField(t *testing.T) {
-	update := fullUpdate(daemon.UpdatePending)
+	update := fullUpdate(health.UpdatePending)
 	srv := serveUpdate(t, &update)
 	stdout, _, err := run(t, daemoncmd.NewUpdateStatus(at(srv.URL), nil), false)
 	assertReported(t, err)
@@ -432,7 +432,7 @@ func TestUpdateStatusJSONKeys(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	base := closed.URL
 	closed.Close()
-	fallback := &store{status: fullUpdate(daemon.UpdateRolledBack)}
+	fallback := &store{status: fullUpdate(health.UpdateRolledBack)}
 
 	stdout, _, _ := run(t, daemoncmd.NewUpdateStatus(at(base), fallback.report), true)
 	got := decodeReport(t, stdout)
@@ -443,7 +443,7 @@ func TestUpdateStatusJSONKeys(t *testing.T) {
 }
 
 func TestUpdateStatusWriteErrorIsReturned(t *testing.T) {
-	update := daemon.UpdateStatus{State: daemon.UpdateConfirmed}
+	update := health.UpdateStatus{State: health.UpdateConfirmed}
 	srv := serveUpdate(t, &update)
 	for _, asJSON := range []bool{false, true} {
 		errWrite := errors.New("broken pipe")
@@ -464,7 +464,7 @@ func TestUpdateStatusNoneWriteErrorIsReturned(t *testing.T) {
 }
 
 func TestUpdateStatusUsesTheGivenClient(t *testing.T) {
-	update := daemon.UpdateStatus{State: daemon.UpdateConfirmed}
+	update := health.UpdateStatus{State: health.UpdateConfirmed}
 	srv := serveUpdate(t, &update)
 	var calls int
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -482,7 +482,7 @@ func TestUpdateStatusUsesTheGivenClient(t *testing.T) {
 
 func TestUpdateStatusQuietDropsTheNoteButKeepsTheReport(t *testing.T) {
 	for _, asJSON := range []bool{false, true} {
-		fallback := &store{status: daemon.UpdateStatus{State: daemon.UpdateConfirmed}}
+		fallback := &store{status: health.UpdateStatus{State: health.UpdateConfirmed}}
 		cmd := daemoncmd.NewUpdateStatus(func(context.Context, *spec.Invocation) (string, error) {
 			return "", errors.New("no listen address configured")
 		}, fallback.report)

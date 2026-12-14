@@ -63,7 +63,7 @@
 // A corrupt file is an error rather than idle, so that a pending update is never forgotten; an
 // operator clears it by deleting the file.
 //
-// Reporter reports the recorded update as a daemon.UpdateStatus for the daemon's health snapshot.
+// Reporter reports the recorded update as a health.UpdateStatus for the daemon's health snapshot.
 // It only reads the Store: a missing record is idle, and a record that cannot be read is unknown
 // with the cause in Error, never idle. The consumer supplies the release channel and watermark as
 // plain strings, so the package knows nothing of where releases come from.

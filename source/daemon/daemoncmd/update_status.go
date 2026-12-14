@@ -13,18 +13,18 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/table"
 	"go.vipengele.org/commons/envelope"
-	"go.vipengele.org/daemon"
+	"go.vipengele.org/httpserver/health"
 )
 
 // updateStatusSchema is the version of the JSON shape update-status writes: source, the keys of
-// [daemon.UpdateStatus] and daemon_error. It is versioned apart from the health envelope's schema.
+// [health.UpdateStatus] and daemon_error. It is versioned apart from the health envelope's schema.
 const updateStatusSchema = 1
 
 // The sources update-status reads the update status from, as its "source" key names them.
 const (
 	// sourceDaemon is the "update" object of the running daemon's /status.
 	sourceDaemon = "daemon"
-	// sourceStore is the fallback [daemon.UpdateReporter], which reads the state the self-update
+	// sourceStore is the fallback [health.UpdateReporter], which reads the state the self-update
 	// keeps on disk.
 	sourceStore = "store"
 	// sourceNone is a reachable daemon that reports no update, with no fallback to ask.
@@ -47,7 +47,7 @@ var ErrUpdateNotOK = errors.New("self-update is not ok")
 //
 // The command prints a table of field and value or, when [spec.Output.Format] is
 // [spec.FormatJSON], one object with [envelope.Write] at schema 1: source, which is daemon, store
-// or none, the keys of [daemon.UpdateStatus], and daemon_error, why the daemon was not used, when
+// or none, the keys of [health.UpdateStatus], and daemon_error, why the daemon was not used, when
 // a failure of the daemon made the command ask fallback. Such a failure is also noted on Stderr as
 // a warning, which --quiet drops.
 //
@@ -56,7 +56,7 @@ var ErrUpdateNotOK = errors.New("self-update is not ok")
 // carries an error, is printed all the same, and the command returns [ErrUpdateNotOK] wrapped in
 // [spec.Reported]. A daemon that fails with no fallback to ask is an ordinary error, and the
 // command prints nothing.
-func NewUpdateStatus(resolve Resolver, fallback daemon.UpdateReporter, opts ...StatusOption) *spec.Command {
+func NewUpdateStatus(resolve Resolver, fallback health.UpdateReporter, opts ...StatusOption) *spec.Command {
 	if resolve == nil {
 		panic("daemoncmd: NewUpdateStatus: resolve is nil")
 	}
@@ -104,7 +104,7 @@ func NewUpdateStatus(resolve Resolver, fallback daemon.UpdateReporter, opts ...S
 // none. It returns an error when the context is done, or when the daemon fails and fallback is
 // nil.
 func readUpdate(ctx context.Context, inv *spec.Invocation, s statusSettings, resolve Resolver,
-	fallback daemon.UpdateReporter,
+	fallback health.UpdateReporter,
 ) (updateReport, error) {
 	update, daemonErr := askDaemon(ctx, inv, s, resolve)
 	if daemonErr != nil {
@@ -131,7 +131,7 @@ func readUpdate(ctx context.Context, inv *spec.Invocation, s statusSettings, res
 
 // askDaemon returns the update of the daemon's snapshot: nil with a nil error for a daemon that
 // reports none, and an error when the daemon cannot be resolved, reached or read.
-func askDaemon(ctx context.Context, inv *spec.Invocation, s statusSettings, resolve Resolver) (*daemon.UpdateStatus, error) {
+func askDaemon(ctx context.Context, inv *spec.Invocation, s statusSettings, resolve Resolver) (*health.UpdateStatus, error) {
 	base, err := resolve(ctx, inv)
 	if err != nil {
 		return nil, fmt.Errorf("resolve the daemon's URL: %w", err)
@@ -144,9 +144,9 @@ func askDaemon(ctx context.Context, inv *spec.Invocation, s statusSettings, reso
 }
 
 // updateOK reports whether u is idle, pending or confirmed, without an error.
-func updateOK(u daemon.UpdateStatus) bool {
+func updateOK(u health.UpdateStatus) bool {
 	switch u.State {
-	case daemon.UpdateIdle, daemon.UpdatePending, daemon.UpdateConfirmed:
+	case health.UpdateIdle, health.UpdatePending, health.UpdateConfirmed:
 		return u.Error == ""
 	default:
 		return false
@@ -157,12 +157,12 @@ func updateOK(u daemon.UpdateStatus) bool {
 // sourceNone, and, when a failure of the daemon made it read the store, that failure.
 type updateReport struct {
 	Source      string
-	Update      *daemon.UpdateStatus
+	Update      *health.UpdateStatus
 	DaemonError string
 }
 
 // MarshalJSON encodes r as one flat object: source, then the keys of Update as
-// [daemon.UpdateStatus.MarshalJSON] writes them, none when Update is nil, then daemon_error,
+// [health.UpdateStatus.MarshalJSON] writes them, none when Update is nil, then daemon_error,
 // omitted when empty.
 func (r updateReport) MarshalJSON() ([]byte, error) {
 	data, err := json.Marshal(nestedReport(r))
@@ -173,7 +173,7 @@ func (r updateReport) MarshalJSON() ([]byte, error) {
 // own, which liftUpdate flattens into the report.
 type nestedReport struct {
 	Source      string               `json:"source"`
-	Update      *daemon.UpdateStatus `json:"update,omitempty"`
+	Update      *health.UpdateStatus `json:"update,omitempty"`
 	DaemonError string               `json:"daemon_error,omitempty"`
 }
 
