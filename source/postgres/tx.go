@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // rollbackTimeout bounds a rollback. The rollback runs on a context detached from the caller's,
@@ -49,7 +50,7 @@ func InTx(ctx context.Context, b beginner, opts pgx.TxOptions, fn func(ctx conte
 
 		if err := rollback(ctx, tx); err != nil {
 			slog.Default().LogAttrs(ctx, slog.LevelError, "postgres: rollback after panic failed",
-				slog.String("error", err.Error()),
+				rollbackFailureAttr(err),
 			)
 		}
 	}()
@@ -70,6 +71,26 @@ func InTx(ctx context.Context, b beginner, opts pgx.TxOptions, fn func(ctx conte
 	}
 
 	return nil
+}
+
+// rollbackFailureAttr classifies a failed rollback without its text. A server error's message can
+// carry diagnostics a log reader should not see, so the log names the SQLSTATE of a
+// *pgconn.PgError, and otherwise the Go type of the innermost error in the chain.
+func rollbackFailureAttr(err error) slog.Attr {
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) {
+		return slog.String("sqlstate", pgErr.Code)
+	}
+
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			break
+		}
+
+		err = next
+	}
+
+	return slog.String("error_type", fmt.Sprintf("%T", err))
 }
 
 // rollback rolls tx back on ctx detached from its cancellation and bounded by rollbackTimeout.

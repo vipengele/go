@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // fakeTx records how a transaction ends. Its embedded pgx.Tx is nil, so any method it does not
@@ -166,31 +167,60 @@ func TestInTxRollsBackAndReraisesAPanic(t *testing.T) {
 }
 
 // TestInTxLogsAFailedRollbackAndReraisesThePanic replaces the default slog logger, so it does
-// not run in parallel.
+// not run in parallel. The log carries the SQLSTATE or the error type and never the error text,
+// which can hold server diagnostics.
 func TestInTxLogsAFailedRollbackAndReraisesThePanic(t *testing.T) {
-	var buf bytes.Buffer
+	const secret = "s3cr3t-diagnostic-detail"
 
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	tests := []struct {
+		name        string
+		rollbackErr error
+		want        string
+	}{
+		{
+			name:        "server error logs its SQLSTATE",
+			rollbackErr: &pgconn.PgError{Code: "40001", Message: secret},
+			want:        "sqlstate=40001",
+		},
+		{
+			name:        "plain error logs its type",
+			rollbackErr: errors.New(secret),
+			want:        "error_type=*errors.errorString",
+		},
+	}
 
-	tx := &fakeTx{rollbackErr: errors.New("rollback failed")}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
 
-	got := mustPanic(t, func() {
-		_ = InTx(t.Context(), &fakeBeginner{tx: tx}, pgx.TxOptions{}, func(context.Context, pgx.Tx) error {
-			panic("boom")
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			tx := &fakeTx{rollbackErr: tt.rollbackErr}
+
+			got := mustPanic(t, func() {
+				_ = InTx(t.Context(), &fakeBeginner{tx: tx}, pgx.TxOptions{}, func(context.Context, pgx.Tx) error {
+					panic("boom")
+				})
+			})
+			if got != "boom" {
+				t.Fatalf("panic value %v, want boom", got)
+			}
+
+			if tx.rollbacks != 1 {
+				t.Fatalf("rollbacks %d, want 1", tx.rollbacks)
+			}
+
+			out := buf.String()
+			if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, tt.want) {
+				t.Fatalf("log %q does not carry %q at ERROR", out, tt.want)
+			}
+
+			if strings.Contains(out, secret) {
+				t.Fatalf("log %q carries the error text", out)
+			}
 		})
-	})
-	if got != "boom" {
-		t.Fatalf("panic value %v, want boom", got)
-	}
-
-	if tx.rollbacks != 1 {
-		t.Fatalf("rollbacks %d, want 1", tx.rollbacks)
-	}
-
-	if out := buf.String(); !strings.Contains(out, "rollback failed") || !strings.Contains(out, "level=ERROR") {
-		t.Fatalf("log %q does not carry the rollback error at ERROR", out)
 	}
 }
 
