@@ -67,9 +67,12 @@ func Attempts(a *Attributes) (int, bool) {
 }
 
 // BaseURL returns the base URL of the Client that sent the request a, and false when the Client
-// has none or a is nil. The URL is a copy; changing it leaves the Client's unchanged.
+// has none or a is nil, also when a was used before by a Client that has one. The URL is a copy;
+// changing it leaves the Client's unchanged.
 func BaseURL(a *Attributes) (*url.URL, bool) {
-	return baseURLKey().Get(a)
+	u, ok := baseURLKey().Get(a)
+
+	return u, ok && u != nil
 }
 
 // CircuitState returns the state of the circuit a circuit-breaking Filter consulted for the

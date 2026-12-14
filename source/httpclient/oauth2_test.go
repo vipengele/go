@@ -579,6 +579,47 @@ func TestOAuth2SharedByTwoClientsSendsNoTokenFromTheSecond(t *testing.T) {
 	}
 }
 
+func TestOAuth2DoesNotBindToTheBaseURLOfAnotherClientOnASharedContext(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+
+	f, err := OAuth2(src, WithOAuth2Clock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wire := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+
+	withBase, err := New(WithBaseURL(authOrigin), WithEngine(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	withoutBase, err := New(WithEngine(wire), WithFilter(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := WithAttributes(context.Background())
+
+	if err := withBase.Get("/a").Do(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	err = withoutBase.Get(authOrigin + "/b").Do(ctx)
+
+	var cfgErr *ConfigError
+	if !errors.As(err, &cfgErr) || cfgErr.Field != "BoundOrigin" {
+		t.Fatalf("Do = %v, want a *ConfigError for BoundOrigin", err)
+	}
+
+	if src.count() != 0 {
+		t.Fatalf("token calls = %d, want 0", src.count())
+	}
+}
+
 func TestOAuth2ReplacesTheAuthorizationHeaderOnAClone(t *testing.T) {
 	t.Parallel()
 

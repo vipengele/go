@@ -592,6 +592,53 @@ func TestRequestCarriesTheBaseURL(t *testing.T) {
 	}
 }
 
+func TestRequestCarriesNoBaseURLOfAnotherClientOnASharedContext(t *testing.T) {
+	t.Parallel()
+
+	var (
+		got   *url.URL
+		found bool
+	)
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		got, found = BaseURL(AttributesFrom(req.Context()))
+
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+
+	withBase, err := New(WithBaseURL("https://api.example.com"), WithEngine(engine))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	withoutBase, err := New(WithEngine(engine))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx := WithAttributes(context.Background())
+
+	if err := withBase.Get("/x").Do(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if !found {
+		t.Fatal("the Client with a base URL carried none")
+	}
+
+	if err := withoutBase.Get("http://x.example/y").Do(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if found || got != nil {
+		t.Errorf("BaseURL = %v, %v; want nil, false", got, found)
+	}
+
+	if got, found := BaseURL(AttributesFrom(ctx)); found || got != nil {
+		t.Errorf("BaseURL of the shared context = %v, %v; want nil, false", got, found)
+	}
+}
+
 func TestSendPassesFilterError(t *testing.T) {
 	t.Parallel()
 

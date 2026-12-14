@@ -228,7 +228,9 @@ func hostRefused() error {
 // The request's context is WithAttributes(ctx): when ctx already carries Attributes, the Attr
 // functions write into those, and a caller reads them back from ctx. Its headers are the Client's
 // default headers, then the body's Content-Type, then the Request's own headers, each replacing
-// the one before under the same name. A Host header among them is refused with a *ConfigError
+// the one before under the same name. Every request records its own Client's base URL under
+// BaseURL, a nil one when the Client has none, before the Attr functions run, so Attributes shared
+// across Clients never carry another Client's base URL into this request. A Host header among them is refused with a *ConfigError
 // for "Header": a Host other than the URL's authority could carry the request, and its
 // credentials, to another origin through a forward proxy, which addresses it by Host.
 //
@@ -293,10 +295,14 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 	}
 
 	attrs := AttributesFrom(ctx)
+
+	var base *url.URL
 	if r.client.baseURL != nil {
-		base := *r.client.baseURL
-		baseURLKey().Set(attrs, &base)
+		b := *r.client.baseURL
+		base = &b
 	}
+
+	baseURLKey().Set(attrs, base)
 
 	for _, fn := range r.attrs {
 		fn(attrs)
