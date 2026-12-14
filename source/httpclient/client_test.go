@@ -226,3 +226,27 @@ func TestResponseCaps(t *testing.T) {
 		})
 	}
 }
+
+func TestOptionErrorFailsNewAndWith(t *testing.T) {
+	t.Parallel()
+
+	boom := errors.New("boom")
+	failing := func(c *config) { c.errs = append(c.errs, boom, errors.New("second")) }
+
+	if c, err := New(failing, WithEngine(okEngine())); c != nil || !errors.Is(err, boom) {
+		t.Errorf("New = %v, %v; want nil, boom", c, err)
+	}
+
+	base, err := New(WithEngine(okEngine()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if c, err := base.With(failing); c != nil || !errors.Is(err, boom) {
+		t.Errorf("With = %v, %v; want nil, boom", c, err)
+	}
+
+	if _, err := base.With(); err != nil {
+		t.Errorf("With after a failed With = %v; want nil", err)
+	}
+}

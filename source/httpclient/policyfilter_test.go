@@ -1,0 +1,144 @@
+package httpclient
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"go.vipengele.org/resilience"
+)
+
+func TestFailedStatus(t *testing.T) {
+	t.Parallel()
+
+	for code, want := range map[int]bool{
+		500: true, 503: true, 599: true, 408: true, 429: true,
+		200: false, 301: false, 400: false, 404: false, 600: false,
+	} {
+		if got := failedStatus(code); got != want {
+			t.Errorf("failedStatus(%d) = %t; want %t", code, got, want)
+		}
+	}
+}
+
+func TestPolicyAccessors(t *testing.T) {
+	t.Parallel()
+
+	if _, ok := Attempts(nil); ok {
+		t.Error("Attempts(nil) reported a value")
+	}
+
+	if _, ok := CircuitState(nil); ok {
+		t.Error("CircuitState(nil) reported a value")
+	}
+
+	if idempotent(nil) {
+		t.Error("idempotent(nil) = true")
+	}
+
+	setAttempts(nil, 1)
+	setCircuitState(nil, resilience.StateOpen)
+
+	a := &Attributes{}
+	setAttempts(a, 3)
+	setCircuitState(a, resilience.StateOpen)
+	Idempotent().Set(a, true)
+
+	if n, ok := Attempts(a); !ok || n != 3 {
+		t.Errorf("Attempts = %d, %t; want 3, true", n, ok)
+	}
+
+	if s, ok := CircuitState(a); !ok || s != resilience.StateOpen {
+		t.Errorf("CircuitState = %q, %t; want open, true", s, ok)
+	}
+
+	if !idempotent(a) {
+		t.Error("idempotent = false after Set")
+	}
+}
+
+type closeErrBody struct {
+	io.Reader
+	err   error
+	calls int
+}
+
+func (b *closeErrBody) Close() error {
+	b.calls++
+
+	return b.err
+}
+
+func TestOnCloseRunsOnce(t *testing.T) {
+	t.Parallel()
+
+	boom := errors.New("close")
+	body := &closeErrBody{Reader: strings.NewReader("x"), err: boom}
+	ran := 0
+	wrapped := onClose(body, func() { ran++ })
+
+	if err := wrapped.Close(); !errors.Is(err, boom) {
+		t.Errorf("Close = %v; want the body's error", err)
+	}
+
+	if ran != 1 || body.calls != 1 {
+		t.Errorf("after first Close: ran %d, closed %d; want 1, 1", ran, body.calls)
+	}
+
+	_ = wrapped.Close()
+
+	if ran != 1 {
+		t.Errorf("fn ran %d times; want 1", ran)
+	}
+}
+
+func TestAttemptRequest(t *testing.T) {
+	t.Parallel()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://example.test/", strings.NewReader("payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := attemptRequest(req, 1)
+	if err != nil || first.Body != req.Body || Attempt(first.Context()) != 1 {
+		t.Errorf("first attempt: err %v, body kept %t, attempt %d", err, first.Body == req.Body, Attempt(first.Context()))
+	}
+
+	second, err := attemptRequest(req, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, _ := io.ReadAll(second.Body)
+	if string(got) != "payload" || second.Body == req.Body || Attempt(second.Context()) != 2 {
+		t.Errorf("second attempt: body %q, attempt %d", got, Attempt(second.Context()))
+	}
+
+	if Attempt(req.Context()) != 1 || req.Context() == second.Context() {
+		t.Error("the original request changed")
+	}
+
+	boom := errors.New("getbody")
+	req.GetBody = func() (io.ReadCloser, error) { return nil, boom }
+
+	if _, err := attemptRequest(req, 2); !errors.Is(err, boom) {
+		t.Errorf("err = %v; want GetBody's error", err)
+	}
+}
+
+func TestDiscard(t *testing.T) {
+	t.Parallel()
+
+	discard(nil)
+	discard(&http.Response{})
+
+	body := &closeErrBody{Reader: strings.NewReader(strings.Repeat("x", 10<<10))}
+	discard(&http.Response{Body: body})
+
+	if body.calls != 1 {
+		t.Errorf("closed %d times; want 1", body.calls)
+	}
+}
