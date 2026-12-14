@@ -535,48 +535,49 @@ func TestDisabledCacheRefusesItsQueryExecMode(t *testing.T) {
 		cfg   Config
 		role  Role
 		field string
+		param string
 	}{
 		"pooled default with no description cache": {
-			Config{Pooled: pooledURL + "&description_cache_capacity=0"}, Pooled, "PooledPool.QueryExecMode",
+			Config{Pooled: pooledURL + "&description_cache_capacity=0"}, Pooled, "PooledPool.QueryExecMode", "description_cache_capacity",
 		},
 		"pooled describe with no description cache": {
 			Config{
 				Pooled:     pooledURL + "&description_cache_capacity=0",
 				PooledPool: PoolConfig{QueryExecMode: pgx.QueryExecModeCacheDescribe},
-			}, Pooled, "PooledPool.QueryExecMode",
+			}, Pooled, "PooledPool.QueryExecMode", "description_cache_capacity",
 		},
 		"pooled statement with no statement cache": {
 			Config{
 				Pooled:     pooledURL + "&statement_cache_capacity=0",
 				PooledPool: PoolConfig{QueryExecMode: pgx.QueryExecModeCacheStatement},
-			}, Pooled, "PooledPool.QueryExecMode",
+			}, Pooled, "PooledPool.QueryExecMode", "statement_cache_capacity",
 		},
 		"direct default with no statement cache": {
-			Config{Direct: directURL + "&statement_cache_capacity=0"}, Direct, "DirectPool.QueryExecMode",
+			Config{Direct: directURL + "&statement_cache_capacity=0"}, Direct, "DirectPool.QueryExecMode", "statement_cache_capacity",
 		},
 		"pooled default with a negative description cache": {
-			Config{Pooled: pooledURL + "&description_cache_capacity=-1"}, Pooled, "PooledPool.QueryExecMode",
+			Config{Pooled: pooledURL + "&description_cache_capacity=-1"}, Pooled, "PooledPool.QueryExecMode", "description_cache_capacity",
 		},
 		"direct default with a negative statement cache": {
-			Config{Direct: directURL + "&statement_cache_capacity=-1"}, Direct, "DirectPool.QueryExecMode",
+			Config{Direct: directURL + "&statement_cache_capacity=-1"}, Direct, "DirectPool.QueryExecMode", "statement_cache_capacity",
 		},
 		"pooled description cache above the limit": {
-			Config{Pooled: pooledURL + "&description_cache_capacity=65537"}, Pooled, "Pooled",
+			Config{Pooled: pooledURL + "&description_cache_capacity=65537"}, Pooled, "Pooled", "description_cache_capacity",
 		},
 		"pooled statement cache above the limit": {
-			Config{Pooled: pooledURL + "&statement_cache_capacity=65537"}, Pooled, "Pooled",
+			Config{Pooled: pooledURL + "&statement_cache_capacity=65537"}, Pooled, "Pooled", "statement_cache_capacity",
 		},
 		"pooled role served by the direct URL with a cache above the limit": {
-			Config{Direct: directURL + "&statement_cache_capacity=65537"}, Pooled, "Direct",
+			Config{Direct: directURL + "&statement_cache_capacity=65537"}, Pooled, "Direct", "statement_cache_capacity",
 		},
 		"direct description cache above the limit": {
-			Config{Direct: directURL + "&description_cache_capacity=65537"}, Direct, "Direct",
+			Config{Direct: directURL + "&description_cache_capacity=65537"}, Direct, "Direct", "description_cache_capacity",
 		},
 		"direct exec with a statement cache above the limit": {
 			Config{
 				Direct:     directURL + "&statement_cache_capacity=65537",
 				DirectPool: PoolConfig{QueryExecMode: pgx.QueryExecModeExec},
-			}, Direct, "Direct",
+			}, Direct, "Direct", "statement_cache_capacity",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -584,10 +585,27 @@ func TestDisabledCacheRefusesItsQueryExecMode(t *testing.T) {
 
 			_, err := tc.cfg.poolConfig(tc.role)
 			assertConfigError(t, err, tc.role, tc.field, pooledURL, directURL, "pooledsecret", "directsecret", "example")
+			assertReasonNames(t, err, tc.param)
 
 			_, err = tc.cfg.ConnConfig(tc.role)
 			assertConfigError(t, err, tc.role, tc.field, pooledURL, directURL, "pooledsecret", "directsecret", "example")
+			assertReasonNames(t, err, tc.param)
 		})
+	}
+}
+
+// assertReasonNames fails unless err is a *ConfigError whose Reason names the URL parameter param,
+// the only part of the refusal that tells a description cache from a statement cache.
+func assertReasonNames(t *testing.T, err error, param string) {
+	t.Helper()
+
+	var ce *ConfigError
+	if !errors.As(err, &ce) {
+		t.Fatalf("error = %v, want a *ConfigError", err)
+	}
+
+	if !strings.Contains(ce.Reason, param) {
+		t.Fatalf("Reason = %q, want it to name %s", ce.Reason, param)
 	}
 }
 
@@ -626,12 +644,8 @@ func TestDisabledCacheOfAnotherModeIsAccepted(t *testing.T) {
 	}
 }
 
-// deadlineTolerance is how far a lookup's context deadline may sit from the bound it is expected
-// to carry, measured from just before the lookup is called.
-const deadlineTolerance = 20 * time.Millisecond
-
-// A lookupCall is one call of a recording lookup: the host it was asked for, when it started and
-// the deadline of its context.
+// A lookupCall is one call of a recording lookup: the host it was asked for, the deadline of its
+// context and start, the time read once that deadline is read, so after the context was created.
 type lookupCall struct {
 	host     string
 	start    time.Time
@@ -644,7 +658,8 @@ type lookupCall struct {
 func recordingLookup(calls chan<- lookupCall, block bool) func(context.Context, string) ([]string, error) {
 	return func(ctx context.Context, host string) ([]string, error) {
 		deadline, bounded := ctx.Deadline()
-		calls <- lookupCall{host: host, start: time.Now(), deadline: deadline, bounded: bounded}
+		start := time.Now()
+		calls <- lookupCall{host: host, start: start, deadline: deadline, bounded: bounded}
 
 		if !block {
 			return nil, nil
@@ -656,9 +671,11 @@ func recordingLookup(calls chan<- lookupCall, block bool) func(context.Context, 
 	}
 }
 
-// assertDeadline fails unless call is a lookup of host whose context deadline is want after start,
-// within deadlineTolerance.
-func assertDeadline(t *testing.T, call lookupCall, host string, start time.Time, want time.Duration) {
+// assertDeadline fails unless call is a lookup of host whose context deadline is want after a time
+// between before, read before the lookup was called, and call.start, read after its context was
+// created. A context created with a timeout of want in that window has a deadline in
+// [before+want, call.start+want], on the monotonic clock, so the bound needs no tolerance.
+func assertDeadline(t *testing.T, call lookupCall, host string, before time.Time, want time.Duration) {
 	t.Helper()
 
 	if call.host != host {
@@ -669,8 +686,9 @@ func assertDeadline(t *testing.T, call lookupCall, host string, start time.Time,
 		t.Fatalf("the lookup of %q has no deadline, want %v", host, want)
 	}
 
-	if got := call.deadline.Sub(start); got < want-deadlineTolerance || got > want+deadlineTolerance {
-		t.Fatalf("the lookup of %q has a deadline %v after its start, want %v", host, got, want)
+	if lo, hi := before.Add(want), call.start.Add(want); call.deadline.Before(lo) || call.deadline.After(hi) {
+		t.Fatalf("the lookup of %q has a deadline %v after the call and %v after its start, want %v",
+			host, call.deadline.Sub(before), call.deadline.Sub(call.start), want)
 	}
 }
 
@@ -686,7 +704,7 @@ func lookupBoundedBy(t *testing.T, cc *pgx.ConnConfig, calls <-chan lookupCall, 
 	ctx, cancel := context.WithTimeout(context.Background(), lookupGuard)
 	defer cancel()
 
-	start := time.Now()
+	before := time.Now()
 
 	_, err := cc.LookupFunc(ctx, host)
 	if !errors.Is(err, context.DeadlineExceeded) {
@@ -695,7 +713,7 @@ func lookupBoundedBy(t *testing.T, cc *pgx.ConnConfig, calls <-chan lookupCall, 
 
 	select {
 	case call := <-calls:
-		assertDeadline(t, call, host, start, want)
+		assertDeadline(t, call, host, before, want)
 	default:
 		t.Fatalf("the original lookup did not run")
 	}
@@ -763,7 +781,9 @@ func TestConnectTimeoutOverridesTheURLForTheLookup(t *testing.T) {
 func TestLookupWithoutAConnectTimeoutIsBoundedByPgxDefault(t *testing.T) {
 	t.Parallel()
 
-	cc, err := pgx.ParseConfig(directURL)
+	// connect_timeout=0 in the URL is no timeout, and overrides any PGCONNECT_TIMEOUT the test
+	// process inherits, which pgx reads as the URL's connect_timeout when the URL sets none.
+	cc, err := pgx.ParseConfig(directURL + "&connect_timeout=0")
 	if err != nil {
 		t.Fatalf("ParseConfig = %v", err)
 	}
@@ -777,18 +797,20 @@ func TestLookupWithoutAConnectTimeoutIsBoundedByPgxDefault(t *testing.T) {
 
 	PoolConfig{}.applyConn(Direct, cc, noDialer(t))
 
-	start := time.Now()
+	before := time.Now()
 
 	if _, err := cc.LookupFunc(context.Background(), "db.example"); err != nil {
 		t.Fatalf("LookupFunc error = %v", err)
 	}
 
-	assertDeadline(t, <-calls, "db.example", start, defaultConnectTimeout)
+	assertDeadline(t, <-calls, "db.example", before, defaultConnectTimeout)
 }
 
 // TestEachHostLookupIsBoundedFromItsOwnStart resolves a two-host URL the way pgx connects: every
 // host is resolved, one after another, before the first dial, so a stalled lookup of the backup
-// delays the dial of a primary that resolved at once by the connect timeout.
+// delays the dial of the primary by the connect timeout. The primary's lookup takes half the
+// timeout, so a bound shared across the lookups leaves the backup's lookup only the other half
+// and fails.
 func TestEachHostLookupIsBoundedFromItsOwnStart(t *testing.T) {
 	t.Parallel()
 
@@ -800,11 +822,14 @@ func TestEachHostLookupIsBoundedFromItsOwnStart(t *testing.T) {
 	}
 
 	calls := make(chan lookupCall, 2)
+	primaryDone := make(chan time.Time, 1)
 	instant := recordingLookup(calls, false)
 	blocking := recordingLookup(calls, true)
 	cc.LookupFunc = func(ctx context.Context, host string) ([]string, error) {
 		if host == "primary.example" {
 			_, _ = instant(ctx, host)
+			time.Sleep(timeout / 2)
+			primaryDone <- time.Now()
 
 			return []string{"127.0.0.1"}, nil
 		}
@@ -825,13 +850,19 @@ func TestEachHostLookupIsBoundedFromItsOwnStart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	before := time.Now()
+
 	if _, err := pgconn.ConnectConfig(ctx, &cc.Config); !errors.Is(err, refused) {
 		t.Fatalf("ConnectConfig error = %v, want the refused dial", err)
 	}
 
 	primary, backup := <-calls, <-calls
-	assertDeadline(t, primary, "primary.example", primary.start, timeout)
-	assertDeadline(t, backup, "backup.example", backup.start, timeout)
+	assertDeadline(t, primary, "primary.example", before, timeout)
+	assertDeadline(t, backup, "backup.example", <-primaryDone, timeout)
+
+	if gap := backup.deadline.Sub(primary.deadline); gap < timeout/2 {
+		t.Fatalf("the backup's lookup expires %v after the primary's, want at least %v", gap, timeout/2)
+	}
 
 	if dial := <-dialled; dial.Before(backup.deadline) {
 		t.Fatalf("the primary was dialled %v before the backup's lookup expired", backup.deadline.Sub(dial))
