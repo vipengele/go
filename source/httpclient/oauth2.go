@@ -2,7 +2,6 @@ package httpclient
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -524,9 +523,10 @@ func (a *oauth2Auth) join(ctx context.Context, generation uint64) *tokenRefresh 
 }
 
 // refresh obtains a token from the source and saves it, under ctx bounded by the refresh timeout,
-// and completes flight with the outcome. When the timeout elapses first, the timer completes flight
-// with a *TokenEndpointError of the timeout's cause, so a source or Save that ignores its context
-// never holds the waiting requests, and the outcome refresh later reaches is dropped. The source and
+// and completes flight with the outcome. When the timeout elapses first, the timer ends ctx and
+// completes flight with a *TokenEndpointError of the timeout's cause, both under a.mu, so a source or
+// Save that ignores its context never holds the waiting requests, and the outcome refresh later
+// reaches, whatever the source returned, is dropped. The source and
 // the store are called only while refresh holds the worker slot, which a refresh the timeout ended
 // keeps until they return: a refresh that cannot take the slot before its own timeout calls neither.
 // A refresh that starts once the holder has held the slot oauth2AbandonAfter refresh timeouts
@@ -542,13 +542,14 @@ func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 	rctx, cancel := context.WithCancelCause(ctx)
 	timeout := a.cfg.timeout
 	stop := a.cfg.clock.AfterFunc(timeout, func() {
-		cause := fmt.Errorf("httpclient: token refresh exceeded its timeout of %v: %w", timeout, context.DeadlineExceeded)
-		cancel(cause)
-
 		a.mu.Lock()
 		defer a.mu.Unlock()
 
+		// rctx ends under a.mu as flight completes, so once rctx has ended refresh finds flight
+		// completed and drops its own outcome.
 		if a.flight == flight {
+			cause := fmt.Errorf("httpclient: token refresh exceeded its timeout of %v: %w", timeout, context.DeadlineExceeded)
+			cancel(cause)
 			a.completeLocked(flight, Token{}, &TokenEndpointError{Err: cause})
 		}
 	})
@@ -570,17 +571,11 @@ func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 			took := a.cfg.clock.Now()
 			a.hold(w, took)
 			tok, err = a.obtain(rctx, flight, w)
-		} else {
-			err = context.Cause(rctx)
 		}
 
 		a.release(w)
 	case <-rctx.Done():
-		err = context.Cause(rctx)
-	}
-
-	if err != nil && rctx.Err() != nil {
-		err = causedByTimeout(err, context.Cause(rctx))
+		// The timer has completed flight.
 	}
 
 	obtained := a.cfg.clock.Now()
@@ -679,38 +674,6 @@ func (a *oauth2Auth) completeLocked(flight *tokenRefresh, tok Token, err error) 
 	close(flight.done)
 }
 
-// causedByTimeout returns err as a failure caused by cause, the end of the refresh's context. An
-// error that already matches cause, a *TokenRefusedError and a *TokenEndpointError with a status
-// are returned as they are; a *TokenEndpointError without a status, a transport failure whose
-// cause may be a cancellation the timeout set off, is copied with cause as its Err; any other
-// error becomes a *TokenEndpointError of cause.
-func causedByTimeout(err, cause error) error {
-	if errors.Is(err, cause) {
-		return err
-	}
-
-	var (
-		refused  *TokenRefusedError
-		endpoint *TokenEndpointError
-	)
-
-	switch {
-	case errors.As(err, &refused):
-		return err
-	case errors.As(err, &endpoint):
-		if endpoint.StatusCode != 0 {
-			return err
-		}
-
-		c := *endpoint
-		c.Err = cause
-
-		return &c
-	default:
-		return &TokenEndpointError{Err: cause}
-	}
-}
-
 // refreshAt returns when t is due for replacement.
 func (a *oauth2Auth) refreshAt(t Token) time.Time {
 	a.mu.Lock()
@@ -728,8 +691,13 @@ func (a *oauth2Auth) refreshAtLocked(t Token) time.Time {
 	}
 
 	if a.hasLast && a.last.AccessToken == t.AccessToken && a.last.Expiry.Equal(t.Expiry) {
-		if lifetime := t.Expiry.Sub(a.obtained); lifetime <= a.cfg.margin || lifetime-a.cfg.margin <= a.cfg.margin {
-			return a.obtained.Add(lifetime / 2)
+		// Half the lifetime is the later of the two once the lifetime is at most twice the margin.
+		// The margin is taken from a time, never from the lifetime, which it could overflow.
+		lifetime := t.Expiry.Sub(a.obtained)
+		half := a.obtained.Add(lifetime / 2)
+
+		if !a.obtained.Add(lifetime).Add(-a.cfg.margin).After(half) {
+			return half
 		}
 	}
 

@@ -1006,6 +1006,29 @@ func TestOAuth2RefreshesWhenTheStoreIsEmptiedAfterARefresh(t *testing.T) {
 	assertSent(t, wire, "Bearer tok-1", "Bearer tok-2")
 }
 
+// forgettingStore is a TokenStore that keeps nothing: every Load finds it empty.
+type forgettingStore struct{}
+
+func (forgettingStore) Load(context.Context) (Token, bool, error) { return Token{}, false, nil }
+
+func (forgettingStore) Save(context.Context, Token) error { return nil }
+
+func TestOAuth2SendsTheRefreshedTokenWhenTheStoreDoesNotKeepIt(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk, errs: []error{nil, errors.New("a second token call")}}
+	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(forgettingStore{})}, httpclienttest.Respond(200, ""))
+
+	roundTripStatus(t, tr, authOrigin+"/a")
+
+	if src.count() != 1 {
+		t.Fatalf("token calls = %d, want 1", src.count())
+	}
+
+	assertSent(t, wire, "Bearer tok-1")
+}
+
 func TestOAuth2MaximalMarginDoesNotRefreshEveryRequest(t *testing.T) {
 	t.Parallel()
 
@@ -2265,20 +2288,34 @@ func TestOAuth2RereadsTheStoreWhenARefreshEndsBeforeItsLoad(t *testing.T) {
 	assertSent(t, wire, "Bearer tok-1", "Bearer tok-2")
 }
 
-func TestCausedByTimeoutKeepsAnEndpointErrorWithAStatus(t *testing.T) {
+func TestOAuth2RefreshAtOfAnObtainedToken(t *testing.T) {
 	t.Parallel()
 
-	cause := fmt.Errorf("refresh timed out: %w", context.DeadlineExceeded)
+	obtained := retryStart()
 
-	withStatus := &TokenEndpointError{StatusCode: http.StatusBadGateway, Err: errors.New("bad gateway")}
-	if got := causedByTimeout(withStatus, cause); got != withStatus {
-		t.Fatalf("causedByTimeout(status %d) = %v, want the error as it is", withStatus.StatusCode, got)
+	// want is the refresh instant for a lifetime: half of it when it is at most twice the margin,
+	// and otherwise the margin before the Expiry, taken in time so no Duration overflows.
+	want := func(lifetime, margin time.Duration) time.Time {
+		if lifetime <= margin || lifetime-margin <= margin {
+			return obtained.Add(lifetime / 2)
+		}
+
+		return obtained.Add(lifetime).Add(-margin)
 	}
 
-	transport := &TokenEndpointError{Err: context.Canceled}
+	for _, margin := range []time.Duration{time.Nanosecond, 30 * time.Second, math.MaxInt64} {
+		lifetimes := []time.Duration{
+			math.MinInt64, -time.Hour, -1, 0, 1, 2, 3,
+			margin - 1, margin, margin + 1, 2*margin - 1, 2 * margin, 2*margin + 1, 2*margin + 2, time.Hour, math.MaxInt64,
+		}
 
-	var got *TokenEndpointError
-	if err := causedByTimeout(transport, cause); !errors.As(err, &got) || got == transport || got.Err != cause {
-		t.Fatalf("causedByTimeout(no status) = %v, want a copy whose Err is the cause", err)
+		for _, lifetime := range lifetimes {
+			tok := Token{AccessToken: "tok", Expiry: obtained.Add(lifetime)}
+			a := &oauth2Auth{cfg: oauth2Config{margin: margin}, last: tok, obtained: obtained, hasLast: true}
+
+			if got, w := a.refreshAtLocked(tok), want(lifetime, margin); !got.Equal(w) {
+				t.Errorf("margin %v, lifetime %v: refreshAt = %v, want %v", margin, lifetime, got, w)
+			}
+		}
 	}
 }

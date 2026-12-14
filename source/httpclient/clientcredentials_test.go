@@ -225,6 +225,7 @@ func TestClientCredentialsEndpointFailure(t *testing.T) {
 	}{
 		{"500", httpclienttest.Respond(500, `{"error":"server_error","token":"`+ccToken+`"}`), 500},
 		{"another status", httpclienttest.Respond(302, ""), 302},
+		{"a 300 with a token body", httpclienttest.Respond(300, `{"access_token":"`+ccToken+`","token_type":"Bearer"}`), 300},
 		{"a transport failure", httpclienttest.Fail(&url.Error{Op: "Post", URL: ccEndpoint, Err: errors.New("connection refused")}), 0},
 		{"a response over the cap", httpclienttest.Respond(200, tooLarge), 200},
 		{"expires_in zero", httpclienttest.Respond(200, `{"access_token":"`+ccToken+`","token_type":"Bearer","expires_in":0}`), 200},
@@ -262,6 +263,23 @@ func TestClientCredentialsEndpointFailure(t *testing.T) {
 			}
 
 			assertNoLeak(t, err, tr)
+		})
+	}
+}
+
+func TestClientCredentialsAcceptsEvery2xxStatus(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{200, 299} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			t.Parallel()
+
+			src, _ := newCCSource(t, nil, httpclienttest.Respond(status, `{"access_token":"`+ccToken+`","token_type":"Bearer"}`))
+
+			tok, err := src.Token(t.Context())
+			if err != nil || tok.AccessToken != ccToken {
+				t.Fatalf("Token = %v, %v, want %s", tok, err, ccToken)
+			}
 		})
 	}
 }
