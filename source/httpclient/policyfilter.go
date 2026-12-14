@@ -76,9 +76,53 @@ type closeNotifier struct {
 }
 
 // onClose returns body wrapped so that fn runs once, after body is closed. A second Close closes
-// the body again, returns its error and does not run fn.
+// the body again, returns its error and does not run fn. The result keeps the Write and CloseWrite
+// methods body implements.
 func onClose(body io.ReadCloser, fn func()) io.ReadCloser {
-	return &closeNotifier{ReadCloser: body, fn: fn}
+	return withWriteSide(&closeNotifier{ReadCloser: body, fn: fn}, body)
+}
+
+// A writableBody is a body wrapper extended with the Write method of the body it wraps.
+type writableBody struct {
+	io.ReadCloser
+
+	writer io.Writer
+}
+
+// Write writes to the wrapped body.
+func (w *writableBody) Write(p []byte) (int, error) {
+	return w.writer.Write(p)
+}
+
+// A halfCloseWritableBody is a writableBody extended with the CloseWrite method of the body it
+// wraps.
+type halfCloseWritableBody struct {
+	*writableBody
+
+	closeWriter closeWriter
+}
+
+// CloseWrite shuts down the write side of the wrapped body.
+func (h *halfCloseWritableBody) CloseWrite() error {
+	return h.closeWriter.CloseWrite()
+}
+
+// withWriteSide returns wrapper, which reads and closes body, extended with the Write and
+// CloseWrite methods body implements, so that the io.ReadWriteCloser of a 101 Switching Protocols
+// response stays one behind a Filter.
+func withWriteSide(wrapper, body io.ReadCloser) io.ReadCloser {
+	w, ok := body.(io.Writer)
+	if !ok {
+		return wrapper
+	}
+
+	rw := &writableBody{ReadCloser: wrapper, writer: w}
+
+	if cw, ok := body.(closeWriter); ok {
+		return &halfCloseWritableBody{writableBody: rw, closeWriter: cw}
+	}
+
+	return rw
 }
 
 func (c *closeNotifier) Close() error {
