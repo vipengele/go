@@ -11,7 +11,8 @@ import (
 //
 // The body carries type "about:blank", the status text as title, the status, the rejection's
 // message as detail, the request path as instance, the code, and request_id when the request
-// has an X-Request-Id header. The cause is never rendered.
+// has an X-Request-Id header. The cause is never rendered. A rejection whose status is not a
+// final response status (0, or outside 200-599) is answered as a 500, and the body says 500.
 func ProblemDetails() ErrorHandler { return problemDetails{} }
 
 type problemDetails struct{}
@@ -32,10 +33,14 @@ func (problemDetails) Order() int { return OrderProblemDetails }
 func (problemDetails) Handles(*http.Request, *Rejection) bool { return true }
 
 func (problemDetails) Handle(r *http.Request, rej *Rejection, resp *Response) {
+	status := rej.Status
+	if !answerable(status) {
+		status = http.StatusInternalServerError
+	}
 	body, err := json.Marshal(problemBody{
 		Type:      "about:blank",
-		Title:     http.StatusText(rej.Status),
-		Status:    rej.Status,
+		Title:     http.StatusText(status),
+		Status:    status,
 		Detail:    rej.Message,
 		Instance:  r.URL.Path,
 		Code:      string(rej.Code),
@@ -45,7 +50,7 @@ func (problemDetails) Handle(r *http.Request, rej *Rejection, resp *Response) {
 		// A struct of strings and an int always marshals; the built-in handler answers if not.
 		panic(err)
 	}
-	resp.Status(rej.Status)
+	resp.Status(status)
 	resp.Header().Set("X-Content-Type-Options", "nosniff")
 	resp.Body("application/problem+json", body)
 }

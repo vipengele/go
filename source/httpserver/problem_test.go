@@ -86,3 +86,20 @@ func TestProblemDetailsAnswersABearer401WithItsChallenge(t *testing.T) {
 		t.Errorf("body = %+v", got)
 	}
 }
+
+func TestProblemDetailsAnswersAnUnanswerableStatusAs500(t *testing.T) {
+	for _, status := range []int{0, 600} {
+		rec := problemRecord(t, &Rejection{Status: status, Code: CodeBadRequest, Message: "odd"}, "")
+
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("status %d: response status = %d, want 500", status, rec.Code)
+		}
+		var got problemBody
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("status %d: body: %v", status, err)
+		}
+		if got.Status != 500 || got.Title != "Internal Server Error" {
+			t.Errorf("status %d: body = %+v", status, got)
+		}
+	}
+}
