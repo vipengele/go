@@ -27,7 +27,9 @@ and a slow or oversize request must not hold it. `go.vipengele.org/httpserver` b
 - **Authenticator.** `Authenticator` is an interface of `Authenticate(*http.Request) error` and
   `Challenge() string`, the value of the `WWW-Authenticate` header of a 401. `BearerToken` is built
   in: it reads the token from a func on every request, so a rotated token applies at once, and
-  compares SHA-256 digests in constant time, so neither content nor length leaks through timing. An
+  compares SHA-256 digests in constant time, which reveals neither the content nor the length of the
+  presented token; the expected token's length is configuration, not a secret the comparison
+  protects, since hashing it takes time that follows its length. An
   empty token rejects every request, so a daemon that has not been given a token fails closed. The
   interface exists because a daemon's callers are not always bearer clients (a mutual-TLS identity,
   a signed request); `Builder.Authenticator` takes any implementation and `Builder.BearerTokenFunc` is the

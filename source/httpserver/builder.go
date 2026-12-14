@@ -172,7 +172,9 @@ func (b *Builder) AllowedOrigins(origins ...string) *Builder {
 // once per server, after every check of the Builder passes, with a Binding through which the
 // authenticator configures that server; Static wraps an authenticator that needs nothing from it.
 // A later Authenticator or BearerTokenFunc replaces fn. A nil fn is an error, and so is a nil
-// authenticator returned by fn, which Build reports as ErrNilAuthenticator.
+// authenticator returned by fn, which Build reports as ErrNilAuthenticator. Authenticate runs
+// before the body limit applies, so an authenticator that reads the body must bound the read
+// itself, for example with http.MaxBytesReader.
 func (b *Builder) Authenticator(fn func(*Binding) Authenticator) *Builder {
 	if b.err != nil {
 		return b

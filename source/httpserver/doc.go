@@ -43,13 +43,19 @@
 // WWW-Authenticate header sent with a rejection. Builder.Authenticator installs one, given as a
 // factory that Build calls once per server with a Binding through which the authenticator
 // configures that server; Static wraps an authenticator that needs nothing from it, and a factory
-// that returns nil fails Build with ErrNilAuthenticator. Builder.BearerTokenFunc installs BearerToken, which matches "Authorization: Bearer <token>", the
+// that returns nil fails Build with ErrNilAuthenticator, and a nil pointer, map, slice, func or
+// chan stored in the returned Authenticator counts as nil too. Builder.BearerTokenFunc installs
+// BearerToken, which matches "Authorization: Bearer <token>", the
 // scheme case-insensitively, against the token a func returns on every request, so a rotated
-// token takes effect at once. The comparison is of SHA-256 digests in constant time, so neither
-// the content nor the length of the expected token leaks through timing. An empty token, or a nil
-// func, rejects every request.
+// token takes effect at once. The comparison is of SHA-256 digests in constant time, which
+// reveals neither the content nor the length of the presented token; the length of the expected
+// token is configuration, not a secret the comparison protects, since hashing it takes time that
+// follows its length. An empty token, or a nil func, rejects every request.
 //
-// RequireAuth answers 401 unauthorized with the challenge to a request the authenticator rejects.
+// RequireAuth answers 401 unauthorized with the challenge to a request the authenticator rejects,
+// always in that form whatever the scheme: an authenticator cannot answer a request in another
+// form, a redirect say. Authenticate runs before the body limit applies, so an authenticator that
+// reads the body must bound the read itself, for example with http.MaxBytesReader.
 // The paths of Builder.UnauthenticatedPaths skip authentication, which is how a service exposes probes
 // such as /livez. Only a request whose path is canonical can match one: its URL has no RawPath, so
 // no escape such as "%2F" hides a slash, and its path is already rooted and clean. Such a path is
