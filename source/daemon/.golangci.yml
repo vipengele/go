@@ -29,12 +29,13 @@ linters:
             - go.vipengele.org/cli/spec$
             - go.vipengele.org/cli/spec/paths$
             - go.vipengele.org/filelock$
+            - go.vipengele.org/httpserver$
             - go.vipengele.org/commons/clock$
             - go.vipengele.org/commons/envelope$
             - go.vipengele.org/daemon/servicetest/internal/wire$
           deny:
             - pkg: go.vipengele.org/
-              desc: outside daemoncmd and selfupdate, daemon's non-test files import only daemon, daemon/service, daemon/systemd, cli/spec, cli/spec/paths, filelock, commons/clock, commons/envelope and daemon/servicetest/internal/wire among its siblings
+              desc: outside daemoncmd and selfupdate, daemon's non-test files import only daemon, daemon/service, daemon/systemd, cli/spec, cli/spec/paths, filelock, httpserver, commons/clock, commons/envelope and daemon/servicetest/internal/wire among its siblings
         root-tests-also-import-the-test-kits:
           files:
             - "$test"
@@ -48,6 +49,7 @@ linters:
             - go.vipengele.org/cli/spec$
             - go.vipengele.org/cli/spec/paths$
             - go.vipengele.org/filelock$
+            - go.vipengele.org/httpserver$
             - go.vipengele.org/commons/clock$
             - go.vipengele.org/commons/envelope$
             - go.vipengele.org/daemon/servicetest/internal/wire$

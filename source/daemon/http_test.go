@@ -302,7 +302,7 @@ func TestHTTPServerBindsItsAddress(t *testing.T) {
 	if err := r.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if got := <-get(t, r.(*httpRunner).listener.Addr().String()); got.err != nil || got.body != "ok" {
+	if got := <-get(t, r.(*httpRunner).running.Addr().String()); got.err != nil || got.body != "ok" {
 		t.Errorf("response = %q, %v, want \"ok\"", got.body, got.err)
 	}
 	if err := r.Stop(context.Background()); err != nil {
@@ -523,14 +523,6 @@ func TestHTTPSecondStopWaitsForTheFirstDrain(t *testing.T) {
 	}
 }
 
-func TestHTTPListenAddressDefaultsAnEmptyAddressToTheHTTPPort(t *testing.T) {
-	for addr, want := range map[string]string{"": ":http", "127.0.0.1:0": "127.0.0.1:0", ":8080": ":8080"} {
-		if got := listenAddress(addr); got != want {
-			t.Errorf("listenAddress(%q) = %q, want %q", addr, got, want)
-		}
-	}
-}
-
 // selfSigned returns a TLS certificate for 127.0.0.1 signed by its own key, and a pool that
 // trusts it.
 func selfSigned(t *testing.T) (tls.Certificate, *x509.CertPool) {
@@ -687,7 +679,46 @@ func TestHTTPTLSConfigWithoutACertificateFailsRun(t *testing.T) {
 	if errors.Is(err, ErrStopTimeout) {
 		t.Errorf("Run = %v, want no stop problem", err)
 	}
-	if l := r.(*httpRunner).listener; l != nil {
-		t.Errorf("listener = %v, want none bound by a Start without a certificate", l.Addr())
+	if running := r.(*httpRunner).running; running != nil {
+		t.Errorf("served on %v, want no listener bound by a Start without a certificate", running.Addr())
+	}
+}
+
+// panickingListener panics with value on Accept, which Serve calls on its own goroutine.
+type panickingListener struct {
+	net.Listener
+	value any
+}
+
+func (p panickingListener) Accept() (net.Conn, error) { panic(p.value) }
+
+func TestHTTPPanicInServeIsAPanicErrorNamingTheRunner(t *testing.T) {
+	cause := errors.New("cause")
+	for name, policy := range map[string]PanicPolicy{"fail": PanicFail, "isolate": PanicIsolate} {
+		t.Run(name, func(t *testing.T) {
+			srv := &http.Server{Handler: http.NotFoundHandler()}
+			r := NewHTTPServerListener(srv, panickingListener{Listener: listen(t), value: cause})
+			s, err := New([]Runner{r}, WithPanicPolicy(policy))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- s.Run(ctx) }()
+
+			<-r.Done()
+			var pe *PanicError
+			if !errors.As(r.Err(), &pe) || pe.Runner != "http" || pe.Value != cause || len(pe.Stack) == 0 {
+				t.Fatalf("Err = %#v, want a *PanicError naming http with the panic value and a stack", r.Err())
+			}
+			if policy == PanicIsolate {
+				cancel()
+			}
+			err = <-result
+			if !errors.As(err, &pe) || pe.Runner != "http" || !errors.Is(err, cause) {
+				t.Errorf("Run = %v, want the *PanicError of http", err)
+			}
+		})
 	}
 }
