@@ -13,6 +13,10 @@
 # Every project under source/ has one component with `name` (the project), `dir` (its directory),
 # `runner: go-test` and `args: ["-race", "./..."]`.
 #
+# The postgres component also brings up the Postgres and PgBouncer services of
+# source/postgres/testdata/compose.yaml and sets POSTGRES_TEST_DIRECT_URL and
+# POSTGRES_TEST_POOLED_URL to them, so its database-gated tests run instead of skipping.
+#
 # .github/scripts/release/ holds the bash scripts the release workflows run and their self-test,
 # test/run.sh. lydite has no runner for a bash suite, so the directory is excluded, and
 # .github/workflows/release-selftest.yml runs the self-test in the test stage, ci-test.yml, which a
@@ -79,6 +83,13 @@ components:
     dir: source/postgres
     runner: go-test
     args: ["-race", "./..."]
+    compose:
+      file: testdata/compose.yaml
+      up: [postgres, pgbouncer]
+      wait: healthy
+    env:
+      POSTGRES_TEST_DIRECT_URL: "postgres://pgtest:pgtest@127.0.0.1:15432/pgtest?sslmode=disable"
+      POSTGRES_TEST_POOLED_URL: "postgres://pgtest:pgtest@127.0.0.1:16432/pgtest?sslmode=disable"
   - name: jsonschema
     dir: source/jsonschema
     runner: go-test
