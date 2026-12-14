@@ -400,6 +400,87 @@ func TestNoTransactionMigrationIsRecordedAfterItSucceeds(t *testing.T) {
 	}
 }
 
+// A SET, SET ROLE or SET SESSION AUTHORIZATION in one Migration does not reach the next in the same
+// run, in or out of a transaction: each starts with the session settings of a fresh connection.
+func TestMigrationStartsWithTheDefaultSessionSettings(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+	role := schema + "_role"
+	quotedRole := pgx.Identifier{role}.Sanitize()
+
+	if _, err := conn.Exec(ctx, "CREATE ROLE "+quotedRole+" NOLOGIN"); err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if _, err := dial(ctx, t, cfg).Exec(ctx, "DROP OWNED BY "+quotedRole+"; DROP ROLE "+quotedRole); err != nil {
+			t.Errorf("drop role: %v", err)
+		}
+	})
+
+	// The role may write the ledger, so a Migration that switches to it is still recorded.
+	grant := "GRANT USAGE, CREATE ON SCHEMA {s} TO " + quotedRole + ";\n" +
+		"GRANT INSERT ON {s}." + ledgerTable + " TO " + quotedRole + ";\n"
+	settings := "SELECT current_user::text AS role, session_user::text AS session, " +
+		"current_setting('search_path') AS search_path, current_setting('statement_timeout') AS statement_timeout"
+
+	r := runner(t, cfg, schema, files(schema, map[string]string{
+		"001_set.sql": grant +
+			"SET search_path = pg_catalog;\nSET statement_timeout = '1h';\nSET ROLE " + quotedRole + ";",
+		"002_seen.sql": "CREATE TABLE {s}.seen AS " + settings + ";",
+		"003_set_session.sql": "-- migrate:no-transaction\n" +
+			"SET SESSION AUTHORIZATION " + quotedRole + ";",
+		"004_seen_after_no_transaction.sql": "INSERT INTO {s}.seen " + settings + ";",
+	}))
+
+	applied, err := r.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	if got := versions(applied); !slices.Equal(got, []int64{1, 2, 3, 4}) {
+		t.Fatalf("applied %v, want [1 2 3 4]", got)
+	}
+
+	type seen struct {
+		Role             string
+		Session          string
+		SearchPath       string
+		StatementTimeout string
+	}
+
+	var want seen
+	if err := conn.QueryRow(ctx, settings).Scan(&want.Role, &want.Session, &want.SearchPath, &want.StatementTimeout); err != nil {
+		t.Fatalf("read the default settings: %v", err)
+	}
+
+	rows, err := conn.Query(ctx, "SELECT role, session, search_path, statement_timeout FROM "+pgx.Identifier{schema, "seen"}.Sanitize())
+	if err != nil {
+		t.Fatalf("read seen: %v", err)
+	}
+
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[seen])
+	if err != nil {
+		t.Fatalf("read seen: %v", err)
+	}
+
+	if len(got) != 2 {
+		t.Fatalf("seen holds %d rows, want 2", len(got))
+	}
+
+	for i, s := range got {
+		if s != want {
+			t.Errorf("seen row %d: a Migration ran with %+v, want the defaults %+v", i, s, want)
+		}
+	}
+}
+
 // Status without a ledger reports every Migration pending and creates neither the schema nor the
 // ledger.
 func TestStatusWithoutLedgerReportsEverythingPendingAndCreatesNothing(t *testing.T) {

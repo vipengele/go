@@ -38,6 +38,12 @@
 // both back. The SQL must not hold BEGIN, COMMIT or ROLLBACK of its own; one would end the
 // transaction that records the Migration.
 //
+// Every Migration of a run uses the same session, and each starts with the settings that session
+// opened with: a SET, SET ROLE or SET SESSION AUTHORIZATION in one Migration lasts until it ends
+// and does not reach the next, so Migrations applied together in one run behave as they do applied
+// one run at a time. Within a Migration it does apply to the statement that records it in the
+// ledger.
+//
 // A file whose first line is "-- migrate:no-transaction" runs outside a transaction, for a
 // statement such as CREATE INDEX CONCURRENTLY that cannot run inside one. It holds a single
 // statement, since several sent together run in one implicit transaction. It is recorded after it

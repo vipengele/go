@@ -96,8 +96,10 @@ func New(cfg postgres.Config, files fs.FS, opts ...Option) (*Runner, error) {
 // ledger and the files disagree.
 //
 // Each Migration runs in one transaction with its ledger entry, or, marked no-transaction, outside
-// one and is recorded after it succeeds. The first that fails stops the run with a
-// *MigrationError, returned with the Migrations applied before it, which stay applied.
+// one and is recorded after it succeeds. Each starts with the session settings the connection
+// opened with, whatever SET, SET ROLE or SET SESSION AUTHORIZATION the ones before it ran. The
+// first that fails stops the run with a *MigrationError, returned with the Migrations applied
+// before it, which stay applied.
 func (r *Runner) Migrate(ctx context.Context) ([]Migration, error) {
 	migrations, err := load(r.files)
 	if err != nil {
@@ -132,6 +134,12 @@ func (r *Runner) Migrate(ctx context.Context) ([]Migration, error) {
 	var done []Migration
 
 	for _, m := range pending {
+		if len(done) > 0 {
+			if err := resetSession(ctx, conn); err != nil {
+				return done, err
+			}
+		}
+
 		if err := r.apply(ctx, conn, m); err != nil {
 			return done, &MigrationError{Version: m.Version, Name: m.Name, Err: err}
 		}
@@ -333,6 +341,18 @@ func lockKey(schema string) int64 {
 	_, _ = h.Write([]byte("vpg.migrations:" + schema))
 
 	return int64(h.Sum64())
+}
+
+// resetSession returns conn's session settings to those it opened with, so a SET in one Migration
+// does not reach the next. RESET ALL leaves the role and the session authorization as they are,
+// and SET SESSION AUTHORIZATION DEFAULT restores both. DISCARD ALL is not used: it would also
+// release the run's advisory lock.
+func resetSession(ctx context.Context, conn *pgx.Conn) error {
+	if _, err := conn.PgConn().Exec(ctx, "SET SESSION AUTHORIZATION DEFAULT; RESET ALL").ReadAll(); err != nil {
+		return fmt.Errorf("migrate: reset the session settings: %w", err)
+	}
+
+	return nil
 }
 
 // apply runs m on conn and records it in the ledger: in one transaction, or, for a no-transaction
