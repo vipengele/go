@@ -90,8 +90,8 @@ func NewHTTPServer(srv *http.Server, opts ...HTTPOption) Runner {
 // certificate: Start returns ErrNoCertificate, before binding, when it sets none of Certificates,
 // GetCertificate and GetConfigForClient.
 //
-// After Stop has begun, Serve returning http.ErrServerClosed is a clean exit and Err reports nil.
-// Any other return from Serve, http.ErrServerClosed included when something other than Stop shut
+// After Stop has begun, Serve returning http.ErrServerClosed, or net.ErrClosed from the listener a
+// timed-out Stop closes, is a clean exit and Err reports nil. Any other return from Serve, http.ErrServerClosed included when something other than Stop shut
 // the server down, is the Runner's exit and Err reports it, but only when Serve returned before Stop
 // began: a Shutdown or Close that races a Stop cannot be told from its drain and reads as a clean
 // exit. A panic in Serve is recovered into a *PanicError, which becomes the Runner's Err.
