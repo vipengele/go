@@ -429,9 +429,38 @@ func TestBuilderServeReturnsTheBuildErrorWithoutBinding(t *testing.T) {
 }
 
 func TestBuilderServeServesUntilTheContextEnds(t *testing.T) {
+	l := listenLoopback(t)
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	served := make(chan error, 1)
-	go func() { served <- New(builderHandler()).Addr("127.0.0.1:0").Serve(ctx, time.Second) }()
+	go func() {
+		served <- New(builderHandler()).Addr(addr).AllowedHosts(addr).Serve(ctx, time.Second)
+	}()
+	var got fetched
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+		resp, err := client.Get("http://" + addr + "/")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				got.err = errors.New(resp.Status)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			got.err = err
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got.err != nil {
+		t.Errorf("GET while serving: %v, want 200", got.err)
+	}
 	cancel()
 	if err := <-served; err != nil {
 		t.Errorf("Serve = %v, want nil once the context ends", err)
