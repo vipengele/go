@@ -209,8 +209,7 @@ func TestWithDeadlineCancelStopsBothWatchers(t *testing.T) {
 	clock := newManualClock()
 	var stops []bool
 	stopping := &stopRecordingClock{Manual: clock, stops: &stops}
-	parent, cancelParent := context.WithCancel(context.Background())
-	defer cancelParent()
+	parent := &stopCountingContext{Context: context.Background(), done: make(chan struct{})}
 	ctx, cancel := withDeadline(stopping, parent, time.Minute)
 
 	cancel()
@@ -218,12 +217,18 @@ func TestWithDeadlineCancelStopsBothWatchers(t *testing.T) {
 	if !slices.Equal(stops, []bool{true}) {
 		t.Errorf("timer stops reported %v, want [true]", stops)
 	}
+	if parent.stops != 1 {
+		t.Errorf("parent watcher stopped %d times after cancel, want once", parent.stops)
+	}
 	if n := clock.Pending(); n != 0 {
 		t.Errorf("%d timers pending after cancel, want none", n)
 	}
 	clock.Advance(time.Minute)
-	cancelParent()
+	cancel()
 	checkDone(t, ctx, context.Canceled)
+	if parent.stops != 1 {
+		t.Errorf("parent watcher stopped %d times after a second cancel, want once", parent.stops)
+	}
 	settle(t, baseline)
 }
 
