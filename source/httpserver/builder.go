@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -41,6 +42,8 @@ type Builder struct {
 	authFactory  func(*Binding) Authenticator
 	timeouts     Timeouts
 	maxBodyBytes int64
+	cacheControl string
+	cors         *CORSOptions
 }
 
 // New returns a Builder of a server that serves handler behind the middleware of this package. A
@@ -56,6 +59,7 @@ func New(handler http.Handler) *Builder {
 			Idle:       DefaultIdleTimeout,
 		},
 		maxBodyBytes: DefaultMaxBodyBytes,
+		cacheControl: "no-store",
 	}
 }
 
@@ -202,8 +206,9 @@ func (b *Builder) AllowedHosts(hosts ...string) *Builder {
 	return b
 }
 
-// AllowedOrigins adds origins to those AllowOrigins lets through. Without it, every request that
-// carries an Origin header is refused. It may be called more than once; the lists add up.
+// AllowedOrigins adds origins to those AllowOrigins lets through, and those CORS answers when it is
+// configured. Without it, every request that carries an Origin header is refused. It may be called
+// more than once; the lists add up.
 func (b *Builder) AllowedOrigins(origins ...string) *Builder {
 	if b.err != nil {
 		return b
@@ -317,11 +322,54 @@ func (b *Builder) MaxBodyBytes(n int64) *Builder {
 	return b
 }
 
+// CacheControl sets the Cache-Control value SecureHeaders puts on every response, "no-store"
+// without it. An empty value leaves the header to the handlers. A refusal answered by Reject stays
+// "no-store" whatever the value. A value holding a control character is an error.
+//
+// The value is set on every response, successful authenticated ones included, and the kit adds
+// neither "private" nor "Vary: Authorization, Cookie". A value a shared cache may store
+// ("max-age" without "private", "public", "s-maxage") lets a CDN or reverse proxy serve one
+// user's response to another. A server that authenticates keeps "no-store", uses a value
+// containing "private", or passes an empty value and sets Cache-Control and Vary in its handlers.
+func (b *Builder) CacheControl(value string) *Builder {
+	if b.err != nil {
+		return b
+	}
+	if strings.ContainsFunc(value, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return b.fail(fmt.Errorf("httpserver: cache control %q holds a control character", value))
+	}
+	b.cacheControl = value
+	return b
+}
+
+// CORS has the server answer CORS for the origins of AllowedOrigins, as described on CORSOptions:
+// it echoes a listed origin, never "*", with "Vary: Origin", answers a preflight from a listed
+// origin with 204 before authentication, and grants only the methods and headers opts lists. Build
+// fails unless AllowedOrigins lists at least one origin, none of them "*", and opts.Methods at
+// least one method, whether AllowedOrigins is called before CORS or after it. A later CORS
+// replaces opts. A negative MaxAge is an error. CORS sets "Vary: Origin" with Add, so a handler that
+// sets Vary replaces it and must add "Origin" itself, or use Add, when it makes responses cacheable.
+func (b *Builder) CORS(opts CORSOptions) *Builder {
+	if b.err != nil {
+		return b
+	}
+	if opts.MaxAge < 0 {
+		return b.fail(fmt.Errorf("httpserver: cors max age must not be negative, got %v", opts.MaxAge))
+	}
+	opts = opts.clone()
+	b.cors = &opts
+	return b
+}
+
 // Build returns a new *http.Server that serves the handler behind the middleware of this package,
 // outermost first: the step that stores the error handler chain and the logger for Reject,
-// Recover, Log, SecureHeaders, AllowHosts, AllowOrigins, RequireAuth when an
-// authenticator is configured, and LimitBody. Every middleware and the server's ErrorLog, at Warn
-// level, log to the logger of Logger.
+// RequestID, Recover, Log, SecureHeaders, AllowHosts, AllowOrigins, the CORS handling when CORS is
+// configured, RequireAuth when an authenticator is configured, and LimitBody. CORS sits behind
+// AllowOrigins, so a request from an unlisted origin is refused before it, and ahead of
+// RequireAuth, so a preflight is answered without credentials being looked at. Every middleware
+// and the server's ErrorLog, at Warn level, log to the logger of Logger. RequestID runs ahead of
+// Recover so a panic's log record carries the ID, and the ID header, like the Access-Control-*
+// headers and the "Vary: Origin" of the CORS handling, survives the header clear of Recover's 500.
 //
 // Unconfigured, the server has ReadHeaderTimeout DefaultReadHeaderTimeout, ReadTimeout
 // DefaultReadTimeout, WriteTimeout DefaultWriteTimeout, IdleTimeout DefaultIdleTimeout,
@@ -336,13 +384,14 @@ func (b *Builder) MaxBodyBytes(n int64) *Builder {
 // Without TLS, whatever method later serves the server, every Build logs a Warn when the address
 // of Addr is reachable beyond loopback, as CheckListener describes; with TLS it logs none.
 //
-// Build returns ErrNilHandler for a nil handler, and otherwise the first error a method recorded.
-// Only then does it call the authenticator factory, once, and it fails with ErrNilAuthenticator
-// when the factory returns nil, or a nil value of a pointer, map, slice, func or chan type, and
-// with the first error of a value the factory gave the Binding. An error the factory records on the
-// Builder, by calling one of its setters with a value it rejects, fails that Build too, and takes
-// precedence over ErrNilAuthenticator and a Binding error, so that Build and every later one
-// report the same error. Build uses the Builder's values as they are when the factory is called. A
+// Build returns ErrNilHandler for a nil handler, otherwise the first error a method recorded, and
+// otherwise, when CORS is configured, an error for an empty AllowedOrigins, an origin of "*" or
+// empty CORSOptions.Methods. Only then does it call the authenticator factory, once, and it fails
+// with ErrNilAuthenticator when the factory returns nil, or a nil value of a pointer, map, slice,
+// func or chan type, and with the first error of a value the factory gave the Binding. An error
+// the factory records on the Builder, by calling one of its setters with a value it rejects, fails
+// that Build too, and takes precedence over ErrNilAuthenticator and a Binding error, so that Build
+// and every later one report the same error. Build uses the Builder's values as they are when the factory is called. A
 // panic in the factory propagates out of Build.
 func (b *Builder) Build() (*http.Server, error) {
 	if b.handler == nil {
@@ -351,9 +400,15 @@ func (b *Builder) Build() (*http.Server, error) {
 	if b.err != nil {
 		return nil, b.err
 	}
+	if b.cors != nil {
+		if err := validateCORS(b.origins, *b.cors); err != nil {
+			return nil, err
+		}
+	}
 
 	var (
 		maxBodyBytes = b.maxBodyBytes
+		cacheControl = b.cacheControl
 		timeouts     = b.timeouts
 		addr         = b.addr
 		logger       = b.logger
@@ -362,6 +417,7 @@ func (b *Builder) Build() (*http.Server, error) {
 		openPaths    = slices.Clone(b.openPaths)
 		handlers     = slices.Clone(b.handlers)
 		tlsSnapshot  = b.tls
+		corsOptions  = b.cors
 	)
 	var auth Authenticator
 	if b.authFactory != nil {
@@ -386,11 +442,15 @@ func (b *Builder) Build() (*http.Server, error) {
 	if auth != nil {
 		h = RequireAuth(auth, openPaths...)(h)
 	}
+	if corsOptions != nil {
+		h = cors(slices.Clone(origins), *corsOptions)(h)
+	}
 	h = AllowOrigins(slices.Clone(origins)...)(h)
 	h = AllowHosts(slices.Clone(hosts)...)(h)
-	h = SecureHeaders()(h)
+	h = SecureHeaders(cacheControl)(h)
 	h = Log(logger)(h)
 	h = Recover(logger)(h)
+	h = requestID()(h)
 	h = withErrorChain(newErrorChain(handlers, logger))(h)
 
 	if tlsConfig == nil && exposedBeyondLoopback(addr) {

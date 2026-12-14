@@ -1,10 +1,10 @@
 # httpserver
 
 `go.vipengele.org/httpserver`: the HTTP server kit. `New(handler)` returns a fluent `Builder`
-(`Addr`, `Logger`, `TLS`, `AllowedHosts`, `AllowedOrigins`, `Authenticator`, `BearerTokenFunc`,
-`UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build()` wraps the handler in a fixed chain
-of hardening middleware (recover, log, secure headers, host and origin allow-lists, authentication,
-body limit), sets conservative timeouts and limits, and returns the `*http.Server` for the caller to
+(`Addr`, `Logger`, `TLS`, `AllowedHosts`, `AllowedOrigins`, `CORS`, `CacheControl`, `Authenticator`,
+`BearerTokenFunc`, `UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build()`
+wraps the handler in a fixed chain of hardening middleware (request ID, recover, log, secure headers,
+host and origin allow-lists, CORS when configured, authentication when configured, body limit), sets conservative timeouts and limits, and returns the `*http.Server` for the caller to
 serve (ADR-0026, ADR-0049):
 
 ```go
@@ -19,6 +19,11 @@ An `Authenticator` that also implements `UnauthenticatedResponder` answers a ref
 (`RespondUnauthenticated` returns true once it wrote the response, false with nothing written to let the
 401 `Rejection` through); `Static(a)` suffices. `RequireAuth` finds it by type assertion, so a wrapper that
 embeds `Authenticator` hides it and must forward `RespondUnauthenticated`.
+
+`RequestID(ctx)` returns the ID `Build`'s chain gave the request (a well-formed inbound `X-Request-Id`
+or 32 random hex digits). `CORS` is opt-in, answers only the `AllowedOrigins`, never `*`, and sits
+behind `AllowOrigins` and ahead of `RequireAuth`; `Build` fails without origins or methods.
+`CacheControl` replaces the `no-store` of `SecureHeaders`, never that of a refusal.
 
 A rejected value is recorded and `Build` returns the first error. Read `doc.go` first. It requires `go.vipengele.org/commons` for the
 error envelope and nothing beyond the standard library.

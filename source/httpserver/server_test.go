@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -441,5 +442,99 @@ func TestCheckListenerGivenANilLoggerWarnsOnTheDefaultLogger(t *testing.T) {
 
 	if out := logs.String(); !strings.Contains(out, plainHTTPWarning) {
 		t.Errorf("default log = %q lacks the plain HTTP warning", out)
+	}
+}
+
+// chainAuth accepts a request carrying "Authorization: ok" and counts every call.
+type chainAuth struct{ calls int }
+
+func (a *chainAuth) Authenticate(r *http.Request) error {
+	a.calls++
+	if r.Header.Get("Authorization") != "ok" {
+		return errors.New("no credentials")
+	}
+	return nil
+}
+
+func (a *chainAuth) Challenge() string { return "Bearer" }
+
+// TestBuildChainOrder configures every step Build can install and shows that a request a step
+// refuses reaches no later one, while the steps ahead of it still act on it.
+func TestBuildChainOrder(t *testing.T) {
+	const origin = "https://app.example.com"
+	auth := &chainAuth{}
+	var handlerCalls int
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerCalls++
+		if httpserver.RequestID(r.Context()) == "" {
+			t.Error("RequestID is empty in the handler")
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	logger, logs := testLogger()
+	srv := mustBuild(t, httpserver.New(handler).
+		Logger(logger).
+		AllowedHosts("api.example.com").
+		AllowedOrigins(origin).
+		CORS(httpserver.CORSOptions{Methods: []string{http.MethodGet}}).
+		Authenticator(httpserver.Static(auth)).
+		CacheControl("max-age=60"))
+
+	counts := func() [2]int { return [2]int{auth.calls, handlerCalls} }
+
+	for _, c := range []struct {
+		name    string
+		method  string
+		host    string
+		headers []string
+		status  int
+		want    [2]int // authenticator and handler calls
+		cors    bool
+		noStore bool
+	}{
+		{"wrong host", http.MethodGet, "evil.example.net", []string{"Origin", origin}, http.StatusMisdirectedRequest, [2]int{}, false, true},
+		{"unlisted origin", http.MethodGet, "api.example.com", []string{"Origin", "https://evil.example.net"}, http.StatusForbidden, [2]int{}, false, true},
+		{"preflight", http.MethodOptions, "api.example.com", []string{"Origin", origin, "Access-Control-Request-Method", "GET"}, http.StatusNoContent, [2]int{}, true, false},
+		{"unauthenticated", http.MethodGet, "api.example.com", []string{"Origin", origin}, http.StatusUnauthorized, [2]int{1, 0}, true, true},
+		{"authenticated", http.MethodGet, "api.example.com", []string{"Origin", origin, "Authorization", "ok"}, http.StatusOK, [2]int{1, 1}, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			auth.calls, handlerCalls = 0, 0
+			logs.Reset()
+			r := httptest.NewRequest(c.method, "/", nil)
+			r.Host = c.host
+			r.Header.Set("X-Request-Id", "req-1")
+			for i := 0; i+1 < len(c.headers); i += 2 {
+				r.Header.Set(c.headers[i], c.headers[i+1])
+			}
+			rec := httptest.NewRecorder()
+			srv.Handler.ServeHTTP(rec, r)
+
+			if rec.Code != c.status {
+				t.Errorf("status = %d, want %d", rec.Code, c.status)
+			}
+			if got := counts(); got != c.want {
+				t.Errorf("authenticator and handler calls = %v, want %v", got, c.want)
+			}
+			if got := rec.Header().Get("X-Request-Id"); got != "req-1" {
+				t.Errorf("X-Request-Id = %q, want req-1", got)
+			}
+			if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin") != ""; got != c.cors {
+				t.Errorf("CORS header present = %t, want %t", got, c.cors)
+			}
+			wantCache := "max-age=60"
+			if c.noStore {
+				wantCache = "no-store"
+			}
+			if got := rec.Header().Get("Cache-Control"); got != wantCache {
+				t.Errorf("Cache-Control = %q, want %q", got, wantCache)
+			}
+			if out := logs.String(); !strings.Contains(out, "status="+strconv.Itoa(c.status)) || !strings.Contains(out, "request_id=req-1") {
+				t.Errorf("log record = %q, want the status and request_id=req-1", out)
+			}
+		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -14,10 +15,12 @@ import (
 
 // Recover returns middleware that recovers a panic in the next handler. A panic with
 // http.ErrAbortHandler is re-raised unchanged, so the server aborts the response silently. Any
-// other panic is logged at Error level with the panic value, the stack, the method and the cleaned
-// path, and then answered: when nothing of the response has been sent, every header but
-// X-Request-Id is cleared and a 500 CodeInternal Rejection, whose Err is the panic value, goes to
-// Reject; otherwise by panicking with http.ErrAbortHandler, since a response whose status is
+// other panic is logged at Error level with the panic value, the stack, the method, the cleaned
+// path and the request ID when the context holds one, and then answered: when nothing of the
+// response has been sent, every header but X-Request-Id, Vary and those whose canonical name starts
+// with "Access-Control-" is cleared, so the CORS headers set ahead of the handler keep the 500
+// readable by a listed origin, and a 500 CodeInternal Rejection, whose Err is the panic value, goes
+// to Reject; otherwise by panicking with http.ErrAbortHandler, since a response whose status is
 // already sent cannot be corrected and must not look complete. The stack is never rendered. A nil
 // logger logs to slog.Default().
 func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
@@ -35,20 +38,24 @@ func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
-				logger.Error("http handler panic",
+				logger.Error("http handler panic", withRequestID(r,
 					slog.String("method", r.Method),
 					slog.String("path", cleanPath(r.URL.Path)),
 					slog.Any("panic", v),
 					slog.String("stack", string(debug.Stack())),
-				)
+				)...)
 				if rw.written {
 					panic(http.ErrAbortHandler)
 				}
-				requestID := w.Header().Values("X-Request-Id")
-				clear(w.Header())
-				if len(requestID) > 0 {
-					w.Header()["X-Request-Id"] = requestID
+				h := w.Header()
+				kept := make(http.Header)
+				for name, values := range h {
+					if name == "X-Request-Id" || name == "Vary" || strings.HasPrefix(name, "Access-Control-") {
+						kept[name] = values
+					}
 				}
+				clear(h)
+				maps.Copy(h, kept)
 				Reject(w, r, &Rejection{
 					Status:  http.StatusInternalServerError,
 					Code:    CodeInternal,
@@ -59,6 +66,19 @@ func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 			next.ServeHTTP(rw, r)
 		})
 	}
+}
+
+// withRequestID returns attrs as log arguments, followed by request_id when the context of r
+// carries one.
+func withRequestID(r *http.Request, attrs ...slog.Attr) []any {
+	args := make([]any, 0, len(attrs)+1)
+	for _, a := range attrs {
+		args = append(args, a)
+	}
+	if id := RequestID(r.Context()); id != "" {
+		args = append(args, slog.String("request_id", id))
+	}
+	return args
 }
 
 // panicError returns the panic value v as an error: v itself when it is one.
@@ -107,9 +127,11 @@ func (w *recoverWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 func (w *recoverWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // Log returns middleware that logs one Info line per request once the next handler returns: the
-// method, the cleaned path, the status and the duration. The status is 200 when the handler sets
-// none, as the server sends it. Neither the query string nor any header is logged, so neither can
-// leak a credential such as the Authorization value. A nil logger logs to slog.Default().
+// method, the cleaned path, the status, the duration and the request ID when the context holds
+// one. The status is 200 when the handler sets none, as the server sends it. Neither the query
+// string nor any header is logged, so neither can leak a credential such as the Authorization
+// value; the request ID is logged from the context, where only a well-formed value is kept. A
+// nil logger logs to slog.Default().
 func Log(logger *slog.Logger) func(http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
@@ -123,12 +145,12 @@ func Log(logger *slog.Logger) func(http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
-			logger.Info("http request",
+			logger.Info("http request", withRequestID(r,
 				slog.String("method", r.Method),
 				slog.String("path", cleanPath(r.URL.Path)),
 				slog.Int("status", status),
 				slog.Duration("duration", time.Since(start)),
-			)
+			)...)
 		})
 	}
 }
@@ -162,13 +184,21 @@ func (w *statusWriter) FlushError() error {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// SecureHeaders returns middleware that sets "Cache-Control: no-store" and
+// SecureHeaders returns middleware that sets "Cache-Control" to cacheControl and
 // "X-Content-Type-Options: nosniff" on every response before calling the next handler, which may
-// override either.
-func SecureHeaders() func(http.Handler) http.Handler {
+// override either. An empty cacheControl sets no Cache-Control header, leaving it to the handler.
+// A refusal answered by Reject carries "Cache-Control: no-store" whatever cacheControl is.
+//
+// The value also lands on successful authenticated responses, and SecureHeaders adds neither
+// "private" nor "Vary: Authorization, Cookie". A value a shared cache may store lets it serve one
+// user's response to another, so a server that authenticates keeps "no-store", uses a value
+// containing "private", or passes "" and sets Cache-Control and Vary in its handlers.
+func SecureHeaders(cacheControl string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Cache-Control", "no-store")
+			if cacheControl != "" {
+				w.Header().Set("Cache-Control", cacheControl)
+			}
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			next.ServeHTTP(w, r)
 		})
@@ -283,8 +313,9 @@ func isDigits(s string) bool {
 // Origin header, as sent by a client that is not a browser, passes. Each entry is a serialised origin, "scheme://host[:port]", and matches
 // an Origin equal to it with the scheme and host compared case-insensitively and the port
 // exactly, so "https://example.com" and "https://example.com:443" are different entries. The
-// opaque origin "null" never matches, even when listed. No CORS header is written: an allowed
-// cross-origin request is served, and the browser withholds the response from the page.
+// opaque origin "null" never matches, even when listed. AllowOrigins writes no CORS header itself:
+// without the CORS handling an allowed cross-origin request is served, and the browser withholds
+// the response from the page.
 func AllowOrigins(origins ...string) func(http.Handler) http.Handler {
 	list := make([]string, 0, len(origins))
 	for _, o := range origins {

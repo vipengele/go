@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -63,16 +64,19 @@ func tokenAuth() Authenticator {
 
 func TestBuilderRejectsInvalidValues(t *testing.T) {
 	for name, configure := range map[string]func(*Builder) *Builder{
-		"nil logger":            func(b *Builder) *Builder { return b.Logger(nil) },
-		"nil tls config":        func(b *Builder) *Builder { return b.TLS(nil) },
-		"nil authenticator":     func(b *Builder) *Builder { return b.Authenticator(nil) },
-		"nil token func":        func(b *Builder) *Builder { return b.BearerTokenFunc(nil) },
-		"negative read header":  func(b *Builder) *Builder { return b.Timeouts(Timeouts{ReadHeader: -time.Second}) },
-		"negative read":         func(b *Builder) *Builder { return b.Timeouts(Timeouts{Read: -time.Second}) },
-		"negative write":        func(b *Builder) *Builder { return b.Timeouts(Timeouts{Write: -time.Second}) },
-		"negative idle":         func(b *Builder) *Builder { return b.Timeouts(Timeouts{Idle: -time.Second}) },
-		"zero max body bytes":   func(b *Builder) *Builder { return b.MaxBodyBytes(0) },
-		"negative max body len": func(b *Builder) *Builder { return b.MaxBodyBytes(-1) },
+		"nil logger":                 func(b *Builder) *Builder { return b.Logger(nil) },
+		"nil tls config":             func(b *Builder) *Builder { return b.TLS(nil) },
+		"nil authenticator":          func(b *Builder) *Builder { return b.Authenticator(nil) },
+		"nil token func":             func(b *Builder) *Builder { return b.BearerTokenFunc(nil) },
+		"negative read header":       func(b *Builder) *Builder { return b.Timeouts(Timeouts{ReadHeader: -time.Second}) },
+		"negative read":              func(b *Builder) *Builder { return b.Timeouts(Timeouts{Read: -time.Second}) },
+		"negative write":             func(b *Builder) *Builder { return b.Timeouts(Timeouts{Write: -time.Second}) },
+		"negative idle":              func(b *Builder) *Builder { return b.Timeouts(Timeouts{Idle: -time.Second}) },
+		"cache control with newline": func(b *Builder) *Builder { return b.CacheControl("no-store\r\nX: y") },
+		"cache control with 0x1f":    func(b *Builder) *Builder { return b.CacheControl("no-store\x1f") },
+		"cache control with 0x7f":    func(b *Builder) *Builder { return b.CacheControl("no-store\x7f") },
+		"zero max body bytes":        func(b *Builder) *Builder { return b.MaxBodyBytes(0) },
+		"negative max body len":      func(b *Builder) *Builder { return b.MaxBodyBytes(-1) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, err := configure(New(builderHandler())).Build()
@@ -551,6 +555,41 @@ func TestBuilderMaxBodyBytesSetsTheLimit(t *testing.T) {
 	}
 }
 
+func TestBuilderCacheControl(t *testing.T) {
+	for name, tc := range map[string]struct {
+		configure func(*Builder) *Builder
+		ok, want  string
+	}{
+		"default": {configure: func(b *Builder) *Builder { return b }, ok: "no-store", want: "no-store"},
+		"custom":  {configure: func(b *Builder) *Builder { return b.CacheControl("max-age=60") }, ok: "max-age=60", want: "no-store"},
+		"empty":   {configure: func(b *Builder) *Builder { return b.CacheControl("") }, ok: "", want: "no-store"},
+		"spaced":  {configure: func(b *Builder) *Builder { return b.CacheControl("private, max-age=60") }, ok: "private, max-age=60", want: "no-store"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := mustBuild(t, tc.configure(New(builderHandler())))
+
+			rec := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Host = "127.0.0.1"
+			srv.Handler.ServeHTTP(rec, r)
+			if got := rec.Header().Get("Cache-Control"); got != tc.ok {
+				t.Errorf("served response: Cache-Control = %q, want %q", got, tc.ok)
+			}
+
+			rec = httptest.NewRecorder()
+			r = httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Host = "evil.example"
+			srv.Handler.ServeHTTP(rec, r)
+			if rec.Code != http.StatusMisdirectedRequest {
+				t.Fatalf("status = %d, want 421", rec.Code)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != tc.want {
+				t.Errorf("refusal: Cache-Control = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestBuilderAuthenticatesAllButTheUnauthenticatedPaths(t *testing.T) {
 	srv := mustBuild(t, New(builderHandler()).
 		BearerTokenFunc(func() string { return "secret" }).
@@ -918,5 +957,107 @@ func TestBuilderDefaults(t *testing.T) {
 	}
 	if got := serveStatus(srv, "/jobs", ""); got != http.StatusOK {
 		t.Errorf("without an authenticator: status = %d, want 200", got)
+	}
+}
+
+func TestBuildInstallsRequestID(t *testing.T) {
+	serve := func(srv *http.Server, inbound string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Host = "127.0.0.1"
+		if inbound != "" {
+			r.Header.Set("X-Request-Id", inbound)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, r)
+		return rec
+	}
+	logger, _ := bufferLogger()
+	srv := mustBuild(t, New(builderHandler()).Logger(logger))
+
+	if id := serve(srv, "").Header().Get("X-Request-Id"); len(id) != 32 {
+		t.Fatalf("generated id = %q, want 32 hex digits", id)
+	}
+	if id := serve(srv, "abc-123").Header().Get("X-Request-Id"); id != "abc-123" {
+		t.Fatalf("kept id = %q, want abc-123", id)
+	}
+
+	panicking := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })
+	srv = mustBuild(t, New(panicking).Logger(logger))
+	rec := serve(srv, "abc-123")
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("X-Request-Id") != "abc-123" {
+		t.Fatalf("panic response = %d, id %q; want 500 carrying abc-123", rec.Code, rec.Header().Get("X-Request-Id"))
+	}
+}
+
+func TestBuildKeepsTheCORSHeadersOnAPanicsResponse(t *testing.T) {
+	panicking := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Partial", "1")
+		panic("boom")
+	})
+	serve := func(srv *http.Server, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Host = "127.0.0.1"
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		r.Header.Set("X-Request-Id", "abc-123")
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, r)
+		return rec
+	}
+	logger, _ := bufferLogger()
+
+	rec := serve(mustBuild(t, New(panicking).Logger(logger).
+		AllowedOrigins("https://app.example.com").
+		CORS(CORSOptions{Methods: []string{"GET"}, Credentials: true, ExposeHeaders: []string{"X-Request-Id"}})),
+		"https://app.example.com")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("with CORS: status = %d, want 500", rec.Code)
+	}
+	for name, want := range map[string]string{
+		"Access-Control-Allow-Origin":      "https://app.example.com",
+		"Access-Control-Allow-Credentials": "true",
+		"Access-Control-Expose-Headers":    "X-Request-Id",
+		"X-Request-Id":                     "abc-123",
+	} {
+		if got := rec.Header().Get(name); got != want {
+			t.Errorf("with CORS: %s = %q, want %q", name, got, want)
+		}
+	}
+	if vary := rec.Header().Values("Vary"); !slices.Contains(vary, "Origin") {
+		t.Errorf("with CORS: Vary = %q, want it to contain Origin", vary)
+	}
+	if got := rec.Header().Get("X-Partial"); got != "" {
+		t.Errorf("with CORS: X-Partial = %q, want the handler's headers dropped", got)
+	}
+
+	rec = serve(mustBuild(t, New(panicking).Logger(logger)), "")
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("X-Request-Id") != "abc-123" {
+		t.Fatalf("without CORS: response = %d, id %q; want 500 carrying abc-123", rec.Code, rec.Header().Get("X-Request-Id"))
+	}
+	for name := range rec.Header() {
+		if strings.HasPrefix(name, "Access-Control-") || name == "X-Partial" {
+			t.Errorf("without CORS: header %s = %q, want it absent", name, rec.Header().Values(name))
+		}
+	}
+}
+
+func TestBuilderIgnoresCacheControlAndCORSAfterAnError(t *testing.T) {
+	b := New(builderHandler()).MaxBodyBytes(0)
+	_, first := b.Build()
+	if first == nil {
+		t.Fatal("Build succeeded, want an error")
+	}
+
+	b.CacheControl("max-age=60").CORS(CORSOptions{Methods: []string{"GET"}})
+
+	if b.cacheControl != "no-store" {
+		t.Errorf("cacheControl = %q, want it unchanged", b.cacheControl)
+	}
+	if b.cors != nil {
+		t.Errorf("cors = %+v, want nil", b.cors)
+	}
+	if _, err := b.Build(); err == nil || err.Error() != first.Error() {
+		t.Errorf("err = %v, want the first error %v", err, first)
 	}
 }

@@ -19,21 +19,37 @@
 //
 // Build installs the middleware in one order, outermost first:
 //
-//	Recover → Log → SecureHeaders → AllowHosts → AllowOrigins → RequireAuth → LimitBody → handler
+//	RequestID → Recover → Log → SecureHeaders → AllowHosts → AllowOrigins → CORS → RequireAuth → LimitBody → handler
 //
-// RequireAuth is present only when an authenticator is configured. Outside all of them a first step
-// stores the error handler chain and the logger in the request context, which is how Reject finds
-// them. The order is not configurable, and each position has a reason:
+// CORS is present only when Builder.CORS is called, and RequireAuth only when an authenticator is
+// configured. Outside all of them a first step stores the error handler chain and the logger in
+// the request context, which is how Reject finds them. The order is not configurable, and each
+// position has a reason:
 //
-//   - Recover is outermost, so a panic in any other middleware or in the handler is caught. It
+//   - RequestID is outermost of the middleware, so every later step, a panic's log record and a
+//     refusal included, sees the ID, and Recover's header clear on a 500 cannot remove it: the ID
+//     is kept and set again on the response. An inbound X-Request-Id is kept only when it is
+//     1 to 128 characters of [A-Za-z0-9._-]; any other, or a repeated one, is replaced by 32 hex
+//     digits from crypto/rand. RequestID(ctx) returns the ID from the request context, and
+//     ProblemDetails and the log records carry it.
+//   - Recover comes next, so a panic in any later middleware or in the handler is caught. It
 //     logs the panic itself and answers a CodeInternal 500, so a panicking request is logged by
 //     Recover, not by Log: the panic unwinds through Log without Log reaching its line.
 //   - Log sits inside Recover and outside every rejection, so a request refused by a host,
 //     origin or authentication check is logged with its status.
 //   - SecureHeaders is outside the checks, so every response, rejections included, carries
-//     "Cache-Control: no-store" and "X-Content-Type-Options: nosniff".
+//     the Cache-Control value of Builder.CacheControl, "no-store" unless replaced, and
+//     "X-Content-Type-Options: nosniff". An empty value leaves Cache-Control to the handlers. A
+//     refusal answered by Reject is "no-store" whatever the value. The value also covers successful
+//     authenticated responses and the kit adds neither "private" nor "Vary", so a server that
+//     authenticates keeps "no-store", uses a value containing "private", or passes an empty value
+//     and sets Cache-Control and Vary itself; otherwise a shared cache may serve one user's
+//     response to another.
 //   - AllowHosts and AllowOrigins run before authentication: a request from a rebound host or a
 //     foreign origin is refused before any credential is looked at.
+//   - CORS sits behind AllowOrigins, so a request from an unlisted origin is refused with a 403
+//     before it, and ahead of RequireAuth, so a preflight from a listed origin is answered 204
+//     without credentials being looked at.
 //   - LimitBody is innermost, so the body of a request refused earlier is never read and only an
 //     authenticated request, or one for an unauthenticated path, gets a body reader.
 //
@@ -87,8 +103,14 @@
 // AllowOrigins answers 403 forbidden_origin to a request whose Origin header is present and not
 // listed by Builder.AllowedOrigins. A request with no Origin header, as a client that is not a browser
 // sends, passes. A listed origin matches exactly, scheme and host case-insensitively and the port
-// exactly; the opaque origin "null" never matches. No CORS header is written: an allowed
-// cross-origin request is served, and the browser withholds the response from the page.
+// exactly; the opaque origin "null" never matches. Without Builder.CORS no CORS header is written:
+// an allowed cross-origin request is served, and the browser withholds the response from the page.
+//
+// Builder.CORS opts in to CORS for the origins of Builder.AllowedOrigins. A response to a request
+// from a listed origin carries "Access-Control-Allow-Origin" with that origin, never "*", and
+// "Vary: Origin"; a preflight from a listed origin is answered 204 with only the methods and
+// headers of CORSOptions granted. Build fails when AllowedOrigins lists no origin or lists "*", or
+// when CORSOptions.Methods is empty.
 //
 // # TLS
 //
