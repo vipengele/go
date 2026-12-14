@@ -111,10 +111,11 @@ func (b *Builder) Addr(addr string) *Builder {
 // sessions, so servers given different client-authorisation policies use VerifyConnection, their
 // own session ticket keys, or SessionTicketsDisabled. As in crypto/tls, a config returned by
 // GetConfigForClient without session ticket keys of its own resumes sessions issued under the base
-// config's keys. Session ticket keys separate only Go's built-in tickets: a config that sets
-// WrapSession or UnwrapSession takes its session state from those callbacks, so configs with
-// different client-authorisation policies keep their session state apart per policy in them, use
-// VerifyConnection, or set SessionTicketsDisabled.
+// config's keys. Session ticket keys separate only Go's built-in tickets: a config issues tickets
+// through WrapSession and accepts them through UnwrapSession when it sets them, and through Go's
+// built-in path and its own session ticket keys for whichever it leaves nil, so configs with
+// different client-authorisation policies keep their session state apart per policy in both
+// paths, use VerifyConnection, or set SessionTicketsDisabled.
 //
 // A nil cfg is an error. The server must be served with ServeTLS or ListenAndServeTLS, whose empty
 // file arguments take the certificate from cfg; Serve and ListenAndServe serve plain HTTP whatever
