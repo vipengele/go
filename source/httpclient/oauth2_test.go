@@ -1057,3 +1057,218 @@ func TestOAuth2Concurrent401sMakeOneTokenCall(t *testing.T) {
 		}
 	}
 }
+
+// wrapAuth returns the auth Filter on src, bound to authOrigin on clk, wrapped around next.
+func wrapAuth(t *testing.T, src TokenSource, clk *clocktest.Manual, next Transport) Transport {
+	t.Helper()
+
+	f, err := OAuth2(src, WithOAuth2BoundOrigin(authOrigin), WithOAuth2Clock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return f.Wrap(next)
+}
+
+func TestOAuth2ReturnsA401FromARedirectedHopToAnotherOrigin(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+
+	var sends atomic.Int32
+
+	tr := wrapAuth(t, src, clk, TransportFunc(func(req *http.Request) (*http.Response, error) {
+		sends.Add(1)
+
+		hop, err := http.NewRequestWithContext(req.Context(), http.MethodGet, "https://api.test:8443/b", nil)
+		if err != nil {
+			return nil, err
+		}
+
+		return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader("hop")), Request: hop}, nil
+	}))
+
+	resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != 401 || string(body) != "hop" {
+		t.Fatalf("response = %d %q, want the hop's 401 untouched", resp.StatusCode, body)
+	}
+
+	if sends.Load() != 1 || src.count() != 1 {
+		t.Fatalf("sends, token calls = %d, %d, want 1, 1", sends.Load(), src.count())
+	}
+}
+
+func TestOAuth2RefreshesATokenA401RejectedWithoutAReplay(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	tr, wire := newAuth(t, src, clk, nil,
+		httpclienttest.Respond(401, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+
+	resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodPost, authOrigin+"/a", io.NopCloser(strings.NewReader("payload"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != 401 {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+
+	roundTripStatus(t, tr, authOrigin+"/b")
+
+	if src.count() != 2 {
+		t.Fatalf("token calls = %d, want 2", src.count())
+	}
+
+	roundTripStatus(t, tr, authOrigin+"/c")
+
+	if src.count() != 2 {
+		t.Fatalf("token calls after the refresh = %d, want 2", src.count())
+	}
+
+	assertSent(t, wire, "Bearer tok-1", "Bearer tok-2", "Bearer tok-2")
+}
+
+func TestOAuth2ReplayClosesThe401WithoutReadingIt(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+
+	var sends atomic.Int32
+
+	tr := wrapAuth(t, &fakeSource{clock: clk}, clk, TransportFunc(func(*http.Request) (*http.Response, error) {
+		if sends.Add(1) == 1 {
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: &blockingBody{closed: make(chan struct{})}}, nil
+		}
+
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}))
+
+	done := make(chan int, 1)
+
+	go func() {
+		resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil))
+		if err != nil {
+			t.Errorf("RoundTrip: %v", err)
+			done <- 0
+
+			return
+		}
+
+		_ = resp.Body.Close()
+		done <- resp.StatusCode
+	}()
+
+	select {
+	case status := <-done:
+		if status != 200 {
+			t.Fatalf("status = %d, want 200", status)
+		}
+	case <-time.After(authWaitLimit):
+		t.Fatalf("replay not done within %v", authWaitLimit)
+	}
+}
+
+func TestOAuth2SendsNoTokenToAnOpaqueURL(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	tr, wire := newAuth(t, src, clk, nil, httpclienttest.Respond(200, ""))
+
+	req := newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil)
+	req.URL.Opaque = "//other.test/a"
+
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if src.count() != 0 {
+		t.Fatalf("token calls = %d, want 0", src.count())
+	}
+
+	assertSent(t, wire, "")
+}
+
+// newTrailerRequest returns a POST to the bound origin with a chunked body that sets its predeclared
+// X-Checksum trailer at its end, and a GetBody that opens it again.
+func newTrailerRequest(t *testing.T) *http.Request {
+	t.Helper()
+
+	req := newAuthRequest(t, context.Background(), http.MethodPost, authOrigin+"/a", nil)
+	req.Trailer = http.Header{"X-Checksum": nil}
+	req.Body = io.NopCloser(&trailerBody{data: strings.NewReader("payload"), trailer: req.Trailer})
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(&trailerBody{data: strings.NewReader("payload"), trailer: req.Trailer}), nil
+	}
+	req.ContentLength = -1
+
+	return req
+}
+
+func TestOAuth2SendsTheTrailerTheBodySets(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+
+	var sum string
+
+	tr := wrapAuth(t, &fakeSource{clock: clk}, clk, TransportFunc(func(req *http.Request) (*http.Response, error) {
+		if _, err := io.ReadAll(req.Body); err != nil {
+			return nil, err
+		}
+
+		sum = req.Trailer.Get("X-Checksum")
+
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}))
+
+	resp, err := tr.RoundTrip(newTrailerRequest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if sum != "sum" {
+		t.Fatalf("trailer X-Checksum sent = %q, want sum", sum)
+	}
+}
+
+func TestOAuth2DoesNotReplayARequestDeclaringTrailers(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	tr, wire := newAuth(t, src, clk, nil, httpclienttest.Respond(401, "denied"))
+
+	resp, err := tr.RoundTrip(newTrailerRequest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != 401 || string(body) != "denied" {
+		t.Fatalf("response = %d %q, want the 401 untouched", resp.StatusCode, body)
+	}
+
+	if wire.Calls() != 1 || src.count() != 1 {
+		t.Fatalf("sends, token calls = %d, %d, want 1, 1", wire.Calls(), src.count())
+	}
+}

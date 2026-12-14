@@ -123,13 +123,14 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // that reaches the Filter with no origin bound and no base URL fails with a *ConfigError, so a
 // token is never bound to a host the caller did not choose. A request goes to the bound origin
 // when its URL has the same scheme, compared without regard to case, and the same authority
-// (hostname and effective port), and so has its Host when set. Any other request is passed on as
-// it is, with no token and without starting a refresh, and its response, a 401 included, is
-// returned as it is.
+// (hostname and effective port), and so has its Host when set, and its URL has no Opaque part.
+// Any other request is passed on as it is, with no token and without starting a refresh, and its
+// response, a 401 included, is returned as it is; an opaque request is refused by the Engine.
 //
 // A request to the bound origin is sent as a clone with its Authorization header, under any key
-// that canonicalises to it, replaced by "Bearer <token>". The token comes from the store
-// (WithOAuth2Store) and is used until its Expiry less the refresh margin (WithOAuth2RefreshMargin);
+// that canonicalises to it, replaced by "Bearer <token>". The clone shares the request's Trailer
+// map, as the Engine's own clone does, so trailer values the body sets at its end reach the wire.
+// The token comes from the store (WithOAuth2Store) and is used until its Expiry less the refresh margin (WithOAuth2RefreshMargin);
 // a token with a zero Expiry never expires and is replaced only after a 401. A token the Filter
 // obtained whose lifetime, its Expiry less the time it was obtained, is not longer than twice the
 // margin is replaced from half its lifetime instead. A store's Load error fails the request with
@@ -148,13 +149,18 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // leaves the request the stored token while it has not expired; with no unexpired token the
 // request fails with the refresh's error and a nil response.
 //
-// A 401 from the bound origin is answered by sending the request once more, whatever its method,
-// when its body is absent or GetBody opens it again: with the token the store holds when it is
-// another than the one the request was sent with, and otherwise with a token from a forced refresh,
-// shared like any other by the requests that need it. The 401 response is drained and closed
-// before the request is sent again, and the response to that second send, a 401 included, is
-// returned as it is. A 401 to a request whose body cannot be opened again, or whose GetBody fails,
-// is returned as it is; a forced refresh that fails returns its error and a nil response.
+// A 401 from the bound origin, one whose response's Request, the final hop of any redirects, goes
+// to the bound origin, is answered by sending the request once more, whatever its method, when its
+// body is absent or GetBody opens it again and it declares no trailers: with the token the store
+// holds when it is another than the one the request was sent with, and otherwise with a token from
+// a forced refresh, shared like any other by the requests that need it. The 401 response is closed,
+// unread, before the request is sent again, and the response to that second send, a 401 included,
+// is returned as it is. A 401 from another origin a redirect reached is returned as it is, with no
+// refresh. A 401 to a request whose body cannot be opened again, whose GetBody fails or that
+// declares trailers is returned as it is, and the token it was sent with is marked rejected: the
+// next request that finds that token in the store forces a refresh instead of sending it, and a
+// successful refresh clears the mark. A forced refresh that fails returns its error and a nil
+// response.
 //
 // It returns a *ConfigError when source is nil or an option refuses its value.
 func OAuth2(source TokenSource, opts ...OAuth2Option) (Filter, error) {
@@ -204,6 +210,10 @@ type oauth2Auth struct {
 	hasLast  bool
 	// flight is the refresh in progress, nil when none is.
 	flight *tokenRefresh
+	// rejected is the access token a 401 answered without a replay, when hasRejected; a stored token
+	// carrying it is refreshed rather than sent.
+	rejected    string
+	hasRejected bool
 }
 
 // tokenRefresh is one refresh, shared by every request waiting on it. token and err are written
@@ -250,7 +260,8 @@ func (a *oauth2Auth) roundTrip(next Transport, req *http.Request) (*http.Respons
 		return nil, errNilResponse()
 	}
 
-	if resp.StatusCode != http.StatusUnauthorized {
+	if resp.StatusCode != http.StatusUnauthorized ||
+		resp.Request != nil && !sameOrigin(origin, resp.Request) {
 		return resp, nil
 	}
 
@@ -258,9 +269,12 @@ func (a *oauth2Auth) roundTrip(next Transport, req *http.Request) (*http.Respons
 }
 
 // replay answers resp, the 401 to req sent with sent, by sending req once more with another token.
-// It returns resp untouched when the body of req cannot be opened again.
+// It returns resp untouched, marking sent rejected, when req declares trailers or its body cannot
+// be opened again.
 func (a *oauth2Auth) replay(next Transport, req *http.Request, resp *http.Response, sent Token) (*http.Response, error) {
-	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
+	if len(req.Trailer) > 0 || req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
+		a.reject(sent)
+
 		return resp, nil
 	}
 
@@ -270,11 +284,15 @@ func (a *oauth2Auth) replay(next Transport, req *http.Request, resp *http.Respon
 
 		body, err = req.GetBody()
 		if err != nil {
+			a.reject(sent)
+
 			return resp, nil
 		}
 	}
 
-	discard(resp)
+	if resp.Body != nil {
+		closeQuietly(resp.Body)
+	}
 
 	tok, err := a.token(req.Context(), &sent)
 	if err != nil {
@@ -289,6 +307,19 @@ func (a *oauth2Auth) replay(next Transport, req *http.Request, resp *http.Respon
 	again.Body = body
 
 	return next.RoundTrip(again)
+}
+
+// reject marks tok as the token a 401 answered without a replay.
+func (a *oauth2Auth) reject(tok Token) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.rejected, a.hasRejected = tok.AccessToken, true
+}
+
+// rejectedLocked reports whether tok carries the access token marked rejected. a.mu is held.
+func (a *oauth2Auth) rejectedLocked(tok Token) bool {
+	return a.hasRejected && a.rejected == tok.AccessToken
 }
 
 // boundOrigin returns the bound origin, binding the base URL of the Client sending req when none is
@@ -315,7 +346,13 @@ func (a *oauth2Auth) boundOrigin(req *http.Request) (*url.URL, error) {
 
 // sameOrigin reports whether req goes to origin: its URL has origin's scheme, compared without
 // regard to case, and origin's authority, and so has its HTTP authority, as hostAuthority gives it.
+// A URL with an Opaque part never does: net/http writes the request target from that text, which
+// the authority comparison does not see.
 func sameOrigin(origin *url.URL, req *http.Request) bool {
+	if req.URL == nil || req.URL.Opaque != "" {
+		return false
+	}
+
 	return strings.EqualFold(origin.Scheme, req.URL.Scheme) && sameAuthority(origin, req.URL) &&
 		sameAuthority(origin, hostAuthority(req))
 }
@@ -324,6 +361,10 @@ func sameOrigin(origin *url.URL, req *http.Request) bool {
 // to it, is replaced by tok as a bearer credential.
 func withBearer(req *http.Request, tok Token) *http.Request {
 	out := req.Clone(req.Context())
+	// Clone copies Trailer, and the body sets the trailer values at its end on req's map, so the
+	// clone shares that map for them to be sent.
+	out.Trailer = req.Trailer
+
 	if out.Header == nil {
 		out.Header = http.Header{}
 	}
@@ -337,11 +378,22 @@ func withBearer(req *http.Request, tok Token) *http.Request {
 // token returns the token to send a request with. With a nil rejected it is the stored token while
 // it is not due for replacement, and otherwise one from a refresh, or the stored token while it has
 // not expired when that refresh fails. With rejected set, the token a 401 answered, it is a stored
-// token other than rejected that has not expired, and otherwise one from a forced refresh.
+// token other than rejected that has not expired, and otherwise one from a forced refresh. A stored
+// token marked rejected is treated as rejected.
 func (a *oauth2Auth) token(ctx context.Context, rejected *Token) (Token, error) {
 	stored, ok, err := a.cfg.store.Load(ctx)
 	if err != nil {
 		return Token{}, err
+	}
+
+	if rejected == nil && ok {
+		a.mu.Lock()
+		marked := a.rejectedLocked(stored)
+		a.mu.Unlock()
+
+		if marked {
+			rejected = &stored
+		}
 	}
 
 	now := a.cfg.clock.Now()
@@ -431,6 +483,7 @@ func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 
 	if err == nil {
 		a.last, a.obtained, a.hasLast = tok, obtained, true
+		a.rejected, a.hasRejected = "", false
 	}
 
 	flight.token, flight.err = tok, err

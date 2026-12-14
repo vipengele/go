@@ -255,7 +255,7 @@ func (c *clientCredentials) Token(ctx context.Context) (Token, error) {
 
 		return Token{}, &TokenRefusedError{Endpoint: c.redacted, StatusCode: resp.StatusCode, Code: code}
 	case readErr != nil:
-		return Token{}, c.failed(resp.StatusCode, replaceCause(readErr, "httpclient: the token response body could not be read"))
+		return Token{}, c.failed(resp.StatusCode, replaceCause(readErr, "the token response body could not be read"))
 	case tooLarge:
 		return Token{}, c.failed(resp.StatusCode, &ResponseTooLargeError{Limit: maxTokenResponseBytes})
 	}
@@ -315,7 +315,7 @@ func (c *clientCredentials) failed(status int, cause error) error {
 // and its match of a context's end: the error's text can quote a request header, a redirect's
 // Location or what the server sent, none of which a redaction by pattern is sure to catch.
 func transportCause(err error) error {
-	return replaceCause(err, "httpclient: the token request failed")
+	return replaceCause(err, "the token request failed")
 }
 
 // oauthErrorCode returns the error field of a JSON OAuth error body when it is one of the codes of
