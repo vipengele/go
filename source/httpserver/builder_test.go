@@ -3,10 +3,15 @@ package httpserver
 import (
 	"bufio"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -287,9 +292,66 @@ func TestBuilderRaisesTheMinVersionOfAConfigForClient(t *testing.T) {
 	if got.MinVersion < tls.VersionTLS12 {
 		t.Errorf("MinVersion = %#x, want at least TLS 1.2", got.MinVersion)
 	}
-	got.NextProtos[0] = "mutated"
-	if perClient.MinVersion != tls.VersionTLS10 || perClient.NextProtos[0] != "h2" {
-		t.Errorf("callback's config = %#x, %q; want it unchanged", perClient.MinVersion, perClient.NextProtos)
+	if perClient.MinVersion != tls.VersionTLS10 {
+		t.Errorf("callback's config MinVersion = %#x, want it unchanged", perClient.MinVersion)
+	}
+}
+
+// selfSignedCertificate returns a certificate for name, signed by its own key.
+func selfSignedCertificate(t *testing.T, name string) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: name},
+		DNSNames:     []string{name},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+func TestCloneTLSRebindsNameToCertificateToItsOwnCertificates(t *testing.T) {
+	elsewhere := selfSignedCertificate(t, "c.example")
+	cfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		Certificates: []tls.Certificate{
+			selfSignedCertificate(t, "a.example"),
+			selfSignedCertificate(t, "b.example"),
+		},
+	}
+	cfg.BuildNameToCertificate()                    //nolint:staticcheck // the deprecated map cloneTLS rebinds
+	cfg.NameToCertificate["c.example"] = &elsewhere //nolint:staticcheck // an entry outside Certificates
+	original := cfg.NameToCertificate["a.example"]  //nolint:staticcheck // the deprecated map cloneTLS rebinds
+	originalDER := original.Certificate[0]
+
+	clone := cloneTLS(cfg)
+
+	for name, i := range map[string]int{"a.example": 0, "b.example": 1} {
+		if got := clone.NameToCertificate[name]; got != &clone.Certificates[i] { //nolint:staticcheck // the deprecated map cloneTLS rebinds
+			t.Errorf("clone NameToCertificate[%q] does not point at clone.Certificates[%d]", name, i)
+		}
+	}
+	if got := clone.NameToCertificate["c.example"]; got != &elsewhere { //nolint:staticcheck // the deprecated map cloneTLS rebinds
+		t.Error("clone NameToCertificate[c.example] does not keep its certificate outside Certificates")
+	}
+
+	clone.Certificates[0] = selfSignedCertificate(t, "a.example")
+	if got := cfg.NameToCertificate["a.example"]; got != original || !bytes.Equal(got.Certificate[0], originalDER) { //nolint:staticcheck // the deprecated map cloneTLS rebinds
+		t.Error("replacing the clone's certificate changed the original's NameToCertificate entry")
+	}
+	if !bytes.Equal(cfg.Certificates[0].Certificate[0], originalDER) {
+		t.Error("replacing the clone's certificate changed the original's Certificates")
+	}
+	if bytes.Equal(clone.NameToCertificate["a.example"].Certificate[0], originalDER) { //nolint:staticcheck // the deprecated map cloneTLS rebinds
+		t.Error("the clone's NameToCertificate entry still serves the replaced certificate")
 	}
 }
 
@@ -670,6 +732,26 @@ func TestBuilderFailsWhenTheFactoryRecordsAnErrorOnTheBuilder(t *testing.T) {
 	}
 	if _, second := b.Build(); second == nil || second.Error() != first.Error() {
 		t.Errorf("second Build err = %v, want %v", second, first)
+	}
+}
+
+func TestBuilderReportsTheBuilderErrorOfAFactoryThatReturnsNil(t *testing.T) {
+	b := New(builderHandler())
+	b.Authenticator(func(*Binding) Authenticator {
+		b.MaxBodyBytes(0)
+		return nil
+	})
+	for _, attempt := range []string{"first", "second"} {
+		srv, err := b.Build()
+		if err == nil || !strings.Contains(err.Error(), "max body bytes") {
+			t.Errorf("%s Build err = %v, want the max body bytes error", attempt, err)
+		}
+		if errors.Is(err, ErrNilAuthenticator) {
+			t.Errorf("%s Build err = %v, want the Builder error, not ErrNilAuthenticator", attempt, err)
+		}
+		if srv != nil {
+			t.Errorf("%s Build srv = %v, want nil", attempt, srv)
+		}
 	}
 }
 

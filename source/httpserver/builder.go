@@ -92,15 +92,17 @@ func (b *Builder) Addr(addr string) *Builder {
 // TLS sets the TLSConfig of the server to a clone of cfg, its MinVersion raised to TLS 1.2 when
 // lower; cfg itself is never changed. The clone is taken when TLS is called, and every Build
 // clones it again, so each server has its own *tls.Config with its own NextProtos, CipherSuites,
-// CurvePreferences and Certificates slices and its own ClientCAs and RootCAs pools. Every other
-// reference value cfg holds is shared between the servers and stays owned by the caller: the
-// callbacks such as GetCertificate and VerifyPeerCertificate, the private keys and leaf
-// certificates inside Certificates, KeyLogWriter and the session caches.
+// CurvePreferences and Certificates slices, its own ClientCAs and RootCAs pools and its own
+// NameToCertificate map, whose entries point into its own Certificates. Every other reference
+// value cfg holds is shared between the servers and stays owned by the caller: the callbacks such
+// as GetCertificate and VerifyPeerCertificate, the private keys and leaf certificates inside
+// Certificates, KeyLogWriter and the session caches.
 //
-// When cfg has a GetConfigForClient, the server calls a wrapper of it: a non-nil config the
-// callback returns is cloned the same way and served with its MinVersion raised to TLS 1.2 when
-// lower, so the floor holds for it too. The callback's own config is never changed, and its error
-// is returned as it is.
+// When cfg has a GetConfigForClient, the server calls a wrapper of it on every handshake: a
+// non-nil config the callback returns with no error is shallow-cloned with Config.Clone and served
+// with its MinVersion raised to TLS 1.2 when lower, so the floor holds for it too. The callback's
+// own config is never changed, but its slices, pools and maps are shared with the served clone and
+// stay the callback's. An error from the callback is returned as it is, with a nil config.
 //
 // A nil cfg is an error. The server must be served with ServeTLS or ListenAndServeTLS, whose empty
 // file arguments take the certificate from cfg; Serve and ListenAndServe serve plain HTTP whatever
@@ -117,21 +119,24 @@ func (b *Builder) TLS(cfg *tls.Config) *Builder {
 	if get := clone.GetConfigForClient; get != nil {
 		clone.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			result, err := get(hello)
-			if result == nil {
+			if err != nil || result == nil {
 				return nil, err
 			}
-			served := cloneTLS(result)
+			served := result.Clone()
 			served.MinVersion = max(served.MinVersion, tls.VersionTLS12)
-			return served, err
+			return served, nil
 		}
 	}
 	b.tls = clone
 	return b
 }
 
-// cloneTLS returns a clone of cfg that shares no slice or certificate pool with it. Config.Clone
-// alone copies the slice headers and pool pointers, so an element written through one config, or
-// a certificate added to its pool, would show in the other.
+// cloneTLS returns a clone of cfg that shares no slice, certificate pool or NameToCertificate map
+// with it. Config.Clone alone copies the slice headers and pool and map pointers, so an element
+// written through one config, or a certificate added to its pool, would show in the other.
+// NameToCertificate is rebuilt so that an entry pointing at an element of cfg.Certificates points
+// at the same element of the clone's; otherwise replacing a certificate of the clone would leave
+// SNI clients served the original one. An entry pointing elsewhere is kept as it is.
 func cloneTLS(cfg *tls.Config) *tls.Config {
 	clone := cfg.Clone()
 	clone.NextProtos = slices.Clone(cfg.NextProtos)
@@ -143,6 +148,19 @@ func cloneTLS(cfg *tls.Config) *tls.Config {
 	}
 	if cfg.RootCAs != nil {
 		clone.RootCAs = cfg.RootCAs.Clone()
+	}
+	if names := cfg.NameToCertificate; names != nil { //nolint:staticcheck // a caller may still set the deprecated map, and the clone must not point into cfg
+		rebound := make(map[string]*tls.Certificate, len(names))
+		for name, cert := range names {
+			rebound[name] = cert
+			for i := range cfg.Certificates {
+				if cert == &cfg.Certificates[i] {
+					rebound[name] = &clone.Certificates[i]
+					break
+				}
+			}
+		}
+		clone.NameToCertificate = rebound //nolint:staticcheck // see above
 	}
 	return clone
 }
@@ -275,8 +293,10 @@ func (b *Builder) MaxBodyBytes(n int64) *Builder {
 // Only then does it call the authenticator factory, once, and it fails with ErrNilAuthenticator
 // when the factory returns nil, or a nil value of a pointer, map, slice, func or chan type, and
 // with the first error of a value the factory gave the Binding. An error the factory records on the
-// Builder, by calling one of its setters with a value it rejects, fails that Build too. Build uses
-// the Builder's values as they are when the factory is called. A panic in the factory propagates out of Build.
+// Builder, by calling one of its setters with a value it rejects, fails that Build too, and takes
+// precedence over ErrNilAuthenticator and a Binding error, so that Build and every later one
+// report the same error. Build uses the Builder's values as they are when the factory is called. A
+// panic in the factory propagates out of Build.
 func (b *Builder) Build() (*http.Server, error) {
 	if b.handler == nil {
 		return nil, ErrNilHandler
@@ -298,11 +318,11 @@ func (b *Builder) Build() (*http.Server, error) {
 	var auth Authenticator
 	if b.authFactory != nil {
 		a, bound, err := bind(b.authFactory)
-		if err != nil {
-			return nil, err
-		}
 		if b.err != nil {
 			return nil, b.err
+		}
+		if err != nil {
+			return nil, err
 		}
 		auth = a
 		openPaths = append(openPaths, bound...)
