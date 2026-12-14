@@ -552,6 +552,27 @@ func TestDisabledCacheRefusesItsQueryExecMode(t *testing.T) {
 		"direct default with no statement cache": {
 			Config{Direct: directURL + "&statement_cache_capacity=0"}, Direct,
 		},
+		"pooled default with a negative description cache": {
+			Config{Pooled: pooledURL + "&description_cache_capacity=-1"}, Pooled,
+		},
+		"direct default with a negative statement cache": {
+			Config{Direct: directURL + "&statement_cache_capacity=-1"}, Direct,
+		},
+		"pooled description cache above the limit": {
+			Config{Pooled: pooledURL + "&description_cache_capacity=65537"}, Pooled,
+		},
+		"pooled statement cache above the limit": {
+			Config{Pooled: pooledURL + "&statement_cache_capacity=65537"}, Pooled,
+		},
+		"direct description cache above the limit": {
+			Config{Direct: directURL + "&description_cache_capacity=65537"}, Direct,
+		},
+		"direct exec with a statement cache above the limit": {
+			Config{
+				Direct:     directURL + "&statement_cache_capacity=65537",
+				DirectPool: PoolConfig{QueryExecMode: pgx.QueryExecModeExec},
+			}, Direct,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -576,6 +597,12 @@ func TestDisabledCacheOfAnotherModeIsAccepted(t *testing.T) {
 			PooledPool: PoolConfig{QueryExecMode: pgx.QueryExecModeExec},
 		},
 		"pooled default with no statement cache": {Pooled: pooledURL + "&statement_cache_capacity=0"},
+		"pooled caches at the limit": {
+			Pooled: pooledURL + "&description_cache_capacity=65536&statement_cache_capacity=65536",
+		},
+		"direct caches at the limit": {
+			Direct: directURL + "&description_cache_capacity=65536&statement_cache_capacity=65536",
+		},
 		"direct exec with no caches": {
 			Direct:     directURL + "&description_cache_capacity=0&statement_cache_capacity=0",
 			DirectPool: PoolConfig{QueryExecMode: pgx.QueryExecModeExec},

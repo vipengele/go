@@ -115,7 +115,9 @@ type PoolConfig struct {
 	// for the pooled role, which holds no named prepared statement on the server connection, and
 	// for the direct role the mode the URL names, pgx's QueryExecModeCacheStatement when it names
 	// none. A mode that needs a cache the URL disables is refused: QueryExecModeCacheDescribe with
-	// description_cache_capacity=0, QueryExecModeCacheStatement with statement_cache_capacity=0.
+	// description_cache_capacity=0 or below, QueryExecModeCacheStatement with
+	// statement_cache_capacity=0 or below. Either capacity above 65536 entries per connection is
+	// refused whatever the mode, since pgx allocates a cache of that size on every connection.
 	QueryExecMode pgx.QueryExecMode
 }
 

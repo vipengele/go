@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -99,22 +100,41 @@ func (c Config) poolConfigWith(role Role, newDialer func(time.Duration) *net.Dia
 	return pc, nil
 }
 
-// checkCache refuses a query exec mode whose cache the URL disables. pgx allocates a cache only
-// for a capacity above zero, so Connect and Ping succeed and each later query fails.
+// maxCacheCapacity is the largest description or statement cache capacity, in entries per
+// connection, a URL may set. pgx builds an LRU cache for every positive capacity whatever the
+// query exec mode and uses the capacity as an allocation hint, so a huge value allocates eagerly
+// on each connection.
+const maxCacheCapacity = 1 << 16
+
+// checkCache refuses a cache capacity above maxCacheCapacity, and a query exec mode whose cache
+// the URL disables. pgx allocates a cache only for a capacity above zero, so a capacity of zero or
+// below lets Connect and Ping succeed and each later query fail.
 func checkCache(role Role, cc *pgx.ConnConfig) error {
-	refuse := func(cache, param string) error {
+	refuse := func(reason string) error {
 		return &ConfigError{
 			Role:   role,
 			Field:  poolField(role) + ".QueryExecMode",
-			Reason: "needs a " + cache + " cache, and the URL sets " + param + " to 0",
+			Reason: reason,
 		}
 	}
 
+	disabled := func(cache, param string) error {
+		return refuse("needs a " + cache + " cache, and the URL sets " + param + " to 0 or below")
+	}
+
+	tooLarge := func(param string) error {
+		return refuse("the URL sets " + param + " above the limit of " + strconv.Itoa(maxCacheCapacity) + " entries")
+	}
+
 	switch {
-	case cc.DefaultQueryExecMode == pgx.QueryExecModeCacheDescribe && cc.DescriptionCacheCapacity == 0:
-		return refuse("description", "description_cache_capacity")
-	case cc.DefaultQueryExecMode == pgx.QueryExecModeCacheStatement && cc.StatementCacheCapacity == 0:
-		return refuse("statement", "statement_cache_capacity")
+	case cc.DescriptionCacheCapacity > maxCacheCapacity:
+		return tooLarge("description_cache_capacity")
+	case cc.StatementCacheCapacity > maxCacheCapacity:
+		return tooLarge("statement_cache_capacity")
+	case cc.DefaultQueryExecMode == pgx.QueryExecModeCacheDescribe && cc.DescriptionCacheCapacity <= 0:
+		return disabled("description", "description_cache_capacity")
+	case cc.DefaultQueryExecMode == pgx.QueryExecModeCacheStatement && cc.StatementCacheCapacity <= 0:
+		return disabled("statement", "statement_cache_capacity")
 	}
 
 	return nil
