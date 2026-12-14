@@ -11,7 +11,7 @@ import (
 
 // RequestError is a request the server rejects: Status is the HTTP status to answer, Code the
 // machine-readable error code and Message the text for the caller. It is the error DecodeJSON
-// returns.
+// returns, and Handler answers it as the Rejection its Rejection method returns.
 type RequestError struct {
 	Status  int
 	Code    string
@@ -19,6 +19,11 @@ type RequestError struct {
 }
 
 func (e *RequestError) Error() string { return e.Code + ": " + e.Message }
+
+// Rejection returns the Rejection e names: its status, code and message, with e as the cause.
+func (e *RequestError) Rejection() *Rejection {
+	return &Rejection{Status: e.Status, Code: Code(e.Code), Message: e.Message, Err: e}
+}
 
 // DecodeJSON decodes the body of r into v. The Content-Type must be application/json or a
 // structured-syntax "+json" type, whatever its parameters. The body must be one JSON value with no
@@ -32,7 +37,7 @@ func DecodeJSON(r *http.Request, v any) error {
 	if err != nil || !isJSON(mediaType) {
 		return &RequestError{
 			Status:  http.StatusUnsupportedMediaType,
-			Code:    "unsupported_media_type",
+			Code:    string(CodeUnsupportedMediaType),
 			Message: "Content-Type must be application/json",
 		}
 	}
@@ -59,7 +64,7 @@ func isJSON(mediaType string) bool {
 func bodyError(err error, message string) *RequestError {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		return &RequestError{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large", Message: "request body is too large"}
+		return &RequestError{Status: http.StatusRequestEntityTooLarge, Code: string(CodeBodyTooLarge), Message: "request body is too large"}
 	}
-	return &RequestError{Status: http.StatusBadRequest, Code: "bad_request", Message: message}
+	return &RequestError{Status: http.StatusBadRequest, Code: string(CodeBadRequest), Message: message}
 }

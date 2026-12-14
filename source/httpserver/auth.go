@@ -12,10 +12,12 @@ import (
 
 // Authenticator decides whether a request carries valid credentials. Authenticate returns nil for
 // an authenticated request and an error otherwise; the error never contains a credential.
-// Challenge is the value of the WWW-Authenticate header sent with a rejection.
+// Challenge is the value of the WWW-Authenticate header sent with a rejection, or empty for a
+// scheme that has none, which sends no such header.
 //
-// A rejected request is always answered with the 401 envelope and the WWW-Authenticate challenge,
-// whatever the scheme; an authenticator cannot answer a request in another form, a redirect say.
+// A rejected request is a 401 CodeUnauthenticated Rejection, answered by the error handler chain:
+// a handler may answer it in another form, a redirect say. Whatever the handler does, a 401 or any
+// other non-3xx status carries the challenge.
 // Authenticate runs before the body limit applies, so an authenticator that reads the body must
 // bound the read itself, for example with http.MaxBytesReader.
 type Authenticator interface {
@@ -83,8 +85,9 @@ func (b bearerToken) Authenticate(r *http.Request) error {
 	return nil
 }
 
-// RequireAuth returns middleware that answers 401 unauthorized, with the header
-// "WWW-Authenticate: <a.Challenge()>", to every request a rejects. A request skips authentication
+// RequireAuth returns middleware that rejects every request a rejects with a 401
+// CodeUnauthenticated Rejection, answered by Reject, whose Err is a's error and whose Header holds
+// "WWW-Authenticate: <a.Challenge()>" when the challenge is not empty. A request skips authentication
 // only when its path is canonical and matches one of unauthenticatedPaths. A path is canonical
 // when r.URL.RawPath is empty, so no escape such as "%2F" makes the raw path differ from the
 // decoded one, and the decoded path is already rooted and cleaned by path.Clean, a trailing slash
@@ -104,8 +107,16 @@ func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Hand
 				return
 			}
 			if err := a.Authenticate(r); err != nil {
-				w.Header().Set("WWW-Authenticate", a.Challenge())
-				Error(w, http.StatusUnauthorized, "unauthorized", "missing or invalid credentials")
+				rej := &Rejection{
+					Status:  http.StatusUnauthorized,
+					Code:    CodeUnauthenticated,
+					Message: "missing or invalid credentials",
+					Err:     err,
+				}
+				if challenge := a.Challenge(); challenge != "" {
+					rej.Header = http.Header{"Www-Authenticate": {challenge}}
+				}
+				Reject(w, r, rej)
 				return
 			}
 			next.ServeHTTP(w, r)

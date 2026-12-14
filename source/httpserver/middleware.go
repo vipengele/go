@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"bufio"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,9 +15,10 @@ import (
 // Recover returns middleware that recovers a panic in the next handler. A panic with
 // http.ErrAbortHandler is re-raised unchanged, so the server aborts the response silently. Any
 // other panic is logged at Error level with the panic value, the stack, the method and the cleaned
-// path, and then answered: with 500 internal_error when nothing of the response has been sent, its
-// headers replaced by the envelope's; otherwise by panicking with http.ErrAbortHandler, since a
-// response whose status is already sent cannot be corrected and must not look complete. A nil
+// path, and then answered: when nothing of the response has been sent, every header but
+// X-Request-Id is cleared and a 500 CodeInternal Rejection, whose Err is the panic value, goes to
+// Reject; otherwise by panicking with http.ErrAbortHandler, since a response whose status is
+// already sent cannot be corrected and must not look complete. The stack is never rendered. A nil
 // logger logs to slog.Default().
 func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 	if logger == nil {
@@ -42,12 +44,29 @@ func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 				if rw.written {
 					panic(http.ErrAbortHandler)
 				}
+				requestID := w.Header().Values("X-Request-Id")
 				clear(w.Header())
-				Error(w, http.StatusInternalServerError, "internal_error", "internal server error")
+				if len(requestID) > 0 {
+					w.Header()["X-Request-Id"] = requestID
+				}
+				Reject(w, r, &Rejection{
+					Status:  http.StatusInternalServerError,
+					Code:    CodeInternal,
+					Message: "internal server error",
+					Err:     panicError(v),
+				})
 			}()
 			next.ServeHTTP(rw, r)
 		})
 	}
+}
+
+// panicError returns the panic value v as an error: v itself when it is one.
+func panicError(v any) error {
+	if err, ok := v.(error); ok {
+		return err
+	}
+	return fmt.Errorf("panic: %v", v)
 }
 
 // isFinal reports whether code ends the header phase of a response. An informational 1xx status
@@ -156,12 +175,13 @@ func SecureHeaders() func(http.Handler) http.Handler {
 	}
 }
 
-// AllowHosts returns middleware that answers 421 misdirected_request to a request whose Host is
-// not allowed, the defence against DNS rebinding. Allowed are "localhost", any IPv4 literal and
-// any bracketed IPv6 literal ("[::1]"), each with any port or none, and the hosts listed. A listed
-// entry without a port ("example.com") matches that name with any port or none; one with a port
-// ("example.com:8443") matches only that port. Names compare case-insensitively. An entry that is
-// not a name or name:port, such as an empty string or one with an empty port, matches nothing.
+// AllowHosts returns middleware that rejects a request whose Host is not allowed with a 421
+// CodeHostNotAllowed Rejection, answered by Reject, the defence against DNS rebinding. Allowed are
+// "localhost", any IPv4 literal and any bracketed IPv6 literal ("[::1]"), each with any port or
+// none, and the hosts listed. A listed entry without a port ("example.com") matches that name with
+// any port or none; one with a port ("example.com:8443") matches only that port. Names compare
+// case-insensitively. An entry that is not a name or name:port, such as an empty string or one
+// with an empty port, matches nothing.
 func AllowHosts(hosts ...string) func(http.Handler) http.Handler {
 	type allowed struct {
 		name string
@@ -203,7 +223,11 @@ func AllowHosts(hosts ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !permitted(r.Host) {
-				Error(w, http.StatusMisdirectedRequest, "misdirected_request", "host is not served here")
+				Reject(w, r, &Rejection{
+					Status:  http.StatusMisdirectedRequest,
+					Code:    CodeHostNotAllowed,
+					Message: "host is not served here",
+				})
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -254,9 +278,9 @@ func isDigits(s string) bool {
 	return true
 }
 
-// AllowOrigins returns middleware that answers 403 forbidden_origin to a request whose Origin
-// header is present and not listed. A request without an Origin header, as sent by a client that
-// is not a browser, passes. Each entry is a serialised origin, "scheme://host[:port]", and matches
+// AllowOrigins returns middleware that rejects a request whose Origin header is present and not
+// listed with a 403 CodeOriginNotAllowed Rejection, answered by Reject. A request without an
+// Origin header, as sent by a client that is not a browser, passes. Each entry is a serialised origin, "scheme://host[:port]", and matches
 // an Origin equal to it with the scheme and host compared case-insensitively and the port
 // exactly, so "https://example.com" and "https://example.com:443" are different entries. The
 // opaque origin "null" never matches, even when listed. No CORS header is written: an allowed
@@ -287,7 +311,11 @@ func AllowOrigins(origins ...string) func(http.Handler) http.Handler {
 				return
 			}
 			if len(values) != 1 || !permitted(values[0]) {
-				Error(w, http.StatusForbidden, "forbidden_origin", "origin is not allowed")
+				Reject(w, r, &Rejection{
+					Status:  http.StatusForbidden,
+					Code:    CodeOriginNotAllowed,
+					Message: "origin is not allowed",
+				})
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -297,7 +325,8 @@ func AllowOrigins(origins ...string) func(http.Handler) http.Handler {
 
 // LimitBody returns middleware that limits the request body to n bytes with http.MaxBytesReader:
 // a read past the limit fails with *http.MaxBytesError, which DecodeJSON answers as 413
-// body_too_large, and the server closes the connection after the response.
+// body_too_large and Handler answers as the same 413 when a handler returns it, and the server
+// closes the connection after the response.
 func LimitBody(n int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.MaxBytesHandler(next, n)

@@ -37,6 +37,7 @@ type Builder struct {
 	hosts        []string
 	origins      []string
 	openPaths    []string
+	handlers     []ErrorHandler
 	authFactory  func(*Binding) Authenticator
 	timeouts     Timeouts
 	maxBodyBytes int64
@@ -257,6 +258,21 @@ func (b *Builder) UnauthenticatedPaths(paths ...string) *Builder {
 	return b
 }
 
+// ErrorHandler adds h to the chain of error handlers that answer every rejection the server
+// makes, as Reject describes, ahead of the built-in envelope handler. It may be called more than
+// once; handlers of equal order are tried in the order they were added, ahead of those the
+// authenticator factory adds. A nil h is an error.
+func (b *Builder) ErrorHandler(h ErrorHandler) *Builder {
+	if b.err != nil {
+		return b
+	}
+	if h == nil {
+		return b.fail(errNilErrorHandler)
+	}
+	b.handlers = append(b.handlers, h)
+	return b
+}
+
 // Timeouts overrides the server's timeouts, each non-zero field of t replacing its default. A
 // negative field is an error.
 func (b *Builder) Timeouts(t Timeouts) *Builder {
@@ -300,7 +316,8 @@ func (b *Builder) MaxBodyBytes(n int64) *Builder {
 }
 
 // Build returns a new *http.Server that serves the handler behind the middleware of this package,
-// outermost first: Recover, Log, SecureHeaders, AllowHosts, AllowOrigins, RequireAuth when an
+// outermost first: the step that stores the error handler chain and the logger for Reject,
+// Recover, Log, SecureHeaders, AllowHosts, AllowOrigins, RequireAuth when an
 // authenticator is configured, and LimitBody. Every middleware and the server's ErrorLog, at Warn
 // level, log to the logger of Logger.
 //
@@ -341,11 +358,12 @@ func (b *Builder) Build() (*http.Server, error) {
 		hosts        = slices.Clone(b.hosts)
 		origins      = slices.Clone(b.origins)
 		openPaths    = slices.Clone(b.openPaths)
+		handlers     = slices.Clone(b.handlers)
 		tlsSnapshot  = b.tls
 	)
 	var auth Authenticator
 	if b.authFactory != nil {
-		a, bound, err := bind(b.authFactory)
+		a, bound, boundHandlers, err := bind(b.authFactory)
 		if b.err != nil {
 			return nil, b.err
 		}
@@ -354,6 +372,7 @@ func (b *Builder) Build() (*http.Server, error) {
 		}
 		auth = a
 		openPaths = append(openPaths, bound...)
+		handlers = append(handlers, boundHandlers...)
 	}
 
 	var tlsConfig *tls.Config
@@ -370,6 +389,7 @@ func (b *Builder) Build() (*http.Server, error) {
 	h = SecureHeaders()(h)
 	h = Log(logger)(h)
 	h = Recover(logger)(h)
+	h = withErrorChain(newErrorChain(handlers, logger))(h)
 
 	if tlsConfig == nil && exposedBeyondLoopback(addr) {
 		warnPlainHTTP(logger, addr)

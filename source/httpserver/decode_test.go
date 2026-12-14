@@ -84,3 +84,13 @@ func TestRequestErrorTextIsCodeAndMessage(t *testing.T) {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
+
+func TestRequestErrorNamesItsRejection(t *testing.T) {
+	err := &httpserver.RequestError{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large", Message: "request body is too large"}
+
+	rej := err.Rejection()
+
+	if rej.Status != err.Status || rej.Code != httpserver.CodeBodyTooLarge || rej.Message != err.Message || rej.Err != err {
+		t.Errorf("Rejection() = %+v, want status, code and message of %+v with it as the cause", rej, err)
+	}
+}

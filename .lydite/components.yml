@@ -75,6 +75,10 @@ components:
     dir: source/httpserver
     runner: go-test
     args: ["-race", "./..."]
+  - name: postgres
+    dir: source/postgres
+    runner: go-test
+    args: ["-race", "./..."]
   - name: jsonschema
     dir: source/jsonschema
     runner: go-test

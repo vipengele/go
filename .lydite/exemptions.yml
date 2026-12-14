@@ -40,6 +40,8 @@ exemptions:
       - source/httpserver/go.sum
       - source/jsonschema/go.mod
       - source/jsonschema/go.sum
+      - source/postgres/go.mod
+      - source/postgres/go.sum
       - source/resilience/go.mod
       - source/resilience/go.sum
       - source/update/go.mod

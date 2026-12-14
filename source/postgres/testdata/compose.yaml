@@ -1,0 +1,49 @@
+# The database the gated tests of this project run against: Postgres, and PgBouncer in
+# transaction mode in front of it, the two containers the postgres job of
+# .github/workflows/ci-test.yml starts. Both name the same image digests and mount the same
+# pgbouncer/pgbouncer.ini, so a digest is changed in both files together, by hand: no updater
+# reads either.
+#
+# From source/postgres:
+#
+#   docker compose -f testdata/compose.yaml up -d --wait
+#   export POSTGRES_TEST_DIRECT_URL='postgres://pgtest:pgtest@127.0.0.1:15432/pgtest?sslmode=disable'
+#   export POSTGRES_TEST_POOLED_URL='postgres://pgtest:pgtest@127.0.0.1:16432/pgtest?sslmode=disable'
+#   go test -race -v ./...
+#   docker compose -f testdata/compose.yaml down
+#
+# The ports are published on 127.0.0.1 only, and the password is a fixed test value.
+name: postgres-pgtest
+
+services:
+  postgres:
+    # postgres 18.7-alpine, the multi-platform index digest.
+    image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    environment:
+      POSTGRES_USER: pgtest
+      POSTGRES_PASSWORD: pgtest
+      POSTGRES_DB: pgtest
+    ports:
+      - "127.0.0.1:15432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pgtest", "-d", "pgtest"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+
+  pgbouncer:
+    # PgBouncer has no official image: edoburu/pgbouncer v1.26.1-p0 (PgBouncer 1.26.1), the
+    # multi-platform index digest.
+    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+    ports:
+      - "127.0.0.1:16432:6432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "6432", "-d", "pgtest"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
