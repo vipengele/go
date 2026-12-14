@@ -105,17 +105,20 @@ type PoolConfig struct {
 
 	// ConnectTimeout bounds the connection to each resolved address: the TCP dial, TLS and
 	// startup. The same bound limits hostname resolution, which runs in the pool's background
-	// constructor and not on the context of the Ping or Acquire call. pgx resolves every host
-	// entry, one after another, before the first dial, each lookup bounded by ConnectTimeout. Each
-	// entry then yields one attempt per address its lookup returns, and an attempt gets a fresh
-	// ConnectTimeout unless it targets the same address as the attempt before it, so the TLS and
-	// plaintext attempts of sslmode=prefer at a single-address host share one deadline. A host
-	// resolving to N addresses takes up to N dial deadlines, 2N under sslmode=prefer and allow,
-	// where the TLS attempts at every address run before the plaintext ones, and
-	// target_session_attrs=prefer-standby adds one more. A construction can therefore hold its
-	// pool slot for up to the lookups plus the dial deadlines times ConnectTimeout, and a stalled
-	// lookup of a backup host delays the connection to a healthy primary by up to ConnectTimeout
-	// per stalled entry. A caller's deadline makes Ping or Acquire return, but does not stop a
+	// constructor and not on the context of the Ping or Acquire call. A multi-host URL has one
+	// entry per host, and sslmode=prefer and allow add a second entry per host, TLS and plaintext,
+	// each resolved separately. pgx resolves every entry, one after another, before the first
+	// dial, each lookup bounded by ConnectTimeout, so a host is looked up twice under prefer or
+	// allow, and a stalled lookup of a backup host delays the connection to a healthy primary by
+	// up to 2 x ConnectTimeout, one per stalled entry. Each entry then yields one attempt per
+	// address its lookup returns, and an attempt gets a fresh ConnectTimeout unless it targets
+	// the same address as the attempt before it, so the TLS and plaintext attempts of
+	// sslmode=prefer at a single-address host share one deadline. A host resolving to N addresses
+	// takes up to N dial deadlines, 2N under sslmode=prefer and allow, where prefer runs the TLS
+	// attempts at the host's addresses before the plaintext ones and allow runs the plaintext
+	// ones first, and target_session_attrs=prefer-standby adds one more. A construction can
+	// therefore hold its pool slot for up to the lookups plus the dial deadlines times
+	// ConnectTimeout. A caller's deadline makes Ping or Acquire return, but does not stop a
 	// construction already started, which holds its pool slot until the lookups and the dials
 	// finish. Zero keeps the URL's connect_timeout, and with none the pool bounds each at pgx's two
 	// minutes.
