@@ -1,0 +1,88 @@
+package httpserver
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func problemRecord(t *testing.T, rej *Rejection, requestID string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/orders/7", nil)
+	if requestID != "" {
+		r.Header.Set("X-Request-Id", requestID)
+	}
+	rec := httptest.NewRecorder()
+	ctx := withErrorChain(newErrorChain([]ErrorHandler{ProblemDetails()}, nil))
+	ctx(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { Reject(w, r, rej) })).ServeHTTP(rec, r)
+	return rec
+}
+
+func TestProblemDetailsBody(t *testing.T) {
+	rej := &Rejection{Status: http.StatusNotFound, Code: "order_not_found", Message: "no such order", Err: errors.New("sql: secret cause")}
+	rec := problemRecord(t, rej, "req-1")
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	if v := rec.Header().Get("X-Content-Type-Options"); v != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q", v)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("body: %v", err)
+	}
+	want := map[string]any{
+		"type": "about:blank", "title": "Not Found", "status": float64(404),
+		"detail": "no such order", "instance": "/orders/7", "code": "order_not_found", "request_id": "req-1",
+	}
+	if len(got) != len(want) {
+		t.Errorf("body = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %v, want %v", k, got[k], v)
+		}
+	}
+	if strings.Contains(rec.Body.String(), "secret cause") {
+		t.Errorf("body %q carries the cause", rec.Body)
+	}
+}
+
+func TestProblemDetailsOmitsRequestIDWhenAbsent(t *testing.T) {
+	rec := problemRecord(t, &Rejection{Status: http.StatusBadRequest, Code: CodeBadRequest, Message: "bad"}, "")
+	if strings.Contains(rec.Body.String(), "request_id") {
+		t.Errorf("body %q carries request_id", rec.Body)
+	}
+}
+
+func TestProblemDetailsAnswersABearer401WithItsChallenge(t *testing.T) {
+	srv := mustBuild(t, New(builderHandler()).BearerTokenFunc(func() string { return "s3cret" }).ErrorHandler(ProblemDetails()))
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	r.Host = "127.0.0.1"
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, r)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	if rec.Header().Get("WWW-Authenticate") == "" {
+		t.Error("WWW-Authenticate is missing")
+	}
+	var got problemBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("body: %v", err)
+	}
+	if got.Status != 401 || got.Title != "Unauthorized" || got.Code != string(CodeUnauthenticated) || got.Instance != "/x" {
+		t.Errorf("body = %+v", got)
+	}
+}
