@@ -23,6 +23,22 @@ func TestFailedStatus(t *testing.T) {
 	}
 }
 
+func TestFilterNameQualifiesThePolicyNameByKind(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ policy, kind, want string }{
+		{"payments", "retry", "payments/retry"},
+		{"payments/retry", "retry", "payments/retry"},
+		{"payments/timeout", "retry", "payments/timeout/retry"},
+		{"payments-retry", "retry", "payments-retry/retry"},
+		{"payments/circuit-breaker", "circuit-breaker", "payments/circuit-breaker"},
+	} {
+		if got := filterName(tc.policy, tc.kind); got != tc.want {
+			t.Errorf("filterName(%q, %q) = %q; want %q", tc.policy, tc.kind, got, tc.want)
+		}
+	}
+}
+
 func TestPolicyAccessors(t *testing.T) {
 	t.Parallel()
 

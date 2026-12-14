@@ -3,6 +3,7 @@ package httpclient
 import (
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 
 	"go.vipengele.org/resilience"
@@ -18,6 +19,18 @@ func failedStatus(code int) bool {
 	return code >= http.StatusInternalServerError && code < 600 ||
 		code == http.StatusRequestTimeout ||
 		code == http.StatusTooManyRequests
+}
+
+// filterName returns the name of the Filter a direct constructor makes for a policy named
+// policyName of kind kind: "<policyName>/<kind>", so that policies of different kinds sharing a
+// name each keep their Filter in a chain. A policyName already ending in "/<kind>", as a
+// resilience.PolicySet names its policies, is returned unchanged.
+func filterName(policyName, kind string) string {
+	if strings.HasSuffix(policyName, "/"+kind) {
+		return policyName
+	}
+
+	return policyName + "/" + kind
 }
 
 func attemptsKey() Key[int] {

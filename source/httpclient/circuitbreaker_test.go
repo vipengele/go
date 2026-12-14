@@ -61,8 +61,8 @@ func TestCircuitBreakerFilterNameAndOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if f.Name() != "api" || f.Order() != OrderCircuitBreaker {
-		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "api", OrderCircuitBreaker)
+	if f.Name() != "api/circuit-breaker" || f.Order() != OrderCircuitBreaker {
+		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "api/circuit-breaker", OrderCircuitBreaker)
 	}
 }
 

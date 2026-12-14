@@ -15,8 +15,7 @@ import (
 	"go.vipengele.org/resilience"
 )
 
-// newTimeout returns a timeout policy named "deadline" of one second on clk. Its name differs from
-// the retry policy of newRetryHarness, since a chain keeps one Filter per name.
+// newTimeout returns a timeout policy named "deadline" of one second on clk.
 func newTimeout(t *testing.T, clk *clocktest.Manual) resilience.Policy {
 	t.Helper()
 
@@ -80,8 +79,8 @@ func TestTimeoutFilterNameAndOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if f.Name() != "deadline" || f.Order() != OrderTimeout {
-		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "deadline", OrderTimeout)
+	if f.Name() != "deadline/timeout" || f.Order() != OrderTimeout {
+		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "deadline/timeout", OrderTimeout)
 	}
 }
 

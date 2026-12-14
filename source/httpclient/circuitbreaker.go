@@ -10,10 +10,14 @@ import (
 // breakerPolicy returns the circuit breaker that guards req.
 type breakerPolicy func(req *http.Request) (*resilience.CircuitBreaker, error)
 
-// CircuitBreakerFilter returns a Filter, named after p and placed at OrderCircuitBreaker, that
+// CircuitBreakerFilter returns a Filter, placed at OrderCircuitBreaker, that
 // sends each request through one call of p's Do. p is what resilience.NewCircuitBreaker returned,
 // or a policy a resilience.PolicySet holds for the circuit-breaker kind; it returns a *ConfigError
 // when p is nil or is not a *resilience.CircuitBreaker.
+//
+// The Filter is named "<name>/circuit-breaker" for a p named <name>, or p's name when it already ends in
+// "/circuit-breaker", as a resilience.PolicySet names its policies, so a policy of another kind
+// sharing p's name keeps its own Filter in the chain.
 //
 // The breaker counts an error from the Transport the Filter wraps, and a response of status 5xx,
 // 408 or 429, as a failure, unless p's failure predicate says otherwise. A response of such a
@@ -27,7 +31,7 @@ func CircuitBreakerFilter(p resilience.Policy) (Filter, error) {
 		return nil, err
 	}
 
-	return newCircuitBreakerFilter(b.Name(), func(*http.Request) (*resilience.CircuitBreaker, error) { return b, nil }), nil
+	return newCircuitBreakerFilter(filterName(b.Name(), "circuit-breaker"), func(*http.Request) (*resilience.CircuitBreaker, error) { return b, nil }), nil
 }
 
 // CircuitBreakerFilterBy returns a Filter, named "circuit-breaker" and placed at

@@ -10,10 +10,14 @@ import (
 // limiterPolicy returns the rate limiter that admits req.
 type limiterPolicy func(req *http.Request) (*resilience.RateLimiter, error)
 
-// RateLimiterFilter returns a Filter, named after p and placed at OrderRateLimiter, that sends each
+// RateLimiterFilter returns a Filter, placed at OrderRateLimiter, that sends each
 // request through one call of p's Do, which takes one permit. p is what resilience.NewRateLimiter
 // returned, or a policy a resilience.PolicySet holds for the rate-limiter kind; it returns a
 // *ConfigError when p is nil or is not a *resilience.RateLimiter.
+//
+// The Filter is named "<name>/rate-limiter" for a p named <name>, or p's name when it already ends in
+// "/rate-limiter", as a resilience.PolicySet names its policies, so a policy of another kind
+// sharing p's name keeps its own Filter in the chain.
 //
 // A request the limiter refuses, with a *resilience.RefusalError for resilience.ReasonRateLimit,
 // or whose context ends while it waits for a permit, fails with that error and a nil response,
@@ -25,7 +29,7 @@ func RateLimiterFilter(p resilience.Policy) (Filter, error) {
 		return nil, err
 	}
 
-	return newRateLimiterFilter(l.Name(), func(*http.Request) (*resilience.RateLimiter, error) { return l, nil }), nil
+	return newRateLimiterFilter(filterName(l.Name(), "rate-limiter"), func(*http.Request) (*resilience.RateLimiter, error) { return l, nil }), nil
 }
 
 // RateLimiterFilterBy returns a Filter, named "rate-limiter" and placed at OrderRateLimiter, that

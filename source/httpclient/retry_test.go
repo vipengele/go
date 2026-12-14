@@ -198,8 +198,8 @@ func TestRetryFilterNameAndOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if f.Name() != "api" || f.Order() != OrderRetry {
-		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "api", OrderRetry)
+	if f.Name() != "api/retry" || f.Order() != OrderRetry {
+		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "api/retry", OrderRetry)
 	}
 }
 

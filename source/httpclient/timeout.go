@@ -13,10 +13,14 @@ import (
 // deadlinePolicy returns the timeout policy that bounds req.
 type deadlinePolicy func(req *http.Request) (resilience.Deadliner, error)
 
-// TimeoutFilter returns a Filter, named after p and placed at OrderTimeout, that bounds each
+// TimeoutFilter returns a Filter, placed at OrderTimeout, that bounds each
 // request, and the reading of its response body, by p's deadline. p is what resilience.NewTimeout
 // returned, or a policy a resilience.PolicySet holds for the timeout kind; it returns a
 // *ConfigError when p is nil or is not a resilience.Deadliner.
+//
+// The Filter is named "<name>/timeout" for a p named <name>, or p's name when it already ends in
+// "/timeout", as a resilience.PolicySet names its policies, so a policy of another kind
+// sharing p's name keeps its own Filter in the chain.
 //
 // The Filter holds the deadline with p's Deadline rather than Do, since Do ends the context as soon
 // as the call returns, which would cut off every response body. It sends a clone of the request
@@ -32,7 +36,7 @@ func TimeoutFilter(p resilience.Policy) (Filter, error) {
 		return nil, err
 	}
 
-	return newTimeoutFilter(p.Name(), func(*http.Request) (resilience.Deadliner, error) { return d, nil }), nil
+	return newTimeoutFilter(filterName(p.Name(), "timeout"), func(*http.Request) (resilience.Deadliner, error) { return d, nil }), nil
 }
 
 // TimeoutFilterBy returns a Filter, named "timeout" and placed at OrderTimeout, that bounds each

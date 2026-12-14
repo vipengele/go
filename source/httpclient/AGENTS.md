@@ -110,9 +110,11 @@ go mod tidy
   of that name, `Key[any]` included, gets `(zero, false)`. A retrying Filter records the attempt with `WithAttempt` on a context derived
   per attempt.
 - The policy Filters sit at `OrderRetry` 1000, `OrderCircuitBreaker` 1100, `OrderRateLimiter` 1200,
-  `OrderTimeout` 1300 and `OrderBulkhead` 1400. A Filter is named after its policy, so a retry and
-  a timeout policy of one name replace each other with the direct constructors; a `PolicySet` names
-  its policies `<name>/<kind>`, and the `...By` Filters are named after their kind. `WithPolicySet`
+  `OrderTimeout` 1300 and `OrderBulkhead` 1400. A direct constructor names its Filter
+  `<policy>/<kind>` (`filterName`), keeping a name that already ends in `/<kind>`, as a `PolicySet`
+  names its policies: policies of different kinds sharing a name each keep their Filter, and two
+  Filters of one kind on one policy name replace each other. The `...By` Filters are named after
+  their kind. `WithPolicySet`
   takes the kinds a set holds under a name when the option is applied; `WithPolicySetBy` resolves
   per request, and each name the namer returns creates policies the set keeps, so a namer names a
   host or a service, never a URL. A host namer is bounded only when the program chooses the hosts

@@ -9,10 +9,14 @@ import (
 // bulkheadPolicy returns the bulkhead that admits req.
 type bulkheadPolicy func(req *http.Request) (*resilience.Bulkhead, error)
 
-// BulkheadFilter returns a Filter, named after p and placed at OrderBulkhead, that takes a place in
+// BulkheadFilter returns a Filter, placed at OrderBulkhead, that takes a place in
 // p for each request and holds it until the response body is closed. p is what
 // resilience.NewBulkhead returned, or a policy a resilience.PolicySet holds for the bulkhead kind;
 // it returns a *ConfigError when p is nil or is not a *resilience.Bulkhead.
+//
+// The Filter is named "<name>/bulkhead" for a p named <name>, or p's name when it already ends in
+// "/bulkhead", as a resilience.PolicySet names its policies, so a policy of another kind
+// sharing p's name keeps its own Filter in the chain.
 //
 // The Filter holds the place with p's Acquire rather than Do, since Do frees the place as soon as
 // the call returns, while the response body is still being read. A request that gets no place,
@@ -26,7 +30,7 @@ func BulkheadFilter(p resilience.Policy) (Filter, error) {
 		return nil, err
 	}
 
-	return newBulkheadFilter(b.Name(), func(*http.Request) (*resilience.Bulkhead, error) { return b, nil }), nil
+	return newBulkheadFilter(filterName(b.Name(), "bulkhead"), func(*http.Request) (*resilience.Bulkhead, error) { return b, nil }), nil
 }
 
 // BulkheadFilterBy returns a Filter, named "bulkhead" and placed at OrderBulkhead, that sends each

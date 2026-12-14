@@ -53,8 +53,8 @@ func TestBulkheadFilterNameAndOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if f.Name() != "api" || f.Order() != OrderBulkhead {
-		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "api", OrderBulkhead)
+	if f.Name() != "api/bulkhead" || f.Order() != OrderBulkhead {
+		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "api/bulkhead", OrderBulkhead)
 	}
 }
 

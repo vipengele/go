@@ -12,7 +12,7 @@ import (
 // resilience.PolicySet.Kinds lists them when the option is applied. A kind created under name
 // afterwards is not added. Each policy is taken with resilience.Get, which creates it in set, and
 // becomes the Filter its kind's constructor returns (RetryFilter, CircuitBreakerFilter,
-// RateLimiterFilter, TimeoutFilter or BulkheadFilter), named after the policy, "<name>/<kind>",
+// RateLimiterFilter, TimeoutFilter or BulkheadFilter), named "<name>/<kind>" as the policy is,
 // and placed at that kind's order.
 //
 // New and With return a *ConfigError when set is nil, when name is empty or has no kind, or when a

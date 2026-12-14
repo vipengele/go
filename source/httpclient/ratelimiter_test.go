@@ -51,8 +51,8 @@ func TestRateLimiterFilterNameAndOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if f.Name() != "api" || f.Order() != OrderRateLimiter {
-		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "api", OrderRateLimiter)
+	if f.Name() != "api/rate-limiter" || f.Order() != OrderRateLimiter {
+		t.Errorf("filter = %q at %d; want %q at %d", f.Name(), f.Order(), "api/rate-limiter", OrderRateLimiter)
 	}
 }
 

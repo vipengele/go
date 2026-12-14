@@ -83,11 +83,11 @@
 // By forms of the kinds it is given. A Filter an option cannot make is reported by New and With as
 // a *ConfigError.
 //
-// A Filter is named after its policy, so a retry and a timeout policy of one name replace each
-// other when added with the direct constructors; a set names its policies "<name>/<kind>", which
-// keeps them apart. The By forms are named after their kind. A namer that returns unbounded values,
-// such as a full URL, makes the set create and keep a policy for each; it names a host or a
-// service.
+// A Filter of a direct constructor is named "<policy>/<kind>", as a set names its policies, so
+// policies of different kinds sharing a name each keep their Filter, and two Filters of one kind on
+// one policy name replace each other. The By forms are named after their kind. A namer that
+// returns unbounded values, such as a full URL, makes the set create and keep a policy for each; it
+// names a host or a service.
 //
 // The retry Filter sends a failed attempt again, a transport error or a status of 5xx, 408 or 429,
 // when the method is GET, HEAD, OPTIONS, TRACE, PUT or DELETE, or the request carries an

@@ -53,7 +53,7 @@ func WithRetryAfterCeiling(d time.Duration) RetryOption {
 // retryPolicy returns the retry policy that sends req.
 type retryPolicy func(req *http.Request) (resilience.Policy, error)
 
-// RetryFilter returns a Filter, named after p and placed at OrderRetry, that sends each request
+// RetryFilter returns a Filter, placed at OrderRetry, that sends each request
 // through one call of p's Do, each call of the operation sending one attempt. p is what
 // resilience.NewRetry returned, or a policy a resilience.PolicySet holds for the retry kind. It
 // returns a *ConfigError when p is nil, or when p is one of resilience's exported policies of
@@ -61,6 +61,10 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 // policy with a Deadline method, such as a timeout. resilience exports no retry type, so any other
 // policy, including a resilience.Compose of several policies or a caller's wrapper around one, is
 // not checked and is used as the retry policy; each request then runs through one call of its Do.
+//
+// The Filter is named "<name>/retry" for a p named <name>, or p's name when it already ends in
+// "/retry", as a resilience.PolicySet names its policies, so a policy of another kind
+// sharing p's name keeps its own Filter in the chain.
 //
 // The Filter replaces, for each request, the predicate and the delay hook of p (see
 // resilience.WithRetryPredicate and resilience.WithRetryDelay); the attempts and the backoff stay
@@ -92,7 +96,7 @@ func RetryFilter(p resilience.Policy, opts ...RetryOption) (Filter, error) {
 		return nil, err
 	}
 
-	return newRetryFilter(p.Name(), func(*http.Request) (resilience.Policy, error) { return p, nil }, opts), nil
+	return newRetryFilter(filterName(p.Name(), "retry"), func(*http.Request) (resilience.Policy, error) { return p, nil }, opts), nil
 }
 
 // RetryFilterBy returns a Filter, named "retry" and placed at OrderRetry, that sends each request
