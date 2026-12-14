@@ -22,6 +22,22 @@ type Binding struct {
 	done      bool
 	err       error
 	openPaths []string
+	handlers  []ErrorHandler
+}
+
+// ErrorHandler adds h to the error handler chain, as Builder.ErrorHandler does. On an order tie,
+// h is tried after every handler the Builder registered. A nil h is an error.
+func (b *Binding) ErrorHandler(h ErrorHandler) {
+	if h == nil {
+		b.fail(errNilErrorHandler)
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.done || b.err != nil {
+		return
+	}
+	b.handlers = append(b.handlers, h)
 }
 
 // UnauthenticatedPaths adds paths the authenticator skips, as Builder.UnauthenticatedPaths does.
@@ -45,38 +61,39 @@ func (b *Binding) fail(err error) {
 	b.err = err
 }
 
-// close marks the Binding dead and returns a copy of the paths and the error it recorded. Both
-// are taken under the lock that marks it dead, so a registration either lands in the copy or
-// finds the Binding dead and is dropped.
-func (b *Binding) close() ([]string, error) {
+// close marks the Binding dead and returns a copy of the paths, the error handlers and the error
+// it recorded. All are taken under the lock that marks it dead, so a registration either lands in
+// the copy or finds the Binding dead and is dropped.
+func (b *Binding) close() ([]string, []ErrorHandler, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.done = true
-	return slices.Clone(b.openPaths), b.err
+	return slices.Clone(b.openPaths), slices.Clone(b.handlers), b.err
 }
 
 // bind calls factory with a fresh Binding and returns the authenticator it returns and the paths
-// the Binding recorded. The Binding is dead once bind returns, whether factory returns or
-// panics. The error is the first one the Binding recorded, or ErrNilAuthenticator when factory
+// and error handlers the Binding recorded. The Binding is dead once bind returns, whether factory
+// returns or panics. The error is the first one the Binding recorded, or ErrNilAuthenticator when factory
 // returns nil or an authenticator whose dynamic value is a nil pointer, map, slice, func, chan or
 // interface.
-func bind(factory func(*Binding) Authenticator) (Authenticator, []string, error) {
+func bind(factory func(*Binding) Authenticator) (Authenticator, []string, []ErrorHandler, error) {
 	b := &Binding{}
 	var (
 		openPaths []string
+		handlers  []ErrorHandler
 		err       error
 	)
 	a := func() Authenticator {
-		defer func() { openPaths, err = b.close() }()
+		defer func() { openPaths, handlers, err = b.close() }()
 		return factory(b)
 	}()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if isNilAuthenticator(a) {
-		return nil, nil, ErrNilAuthenticator
+		return nil, nil, nil, ErrNilAuthenticator
 	}
-	return a, openPaths, nil
+	return a, openPaths, handlers, nil
 }
 
 // isNilAuthenticator reports whether a is nil or holds a nil value of a nilable kind, such as a

@@ -23,6 +23,10 @@ const (
 // ErrNilHandler is what Build returns for a nil handler.
 var ErrNilHandler = errors.New("httpserver: nil handler")
 
+// errNilErrorHandler is what Builder.ErrorHandler and Binding.ErrorHandler record for a nil
+// handler.
+var errNilErrorHandler = errors.New("httpserver: nil error handler")
+
 // CheckListener logs a Warn to logger when srv serves plain HTTP on l and the address l is bound
 // to is reachable beyond loopback: its host is empty, unspecified (0.0.0.0, ::), an IP address
 // that is not loopback, or a name other than "localhost". It is silent when srv has a TLSConfig,
