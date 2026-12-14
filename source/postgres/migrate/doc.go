@@ -76,6 +76,6 @@
 // is used by connecting as that role, set with the startup option role in the Direct URL. The
 // public schema, owned by pg_database_owner, is accepted when the role connects as the database's
 // owner. The owner is checked again as each Migration is recorded, against the role the Migration
-// left, and a Migration that left another role fails. Status refuses a schema or ledger with another owner the same way, before it reads the
-// ledger, and creates nothing.
+// left, and a Migration that left another role fails. Once the ledger exists, Status refuses it, or
+// its schema, when another role owns it, before it reads the ledger; it creates nothing.
 package migrate
