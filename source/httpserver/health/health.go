@@ -602,7 +602,9 @@ func (h *Health) Snapshot(ctx context.Context) Snapshot {
 // SnapshotOf is the Snapshot a probe answers from: it runs, as Snapshot does, only the checks of
 // any of kinds, a check of both kinds being of each, or every check when kinds is empty. Its
 // Status, Live and Ready add up those checks alone, so SnapshotOf(ctx, Liveness).Live never waits
-// on a Readiness check. It never calls the UpdateReporter, so its Update is nil.
+// on a Readiness check. A Kind that is neither Liveness nor Readiness matches no check, so a
+// SnapshotOf of it alone has no checks and reports StateOK. It never calls the UpdateReporter, so its
+// Update is nil.
 func (h *Health) SnapshotOf(ctx context.Context, kinds ...Kind) Snapshot {
 	return h.collect(ctx, kinds, false)
 }
