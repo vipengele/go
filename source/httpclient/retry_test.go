@@ -248,18 +248,29 @@ func TestRetryFilterRefusesAPolicyOfAnotherKind(t *testing.T) {
 	}
 }
 
-func TestRetryFilterAcceptsAComposeOfPolicies(t *testing.T) {
+func TestRetryFilterRetriesThroughAComposeHoldingARetryPolicy(t *testing.T) {
 	t.Parallel()
 
-	clk := clocktest.New(retryStart())
+	_, retry := newRetryHarness(t, 3, 0)
 
-	composed, err := resilience.Compose(newBulkhead(t, clk, 1, 0), newBreaker(t, breakerConfig()))
+	composed, err := resilience.Compose(newBreaker(t, breakerConfig()), retry)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := RetryFilter(composed); err != nil {
-		t.Errorf("compose of two non-retry policies: err = %v; want nil", err)
+	engine := httpclienttest.New(t,
+		httpclienttest.Respond(http.StatusServiceUnavailable, ""),
+		httpclienttest.Respond(http.StatusOK, "ok"))
+
+	resp, err := retryChain(t, composed, engine).RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK || engine.Calls() != 2 {
+		t.Errorf("status %d after %d calls; want 200 after 2", resp.StatusCode, engine.Calls())
 	}
 }
 
