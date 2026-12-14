@@ -22,6 +22,8 @@ use ./source/httpclient
 
 use ./source/httpserver
 
+use ./source/postgres
+
 use ./source/jsonschema
 
 use ./source/examples/greet
