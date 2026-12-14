@@ -684,6 +684,21 @@ func TestHTTPTLSConfigWithoutACertificateFailsRun(t *testing.T) {
 	}
 }
 
+func TestHTTPCertificateCheckPrecedesBind(t *testing.T) {
+	srv := &http.Server{
+		Addr:      listen(t).Addr().String(),
+		Handler:   http.NotFoundHandler(),
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+	}
+	run := startHTTPRun(t, NewHTTPServer(srv))
+
+	err := <-run.result
+	var opErr *net.OpError
+	if !errors.Is(err, ErrNoCertificate) || errors.As(err, &opErr) || strings.Contains(err.Error(), "address already in use") {
+		t.Errorf("Run = %v, want ErrNoCertificate and no bind error", err)
+	}
+}
+
 // panickingListener panics with value on Accept, which Serve calls on its own goroutine.
 type panickingListener struct {
 	net.Listener
@@ -698,9 +713,22 @@ func TestHTTPPanicInServeIsAPanicErrorNamingTheRunner(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := &http.Server{Handler: http.NotFoundHandler()}
 			r := NewHTTPServerListener(srv, panickingListener{Listener: listen(t), value: cause})
-			s, err := New([]Runner{r}, WithPanicPolicy(policy))
+			siblingCtx := make(chan context.Context, 1)
+			sibling := Func("sibling", func(ctx context.Context) error {
+				siblingCtx <- ctx
+				<-ctx.Done()
+				return ctx.Err()
+			})
+			s, err := New([]Runner{sibling, r}, WithPanicPolicy(policy))
 			if err != nil {
 				t.Fatalf("New: %v", err)
+			}
+			waiting := make(chan struct{}, 16)
+			s.waiting = func() {
+				select {
+				case waiting <- struct{}{}:
+				default:
+				}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -713,6 +741,16 @@ func TestHTTPPanicInServeIsAPanicErrorNamingTheRunner(t *testing.T) {
 				t.Fatalf("Err = %#v, want a *PanicError naming http with the panic value and a stack", r.Err())
 			}
 			if policy == PanicIsolate {
+				<-waiting
+				<-waiting
+				if err := (<-siblingCtx).Err(); err != nil {
+					t.Errorf("sibling's context after the isolated panic = %v, want not done", err)
+				}
+				select {
+				case err := <-result:
+					t.Fatalf("Run returned %v after an isolated panic, want it to keep running", err)
+				default:
+				}
 				cancel()
 			}
 			err = <-result
