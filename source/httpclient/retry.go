@@ -56,7 +56,8 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 // RetryFilter returns a Filter, named after p and placed at OrderRetry, that sends each request
 // through one call of p's Do, each call of the operation sending one attempt. p is what
 // resilience.NewRetry returned, or a policy a resilience.PolicySet holds for the retry kind; it
-// returns a *ConfigError when p is nil.
+// returns a *ConfigError when p is nil or is a policy of another kind (a timeout, bulkhead, circuit
+// breaker or rate limiter).
 //
 // The Filter replaces, for each request, the predicate and the delay hook of p (see
 // resilience.WithRetryPredicate and resilience.WithRetryDelay); the attempts and the backoff stay
@@ -83,8 +84,9 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 // drained and closed. It records the number of attempts it made under Attempts in the request's
 // Attributes.
 func RetryFilter(p resilience.Policy, opts ...RetryOption) (Filter, error) {
-	if p == nil {
-		return nil, &ConfigError{Field: "Policy", Reason: "is nil"}
+	p, err := asRetryPolicy(p)
+	if err != nil {
+		return nil, err
 	}
 
 	return newRetryFilter(p.Name(), func(*http.Request) (resilience.Policy, error) { return p, nil }, opts), nil
@@ -105,8 +107,29 @@ func RetryFilterBy(set *resilience.PolicySet, namer func(*http.Request) string, 
 	}
 
 	return newRetryFilter("retry", func(req *http.Request) (resilience.Policy, error) {
-		return resilience.Get[resilience.RetryConfig](set, namer(req))
+		p, err := resilience.Get[resilience.RetryConfig](set, namer(req))
+		if err != nil {
+			return nil, err
+		}
+
+		return asRetryPolicy(p)
 	}, opts), nil
+}
+
+// asRetryPolicy returns p, and a *ConfigError when p is nil or of a kind other than retry.
+// resilience exports no retry type, so the kinds it does export are refused by elimination and
+// any other policy is taken as a retry policy.
+func asRetryPolicy(p resilience.Policy) (resilience.Policy, error) {
+	if p == nil {
+		return nil, &ConfigError{Field: "Policy", Reason: "is nil"}
+	}
+
+	switch p.(type) {
+	case *resilience.Bulkhead, *resilience.CircuitBreaker, *resilience.RateLimiter, resilience.Deadliner:
+		return nil, &ConfigError{Field: "Policy", Reason: "is not a retry policy"}
+	}
+
+	return p, nil
 }
 
 // newRetryFilter returns the retry Filter called name, which sends each request through the

@@ -212,6 +212,42 @@ func TestRetryFilterRefusesANilPolicy(t *testing.T) {
 	}
 }
 
+func TestRetryFilterRefusesAPolicyOfAnotherKind(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+
+	timeout, err := resilience.NewTimeout("deadline", time.Second, resilience.WithClock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	limiter, err := resilience.NewRateLimiter("limit", resilience.RateLimitConfig{Permits: 1, Period: time.Hour},
+		resilience.WithClock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	policies := map[string]resilience.Policy{
+		"timeout":  timeout,
+		"bulkhead": newBulkhead(t, clk, 1, 0),
+		"breaker":  newBreaker(t, breakerConfig()),
+		"limiter":  limiter,
+	}
+
+	for name, p := range policies {
+		var cfgErr *ConfigError
+		if _, err := RetryFilter(p); !errors.As(err, &cfgErr) {
+			t.Errorf("%s: err = %v; want a *ConfigError", name, err)
+		}
+	}
+
+	_, retry := newRetryHarness(t, 3, 0)
+	if _, err := RetryFilter(retry); err != nil {
+		t.Errorf("retry policy: err = %v; want nil", err)
+	}
+}
+
 func TestRetryFilterRetriesSafeMethods(t *testing.T) {
 	t.Parallel()
 
