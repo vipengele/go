@@ -45,6 +45,9 @@ type Authenticator interface {
 // RequireAuth looks for the method once, when it is built, by a type assertion on the
 // Authenticator, so a wrapper that embeds the Authenticator interface hides it and the request is
 // answered by the 401; such a wrapper must forward the method itself.
+//
+// RespondUnauthenticated runs before the body limit applies, so a responder that reads the body
+// must bound the read itself, for example with http.MaxBytesReader.
 type UnauthenticatedResponder interface {
 	RespondUnauthenticated(w http.ResponseWriter, r *http.Request, err error) bool
 }
