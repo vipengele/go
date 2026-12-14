@@ -27,6 +27,12 @@ const maxIdentifierLength = 63
 // caller's so a cancelled run still ends its session and releases its lock.
 const closeTimeout = 5 * time.Second
 
+// pinSearchPath is the search_path the runner's own statements run with. pg_catalog comes first,
+// so no operator, function or type in another schema resolves in them, and pg_temp is searched
+// last, so a temporary table cannot shadow a catalog. Operators and functions are never looked up
+// in pg_temp.
+const pinSearchPath = "SET search_path = pg_catalog, pg_temp"
+
 // A Runner applies the Migrations of an fs.FS to one database over the direct endpoint. Each call
 // opens a connection of its own and closes it when it returns.
 //
@@ -111,6 +117,10 @@ func (r *Runner) Migrate(ctx context.Context) ([]Migration, error) {
 		return nil, err
 	}
 	defer closeConn(ctx, conn)
+
+	if err := pinSession(ctx, conn); err != nil {
+		return nil, err
+	}
 
 	if err := r.lock(ctx, conn); err != nil {
 		return nil, err
@@ -221,6 +231,10 @@ func (r *Runner) Status(ctx context.Context) ([]MigrationStatus, error) {
 	}
 	defer closeConn(ctx, conn)
 
+	if err := pinSession(ctx, conn); err != nil {
+		return nil, err
+	}
+
 	l := pgLedger{q: conn, schema: r.schema}
 
 	found, err := l.exists(ctx)
@@ -307,6 +321,18 @@ func (r *Runner) connect(ctx context.Context) (*pgx.Conn, error) {
 	return conn, nil
 }
 
+// pinSession sets conn's search_path to pinSearchPath for the runner's own statements. A schema
+// ahead of pg_catalog on the configured search_path, or an exact-match operator anywhere on it,
+// would otherwise resolve an operator, function or type of those statements to an object its
+// owner controls, run as the migrating role or deciding the owner check.
+func pinSession(ctx context.Context, conn *pgx.Conn) error {
+	if _, err := conn.Exec(ctx, pinSearchPath); err != nil {
+		return fmt.Errorf("migrate: set the search_path: %w", err)
+	}
+
+	return nil
+}
+
 // closeConn closes conn, ending its session and every advisory lock it holds.
 func closeConn(ctx context.Context, conn *pgx.Conn) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
@@ -316,8 +342,9 @@ func closeConn(ctx context.Context, conn *pgx.Conn) {
 }
 
 // lock takes the run's session advisory lock on conn, waiting as long as ctx allows. The lock is
-// released when the session ends. The calls name pg_catalog and cast the key, so an overload in a
-// schema on the search_path cannot capture them and run as the migrating role.
+// released when the session ends. It runs with the search_path pinned, and the calls also name
+// pg_catalog and cast the key, so an overload in a schema on the configured search_path cannot
+// capture them and run as the migrating role.
 func (r *Runner) lock(ctx context.Context, conn *pgx.Conn) error {
 	key := lockKey(r.schema)
 
@@ -351,14 +378,15 @@ func lockKey(schema string) int64 {
 }
 
 // resetSession returns conn's session settings to those it opened with, so a SET in one Migration
-// reaches neither its ledger entry nor the next Migration. Both statements are allowed inside a
-// transaction block, where the reset lasts past the commit. RESET ALL leaves the role and the session authorization as they are.
+// reaches neither its ledger entry nor the next Migration, and then pins the search_path again for
+// the runner's own statements. Every statement is allowed inside a transaction block, where the
+// reset lasts past the commit. RESET ALL leaves the role and the session authorization as they are.
 // SET SESSION AUTHORIZATION DEFAULT restores the session user to the login role and, as Postgres
 // resets role together with session_authorization, the role to the one the session opened with:
 // none, or a role set at startup through the role parameter, options, or ALTER ROLE or DATABASE
 // SET. DISCARD ALL is not used: it would also release the run's advisory lock.
 func resetSession(ctx context.Context, conn *pgx.Conn) error {
-	if _, err := conn.PgConn().Exec(ctx, "SET SESSION AUTHORIZATION DEFAULT; RESET ALL").ReadAll(); err != nil {
+	if _, err := conn.PgConn().Exec(ctx, "SET SESSION AUTHORIZATION DEFAULT; RESET ALL; "+pinSearchPath).ReadAll(); err != nil {
 		return fmt.Errorf("migrate: reset the session settings: %w", err)
 	}
 
@@ -369,8 +397,15 @@ func resetSession(ctx context.Context, conn *pgx.Conn) error {
 // Migration, the record after the Migration succeeds. The session is reset between m and its
 // record, so the ledger entry is written as the role the session opened with, whatever role m
 // left; a SET SESSION AUTHORIZATION or SET ROLE in m does not decide who inserts into the ledger.
+// m runs with the search_path the connection opened with, restored by RESET search_path, and the
+// reset after it pins the search_path again for the record. A transaction that fails rolls both
+// back, leaving the search_path pinned as it was before the transaction began.
 func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 	if m.NoTransaction {
+		if _, err := conn.Exec(ctx, "RESET search_path"); err != nil {
+			return err
+		}
+
 		if _, err := conn.PgConn().Exec(ctx, m.SQL).ReadAll(); err != nil {
 			return err
 		}
@@ -383,6 +418,10 @@ func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 	}
 
 	return postgres.InTx(ctx, conn, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "RESET search_path"); err != nil {
+			return err
+		}
+
 		if _, err := tx.Conn().PgConn().Exec(ctx, m.SQL).ReadAll(); err != nil {
 			return err
 		}

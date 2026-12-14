@@ -19,7 +19,9 @@ type querier interface {
 }
 
 // pgLedger is the Migration ledger held in the table migrations_ledger of a schema. Every
-// statement names the table schema-qualified, so search_path plays no part.
+// statement names the table schema-qualified, and runs on a session whose search_path the runner
+// has pinned to pg_catalog, pg_temp, so the operators, functions and types it names resolve in
+// pg_catalog: the column types and the now() default the table is created with included.
 type pgLedger struct {
 	q      querier
 	schema string
@@ -61,9 +63,9 @@ func (l pgLedger) create(ctx context.Context) error {
 // database: pg_database_owner, the owner of the public schema, has the database's owner as
 // its one implicit member, which pg_auth_members does not record. pg_database_owner is looked up by
 // name in pg_roles, so the query runs on a server without that role and matches nothing there.
-// Every catalog, function and type the query and its owner subqueries read is named with
-// pg_catalog: the session's temporary schema is searched before pg_catalog and its tables survive
-// the session reset, so a Migration's temporary table could otherwise shadow them.
+// It runs with the search_path pinned to pg_catalog, pg_temp, so its operators resolve in
+// pg_catalog, and every catalog, function and type it reads is also named with pg_catalog, so a
+// Migration's temporary table, which survives the session reset, cannot shadow a catalog it reads.
 const ownerQuery = `WITH runner(roleid) AS (
 	SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user
 ), owner(roleid) AS (%s)
@@ -98,7 +100,7 @@ func (l pgLedger) verifyOwner(ctx context.Context) error {
 		},
 		{
 			object: "the ledger table " + ledgerTable + " in schema " + l.schema,
-			owner:  "SELECT relowner FROM pg_catalog.pg_class WHERE oid = pg_catalog.to_regclass($1)",
+			owner:  "SELECT relowner FROM pg_catalog.pg_class WHERE oid = pg_catalog.to_regclass($1)::pg_catalog.oid",
 			arg:    l.table(),
 		},
 	}

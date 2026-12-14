@@ -41,7 +41,9 @@
 // Every Migration of a run uses the same session, and each starts with the settings that session
 // opened with: a SET, SET ROLE or SET SESSION AUTHORIZATION in one Migration lasts until it ends
 // and does not reach the next, so Migrations applied together in one run behave as they do applied
-// one run at a time. The session is also reset before each ledger entry, so the entry is written as
+// one run at a time. A Migration sees the search_path the connection opened with; the runner's own
+// statements run with it set to pg_catalog, pg_temp, so no object in another schema resolves in
+// them. The session is also reset before each ledger entry, so the entry is written as
 // the role the session opened with, whatever role the Migration left.
 //
 // A file whose first line is "-- migrate:no-transaction" runs outside a transaction, for a

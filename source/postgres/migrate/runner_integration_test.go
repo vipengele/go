@@ -587,6 +587,105 @@ func TestLockIsNotCapturedByAnOverloadOnTheSearchPath(t *testing.T) {
 	}
 }
 
+// Operators, functions and types planted in a schema ahead of pg_catalog on the Direct URL's
+// search_path resolve in none of the runner's own statements, in Migrate or Status, while each
+// Migration, in or out of a transaction, still runs with that search_path.
+func TestRunnerStatementsAreNotCapturedThroughTheSearchPath(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+	trap := schema + "_trap"
+	quotedTrap := pgx.Identifier{trap}.Sanitize()
+
+	// Each trap records its name in hits and otherwise behaves as the pg_catalog object it shadows.
+	hit := func(name string) string {
+		return "INSERT INTO " + quotedTrap + ".hits VALUES ('" + name + "');"
+	}
+
+	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+quotedTrap+";\n"+
+		"CREATE TABLE "+quotedTrap+".hits (fn pg_catalog.text);\n"+
+		"CREATE FUNCTION "+quotedTrap+".eq_oid(pg_catalog.oid, pg_catalog.oid) RETURNS pg_catalog.bool LANGUAGE sql AS $$ "+
+		hit("=(oid,oid)")+" SELECT $1 OPERATOR(pg_catalog.=) $2 $$;\n"+
+		"CREATE OPERATOR "+quotedTrap+".= (LEFTARG = pg_catalog.oid, RIGHTARG = pg_catalog.oid, FUNCTION = "+quotedTrap+".eq_oid);\n"+
+		"CREATE FUNCTION "+quotedTrap+".eq_name(pg_catalog.name, pg_catalog.name) RETURNS pg_catalog.bool LANGUAGE sql AS $$ "+
+		hit("=(name,name)")+" SELECT $1 OPERATOR(pg_catalog.=) $2 $$;\n"+
+		"CREATE OPERATOR "+quotedTrap+".= (LEFTARG = pg_catalog.name, RIGHTARG = pg_catalog.name, FUNCTION = "+quotedTrap+".eq_name);\n"+
+		"CREATE FUNCTION "+quotedTrap+".eq_oid_regclass(pg_catalog.oid, pg_catalog.regclass) RETURNS pg_catalog.bool LANGUAGE sql AS $$ "+
+		hit("=(oid,regclass)")+" SELECT $1 OPERATOR(pg_catalog.=) $2::pg_catalog.oid $$;\n"+
+		"CREATE OPERATOR "+quotedTrap+".= (LEFTARG = pg_catalog.oid, RIGHTARG = pg_catalog.regclass, FUNCTION = "+quotedTrap+".eq_oid_regclass);\n"+
+		"CREATE FUNCTION "+quotedTrap+".now() RETURNS pg_catalog.timestamptz LANGUAGE sql AS $$ "+
+		hit("now()")+" SELECT pg_catalog.now() $$;\n"+
+		"CREATE FUNCTION "+quotedTrap+".check_text(pg_catalog.text) RETURNS pg_catalog.bool LANGUAGE sql AS $$ "+
+		hit("text")+" SELECT true $$;\n"+
+		"CREATE DOMAIN "+quotedTrap+".text AS pg_catalog.text CHECK ("+quotedTrap+".check_text(VALUE))"); err != nil {
+		t.Fatalf("create the traps: %v", err)
+	}
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if _, err := dial(ctx, t, cfg).Exec(ctx, "DROP SCHEMA IF EXISTS "+quotedTrap+" CASCADE"); err != nil {
+			t.Errorf("drop trap schema: %v", err)
+		}
+	})
+
+	u, err := url.Parse(cfg.Direct)
+	if err != nil {
+		t.Fatalf("parse the direct URL: %v", err)
+	}
+
+	q := u.Query()
+	q.Set("search_path", trap+",pg_catalog")
+	u.RawQuery = q.Encode()
+
+	r := runner(t, postgres.Config{Direct: u.String()}, schema, files(schema, map[string]string{
+		"001_landed_tx.sql": "CREATE TABLE landed_tx (id int);",
+		"002_landed_nt.sql": "-- migrate:no-transaction\nCREATE TABLE landed_nt (id int);",
+	}))
+
+	if _, err := r.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	if _, err := r.Status(ctx); err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+
+	rows, err := conn.Query(ctx, "SELECT DISTINCT fn FROM "+quotedTrap+".hits ORDER BY fn")
+	if err != nil {
+		t.Fatalf("read hits: %v", err)
+	}
+
+	hits, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("read hits: %v", err)
+	}
+
+	if len(hits) != 0 {
+		t.Errorf("the runner's statements resolved %v on the search_path, want none", hits)
+	}
+
+	var foreign []string
+	if err := conn.QueryRow(ctx, "SELECT coalesce(array_agg(a.attname::text), '{}') FROM pg_attribute a "+
+		"JOIN pg_type ty ON ty.oid = a.atttypid "+
+		"WHERE a.attrelid = to_regclass($1) AND a.attnum > 0 AND NOT a.attisdropped "+
+		"AND ty.typnamespace <> 'pg_catalog'::regnamespace",
+		pgx.Identifier{schema, ledgerTable}.Sanitize()).Scan(&foreign); err != nil {
+		t.Fatalf("read the ledger's column types: %v", err)
+	}
+
+	if len(foreign) != 0 {
+		t.Errorf("the ledger's columns %v have types outside pg_catalog", foreign)
+	}
+
+	if got := relations(t, conn, trap, "landed_tx", "landed_nt"); !got["landed_tx"] || !got["landed_nt"] {
+		t.Errorf("unqualified tables of the Migrations in schema %s: %v, want both", trap, got)
+	}
+}
+
 func roleParameter(role string) (string, string) { return "role", role }
 
 // A role the Direct URL sets at startup, as a role parameter or through options, is the role every
