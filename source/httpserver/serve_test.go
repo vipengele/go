@@ -768,6 +768,102 @@ func TestStopWaitsForAnAcceptLoopInItsBackoff(t *testing.T) {
 	}
 }
 
+// backoffThenStuckListener fails as backoffListener does and then blocks in Accept until release
+// closes, ignoring Close, as a listener reading a PROXY header from a silent peer does.
+type backoffThenStuckListener struct {
+	backoffListener
+	release chan struct{}
+}
+
+func (b *backoffThenStuckListener) Accept() (net.Conn, error) {
+	if b.failures > 0 {
+		return b.backoffListener.Accept()
+	}
+	<-b.release
+	return nil, net.ErrClosed
+}
+
+func TestStopAbandonsAnAcceptLoopThatEntersAStuckAcceptAfterItsBackoff(t *testing.T) {
+	l := &backoffThenStuckListener{
+		backoffListener: backoffListener{Listener: listenLoopback(t), failures: 7, retrying: make(chan struct{})},
+		release:         make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(l.release) })
+	t.Cleanup(release)
+	srv := okServer()
+	srv.ErrorLog = log.New(io.Discard, "", 0)
+	r, err := StartListener(context.Background(), srv, l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	wait(t, l.retrying, "the last temporary Accept error")
+
+	// The accept loop sleeps 320ms, longer than listenerCloseSettle, so the settle timer fires while
+	// the loop is outside Accept and must be re-armed to fire again once the loop is inside it.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- r.Stop(ctx) }()
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Stop = %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop still blocked on an Accept entered after the settle timer first fired")
+	}
+	release()
+	wait(t, r.Done(), "Done closing once Accept returned")
+}
+
+// closeReleasingConn releases the accept loop when it is closed and then outlasts the Close that
+// shutdown started before closing it.
+type closeReleasingConn struct {
+	net.Conn
+	release func()
+}
+
+func (c *closeReleasingConn) Close() error {
+	c.release()
+	time.Sleep(100 * time.Millisecond)
+	return nil
+}
+
+func TestShutdownReportsACloseThatReturnedBeforeItGaveUpAsUnfinished(t *testing.T) {
+	l := listenLoopback(t)
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+	srv := okServer()
+	srv.ConnContext = holdingAfterFirst(entered, release)
+	r, err := StartListener(context.Background(), srv, l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	if got := <-fetchPlain(l.Addr().String()); got.err != nil {
+		t.Fatalf("GET: %v", got.err)
+	}
+	dial(t, l)
+	wait(t, entered, "ConnContext holding the second connection")
+	r.mu.Lock()
+	r.conns[&closeReleasingConn{release: releaseOnce}] = struct{}{}
+	r.mu.Unlock()
+
+	// Closing the tracked connection lets the accept loop exit, so Close has returned by the time
+	// shutdown looks for its result, and shutdown still did not see Shutdown return.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	finished, err := r.shutdown(ctx)
+	if finished {
+		t.Error("shutdown reported Shutdown returned while ConnContext held the accept loop")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("shutdown = %v, want context.Canceled", err)
+	}
+	wait(t, r.Done(), "Done closing once the accept loop exited")
+}
+
 // lateDoneContext is a done context whose Done returns only once ready has closed and a further
 // ten milliseconds have passed, so a select over it and another channel finds that channel ready
 // too.
