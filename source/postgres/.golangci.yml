@@ -1,0 +1,17 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - depguard
+    - gochecknoglobals
+  settings:
+    depguard:
+      rules:
+        allowed-imports:
+          files:
+            - "**"
+          list-mode: strict
+          allow:
+            - $gostd
+            - go.vipengele.org/postgres
+            - github.com/jackc/pgx/v5

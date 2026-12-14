@@ -21,6 +21,7 @@ which the workflow creates when the pull request adding the project's release no
 | [`source/jsonschema`](source/jsonschema) | `go.vipengele.org/jsonschema` |
 | [`source/httpclient`](source/httpclient) | `go.vipengele.org/httpclient` |
 | [`source/httpserver`](source/httpserver) | `go.vipengele.org/httpserver` |
+| [`source/postgres`](source/postgres) | `go.vipengele.org/postgres` |
 | [`source/examples/greet`](source/examples/greet) | `go.vipengele.org/examples/greet`, an example tool the [consumer guide](docs/guide/consumer.md) quotes; never tagged, not for `go get` |
 
 A project's module path is `go.vipengele.org/<project>`, which needs Go 1.27 or later:
