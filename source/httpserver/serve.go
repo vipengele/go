@@ -250,7 +250,9 @@ func (o *onceCloseListener) Close() error {
 }
 
 // trackingListener adds every connection it accepts to the tracked set of r, and records whether
-// the accept loop of Serve holds a connection it returned.
+// the accept loop of Serve is inside the caller's Accept or holds a connection it returned. Once
+// shutdown has abandoned the accept loop, a connection the caller's Accept returns is closed
+// unserved and Accept reports net.ErrClosed, so net/http serves nothing after Stop returned.
 type trackingListener struct {
 	net.Listener
 	r *Running
@@ -259,12 +261,20 @@ type trackingListener struct {
 func (t trackingListener) Accept() (net.Conn, error) {
 	t.r.mu.Lock()
 	t.r.holding = false
+	t.r.inAccept = true
 	t.r.mu.Unlock()
 	c, err := t.Listener.Accept()
+	t.r.mu.Lock()
+	t.r.inAccept = false
 	if err != nil {
+		t.r.mu.Unlock()
 		return c, err
 	}
-	t.r.mu.Lock()
+	if t.r.abandoned {
+		t.r.mu.Unlock()
+		_ = c.Close()
+		return nil, net.ErrClosed
+	}
 	t.r.conns[c] = struct{}{}
 	t.r.holding = true
 	if t.r.expired {
@@ -327,6 +337,11 @@ type Running struct {
 	// holding is set while the accept loop holds a connection Accept returned, from that return
 	// until it calls Accept again.
 	holding bool
+	// inAccept is set while the accept loop is inside the Accept of the caller's listener.
+	inAccept bool
+	// abandoned is set once shutdown has given up waiting for the accept loop, before it closes
+	// the tracked connections.
+	abandoned bool
 	// conns holds every connection the server accepted that has neither closed nor been hijacked.
 	conns map[net.Conn]struct{}
 }
@@ -375,7 +390,9 @@ func (r *Running) Err() error {
 //
 // A caller's listener must unblock a blocked Accept when it is closed, as net.Listener requires.
 // When it does not, Stop returns ctx's error, the same way, a short settle time after ctx is done,
-// while Serve keeps running in the background until that Accept returns.
+// while Serve keeps running in the background until that Accept returns. A connection that Accept
+// returns after Stop gave up is closed unserved. An accept loop running net/http's own code, such
+// as its backoff of up to a second after a temporary Accept error, is waited for.
 func (r *Running) Stop(ctx context.Context) error {
 	r.mu.Lock()
 	already := r.stopping
@@ -397,9 +414,11 @@ func (r *Running) Stop(ctx context.Context) error {
 }
 
 // listenerCloseSettle is how long shutdown waits, once ctx is done and the listener is closed, for
-// Shutdown to return before it abandons the accept loop. An idle server's Shutdown returns within
-// microseconds of the listener closing, so only an accept loop held by caller code, a hook or an
-// Accept the listener's Close does not unblock, outlasts it.
+// Shutdown to return before it checks whether the accept loop is still inside the caller's Accept.
+// An Accept that honours Close returns within microseconds of it, so a loop found there has an
+// Accept the listener's Close does not unblock and is abandoned. A loop found anywhere else is
+// running net/http's own code, such as its backoff after a temporary Accept error, and shutdown
+// waits another listenerCloseSettle.
 const listenerCloseSettle = 100 * time.Millisecond
 
 // shutdown runs srv.Shutdown with ctx and, when it fails, srv.Close, reporting whether Shutdown
@@ -409,11 +428,12 @@ const listenerCloseSettle = 100 * time.Millisecond
 //
 // Once ctx is done, shutdown closes the listener, so an accept loop waiting in Accept exits, and
 // waits for Shutdown, which returns as soon as the loop has exited. It stops waiting when the loop
-// holds a connection Accept returned, where such a hook runs, or when Shutdown has not returned
-// listenerCloseSettle after the listener closed, because a caller's listener did not unblock Accept
-// on Close as net.Listener requires: the listener and every tracked connection are then closed,
-// Close is started and shutdown returns ctx's error, joined to Close's error when Close has
-// returned already. The abandoned calls return once the accept loop exits.
+// holds a connection Accept returned, where such a hook runs, or when the loop is still inside the
+// caller's Accept listenerCloseSettle after the listener closed, because the caller's listener did
+// not unblock Accept on Close as net.Listener requires. It then marks the loop abandoned, so a
+// connection that Accept returns later is closed unserved, closes the listener and every tracked
+// connection, starts Close and returns ctx's error, joined to Close's error when Close has returned
+// already. The abandoned calls return once the accept loop exits.
 func (r *Running) shutdown(ctx context.Context) (bool, error) {
 	shut := make(chan error, 1)
 	go func() { shut <- r.srv.Shutdown(ctx) }()
@@ -431,17 +451,27 @@ func (r *Running) shutdown(ctx context.Context) (bool, error) {
 	_ = r.l.Close()
 	settle := time.NewTimer(listenerCloseSettle)
 	defer settle.Stop()
-	select {
-	case err := <-shut:
-		return true, r.closeOnError(err)
-	case <-r.served:
-		return true, r.closeOnError(<-shut)
-	case <-r.held:
-	case <-settle.C:
+	for abandon := false; !abandon; {
+		select {
+		case err := <-shut:
+			return true, r.closeOnError(err)
+		case <-r.served:
+			return true, r.closeOnError(<-shut)
+		case <-r.held:
+			abandon = true
+		case <-settle.C:
+			r.mu.Lock()
+			abandon = r.inAccept
+			r.mu.Unlock()
+			if !abandon {
+				settle.Reset(listenerCloseSettle)
+			}
+		}
 	}
 	closed := make(chan error, 1)
 	go func() { closed <- r.srv.Close() }()
 	r.mu.Lock()
+	r.abandoned = true
 	conns := make([]net.Conn, 0, len(r.conns))
 	for c := range r.conns {
 		conns = append(conns, c)

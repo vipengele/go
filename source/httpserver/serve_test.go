@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -592,14 +593,22 @@ func TestATimedOutStopLeavesAHijackedConnectionOpen(t *testing.T) {
 
 // stuckAcceptListener accepts a connection and then blocks in Accept, as a listener reading a PROXY
 // header from a silent peer does, until release closes; its Close does not unblock that Accept.
-// accepted receives once a connection is held.
+// accepted receives once a connection is held. Once released, Accept closes the held connection and
+// reports net.ErrClosed, unless later is set: it then returns the held connection, and every later
+// Accept blocks, as it does on the next silent peer, until later closes.
 type stuckAcceptListener struct {
 	net.Listener
 	accepted chan struct{}
 	release  chan struct{}
+	later    chan struct{}
+	returned bool
 }
 
 func (s *stuckAcceptListener) Accept() (net.Conn, error) {
+	if s.returned {
+		<-s.later
+		return nil, net.ErrClosed
+	}
 	c, err := s.Listener.Accept()
 	if err != nil {
 		return nil, err
@@ -609,6 +618,10 @@ func (s *stuckAcceptListener) Accept() (net.Conn, error) {
 	default:
 	}
 	<-s.release
+	if s.later != nil {
+		s.returned = true
+		return c, nil
+	}
 	_ = c.Close()
 	return nil, net.ErrClosed
 }
@@ -648,6 +661,110 @@ func TestStopReturnsWhenTheCallersListenerIgnoresCloseInAccept(t *testing.T) {
 	wait(t, r.Done(), "Done closing once Accept returned")
 	if err := r.Err(); err != nil {
 		t.Errorf("Err = %v, want nil after Stop", err)
+	}
+}
+
+func TestAConnectionAcceptedAfterStopGaveUpIsClosedUnserved(t *testing.T) {
+	l := &stuckAcceptListener{
+		Listener: listenLoopback(t),
+		accepted: make(chan struct{}, 1),
+		release:  make(chan struct{}),
+		later:    make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(l.release) })
+	t.Cleanup(release)
+	// The accept loop stays in Accept once it has taken the connection, as it would on the next
+	// silent peer, so only Accept itself can keep net/http from serving that connection.
+	t.Cleanup(func() { close(l.later) })
+	var served atomic.Bool
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			served.Store(true)
+			_, _ = io.WriteString(w, "ok")
+		}),
+	}
+	r, err := StartListener(context.Background(), srv, l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	// The peer sends part of a request and no more: the server has no read timeout, so a connection
+	// net/http took over would wait for the rest indefinitely.
+	c := dial(t, l)
+	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\n"); err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	wait(t, l.accepted, "Accept holding the peer")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- r.Stop(ctx) }()
+	if err := wait(t, stopped, "Stop returning"); !errors.Is(err, context.Canceled) {
+		t.Errorf("Stop = %v, want context.Canceled", err)
+	}
+
+	release()
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	got, err := io.ReadAll(c)
+	var ne net.Error
+	if len(got) > 0 || (errors.As(err, &ne) && ne.Timeout()) {
+		t.Errorf("read from the peer = %q, %v, want the connection closed unanswered", got, err)
+	}
+	if served.Load() {
+		t.Error("handler ran for a connection accepted after Stop gave up")
+	}
+	wait(t, r.Done(), "Done closing once Accept reported the listener closed")
+	if err := r.Err(); err != nil {
+		t.Errorf("Err = %v, want nil after Stop", err)
+	}
+}
+
+// temporaryError is a net.Error that net/http's accept loop retries after a backoff.
+type temporaryError struct{}
+
+func (temporaryError) Error() string   { return "temporary accept failure" }
+func (temporaryError) Timeout() bool   { return false }
+func (temporaryError) Temporary() bool { return true }
+
+// backoffListener fails as many Accept calls as failures with a temporaryError and closes retrying
+// once the last of them has returned. net/http sleeps 5ms after the first and doubles the sleep after
+// each further one, so after the seventh the accept loop sleeps for 320ms.
+type backoffListener struct {
+	net.Listener
+	failures int
+	retrying chan struct{}
+}
+
+func (b *backoffListener) Accept() (net.Conn, error) {
+	if b.failures > 0 {
+		b.failures--
+		if b.failures == 0 {
+			close(b.retrying)
+		}
+		return nil, temporaryError{}
+	}
+	return b.Listener.Accept()
+}
+
+func TestStopWaitsForAnAcceptLoopInItsBackoff(t *testing.T) {
+	l := &backoffListener{Listener: listenLoopback(t), failures: 7, retrying: make(chan struct{})}
+	srv := okServer()
+	srv.ErrorLog = log.New(io.Discard, "", 0)
+	r, err := StartListener(context.Background(), srv, l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	wait(t, l.retrying, "the last temporary Accept error")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- r.Stop(ctx) }()
+	if err := wait(t, stopped, "Stop returning"); err != nil {
+		t.Errorf("Stop = %v, want nil once the accept loop left its backoff", err)
+	}
+	if !closed(r.Done()) {
+		t.Error("Stop returned before Done closed")
 	}
 }
 
