@@ -665,3 +665,64 @@ The destination a **Telemetry** sends its traces, metrics and logs to, chosen by
 OTLP endpoint over gRPC or HTTP, standard output for development, or none. One Exporter serves all
 three signals of a process (ADR-0052).
 _Avoid_: backend, sink, collector (the receiving program, not the choice)
+
+## Jobs vocabulary
+
+These name what the `jobs` projects build: deferred work that runs at chosen times on a worker service,
+woken from outside the database so that a scale-to-zero database and scale-to-zero services stay asleep
+between runs (ADR-0053).
+
+**Job**:
+One execution of deferred work for a **Namespace**: a unique identifier the **Job service** assigns, a
+name, an optional idempotency key and an ordered list of **Task**s that run one after another. It is
+created through the **Job service**, recorded in its database and carried out by a **Job worker**. A
+job is pending, running, succeeded or failed; it is read as timed out while its current **Task**'s
+**Lease** has expired, and that is never stored.
+_Avoid_: task (a step of a **Job**), message, event
+
+**Task**:
+One step of a **Job**, and the unit a **Wake-up** delivers to a **Job worker**: a kind, a payload, a
+timeout and an attempt limit. A **Task** is waiting until the one before it has succeeded, and only then
+due; it is executing while a **Job worker** holds its **Lease**. A **Task** that succeeds stores a result
+that later **Task**s of the **Job** can read; one that uses up its attempts fails the **Job**.
+_Avoid_: job (the whole execution), step, activity, Cloud Task (a **Wake-up** is one)
+
+**Schedule**:
+A named, recurring definition of **Job**s within a **Namespace**: a cron expression after a start time,
+never closer together than five minutes, and the **Task**s each **Job** has. It makes a new **Job** at
+each occurrence and never makes up for occurrences it missed. By default it makes none while its previous
+**Job** is unfinished. A **Job** that runs once is created
+directly with its due time and has no **Schedule**.
+_Avoid_: cron job (the expression is part of a **Schedule**), timer (a **Wake-up** is held outside the database)
+
+**Job service**:
+The stateful service that owns the jobs database. It creates **Job**s, makes the **Job**s of recurring
+**Schedule**s, registers a **Wake-up** before every commit that needs one, hands a **Task** to the
+**Job worker** that claims it, decides at the claim whether a **Task** may start, extends its **Lease** on a heartbeat and records the outcome. It never
+runs a **Task** and never calls a worker.
+_Avoid_: scheduler (also avoided under **Clock**), orchestrator, queue
+
+**Job worker**:
+A service, separate from the **Job service**, that hosts the handlers of one **Namespace**. A **Wake-up**
+calls it when a **Task** is due; it claims the **Task** from the **Job service**, runs the handler,
+keeps the **Lease** alive and reports the outcome.
+_Avoid_: runner (a **Runner** is a daemon unit), executor, consumer
+
+**Namespace**:
+The set of **Task** kinds one **Job worker** serves, together with the address a **Wake-up** for those
+**Task**s is delivered to. A **Job** names exactly one.
+_Avoid_: queue, topic, tenant
+
+**Wake-up**:
+The timer held outside the database that delivers a due **Task** to its **Job worker**, or fires a
+**Schedule** at the **Job service**, so no process polls the database. It is registered before the
+commit that makes it needed; one whose commit never happened finds nothing and does nothing. A
+**Wake-up** carries no name of its own, and a second delivery of one is harmless.
+_Avoid_: trigger, poll, tick, schedule (a **Schedule** says when, a **Wake-up** is how it is kept)
+
+**Lease**:
+The time a **Job worker** has to finish or heartbeat an executing **Task** before the claim is treated as
+lost. A heartbeat extends it; once it has expired, the **Task**'s attempt counts as failed and its
+retry limit applies. Every claim carries the attempt number, and a report from an earlier attempt is
+refused.
+_Avoid_: lock (a **Lock** is held on a file), timeout (the length of a Lease, not the Lease itself)
