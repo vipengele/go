@@ -97,18 +97,24 @@ func (b *Builder) Addr(addr string) *Builder {
 // of its own Certificates, or at its own copy of a certificate held outside them. Every other
 // reference value cfg holds is shared between the servers and stays owned by the caller: the
 // callbacks such as GetCertificate and VerifyPeerCertificate, the private keys and leaf
-// certificates inside Certificates and those NameToCertificate copies, KeyLogWriter and the
-// session caches.
+// certificates inside Certificates and those NameToCertificate copies, KeyLogWriter, the session
+// caches and the session ticket keys cfg carries.
 //
 // When cfg has a GetConfigForClient, the server calls a wrapper of it on every handshake: a
 // non-nil config the callback returns with no error is shallow-cloned with Config.Clone and served
 // with its MinVersion raised to TLS 1.2 when lower, so the floor holds for it too. The callback's
 // own config is never changed, but its slices, pools and maps are shared with the served clone and
-// stay the callback's. An error from the callback is returned as it is, with a nil config. As in
-// crypto/tls, a returned config without session ticket keys of its own resumes sessions issued
-// under the base config's keys, and VerifyPeerCertificate does not run on a resumed handshake:
-// configs with distinct client-authorisation policies use VerifyConnection, set their own ticket
-// keys, or set SessionTicketsDisabled.
+// stay the callback's. An error from the callback is returned as it is, with a nil config.
+//
+// Session resumption bypasses VerifyPeerCertificate: it does not run on a resumed handshake.
+// Servers built from one Builder keep the session ticket keys cfg carries and resume each other's
+// sessions, so servers given different client-authorisation policies use VerifyConnection, their
+// own session ticket keys, or SessionTicketsDisabled. As in crypto/tls, a config returned by
+// GetConfigForClient without session ticket keys of its own resumes sessions issued under the base
+// config's keys. Session ticket keys separate only Go's built-in tickets: a config that sets
+// WrapSession or UnwrapSession takes its session state from those callbacks, so configs with
+// different client-authorisation policies keep their session state apart per policy in them, use
+// VerifyConnection, or set SessionTicketsDisabled.
 //
 // A nil cfg is an error. The server must be served with ServeTLS or ListenAndServeTLS, whose empty
 // file arguments take the certificate from cfg; Serve and ListenAndServe serve plain HTTP whatever

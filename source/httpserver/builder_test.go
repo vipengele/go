@@ -363,6 +363,19 @@ func TestCloneTLSRebindsNameToCertificateToItsOwnCertificates(t *testing.T) {
 	if bytes.Equal(clone.NameToCertificate["a.example"].Certificate[0], originalDER) { //nolint:staticcheck // the deprecated map cloneTLS rebinds
 		t.Error("the clone's NameToCertificate entry still serves the replaced certificate")
 	}
+
+	second := cloneTLS(cfg)
+	secondExternal := second.NameToCertificate["c.example"] //nolint:staticcheck // the deprecated map cloneTLS rebinds
+	if secondExternal == external {
+		t.Error("two clones share the NameToCertificate copy of c.example")
+	}
+	*external = selfSignedCertificate(t, "c.example")
+	if !bytes.Equal(secondExternal.Certificate[0], elsewhere.Certificate[0]) {
+		t.Error("replacing the first clone's external entry changed the second clone's")
+	}
+	if got := cfg.NameToCertificate["c.example"]; got != &elsewhere || !bytes.Equal(got.Certificate[0], elsewhere.Certificate[0]) { //nolint:staticcheck // the deprecated map cloneTLS rebinds
+		t.Error("replacing the first clone's external entry changed the original's")
+	}
 }
 
 func TestBuilderKeepsTheResultOfAConfigForClientThatReturnsNoConfig(t *testing.T) {
@@ -381,10 +394,25 @@ func TestBuilderKeepsTheResultOfAConfigForClientThatReturnsNoConfig(t *testing.T
 			srv := mustBuild(t, New(builderHandler()).TLS(cfg))
 
 			got, err := srv.TLSConfig.GetConfigForClient(&tls.ClientHelloInfo{})
-			if got != nil || !errors.Is(err, want) {
+			if got != nil || err != want {
 				t.Errorf("GetConfigForClient = %v, %v; want nil, %v", got, err, want)
 			}
 		})
+	}
+}
+
+func TestBuilderReturnsNilFromAConfigForClientThatReturnsNothing(t *testing.T) {
+	cfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			return nil, nil
+		},
+	}
+	srv := mustBuild(t, New(builderHandler()).TLS(cfg))
+
+	got, err := srv.TLSConfig.GetConfigForClient(&tls.ClientHelloInfo{})
+	if got != nil || err != nil {
+		t.Errorf("GetConfigForClient = %v, %v; want nil, nil", got, err)
 	}
 }
 
