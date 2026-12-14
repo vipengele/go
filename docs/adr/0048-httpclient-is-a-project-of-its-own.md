@@ -32,7 +32,8 @@ release. `httpclient` shares none of the three with a sibling:
 
 - **`httpclient` is one project at `source/httpclient`.** Its public packages are subdirectories,
   `httpclienttest` among them; everything not meant for consumers is under `internal/`.
-- **The project requires no sibling and adds no module dependency.** A dependency inside it reaches
+- **The project requires no sibling and adds no module dependency** (superseded by ADR-0051 for
+  `resilience` and `commons`). A dependency inside it reaches
   every consumer of the client, so a dependency that only some consumers want belongs in a project
   of its own.
 - **An Engine other than the default is not part of `httpclient`.** It is an adapter in a project
