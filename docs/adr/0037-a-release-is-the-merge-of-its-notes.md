@@ -1,6 +1,7 @@
 # A release is the merge of its notes
 
-Status: accepted. It supersedes the rule of
+Status: superseded by `0053-projects-are-released-by-toleo.md`: toleo releases every project when
+the release pull request `toleo release` opens merges. It superseded the rule of
 `0001-each-project-is-a-go-module-released-by-its-own-prefixed-tag.md` that a human pushes the tag,
 and amends the release pull request and `tag` job paragraphs of
 `0006-a-sibling-is-developed-by-a-directory-replace-and-released-dependency-first.md`. It leaves the

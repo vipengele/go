@@ -7,8 +7,8 @@ description: Go code that builds, tests or ships lives in a project under source
 `source/` holds the Go framework and nothing else: every package, command, script, `go.mod`,
 `go.sum` and tool config that builds, tests or ships as part of it belongs to a project under
 `source/<path>/` (ADR-0001, ADR-0004). The repo root otherwise holds only what crosses projects:
-`.github/`, `agentic/`, `.memory/`, `.lydite/`, `.serena/`, `.gt.yaml`, `.gt-repo.yaml`, `go.work`,
-`docs/`, `CONTEXT.md`, `README.md` and `LICENSE`.
+`.github/`, `agentic/`, `.memory/`, `.lydite/`, `.serena/`, `.gt.yaml`, `.gt-repo.yaml`,
+`.toleo.yaml`, `.toleo/`, `go.work`, `docs/`, `CONTEXT.md`, `README.md` and `LICENSE`.
 
 A root `go.mod` would make the root a module of its own: CI's change detection selects projects by
 their `source/` directory and would never build or test it, and no tag the release workflow accepts

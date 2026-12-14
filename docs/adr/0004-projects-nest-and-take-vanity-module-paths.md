@@ -5,6 +5,9 @@ moves `go.vipengele.org` to vipengele/go-vanity. Superseded: the paragraphs of "
 `go.vipengele.org/...` resolves" on the Worker and on `tools/`, the `tools/` exception to
 `all-code-lives-under-source`, the premise of the rejected option "The Worker under `source/`", and
 the consequence "A new project needs a Worker deploy before its first tag". The rest stands.
+Under `0053-projects-are-released-by-toleo.md`, toleo creates the tag, in the same form, no `replace`
+links siblings, and the major version is checked by toleo's `major-path-mismatch` guardrail rather
+than read from release notes.
 
 A project's module path is a vanity path on the host `go.vipengele.org`, built from its directory
 under `source/`:
