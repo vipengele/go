@@ -590,7 +590,8 @@ func TestATimedOutStopLeavesAHijackedConnectionOpen(t *testing.T) {
 }
 
 // lateDoneContext is a done context whose Done returns only once ready has closed and a further
-// millisecond has passed, so a select over it and another channel finds that channel ready too.
+// ten milliseconds have passed, so a select over it and another channel finds that channel ready
+// too.
 type lateDoneContext struct {
 	context.Context
 	ready <-chan struct{}
@@ -598,7 +599,7 @@ type lateDoneContext struct {
 
 func (c lateDoneContext) Done() <-chan struct{} {
 	<-c.ready
-	time.Sleep(time.Millisecond)
+	time.Sleep(10 * time.Millisecond)
 	return c.Context.Done()
 }
 
@@ -606,22 +607,138 @@ func TestShutdownReportsAShutdownThatReturnedWhenItsContextEnded(t *testing.T) {
 	l := listenLoopback(t)
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
-	// Shutdown of a server that never served returns nil at once, and Serve never returns, so once
-	// shutdown's first select takes ctx its second finds only Shutdown's result. The first select
-	// picks between the two at random, so the case is repeated until either outcome is all but
-	// certain to have been taken.
+	// Shutdown of a server that never served returns nil at once, and Serve never returns and
+	// never accepts, so the accept loop holds nothing and shutdown waits for Shutdown's result
+	// whichever case its first select takes. That select picks between the two at random, so the
+	// case is repeated until both are all but certain to have been taken.
 	for range 64 {
 		srv := &http.Server{}
 		shutting := make(chan struct{})
 		srv.RegisterOnShutdown(func() { close(shutting) })
-		r := &Running{srv: srv, l: l, conns: make(map[net.Conn]struct{}), served: make(chan struct{})}
+		r := &Running{
+			srv:    srv,
+			l:      l,
+			conns:  make(map[net.Conn]struct{}),
+			served: make(chan struct{}),
+			held:   make(chan struct{}),
+		}
 		finished, err := r.shutdown(lateDoneContext{Context: ended, ready: shutting})
-		// A Shutdown slower than the millisecond reaches the close of the listener instead, which
-		// reports false with ctx's error.
-		if err == nil && !finished {
-			t.Fatal("shutdown = false, nil, want true once Shutdown returned nil")
+		if !finished || err != nil {
+			t.Fatalf("shutdown = %v, %v, want true, nil once Shutdown returned nil", finished, err)
 		}
 	}
+}
+
+func TestStopWithAnEndedContextReportsAnIdleServerStoppedCleanly(t *testing.T) {
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	// shutdown sees ctx done before Shutdown has run at all, most of the time; the case is
+	// repeated so that it is all but certain to be taken.
+	for range 32 {
+		r, err := StartListener(context.Background(), okServer(), listenLoopback(t))
+		if err != nil {
+			t.Fatalf("StartListener: %v", err)
+		}
+		if err := r.Stop(ended); err != nil {
+			t.Fatalf("Stop = %v, want nil for a server with no connection", err)
+		}
+		if !closed(r.Done()) {
+			t.Fatal("Stop returned nil before Done closed")
+		}
+		if err := r.Err(); err != nil {
+			t.Fatalf("Err = %v, want nil after Stop", err)
+		}
+	}
+}
+
+func TestServeListenerWithNoGraceReturnsNilForAnIdleServer(t *testing.T) {
+	for range 32 {
+		ctx, cancel := context.WithCancel(context.Background())
+		served := make(chan error, 1)
+		go func() { served <- ServeListener(ctx, okServer(), listenLoopback(t), 0) }()
+		cancel()
+		if err := wait(t, served, "ServeListener returning"); err != nil {
+			t.Fatalf("ServeListener = %v, want nil for a server with no connection", err)
+		}
+	}
+}
+
+// closeOnceListener panics on a second Close.
+type closeOnceListener struct {
+	net.Listener
+	closed atomic.Bool
+}
+
+func (c *closeOnceListener) Close() error {
+	if !c.closed.CompareAndSwap(false, true) {
+		panic("listener closed twice")
+	}
+	return c.Listener.Close()
+}
+
+func TestTheCallersListenerIsClosedOnce(t *testing.T) {
+	t.Run("drained", func(t *testing.T) {
+		l := &closeOnceListener{Listener: listenLoopback(t)}
+		r, err := StartListener(context.Background(), okServer(), l)
+		if err != nil {
+			t.Fatalf("StartListener: %v", err)
+		}
+		if got := <-fetchPlain(l.Addr().String()); got.err != nil {
+			t.Fatalf("GET: %v", got.err)
+		}
+		stopCleanly(t, r)
+	})
+	t.Run("cut short", func(t *testing.T) {
+		l := &closeOnceListener{Listener: listenLoopback(t)}
+		entered := make(chan struct{}, 1)
+		release := make(chan struct{})
+		srv := okServer()
+		srv.ConnContext = holdingAfterFirst(entered, release)
+		r, err := StartListener(context.Background(), srv, l)
+		if err != nil {
+			t.Fatalf("StartListener: %v", err)
+		}
+		if got := <-fetchPlain(l.Addr().String()); got.err != nil {
+			t.Fatalf("GET: %v", got.err)
+		}
+		dial(t, l)
+		wait(t, entered, "ConnContext holding the second connection")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := r.Stop(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("Stop = %v, want context.Canceled", err)
+		}
+		close(release)
+		wait(t, r.Done(), "Done closing once ConnContext returned")
+		if !l.closed.Load() {
+			t.Error("the listener is still open once Done closed")
+		}
+	})
+}
+
+func TestAConnectionOfACallersTLSListenerIsUntrackedOnceItCloses(t *testing.T) {
+	cert := selfSignedCertificate(t, "localhost")
+	config := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	l := tls.NewListener(listenLoopback(t), config)
+	r, err := StartListener(context.Background(), okServer(), l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	client := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		TLSClientConfig: &tls.Config{
+			RootCAs:    trusting(t, cert),
+			ServerName: "localhost",
+			MinVersion: tls.VersionTLS12,
+		},
+	}}
+	for range 3 {
+		if got := <-fetch(client, "https://"+l.Addr().String()+"/"); got.err != nil || got.body != "ok" {
+			t.Fatalf("response over the caller's TLS listener = %q, %v, want \"ok\"", got.body, got.err)
+		}
+	}
+	waitUntracked(t, r)
+	stopCleanly(t, r)
 }
 
 func TestShutdownReportsAShutdownCutShortByItsContext(t *testing.T) {
@@ -740,63 +857,29 @@ func TestServeListenerDrainErrorWithinTheGraceIsNotADrainTimeout(t *testing.T) {
 	}
 }
 
-// gatedCloseListener closes its listener and returns err from Close. Every Close after the first
-// signals later and then blocks until gate closes.
-type gatedCloseListener struct {
-	net.Listener
-	err   error
-	calls atomic.Int32
-	later chan struct{}
-	gate  chan struct{}
-}
-
-func (g *gatedCloseListener) Close() error {
-	_ = g.Listener.Close()
-	if g.calls.Add(1) > 1 {
-		select {
-		case g.later <- struct{}{}:
-		default:
-		}
-		<-g.gate
-	}
-	return g.err
-}
-
 func TestServeListenerWithADrainErrorReturnsOnlyOnceServeExited(t *testing.T) {
 	cause := errors.New("close failed")
-	l := &gatedCloseListener{
-		Listener: listenLoopback(t),
-		err:      cause,
-		later:    make(chan struct{}, 1),
-		gate:     make(chan struct{}),
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	served := make(chan error, 1)
-	go func() { served <- ServeListener(ctx, okServer(), l, time.Minute) }()
-	if got := <-fetchPlain(l.Addr().String()); got.err != nil {
-		t.Fatalf("GET: %v", got.err)
-	}
-
-	// Shutdown makes the first Close, and its error ends Stop without waiting for Serve. The
-	// goroutine serving the server makes the next one once Serve has returned, and is held there
-	// before it publishes the exit.
+	ended, cancel := context.WithCancel(context.Background())
 	cancel()
-	<-l.later
-	select {
-	case err := <-served:
-		close(l.gate)
-		t.Fatalf("ServeListener returned %v before the exit of Serve was published", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(l.gate)
-	select {
-	case err := <-served:
-		if !errors.Is(err, cause) {
-			t.Errorf("ServeListener = %v, want the listener's close error", err)
+	// The listener's close error ends Stop without waiting for Serve, whose exit is published a
+	// moment later by the goroutine serving the server. The race is repeated so that returning
+	// without waiting for it is all but certain to be seen.
+	for range 32 {
+		l := listenLoopback(t)
+		r, err := StartListener(context.Background(), okServer(), closeErrListener{Listener: l, err: cause})
+		if err != nil {
+			t.Fatalf("StartListener: %v", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("ServeListener did not return once the exit of Serve was published")
+		if got := <-fetchPlain(l.Addr().String()); got.err != nil {
+			t.Fatalf("GET: %v", got.err)
+		}
+		err = serveUntil(ended, r, time.Minute)
+		if !errors.Is(err, cause) {
+			t.Errorf("serveUntil = %v, want the listener's close error", err)
+		}
+		if !closed(r.Done()) {
+			t.Fatal("serveUntil returned before the exit of Serve was published")
+		}
 	}
 }
 
