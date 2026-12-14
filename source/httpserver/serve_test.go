@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -489,6 +490,145 @@ func TestServeListenerDrainErrorWithinTheGraceIsNotADrainTimeout(t *testing.T) {
 	}
 	if errors.Is(err, ErrDrainTimeout) {
 		t.Errorf("ServeListener = %v, want no ErrDrainTimeout when the grace has not run out", err)
+	}
+}
+
+// gatedCloseListener closes its listener and returns err from Close. Every Close after the first
+// signals later and then blocks until gate closes.
+type gatedCloseListener struct {
+	net.Listener
+	err   error
+	calls atomic.Int32
+	later chan struct{}
+	gate  chan struct{}
+}
+
+func (g *gatedCloseListener) Close() error {
+	_ = g.Listener.Close()
+	if g.calls.Add(1) > 1 {
+		select {
+		case g.later <- struct{}{}:
+		default:
+		}
+		<-g.gate
+	}
+	return g.err
+}
+
+func TestServeListenerWithADrainErrorReturnsOnlyOnceServeExited(t *testing.T) {
+	cause := errors.New("close failed")
+	l := &gatedCloseListener{
+		Listener: listenLoopback(t),
+		err:      cause,
+		later:    make(chan struct{}, 1),
+		gate:     make(chan struct{}),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- ServeListener(ctx, okServer(), l, time.Minute) }()
+	if got := <-fetchPlain(l.Addr().String()); got.err != nil {
+		t.Fatalf("GET: %v", got.err)
+	}
+
+	// Shutdown makes the first Close, and its error ends Stop without waiting for Serve. The
+	// goroutine serving the server makes the next one once Serve has returned, and is held there
+	// before it publishes the exit.
+	cancel()
+	<-l.later
+	select {
+	case err := <-served:
+		close(l.gate)
+		t.Fatalf("ServeListener returned %v before the exit of Serve was published", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(l.gate)
+	select {
+	case err := <-served:
+		if !errors.Is(err, cause) {
+			t.Errorf("ServeListener = %v, want the listener's close error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServeListener did not return once the exit of Serve was published")
+	}
+}
+
+func TestDoneStaysOpenUntilTheDrainEnds(t *testing.T) {
+	b := newBlocking()
+	r, err := StartListener(context.Background(), b.srv, listenLoopback(t))
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	resp := fetchPlain(r.Addr().String())
+	reqCtx := <-b.entered
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- r.Stop(context.Background()) }()
+	<-b.shutdown
+	<-r.served
+	select {
+	case <-r.Done():
+		t.Error("Done closed while the drain is in progress")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if reqCtx.Err() != nil {
+		t.Error("request context cancelled while the drain is in progress")
+	}
+
+	close(b.release)
+	if got := <-resp; got.err != nil || got.body != "ok" {
+		t.Errorf("response = %q, %v, want \"ok\"", got.body, got.err)
+	}
+	if err := <-stopped; err != nil {
+		t.Errorf("Stop = %v, want nil", err)
+	}
+	if !closed(r.Done()) {
+		t.Error("Stop returned nil before Done closed")
+	}
+	if err := r.Err(); err != nil {
+		t.Errorf("Err = %v, want nil after Stop", err)
+	}
+}
+
+func TestStopCancelsTheRequestContextOfAHijackedConnection(t *testing.T) {
+	entered := make(chan struct{})
+	released := make(chan struct{})
+	giveUp := make(chan struct{})
+	t.Cleanup(func() { close(giveUp) })
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		close(entered)
+		select {
+		case <-req.Context().Done():
+			close(released)
+		case <-giveUp:
+		}
+	})}
+	r, err := StartListener(context.Background(), srv, listenLoopback(t))
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	c, err := net.Dial("tcp", r.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	<-entered
+
+	// The drain does not cover a hijacked connection, so Shutdown returns at once and only the
+	// cancelled base context reaches the handler.
+	stopCleanly(t, r)
+	select {
+	case <-released:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request context of a hijacked connection is still live once Stop returned")
 	}
 }
 
