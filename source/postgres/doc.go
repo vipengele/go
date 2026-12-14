@@ -38,12 +38,15 @@
 // role's ConnectTimeout (the URL's connect_timeout, or pgx's two minutes, when it is zero), and
 // that connection holds its pool slot until it finishes.
 //
-// The bound applies to each host entry's resolution and each address's dial separately. pgx
-// resolves every entry, one after another, before the first dial: a multi-host URL has an entry
-// per host, and sslmode=prefer and allow add a second entry per host, the TLS and the plaintext
-// attempt. A construction can therefore hold its pool slot for about the number of entries times
-// ConnectTimeout, and a stalled lookup of a backup host delays the connection to a healthy
-// primary by up to ConnectTimeout per stalled entry.
+// pgx resolves every host entry, one after another, before the first dial, each lookup bounded by
+// ConnectTimeout. Each entry then yields one attempt per address its lookup returns, and an
+// attempt gets a fresh ConnectTimeout unless it targets the same address as the attempt before it:
+// the TLS and plaintext attempts of sslmode=prefer at a single-address host share one deadline,
+// while a host resolving to N addresses takes up to N dial deadlines, 2N under sslmode=prefer and
+// allow, and target_session_attrs=prefer-standby adds one more. A construction can therefore hold
+// its pool slot for up to the lookups plus the dial deadlines times ConnectTimeout, and a stalled
+// lookup of a backup host delays the connection to a healthy primary by up to ConnectTimeout per
+// stalled entry.
 //
 // Each Ping wakes a scale-to-zero compute, so the probe interval decides how long the database
 // stays awake. Probe rarely, or keep database reachability out of readiness when the service can
@@ -58,16 +61,22 @@
 // sslmode=disable applies silently, unless an inherited sslrootcert=system forces verify-full.
 // Only when none of them sets sslmode does pgx follow libpq and use prefer, which accepts an
 // unverified server certificate and falls back to plaintext when the server does not offer TLS.
+// Within a URL the last sslmode wins, and the query parameter ssl=true, pgx's alias for
+// sslmode=require, replaces an earlier sslmode when it follows it. A URL parameter that is present
+// but empty (sslmode=) still replaces PGSSLMODE and the service file's value, and pgx then uses
+// prefer.
 //
 // From the selected settings pgx then derives the effective policy. sslrootcert=system, from the
 // URL, the service file or PGSSLROOTCERT, forces verify-full whatever sslmode says, disable
 // included. sslnegotiation=direct turns prefer into require. require with an sslrootcert behaves
 // as verify-ca, and pgx takes an sslrootcert from the user's default root.crt
-// (~/.postgresql/root.crt, %APPDATA%\postgresql\root.crt on Windows) when that file exists.
+// (~/.postgresql/root.crt, %APPDATA%\postgresql\root.crt on Windows) when that file exists. These
+// rules apply to TCP hosts: for a host that is a Unix-domain socket directory pgx, like libpq,
+// ignores every TLS setting, sslrootcert=system included, and connects without TLS.
 //
-// A remote endpoint names sslmode=verify-full explicitly in its URL, which overrides an inherited
-// PGSSLMODE, with sslrootcert or the system roots trusting the server's CA. sslmode=disable is
-// for loopback test databases only.
+// A remote endpoint's URL carries exactly one sslmode=verify-full, with a value and no ssl
+// parameter, which overrides an inherited PGSSLMODE, with sslrootcert or the system roots trusting
+// the server's CA. sslmode=disable is for loopback test databases only.
 //
 // # Transactions
 //
