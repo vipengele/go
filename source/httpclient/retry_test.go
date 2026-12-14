@@ -989,3 +989,213 @@ func TestRetryAfterSecondsBeyondADurationAreTheLongestWait(t *testing.T) {
 		t.Errorf("retryAfter = %v, %t; want the longest duration, true", d, ok)
 	}
 }
+
+func TestRetryCallAttemptAfterTheCallEndedReleasesTheLock(t *testing.T) {
+	t.Parallel()
+
+	call := &retryCall{req: newRetryRequest(t, t.Context(), http.MethodGet, nil), done: true}
+
+	if err := call.attempt(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("attempt = %v; want Canceled", err)
+	}
+
+	if !call.mu.TryLock() {
+		t.Fatal("the call's mutex is still held after attempt returned")
+	}
+
+	call.mu.Unlock()
+}
+
+func TestRetryCallRunReleasesTheLock(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 2, 0)
+	call := &retryCall{
+		cfg:       retryConfig{clock: clocktest.New(retryStart()), ceiling: defaultRetryAfterCeiling},
+		next:      &closeTrackedEngine{statuses: []int{http.StatusOK}},
+		req:       newRetryRequest(t, t.Context(), http.MethodGet, nil),
+		retryable: true,
+	}
+
+	resp, err := call.run(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if !call.mu.TryLock() {
+		t.Fatal("the call's mutex is still held after run returned")
+	}
+
+	call.mu.Unlock()
+}
+
+// liveCallbacks returns the callbacks registered on ctx and not stopped.
+func liveCallbacks(ctx *afterFuncContext) int32 {
+	return ctx.registered.Load() - ctx.stopped.Load()
+}
+
+func TestRetryCallAttemptReleasesTheRequestAndOperationContexts(t *testing.T) {
+	t.Parallel()
+
+	body := func() io.ReadCloser { return &closeTrackedBody{Reader: strings.NewReader("ok")} }
+
+	cases := map[string]struct {
+		next    TransportFunc
+		getBody bool
+	}{
+		"transport error": {next: func(*http.Request) (*http.Response, error) { return nil, errors.New("reset") }},
+		"nil response":    {next: func(*http.Request) (*http.Response, error) { return nil, nil }},
+		"response without a body": {next: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Request: req}, nil
+		}},
+		"GetBody error": {getBody: true, next: func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("sent")
+		}},
+		"response with a body": {next: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body(), Request: req}, nil
+		}},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			reqCtx, opCtx := newAfterFuncContext(), newAfterFuncContext()
+			call := &retryCall{next: tc.next, req: newRetryRequest(t, reqCtx, http.MethodPut, nil)}
+
+			if tc.getBody {
+				call.attempts = 1
+				call.req.GetBody = func() (io.ReadCloser, error) { return nil, errors.New("reopen") }
+			}
+
+			_ = call.attempt(opCtx)
+
+			if opCtx.registered.Load() != 1 || liveCallbacks(opCtx) != 0 {
+				t.Errorf("operation context: %d registered, %d live; want 1, 0", opCtx.registered.Load(), liveCallbacks(opCtx))
+			}
+
+			if call.held == nil || call.held.Body == nil {
+				if reqCtx.registered.Load() != 1 || liveCallbacks(reqCtx) != 0 {
+					t.Errorf("request context: %d registered, %d live; want 1, 0", reqCtx.registered.Load(), liveCallbacks(reqCtx))
+				}
+
+				return
+			}
+
+			if liveCallbacks(reqCtx) != 1 {
+				t.Errorf("request context: %d live before the body is closed; want 1", liveCallbacks(reqCtx))
+			}
+
+			_ = call.held.Body.Close()
+
+			if liveCallbacks(reqCtx) != 0 {
+				t.Errorf("request context: %d live after the body is closed; want 0", liveCallbacks(reqCtx))
+			}
+		})
+	}
+}
+
+func TestRetryCallAttemptEndedWithTheOperationContextFailsWithItsCause(t *testing.T) {
+	t.Parallel()
+
+	stopped := errors.New("operation ended")
+	boom := errors.New("reset")
+
+	opCtx, cancelOp := context.WithCancelCause(t.Context())
+	call := &retryCall{
+		next: TransportFunc(func(req *http.Request) (*http.Response, error) {
+			cancelOp(stopped)
+			<-req.Context().Done()
+
+			return nil, boom
+		}),
+		req: newRetryRequest(t, t.Context(), http.MethodGet, nil),
+	}
+
+	if err := call.attempt(opCtx); !errors.Is(err, stopped) {
+		t.Errorf("attempt = %v; want the operation context's cause", err)
+	}
+}
+
+func TestRetryCallAttemptEndedWithTheRequestContextFailsWithTheTransportError(t *testing.T) {
+	t.Parallel()
+
+	boom := errors.New("reset")
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	call := &retryCall{
+		next: TransportFunc(func(req *http.Request) (*http.Response, error) {
+			cancel(errors.New("request ended"))
+			<-req.Context().Done()
+
+			return nil, boom
+		}),
+		req: newRetryRequest(t, ctx, http.MethodGet, nil),
+	}
+
+	if err := call.attempt(t.Context()); !errors.Is(err, boom) {
+		t.Errorf("attempt = %v; want the transport's error", err)
+	}
+}
+
+func TestRetryCallWithAZeroCeilingDoesNotRetryAnyWait(t *testing.T) {
+	t.Parallel()
+
+	call := &retryCall{
+		cfg:       retryConfig{clock: clocktest.New(retryStart())},
+		req:       newRetryRequest(t, t.Context(), http.MethodGet, nil),
+		retryable: true,
+		held:      &http.Response{StatusCode: http.StatusServiceUnavailable, Header: retryAfterHeader("1")},
+	}
+
+	if call.retry(resilience.Attempt{Number: 1, Err: attemptStatusError{code: http.StatusServiceUnavailable}}) {
+		t.Error("retry = true for a Retry-After of 1s under a ceiling of 0; want false")
+	}
+}
+
+func TestRetryCallDelayWithoutAHeldResponseIsNoWait(t *testing.T) {
+	t.Parallel()
+
+	call := &retryCall{cfg: retryConfig{clock: clocktest.New(retryStart())}}
+
+	if d, ok := call.delay(resilience.Attempt{Number: 1, Err: errors.New("reset")}); d != 0 || ok {
+		t.Errorf("delay = %v, %t; want 0, false", d, ok)
+	}
+}
+
+func TestRetryAfterValues(t *testing.T) {
+	t.Parallel()
+
+	most := uint64(math.MaxInt64 / int64(time.Second))
+
+	cases := map[string]struct {
+		value string
+		want  time.Duration
+		ok    bool
+	}{
+		"absent":                    {"", 0, false},
+		"blank":                     {"  ", 0, false},
+		"unparseable":               {"soon", 0, false},
+		"zero seconds":              {"0", 0, true},
+		"past date":                 {retryStart().Add(-time.Minute).Format(http.TimeFormat), 0, true},
+		"the most seconds":          {strconv.FormatUint(most, 10), time.Duration(most) * time.Second, true},
+		"one past the most seconds": {strconv.FormatUint(most+1, 10), math.MaxInt64, true},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := http.Header{}
+			if tc.value != "" {
+				h.Set("Retry-After", tc.value)
+			}
+
+			if d, ok := retryAfter(h, retryStart()); d != tc.want || ok != tc.ok {
+				t.Errorf("retryAfter(%q) = %v, %t; want %v, %t", tc.value, d, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
