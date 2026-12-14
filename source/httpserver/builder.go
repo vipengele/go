@@ -93,16 +93,22 @@ func (b *Builder) Addr(addr string) *Builder {
 // lower; cfg itself is never changed. The clone is taken when TLS is called, and every Build
 // clones it again, so each server has its own *tls.Config with its own NextProtos, CipherSuites,
 // CurvePreferences and Certificates slices, its own ClientCAs and RootCAs pools and its own
-// NameToCertificate map, whose entries point into its own Certificates. Every other reference
-// value cfg holds is shared between the servers and stays owned by the caller: the callbacks such
-// as GetCertificate and VerifyPeerCertificate, the private keys and leaf certificates inside
-// Certificates, KeyLogWriter and the session caches.
+// NameToCertificate map, every entry of which points into storage the server owns: at an element
+// of its own Certificates, or at its own copy of a certificate held outside them. Every other
+// reference value cfg holds is shared between the servers and stays owned by the caller: the
+// callbacks such as GetCertificate and VerifyPeerCertificate, the private keys and leaf
+// certificates inside Certificates and those NameToCertificate copies, KeyLogWriter and the
+// session caches.
 //
 // When cfg has a GetConfigForClient, the server calls a wrapper of it on every handshake: a
 // non-nil config the callback returns with no error is shallow-cloned with Config.Clone and served
 // with its MinVersion raised to TLS 1.2 when lower, so the floor holds for it too. The callback's
 // own config is never changed, but its slices, pools and maps are shared with the served clone and
-// stay the callback's. An error from the callback is returned as it is, with a nil config.
+// stay the callback's. An error from the callback is returned as it is, with a nil config. As in
+// crypto/tls, a returned config without session ticket keys of its own resumes sessions issued
+// under the base config's keys, and VerifyPeerCertificate does not run on a resumed handshake:
+// configs with distinct client-authorisation policies use VerifyConnection, set their own ticket
+// keys, or set SessionTicketsDisabled.
 //
 // A nil cfg is an error. The server must be served with ServeTLS or ListenAndServeTLS, whose empty
 // file arguments take the certificate from cfg; Serve and ListenAndServe serve plain HTTP whatever
@@ -134,9 +140,12 @@ func (b *Builder) TLS(cfg *tls.Config) *Builder {
 // cloneTLS returns a clone of cfg that shares no slice, certificate pool or NameToCertificate map
 // with it. Config.Clone alone copies the slice headers and pool and map pointers, so an element
 // written through one config, or a certificate added to its pool, would show in the other.
-// NameToCertificate is rebuilt so that an entry pointing at an element of cfg.Certificates points
-// at the same element of the clone's; otherwise replacing a certificate of the clone would leave
-// SNI clients served the original one. An entry pointing elsewhere is kept as it is.
+// NameToCertificate is rebuilt so that every entry points into storage the clone owns: an entry
+// pointing at an element of cfg.Certificates points at the same element of the clone's, so
+// replacing a certificate of the clone does not leave SNI clients served the original one. An
+// entry pointing elsewhere points at a copy of that certificate, one copy per distinct pointer,
+// so entries that alias one certificate in cfg alias one certificate in the clone and no two
+// clones share it.
 func cloneTLS(cfg *tls.Config) *tls.Config {
 	clone := cfg.Clone()
 	clone.NextProtos = slices.Clone(cfg.NextProtos)
@@ -150,15 +159,28 @@ func cloneTLS(cfg *tls.Config) *tls.Config {
 		clone.RootCAs = cfg.RootCAs.Clone()
 	}
 	if names := cfg.NameToCertificate; names != nil { //nolint:staticcheck // a caller may still set the deprecated map, and the clone must not point into cfg
+		index := make(map[*tls.Certificate]int, len(cfg.Certificates))
+		for i := range cfg.Certificates {
+			index[&cfg.Certificates[i]] = i
+		}
+		copies := make(map[*tls.Certificate]*tls.Certificate)
 		rebound := make(map[string]*tls.Certificate, len(names))
 		for name, cert := range names {
-			rebound[name] = cert
-			for i := range cfg.Certificates {
-				if cert == &cfg.Certificates[i] {
-					rebound[name] = &clone.Certificates[i]
-					break
-				}
+			if i, ok := index[cert]; ok {
+				rebound[name] = &clone.Certificates[i]
+				continue
 			}
+			if cert == nil {
+				rebound[name] = nil
+				continue
+			}
+			owned, ok := copies[cert]
+			if !ok {
+				c := *cert
+				owned = &c
+				copies[cert] = owned
+			}
+			rebound[name] = owned
 		}
 		clone.NameToCertificate = rebound //nolint:staticcheck // see above
 	}

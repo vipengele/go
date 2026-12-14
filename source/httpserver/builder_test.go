@@ -327,9 +327,10 @@ func TestCloneTLSRebindsNameToCertificateToItsOwnCertificates(t *testing.T) {
 			selfSignedCertificate(t, "b.example"),
 		},
 	}
-	cfg.BuildNameToCertificate()                    //nolint:staticcheck // the deprecated map cloneTLS rebinds
-	cfg.NameToCertificate["c.example"] = &elsewhere //nolint:staticcheck // an entry outside Certificates
-	original := cfg.NameToCertificate["a.example"]  //nolint:staticcheck // the deprecated map cloneTLS rebinds
+	cfg.BuildNameToCertificate()                        //nolint:staticcheck // the deprecated map cloneTLS rebinds
+	cfg.NameToCertificate["c.example"] = &elsewhere     //nolint:staticcheck // an entry outside Certificates
+	cfg.NameToCertificate["www.c.example"] = &elsewhere //nolint:staticcheck // a second name aliasing that entry
+	original := cfg.NameToCertificate["a.example"]      //nolint:staticcheck // the deprecated map cloneTLS rebinds
 	originalDER := original.Certificate[0]
 
 	clone := cloneTLS(cfg)
@@ -339,8 +340,17 @@ func TestCloneTLSRebindsNameToCertificateToItsOwnCertificates(t *testing.T) {
 			t.Errorf("clone NameToCertificate[%q] does not point at clone.Certificates[%d]", name, i)
 		}
 	}
-	if got := clone.NameToCertificate["c.example"]; got != &elsewhere { //nolint:staticcheck // the deprecated map cloneTLS rebinds
-		t.Error("clone NameToCertificate[c.example] does not keep its certificate outside Certificates")
+	external := clone.NameToCertificate["c.example"] //nolint:staticcheck // the deprecated map cloneTLS rebinds
+	switch {
+	case external == nil:
+		t.Error("clone NameToCertificate[c.example] is nil")
+	case external == &elsewhere:
+		t.Error("clone NameToCertificate[c.example] shares the caller's certificate, want a copy")
+	case !bytes.Equal(external.Certificate[0], elsewhere.Certificate[0]) || external.PrivateKey != elsewhere.PrivateKey:
+		t.Error("clone NameToCertificate[c.example] does not hold the caller's certificate")
+	}
+	if alias := clone.NameToCertificate["www.c.example"]; alias != external { //nolint:staticcheck // the deprecated map cloneTLS rebinds
+		t.Error("clone NameToCertificate[www.c.example] does not alias the same copy as c.example")
 	}
 
 	clone.Certificates[0] = selfSignedCertificate(t, "a.example")
@@ -357,17 +367,24 @@ func TestCloneTLSRebindsNameToCertificateToItsOwnCertificates(t *testing.T) {
 
 func TestBuilderKeepsTheResultOfAConfigForClientThatReturnsNoConfig(t *testing.T) {
 	want := errors.New("no config")
-	cfg := &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
-			return nil, want
-		},
-	}
-	srv := mustBuild(t, New(builderHandler()).TLS(cfg))
+	for name, result := range map[string]*tls.Config{
+		"nil config":     nil,
+		"non-nil config": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+					return result, want
+				},
+			}
+			srv := mustBuild(t, New(builderHandler()).TLS(cfg))
 
-	got, err := srv.TLSConfig.GetConfigForClient(&tls.ClientHelloInfo{})
-	if got != nil || !errors.Is(err, want) {
-		t.Errorf("GetConfigForClient = %v, %v; want nil, %v", got, err, want)
+			got, err := srv.TLSConfig.GetConfigForClient(&tls.ClientHelloInfo{})
+			if got != nil || !errors.Is(err, want) {
+				t.Errorf("GetConfigForClient = %v, %v; want nil, %v", got, err, want)
+			}
+		})
 	}
 }
 
