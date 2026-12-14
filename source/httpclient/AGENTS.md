@@ -187,10 +187,13 @@ go mod tidy
   it, and fails at its own timeout without calling either. A refresh starting once the holder has
   held the slot `oauth2AbandonAfter` (3) refresh timeouts, on the injected clock, replaces the
   channel with a fresh one; each refresh releases the channel it took, never `a.worker`, and the
-  holder is recorded (`holding`, `holderSince`) only after it took the slot, so a refresh between
-  the two never abandons it. A token the source returns after the timeout is not saved (`obtain`
-  checks `flight.completed` under the mutex before the Save), but an abandoned holder inside a Save
-  that ignores its context can still finish that Save after a newer token was saved.
+  holder is recorded (`holding`, `holderSince`, read from the clock after the send succeeds and
+  before the mutex is taken) only after it took the slot, so neither a refresh between the two nor
+  the time it waited for the slot counts towards abandoning it. A token the source returns after
+  the timeout is not saved (`obtain` checks `flight.completed` under the mutex before the Save, and
+  sets `saving` there). A holder with `saving` set is never abandoned, so Saves stay serialised and a
+  Save that never returns stops refreshes. Only one abandoned holder runs at a time: `abandoned`
+  names its channel, no slot is replaced while it is set, and `release` clears it.
 - `clocktest.Manual` runs `AfterFunc` callbacks synchronously inside `Advance`, so a callback never
   calls `Advance`, and the Filter's mutex is never held across one.
 - The concurrency tests of the auth Filter use a hand-written `TokenSource` that blocks, since

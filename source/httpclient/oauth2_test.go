@@ -739,6 +739,204 @@ func TestOAuth2RefreshAbandonsAWorkerHeldForThreeTimeouts(t *testing.T) {
 	}
 }
 
+// gatedSource is a TokenSource that hands out tok-1, tok-2, … in call order, with no expiry. Call n
+// blocks until gates[n-1] is closed, ignoring its context, when there is such a gate.
+type gatedSource struct {
+	gates []chan struct{}
+	calls atomic.Int32
+}
+
+func newGatedSource(n int) *gatedSource {
+	s := &gatedSource{}
+	for range n {
+		s.gates = append(s.gates, make(chan struct{}))
+	}
+
+	return s
+}
+
+func (s *gatedSource) Token(context.Context) (Token, error) {
+	n := int(s.calls.Add(1))
+	if n <= len(s.gates) {
+		<-s.gates[n-1]
+	}
+
+	return Token{AccessToken: fmt.Sprintf("tok-%d", n)}, nil
+}
+
+// expectTimeout fails the test unless errc delivers an error matching context.DeadlineExceeded.
+func expectTimeout(t *testing.T, what string, errc <-chan error) {
+	t.Helper()
+
+	if err := <-errc; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("%s RoundTrip = %v, want an error matching context.DeadlineExceeded", what, err)
+	}
+}
+
+func TestOAuth2RefreshCountsTheWorkerHeldFromWhenItTookTheSlot(t *testing.T) {
+	t.Parallel()
+
+	const timeout = 4 * time.Second
+
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		src := newGatedSource(2)
+		tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2RefreshTimeout(timeout)}, httpclienttest.Respond(200, ""))
+
+		errc := sendAuth(t, tr, authOrigin+"/a")
+		synctest.Wait()
+		clk.Advance(timeout)
+		expectTimeout(t, "first", errc)
+
+		// The second refresh waits for the worker, and takes it half a timeout later, when the first
+		// token call returns.
+		errc = sendAuth(t, tr, authOrigin+"/b")
+		synctest.Wait()
+		clk.Advance(timeout / 2)
+		close(src.gates[0])
+		synctest.Wait()
+
+		if n := src.calls.Load(); n != 2 {
+			t.Fatalf("token calls once the worker is free = %d, want 2", n)
+		}
+
+		clk.Advance(timeout / 2)
+		expectTimeout(t, "second", errc)
+
+		// One nanosecond before three timeouts after the second refresh took the worker, though more
+		// than three after it started, the third refresh waits for it.
+		clk.Advance(3*timeout - timeout/2 - time.Nanosecond)
+
+		errc = sendAuth(t, tr, authOrigin+"/c")
+		synctest.Wait()
+		clk.Advance(timeout)
+		expectTimeout(t, "third", errc)
+
+		if n := src.calls.Load(); n != 2 {
+			t.Fatalf("token calls before three timeouts of holding = %d, want 2", n)
+		}
+
+		if err := <-sendAuth(t, tr, authOrigin+"/d"); err != nil {
+			t.Fatalf("fourth RoundTrip = %v, want it to succeed", err)
+		}
+
+		assertSent(t, wire, "Bearer tok-3")
+
+		close(src.gates[1])
+		synctest.Wait()
+	})
+}
+
+func TestOAuth2RefreshNeverAbandonsAWorkerInsideASave(t *testing.T) {
+	t.Parallel()
+
+	const timeout = 5 * time.Second
+
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		src := &fakeSource{clock: clk, lifetime: time.Hour}
+		store := &saveBlockingStore{TokenStore: NewMemoryTokenStore(), release: make(chan struct{})}
+		tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store), WithOAuth2RefreshTimeout(timeout)},
+			httpclienttest.Respond(200, ""))
+
+		errc := sendAuth(t, tr, authOrigin+"/a")
+		synctest.Wait()
+		clk.Advance(timeout)
+		expectTimeout(t, "first", errc)
+
+		// Long past three timeouts, the refresh waits for the Save and fails at its own timeout.
+		clk.Advance(10 * timeout)
+
+		errc = sendAuth(t, tr, authOrigin+"/b")
+		synctest.Wait()
+		clk.Advance(timeout)
+		expectTimeout(t, "second", errc)
+
+		if n := src.count(); n != 1 {
+			t.Fatalf("token calls while the Save is blocked = %d, want 1", n)
+		}
+
+		if n := store.saves.Load(); n != 1 {
+			t.Fatalf("saves while the Save is blocked = %d, want 1", n)
+		}
+
+		close(store.release)
+		synctest.Wait()
+
+		if err := <-sendAuth(t, tr, authOrigin+"/c"); err != nil {
+			t.Fatalf("third RoundTrip = %v, want it to succeed", err)
+		}
+
+		if n := src.count(); n != 1 {
+			t.Fatalf("token calls = %d, want 1", n)
+		}
+
+		assertSent(t, wire, "Bearer tok-1")
+	})
+}
+
+func TestOAuth2RefreshAbandonsOneWorkerAtATime(t *testing.T) {
+	t.Parallel()
+
+	const timeout = 5 * time.Second
+
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		src := newGatedSource(2)
+		store := &savingStore{TokenStore: NewMemoryTokenStore()}
+		tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store), WithOAuth2RefreshTimeout(timeout)},
+			httpclienttest.Respond(200, ""))
+
+		errc := sendAuth(t, tr, authOrigin+"/a")
+		synctest.Wait()
+		clk.Advance(timeout)
+		expectTimeout(t, "first", errc)
+
+		// At three timeouts the second refresh abandons the first, and its own token call hangs.
+		clk.Advance(2 * timeout)
+
+		errc = sendAuth(t, tr, authOrigin+"/b")
+		synctest.Wait()
+
+		if n := src.calls.Load(); n != 2 {
+			t.Fatalf("token calls once the first worker is abandoned = %d, want 2", n)
+		}
+
+		clk.Advance(timeout)
+		expectTimeout(t, "second", errc)
+
+		// The second refresh has held its worker four timeouts, but the abandoned first one still
+		// runs, so the third refresh waits.
+		clk.Advance(3 * timeout)
+
+		errc = sendAuth(t, tr, authOrigin+"/c")
+		synctest.Wait()
+		clk.Advance(timeout)
+		expectTimeout(t, "third", errc)
+
+		if n := src.calls.Load(); n != 2 {
+			t.Fatalf("token calls while an abandoned worker runs = %d, want 2", n)
+		}
+
+		// Once the abandoned token call returns, the next refresh abandons the second worker.
+		close(src.gates[0])
+		synctest.Wait()
+
+		if err := <-sendAuth(t, tr, authOrigin+"/d"); err != nil {
+			t.Fatalf("fourth RoundTrip = %v, want it to succeed", err)
+		}
+
+		assertSent(t, wire, "Bearer tok-3")
+
+		close(src.gates[1])
+		synctest.Wait()
+
+		if got := store.savedTokens(); len(got) != 1 || got[0] != "tok-3" {
+			t.Fatalf("saved = %q, want [tok-3]", got)
+		}
+	})
+}
+
 // swappableStore is a memory TokenStore a test can replace the token of, or empty.
 type swappableStore struct {
 	mu  sync.Mutex

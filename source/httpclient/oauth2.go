@@ -21,8 +21,9 @@ const (
 	// defaultOAuth2RefreshTimeout bounds a token refresh when no timeout is set.
 	defaultOAuth2RefreshTimeout = 30 * time.Second
 
-	// oauth2AbandonAfter is how many refresh timeouts a refresh may hold the worker slot before the
-	// next refresh replaces the slot and calls the source and the store without waiting for it.
+	// oauth2AbandonAfter is how many refresh timeouts a refresh may hold the worker slot inside its
+	// source call before the next refresh replaces the slot and calls the source and the store
+	// without waiting for it.
 	oauth2AbandonAfter = 3
 )
 
@@ -160,10 +161,11 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // timeout elapses may still write its token to the store. The source and the store serve one
 // refresh at a time: a refresh the timeout ended keeps the next one from calling them until they
 // return, and a refresh still kept waiting when its own timeout elapses fails without calling
-// either. A refresh starting three refresh timeouts or more after the one still calling them began
-// stops waiting for it and calls them itself; the source and every Save must therefore return
-// promptly once their context is done, since a Save of the abandoned refresh that does not can
-// still write its token after a newer one. A failed refresh is not kept: the next request that
+// either. A refresh starting once the one still calling the source has held it three refresh
+// timeouts or more stops waiting for it and calls the source and the store itself, while no refresh
+// it stopped waiting for earlier is still running; a refresh that has called Save is always waited
+// for, so a Save that never returns stops every later refresh. The source and every Save must
+// therefore return promptly once their context is done. A failed refresh is not kept: the next request that
 // needs a token tries again. A refresh of a token due for replacement that fails leaves the request
 // the stored token while it has not expired; with no unexpired token the request fails with the
 // refresh's error and a nil response.
@@ -241,11 +243,17 @@ type oauth2Auth struct {
 	rejected map[string]struct{}
 	// worker holds one slot, taken by the refresh calling the source and the store, so a refresh the
 	// timeout ended that is still running keeps the next one from calling them until it returns or
-	// has held the slot oauth2AbandonAfter refresh timeouts. holding reports that the refresh holding
-	// worker has recorded holderSince, the clock's time when it took the slot.
+	// has held the slot oauth2AbandonAfter refresh timeouts inside its source call. holding reports
+	// that the refresh holding worker has recorded holderSince, the clock's time once it took the
+	// slot; saving that it has called Save, after which it is never abandoned, so Saves stay
+	// serialised. abandoned is the slot last replaced while its holder still runs, nil once that
+	// holder releases it; no slot is replaced while it is set, so at most two refreshes are running
+	// the source or the store at once.
 	worker      chan struct{}
 	holderSince time.Time
 	holding     bool
+	saving      bool
+	abandoned   chan struct{}
 }
 
 // tokenRefresh is one refresh, shared by every request waiting on it. token, err and completed are
@@ -521,10 +529,10 @@ func (a *oauth2Auth) join(ctx context.Context, generation uint64) *tokenRefresh 
 // the store are called only while refresh holds the worker slot, which a refresh the timeout ended
 // keeps until they return: a refresh that cannot take the slot before its own timeout calls neither.
 // A refresh that starts once the holder has held the slot oauth2AbandonAfter refresh timeouts
-// abandons it for a fresh slot, so a source or Save that never returns stops refreshes for a bounded
-// time only. The abandoned holder releases its own slot, never the fresh one, and its token is not
-// saved, but a Save it already called that ignores its context can still write its token after a
-// newer token was saved.
+// without calling Save, while no earlier abandoned holder is still running, abandons it for a fresh
+// slot, so a source call that never returns stops refreshes for a bounded time only. The abandoned
+// holder releases its own slot, never the fresh one, and its token is not saved. A holder that has
+// called Save is never abandoned: a Save that never returns stops refreshes until it does.
 func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 	// The clock is read before a.mu is taken: a clock may run timer callbacks, which take a.mu.
 	now := a.cfg.clock.Now()
@@ -554,8 +562,11 @@ func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 		// A slot abandoned while this refresh waited for it is only ever released to a refresh whose
 		// timeout has already ended it, which then calls neither the source nor the store.
 		if rctx.Err() == nil {
-			a.hold(w, now)
-			tok, err = a.obtain(rctx, flight)
+			// The holder's time is read once the slot is taken, so the time a refresh waited for
+			// it never counts towards abandoning it.
+			took := a.cfg.clock.Now()
+			a.hold(w, took)
+			tok, err = a.obtain(rctx, flight, w)
 		} else {
 			err = context.Cause(rctx)
 		}
@@ -591,21 +602,23 @@ func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 }
 
 // workerSlot returns the worker slot for a refresh starting at now, replacing the slot with a fresh
-// one when its holder took it oauth2AbandonAfter refresh timeouts or more before now. The held time
-// is divided rather than the timeout multiplied, which could overflow.
+// one when its holder took it oauth2AbandonAfter refresh timeouts or more before now, has not called
+// Save and no slot replaced earlier is still held. The held time is divided rather than the timeout
+// multiplied, which could overflow.
 func (a *oauth2Auth) workerSlot(now time.Time) chan struct{} {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if a.holding && now.Sub(a.holderSince)/oauth2AbandonAfter >= a.cfg.timeout {
+	if a.holding && !a.saving && a.abandoned == nil && now.Sub(a.holderSince)/oauth2AbandonAfter >= a.cfg.timeout {
+		a.abandoned = a.worker
 		a.worker, a.holding = make(chan struct{}, 1), false
 	}
 
 	return a.worker
 }
 
-// hold records that the refresh that took w, at now, holds the worker slot. A refresh that has taken
-// the slot but not yet recorded it is never abandoned.
+// hold records that the refresh that took w holds the worker slot since now, read after it took the
+// slot. A refresh that has taken the slot but not yet recorded it is never abandoned.
 func (a *oauth2Auth) hold(w chan struct{}, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -615,21 +628,28 @@ func (a *oauth2Auth) hold(w chan struct{}, now time.Time) {
 	}
 }
 
-// release frees w, the slot the calling refresh took, leaving a fresh slot that replaced it as it is.
+// release frees w, the slot the calling refresh took, leaving a fresh slot that replaced it as it is,
+// and lets a slot be abandoned again once w is the abandoned one.
 func (a *oauth2Auth) release(w chan struct{}) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	if a.worker == w {
-		a.holding = false
+		a.holding, a.saving = false, false
+	}
+
+	if a.abandoned == w {
+		a.abandoned = nil
 	}
 
 	<-w
 }
 
-// obtain calls the source and saves the token it returns. A token returned once the timeout has
-// completed flight is not saved, and the timeout's cause is returned in place of the Save.
-func (a *oauth2Auth) obtain(ctx context.Context, flight *tokenRefresh) (Token, error) {
+// obtain calls the source and saves the token it returns, holding w. A token returned once the
+// timeout has completed flight is not saved, and the timeout's cause is returned in place of the
+// Save. Before the Save it marks the holder of w as saving, so the slot is never abandoned while
+// the Save runs.
+func (a *oauth2Auth) obtain(ctx context.Context, flight *tokenRefresh, w chan struct{}) (Token, error) {
 	tok, err := a.source.Token(ctx)
 	if err != nil {
 		return tok, err
@@ -637,6 +657,9 @@ func (a *oauth2Auth) obtain(ctx context.Context, flight *tokenRefresh) (Token, e
 
 	a.mu.Lock()
 	late := flight.completed
+	if !late && a.worker == w {
+		a.saving = true
+	}
 	a.mu.Unlock()
 
 	if late {
