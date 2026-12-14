@@ -2,11 +2,16 @@ package migrate
 
 import (
 	"context"
+	"crypto/rand"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"go.vipengele.org/postgres"
+	"go.vipengele.org/postgres/internal/pgtest"
 )
 
 // A schema and ledger owned by a role other than the runner's are refused before any Migration
@@ -92,9 +97,10 @@ RESET ROLE;`, "{s}", pgx.Identifier{schema}.Sanitize())
 	}
 }
 
-// A schema and ledger owned by a role the runner's role is a member of are accepted: the runner can
-// already act as their owner.
-func TestMigrateAcceptsALedgerOwnedByARoleTheRunnerIsAMemberOf(t *testing.T) {
+// A schema and ledger owned by a role the runner's role is a member of are refused: every other
+// member of that role can act as it and plant a trigger that every ledger INSERT runs as the
+// migrating role.
+func TestMigrateRefusesALedgerOwnedByARoleTheRunnerIsAMemberOf(t *testing.T) {
 	t.Parallel()
 
 	cfg, schema := database(t)
@@ -134,7 +140,75 @@ func TestMigrateAcceptsALedgerOwnedByARoleTheRunnerIsAMemberOf(t *testing.T) {
 		"001_a.sql": "CREATE TABLE {s}.a (id int);",
 	}))
 
+	_, err := r.Migrate(ctx)
+	if err == nil {
+		t.Fatal("Migrate succeeded against a ledger owned by a role the runner is a member of, want it refused")
+	}
+
+	if !strings.Contains(err.Error(), "owner") || !strings.Contains(err.Error(), owner) {
+		t.Fatalf("Migrate: %v, want an error naming the ledger's owner", err)
+	}
+
+	if relations(t, conn, schema, "a")["a"] {
+		t.Error("Migrate ran a Migration before refusing the ledger")
+	}
+}
+
+// The public schema, owned by pg_database_owner, is accepted for a runner that owns the database:
+// the database's owner is the one member of pg_database_owner. The test creates only the ledger
+// table and a uniquely named table in public, drops both, and leaves the schema itself unchanged;
+// it is the only test that uses public, so it runs in parallel with the rest.
+func TestMigrateAcceptsThePublicSchemaForTheDatabaseOwner(t *testing.T) {
+	t.Parallel()
+
+	direct, pooled := pgtest.URLs(t)
+	cfg := postgres.Config{Direct: direct, Pooled: pooled}
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+	table := "migtest_" + strings.ToLower(rand.Text())
+
+	var publicOwner string
+
+	var ownsDatabase, ledgerExists bool
+
+	err := conn.QueryRow(ctx, `SELECT
+	(SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname = 'public'),
+	(SELECT datdba FROM pg_database WHERE datname = current_database()) = (SELECT oid FROM pg_roles WHERE rolname = current_user),
+	to_regclass($1) IS NOT NULL`, pgx.Identifier{"public", ledgerTable}.Sanitize()).Scan(&publicOwner, &ownsDatabase, &ledgerExists)
+	if err != nil {
+		t.Fatalf("read the public schema's owner: %v", err)
+	}
+
+	if publicOwner != "pg_database_owner" || !ownsDatabase {
+		t.Fatalf("public is owned by %s and the test role owns the database: %v; the test needs public owned by "+
+			"pg_database_owner and a role that owns the database", publicOwner, ownsDatabase)
+	}
+
+	// A ledger already in public belongs to something else, which the cleanup would drop.
+	if ledgerExists {
+		t.Fatalf("public.%s exists before the test; drop it from the test database to run the test", ledgerTable)
+	}
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		drop := "DROP TABLE IF EXISTS " + pgx.Identifier{"public", table}.Sanitize() + ", " +
+			pgx.Identifier{"public", ledgerTable}.Sanitize()
+		if _, err := dial(ctx, t, cfg).Exec(ctx, drop); err != nil {
+			t.Errorf("drop tables: %v", err)
+		}
+	})
+
+	r := runner(t, cfg, "public", fstest.MapFS{
+		"001_a.sql": &fstest.MapFile{Data: []byte("CREATE TABLE " + pgx.Identifier{"public", table}.Sanitize() + " (id int);")},
+	})
+
 	if _, err := r.Migrate(ctx); err != nil {
 		t.Fatalf("Migrate: %v", err)
+	}
+
+	if !relations(t, conn, "public", table)[table] {
+		t.Errorf("Migrate did not create public.%s", table)
 	}
 }

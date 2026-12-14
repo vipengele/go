@@ -56,22 +56,29 @@ func (l pgLedger) create(ctx context.Context) error {
 	return l.verifyOwner(ctx)
 }
 
-// ownerQuery reports the role owning the object its owner subquery names, as text, and whether the
-// connecting role is that role or a direct or indirect member of it. Membership is read from
-// pg_auth_members rather than pg_has_role, which reports a superuser as a member of every role and
-// would accept the case that matters most: a lower-privilege owner's trigger run as a superuser.
-const ownerQuery = `WITH RECURSIVE runner(roleid) AS (
+// ownerQuery reports the role owning the object its owner subquery names, as text, and whether that
+// owner is the connecting role itself, or pg_database_owner while the connecting role owns the
+// current database: pg_database_owner, the owner of the public schema, has the database's owner as
+// its one implicit member, which pg_auth_members does not record. pg_database_owner is looked up by
+// name in pg_roles, so the query runs on a server without that role and matches nothing there.
+const ownerQuery = `WITH runner(roleid) AS (
 	SELECT oid FROM pg_roles WHERE rolname = current_user
-	UNION
-	SELECT m.roleid FROM pg_auth_members m JOIN runner r ON m.member = r.roleid
 ), owner(roleid) AS (%s)
-SELECT o.roleid::regrole::text, o.roleid IN (SELECT roleid FROM runner) FROM owner o`
+SELECT o.roleid::regrole::text,
+	o.roleid = (SELECT roleid FROM runner)
+	OR (o.roleid = (SELECT oid FROM pg_roles WHERE rolname = 'pg_database_owner')
+		AND (SELECT datdba FROM pg_database WHERE datname = current_database()) = (SELECT roleid FROM runner))
+FROM owner o`
 
-// verifyOwner refuses a schema or ledger table whose owner is neither the connecting role nor a
-// role it is a member of. IF NOT EXISTS accepts objects created ahead of time by anyone, and their
-// owner can rewrite the ledger's rows and plant a trigger on it that every ledger INSERT runs as the
-// connecting role. A member of the owner can already act as it, so membership is accepted; a
-// role that merely holds more privileges than the owner, a superuser included, is not.
+// verifyOwner refuses a schema or ledger table not owned by the connecting role. IF NOT EXISTS
+// accepts objects created ahead of time by anyone, and their owner can rewrite the ledger's rows
+// and plant a trigger, rule or default on it that every ledger INSERT runs as the connecting role.
+// Membership of the owner is not enough: every other member of a shared owner role can SET ROLE to
+// it and plant the same trigger, and a role that merely holds more privileges than the owner, a
+// superuser included, is refused the same way. A ledger meant to belong to a group role is used by
+// connecting as that role, set through the startup option role. The one owner accepted besides the
+// connecting role is pg_database_owner when the connecting role owns the database, since that role
+// has no member but the database's owner.
 func (l pgLedger) verifyOwner(ctx context.Context) error {
 	checks := []struct {
 		object string
@@ -92,16 +99,16 @@ func (l pgLedger) verifyOwner(ctx context.Context) error {
 
 	for _, c := range checks {
 		var (
-			owner  string
-			member bool
+			owner string
+			owned bool
 		)
 
-		if err := l.q.QueryRow(ctx, fmt.Sprintf(ownerQuery, c.owner), c.arg).Scan(&owner, &member); err != nil {
+		if err := l.q.QueryRow(ctx, fmt.Sprintf(ownerQuery, c.owner), c.arg).Scan(&owner, &owned); err != nil {
 			return fmt.Errorf("migrate: look up the owner of %s: %w", c.object, err)
 		}
 
-		if !member {
-			return fmt.Errorf("migrate: the owner of %s is role %s, which the connecting role is not a member of",
+		if !owned {
+			return fmt.Errorf("migrate: the owner of %s is role %s, which is not the connecting role",
 				c.object, owner)
 		}
 	}
