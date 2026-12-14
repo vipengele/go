@@ -33,8 +33,12 @@
 // statement such as CREATE INDEX CONCURRENTLY that cannot run inside one. It holds a single
 // statement, since several sent together run in one implicit transaction. It is recorded after it
 // succeeds, so a crash between the statement and its ledger entry leaves it unrecorded and the
-// next run applies it again: such a statement is written to be run twice, for instance with
-// IF NOT EXISTS.
+// next run applies it again: such a statement is written to be run twice. IF NOT EXISTS is not
+// enough for CREATE INDEX CONCURRENTLY: a failed build leaves an INVALID index
+// (pg_index.indisvalid is false), and a rerun of CREATE INDEX CONCURRENTLY IF NOT EXISTS skips it,
+// so the Migration is recorded and the index stays unusable. A leftover invalid index is removed
+// first by DROP INDEX CONCURRENTLY IF EXISTS, which, being a statement of its own, is a
+// preceding no-transaction Migration; otherwise indisvalid is checked after the build.
 //
 // # Errors
 //
