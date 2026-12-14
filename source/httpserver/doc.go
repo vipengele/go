@@ -21,11 +21,12 @@
 //
 //	Recover → Log → SecureHeaders → AllowHosts → AllowOrigins → RequireAuth → LimitBody → handler
 //
-// RequireAuth is present only when an authenticator is configured. The order is not configurable,
-// and each position has a reason:
+// RequireAuth is present only when an authenticator is configured. Outside all of them a first step
+// stores the error handler chain and the logger in the request context, which is how Reject finds
+// them. The order is not configurable, and each position has a reason:
 //
 //   - Recover is outermost, so a panic in any other middleware or in the handler is caught. It
-//     logs the panic itself and answers 500 internal_error, so a panicking request is logged by
+//     logs the panic itself and answers a CodeInternal 500, so a panicking request is logged by
 //     Recover, not by Log: the panic unwinds through Log without Log reaching its line.
 //   - Log sits inside Recover and outside every rejection, so a request refused by a host,
 //     origin or authentication check is logged with its status.
@@ -52,9 +53,9 @@
 // the comparison does not hide the length of either: the length of the expected token is
 // configuration, not a secret. An empty token, or a nil func, rejects every request.
 //
-// RequireAuth answers 401 unauthorized with the challenge to a request the authenticator rejects,
-// always in that form whatever the scheme: an authenticator cannot answer a request in another
-// form, a redirect say. Authenticate runs before the body limit applies, so an authenticator that
+// RequireAuth rejects a request the authenticator refuses with a CodeUnauthenticated 401 carrying
+// the challenge. The error handler chain decides how it looks, so an authenticator whose factory
+// registers a handler can answer a browser with a redirect. Authenticate runs before the body limit applies, so an authenticator that
 // reads the body must bound the read itself, for example with http.MaxBytesReader.
 // The paths of Builder.UnauthenticatedPaths skip authentication, which is how a service exposes probes
 // such as /livez. Only a request whose path is canonical can match one: its URL has no RawPath, so
@@ -96,15 +97,36 @@
 //
 // # Errors
 //
-// Error answers with a status and the JSON envelope
-// {"schema":1,"error":{"code":"...","message":"..."}}, written by envelope.Write, with
-// "Cache-Control: no-store" and "X-Content-Type-Options: nosniff". The middleware use the codes
-// internal_error (500), unauthorized (401), misdirected_request (421) and forbidden_origin (403).
+// Every refusal is a Rejection: a Status, a Code, a Message for the caller, an Err that is the
+// cause and never rendered, and the Header the raiser requires. The middleware raise CodeInternal
+// (500), CodeUnauthenticated (401, "unauthorized"), CodeHostNotAllowed (421) and
+// CodeOriginNotAllowed (403); DecodeJSON returns a *RequestError whose Rejection method names
+// CodeUnsupportedMediaType (415), CodeBodyTooLarge (413) or CodeBadRequest (400). Reject answers
+// a Rejection through the chain; the middleware call it, and so can any code that has the request.
 //
-// DecodeJSON decodes a request body into a value and rejects a wrong media type, an unknown
-// field, trailing data and a body past the limit. Each failure is a *RequestError that names the
-// status and code to answer: unsupported_media_type (415), body_too_large (413) or bad_request
-// (400).
+// Handler adapts a func(w, r) error to an http.Handler. A returned *Rejection is answered as it
+// is, a *RequestError as the Rejection it names, an *http.MaxBytesError as a 413 body_too_large
+// and any other error as a generic 500 internal_error whose text is logged and never written. A
+// handler that has already written part of the response gets a log line and nothing more.
+//
+// The chain is the ErrorHandlers given to Builder.ErrorHandler, or to Binding.ErrorHandler by an
+// authenticator's factory, sorted by Order, lower first and ties by registration with the
+// service's own ahead of a factory's. The first whose Handles returns true fills a Response with
+// Status, Header and Body, and Reject writes it. The built-in envelope handler, at OrderDefault,
+// is last and handles everything, so the chain always answers: the JSON envelope
+// {"schema":1,"error":{"code":"...","message":"..."}}, written by envelope.Write. An
+// authenticator's handlers use OrderAuthenticator, ahead of an application's, which use any
+// order such as 0; ProblemDetails is at OrderProblemDetails and handles everything, so it
+// answers every rejection no earlier handler took and makes a 401 problem details.
+//
+// A handler is given a copy of the Rejection and never the real writer. After Handle returns
+// the kit sets "Cache-Control: no-store" and, unless the status is a 3xx, the headers the
+// Rejection's Header requires over the handler's, so no handler drops the WWW-Authenticate
+// challenge of a 401. A final status outside 200 to 599 is replaced by the Rejection's, and a
+// panic in a handler is logged and answered by the built-in handler.
+//
+// ProblemDetails writes application/problem+json with type "about:blank", title, status,
+// detail, instance (the request path), code and, when the request has one, request_id.
 //
 // # Timeouts
 //

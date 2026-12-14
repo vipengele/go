@@ -325,7 +325,8 @@ func AllowOrigins(origins ...string) func(http.Handler) http.Handler {
 
 // LimitBody returns middleware that limits the request body to n bytes with http.MaxBytesReader:
 // a read past the limit fails with *http.MaxBytesError, which DecodeJSON answers as 413
-// body_too_large, and the server closes the connection after the response.
+// body_too_large and Handler answers as the same 413 when a handler returns it, and the server
+// closes the connection after the response.
 func LimitBody(n int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.MaxBytesHandler(next, n)

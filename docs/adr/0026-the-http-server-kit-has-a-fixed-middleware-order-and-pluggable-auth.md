@@ -1,7 +1,8 @@
 # The HTTP server kit has a fixed middleware order and pluggable authentication
 
 Status: accepted; superseded by ADR-0049 as to its placement, the kit being a project of its own
-and not a package of `daemon`, the rest standing, and its options (the `With…` option form of `New`) replaced by the builder of
+and not a package of `daemon`, its Errors clause superseded by ADR-0049 (rejections answered by an
+ordered chain of error handlers, the envelope the fallback), the rest standing, and its options (the `With…` option form of `New`) replaced by the builder of
 ADR-0049. It decides the HTTP hardening that
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` leaves out. The
 Runner contract of that ADR and the health endpoints of
