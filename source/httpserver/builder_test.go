@@ -1041,3 +1041,23 @@ func TestBuildKeepsTheCORSHeadersOnAPanicsResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestBuilderIgnoresCacheControlAndCORSAfterAnError(t *testing.T) {
+	b := New(builderHandler()).MaxBodyBytes(0)
+	_, first := b.Build()
+	if first == nil {
+		t.Fatal("Build succeeded, want an error")
+	}
+
+	b.CacheControl("max-age=60").CORS(CORSOptions{Methods: []string{"GET"}})
+
+	if b.cacheControl != "no-store" {
+		t.Errorf("cacheControl = %q, want it unchanged", b.cacheControl)
+	}
+	if b.cors != nil {
+		t.Errorf("cors = %+v, want nil", b.cors)
+	}
+	if _, err := b.Build(); err == nil || err.Error() != first.Error() {
+		t.Errorf("err = %v, want the first error %v", err, first)
+	}
+}
