@@ -383,7 +383,7 @@ func TestConnectTimeoutReplacesTheDial(t *testing.T) {
 		t.Fatalf("ParseConfig = %v", err)
 	}
 
-	errKept := errors.New("the URL's dial function ran")
+	errKept := errors.New("the dial function already on the configuration ran")
 	cc.DialFunc = func(context.Context, string, string) (net.Conn, error) { return nil, errKept }
 
 	PoolConfig{}.applyConn(Direct, cc, func(d time.Duration) *net.Dialer {
@@ -393,6 +393,23 @@ func TestConnectTimeoutReplacesTheDial(t *testing.T) {
 	})
 
 	if _, err := cc.DialFunc(context.Background(), "tcp", addr); !errors.Is(err, errKept) {
-		t.Fatalf("DialFunc error = %v, want the dial function the URL installed", err)
+		t.Fatalf("DialFunc error = %v, want the dial function already on the configuration", err)
+	}
+
+	kept, err := Config{Direct: url}.poolConfigWith(Direct, func(d time.Duration) *net.Dialer {
+		t.Errorf("a dialer was built for %v without a connect timeout", d)
+
+		return connectDialer(d)
+	})
+	if err != nil {
+		t.Fatalf("poolConfigWith error = %v", err)
+	}
+
+	if kept.ConnConfig.DialFunc == nil {
+		t.Fatalf("DialFunc is nil without a connect timeout")
+	}
+
+	if kept.ConnConfig.ConnectTimeout != time.Second {
+		t.Fatalf("ConnectTimeout = %v, want the URL's 1s", kept.ConnConfig.ConnectTimeout)
 	}
 }
