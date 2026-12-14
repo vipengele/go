@@ -1,0 +1,258 @@
+package httpserver
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"runtime/debug"
+	"sync"
+	"time"
+)
+
+// StartOption configures Start and StartListener. The package defines none; a nil option is
+// ignored.
+type StartOption interface {
+	applyStart()
+}
+
+// Serve binds srv.Addr, serves srv until ctx ends and then drains it within grace, as
+// ServeListener describes.
+func Serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
+	r, err := Start(ctx, srv)
+	if err != nil {
+		return err
+	}
+	return serveUntil(ctx, r, grace)
+}
+
+// ServeListener serves srv on l, a listener the caller bound, until ctx ends, and then drains it:
+// Stop is called with a context that ends grace after ctx did, carrying ctx's values. A grace of
+// zero or less closes every connection at once.
+//
+// It returns the start error of StartListener when the server never served. Otherwise it returns
+// nil when the drain ended within the grace, an error matching ErrDrainTimeout when the grace ended
+// first and the server was closed, and the error Serve returned, a *PanicError included, when the
+// server stopped before ctx ended. An error Serve returns during the drain, other than the
+// http.ErrServerClosed of the drain itself, is joined to the result. It returns once Serve has returned and the drain has ended.
+func ServeListener(ctx context.Context, srv *http.Server, l net.Listener, grace time.Duration) error {
+	r, err := StartListener(ctx, srv, l)
+	if err != nil {
+		return err
+	}
+	return serveUntil(ctx, r, grace)
+}
+
+// serveUntil waits for ctx to end or r to exit, stops r within grace and returns its outcome.
+func serveUntil(ctx context.Context, r *Running, grace time.Duration) error {
+	select {
+	case <-r.Done():
+		return r.Err()
+	case <-ctx.Done():
+	}
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), grace)
+	defer cancel()
+	var drainErr error
+	if err := r.Stop(stopCtx); err != nil {
+		drainErr = fmt.Errorf("%w: %w", ErrDrainTimeout, err)
+	}
+	<-r.Done()
+	return errors.Join(drainErr, r.Err())
+}
+
+// Start binds srv.Addr, ":http" when it is empty, and serves srv on the listener in a goroutine,
+// returning once the address is bound. A failure to bind is returned, and nothing is served.
+//
+// See StartListener for how the server is served and stopped.
+func Start(ctx context.Context, srv *http.Server, _ ...StartOption) (*Running, error) {
+	if err := checkServer(srv); err != nil {
+		return nil, err
+	}
+	var lc net.ListenConfig
+	l, err := lc.Listen(ctx, "tcp", listenAddress(srv.Addr))
+	if err != nil {
+		return nil, fmt.Errorf("httpserver: %w", err)
+	}
+	return serve(ctx, srv, l), nil
+}
+
+// StartListener serves srv on l, a listener the caller has already bound, in a goroutine, and
+// returns at once.
+//
+// It sets srv.BaseContext, replacing any function already there, to return a context that carries
+// the values of ctx but not its cancellation or deadline. Every request context derives from it, so
+// handlers keep running when ctx ends. That context is cancelled only once the drain of Stop ends.
+//
+// A server with a non-nil TLSConfig is served over TLS with srv.ServeTLS, and one with a nil
+// TLSConfig over plain HTTP with srv.Serve; both are called Serve below. The TLSConfig carries the
+// certificate: StartListener returns ErrNoCertificate when it sets none of Certificates,
+// GetCertificate and GetConfigForClient.
+//
+// Serve takes l over and closes it when the server stops; a listener that is never served, because
+// StartListener returned an error, stays the caller's to close. A nil srv is ErrNilServer and a nil
+// l ErrNilListener. StartListener subscribes to no signal: the caller ends the server through
+// Running.Stop, or through the context of Serve and ServeListener.
+func StartListener(ctx context.Context, srv *http.Server, l net.Listener, _ ...StartOption) (*Running, error) {
+	if err := checkServer(srv); err != nil {
+		return nil, err
+	}
+	if l == nil {
+		return nil, ErrNilListener
+	}
+	return serve(ctx, srv, l), nil
+}
+
+// checkServer returns ErrNilServer for a nil srv and ErrNoCertificate for a TLSConfig with no
+// certificate.
+func checkServer(srv *http.Server) error {
+	if srv == nil {
+		return ErrNilServer
+	}
+	if srv.TLSConfig != nil && !hasCertificate(srv.TLSConfig) {
+		return ErrNoCertificate
+	}
+	return nil
+}
+
+// hasCertificate reports whether c gives a TLS server a certificate to present.
+func hasCertificate(c *tls.Config) bool {
+	return len(c.Certificates) > 0 || c.GetCertificate != nil || c.GetConfigForClient != nil
+}
+
+// listenAddress returns the address Start binds for srv.Addr addr: ":http" when addr is empty.
+func listenAddress(addr string) string {
+	if addr == "" {
+		return ":http"
+	}
+	return addr
+}
+
+// serve sets srv's base context from ctx and launches Serve on l.
+func serve(ctx context.Context, srv *http.Server, l net.Listener) *Running {
+	base, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	srv.BaseContext = func(net.Listener) context.Context { return base }
+	r := &Running{
+		srv:        srv,
+		addr:       l.Addr(),
+		cancelBase: cancel,
+		done:       make(chan struct{}),
+		drained:    make(chan struct{}),
+	}
+
+	run := func() error { return srv.Serve(l) }
+	if srv.TLSConfig != nil {
+		run = func() error { return srv.ServeTLS(l, "", "") }
+	}
+	go func() {
+		err, panicked := guard(run)
+		r.mu.Lock()
+		stopping := r.stopping
+		r.mu.Unlock()
+		if stopping {
+			<-r.drained
+			if !panicked && errors.Is(err, http.ErrServerClosed) {
+				err = nil
+			}
+		}
+		r.err = err
+		close(r.done)
+	}()
+	return r
+}
+
+// guard calls f and recovers a panic into a *PanicError, reporting whether f panicked.
+func guard(f func() error) (err error, panicked bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			err, panicked = &PanicError{Value: v, Stack: debug.Stack()}, true
+		}
+	}()
+	return f(), false
+}
+
+// Running is a server Start or StartListener is serving.
+type Running struct {
+	srv  *http.Server
+	addr net.Addr
+
+	// cancelBase cancels the context srv.BaseContext returns.
+	cancelBase context.CancelFunc
+
+	// done closes once Serve has returned and, when Stop has begun, the drain has ended; err is
+	// written before it closes and read only after.
+	done chan struct{}
+	err  error
+
+	// drained closes once Stop's drain has ended, after the base context is cancelled.
+	drained chan struct{}
+
+	mu sync.Mutex
+	// stopping is set by the first Stop, before it shuts the server down.
+	stopping bool
+}
+
+// Addr returns the address of the listener the server is served on.
+func (r *Running) Addr() net.Addr { return r.addr }
+
+// Done is closed once Serve has returned and any drain Stop began has ended.
+func (r *Running) Done() <-chan struct{} { return r.done }
+
+// Err returns why the server exited once Done is closed, and nil before.
+//
+// After Stop has begun, Serve returning http.ErrServerClosed is a clean exit and Err reports nil.
+// Any other return from Serve, http.ErrServerClosed included when something other than Stop shut
+// the server down, is reported. A panic in Serve is recovered into a *PanicError, which Err
+// reports.
+func (r *Running) Err() error {
+	select {
+	case <-r.done:
+		return r.err
+	default:
+		return nil
+	}
+}
+
+// Stop calls srv.Shutdown with ctx: the server stops accepting, and requests in flight have until
+// ctx is done to finish. When ctx is done first, Stop calls srv.Close, which closes every
+// connection. It then cancels the base context, so handlers that watch their request context
+// return, and waits for Serve to return.
+//
+// It returns ctx's error, joined to any error of Close, when the drain was cut short, and ctx's
+// error when Serve has not returned when ctx is done. A second Stop waits for the first one's drain.
+func (r *Running) Stop(ctx context.Context) error {
+	r.mu.Lock()
+	already := r.stopping
+	r.stopping = true
+	r.mu.Unlock()
+	if already {
+		return r.wait(ctx)
+	}
+
+	err := r.srv.Shutdown(ctx)
+	if err != nil {
+		err = errors.Join(err, r.srv.Close())
+	}
+	r.cancelBase()
+	close(r.drained)
+	if err != nil {
+		return err
+	}
+	return r.wait(ctx)
+}
+
+// wait waits for Done to close, returning ctx's error when ctx is done first.
+func (r *Running) wait(ctx context.Context) error {
+	select {
+	case <-r.done:
+		return nil
+	default:
+	}
+	select {
+	case <-r.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

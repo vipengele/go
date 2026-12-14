@@ -1,0 +1,439 @@
+package httpserver
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// listenLoopback binds an ephemeral port on the loopback interface.
+func listenLoopback(t *testing.T) net.Listener {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	return l
+}
+
+// okServer is a server whose handler answers "ok".
+func okServer() *http.Server {
+	return &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }),
+	}
+}
+
+// fetched is what a client request came to.
+type fetched struct {
+	body string
+	err  error
+}
+
+// fetch requests url with client in the background.
+func fetch(client *http.Client, url string) <-chan fetched {
+	out := make(chan fetched, 1)
+	go func() {
+		resp, err := client.Get(url)
+		if err != nil {
+			out <- fetched{err: err}
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		out <- fetched{body: string(body), err: err}
+	}()
+	return out
+}
+
+// fetchPlain requests http://addr/ in the background.
+func fetchPlain(addr string) <-chan fetched {
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	return fetch(client, "http://"+addr+"/")
+}
+
+func closed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+// stopCleanly stops r with no deadline and fails the test unless Stop and Err report nil.
+func stopCleanly(t *testing.T, r *Running) {
+	t.Helper()
+	if err := r.Stop(context.Background()); err != nil {
+		t.Errorf("Stop = %v, want nil", err)
+	}
+	if !closed(r.Done()) {
+		t.Error("Stop returned nil before Done closed")
+		<-r.Done()
+	}
+	if err := r.Err(); err != nil {
+		t.Errorf("Err = %v, want nil after Stop", err)
+	}
+}
+
+// blocking is a server whose handler reports each request's context on entered and answers "ok"
+// once release closes, ignoring its context. shutdown closes once Shutdown has begun.
+type blocking struct {
+	srv      *http.Server
+	entered  chan context.Context
+	release  chan struct{}
+	shutdown chan struct{}
+}
+
+func newBlocking() *blocking {
+	b := &blocking{
+		entered:  make(chan context.Context, 1),
+		release:  make(chan struct{}),
+		shutdown: make(chan struct{}),
+	}
+	b.srv = &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			b.entered <- req.Context()
+			<-b.release
+			_, _ = io.WriteString(w, "ok")
+		}),
+	}
+	b.srv.RegisterOnShutdown(func() { close(b.shutdown) })
+	return b
+}
+
+// ctxKey keys a value the tests put in a start context.
+type ctxKey struct{}
+
+func TestStartBindFailureIsAStartFailure(t *testing.T) {
+	taken := listenLoopback(t)
+	srv := okServer()
+	srv.Addr = taken.Addr().String()
+
+	r, err := Start(context.Background(), srv)
+	if err == nil || r != nil {
+		t.Fatalf("Start on a taken address = %v, %v, want a bind error and no Running", r, err)
+	}
+	if !strings.HasPrefix(err.Error(), "httpserver: ") {
+		t.Errorf("Start = %q, want the httpserver prefix", err)
+	}
+	if err := Serve(context.Background(), srv, time.Second); err == nil {
+		t.Error("Serve on a taken address = nil, want a bind error")
+	}
+}
+
+func TestStartBindsItsAddress(t *testing.T) {
+	srv := okServer()
+	srv.Addr = "127.0.0.1:0"
+	r, err := Start(context.Background(), srv)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := <-fetchPlain(r.Addr().String()); got.err != nil || got.body != "ok" {
+		t.Errorf("response = %q, %v, want \"ok\"", got.body, got.err)
+	}
+	stopCleanly(t, r)
+}
+
+func TestStartListenerServesTheCallersListener(t *testing.T) {
+	l := listenLoopback(t)
+	r, err := StartListener(context.Background(), okServer(), l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	if r.Addr().String() != l.Addr().String() {
+		t.Errorf("Addr = %v, want the listener's %v", r.Addr(), l.Addr())
+	}
+	if got := <-fetchPlain(l.Addr().String()); got.err != nil || got.body != "ok" {
+		t.Errorf("response = %q, %v, want \"ok\"", got.body, got.err)
+	}
+	stopCleanly(t, r)
+	if err := l.Close(); err == nil {
+		t.Error("the served listener is still open once the server stopped")
+	}
+}
+
+func TestStartRejectsANilServerAndANilListener(t *testing.T) {
+	ctx := context.Background()
+	if _, err := Start(ctx, nil); !errors.Is(err, ErrNilServer) {
+		t.Errorf("Start with a nil server = %v, want ErrNilServer", err)
+	}
+	if _, err := StartListener(ctx, nil, listenLoopback(t)); !errors.Is(err, ErrNilServer) {
+		t.Errorf("StartListener with a nil server = %v, want ErrNilServer", err)
+	}
+	if _, err := StartListener(ctx, okServer(), nil); !errors.Is(err, ErrNilListener) {
+		t.Errorf("StartListener with a nil listener = %v, want ErrNilListener", err)
+	}
+	if err := ServeListener(ctx, okServer(), nil, time.Second); !errors.Is(err, ErrNilListener) {
+		t.Errorf("ServeListener with a nil listener = %v, want ErrNilListener", err)
+	}
+	for _, err := range []error{ErrNilServer, ErrNilListener, ErrNoCertificate, ErrDrainTimeout} {
+		if !strings.HasPrefix(err.Error(), "httpserver: ") {
+			t.Errorf("%q lacks the httpserver prefix", err)
+		}
+	}
+}
+
+// trusting returns a pool that trusts the self-signed cert.
+func trusting(t *testing.T, cert tls.Certificate) *x509.CertPool {
+	t.Helper()
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatalf("ParseCertificate: %v", err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(leaf)
+	return pool
+}
+
+func TestStartServesTLSWhenTheServerHasATLSConfig(t *testing.T) {
+	cert := selfSignedCertificate(t, "localhost")
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.TLS == nil {
+				_, _ = io.WriteString(w, "plain")
+				return
+			}
+			_, _ = io.WriteString(w, "tls")
+		}),
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
+	}
+	l := listenLoopback(t)
+	r, err := StartListener(context.Background(), srv, l)
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+
+	client := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		TLSClientConfig: &tls.Config{
+			RootCAs:    trusting(t, cert),
+			ServerName: "localhost",
+			MinVersion: tls.VersionTLS12,
+		},
+	}}
+	if got := <-fetch(client, "https://"+l.Addr().String()+"/"); got.err != nil || got.body != "tls" {
+		t.Errorf("response over TLS = %q, %v, want \"tls\"", got.body, got.err)
+	}
+	if got := <-fetchPlain(l.Addr().String()); got.err == nil && got.body == "plain" {
+		t.Error("plain HTTP request served by a server with a TLSConfig")
+	}
+	stopCleanly(t, r)
+}
+
+func TestStartRefusesATLSConfigWithoutACertificate(t *testing.T) {
+	cert := selfSignedCertificate(t, "localhost")
+	getCertificate := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }
+	getConfig := func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
+	}
+	for name, tc := range map[string]struct {
+		config *tls.Config
+		ok     bool
+	}{
+		"none":               {config: &tls.Config{MinVersion: tls.VersionTLS12}},
+		"Certificates":       {config: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, ok: true},
+		"GetCertificate":     {config: &tls.Config{GetCertificate: getCertificate, MinVersion: tls.VersionTLS12}, ok: true},
+		"GetConfigForClient": {config: &tls.Config{GetConfigForClient: getConfig, MinVersion: tls.VersionTLS12}, ok: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := listenLoopback(t)
+			srv := &http.Server{Handler: http.NotFoundHandler(), TLSConfig: tc.config}
+			r, err := StartListener(context.Background(), srv, l)
+			if !tc.ok {
+				if !errors.Is(err, ErrNoCertificate) || r != nil {
+					t.Errorf("StartListener = %v, %v, want ErrNoCertificate and no Running", r, err)
+				}
+				if err := l.Close(); err != nil {
+					t.Errorf("closing the listener a failed start never served = %v, want nil", err)
+				}
+				srv.Addr = "127.0.0.1:0"
+				if _, err := Start(context.Background(), srv); !errors.Is(err, ErrNoCertificate) {
+					t.Errorf("Start = %v, want ErrNoCertificate", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("StartListener = %v, want nil", err)
+			}
+			stopCleanly(t, r)
+		})
+	}
+}
+
+// panickingListener panics with value on Accept.
+type panickingListener struct {
+	net.Listener
+	value any
+}
+
+func (p panickingListener) Accept() (net.Conn, error) { panic(p.value) }
+
+func TestAPanicInServeIsThePanicError(t *testing.T) {
+	cause := errors.New("accept exploded")
+	r, err := StartListener(context.Background(), okServer(), panickingListener{Listener: listenLoopback(t), value: cause})
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	<-r.Done()
+	var pe *PanicError
+	if !errors.As(r.Err(), &pe) {
+		t.Fatalf("Err = %v, want a *PanicError", r.Err())
+	}
+	if pe.Value != cause {
+		t.Errorf("PanicError.Value = %v, want %v", pe.Value, cause)
+	}
+	if !strings.Contains(string(pe.Stack), "Accept") {
+		t.Errorf("PanicError.Stack does not show the panicking Accept:\n%s", pe.Stack)
+	}
+	if !errors.Is(r.Err(), cause) {
+		t.Errorf("Err = %v, want it to unwrap to the panic value", r.Err())
+	}
+	if err := r.Stop(context.Background()); err != nil {
+		t.Errorf("Stop = %v, want nil", err)
+	}
+	if _, ok := r.Err().(*PanicError); !ok {
+		t.Errorf("Err after Stop = %v, want the *PanicError", r.Err())
+	}
+}
+
+func TestServeListenerDrainsWithinTheGrace(t *testing.T) {
+	b := newBlocking()
+	l := listenLoopback(t)
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "start"))
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- ServeListener(ctx, b.srv, l, time.Minute) }()
+
+	resp := fetchPlain(l.Addr().String())
+	reqCtx := <-b.entered
+	if got := reqCtx.Value(ctxKey{}); got != "start" {
+		t.Errorf("request context value = %v, want the start context's value", got)
+	}
+
+	cancel()
+	<-b.shutdown
+	if reqCtx.Err() != nil {
+		t.Error("request context cancelled while the drain is in progress")
+	}
+	select {
+	case err := <-served:
+		t.Fatalf("ServeListener returned %v while a request is in flight", err)
+	default:
+	}
+
+	close(b.release)
+	if got := <-resp; got.err != nil || got.body != "ok" {
+		t.Errorf("response = %q, %v, want \"ok\"", got.body, got.err)
+	}
+	if err := <-served; err != nil {
+		t.Errorf("ServeListener = %v, want nil after a drain within the grace", err)
+	}
+	if reqCtx.Err() == nil {
+		t.Error("base context still live once the drain has ended")
+	}
+}
+
+func TestServeListenerClosesTheServerWhenTheGraceEndsFirst(t *testing.T) {
+	b := newBlocking()
+	t.Cleanup(func() { close(b.release) })
+	l := listenLoopback(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- ServeListener(ctx, b.srv, l, 50*time.Millisecond) }()
+
+	resp := fetchPlain(l.Addr().String())
+	reqCtx := <-b.entered
+	cancel()
+
+	if err := <-served; !errors.Is(err, ErrDrainTimeout) {
+		t.Errorf("ServeListener = %v, want ErrDrainTimeout", err)
+	}
+	if got := <-resp; got.err == nil {
+		t.Errorf("response = %q, want the connection closed", got.body)
+	}
+	<-reqCtx.Done()
+}
+
+func TestServeReturnsTheServeErrorWhenTheServerStopsOnItsOwn(t *testing.T) {
+	srv := okServer()
+	l := listenLoopback(t)
+	served := make(chan error, 1)
+	go func() { served <- ServeListener(context.Background(), srv, l, time.Second) }()
+	if got := <-fetchPlain(l.Addr().String()); got.err != nil {
+		t.Fatalf("GET: %v", got.err)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+		t.Errorf("ServeListener = %v, want http.ErrServerClosed", err)
+	}
+}
+
+func TestErrReportsACloseOnlyWhenStopDidNotCauseIt(t *testing.T) {
+	stopped, err := StartListener(context.Background(), okServer(), listenLoopback(t))
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	if err := stopped.Err(); err != nil {
+		t.Errorf("Err before Done = %v, want nil", err)
+	}
+	stopCleanly(t, stopped)
+	if err := stopped.Stop(context.Background()); err != nil {
+		t.Errorf("second Stop = %v, want nil", err)
+	}
+
+	srv := okServer()
+	closedByOther, err := StartListener(context.Background(), srv, listenLoopback(t))
+	if err != nil {
+		t.Fatalf("StartListener: %v", err)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	<-closedByOther.Done()
+	if err := closedByOther.Err(); !errors.Is(err, http.ErrServerClosed) {
+		t.Errorf("Err = %v, want http.ErrServerClosed", err)
+	}
+	if err := closedByOther.Stop(context.Background()); err != nil {
+		t.Errorf("Stop = %v, want nil", err)
+	}
+	if err := closedByOther.Err(); !errors.Is(err, http.ErrServerClosed) {
+		t.Errorf("Err after a late Stop = %v, want http.ErrServerClosed", err)
+	}
+}
+
+func TestBuilderServeReturnsTheBuildErrorWithoutBinding(t *testing.T) {
+	taken := listenLoopback(t)
+	for name, b := range map[string]*Builder{
+		"nil handler": New(nil).Addr(taken.Addr().String()),
+		"nil logger":  New(builderHandler()).Addr(taken.Addr().String()).Logger(nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := b.Serve(context.Background(), time.Second)
+			_, built := b.Build()
+			if want == nil || !errors.Is(want, built) {
+				t.Errorf("Serve = %v, want the Build error %v and no bind attempt", want, built)
+			}
+		})
+	}
+}
+
+func TestBuilderServeServesUntilTheContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- New(builderHandler()).Addr("127.0.0.1:0").Serve(ctx, time.Second) }()
+	cancel()
+	if err := <-served; err != nil {
+		t.Errorf("Serve = %v, want nil once the context ends", err)
+	}
+}

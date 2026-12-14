@@ -1,9 +1,9 @@
 // Package httpserver builds the *http.Server a service serves its API with: New returns a Builder
 // of a server that wraps a handler in a fixed chain of hardening middleware with conservative
-// timeouts and limits, and Build returns it, leaving the serving to the caller: a server built
-// without TLS is served with ListenAndServe or Serve, one built with TLS with
-// ListenAndServeTLS("", "") or ServeTLS(l, "", ""). The middleware are exported for a server
-// assembled by hand.
+// timeouts and limits, and Build returns it. Serve, or Builder.Serve, serves a server until a
+// context ends and then drains it, as Serving describes; a server served by hand without TLS uses
+// ListenAndServe or Serve, one built with TLS ListenAndServeTLS("", "") or ServeTLS(l, "", ""). The
+// middleware are exported for a server assembled by hand.
 //
 //	srv, err := httpserver.New(h).
 //		Addr(":8080").
@@ -161,6 +161,31 @@
 //
 // ProblemDetails writes application/problem+json with type "about:blank", title, status,
 // detail, instance (the request path), code and, when the request has one, request_id.
+//
+// # Serving
+//
+// Serve binds srv.Addr, ":http" when it is empty, serves srv until its context ends and then
+// drains it: Shutdown stops accepting and lets requests in flight finish within a grace period,
+// and Close closes every connection when the grace ends first. ServeListener does the same on a
+// listener the caller bound, such as a socket-activated one. Builder.Serve is Build then Serve,
+// and returns a Build error before binding anything.
+//
+//	err := httpserver.New(h).Addr(":8080").Serve(ctx, 10*time.Second)
+//
+// Serve returns nil after a drain within the grace, an error matching ErrDrainTimeout when the
+// grace ended and the server was closed, and the error the server stopped with when it stopped
+// before the context ended. Nothing subscribes to a signal: the caller cancels the context, from
+// signal.NotifyContext or its own shutdown.
+//
+// Start and StartListener return once the server is serving, with a Running whose Done closes when
+// it exits, whose Err says why, and whose Stop drains it within a context. A failure to bind is a
+// start failure. A server with a TLSConfig is served with ServeTLS and one without with Serve, and
+// a TLSConfig with no Certificates, GetCertificate or GetConfigForClient is ErrNoCertificate before
+// anything is bound or served. srv.BaseContext is replaced by one that carries the start
+// context's values but not its cancellation, so handlers outlive it, and is cancelled once the
+// drain ends. http.ErrServerClosed is a clean exit only once Stop has begun; a server closed by
+// anything else reports it. A panic in Serve is recovered into a *PanicError carrying the value and
+// the stack, which is the Running's error.
 //
 // # Timeouts
 //
