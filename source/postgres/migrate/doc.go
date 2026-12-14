@@ -36,7 +36,8 @@
 //
 // Each Migration runs in one transaction together with its ledger entry, so a failure rolls
 // both back. The SQL must not hold BEGIN, COMMIT or ROLLBACK of its own; one would end the
-// transaction that records the Migration.
+// transaction that records the Migration. Nor may it hold COPY FROM STDIN: the runner sends no
+// copy data, and the run waits until its context ends.
 //
 // Every Migration of a run uses the same session, and each starts with the settings that session
 // opened with: a SET, SET ROLE or SET SESSION AUTHORIZATION in one Migration lasts until it ends

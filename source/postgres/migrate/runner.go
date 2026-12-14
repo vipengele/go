@@ -42,7 +42,8 @@ const pinSearchPath = "SET search_path = pg_catalog, pg_temp"
 // ROLLBACK of its own: the runner does not detect them, and one would end the transaction that
 // also records the Migration in the ledger. A Migration marked "-- migrate:no-transaction" holds
 // one statement, since several sent together run in one implicit transaction, where a statement
-// such as CREATE INDEX CONCURRENTLY fails.
+// such as CREATE INDEX CONCURRENTLY fails. A Migration must not hold COPY FROM STDIN: the runner
+// sends no copy data, and the run waits until ctx ends.
 type Runner struct {
 	conn   *pgx.ConnConfig
 	files  fs.FS
@@ -96,16 +97,21 @@ func New(cfg postgres.Config, files fs.FS, opts ...Option) (*Runner, error) {
 // Migrate applies every pending Migration in version order and returns those it applied, none
 // when nothing is pending.
 //
+// ctx bounds every operation on the database, the wait for the lock included. Reading the fs.FS
+// does not observe it: a read that blocks holds Migrate past the deadline.
+//
 // It holds a session advisory lock for the whole run, so runs against the same schema started
 // together apply one after the other and the later ones find nothing pending. It waits for the
 // lock as long as ctx allows, logging at info level that it waits, so a caller bounds the wait with
 // a deadline on ctx. It then creates the schema and the ledger when they are missing, and refuses
 // with a *DriftError, applying nothing, when the ledger and the files disagree.
 //
-// The lock's key derives from the schema name alone, so any session allowed to call
-// pg_advisory_lock in the database, by default every role that can connect, can take it and stall
-// the run. A shared database can REVOKE EXECUTE on pg_advisory_lock(bigint) and
-// pg_try_advisory_lock(bigint) FROM PUBLIC and grant it to the roles that migrate.
+// The lock's key derives from the schema name alone, so any session allowed to take a bigint
+// advisory lock in the database, by default every role that can connect, can hold the key and
+// stall the run: every bigint acquisition function conflicts with the run's exclusive lock,
+// pg_advisory_lock, pg_advisory_lock_shared, pg_advisory_xact_lock, pg_advisory_xact_lock_shared
+// and the pg_try_ form of each. A shared database can REVOKE EXECUTE on all of them FROM PUBLIC and
+// grant them to the roles that migrate; a deadline on ctx still bounds the wait.
 //
 // Each Migration runs in one transaction with its ledger entry, or, marked no-transaction, outside
 // one and is recorded after it succeeds. Each starts with the session settings the connection

@@ -59,7 +59,8 @@ func ExampleNew_pooledOnly() {
 func ExampleRunner_Migrate() {
 	var runner *migrate.Runner // from migrate.New
 
-	// The deadline bounds the wait for the migration lock as well as the run.
+	// The deadline bounds the wait for the migration lock and the work on the database; reading
+	// the Migrations from the fs.FS does not observe it.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
