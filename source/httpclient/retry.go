@@ -55,9 +55,12 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 
 // RetryFilter returns a Filter, named after p and placed at OrderRetry, that sends each request
 // through one call of p's Do, each call of the operation sending one attempt. p is what
-// resilience.NewRetry returned, or a policy a resilience.PolicySet holds for the retry kind; it
-// returns a *ConfigError when p is nil or is a policy of another kind (a timeout, bulkhead, circuit
-// breaker or rate limiter).
+// resilience.NewRetry returned, or a policy a resilience.PolicySet holds for the retry kind. It
+// returns a *ConfigError when p is nil, or when p is one of resilience's exported policies of
+// another kind: a *resilience.Bulkhead, *resilience.CircuitBreaker or *resilience.RateLimiter, or a
+// policy with a Deadline method, such as a timeout. resilience exports no retry type, so any other
+// policy, including a resilience.Compose of several policies or a caller's wrapper around one, is
+// not checked and is used as the retry policy; each request then runs through one call of its Do.
 //
 // The Filter replaces, for each request, the predicate and the delay hook of p (see
 // resilience.WithRetryPredicate and resilience.WithRetryDelay); the attempts and the backoff stay

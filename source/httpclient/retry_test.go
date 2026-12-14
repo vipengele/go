@@ -248,6 +248,21 @@ func TestRetryFilterRefusesAPolicyOfAnotherKind(t *testing.T) {
 	}
 }
 
+func TestRetryFilterAcceptsAComposeOfPolicies(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+
+	composed, err := resilience.Compose(newBulkhead(t, clk, 1, 0), newBreaker(t, breakerConfig()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := RetryFilter(composed); err != nil {
+		t.Errorf("compose of two non-retry policies: err = %v; want nil", err)
+	}
+}
+
 func TestRetryFilterRetriesSafeMethods(t *testing.T) {
 	t.Parallel()
 
