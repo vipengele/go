@@ -151,27 +151,31 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // context ends first, and the refresh goes on for the others. A source or Save error fails the
 // refresh. A refresh still running when the timeout elapses fails at that moment, even when the
 // source or Save ignores its context, with a *TokenEndpointError whose Err is the timeout's cause,
-// matching context.DeadlineExceeded; whatever the source or Save returns afterwards is dropped,
-// though a Save that completes late has still written its token to the store. A failed refresh is
-// not kept: the next request that needs a token tries again. A refresh of a token due for
-// replacement that fails leaves the request the stored token while it has not expired; with no
-// unexpired token the request fails with the refresh's error and a nil response. The store is the
-// only record of the current token: a request that read it before a refresh succeeded is sent with
-// that refresh's token, and any other request that finds the store empty, or holding a token due
-// for replacement or rejected, refreshes, even when the Filter obtained another token earlier.
+// matching context.DeadlineExceeded; whatever the source or Save returns afterwards is dropped. A
+// token the source returns after the timeout is not saved, though a Save already called when the
+// timeout elapses may still write its token to the store. The source and the store serve one
+// refresh at a time: a refresh the timeout ended keeps the next one from calling them until they
+// return, and a refresh still kept waiting when its own timeout elapses fails without calling
+// either. A failed refresh is not kept: the next request that needs a token tries again. A refresh
+// of a token due for replacement that fails leaves the request the stored token while it has not
+// expired; with no unexpired token the request fails with the refresh's error and a nil response.
+// The store is the only record of the current token: a request that finds it empty, or holding a
+// token due for replacement or rejected, waits for the refresh in progress, reads the store again
+// when a refresh succeeded after its read and none is in progress, and otherwise refreshes, even
+// when the Filter obtained another token earlier.
 //
 // A 401 from the bound origin, one whose response's Request, the final hop of any redirects, goes
-// to the bound origin, is answered by sending the request once more, whatever its method, when its
-// body is absent or GetBody opens it again and it declares no trailers: with the token the store
-// holds when it is another than the one the request was sent with, and otherwise with a token from
-// a forced refresh, shared like any other by the requests that need it. The 401 response is closed,
-// unread, before the request is sent again, and the response to that second send, a 401 included,
-// is returned as it is. A 401 from another origin a redirect reached is returned as it is, with no
-// refresh. A 401 to a request whose body cannot be opened again, whose GetBody fails or that
-// declares trailers is returned as it is, and the token it was sent with is marked rejected: the
-// next request that finds that token in the store forces a refresh instead of sending it, and a
-// successful refresh clears the mark. A forced refresh that fails returns its error and a nil
-// response.
+// to the bound origin, is answered by sending the request once more, whatever its method, when no
+// redirect was followed, its body is absent or GetBody opens it again and it declared no trailers
+// when it was sent: with the token the store holds when it is another than the one the request was
+// sent with, and otherwise with a token from a forced refresh, shared like any other by the
+// requests that need it. The 401 response is closed, unread, before the request is sent again, and
+// the response to that second send, a 401 included, is returned as it is. A 401 from another
+// origin a redirect reached is returned as it is, with no refresh. A 401 to a redirected hop, or to a request whose body cannot be opened again, whose
+// GetBody fails or that declared trailers is returned as it is, and the token it was sent with is
+// marked rejected: the next request that finds a marked token in the store forces a refresh instead
+// of sending it, and a successful refresh clears every mark. A forced refresh that fails returns
+// its error and a nil response.
 //
 // It returns a *ConfigError when source is nil or an option refuses its value.
 func OAuth2(source TokenSource, opts ...OAuth2Option) (Filter, error) {
@@ -198,7 +202,7 @@ func OAuth2(source TokenSource, opts ...OAuth2Option) (Filter, error) {
 		cfg.clock = clock.System()
 	}
 
-	a := &oauth2Auth{source: source, cfg: cfg, origin: cfg.origin}
+	a := &oauth2Auth{source: source, cfg: cfg, origin: cfg.origin, worker: make(chan struct{}, 1)}
 
 	return NewFilter("auth", OrderAuth, func(next Transport) Transport {
 		return TransportFunc(func(req *http.Request) (*http.Response, error) {
@@ -224,10 +228,12 @@ type oauth2Auth struct {
 	generation uint64
 	// flight is the refresh in progress, nil when none is.
 	flight *tokenRefresh
-	// rejected is the access token a 401 answered without a replay, when hasRejected; a stored token
-	// carrying it is refreshed rather than sent.
-	rejected    string
-	hasRejected bool
+	// rejected holds the access tokens 401s answered without a replay since the latest successful
+	// refresh; a stored token carrying one is refreshed rather than sent.
+	rejected map[string]struct{}
+	// worker holds one slot, taken by the refresh calling the source and the store, so a refresh the
+	// timeout ended that is still running keeps the next one from calling them until it returns.
+	worker chan struct{}
 }
 
 // tokenRefresh is one refresh, shared by every request waiting on it. token, err and completed are
@@ -267,6 +273,10 @@ func (a *oauth2Auth) roundTrip(next Transport, req *http.Request) (*http.Respons
 		return nil, err
 	}
 
+	// The body may change the Trailer map as it is sent, so whether req declares trailers is read
+	// before it is.
+	declared := len(req.Trailer) > 0
+
 	resp, err := next.RoundTrip(withBearer(req, tok))
 	if err != nil {
 		return nil, err
@@ -281,14 +291,16 @@ func (a *oauth2Auth) roundTrip(next Transport, req *http.Request) (*http.Respons
 		return resp, nil
 	}
 
-	return a.replay(next, req, resp, tok)
+	return a.replay(next, req, resp, tok, declared)
 }
 
 // replay answers resp, the 401 to req sent with sent, by sending req once more with another token.
-// It returns resp untouched, marking sent rejected, when req declares trailers or its body cannot
-// be opened again.
-func (a *oauth2Auth) replay(next Transport, req *http.Request, resp *http.Response, sent Token) (*http.Response, error) {
-	if len(req.Trailer) > 0 || req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
+// It returns resp untouched, marking sent rejected, when req declares trailers, resp answers a
+// redirected hop (net/http sets Response on every request it sends for a redirect it follows) or
+// req's body cannot be opened again.
+func (a *oauth2Auth) replay(next Transport, req *http.Request, resp *http.Response, sent Token, declared bool) (*http.Response, error) {
+	if declared || resp.Request != nil && resp.Request.Response != nil ||
+		req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
 		a.reject(sent)
 
 		return resp, nil
@@ -330,12 +342,18 @@ func (a *oauth2Auth) reject(tok Token) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	a.rejected, a.hasRejected = tok.AccessToken, true
+	if a.rejected == nil {
+		a.rejected = map[string]struct{}{}
+	}
+
+	a.rejected[tok.AccessToken] = struct{}{}
 }
 
-// rejectedLocked reports whether tok carries the access token marked rejected. a.mu is held.
+// rejectedLocked reports whether tok carries an access token marked rejected. a.mu is held.
 func (a *oauth2Auth) rejectedLocked(tok Token) bool {
-	return a.hasRejected && a.rejected == tok.AccessToken
+	_, ok := a.rejected[tok.AccessToken]
+
+	return ok
 }
 
 // boundOrigin returns the bound origin, binding the base URL of the Client sending req when none is
@@ -397,13 +415,25 @@ func withBearer(req *http.Request, tok Token) *http.Request {
 // token other than rejected that has not expired, and otherwise one from a forced refresh. A stored
 // token marked rejected is treated as rejected.
 func (a *oauth2Auth) token(ctx context.Context, rejected *Token) (Token, error) {
+	for {
+		tok, done, err := a.tokenOnce(ctx, rejected)
+		if done {
+			return tok, err
+		}
+	}
+}
+
+// tokenOnce reads the store once and answers as token does, joining or starting a refresh when the
+// stored token does not serve. It reports false when a refresh succeeded after the store was read
+// and none is in progress, so the caller reads the store again.
+func (a *oauth2Auth) tokenOnce(ctx context.Context, rejected *Token) (Token, bool, error) {
 	a.mu.Lock()
 	generation := a.generation
 	a.mu.Unlock()
 
 	stored, ok, err := a.cfg.store.Load(ctx)
 	if err != nil {
-		return Token{}, err
+		return Token{}, true, err
 	}
 
 	if rejected == nil && ok {
@@ -420,54 +450,48 @@ func (a *oauth2Auth) token(ctx context.Context, rejected *Token) (Token, error) 
 
 	switch {
 	case rejected == nil && ok && now.Before(a.refreshAt(stored)):
-		return stored, nil
+		return stored, true, nil
 	case rejected != nil && ok && stored.AccessToken != rejected.AccessToken && unexpired(stored, now):
-		return stored, nil
+		return stored, true, nil
 	}
 
-	flight, tok, reuse := a.join(ctx, rejected, generation)
-	if reuse {
-		return tok, nil
+	flight := a.join(ctx, generation)
+	if flight == nil {
+		return Token{}, false, nil
 	}
 
 	select {
 	case <-flight.done:
 	case <-ctx.Done():
-		return Token{}, ctx.Err()
+		return Token{}, true, ctx.Err()
 	}
 
 	if flight.err == nil {
-		return flight.token, nil
+		return flight.token, true, nil
 	}
 
 	if rejected == nil && ok && unexpired(stored, a.cfg.clock.Now()) {
-		return stored, nil
+		return stored, true, nil
 	}
 
-	return Token{}, flight.err
+	return Token{}, true, flight.err
 }
 
-// join returns the refresh in progress, starting one when none is. When a refresh has succeeded
-// since generation, read before the caller's store Load, it returns instead the token the latest
-// refresh obtained, and true, when that token answers the need: not due for replacement with a nil
-// rejected, or another than rejected and unexpired. That covers a request that read the store
-// before a refresh ended and asks for one after it. With no refresh since generation, the store's
-// answer stands, so a token it no longer holds or holds rejected is never sent from that cache.
-func (a *oauth2Auth) join(ctx context.Context, rejected *Token, generation uint64) (*tokenRefresh, Token, bool) {
-	now := a.cfg.clock.Now()
-
+// join returns the refresh in progress, starting one when none is. When none is and a refresh has
+// succeeded since generation, read before the caller's store Load, it returns nil: the answer the
+// caller read may predate that refresh, and only the store says which token is current, so the
+// caller reads it again rather than refreshing on a stale answer or sending a token the store may
+// no longer hold.
+func (a *oauth2Auth) join(ctx context.Context, generation uint64) *tokenRefresh {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	if a.flight != nil {
-		return a.flight, Token{}, false
+		return a.flight
 	}
 
-	if a.hasLast && a.generation != generation {
-		if rejected == nil && now.Before(a.refreshAtLocked(a.last)) ||
-			rejected != nil && a.last.AccessToken != rejected.AccessToken && unexpired(a.last, now) {
-			return nil, a.last, true
-		}
+	if a.generation != generation {
+		return nil
 	}
 
 	flight := &tokenRefresh{done: make(chan struct{})}
@@ -475,13 +499,15 @@ func (a *oauth2Auth) join(ctx context.Context, rejected *Token, generation uint6
 
 	go a.refresh(context.WithoutCancel(ctx), flight)
 
-	return flight, Token{}, false
+	return flight
 }
 
 // refresh obtains a token from the source and saves it, under ctx bounded by the refresh timeout,
 // and completes flight with the outcome. When the timeout elapses first, the timer completes flight
 // with a *TokenEndpointError of the timeout's cause, so a source or Save that ignores its context
-// never holds the waiting requests, and the outcome refresh later reaches is dropped.
+// never holds the waiting requests, and the outcome refresh later reaches is dropped. The source and
+// the store are called only while refresh holds the worker slot, which a refresh the timeout ended
+// keeps until they return: a refresh that cannot take the slot before its own timeout calls neither.
 func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 	rctx, cancel := context.WithCancelCause(ctx)
 	timeout := a.cfg.timeout
@@ -497,9 +523,17 @@ func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 		}
 	})
 
-	tok, err := a.source.Token(rctx)
-	if err == nil {
-		err = a.cfg.store.Save(rctx, tok)
+	var (
+		tok Token
+		err error
+	)
+
+	select {
+	case a.worker <- struct{}{}:
+		tok, err = a.obtain(rctx, flight)
+		<-a.worker
+	case <-rctx.Done():
+		err = context.Cause(rctx)
 	}
 
 	if err != nil && rctx.Err() != nil {
@@ -521,10 +555,29 @@ func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
 	if err == nil {
 		a.last, a.obtained, a.hasLast = tok, obtained, true
 		a.generation++
-		a.rejected, a.hasRejected = "", false
+		a.rejected = nil
 	}
 
 	a.completeLocked(flight, tok, err)
+}
+
+// obtain calls the source and saves the token it returns. A token returned once the timeout has
+// completed flight is not saved, and the timeout's cause is returned in place of the Save.
+func (a *oauth2Auth) obtain(ctx context.Context, flight *tokenRefresh) (Token, error) {
+	tok, err := a.source.Token(ctx)
+	if err != nil {
+		return tok, err
+	}
+
+	a.mu.Lock()
+	late := flight.completed
+	a.mu.Unlock()
+
+	if late {
+		return tok, context.Cause(ctx)
+	}
+
+	return tok, a.cfg.store.Save(ctx, tok)
 }
 
 // completeLocked ends flight with tok and err and releases its waiters. a.mu is held.

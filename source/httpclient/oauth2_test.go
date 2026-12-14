@@ -461,10 +461,9 @@ func TestOAuth2RefreshTimeoutEndsARefreshWhoseSaveIgnoresItsContext(t *testing.T
 	clk := clocktest.New(retryStart())
 	src := &fakeSource{clock: clk, lifetime: time.Hour}
 	store := &saveBlockingStore{TokenStore: NewMemoryTokenStore(), release: make(chan struct{})}
-	t.Cleanup(func() { close(store.release) })
 
 	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store), WithOAuth2RefreshTimeout(5 * time.Second)},
-		httpclienttest.Respond(200, ""))
+		httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
 
 	errc := make(chan error, 1)
 
@@ -481,10 +480,143 @@ func TestOAuth2RefreshTimeoutEndsARefreshWhoseSaveIgnoresItsContext(t *testing.T
 		t.Fatalf("RoundTrip = %v, want a *TokenEndpointError matching context.DeadlineExceeded", err)
 	}
 
-	roundTripStatus(t, tr, authOrigin+"/b")
+	statusc := make(chan int, 1)
+
+	go func() { statusc <- roundTripStatus(t, tr, authOrigin+"/b") }()
+
+	// The second refresh waits for the worker the blocked Save holds.
+	waitUntil(t, "the second refresh timer", func() bool { return clk.Pending() == 1 })
+
+	if src.count() != 1 {
+		t.Fatalf("token calls while the Save is blocked = %d, want 1", src.count())
+	}
+
+	close(store.release)
+
+	if status := <-statusc; status != 200 {
+		t.Fatalf("status = %d, want 200", status)
+	}
+
+	roundTripStatus(t, tr, authOrigin+"/c")
 
 	if src.count() != 2 {
 		t.Fatalf("token calls = %d, want 2", src.count())
+	}
+
+	assertSent(t, wire, "Bearer tok-2", "Bearer tok-2")
+}
+
+// ignoringSource is a TokenSource that hands out tok-1, tok-2, … in call order, with no expiry. Its
+// first call blocks until release is closed, ignoring its context.
+type ignoringSource struct {
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (s *ignoringSource) Token(context.Context) (Token, error) {
+	n := s.calls.Add(1)
+	if n == 1 {
+		<-s.release
+	}
+
+	return Token{AccessToken: fmt.Sprintf("tok-%d", n)}, nil
+}
+
+// savingStore is a memory TokenStore that records the access tokens it is asked to save.
+type savingStore struct {
+	TokenStore
+
+	mu    sync.Mutex
+	saved []string
+}
+
+func (s *savingStore) Save(ctx context.Context, t Token) error {
+	s.mu.Lock()
+	s.saved = append(s.saved, t.AccessToken)
+	s.mu.Unlock()
+
+	return s.TokenStore.Save(ctx, t)
+}
+
+func (s *savingStore) savedTokens() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]string(nil), s.saved...)
+}
+
+// timeOutFirstRefresh sends a request through tr, whose first token call src holds, and advances
+// clk past the refresh timeout of 5 seconds, failing the test unless the request fails with it.
+func timeOutFirstRefresh(t *testing.T, tr Transport, src *ignoringSource, clk *clocktest.Manual) {
+	t.Helper()
+
+	errc := make(chan error, 1)
+
+	go func() {
+		_, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil))
+		errc <- err
+	}()
+
+	waitUntil(t, "the blocked token call", func() bool { return src.calls.Load() == 1 && clk.Pending() == 1 })
+	clk.Advance(5 * time.Second)
+
+	if err := <-errc; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RoundTrip = %v, want an error matching context.DeadlineExceeded", err)
+	}
+}
+
+func TestOAuth2DoesNotSaveATokenTheSourceReturnsAfterTheTimeout(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &ignoringSource{release: make(chan struct{})}
+	store := &savingStore{TokenStore: NewMemoryTokenStore()}
+	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store), WithOAuth2RefreshTimeout(5 * time.Second)},
+		httpclienttest.Respond(200, ""))
+
+	timeOutFirstRefresh(t, tr, src, clk)
+	close(src.release)
+
+	roundTripStatus(t, tr, authOrigin+"/b")
+
+	if got := store.savedTokens(); len(got) != 1 || got[0] != "tok-2" {
+		t.Fatalf("saved = %q, want [tok-2]", got)
+	}
+
+	assertSent(t, wire, "Bearer tok-2")
+}
+
+func TestOAuth2RefreshDoesNotCallTheSourceWhileATimedOutOneRuns(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &ignoringSource{release: make(chan struct{})}
+	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2RefreshTimeout(5 * time.Second)}, httpclienttest.Respond(200, ""))
+
+	timeOutFirstRefresh(t, tr, src, clk)
+
+	// The second refresh times out waiting for the worker the first token call holds, and never
+	// calls the source.
+	errc := make(chan error, 1)
+
+	go func() {
+		_, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/b", nil))
+		errc <- err
+	}()
+
+	waitUntil(t, "the second refresh timer", func() bool { return clk.Pending() == 1 })
+	clk.Advance(5 * time.Second)
+
+	if err := <-errc; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second RoundTrip = %v, want an error matching context.DeadlineExceeded", err)
+	}
+
+	close(src.release)
+
+	roundTripStatus(t, tr, authOrigin+"/c")
+
+	if n := src.calls.Load(); n != 2 {
+		t.Fatalf("token calls = %d, want 2", n)
 	}
 
 	assertSent(t, wire, "Bearer tok-2")
@@ -627,9 +759,15 @@ func TestOAuth2StoreErrorsFailTheRequest(t *testing.T) {
 			clk := clocktest.New(retryStart())
 			tr, _ := newAuth(t, &fakeSource{clock: clk}, clk, []OAuth2Option{WithOAuth2Store(tt.store)})
 
-			resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil))
+			body := newTrackedBody("payload")
+
+			resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodPost, authOrigin+"/a", body))
 			if resp != nil || !errors.Is(err, tt.want) {
 				t.Fatalf("RoundTrip = %v, %v, want a nil response and %v", resp, err, tt.want)
+			}
+
+			if !body.closed.Load() {
+				t.Fatal("request body not closed")
 			}
 		})
 	}
@@ -704,12 +842,17 @@ func TestOAuth2WithoutOriginOrBaseURLIsAConfigError(t *testing.T) {
 	}
 
 	wire := httpclienttest.New(t)
+	body := newTrackedBody("payload")
 
-	resp, err := f.Wrap(wire).RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil))
+	resp, err := f.Wrap(wire).RoundTrip(newAuthRequest(t, context.Background(), http.MethodPost, authOrigin+"/a", body))
 
 	var cfgErr *ConfigError
 	if resp != nil || !errors.As(err, &cfgErr) || cfgErr.Field != "BoundOrigin" {
 		t.Fatalf("RoundTrip = %v, %v, want a nil response and a *ConfigError for BoundOrigin", resp, err)
+	}
+
+	if !body.closed.Load() {
+		t.Fatal("request body not closed")
 	}
 
 	if src.count() != 0 {
@@ -975,6 +1118,7 @@ func TestOAuth2ReplacesTheAuthorizationHeaderOnAClone(t *testing.T) {
 
 	req := newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/a", nil)
 	req.Header.Set("Authorization", "Bearer caller")
+	req.Header.Set("X-Request", "kept")
 	// net/http sends a header under the key it is stored with, so a lowercase key is a second
 	// Authorization header unless it is removed too.
 	lower := "authorization"
@@ -994,6 +1138,10 @@ func TestOAuth2ReplacesTheAuthorizationHeaderOnAClone(t *testing.T) {
 
 	if _, ok := sent[lower]; ok {
 		t.Fatal("sent request keeps the lowercase authorization key")
+	}
+
+	if got := sent.Get("X-Request"); got != "kept" {
+		t.Fatalf("sent X-Request = %q, want kept", got)
 	}
 
 	if req.Header.Get("Authorization") != "Bearer caller" || req.Header[lower][0] != "Basic lower" {
@@ -1230,11 +1378,12 @@ func TestOAuth2Concurrent401sMakeOneTokenCall(t *testing.T) {
 	}
 }
 
-// wrapAuth returns the auth Filter on src, bound to authOrigin on clk, wrapped around next.
-func wrapAuth(t *testing.T, src TokenSource, clk *clocktest.Manual, next Transport) Transport {
+// wrapAuth returns the auth Filter on src, bound to authOrigin on clk unless opts say otherwise,
+// wrapped around next.
+func wrapAuth(t *testing.T, src TokenSource, clk *clocktest.Manual, next Transport, opts ...OAuth2Option) Transport {
 	t.Helper()
 
-	f, err := OAuth2(src, WithOAuth2BoundOrigin(authOrigin), WithOAuth2Clock(clk))
+	f, err := OAuth2(src, append([]OAuth2Option{WithOAuth2BoundOrigin(authOrigin), WithOAuth2Clock(clk)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1319,9 +1468,17 @@ func TestOAuth2ReplayClosesThe401WithoutReadingIt(t *testing.T) {
 
 	var sends atomic.Int32
 
+	denied := &blockingBody{closed: make(chan struct{})}
+
 	tr := wrapAuth(t, &fakeSource{clock: clk}, clk, TransportFunc(func(*http.Request) (*http.Response, error) {
 		if sends.Add(1) == 1 {
-			return &http.Response{StatusCode: http.StatusUnauthorized, Body: &blockingBody{closed: make(chan struct{})}}, nil
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: denied}, nil
+		}
+
+		select {
+		case <-denied.closed:
+		default:
+			return nil, errors.New("the 401 body was not closed before the replay")
 		}
 
 		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
@@ -1443,4 +1600,290 @@ func TestOAuth2DoesNotReplayARequestDeclaringTrailers(t *testing.T) {
 	if wire.Calls() != 1 || src.count() != 1 {
 		t.Fatalf("sends, token calls = %d, %d, want 1, 1", wire.Calls(), src.count())
 	}
+}
+
+// contextSource is a TokenSource that hands out one token with no expiry and records the context of
+// its call.
+type contextSource struct {
+	mu  sync.Mutex
+	ctx context.Context
+}
+
+func (s *contextSource) Token(ctx context.Context) (Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.ctx = ctx
+
+	return Token{AccessToken: "tok-1"}, nil
+}
+
+func TestOAuth2RefreshEndsItsContextWhenItCompletes(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &contextSource{}
+	tr, _ := newAuth(t, src, clk, nil, httpclienttest.Respond(200, ""))
+
+	roundTripStatus(t, tr, authOrigin+"/a")
+
+	src.mu.Lock()
+	ctx := src.ctx
+	src.mu.Unlock()
+
+	if ctx == nil || ctx.Err() == nil {
+		t.Fatal("the refresh's context is still live after the refresh completed")
+	}
+
+	if clk.Pending() != 0 {
+		t.Fatalf("pending timers = %d, want 0", clk.Pending())
+	}
+}
+
+func TestOAuth2ReturnsA401FromARedirectedHopToTheBoundOrigin(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+
+	var (
+		mu   sync.Mutex
+		sent []string
+	)
+
+	tr := wrapAuth(t, src, clk, TransportFunc(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		sent = append(sent, req.Header.Get("Authorization"))
+		n := len(sent)
+		mu.Unlock()
+
+		if n > 1 {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}
+
+		hop, err := http.NewRequestWithContext(req.Context(), http.MethodGet, authOrigin+"/b", nil)
+		if err != nil {
+			return nil, err
+		}
+
+		hop.Response = &http.Response{StatusCode: http.StatusFound}
+
+		return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader("hop")), Request: hop}, nil
+	}))
+
+	req := newAuthRequest(t, context.Background(), http.MethodPost, authOrigin+"/a", strings.NewReader("payload"))
+	if req.GetBody == nil {
+		t.Fatal("request has no GetBody")
+	}
+
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != 401 || string(body) != "hop" {
+		t.Fatalf("response = %d %q, want the hop's 401 untouched", resp.StatusCode, body)
+	}
+
+	if src.count() != 1 {
+		t.Fatalf("token calls = %d, want 1", src.count())
+	}
+
+	// The token the hop's 401 answered is marked rejected, so the next request refreshes.
+	roundTripStatus(t, tr, authOrigin+"/c")
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if strings.Join(sent, "|") != "Bearer tok-1|Bearer tok-2" {
+		t.Fatalf("Authorization sent = %q, want [Bearer tok-1 Bearer tok-2]", sent)
+	}
+}
+
+// trailerDeletingBody yields data, then deletes X-Checksum from trailer as it reports EOF.
+type trailerDeletingBody struct {
+	data    io.Reader
+	trailer http.Header
+}
+
+func (b *trailerDeletingBody) Read(p []byte) (int, error) {
+	n, err := b.data.Read(p)
+	if errors.Is(err, io.EOF) {
+		delete(b.trailer, "X-Checksum")
+	}
+
+	return n, err
+}
+
+func TestOAuth2DoesNotReplayARequestWhoseBodyRemovesItsDeclaredTrailer(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+
+	var sent []string
+
+	tr := wrapAuth(t, src, clk, TransportFunc(func(req *http.Request) (*http.Response, error) {
+		sent = append(sent, req.Header.Get("Authorization"))
+
+		if req.Body != nil {
+			if _, err := io.ReadAll(req.Body); err != nil {
+				return nil, err
+			}
+		}
+
+		if len(sent) == 1 {
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
+		}
+
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}))
+
+	req := newAuthRequest(t, context.Background(), http.MethodPost, authOrigin+"/a", nil)
+	req.Trailer = http.Header{"X-Checksum": nil}
+	req.Body = io.NopCloser(&trailerDeletingBody{data: strings.NewReader("payload"), trailer: req.Trailer})
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(&trailerDeletingBody{data: strings.NewReader("payload"), trailer: req.Trailer}), nil
+	}
+	req.ContentLength = -1
+
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != 401 || len(sent) != 1 {
+		t.Fatalf("status, sends = %d, %d, want 401, 1", resp.StatusCode, len(sent))
+	}
+
+	roundTripStatus(t, tr, authOrigin+"/b")
+
+	if strings.Join(sent, "|") != "Bearer tok-1|Bearer tok-2" {
+		t.Fatalf("Authorization sent = %q, want [Bearer tok-1 Bearer tok-2]", sent)
+	}
+}
+
+func TestOAuth2KeepsEveryTokenA401RejectedWithoutAReplay(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	store := &swappableStore{}
+	store.put(Token{AccessToken: "stored-1"})
+
+	held := make(chan struct{})
+	release := make(chan struct{})
+
+	var (
+		mu   sync.Mutex
+		sent []string
+	)
+
+	tr := wrapAuth(t, src, clk, TransportFunc(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		sent = append(sent, req.Header.Get("Authorization"))
+		mu.Unlock()
+
+		if req.URL.Path == "/c" {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}
+
+		if req.URL.Path == "/a" {
+			close(held)
+			<-release
+		}
+
+		return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
+	}), WithOAuth2Store(store))
+
+	streamed := func(path string) *http.Request {
+		return newAuthRequest(t, context.Background(), http.MethodPost, authOrigin+path, io.NopCloser(strings.NewReader("payload")))
+	}
+
+	first := make(chan int, 1)
+
+	go func() {
+		resp, err := tr.RoundTrip(streamed("/a"))
+		if err != nil {
+			t.Errorf("first RoundTrip: %v", err)
+			first <- 0
+
+			return
+		}
+
+		_ = resp.Body.Close()
+		first <- resp.StatusCode
+	}()
+
+	<-held
+	store.put(Token{AccessToken: "stored-2"})
+
+	// The 401 to stored-2 is marked first, then the one to stored-1.
+	resp, err := tr.RoundTrip(streamed("/b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	close(release)
+
+	if status := <-first; status != 401 {
+		t.Fatalf("first status = %d, want 401", status)
+	}
+
+	roundTripStatus(t, tr, authOrigin+"/c")
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if strings.Join(sent, "|") != "Bearer stored-1|Bearer stored-2|Bearer tok-1" {
+		t.Fatalf("Authorization sent = %q, want [Bearer stored-1 Bearer stored-2 Bearer tok-1]", sent)
+	}
+}
+
+// hookedStore is a swappableStore whose first Load runs hook before it reads.
+type hookedStore struct {
+	*swappableStore
+
+	hook   func()
+	hooked atomic.Bool
+}
+
+func (s *hookedStore) Load(ctx context.Context) (Token, bool, error) {
+	if s.hooked.CompareAndSwap(false, true) {
+		s.hook()
+	}
+
+	return s.swappableStore.Load(ctx)
+}
+
+func TestOAuth2RereadsTheStoreWhenARefreshEndsBeforeItsLoad(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+	store := &hookedStore{swappableStore: &swappableStore{}}
+	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store)},
+		httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+
+	// Between the second request's generation sample and its Load, the first request refreshes
+	// tok-1 and the store is then emptied.
+	store.hook = func() {
+		roundTripStatus(t, tr, authOrigin+"/a")
+		store.clear()
+	}
+
+	roundTripStatus(t, tr, authOrigin+"/b")
+
+	if src.count() != 2 {
+		t.Fatalf("token calls = %d, want 2", src.count())
+	}
+
+	assertSent(t, wire, "Bearer tok-1", "Bearer tok-2")
 }

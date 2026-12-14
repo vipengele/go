@@ -181,7 +181,11 @@ go mod tidy
   `Transport`, outside any chain, so it meets no auth Filter and no retry.
 - The single-flight token refresh is hand-written: `depguard` forbids `golang.org/x/sync`. The
   refresh deadline uses the injected clock's `AfterFunc` and cancels with an explicit cause, because
-  `context.WithTimeout` reads the system clock and a fake clock would never end it.
+  `context.WithTimeout` reads the system clock and a fake clock would never end it. A timed-out
+  refresh keeps running in the background, so the source and the store are called under a
+  one-slot `worker` channel, held until the source and the Save return: the next refresh waits for
+  it, and fails at its own timeout without calling either. A token the source returns after the
+  timeout is not saved (`obtain` checks `flight.completed` under the mutex before the Save).
 - `clocktest.Manual` runs `AfterFunc` callbacks synchronously inside `Advance`, so a callback never
   calls `Advance`, and the Filter's mutex is never held across one.
 - The concurrency tests of the auth Filter use a hand-written `TokenSource` that blocks, since
