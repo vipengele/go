@@ -293,6 +293,11 @@ func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, erro
 	}
 
 	attrs := AttributesFrom(ctx)
+	if r.client.baseURL != nil {
+		base := *r.client.baseURL
+		baseURLKey().Set(attrs, &base)
+	}
+
 	for _, fn := range r.attrs {
 		fn(attrs)
 	}

@@ -539,6 +539,59 @@ func TestRequestAttributes(t *testing.T) {
 	}
 }
 
+func TestRequestCarriesTheBaseURL(t *testing.T) {
+	t.Parallel()
+
+	var (
+		got   *url.URL
+		found bool
+	)
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		got, found = BaseURL(AttributesFrom(req.Context()))
+
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+
+	c, err := New(WithBaseURL("https://api.example.com/v1"), WithEngine(engine))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	sendOK(t, c.Get("/x"))
+
+	if !found || got.String() != "https://api.example.com/v1" {
+		t.Fatalf("BaseURL = %v, %v; want https://api.example.com/v1", got, found)
+	}
+
+	got.Host = "evil.example"
+
+	sendOK(t, c.Get("/x"))
+
+	if got.String() != "https://api.example.com/v1" {
+		t.Errorf("a second request saw %v after the first was mutated", got)
+	}
+
+	override, _ := url.Parse("https://other.example")
+
+	sendOK(t, c.Get("/x").Attr(func(a *Attributes) { baseURLKey().Set(a, override) }))
+
+	if got != override {
+		t.Errorf("BaseURL = %v, want the Attr's value", got)
+	}
+
+	c, err = New(WithEngine(engine))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	sendOK(t, c.Get("http://x.example/y"))
+
+	if found {
+		t.Errorf("a Client without a base URL carried %v", got)
+	}
+}
+
 func TestSendPassesFilterError(t *testing.T) {
 	t.Parallel()
 

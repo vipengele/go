@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -45,6 +46,10 @@ func attemptsKey() Key[int] {
 	return NewKey[int]("httpclient.attempts")
 }
 
+func baseURLKey() Key[*url.URL] {
+	return NewKey[*url.URL]("httpclient.base-url")
+}
+
 func circuitStateKey() Key[resilience.State] {
 	return NewKey[resilience.State]("httpclient.circuit-state")
 }
@@ -59,6 +64,12 @@ func Idempotent() Key[bool] {
 // when it recorded none or a is nil.
 func Attempts(a *Attributes) (int, bool) {
 	return attemptsKey().Get(a)
+}
+
+// BaseURL returns the base URL of the Client that sent the request a, and false when the Client
+// has none or a is nil. The URL is a copy; changing it leaves the Client's unchanged.
+func BaseURL(a *Attributes) (*url.URL, bool) {
+	return baseURLKey().Get(a)
 }
 
 // CircuitState returns the state of the circuit a circuit-breaking Filter consulted for the
