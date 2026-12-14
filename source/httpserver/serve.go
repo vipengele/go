@@ -30,12 +30,14 @@ func Serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
 
 // ServeListener serves srv on l, a listener the caller bound, until ctx ends, and then drains it:
 // Stop is called with a context that ends grace after ctx did, carrying ctx's values. A grace of
-// zero or less closes every connection at once.
+// zero or less closes every connection at once. When Serve returns before ctx ends, the connections
+// it accepted are drained the same way, with a grace from that moment.
 //
 // It returns the start error of StartListener when the server never served. Otherwise it returns
 // nil when the drain ended within the grace, an error matching ErrDrainTimeout when the grace ended
 // first and the server was closed, and the error Serve returned, a *PanicError included, when the
-// server stopped before ctx ended. An error Serve returns during the drain, other than the
+// server stopped before ctx ended, joined to any error of its drain. Any other error of the drain is
+// returned without ErrDrainTimeout. An error Serve returns during the drain, other than the
 // http.ErrServerClosed of the drain itself, is joined to the result. It returns once Serve has returned and the drain has ended.
 func ServeListener(ctx context.Context, srv *http.Server, l net.Listener, grace time.Duration) error {
 	r, err := StartListener(ctx, srv, l)
@@ -49,17 +51,25 @@ func ServeListener(ctx context.Context, srv *http.Server, l net.Listener, grace 
 func serveUntil(ctx context.Context, r *Running, grace time.Duration) error {
 	select {
 	case <-r.Done():
-		return r.Err()
+		// Connections Serve accepted outlive its return, and the base context ends only with Stop.
+		return errors.Join(r.Err(), stopWithin(ctx, r, grace))
 	case <-ctx.Done():
 	}
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), grace)
-	defer cancel()
-	var drainErr error
-	if err := r.Stop(stopCtx); err != nil {
-		drainErr = fmt.Errorf("%w: %w", ErrDrainTimeout, err)
-	}
+	drainErr := stopWithin(ctx, r, grace)
 	<-r.Done()
 	return errors.Join(drainErr, r.Err())
+}
+
+// stopWithin stops r with a context that ends grace from now and carries ctx's values. Its error
+// matches ErrDrainTimeout only when the grace ran out.
+func stopWithin(ctx context.Context, r *Running, grace time.Duration) error {
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), grace)
+	defer cancel()
+	err := r.Stop(stopCtx)
+	if err != nil && stopCtx.Err() != nil {
+		return fmt.Errorf("%w: %w", ErrDrainTimeout, err)
+	}
+	return err
 }
 
 // Start binds srv.Addr, ":http" when it is empty, and serves srv on the listener in a goroutine,
@@ -147,6 +157,9 @@ func serve(ctx context.Context, srv *http.Server, l net.Listener) *Running {
 	}
 	go func() {
 		err, panicked := guard(run)
+		// ServeTLS can fail before it takes l over, leaving l open. When Serve has closed l
+		// already, a second Close only returns an error, which is dropped.
+		_ = l.Close()
 		r.mu.Lock()
 		stopping := r.stopping
 		r.mu.Unlock()

@@ -379,6 +379,98 @@ func TestServeReturnsTheServeErrorWhenTheServerStopsOnItsOwn(t *testing.T) {
 	}
 }
 
+func TestServeListenerDrainsTheConnectionsOfAServerThatStoppedOnItsOwn(t *testing.T) {
+	entered := make(chan struct{})
+	released := make(chan struct{})
+	srv := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		close(entered)
+		<-req.Context().Done()
+		close(released)
+	})}
+	t.Cleanup(func() { _ = srv.Close() })
+	l := listenLoopback(t)
+	served := make(chan error, 1)
+	go func() { served <- ServeListener(context.Background(), srv, l, 50*time.Millisecond) }()
+
+	resp := fetchPlain(l.Addr().String())
+	<-entered
+	if err := l.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	select {
+	case err := <-served:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Errorf("ServeListener = %v, want the serve error net.ErrClosed", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServeListener did not return once its listener was closed")
+	}
+	select {
+	case <-released:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request context is still live once ServeListener returned")
+	}
+	if got := <-resp; got.err == nil {
+		t.Errorf("response = %q, want the connection closed", got.body)
+	}
+}
+
+// closeErrListener closes its listener and then returns err from Close.
+type closeErrListener struct {
+	net.Listener
+	err error
+}
+
+func (c closeErrListener) Close() error {
+	_ = c.Listener.Close()
+	return c.err
+}
+
+func TestServeListenerDrainErrorWithinTheGraceIsNotADrainTimeout(t *testing.T) {
+	cause := errors.New("close failed")
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	l := listenLoopback(t)
+	go func() {
+		served <- ServeListener(ctx, okServer(), closeErrListener{Listener: l, err: cause}, time.Minute)
+	}()
+	if got := <-fetchPlain(l.Addr().String()); got.err != nil {
+		t.Fatalf("GET: %v", got.err)
+	}
+	cancel()
+	err := <-served
+	if !errors.Is(err, cause) {
+		t.Errorf("ServeListener = %v, want the listener's close error", err)
+	}
+	if errors.Is(err, ErrDrainTimeout) {
+		t.Errorf("ServeListener = %v, want no ErrDrainTimeout when the grace has not run out", err)
+	}
+}
+
+func TestServeTLSFailureClosesTheListener(t *testing.T) {
+	cert := selfSignedCertificate(t, "localhost")
+	srv := &http.Server{
+		Handler: http.NotFoundHandler(),
+		// HTTP/2 refuses a TLS 1.2 suite list without an AES-128-GCM suite, so ServeTLS fails
+		// before it serves l.
+		TLSConfig: &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS12,
+			MaxVersion:   tls.VersionTLS12,
+			CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384},
+		},
+	}
+	l := listenLoopback(t)
+	if err := ServeListener(context.Background(), srv, l, time.Second); err == nil {
+		t.Fatal("ServeListener = nil, want the HTTP/2 setup error of ServeTLS")
+	}
+	rebound, err := net.Listen("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatalf("binding the address of the failed server: %v, want the listener closed", err)
+	}
+	_ = rebound.Close()
+}
+
 func TestErrReportsACloseOnlyWhenStopDidNotCauseIt(t *testing.T) {
 	stopped, err := StartListener(context.Background(), okServer(), listenLoopback(t))
 	if err != nil {
