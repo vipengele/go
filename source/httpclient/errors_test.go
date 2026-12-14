@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -168,5 +169,15 @@ func TestTokenEndpointErrorMatchesWhenWrapped(t *testing.T) {
 	transport := (&TokenEndpointError{Endpoint: "https://idp.example/t", Err: cause}).Error()
 	if strings.Contains(transport, "status") {
 		t.Errorf("transport Error() = %q", transport)
+	}
+}
+
+func TestTokenEndpointErrorWithoutEndpointNamesTheTokenRequest(t *testing.T) {
+	t.Parallel()
+
+	err := &TokenEndpointError{Err: context.DeadlineExceeded}
+
+	if got, want := err.Error(), "httpclient: token request: "+context.DeadlineExceeded.Error(); got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }

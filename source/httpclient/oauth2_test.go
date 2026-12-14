@@ -755,6 +755,46 @@ func TestOAuth2SharedByTwoClientsSendsNoTokenFromTheSecond(t *testing.T) {
 	}
 }
 
+func TestOAuth2BindsTheClientsBaseURLWhenAnAttrEditsTheBaseURLAttribute(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+
+	f, err := OAuth2(src, WithOAuth2Clock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wire := httpclienttest.New(t, httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+
+	first, err := New(WithBaseURL(authOrigin), WithEngine(wire), WithFilter(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	edit := func(a *Attributes) {
+		if u, ok := BaseURL(a); ok {
+			u.Host = "other.test"
+		}
+	}
+
+	if err := first.Get("/a").Attr(edit).Do(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := New(WithBaseURL("https://other.test"), WithEngine(wire), WithFilter(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := second.Get("/b").Do(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	assertSent(t, wire, "Bearer tok-1", "")
+}
+
 func TestOAuth2DoesNotBindToTheBaseURLOfAnotherClientOnASharedContext(t *testing.T) {
 	t.Parallel()
 

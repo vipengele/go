@@ -113,6 +113,12 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // OAuth2 returns a Filter, named "auth" and placed at OrderAuth, that sends each request to its
 // bound origin with an OAuth2 bearer token obtained from source.
 //
+// A Filter holds one credential identity. Its store, its refresh in progress and the token its
+// latest refresh obtained are shared by every request through it, whatever the request's context
+// holds. The context values reach the source and the store for cancellation and tracing only and
+// must not select credentials: a caller with several identities builds one Filter, and one Client,
+// per identity.
+//
 // The bound origin is the scheme, host and port the token may be sent to: the one
 // WithOAuth2BoundOrigin names, else that of the base URL (WithBaseURL) of the Client sending the
 // first request through the Filter, which then stays bound for the Filter's lifetime. That base URL
@@ -139,8 +145,9 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // When the store holds no token, or one due for replacement, the Filter refreshes it: one call of
 // source.Token, whose token is then saved to the store, however many requests need it at once. The
 // refresh runs apart from the request that starts it, bounded by the refresh timeout
-// (WithOAuth2RefreshTimeout) on the Filter's clock and not by any request's context, and keeps the
-// values of that request's context. Each waiting request returns its own context's error when its
+// (WithOAuth2RefreshTimeout) on the Filter's clock and not by any request's context: its context is
+// detached from the starting request's cancellation and keeps that context's values, for tracing
+// only, while the token it obtains serves every request through the Filter. Each waiting request returns its own context's error when its
 // context ends first, and the refresh goes on for the others. A source or Save error fails the
 // refresh. A refresh still running when the timeout elapses fails at that moment, even when the
 // source or Save ignores its context, with a *TokenEndpointError whose Err is the timeout's cause,

@@ -151,8 +151,17 @@ type TokenEndpointError struct {
 	Err error
 }
 
-// Error names the endpoint, the status when a response arrived, and the cause.
+// Error names the endpoint, the status when a response arrived, and the cause. Without an Endpoint,
+// as for a refresh the auth Filter ended at its timeout, it names the token request instead.
 func (e *TokenEndpointError) Error() string {
+	if e.Endpoint == "" {
+		if e.StatusCode == 0 {
+			return fmt.Sprintf("httpclient: token request: %v", e.Err)
+		}
+
+		return fmt.Sprintf("httpclient: token request: status %d: %v", e.StatusCode, e.Err)
+	}
+
 	if e.StatusCode == 0 {
 		return fmt.Sprintf("httpclient: token endpoint %s: %v", e.Endpoint, e.Err)
 	}

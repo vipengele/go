@@ -110,6 +110,12 @@
 // WithOAuth2Store sets another. The Filter replaces a token shortly before it expires, and one call
 // of the source serves every request that needs a token at once.
 //
+// A Filter holds one credential identity: its store, its refresh in progress and its latest
+// refreshed token are shared by every request through it, whatever the request's context holds.
+// Context values reach the source and the store for cancellation and tracing only and must not
+// select credentials. A caller with several identities builds one Filter, and one Client, per
+// identity.
+//
 // The token goes only to the bound origin, the scheme, host and port that WithOAuth2BoundOrigin
 // names, else those of the Client's base URL, fixed by the first request through the Filter. A
 // request to any other origin is sent with no token. A Filter serves one origin.
