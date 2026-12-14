@@ -565,3 +565,109 @@ func TestDisabledCacheOfAnotherModeIsAccepted(t *testing.T) {
 		})
 	}
 }
+
+// blockingLookup returns a lookup that records the host it is asked for and blocks until its
+// context is done, returning the context's error.
+func blockingLookup(hosts chan<- string) func(context.Context, string) ([]string, error) {
+	return func(ctx context.Context, host string) ([]string, error) {
+		hosts <- host
+
+		<-ctx.Done()
+
+		return nil, ctx.Err()
+	}
+}
+
+// lookupWithin runs cc's lookup of host and fails unless it ends with context.DeadlineExceeded
+// within limit, after the original lookup received host. The caller's context expires only after
+// lookupGuard, so an unbounded lookup fails the limit rather than hanging the test.
+func lookupWithin(t *testing.T, cc *pgx.ConnConfig, hosts <-chan string, host string, limit time.Duration) {
+	t.Helper()
+
+	const lookupGuard = 5 * time.Second
+
+	ctx, cancel := context.WithTimeout(context.Background(), lookupGuard)
+	defer cancel()
+
+	start := time.Now()
+
+	_, err := cc.LookupFunc(ctx, host)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("LookupFunc error = %v, want context.DeadlineExceeded", err)
+	}
+
+	if elapsed := time.Since(start); elapsed >= limit {
+		t.Fatalf("LookupFunc returned after %v, want under %v", elapsed, limit)
+	}
+
+	select {
+	case got := <-hosts:
+		if got != host {
+			t.Fatalf("the original lookup received %q, want %q", got, host)
+		}
+	default:
+		t.Fatalf("the original lookup did not run")
+	}
+}
+
+func TestConnectTimeoutBoundsTheLookup(t *testing.T) {
+	t.Parallel()
+
+	cc, err := pgx.ParseConfig(directURL)
+	if err != nil {
+		t.Fatalf("ParseConfig = %v", err)
+	}
+
+	hosts := make(chan string, 1)
+	cc.LookupFunc = blockingLookup(hosts)
+
+	PoolConfig{ConnectTimeout: 50 * time.Millisecond}.applyConn(Direct, cc, connectDialer)
+
+	lookupWithin(t, cc, hosts, "db.example", 2*time.Second)
+}
+
+func TestURLConnectTimeoutBoundsTheLookup(t *testing.T) {
+	t.Parallel()
+
+	cc, err := pgx.ParseConfig(directURL + "&connect_timeout=1")
+	if err != nil {
+		t.Fatalf("ParseConfig = %v", err)
+	}
+
+	hosts := make(chan string, 1)
+	cc.LookupFunc = blockingLookup(hosts)
+
+	PoolConfig{}.applyConn(Direct, cc, func(d time.Duration) *net.Dialer {
+		t.Errorf("a dialer was built for %v without a connect timeout", d)
+
+		return connectDialer(d)
+	})
+
+	lookupWithin(t, cc, hosts, "db.example", 3*time.Second)
+}
+
+func TestLookupTimeoutDefaultsToPgxBound(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[time.Duration]time.Duration{
+		0:               defaultConnectTimeout,
+		3 * time.Second: 3 * time.Second,
+	} {
+		if got := lookupTimeout(in); got != want {
+			t.Fatalf("lookupTimeout(%v) = %v, want %v", in, got, want)
+		}
+	}
+
+	if defaultConnectTimeout != 2*time.Minute {
+		t.Fatalf("defaultConnectTimeout = %v, want pgx's 2m", defaultConnectTimeout)
+	}
+}
+
+func TestBoundedLookupWithoutALookupUsesTheResolver(t *testing.T) {
+	t.Parallel()
+
+	addrs, err := boundedLookup(nil, time.Second)(context.Background(), "127.0.0.1")
+	if err != nil || len(addrs) != 1 || addrs[0] != "127.0.0.1" {
+		t.Fatalf("lookup of 127.0.0.1 = %v, %v, want [127.0.0.1]", addrs, err)
+	}
+}

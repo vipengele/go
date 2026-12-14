@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"math"
@@ -9,11 +10,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // defaultMaxConnIdleTime is how long a connection stays idle in a pool before it is closed, so an
 // idle pool holds no connection and a scale-to-zero database can sleep.
 const defaultMaxConnIdleTime = time.Minute
+
+// defaultConnectTimeout is pgx's own bound on a pool's connection when neither the role nor the URL
+// sets a connect timeout.
+const defaultConnectTimeout = 2 * time.Minute
 
 // defaultHealthCheckPeriod is pgx's own default period of a pool's health check.
 const defaultHealthCheckPeriod = time.Minute
@@ -92,9 +98,11 @@ type PoolConfig struct {
 	HealthCheckPeriod time.Duration
 
 	// ConnectTimeout bounds the connection to each resolved address: the TCP dial, TLS and
-	// startup. Hostname resolution runs before it, on the context of the Connect, Ping or Acquire
-	// call, so a caller that needs an overall bound puts a deadline on that context. Zero keeps
-	// the URL's connect_timeout, and with none the pool bounds a dial at pgx's two minutes.
+	// startup. The same bound limits hostname resolution, which runs in the pool's background
+	// constructor and not on the context of the Ping or Acquire call. A caller's deadline makes
+	// Ping or Acquire return, but does not stop a construction already started, which holds its
+	// pool slot until the lookup and the dial finish. Zero keeps the URL's connect_timeout, and
+	// with none the pool bounds both at pgx's two minutes.
 	ConnectTimeout time.Duration
 
 	// QueryExecMode is how a query is sent. Zero is the role's default: QueryExecModeCacheDescribe
@@ -231,18 +239,47 @@ func connectDialer(timeout time.Duration) *net.Dialer {
 // applyConn sets the role's ConnectTimeout and QueryExecMode on cc. A connect timeout also
 // replaces cc.DialFunc with the DialContext of the dialer newDialer builds for it, since pgx
 // bounds the TCP dial by a connect_timeout in the URL and the environment, which would otherwise
-// cap an override larger than it.
+// cap an override larger than it. cc.LookupFunc is always bounded by the effective connect
+// timeout, since pgx resolves the hostname before its connect timeout applies, on a pool
+// constructor context that carries no cancellation of the caller's.
 func (p PoolConfig) applyConn(role Role, cc *pgx.ConnConfig, newDialer func(time.Duration) *net.Dialer) {
 	if p.ConnectTimeout > 0 {
 		cc.ConnectTimeout = p.ConnectTimeout
 		cc.DialFunc = newDialer(p.ConnectTimeout).DialContext
 	}
 
+	cc.LookupFunc = boundedLookup(cc.LookupFunc, lookupTimeout(cc.ConnectTimeout))
+
 	switch {
 	case p.QueryExecMode != 0:
 		cc.DefaultQueryExecMode = p.QueryExecMode
 	case role == Pooled:
 		cc.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
+	}
+}
+
+// lookupTimeout returns the bound of a hostname resolution: the connect timeout in effect, or
+// pgx's two-minute default when none is set.
+func lookupTimeout(connectTimeout time.Duration) time.Duration {
+	if connectTimeout > 0 {
+		return connectTimeout
+	}
+
+	return defaultConnectTimeout
+}
+
+// boundedLookup returns a lookup that runs lookup, or the default resolver's when it is nil, under
+// a context that expires after timeout.
+func boundedLookup(lookup pgconn.LookupFunc, timeout time.Duration) pgconn.LookupFunc {
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupHost
+	}
+
+	return func(ctx context.Context, host string) ([]string, error) {
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+
+		return lookup(ctx, host)
 	}
 }
 

@@ -32,8 +32,11 @@
 // A service that registers a readiness check uses (*pgxpool.Pool).Ping, which acquires a
 // connection and pings the server. Connect dials nothing at a floor of 0, so a pool for an
 // unreachable database is returned without error; Ping is where that surfaces. A readiness check
-// calls Ping with a context that has a deadline (context.WithTimeout), since nothing else bounds
-// hostname resolution.
+// calls Ping with a context that has a deadline (context.WithTimeout), so Ping returns promptly
+// when the database is slow or unreachable. That deadline does not reach the connection Ping
+// starts: the pool resolves the hostname and dials in a background constructor, bounded by the
+// role's ConnectTimeout (the URL's connect_timeout, or pgx's two minutes, when it is zero), and
+// that connection holds its pool slot until it finishes.
 //
 // Each Ping wakes a scale-to-zero compute, so the probe interval decides how long the database
 // stays awake. Probe rarely, or keep database reachability out of readiness when the service can
