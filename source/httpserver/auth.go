@@ -39,9 +39,10 @@ func Static(a Authenticator) func(*Binding) Authenticator {
 // BearerToken authenticates a request whose Authorization header is "Bearer <token>", the scheme
 // matched case-insensitively (RFC 7235), against the token the func returns. The func is called
 // on every request, so a rotated token takes effect at once. The comparison is of SHA-256 digests
-// in constant time, which reveals neither the content nor the length of the presented token. The
-// length of the expected token is configuration, not a secret the comparison protects: hashing it
-// takes time that follows its length. An empty expected token, or a nil func, rejects every request.
+// in constant time, which reveals the content of neither token. Hashing each token takes time that
+// follows its length, so the comparison does not hide the length of either: the length of the
+// expected token is configuration, not a secret. An empty expected token, or a nil func, rejects
+// every request.
 func BearerToken(token func() string) Authenticator {
 	return bearerToken{token: token}
 }

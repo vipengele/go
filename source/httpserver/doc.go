@@ -48,9 +48,9 @@
 // BearerToken, which matches "Authorization: Bearer <token>", the
 // scheme case-insensitively, against the token a func returns on every request, so a rotated
 // token takes effect at once. The comparison is of SHA-256 digests in constant time, which
-// reveals neither the content nor the length of the presented token; the length of the expected
-// token is configuration, not a secret the comparison protects, since hashing it takes time that
-// follows its length. An empty token, or a nil func, rejects every request.
+// reveals the content of neither token. Hashing each token takes time that follows its length, so
+// the comparison does not hide the length of either: the length of the expected token is
+// configuration, not a secret. An empty token, or a nil func, rejects every request.
 //
 // RequireAuth answers 401 unauthorized with the challenge to a request the authenticator rejects,
 // always in that form whatever the scheme: an authenticator cannot answer a request in another
