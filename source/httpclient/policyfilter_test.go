@@ -118,12 +118,12 @@ func TestAttemptRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := attemptRequest(req, 1)
+	first, err := attemptRequest(req.Context(), req, 1)
 	if err != nil || first.Body != req.Body || Attempt(first.Context()) != 1 {
 		t.Errorf("first attempt: err %v, body kept %t, attempt %d", err, first.Body == req.Body, Attempt(first.Context()))
 	}
 
-	second, err := attemptRequest(req, 2)
+	second, err := attemptRequest(req.Context(), req, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestAttemptRequest(t *testing.T) {
 	boom := errors.New("getbody")
 	req.GetBody = func() (io.ReadCloser, error) { return nil, boom }
 
-	if _, err := attemptRequest(req, 2); !errors.Is(err, boom) {
+	if _, err := attemptRequest(req.Context(), req, 2); !errors.Is(err, boom) {
 		t.Errorf("err = %v; want GetBody's error", err)
 	}
 }

@@ -83,7 +83,10 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 // The wait before a retry is the failed response's Retry-After, in seconds or as an HTTP date on
 // the Filter's clock (WithRetryClock), a date in the past counting as no wait; without one it is
 // p's backoff. Each attempt is a clone of the request whose context records its number (Attempt),
-// with a body from GetBody after the first.
+// with a body from GetBody after the first. The send of an attempt is bounded by the context p
+// passes to its operation as well as by the request's, so a timeout composed into p bounds each
+// attempt it wraps, and an attempt it cuts short fails with its refusal; the response body, once
+// returned, is bounded by the request's context alone.
 //
 // When the attempts run out, or a failed response is not retried, the Filter returns that response
 // with a nil error, so the terminals report its status. Otherwise it returns the response of the
@@ -220,7 +223,13 @@ func (c *retryCall) run(p resilience.Policy) (*http.Response, error) {
 
 // attempt sends the next attempt. A response of a failed status is held and reported as an
 // attemptStatusError; any other response is held as the result.
-func (c *retryCall) attempt(context.Context) error {
+//
+// The attempt is sent under a context derived from the request's, which hears the end of opCtx,
+// the context the policy passes to the operation, only while the send is in flight: a policy
+// composed with a timeout bounds the send, and the response body outlives the policy's Do, which
+// ends opCtx as it returns. The derived context is released when the response body is closed, or
+// at once on an error or a response without a body.
+func (c *retryCall) attempt(opCtx context.Context) error {
 	c.mu.Lock()
 	if c.done {
 		c.mu.Unlock()
@@ -235,14 +244,36 @@ func (c *retryCall) attempt(context.Context) error {
 
 	discard(prev)
 
-	areq, err := attemptRequest(c.req, n)
+	actx, cancel := context.WithCancelCause(c.req.Context())
+	stop := context.AfterFunc(opCtx, func() { cancel(context.Cause(opCtx)) })
+
+	areq, err := attemptRequest(actx, c.req, n)
 	if err != nil {
+		stop()
+		cancel(nil)
+
 		return err
 	}
 
 	resp, err := c.next.RoundTrip(areq)
+
+	stop()
+
 	if err != nil {
+		// The send ended because opCtx did: its cause, a timeout's refusal, is the attempt's error.
+		if actx.Err() != nil && c.req.Context().Err() == nil {
+			err = context.Cause(actx)
+		}
+
+		cancel(nil)
+
 		return err
+	}
+
+	if resp.Body == nil {
+		cancel(nil)
+	} else {
+		resp.Body = onClose(resp.Body, func() { cancel(nil) })
 	}
 
 	c.mu.Lock()

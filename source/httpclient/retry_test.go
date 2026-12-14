@@ -274,6 +274,93 @@ func TestRetryFilterRetriesThroughAComposeHoldingARetryPolicy(t *testing.T) {
 	}
 }
 
+// composeRetryTimeout returns a harness and a policy that retries attempts times, each attempt
+// bounded by a timeout of d on the harness's clock.
+func composeRetryTimeout(t *testing.T, attempts int, d time.Duration) (*retryHarness, resilience.Policy) {
+	t.Helper()
+
+	h, retry := newRetryHarness(t, attempts, 0)
+
+	timeout, err := resilience.NewTimeout("api", d, resilience.WithClock(h.clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	composed, err := resilience.Compose(retry, timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return h, composed
+}
+
+// contextBody is a response body whose reads fail once ctx has ended.
+type contextBody struct {
+	io.Reader
+
+	ctx context.Context
+}
+
+func (b *contextBody) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	return b.Reader.Read(p)
+}
+
+func (*contextBody) Close() error { return nil }
+
+func TestRetryFilterBoundsEachAttemptByATimeoutComposedIntoThePolicy(t *testing.T) {
+	t.Parallel()
+
+	h, p := composeRetryTimeout(t, 2, time.Second)
+
+	var calls atomic.Int32
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		<-req.Context().Done()
+
+		return nil, req.Context().Err()
+	})
+
+	resp, err := h.roundTrip(retryChain(t, p, engine), newRetryRequest(t, t.Context(), http.MethodGet, nil), 2*time.Second)
+
+	var refusal *resilience.RefusalError
+	if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout || resp != nil {
+		t.Fatalf("RoundTrip = %v, %v; want a timeout refusal", resp, err)
+	}
+
+	if calls.Load() != 2 {
+		t.Errorf("calls = %d; want 2", calls.Load())
+	}
+}
+
+func TestRetryFilterKeepsTheBodyReadableAfterATimeoutComposedIntoThePolicyReturns(t *testing.T) {
+	t.Parallel()
+
+	_, p := composeRetryTimeout(t, 2, time.Second)
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		body := &contextBody{Reader: strings.NewReader("ok"), ctx: req.Context()}
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: req}, nil
+	})
+
+	resp, err := retryChain(t, p, engine).RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	got, err := io.ReadAll(resp.Body)
+	if err != nil || string(got) != "ok" {
+		t.Errorf("body = %q, %v; want %q", got, err, "ok")
+	}
+}
+
 func TestRetryFilterRetriesSafeMethods(t *testing.T) {
 	t.Parallel()
 

@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -146,11 +147,11 @@ func (c *closeNotifier) Close() error {
 	return err
 }
 
-// attemptRequest returns a clone of req for attempt n, counted from 1, whose context records the
+// attemptRequest returns a clone of req for attempt n, counted from 1, under ctx extended with the
 // attempt. The first attempt keeps req's body; a later one gets a fresh body from GetBody, which
 // is an error when GetBody fails. req is left unchanged.
-func attemptRequest(req *http.Request, n int) (*http.Request, error) {
-	clone := req.Clone(WithAttempt(req.Context(), n))
+func attemptRequest(ctx context.Context, req *http.Request, n int) (*http.Request, error) {
+	clone := req.Clone(WithAttempt(ctx, n))
 
 	if n > 1 && req.GetBody != nil {
 		body, err := req.GetBody()
