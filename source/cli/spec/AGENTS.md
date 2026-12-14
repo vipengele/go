@@ -127,5 +127,5 @@ golangci-lint run
 - `Env.Interrupts` is a plain `<-chan struct{}`: the first value cancels the run's context, the second
   abandons the run with exit code 130, and nil watches nothing. `spec` registers no signal handler;
   `cli/core` does and feeds the channel (ADR-0012). `Resolved` copies it unchanged.
-- `commons` is a sibling reached by a directory `replace` in `go.mod` (`../../commons`); see the
-  repo-root rule on sibling replaces.
+- `commons` is a sibling required at its last tag in `go.mod` and developed through the root
+  `go.work` (ADR-0053).

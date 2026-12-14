@@ -186,10 +186,9 @@ library. The `version --json` output is a contract owned by the `cli` project (A
 - Commands are `cli/spec` data. Flags are read through typed handles (`asJSON.Get(inv)`) built inside
   the command's constructor: `gochecknoglobals` is on, so there are no package-level handles, and a
   package-level variable needs a justified `//nolint`.
-- Sibling edges: `go.mod` requires `go.vipengele.org/cli/spec`, `go.vipengele.org/config` and
-  `go.vipengele.org/commons` (indirect, because spec imports it), each with a version-less
-  directory `replace` (`../spec`, `../../config`, `../../commons`) while they are developed together (ADR-0006). The main module ignores a
-  dependency's `replace`, which is why commons is listed here.
+- Sibling edges: `go.mod` requires `go.vipengele.org/cli/spec`, `go.vipengele.org/cli/state`,
+  `go.vipengele.org/config` and `go.vipengele.org/commons`, each at its last tag and developed
+  through the root `go.work` (ADR-0053).
 - Error output is pinned by golden files under `testdata/render/*.golden` (`render_golden_test.go`).
   Regenerate with `go test -update`; the `-update` flag is registered in `TestMain`
   (`execute_test.go`), so a test binary without that `TestMain` does not know it.
