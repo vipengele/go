@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -894,5 +895,97 @@ func TestRetryFilterFailsATransportReturningNeitherResponseNorError(t *testing.T
 	resp, err := h.roundTrip(retryChain(t, p, engine), newRetryRequest(t, t.Context(), http.MethodGet, nil), time.Millisecond)
 	if resp != nil || err == nil {
 		t.Errorf("got response %v and error %v; want a nil response and an error", resp, err)
+	}
+}
+
+func TestAttemptStatusErrorNamesTheStatus(t *testing.T) {
+	t.Parallel()
+
+	if got, want := (attemptStatusError{code: 503}).Error(), "httpclient: attempt received status 503"; got != want {
+		t.Errorf("Error = %q; want %q", got, want)
+	}
+}
+
+func TestRetryFilterReturnsTheErrorOfAGetBodyThatFailsOnARetry(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	boom := errors.New("reopen")
+	engine := &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable, http.StatusOK}}
+
+	req := newRetryRequest(t, t.Context(), http.MethodPut, strings.NewReader("payload"))
+	req.GetBody = func() (io.ReadCloser, error) { return nil, boom }
+
+	resp, err := retryChain(t, p, engine).RoundTrip(req)
+	if !errors.Is(err, boom) || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want the GetBody error and no response", resp, err)
+	}
+
+	if closed := engine.closed(); len(closed) != 1 || !closed[0] {
+		t.Errorf("closed %v; want the one 503 closed", closed)
+	}
+}
+
+func TestRetryFilterReturnsAResponseWithoutABody(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 2, 0)
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Request: req}, nil
+	})
+
+	resp, err := retryChain(t, p, engine).RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil || resp == nil || resp.Body != nil || resp.StatusCode != http.StatusNoContent {
+		t.Errorf("RoundTrip = %v, %v; want the 204 with no body", resp, err)
+	}
+}
+
+func TestRetryCallAttemptAfterTheCallEndedSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	sent := 0
+	call := &retryCall{
+		next: TransportFunc(func(*http.Request) (*http.Response, error) {
+			sent++
+
+			return nil, errors.New("sent")
+		}),
+		req:  newRetryRequest(t, t.Context(), http.MethodGet, nil),
+		done: true,
+	}
+
+	if err := call.attempt(t.Context()); !errors.Is(err, context.Canceled) || sent != 0 || call.attempts != 0 {
+		t.Errorf("attempt = %v after %d sends, %d attempts; want Canceled, 0, 0", err, sent, call.attempts)
+	}
+}
+
+func TestRetryCallDiscardsAResponseThatArrivesAfterTheCallEnded(t *testing.T) {
+	t.Parallel()
+
+	body := &closeTrackedBody{Reader: strings.NewReader("late")}
+	call := &retryCall{req: newRetryRequest(t, t.Context(), http.MethodGet, nil)}
+	call.next = TransportFunc(func(req *http.Request) (*http.Response, error) {
+		call.mu.Lock()
+		call.done = true
+		call.mu.Unlock()
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: req}, nil
+	})
+
+	if err := call.attempt(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Errorf("attempt = %v; want Canceled", err)
+	}
+
+	if !body.closed.Load() || call.held != nil {
+		t.Errorf("body closed %t, held %v; want the response closed and not held", body.closed.Load(), call.held)
+	}
+}
+
+func TestRetryAfterSecondsBeyondADurationAreTheLongestWait(t *testing.T) {
+	t.Parallel()
+
+	d, ok := retryAfter(retryAfterHeader("99999999999999"), retryStart())
+	if !ok || d != math.MaxInt64 {
+		t.Errorf("retryAfter = %v, %t; want the longest duration, true", d, ok)
 	}
 }

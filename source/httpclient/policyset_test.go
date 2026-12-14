@@ -306,3 +306,22 @@ func TestWithRetargetsThroughWithPolicySetBy(t *testing.T) {
 		t.Errorf("%d filters; want 1", n)
 	}
 }
+
+func TestWithPolicySetByAddsAFilterForEveryKind(t *testing.T) {
+	t.Parallel()
+
+	c, err := New(WithPolicySetBy(newSet(t), byHost,
+		resilience.KindRetry, resilience.KindCircuitBreaker, resilience.KindRateLimiter,
+		resilience.KindTimeout, resilience.KindBulkhead))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []placement{
+		{"retry", OrderRetry}, {"circuit-breaker", OrderCircuitBreaker}, {"rate-limiter", OrderRateLimiter},
+		{"timeout", OrderTimeout}, {"bulkhead", OrderBulkhead},
+	}
+	if got := placed(c); !slices.Equal(got, want) {
+		t.Errorf("filters = %v; want %v", got, want)
+	}
+}

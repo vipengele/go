@@ -158,3 +158,67 @@ func TestDiscard(t *testing.T) {
 		t.Errorf("closed %d times; want 1", body.calls)
 	}
 }
+
+// writeSideBody is a body with a Write method, which records what is written.
+type writeSideBody struct {
+	io.Reader
+
+	written strings.Builder
+}
+
+func (b *writeSideBody) Write(p []byte) (int, error) { return b.written.Write(p) }
+
+func (*writeSideBody) Close() error { return nil }
+
+// halfCloseSideBody is a writeSideBody that also half-closes.
+type halfCloseSideBody struct {
+	writeSideBody
+
+	halfClosed int
+}
+
+func (b *halfCloseSideBody) CloseWrite() error {
+	b.halfClosed++
+
+	return nil
+}
+
+func TestOnCloseKeepsTheWriteSideOfTheBody(t *testing.T) {
+	t.Parallel()
+
+	t.Run("write only", func(t *testing.T) {
+		t.Parallel()
+
+		body := &writeSideBody{Reader: strings.NewReader("x")}
+		wrapped := onClose(body, func() {})
+
+		w, ok := wrapped.(io.Writer)
+		if !ok {
+			t.Fatal("the wrapper lost Write")
+		}
+
+		if _, ok := wrapped.(closeWriter); ok {
+			t.Error("the wrapper gained CloseWrite the body lacks")
+		}
+
+		if n, err := w.Write([]byte("hi")); err != nil || n != 2 || body.written.String() != "hi" {
+			t.Errorf("Write = %d, %v, wrote %q; want 2, nil, hi", n, err, body.written.String())
+		}
+	})
+
+	t.Run("write and half-close", func(t *testing.T) {
+		t.Parallel()
+
+		body := &halfCloseSideBody{writeSideBody: writeSideBody{Reader: strings.NewReader("x")}}
+		wrapped := onClose(body, func() {})
+
+		cw, ok := wrapped.(closeWriter)
+		if !ok {
+			t.Fatal("the wrapper lost CloseWrite")
+		}
+
+		if err := cw.CloseWrite(); err != nil || body.halfClosed != 1 {
+			t.Errorf("CloseWrite = %v, half-closed %d times; want nil, 1", err, body.halfClosed)
+		}
+	})
+}
