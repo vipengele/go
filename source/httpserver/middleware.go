@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -15,9 +16,11 @@ import (
 // Recover returns middleware that recovers a panic in the next handler. A panic with
 // http.ErrAbortHandler is re-raised unchanged, so the server aborts the response silently. Any
 // other panic is logged at Error level with the panic value, the stack, the method, the cleaned
-// path and the request ID when the context holds one, and then answered: when nothing of the response has been sent, every header but
-// X-Request-Id is cleared and a 500 CodeInternal Rejection, whose Err is the panic value, goes to
-// Reject; otherwise by panicking with http.ErrAbortHandler, since a response whose status is
+// path and the request ID when the context holds one, and then answered: when nothing of the
+// response has been sent, every header but X-Request-Id, Vary and those whose canonical name starts
+// with "Access-Control-" is cleared, so the CORS headers set ahead of the handler keep the 500
+// readable by a listed origin, and a 500 CodeInternal Rejection, whose Err is the panic value, goes
+// to Reject; otherwise by panicking with http.ErrAbortHandler, since a response whose status is
 // already sent cannot be corrected and must not look complete. The stack is never rendered. A nil
 // logger logs to slog.Default().
 func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
@@ -44,11 +47,15 @@ func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 				if rw.written {
 					panic(http.ErrAbortHandler)
 				}
-				requestID := w.Header().Values("X-Request-Id")
-				clear(w.Header())
-				if len(requestID) > 0 {
-					w.Header()["X-Request-Id"] = requestID
+				h := w.Header()
+				kept := make(http.Header)
+				for name, values := range h {
+					if name == "X-Request-Id" || name == "Vary" || strings.HasPrefix(name, "Access-Control-") {
+						kept[name] = values
+					}
 				}
+				clear(h)
+				maps.Copy(h, kept)
 				Reject(w, r, &Rejection{
 					Status:  http.StatusInternalServerError,
 					Code:    CodeInternal,

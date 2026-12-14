@@ -368,8 +368,8 @@ func (b *Builder) CORS(opts CORSOptions) *Builder {
 // AllowOrigins, so a request from an unlisted origin is refused before it, and ahead of
 // RequireAuth, so a preflight is answered without credentials being looked at. Every middleware
 // and the server's ErrorLog, at Warn level, log to the logger of Logger. RequestID runs ahead of
-// Recover so a panic's log record carries the ID and the ID header survives the header clear of
-// Recover's 500.
+// Recover so a panic's log record carries the ID, and the ID header, like the Access-Control-*
+// headers and the "Vary: Origin" of the CORS handling, survives the header clear of Recover's 500.
 //
 // Unconfigured, the server has ReadHeaderTimeout DefaultReadHeaderTimeout, ReadTimeout
 // DefaultReadTimeout, WriteTimeout DefaultWriteTimeout, IdleTimeout DefaultIdleTimeout,

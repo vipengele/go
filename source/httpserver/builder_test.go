@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -982,5 +983,58 @@ func TestBuildInstallsRequestID(t *testing.T) {
 	rec := serve(srv, "abc-123")
 	if rec.Code != http.StatusInternalServerError || rec.Header().Get("X-Request-Id") != "abc-123" {
 		t.Fatalf("panic response = %d, id %q; want 500 carrying abc-123", rec.Code, rec.Header().Get("X-Request-Id"))
+	}
+}
+
+func TestBuildKeepsTheCORSHeadersOnAPanicsResponse(t *testing.T) {
+	panicking := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Partial", "1")
+		panic("boom")
+	})
+	serve := func(srv *http.Server, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Host = "127.0.0.1"
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		r.Header.Set("X-Request-Id", "abc-123")
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, r)
+		return rec
+	}
+	logger, _ := bufferLogger()
+
+	rec := serve(mustBuild(t, New(panicking).Logger(logger).
+		AllowedOrigins("https://app.example.com").
+		CORS(CORSOptions{Methods: []string{"GET"}, Credentials: true, ExposeHeaders: []string{"X-Request-Id"}})),
+		"https://app.example.com")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("with CORS: status = %d, want 500", rec.Code)
+	}
+	for name, want := range map[string]string{
+		"Access-Control-Allow-Origin":      "https://app.example.com",
+		"Access-Control-Allow-Credentials": "true",
+		"Access-Control-Expose-Headers":    "X-Request-Id",
+		"X-Request-Id":                     "abc-123",
+	} {
+		if got := rec.Header().Get(name); got != want {
+			t.Errorf("with CORS: %s = %q, want %q", name, got, want)
+		}
+	}
+	if vary := rec.Header().Values("Vary"); !slices.Contains(vary, "Origin") {
+		t.Errorf("with CORS: Vary = %q, want it to contain Origin", vary)
+	}
+	if got := rec.Header().Get("X-Partial"); got != "" {
+		t.Errorf("with CORS: X-Partial = %q, want the handler's headers dropped", got)
+	}
+
+	rec = serve(mustBuild(t, New(panicking).Logger(logger)), "")
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("X-Request-Id") != "abc-123" {
+		t.Fatalf("without CORS: response = %d, id %q; want 500 carrying abc-123", rec.Code, rec.Header().Get("X-Request-Id"))
+	}
+	for name := range rec.Header() {
+		if strings.HasPrefix(name, "Access-Control-") || name == "X-Partial" {
+			t.Errorf("without CORS: header %s = %q, want it absent", name, rec.Header().Values(name))
+		}
 	}
 }
