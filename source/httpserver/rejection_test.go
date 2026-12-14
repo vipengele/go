@@ -11,21 +11,11 @@ import (
 )
 
 func TestRejectOutsideAServerAnswersWithTheBuiltIn(t *testing.T) {
-	want := httptest.NewRecorder()
-	httpserver.Error(want, http.StatusNotFound, "not_found", "no such job")
-
 	rec := httptest.NewRecorder()
 	rej := notFound()
 	httpserver.Reject(rec, httptest.NewRequest(http.MethodGet, "/x", nil), &rej)
 
-	if rec.Code != want.Code || rec.Body.String() != want.Body.String() {
-		t.Errorf("got %d %q, want %d %q", rec.Code, rec.Body, want.Code, want.Body)
-	}
-	for k, v := range want.Header() {
-		if got := rec.Header().Values(k); strings.Join(got, ",") != strings.Join(v, ",") {
-			t.Errorf("%s = %q, want %q", k, got, v)
-		}
-	}
+	assertBuiltIn(t, rec, http.StatusNotFound, "not_found", "no such job")
 }
 
 func TestRejectReplacesTheBodyHeadersOnTheWriter(t *testing.T) {

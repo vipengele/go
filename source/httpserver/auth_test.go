@@ -1,6 +1,7 @@
 package httpserver_test
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -219,5 +220,69 @@ func TestRequireAuthRejectionCarriesChallengeAndEnvelope(t *testing.T) {
 	}
 	if strings.Contains(body, secret) || strings.Contains(body, "wrong") {
 		t.Errorf("body %q echoes a credential", body)
+	}
+}
+
+// challenging is an authenticator that rejects every request with the challenge it holds.
+type challenging string
+
+func (challenging) Authenticate(*http.Request) error { return errors.New("no credentials") }
+
+func (c challenging) Challenge() string { return string(c) }
+
+// serveRejected builds a server rejecting every request through a, with the error handler h
+// when it is not nil, and serves it one GET of /x.
+func serveRejected(t *testing.T, a httpserver.Authenticator, h httpserver.ErrorHandler) *httptest.ResponseRecorder {
+	t.Helper()
+	b := httpserver.New(okHandler()).Authenticator(httpserver.Static(a))
+	if h != nil {
+		b = b.ErrorHandler(h)
+	}
+	return serveBuilt(t, b)
+}
+
+func TestRequireAuthChallengeSurvivesAHandler(t *testing.T) {
+	h := testHandler{handle: func(_ *http.Request, _ *httpserver.Rejection, resp *httpserver.Response) {
+		resp.Header().Set("WWW-Authenticate", "Basic")
+		resp.Header().Del("Www-Authenticate")
+		resp.Body("text/plain", []byte("denied"))
+	}}
+	rec := serveRejected(t, httpserver.BearerToken(func() string { return secret }), h)
+
+	if rec.Code != http.StatusUnauthorized || rec.Body.String() != "denied" {
+		t.Errorf("got %d %q, want 401 from the handler", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Values("WWW-Authenticate"); len(got) != 1 || got[0] != "Bearer" {
+		t.Errorf("WWW-Authenticate = %q, want [Bearer]", got)
+	}
+}
+
+func TestRequireAuthEmptyChallengeOmitsTheHeader(t *testing.T) {
+	rec := serveRejected(t, challenging(""), nil)
+
+	assertEnvelope(t, rec, http.StatusUnauthorized, "unauthorized")
+	if _, ok := rec.Header()["Www-Authenticate"]; ok {
+		t.Errorf("WWW-Authenticate = %q, want no header", rec.Header().Values("WWW-Authenticate"))
+	}
+}
+
+func TestRequireAuthRedirectGetsNoStoreAndNoChallenge(t *testing.T) {
+	h := testHandler{handle: func(_ *http.Request, _ *httpserver.Rejection, resp *httpserver.Response) {
+		resp.Status(http.StatusSeeOther)
+		resp.Header().Set("Location", "/login")
+	}}
+	rec := serveRejected(t, challenging("Bearer"), h)
+
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	if got := rec.Header().Get("Location"); got != "/login" {
+		t.Errorf("Location = %q, want /login", got)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	if _, ok := rec.Header()["Www-Authenticate"]; ok {
+		t.Errorf("WWW-Authenticate = %q, want no header on a redirect", rec.Header().Values("WWW-Authenticate"))
 	}
 }

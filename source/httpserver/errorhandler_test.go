@@ -68,28 +68,18 @@ func notFound() httpserver.Rejection {
 	return httpserver.Rejection{Status: http.StatusNotFound, Code: "not_found", Message: "no such job"}
 }
 
-func TestBuiltInHandlerWritesTheBodyErrorWrites(t *testing.T) {
+func TestBuiltInHandlerWritesTheEnvelopeOfEveryCode(t *testing.T) {
 	codes := []httpserver.Code{
 		httpserver.CodeInternal, httpserver.CodeHostNotAllowed, httpserver.CodeOriginNotAllowed,
 		httpserver.CodeUnauthenticated, httpserver.CodeUnauthorized, httpserver.CodeBodyTooLarge,
 		httpserver.CodeBadRequest, httpserver.CodeUnsupportedMediaType,
 	}
 	for _, code := range codes {
-		want := httptest.NewRecorder()
-		httpserver.Error(want, http.StatusTeapot, string(code), "a message")
-
 		got := serveBuilt(t, httpserver.New(rejecting(httpserver.Rejection{
 			Status: http.StatusTeapot, Code: code, Message: "a message", Err: errors.New("secret cause"),
 		})))
 
-		if got.Code != want.Code || got.Body.String() != want.Body.String() {
-			t.Errorf("%s: got %d %q, want %d %q", code, got.Code, got.Body, want.Code, want.Body)
-		}
-		for _, k := range []string{"Content-Type", "Cache-Control", "X-Content-Type-Options", "Content-Length"} {
-			if got.Header().Get(k) != want.Header().Get(k) {
-				t.Errorf("%s: %s = %q, want %q", code, k, got.Header().Get(k), want.Header().Get(k))
-			}
-		}
+		assertBuiltIn(t, got, http.StatusTeapot, string(code), "a message")
 		if strings.Contains(got.Body.String(), "secret cause") {
 			t.Errorf("%s: body carries the cause: %q", code, got.Body)
 		}
@@ -147,11 +137,7 @@ func TestEveryHandlerDecliningLeavesTheBuiltIn(t *testing.T) {
 	declining := testHandler{handles: func(*http.Request, *httpserver.Rejection) bool { return false }}
 	rec := serveBuilt(t, httpserver.New(rejecting(notFound())).ErrorHandler(declining))
 
-	want := httptest.NewRecorder()
-	httpserver.Error(want, http.StatusNotFound, "not_found", "no such job")
-	if rec.Code != http.StatusNotFound || rec.Body.String() != want.Body.String() {
-		t.Errorf("got %d %q, want 404 %q", rec.Code, rec.Body, want.Body)
-	}
+	assertBuiltIn(t, rec, http.StatusNotFound, "not_found", "no such job")
 }
 
 func TestTheKitSetsNoStoreAndTheRequiredHeadersAfterHandle(t *testing.T) {
@@ -256,8 +242,7 @@ func TestAStatusOutsideTheFinalRangeFallsBackToTheRejections(t *testing.T) {
 }
 
 func TestAPanickingHandlerIsAnsweredByTheBuiltIn(t *testing.T) {
-	want := httptest.NewRecorder()
-	httpserver.Error(want, http.StatusNotFound, "not_found", "no such job")
+	want := envelopeJSON("not_found", "no such job")
 
 	panicking := map[string]testHandler{
 		"Handles": {handles: func(*http.Request, *httpserver.Rejection) bool { panic("in handles") }},
@@ -273,8 +258,8 @@ func TestAPanickingHandlerIsAnsweredByTheBuiltIn(t *testing.T) {
 			ErrorHandler(h).
 			ErrorHandler(answering(1, http.StatusGone, "never reached")))
 
-		if rec.Code != http.StatusNotFound || rec.Body.String() != want.Body.String() {
-			t.Errorf("%s: got %d %q, want 404 %q", name, rec.Code, rec.Body, want.Body)
+		if rec.Code != http.StatusNotFound || rec.Body.String() != want {
+			t.Errorf("%s: got %d %q, want 404 %q", name, rec.Code, rec.Body, want)
 		}
 		if rec.Header().Get("X-Partial") != "" {
 			t.Errorf("%s: X-Partial of the panicking handler was written", name)

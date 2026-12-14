@@ -66,6 +66,35 @@ func TestRecoverAnswers500BeforeAnythingIsWritten(t *testing.T) {
 	}
 }
 
+func TestRecoverKeepsTheRequestIDAndRejectsThroughTheChain(t *testing.T) {
+	var got *httpserver.Rejection
+	answering := testHandler{handle: func(_ *http.Request, rej *httpserver.Rejection, resp *httpserver.Response) {
+		got = rej
+		resp.Body("text/plain", []byte("answered"))
+	}}
+	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Partial", "1")
+		panic("boom")
+	})
+	rec := serveBuilt(t, httpserver.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request-Id", "abc")
+		inner.ServeHTTP(w, r)
+	})).Logger(slog.New(slog.DiscardHandler)).ErrorHandler(answering))
+
+	if rec.Code != http.StatusInternalServerError || rec.Body.String() != "answered" {
+		t.Errorf("got %d %q, want 500 from the handler", rec.Code, rec.Body)
+	}
+	if got == nil || got.Code != httpserver.CodeInternal || got.Err == nil || !strings.Contains(got.Err.Error(), "boom") {
+		t.Errorf("rejection = %+v, want CodeInternal with the panic as its cause", got)
+	}
+	if v := rec.Header().Get("X-Request-Id"); v != "abc" {
+		t.Errorf("X-Request-Id = %q, want abc", v)
+	}
+	if v := rec.Header().Get("X-Partial"); v != "" {
+		t.Errorf("X-Partial = %q, want the handler's headers dropped", v)
+	}
+}
+
 func TestRecoverAbortsAResponseAlreadyStarted(t *testing.T) {
 	for name, start := range map[string]func(http.ResponseWriter){
 		"after WriteHeader": func(w http.ResponseWriter) { w.WriteHeader(http.StatusAccepted) },
