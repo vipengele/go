@@ -204,7 +204,8 @@
 // package on its mux, next to its API, and serves the built server until its context ends:
 // health.New returns a Health, Add registers a named check as liveness, readiness or both, and
 // Handler serves /livez, /readyz and /status. /livez and /readyz are the only paths to list in
-// Builder.UnauthenticatedPaths, which matches each entry exactly. /status carries each check's raw
+// Builder.UnauthenticatedPaths: an entry without a trailing slash matches only that path, and one
+// with it opens every path below it, so no prefix is listed for the health handler. /status carries each check's raw
 // error text and the update state (versions, channel, failure reason), so it stays behind the
 // Authenticator, or is served only on a loopback or admin listener.
 //
