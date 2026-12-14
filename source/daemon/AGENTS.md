@@ -54,9 +54,10 @@ golangci-lint run
 - `func.go` — `Func`, the Runner adapter for a function run in its own goroutine, and `WithOrder`
   (`OrderOption`, shared with the HTTP Runner).
 - `http.go` — `NewHTTPServer` and `NewHTTPServerListener`, the `*http.Server` Runner, with
-  `WithHTTPName` and `DefaultHTTPOrder`; it serves TLS with `ServeTLS` when the server's
-  `TLSConfig` is non-nil, and `Start` fails with `ErrNoCertificate` when that config carries no
-  certificate (`Certificates`, `GetCertificate` or `GetConfigForClient`).
+  `WithHTTPName` and `DefaultHTTPOrder`. The Runner delegates bind, TLS, panic recovery and drain to
+  `httpserver` (`Start`, `StartListener`, `Running`): it serves TLS when the server's `TLSConfig`
+  is non-nil, `Start` fails with `ErrNoCertificate` when that config carries no certificate, and an
+  `*httpserver.PanicError` becomes a `*PanicError` naming the Runner.
 - `update_guard.go` — `UpdateGuard` (`Boot`, `Confirm`), the interface `*selfupdate.Machine`
   satisfies, so the root `daemon` never imports `selfupdate`, and the `Run` steps of
   `WithUpdateGuard`: `bootUpdate` after the instance lock and the SIGHUP subscription and before
@@ -109,7 +110,9 @@ golangci-lint run
   `ErrReloadTimeout`, `ErrStopTimeout`, `ErrAlreadyRan`, `ErrRestartRequired`, `ErrAlreadyRunning`),
   `AlreadyRunningError`, which matches `ErrAlreadyRunning`, and the health sentinels
   (`ErrBlankCheckName`, `ErrDuplicateCheck`, `ErrNilCheck`, `ErrUnknownKind`, `ErrCheckTimeout`);
-  `ErrNilFunc` is in `func.go`, `ErrNilServer`, `ErrNilListener` and `ErrNoCertificate` in `http.go`.
+  `ErrNilFunc` is in `func.go`. `ErrNilServer`, `ErrNilListener` and `ErrNoCertificate` are in
+  `http.go`, re-exports of the same values of `httpserver`: their messages are prefixed `httpserver:`
+  and the Runner wraps them as `daemon: runner "<name>": `.
 - `daemoncmd/` — `NewStatus`, the `status` command: an HTTP client of `/status` that prints the
   snapshot as tables through `cli/spec/table`, or as the same JSON through `envelope.Write` when
   the App's output is JSON, and returns `spec.Reported(ErrNotOK)` when the daemon is not ok.
@@ -393,7 +396,8 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 
 ## Conventions
 
-- The root `daemon` package is not stdlib-only: it requires `go.vipengele.org/filelock` and
+- The root `daemon` package is not stdlib-only: it requires `go.vipengele.org/filelock`,
+  `go.vipengele.org/httpserver` (the HTTP Runner's serving mechanics) and
   `go.vipengele.org/cli/spec` (for `spec.Identity` and `cli/spec/paths`) and
   `go.vipengele.org/commons` (for `commons/clock`, the clock seam, and `commons/envelope`), which brings in `golang.org/x/sys`
   indirectly. Only `daemoncmd` imports any other `cli/spec` package. `go.vipengele.org/update` is
@@ -409,7 +413,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
   `daemon`, `daemon/service` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`,
-  `commons/clock` and `commons/envelope`; in the root package's tests also `commons/clock/clocktest` (rule
+  `httpserver`, `commons/clock` and `commons/envelope`; in the root package's tests also `commons/clock/clocktest` (rule
   `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
 - `selfupdate/` has its own depguard rule: the same list plus `go.vipengele.org/cli/spec/version`,
   `go.vipengele.org/cli/state`, which its file store writes through, and `go.vipengele.org/update`,

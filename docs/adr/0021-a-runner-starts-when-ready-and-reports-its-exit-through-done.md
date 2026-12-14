@@ -46,7 +46,9 @@ is ready, and `Done` and `Err` report the exit that follows.
   Order. `Start` overrides `srv.BaseContext` with a context free of the start context's
   cancellation, cancelled only once the drain ends: `Stop` calls `Shutdown`, and handlers in
   flight get the grace period rather than being cancelled when shutdown begins. When the grace
-  ends first, `Stop` closes the server.
+  ends first, `Stop` closes the server. The Runner implements this contract over `httpserver`,
+  which owns the bind, TLS, panic recovery and drain (ADR-0049, "The serve lifecycle"); the Runner
+  contract stays in `daemon`.
 - **Restart.** `ErrRestartRequired` is what a Runner returns to ask for the process to be
   restarted. `RestartRequested(err)` is true when every leaf of `err` is or wraps it, and false
   for any error holding a `*PanicError`: a panic is never a restart. The consumer maps a requested

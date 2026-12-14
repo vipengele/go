@@ -437,3 +437,11 @@ func TestBuilderServeServesUntilTheContextEnds(t *testing.T) {
 		t.Errorf("Serve = %v, want nil once the context ends", err)
 	}
 }
+
+func TestListenAddress(t *testing.T) {
+	for addr, want := range map[string]string{"": ":http", ":0": ":0", "127.0.0.1:8080": "127.0.0.1:8080"} {
+		if got := listenAddress(addr); got != want {
+			t.Errorf("listenAddress(%q) = %q, want %q", addr, got, want)
+		}
+	}
+}
