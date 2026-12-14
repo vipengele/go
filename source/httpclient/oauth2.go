@@ -1,0 +1,478 @@
+package httpclient
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"go.vipengele.org/commons/clock"
+)
+
+const (
+	// defaultOAuth2RefreshMargin is how long before its expiry an auth Filter replaces a token
+	// when no margin is set.
+	defaultOAuth2RefreshMargin = 30 * time.Second
+
+	// defaultOAuth2RefreshTimeout bounds a token refresh when no timeout is set.
+	defaultOAuth2RefreshTimeout = 30 * time.Second
+)
+
+// oauth2Config holds the settings OAuth2Options change.
+type oauth2Config struct {
+	store   TokenStore
+	margin  time.Duration
+	timeout time.Duration
+	origin  *url.URL
+	clock   clock.Clock
+	errs    []error
+}
+
+// An OAuth2Option adjusts an auth Filter.
+type OAuth2Option func(*oauth2Config)
+
+// WithOAuth2Store sets the TokenStore the Filter keeps its token in. The default is a store of its
+// own, NewMemoryTokenStore(); a store shared between Filters shares their token. A nil s is a
+// *ConfigError.
+func WithOAuth2Store(s TokenStore) OAuth2Option {
+	return func(cfg *oauth2Config) {
+		if s == nil {
+			cfg.errs = append(cfg.errs, &ConfigError{Field: "Store", Reason: "is nil"})
+
+			return
+		}
+
+		cfg.store = s
+	}
+}
+
+// WithOAuth2RefreshMargin sets how long before its expiry a token is replaced, 30 seconds by
+// default. A d of zero or less is a *ConfigError.
+func WithOAuth2RefreshMargin(d time.Duration) OAuth2Option {
+	return func(cfg *oauth2Config) {
+		if d <= 0 {
+			cfg.errs = append(cfg.errs, &ConfigError{Field: "RefreshMargin", Reason: "is not positive"})
+
+			return
+		}
+
+		cfg.margin = d
+	}
+}
+
+// WithOAuth2RefreshTimeout bounds each token refresh, the call of the TokenSource and the Save
+// that follows it, 30 seconds by default, measured on the Filter's clock. A d of zero or less is a
+// *ConfigError.
+func WithOAuth2RefreshTimeout(d time.Duration) OAuth2Option {
+	return func(cfg *oauth2Config) {
+		if d <= 0 {
+			cfg.errs = append(cfg.errs, &ConfigError{Field: "RefreshTimeout", Reason: "is not positive"})
+
+			return
+		}
+
+		cfg.timeout = d
+	}
+}
+
+// WithOAuth2BoundOrigin sets the origin the token is sent to: the scheme, host and port of
+// rawURL, an absolute http or https URL; its path is ignored. Without it the Filter binds to the
+// base URL of the Client that sends the first request through it. A URL that does not parse, or is
+// not an absolute http or https URL with a host, is a *ConfigError.
+func WithOAuth2BoundOrigin(rawURL string) OAuth2Option {
+	return func(cfg *oauth2Config) {
+		u, err := url.Parse(rawURL)
+		if err != nil || (!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) || u.Host == "" {
+			cfg.errs = append(cfg.errs, &ConfigError{Field: "BoundOrigin", Reason: "is not an absolute http or https URL"})
+
+			return
+		}
+
+		cfg.origin = &url.URL{Scheme: u.Scheme, Host: u.Host}
+	}
+}
+
+// WithOAuth2Clock sets the clock a token's expiry and the refresh timeout are measured on. The
+// default is clock.System(). A nil c is a *ConfigError.
+func WithOAuth2Clock(c clock.Clock) OAuth2Option {
+	return func(cfg *oauth2Config) {
+		if c == nil {
+			cfg.errs = append(cfg.errs, &ConfigError{Field: "Clock", Reason: "is nil"})
+
+			return
+		}
+
+		cfg.clock = c
+	}
+}
+
+// OAuth2 returns a Filter, named "auth" and placed at OrderAuth, that sends each request to its
+// bound origin with an OAuth2 bearer token obtained from source.
+//
+// The bound origin is the scheme, host and port the token may be sent to: the one
+// WithOAuth2BoundOrigin names, else that of the base URL (BaseURL) of the Client sending the first
+// request through the Filter, which then stays bound for the Filter's lifetime. A Filter serves
+// one origin: a Client on another base URL sharing it sends its requests with no token. A request
+// that reaches the Filter with no origin bound and no base URL fails with a *ConfigError, so a
+// token is never bound to a host the caller did not choose. A request goes to the bound origin
+// when its URL has the same scheme, compared without regard to case, and the same authority
+// (hostname and effective port), and so has its Host when set. Any other request is passed on as
+// it is, with no token and without starting a refresh, and its response, a 401 included, is
+// returned as it is.
+//
+// A request to the bound origin is sent as a clone with its Authorization header, under any key
+// that canonicalises to it, replaced by "Bearer <token>". The token comes from the store
+// (WithOAuth2Store) and is used until its Expiry less the refresh margin (WithOAuth2RefreshMargin);
+// a token with a zero Expiry never expires and is replaced only after a 401. A token the Filter
+// obtained whose lifetime, its Expiry less the time it was obtained, is not longer than twice the
+// margin is replaced from half its lifetime instead. A store's Load error fails the request with
+// that error.
+//
+// When the store holds no token, or one due for replacement, the Filter refreshes it: one call of
+// source.Token, whose token is then saved to the store, however many requests need it at once. The
+// refresh runs apart from the request that starts it, bounded by the refresh timeout
+// (WithOAuth2RefreshTimeout) on the Filter's clock and not by any request's context, and keeps the
+// values of that request's context. Each waiting request returns its own context's error when its
+// context ends first, and the refresh goes on for the others. A source or Save error fails the
+// refresh, and a refresh cut short by the timeout fails with the source's typed token error, or a
+// *TokenEndpointError whose Err is the timeout's cause. A failed refresh is not kept: the next
+// request that needs a token tries again. A refresh of a token due for replacement that fails
+// leaves the request the stored token while it has not expired; with no unexpired token the
+// request fails with the refresh's error and a nil response.
+//
+// A 401 from the bound origin is answered by sending the request once more, whatever its method,
+// when its body is absent or GetBody opens it again: with the token the store holds when it is
+// another than the one the request was sent with, and otherwise with a token from a forced refresh,
+// shared like any other by the requests that need it. The 401 response is drained and closed
+// before the request is sent again, and the response to that second send, a 401 included, is
+// returned as it is. A 401 to a request whose body cannot be opened again, or whose GetBody fails,
+// is returned as it is; a forced refresh that fails returns its error and a nil response.
+//
+// It returns a *ConfigError when source is nil or an option refuses its value.
+func OAuth2(source TokenSource, opts ...OAuth2Option) (Filter, error) {
+	if source == nil {
+		return nil, &ConfigError{Field: "Source", Reason: "is nil"}
+	}
+
+	cfg := oauth2Config{margin: defaultOAuth2RefreshMargin, timeout: defaultOAuth2RefreshTimeout}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
+	if len(cfg.errs) > 0 {
+		return nil, cfg.errs[0]
+	}
+
+	if cfg.store == nil {
+		cfg.store = NewMemoryTokenStore()
+	}
+
+	if cfg.clock == nil {
+		cfg.clock = clock.System()
+	}
+
+	a := &oauth2Auth{source: source, cfg: cfg, origin: cfg.origin}
+
+	return NewFilter("auth", OrderAuth, func(next Transport) Transport {
+		return TransportFunc(func(req *http.Request) (*http.Response, error) {
+			return a.roundTrip(next, req)
+		})
+	}), nil
+}
+
+// oauth2Auth is the state an auth Filter shares between the Transports it wraps.
+type oauth2Auth struct {
+	source TokenSource
+	cfg    oauth2Config
+
+	mu sync.Mutex
+	// origin is the bound origin, nil until the first request binds it.
+	origin *url.URL
+	// last is the token the latest successful refresh obtained, at obtained, when hasLast.
+	last     Token
+	obtained time.Time
+	hasLast  bool
+	// flight is the refresh in progress, nil when none is.
+	flight *tokenRefresh
+}
+
+// tokenRefresh is one refresh, shared by every request waiting on it. token and err are written
+// before done is closed.
+type tokenRefresh struct {
+	done  chan struct{}
+	token Token
+	err   error
+}
+
+// roundTrip sends req through next, with a token when it goes to the bound origin.
+func (a *oauth2Auth) roundTrip(next Transport, req *http.Request) (*http.Response, error) {
+	origin, err := a.boundOrigin(req)
+	if err != nil {
+		closeRequestBody(req)
+
+		return nil, err
+	}
+
+	if !sameOrigin(origin, req) {
+		return next.RoundTrip(req)
+	}
+
+	ctx := req.Context()
+	if err := ctx.Err(); err != nil {
+		closeRequestBody(req)
+
+		return nil, err
+	}
+
+	tok, err := a.token(ctx, nil)
+	if err != nil {
+		closeRequestBody(req)
+
+		return nil, err
+	}
+
+	resp, err := next.RoundTrip(withBearer(req, tok))
+	if err != nil {
+		return nil, err
+	}
+
+	if resp == nil {
+		return nil, errNilResponse()
+	}
+
+	if resp.StatusCode != http.StatusUnauthorized {
+		return resp, nil
+	}
+
+	return a.replay(next, req, resp, tok)
+}
+
+// replay answers resp, the 401 to req sent with sent, by sending req once more with another token.
+// It returns resp untouched when the body of req cannot be opened again.
+func (a *oauth2Auth) replay(next Transport, req *http.Request, resp *http.Response, sent Token) (*http.Response, error) {
+	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
+		return resp, nil
+	}
+
+	body := req.Body
+	if req.Body != nil && req.Body != http.NoBody {
+		var err error
+
+		body, err = req.GetBody()
+		if err != nil {
+			return resp, nil
+		}
+	}
+
+	discard(resp)
+
+	tok, err := a.token(req.Context(), &sent)
+	if err != nil {
+		if body != nil {
+			_ = body.Close()
+		}
+
+		return nil, err
+	}
+
+	again := withBearer(req, tok)
+	again.Body = body
+
+	return next.RoundTrip(again)
+}
+
+// boundOrigin returns the bound origin, binding the base URL of req when none is bound yet, and a
+// *ConfigError when none is bound and req carries no base URL.
+func (a *oauth2Auth) boundOrigin(req *http.Request) (*url.URL, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.origin != nil {
+		return a.origin, nil
+	}
+
+	base, ok := BaseURL(AttributesFrom(req.Context()))
+	if !ok || base == nil {
+		return nil, &ConfigError{Field: "BoundOrigin", Reason: "is not set and the request carries no base URL"}
+	}
+
+	a.origin = &url.URL{Scheme: base.Scheme, Host: base.Host}
+
+	return a.origin, nil
+}
+
+// sameOrigin reports whether req goes to origin: its URL has origin's scheme, compared without
+// regard to case, and origin's authority, and so has its HTTP authority, as hostAuthority gives it.
+func sameOrigin(origin *url.URL, req *http.Request) bool {
+	return strings.EqualFold(origin.Scheme, req.URL.Scheme) && sameAuthority(origin, req.URL) &&
+		sameAuthority(origin, hostAuthority(req))
+}
+
+// withBearer returns a clone of req whose Authorization header, under every key that canonicalises
+// to it, is replaced by tok as a bearer credential.
+func withBearer(req *http.Request, tok Token) *http.Request {
+	out := req.Clone(req.Context())
+	if out.Header == nil {
+		out.Header = http.Header{}
+	}
+
+	deleteHeaders(out.Header, []string{"Authorization"})
+	out.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+
+	return out
+}
+
+// token returns the token to send a request with. With a nil rejected it is the stored token while
+// it is not due for replacement, and otherwise one from a refresh, or the stored token while it has
+// not expired when that refresh fails. With rejected set, the token a 401 answered, it is a stored
+// token other than rejected that has not expired, and otherwise one from a forced refresh.
+func (a *oauth2Auth) token(ctx context.Context, rejected *Token) (Token, error) {
+	stored, ok, err := a.cfg.store.Load(ctx)
+	if err != nil {
+		return Token{}, err
+	}
+
+	now := a.cfg.clock.Now()
+
+	switch {
+	case rejected == nil && ok && now.Before(a.refreshAt(stored)):
+		return stored, nil
+	case rejected != nil && ok && stored.AccessToken != rejected.AccessToken && unexpired(stored, now):
+		return stored, nil
+	}
+
+	flight, tok, reuse := a.join(ctx, rejected)
+	if reuse {
+		return tok, nil
+	}
+
+	select {
+	case <-flight.done:
+	case <-ctx.Done():
+		return Token{}, ctx.Err()
+	}
+
+	if flight.err == nil {
+		return flight.token, nil
+	}
+
+	if rejected == nil && ok && unexpired(stored, a.cfg.clock.Now()) {
+		return stored, nil
+	}
+
+	return Token{}, flight.err
+}
+
+// join returns the refresh in progress, starting one when none is. It returns instead the token
+// the latest refresh obtained, and true, when that token answers the need: not due for replacement
+// with a nil rejected, or another than rejected and unexpired. That covers a request that read the
+// store before a refresh ended and asks for one after it.
+func (a *oauth2Auth) join(ctx context.Context, rejected *Token) (*tokenRefresh, Token, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.flight != nil {
+		return a.flight, Token{}, false
+	}
+
+	if a.hasLast {
+		now := a.cfg.clock.Now()
+		if rejected == nil && now.Before(a.refreshAtLocked(a.last)) ||
+			rejected != nil && a.last.AccessToken != rejected.AccessToken && unexpired(a.last, now) {
+			return nil, a.last, true
+		}
+	}
+
+	flight := &tokenRefresh{done: make(chan struct{})}
+	a.flight = flight
+
+	go a.refresh(context.WithoutCancel(ctx), flight)
+
+	return flight, Token{}, false
+}
+
+// refresh obtains a token from the source and saves it, under ctx bounded by the refresh timeout,
+// and completes flight with the outcome.
+func (a *oauth2Auth) refresh(ctx context.Context, flight *tokenRefresh) {
+	rctx, cancel := context.WithCancelCause(ctx)
+	timeout := a.cfg.timeout
+	stop := a.cfg.clock.AfterFunc(timeout, func() {
+		cancel(fmt.Errorf("httpclient: token refresh exceeded its timeout of %v: %w", timeout, context.DeadlineExceeded))
+	})
+
+	tok, err := a.source.Token(rctx)
+	if err == nil {
+		err = a.cfg.store.Save(rctx, tok)
+	}
+
+	if err != nil && rctx.Err() != nil && !typedTokenError(err) {
+		err = &TokenEndpointError{Err: context.Cause(rctx)}
+	}
+
+	obtained := a.cfg.clock.Now()
+
+	stop()
+	cancel(nil)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if err == nil {
+		a.last, a.obtained, a.hasLast = tok, obtained, true
+	}
+
+	flight.token, flight.err = tok, err
+	a.flight = nil
+	close(flight.done)
+}
+
+// typedTokenError reports whether err is a *TokenRefusedError or a *TokenEndpointError.
+func typedTokenError(err error) bool {
+	var (
+		refused  *TokenRefusedError
+		endpoint *TokenEndpointError
+	)
+
+	return errors.As(err, &refused) || errors.As(err, &endpoint)
+}
+
+// refreshAt returns when t is due for replacement.
+func (a *oauth2Auth) refreshAt(t Token) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.refreshAtLocked(t)
+}
+
+// refreshAtLocked returns when t is due for replacement: never for a zero Expiry, at half its
+// lifetime for a token the Filter obtained whose lifetime is not longer than twice the margin, and
+// otherwise the margin before its Expiry. a.mu is held.
+func (a *oauth2Auth) refreshAtLocked(t Token) time.Time {
+	if t.Expiry.IsZero() {
+		return farFuture()
+	}
+
+	if a.hasLast && a.last.AccessToken == t.AccessToken && a.last.Expiry.Equal(t.Expiry) {
+		if lifetime := t.Expiry.Sub(a.obtained); lifetime <= 2*a.cfg.margin {
+			return a.obtained.Add(lifetime / 2)
+		}
+	}
+
+	return t.Expiry.Add(-a.cfg.margin)
+}
+
+// unexpired reports whether t is valid at now: it has a zero Expiry or now is before it.
+func unexpired(t Token, now time.Time) bool {
+	return t.Expiry.IsZero() || now.Before(t.Expiry)
+}
+
+// farFuture returns a time after any a clock reads.
+func farFuture() time.Time {
+	return time.Unix(1<<62, 0)
+}
