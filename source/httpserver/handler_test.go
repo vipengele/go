@@ -83,3 +83,46 @@ func TestHandlerWritesNothingForANilError(t *testing.T) {
 		t.Errorf("got %d %q, want %d and no body", rec.Code, rec.Body.String(), http.StatusNoContent)
 	}
 }
+
+func TestHandlerDropsTheHeadersTheFailedHandlerSetAndKeepsTheOuterOnes(t *testing.T) {
+	logger, _ := testLogger()
+	h := httpserver.Handler(func(w http.ResponseWriter, _ *http.Request) error {
+		w.Header().Set("Set-Cookie", "session=abc")
+		w.Header().Set("Content-Encoding", "gzip")
+		return errors.New("boom")
+	})
+	outer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request-Id", "req-1")
+		h.ServeHTTP(w, r)
+	})
+	rec := serveBuilt(t, httpserver.New(outer).Logger(logger))
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	for _, name := range []string{"Set-Cookie", "Content-Encoding"} {
+		if v := rec.Header().Get(name); v != "" {
+			t.Errorf("%s = %q, want it dropped", name, v)
+		}
+	}
+	if got := rec.Header().Get("X-Request-Id"); got != "req-1" {
+		t.Errorf("X-Request-Id = %q, want req-1", got)
+	}
+}
+
+func TestHandlerLogsTheCauseOfA5xxRejectionOnly(t *testing.T) {
+	cause := errors.New("upstream refused the connection")
+	_, logs := serveHandler(t, func(http.ResponseWriter, *http.Request) error {
+		return &httpserver.Rejection{Status: http.StatusServiceUnavailable, Code: "unavailable", Err: cause}
+	})
+	if !strings.Contains(logs, cause.Error()) || !strings.Contains(logs, "unavailable") {
+		t.Errorf("logs = %q, want the cause and the code", logs)
+	}
+
+	_, logs = serveHandler(t, func(http.ResponseWriter, *http.Request) error {
+		return &httpserver.Rejection{Status: http.StatusBadRequest, Code: "bad_request", Err: cause}
+	})
+	if strings.Contains(logs, cause.Error()) {
+		t.Errorf("logs = %q, want the cause unlogged for a 4xx", logs)
+	}
+}

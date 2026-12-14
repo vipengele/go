@@ -106,8 +106,10 @@
 //
 // Handler adapts a func(w, r) error to an http.Handler. A returned *Rejection is answered as it
 // is, a *RequestError as the Rejection it names, an *http.MaxBytesError as a 413 body_too_large
-// and any other error as a generic 500 internal_error whose text is logged and never written. A
-// handler that has already written part of the response gets a log line and nothing more.
+// and any other error as a generic 500 internal_error whose text is logged and never written. The
+// Err of a returned Rejection with a 5xx Status is logged too. The headers the handler set are
+// dropped from an error response, and those set before it ran stay. A handler that has already
+// written part of the response gets a log line and nothing more.
 //
 // The chain is the ErrorHandlers given to Builder.ErrorHandler, or to Binding.ErrorHandler by an
 // authenticator's factory, sorted by Order, lower first and ties by registration with the
