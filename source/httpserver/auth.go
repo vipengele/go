@@ -19,7 +19,10 @@ import (
 //
 // A rejected request is a 401 CodeUnauthenticated Rejection, answered by the error handler chain:
 // a handler may answer it in another form, a redirect say. Whatever the handler does, a 401 or any
-// other non-3xx status carries the challenge.
+// other non-3xx status carries the challenge. The exception is an authenticator that implements
+// UnauthenticatedResponder and whose RespondUnauthenticated returns true: its own response is the
+// answer, no Rejection is raised and no WWW-Authenticate header is sent unless it sets one. A
+// responder that writes a 401 sets the challenge itself (RFC 7235).
 // Authenticate runs before the body limit applies, so an authenticator that reads the body must
 // bound the read itself, for example with http.MaxBytesReader.
 type Authenticator interface {

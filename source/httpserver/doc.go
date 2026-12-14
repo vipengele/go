@@ -63,7 +63,7 @@
 // is the answer when it returns true. It returns false, having written nothing and set no header,
 // to leave the request to the 401 above. RequireAuth finds the method by a type assertion on the
 // Authenticator, so a wrapper that embeds the Authenticator interface hides it and must forward
-// RespondUnauthenticated itself. Such an authenticator needs no factory: Static suffices.
+// RespondUnauthenticated itself. A responder that writes a 401 sets WWW-Authenticate itself. Such an authenticator needs no factory: Static suffices.
 // BearerToken does not implement it.
 //
 // The paths of Builder.UnauthenticatedPaths skip authentication, which is how a service exposes probes
