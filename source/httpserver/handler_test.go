@@ -126,3 +126,16 @@ func TestHandlerLogsTheCauseOfA5xxRejectionOnly(t *testing.T) {
 		t.Errorf("logs = %q, want the cause unlogged for a 4xx", logs)
 	}
 }
+
+func TestHandlerLogsTheCauseOfARejectionWithAnUnanswerableStatus(t *testing.T) {
+	cause := errors.New("database offline")
+	rec, logs := serveHandler(t, func(http.ResponseWriter, *http.Request) error {
+		return &httpserver.Rejection{Code: httpserver.CodeInternal, Message: "failed", Err: cause}
+	})
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", rec.Code)
+	}
+	if !strings.Contains(logs, cause.Error()) {
+		t.Errorf("logs = %q, want the cause", logs)
+	}
+}
