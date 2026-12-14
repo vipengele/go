@@ -189,6 +189,8 @@ func (b *Builder) AllowedOrigins(origins ...string) *Builder {
 // the paths UnauthenticatedPaths lists. fn is the factory of the authenticator: Build calls it
 // once per server, after every check of the Builder passes, with a Binding through which the
 // authenticator configures that server; Static wraps an authenticator that needs nothing from it.
+// The Binding is sealed right after fn returns, so fn must wait for every goroutine that registers
+// through it before it returns; see Binding.
 // A later Authenticator or BearerTokenFunc replaces fn. A nil fn is an error, and so is a nil
 // authenticator returned by fn, which Build reports as ErrNilAuthenticator. Authenticate runs
 // before the body limit applies, so an authenticator that reads the body must bound the read

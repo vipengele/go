@@ -10,11 +10,13 @@ import (
 // server it is built for through. What it records applies to that one server: the Builder and
 // every other server it builds are unaffected.
 //
-// A Binding is safe for concurrent use while the factory runs, so goroutines the factory waits
-// for may register through it. It is live only while the factory runs: once the factory returns,
-// every method is a no-op, so nothing a goroutine registers afterwards, through a Binding the
-// factory retains or hands on, has any effect on any server. A method given a value it rejects
-// records the error, and Build returns the first one.
+// A Binding is safe for concurrent use while the factory runs, so goroutines the factory starts
+// may register through it. Build seals it under its lock right after the factory returns, and a
+// registration takes effect only if it is ordered before that return: the factory must wait for
+// every goroutine that registers before it returns. A registration that races the return may or
+// may not apply, and every later one, through a Binding the factory retains or hands on, is
+// dropped and affects no server. A method given a value it rejects records the error, and Build
+// returns the first one.
 type Binding struct {
 	mu        sync.Mutex
 	done      bool
