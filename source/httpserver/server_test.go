@@ -149,10 +149,12 @@ func decodeHandler() http.Handler {
 		if err := httpserver.DecodeJSON(r, &v); err != nil {
 			var re *httpserver.RequestError
 			if errors.As(err, &re) {
-				httpserver.Error(w, re.Status, re.Code, re.Message)
+				httpserver.Reject(w, r, &httpserver.Rejection{Status: re.Status, Code: httpserver.Code(re.Code), Message: re.Message})
 				return
 			}
-			httpserver.Error(w, http.StatusInternalServerError, "internal_error", err.Error())
+			httpserver.Reject(w, r, &httpserver.Rejection{
+				Status: http.StatusInternalServerError, Code: httpserver.CodeInternal, Message: "internal server error", Err: err,
+			})
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

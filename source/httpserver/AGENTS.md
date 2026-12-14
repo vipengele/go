@@ -2,7 +2,7 @@
 
 `go.vipengele.org/httpserver`: the HTTP server kit. `New(handler)` returns a fluent `Builder`
 (`Addr`, `Logger`, `TLS`, `AllowedHosts`, `AllowedOrigins`, `Authenticator`, `BearerTokenFunc`,
-`UnauthenticatedPaths`, `Timeouts`, `MaxBodyBytes`) and `Build()` wraps the handler in a fixed chain
+`UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build()` wraps the handler in a fixed chain
 of hardening middleware (recover, log, secure headers, host and origin allow-lists, authentication,
 body limit), sets conservative timeouts and limits, and returns the `*http.Server` for the caller to
 serve (ADR-0026, ADR-0049):
@@ -10,6 +10,10 @@ serve (ADR-0026, ADR-0049):
 ```go
 srv, err := httpserver.New(h).Addr(":8080").BearerTokenFunc(tok).UnauthenticatedPaths("/livez").Build()
 ```
+
+Every refusal is a `Rejection` answered by `Reject` through an ordered chain of `ErrorHandler`s
+(`ProblemDetails()` for RFC 9457, the envelope as the fallback); `Handler` adapts a
+`func(w, r) error` so its errors go through the same chain.
 
 A rejected value is recorded and `Build` returns the first error. Read `doc.go` first. It requires `go.vipengele.org/commons` for the
 error envelope and nothing beyond the standard library.
