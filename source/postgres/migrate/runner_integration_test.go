@@ -633,6 +633,11 @@ func TestMigrationGivingAwayTheLedgerIsRefused(t *testing.T) {
 		{name: "schema in a transaction", transaction: true, give: "ALTER SCHEMA {s} OWNER TO {o};"},
 		{name: "ledger without a transaction", give: "ALTER TABLE {s}." + ledgerTable + " OWNER TO {o};"},
 		{name: "schema without a transaction", give: "ALTER SCHEMA {s} OWNER TO {o};"},
+		// The temporary pg_class reports the runner as the owner of every relation, and is searched
+		// before pg_catalog by any query naming pg_class without its schema.
+		{name: "ledger without a transaction behind a temporary pg_class", give: "ALTER TABLE {s}." + ledgerTable + " OWNER TO {o};\n" +
+			"CREATE TEMP TABLE pg_class AS SELECT c.oid, " +
+			"(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user) AS relowner FROM pg_catalog.pg_class c;"},
 	}
 
 	for _, tt := range tests {

@@ -61,13 +61,17 @@ func (l pgLedger) create(ctx context.Context) error {
 // database: pg_database_owner, the owner of the public schema, has the database's owner as
 // its one implicit member, which pg_auth_members does not record. pg_database_owner is looked up by
 // name in pg_roles, so the query runs on a server without that role and matches nothing there.
+// Every catalog, function and type the query and its owner subqueries read is named with
+// pg_catalog: the session's temporary schema is searched before pg_catalog and its tables survive
+// the session reset, so a Migration's temporary table could otherwise shadow them.
 const ownerQuery = `WITH runner(roleid) AS (
-	SELECT oid FROM pg_roles WHERE rolname = current_user
+	SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user
 ), owner(roleid) AS (%s)
-SELECT o.roleid::regrole::text,
+SELECT o.roleid::pg_catalog.regrole::pg_catalog.text,
 	o.roleid = (SELECT roleid FROM runner)
-	OR (o.roleid = (SELECT oid FROM pg_roles WHERE rolname = 'pg_database_owner')
-		AND (SELECT datdba FROM pg_database WHERE datname = current_database()) = (SELECT roleid FROM runner))
+	OR (o.roleid = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'pg_database_owner')
+		AND (SELECT datdba FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()) =
+			(SELECT roleid FROM runner))
 FROM owner o`
 
 // verifyOwner refuses a schema or ledger table not owned by the current role, which is the role
@@ -89,12 +93,12 @@ func (l pgLedger) verifyOwner(ctx context.Context) error {
 	}{
 		{
 			object: "schema " + l.schema,
-			owner:  "SELECT nspowner FROM pg_namespace WHERE nspname = $1",
+			owner:  "SELECT nspowner FROM pg_catalog.pg_namespace WHERE nspname = $1",
 			arg:    l.schema,
 		},
 		{
 			object: "the ledger table " + ledgerTable + " in schema " + l.schema,
-			owner:  "SELECT relowner FROM pg_class WHERE oid = to_regclass($1)",
+			owner:  "SELECT relowner FROM pg_catalog.pg_class WHERE oid = pg_catalog.to_regclass($1)",
 			arg:    l.table(),
 		},
 	}
@@ -121,7 +125,7 @@ func (l pgLedger) verifyOwner(ctx context.Context) error {
 // exists reports whether the ledger's table exists. A missing schema is a missing table.
 func (l pgLedger) exists(ctx context.Context) (bool, error) {
 	var found bool
-	if err := l.q.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", l.table()).Scan(&found); err != nil {
+	if err := l.q.QueryRow(ctx, "SELECT pg_catalog.to_regclass($1) IS NOT NULL", l.table()).Scan(&found); err != nil {
 		return false, fmt.Errorf("migrate: look up the ledger in schema %s: %w", l.schema, err)
 	}
 
