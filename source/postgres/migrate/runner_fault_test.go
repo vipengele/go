@@ -88,8 +88,8 @@ func TestMigrateStopsOnTheFailingStatement(t *testing.T) {
 		{sql: "pg_try_advisory_lock", want: "take the migration lock"},
 		{sql: "CREATE SCHEMA", want: "create schema"},
 		{sql: "CREATE TABLE IF NOT EXISTS", want: "create the ledger"},
-		{sql: "pg_namespace", want: "look up the owner of schema"},
-		{sql: "pg_trigger", want: "look up the triggers on the ledger"},
+		{sql: "pg_namespace", want: "look up the ledger table"},
+		{sql: "LOCK TABLE", want: "lock the ledger table"},
 		{sql: "SELECT version, name", want: "read the ledger"},
 	}
 

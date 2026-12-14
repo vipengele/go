@@ -75,9 +75,12 @@
 // the triggers that every ledger entry fires as the migrating role. A ledger owned by a group role
 // is used by connecting as that role, set with the startup option role in the Direct URL. The
 // public schema, owned by pg_database_owner, is accepted when the role connects as the database's
-// owner. Each ledger entry is written as the role the session opened with, and the owner is
-// checked again before it, so a Migration that gives the ledger or its schema to another role is
-// refused: it fails, and a Migration in a transaction rolls back with it, while a no-transaction
-// one has already run and stays unrecorded. Once the ledger exists, Status refuses it, or
-// its schema, when another role owns it, before it reads the ledger; it creates nothing.
+// owner. The ledger is an ordinary table, not a partitioned one, carrying no trigger but the
+// internal ones of its constraints, or Migrate refuses it. Each ledger entry is written as the role
+// the session opened with, in a transaction that locks the ledger against new triggers, and the
+// owner and the triggers are checked again before it, so a Migration that gives the ledger or its
+// schema to another role is refused: it fails, and a Migration in a transaction rolls back with
+// it, while a no-transaction one has already run and stays unrecorded. Once the ledger exists,
+// Status refuses it, or its schema, when another role owns it, before it reads the ledger; it
+// creates nothing.
 package migrate

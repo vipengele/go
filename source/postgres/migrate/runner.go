@@ -436,14 +436,18 @@ func execDiscard(ctx context.Context, pc *pgconn.PgConn, sql string) error {
 }
 
 // apply runs m on conn and records it in the ledger: in one transaction, or, for a no-transaction
-// Migration, the record after the Migration succeeds. The session is reset between m and its
-// record, so the ledger entry is written as the role the session opened with, whatever role m
-// left; a SET SESSION AUTHORIZATION or SET ROLE in m does not decide who inserts into the ledger.
-// m runs with the search_path the connection opened with, restored by RESET search_path, and the
-// reset after it pins the search_path again for the record. That reset leaves m's temporary
-// objects, which may still be in use until m's transaction ends, to the reset before the next
-// Migration. A transaction that fails rolls both back, leaving the search_path pinned as it was
-// before the transaction began.
+// Migration, in a transaction of its own after the Migration succeeds. The session is reset between
+// m and its record, so the ledger entry is written as the role the session opened with, whatever
+// role m left; a SET SESSION AUTHORIZATION or SET ROLE in m does not decide who inserts into the
+// ledger. m runs with the search_path the connection opened with, restored by RESET search_path,
+// and the reset after it pins the search_path again for the record. That reset leaves m's
+// temporary objects, which may still be in use until m's transaction ends, to the reset before the
+// next Migration. A transaction that fails rolls both back, leaving the search_path pinned as it
+// was before the transaction began.
+//
+// Both transactions are READ COMMITTED, whatever default_transaction_isolation says, so the checks
+// of record, which follow its lock on the ledger, read every trigger committed before the lock was
+// granted: a snapshot an earlier statement of the transaction took would not show it.
 func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 	if m.NoTransaction {
 		if _, err := conn.Exec(ctx, "RESET search_path"); err != nil {
@@ -458,10 +462,12 @@ func (r *Runner) apply(ctx context.Context, conn *pgx.Conn, m Migration) error {
 			return err
 		}
 
-		return pgLedger{q: conn, schema: r.schema}.record(ctx, m)
+		return postgres.InTx(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
+			return pgLedger{q: tx, schema: r.schema}.record(ctx, m)
+		})
 	}
 
-	return postgres.InTx(ctx, conn, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+	return postgres.InTx(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "RESET search_path"); err != nil {
 			return err
 		}

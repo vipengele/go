@@ -60,80 +60,75 @@ func (l pgLedger) create(ctx context.Context) error {
 	return l.verifyOwner(ctx)
 }
 
-// ownerQuery reports the role owning the object its owner subquery names, as text, and whether that
-// owner is the current role itself, or pg_database_owner while the current role owns the current
-// database: pg_database_owner, the owner of the public schema, has the database's owner as
-// its one implicit member, which pg_auth_members does not record. pg_database_owner is looked up by
-// name in pg_roles, so the query runs on a server without that role and matches nothing there.
-// It runs with the search_path pinned to pg_catalog, pg_temp, so its operators resolve in
-// pg_catalog, and every catalog, function and type it reads is also named with pg_catalog, so no
-// temporary table can shadow a catalog it reads, whatever the search_path.
-const ownerQuery = `WITH runner(roleid) AS (
+// ledgerQuery reads, in one row, the owner of the ledger's schema and of its table, each as text
+// and whether the runner accepts it, whether the table is an ordinary table that is not a
+// partition, and whether it carries a trigger other than the internal ones of its constraints. It
+// takes the schema's name and the table's, and returns no row when either is missing. The runner
+// accepts an owner that is the current role itself, or pg_database_owner while the current role
+// owns the current database: pg_database_owner, the owner of the public schema, has the database's
+// owner as its one implicit member, which pg_auth_members does not record. pg_database_owner is
+// looked up by name in pg_roles, so the query runs on a server without that role and matches
+// nothing there. It runs with the search_path pinned to pg_catalog, pg_temp, so its operators
+// resolve in pg_catalog, and every catalog, function and type it reads is also named with
+// pg_catalog, so no temporary table can shadow a catalog it reads, whatever the search_path.
+const ledgerQuery = `WITH runner(roleid) AS (
 	SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user
-), owner(roleid) AS (%s)
-SELECT o.roleid::pg_catalog.regrole::pg_catalog.text,
-	o.roleid = (SELECT roleid FROM runner)
-	OR (o.roleid = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'pg_database_owner')
+), accepted(roleid) AS (
+	SELECT roleid FROM runner
+	UNION ALL
+	SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'pg_database_owner'
 		AND (SELECT datdba FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()) =
-			(SELECT roleid FROM runner))
-FROM owner o`
+			(SELECT roleid FROM runner)
+)
+SELECT n.nspowner::pg_catalog.regrole::pg_catalog.text,
+	n.nspowner IN (SELECT roleid FROM accepted),
+	c.relowner::pg_catalog.regrole::pg_catalog.text,
+	c.relowner IN (SELECT roleid FROM accepted),
+	c.relkind = 'r' AND NOT c.relispartition,
+	EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal)
+FROM pg_catalog.pg_namespace n
+JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = $2
+WHERE n.nspname = $1`
 
 // verifyOwner refuses a schema or ledger table not owned by the current role, which is the role
 // the session opened with, both when the run starts and, once the session is reset, when a
-// Migration is recorded. IF NOT EXISTS accepts objects created
-// ahead of time by anyone, and their owner can rewrite the ledger's rows and plant a trigger, rule
-// or default on it that every ledger INSERT runs as the role doing the INSERT. Membership of the
-// owner is not enough: every other member of a shared owner role can SET ROLE to it and plant the
-// same trigger, and a role that merely holds more privileges than the owner, a superuser included,
-// is refused the same way. A ledger meant to belong to a group role is used by connecting as that
-// role, set through the startup option role. The one owner accepted besides the current role is
-// pg_database_owner when the current role owns the database, since that role has no member but the
-// database's owner. A ledger carrying any trigger but the internal ones of its constraints is
-// refused as well: the owner can grant TRIGGER on it to another role, whose trigger every ledger
-// INSERT would run as the role doing the INSERT, and the ledger needs none of its own.
+// Migration is recorded. IF NOT EXISTS accepts objects created ahead of time by anyone, and their
+// owner can rewrite the ledger's rows and plant a trigger, rule or default on it that every ledger
+// INSERT runs as the role doing the INSERT. Membership of the owner is not enough: every other
+// member of a shared owner role can SET ROLE to it and plant the same trigger, and a role that
+// merely holds more privileges than the owner, a superuser included, is refused the same way. A
+// ledger meant to belong to a group role is used by connecting as that role, set through the
+// startup option role. The one owner accepted besides the current role is pg_database_owner when
+// the current role owns the database, since that role has no member but the database's owner.
+//
+// It also refuses a ledger that is not an ordinary table, such as a partitioned table, whose
+// INSERT fires the triggers of the partition it routes the row to, and a ledger carrying any
+// trigger but the internal ones of its constraints: the owner can grant TRIGGER on it to another
+// role, whose trigger every ledger INSERT would run as the role doing the INSERT, and the ledger
+// needs none of its own. Every check reads one catalog row, in one round trip.
 func (l pgLedger) verifyOwner(ctx context.Context) error {
-	checks := []struct {
-		object string
-		owner  string
-		arg    string
-	}{
-		{
-			object: "schema " + l.schema,
-			owner:  "SELECT nspowner FROM pg_catalog.pg_namespace WHERE nspname = $1",
-			arg:    l.schema,
-		},
-		{
-			object: "the ledger table " + ledgerTable + " in schema " + l.schema,
-			owner:  "SELECT relowner FROM pg_catalog.pg_class WHERE oid = pg_catalog.to_regclass($1)::pg_catalog.oid",
-			arg:    l.table(),
-		},
-	}
+	var (
+		schemaOwner, tableOwner string
+		schemaOwned, tableOwned bool
+		ordinary, triggered     bool
+	)
 
-	for _, c := range checks {
-		var (
-			owner string
-			owned bool
-		)
-
-		if err := l.q.QueryRow(ctx, fmt.Sprintf(ownerQuery, c.owner), c.arg).Scan(&owner, &owned); err != nil {
-			return fmt.Errorf("migrate: look up the owner of %s: %w", c.object, err)
-		}
-
-		if !owned {
-			return fmt.Errorf("migrate: the owner of %s is role %s, which is not the current role",
-				c.object, owner)
-		}
-	}
-
-	var triggered bool
-
-	err := l.q.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger "+
-		"WHERE tgrelid = pg_catalog.to_regclass($1)::pg_catalog.oid AND NOT tgisinternal)", l.table()).Scan(&triggered)
+	err := l.q.QueryRow(ctx, ledgerQuery, l.schema, ledgerTable).
+		Scan(&schemaOwner, &schemaOwned, &tableOwner, &tableOwned, &ordinary, &triggered)
 	if err != nil {
-		return fmt.Errorf("migrate: look up the triggers on the ledger table %s in schema %s: %w", ledgerTable, l.schema, err)
+		return fmt.Errorf("migrate: look up the ledger table %s in schema %s: %w", ledgerTable, l.schema, err)
 	}
 
-	if triggered {
+	switch {
+	case !schemaOwned:
+		return fmt.Errorf("migrate: the owner of schema %s is role %s, which is not the current role",
+			l.schema, schemaOwner)
+	case !tableOwned:
+		return fmt.Errorf("migrate: the owner of the ledger table %s in schema %s is role %s, which is not the current role",
+			ledgerTable, l.schema, tableOwner)
+	case !ordinary:
+		return fmt.Errorf("migrate: the ledger table %s in schema %s is not an ordinary table", ledgerTable, l.schema)
+	case triggered:
 		return fmt.Errorf("migrate: the ledger table %s in schema %s has a trigger", ledgerTable, l.schema)
 	}
 
@@ -170,9 +165,19 @@ func (l pgLedger) applied(ctx context.Context) ([]Record, error) {
 }
 
 // record enters m in the ledger, as the current role, which the caller has reset to the role the
-// session opened with. It checks the ledger's owner again first, on the same querier, since m may
-// have given the ledger or its schema to another role, whose trigger the INSERT would then fire.
+// session opened with. q is a transaction at READ COMMITTED. It first locks the ledger table in
+// SHARE ROW EXCLUSIVE mode, which conflicts with the locks CREATE TRIGGER, ALTER TABLE ENABLE
+// TRIGGER and ALTER TABLE OWNER take, so none of them commits between the checks and the INSERT,
+// and at READ COMMITTED the checks that follow read every one committed before the lock was
+// granted. The lock is held until the transaction ends. It then checks the ledger again, since m
+// may have given the ledger or its schema to another role, and another role may have planted a
+// trigger, either of which the INSERT would fire. ONLY locks the table alone: a partitioned ledger
+// is refused by the check, so its partitions need no lock.
 func (l pgLedger) record(ctx context.Context, m Migration) error {
+	if _, err := l.q.Exec(ctx, "LOCK TABLE ONLY "+l.table()+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+		return fmt.Errorf("migrate: lock the ledger table %s in schema %s: %w", ledgerTable, l.schema, err)
+	}
+
 	if err := l.verifyOwner(ctx); err != nil {
 		return err
 	}
