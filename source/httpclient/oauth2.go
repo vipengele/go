@@ -114,8 +114,11 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // bound origin with an OAuth2 bearer token obtained from source.
 //
 // The bound origin is the scheme, host and port the token may be sent to: the one
-// WithOAuth2BoundOrigin names, else that of the base URL (BaseURL) of the Client sending the first
-// request through the Filter, which then stays bound for the Filter's lifetime. A Filter serves
+// WithOAuth2BoundOrigin names, else that of the base URL (WithBaseURL) of the Client sending the
+// first request through the Filter, which then stays bound for the Filter's lifetime. That base URL
+// is read from the request's own context, so neither another Client sending on shared Attributes
+// nor an Attr override of BaseURL steers it; a caller that needs another origin sets it with
+// WithOAuth2BoundOrigin. A Filter serves
 // one origin: a Client on another base URL sharing it sends its requests with no token. A request
 // that reaches the Filter with no origin bound and no base URL fails with a *ConfigError, so a
 // token is never bound to a host the caller did not choose. A request goes to the bound origin
@@ -288,8 +291,10 @@ func (a *oauth2Auth) replay(next Transport, req *http.Request, resp *http.Respon
 	return next.RoundTrip(again)
 }
 
-// boundOrigin returns the bound origin, binding the base URL of req when none is bound yet, and a
-// *ConfigError when none is bound and req carries no base URL.
+// boundOrigin returns the bound origin, binding the base URL of the Client sending req when none is
+// bound yet, and a *ConfigError when none is bound and that Client has no base URL. The base URL is
+// read from req's own context, never from its Attributes, which another Client sending on the same
+// context or an Attr function can overwrite.
 func (a *oauth2Auth) boundOrigin(req *http.Request) (*url.URL, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -298,8 +303,8 @@ func (a *oauth2Auth) boundOrigin(req *http.Request) (*url.URL, error) {
 		return a.origin, nil
 	}
 
-	base, ok := BaseURL(AttributesFrom(req.Context()))
-	if !ok || base == nil {
+	base, _ := req.Context().Value(requestBaseURLKey{}).(*url.URL)
+	if base == nil {
 		return nil, &ConfigError{Field: "BoundOrigin", Reason: "is not set and the request carries no base URL"}
 	}
 

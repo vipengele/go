@@ -664,6 +664,137 @@ func TestOAuth2DoesNotBindToTheBaseURLOfAnotherClientOnASharedContext(t *testing
 	}
 }
 
+func TestOAuth2DoesNotBindToTheBaseURLOfAClientSendingInsideTheChain(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+
+	f, err := OAuth2(src, WithOAuth2Clock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	otherWire := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+
+	withBase, err := New(WithBaseURL(authOrigin), WithEngine(otherWire))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nested := NewFilter("nested", OrderAuth-1, func(next Transport) Transport {
+		return TransportFunc(func(req *http.Request) (*http.Response, error) {
+			if err := withBase.Get("/a").Do(req.Context()); err != nil {
+				return nil, err
+			}
+
+			return next.RoundTrip(req)
+		})
+	})
+
+	wire := httpclienttest.New(t)
+
+	withoutBase, err := New(WithEngine(wire), WithFilter(nested), WithFilter(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = withoutBase.Get(authOrigin + "/b").Do(context.Background())
+
+	var cfgErr *ConfigError
+	if !errors.As(err, &cfgErr) || cfgErr.Field != "BoundOrigin" {
+		t.Fatalf("Do = %v, want a *ConfigError for BoundOrigin", err)
+	}
+
+	if src.count() != 0 {
+		t.Fatalf("token calls = %d, want 0", src.count())
+	}
+
+	assertSent(t, otherWire, "")
+	assertSent(t, wire)
+}
+
+func TestOAuth2DoesNotBindToTheBaseURLOfAClientSendingConcurrentlyOnASharedContext(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+
+	f, err := OAuth2(src, WithOAuth2Clock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var bearers atomic.Int32
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("Authorization") != "" {
+			bearers.Add(1)
+		}
+
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+
+	withBase, err := New(WithBaseURL(authOrigin), WithEngine(engine))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	withoutBase, err := New(WithEngine(engine), WithFilter(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := WithAttributes(context.Background())
+
+	const rounds = 200
+
+	var (
+		wg      sync.WaitGroup
+		unbound atomic.Int32
+	)
+
+	errs := make(chan error, rounds)
+
+	for i := range rounds {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			if i%2 == 0 {
+				if err := withBase.Get("/a").Do(ctx); err != nil {
+					errs <- err
+				}
+
+				return
+			}
+
+			var cfgErr *ConfigError
+			if err := withoutBase.Get(authOrigin + "/b").Do(ctx); errors.As(err, &cfgErr) && cfgErr.Field == "BoundOrigin" {
+				unbound.Add(1)
+			} else {
+				errs <- fmt.Errorf("Do without a base URL = %w, want a *ConfigError for BoundOrigin", err)
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Fatal(err)
+	}
+
+	if got := unbound.Load(); got != rounds/2 {
+		t.Fatalf("BoundOrigin errors = %d, want %d", got, rounds/2)
+	}
+
+	if src.count() != 0 || bearers.Load() != 0 {
+		t.Fatalf("token calls = %d, requests with a token = %d, want 0 and 0", src.count(), bearers.Load())
+	}
+}
+
 func TestOAuth2ReplacesTheAuthorizationHeaderOnAClone(t *testing.T) {
 	t.Parallel()
 
