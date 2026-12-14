@@ -98,9 +98,14 @@ func New(cfg postgres.Config, files fs.FS, opts ...Option) (*Runner, error) {
 //
 // It holds a session advisory lock for the whole run, so runs against the same schema started
 // together apply one after the other and the later ones find nothing pending. It waits for the
-// lock as long as ctx allows, logging at info level that it waits. It then creates the schema and
-// the ledger when they are missing, and refuses with a *DriftError, applying nothing, when the
-// ledger and the files disagree.
+// lock as long as ctx allows, logging at info level that it waits, so a caller bounds the wait with
+// a deadline on ctx. It then creates the schema and the ledger when they are missing, and refuses
+// with a *DriftError, applying nothing, when the ledger and the files disagree.
+//
+// The lock's key derives from the schema name alone, so any session allowed to call
+// pg_advisory_lock in the database, by default every role that can connect, can take it and stall
+// the run. A shared database can REVOKE EXECUTE on pg_advisory_lock(bigint) and
+// pg_try_advisory_lock(bigint) FROM PUBLIC and grant it to the roles that migrate.
 //
 // Each Migration runs in one transaction with its ledger entry, or, marked no-transaction, outside
 // one and is recorded after it succeeds. Each starts with the session settings the connection

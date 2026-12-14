@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"testing/fstest"
+	"time"
 
 	"go.vipengele.org/postgres"
 	"go.vipengele.org/postgres/migrate"
@@ -58,7 +59,11 @@ func ExampleNew_pooledOnly() {
 func ExampleRunner_Migrate() {
 	var runner *migrate.Runner // from migrate.New
 
-	applied, err := runner.Migrate(context.Background())
+	// The deadline bounds the wait for the migration lock as well as the run.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	applied, err := runner.Migrate(ctx)
 
 	var drift *migrate.DriftError
 	var failed *migrate.MigrationError
