@@ -5,11 +5,11 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -298,52 +298,88 @@ func TestRoleString(t *testing.T) {
 }
 
 // TestConnectTimeoutReplacesTheDial checks that a role's connect timeout replaces the dial
-// function the URL's connect_timeout installs, built for that timeout, and that no timeout
-// leaves the URL's dial function in place.
+// function the URL's connect_timeout installs with the DialContext of the dialer connectDialer
+// builds for that timeout, and that no timeout leaves the URL's dial function in place. It dials a
+// loopback listener and reads the deadline the dial runs under, so a dialer built for any other
+// timeout, or one the URL's connect_timeout caps, fails it.
 func TestConnectTimeoutReplacesTheDial(t *testing.T) {
 	t.Parallel()
 
-	errSentinel := errors.New("sentinel dial")
-
-	var built []time.Duration
-
-	build := func(d time.Duration) pgconn.DialFunc {
-		built = append(built, d)
-
-		return func(context.Context, string, string) (net.Conn, error) { return nil, errSentinel }
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen = %v", err)
 	}
 
-	parse := func() *pgx.ConnConfig {
-		cc, err := pgx.ParseConfig(directURL + "&connect_timeout=1")
-		if err != nil {
-			t.Fatalf("ParseConfig = %v", err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	addr := ln.Addr().String()
+	url := "postgres://app:directsecret@" + addr + "/app?sslmode=disable&connect_timeout=1"
+
+	// dial runs the DialFunc of role's connection configuration against the listener, through a
+	// connectDialer whose control hook records the deadline the dial runs under. It returns the
+	// timeouts the dialers were built for and the recorded deadlines.
+	dial := func(cfg Config) ([]time.Duration, []time.Time, time.Time) {
+		var (
+			built     []time.Duration
+			deadlines []time.Time
+		)
+
+		wrap := func(d time.Duration) *net.Dialer {
+			built = append(built, d)
+
+			dialer := connectDialer(d)
+			dialer.ControlContext = func(ctx context.Context, _, _ string, _ syscall.RawConn) error {
+				deadline, ok := ctx.Deadline()
+				if !ok {
+					t.Errorf("dial context has no deadline")
+				}
+
+				deadlines = append(deadlines, deadline)
+
+				return nil
+			}
+
+			return dialer
 		}
 
-		return cc
+		pc, err := cfg.poolConfigWith(Direct, wrap)
+		if err != nil {
+			t.Fatalf("poolConfigWith error = %v", err)
+		}
+
+		if pc.ConnConfig.DialFunc == nil {
+			t.Fatalf("DialFunc is nil")
+		}
+
+		start := time.Now()
+
+		conn, err := pc.ConnConfig.DialFunc(context.Background(), "tcp", addr)
+		if err != nil {
+			t.Fatalf("DialFunc error = %v", err)
+		}
+
+		_ = conn.Close()
+
+		return built, deadlines, start
 	}
 
-	cc := parse()
-	PoolConfig{ConnectTimeout: 30 * time.Second}.applyConn(Direct, cc, build)
+	built, deadlines, start := dial(Config{Direct: url, DirectPool: PoolConfig{ConnectTimeout: 30 * time.Second}})
 
 	if len(built) != 1 || built[0] != 30*time.Second {
-		t.Fatalf("dial functions built for %v, want [30s]", built)
+		t.Fatalf("dialers built for %v, want [30s]", built)
 	}
 
-	if _, err := cc.DialFunc(context.Background(), "tcp", "db.example:5432"); !errors.Is(err, errSentinel) {
-		t.Fatalf("DialFunc error = %v, want the built dial function", err)
+	if len(deadlines) != 1 {
+		t.Fatalf("the built dialer ran %d times, want once", len(deadlines))
 	}
 
-	built = nil
-	errURL := errors.New("url dial")
-	cc = parse()
-	cc.DialFunc = func(context.Context, string, string) (net.Conn, error) { return nil, errURL }
-	PoolConfig{}.applyConn(Direct, cc, build)
-
-	if len(built) != 0 {
-		t.Fatalf("dial functions built for %v without a connect timeout", built)
+	if got := deadlines[0].Sub(start); got <= 20*time.Second {
+		t.Fatalf("dial deadline is %v after the start, want the 30s connect timeout", got)
 	}
 
-	if _, err := cc.DialFunc(context.Background(), "tcp", "db.example:5432"); !errors.Is(err, errURL) {
-		t.Fatalf("DialFunc error = %v, want the URL's dial function kept", err)
+	built, deadlines, _ = dial(Config{Direct: url})
+
+	if len(built) != 0 || len(deadlines) != 0 {
+		t.Fatalf("dialers built for %v and run %d times without a connect timeout, want none", built, len(deadlines))
 	}
 }

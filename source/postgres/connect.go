@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -40,6 +42,11 @@ func Connect(ctx context.Context, cfg Config, role Role) (*pgxpool.Pool, error) 
 // role's PoolConfig replacing the URL's pool_ parameters. The URL's pool_min_idle_conns is
 // replaced by 0, so MinConns alone sets the floor.
 func (c Config) poolConfig(role Role) (*pgxpool.Config, error) {
+	return c.poolConfigWith(role, connectDialer)
+}
+
+// poolConfigWith is poolConfig with newDialer building the dialer of a role's ConnectTimeout.
+func (c Config) poolConfigWith(role Role, newDialer func(time.Duration) *net.Dialer) (*pgxpool.Config, error) {
 	field, url, err := c.endpoint(role)
 	if err != nil {
 		return nil, err
@@ -55,7 +62,7 @@ func (c Config) poolConfig(role Role) (*pgxpool.Config, error) {
 		return nil, unparsable(role, field)
 	}
 
-	p.applyConn(role, pc.ConnConfig, connectDialFunc)
+	p.applyConn(role, pc.ConnConfig, newDialer)
 
 	if p.MaxConns > 0 {
 		pc.MaxConns = p.MaxConns

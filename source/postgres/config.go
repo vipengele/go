@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // defaultMaxConnIdleTime is how long a connection stays idle in a pool before it is closed, so an
@@ -219,19 +218,19 @@ func (p PoolConfig) validate(role Role) error {
 	return nil
 }
 
-// connectDialFunc returns a dial function whose TCP dial is bounded by timeout alone.
-func connectDialFunc(timeout time.Duration) pgconn.DialFunc {
-	return (&net.Dialer{Timeout: timeout}).DialContext
+// connectDialer returns a dialer whose TCP dial is bounded by timeout alone.
+func connectDialer(timeout time.Duration) *net.Dialer {
+	return &net.Dialer{Timeout: timeout}
 }
 
 // applyConn sets the role's ConnectTimeout and QueryExecMode on cc. A connect timeout also
-// replaces cc.DialFunc with the one dialFunc builds for it, since pgx bounds the TCP dial by a
-// connect_timeout in the URL and the environment, which would otherwise cap an override larger
-// than it.
-func (p PoolConfig) applyConn(role Role, cc *pgx.ConnConfig, dialFunc func(time.Duration) pgconn.DialFunc) {
+// replaces cc.DialFunc with the DialContext of the dialer newDialer builds for it, since pgx
+// bounds the TCP dial by a connect_timeout in the URL and the environment, which would otherwise
+// cap an override larger than it.
+func (p PoolConfig) applyConn(role Role, cc *pgx.ConnConfig, newDialer func(time.Duration) *net.Dialer) {
 	if p.ConnectTimeout > 0 {
 		cc.ConnectTimeout = p.ConnectTimeout
-		cc.DialFunc = dialFunc(p.ConnectTimeout)
+		cc.DialFunc = newDialer(p.ConnectTimeout).DialContext
 	}
 
 	switch {
