@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"time"
+	"unicode/utf8"
 )
 
 // Service defaults for the zero fields of a TaskSpec.
@@ -238,7 +239,8 @@ func (j Job) CompleteTask(index, attempt int, result json.RawMessage, now time.T
 	return Transition{Job: n, TaskIndex: index}, nil
 }
 
-// RetryTask records the failure of the open Attempt with errMsg. While the Attempt's number is
+// RetryTask records the failure of the open Attempt with errMsg, stored truncated to
+// MaxErrorBytes. While the Attempt's number is
 // below the spec's MaxAttempts, the Attempt ends retried and the Task becomes pending, due at now
 // plus retryAfter when it is positive and plus the spec's Backoff delay otherwise. With the
 // attempts used up it is FailTask.
@@ -259,7 +261,8 @@ func (j Job) RetryTask(index int, spec TaskSpec, attempt int, retryAfter time.Du
 	return Transition{Job: n, TaskIndex: index}, nil
 }
 
-// FailTask records the permanent failure of the open Attempt with errMsg: the Attempt ends
+// FailTask records the permanent failure of the open Attempt with errMsg, stored truncated to
+// MaxErrorBytes: the Attempt ends
 // failed, and the Task and the Job fail at now.
 func (j Job) FailTask(index, attempt int, errMsg string, now time.Time) (Transition, error) {
 	if err := j.checkOpen(index, attempt, now); err != nil {
@@ -340,7 +343,20 @@ func (j *Job) end(index int, outcome AttemptOutcome, errMsg string, now time.Tim
 	a := j.openAttempt(index)
 	a.Ended = now
 	a.Outcome = outcome
-	a.Error = errMsg
+	a.Error = truncateError(errMsg)
+}
+
+// truncateError cuts msg to at most MaxErrorBytes, backing up to the start of a rune so the
+// result does not end in a partial one.
+func truncateError(msg string) string {
+	if len(msg) <= MaxErrorBytes {
+		return msg
+	}
+	cut := MaxErrorBytes
+	for cut > 0 && !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut]
 }
 
 // retry makes the Task at index pending again at due. It writes in place, on a clone only.

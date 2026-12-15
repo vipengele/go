@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,9 @@ import (
 func validSpec() JobSpec {
 	return JobSpec{Name: "nightly", Tags: []string{"env:prod"}, Tasks: []TaskSpec{{Namespace: "billing", Kind: "invoice.send"}}}
 }
+
+// bigPayload returns a JSON string of n bytes, quotes included.
+func bigPayload(n int) []byte { return []byte(`"` + strings.Repeat("x", n-2) + `"`) }
 
 func TestJobSpecValidate(t *testing.T) {
 	tests := []struct {
@@ -26,6 +30,12 @@ func TestJobSpecValidate(t *testing.T) {
 		{"tag value too long", func(s *JobSpec) { s.Tags = []string{"k:" + strings.Repeat("v", 201)} }, false},
 		{"key too long", func(s *JobSpec) { s.Key = strings.Repeat("k", 201) }, false},
 		{"name too long", func(s *JobSpec) { s.Name = strings.Repeat("n", 201) }, false},
+		{"max tags", func(s *JobSpec) { s.Tags = slices.Repeat([]string{"k:v"}, MaxTags) }, true},
+		{"too many tags", func(s *JobSpec) { s.Tags = slices.Repeat([]string{"k:v"}, MaxTags+1) }, false},
+		{"max tasks", func(s *JobSpec) { s.Tasks = slices.Repeat(s.Tasks, MaxTasks) }, true},
+		{"too many tasks", func(s *JobSpec) { s.Tasks = slices.Repeat(s.Tasks, MaxTasks+1) }, false},
+		{"max payload", func(s *JobSpec) { s.Tasks[0].Payload = bigPayload(DefaultMaxPayloadBytes) }, true},
+		{"payload too large", func(s *JobSpec) { s.Tasks[0].Payload = bigPayload(DefaultMaxPayloadBytes + 1) }, false},
 		{"no tasks", func(s *JobSpec) { s.Tasks = nil }, false},
 		{"bad namespace", func(s *JobSpec) { s.Tasks[0].Namespace = "a b" }, false},
 		{"empty kind", func(s *JobSpec) { s.Tasks[0].Kind = "" }, false},

@@ -17,6 +17,19 @@ const (
 	maxIdentBytes    = 100
 )
 
+// Limits on the size of a stored spec and of a recorded failure.
+const (
+	// MaxTags is the most Tags a JobSpec carries.
+	MaxTags = 50
+	// MaxTasks is the most Tasks a JobSpec carries.
+	MaxTasks = 100
+	// DefaultMaxPayloadBytes is the largest TaskSpec Payload the service accepts.
+	DefaultMaxPayloadBytes = 256 << 10
+	// MaxErrorBytes is the longest Attempt Error the service stores; a longer message is
+	// truncated on a UTF-8 boundary.
+	MaxErrorBytes = 4 << 10
+)
+
 // JobSpec is the immutable, anonymous definition of a Job.
 type JobSpec struct {
 	ID string
@@ -73,6 +86,9 @@ func (s JobSpec) Validate() error {
 	if len(s.Key) > maxKeyBytes {
 		return invalidf("key exceeds %d bytes", maxKeyBytes)
 	}
+	if len(s.Tags) > MaxTags {
+		return invalidf("tags exceed %d", MaxTags)
+	}
 	for _, tag := range s.Tags {
 		k, v, ok := strings.Cut(tag, ":")
 		switch {
@@ -86,6 +102,9 @@ func (s JobSpec) Validate() error {
 	}
 	if len(s.Tasks) == 0 {
 		return invalidf("a job needs at least one task")
+	}
+	if len(s.Tasks) > MaxTasks {
+		return invalidf("tasks exceed %d", MaxTasks)
 	}
 	for i, t := range s.Tasks {
 		if err := t.Validate(); err != nil {
@@ -105,6 +124,9 @@ func (t TaskSpec) Validate() error {
 	}
 	if !validIdent(t.Kind) {
 		return invalidf("kind %q does not match [A-Za-z0-9._-]{1,%d}", t.Kind, maxIdentBytes)
+	}
+	if len(t.Payload) > DefaultMaxPayloadBytes {
+		return invalidf("payload of %d bytes exceeds %d", len(t.Payload), DefaultMaxPayloadBytes)
 	}
 	if len(t.Payload) > 0 && !json.Valid(t.Payload) {
 		return invalidf("payload is not valid JSON")

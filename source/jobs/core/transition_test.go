@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func t0() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC) }
@@ -566,5 +567,23 @@ func TestReportedBytesAreCopied(t *testing.T) {
 	result[1], payload[1] = 'X', 'X'
 	if string(tr.Task().Result) != `"ok"` || string(hb.Attempt().Heartbeat.Payload) != `"hb"` {
 		t.Errorf("Result %s, Heartbeat %s", tr.Task().Result, hb.Attempt().Heartbeat.Payload)
+	}
+}
+
+func TestErrorIsTruncatedOnARuneBoundary(t *testing.T) {
+	// "é" is two bytes, so an odd MaxErrorBytes cut lands inside a rune.
+	long := strings.Repeat("é", MaxErrorBytes)
+	want := strings.Repeat("é", MaxErrorBytes/2)
+	now := t0().Add(time.Second)
+	if got := mustTr(t)(claimed(t, 1).FailTask(0, 1, long, now)).Attempt().Error; got != want {
+		t.Errorf("FailTask error has %d bytes, want %d", len(got), len(want))
+	}
+	if got := mustTr(t)(claimed(t, 1).RetryTask(0, testSpec(), 1, 0, long, now)).Attempt().Error; got != want {
+		t.Errorf("RetryTask error has %d bytes, want %d", len(got), len(want))
+	}
+	odd := "x" + strings.Repeat("é", MaxErrorBytes)
+	got := mustTr(t)(claimed(t, 1).FailTask(0, 1, odd, now)).Attempt().Error
+	if !utf8.ValidString(got) || len(got) != MaxErrorBytes-1 {
+		t.Errorf("odd cut: %d bytes, valid %v", len(got), utf8.ValidString(got))
 	}
 }
