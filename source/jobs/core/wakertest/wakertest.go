@@ -294,12 +294,14 @@ func (w *Waker) settle(e *entry, ok bool) {
 }
 
 // backoff is the wait after the given number of failed deliveries: the initial backoff doubled
-// once per failure after the first, capped at the maximum.
+// once per failure after the first, capped at the maximum. It saturates at the maximum before a
+// doubling that would pass it, so a maximum past half the range of time.Duration never overflows
+// into a negative backoff.
 func (w *Waker) backoff(failures int) time.Duration {
 	b := w.initialBackoff
 	for range failures - 1 {
-		if b >= w.maxBackoff {
-			break
+		if b > w.maxBackoff/2 {
+			return w.maxBackoff
 		}
 		b *= 2
 	}

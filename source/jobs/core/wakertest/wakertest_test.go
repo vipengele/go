@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -170,27 +171,70 @@ func TestRedeliveryOn3xx(t *testing.T) {
 	}
 }
 
-// TestRedeliveryBackoffNearTheDurationRange checks that a cap past half the range of
-// time.Duration is not doubled into an overflow: the second failure waits the cap, not a
-// negative backoff that would redeliver at once.
+// TestRedeliveryBackoffNearTheDurationRange checks that a maximum past half the range of
+// time.Duration is not doubled into an overflow: the first failure waits the initial backoff and
+// the second waits exactly the maximum, with no delivery in between.
 func TestRedeliveryBackoffNearTheDurationRange(t *testing.T) {
-	const huge = time.Duration(1 << 62)
-	_, w, rec, srv := setup(t, wakertest.WithRedeliveryBackoff(huge, huge))
+	const initial = time.Duration(1<<62 + 1)
+	const maxBackoff = time.Duration(math.MaxInt64)
+	_, w, rec, srv := setup(t, wakertest.WithRedeliveryBackoff(initial, maxBackoff))
 	rec.setStatus(http.StatusInternalServerError)
-	rec.mu.Lock()
-	// Every delivery after the second succeeds, so a backoff that redelivers at once shows as a
-	// third delivery instead of an endless loop.
-	rec.onPost = func(string) {
-		if len(rec.got()) >= 2 {
-			rec.setStatus(http.StatusOK)
-		}
-	}
-	rec.mu.Unlock()
 	register(t, w, srv.URL, `{}`, start())
 
-	w.Advance(huge)
+	w.Advance(initial - 1)
+	if n := len(rec.got()); n != 1 {
+		t.Fatalf("deliveries = %d before the initial backoff elapsed, want 1", n)
+	}
+	w.Advance(1)
+	got := rec.got()
+	if len(got) != 2 || !got[1].at.Equal(start().Add(initial)) {
+		t.Fatalf("deliveries = %v, want a second at start+%s", got, initial)
+	}
+
+	w.Advance(maxBackoff - 1)
 	if n := len(rec.got()); n != 2 {
-		t.Fatalf("deliveries = %d, want 2: at start and after the capped backoff", n)
+		t.Fatalf("deliveries = %d inside the maximum backoff, want 2", n)
+	}
+	w.Advance(1)
+	got = rec.got()
+	if want := start().Add(initial).Add(maxBackoff); len(got) != 3 || !got[2].at.Equal(want) {
+		t.Fatalf("deliveries = %v, want a third at %s", got, want)
+	}
+}
+
+// TestRedeliveryBackoffBoundary checks the backoff where a doubling lands exactly on the maximum,
+// one nanosecond short of it, and where the initial backoff is already past half of it.
+func TestRedeliveryBackoffBoundary(t *testing.T) {
+	const s = time.Second
+	for _, tc := range []struct {
+		name         string
+		initial, max time.Duration
+		wantWaits    []time.Duration
+	}{
+		{"double lands on the maximum", s, 2 * s, []time.Duration{s, 2 * s, 2 * s}},
+		{"initial is exactly half the maximum rounded down", s, 2*s + 1, []time.Duration{s, 2 * s, 2*s + 1}},
+		{"initial is past half the maximum", s + 1, 2*s + 1, []time.Duration{s + 1, 2*s + 1, 2*s + 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, w, rec, srv := setup(t, wakertest.WithRedeliveryBackoff(tc.initial, tc.max))
+			rec.setStatus(http.StatusInternalServerError)
+			register(t, w, srv.URL, `{}`, start())
+
+			w.Advance(0)
+			at := start()
+			for i, wait := range tc.wantWaits {
+				w.Advance(wait - 1)
+				if n := len(rec.got()); n != i+1 {
+					t.Fatalf("deliveries = %d before backoff %d of %s elapsed, want %d", n, i, wait, i+1)
+				}
+				w.Advance(1)
+				at = at.Add(wait)
+				got := rec.got()
+				if len(got) != i+2 || !got[i+1].at.Equal(at) {
+					t.Fatalf("deliveries = %v, want delivery %d at %s", got, i+1, at)
+				}
+			}
+		})
 	}
 }
 
