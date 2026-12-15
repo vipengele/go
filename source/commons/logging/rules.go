@@ -324,8 +324,11 @@ func validCard(m string) bool {
 // The spans returned are the union of the valid windows: windows that overlap merge into one span,
 // so every digit of every valid window is redacted, and a window that passes by chance beside a
 // card number never leaves part of the card in clear. The spans do not overlap and are in order.
-// The digits outside them are whole groups, or the rest of a group of at most 19 digits, and hold
-// no valid window as a run of their own, so redacting the output again finds nothing more.
+//
+// The digits left in clear hold no valid window under the boundaries that exist after redaction,
+// where the edge of every span is the end of a group, so redacting the output again finds nothing
+// more. A span that ends inside a group leaves the rest of that group as a group of its own, whose
+// windows from the span's edge are tried by [closeSpans].
 func findCards(s string, start, end int) ([][2]int, int) {
 	start, end = digitRun(s, start, end)
 	var out [][2]int
@@ -364,7 +367,96 @@ func findCards(s string, start, end int) ([][2]int, int) {
 		}
 		gs = ge + 1
 	}
-	return out, end
+	return closeSpans(s, start, end, out), end
+}
+
+// closeSpans returns spans, the valid windows found in the run s[start:end], widened until the
+// digits between them hold no valid window once every span edge is a group boundary. A window the
+// run's own groups did not hold has an endpoint at a span edge that cuts a group, so only the
+// windows from each such edge are tried, and a valid one is adjacent to the span and joins it.
+// Every widening covers at least 13 digits no span held, so the work stays linear in the length of
+// the run. Spans that come to touch merge into one.
+func closeSpans(s string, start, end int, spans [][2]int) [][2]int {
+	var out [][2]int
+	for i := 0; i < len(spans); i++ {
+		cur := spans[i]
+		for changed := true; changed; {
+			changed = false
+			lo := start
+			if n := len(out); n > 0 {
+				lo = out[n-1][1]
+			}
+			if a := widenLeft(s, lo, cur[0]); a < cur[0] {
+				cur[0], changed = a, true
+				if n := len(out); n > 0 && a == out[n-1][1] {
+					cur[0], out = out[n-1][0], out[:n-1]
+				}
+			}
+			hi := end
+			if i+1 < len(spans) {
+				hi = spans[i+1][0]
+			}
+			if b := widenRight(s, cur[1], hi); b > cur[1] {
+				cur[1], changed = b, true
+				if i+1 < len(spans) && b == spans[i+1][0] {
+					i++
+					cur[1] = spans[i][1]
+				}
+			}
+		}
+		out = append(out, cur)
+	}
+	return out
+}
+
+// widenLeft returns the start of the longest valid window in s[lo:e] that ends at e, a span edge
+// that cuts a group, or e when there is none. The window starts at the start of a group, lo
+// included, or inside the group that ends at e when it holds at most 19 digits.
+func widenLeft(s string, lo, e int) int {
+	if e <= lo || !isDigit(s[e-1]) {
+		return e
+	}
+	gs := e
+	for gs > lo && isDigit(s[gs-1]) {
+		gs--
+	}
+	short, best := e-gs <= 19, e
+	for p, n := e-1, 0; p >= lo && n < 19; p-- {
+		if isSeparator(s[p]) {
+			continue
+		}
+		n++
+		groupStart := p == lo || isSeparator(s[p-1])
+		if n >= 13 && (groupStart || short && p >= gs) && validCard(s[p:e]) {
+			best = p
+		}
+	}
+	return best
+}
+
+// widenRight returns the end of the longest valid window in s[e:hi] that starts at e, a span edge
+// that cuts a group, or e when there is none. The window ends at the end of a group, hi included,
+// or inside the group that starts at e when it holds at most 19 digits.
+func widenRight(s string, e, hi int) int {
+	if e >= hi || !isDigit(s[e]) {
+		return e
+	}
+	ge := e
+	for ge < hi && isDigit(s[ge]) {
+		ge++
+	}
+	short, best := ge-e <= 19, e
+	for p, n := e, 0; p < hi && n < 19; p++ {
+		if isSeparator(s[p]) {
+			continue
+		}
+		n++
+		groupEnd := p+1 == hi || isSeparator(s[p+1])
+		if n >= 13 && (groupEnd || short && p < ge) && validCard(s[e:p+1]) {
+			best = p + 1
+		}
+	}
+	return best
 }
 
 // digitRun returns s[start:end], digit groups with single spaces or dashes between them, widened

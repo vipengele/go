@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -219,6 +221,7 @@ func TestRedactionValuePatterns(t *testing.T) {
 		{"card at the start of one group", "n 4111111111111111123", "n [REDACTED:card]123"},
 		{"card at the end of one group", "n 1234111111111111111", "n 123[REDACTED:card]"},
 		{"card at the start of a group beside a card", "4111 1111 1111 1111 4111111111111111123", "[REDACTED:card] [REDACTED:card]123"},
+		{"card at the end of a group whose rest completes a card", "4111 1111 1111 94111111111111111", "[REDACTED:card]"},
 		{"card at the start of a group after a digit group", "ref 12 4111111111111111123", "ref 12 [REDACTED:card]123"},
 		{"19 digits in groups with no card", "order 1234 5678 9012 3456 789", "order 1234 5678 9012 3456 789"},
 		{"19 digits with no card", "order 1234567890123456789", "order 1234567890123456789"},
@@ -269,6 +272,128 @@ func TestRedactionCardOverlappedByAValidWindow(t *testing.T) {
 	}
 	assertLine(t, r, "ref "+lead+" "+card+" end", "ref [REDACTED:card] end")
 	assertLine(t, r, `{"msg":"ref `+lead+" "+card+`"}`, `{"msg":"ref [REDACTED:card]"}`)
+}
+
+func TestRedactionCardAtTheStartOfAGroupWhoseRestCompletesACard(t *testing.T) {
+	r := newRedactor(NewRedaction().Payment())
+	card := "4111111111111111"
+	// tail is three groups that, after the digit 4 left over beside the card, form a valid card
+	// number of 13 digits, while no window of the run's own groups holds them.
+	tail := ""
+	for n := range 100 {
+		if l := fmt.Sprintf("4111 1111 11%02d", n); validCard("4 "+l) && !validCard(card+"4") {
+			tail = l
+			break
+		}
+	}
+	if tail == "" {
+		t.Fatal("no tail groups form a valid window with the leftover digit")
+	}
+	assertLine(t, r, "n "+card+"4 "+tail+" end", "n [REDACTED:card] end")
+}
+
+// cardWindows returns every window of the run s[start:end] that findCards tries: 13 to 19 digits
+// from the start of a group to the end of a group, or inside one group of at most 19 digits from
+// its start or to its end.
+func cardWindows(s string, start, end int) [][2]int {
+	groupStart := func(i int) bool { return i == start || isSeparator(s[i-1]) }
+	groupEnd := func(i int) bool { return i == end || isSeparator(s[i]) }
+	var out [][2]int
+	for a := start; a < end; a++ {
+		if !isDigit(s[a]) {
+			continue
+		}
+		gs, ge := a, a
+		for gs > start && isDigit(s[gs-1]) {
+			gs--
+		}
+		for ge < end && isDigit(s[ge]) {
+			ge++
+		}
+		for b, n := a, 0; b < end && n < 19; b++ {
+			if !isDigit(s[b]) {
+				continue
+			}
+			n++
+			inGroup := b < ge && ge-gs <= 19 && (groupStart(a) || groupEnd(b+1))
+			if n >= 13 && (groupStart(a) && groupEnd(b+1) || inGroup) {
+				out = append(out, [2]int{a, b + 1})
+			}
+		}
+	}
+	return out
+}
+
+// randomCardLine returns a line of words and runs of 1 to 19 digit groups, joined by a space or a
+// dash, whose groups are often cut from valid card numbers so that runs hold valid windows.
+func randomCardLine(rng *rand.Rand) string {
+	cards := []string{"4111111111111111", "5555555555554444", "378282246310005", "4111111111111", "6011111111111117"}
+	var b strings.Builder
+	b.WriteString("ref")
+	for range 1 + rng.IntN(4) {
+		b.WriteString(" ")
+		for g := range 1 + rng.IntN(8) {
+			if g > 0 {
+				b.WriteString([]string{" ", "-"}[rng.IntN(2)])
+			}
+			n := 1 + rng.IntN(19)
+			if rng.IntN(2) == 0 {
+				stream := strings.Repeat(cards[rng.IntN(len(cards))], 2)
+				at := rng.IntN(len(stream) - n + 1)
+				b.WriteString(stream[at : at+n])
+				continue
+			}
+			for range n {
+				b.WriteByte(byte('0' + rng.IntN(10)))
+			}
+		}
+		b.WriteString([]string{" x", " pay", " end"}[rng.IntN(3)])
+	}
+	return b.String()
+}
+
+func TestRedactionRandomCardRunsAreIdempotentAndLeaveNoCard(t *testing.T) {
+	red := NewRedaction().Payment()
+	r := newRedactor(red)
+	rng := rand.New(rand.NewPCG(397, 1))
+	for range 2000 {
+		in := randomCardLine(rng)
+		covered := 0
+		for _, m := range cardPattern.FindAllStringIndex(in, -1) {
+			if m[0] < covered {
+				continue
+			}
+			spans, runEnd := findCards(in, m[0], m[1])
+			start, _ := digitRun(in, m[0], m[1])
+			covered = runEnd
+			for _, w := range cardWindows(in, start, runEnd) {
+				if !validCard(in[w[0]:w[1]]) {
+					continue
+				}
+				if !slices.ContainsFunc(spans, func(sp [2]int) bool { return sp[0] <= w[0] && w[1] <= sp[1] }) {
+					t.Errorf("findCards(%q) = %v leaves the card %q in clear", in, spans, in[w[0]:w[1]])
+				}
+			}
+		}
+
+		once := r.line(in)
+		if again := r.line(once); again != once {
+			t.Errorf("line(%q) = %q, and again %q", in, once, again)
+		}
+
+		_, rec := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", in) })
+		v, _ := rec["v"].(string)
+		if _, rec := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", v) }); rec["v"] != v {
+			t.Errorf("handler: %q redacts to %q, and again to %q", in, v, rec["v"])
+		}
+
+		var first, second bytes.Buffer
+		writeAll(t, newRedactingWriter(&first, r), in+"\n")
+		writeAll(t, newRedactingWriter(&second, r), first.String())
+		if second.String() != first.String() {
+			t.Errorf("writer: %q redacts to %q, and again to %q", in, first.String(), second.String())
+		}
+	}
 }
 
 // longDigitRun returns a run of 32000 one-digit groups, which holds no card number.
