@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -108,6 +109,10 @@ func (s JobSpec) Validate() error {
 	}
 	for i, t := range s.Tasks {
 		if err := t.Validate(); err != nil {
+			var ie *invalidError
+			if errors.As(err, &ie) {
+				return invalidf("task %d: %s", i, ie.msg)
+			}
 			return fmt.Errorf("task %d: %w", i, err)
 		}
 	}
@@ -165,8 +170,16 @@ func (n Namespace) Validate() error {
 	return nil
 }
 
+// invalidError is the refusal of a spec, carrying the message core built. NewProblem returns its
+// text to the client; the rest of a chain that wraps ErrInvalid never reaches it.
+type invalidError struct{ msg string }
+
+func (e *invalidError) Error() string { return ErrInvalid.Error() + ": " + e.msg }
+
+func (e *invalidError) Unwrap() error { return ErrInvalid }
+
 func invalidf(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+	return &invalidError{msg: fmt.Sprintf(format, args...)}
 }
 
 // validIdent reports whether s matches [A-Za-z0-9._-]{1,100}.

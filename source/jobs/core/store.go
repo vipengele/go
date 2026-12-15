@@ -27,8 +27,8 @@ import (
 // on Job (Job.ClaimTask, Job.HeartbeatTask, ...) at the input's Now, and saves Transition.Job; it
 // returns the errors the transition returns.
 //
-// The text of an error wrapping ErrInvalid reaches the client, so an adapter must not wrap driver
-// text into ErrInvalid.
+// Text an adapter wraps into ErrInvalid never reaches the client: only the message core builds
+// for a spec it refuses does.
 type Store interface {
 	// GetJob returns the Job with the id, or an error wrapping ErrNotFound.
 	GetJob(ctx context.Context, id string) (Job, error)

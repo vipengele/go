@@ -11,7 +11,7 @@ import (
 type Waker interface {
 	// Register schedules w and returns the handle that cancels it. An error means nothing was
 	// registered. A Waker with a MaxAhead refuses an At further ahead than it with an error
-	// wrapping ErrInvalid.
+	// wrapping ErrInvalid; the text the Waker wraps into it never reaches the client.
 	Register(ctx context.Context, w Wakeup) (Handle, error)
 	// Cancel deletes the Wake-up with the handle. A Wake-up that has already run, been cancelled
 	// or never existed is a success.

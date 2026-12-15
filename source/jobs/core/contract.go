@@ -351,8 +351,8 @@ func ErrorStatus(err error) (status int, code string) {
 // duplicate names, and a detail built only from text core produces, never from the chain err
 // wraps, which a store adapter fills with driver text (hosts, credentials, SQL). The detail is
 // empty for every status of 500 and above; for a duplicate it is the typed error's own message;
-// for CodeInvalid it is err's message, which core builds through invalidf; for every other code
-// it is the text of the sentinel the code names.
+// for CodeInvalid it is the message core built through invalidf, or the ErrInvalid text when err
+// carries none; for every other code it is the text of the sentinel the code names.
 func NewProblem(err error) Problem {
 	status, code := ErrorStatus(err)
 	p := Problem{Type: "about:blank", Title: http.StatusText(status), Status: status, Code: code}
@@ -367,7 +367,12 @@ func NewProblem(err error) Problem {
 	case hasDupName:
 		p.Detail = dupName.Error()
 	case code == CodeInvalid:
-		p.Detail = err.Error()
+		var ie *invalidError
+		if errors.As(err, &ie) {
+			p.Detail = ie.Error()
+		} else {
+			p.Detail = ErrInvalid.Error()
+		}
 	default:
 		if s := sentinelFor(code); s != nil {
 			p.Detail = s.Error()
