@@ -159,4 +159,13 @@ func TestNewProblem(t *testing.T) {
 	if p := NewProblem(errors.New("dsn=postgres://secret")); p.Status != http.StatusInternalServerError || p.Detail != "" {
 		t.Errorf("internal Problem = %+v, want no detail", p)
 	}
+	if p := NewProblem(fmt.Errorf("%w: dsn=postgres://secret", ErrInvalid)); p.Status != http.StatusBadRequest || p.Code != CodeInvalid || p.Detail != ErrInvalid.Error() || strings.Contains(p.Detail, "secret") {
+		t.Errorf("invalid sentinel problem = %+v, want the sentinel text without the wrapped chain", p)
+	}
+	if p := NewProblem(fmt.Errorf("create: %w", JobSpec{}.Validate())); p.Code != CodeInvalid || !strings.Contains(p.Detail, "at least one task") || strings.Contains(p.Detail, "create") {
+		t.Errorf("invalid spec problem = %+v, want the validation text without the wrapping", p)
+	}
+	if p := NewProblem(fmt.Errorf("store dsn=postgres://secret: %w", invalidf("bad"))); p.Detail != ErrInvalid.Error()+": bad" || strings.Contains(p.Detail, "secret") {
+		t.Errorf("wrapped invalid problem = %+v, want %q", p, ErrInvalid.Error()+": bad")
+	}
 }
