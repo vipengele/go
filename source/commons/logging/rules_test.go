@@ -453,47 +453,70 @@ func TestRedactionRandomCardRunsAreIdempotentAndLeaveNoCard(t *testing.T) {
 	}
 }
 
-// longDigitRun returns a run of 32000 one-digit groups, which holds no card number.
-func longDigitRun() string { return "x " + strings.Repeat("1 ", 32000) }
+// longDigitRun returns a run of n one-digit groups, which holds no card number.
+func longDigitRun(n int) string { return "x " + strings.Repeat("1 ", n) }
+
+// bestOf3 returns the shortest of three timed runs of f, which damps scheduler noise.
+func bestOf3(f func()) time.Duration {
+	best := time.Duration(1<<63 - 1)
+	for range 3 {
+		begin := time.Now()
+		f()
+		best = min(best, time.Since(begin))
+	}
+	return best
+}
+
+// requireLinear fails when f over 4n units takes more than 10 times as long as over n: a linear
+// pass takes about 4 times as long and a quadratic one about 16. The smaller time is floored at
+// 5ms so timer resolution does not decide the ratio, and 30s is a ceiling against a hang. The
+// bound is a ratio, so it does not depend on how fast the machine is.
+func requireLinear(t *testing.T, what string, n int, f func(n int)) {
+	t.Helper()
+	small := max(bestOf3(func() { f(n) }), 5*time.Millisecond)
+	large := bestOf3(func() { f(4 * n) })
+	if large > 30*time.Second || large > 10*small {
+		t.Errorf("%s took %v over %d units and %v over %d: not linear", what, small, n, large, 4*n)
+	}
+}
 
 func TestRedactionLongDigitRunTakesLinearTime(t *testing.T) {
-	red, run := NewRedaction().Payment(), longDigitRun()
-	begin := time.Now()
+	red := NewRedaction().Payment()
+	run := longDigitRun(32000)
+
 	out, _ := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", run) })
 	if !strings.Contains(out, run) {
 		t.Error("the handler changed a run that holds no card number")
 	}
-	if d := time.Since(begin); d > 2*time.Second {
-		t.Errorf("the handler took %v over a long digit run", d)
-	}
-
-	begin = time.Now()
 	var buf bytes.Buffer
-	w := newRedactingWriter(&buf, newRedactor(red))
-	writeAll(t, w, run+"\n")
-	if d := time.Since(begin); d > 2*time.Second {
-		t.Errorf("the writer took %v over a long digit run", d)
-	}
+	writeAll(t, newRedactingWriter(&buf, newRedactor(red)), run+"\n")
 	if buf.String() != run+"\n" {
 		t.Error("the writer changed a run that holds no card number")
 	}
+
+	requireLinear(t, "the handler over a long digit run", 8000, func(n int) {
+		v := longDigitRun(n)
+		logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", v) })
+	})
+	requireLinear(t, "the writer over a long digit run", 8000, func(n int) {
+		var b bytes.Buffer
+		writeAll(t, newRedactingWriter(&b, newRedactor(red)), longDigitRun(n)+"\n")
+	})
 }
 
 func TestRedactionRepeatedAddressBeforeColonTakesLinearTime(t *testing.T) {
-	const n, unit = 150000, "a@b.co:"
-	in := strings.Repeat(unit, n)
-	begin := time.Now()
-	for i := range n {
-		start := i * len(unit)
-		findEmail(in, start, start+len("a@b.co"))
-	}
-	if d := time.Since(begin); d > 2*time.Second {
-		t.Errorf("findEmail took %v over %d addresses before a colon", d, n)
-	}
+	const unit = "a@b.co:"
+	requireLinear(t, "findEmail over addresses before a colon", 40000, func(n int) {
+		in := strings.Repeat(unit, n)
+		for i := range n {
+			start := i * len(unit)
+			findEmail(in, start, start+len("a@b.co"))
+		}
+	})
 }
 
 func BenchmarkRedactionLongDigitRun(b *testing.B) {
-	r, run := newRedactor(NewRedaction().Payment()), longDigitRun()
+	r, run := newRedactor(NewRedaction().Payment()), longDigitRun(32000)
 	for b.Loop() {
 		r.line(run)
 	}
