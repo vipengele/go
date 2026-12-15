@@ -54,14 +54,14 @@ func ParseLevel(s string) (slog.Level, error) {
 // error, and leaves the default untouched, when opts.Format is not [spec.FormatText] or
 // [spec.FormatJSON].
 func Setup(opts Options) (Result, error) {
-	var format commonslog.Format
+	// A format with no commonslog counterpart maps to a value New rejects, so New is the one place
+	// that refuses a format.
+	format := commonslog.Format(-1)
 	switch opts.Format {
 	case spec.FormatText:
 		format = commonslog.FormatText
 	case spec.FormatJSON:
 		format = commonslog.FormatJSON
-	default:
-		return Result{}, fmt.Errorf("unsupported log format %q", opts.Format.String())
 	}
 
 	logger, err := commonslog.New(commonslog.Options{
