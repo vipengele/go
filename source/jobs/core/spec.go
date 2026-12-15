@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -52,7 +53,10 @@ type Backoff struct {
 
 // Namespace is a named set of Job workers and the address the service delivers to.
 type Namespace struct {
-	Name    string
+	Name string
+	// Address is an absolute http or https URL with a host and no userinfo. Validate checks
+	// the URL's shape only: which hosts are reachable, and which Principal may replace an
+	// existing Namespace's address, are decisions for the service and the Waker adapter.
 	Address string
 }
 
@@ -114,13 +118,27 @@ func (t TaskSpec) Validate() error {
 	return nil
 }
 
-// Validate checks the Namespace's name and that it has an address.
+// Validate checks the Namespace's name and that its address is an absolute http or https URL
+// with a host and no userinfo.
 func (n Namespace) Validate() error {
 	if !validIdent(n.Name) {
 		return invalidf("namespace %q does not match [A-Za-z0-9._-]{1,%d}", n.Name, maxIdentBytes)
 	}
 	if n.Address == "" {
 		return invalidf("namespace %q has no address", n.Name)
+	}
+	u, err := url.Parse(n.Address)
+	if err != nil {
+		return invalidf("namespace %q address is not a valid URL", n.Name)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return invalidf("namespace %q address scheme must be http or https", n.Name)
+	}
+	if u.Hostname() == "" {
+		return invalidf("namespace %q address has no host", n.Name)
+	}
+	if u.User != nil {
+		return invalidf("namespace %q address must not carry userinfo", n.Name)
 	}
 	return nil
 }
