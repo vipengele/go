@@ -41,12 +41,13 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   every execution is an `invalid command tree`, exit 1): it declares inherited `--log-level`
   (no default, so unset is told from set by `IsSet`) and `--log-format` (`text`|`json`, default
   `text`), and adds a pre-run hook, after the config hook and ahead of every `WithPreRun` hook,
-  that installs the logger with `logging.Setup` on `inv.Env.Stderr` as the process-wide
-  `slog.Default` (overlapping executions share the last one installed) and stores it in the
-  context for `LoggerFrom(ctx)`, with its redacting writer for `LogWriterFrom(ctx)` (raw or
+  that builds the Redacting logger with `logging.Setup` on `inv.Env.Stderr`, installs a plain
+  `slog.Logger` over its handler as the process-wide `slog.Default` (overlapping executions share
+  the last one installed) and stores it in the context for `LoggerFrom(ctx)`, which returns the
+  `*commons/logging.Logger`, with its redacting writer for `LogWriterFrom(ctx)` (raw or
   subprocess output; the App flushes it on the run's own goroutine when the run ends). Redaction is always on:
   the baseline (headers Authorization, Proxy-Authorization, Cookie, Set-Cookie; `Bearer `/`Basic `
-  values, the scheme in any letter case; a tool's prefix matches as given) applies to `WithLogging()` alone, `WithRedaction(logging.Redaction{Prefixes, Headers})`
+  values, the scheme in any letter case; a tool's prefix matches as given) applies to `WithLogging()` alone, `WithRedaction(logging.Redaction{Prefixes, Headers})` (`commons/logging`)
   adds a tool's and cannot remove from it, and needs `WithLogging` (else `invalid command tree`).
   `Env.Stderr`, error rendering and `inv.Info` and friends are not redacted. Level: info, debug
   under `-v`, error under `-q`, or `--log-level`;
@@ -150,27 +151,15 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   `inv.Output.Format()` (no flag of its own), so `show --json` needs `WithJSON` or `WithOutput`.
   Errors are plain (exit 1), including the non-terminal refusal of `edit`: the usage-error type is
   in `internal/cobra`.
-- `logging` — `Setup(Options) (Result, error)` builds the `slog` logger (text or JSON handler,
-  level, writer) and installs it as `slog.Default`; `Result` holds the `Logger` and the
-  `*RedactingWriter` beneath it. One redactor, from `Options.Redaction` (`Redaction{Prefixes,
-  Headers}`, added to the baseline), serves a handler wrapper (message and attributes, any group
-  depth) and `RedactingWriter` (line-buffered, 64 KiB cap with a 256-byte trailing window, a final
-  line without newline held until `Flush`/`Close`; each line is read by its shape, not the log format: a line that is valid JSON
-  (first non-space byte `{` or `[`) ends a header value at the closing unescaped quote and replaces
-  a non-string value of a header key, at any depth, with `"[REDACTED]"`, any other
-  line runs it to end of line and also matches `"Name": value`; a header name matches whole, so
-  `X-Cookie` is not `Cookie`, and under JSON a base64 string in an encoded `slog.Any` value, a byte
-  slice at any depth, is checked as its bytes, as is a byte array the encoder writes as decimal
-  bytes (not one a `MarshalJSON`/`MarshalText` of its type or element type writes), which becomes
-  the redacted bytes as a JSON string, and under text is a byte slice or array nested in a
-  `slog.Any` value, which `%+v` writes as decimal bytes and which becomes the redacted bytes quoted). `ParseLevel(s)` reads `debug|info|warn|error` in any letter case.
-  A leaf package that never imports `cli`; `cli.WithLogging` drives it from the flags.
-- `logging/logtest` (`go.vipengele.org/cli/core/logging/logtest`) — a non-redacting capture handler
-  and assertions for tests. `logtest.New()` returns a `*Recorder` (an `slog.Handler`) whose
-  `Records()` return flattened `Record{Level, Message, Attrs}` (group keys dot-joined, e.g.
-  `http.status`); `RequireRecord(t, level, message, attrs)` and `RequireNone(t, level)` assert on
-  them. It is never the installed logger: redaction is asserted through `Setup`'s writer
-  (`Options.Writer`), not through the recorder.
+- `logging` — `Setup(Options) (Result, error)` builds the Redacting logger with
+  `commons/logging.New` (ADR-0051), mapping `spec.Format` onto `commons/logging.Format` (any other
+  format is an error and leaves the default untouched), and installs `slog.New(logger.Handler())`
+  as `slog.Default`; `Result.Logger` is the `*commons/logging.Logger`, whose `Writer()` is the
+  `*RedactingWriter` beneath it. `Options.Redaction` is a `commons/logging.Redaction`. The redactor,
+  its rules and the test recorder `logtest` live in `go.vipengele.org/commons/logging`; no redaction
+  code is in `cli/core`. `ParseLevel(s)` reads `debug|info|warn|error` in any letter case. A leaf
+  package that never imports `cli`; `cli.WithLogging` drives it from the flags. Redaction is
+  asserted through `Setup`'s writer (`Options.Writer`), not through a `logtest` recorder.
 - `edit` replaces the file with `Replace` from `go.vipengele.org/cli/state`, which chmods, syncs and
   renames the validated copy and syncs the directory.
 

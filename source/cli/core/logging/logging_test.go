@@ -15,6 +15,7 @@ import (
 
 	"go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
+	commonslog "go.vipengele.org/commons/logging"
 )
 
 func restoreDefault(t *testing.T) {
@@ -110,8 +111,8 @@ func TestSetupInstallsDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
-	if slog.Default() != res.Logger {
-		t.Error("slog.Default() is not the returned logger")
+	if slog.Default().Handler() != res.Logger.Handler() {
+		t.Error("slog.Default() does not write through the returned logger's handler")
 	}
 	slog.Info("via default")
 	if !strings.Contains(buf.String(), "msg=\"via default\"") {
@@ -126,7 +127,7 @@ func TestSetupRejectsUnsupportedFormat(t *testing.T) {
 	if err == nil {
 		t.Fatal("Setup accepted an unsupported format")
 	}
-	if res.Logger != nil || res.Writer != nil {
+	if res.Logger != nil {
 		t.Errorf("result = %+v, want the zero Result", res)
 	}
 	if slog.Default() != before {
@@ -163,7 +164,7 @@ func TestSetupNilWriterUsesStderr(t *testing.T) {
 	}
 }
 
-// baselineSecret is a secret of the baseline every [logging.Redaction] redacts, with the header
+// baselineSecret is a secret of the baseline every [commonslog.Redaction] redacts, with the header
 // name or prefix that stays in the output.
 type baselineSecret struct{ key, value, kept string }
 
@@ -253,11 +254,11 @@ func TestSetupRedactsBaselineThroughWriter(t *testing.T) {
 					}
 				}
 				for _, l := range lines {
-					if _, err := io.WriteString(res.Writer, l); err != nil {
+					if _, err := io.WriteString(res.Logger.Writer(), l); err != nil {
 						t.Fatalf("Write: %v", err)
 					}
 				}
-				if err := res.Writer.Flush(); err != nil {
+				if err := res.Logger.Writer().Flush(); err != nil {
 					t.Fatalf("Flush: %v", err)
 				}
 				checkRedacted(t, format, buf.String(), secretPart(sec.value, sec.kept))
@@ -267,7 +268,7 @@ func TestSetupRedactsBaselineThroughWriter(t *testing.T) {
 }
 
 func TestSetupRedactsToolAdditions(t *testing.T) {
-	red := logging.Redaction{Prefixes: []string{"ghp_"}, Headers: []string{"X-Api-Key"}}
+	red := commonslog.Redaction{Prefixes: []string{"ghp_"}, Headers: []string{"X-Api-Key"}}
 	for _, format := range formats() {
 		t.Run(format.String(), func(t *testing.T) {
 			restoreDefault(t)
@@ -281,7 +282,7 @@ func TestSetupRedactsToolAdditions(t *testing.T) {
 			if format == spec.FormatJSON {
 				line = `{"msg":"raw ghp_writerToken2","X-Api-Key":"writer-key"}` + "\n"
 			}
-			if _, err := io.WriteString(res.Writer, line); err != nil {
+			if _, err := io.WriteString(res.Logger.Writer(), line); err != nil {
 				t.Fatalf("Write: %v", err)
 			}
 			out := buf.String()
@@ -306,7 +307,7 @@ func TestSetupWriterReportsDestinationError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
-	if _, err := io.WriteString(res.Writer, "line\n"); !errors.Is(err, errWrite) {
+	if _, err := io.WriteString(res.Logger.Writer(), "line\n"); !errors.Is(err, errWrite) {
 		t.Errorf("Write error = %v, want %v", err, errWrite)
 	}
 }
@@ -315,7 +316,7 @@ func TestSetupWriterReportsDestinationError(t *testing.T) {
 // the log format: a plain line under JSON keeps no part of a quoted cookie value, and a JSON line
 // under text has its header keys redacted and stays valid JSON.
 func TestSetupWriterReadsLinesByShape(t *testing.T) {
-	red := logging.Redaction{Headers: []string{"X-Api-Key"}}
+	red := commonslog.Redaction{Headers: []string{"X-Api-Key"}}
 	tests := []struct {
 		name, in, want string
 	}{
@@ -333,7 +334,7 @@ func TestSetupWriterReadsLinesByShape(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Setup: %v", err)
 				}
-				if _, err := io.WriteString(res.Writer, tt.in); err != nil {
+				if _, err := io.WriteString(res.Logger.Writer(), tt.in); err != nil {
 					t.Fatalf("Write: %v", err)
 				}
 				if got := buf.String(); got != tt.want {
@@ -348,7 +349,7 @@ func TestSetupWriterReadsLinesByShape(t *testing.T) {
 // handler and then the writer redact it, and that a raw JSON line written beside the records stays
 // valid in either format.
 func TestSetupJSONLinesStayValidThroughBothLayers(t *testing.T) {
-	red := logging.Redaction{Prefixes: []string{"ghp_"}, Headers: []string{"X-Api-Key"}}
+	red := commonslog.Redaction{Prefixes: []string{"ghp_"}, Headers: []string{"X-Api-Key"}}
 	raw := `{"msg":"Authorization: Bearer abc \"q\" end","Cookie":"a=\"b\"","x":"ghp_tok"}` + "\n"
 	for _, format := range formats() {
 		t.Run(format.String(), func(t *testing.T) {
@@ -362,7 +363,7 @@ func TestSetupJSONLinesStayValidThroughBothLayers(t *testing.T) {
 				res.Logger.Info(`Set-Cookie: sid="abc"; Path=/`, "Cookie", "abc", "body", `{"X-Api-Key":"abc"}`,
 					"note", "Authorization: Bearer abc", "tok", "ghp_abc")
 			}
-			if _, err := io.WriteString(res.Writer, raw); err != nil {
+			if _, err := io.WriteString(res.Logger.Writer(), raw); err != nil {
 				t.Fatalf("Write: %v", err)
 			}
 			for line := range strings.Lines(buf.String()) {

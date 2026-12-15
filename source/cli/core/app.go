@@ -9,9 +9,9 @@ import (
 	"go.vipengele.org/cli/core/command/version"
 	"go.vipengele.org/cli/core/internal/cobra"
 	"go.vipengele.org/cli/core/internal/errrender"
-	"go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/logging"
 )
 
 // App is the shell of one tool: its [spec.Identity] and the commands it runs. A tool builds one

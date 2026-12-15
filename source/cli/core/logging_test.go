@@ -11,8 +11,8 @@ import (
 	"time"
 
 	cli "go.vipengele.org/cli/core"
-	"go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/logging"
 )
 
 // loggingApp returns an App with opts and a "run" command that records that it ran in ran.
@@ -223,7 +223,7 @@ func TestWithLoggingUsageErrors(t *testing.T) {
 func TestLoggerFromReturnsTheInstalledDefault(t *testing.T) {
 	restoreDefaultLogger(t)
 	var (
-		got *slog.Logger
+		got *logging.Logger
 		ok  bool
 		def *slog.Logger
 	)
@@ -240,8 +240,8 @@ func TestLoggerFromReturnsTheInstalledDefault(t *testing.T) {
 	if !ok || got == nil {
 		t.Fatalf("LoggerFrom = %v, %t; want a logger and true", got, ok)
 	}
-	if got != def {
-		t.Error("LoggerFrom returned a logger other than slog.Default")
+	if got.Handler() != def.Handler() {
+		t.Error("LoggerFrom returned a logger whose handler slog.Default does not write through")
 	}
 }
 
@@ -250,7 +250,7 @@ func TestLoggerFromWithoutWithLogging(t *testing.T) {
 		t.Errorf("LoggerFrom = %v, %t; want nil and false", got, ok)
 	}
 	var (
-		got *slog.Logger
+		got *logging.Logger
 		ok  = true
 	)
 	app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet())
@@ -282,7 +282,7 @@ func TestWithLoggingAndWithConfig(t *testing.T) {
 			before := slog.Default()
 			var (
 				ran       bool
-				logger    *slog.Logger
+				logger    *logging.Logger
 				hasLogger bool
 				def       *slog.Logger
 				conf      toolConfig
@@ -319,8 +319,8 @@ func TestWithLoggingAndWithConfig(t *testing.T) {
 			if !hasLogger || logger == nil {
 				t.Fatalf("LoggerFrom = %v, %t; want a logger and true", logger, hasLogger)
 			}
-			if logger != def {
-				t.Error("LoggerFrom returned a logger other than slog.Default")
+			if logger.Handler() != def.Handler() {
+				t.Error("LoggerFrom returned a logger whose handler slog.Default does not write through")
 			}
 			if def == before {
 				t.Error("default logger not replaced, want the one WithLogging installs")
