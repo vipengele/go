@@ -58,7 +58,10 @@ public package `go.vipengele.org/cli/core/logging`.
   as `Name: value` in text only after the start of the line, a line break, a JSON escape or a byte that is
   neither a word character, `-` nor white space, with any white space between, so
   `IP address: 10.0.0.1` keeps its value; as attribute keys and JSON object keys they match as
-  every key does. A value pattern, such as a US social security number or a card number with a
+  every key does. A qualified compound (`shipping address`, `home phone`, `zip code`) matches as
+  every key does, so `Shipping address: 1 Main St` is redacted; the qualifier list is closed, so
+  `Recipient address:` and `Emergency phone:` after a word keep their values, and IP, MAC, listen,
+  bind, remote and server addresses are deliberately not keys. A value pattern, such as a US social security number or a card number with a
   valid Luhn digit, is redacted in messages, string values and the lines of the writer. The email
   pattern skips a match a colon follows or `://` precedes, the SSH, scp and URL forms of
   `git@github.com`, and so also an email address written directly before a colon in prose. Under the JSON

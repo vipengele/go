@@ -75,7 +75,11 @@ func (r Redaction) HTTP() Redaction { r.sets |= setHTTP; return r }
 // text only after the start of the text, a line break, a JSON escape or a byte that is neither a word character,
 // "-" nor white space, with any white space between it and the key, so "Address: 1 Main St" and
 // ", phone: 555" are redacted and "listen address: 0.0.0.0:8080" and "IP address: 10.0.0.1" are
-// not. As an attribute key and as a JSON object key they match as every key does.
+// not. As an attribute key and as a JSON object key they match as every key does. A qualified
+// compound, such as "shipping address", "home phone" or "zip code", is an ordinary key and matches
+// as every key does, after a word too, so "Shipping address: 1 Main St" is redacted. The qualifiers
+// are a closed list: "Recipient address:" and "Emergency phone:" after a word are written as they
+// are, and the IP, MAC, listen, bind, remote and server addresses are deliberately not keys.
 //
 // An email address matched by the value pattern is not redacted when a colon follows it or "://"
 // precedes it, the forms of an SSH or scp remote and of the user in a URL, so
@@ -216,9 +220,13 @@ func builtins() []builtin {
 		{set: setIdentity, keys: []keyRule{
 			{"ssn", []string{"ssn", "social security number"}},
 			{"dob", []string{"date of birth", "dob", "birth date"}},
-			{"phone", []string{"phone", "phone number", "mobile", "telephone"}},
+			{"phone", []string{"phone", "phone number", "mobile", "telephone",
+				"home phone", "work phone", "mobile phone", "cell phone", "customer phone", "contact phone",
+				"mobile number", "cell number", "telephone number"}},
 			{"email", []string{"email", "email address"}},
-			{"address", []string{"address", "street address", "postal code", "zip"}},
+			{"address", []string{"address", "street address", "postal code", "zip",
+				"home address", "shipping address", "billing address", "mailing address", "postal address",
+				"delivery address", "residential address", "customer address", "zip code", "postcode"}},
 			{"passport", []string{"passport", "passport number"}},
 			{"licence", []string{"driver's licence", "driver's license", "driver licence", "driver license"}},
 			{"national-id", []string{"national id"}},
