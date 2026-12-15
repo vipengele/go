@@ -746,6 +746,7 @@ func testNextTaskDueAfterSuccess(e *env) {
 func testTimeOut(e *env) {
 	j := e.create(e.spec(1))
 	e.claim(j.ID, 0)
+	leaseWake := e.get(j.ID).Tasks[0].WakeAt
 	timeOut := func(attempt int) (core.Transition, error) {
 		return e.s.TimeOutTask(e.ctx, core.TimeOutTaskInput{
 			JobID: j.ID, Attempt: attempt, Sequence: e.seq(j.ID, 0),
@@ -759,9 +760,14 @@ func testTimeOut(e *env) {
 	e.wantErr("TimeOutTask under a live lease", err, core.ErrLeased)
 	e.unchanged(before)
 
-	e.clk.Advance(2 * time.Second)
+	// The Lease lapses at its LeaseUntil, the instant the claim's lease Wake-up is due, so the
+	// Wake-up delivered on time settles the Attempt.
+	e.clk.Advance(time.Second)
+	if !e.now().Equal(leaseWake) {
+		e.t.Fatalf("now = %s, want the claim's lease Wake-up at %s", e.now(), leaseWake)
+	}
 	if _, err := timeOut(1); err != nil {
-		e.t.Fatalf("TimeOutTask: %v", err)
+		e.t.Fatalf("TimeOutTask at the lease Wake-up: %v", err)
 	}
 	got := e.get(j.ID)
 	task := got.Tasks[0]

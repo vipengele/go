@@ -51,13 +51,14 @@ type Task struct {
 	Attempts []Attempt
 }
 
-// Effective returns the state of the Task at now. An executing Task whose open Attempt has a
-// Lease that lapsed before now reads as TaskTimedOut; every other Task reads as its stored state.
+// Effective returns the state of the Task at now. A Lease lapses at its LeaseUntil, so an
+// executing Task whose open Attempt has a LeaseUntil at or before now reads as TaskTimedOut; every
+// other Task reads as its stored state.
 func (t Task) Effective(now time.Time) TaskState {
 	if t.State != TaskExecuting || len(t.Attempts) == 0 {
 		return t.State
 	}
-	if a := t.Attempts[len(t.Attempts)-1]; a.Open() && a.LeaseUntil.Before(now) {
+	if a := t.Attempts[len(t.Attempts)-1]; a.Open() && !now.Before(a.LeaseUntil) {
 		return TaskTimedOut
 	}
 	return t.State

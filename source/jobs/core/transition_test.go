@@ -121,7 +121,8 @@ func TestClaimTaskRefusals(t *testing.T) {
 		want  error
 	}{
 		{"not due", newJob(1), 0, "r1", t0().Add(-time.Nanosecond), ErrNotDue},
-		{"live lease", claimed(t, 1), 0, "r2", t0().Add(time.Minute), ErrLeased},
+		{"live lease", claimed(t, 1), 0, "r2", t0().Add(time.Minute - time.Nanosecond), ErrLeased},
+		{"lease at its LeaseUntil", claimed(t, 1), 0, "r2", t0().Add(time.Minute), ErrConflict},
 		{"live lease, no request id", claimed(t, 1), 0, "", t0(), ErrLeased},
 		{"lapsed lease", claimed(t, 1), 0, "r2", lapsed(), ErrConflict},
 		{"lapsed lease, same request id", claimed(t, 1), 0, "r1", lapsed(), ErrConflict},
@@ -227,7 +228,7 @@ func TestCompleteTask(t *testing.T) {
 		t.Errorf("Job after the first of two Tasks = %+v", tr.Job)
 	}
 
-	end := now.Add(time.Minute)
+	end := now.Add(time.Minute - time.Nanosecond)
 	j := must(t)(tr.Job.ClaimTask(1, testSpec(), "r2", now))
 	tr = mustTr(t)(j.CompleteTask(1, 1, nil, end))
 	if _, ok := tr.Next(); ok {
@@ -380,6 +381,24 @@ func TestTimeOutTask(t *testing.T) {
 	}
 }
 
+// TestLeaseLapsesAtLeaseUntil settles the Attempt at the instant its Lease runs out, when the
+// lease Wake-up is due: TimeOutTask succeeds and every report of the Attempt is stale.
+func TestLeaseLapsesAtLeaseUntil(t *testing.T) {
+	at := t0().Add(time.Minute)
+	if got := claimed(t, 1).Tasks[0].Attempts[0].LeaseUntil; !got.Equal(at) {
+		t.Fatalf("LeaseUntil = %s, want %s", got, at)
+	}
+	if _, err := claimed(t, 1).TimeOutTask(0, testSpec(), 1, at); err != nil {
+		t.Errorf("TimeOutTask at LeaseUntil = %v", err)
+	}
+	if _, err := claimed(t, 1).HeartbeatTask(0, testSpec(), 1, nil, at); !errors.Is(err, ErrStaleAttempt) {
+		t.Errorf("HeartbeatTask at LeaseUntil = %v, want %v", err, ErrStaleAttempt)
+	}
+	if _, err := claimed(t, 1).CompleteTask(0, 1, nil, at); !errors.Is(err, ErrStaleAttempt) {
+		t.Errorf("CompleteTask at LeaseUntil = %v, want %v", err, ErrStaleAttempt)
+	}
+}
+
 func TestTimeOutTaskRefusals(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -388,7 +407,7 @@ func TestTimeOutTaskRefusals(t *testing.T) {
 		now     time.Time
 		want    error
 	}{
-		{"live lease", claimed(t, 1), 1, t0().Add(time.Minute), ErrLeased},
+		{"live lease", claimed(t, 1), 1, t0().Add(time.Minute - time.Nanosecond), ErrLeased},
 		{"other attempt", claimed(t, 1), 2, lapsed(), ErrStaleAttempt},
 		{"pending task", newJob(1), 1, lapsed(), ErrStaleAttempt},
 		{"already timed out", must(t)(claimed(t, 1).TimeOutTask(0, testSpec(), 1, lapsed())), 1, lapsed(), ErrStaleAttempt},

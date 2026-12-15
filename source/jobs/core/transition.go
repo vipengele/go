@@ -122,8 +122,8 @@ func (r Transition) Next() (Task, bool) {
 //
 // Every write to an Attempt is fenced on the attempt number the caller holds. It returns
 // ErrStaleAttempt unless the Task is executing and its open Attempt has that number and a Lease
-// that has not lapsed at now: a lapsed Lease reads as TaskTimedOut, and only TimeOutTask acts on
-// it.
+// that has not lapsed at now. A Lease lapses at its LeaseUntil: from that instant it reads as
+// TaskTimedOut, and only TimeOutTask acts on it.
 
 // ClaimTask grants a claim of a pending Task that is due at now. It opens Attempt number
 // len(Attempts)+1 with a Lease until now plus the spec's Timeout, sets Task.StartedAt on the
@@ -275,9 +275,9 @@ func (j Job) FailTask(index, attempt int, errMsg string, now time.Time) (Transit
 }
 
 // TimeOutTask settles an executing Task whose open Attempt, numbered attempt, has a Lease that
-// lapsed before now. The Attempt ends timed out and counts against the spec's MaxAttempts: while
-// attempts remain the Task becomes pending, due at now plus the spec's Backoff delay, and with
-// them used up the Task and the Job fail.
+// has lapsed at now, its LeaseUntil being at or before now. The Attempt ends timed out and counts
+// against the spec's MaxAttempts: while attempts remain the Task becomes pending, due at now plus
+// the spec's Backoff delay, and with them used up the Task and the Job fail.
 //
 // It returns an error wrapping ErrStaleAttempt unless the Task is executing with an open Attempt
 // of that number, and ErrLeased while that Attempt's Lease is live.
@@ -320,7 +320,7 @@ func (j Job) checkAttempt(index, attempt int) error {
 	return nil
 }
 
-// checkOpen is checkAttempt, and refuses an Attempt whose Lease lapsed before now.
+// checkOpen is checkAttempt, and refuses an Attempt whose Lease has lapsed at now.
 func (j Job) checkOpen(index, attempt int, now time.Time) error {
 	if err := j.checkAttempt(index, attempt); err != nil {
 		return err

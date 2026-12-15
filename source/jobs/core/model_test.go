@@ -91,6 +91,8 @@ func TestTaskEffective(t *testing.T) {
 		want TaskState
 	}{
 		{"lapsed lease", exec(now.Add(-time.Second), time.Time{}), TaskTimedOut},
+		{"lease at now", exec(now, time.Time{}), TaskTimedOut},
+		{"lease one tick after now", exec(now.Add(time.Nanosecond), time.Time{}), TaskExecuting},
 		{"live lease", exec(now.Add(time.Second), time.Time{}), TaskExecuting},
 		{"closed attempt", exec(now.Add(-time.Second), now), TaskExecuting},
 		{"no attempts", Task{State: TaskExecuting}, TaskExecuting},

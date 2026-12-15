@@ -33,7 +33,8 @@ type Attempt struct {
 	ClaimRequestID string
 	// Started is when the Task was claimed.
 	Started time.Time
-	// LeaseUntil is when the Lease lapses unless a Heartbeat extends it.
+	// LeaseUntil is when the Lease lapses unless a Heartbeat extends it: from this instant on, the
+	// Lease is lapsed.
 	LeaseUntil time.Time
 	// Ended is when the Attempt ended; zero while the Attempt is open.
 	Ended time.Time
