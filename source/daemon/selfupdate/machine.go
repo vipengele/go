@@ -36,7 +36,7 @@ type Machine struct {
 	maxBootAttempts int
 
 	// logger is the logger given to WithLogger, nil when none was: Apply then logs through
-	// logging.Default(), read when it runs.
+	// logging.Default(), which writes through slog.Default() as it is when each record is written.
 	logger *logging.Logger
 	// label is the service label Apply's supervisor check matches against XPC_SERVICE_NAME.
 	label string

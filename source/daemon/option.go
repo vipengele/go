@@ -233,9 +233,9 @@ func WithUpdateGuard(g UpdateGuard) Option {
 	}
 }
 
-// WithLogger sets the logger the Supervisor reports through. Without it Run uses logging.Default(),
-// read when Run begins, so a default installed after New is the one used. A nil logger is rejected
-// by New.
+// WithLogger sets the logger the Supervisor reports through. Without it Run's records go to
+// logging.Default(), which writes through slog.Default() as it is when each record is written, so a
+// default installed at any time takes the records that follow. A nil logger is rejected by New.
 func WithLogger(logger *logging.Logger) Option {
 	return func(s *Supervisor) error {
 		if logger == nil {

@@ -48,8 +48,8 @@ func WithMaxBootAttempts(n int) Option {
 }
 
 // WithLogger sets the logger Apply reports through: a post-update hook that failed and a process
-// no service supervisor restarts. Without it Apply uses logging.Default(), read when Apply runs. A nil
-// logger is rejected by New.
+// no service supervisor restarts. Without it Apply's records go to logging.Default(), which writes
+// through slog.Default() as it is when each record is written. A nil logger is rejected by New.
 func WithLogger(logger *logging.Logger) Option {
 	return func(m *Machine) error {
 		if logger == nil {
@@ -95,7 +95,8 @@ const defaultRunnerName = "selfupdate"
 type RunnerOption func(*runner) error
 
 // WithRunnerLogger sets the logger the runner reports its schedule and its failed checks through.
-// The default is logging.Default(), read when the runner is built. A nil logger is rejected.
+// Without it the records go to logging.Default(), which writes through slog.Default() as it is when
+// each record is written. A nil logger is rejected.
 func WithRunnerLogger(logger *logging.Logger) RunnerOption {
 	return func(r *runner) error {
 		if logger == nil {

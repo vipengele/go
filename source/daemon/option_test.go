@@ -30,21 +30,23 @@ func TestRunUsesTheConfiguredLogger(t *testing.T) {
 	}
 }
 
-func TestRunResolvesTheDefaultLoggerWhenItBegins(t *testing.T) {
+func TestRunFollowsTheDefaultLoggerInstalledAfterItBegins(t *testing.T) {
 	s, err := New([]Runner{&fakeRunner{"a"}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	var buf bytes.Buffer
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	var before, after bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&before, nil)))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_ = s.Run(ctx)
+	slog.SetDefault(slog.New(slog.NewTextHandler(&after, nil)))
 	s.log.Info("probe")
-	if !strings.Contains(buf.String(), "probe") {
-		t.Fatalf("Run resolved a logger that bypasses the default installed after New; output %q", buf.String())
+	if !strings.Contains(after.String(), "probe") || strings.Contains(before.String(), "probe") {
+		t.Fatalf("a default installed after Run began did not take the record; before %q, after %q",
+			before.String(), after.String())
 	}
 }
