@@ -87,8 +87,13 @@ func WithHTTPClient(c *http.Client) Option {
 }
 
 // WithRedeliveryBackoff sets the backoff after the first failed delivery and its cap, replacing
-// DefaultInitialBackoff and DefaultMaxBackoff.
+// DefaultInitialBackoff and DefaultMaxBackoff. It panics when initial is not positive or maxBackoff
+// is below initial: a zero backoff makes a failed delivery due again at the current reading, so
+// Advance would never return.
 func WithRedeliveryBackoff(initial, maxBackoff time.Duration) Option {
+	if initial <= 0 || maxBackoff < initial {
+		panic(fmt.Sprintf("wakertest: WithRedeliveryBackoff(%v, %v): initial must be positive and maxBackoff at least initial", initial, maxBackoff))
+	}
 	return func(w *Waker) {
 		w.initialBackoff = initial
 		w.maxBackoff = maxBackoff

@@ -393,3 +393,38 @@ func TestConcurrentRegister(t *testing.T) {
 		t.Errorf("Pending = %d, want 0", len(p))
 	}
 }
+
+func TestWithRedeliveryBackoffRejectsUnusableValues(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		initial, max time.Duration
+	}{
+		{"zero both", 0, 0},
+		{"zero max", time.Second, 0},
+		{"max below initial", 2 * time.Second, time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("WithRedeliveryBackoff(%v, %v) did not panic", tc.initial, tc.max)
+				}
+			}()
+			wakertest.WithRedeliveryBackoff(tc.initial, tc.max)
+		})
+	}
+}
+
+func TestWithRedeliveryBackoffAcceptsUsableValues(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		initial, max time.Duration
+	}{
+		{"max equals initial", time.Second, time.Second},
+		{"max above initial", time.Second, time.Minute},
+		{"smallest initial", time.Nanosecond, time.Nanosecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wakertest.WithRedeliveryBackoff(tc.initial, tc.max)
+		})
+	}
+}
