@@ -348,11 +348,17 @@ func ErrorStatus(err error) (status int, code string) {
 }
 
 // NewProblem returns the Problem for err: its status and code from ErrorStatus, the identifier a
-// duplicate names, and err's message as the detail, except for a 500, whose detail is withheld.
+// duplicate names, and err's message as the detail. The detail is withheld for every status of 500
+// and above, and for a CodeConflict error it is the text of ErrConflict alone: a store adapter's
+// error wraps driver text (hosts, credentials, SQL) that must not reach a client.
 func NewProblem(err error) Problem {
 	status, code := ErrorStatus(err)
 	p := Problem{Type: "about:blank", Title: http.StatusText(status), Status: status, Code: code}
-	if status != http.StatusInternalServerError {
+	switch {
+	case status >= http.StatusInternalServerError:
+	case code == CodeConflict:
+		p.Detail = ErrConflict.Error()
+	default:
 		p.Detail = err.Error()
 	}
 	var dupKey *DuplicateKeyError

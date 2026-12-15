@@ -141,6 +141,12 @@ func TestNewProblem(t *testing.T) {
 	if p := NewProblem(&DuplicateNameError{Name: "n", ScheduleID: "s1"}); p.ScheduleID != "s1" || p.Code != CodeDuplicateName {
 		t.Errorf("duplicate name Problem = %+v", p)
 	}
+	if p := NewProblem(fmt.Errorf("%w: dsn=postgres://secret", ErrCommitUnknown)); p.Status != http.StatusServiceUnavailable || p.Detail != "" {
+		t.Errorf("commit-unknown problem = %+v, want status 503 and no detail", p)
+	}
+	if p := NewProblem(fmt.Errorf("%w: dsn=postgres://secret", ErrConflict)); p.Status != http.StatusConflict || strings.Contains(p.Detail, "secret") || p.Detail == "" {
+		t.Errorf("conflict problem = %+v, want the sentinel text without the wrapped chain", p)
+	}
 	if p := NewProblem(errors.New("dsn=postgres://secret")); p.Status != http.StatusInternalServerError || p.Detail != "" {
 		t.Errorf("internal Problem = %+v, want no detail", p)
 	}
