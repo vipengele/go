@@ -34,20 +34,6 @@ func writeAll(t *testing.T, w io.Writer, chunks ...string) {
 // filler returns n bytes that are neither token characters nor part of any prefix or header.
 func filler(n int) string { return strings.Repeat("#", n) }
 
-// splitEnds returns the ends tried for the middle piece of a three-piece split of n bytes that
-// starts at i: every end up to three bytes past i, which puts each boundary beside every other
-// within a token's reach, and n, which leaves two pieces.
-func splitEnds(i, n int) []int {
-	var ends []int
-	for j := i; j <= min(i+3, n); j++ {
-		ends = append(ends, j)
-	}
-	if i+3 < n {
-		ends = append(ends, n)
-	}
-	return ends
-}
-
 func TestRedactingWriterSplitAtEveryOffset(t *testing.T) {
 	r := testRedactor()
 	tests := []struct {
@@ -69,7 +55,7 @@ func TestRedactingWriterSplitAtEveryOffset(t *testing.T) {
 				want.WriteString(r.line(strings.TrimSuffix(line, "\n")) + "\n")
 			}
 			for i := range len(tt.in) + 1 {
-				for _, j := range splitEnds(i, len(tt.in)) {
+				for j := i; j <= len(tt.in); j++ {
 					var out bytes.Buffer
 					w := newRedactingWriter(&out, r)
 					writeAll(t, w, tt.in[:i], tt.in[i:j], tt.in[j:])
@@ -90,7 +76,7 @@ func TestRedactingWriterIdentitySplitAtEveryOffset(t *testing.T) {
 		"Address: [REDACTED:address]\ncontact [REDACTED:email] today\n" +
 		`{"address":"[REDACTED:address]","msg":"IP address: 10.0.0.1"}` + "\n"
 	for i := range len(in) + 1 {
-		for _, j := range splitEnds(i, len(in)) {
+		for j := i; j <= len(in); j++ {
 			var out bytes.Buffer
 			w := newRedactingWriter(&out, r)
 			writeAll(t, w, in[:i], in[i:j], in[j:])
@@ -279,7 +265,6 @@ func TestRedactingWriterOverflowTokenStraddlingCut(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
 			// The secret starts before the cut and runs past the end of the buffer, so the
 			// overflow flush emits a redacted head and the rest of the secret arrives later.
 			head := filler(cut-10-len(tt.before)) + tt.before
@@ -317,7 +302,6 @@ func TestRedactingWriterOverflowJSONTrailingEscape(t *testing.T) {
 	line := `{"pad":"` + pad + `","msg":"Authorization: ` + strings.Repeat("S", overflowWindow) + `\`
 	for _, earlier := range []string{"", filler(len(line)) + "\n"} {
 		t.Run(fmt.Sprint(len(earlier) > 0), func(t *testing.T) {
-			t.Parallel()
 			// An earlier line of the same length in the same write leaves its newline in the
 			// buffer's memory just past the held bytes, where a piece that ran one byte past
 			// them would pick it up.
@@ -344,7 +328,6 @@ func TestRedactingWriterOverflowKeepsRunesWhole(t *testing.T) {
 	for _, r := range []string{"é", "€", "😀"} {
 		for back := 1; back < len(r); back++ {
 			t.Run(fmt.Sprintf("%s/%d", r, back), func(t *testing.T) {
-				t.Parallel()
 				// The raw cut falls on the back-th byte of the rune, so the window starts back
 				// bytes earlier, at the rune's first byte.
 				in := filler(cut-back) + r + filler(maxBuffered+1-(cut-back)-len(r))
@@ -400,7 +383,6 @@ func TestRedactingWriterOverflowSecretAtTheCut(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
 			if len(tt.head) != cut {
 				t.Fatalf("head is %d bytes, want %d", len(tt.head), cut)
 			}
@@ -726,7 +708,7 @@ func TestRedactingWriterJSONHeaderValueSplitAtEveryOffset(t *testing.T) {
 		want.WriteString(r.line(strings.TrimSuffix(line, "\n")) + "\n")
 	}
 	for i := range len(in) + 1 {
-		for _, j := range splitEnds(i, len(in)) {
+		for j := i; j <= len(in); j++ {
 			var out bytes.Buffer
 			w := newRedactingWriter(&out, r)
 			writeAll(t, w, in[:i], in[i:j], in[j:])
@@ -749,7 +731,6 @@ func TestRedactingWriterOverflowJSONHeaderValueStraddlingCut(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
 			// The value starts before the cut and runs past the end of the buffer, so the overflow
 			// flush emits the redacted value and the rest of it is dropped as it arrives.
 			head := `{"pad":"` + filler(cut-20) + `","Cookie":` + tt.open
@@ -902,22 +883,20 @@ func TestRedactingWriterPieceStartsInsideString(t *testing.T) {
 		{"card", NewRedaction().Payment(), "4111111111111111"},
 	} {
 		tail := ` contact ` + tt.secret + `"}` + "\n"
-		for _, n := range []int{maxBuffered + overflowWindow + 3, 100000} {
+		for _, n := range []int{70000, maxBuffered + 1, maxBuffered + overflowWindow + 3, 100000} {
 			t.Run(fmt.Sprint(tt.name, "/write/", n), func(t *testing.T) {
-				t.Parallel()
 				checkPiecedLine(t, tt.red, tt.secret, `{"msg":"`+strings.Repeat("a", n), tail)
 			})
-		}
-		line := `{"msg":"` + strings.Repeat("a", 100000) + tail
-		for _, size := range []int{32<<10 + 7, 50000} {
-			t.Run(fmt.Sprint(tt.name, "/chunks/", size), func(t *testing.T) {
-				t.Parallel()
-				var chunks []string
-				for i := 0; i < len(line); i += size {
-					chunks = append(chunks, line[i:min(i+size, len(line))])
-				}
-				checkPiecedLine(t, tt.red, tt.secret, chunks...)
-			})
+			line := `{"msg":"` + strings.Repeat("a", n) + tail
+			for _, size := range []int{32 << 10, 32<<10 + 7, 50000} {
+				t.Run(fmt.Sprint(tt.name, "/chunks/", n, "/", size), func(t *testing.T) {
+					var chunks []string
+					for i := 0; i < len(line); i += size {
+						chunks = append(chunks, line[i:min(i+size, len(line))])
+					}
+					checkPiecedLine(t, tt.red, tt.secret, chunks...)
+				})
+			}
 		}
 	}
 }
@@ -936,7 +915,6 @@ func TestRedactingWriterPieceStartsAfterBackslash(t *testing.T) {
 		{"backslash", `\\nbob@example.org` + strings.Repeat(" ", overflowWindow-len(`\\nbob@example.org`)), `"}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
 			checkPiecedLine(t, red, "bob@example.org", head+tt.window, tt.rest+"\n")
 		})
 	}
@@ -954,7 +932,6 @@ func TestRedactingWriterPieceCutInsideUnicodeEscape(t *testing.T) {
 		rest := escape[cut:] + "bob@example.org"
 		window := rest + strings.Repeat(" ", overflowWindow-len(rest))
 		t.Run(fmt.Sprint("overflow/", cut), func(t *testing.T) {
-			t.Parallel()
 			checkPiecedLine(t, red, "bob@example.org", head+window, `"}`+"\n")
 		})
 		t.Run(fmt.Sprint("flush/", cut), func(t *testing.T) {
