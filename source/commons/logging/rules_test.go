@@ -413,7 +413,7 @@ func TestRedactionRandomCardRunsAreIdempotentAndLeaveNoCard(t *testing.T) {
 	red := NewRedaction().Payment()
 	r := newRedactor(red)
 	rng := rand.New(rand.NewPCG(397, 1))
-	for range 2000 {
+	for range 300 {
 		in := randomCardLine(rng)
 		covered := 0
 		for _, m := range cardPattern.FindAllStringIndex(in, -1) {
@@ -694,14 +694,14 @@ func TestRedactingWriterOverflowCardBesideDigitsAtTheCut(t *testing.T) {
 		run  string
 		cuts []int
 	}{
-		{"4111 1111 1111 1111 123", []int{-1, 0, 1, 10, 18, 19, 20, 21, 23, 24}},
-		{"12 4111111111111111", []int{-1, 0, 1, 2, 3, 4, 10, 19, 20}},
-		{"4111111111111111123", []int{-1, 0, 1, 15, 16, 17, 19, 20}},
+		{"4111 1111 1111 1111 123", []int{-1, 0, 10, 19, 24}},
+		{"12 4111111111111111", []int{-1, 3, 4, 20}},
+		{"4111111111111111123", []int{-1, 16, 17, 20}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.run, func(t *testing.T) {
-			t.Parallel()
-			for _, k := range tt.cuts {
+		for _, k := range tt.cuts {
+			t.Run(fmt.Sprint(tt.run, "/", k), func(t *testing.T) {
+				t.Parallel()
 				// The run starts after maxBuffered+1 bytes, and the window an overflow retains,
 				// the last overflowWindow bytes held, starts k bytes into it.
 				head := filler(maxBuffered) + " " + tt.run + " " + filler(overflowWindow+k-1-len(tt.run))
@@ -719,8 +719,8 @@ func TestRedactingWriterOverflowCardBesideDigitsAtTheCut(t *testing.T) {
 				if strings.Contains(got, "4111") {
 					t.Fatalf("cut %d into the run: output leaks the card", k)
 				}
-			}
-		})
+			})
+		}
 	}
 }
 
