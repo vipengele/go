@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -601,14 +602,18 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 		a.Value = r.number(a.Value, strconv.FormatInt(a.Value.Int64(), 10))
 	case slog.KindUint64:
 		a.Value = r.number(a.Value, strconv.FormatUint(a.Value.Uint64(), 10))
+	case slog.KindFloat64:
+		if f := a.Value.Float64(); f >= 0 && f < 1e19 && f == math.Trunc(f) {
+			a.Value = r.number(a.Value, strconv.FormatFloat(f, 'f', -1, 64))
+		}
 	default:
 	}
 	return a
 }
 
-// number returns v, an integer value whose decimal form is s, as the string the redacted s is
-// when a value rule matches it, so a card number logged as an integer is redacted as one logged
-// as a string; any other integer is returned as it is, of its own kind.
+// number returns v, an integer value or a float holding an integer, whose decimal form is s, as
+// the string the redacted s is when a value rule matches it, so a card number logged as a number
+// is redacted as one logged as a string; any other number is returned as it is, of its own kind.
 func (r *redactor) number(v slog.Value, s string) slog.Value {
 	if len(r.values) == 0 {
 		return v
