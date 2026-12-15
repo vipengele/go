@@ -13,4 +13,5 @@ linters:
           list-mode: strict
           allow:
             - $gostd
+            - go.vipengele.org/commons
             - go.vipengele.org/jobs/core
