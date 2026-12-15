@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // assertLine checks that r redacts in to want, read by its shape, that redacting want again
@@ -217,6 +218,8 @@ func TestRedactionValuePatterns(t *testing.T) {
 		{"two cards in one run", "4111 1111 1111 1111 5555 5555 5555 4444", "[REDACTED:card] [REDACTED:card]"},
 		{"card at the start of one group", "n 4111111111111111123", "n [REDACTED:card]123"},
 		{"card at the end of one group", "n 1234111111111111111", "n 123[REDACTED:card]"},
+		{"card at the start of a group beside a card", "4111 1111 1111 1111 4111111111111111123", "[REDACTED:card] [REDACTED:card]123"},
+		{"card at the start of a group after a digit group", "ref 12 4111111111111111123", "ref 12 [REDACTED:card]123"},
 		{"19 digits in groups with no card", "order 1234 5678 9012 3456 789", "order 1234 5678 9012 3456 789"},
 		{"19 digits with no card", "order 1234567890123456789", "order 1234567890123456789"},
 		{"digit group after a word", "id a12 4111111111111112", "id a12 4111111111111112"},
@@ -242,6 +245,62 @@ func TestRedactionValuePatterns(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { assertLine(t, r, tt.in, tt.want) })
+	}
+}
+
+func TestRedactionCardOverlappedByAValidWindow(t *testing.T) {
+	r := newRedactor(NewRedaction().Payment())
+	card := "4111 1111 1111 1111"
+	if !validCard("48 4111 1111 1111") {
+		t.Fatal("the window 48 4111 1111 1111 is not a valid card number")
+	}
+	assertLine(t, r, "48 "+card, "[REDACTED:card]")
+
+	// lead is three groups whose window with the first group of the card is a valid card number.
+	lead := ""
+	for n := range 100 {
+		if l := fmt.Sprintf("4000 0000 00%02d", n); validCard(l+" 4111") && !validCard(l) {
+			lead = l
+			break
+		}
+	}
+	if lead == "" {
+		t.Fatal("no lead groups form a valid window with the card")
+	}
+	assertLine(t, r, "ref "+lead+" "+card+" end", "ref [REDACTED:card] end")
+	assertLine(t, r, `{"msg":"ref `+lead+" "+card+`"}`, `{"msg":"ref [REDACTED:card]"}`)
+}
+
+// longDigitRun returns a run of 32000 one-digit groups, which holds no card number.
+func longDigitRun() string { return "x " + strings.Repeat("1 ", 32000) }
+
+func TestRedactionLongDigitRunTakesLinearTime(t *testing.T) {
+	red, run := NewRedaction().Payment(), longDigitRun()
+	begin := time.Now()
+	out, _ := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", run) })
+	if !strings.Contains(out, run) {
+		t.Error("the handler changed a run that holds no card number")
+	}
+	if d := time.Since(begin); d > 2*time.Second {
+		t.Errorf("the handler took %v over a long digit run", d)
+	}
+
+	begin = time.Now()
+	var buf bytes.Buffer
+	w := newRedactingWriter(&buf, newRedactor(red))
+	writeAll(t, w, run+"\n")
+	if d := time.Since(begin); d > 2*time.Second {
+		t.Errorf("the writer took %v over a long digit run", d)
+	}
+	if buf.String() != run+"\n" {
+		t.Error("the writer changed a run that holds no card number")
+	}
+}
+
+func BenchmarkRedactionLongDigitRun(b *testing.B) {
+	r, run := newRedactor(NewRedaction().Payment()), longDigitRun()
+	for b.Loop() {
+		r.line(run)
 	}
 }
 

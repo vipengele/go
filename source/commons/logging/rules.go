@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -159,13 +158,14 @@ type keyRule struct {
 }
 
 // valueRule is a value pattern: a match of re that validate accepts, or every match when validate
-// is nil, becomes the marker of tag. A rule with find redacts, for each match s[start:end] of re,
-// the spans find returns, and ignores validate.
+// is nil, becomes the marker of tag. A rule with find redacts, for a match s[start:end] of re, the
+// spans find returns, and ignores validate; find also returns the end of the text it covered, and
+// a later match of re that starts before that end is not passed to it again.
 type valueRule struct {
 	tag      string
 	re       *regexp.Regexp
 	validate func(string) bool
-	find     func(s string, start, end int) [][2]int
+	find     func(s string, start, end int) (spans [][2]int, covered int)
 }
 
 // credentialTag is the tag of the HTTP rules.
@@ -282,62 +282,89 @@ func validSSN(m string) bool {
 // validCard reports whether m, digits with single spaces or dashes between them, is a card number:
 // 13 to 19 digits, the prefix of a card issuer and a valid Luhn check digit. The issuer prefix
 // keeps a millisecond timestamp, which starts with 1, and a compact date of this century, which
-// starts with 20, from passing on their check digit alone.
+// starts with 20, from passing on their check digit alone. It reads m in place and allocates
+// nothing, as a run of digit groups is checked once for every window in it.
 func validCard(m string) bool {
-	d := digits(m)
-	return len(d) >= 13 && len(d) <= 19 && cardIssuer(d) && luhn(d)
+	n, sum, p4 := 0, 0, 0
+	for i := len(m) - 1; i >= 0; i-- {
+		if !isDigit(m[i]) {
+			continue
+		}
+		d := int(m[i] - '0')
+		if n%2 == 1 {
+			d *= 2
+			if d > 9 {
+				d -= 9
+			}
+		}
+		sum += d
+		n++
+	}
+	if n < 13 || n > 19 || sum%10 != 0 {
+		return false
+	}
+	for i, k := 0, 0; k < 4; i++ {
+		if isDigit(m[i]) {
+			p4 = p4*10 + int(m[i]-'0')
+			k++
+		}
+	}
+	return cardIssuer(p4)
 }
 
 // findCards returns the card numbers, by [validCard], in the run of digit groups that holds
-// s[start:end], a match of the card pattern: the match widened over every digit group joined to it
-// by a single space or dash, a group next to a word character aside. A run that is not a card
-// number whole may hold one beside other digits, such as a card number and its security code, so
-// its windows are tried: each span that starts at the start of a group, ends at the end of a group
-// and holds 13 to 19 digits, or, in a run of one group, each such span that starts at its start or
-// ends at its end. Scanning from the left, the longest valid window at each start is taken, and
-// the scan goes on after it; the digits outside the windows taken stay as they are. Every window
-// left inside the digits that stay was tried and refused, so redacting the output again finds
-// nothing more.
-func findCards(s string, start, end int) [][2]int {
+// s[start:end], a match of the card pattern, and the end of that run. The run is the match widened
+// over every digit group joined to it by a single space or dash, a group next to a word character
+// aside. A run that is not a card number whole may hold one beside other digits, such as a card
+// number and its security code, so its windows are tried: each span of 13 to 19 digits that starts
+// at the start of a group and ends at the end of a group, or that lies inside one group of at most
+// 19 digits and starts at its start or ends at its end. Every group start is tried, with at most
+// seven windows each, so the work is linear in the length of the run.
+//
+// The spans returned are the union of the valid windows: windows that overlap merge into one span,
+// so every digit of every valid window is redacted, and a window that passes by chance beside a
+// card number never leaves part of the card in clear. The spans do not overlap and are in order.
+// The digits outside them are whole groups, or the rest of a group of at most 19 digits, and hold
+// no valid window as a run of their own, so redacting the output again finds nothing more.
+func findCards(s string, start, end int) ([][2]int, int) {
 	start, end = digitRun(s, start, end)
-	var windows [][2]int
-	if !strings.ContainsAny(s[start:end], " -") {
-		for n := 19; n >= 13; n-- {
-			if n <= end-start {
-				windows = append(windows, [2]int{start, start + n}, [2]int{end - n, end})
-			}
+	var out [][2]int
+	// add merges a valid window into the last span when they overlap; windows come in order of
+	// their start.
+	add := func(a, b int) {
+		if !validCard(s[a:b]) {
+			return
 		}
-	} else {
-		for a := start; a < end; a++ {
-			if a != start && !isSeparator(s[a-1]) {
+		if n := len(out); n > 0 && a < out[n-1][1] {
+			out[n-1][1] = max(out[n-1][1], b)
+			return
+		}
+		out = append(out, [2]int{a, b})
+	}
+	for gs := start; gs < end; {
+		ge := gs
+		for ge < end && isDigit(s[ge]) {
+			ge++
+		}
+		short := ge-gs <= 19
+		for n := 13; short && n < ge-gs; n++ {
+			add(gs, gs+n)
+		}
+		for b, n := gs, 0; b < end && n <= 19; b++ {
+			if isSeparator(s[b]) {
 				continue
 			}
-			for b, n := a, 0; b < end && n <= 19; b++ {
-				if isSeparator(s[b]) {
-					continue
-				}
-				n++
-				if (b+1 == end || isSeparator(s[b+1])) && n >= 13 && n <= 19 {
-					windows = append(windows, [2]int{a, b + 1})
-				}
+			n++
+			if (b+1 == end || isSeparator(s[b+1])) && n >= 13 && n <= 19 {
+				add(gs, b+1)
 			}
 		}
-	}
-	slices.SortStableFunc(windows, func(x, y [2]int) int {
-		if x[0] != y[0] {
-			return x[0] - y[0]
+		for n := ge - gs - 1; short && n >= 13; n-- {
+			add(ge-n, ge)
 		}
-		return y[1] - x[1]
-	})
-	var out [][2]int
-	pos := start
-	for _, w := range windows {
-		if w[0] >= pos && validCard(s[w[0]:w[1]]) {
-			out = append(out, w)
-			pos = w[1]
-		}
+		gs = ge + 1
 	}
-	return out
+	return out, end
 }
 
 // digitRun returns s[start:end], digit groups with single spaces or dashes between them, widened
@@ -378,14 +405,12 @@ func isWordByte(c byte) bool {
 	return isDigit(c) || 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || c == '_'
 }
 
-// cardIssuer reports whether the digits d start with the prefix of a card issuer: Visa,
-// Mastercard, American Express, Discover, UnionPay, JCB or Diners Club.
-func cardIssuer(d string) bool {
-	p2, _ := strconv.Atoi(d[:2])
-	p3, _ := strconv.Atoi(d[:3])
-	p4, _ := strconv.Atoi(d[:4])
+// cardIssuer reports whether p4, the first four digits of a number, starts with the prefix of a
+// card issuer: Visa, Mastercard, American Express, Discover, UnionPay, JCB or Diners Club.
+func cardIssuer(p4 int) bool {
+	p2, p3 := p4/100, p4/10
 	switch {
-	case d[0] == '4':
+	case p4/1000 == 4:
 		return true
 	case 51 <= p2 && p2 <= 55, 2221 <= p4 && p4 <= 2720:
 		return true
@@ -400,22 +425,6 @@ func cardIssuer(d string) bool {
 	default:
 		return false
 	}
-}
-
-// luhn reports whether the digits d end in a valid Luhn check digit.
-func luhn(d string) bool {
-	sum := 0
-	for i := range len(d) {
-		n := int(d[len(d)-1-i] - '0')
-		if i%2 == 1 {
-			n *= 2
-			if n > 9 {
-				n -= 9
-			}
-		}
-		sum += n
-	}
-	return sum%10 == 0
 }
 
 // validIBAN reports whether m, an IBAN that may hold spaces, is 15 to 34 characters long without

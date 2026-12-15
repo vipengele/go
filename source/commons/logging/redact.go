@@ -282,6 +282,7 @@ func (r *redactor) valueMatches(s string, shape lineShape) []valueMatch {
 	markers := markerPattern.FindAllStringIndex(s, -1)
 	var out []valueMatch
 	for _, v := range r.values {
+		covered := 0
 		for _, m := range v.re.FindAllStringIndex(s, -1) {
 			start, end := m[0], m[1]
 			if shape == shapeJSON {
@@ -300,7 +301,14 @@ func (r *redactor) valueMatches(s string, shape lineShape) []valueMatch {
 				continue
 			}
 			if v.find != nil {
-				for _, sp := range v.find(s, start, end) {
+				// The finder has read the whole run of this match; running it again per match
+				// would make the work quadratic in the length of the run.
+				if start < covered {
+					continue
+				}
+				spans, runEnd := v.find(s, start, end)
+				covered = runEnd
+				for _, sp := range spans {
 					if !overlaps(markers, sp[0], sp[1]) {
 						out = append(out, valueMatch{start: sp[0], end: sp[1], repl: marker(v.tag), found: true})
 					}
