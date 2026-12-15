@@ -121,11 +121,12 @@ type redactor struct {
 const nameStart = `(?:^|[^\w-]|\\(?-i:[nrt]))`
 
 // wordStart matches what precedes a word key, a key such as address or phone that is also an
-// ordinary word, in textHeader and jsonHeader: the start of the text, a JSON escape as in
-// [nameStart], or a byte that is neither a word character, "-" nor white space, each followed by
-// any white space. "Address: x" at the start of a line and ", phone: x" after a delimiter match;
-// "listen address: x" and "IP address: x", where the word follows another word, do not.
-const wordStart = `(?:^|[^\w\s-]|\\(?-i:[nrt]))\s*`
+// ordinary word, in textHeader and jsonHeader: the start of the text, a raw line break, a JSON
+// escape as in [nameStart], or a byte that is neither a word character, "-" nor white space, each
+// followed by any white space. "Address: x" at the start of a line, "details\naddress: x" after a
+// line break and ", phone: x" after a delimiter match; "listen address: x" and "IP address: x",
+// where the word follows another word, do not.
+const wordStart = `(?:^|[^\w\s-]|[\r\n]|\\(?-i:[nrt]))\s*`
 
 // headerSpan returns, for a match m of textHeader or jsonHeader, where its key starts and ends and
 // where its value starts. Groups 1 to 3 hold what precedes a key that is not a word, the key and

@@ -72,7 +72,7 @@ func (r Redaction) HTTP() Redaction { r.sets |= setHTTP; return r }
 // parentheses.
 //
 // The keys that are ordinary words, address, zip, phone, mobile and telephone, match as "Name:" in
-// text only after the start of the text, a JSON escape or a byte that is neither a word character,
+// text only after the start of the text, a line break, a JSON escape or a byte that is neither a word character,
 // "-" nor white space, with any white space between it and the key, so "Address: 1 Main St" and
 // ", phone: 555" are redacted and "listen address: 0.0.0.0:8080" and "IP address: 10.0.0.1" are
 // not. As an attribute key and as a JSON object key they match as every key does.

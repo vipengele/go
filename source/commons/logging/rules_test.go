@@ -215,11 +215,23 @@ func TestRedactionIdentityLeavesDiagnosticsInFreeText(t *testing.T) {
 		{"quoted word key", `body {"address": "1 Main St"}`, `body {"address": [REDACTED:address]`},
 		{"json object key", `{"address":"1 Main St"}`, `{"address":"[REDACTED:address]"}`},
 		{"json word key after an escape", `{"msg":"a\naddress: 1 Main St"}`, `{"msg":"a\naddress: [REDACTED:address]"}`},
+		{"word key after a line break", "shipping details\naddress: 1 Main St", "shipping details\naddress: [REDACTED:address]"},
+		{"word keys on consecutive lines", "name: Ann\r\nphone: 555 0100", "name: Ann\r\nphone: [REDACTED:phone]"},
+		{"word key after a word on the next line", "ok\nIP address: 10.0.0.1", "ok\nIP address: 10.0.0.1"},
 		{"key that is not a word after a word", "her date of birth: 1990-01-01", "her date of birth: [REDACTED:dob]"},
 		{"longer key ending in a word", "email address: a@b", "email address: [REDACTED:email]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { assertLine(t, r, tt.in, tt.want) })
+	}
+}
+
+func TestRedactionIdentityRedactsAWordKeyAfterALineBreakInAStringAttribute(t *testing.T) {
+	_, rec := logJSON(t, NewRedaction().Identity(), func(l *slog.Logger) {
+		l.Info("m", "v", "shipping details\naddress: 1 Main St", "w", "ok\nIP address: 10.0.0.1")
+	})
+	if rec["v"] != "shipping details\naddress: [REDACTED:address]" || rec["w"] != "ok\nIP address: 10.0.0.1" {
+		t.Errorf("v = %q, w = %q", rec["v"], rec["w"])
 	}
 }
 

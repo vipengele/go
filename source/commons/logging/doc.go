@@ -45,7 +45,7 @@
 //
 // [Redaction.Identity] narrows two of its rules in free text, so ordinary diagnostics survive it.
 // Its keys that are ordinary words, address, zip, phone, mobile and telephone, match as "Name:" only
-// after the start of the text or a delimiter, so "Address: 1 Main St" is redacted and
+// after the start of the text, a line break or a delimiter, so "Address: 1 Main St" is redacted and
 // "IP address: 10.0.0.1" is not; as attribute keys and JSON object keys they match as every key
 // does. Its email pattern skips an address a colon follows or "://" precedes, so the SSH remote in
 // "git@github.com: Permission denied" is written as it is, and so is an email address written

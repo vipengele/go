@@ -55,7 +55,7 @@ public package `go.vipengele.org/cli/core/logging`.
   of the line, a quote or a byte that is neither a word character nor `-`, or inside a JSON string
   the escape `\n`, `\r` or `\t`, so `X-Authorization: v` is not the key Authorization. The
   `Identity` keys that are ordinary words (`address`, `zip`, `phone`, `mobile`, `telephone`) match
-  as `Name: value` in text only after the start of the line, a JSON escape or a byte that is
+  as `Name: value` in text only after the start of the line, a line break, a JSON escape or a byte that is
   neither a word character, `-` nor white space, with any white space between, so
   `IP address: 10.0.0.1` keeps its value; as attribute keys and JSON object keys they match as
   every key does. A value pattern, such as a US social security number or a card number with a
