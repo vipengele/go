@@ -52,12 +52,12 @@
 // so "Recipient address:" after a word is written as it is. Its email pattern skips an address "://" precedes and an address a
 // colon follows when its local part is exactly "git" or the text after the colon starts an scp
 // path, a "/" within 256 bytes with only letters, digits and "._~-" before it, so the SSH remote in
-// "git@github.com: Permission denied" and the scp remotes "deploy@host:/srv/app" and
-// "deploy@host:org/repo.git" are written as they are; "alice@corp.com: password reset" and
+// "git@github.com: Permission denied" and the scp remotes "deploy@host.example.com:/srv/app" and
+// "deploy@host.example.com:org/repo.git" are written as they are; "alice@corp.com: password reset" and
 // "alice@corp.com:primary;path=/inbox" are redacted. A non-git SSH refusal loses its user@host,
 // "git" is never redacted before a colon, "alice@corp.com:pass/word" is kept as a path, an scp
-// target with no slash, "deploy@host:file.txt", is redacted, and so is a first path segment longer
-// than 256 bytes or holding "+", "%", "@" or a non-ASCII byte.
+// target with no slash, "deploy@host.example.com:file.txt", is redacted, and so is a first path segment 256 bytes or longer,
+// or holding "+", "%", "@" or a non-ASCII byte.
 //
 // A Redaction with no rule hands every value on as it is, so a handler beneath it still receives
 // an error of its own type. Once a Redaction holds any rule, a value of kind [slog.KindAny] reaches

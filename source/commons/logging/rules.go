@@ -84,13 +84,13 @@ func (r Redaction) HTTP() Redaction { r.sets |= setHTTP; return r }
 // An email address matched by the value pattern is not redacted when "://" precedes it, the user of
 // a URL, or when a colon follows it and its local part is exactly "git", the service account of an
 // SSH remote, or the text after the colon starts an scp path: a "/" within 256 bytes with only
-// letters, digits and "._~-" before it. "git@github.com: Permission denied", "deploy@host:/srv/app",
-// "deploy@host:org/repo.git" and "u@h:~/x" are written as they are, and "bob@example.org: sent",
-// "alice@corp.com:hunter2", "alice@corp.com:primary;path=/inbox" and "deploy@host:file.txt" are
+// letters, digits and "._~-" before it. "git@github.com: Permission denied", "deploy@host.example.com:/srv/app",
+// "deploy@host.example.com:org/repo.git" and "deploy@host.example.com:~/x" are written as they are, and "bob@example.org: sent",
+// "alice@corp.com:hunter2", "alice@corp.com:primary;path=/inbox" and "deploy@host.example.com:file.txt" are
 // redacted. Residuals: an SSH refusal of another user, "alice@server.example.com: Permission
 // denied", loses its user@host; an address whose local part is "git" is never redacted before a
 // colon; "alice@corp.com:pass/word" and "alice@corp.com:notes/2024" are written as they are, read
-// as a path; a first path segment longer than 256 bytes or holding "+", "%", "@" or a non-ASCII
+// as a path; a first path segment 256 bytes or longer, or holding "+", "%", "@" or a non-ASCII
 // byte is redacted.
 func (r Redaction) Identity() Redaction { r.sets |= setIdentity; return r }
 
@@ -308,8 +308,8 @@ const scpPathWindow = 256
 // none when "://" precedes the match, the user of a URL, and when a colon follows it and either the
 // local part is exactly "git", the service account of an SSH remote, or the bytes after the colon
 // are the start of an scp path: a "/" reached within [scpPathWindow] bytes with only the bytes
-// [A-Za-z0-9._~-] before it, as in "deploy@host:/srv/app", "deploy@host:org/repo.git" and
-// "u@h:~/x". Every other colon ends a sentence or a field and the address is redacted. The
+// [A-Za-z0-9._~-] before it, as in "deploy@host.example.com:/srv/app", "deploy@host.example.com:org/repo.git" and
+// "deploy@host.example.com:~/x". Every other colon ends a sentence or a field and the address is redacted. The
 // look-ahead is bounded, so a line of many matches is read in linear time.
 func findEmail(s string, start, end int) ([][2]int, int) {
 	if strings.HasSuffix(s[:start], "://") {
