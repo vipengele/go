@@ -31,6 +31,7 @@ func Run(t *testing.T, newStore func(t *testing.T) core.Store) {
 	}{
 		{"CreateJob", testCreateJob},
 		{"CreateJobDuplicateKey", testCreateJobDuplicateKey},
+		{"CreateJobDuplicateSpecID", testCreateJobDuplicateSpecID},
 		{"CreateJobGeneratedKey", testCreateJobGeneratedKey},
 		{"ListJobs", testListJobs},
 		{"ClaimExclusive", testClaimExclusive},
@@ -261,6 +262,27 @@ func testCreateJobDuplicateKey(e *env) {
 	e.wantErr("GetJob of the refused job", err, core.ErrNotFound)
 	_, err = e.s.GetJobSpec(e.ctx, dup.ID)
 	e.wantErr("GetJobSpec of the refused spec", err, core.ErrNotFound)
+}
+
+func testCreateJobDuplicateSpecID(e *env) {
+	spec := e.spec(1)
+	first := e.create(spec)
+	dup := e.spec(1)
+	dup.ID = spec.ID
+	second := e.newID("job")
+	_, err := e.s.CreateJob(e.ctx, core.CreateJobInput{JobID: second, Spec: dup, Due: e.now(), WakeSeq: e.next(), Now: e.now()})
+	e.wantErr("CreateJob with a taken spec id", err, core.ErrConflict)
+
+	_, err = e.s.GetJob(e.ctx, second)
+	e.wantErr("GetJob of the refused job", err, core.ErrNotFound)
+	got, err := e.s.GetJobSpec(e.ctx, spec.ID)
+	if err != nil {
+		e.t.Fatalf("GetJobSpec(%q): %v", spec.ID, err)
+	}
+	if !reflect.DeepEqual(got, spec) {
+		e.t.Errorf("spec replaced:\n got %+v\nwant %+v", got, spec)
+	}
+	e.unchanged(first)
 }
 
 func testCreateJobGeneratedKey(e *env) {
