@@ -885,3 +885,41 @@ func TestEncodeJSONError(t *testing.T) {
 		})
 	}
 }
+
+type captureHandler struct{ attrs *[]slog.Attr }
+
+func (captureHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h captureHandler) Handle(_ context.Context, r slog.Record) error {
+	r.Attrs(func(a slog.Attr) bool {
+		*h.attrs = append(*h.attrs, a)
+		return true
+	})
+	return nil
+}
+
+func (h captureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h captureHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestRedactorIntegerValuesHoldingACardNumber(t *testing.T) {
+	var got []slog.Attr
+	l := Wrap(slog.DiscardHandler, HandlerOptions{
+		Redaction:  NewRedaction().Payment(),
+		Downstream: []slog.Handler{captureHandler{&got}},
+	})
+	l.Info("m", "card", int64(4111111111111111), "ucard", uint64(4111111111111111), "n", int64(42), "u", uint64(7))
+	want := map[string]slog.Kind{
+		"card": slog.KindString, "ucard": slog.KindString, "n": slog.KindInt64, "u": slog.KindUint64,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d attributes, want %d", len(got), len(want))
+	}
+	for _, a := range got {
+		if a.Value.Kind() != want[a.Key] {
+			t.Errorf("%s: kind %v, want %v", a.Key, a.Value.Kind(), want[a.Key])
+		}
+		if want[a.Key] == slog.KindString && a.Value.String() != "[REDACTED:card]" {
+			t.Errorf("%s: got %q, want [REDACTED:card]", a.Key, a.Value.String())
+		}
+	}
+}

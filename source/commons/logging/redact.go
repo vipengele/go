@@ -553,9 +553,26 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 		a.Value = slog.GroupValue(r.attrs(a.Value.Group(), format)...)
 	case slog.KindAny:
 		a.Value = r.anyValue(a.Value, format)
+	case slog.KindInt64:
+		a.Value = r.number(a.Value, strconv.FormatInt(a.Value.Int64(), 10))
+	case slog.KindUint64:
+		a.Value = r.number(a.Value, strconv.FormatUint(a.Value.Uint64(), 10))
 	default:
 	}
 	return a
+}
+
+// number returns v, an integer value whose decimal form is s, as the string the redacted s is
+// when a value rule matches it, so a card number logged as an integer is redacted as one logged
+// as a string; any other integer is returned as it is, of its own kind.
+func (r *redactor) number(v slog.Value, s string) slog.Value {
+	if len(r.values) == 0 {
+		return v
+	}
+	if out := r.text(s); out != s {
+		return slog.StringValue(out)
+	}
+	return v
 }
 
 // attrs returns as with every attribute redacted by [redactor.attr].
