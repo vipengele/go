@@ -2,7 +2,7 @@
 
 `go.vipengele.org/commons`: generic building blocks every library of the platform may require. It
 requires no sibling project and nothing beyond the standard library. Read `doc.go` first, then the
-`doc.go` of each package (`clock`, `envelope`, `envvar`, `validate`).
+`doc.go` of each package (`clock`, `envelope`, `envvar`, `logging`, `validate`).
 
 ## Commands (run from `source/commons`)
 
@@ -25,3 +25,17 @@ Production code passes `clock.System()`. A test driving a sleep in another gorou
 JSON written for a program to read goes through `envelope.Write`, which puts `schema` first, indents
 by two spaces and ends with a newline (ADR-0014). It is the one implementation of the envelope, and
 `envelope_test.go` pins its bytes; a change to them is a change to every consumer's wire contract.
+
+## Logging
+
+`logging` is the one implementation of log redaction in the platform, and its `*logging.Logger` is
+the logger every library takes (ADR-0051, ADR-0018). A `Logger` keeps its `*slog.Logger` unexported;
+no method returns it, so nothing holding a `Logger` writes unredacted. `New(Options)` builds one over
+a writer with both layers, the redacting handler and the `RedactingWriter` beneath it (`Writer()`);
+`Wrap(handler, HandlerOptions)` has the handler layer only and a nil `Writer()`. `Default()` redacts
+the baseline over whatever `slog.Default()` is when a record is written; `Discard()` writes nothing.
+Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every
+`With`/`WithGroup` logger of one built `Logger`) receive each record after redaction and decide their
+own level. Redacting a redacted record changes nothing. `redact_test.go` and
+`redact_writer_test.go` pin the redaction rules; `logtest` is the non-redacting test recorder. A test
+that sets `slog.Default` does not run in parallel and restores it in `t.Cleanup`.

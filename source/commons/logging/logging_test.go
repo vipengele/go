@@ -1,0 +1,375 @@
+package logging_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+
+	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/logging/logtest"
+)
+
+// restoreDefault puts back the slog default when t ends.
+func restoreDefault(t *testing.T) {
+	t.Helper()
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+}
+
+// noTime drops the time attribute, so two outputs compare byte for byte.
+func noTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
+}
+
+func newLogger(t *testing.T, opts logging.Options) *logging.Logger {
+	t.Helper()
+	l, err := logging.New(opts)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return l
+}
+
+func assertNoSecret(t *testing.T, out string) {
+	t.Helper()
+	for _, secret := range []string{"abc123", "session=abc"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("output holds %q:\n%s", secret, out)
+		}
+	}
+}
+
+func TestFormatString(t *testing.T) {
+	for f, want := range map[logging.Format]string{logging.FormatText: "text", logging.FormatJSON: "json", 7: "unknown"} {
+		if got := f.String(); got != want {
+			t.Errorf("Format(%d).String() = %q, want %q", int(f), got, want)
+		}
+	}
+}
+
+func TestNewWritesAtLevelInFormat(t *testing.T) {
+	tests := []struct {
+		name   string
+		format logging.Format
+		level  slog.Level
+		want   []string
+		absent []string
+	}{
+		{"text info", logging.FormatText, slog.LevelInfo, []string{"level=INFO", "msg=shown", "k=v"}, []string{"hidden"}},
+		{"json error", logging.FormatJSON, slog.LevelError, []string{`"level":"ERROR"`, `"msg":"failed"`}, []string{"shown", "hidden"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			l := newLogger(t, logging.Options{Level: tt.level, Format: tt.format, Writer: &out})
+			l.Debug("hidden")
+			l.Info("shown", "k", "v")
+			l.Error("failed")
+			for _, want := range tt.want {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("output lacks %q:\n%s", want, out.String())
+				}
+			}
+			for _, absent := range tt.absent {
+				if strings.Contains(out.String(), absent) {
+					t.Errorf("output holds %q:\n%s", absent, out.String())
+				}
+			}
+		})
+	}
+}
+
+func TestNewRefusesAnUnknownFormat(t *testing.T) {
+	if _, err := logging.New(logging.Options{Format: 7}); err == nil {
+		t.Fatal("New accepted format 7")
+	}
+}
+
+func TestNewRedactsRecordsAndWriter(t *testing.T) {
+	var out bytes.Buffer
+	l := newLogger(t, logging.Options{Writer: &out, Redaction: logging.Redaction{Prefixes: []string{"ghp_"}}})
+	l.Info("token ghp_abc123", "Authorization", "Bearer abc123")
+	l.With("Cookie", "session=abc").WithGroup("g").Warn("m", "t", "ghp_abc123")
+	l.LogAttrs(context.Background(), slog.LevelError, "m", slog.String("authorization", "abc123"))
+	if _, err := fmt.Fprintln(l.Writer(), "raw Cookie: session=abc"); err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecret(t, out.String())
+	if !strings.Contains(out.String(), "raw Cookie: [REDACTED]") {
+		t.Errorf("raw line not redacted:\n%s", out.String())
+	}
+}
+
+func TestEveryLevelMethodWrites(t *testing.T) {
+	var out bytes.Buffer
+	l := newLogger(t, logging.Options{Level: slog.LevelDebug, Writer: &out})
+	ctx := context.Background()
+	l.Debug("m1")
+	l.DebugContext(ctx, "m2")
+	l.Info("m3")
+	l.InfoContext(ctx, "m4")
+	l.Warn("m5")
+	l.WarnContext(ctx, "m6")
+	l.Error("m7")
+	l.ErrorContext(ctx, "m8")
+	l.Log(ctx, slog.LevelInfo, "m9")
+	l.LogAttrs(ctx, slog.LevelInfo, "m10")
+	//nolint:staticcheck // A nil context is accepted as slog accepts it.
+	l.Log(nil, slog.LevelInfo, "m11")
+	for i := 1; i <= 11; i++ {
+		if want := fmt.Sprintf("msg=m%d\n", i); !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestRecordSourceIsTheCaller(t *testing.T) {
+	rec := logtest.New()
+	l := logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Downstream: []slog.Handler{&sourceHandler{rec: rec}}})
+	_, _, line, _ := runtime.Caller(0)
+	l.Info("here")
+	l.LogAttrs(context.Background(), slog.LevelInfo, "there")
+	got := rec.Records()
+	if len(got) != 2 {
+		t.Fatalf("records = %+v, want 2", got)
+	}
+	for i, r := range got {
+		if want := int64(line + 1 + i); r.Attrs["line"] != want {
+			t.Errorf("record %d line = %v, want %d", i, r.Attrs["line"], want)
+		}
+	}
+}
+
+// sourceHandler records each record with the line of its source as the attribute "line".
+type sourceHandler struct{ rec *logtest.Recorder }
+
+func (h *sourceHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *sourceHandler) Handle(ctx context.Context, r slog.Record) error {
+	r.AddAttrs(slog.Int("line", r.Source().Line))
+	return h.rec.Handle(ctx, r)
+}
+
+func (h *sourceHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *sourceHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestWrapRedactsBeforeTheHandler(t *testing.T) {
+	rec := logtest.New()
+	l := logging.Wrap(rec, logging.HandlerOptions{Format: logging.FormatJSON})
+	if l.Writer() != nil {
+		t.Error("Writer() of a wrapped handler is not nil")
+	}
+	l.With("Authorization", "Bearer abc123").Info("m", "k", "Bearer abc123")
+	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"Authorization": "[REDACTED]", "k": "Bearer [REDACTED]"})
+}
+
+func TestHandlerRedactsUnderAPlainSlogLogger(t *testing.T) {
+	rec := logtest.New()
+	slog.New(logging.Wrap(rec, logging.HandlerOptions{}).Handler()).Info("m", "Cookie", "session=abc")
+	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"Cookie": "[REDACTED]"})
+}
+
+func TestDownstreamReceivesRedactedRecords(t *testing.T) {
+	var out bytes.Buffer
+	given := logtest.New()
+	l := newLogger(t, logging.Options{Writer: &out, Downstream: []slog.Handler{given}})
+	child := l.With("Cookie", "session=abc").WithGroup("http")
+
+	added := logtest.New()
+	l.AddDownstream(added)
+	child.Info("served", "Authorization", "Bearer abc123", "status", 200)
+
+	want := map[string]any{"Cookie": "[REDACTED]", "http.Authorization": "[REDACTED]", "http.status": int64(200)}
+	given.RequireRecord(t, slog.LevelInfo, "served", want)
+	added.RequireRecord(t, slog.LevelInfo, "served", want)
+	if !strings.Contains(out.String(), "msg=served") {
+		t.Errorf("destination lacks the record:\n%s", out.String())
+	}
+}
+
+func TestDownstreamDecidesItsOwnLevel(t *testing.T) {
+	var out bytes.Buffer
+	l := newLogger(t, logging.Options{Writer: &out, Level: slog.LevelError})
+	if l.Enabled(context.Background(), slog.LevelDebug) {
+		t.Error("Enabled(debug) with no downstream handler")
+	}
+	rec := logtest.New()
+	l.AddDownstream(rec)
+	if !l.Enabled(context.Background(), slog.LevelDebug) {
+		t.Error("Enabled(debug) is false with a downstream handler enabled for it")
+	}
+	l.Debug("detail")
+	rec.RequireRecord(t, slog.LevelDebug, "detail", nil)
+	if out.Len() != 0 {
+		t.Errorf("destination below its level got:\n%s", out.String())
+	}
+}
+
+func TestAddDownstreamWhileLogging(t *testing.T) {
+	var out syncBuffer
+	l := newLogger(t, logging.Options{Writer: &out})
+	child := l.With("k", "v")
+	const n = 8
+	recs := make([]*logtest.Recorder, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		recs[i] = logtest.New()
+		wg.Go(func() { l.AddDownstream(recs[i]) })
+		wg.Go(func() {
+			for range 20 {
+				child.Info("m", "Authorization", "abc123")
+			}
+		})
+	}
+	wg.Wait()
+	child.Info("last", "Authorization", "abc123")
+	for _, rec := range recs {
+		rec.RequireRecord(t, slog.LevelInfo, "last", map[string]any{"k": "v", "Authorization": "[REDACTED]"})
+		for _, r := range rec.Records() {
+			if r.Attrs["Authorization"] != "[REDACTED]" {
+				t.Errorf("downstream got %+v", r)
+			}
+		}
+	}
+	assertNoSecret(t, out.String())
+}
+
+// syncBuffer is a bytes.Buffer safe for concurrent use.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// errValue is a value whose JSON and text forms hold secrets.
+type errValue struct {
+	Header map[string][]string
+	Body   []byte
+	Raw    [6]byte
+}
+
+func TestRedactingTwiceEqualsOnce(t *testing.T) {
+	red := logging.Redaction{Prefixes: []string{"ghp_"}, Headers: []string{"X-Api-Key"}}
+	value := errValue{
+		Header: map[string][]string{"Authorization": {"Bearer abc123"}, "Accept": {"*/*"}},
+		Body:   []byte("token ghp_abc123"),
+		Raw:    [6]byte{'C', 'o', 'o', 'k', 'i', 'e'},
+	}
+	write := func(l *logging.Logger) {
+		l.With("X-Api-Key", "abc123").WithGroup("g").Info("token ghp_abc123",
+			"v", value, "s", `{"Cookie":"session=abc","n":1}`, "b", []byte("Basic abc123"), "e", fmt.Errorf("ghp_abc123"))
+	}
+	for _, format := range []logging.Format{logging.FormatText, logging.FormatJSON} {
+		t.Run(format.String(), func(t *testing.T) {
+			handler := func(b *bytes.Buffer) slog.Handler {
+				opts := &slog.HandlerOptions{ReplaceAttr: noTime}
+				if format == logging.FormatJSON {
+					return slog.NewJSONHandler(b, opts)
+				}
+				return slog.NewTextHandler(b, opts)
+			}
+			var once, twice bytes.Buffer
+			write(logging.Wrap(handler(&once), logging.HandlerOptions{Format: format, Redaction: red}))
+			inner := logging.Wrap(handler(&twice), logging.HandlerOptions{Format: format, Redaction: red})
+			write(logging.Wrap(inner.Handler(), logging.HandlerOptions{Format: format, Redaction: red}))
+			if once.String() != twice.String() {
+				t.Errorf("redacted twice:\n%s\nredacted once:\n%s", twice.String(), once.String())
+			}
+			assertNoSecret(t, once.String())
+		})
+	}
+}
+
+// Tests that touch the slog default do not run in parallel, as the default is process-wide.
+
+func TestDefaultWritesThroughTheCurrentSlogDefault(t *testing.T) {
+	restoreDefault(t)
+	l := logging.Default().With("Cookie", "session=abc").WithGroup("g")
+	if l.Writer() != nil {
+		t.Error("Default().Writer() is not nil")
+	}
+
+	first := logtest.New()
+	slog.SetDefault(slog.New(first))
+	l.Info("one", "k", "Bearer abc123")
+	first.RequireRecord(t, slog.LevelInfo, "one", map[string]any{"Cookie": "[REDACTED]", "g.k": "Bearer [REDACTED]"})
+
+	second := logtest.New()
+	slog.SetDefault(slog.New(second))
+	l.Info("two")
+	second.RequireRecord(t, slog.LevelInfo, "two", map[string]any{"Cookie": "[REDACTED]"})
+	if len(first.Records()) != 1 {
+		t.Errorf("the replaced default got %d records, want 1", len(first.Records()))
+	}
+}
+
+func TestDefaultOverARedactingDefault(t *testing.T) {
+	restoreDefault(t)
+	var out bytes.Buffer
+	installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
+	slog.SetDefault(slog.New(installed.Handler()))
+
+	logging.Default().Info("m", "v", errValue{Header: map[string][]string{"Cookie": {"session=abc"}}}, "Authorization", "abc123")
+	assertNoSecret(t, out.String())
+	if !json.Valid(bytes.TrimSpace(out.Bytes())) {
+		t.Errorf("output is not one JSON line:\n%s", out.String())
+	}
+}
+
+func TestDefaultFollowsTheSlogDefaultLevel(t *testing.T) {
+	restoreDefault(t)
+	var out bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	l := logging.Default()
+	if l.Enabled(context.Background(), slog.LevelInfo) {
+		t.Error("Enabled(info) over a default at warn")
+	}
+	l.Info("hidden")
+	l.Warn("shown")
+	if strings.Contains(out.String(), "hidden") || !strings.Contains(out.String(), "shown") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestDiscardWritesNothingButFeedsDownstream(t *testing.T) {
+	restoreDefault(t)
+	var out bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+
+	l := logging.Discard()
+	if l.Enabled(context.Background(), slog.LevelError) {
+		t.Error("Discard() is enabled with no downstream handler")
+	}
+	l.Error("dropped")
+	if l.Writer() != nil {
+		t.Error("Discard().Writer() is not nil")
+	}
+
+	rec := logtest.New()
+	l.AddDownstream(rec)
+	l.Info("m", "Authorization", "abc123")
+	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"Authorization": "[REDACTED]"})
+	if out.Len() != 0 {
+		t.Errorf("Discard wrote to the slog default:\n%s", out.String())
+	}
+}
