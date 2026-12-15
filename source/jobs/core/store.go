@@ -51,7 +51,7 @@ type Store interface {
 	SaveNamespace(ctx context.Context, ns Namespace) error
 	// CreateJob saves the Job spec and a Job of it whose Tasks are NewTasks(Spec, Due), with the
 	// first Task's Wake-up. A Spec whose Key a Job already holds returns a *DuplicateKeyError
-	// naming that Job, and writes nothing; a Spec ID already taken returns an error wrapping
+	// naming that Job, and writes nothing, even when its Spec ID is also taken; a Spec ID already taken returns an error wrapping
 	// ErrConflict, and writes nothing.
 	CreateJob(ctx context.Context, in CreateJobInput) (Job, error)
 	// ClaimTask claims a Task for the delivery that carries Sequence. It reports each fence as an

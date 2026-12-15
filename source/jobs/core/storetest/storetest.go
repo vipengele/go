@@ -31,6 +31,7 @@ func Run(t *testing.T, newStore func(t *testing.T) core.Store) {
 	}{
 		{"CreateJob", testCreateJob},
 		{"CreateJobDuplicateKey", testCreateJobDuplicateKey},
+		{"CreateJobDuplicateKeyAndSpecID", testCreateJobDuplicateKeyAndSpecID},
 		{"CreateJobDuplicateSpecID", testCreateJobDuplicateSpecID},
 		{"CreateJobGeneratedKey", testCreateJobGeneratedKey},
 		{"ListJobs", testListJobs},
@@ -262,6 +263,32 @@ func testCreateJobDuplicateKey(e *env) {
 	e.wantErr("GetJob of the refused job", err, core.ErrNotFound)
 	_, err = e.s.GetJobSpec(e.ctx, dup.ID)
 	e.wantErr("GetJobSpec of the refused spec", err, core.ErrNotFound)
+}
+
+func testCreateJobDuplicateKeyAndSpecID(e *env) {
+	spec := e.spec(1)
+	first := e.create(spec)
+	dup := e.spec(1)
+	dup.ID = spec.ID
+	dup.Key = spec.Key
+	second := e.newID("job")
+	_, err := e.s.CreateJob(e.ctx, core.CreateJobInput{JobID: second, Spec: dup, Due: e.now(), WakeSeq: e.next(), Now: e.now()})
+
+	var dupErr *core.DuplicateKeyError
+	if !errors.As(err, &dupErr) || dupErr.Key != spec.Key || dupErr.JobID != first.ID {
+		e.t.Fatalf("CreateJob with a taken key and spec id: error = %v, want a DuplicateKeyError naming %q", err, first.ID)
+	}
+	e.wantErr("CreateJob with a taken key and spec id", err, core.ErrConflict)
+	_, err = e.s.GetJob(e.ctx, second)
+	e.wantErr("GetJob of the refused job", err, core.ErrNotFound)
+	got, err := e.s.GetJobSpec(e.ctx, spec.ID)
+	if err != nil {
+		e.t.Fatalf("GetJobSpec(%q): %v", spec.ID, err)
+	}
+	if !reflect.DeepEqual(got, spec) {
+		e.t.Errorf("spec replaced:\n got %+v\nwant %+v", got, spec)
+	}
+	e.unchanged(first)
 }
 
 func testCreateJobDuplicateSpecID(e *env) {

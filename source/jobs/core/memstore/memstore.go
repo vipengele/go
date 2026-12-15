@@ -237,15 +237,15 @@ func (s *Store) CreateJob(_ context.Context, in core.CreateJobInput) (core.Job, 
 	if spec.ID == "" {
 		spec.ID = "spec-" + in.JobID
 	}
-	if _, ok := s.specs[spec.ID]; ok {
-		return core.Job{}, fmt.Errorf("%w: spec id %q is taken", core.ErrConflict, spec.ID)
-	}
 	for generate := spec.Key == ""; generate; _, generate = s.keys[spec.Key] {
 		s.generated++
 		spec.Key = "memstore-" + strconv.Itoa(s.generated) + "-" + in.JobID
 	}
 	if first, ok := s.keys[spec.Key]; ok {
 		return core.Job{}, &core.DuplicateKeyError{Key: spec.Key, JobID: first}
+	}
+	if _, ok := s.specs[spec.ID]; ok {
+		return core.Job{}, fmt.Errorf("%w: spec id %q is taken", core.ErrConflict, spec.ID)
 	}
 
 	j := core.Job{
