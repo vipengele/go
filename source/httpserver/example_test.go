@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/httpserver"
 	"go.vipengele.org/httpserver/health"
 )
@@ -315,7 +315,7 @@ func Example_service() {
 	}
 	mux.Handle("/", checks.Handler()) // /livez, /readyz, /status
 
-	logger := slog.New(slog.DiscardHandler)
+	logger := logging.Discard()
 	srv, err := httpserver.New(mux).
 		Addr(":8080").
 		Logger(logger).

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/httpserver"
 )
 
@@ -487,7 +488,7 @@ func (f responding) RespondUnauthenticated(w http.ResponseWriter, r *http.Reques
 func serveResponding(t *testing.T, a httpserver.Authenticator) (*httptest.ResponseRecorder, string) {
 	t.Helper()
 	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logger := logging.Wrap(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}), logging.HandlerOptions{})
 	chain := testHandler{handle: func(_ *http.Request, _ *httpserver.Rejection, resp *httpserver.Response) {
 		resp.Body("text/plain", []byte("chain"))
 	}}
@@ -632,7 +633,7 @@ func TestUnauthenticatedResponderPanicReachesRecover(t *testing.T) {
 				tt.start(w)
 				panic("boom")
 			})
-			h := httpserver.Recover(slog.New(slog.DiscardHandler))(httpserver.RequireAuth(a)(okHandler()))
+			h := httpserver.Recover(logging.Discard())(httpserver.RequireAuth(a)(okHandler()))
 			rec := httptest.NewRecorder()
 
 			got := recoverServe(h, rec, httptest.NewRequest(http.MethodGet, "/x", nil))

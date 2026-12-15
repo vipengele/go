@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // Handler returns an http.Handler that calls fn and answers the error it returns through Reject:
@@ -49,7 +51,7 @@ func Handler(fn func(w http.ResponseWriter, r *http.Request) error) http.Handler
 
 // rejectionOf returns the Rejection err is answered with, logging the text of an error that names
 // none and the Err of a Rejection that does, when its own Status is a 5xx or outside 200-599.
-func rejectionOf(err error, r *http.Request, logger *slog.Logger) *Rejection {
+func rejectionOf(err error, r *http.Request, logger *logging.Logger) *Rejection {
 	var rej *Rejection
 	if errors.As(err, &rej) && rej != nil {
 		logServerCause(rej, r, logger)
@@ -85,7 +87,7 @@ func rejectionOf(err error, r *http.Request, logger *slog.Logger) *Rejection {
 
 // logServerCause logs the Err of a rej whose own Status is a 5xx or outside 200-599, the cause Reject
 // never renders. The Status an ErrorHandler answers with does not change the decision.
-func logServerCause(rej *Rejection, r *http.Request, logger *slog.Logger) {
+func logServerCause(rej *Rejection, r *http.Request, logger *logging.Logger) {
 	if rej.Err == nil || (answerable(rej.Status) && rej.Status < http.StatusInternalServerError) {
 		return
 	}

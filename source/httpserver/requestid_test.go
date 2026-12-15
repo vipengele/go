@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"go.vipengele.org/commons/logging"
 )
 
 func TestRequestIDKeepsAWellFormedInboundID(t *testing.T) {
@@ -91,7 +93,7 @@ func TestRequestIDIsEmptyOutsideTheMiddleware(t *testing.T) {
 
 func TestRequestIDReachesThePanicLogAndThe500(t *testing.T) {
 	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	logger := logging.Wrap(slog.NewTextHandler(&logs, nil), logging.HandlerOptions{})
 	h := requestID()(Recover(logger)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Partial", "1")
 		panic("boom")
@@ -114,7 +116,7 @@ func TestRequestIDReachesThePanicLogAndThe500(t *testing.T) {
 
 func TestRequestIDReachesTheRequestLog(t *testing.T) {
 	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	logger := logging.Wrap(slog.NewTextHandler(&logs, nil), logging.HandlerOptions{})
 	h := requestID()(Log(logger)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
 	r.Header.Set("X-Request-Id", "req-1")
@@ -139,7 +141,7 @@ func TestWithRequestIDWithoutAttrsHoldsOnlyTheRequestID(t *testing.T) {
 
 func TestLogOmitsTheRequestIDWhenTheContextHasNone(t *testing.T) {
 	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	logger := logging.Wrap(slog.NewTextHandler(&logs, nil), logging.HandlerOptions{})
 	Log(logger)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
 		ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
 

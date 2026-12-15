@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // The defaults of the server Build builds.
@@ -32,13 +34,13 @@ var errNilErrorHandler = errors.New("httpserver: nil error handler")
 // that is not loopback, or a name other than "localhost". It is silent when srv has a TLSConfig,
 // and for a listener whose network is not TCP, such as a Unix socket. Call it once l is bound, as
 // the bound address is the one Build could only infer from srv.Addr. A nil logger logs to
-// slog.Default(); a nil srv counts as plain HTTP, and a nil l is not checked.
-func CheckListener(srv *http.Server, l net.Listener, logger *slog.Logger) {
+// logging.Default(); a nil srv counts as plain HTTP, and a nil l is not checked.
+func CheckListener(srv *http.Server, l net.Listener, logger *logging.Logger) {
 	if l == nil || (srv != nil && srv.TLSConfig != nil) {
 		return
 	}
 	if logger == nil {
-		logger = slog.Default()
+		logger = logging.Default()
 	}
 	addr := l.Addr()
 	if addr == nil || !strings.HasPrefix(addr.Network(), "tcp") {
@@ -49,7 +51,7 @@ func CheckListener(srv *http.Server, l net.Listener, logger *slog.Logger) {
 	}
 }
 
-func warnPlainHTTP(logger *slog.Logger, addr string) {
+func warnPlainHTTP(logger *logging.Logger, addr string) {
 	logger.Warn("http server is exposed over plain HTTP beyond loopback", slog.String("addr", addr))
 }
 
