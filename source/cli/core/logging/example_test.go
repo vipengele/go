@@ -19,7 +19,7 @@ func ExampleSetup() {
 	res, err := logging.Setup(logging.Options{
 		Format:    spec.FormatJSON,
 		Writer:    &out,
-		Redaction: commonslog.Redaction{Prefixes: []string{"ghp_"}},
+		Redaction: commonslog.NewRedaction().HTTP().Prefixes("ghp_"),
 	})
 	if err != nil {
 		fmt.Println(err)
@@ -43,8 +43,8 @@ func ExampleSetup() {
 	}
 	fmt.Print(out.String())
 	// Output:
-	// ghp_[REDACTED] [REDACTED]
-	// {"msg":"raw","Cookie":"[REDACTED]"}
+	// ghp_[REDACTED] [REDACTED:credential]
+	// {"msg":"raw","Cookie":"[REDACTED:credential]"}
 }
 
 func ExampleParseLevel() {

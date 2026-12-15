@@ -164,13 +164,17 @@ func TestSetupNilWriterUsesStderr(t *testing.T) {
 	}
 }
 
-// baselineSecret is a secret of the baseline every [commonslog.Redaction] redacts, with the header
-// name or prefix that stays in the output.
-type baselineSecret struct{ key, value, kept string }
+// httpRedaction returns the Redaction of the HTTP credentials, which the redaction tests pass to
+// Setup.
+func httpRedaction() commonslog.Redaction { return commonslog.NewRedaction().HTTP() }
 
-// baselineSecrets returns a secret of each kind the baseline redacts.
-func baselineSecrets() []baselineSecret {
-	return []baselineSecret{
+// httpSecret is a secret of [commonslog.Redaction.HTTP], with the header name or prefix that stays
+// in the output.
+type httpSecret struct{ key, value, kept string }
+
+// httpSecrets returns a secret of each kind [commonslog.Redaction.HTTP] redacts.
+func httpSecrets() []httpSecret {
+	return []httpSecret{
 		{"Authorization", "s3cret-authorization", ""},
 		{"Proxy-Authorization", "s3cret-proxy", ""},
 		{"Cookie", "s3cret-cookie", ""},
@@ -186,8 +190,8 @@ func formats() []spec.Format { return []spec.Format{spec.FormatText, spec.Format
 // JSON.
 func checkRedacted(t *testing.T, format spec.Format, out string, secrets ...string) {
 	t.Helper()
-	if !strings.Contains(out, "[REDACTED]") {
-		t.Errorf("output %q holds no [REDACTED]", out)
+	if !strings.Contains(out, "[REDACTED") {
+		t.Errorf("output %q holds no marker", out)
 	}
 	for _, s := range secrets {
 		if strings.Contains(out, s) {
@@ -208,13 +212,13 @@ func checkRedacted(t *testing.T, format spec.Format, out string, secrets ...stri
 // after kept for a prefix.
 func secretPart(value, kept string) string { return strings.TrimPrefix(value, kept) }
 
-func TestSetupRedactsBaselineThroughHandler(t *testing.T) {
+func TestSetupRedactsHTTPThroughHandler(t *testing.T) {
 	for _, format := range formats() {
-		for _, sec := range baselineSecrets() {
+		for _, sec := range httpSecrets() {
 			t.Run(format.String()+"/"+sec.key, func(t *testing.T) {
 				restoreDefault(t)
 				var buf bytes.Buffer
-				res, err := logging.Setup(logging.Options{Format: format, Writer: &buf})
+				res, err := logging.Setup(logging.Options{Format: format, Writer: &buf, Redaction: httpRedaction()})
 				if err != nil {
 					t.Fatalf("Setup: %v", err)
 				}
@@ -231,13 +235,13 @@ func TestSetupRedactsBaselineThroughHandler(t *testing.T) {
 	}
 }
 
-func TestSetupRedactsBaselineThroughWriter(t *testing.T) {
+func TestSetupRedactsHTTPThroughWriter(t *testing.T) {
 	for _, format := range formats() {
-		for _, sec := range baselineSecrets() {
+		for _, sec := range httpSecrets() {
 			t.Run(format.String()+"/"+sec.key, func(t *testing.T) {
 				restoreDefault(t)
 				var buf bytes.Buffer
-				res, err := logging.Setup(logging.Options{Format: format, Writer: &buf})
+				res, err := logging.Setup(logging.Options{Format: format, Writer: &buf, Redaction: httpRedaction()})
 				if err != nil {
 					t.Fatalf("Setup: %v", err)
 				}
@@ -268,7 +272,7 @@ func TestSetupRedactsBaselineThroughWriter(t *testing.T) {
 }
 
 func TestSetupRedactsToolAdditions(t *testing.T) {
-	red := commonslog.Redaction{Prefixes: []string{"ghp_"}, Headers: []string{"X-Api-Key"}}
+	red := httpRedaction().Prefixes("ghp_").Keys("X-Api-Key")
 	for _, format := range formats() {
 		t.Run(format.String(), func(t *testing.T) {
 			restoreDefault(t)
@@ -295,6 +299,25 @@ func TestSetupRedactsToolAdditions(t *testing.T) {
 	}
 }
 
+func TestSetupZeroRedactionRedactsNothing(t *testing.T) {
+	restoreDefault(t)
+	var buf bytes.Buffer
+	res, err := logging.Setup(logging.Options{Format: spec.FormatJSON, Writer: &buf})
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	res.Logger.Info("ssn 123-45-6789", "Authorization", "Bearer abc")
+	if _, err := io.WriteString(res.Logger.Writer(), "Cookie: sid=abc\n"); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{"123-45-6789", "Bearer abc", "Cookie: sid=abc"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output %q lacks %q", out, want)
+		}
+	}
+}
+
 // failingWriter fails every write with err.
 type failingWriter struct{ err error }
 
@@ -316,14 +339,14 @@ func TestSetupWriterReportsDestinationError(t *testing.T) {
 // the log format: a plain line under JSON keeps no part of a quoted cookie value, and a JSON line
 // under text has its header keys redacted and stays valid JSON.
 func TestSetupWriterReadsLinesByShape(t *testing.T) {
-	red := commonslog.Redaction{Headers: []string{"X-Api-Key"}}
+	red := httpRedaction().Keys("X-Api-Key")
 	tests := []struct {
 		name, in, want string
 	}{
-		{"plain quoted cookie", `Set-Cookie: sid="abc123"; Path=/` + "\n", "Set-Cookie: [REDACTED]\n"},
-		{"json cookie key", `{"Cookie":"sid=abc"}` + "\n", `{"Cookie":"[REDACTED]"}` + "\n"},
+		{"plain quoted cookie", `Set-Cookie: sid="abc123"; Path=/` + "\n", "Set-Cookie: [REDACTED:credential]\n"},
+		{"json cookie key", `{"Cookie":"sid=abc"}` + "\n", `{"Cookie":"[REDACTED:credential]"}` + "\n"},
 		{"json tool header key", `{"X-Api-Key":"k-123","n":1}` + "\n", `{"X-Api-Key":"[REDACTED]","n":1}` + "\n"},
-		{"json fragment", `cut {"Cookie":"sid=abc"` + "\n", `cut {"Cookie":[REDACTED]` + "\n"},
+		{"json fragment", `cut {"Cookie":"sid=abc"` + "\n", `cut {"Cookie":[REDACTED:credential]` + "\n"},
 	}
 	for _, format := range formats() {
 		for _, tt := range tests {
@@ -349,7 +372,7 @@ func TestSetupWriterReadsLinesByShape(t *testing.T) {
 // handler and then the writer redact it, and that a raw JSON line written beside the records stays
 // valid in either format.
 func TestSetupJSONLinesStayValidThroughBothLayers(t *testing.T) {
-	red := commonslog.Redaction{Prefixes: []string{"ghp_"}, Headers: []string{"X-Api-Key"}}
+	red := httpRedaction().Prefixes("ghp_").Keys("X-Api-Key")
 	raw := `{"msg":"Authorization: Bearer abc \"q\" end","Cookie":"a=\"b\"","x":"ghp_tok"}` + "\n"
 	for _, format := range formats() {
 		t.Run(format.String(), func(t *testing.T) {
@@ -392,7 +415,7 @@ func TestSetupRedactsHeaderBehindNestedPointers(t *testing.T) {
 		t.Run(format.String(), func(t *testing.T) {
 			restoreDefault(t)
 			var buf bytes.Buffer
-			res, err := logging.Setup(logging.Options{Format: format, Writer: &buf})
+			res, err := logging.Setup(logging.Options{Format: format, Writer: &buf, Redaction: httpRedaction()})
 			if err != nil {
 				t.Fatalf("Setup: %v", err)
 			}
@@ -422,7 +445,7 @@ func TestSetupRedactsHeaderBehindNestedPointers(t *testing.T) {
 				t.Fatalf("decode %q: %v", line, err)
 			}
 			h := rec.Req.In.Header
-			if h["Cookie"] != "[REDACTED]" || h["Set-Cookie"] != "[REDACTED]" {
+			if h["Cookie"] != "[REDACTED:credential]" || h["Set-Cookie"] != "[REDACTED:credential]" {
 				t.Errorf("header = %v, want Cookie and Set-Cookie redacted", h)
 			}
 			if accept, _ := h["Accept"].([]any); len(accept) != 1 || accept[0] != "*/*" {
@@ -442,7 +465,7 @@ type dumpBytes []byte
 func TestSetupJSONRedactsByteSlices(t *testing.T) {
 	restoreDefault(t)
 	var buf bytes.Buffer
-	res, err := logging.Setup(logging.Options{Format: spec.FormatJSON, Writer: &buf})
+	res, err := logging.Setup(logging.Options{Format: spec.FormatJSON, Writer: &buf, Redaction: httpRedaction()})
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
@@ -467,14 +490,14 @@ func TestSetupJSONRedactsByteSlices(t *testing.T) {
 		t.Fatalf("output %q is not one JSON record: %v", out, err)
 	}
 	// Read as JSON, the header value runs to the closing quote of the string.
-	if got, want := rec["dump"], "GET / HTTP/1.1\r\nHost: x\r\nAuthorization: [REDACTED]"; got != want {
+	if got, want := rec["dump"], "GET / HTTP/1.1\r\nHost: x\r\nAuthorization: [REDACTED:credential]"; got != want {
 		t.Errorf("dump = %q, want %q", got, want)
 	}
-	if got, want := rec["named"], "Authorization: [REDACTED]"; got != want {
+	if got, want := rec["named"], "Authorization: [REDACTED:credential]"; got != want {
 		t.Errorf("named = %q, want %q", got, want)
 	}
 	req, _ := rec["req"].(map[string]any)
-	if got, want := req["Body"], "Cookie: [REDACTED]"; got != want {
+	if got, want := req["Body"], "Cookie: [REDACTED:credential]"; got != want {
 		t.Errorf("req.Body = %q, want %q", got, want)
 	}
 }
@@ -501,24 +524,24 @@ func TestSetupTextRedactsNestedByteSlices(t *testing.T) {
 		value any
 		want  string
 	}{
-		{"struct field", bodyHolder{Body: secret}, `v="{Body:\"Bearer [REDACTED]\"}"`},
-		{"map value", map[string][]byte{"a": secret, "b": []byte("ok")}, `v="map[a:\"Bearer [REDACTED]\" b:[111 107]]"`},
-		{"slice of structs", []bodyHolder{{Body: []byte("x")}, {Body: secret}}, `v="[{Body:[120]} {Body:\"Bearer [REDACTED]\"}]"`},
-		{"pointer", &bodyHolder{Body: secret}, `v="&{Body:\"Bearer [REDACTED]\"}"`},
-		{"named type", struct{ D dumpBytes }{D: dumpBytes(secret)}, `v="{D:\"Bearer [REDACTED]\"}"`},
-		{"interface field", struct{ X any }{X: secret}, `v="{X:\"Bearer [REDACTED]\"}"`},
-		{"unexported field", struct{ body []byte }{body: secret}, `v="{body:\"Bearer [REDACTED]\"}"`},
-		{"array", struct{ A [10]byte }{A: [10]byte(secret)}, `v="{A:\"Bearer [REDACTED]\"}"`},
-		{"unexported array", struct{ a [10]byte }{a: [10]byte(secret)}, `v="{a:\"Bearer [REDACTED]\"}"`},
-		{"array in an interface", struct{ X any }{X: [10]byte(secret)}, `v="{X:\"Bearer [REDACTED]\"}"`},
-		{"map key", map[[10]byte]int{[10]byte(secret): 1}, `v="map[\"Bearer [REDACTED]\":1]"`},
-		{"cyclic pointer", cyclic, `Body:\"Bearer [REDACTED]\"}"`},
+		{"struct field", bodyHolder{Body: secret}, `v="{Body:\"Bearer [REDACTED:credential]\"}"`},
+		{"map value", map[string][]byte{"a": secret, "b": []byte("ok")}, `v="map[a:\"Bearer [REDACTED:credential]\" b:[111 107]]"`},
+		{"slice of structs", []bodyHolder{{Body: []byte("x")}, {Body: secret}}, `v="[{Body:[120]} {Body:\"Bearer [REDACTED:credential]\"}]"`},
+		{"pointer", &bodyHolder{Body: secret}, `v="&{Body:\"Bearer [REDACTED:credential]\"}"`},
+		{"named type", struct{ D dumpBytes }{D: dumpBytes(secret)}, `v="{D:\"Bearer [REDACTED:credential]\"}"`},
+		{"interface field", struct{ X any }{X: secret}, `v="{X:\"Bearer [REDACTED:credential]\"}"`},
+		{"unexported field", struct{ body []byte }{body: secret}, `v="{body:\"Bearer [REDACTED:credential]\"}"`},
+		{"array", struct{ A [10]byte }{A: [10]byte(secret)}, `v="{A:\"Bearer [REDACTED:credential]\"}"`},
+		{"unexported array", struct{ a [10]byte }{a: [10]byte(secret)}, `v="{a:\"Bearer [REDACTED:credential]\"}"`},
+		{"array in an interface", struct{ X any }{X: [10]byte(secret)}, `v="{X:\"Bearer [REDACTED:credential]\"}"`},
+		{"map key", map[[10]byte]int{[10]byte(secret): 1}, `v="map[\"Bearer [REDACTED:credential]\":1]"`},
+		{"cyclic pointer", cyclic, `Body:\"Bearer [REDACTED:credential]\"}"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			restoreDefault(t)
 			var buf bytes.Buffer
-			res, err := logging.Setup(logging.Options{Format: spec.FormatText, Writer: &buf})
+			res, err := logging.Setup(logging.Options{Format: spec.FormatText, Writer: &buf, Redaction: httpRedaction()})
 			if err != nil {
 				t.Fatalf("Setup: %v", err)
 			}
@@ -555,16 +578,16 @@ func TestSetupJSONRedactsNestedByteArrays(t *testing.T) {
 		value any
 		want  string
 	}{
-		{"array", secret, `"v":"Bearer [REDACTED]"`},
-		{"struct field", arrayHolder{A: secret}, `"v":{"A":"Bearer [REDACTED]"}`},
+		{"array", secret, `"v":"Bearer [REDACTED:credential]"`},
+		{"struct field", arrayHolder{A: secret}, `"v":{"A":"Bearer [REDACTED:credential]"}`},
 		{"map value", map[string][10]byte{"a": secret, "b": {'o', 'k'}},
-			`"v":{"a":"Bearer [REDACTED]","b":[111,107,0,0,0,0,0,0,0,0]}`},
+			`"v":{"a":"Bearer [REDACTED:credential]","b":[111,107,0,0,0,0,0,0,0,0]}`},
 		{"slice of structs", []arrayHolder{{A: [10]byte{'x'}}, {A: secret}},
-			`"v":[{"A":[120,0,0,0,0,0,0,0,0,0]},{"A":"Bearer [REDACTED]"}]`},
-		{"pointer", &arrayHolder{A: secret}, `"v":{"A":"Bearer [REDACTED]"}`},
-		{"pointer below the top", struct{ P *[10]byte }{P: &secret}, `"v":{"P":"Bearer [REDACTED]"}`},
-		{"named type", struct{ K keyBytes }{K: keyBytes(secret)}, `"v":{"K":"Bearer [REDACTED]"}`},
-		{"interface field", struct{ X any }{X: secret}, `"v":{"X":"Bearer [REDACTED]"}`},
+			`"v":[{"A":[120,0,0,0,0,0,0,0,0,0]},{"A":"Bearer [REDACTED:credential]"}]`},
+		{"pointer", &arrayHolder{A: secret}, `"v":{"A":"Bearer [REDACTED:credential]"}`},
+		{"pointer below the top", struct{ P *[10]byte }{P: &secret}, `"v":{"P":"Bearer [REDACTED:credential]"}`},
+		{"named type", struct{ K keyBytes }{K: keyBytes(secret)}, `"v":{"K":"Bearer [REDACTED:credential]"}`},
+		{"interface field", struct{ X any }{X: secret}, `"v":{"X":"Bearer [REDACTED:credential]"}`},
 		{"unexported field", struct{ a [10]byte }{a: secret}, `"v":{}`},
 		{"map key", map[[10]byte]int{secret: 1}, `"v":"!ERROR:json: unsupported value`},
 	}
@@ -572,7 +595,7 @@ func TestSetupJSONRedactsNestedByteArrays(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			restoreDefault(t)
 			var buf bytes.Buffer
-			res, err := logging.Setup(logging.Options{Format: spec.FormatJSON, Writer: &buf})
+			res, err := logging.Setup(logging.Options{Format: spec.FormatJSON, Writer: &buf, Redaction: httpRedaction()})
 			if err != nil {
 				t.Fatalf("Setup: %v", err)
 			}
@@ -598,7 +621,7 @@ func TestSetupJSONRedactsNestedByteArrays(t *testing.T) {
 func TestSetupTextRedactsNestedHeaderBytes(t *testing.T) {
 	restoreDefault(t)
 	var buf bytes.Buffer
-	res, err := logging.Setup(logging.Options{Format: spec.FormatText, Writer: &buf})
+	res, err := logging.Setup(logging.Options{Format: spec.FormatText, Writer: &buf, Redaction: httpRedaction()})
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
@@ -610,7 +633,7 @@ func TestSetupTextRedactsNestedHeaderBytes(t *testing.T) {
 			t.Errorf("output %q leaks %q", out, s)
 		}
 	}
-	if want := `req="{Body:\"Cookie: [REDACTED]`; !strings.Contains(out, want) {
+	if want := `req="{Body:\"Cookie: [REDACTED:credential]`; !strings.Contains(out, want) {
 		t.Errorf("output %q lacks %q", out, want)
 	}
 }

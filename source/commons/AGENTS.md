@@ -36,7 +36,8 @@ a writer with both layers, the redacting handler and the `RedactingWriter` benea
 through whatever `slog.Default()` is when a record is written, with the zero `Redaction`;
 `Discard()` writes nothing. A `Redaction` is an immutable value built fluently from
 `NewRedaction()`: every method (`HTTP`, `Identity`, `Health`, `Payment`, `Keys`, `Prefixes`,
-`Pattern`) returns a new value, and the zero value redacts nothing, so every rule is opt-in. Keys
+`Pattern`) returns a new value, and the zero value redacts nothing, so every rule is opt-in.
+`a.With(b)` merges two Redactions: additive, order-independent and idempotent. Keys
 match normalised (letter case, `_`, `-`, `'`, spaces and camelCase ignored) and whole; a rule-set
 or `Pattern` rule writes the typed marker `[REDACTED:<tag>]`, a `Keys` or `Prefixes` rule
 `[REDACTED]`. Rule definitions and validators (Luhn, mod-97, SSN) are in `rules.go`.

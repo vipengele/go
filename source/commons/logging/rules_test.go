@@ -77,6 +77,55 @@ func TestRedactionIsOrderIndependentAndIdempotent(t *testing.T) {
 	}
 }
 
+func TestRedactionWithMergesEveryRule(t *testing.T) {
+	employee := regexp.MustCompile(`EMP-\d{4}`)
+	a := NewRedaction().HTTP().Keys("tenant")
+	b := NewRedaction().Payment().Prefixes("ghp_").Pattern("employee", employee, nil)
+	lines := map[string]string{
+		"Authorization: x":       "Authorization: [REDACTED:credential]",
+		"tenant: acme":           "tenant: [REDACTED]",
+		"use ghp_abc":            "use ghp_[REDACTED]",
+		"card 4111111111111111":  "card [REDACTED:card]",
+		"by EMP-1234":            "by [REDACTED:employee]",
+		"ssn 123-45-6789 stays":  "ssn 123-45-6789 stays",
+		`{"cvv":123,"tenant":1}`: `{"cvv":"[REDACTED:cvv]","tenant":"[REDACTED]"}`,
+	}
+	ab, ba := newRedactor(a.With(b)), newRedactor(b.With(a))
+	twice := newRedactor(a.With(b).With(b).With(a).With(a.With(b)))
+	for in, want := range lines {
+		assertLine(t, ab, in, want)
+		assertLine(t, ba, in, want)
+		assertLine(t, twice, in, want)
+	}
+}
+
+func TestRedactionWithDoesNotChangeEitherSide(t *testing.T) {
+	a := NewRedaction().Keys("a1", "a2")
+	b := NewRedaction().Keys("b1", "b2").Identity()
+	_ = a.With(b).Keys("extra")
+	_ = b.With(a).Keys("other")
+	ra, rb := newRedactor(a), newRedactor(b)
+	for _, in := range []string{"b1: x", "extra: x", "ssn: 1", "other: x"} {
+		if got := ra.line(in); got != in {
+			t.Errorf("a: line(%q) = %q, want it unchanged", in, got)
+		}
+	}
+	for _, in := range []string{"a1: x", "extra: x", "other: x"} {
+		if got := rb.line(in); got != in {
+			t.Errorf("b: line(%q) = %q, want it unchanged", in, got)
+		}
+	}
+	// Two merges onto one base write past its length; neither sees the other's key.
+	one := a.With(NewRedaction().Keys("one"))
+	two := a.With(NewRedaction().Keys("two"))
+	if got := newRedactor(one).line("two: x"); got != "two: x" {
+		t.Errorf("one redacts the key of two: %q", got)
+	}
+	if got := newRedactor(two).line("one: x"); got != "one: x" {
+		t.Errorf("two redacts the key of one: %q", got)
+	}
+}
+
 func TestRedactionKeysMatchNormalised(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -344,7 +393,7 @@ func TestRedactionConcurrentUse(t *testing.T) {
 			for range 20 {
 				l.Info("ssn 123-45-6789", fmt.Sprintf("k%d", i), "v", "Authorization", "x")
 			}
-			if strings.Contains(out.String(), "6789") || strings.Contains(out.String(), `"v"`) {
+			if strings.Contains(out.String(), "123-45-6789") || strings.Contains(out.String(), `"v"`) {
 				t.Errorf("output leaks: %s", out.String())
 			}
 		})

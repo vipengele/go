@@ -18,8 +18,9 @@ type Options struct {
 	Format spec.Format
 	// Writer receives the records. A nil Writer means [os.Stderr].
 	Writer io.Writer
-	// Redaction names the secrets redacted in addition to the baseline of every
-	// [commonslog.Redaction]. The zero value redacts the baseline alone.
+	// Redaction names what the logger redacts, used as given. The zero value redacts nothing;
+	// the cli package passes commonslog.NewRedaction().HTTP().Identity() and the rules of its
+	// WithRedaction options.
 	Redaction commonslog.Redaction
 }
 

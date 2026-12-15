@@ -114,6 +114,17 @@ func (r Redaction) Pattern(name string, re *regexp.Regexp, validate func(match s
 	return r
 }
 
+// With returns r with every rule of other added: its rule sets, keys, prefixes and value patterns.
+// Like the other methods it leaves r and other as they were, and r.With(other) redacts what
+// other.With(r) does; merging a Redaction into one that holds it already adds nothing.
+func (r Redaction) With(other Redaction) Redaction {
+	r.sets |= other.sets
+	r.keys = slices.Concat(r.keys, other.keys)
+	r.prefixes = slices.Concat(r.prefixes, other.prefixes)
+	r.patterns = slices.Concat(r.patterns, other.patterns)
+	return r
+}
+
 // tagPattern matches a tag a [Redaction.Pattern] may carry, and markerPattern a marker of any rule.
 // A tag holds no byte that needs escaping in a JSON string or ends a marker.
 var (

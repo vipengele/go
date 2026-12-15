@@ -21,7 +21,7 @@ the gap a disclosure and not only a noisy terminal.
   declares its own text and JSON format type and imports nothing from `cli/spec`; `cli/core` maps the
   `spec.Format` it resolves from `--log-format` onto it. The test recorder `logtest` moves with it.
 - **A redacting logger type.** `commons/logging` builds a **Redacting logger** from a destination
-  writer, a format and a level. It keeps both layers of ADR-0018, the redacting handler and the
+  writer, a format, a level and a `Redaction`. It keeps both layers of ADR-0018, the redacting handler and the
   redacting writer beneath it, and exposes the writer for raw and subprocess output. Its `*slog.Logger`
   is not exported: nothing returns the plain logger, so nothing that holds a Redacting logger can write
   unredacted.
@@ -35,12 +35,19 @@ the gap a disclosure and not only a noisy terminal.
   changes nothing, because the default logger may sit over a `slog` default that is redacting already.
 - **Libraries take the type.** `cli/core`, `httpserver`, `daemon` with its `selfupdate` package, and
   `resilience`'s `SlogListener` take a Redacting logger and no longer a `*slog.Logger`. `httpclient` takes one too, and logs through it (ADR-0048's clause that it
-  reports through no logging project no longer holds). A library given no logger uses the default
-  Redacting logger, the redacting handler over whatever `slog` default is installed when it logs, so
-  the behaviour of a library that logged through `slog.Default()` is kept and its records are
-  redacted; `httpserver`, which discards without a logger, keeps discarding. The process default that `logging.Setup`
-  installs is a plain `slog.Logger` over the redacting handler, so a library that logs through
-  `slog.Default()` is redacted too.
+  reports through no logging project no longer holds). A library given no logger uses
+  `logging.Default()`, a Redacting logger with the zero `Redaction` over whatever `slog` default is
+  installed when it logs, so the behaviour of a library that logged through `slog.Default()` is kept;
+  `httpserver`, which discards without a logger, keeps discarding.
+- **The application decides the rules, once.** What is redacted is the `Redaction` the application
+  builds its logger with (ADR-0018: opt-in rule sets, no rule every `Redaction` carries). A library
+  never adds or removes a rule. Its records are redacted by the rules of the logger it is given, or,
+  given none, by those of the `slog` default: `logging.Default()` redacts nothing itself, and its
+  records are redacted when the application has installed a redacting default. The process default
+  that `cli/core/logging.Setup` installs is a plain `slog.Logger` over the redacting handler, so
+  under `cli.WithLogging()` a library given no logger is redacted by the App's rules, from
+  `HTTP().Identity()` up. A service that installs no redacting default and passes no logger gets
+  its records unredacted.
 - **Compatibility.** The change is breaking at `v0` for `cli/core`, `httpserver`, `daemon` and
   `resilience`, and adds a package to `commons`.
 
@@ -51,6 +58,10 @@ the gap a disclosure and not only a noisy terminal.
   to track, when `commons` already holds that kind of package.
 - **Wrap an existing `*slog.Logger`.** It cannot place a writer under a destination it does not own, so
   the backstop layer of ADR-0018 would be lost.
+- **A baseline that `logging.Default()` always redacts.** It would decide for every application
+  which keys are secrets, and a library's records would follow rules the application never chose.
+  The guarantee is instead the type: a library writes only through a Redacting logger, whose rules
+  the application sets.
 - **A second set of rules in the telemetry project.** The two copies drift, and an attribute redacted
   on standard error could still reach the collector.
 - **`telemetry/core` requiring `cli/core/logging`.** Every telemetry consumer would resolve the CLI

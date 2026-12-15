@@ -45,10 +45,11 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   `slog.Logger` over its handler as the process-wide `slog.Default` (overlapping executions share
   the last one installed) and stores it in the context for `LoggerFrom(ctx)`, which returns the
   `*commons/logging.Logger`, with its redacting writer for `LogWriterFrom(ctx)` (raw or
-  subprocess output; the App flushes it on the run's own goroutine when the run ends). Redaction is always on:
-  the baseline (headers Authorization, Proxy-Authorization, Cookie, Set-Cookie; `Bearer `/`Basic `
-  values, the scheme in any letter case; a tool's prefix matches as given) applies to `WithLogging()` alone, `WithRedaction(logging.Redaction{Prefixes, Headers})` (`commons/logging`)
-  adds a tool's and cannot remove from it, and needs `WithLogging` (else `invalid command tree`).
+  subprocess output; the App flushes it on the run's own goroutine when the run ends). Redaction starts from
+  `logging.NewRedaction().HTTP().Identity()` (`commons/logging`; HTTP credentials, marker
+  `[REDACTED:credential]`, and identity data such as SSNs and email addresses) under `WithLogging()`
+  alone; `WithRedaction(r)` merges a tool's rules on top with `Redaction.With`, every call
+  accumulating, cannot remove from the default, and needs `WithLogging` (else `invalid command tree`).
   `Env.Stderr`, error rendering and `inv.Info` and friends are not redacted. Level: info, debug
   under `-v`, error under `-q`, or `--log-level`;
   `--log-level` beside `-v`/`-q` or an unknown level or format is a usage error (exit 2);
@@ -155,7 +156,8 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   `commons/logging.New` (ADR-0051), mapping `spec.Format` onto `commons/logging.Format` (any other
   format is an error and leaves the default untouched), and installs `slog.New(logger.Handler())`
   as `slog.Default`; `Result.Logger` is the `*commons/logging.Logger`, whose `Writer()` is the
-  `*RedactingWriter` beneath it. `Options.Redaction` is a `commons/logging.Redaction`. The redactor,
+  `*RedactingWriter` beneath it. `Options.Redaction` is a `commons/logging.Redaction`, used as given: the zero value redacts
+  nothing, and the default `HTTP().Identity()` is supplied by the root `cli` package, not by `Setup`. The redactor,
   its rules and the test recorder `logtest` live in `go.vipengele.org/commons/logging`; no redaction
   code is in `cli/core`. `ParseLevel(s)` reads `debug|info|warn|error` in any letter case. A leaf
   package that never imports `cli`; `cli.WithLogging` drives it from the flags. Redaction is

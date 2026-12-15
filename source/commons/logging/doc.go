@@ -34,6 +34,9 @@
 //
 //	logging.NewRedaction().HTTP().Payment().Prefixes("ghp_")
 //
+// [Redaction.With] merges two Redactions into one holding the rules of both, so an application
+// can extend a base Redaction with the rules of a component, in either order.
+//
 // The value of an attribute whose key is a key of the Redaction, such as "Authorization" or
 // "date_of_birth", is replaced whatever the letter case and separators of the key and at any group
 // depth, by a marker that names the rule, such as "[REDACTED:credential]". The configured token

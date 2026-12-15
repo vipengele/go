@@ -70,8 +70,8 @@
 // beside -v or -q is a usage error. The hook runs after the configuration hook and ahead of every
 // other pre-run hook, writes to the standard error of the execution, and hands the Redacting
 // logger of go.vipengele.org/commons/logging beneath it on in the context, where [LoggerFrom]
-// reads it. The logger redacts secrets from its records and from
-// the writer [LogWriterFrom] returns; [WithRedaction] adds a tool's own. The App also needs
+// reads it. The logger redacts HTTP credentials and personal identity data from its records and
+// from the writer [LogWriterFrom] returns; [WithRedaction] adds a tool's own rules. The App also needs
 // [WithVerbose] and [WithQuiet]. Without [WithLogging] the App declares neither flag and installs
 // no logger.
 //

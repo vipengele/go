@@ -21,9 +21,10 @@ import (
 // the format of the records, text or json, the spellings of [WithOutput], and is text when the
 // command line does not set it.
 //
-// The logger redacts secrets: a baseline of header names and Bearer and Basic values always, and
-// what [WithRedaction] adds. The records and the text written to the writer [LogWriterFrom]
-// returns pass through the same redactor; env.Stderr itself is not redacted.
+// The logger redacts the HTTP credentials and the personal identity data of
+// logging.NewRedaction().HTTP().Identity() (see [logging.Redaction]), and what [WithRedaction]
+// adds. The records and the text written to the writer [LogWriterFrom] returns pass through the
+// same redactor; env.Stderr itself is not redacted.
 //
 // Before every run function, after the configuration hook of [WithConfig] and ahead of every
 // [WithPreRun] hook, a pre-run hook installs the logger with [clilogging.Setup], writing to the
@@ -46,12 +47,11 @@ func WithLogging() Option {
 	return func(s *settings) { s.logging = true }
 }
 
-// WithRedaction adds the secrets of a tool to the ones the logger of [WithLogging] redacts: the
-// prefixes of its tokens and the names of its headers, as [logging.Redaction] describes. The
-// baseline of [logging.Redaction] is redacted whether or not the option is given, and a tool adds
-// to it and cannot remove from it. The option can be given more than once; the prefixes and the
-// header names of every call apply, in the order given. r is copied, so a caller changing its
-// slices afterwards changes nothing.
+// WithRedaction adds the rules of r to the ones the logger of [WithLogging] redacts, such as a
+// tool's token prefixes, its field names or another rule set, as [logging.Redaction] describes.
+// The rules of logging.NewRedaction().HTTP().Identity() apply whether or not the option is given,
+// and a tool adds to them and cannot remove from them. The option can be given more than once; the
+// rules of every call apply, merged with [logging.Redaction.With].
 //
 // The option needs [WithLogging]: without it, every execution returns [ExitError] after writing
 // "<name>: invalid command tree" to env.Stderr, followed by a row naming the option it lacks, and
@@ -59,8 +59,7 @@ func WithLogging() Option {
 // writes to the writer [LogWriterFrom] returns.
 func WithRedaction(r logging.Redaction) Option {
 	return func(s *settings) {
-		s.redaction.Prefixes = append(s.redaction.Prefixes, r.Prefixes...)
-		s.redaction.Headers = append(s.redaction.Headers, r.Headers...)
+		s.redaction = s.redaction.With(r)
 		s.redactionSet = true
 	}
 }
@@ -68,7 +67,7 @@ func WithRedaction(r logging.Redaction) Option {
 // loggingFlags holds the handles of the flags [WithLogging] declares for one execution. Both
 // handles are nil when the App does not take the option.
 type loggingFlags struct {
-	// redaction is the tool's addition to the baseline, a copy of the App's.
+	// redaction is what the logger redacts: the default rules and the App's additions.
 	redaction logging.Redaction
 	// writer holds the redacting writer the hook installs, for flush to find when the run ends.
 	// It is nil when the App does not take the option.
@@ -94,11 +93,8 @@ func newLoggingFlags(s settings) loggingFlags {
 		return loggingFlags{}
 	}
 	return loggingFlags{
-		redaction: logging.Redaction{
-			Prefixes: append([]string(nil), s.redaction.Prefixes...),
-			Headers:  append([]string(nil), s.redaction.Headers...),
-		},
-		writer: &writerSlot{},
+		redaction: logging.NewRedaction().HTTP().Identity().With(s.redaction),
+		writer:    &writerSlot{},
 		level: spec.StringFlag("log-level", "write log records at or above debug, info, warn or error",
 			spec.Inherited()),
 		format: spec.StringFlag("log-format", "write log records as text or json",

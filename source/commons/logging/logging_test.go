@@ -95,6 +95,20 @@ func TestNewRefusesAnUnknownFormat(t *testing.T) {
 	}
 }
 
+func TestNewWithTheZeroRedactionRedactsNothing(t *testing.T) {
+	var out bytes.Buffer
+	l := newLogger(t, logging.Options{Writer: &out})
+	l.Info("ssn 123-45-6789", "Authorization", "Bearer abc123")
+	if _, err := fmt.Fprintln(l.Writer(), "raw Cookie: session=abc"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"123-45-6789", "Bearer abc123", "raw Cookie: session=abc"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestNewRedactsRecordsAndWriter(t *testing.T) {
 	var out bytes.Buffer
 	l := newLogger(t, logging.Options{Writer: &out, Redaction: logging.NewRedaction().HTTP().Prefixes("ghp_")})

@@ -51,8 +51,8 @@ type settings struct {
 	output  bool
 	// logging opts the App into the flags of [WithLogging], which needs verbose and quiet.
 	logging bool
-	// redaction holds the prefixes and header names every [WithRedaction] adds to the baseline, in
-	// the order given, and redactionSet reports that the option was given at all, which needs
+	// redaction holds the rules every [WithRedaction] adds to the default of [WithLogging], and
+	// redactionSet reports that the option was given at all, which needs
 	// logging. Nothing changes them after [New], so concurrent executions share them.
 	redaction    logging.Redaction
 	redactionSet bool
