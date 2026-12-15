@@ -673,25 +673,46 @@ woken from outside the database so that a scale-to-zero database and scale-to-ze
 between runs (ADR-0053).
 
 **Job**:
-One execution of deferred work for a **Namespace**: a unique identifier the **Job service** assigns, a
-name, an optional idempotency key and an ordered list of **Task**s that run one after another. It is
-created through the **Job service**, recorded in its database and carried out by a **Job worker**. A
-job is pending, running, succeeded or failed; it is read as timed out while its current **Task**'s
-**Lease** has expired, and that is never stored.
+One execution of a **Job spec**: a unique identifier the **Job service** assigns and an ordered list of
+**Task**s that run one after another. It is created through the **Job service**, recorded in its
+database and carried out by one or more **Job worker**s. A job is pending, running, succeeded or failed;
+it is read as timed out while its current **Task**'s **Lease** has expired, and that is never stored. A
+**Job** of a **Schedule** is shown as its spec's name and the number of its occurrence.
 _Avoid_: task (a step of a **Job**), message, event
 
+**Job spec**:
+The immutable definition of a **Job**: a name for display, tags a dashboard filters by, an idempotency key
+unique across the service, and the **Task spec**s in order. It belongs to whatever created it, a create
+or a **Schedule**, and has no life of its own.
+_Avoid_: template, definition, workflow
+
+**Task spec**:
+The definition of one **Task**: a name for display, the **Namespace** it runs in, a kind, a payload, a
+timeout, an attempt limit and a backoff.
+_Avoid_: step
+
 **Task**:
-One step of a **Job**, and the unit a **Wake-up** delivers to a **Job worker**: a kind, a payload, a
-timeout and an attempt limit. A **Task** is waiting until the one before it has succeeded, and only then
-due; it is executing while a **Job worker** holds its **Lease**. A **Task** that succeeds stores a result
-that later **Task**s of the **Job** can read; one that uses up its attempts fails the **Job**.
+One step of a **Job**, the run of a **Task spec**, and the unit a **Wake-up** delivers to a **Job
+worker**. A **Task** is waiting until the one before it has succeeded, and only then due; it is executing
+while a **Job worker** holds its **Lease**. A **Task** that succeeds stores a result that later
+**Task**s of the **Job** can read; one that uses up its attempts fails the **Job**.
 _Avoid_: job (the whole execution), step, activity, Cloud Task (a **Wake-up** is one)
 
+**Attempt**:
+One claim of a **Task** by a **Job worker**, from the claim to its outcome: succeeded, retried, failed or
+timed out. It holds the **Lease**, the error and the last **Heartbeat** of that run.
+_Avoid_: retry (a retry is the next **Attempt**), run
+
+**Heartbeat**:
+What a **Job worker** sends to extend an **Attempt**'s **Lease**, with an optional payload that replaces
+the previous one. The next **Attempt** of the **Task** receives the last one, so a handler can resume.
+_Avoid_: ping, keep-alive, checkpoint (what a handler does with one)
+
 **Schedule**:
-A named, recurring definition of **Job**s within a **Namespace**: a cron expression after a start time,
-never closer together than five minutes, and the **Task**s each **Job** has. It makes a new **Job** at
-each occurrence and never makes up for occurrences it missed. By default it makes none while its previous
-**Job** is unfinished. A **Job** that runs once is created
+A named, recurring definition of **Job**s: a cron expression after a start time, never closer together
+than five minutes, and the **Job spec** each **Job** is a run of. Its name is unique across the service.
+It makes a new **Job** at each occurrence, numbered from 1, and never makes up for occurrences it missed.
+By default it makes none while its previous **Job** is unfinished. A **Job** that runs once is created
 directly with its due time and has no **Schedule**.
 _Avoid_: cron job (the expression is part of a **Schedule**), timer (a **Wake-up** is held outside the database)
 
@@ -705,12 +726,12 @@ _Avoid_: scheduler (also avoided under **Clock**), orchestrator, queue
 **Job worker**:
 A service, separate from the **Job service**, that hosts the handlers of one **Namespace**. A **Wake-up**
 calls it when a **Task** is due; it claims the **Task** from the **Job service**, runs the handler,
-keeps the **Lease** alive and reports the outcome.
+lets the handler extend the **Lease** with a **Heartbeat** and reports the outcome.
 _Avoid_: runner (a **Runner** is a daemon unit), executor, consumer
 
 **Namespace**:
 The set of **Task** kinds one **Job worker** serves, together with the address a **Wake-up** for those
-**Task**s is delivered to. A **Job** names exactly one.
+**Task**s is delivered to. A **Task** names exactly one, so one **Job** can span several.
 _Avoid_: queue, topic, tenant
 
 **Wake-up**:
