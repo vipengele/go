@@ -41,8 +41,7 @@ type Options struct {
 	Format Format
 	// Writer receives the records. A nil Writer means [os.Stderr].
 	Writer io.Writer
-	// Redaction names the secrets redacted in addition to the baseline of every [Redaction]. The
-	// zero value redacts the baseline alone.
+	// Redaction names what is redacted. The zero value redacts nothing.
 	Redaction Redaction
 	// Downstream are handlers each record is handed to as well, once redacted.
 	Downstream []slog.Handler
@@ -54,7 +53,7 @@ type HandlerOptions struct {
 	// [slog.KindAny] is rendered and redacted in. Any value other than [FormatJSON] is read as
 	// [FormatText].
 	Format Format
-	// Redaction names the secrets redacted in addition to the baseline of every [Redaction].
+	// Redaction names what is redacted. The zero value redacts nothing.
 	Redaction Redaction
 	// Downstream are handlers each record is handed to as well, once redacted.
 	Downstream []slog.Handler
@@ -106,20 +105,21 @@ func Wrap(h slog.Handler, opts HandlerOptions) *Logger {
 }
 
 // Default returns a Logger that writes through the handler of [slog.Default] as it is when each
-// record is written, redacting the baseline of every [Redaction]. A value of kind [slog.KindAny],
-// in a record or given to [Logger.With], is rendered and redacted when the record is written, in
-// the form that handler writes: the format of a handler of a Logger of this package, [FormatJSON]
-// for a [slog.JSONHandler] and [FormatText] for any other handler. A library given no logger uses
-// it, so its records are redacted whatever default is installed, and a slice, a map or a struct
-// reaches a JSON default as JSON. Each call returns a Logger with no downstream handler,
-// and its [Logger.Writer] is nil. A [slog] default that writes through this Logger's handler
-// recurses without end.
+// record is written, with the zero [Redaction], which redacts nothing: a library given no logger
+// writes its records as they are, unless the [slog] default redacts, as the handler of a Logger
+// built with a [Redaction] does. A value of kind [slog.KindAny], in a
+// record or given to [Logger.With], is rendered when the record is written, in the form that
+// handler writes: the format of a handler of a Logger of this package, [FormatJSON] for a
+// [slog.JSONHandler] and [FormatText] for any other handler, so a slice, a map or a struct reaches
+// a JSON default as JSON. Each call returns a Logger with no downstream handler, and its
+// [Logger.Writer] is nil. A [slog] default that writes through this Logger's handler recurses
+// without end.
 func Default() *Logger {
-	return build(nil, newRedactor(Redaction{}), FormatText, nil)
+	return build(nil, newRedactor(NewRedaction()), FormatText, nil)
 }
 
-// Discard returns a Logger that writes nothing. A downstream handler added to it still receives
-// each record, redacted. Its [Logger.Writer] is nil.
+// Discard returns a Logger that writes nothing, with the zero [Redaction], which redacts nothing.
+// A downstream handler added to it still receives each record. Its [Logger.Writer] is nil.
 func Discard() *Logger {
 	return Wrap(slog.DiscardHandler, HandlerOptions{})
 }

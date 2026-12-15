@@ -26,10 +26,19 @@
 //   - A message is constant. Variable data goes in attributes, so a test asserts on the message and
 //     on the keys without parsing text.
 //
-// Redaction is a backstop, not permission to log secrets. The value of an attribute whose key is a
-// header name, such as "Authorization", is replaced whatever the letter case of the key and at any
-// group depth, and the configured token prefixes are replaced in the text of messages and values.
-// A secret under any other key, with no known prefix, is written as it is.
+// Redaction is a backstop, not permission to log secrets, and every rule of it is opt-in: the zero
+// [Redaction] redacts nothing. A Redaction is built fluently from [NewRedaction], each method
+// returning a new value, from the rule sets [Redaction.HTTP], [Redaction.Identity],
+// [Redaction.Health] and [Redaction.Payment] and the rules a caller names with [Redaction.Keys],
+// [Redaction.Prefixes] and [Redaction.Pattern]:
+//
+//	logging.NewRedaction().HTTP().Payment().Prefixes("ghp_")
+//
+// The value of an attribute whose key is a key of the Redaction, such as "Authorization" or
+// "date_of_birth", is replaced whatever the letter case and separators of the key and at any group
+// depth, by a marker that names the rule, such as "[REDACTED:credential]". The configured token
+// prefixes and value patterns are replaced in the text of messages and values. A secret under any
+// other key, with no known prefix and matching no pattern, is written as it is.
 //
 // # Levels
 //

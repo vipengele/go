@@ -15,7 +15,7 @@ func ExampleNew() {
 	logger, err := logging.New(logging.Options{
 		Format:    logging.FormatJSON,
 		Writer:    &out,
-		Redaction: logging.Redaction{Prefixes: []string{"ghp_"}},
+		Redaction: logging.NewRedaction().HTTP().Prefixes("ghp_"),
 	})
 	if err != nil {
 		fmt.Println(err)
@@ -39,12 +39,12 @@ func ExampleNew() {
 	}
 	fmt.Print(out.String())
 	// Output:
-	// ghp_[REDACTED] [REDACTED]
-	// {"msg":"raw","Cookie":"[REDACTED]"}
+	// ghp_[REDACTED] [REDACTED:credential]
+	// {"msg":"raw","Cookie":"[REDACTED:credential]"}
 }
 
 func ExampleLogger_AddDownstream() {
-	logger := logging.Discard()
+	logger := logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()})
 
 	// A handler added after the logger is built, such as a log exporter, receives each record
 	// redacted.
@@ -56,15 +56,15 @@ func ExampleLogger_AddDownstream() {
 		fmt.Println(r.Message, r.Attrs["Authorization"])
 	}
 	// Output:
-	// request sent [REDACTED]
+	// request sent [REDACTED:credential]
 }
 
 func ExampleWrap() {
 	exporter := logtest.New()
-	logger := logging.Wrap(exporter, logging.HandlerOptions{})
+	logger := logging.Wrap(exporter, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()})
 	logger.Warn("retrying", slog.Group("http", "Cookie", "session=abc"))
 
 	fmt.Println(exporter.Records()[0].Attrs["http.Cookie"])
 	// Output:
-	// [REDACTED]
+	// [REDACTED:credential]
 }

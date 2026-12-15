@@ -32,8 +32,14 @@ by two spaces and ends with a newline (ADR-0014). It is the one implementation o
 the logger every library takes (ADR-0051, ADR-0018). A `Logger` keeps its `*slog.Logger` unexported;
 no method returns it, so nothing holding a `Logger` writes unredacted. `New(Options)` builds one over
 a writer with both layers, the redacting handler and the `RedactingWriter` beneath it (`Writer()`);
-`Wrap(handler, HandlerOptions)` has the handler layer only and a nil `Writer()`. `Default()` redacts
-the baseline over whatever `slog.Default()` is when a record is written; `Discard()` writes nothing.
+`Wrap(handler, HandlerOptions)` has the handler layer only and a nil `Writer()`. `Default()` writes
+through whatever `slog.Default()` is when a record is written, with the zero `Redaction`;
+`Discard()` writes nothing. A `Redaction` is an immutable value built fluently from
+`NewRedaction()`: every method (`HTTP`, `Identity`, `Health`, `Payment`, `Keys`, `Prefixes`,
+`Pattern`) returns a new value, and the zero value redacts nothing, so every rule is opt-in. Keys
+match normalised (letter case, `_`, `-`, `'`, spaces and camelCase ignored) and whole; a rule-set
+or `Pattern` rule writes the typed marker `[REDACTED:<tag>]`, a `Keys` or `Prefixes` rule
+`[REDACTED]`. Rule definitions and validators (Luhn, mod-97, SSN) are in `rules.go`.
 Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every
 `With`/`WithGroup` logger of one built `Logger`) receive each record after redaction and decide their
 own level. Redacting a redacted record changes nothing. `redact_test.go` and

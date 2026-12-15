@@ -1,0 +1,335 @@
+package logging
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Redaction names what a [Logger] redacts. It is an immutable value: every method returns a new
+// Redaction and leaves its receiver as it was, so a base shared by several loggers can be
+// extended for one of them without reaching the others. The zero Redaction, which [NewRedaction]
+// returns, is valid and redacts nothing; every rule is opt-in. The methods add to each other in
+// any order, and calling one twice adds nothing.
+//
+// A rule is a key, a prefix or a value pattern.
+//
+// A key is a field name. The value of an attribute whose key is one, at any group depth, the value
+// after "Name:" in text, and the value of the key "Name" in JSON become a marker. Keys match
+// normalised: in any letter case and ignoring "_", "-", "'", spaces and camelCase boundaries, so
+// date_of_birth, dateOfBirth, Date-Of-Birth and "date of birth" are one key. A key matches only the
+// whole name: after the start of the line, a quote or another byte that is neither a word
+// character nor "-", or, inside a JSON string, the escape \n, \r or \t, so "X-Authorization: v" and
+// {"X-Cookie":"v"} are not the keys Authorization and Cookie.
+//
+// A prefix is a token prefix, such as "ghp_". The prefix followed by a run of the characters
+// [A-Za-z0-9_+/=.~-] becomes the prefix followed by a marker; a prefix with none of those
+// characters after it is left alone.
+//
+// A value pattern matches a secret in free text: in messages, in string attribute values and in
+// the lines a [RedactingWriter] writes. A match becomes a marker. A match inside a marker, or one
+// that a validator refuses, is left alone.
+//
+// The marker of a rule of [Redaction.HTTP], [Redaction.Identity], [Redaction.Health],
+// [Redaction.Payment] and [Redaction.Pattern] is typed, "[REDACTED:<tag>]", with tag the short
+// name of the rule, such as "credential", "ssn" or "card"; that of [Redaction.Keys] and
+// [Redaction.Prefixes] is "[REDACTED]". A name that is a key of a rule set and of
+// [Redaction.Keys] takes the rule set's marker. Redacting text twice gives the text redacted once.
+//
+// A line of text is read by its shape, whatever the log format. A line that is a JSON object or
+// array, starting with "{" or "[" after any leading white space, is read as JSON: the value after
+// "Name:" inside a string, and the string value of the key "Name", end at the closing unescaped
+// quote, and a value of the key "Name" of any other type, an array, an object, a number, a boolean
+// or null, becomes the marker as a JSON string whole, so the line stays valid JSON. The key is
+// recognised when it is written as the plain string "Name", with no escape in it. A value pattern
+// match outside a JSON string is redacted only when it is a whole number, which becomes the marker
+// as a JSON string. Any other line is read as plain text: the value after "Name:", and after the
+// quoted key form `"Name":` of a JSON fragment, runs to the end of the line.
+//
+// A Redaction is safe for concurrent use.
+type Redaction struct {
+	sets     ruleSet
+	keys     []string
+	prefixes []string
+	patterns []valueRule
+}
+
+// NewRedaction returns the zero [Redaction], which redacts nothing.
+func NewRedaction() Redaction { return Redaction{} }
+
+// HTTP returns r with the HTTP credentials added: the keys Authorization, Proxy-Authorization,
+// Cookie and Set-Cookie, and the prefixes "Bearer " and "Basic ", the scheme in any letter case, as
+// HTTP reads it. Their marker is "[REDACTED:credential]".
+func (r Redaction) HTTP() Redaction { r.sets |= setHTTP; return r }
+
+// Identity returns r with personal identity data added: the keys of a social security number
+// (ssn), a date of birth (dob), a phone number (phone), an email address (email), a postal address
+// (address), a passport (passport), a driver's licence (licence), a national id (national-id) and
+// a tax id (tax-id), and the value patterns of a US social security number, ddd-dd-dddd with an
+// area, group and serial the SSA issues, and of an email address. The tag of each rule is in
+// parentheses.
+func (r Redaction) Identity() Redaction { r.sets |= setIdentity; return r }
+
+// Health returns r with health data added: the keys of a patient name (patient), a medical record
+// number (mrn), a diagnosis (diagnosis), an insurance member or policy id (insurance) and a date of
+// service (service-date). The tag of each rule is in parentheses. Health data has no value
+// pattern.
+func (r Redaction) Health() Redaction { r.sets |= setHealth; return r }
+
+// Payment returns r with payment data added: the keys of a card number (card), a card security
+// code (cvv), an expiry date (expiry), an IBAN (iban), an account or routing number (account) and a
+// balance (balance), and the value patterns of a card number, 13 to 19 digits with single spaces or
+// dashes between them, the prefix of a card issuer and a valid Luhn check digit, and of an IBAN, in
+// upper case, unbroken or in groups of four, with a valid mod-97 checksum. The tag of each rule is
+// in parentheses.
+func (r Redaction) Payment() Redaction { r.sets |= setPayment; return r }
+
+// Keys returns r with the field names added, matched as every key is; their marker is
+// "[REDACTED]". An empty name is ignored.
+func (r Redaction) Keys(names ...string) Redaction {
+	r.keys = slices.Concat(r.keys, names)
+	return r
+}
+
+// Prefixes returns r with the token prefixes added, matched in the letter case they are written
+// in; their marker is "[REDACTED]", written after the prefix. An empty prefix is ignored.
+func (r Redaction) Prefixes(prefixes ...string) Redaction {
+	r.prefixes = slices.Concat(r.prefixes, prefixes)
+	return r
+}
+
+// Pattern returns r with the value pattern re added, its marker "[REDACTED:<name>]". A match of re
+// is redacted when validate reports true for it, or always when validate is nil; validate may be
+// called from several goroutines at once. A match that holds a quote or a backslash is not
+// redacted in a JSON line, as it would cross the bounds of a string. Pattern panics when re is nil
+// or name is not a lower-case letter or digit followed by lower-case letters, digits, ".", "_" or
+// "-".
+func (r Redaction) Pattern(name string, re *regexp.Regexp, validate func(match string) bool) Redaction {
+	if re == nil || !tagPattern.MatchString(name) {
+		panic(fmt.Sprintf("logging: invalid redaction pattern %q", name))
+	}
+	r.patterns = slices.Concat(r.patterns, []valueRule{{tag: name, re: re, validate: validate}})
+	return r
+}
+
+// tagPattern matches a tag a [Redaction.Pattern] may carry, and markerPattern a marker of any rule.
+// A tag holds no byte that needs escaping in a JSON string or ends a marker.
+var (
+	tagPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+	markerPattern = regexp.MustCompile(`\[REDACTED(?::[a-z0-9][a-z0-9._-]*)?\]`)
+)
+
+// marker returns the marker of a rule with tag, "[REDACTED]" for the empty tag.
+func marker(tag string) string {
+	if tag == "" {
+		return redacted
+	}
+	return "[REDACTED:" + tag + "]"
+}
+
+// ruleSet is a set of the rule sets a [Redaction] holds.
+type ruleSet uint8
+
+const (
+	setHTTP ruleSet = 1 << iota
+	setIdentity
+	setHealth
+	setPayment
+)
+
+// keyRule is a tag and the field names it is the tag of.
+type keyRule struct {
+	tag   string
+	names []string
+}
+
+// valueRule is a value pattern: a match of re that validate accepts, or every match when validate
+// is nil, becomes the marker of tag.
+type valueRule struct {
+	tag      string
+	re       *regexp.Regexp
+	validate func(string) bool
+}
+
+// credentialTag is the tag of the HTTP rules.
+const credentialTag = "credential"
+
+// httpPrefixes returns the prefixes of [Redaction.HTTP], which match in any letter case.
+func httpPrefixes() []string { return []string{"Bearer ", "Basic "} }
+
+// The value patterns of the rule sets; each match is checked by its validator.
+var (
+	ssnPattern   = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
+	emailPattern = regexp.MustCompile(
+		`\b[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}\b`)
+	cardPattern = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
+	ibanPattern = regexp.MustCompile(`\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,3})?)\b`)
+)
+
+// builtin is a rule set: the keys and value patterns of the method of a [Redaction] that adds it.
+type builtin struct {
+	set    ruleSet
+	keys   []keyRule
+	values []valueRule
+}
+
+// builtins returns the rule sets, in the order a name that two of them share takes its tag from:
+// the later one.
+func builtins() []builtin {
+	return []builtin{
+		{set: setHTTP, keys: []keyRule{
+			{credentialTag, []string{"Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie"}},
+		}},
+		{set: setIdentity, keys: []keyRule{
+			{"ssn", []string{"ssn", "social security number"}},
+			{"dob", []string{"date of birth", "dob", "birth date"}},
+			{"phone", []string{"phone", "phone number", "mobile", "telephone"}},
+			{"email", []string{"email", "email address"}},
+			{"address", []string{"address", "street address", "postal code", "zip"}},
+			{"passport", []string{"passport", "passport number"}},
+			{"licence", []string{"driver's licence", "driver's license", "driver licence", "driver license"}},
+			{"national-id", []string{"national id"}},
+			{"tax-id", []string{"tax id"}},
+		}, values: []valueRule{
+			{tag: "ssn", re: ssnPattern, validate: validSSN},
+			{tag: "email", re: emailPattern},
+		}},
+		{set: setHealth, keys: []keyRule{
+			{"patient", []string{"patient name", "patient"}},
+			{"mrn", []string{"mrn", "medical record number"}},
+			{"diagnosis", []string{"diagnosis"}},
+			{"insurance", []string{"insurance id", "member id", "policy number"}},
+			{"service-date", []string{"date of service"}},
+		}},
+		{set: setPayment, keys: []keyRule{
+			{"card", []string{"card number", "pan", "credit card"}},
+			{"cvv", []string{"cvv", "cvc", "security code"}},
+			{"expiry", []string{"expiry"}},
+			{"iban", []string{"iban"}},
+			{"account", []string{"account number", "routing number"}},
+			{"balance", []string{"balance"}},
+		}, values: []valueRule{
+			{tag: "card", re: cardPattern, validate: validCard},
+			{tag: "iban", re: ibanPattern, validate: validIBAN},
+		}},
+	}
+}
+
+// keySeparators are the bytes a normalised key ignores, and keySeparatorClass the character
+// class of a run of them in a key's pattern.
+const (
+	keySeparators     = "_-' "
+	keySeparatorClass = `[_\-' ]*`
+)
+
+// normaliseKey returns name in lower case without the bytes of [keySeparators], so names that
+// differ only in letter case, separators and camelCase boundaries normalise alike.
+func normaliseKey(name string) string {
+	return strings.Map(func(c rune) rune {
+		if strings.ContainsRune(keySeparators, c) {
+			return -1
+		}
+		return c
+	}, strings.ToLower(name))
+}
+
+// keyPattern returns the case-insensitive pattern of the normalised key k: its characters with any
+// run of separators between them, so the pattern matches exactly the spellings that normalise to
+// k, separators at either end aside.
+func keyPattern(k string) string {
+	chars := make([]string, 0, len(k))
+	for _, c := range k {
+		chars = append(chars, regexp.QuoteMeta(string(c)))
+	}
+	return strings.Join(chars, keySeparatorClass)
+}
+
+// digits returns the decimal digits of s, in order.
+func digits(s string) string {
+	return strings.Map(func(c rune) rune {
+		if '0' <= c && c <= '9' {
+			return c
+		}
+		return -1
+	}, s)
+}
+
+// validSSN reports whether m, of the form ddd-dd-dddd, has an area, a group and a serial the SSA
+// issues: an area other than 000, 666 and 900 to 999, a group other than 00 and a serial other
+// than 0000.
+func validSSN(m string) bool {
+	area, group, serial := m[:3], m[4:6], m[7:]
+	return area != "000" && area != "666" && area[0] != '9' && group != "00" && serial != "0000"
+}
+
+// validCard reports whether m, digits with single spaces or dashes between them, is a card number:
+// 13 to 19 digits, the prefix of a card issuer and a valid Luhn check digit. The issuer prefix
+// keeps a millisecond timestamp, which starts with 1, and a compact date of this century, which
+// starts with 20, from passing on their check digit alone.
+func validCard(m string) bool {
+	d := digits(m)
+	return len(d) >= 13 && len(d) <= 19 && cardIssuer(d) && luhn(d)
+}
+
+// cardIssuer reports whether the digits d start with the prefix of a card issuer: Visa,
+// Mastercard, American Express, Discover, UnionPay, JCB or Diners Club.
+func cardIssuer(d string) bool {
+	p2, _ := strconv.Atoi(d[:2])
+	p3, _ := strconv.Atoi(d[:3])
+	p4, _ := strconv.Atoi(d[:4])
+	switch {
+	case d[0] == '4':
+		return true
+	case 51 <= p2 && p2 <= 55, 2221 <= p4 && p4 <= 2720:
+		return true
+	case p2 == 34, p2 == 37:
+		return true
+	case p4 == 6011, p2 == 65, 644 <= p3 && p3 <= 649, p2 == 62:
+		return true
+	case 3528 <= p4 && p4 <= 3589:
+		return true
+	case p2 == 36, p2 == 38, 300 <= p3 && p3 <= 305:
+		return true
+	default:
+		return false
+	}
+}
+
+// luhn reports whether the digits d end in a valid Luhn check digit.
+func luhn(d string) bool {
+	sum := 0
+	for i := range len(d) {
+		n := int(d[len(d)-1-i] - '0')
+		if i%2 == 1 {
+			n *= 2
+			if n > 9 {
+				n -= 9
+			}
+		}
+		sum += n
+	}
+	return sum%10 == 0
+}
+
+// validIBAN reports whether m, an IBAN that may hold spaces, is 15 to 34 characters long without
+// them and has a valid ISO 13616 mod-97 checksum.
+func validIBAN(m string) bool {
+	s := strings.ReplaceAll(m, " ", "")
+	if len(s) < 15 || len(s) > 34 {
+		return false
+	}
+	rem := 0
+	for _, c := range s[4:] + s[:4] {
+		switch {
+		case '0' <= c && c <= '9':
+			rem = (rem*10 + int(c-'0')) % 97
+		case 'A' <= c && c <= 'Z':
+			rem = (rem*100 + int(c-'A'+10)) % 97
+		default:
+			return false
+		}
+	}
+	return rem == 1
+}
