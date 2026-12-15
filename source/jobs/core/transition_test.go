@@ -287,6 +287,10 @@ func TestRetryTask(t *testing.T) {
 		{"backoff", 0, now.Add(10 * time.Second)},
 		{"negative retry after reads as none", -time.Second, now.Add(10 * time.Second)},
 		{"retry after overrides backoff", 3 * time.Hour, now.Add(3 * time.Hour)},
+		{"retry after just below the cap", MaxBackoff - time.Nanosecond, now.Add(MaxBackoff - time.Nanosecond)},
+		{"retry after at the cap", MaxBackoff, now.Add(MaxBackoff)},
+		{"retry after just above the cap is capped", MaxBackoff + time.Nanosecond, now.Add(MaxBackoff)},
+		{"retry after far above the cap is capped", 48 * time.Hour, now.Add(MaxBackoff)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

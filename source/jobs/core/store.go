@@ -227,7 +227,8 @@ type RetryTaskInput struct {
 	Attempt int
 	// Sequence is the WakeSeq the service read; the write is fenced on it.
 	Sequence int64
-	// RetryAfter is the delay the Job worker asks for; zero or less means the spec's Backoff.
+	// RetryAfter is the delay the Job worker asks for, capped at MaxBackoff; zero or less means
+	// the spec's Backoff. WakeAt is computed from the capped delay.
 	RetryAfter time.Duration
 	Error      string
 	// WakeSeq, WakeHandle and WakeAt are the Wake-up at the Task's new Due.

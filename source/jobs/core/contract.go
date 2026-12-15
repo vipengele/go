@@ -249,7 +249,7 @@ type ReportRequest struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	// Error is the failure message of a retry or a failure.
 	Error string `json:"error,omitempty"`
-	// RetryAfter is the delay a retry asks for; zero means the Task's Backoff.
+	// RetryAfter is the delay a retry asks for, capped at MaxBackoff; zero means the Task's Backoff.
 	RetryAfter Duration `json:"retryAfter,omitzero"`
 }
 

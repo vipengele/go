@@ -242,7 +242,9 @@ func (j Job) CompleteTask(index, attempt int, result json.RawMessage, now time.T
 // RetryTask records the failure of the open Attempt with errMsg, stored truncated to
 // MaxErrorBytes. While the Attempt's number is
 // below the spec's MaxAttempts, the Attempt ends retried and the Task becomes pending, due at now
-// plus retryAfter when it is positive and plus the spec's Backoff delay otherwise. With the
+// plus retryAfter when it is positive and plus the spec's Backoff delay otherwise. A retryAfter
+// above MaxBackoff is capped at MaxBackoff, so the Task never falls due later than a Waker's
+// MaxAhead covers; a caller computing the retry's Wake-up time uses the capped delay. With the
 // attempts used up it is FailTask.
 func (j Job) RetryTask(index int, spec TaskSpec, attempt int, retryAfter time.Duration, errMsg string, now time.Time) (Transition, error) {
 	if err := j.checkOpen(index, attempt, now); err != nil {
@@ -251,7 +253,7 @@ func (j Job) RetryTask(index int, spec TaskSpec, attempt int, retryAfter time.Du
 	if attempt >= spec.maxAttempts() {
 		return j.FailTask(index, attempt, errMsg, now)
 	}
-	delay := retryAfter
+	delay := min(retryAfter, MaxBackoff)
 	if delay <= 0 {
 		delay = spec.Backoff.Delay(attempt)
 	}
