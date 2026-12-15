@@ -293,6 +293,29 @@ func TestHandlerRedactsAttributes(t *testing.T) {
 	}
 }
 
+func TestHandlerIdentityRedactsWordKeyAttributes(t *testing.T) {
+	out, rec := logJSON(t, NewRedaction().HTTP().Identity(), func(l *slog.Logger) {
+		l.Info("bound to IP address: 10.0.0.1 by git@github.com: ok",
+			slog.String("address", ":8080"),
+			slog.String("phone", "555 0100"),
+			slog.String("remote", "git@github.com:org/repo.git"),
+		)
+	})
+	if strings.Contains(out, ":8080") || strings.Contains(out, "555 0100") {
+		t.Errorf("output %q leaks a word key's value", out)
+	}
+	for key, want := range map[string]any{
+		"msg":     "bound to IP address: 10.0.0.1 by git@github.com: ok",
+		"address": "[REDACTED:address]",
+		"phone":   "[REDACTED:phone]",
+		"remote":  "git@github.com:org/repo.git",
+	} {
+		if got := rec[key]; got != want {
+			t.Errorf("%s = %v, want %v", key, got, want)
+		}
+	}
+}
+
 func TestHandlerRedactsFormattedValues(t *testing.T) {
 	out, rec := logJSON(t, NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
 		l.Info("m",

@@ -195,6 +195,34 @@ func TestRedactionLongerKeyIsTriedFirst(t *testing.T) {
 	assertLine(t, r, "phone number: 555 0100", "phone number: [REDACTED:phone]")
 }
 
+func TestRedactionIdentityLeavesDiagnosticsInFreeText(t *testing.T) {
+	r := newRedactor(NewRedaction().HTTP().Identity())
+	tests := []struct{ name, in, want string }{
+		{"ssh refusal", "git@github.com: Permission denied (publickey).", "git@github.com: Permission denied (publickey)."},
+		{"scp remote", "fetch git@github.com:org/repo.git failed", "fetch git@github.com:org/repo.git failed"},
+		{"url user", "clone ssh://git@github.com/org/repo", "clone ssh://git@github.com/org/repo"},
+		{"word key after a word", "server listen address: 0.0.0.0:8080", "server listen address: 0.0.0.0:8080"},
+		{"word key after an initialism", "IP address: 10.0.0.1", "IP address: 10.0.0.1"},
+		{"phone after a word", "home phone: 555 0100", "home phone: 555 0100"},
+		{"json string with a word key after a word", `{"msg":"IP address: 10.0.0.1"}`, `{"msg":"IP address: 10.0.0.1"}`},
+		{"email in prose", "contact bob@example.org today", "contact [REDACTED:email] today"},
+		{"email in a url path", "see https://example.org/u/bob@example.org", "see https://example.org/u/[REDACTED:email]"},
+		{"email in a json string", `{"msg":"from bob@example.org"}`, `{"msg":"from [REDACTED:email]"}`},
+		{"word key at the start", "Address: 1 Main St", "Address: [REDACTED:address]"},
+		{"indented word key", "  zip: 90210", "  zip: [REDACTED:address]"},
+		{"word key after a delimiter", "name: Ann, address: 1 Main St", "name: Ann, address: [REDACTED:address]"},
+		{"word key after a delimiter and spaces", "user=ann;  mobile: 555 0100", "user=ann;  mobile: [REDACTED:phone]"},
+		{"quoted word key", `body {"address": "1 Main St"}`, `body {"address": [REDACTED:address]`},
+		{"json object key", `{"address":"1 Main St"}`, `{"address":"[REDACTED:address]"}`},
+		{"json word key after an escape", `{"msg":"a\naddress: 1 Main St"}`, `{"msg":"a\naddress: [REDACTED:address]"}`},
+		{"key that is not a word after a word", "her date of birth: 1990-01-01", "her date of birth: [REDACTED:dob]"},
+		{"longer key ending in a word", "email address: a@b", "email address: [REDACTED:email]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { assertLine(t, r, tt.in, tt.want) })
+	}
+}
+
 func TestRedactionValuePatterns(t *testing.T) {
 	r := newRedactor(NewRedaction().Identity().Payment())
 	tests := []struct{ name, in, want string }{

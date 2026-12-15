@@ -21,7 +21,8 @@ import (
 // date_of_birth, dateOfBirth, Date-Of-Birth and "date of birth" are one key. A key matches only the
 // whole name: after the start of the line, a quote or another byte that is neither a word
 // character nor "-", or, inside a JSON string, the escape \n, \r or \t, so "X-Authorization: v" and
-// {"X-Cookie":"v"} are not the keys Authorization and Cookie.
+// {"X-Cookie":"v"} are not the keys Authorization and Cookie. The keys of [Redaction.Identity]
+// that are ordinary words match as "Name:" in text after fewer bytes, as it describes.
 //
 // A prefix is a token prefix, such as "ghp_". The prefix followed by a run of the characters
 // [A-Za-z0-9_+/=.~-] becomes the prefix followed by a marker; a prefix with none of those
@@ -69,6 +70,18 @@ func (r Redaction) HTTP() Redaction { r.sets |= setHTTP; return r }
 // a tax id (tax-id), and the value patterns of a US social security number, ddd-dd-dddd with an
 // area, group and serial the SSA issues, and of an email address. The tag of each rule is in
 // parentheses.
+//
+// The keys that are ordinary words, address, zip, phone, mobile and telephone, match as "Name:" in
+// text only after the start of the text, a JSON escape or a byte that is neither a word character,
+// "-" nor white space, with any white space between it and the key, so "Address: 1 Main St" and
+// ", phone: 555" are redacted and "listen address: 0.0.0.0:8080" and "IP address: 10.0.0.1" are
+// not. As an attribute key and as a JSON object key they match as every key does.
+//
+// An email address matched by the value pattern is not redacted when a colon follows it or "://"
+// precedes it, the forms of an SSH or scp remote and of the user in a URL, so
+// "git@github.com: Permission denied" and "git@github.com:org/repo.git" are written as they are.
+// An email address written directly before a colon in prose, as in "bob@example.org: sent", is
+// therefore not redacted by the value pattern either.
 func (r Redaction) Identity() Redaction { r.sets |= setIdentity; return r }
 
 // Health returns r with health data added: the keys of a patient name (patient), a medical record
@@ -184,10 +197,13 @@ var (
 )
 
 // builtin is a rule set: the keys and value patterns of the method of a [Redaction] that adds it.
+// words are the names among its keys that are ordinary words, which a "Name:" in text matches only
+// after a delimiter, so a sentence that uses the word is not a key.
 type builtin struct {
 	set    ruleSet
 	keys   []keyRule
 	values []valueRule
+	words  []string
 }
 
 // builtins returns the rule sets, in the order a name that two of them share takes its tag from:
@@ -209,8 +225,8 @@ func builtins() []builtin {
 			{"tax-id", []string{"tax id"}},
 		}, values: []valueRule{
 			{tag: "ssn", re: ssnPattern, validate: validSSN},
-			{tag: "email", re: emailPattern},
-		}},
+			{tag: "email", re: emailPattern, find: findEmail},
+		}, words: []string{"address", "zip", "phone", "mobile", "telephone"}},
 		{set: setHealth, keys: []keyRule{
 			{"patient", []string{"patient name", "patient"}},
 			{"mrn", []string{"mrn", "medical record number"}},
@@ -269,6 +285,16 @@ func digits(s string) string {
 		}
 		return -1
 	}, s)
+}
+
+// findEmail returns s[start:end], a match of the email pattern, as the span to redact, and none
+// when a colon follows it or "://" precedes it: "git@github.com:" is an SSH or scp remote and
+// "ssh://git@github.com" the user of a URL, neither an address a person reads mail at.
+func findEmail(s string, start, end int) ([][2]int, int) {
+	if end < len(s) && s[end] == ':' || strings.HasSuffix(s[:start], "://") {
+		return nil, end
+	}
+	return [][2]int{{start, end}}, end
 }
 
 // validSSN reports whether m, of the form ddd-dd-dddd, has an area, a group and a serial the SSA

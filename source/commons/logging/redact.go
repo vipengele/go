@@ -90,9 +90,9 @@ type redactor struct {
 	// prefix matches a prefix, in group 1, followed by its token: a prefix of foldPrefixes in any
 	// letter case, so group 1 keeps the scheme as it is written, and any other prefix as given.
 	prefix *regexp.Regexp
-	// textHeader and jsonHeader match what [nameStart] admits before a key, in group 1, the key
-	// and its separator, in group 2, the key alone, in group 3, and the value the shape delimits
-	// after them.
+	// textHeader and jsonHeader match a key, its separator and the value the shape delimits after
+	// them: a key that is not a word after what [nameStart] admits, and a word key of a rule set
+	// after what [wordStart] admits. [headerSpan] reads the key and the value from a match.
 	textHeader *regexp.Regexp
 	jsonHeader *regexp.Regexp
 	// jsonKey matches a key written as a JSON object key, the quoted name and the colon and white
@@ -120,9 +120,27 @@ type redactor struct {
 // my_cookie, is not that key.
 const nameStart = `(?:^|[^\w-]|\\(?-i:[nrt]))`
 
+// wordStart matches what precedes a word key, a key such as address or phone that is also an
+// ordinary word, in textHeader and jsonHeader: the start of the text, a JSON escape as in
+// [nameStart], or a byte that is neither a word character, "-" nor white space, each followed by
+// any white space. "Address: x" at the start of a line and ", phone: x" after a delimiter match;
+// "listen address: x" and "IP address: x", where the word follows another word, do not.
+const wordStart = `(?:^|[^\w\s-]|\\(?-i:[nrt]))\s*`
+
+// headerSpan returns, for a match m of textHeader or jsonHeader, where its key starts and ends and
+// where its value starts. Groups 1 to 3 hold what precedes a key that is not a word, the key and
+// its separator, and the key alone; groups 4 to 6 hold the same for a word key.
+func headerSpan(m []int) (key, keyEnd, value int) {
+	if m[4] >= 0 {
+		return m[6], m[7], m[5]
+	}
+	return m[12], m[13], m[11]
+}
+
 // newRedactor returns a redactor for the rules of red.
 func newRedactor(red Redaction) *redactor {
 	r := &redactor{keys: map[string]string{}}
+	words := map[string]bool{}
 	for _, name := range red.keys {
 		if k := normaliseKey(name); k != "" {
 			r.keys[k] = ""
@@ -137,6 +155,9 @@ func newRedactor(red Redaction) *redactor {
 				r.keys[normaliseKey(name)] = rule.tag
 			}
 		}
+		for _, name := range set.words {
+			words[normaliseKey(name)] = true
+		}
 		r.values = append(r.values, set.values...)
 	}
 	r.values = append(r.values, red.patterns...)
@@ -149,11 +170,25 @@ func newRedactor(red Redaction) *redactor {
 	// The alternations try the longest literal first, so a prefix or key that extends another
 	// matches whole: Proxy-Authorization ahead of Authorization.
 	prefixAlt := alternation(nonEmpty(prefixes), r.prefixPattern)
-	nameAlt := alternation(slices.Sorted(maps.Keys(r.keys)), keyPattern)
+	names := slices.Sorted(maps.Keys(r.keys))
+	var keyNames, wordNames []string
+	for _, k := range names {
+		if words[k] {
+			wordNames = append(wordNames, k)
+		} else {
+			keyNames = append(keyNames, k)
+		}
+	}
+	nameAlt := alternation(names, keyPattern)
+	keyAlt, wordAlt := alternation(keyNames, keyPattern), alternation(wordNames, keyPattern)
 	r.rules = len(r.keys) > 0 || len(r.values) > 0 || len(nonEmpty(prefixes)) > 0
 	r.prefix = regexp.MustCompile(`(` + prefixAlt + `)` + suffixChars + `+`)
-	r.textHeader = regexp.MustCompile(`(?i)(` + nameStart + `)((` + nameAlt + `)"?\s*:\s*)[^\r\n]*`)
-	r.jsonHeader = regexp.MustCompile(`(?i)(` + nameStart + `)((` + nameAlt + `)(?:"\s*:\s*"|\s*:\s*))(?:[^"\\]|\\.)*`)
+	header := func(sep, value string) *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(?:(` + nameStart + `)((` + keyAlt + `)` + sep + `)|(` +
+			wordStart + `)((` + wordAlt + `)` + sep + `))` + value)
+	}
+	r.textHeader = header(`"?\s*:\s*`, `[^\r\n]*`)
+	r.jsonHeader = header(`(?:"\s*:\s*"|\s*:\s*)`, `(?:[^"\\]|\\.)*`)
 	r.jsonKey = regexp.MustCompile(`(?i)(?:^|[^\\])(?:\\\\)*("(` + nameAlt + `)"\s*:\s*)`)
 	r.base64String = regexp.MustCompile(`(?:^|[^\\])(?:\\\\)*"([A-Za-z0-9+/]+=*)"`)
 	return r
@@ -241,8 +276,9 @@ func (r *redactor) replaceKeys(header *regexp.Regexp, s string) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range ms {
-		b.WriteString(s[last:m[5]])
-		mk, _ := r.keyMarker(s[m[6]:m[7]])
+		key, keyEnd, value := headerSpan(m)
+		b.WriteString(s[last:value])
+		mk, _ := r.keyMarker(s[key:keyEnd])
 		b.WriteString(mk)
 		last = m[1]
 	}

@@ -200,8 +200,9 @@ func (w *RedactingWriter) pieceEnd(cut int) (int, continuation) {
 	for {
 		end := cut
 		for _, m := range header.FindAllSubmatchIndex(w.buf, -1) {
-			// The secret starts at the key; group 1 holds the byte before it.
-			start, stop, kind := m[3], m[1], headerCont
+			// The secret starts at the key, not at the bytes before it the match holds.
+			start, _, _ := headerSpan(m)
+			stop, kind := m[1], headerCont
 			// The value pattern stops short of an escape whose escaped byte is not held yet.
 			if w.shape == shapeJSON && stop == len(w.buf)-1 && w.buf[stop] == '\\' {
 				stop, kind = len(w.buf), continueJSONEscape

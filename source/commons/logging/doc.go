@@ -43,6 +43,14 @@
 // prefixes and value patterns are replaced in the text of messages and values. A secret under any
 // other key, with no known prefix and matching no pattern, is written as it is.
 //
+// [Redaction.Identity] narrows two of its rules in free text, so ordinary diagnostics survive it.
+// Its keys that are ordinary words, address, zip, phone, mobile and telephone, match as "Name:" only
+// after the start of the text or a delimiter, so "Address: 1 Main St" is redacted and
+// "IP address: 10.0.0.1" is not; as attribute keys and JSON object keys they match as every key
+// does. Its email pattern skips an address a colon follows or "://" precedes, so the SSH remote in
+// "git@github.com: Permission denied" is written as it is, and so is an email address written
+// directly before a colon in prose.
+//
 // A Redaction with no rule hands every value on as it is, so a handler beneath it still receives
 // an error of its own type. Once a Redaction holds any rule, a value of kind [slog.KindAny] reaches
 // the next and every downstream handler as rendered text, a string or a [encoding/json.RawMessage],

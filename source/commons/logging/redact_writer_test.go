@@ -68,6 +68,25 @@ func TestRedactingWriterSplitAtEveryOffset(t *testing.T) {
 	}
 }
 
+func TestRedactingWriterIdentitySplitAtEveryOffset(t *testing.T) {
+	r := newRedactor(NewRedaction().HTTP().Identity())
+	in := "git@github.com: Permission denied (publickey).\nserver listen address: 0.0.0.0:8080\n" +
+		"Address: 1 Main St\ncontact bob@example.org today\n" + `{"address":"1 Main St","msg":"IP address: 10.0.0.1"}` + "\n"
+	want := "git@github.com: Permission denied (publickey).\nserver listen address: 0.0.0.0:8080\n" +
+		"Address: [REDACTED:address]\ncontact [REDACTED:email] today\n" +
+		`{"address":"[REDACTED:address]","msg":"IP address: 10.0.0.1"}` + "\n"
+	for i := range len(in) + 1 {
+		for j := i; j <= len(in); j++ {
+			var out bytes.Buffer
+			w := newRedactingWriter(&out, r)
+			writeAll(t, w, in[:i], in[i:j], in[j:])
+			if got := out.String(); got != want {
+				t.Fatalf("split at %d,%d: got %q, want %q", i, j, got, want)
+			}
+		}
+	}
+}
+
 func TestRedactingWriterSplitAtPrefixBoundary(t *testing.T) {
 	tests := []struct {
 		name   string

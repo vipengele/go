@@ -53,9 +53,15 @@ public package `go.vipengele.org/cli/core/logging`.
   `_`, `-`, `'`, spaces and camelCase boundaries, so `date_of_birth` and `dateOfBirth` are one key,
   by attribute key at any group depth, or as `Name: value` in text, the name whole: after the start
   of the line, a quote or a byte that is neither a word character nor `-`, or inside a JSON string
-  the escape `\n`, `\r` or `\t`, so `X-Authorization: v` is not the key Authorization. A value
-  pattern, such as a US social security number or a card number with a valid Luhn digit, is
-  redacted in messages, string values and the lines of the writer. Under the JSON
+  the escape `\n`, `\r` or `\t`, so `X-Authorization: v` is not the key Authorization. The
+  `Identity` keys that are ordinary words (`address`, `zip`, `phone`, `mobile`, `telephone`) match
+  as `Name: value` in text only after the start of the line, a JSON escape or a byte that is
+  neither a word character, `-` nor white space, with any white space between, so
+  `IP address: 10.0.0.1` keeps its value; as attribute keys and JSON object keys they match as
+  every key does. A value pattern, such as a US social security number or a card number with a
+  valid Luhn digit, is redacted in messages, string values and the lines of the writer. The email
+  pattern skips a match a colon follows or `://` precedes, the SSH, scp and URL forms of
+  `git@github.com`, and so also an email address written directly before a colon in prose. Under the JSON
   format, a string in an encoded `slog.Any` value that is the base64 form of bytes, as
   `encoding/json` writes a byte slice at any depth, is replaced by those bytes, redacted, when they
   hold a secret, and a byte array, which `encoding/json` writes as a JSON array of its decimal
