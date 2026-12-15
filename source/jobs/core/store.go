@@ -26,6 +26,9 @@ import (
 // its atomic write the Store loads the Job and its Job spec, calls the transition of the same name
 // on Job (Job.ClaimTask, Job.HeartbeatTask, ...) at the input's Now, and saves Transition.Job; it
 // returns the errors the transition returns.
+//
+// The text of an error wrapping ErrInvalid reaches the client, so an adapter must not wrap driver
+// text into ErrInvalid.
 type Store interface {
 	// GetJob returns the Job with the id, or an error wrapping ErrNotFound.
 	GetJob(ctx context.Context, id string) (Job, error)

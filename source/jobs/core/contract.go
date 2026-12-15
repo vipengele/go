@@ -348,26 +348,62 @@ func ErrorStatus(err error) (status int, code string) {
 }
 
 // NewProblem returns the Problem for err: its status and code from ErrorStatus, the identifier a
-// duplicate names, and err's message as the detail. The detail is withheld for every status of 500
-// and above, and for a CodeConflict error it is the text of ErrConflict alone: a store adapter's
-// error wraps driver text (hosts, credentials, SQL) that must not reach a client.
+// duplicate names, and a detail built only from text core produces, never from the chain err
+// wraps, which a store adapter fills with driver text (hosts, credentials, SQL). The detail is
+// empty for every status of 500 and above; for a duplicate it is the typed error's own message;
+// for CodeInvalid it is err's message, which core builds through invalidf; for every other code
+// it is the text of the sentinel the code names.
 func NewProblem(err error) Problem {
 	status, code := ErrorStatus(err)
 	p := Problem{Type: "about:blank", Title: http.StatusText(status), Status: status, Code: code}
+	var dupKey *DuplicateKeyError
+	var dupName *DuplicateNameError
+	hasDupKey := errors.As(err, &dupKey)
+	hasDupName := errors.As(err, &dupName)
 	switch {
 	case status >= http.StatusInternalServerError:
-	case code == CodeConflict:
-		p.Detail = ErrConflict.Error()
-	default:
+	case hasDupKey:
+		p.Detail = dupKey.Error()
+	case hasDupName:
+		p.Detail = dupName.Error()
+	case code == CodeInvalid:
 		p.Detail = err.Error()
+	default:
+		if s := sentinelFor(code); s != nil {
+			p.Detail = s.Error()
+		}
 	}
-	var dupKey *DuplicateKeyError
-	if errors.As(err, &dupKey) {
+	if hasDupKey {
 		p.JobID = dupKey.JobID
 	}
-	var dupName *DuplicateNameError
-	if errors.As(err, &dupName) {
+	if hasDupName {
 		p.ScheduleID = dupName.ScheduleID
 	}
 	return p
+}
+
+// sentinelFor returns the sentinel error a Problem code names, or nil when it names none.
+func sentinelFor(code string) error {
+	switch code {
+	case CodeNotFound:
+		return ErrNotFound
+	case CodeNoResult:
+		return ErrNoResult
+	case CodeNotSucceeded:
+		return ErrNotSucceeded
+	case CodeLeased:
+		return ErrLeased
+	case CodeNotDue:
+		return ErrNotDue
+	case CodeStaleAttempt:
+		return ErrStaleAttempt
+	case CodeConflict:
+		return ErrConflict
+	case CodeResultTooLarge, CodeHeartbeatTooLarge:
+		return ErrResultTooLarge
+	case CodeUnauthenticated:
+		return ErrUnauthenticated
+	default:
+		return nil
+	}
 }

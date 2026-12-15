@@ -147,6 +147,15 @@ func TestNewProblem(t *testing.T) {
 	if p := NewProblem(fmt.Errorf("%w: dsn=postgres://secret", ErrConflict)); p.Status != http.StatusConflict || strings.Contains(p.Detail, "secret") || p.Detail == "" {
 		t.Errorf("conflict problem = %+v, want the sentinel text without the wrapped chain", p)
 	}
+	if p := NewProblem(fmt.Errorf("%w: dsn=postgres://secret", ErrNotFound)); p.Detail != ErrNotFound.Error() {
+		t.Errorf("not-found detail = %q, want %q", p.Detail, ErrNotFound.Error())
+	}
+	if p := NewProblem(fmt.Errorf("dsn=postgres://secret: %w", &DuplicateKeyError{Key: "k", JobID: "j1"})); strings.Contains(p.Detail, "secret") || !strings.Contains(p.Detail, `"k"`) || p.JobID != "j1" {
+		t.Errorf("wrapped duplicate key Problem = %+v, want the key and no wrapped text", p)
+	}
+	if p := NewProblem(fmt.Errorf("%w: dsn=postgres://secret", ErrStaleAttempt)); strings.Contains(p.Detail, "secret") || p.Detail == "" {
+		t.Errorf("stale-attempt problem = %+v, want the sentinel text alone", p)
+	}
 	if p := NewProblem(errors.New("dsn=postgres://secret")); p.Status != http.StatusInternalServerError || p.Detail != "" {
 		t.Errorf("internal Problem = %+v, want no detail", p)
 	}
