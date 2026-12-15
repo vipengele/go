@@ -292,7 +292,7 @@
 //
 // # Logging
 //
-// WithLogger sets the logger Run reports through. Without it Run uses slog.Default(), read when
+// WithLogger sets the logger Run reports through. Without it Run uses logging.Default(), read when
 // Run begins. Every record about a Runner names it under the attribute "runner", and each error Run
 // returns is logged once, as it is found, under the attribute "err".
 //

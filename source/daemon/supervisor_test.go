@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -14,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // fakeRunner is a Runner that has exited as soon as it starts.
@@ -469,7 +470,7 @@ func launchRun(t *testing.T, opts []Option, list ...Runner) *harness {
 		sr.rec = h.rec
 		h.runners = append(h.runners, sr)
 	}
-	s, err := New(list, append([]Option{WithLogger(slog.New(slog.DiscardHandler))}, opts...)...)
+	s, err := New(list, append([]Option{WithLogger(logging.Discard())}, opts...)...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

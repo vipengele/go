@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"os"
 	"runtime"
 	"slices"
@@ -14,6 +13,7 @@ import (
 
 	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/commons/clock/clocktest"
+	"go.vipengele.org/commons/logging"
 )
 
 // manualClock is a clock.Clock that moves only when the test advances it. Advance runs each timer that
@@ -428,7 +428,7 @@ func runOnClock(t *testing.T, clk clock.Clock, opts []Option, list ...Runner) *c
 	for _, r := range list {
 		r.(interface{ script() *scriptedRunner }).script().rec = &recorder{}
 	}
-	opts = append([]Option{WithLogger(slog.New(slog.DiscardHandler)), WithClock(clk)}, opts...)
+	opts = append([]Option{WithLogger(logging.Discard()), WithClock(clk)}, opts...)
 	s, err := New(list, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)

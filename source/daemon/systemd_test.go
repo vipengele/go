@@ -116,8 +116,8 @@ func checkSystemdWarning(t *testing.T, records []logged, msg string) {
 	}
 	if v, ok := r.attrs["err"]; !ok {
 		t.Errorf("record %q: no err attribute", r.msg)
-	} else if _, isErr := v.Any().(error); !isErr {
-		t.Errorf("record %q: err = %v (%T), want an error", r.msg, v.Any(), v.Any())
+	} else if v.String() == "" {
+		t.Errorf("record %q: err is empty, want the error text", r.msg)
 	}
 }
 

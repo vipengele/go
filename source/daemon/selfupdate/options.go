@@ -3,11 +3,11 @@ package selfupdate
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/logging"
 )
 
 // defaultMaxBootAttempts is the number of boots the updated build gets while the update is
@@ -48,9 +48,9 @@ func WithMaxBootAttempts(n int) Option {
 }
 
 // WithLogger sets the logger Apply reports through: a post-update hook that failed and a process
-// no service supervisor restarts. Without it Apply uses slog.Default(), read when Apply runs. A nil
+// no service supervisor restarts. Without it Apply uses logging.Default(), read when Apply runs. A nil
 // logger is rejected by New.
-func WithLogger(logger *slog.Logger) Option {
+func WithLogger(logger *logging.Logger) Option {
 	return func(m *Machine) error {
 		if logger == nil {
 			return errors.New("selfupdate: nil logger")
@@ -95,8 +95,8 @@ const defaultRunnerName = "selfupdate"
 type RunnerOption func(*runner) error
 
 // WithRunnerLogger sets the logger the runner reports its schedule and its failed checks through.
-// The default is slog.Default(), read when the runner is built. A nil logger is rejected.
-func WithRunnerLogger(logger *slog.Logger) RunnerOption {
+// The default is logging.Default(), read when the runner is built. A nil logger is rejected.
+func WithRunnerLogger(logger *logging.Logger) RunnerOption {
 	return func(r *runner) error {
 		if logger == nil {
 			return errors.New("selfupdate: nil logger")

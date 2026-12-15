@@ -19,6 +19,7 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon/systemd"
 	"go.vipengele.org/httpserver/health"
 )
@@ -42,8 +43,8 @@ type Supervisor struct {
 
 	// logger is the logger given to WithLogger, nil when none was; log is what Run resolved from
 	// it.
-	logger *slog.Logger
-	log    *slog.Logger
+	logger *logging.Logger
+	log    *logging.Logger
 
 	// instance, when set, is the instance lock Run holds while any Runner may be running.
 	instance *instanceLock
@@ -289,7 +290,7 @@ func (s *Supervisor) run(ctx context.Context) error {
 
 	s.log = s.logger
 	if s.log == nil {
-		s.log = slog.Default()
+		s.log = logging.Default()
 	}
 
 	if s.instance != nil {
@@ -466,7 +467,7 @@ func (w *watchdog) disarm() {
 }
 
 // logRunner logs msg at level about the Runner called name, with err when it is not nil.
-func logRunner(ctx context.Context, log *slog.Logger, level slog.Level, msg, name string, err error) {
+func logRunner(ctx context.Context, log *logging.Logger, level slog.Level, msg, name string, err error) {
 	if err == nil {
 		log.LogAttrs(ctx, level, msg, slog.String("runner", name))
 		return
@@ -476,7 +477,7 @@ func logRunner(ctx context.Context, log *slog.Logger, level slog.Level, msg, nam
 
 // logProblem logs err, a problem of the Runner called name, at Error: as msgPanicked when it
 // carries a *PanicError, and with msg otherwise. It returns err.
-func logProblem(ctx context.Context, log *slog.Logger, msg, name string, err error) error {
+func logProblem(ctx context.Context, log *logging.Logger, msg, name string, err error) error {
 	var pe *PanicError
 	if errors.As(err, &pe) {
 		msg = msgPanicked
@@ -811,7 +812,7 @@ func (l *launched) wrap(o outcome) error {
 // done as ErrStopTimeout; and the Runner's exit or late Start problem as itself. Once ctx is done
 // it still calls Stop, but reports a timeout without waiting. It logs each problem it reports, and
 // the late start and the stop of a Runner, through log.
-func (l *launched) stop(ctx context.Context, log *slog.Logger) []error {
+func (l *launched) stop(ctx context.Context, log *logging.Logger) []error {
 	stopped := make(chan outcome, 1)
 	go func() { stopped <- guard(l.name, func() error { return l.runner.Stop(ctx) }) }()
 
@@ -841,7 +842,7 @@ func (l *launched) stop(ctx context.Context, log *slog.Logger) []error {
 // as a running one. A Runner still pending when ctx is done is reported as a timeout only when
 // reportTimeout is set. It logs what it reports, and the late start and the stop of a Runner,
 // through log.
-func (l *launched) finish(ctx context.Context, log *slog.Logger, reportTimeout bool) []error {
+func (l *launched) finish(ctx context.Context, log *logging.Logger, reportTimeout bool) []error {
 	if l.state == starting {
 		select {
 		case o := <-l.result:
@@ -876,7 +877,7 @@ func (l *launched) finish(ctx context.Context, log *slog.Logger, reportTimeout b
 
 // pending reports and logs a Runner still pending when the grace period ended, when reportTimeout
 // is set.
-func (l *launched) pending(ctx context.Context, log *slog.Logger, reportTimeout bool) []error {
+func (l *launched) pending(ctx context.Context, log *logging.Logger, reportTimeout bool) []error {
 	if reportTimeout {
 		return []error{l.timedOut(ctx, log, l.timeout())}
 	}
@@ -884,7 +885,7 @@ func (l *launched) pending(ctx context.Context, log *slog.Logger, reportTimeout 
 }
 
 // timedOut logs err, a stop problem of the Runner other than a panic, at Warn and returns it.
-func (l *launched) timedOut(ctx context.Context, log *slog.Logger, err error) error {
+func (l *launched) timedOut(ctx context.Context, log *logging.Logger, err error) error {
 	logRunner(ctx, log, slog.LevelWarn, msgStopTimedOut, l.name, err)
 	return err
 }

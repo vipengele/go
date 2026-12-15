@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
 	"go.vipengele.org/update"
 )
@@ -114,7 +115,7 @@ func (m *Machine) apply(
 ) error {
 	log := m.logger
 	if log == nil {
-		log = slog.Default()
+		log = logging.Default()
 	}
 
 	guard := &applyGuard{m: m}

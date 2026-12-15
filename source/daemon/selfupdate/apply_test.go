@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
 	"go.vipengele.org/update"
 	"go.vipengele.org/update/updatetest"
@@ -132,10 +134,15 @@ func (b *syncBuffer) String() string {
 }
 
 // textLogger returns a logger writing text records at every level to the returned buffer.
-func textLogger() (*slog.Logger, *syncBuffer) {
+func textLogger() (*logging.Logger, *syncBuffer) {
 	buf := &syncBuffer{}
 
-	return slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})), buf
+	return logging.Wrap(textHandler(buf), logging.HandlerOptions{}), buf
+}
+
+// textHandler returns a handler writing text records at every level to w.
+func textHandler(w io.Writer) slog.Handler {
+	return slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug})
 }
 
 // supervised is an environment lookup under which the process counts as started by systemd.
@@ -580,9 +587,9 @@ func TestApplyWarnsWhenNoSupervisorRestartsTheProcess(t *testing.T) {
 }
 
 func TestApplyLogsThroughTheDefaultLoggerWithoutWithLogger(t *testing.T) {
-	logger, buf := textLogger()
+	buf := &syncBuffer{}
 	prev := slog.Default()
-	slog.SetDefault(logger)
+	slog.SetDefault(slog.New(textHandler(buf)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	f := newApplyFixture(t)

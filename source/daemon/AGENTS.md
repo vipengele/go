@@ -397,7 +397,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   `go.vipengele.org/httpserver` (the HTTP Runner's serving mechanics and, through
   `httpserver/health`, the health model) and
   `go.vipengele.org/cli/spec` (for `spec.Identity` and `cli/spec/paths`) and
-  `go.vipengele.org/commons` (for `commons/clock`, the clock seam, and `commons/envelope`), which brings in `golang.org/x/sys`
+  `go.vipengele.org/commons` (for `commons/clock`, the clock seam, `commons/envelope` and `commons/logging`, the redacting logger every `WithLogger` takes), which brings in `golang.org/x/sys`
   indirectly. Only `daemoncmd` imports any other `cli/spec` package. `go.vipengele.org/update` is
   required, at its last tag, for `selfupdate` alone.
 - The grace period's context is made from `context.Background()`, never from the cancelled run context.
@@ -411,21 +411,22 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
   `daemon`, `daemon/service` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`,
-  `httpserver`, `httpserver/health`, `commons/clock` and `commons/envelope`; in the root package's tests also `commons/clock/clocktest` (rule
+  `httpserver`, `httpserver/health`, `commons/clock`, `commons/envelope` and `commons/logging`; in the root package's tests also `commons/clock/clocktest` and `commons/logging/logtest` (rule
   `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
 - `selfupdate/` has its own depguard rule: the same list plus `go.vipengele.org/cli/spec/version`,
   `go.vipengele.org/cli/state`, which its file store writes through, and `go.vipengele.org/update`,
   which `Apply` and the Runner install through; `go.vipengele.org/commons/clock`,
-  `go.vipengele.org/httpserver/health` and `go.vipengele.org/commons/envelope`; its tests also import
-  `go.vipengele.org/daemon/daemontest`, `go.vipengele.org/update/updatetest` and
-  `go.vipengele.org/commons/clock/clocktest`. It imports the root
+  `go.vipengele.org/httpserver/health`, `go.vipengele.org/commons/envelope` and
+  `go.vipengele.org/commons/logging`; its tests also import
+  `go.vipengele.org/daemon/daemontest`, `go.vipengele.org/update/updatetest`,
+  `go.vipengele.org/commons/clock/clocktest` and `go.vipengele.org/commons/logging/logtest`. It imports the root
   `daemon` for `Runner` (ADR-0028); the root rule allows neither `selfupdate` nor
   `update`, so the root `daemon` never imports them. Its tests are internal (`package selfupdate`);
   the runner and cycle tests use `clocktest.Manual`, the others hand-written Runners.
 - `daemoncmd/` has its own depguard rule: the module's own `daemon`, `daemon/service` and
-  `daemon/selfupdate`, `cli/spec`, `cli/spec/table`, `update`, `update/updatecmd`, `commons/clock`, `httpserver/health` and `commons/envelope`; its
-  tests also import `daemoncmd` itself, `daemontest`, `cli/spec/speccheck`, `update/updatetest` and
-  `commons/clock/clocktest`.
+  `daemon/selfupdate`, `cli/spec`, `cli/spec/table`, `update`, `update/updatecmd`, `commons/clock`, `httpserver/health`, `commons/envelope` and `commons/logging`; its
+  tests also import `daemoncmd` itself, `daemontest`, `cli/spec/speccheck`, `update/updatetest`,
+  `commons/clock/clocktest` and `commons/logging/logtest`.
 - A consumer protects the backup of a pending update on Windows only by building one
   `update.Config` with `BackupGuard` set to the Machine and passing it both to `NewUpdate` and to
   the pre-run `RemoveStaleBackup` hook of `UpdateCheckHooks`; `NewUpdate` sets the guard on its own

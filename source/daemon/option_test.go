@@ -1,9 +1,13 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
+
+	"go.vipengele.org/commons/logging"
 )
 
 func TestWithLoggerRejectsNil(t *testing.T) {
@@ -13,7 +17,7 @@ func TestWithLoggerRejectsNil(t *testing.T) {
 }
 
 func TestRunUsesTheConfiguredLogger(t *testing.T) {
-	logger := slog.New(slog.DiscardHandler)
+	logger := logging.Discard()
 	s, err := New([]Runner{&fakeRunner{"a"}}, WithLogger(logger))
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -33,13 +37,14 @@ func TestRunResolvesTheDefaultLoggerWhenItBegins(t *testing.T) {
 	}
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	installed := slog.New(slog.DiscardHandler)
-	slog.SetDefault(installed)
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_ = s.Run(ctx)
-	if s.log != installed {
-		t.Fatalf("Run resolved logger %p, want the default installed after New %p", s.log, installed)
+	s.log.Info("probe")
+	if !strings.Contains(buf.String(), "probe") {
+		t.Fatalf("Run resolved a logger that bypasses the default installed after New; output %q", buf.String())
 	}
 }

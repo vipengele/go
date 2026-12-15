@@ -308,11 +308,11 @@ func TestReloadOfAConfigTheLoadFailsToProduceCallsNoRunnerAndKeepsRunning(t *tes
 			if r, ok := got[0].attrs["runner"]; ok {
 				t.Errorf("rejection record names runner %v, want none", r)
 			}
-			err, _ := got[0].attrs["err"].Any().(error)
-			if tt.is != nil && !errors.Is(err, tt.is) {
-				t.Errorf("rejection err = %v, want it to wrap %v", err, tt.is)
+			err := got[0].attrs["err"].String()
+			if tt.is != nil && !strings.Contains(err, tt.is.Error()) {
+				t.Errorf("rejection err = %v, want it to hold %v", err, tt.is)
 			}
-			if tt.text != "" && (err == nil || err.Error() != tt.text) {
+			if tt.text != "" && err != tt.text {
 				t.Errorf("rejection err = %v, want %q", err, tt.text)
 			}
 
@@ -364,7 +364,7 @@ func TestReloadOffersAnAcceptedConfigInStartOrder(t *testing.T) {
 		if r.level != slog.LevelInfo || r.msg != msgReloadApplied {
 			t.Errorf("round record = %v %q, want %v %q", r.level, r.msg, slog.LevelInfo, msgReloadApplied)
 		}
-		if names, _ := r.attrs["runners"].Any().([]string); !slices.Equal(names, []string{"a", "b", "c"}) {
+		if names := r.attrs["runners"].String(); names != "[a b c]" {
 			t.Errorf("applied record runners = %v, want [a b c]", r.attrs["runners"])
 		}
 		if _, ok := r.attrs["err"]; ok {
@@ -543,8 +543,8 @@ func TestReloadDeadlinePassingBetweenTwoReloadsIsAnUnnamedErrReloadTimeout(t *te
 	if r, ok := got[0].attrs["runner"]; !ok || r.String() != "b" {
 		t.Errorf("%q runner = %v (present %t), want b", msgReloadFailed, r, ok)
 	}
-	if e, _ := got[0].attrs["err"].Any().(error); !errors.Is(e, ErrReloadTimeout) {
-		t.Errorf("%q err = %v, want it to wrap ErrReloadTimeout", msgReloadFailed, e)
+	if e := got[0].attrs["err"].String(); !strings.Contains(e, ErrReloadTimeout.Error()) {
+		t.Errorf("%q err = %v, want it to hold ErrReloadTimeout", msgReloadFailed, e)
 	}
 	checkOrder(t, "stop", h.rec.stopOrder(), []string{"c", "b", "a"})
 	h.finish()
@@ -589,8 +589,8 @@ func TestReloadReturningAContextErrorAfterTheDeadlineIsANamedErrReloadTimeout(t 
 	if r, ok := got[0].attrs["runner"]; !ok || r.String() != "b" {
 		t.Errorf("%q runner = %v (present %t), want b", msgReloadFailed, r, ok)
 	}
-	if e, _ := got[0].attrs["err"].Any().(error); !errors.Is(e, ErrReloadTimeout) {
-		t.Errorf("%q err = %v, want it to wrap ErrReloadTimeout", msgReloadFailed, e)
+	if e := got[0].attrs["err"].String(); !strings.Contains(e, ErrReloadTimeout.Error()) {
+		t.Errorf("%q err = %v, want it to hold ErrReloadTimeout", msgReloadFailed, e)
 	}
 	checkOrder(t, "stop", h.rec.stopOrder(), []string{"c", "b", "a"})
 	h.finish()

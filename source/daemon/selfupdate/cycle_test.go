@@ -9,11 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
 	"go.vipengele.org/filelock"
 	"go.vipengele.org/update"
@@ -168,7 +170,7 @@ func newCycleEnv(t *testing.T, o envOptions) *cycleEnv {
 
 	// The Machine logs to the Runner's logger, so a check's records include those of Machine.Apply,
 	// and counts as supervised, so a successful install warns of nothing.
-	logger := slog.New(captureHandler{mu: &e.logMu, records: &e.records})
+	logger := logging.Wrap(captureHandler{mu: &e.logMu, records: &e.records}, logging.HandlerOptions{})
 	e.store = &observingStore{Store: NewFileStore(e.storePath)}
 	m, err := New(e.store, o.version, WithLogger(logger), WithSupervisorCheck("", supervised))
 	if err != nil {
@@ -501,9 +503,8 @@ func TestCycleApplyFailingBeforeTheHookLeavesTheRecordIdle(t *testing.T) {
 	e.runSwallowed()
 
 	rec := e.logged(slog.LevelWarn, msgApplyFailed)
-	var mismatch *update.ChecksumMismatchError
-	if err, ok := rec.attrs["err"].Any().(error); !ok || !errors.As(err, &mismatch) {
-		t.Errorf("err attr = %v, want a *update.ChecksumMismatchError", rec.attrs["err"])
+	if err := rec.attrs["err"].String(); !strings.Contains(err, "checksum mismatch") {
+		t.Errorf("err attr = %v, want a checksum mismatch", rec.attrs["err"])
 	}
 	if got := e.record().Status; got != StatusIdle {
 		t.Errorf("status = %v, want idle", got)
@@ -530,7 +531,7 @@ func TestCycleInstallFailingAfterTheHookAbandonsTheUpdate(t *testing.T) {
 	e.runSwallowed()
 
 	failed := e.logged(slog.LevelWarn, msgApplyFailed)
-	if err, ok := failed.attrs["err"].Any().(error); !ok || errors.Is(err, ErrNoPendingUpdate) {
+	if err := failed.attrs["err"].String(); err == "" || strings.Contains(err, ErrNoPendingUpdate.Error()) {
 		t.Errorf("err attr = %v, want the install's failure with no failed abandon", failed.attrs["err"])
 	}
 	rec := e.record()
@@ -687,7 +688,7 @@ func TestCycleSourceFailureWarns(t *testing.T) {
 	e.runSwallowed()
 
 	rec := e.logged(slog.LevelWarn, msgCheckFailed)
-	if err, ok := rec.attrs["err"].Any().(error); !ok || !errors.Is(err, unreachable) {
+	if err := rec.attrs["err"].String(); !strings.Contains(err, unreachable.Error()) {
 		t.Errorf("err attr = %v, want %v", rec.attrs["err"], unreachable)
 	}
 }
@@ -718,7 +719,7 @@ func TestCycleEndedByItsTimeoutLogsTheCauseAtDebug(t *testing.T) {
 	}
 
 	rec := e.logged(slog.LevelDebug, msgCheckFailed)
-	if cause, ok := rec.attrs["cause"].Any().(error); !ok || !errors.Is(cause, context.DeadlineExceeded) {
+	if cause := rec.attrs["cause"].String(); !strings.Contains(cause, context.DeadlineExceeded.Error()) {
 		t.Errorf("cause attr = %v, want context.DeadlineExceeded", rec.attrs["cause"])
 	}
 	e.noWarnings()
@@ -767,7 +768,7 @@ func TestCycleWhoseConfigDoesNotResolveWarnsAndChecksNothing(t *testing.T) {
 	cfg.Getenv = func(string) string { return "" }
 	cfg.UserHomeDir = func() (string, error) { return "", errors.New("no home directory") }
 	r, err := NewRunner(cfg, e.machine, Settings{AutoApply: true}, func(s Settings) Settings { return s },
-		WithRunnerLogger(slog.New(captureHandler{mu: &e.logMu, records: &e.records})))
+		WithRunnerLogger(logging.Wrap(captureHandler{mu: &e.logMu, records: &e.records}, logging.HandlerOptions{})))
 	if err != nil {
 		t.Fatalf("NewRunner() error = %v", err)
 	}
@@ -799,9 +800,8 @@ func TestCycleReleaseWithoutThePlatformsAssetsWarnsAndDownloadsNothing(t *testin
 	e.runSwallowed()
 
 	rec := e.logged(slog.LevelWarn, msgApplyFailed)
-	var notFound *update.AssetNotFoundError
-	if err, ok := rec.attrs["err"].Any().(error); !ok || !errors.As(err, &notFound) {
-		t.Errorf("err attr = %v, want a *update.AssetNotFoundError", rec.attrs["err"])
+	if err := rec.attrs["err"].String(); !strings.Contains(err, "has no asset") {
+		t.Errorf("err attr = %v, want a missing asset", rec.attrs["err"])
 	}
 	if got := e.record().Status; got != StatusIdle {
 		t.Errorf("status = %v, want idle", got)
@@ -831,7 +831,7 @@ func TestCycleInstallFailingAfterAnotherProcessSettledTheRecordWarns(t *testing.
 	e.runSwallowed()
 
 	rec := e.logged(slog.LevelWarn, msgApplyFailed)
-	if err, ok := rec.attrs["err"].Any().(error); !ok || !errors.Is(err, errRename) || !errors.Is(err, ErrNoPendingUpdate) {
+	if err := rec.attrs["err"].String(); !strings.Contains(err, errRename.Error()) || !strings.Contains(err, ErrNoPendingUpdate.Error()) {
 		t.Errorf("err attr = %v, want the install's failure and ErrNoPendingUpdate", rec.attrs["err"])
 	}
 	if got := e.record(); got.Status != StatusRolledBack || got.Reason != "settled elsewhere" {

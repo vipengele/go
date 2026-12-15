@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -121,8 +122,8 @@ func checkGuardRecord(t *testing.T, records []logged, level slog.Level, msg stri
 	if !ok {
 		t.Fatalf("record %q: no err attribute", r.msg)
 	}
-	if err, isErr := v.Any().(error); !isErr || !errors.Is(err, want) {
-		t.Errorf("record %q: err = %v, want it to wrap %v", r.msg, v.Any(), want)
+	if !strings.Contains(v.String(), want.Error()) {
+		t.Errorf("record %q: err = %v, want it to hold %v", r.msg, v, want)
 	}
 }
 
