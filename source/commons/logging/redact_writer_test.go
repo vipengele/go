@@ -919,3 +919,36 @@ func TestRedactingWriterPieceStartsAfterBackslash(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactingWriterPieceCutInsideUnicodeEscape(t *testing.T) {
+	// A cut anywhere inside a "\u0041" escape, by overflow or by Flush, leaves the escape whole: the
+	// hex digits at the start of the next piece belong to it, not to the address that follows.
+	red := NewRedaction().Identity()
+	r := newRedactor(red)
+	const escape = `\u0041`
+	for cut := 1; cut < len(escape); cut++ {
+		prefix := `{"msg":"` + strings.Repeat("a", maxBuffered-overflowWindow)
+		head := prefix + escape[:cut]
+		rest := escape[cut:] + "bob@example.org"
+		window := rest + strings.Repeat(" ", overflowWindow-len(rest))
+		t.Run(fmt.Sprint("overflow/", cut), func(t *testing.T) {
+			checkPiecedLine(t, red, "bob@example.org", head+window, `"}`+"\n")
+		})
+		t.Run(fmt.Sprint("flush/", cut), func(t *testing.T) {
+			var out bytes.Buffer
+			w := newRedactingWriter(&out, r)
+			writeAll(t, w, `{"msg":"x`+escape[:cut])
+			if err := w.Flush(); err != nil {
+				t.Fatalf("Flush: %v", err)
+			}
+			writeAll(t, w, rest+`"}`+"\n")
+			got := out.String()
+			if want := writeChunks(t, red, `{"msg":"x`+escape+"bob@example.org"+`"}`+"\n"); got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+			if !json.Valid([]byte(strings.TrimSuffix(got, "\n"))) {
+				t.Errorf("output line is not valid JSON: %q", got)
+			}
+		})
+	}
+}

@@ -420,17 +420,24 @@ func outsideStrings(s string, ms []valueMatch, at jsonString) []valueMatch {
 }
 
 // jsonString is where a byte of a JSON line stands among its strings: in reports that it is inside
-// a string, escaped that it is the byte a backslash inside a string escapes.
+// a string, escaped that it is the byte a backslash inside a string escapes, and hex how many of the
+// four hex digits of a "\u" escape are still to come.
 type jsonString struct {
 	in, escaped bool
+	hex         uint8
 }
 
 // advance returns the state after the bytes of s, read from the state k.
 func (k jsonString) advance(s string) jsonString {
 	for i := range len(s) {
 		switch c := s[i]; {
+		case k.hex > 0:
+			k.hex--
 		case k.escaped:
 			k.escaped = false
+			if c == 'u' {
+				k.hex = 4
+			}
 		case k.in && c == '\\':
 			k.escaped = true
 		case c == '"':
@@ -466,8 +473,11 @@ func overlaps(spans [][]int, start, end int) bool {
 // escapeEnd returns the end of the JSON string escape that s[i] lies inside, after its backslash,
 // and reports whether there is one: s[i] is the byte a backslash escapes, or one of the four hex
 // digits of a "\u" escape. at is the string state at the start of s; when it is escaped, s[0] is
-// the byte a backslash before s escapes.
+// the byte a backslash before s escapes, and when it has hex digits pending, s starts with them.
 func escapeEnd(s string, i int, at jsonString) (int, bool) {
+	if at.hex > 0 && i < int(at.hex) {
+		return min(int(at.hex), len(s)), true
+	}
 	if at.escaped {
 		// The escape opened by the backslash before s.
 		end := 1
