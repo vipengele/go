@@ -81,11 +81,15 @@ func (r Redaction) HTTP() Redaction { r.sets |= setHTTP; return r }
 // are a closed list: "Recipient address:" and "Emergency phone:" after a word are written as they
 // are, and the IP, MAC, listen, bind, remote and server addresses are deliberately not keys.
 //
-// An email address matched by the value pattern is not redacted when a colon follows it or "://"
-// precedes it, the forms of an SSH or scp remote and of the user in a URL, so
-// "git@github.com: Permission denied" and "git@github.com:org/repo.git" are written as they are.
-// An email address written directly before a colon in prose, as in "bob@example.org: sent", is
-// therefore not redacted by the value pattern either.
+// An email address matched by the value pattern is not redacted when "://" precedes it, the user of
+// a URL, or when a colon follows it and its local part is exactly "git", the service account of an
+// SSH remote, or the text after the colon, up to white space, a quote or a backslash, holds a "/",
+// the path of an scp remote. "git@github.com: Permission denied" and "deploy@host:/srv/app" are
+// written as they are, and "bob@example.org: sent" and "alice@corp.com:hunter2" are redacted. An
+// SSH refusal of another user, "alice@server.example.com: Permission denied", loses its user@host;
+// an address whose local part is "git" is never redacted before a colon; "alice@corp.com:pass/word"
+// is written as it is, its slash read as a path; an scp target with no slash, "deploy@host:file.txt",
+// is redacted.
 func (r Redaction) Identity() Redaction { r.sets |= setIdentity; return r }
 
 // Health returns r with health data added: the keys of a patient name (patient), a medical record
@@ -295,12 +299,26 @@ func digits(s string) string {
 	}, s)
 }
 
-// findEmail returns s[start:end], a match of the email pattern, as the span to redact, and none
-// when a colon follows it or "://" precedes it: "git@github.com:" is an SSH or scp remote and
-// "ssh://git@github.com" the user of a URL, neither an address a person reads mail at.
+// findEmail returns s[start:end], a match of the email pattern, as the span to redact. It returns
+// none when "://" precedes the match, the user of a URL, and when a colon follows it and either the
+// local part is exactly "git", the service account of an SSH remote, or the bytes after the colon,
+// up to the next white space, quote or backslash, hold a "/", the path of an scp remote such as
+// "deploy@host:/srv/app". Every other colon ends a sentence or a field and the address is redacted.
 func findEmail(s string, start, end int) ([][2]int, int) {
-	if end < len(s) && s[end] == ':' || strings.HasSuffix(s[:start], "://") {
+	if strings.HasSuffix(s[:start], "://") {
 		return nil, end
+	}
+	if end < len(s) && s[end] == ':' {
+		if s[start:strings.IndexByte(s[start:end], '@')+start] == "git" {
+			return nil, end
+		}
+		rest := s[end+1:]
+		if i := strings.IndexAny(rest, " \t\r\n\f\v\"\\"); i >= 0 {
+			rest = rest[:i]
+		}
+		if strings.Contains(rest, "/") {
+			return nil, end
+		}
 	}
 	return [][2]int{{start, end}}, end
 }

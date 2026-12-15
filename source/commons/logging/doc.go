@@ -49,9 +49,12 @@
 // "IP address: 10.0.0.1" is not; as attribute keys and JSON object keys they match as every key
 // does. A qualified compound such as "shipping address", "home phone" or "zip code" matches as
 // every key does, so "Shipping address: 1 Main St" is redacted; the qualifiers are a closed list,
-// so "Recipient address:" after a word is written as it is. Its email pattern skips an address a colon follows or "://" precedes, so the SSH remote in
-// "git@github.com: Permission denied" is written as it is, and so is an email address written
-// directly before a colon in prose.
+// so "Recipient address:" after a word is written as it is. Its email pattern skips an address "://" precedes and an address a
+// colon follows when its local part is exactly "git" or the text after the colon holds a "/", so the
+// SSH remote in "git@github.com: Permission denied" and the scp remote "deploy@host:/srv/app" are
+// written as they are; "alice@corp.com: password reset" is redacted. A non-git SSH refusal loses its
+// user@host, "git" is never redacted before a colon, "alice@corp.com:pass/word" is kept as a path,
+// and an scp target with no slash, "deploy@host:file.txt", is redacted.
 //
 // A Redaction with no rule hands every value on as it is, so a handler beneath it still receives
 // an error of its own type. Once a Redaction holds any rule, a value of kind [slog.KindAny] reaches
