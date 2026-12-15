@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -333,6 +334,78 @@ func TestDefaultOverARedactingDefault(t *testing.T) {
 	assertNoSecret(t, out.String())
 	if !json.Valid(bytes.TrimSpace(out.Bytes())) {
 		t.Errorf("output is not one JSON line:\n%s", out.String())
+	}
+}
+
+// structured is a struct a JSON handler writes as an object.
+type structured struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+func TestDefaultWritesASliceAndAStructAsJSONOverAJSONDefault(t *testing.T) {
+	want := map[string]any{
+		"list":        []any{"a", "b", "c"},
+		"obj":         map[string]any{"name": "n", "count": float64(2)},
+		"with":        []any{"x", "y"},
+		"g":           map[string]any{"in": map[string]any{"name": "g", "count": float64(1)}},
+		"Cookie":      "[REDACTED]",
+		"secretSlice": []any{"Bearer [REDACTED]"},
+	}
+	tests := []struct {
+		name    string
+		install func(*testing.T, *bytes.Buffer) slog.Handler
+	}{
+		{"a slog JSON handler", func(_ *testing.T, out *bytes.Buffer) slog.Handler {
+			return slog.NewJSONHandler(out, nil)
+		}},
+		{"a redacting JSON logger", func(t *testing.T, out *bytes.Buffer) slog.Handler {
+			return newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: out}).Handler()
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			restoreDefault(t)
+			// The Logger is derived before the default is installed, so its attributes are
+			// rendered in the form of the default at the time of the record.
+			l := logging.Default().With("with", []string{"x", "y"}, "Cookie", "session=abc")
+			var out bytes.Buffer
+			slog.SetDefault(slog.New(tt.install(t, &out)))
+
+			l.WithGroup("g").Info("m", "in", structured{Name: "g", Count: 1})
+			l.Info("m", "list", []string{"a", "b", "c"}, "obj", structured{Name: "n", Count: 2},
+				"secretSlice", []string{"Bearer abc123"})
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if len(lines) != 2 {
+				t.Fatalf("output has %d lines, want 2:\n%s", len(lines), out.String())
+			}
+			got := map[string]any{}
+			for _, line := range lines {
+				var rec map[string]any
+				if err := json.Unmarshal([]byte(line), &rec); err != nil {
+					t.Fatalf("line is not JSON: %v\n%s", err, line)
+				}
+				for k, v := range rec {
+					got[k] = v
+				}
+			}
+			for k, w := range want {
+				if g := got[k]; !reflect.DeepEqual(g, w) {
+					t.Errorf("%s = %#v, want %#v", k, g, w)
+				}
+			}
+		})
+	}
+}
+
+func TestDefaultWritesASliceInTextFormOverATextDefault(t *testing.T) {
+	restoreDefault(t)
+	var out bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+
+	logging.Default().With("with", []string{"x", "y"}).Info("m", "list", []string{"a", "b", "c"})
+	if s := out.String(); !strings.Contains(s, `with="[x y]"`) || !strings.Contains(s, `list="[a b c]"`) {
+		t.Errorf("output:\n%s", s)
 	}
 }
 

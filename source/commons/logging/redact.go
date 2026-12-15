@@ -765,12 +765,38 @@ type redactingHandler struct {
 	// format is the format next writes, which decides the form a value of kind [slog.KindAny]
 	// is rendered and redacted in.
 	format Format
+	// follow is set when next writes through the [slog] default as it is at each record. format
+	// is then read from that handler at each record, and every WithAttrs and WithGroup call is
+	// kept in ds unredacted and applied to next at each record, its attributes redacted in that
+	// format, so a value of kind [slog.KindAny] is rendered in the form the default writes.
+	follow bool
+	ds     []derivation
 }
 
 // newRedactingHandler returns a handler that redacts with r and writes through next, a [slog]
 // handler of format: [slog.JSONHandler] for [FormatJSON] and [slog.TextHandler] otherwise.
 func newRedactingHandler(next slog.Handler, r *redactor, format Format) slog.Handler {
 	return &redactingHandler{next: next, r: r, format: format}
+}
+
+// newFollowingHandler returns a handler that redacts with r and writes through next, which
+// writes through the [slog] default as it is at each record, in the format of that default.
+func newFollowingHandler(next slog.Handler, r *redactor) slog.Handler {
+	return &redactingHandler{next: next, r: r, follow: true}
+}
+
+// defaultFormat returns the format the handler of [slog.Default] writes a value of kind
+// [slog.KindAny] in: that of a redacting handler of this package, [FormatJSON] for a
+// [slog.JSONHandler], and [FormatText] for any other handler.
+func defaultFormat() Format {
+	switch h := slog.Default().Handler().(type) {
+	case *redactingHandler:
+		return h.format
+	case *slog.JSONHandler:
+		return FormatJSON
+	default:
+		return FormatText
+	}
 }
 
 // Enabled reports whether next handles records at level.
@@ -780,20 +806,48 @@ func (h *redactingHandler) Enabled(ctx context.Context, level slog.Level) bool {
 
 // Handle hands next a copy of rec with its message and attributes redacted.
 func (h *redactingHandler) Handle(ctx context.Context, rec slog.Record) error {
+	next, format := h.next, h.format
+	if h.follow {
+		format = defaultFormat()
+		for _, d := range h.ds {
+			if d.group != "" {
+				next = next.WithGroup(d.group)
+			} else {
+				next = next.WithAttrs(h.r.attrs(d.attrs, format))
+			}
+		}
+	}
 	out := slog.NewRecord(rec.Time, rec.Level, h.r.text(rec.Message), rec.PC)
 	rec.Attrs(func(a slog.Attr) bool {
-		out.AddAttrs(h.r.attr(a, h.format))
+		out.AddAttrs(h.r.attr(a, format))
 		return true
 	})
-	return h.next.Handle(ctx, out)
+	return next.Handle(ctx, out)
 }
 
 // WithAttrs returns a handler whose next carries attrs, redacted.
 func (h *redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	if h.follow {
+		if len(attrs) == 0 {
+			return h
+		}
+		return h.derive(derivation{attrs: slices.Clone(attrs)})
+	}
 	return &redactingHandler{next: h.next.WithAttrs(h.r.attrs(attrs, h.format)), r: h.r, format: h.format}
 }
 
 // WithGroup returns a handler whose next opens the group name.
 func (h *redactingHandler) WithGroup(name string) slog.Handler {
+	if h.follow {
+		if name == "" {
+			return h
+		}
+		return h.derive(derivation{group: name})
+	}
 	return &redactingHandler{next: h.next.WithGroup(name), r: h.r, format: h.format}
+}
+
+// derive returns a following handler with d recorded after h's derivations.
+func (h *redactingHandler) derive(d derivation) *redactingHandler {
+	return &redactingHandler{next: h.next, r: h.r, follow: true, ds: append(slices.Clip(h.ds), d)}
 }

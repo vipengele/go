@@ -106,9 +106,12 @@ func Wrap(h slog.Handler, opts HandlerOptions) *Logger {
 }
 
 // Default returns a Logger that writes through the handler of [slog.Default] as it is when each
-// record is written, redacting the baseline of every [Redaction] and rendering a value of kind
-// [slog.KindAny] in the [FormatText] form. A library given no logger uses it, so its records are
-// redacted whatever default is installed. Each call returns a Logger with no downstream handler,
+// record is written, redacting the baseline of every [Redaction]. A value of kind [slog.KindAny],
+// in a record or given to [Logger.With], is rendered and redacted when the record is written, in
+// the form that handler writes: the format of a handler of a Logger of this package, [FormatJSON]
+// for a [slog.JSONHandler] and [FormatText] for any other handler. A library given no logger uses
+// it, so its records are redacted whatever default is installed, and a slice, a map or a struct
+// reaches a JSON default as JSON. Each call returns a Logger with no downstream handler,
 // and its [Logger.Writer] is nil. A [slog] default that writes through this Logger's handler
 // recurses without end.
 func Default() *Logger {
@@ -121,17 +124,19 @@ func Discard() *Logger {
 	return Wrap(slog.DiscardHandler, HandlerOptions{})
 }
 
-// build returns a Logger whose redacting handler redacts with r and writes through next, or
-// through the [slog] default when next is nil, and through every handler of downstream.
+// build returns a Logger whose redacting handler redacts with r and writes through next in
+// format, or through the [slog] default in its own format when next is nil, and through every
+// handler of downstream.
 func build(next slog.Handler, r *redactor, format Format, downstream []slog.Handler) *Logger {
 	down := &downstreams{}
 	for _, h := range downstream {
 		down.add(h)
 	}
-	return &Logger{
-		logger: slog.New(newRedactingHandler(newFanout(next, down), r, format)),
-		down:   down,
+	h := newRedactingHandler(newFanout(next, down), r, format)
+	if next == nil {
+		h = newFollowingHandler(newFanout(nil, down), r)
 	}
+	return &Logger{logger: slog.New(h), down: down}
 }
 
 // Handler returns the redacting handler of l. A [slog.Logger] built over it redacts as l does.

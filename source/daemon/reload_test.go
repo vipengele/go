@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/logging"
 )
 
 type reloadsInt struct {
@@ -370,6 +373,70 @@ func TestReloadOffersAnAcceptedConfigInStartOrder(t *testing.T) {
 		if _, ok := r.attrs["err"]; ok {
 			t.Errorf("applied record carries err %v", r.attrs["err"])
 		}
+	}
+
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+	h.finish()
+}
+
+// lockedBuffer is a bytes.Buffer safe for a read while the supervisor writes.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// Not parallel: the test installs the process-wide slog default.
+func TestReloadAppliedRecordListsTheRunnersAsAJSONArrayUnderAJSONDefault(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	out := &lockedBuffer{}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(out, nil)))
+
+	log := &reloadLog[int]{}
+	a, b := newReloading("a", log), newReloading("b", log)
+	h, sub := runReloading(t, func(context.Context) (int, error) { return 7, nil },
+		[]Option{WithLogger(logging.Default())}, a, b)
+	hangup(sub)
+	<-h.waiting
+
+	var runners []any
+	found := false
+	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
+		var rec struct {
+			Msg     string          `json:"msg"`
+			Runners json.RawMessage `json:"runners"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line is not JSON: %v\n%s", err, line)
+		}
+		if rec.Msg != msgReloadApplied {
+			continue
+		}
+		found = true
+		if err := json.Unmarshal(rec.Runners, &runners); err != nil {
+			t.Errorf("runners = %s, want a JSON array: %v", rec.Runners, err)
+		}
+	}
+	if !found {
+		t.Fatalf("no %q record in:\n%s", msgReloadApplied, out.String())
+	}
+	if !slices.Equal(runners, []any{"a", "b"}) {
+		t.Errorf("runners = %v, want [a b]", runners)
 	}
 
 	h.cancelRun()
