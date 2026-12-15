@@ -11,25 +11,33 @@ suspends after five minutes without a query) and on Cloud Run services that scal
 ## The rule
 
 - **Projects.** `source/jobs` is a grouping directory. `jobs/core` holds the model, the `Store` and
-  `Waker` seams, the wire contract, an in-memory store and the conformance suite every store runs.
+  `Waker` seams, the `Authenticator` that signs outgoing and verifies incoming requests, the wire
+  contract, an in-memory store and the conformance suite every store runs.
   `jobs/service` is the REST API, claim, lease, retry and schedule logic, embedded by the consumer's
-  `main`. `jobs/sdk` is the client that creates jobs and the server a **Job worker** mounts.
+  `main`. `jobs/sdk` is the client that creates jobs and reads them, and the worker that serves a
+  **Job worker**'s handlers and runs its own server.
   `jobs/store/postgres` is the store on `postgres`, owning the jobs schema and its migrations.
   `jobs/gcp` is the Cloud Tasks `Waker` and Google ID-token authentication. Every adapter requires
   `core`; `service`, `sdk` and `core` know no Google. The deployment (the `main`, the image, the queue
   and the database) lives in the consumer's repository.
-- **A **Job** is ordered **Task**s.** A **Wake-up** delivers one **Task** to its **Job worker**; when it
-  succeeds the service makes the next due and registers its **Wake-up**. A **Task**'s run is bounded by
+- **A **Job** is ordered **Task**s, the run of a **Job spec**.** A **Job spec** is the immutable,
+  anonymous definition of a **Job**: a name, tags a dashboard filters by, an idempotency key and ordered
+  **Task spec**s, each naming its own **Namespace**, so one **Job** can run on several **Job worker**s. It
+  is written by whatever creates it, a create or a **Schedule**, and never read on its own. A **Job**
+  and its **Task**s are the mutable run of a spec, and each claim of a **Task** is an **Attempt**, which
+  keeps its lease, its outcome, its error and its last heartbeat. A **Wake-up** delivers one **Task** to
+  its **Job worker**; when it succeeds the service makes the next due and registers its **Wake-up**. A **Task**'s run is bounded by
   the delivery deadline of Cloud Tasks (30 minutes), and a **Job** by nothing but its **Task**s.
   A **Task** that succeeds stores a result, which the handler returns, and a later **Task** of the
   **Job** reads it on demand through the SDK, so a delivery never carries earlier results. A result is
   bounded by one limit (256 KiB by default) that the claim announces to the worker. A running **Task**
   is `executing`. Parallel **Task**s and branching are not part of this decision.
-- **A **Wake-up** is registered before the commit.** A create or a state change writes in a transaction,
-  registers the **Wake-up**, and commits last. A failed registration rolls the transaction back and
-  the caller is told. A commit that fails with a known rollback deletes the **Wake-up**, and one that
-  fails with an unknown outcome leaves it and tells the caller the outcome is unknown. An orphan
-  **Wake-up** finds nothing and does nothing.
+- **A **Wake-up** is registered before the commit.** A create or a state change registers the
+  **Wake-up** and then makes one atomic write that records its handle and sequence number, fenced on
+  the state, attempt and sequence number the service read. No transaction is held open across reads.
+  A failed registration writes nothing and the caller is told. A write that fails with a known rollback
+  deletes the **Wake-up**, and one that fails with an unknown outcome leaves it and tells the caller the
+  outcome is unknown. An orphan **Wake-up** finds nothing and does nothing.
 - **A **Wake-up** has no name of ours.** The Waker returns a handle that only a cancel uses. A chosen
   name would make Cloud Tasks refuse a second registration of the same name for a while after the first
   ran or was deleted, which silently drops it. A second delivery is harmless because a claim is
@@ -37,16 +45,19 @@ suspends after five minutes without a query) and on Cloud Run services that scal
 - **The service owns recovery, with one live **Wake-up** per **Task**.** A **Task** holds the sequence
   number and handle of its one pending **Wake-up**, and a delivery carries the sequence number; a
   delivery whose number is not the current one is acknowledged and does nothing, so duplicates and
-  stale deliveries cannot multiply a chain. A claim is a transaction: it claims, registers a
-  **Wake-up** at the **Lease** expiry (plus a small skew) under the next sequence number, and commits.
+  stale deliveries cannot multiply a chain. A claim registers a **Wake-up** at the **Lease** expiry
+  (plus a small skew) under the next sequence number and then claims in one atomic write; a claimer
+  that loses the race cancels its own **Wake-up**.
   A delivery that finds the **Task** leased, not yet due or past its **Lease** makes the service
   register the next **Wake-up** (at the **Lease** expiry, at the due time, or at the retry backoff)
   under the next sequence number before it answers, and the worker answers 2xx only when the service
   says one is registered. A report that finishes a **Task** cancels the pending **Wake-up** after
   its commit, best effort; a survivor finds the **Task** finished and ends. A dead worker's **Task** is
   therefore recovered without relying on Cloud Tasks' retry settings.
-- **A delivery carries references, not content.** The request body names the job, the **Task** and the
-  sequence number (a firing names the **Schedule**, its generation and the occurrence); the payload and
+- **A delivery carries references, not content.** The request body names the job, the **Task**, the
+  sequence number, and the **Task**'s **Namespace** and kind, so a **Job worker** checks both before
+  it claims and a misrouted delivery spends no attempt; a claim also states the worker's **Namespace**
+  and the service refuses it for another **Task**'s (a firing names the **Schedule**, its generation and the occurrence); the payload and
   the rest come back from the claim, so Cloud Tasks' task size limit never bounds a payload. The
   service builds the target URL (the **Namespace** address, or its own base URL for a firing) and the
   **Waker** only delivers it, so a **Namespace** address that changes later reaches only
@@ -70,12 +81,15 @@ suspends after five minutes without a query) and on Cloud Run services that scal
   with nothing due, and a **Task** or a firing can be late by up to a day plus the grace after an outage.
 - **Timed out is derived.** A read shows a **Task** with an expired **Lease** as timed out and writes
   nothing, so listing never wakes the database for a sweep.
-- **A **Schedule** is a **Wake-up** that fires at the service.** A recurring **Schedule** is named
-  within its **Namespace** and holds one pending firing, registered no further ahead than the Waker
-  allows; an earlier arrival hops again. A firing is acted on only when its generation and its
-  occurrence both equal the **Schedule**'s current ones, so a duplicate, an orphan of an update whose
-  outcome was unknown, and a firing of an earlier definition are acknowledged and do nothing. A
-  firing that is acted on makes the **Job** of that occurrence, computes the next occurrence after
+- **A **Schedule** is a **Wake-up** that fires at the service.** A recurring **Schedule** has a name
+  unique across the service, holds a **Job spec**, and holds one pending firing, registered no further
+  ahead than the Waker allows; an earlier arrival hops again. Changing its **Task**s makes a new
+  **Job spec** and a new generation. Its occurrence is an ordinal index, starting at 1. A firing is
+  acted on only when its generation and its occurrence both equal the **Schedule**'s current ones, so
+  a duplicate, an orphan of an update whose outcome was unknown, and a firing of an earlier definition
+  are acknowledged and do nothing, and a **Job** is unique on its **Schedule**, generation and
+  occurrence. A **Job**'s display name is its spec's name followed by `#` and its occurrence. A firing
+  that is acted on makes the **Job** of that occurrence, computes the next occurrence after
   the later of now and this one, and registers the next firing and the **Job**'s first **Wake-up**
   before the commit, cancelling what it registered when anything fails. Occurrences missed during an
   outage are not made up, and occurrences closer than five minutes are refused, since a shorter
@@ -88,10 +102,16 @@ suspends after five minutes without a query) and on Cloud Run services that scal
   second store of scheduled jobs.
 - **Heartbeats are explicit.** A handler extends its **Lease** by calling the SDK; one that does not
   has its context cancelled when the **Lease** ends, so a **Task**'s timeout bounds a handler that has
-  stopped responding, and a **Task** is bounded in all by the delivery deadline of Cloud Tasks.
-- **Identity.** A **Job** has a unique identifier the service assigns, a name, and an optional
-  idempotency key unique within its **Namespace**. A create with an existing key returns the existing
-  **Job** when its **Task**s are identical and a conflict when they are not. The caller's business
+  stopped responding, and a **Task** is bounded in all by the delivery deadline of Cloud Tasks. No
+  keep-alive runs on the handler's behalf, since it would keep a stalled handler's **Lease** alive. A
+  heartbeat may carry a small payload, bounded by its own limit, that replaces the previous one, and an
+  empty one clears it; the claim of a retry carries the previous **Attempt**'s last heartbeat, so a
+  handler can resume where it stopped.
+- **Identity.** A **Job** has a unique identifier the service assigns. Its **Job spec** has a name,
+  which is for display and unique nowhere, and an idempotency key: the caller's, or a generated unique
+  one when none is given, unique across the service. A create with an existing key is a conflict that
+  carries the identifier of the **Job** made with that spec, so a caller whose response was lost
+  recovers it; the SDK returns it as a typed error. The caller's business
   commit and the create remain two writes; the SDK documents creating the job first, committing the
   business data second, with a handler that does nothing when its data is absent.
 
@@ -118,6 +138,14 @@ suspends after five minutes without a query) and on Cloud Run services that scal
 - **An enqueue in the caller's own transaction.** It would tie the **Job service** to the producer's
   database; the **Job service** owns a database of its own.
 - **One **Task** per **Job**.** It caps a job at the delivery deadline and leaves no step to resume from.
+- **A **Job** that holds its own definition.** A **Schedule** would copy its **Task**s into every **Job**
+  it makes, a re-run would have nowhere to start from, and a duplicate firing could not be stopped by
+  one key.
+- **A create with an existing key returning the existing **Job**.** It hides a conflict between two
+  callers that chose the same key for different work; the conflict carries the identifier instead.
+- **A keep-alive in the SDK.** It extends the **Lease** of a handler that has stopped responding, which
+  is the case the **Lease** exists to bound.
+- **A **Namespace** on the **Job**.** It ties every **Task** of a **Job** to one worker.
 
 ## Consequences
 
@@ -132,4 +160,5 @@ suspends after five minutes without a query) and on Cloud Run services that scal
 - **The outage window is bounded by the reconcile.** See "A daily reconcile" above.
 - **An example project runs the whole system as tests.** `examples/jobs` requires `core`, `sdk` and
   `service` at their released tags, so it follows their release.
-- **gRPC, the admin API and parallel **Task**s** are not part of this decision.
+- **gRPC, authorisation, the admin API and parallel **Task**s** are not part of this decision. Until
+  authorisation exists, any authenticated caller may act on any **Namespace**.
