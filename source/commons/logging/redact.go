@@ -259,14 +259,17 @@ func (r *redactor) replacePrefixes(s string) string {
 	return b.String()
 }
 
-// valueMatch is a match of a value pattern that is redacted: s[start:end] becomes repl.
+// valueMatch is a match of a value pattern that is redacted: s[start:end] becomes repl. found
+// reports a span a rule's finder returned, which may lie inside a longer number.
 type valueMatch struct {
 	start, end int
 	repl       string
+	found      bool
 }
 
 // valueMatches returns, in order and not overlapping, the matches of the value patterns in s, read
-// as shape, that are redacted: those a pattern's validator accepts, that overlap no marker and, in
+// as shape, that are redacted: those a pattern's validator accepts, or the spans its finder
+// returns for a match, that overlap no marker and, in
 // a JSON line, that hold no quote or backslash and are inside a string or a whole number outside
 // one. A whole number outside a string is replaced by the marker as a JSON string. In a JSON line
 // a match that starts inside an escape, such as the "n" of "\nname@example.com", is matched again
@@ -293,7 +296,18 @@ func (r *redactor) valueMatches(s string, shape lineShape) []valueMatch {
 					continue
 				}
 			}
-			if end == start || overlaps(markers, start, end) || v.validate != nil && !v.validate(s[start:end]) {
+			if end == start || overlaps(markers, start, end) {
+				continue
+			}
+			if v.find != nil {
+				for _, sp := range v.find(s, start, end) {
+					if !overlaps(markers, sp[0], sp[1]) {
+						out = append(out, valueMatch{start: sp[0], end: sp[1], repl: marker(v.tag), found: true})
+					}
+				}
+				continue
+			}
+			if v.validate != nil && !v.validate(s[start:end]) {
 				continue
 			}
 			out = append(out, valueMatch{start: start, end: end, repl: marker(v.tag)})
@@ -319,7 +333,10 @@ func (r *redactor) valueMatches(s string, shape lineShape) []valueMatch {
 
 // outsideStrings returns ms, the matches of value patterns in the JSON text s, without those
 // outside a string that are not a whole number, and with the replacement of a whole number outside
-// a string quoted. Whether a match is inside a string is read from the start of s.
+// a string quoted. A span a finder returned inside a whole number outside a string is widened to
+// that number, so a card number found among the digits of a longer number replaces the number
+// whole and the line stays valid JSON. Whether a
+// match is inside a string is read from the start of s.
 func outsideStrings(s string, ms []valueMatch) []valueMatch {
 	inString, escaped, pos := false, false, 0
 	out := ms[:0]
@@ -334,12 +351,22 @@ func outsideStrings(s string, ms []valueMatch) []valueMatch {
 				inString = !inString
 			}
 		}
+		if len(out) > 0 && m.start < out[len(out)-1].end {
+			continue
+		}
 		if inString {
 			out = append(out, m)
 			continue
 		}
-		if wholeNumber(s, m.start, m.end) {
-			m.repl = `"` + m.repl + `"`
+		start, end := m.start, m.end
+		for m.found && start > 0 && isDigit(s[start-1]) {
+			start--
+		}
+		for m.found && end < len(s) && isDigit(s[end]) {
+			end++
+		}
+		if wholeNumber(s, start, end) && (len(out) == 0 || start >= out[len(out)-1].end) {
+			m.start, m.end, m.repl = start, end, `"`+m.repl+`"`
 			out = append(out, m)
 		}
 	}

@@ -209,6 +209,19 @@ func TestRedactionValuePatterns(t *testing.T) {
 		{"mastercard with dashes", "card 5555-5555-5555-4444 end", "card [REDACTED:card] end"},
 		{"amex", "card 378282246310005", "card [REDACTED:card]"},
 		{"luhn failure", "card 4111111111111112", "card 4111111111111112"},
+		{"card followed by its cvv", "charge card 4111 1111 1111 1111 123", "charge card [REDACTED:card] 123"},
+		{"unbroken card followed by its cvv", "charge 4111111111111111 123", "charge [REDACTED:card] 123"},
+		{"card after a digit group", "ref 12 4111111111111111", "ref 12 [REDACTED:card]"},
+		{"card with dashes followed by its cvv", "card 5555-5555-5555-4444-123 x", "card [REDACTED:card]-123 x"},
+		{"card past the 19 digits the pattern matches", "ref 10 20 4111 1111 1111 1111", "ref 10 20 [REDACTED:card]"},
+		{"two cards in one run", "4111 1111 1111 1111 5555 5555 5555 4444", "[REDACTED:card] [REDACTED:card]"},
+		{"card at the start of one group", "n 4111111111111111123", "n [REDACTED:card]123"},
+		{"card at the end of one group", "n 1234111111111111111", "n 123[REDACTED:card]"},
+		{"19 digits in groups with no card", "order 1234 5678 9012 3456 789", "order 1234 5678 9012 3456 789"},
+		{"19 digits with no card", "order 1234567890123456789", "order 1234567890123456789"},
+		{"digit group after a word", "id a12 4111111111111112", "id a12 4111111111111112"},
+		{"json string with a card and its cvv", `{"msg":"pay 4111 1111 1111 1111 123"}`, `{"msg":"pay [REDACTED:card] 123"}`},
+		{"json number holding a card", `{"n":4111111111111111123,"m":1}`, `{"n":"[REDACTED:card]","m":1}`},
 		{"order number", "order 1234567812345678", "order 1234567812345678"},
 		{"millisecond timestamp", "at 1700000000000 ms", "at 1700000000000 ms"},
 		{"compact timestamp", "at 20240115103000123", "at 20240115103000123"},
@@ -362,6 +375,75 @@ func TestRedactingWriterOverflowCardStraddlingCut(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), " [REDACTED:card] ") {
 		t.Errorf("output lacks the marker")
+	}
+}
+
+func TestRedactingWriterCardBesideDigitsSplitAtEveryOffset(t *testing.T) {
+	r := newRedactor(NewRedaction().Payment())
+	for _, line := range []string{
+		"charge card 4111 1111 1111 1111 123",
+		"charge 4111111111111111 123",
+		"ref 12 4111111111111111",
+		"card 5555-5555-5555-4444-123 x",
+		"order 1234 5678 9012 3456 789",
+		`{"msg":"pay 4111 1111 1111 1111 123","n":4111111111111111123}`,
+	} {
+		t.Run(line, func(t *testing.T) {
+			t.Parallel()
+			want := r.line(line) + "\n"
+			if strings.Contains(want, "4111") || strings.Contains(want, "5555") {
+				t.Fatalf("line redacted to %q", want)
+			}
+			in := line + "\n"
+			for i := range len(in) + 1 {
+				for j := i; j <= len(in); j++ {
+					var out bytes.Buffer
+					w := newRedactingWriter(&out, r)
+					writeAll(t, w, in[:i], in[i:j], in[j:])
+					if got := out.String(); got != want {
+						t.Fatalf("split at %d,%d: got %q, want %q", i, j, got, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRedactingWriterOverflowCardBesideDigitsAtTheCut(t *testing.T) {
+	r := newRedactor(NewRedaction().Payment())
+	// Each cut is a count of the run's bytes before the overflow cut: the run's ends, the bytes
+	// around each separator and the end of the card inside an unbroken run.
+	tests := []struct {
+		run  string
+		cuts []int
+	}{
+		{"4111 1111 1111 1111 123", []int{-1, 0, 1, 10, 18, 19, 20, 21, 23, 24}},
+		{"12 4111111111111111", []int{-1, 0, 1, 2, 3, 4, 10, 19, 20}},
+		{"4111111111111111123", []int{-1, 0, 1, 15, 16, 17, 19, 20}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.run, func(t *testing.T) {
+			t.Parallel()
+			for _, k := range tt.cuts {
+				// The run starts after maxBuffered+1 bytes, and the window an overflow retains,
+				// the last overflowWindow bytes held, starts k bytes into it.
+				head := filler(maxBuffered) + " " + tt.run + " " + filler(overflowWindow+k-1-len(tt.run))
+				var out bytes.Buffer
+				w := newRedactingWriter(&out, r)
+				writeAll(t, w, head)
+				if out.Len() == 0 {
+					t.Fatalf("cut %d into the run: no overflow", k)
+				}
+				writeAll(t, w, " tail\n")
+				got, want := out.String(), r.line(head+" tail")+"\n"
+				if got != want {
+					t.Fatalf("cut %d into the run: got suffix %q, want suffix %q", k, got[len(got)-300:], want[len(want)-300:])
+				}
+				if strings.Contains(got, "4111") {
+					t.Fatalf("cut %d into the run: output leaks the card", k)
+				}
+			}
+		})
 	}
 }
 

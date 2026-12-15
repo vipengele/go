@@ -400,6 +400,30 @@ func TestHandlerTextOutput(t *testing.T) {
 	}
 }
 
+func TestHandlerRedactsACardBesideOtherDigits(t *testing.T) {
+	out, rec := logJSON(t, NewRedaction().Payment(), func(l *slog.Logger) {
+		l.Info("charge card 4111 1111 1111 1111 123", "ref", "ref 12 4111111111111111", "n", "4111111111111111 123")
+	})
+	if strings.Contains(out, "4111") {
+		t.Errorf("JSON output %q leaks the card", out)
+	}
+	for key, want := range map[string]string{
+		"msg": "charge card [REDACTED:card] 123", "ref": "ref 12 [REDACTED:card]", "n": "[REDACTED:card] 123",
+	} {
+		if got := rec[key]; got != want {
+			t.Errorf("%s = %v, want %q", key, got, want)
+		}
+	}
+
+	var buf bytes.Buffer
+	h := newRedactingHandler(slog.NewTextHandler(&buf, nil), newRedactor(NewRedaction().Payment()), FormatText)
+	slog.New(h).Info("charge card 4111 1111 1111 1111 123", "ref", "ref 12 4111111111111111")
+	if text := buf.String(); strings.Contains(text, "4111") ||
+		!strings.Contains(text, `msg="charge card [REDACTED:card] 123"`) || !strings.Contains(text, `ref="ref 12 [REDACTED:card]"`) {
+		t.Errorf("text output %q does not carry the redacted card", text)
+	}
+}
+
 func TestRedactorLineByShape(t *testing.T) {
 	r := newRedactor(NewRedaction().HTTP().Prefixes("ghp_").Keys("X-Api-Key"))
 	tests := []struct {

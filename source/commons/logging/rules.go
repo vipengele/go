@@ -83,7 +83,9 @@ func (r Redaction) Health() Redaction { r.sets |= setHealth; return r }
 // balance (balance), and the value patterns of a card number, 13 to 19 digits with single spaces or
 // dashes between them, the prefix of a card issuer and a valid Luhn check digit, and of an IBAN, in
 // upper case, unbroken or in groups of four, with a valid mod-97 checksum. The tag of each rule is
-// in parentheses.
+// in parentheses. A card number joined by a space or a dash to other digit groups, such as one
+// followed by its security code, is found inside that run of groups, and the digits around it are
+// left as they are.
 func (r Redaction) Payment() Redaction { r.sets |= setPayment; return r }
 
 // Keys returns r with the field names added, matched as every key is; their marker is
@@ -157,11 +159,13 @@ type keyRule struct {
 }
 
 // valueRule is a value pattern: a match of re that validate accepts, or every match when validate
-// is nil, becomes the marker of tag.
+// is nil, becomes the marker of tag. A rule with find redacts, for each match s[start:end] of re,
+// the spans find returns, and ignores validate.
 type valueRule struct {
 	tag      string
 	re       *regexp.Regexp
 	validate func(string) bool
+	find     func(s string, start, end int) [][2]int
 }
 
 // credentialTag is the tag of the HTTP rules.
@@ -222,7 +226,7 @@ func builtins() []builtin {
 			{"account", []string{"account number", "routing number"}},
 			{"balance", []string{"balance"}},
 		}, values: []valueRule{
-			{tag: "card", re: cardPattern, validate: validCard},
+			{tag: "card", re: cardPattern, find: findCards},
 			{tag: "iban", re: ibanPattern, validate: validIBAN},
 		}},
 	}
@@ -282,6 +286,96 @@ func validSSN(m string) bool {
 func validCard(m string) bool {
 	d := digits(m)
 	return len(d) >= 13 && len(d) <= 19 && cardIssuer(d) && luhn(d)
+}
+
+// findCards returns the card numbers, by [validCard], in the run of digit groups that holds
+// s[start:end], a match of the card pattern: the match widened over every digit group joined to it
+// by a single space or dash, a group next to a word character aside. A run that is not a card
+// number whole may hold one beside other digits, such as a card number and its security code, so
+// its windows are tried: each span that starts at the start of a group, ends at the end of a group
+// and holds 13 to 19 digits, or, in a run of one group, each such span that starts at its start or
+// ends at its end. Scanning from the left, the longest valid window at each start is taken, and
+// the scan goes on after it; the digits outside the windows taken stay as they are. Every window
+// left inside the digits that stay was tried and refused, so redacting the output again finds
+// nothing more.
+func findCards(s string, start, end int) [][2]int {
+	start, end = digitRun(s, start, end)
+	var windows [][2]int
+	if !strings.ContainsAny(s[start:end], " -") {
+		for n := 19; n >= 13; n-- {
+			if n <= end-start {
+				windows = append(windows, [2]int{start, start + n}, [2]int{end - n, end})
+			}
+		}
+	} else {
+		for a := start; a < end; a++ {
+			if a != start && !isSeparator(s[a-1]) {
+				continue
+			}
+			for b, n := a, 0; b < end && n <= 19; b++ {
+				if isSeparator(s[b]) {
+					continue
+				}
+				n++
+				if (b+1 == end || isSeparator(s[b+1])) && n >= 13 && n <= 19 {
+					windows = append(windows, [2]int{a, b + 1})
+				}
+			}
+		}
+	}
+	slices.SortStableFunc(windows, func(x, y [2]int) int {
+		if x[0] != y[0] {
+			return x[0] - y[0]
+		}
+		return y[1] - x[1]
+	})
+	var out [][2]int
+	pos := start
+	for _, w := range windows {
+		if w[0] >= pos && validCard(s[w[0]:w[1]]) {
+			out = append(out, w)
+			pos = w[1]
+		}
+	}
+	return out
+}
+
+// digitRun returns s[start:end], digit groups with single spaces or dashes between them, widened
+// over every digit group joined to either end by a single space or dash. A group that touches a
+// word character on its far side is not joined, as the card pattern does not match it there.
+func digitRun(s string, start, end int) (int, int) {
+	for start >= 2 && isSeparator(s[start-1]) && isDigit(s[start-2]) {
+		j := start - 2
+		for j > 0 && isDigit(s[j-1]) {
+			j--
+		}
+		if j > 0 && isWordByte(s[j-1]) {
+			break
+		}
+		start = j
+	}
+	for end+1 < len(s) && isSeparator(s[end]) && isDigit(s[end+1]) {
+		j := end + 1
+		for j < len(s) && isDigit(s[j]) {
+			j++
+		}
+		if j < len(s) && isWordByte(s[j]) {
+			break
+		}
+		end = j
+	}
+	return start, end
+}
+
+// isSeparator reports whether c separates the digit groups of a card number.
+func isSeparator(c byte) bool { return c == ' ' || c == '-' }
+
+// isDigit reports whether c is a decimal digit.
+func isDigit(c byte) bool { return '0' <= c && c <= '9' }
+
+// isWordByte reports whether c is a word character, as \b in a regular expression reads it.
+func isWordByte(c byte) bool {
+	return isDigit(c) || 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || c == '_'
 }
 
 // cardIssuer reports whether the digits d start with the prefix of a card issuer: Visa,
