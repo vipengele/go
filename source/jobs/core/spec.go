@@ -29,6 +29,10 @@ const (
 	// MaxErrorBytes is the longest Attempt Error the service stores; a longer message is
 	// truncated on a UTF-8 boundary.
 	MaxErrorBytes = 4 << 10
+	// MaxTimeout is the longest TaskSpec Timeout.
+	MaxTimeout = 24 * time.Hour
+	// MaxBackoff is the longest Backoff Initial or Max delay.
+	MaxBackoff = 24 * time.Hour
 )
 
 // JobSpec is the immutable, anonymous definition of a Job.
@@ -52,13 +56,14 @@ type TaskSpec struct {
 	// Kind names the kind of work within the Namespace.
 	Kind    string
 	Payload json.RawMessage
-	// Timeout is the Lease length.
+	// Timeout is the Lease length; at most MaxTimeout.
 	Timeout     time.Duration
 	MaxAttempts int
 	Backoff     Backoff
 }
 
 // Backoff is the delay between Attempts: Initial, multiplied by Factor after each, up to Max.
+// Initial and Max are each at most MaxBackoff.
 type Backoff struct {
 	Initial time.Duration
 	Factor  float64
@@ -138,6 +143,12 @@ func (t TaskSpec) Validate() error {
 	}
 	if t.Timeout < 0 || t.MaxAttempts < 0 {
 		return invalidf("timeout and max attempts must not be negative")
+	}
+	if t.Timeout > MaxTimeout {
+		return invalidf("timeout exceeds %s", MaxTimeout)
+	}
+	if t.Backoff.Initial > MaxBackoff || t.Backoff.Max > MaxBackoff {
+		return invalidf("backoff delays exceed %s", MaxBackoff)
 	}
 	if b := t.Backoff; b.Initial < 0 || b.Max < 0 || !(b.Factor >= 0) {
 		return invalidf("backoff must not be negative")

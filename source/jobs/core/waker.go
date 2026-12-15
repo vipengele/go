@@ -16,7 +16,9 @@ type Waker interface {
 	// Cancel deletes the Wake-up with the handle. A Wake-up that has already run, been cancelled
 	// or never existed is a success.
 	Cancel(ctx context.Context, h Handle) error
-	// MaxAhead is how far ahead of now a Wake-up may be registered; 0 means unlimited.
+	// MaxAhead is how far ahead of now a Wake-up may be registered; 0 means unlimited. A
+	// non-zero MaxAhead is at least max(MaxTimeout, MaxBackoff), so every spec that passes
+	// Validate can register its lease and retry Wake-ups.
 	MaxAhead() time.Duration
 }
 
