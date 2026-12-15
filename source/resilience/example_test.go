@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/resilience"
 )
 
@@ -254,14 +255,14 @@ func ExampleCompose() {
 
 // SlogListener writes the events of a policy to a logger, at a level that follows the kind.
 func ExampleSlogListener() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+	logger := logging.Wrap(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if len(groups) == 0 && a.Key == slog.TimeKey {
 				return slog.Attr{}
 			}
 			return a
 		},
-	}))
+	}), logging.HandlerOptions{})
 
 	backoff, err := resilience.FixedBackoff(time.Millisecond)
 	if err != nil {
