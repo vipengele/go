@@ -1,0 +1,145 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Limits on the bounded fields of a spec.
+const (
+	maxNameBytes     = 200
+	maxKeyBytes      = 200
+	maxTagKeyBytes   = 100
+	maxTagValueBytes = 200
+	maxIdentBytes    = 100
+)
+
+// JobSpec is the immutable, anonymous definition of a Job.
+type JobSpec struct {
+	ID string
+	// Name is the display name; at most 200 bytes and not unique.
+	Name string
+	// Key is the idempotency key; at most 200 bytes, empty for none.
+	Key string
+	// Tags are "key:value" pairs: a non-empty key of at most 100 bytes, a value of at most 200.
+	Tags  []string
+	Tasks []TaskSpec
+}
+
+// TaskSpec is the definition of one Task. A zero Timeout, MaxAttempts or Backoff field means the
+// service default.
+type TaskSpec struct {
+	Name string
+	// Namespace names the Namespace of the Job worker that runs the Task.
+	Namespace string
+	// Kind names the kind of work within the Namespace.
+	Kind    string
+	Payload json.RawMessage
+	// Timeout is the Lease length.
+	Timeout     time.Duration
+	MaxAttempts int
+	Backoff     Backoff
+}
+
+// Backoff is the delay between Attempts: Initial, multiplied by Factor after each, up to Max.
+type Backoff struct {
+	Initial time.Duration
+	Factor  float64
+	Max     time.Duration
+}
+
+// Namespace is a named set of Job workers and the address the service delivers to.
+type Namespace struct {
+	Name    string
+	Address string
+}
+
+// Principal is the authenticated caller of a request.
+type Principal struct {
+	Subject string
+}
+
+// Validate checks the spec's bounds. It returns an error wrapping ErrInvalid.
+func (s JobSpec) Validate() error {
+	if len(s.Name) > maxNameBytes {
+		return invalidf("name exceeds %d bytes", maxNameBytes)
+	}
+	if len(s.Key) > maxKeyBytes {
+		return invalidf("key exceeds %d bytes", maxKeyBytes)
+	}
+	for _, tag := range s.Tags {
+		k, v, ok := strings.Cut(tag, ":")
+		switch {
+		case !ok || k == "":
+			return invalidf("tag %q is not key:value with a non-empty key", tag)
+		case len(k) > maxTagKeyBytes:
+			return invalidf("tag key %q exceeds %d bytes", k, maxTagKeyBytes)
+		case len(v) > maxTagValueBytes:
+			return invalidf("tag value of %q exceeds %d bytes", k, maxTagValueBytes)
+		}
+	}
+	if len(s.Tasks) == 0 {
+		return invalidf("a job needs at least one task")
+	}
+	for i, t := range s.Tasks {
+		if err := t.Validate(); err != nil {
+			return fmt.Errorf("task %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// Validate checks the Task spec's bounds. Zero numeric fields are valid and mean the default.
+func (t TaskSpec) Validate() error {
+	if len(t.Name) > maxNameBytes {
+		return invalidf("name exceeds %d bytes", maxNameBytes)
+	}
+	if !validIdent(t.Namespace) {
+		return invalidf("namespace %q does not match [A-Za-z0-9._-]{1,%d}", t.Namespace, maxIdentBytes)
+	}
+	if !validIdent(t.Kind) {
+		return invalidf("kind %q does not match [A-Za-z0-9._-]{1,%d}", t.Kind, maxIdentBytes)
+	}
+	if len(t.Payload) > 0 && !json.Valid(t.Payload) {
+		return invalidf("payload is not valid JSON")
+	}
+	if t.Timeout < 0 || t.MaxAttempts < 0 {
+		return invalidf("timeout and max attempts must not be negative")
+	}
+	if b := t.Backoff; b.Initial < 0 || b.Max < 0 || !(b.Factor >= 0) {
+		return invalidf("backoff must not be negative")
+	}
+	return nil
+}
+
+// Validate checks the Namespace's name and that it has an address.
+func (n Namespace) Validate() error {
+	if !validIdent(n.Name) {
+		return invalidf("namespace %q does not match [A-Za-z0-9._-]{1,%d}", n.Name, maxIdentBytes)
+	}
+	if n.Address == "" {
+		return invalidf("namespace %q has no address", n.Name)
+	}
+	return nil
+}
+
+func invalidf(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+// validIdent reports whether s matches [A-Za-z0-9._-]{1,100}.
+func validIdent(s string) bool {
+	if s == "" || len(s) > maxIdentBytes {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}

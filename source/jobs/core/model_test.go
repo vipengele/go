@@ -1,0 +1,113 @@
+package core
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func validSpec() JobSpec {
+	return JobSpec{Name: "nightly", Tags: []string{"env:prod"}, Tasks: []TaskSpec{{Namespace: "billing", Kind: "invoice.send"}}}
+}
+
+func TestJobSpecValidate(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*JobSpec)
+		valid  bool
+	}{
+		{"valid", func(*JobSpec) {}, true},
+		{"empty tag value", func(s *JobSpec) { s.Tags = []string{"k:"} }, true},
+		{"tag without colon", func(s *JobSpec) { s.Tags = []string{"k"} }, false},
+		{"tag with empty key", func(s *JobSpec) { s.Tags = []string{":v"} }, false},
+		{"tag key too long", func(s *JobSpec) { s.Tags = []string{strings.Repeat("k", 101) + ":v"} }, false},
+		{"tag value too long", func(s *JobSpec) { s.Tags = []string{"k:" + strings.Repeat("v", 201)} }, false},
+		{"key too long", func(s *JobSpec) { s.Key = strings.Repeat("k", 201) }, false},
+		{"name too long", func(s *JobSpec) { s.Name = strings.Repeat("n", 201) }, false},
+		{"no tasks", func(s *JobSpec) { s.Tasks = nil }, false},
+		{"bad namespace", func(s *JobSpec) { s.Tasks[0].Namespace = "a b" }, false},
+		{"empty kind", func(s *JobSpec) { s.Tasks[0].Kind = "" }, false},
+		{"kind too long", func(s *JobSpec) { s.Tasks[0].Kind = strings.Repeat("k", 101) }, false},
+		{"negative timeout", func(s *JobSpec) { s.Tasks[0].Timeout = -time.Second }, false},
+		{"negative attempts", func(s *JobSpec) { s.Tasks[0].MaxAttempts = -1 }, false},
+		{"negative backoff factor", func(s *JobSpec) { s.Tasks[0].Backoff.Factor = -1 }, false},
+		{"invalid payload", func(s *JobSpec) { s.Tasks[0].Payload = []byte("{") }, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := validSpec()
+			tt.mutate(&s)
+			err := s.Validate()
+			if tt.valid && err != nil {
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+			if !tt.valid && !errors.Is(err, ErrInvalid) {
+				t.Fatalf("Validate() = %v, want ErrInvalid", err)
+			}
+		})
+	}
+}
+
+func TestNamespaceValidate(t *testing.T) {
+	if err := (Namespace{Name: "a.b_c-d", Address: "https://x"}).Validate(); err != nil {
+		t.Fatalf("valid namespace: %v", err)
+	}
+	for _, n := range []Namespace{{Name: "a", Address: ""}, {Name: "", Address: "x"}, {Name: "a/b", Address: "x"}} {
+		if err := n.Validate(); !errors.Is(err, ErrInvalid) {
+			t.Errorf("Validate(%+v) = %v, want ErrInvalid", n, err)
+		}
+	}
+}
+
+func TestDisplayName(t *testing.T) {
+	if got := (Job{}).DisplayName("report"); got != "report" {
+		t.Errorf("one-off = %q", got)
+	}
+	if got := (Job{Number: 7}).DisplayName("report"); got != "report #7" {
+		t.Errorf("scheduled = %q", got)
+	}
+}
+
+func TestTaskEffective(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	exec := func(lease time.Time, ended time.Time) Task {
+		return Task{State: TaskExecuting, Attempts: []Attempt{{Number: 1, LeaseUntil: lease, Ended: ended}}}
+	}
+	tests := []struct {
+		name string
+		task Task
+		want TaskState
+	}{
+		{"lapsed lease", exec(now.Add(-time.Second), time.Time{}), TaskTimedOut},
+		{"live lease", exec(now.Add(time.Second), time.Time{}), TaskExecuting},
+		{"closed attempt", exec(now.Add(-time.Second), now), TaskExecuting},
+		{"no attempts", Task{State: TaskExecuting}, TaskExecuting},
+		{"pending", Task{State: TaskPending}, TaskPending},
+	}
+	for _, tt := range tests {
+		if got := tt.task.Effective(now); got != tt.want {
+			t.Errorf("%s: Effective = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestDuplicateErrors(t *testing.T) {
+	err := fmt.Errorf("create: %w", &DuplicateKeyError{Key: "k", JobID: "j1"})
+	if !errors.Is(err, ErrConflict) {
+		t.Error("DuplicateKeyError does not match ErrConflict")
+	}
+	var dk *DuplicateKeyError
+	if !errors.As(err, &dk) || dk.JobID != "j1" {
+		t.Errorf("As = %+v", dk)
+	}
+	err = fmt.Errorf("create: %w", &DuplicateNameError{Name: "n", ScheduleID: "s1"})
+	if !errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
+		t.Error("DuplicateNameError Is mismatch")
+	}
+	var dn *DuplicateNameError
+	if !errors.As(err, &dn) || dn.ScheduleID != "s1" {
+		t.Errorf("As = %+v", dn)
+	}
+}
