@@ -7,8 +7,8 @@ saw:
 
 `findCards` (`source/commons/logging/rules.go`) is called once per digit run, not once per regex
 match: `valueMatches` (`source/commons/logging/redact.go`) keeps the run end it returns and skips
-later matches that start inside it. Per-match calls were quadratic on a long run of one-digit
-groups (`TestRedactionLongDigitRunTakesLinearTime`).
+later matches that start inside it, because calling it per match would make the work quadratic on a
+long run of one-digit groups (`TestRedactionLongDigitRunTakesLinearTime` pins it).
 
 Windows start at a group start, end at a group end, and hold at most 19 digits; a group of at most
 19 digits also yields prefix and suffix windows. Valid windows (issuer prefix and Luhn) are merged
