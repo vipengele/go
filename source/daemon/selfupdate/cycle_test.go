@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,6 +28,13 @@ const (
 
 // oldBinary is the content of the executable the tests update.
 func oldBinary() []byte { return []byte("#!/bin/sh\necho old\n") }
+
+// errAttr returns the error an attribute holds, or nil when it holds none: a logger with no
+// redaction rule hands the error on with its type.
+func errAttr(v slog.Value) error {
+	err, _ := v.Any().(error)
+	return err
+}
 
 // memState is an update.StateStore in memory, so that no test touches the user's state directory.
 type memState struct {
@@ -503,7 +509,8 @@ func TestCycleApplyFailingBeforeTheHookLeavesTheRecordIdle(t *testing.T) {
 	e.runSwallowed()
 
 	rec := e.logged(slog.LevelWarn, msgApplyFailed)
-	if err := rec.attrs["err"].String(); !strings.Contains(err, "checksum mismatch") {
+	var mismatch *update.ChecksumMismatchError
+	if !errors.As(errAttr(rec.attrs["err"]), &mismatch) {
 		t.Errorf("err attr = %v, want a checksum mismatch", rec.attrs["err"])
 	}
 	if got := e.record().Status; got != StatusIdle {
@@ -531,7 +538,7 @@ func TestCycleInstallFailingAfterTheHookAbandonsTheUpdate(t *testing.T) {
 	e.runSwallowed()
 
 	failed := e.logged(slog.LevelWarn, msgApplyFailed)
-	if err := failed.attrs["err"].String(); err == "" || strings.Contains(err, ErrNoPendingUpdate.Error()) {
+	if err := errAttr(failed.attrs["err"]); err == nil || errors.Is(err, ErrNoPendingUpdate) {
 		t.Errorf("err attr = %v, want the install's failure with no failed abandon", failed.attrs["err"])
 	}
 	rec := e.record()
@@ -688,7 +695,7 @@ func TestCycleSourceFailureWarns(t *testing.T) {
 	e.runSwallowed()
 
 	rec := e.logged(slog.LevelWarn, msgCheckFailed)
-	if err := rec.attrs["err"].String(); !strings.Contains(err, unreachable.Error()) {
+	if !errors.Is(errAttr(rec.attrs["err"]), unreachable) {
 		t.Errorf("err attr = %v, want %v", rec.attrs["err"], unreachable)
 	}
 }
@@ -719,7 +726,7 @@ func TestCycleEndedByItsTimeoutLogsTheCauseAtDebug(t *testing.T) {
 	}
 
 	rec := e.logged(slog.LevelDebug, msgCheckFailed)
-	if cause := rec.attrs["cause"].String(); !strings.Contains(cause, context.DeadlineExceeded.Error()) {
+	if !errors.Is(errAttr(rec.attrs["cause"]), context.DeadlineExceeded) {
 		t.Errorf("cause attr = %v, want context.DeadlineExceeded", rec.attrs["cause"])
 	}
 	e.noWarnings()
@@ -800,7 +807,8 @@ func TestCycleReleaseWithoutThePlatformsAssetsWarnsAndDownloadsNothing(t *testin
 	e.runSwallowed()
 
 	rec := e.logged(slog.LevelWarn, msgApplyFailed)
-	if err := rec.attrs["err"].String(); !strings.Contains(err, "has no asset") {
+	var noAsset *update.AssetNotFoundError
+	if !errors.As(errAttr(rec.attrs["err"]), &noAsset) {
 		t.Errorf("err attr = %v, want a missing asset", rec.attrs["err"])
 	}
 	if got := e.record().Status; got != StatusIdle {
@@ -831,7 +839,7 @@ func TestCycleInstallFailingAfterAnotherProcessSettledTheRecordWarns(t *testing.
 	e.runSwallowed()
 
 	rec := e.logged(slog.LevelWarn, msgApplyFailed)
-	if err := rec.attrs["err"].String(); !strings.Contains(err, errRename.Error()) || !strings.Contains(err, ErrNoPendingUpdate.Error()) {
+	if err := errAttr(rec.attrs["err"]); !errors.Is(err, errRename) || !errors.Is(err, ErrNoPendingUpdate) {
 		t.Errorf("err attr = %v, want the install's failure and ErrNoPendingUpdate", rec.attrs["err"])
 	}
 	if got := e.record(); got.Status != StatusRolledBack || got.Reason != "settled elsewhere" {

@@ -74,8 +74,15 @@ func newCapture() (*capturedLog, *logging.Logger) {
 	return c, logging.Wrap(captureHandler{log: c}, logging.HandlerOptions{})
 }
 
+// errAttr returns the error an "err" attribute holds, or nil when it holds none: a logger with no
+// redaction rule hands the error on with its type.
+func errAttr(v slog.Value) error {
+	err, _ := v.Any().(error)
+	return err
+}
+
 // wantRecord is a record a test expects. A Warn or Error record must carry an "err" attribute,
-// whose text holds err when err is set and reports a panic of the runner when panicked is set; an
+// which wraps err when err is set and reports a panic of the runner when panicked is set; an
 // Info record must carry none.
 type wantRecord struct {
 	level    slog.Level
@@ -110,10 +117,9 @@ func checkRecords(t *testing.T, got []logged, want []wantRecord) {
 			t.Errorf("record %d %q: no err attribute", i, g.msg)
 			continue
 		}
-		// The redacting logger records an error as its text.
 		text := v.String()
-		if w.err != nil && !strings.Contains(text, w.err.Error()) {
-			t.Errorf("record %d %q: err = %v, want it to hold %v", i, g.msg, text, w.err)
+		if w.err != nil && !errors.Is(errAttr(v), w.err) {
+			t.Errorf("record %d %q: err = %v, want it to wrap %v", i, g.msg, text, w.err)
 		}
 		if w.panicked && !strings.Contains(text, fmt.Sprintf("runner %q panicked", w.runner)) {
 			t.Errorf("record %d %q: err = %v, want the panic of %q", i, g.msg, text, w.runner)

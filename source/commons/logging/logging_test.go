@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -185,6 +186,27 @@ func TestWrapRedactsBeforeTheHandler(t *testing.T) {
 	}
 	l.With("Authorization", "Bearer abc123").Info("m", "k", "Bearer abc123")
 	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"Authorization": "[REDACTED:credential]", "k": "Bearer [REDACTED:credential]"})
+}
+
+type typedError struct{ code int }
+
+func (e *typedError) Error() string { return fmt.Sprintf("typed failure %d", e.code) }
+
+func TestWrapWithNoRuleKeepsTheTypeOfAnError(t *testing.T) {
+	rec := logtest.New()
+	logging.Wrap(rec, logging.HandlerOptions{}).Info("m", slog.Any("err", &typedError{code: 7}))
+	got := rec.Records()[0].Attrs["err"]
+	err, ok := got.(error)
+	var te *typedError
+	if !ok || !errors.As(err, &te) || te.code != 7 {
+		t.Errorf("err = %#v, want the *typedError", got)
+	}
+}
+
+func TestWrapWithARuleDeliversAnErrorAsText(t *testing.T) {
+	rec := logtest.New()
+	logging.Wrap(rec, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()}).Info("m", slog.Any("err", &typedError{code: 7}))
+	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"err": "typed failure 7"})
 }
 
 func TestHandlerRedactsUnderAPlainSlogLogger(t *testing.T) {

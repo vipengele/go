@@ -107,6 +107,9 @@ type redactor struct {
 	base64String *regexp.Regexp
 	// values are the value patterns.
 	values []valueRule
+	// rules is set when r holds any key, prefix or value pattern. A redactor with no rule changes
+	// nothing, so [redactor.attr] hands every value on as it is.
+	rules bool
 }
 
 // nameStart matches what precedes a key in textHeader and jsonHeader, so a key matches only
@@ -146,6 +149,7 @@ func newRedactor(red Redaction) *redactor {
 	// matches whole: Proxy-Authorization ahead of Authorization.
 	prefixAlt := alternation(nonEmpty(prefixes), r.prefixPattern)
 	nameAlt := alternation(slices.Sorted(maps.Keys(r.keys)), keyPattern)
+	r.rules = len(r.keys) > 0 || len(r.values) > 0 || len(nonEmpty(prefixes)) > 0
 	r.prefix = regexp.MustCompile(`(` + prefixAlt + `)` + suffixChars + `+`)
 	r.textHeader = regexp.MustCompile(`(?i)(` + nameStart + `)((` + nameAlt + `)"?\s*:\s*)[^\r\n]*`)
 	r.jsonHeader = regexp.MustCompile(`(?i)(` + nameStart + `)((` + nameAlt + `)(?:"\s*:\s*"|\s*:\s*))(?:[^"\\]|\\.)*`)
@@ -541,8 +545,13 @@ func (r *redactor) text(s string) string { return r.line(s) }
 // attr returns a with its value resolved and every secret in it replaced, at any group depth,
 // for a handler of format. The whole value of an attribute whose key is a key of the redactor
 // becomes the marker of that key. A value of kind [slog.KindAny] is redacted by [redactor.anyValue].
+// A redactor with no rule returns a with its value resolved and otherwise as it is, so a value of
+// kind [slog.KindAny], an error included, keeps its type.
 func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 	a.Value = a.Value.Resolve()
+	if !r.rules {
+		return a
+	}
 	if mk, ok := r.keyMarker(a.Key); ok {
 		return slog.String(a.Key, mk)
 	}
@@ -607,6 +616,11 @@ func (r *redactor) attrs(as []slog.Attr, format Format) []slog.Attr {
 // writes as its decimal byte values, is checked as its bytes too, and when they hold a secret its
 // decimal form is replaced by those bytes, redacted, as a quoted string, by
 // [redactor.secretBytes]; a value with no such secret is written exactly as %+v writes it.
+//
+// The rendered value is a string or a [json.RawMessage], so a handler downstream of a redactor
+// with any rule receives text where the record held an error or another value, and cannot
+// inspect its type with [errors.As]. A redactor with no rule does not render, and hands the value
+// on as it is.
 //
 // A value whose rendering panics is handed on unchanged, and the handler writes its own panic
 // text. A value whose rendering fails has the "!ERROR:" text the handler writes for the failure

@@ -312,8 +312,8 @@ func TestReloadOfAConfigTheLoadFailsToProduceCallsNoRunnerAndKeepsRunning(t *tes
 				t.Errorf("rejection record names runner %v, want none", r)
 			}
 			err := got[0].attrs["err"].String()
-			if tt.is != nil && !strings.Contains(err, tt.is.Error()) {
-				t.Errorf("rejection err = %v, want it to hold %v", err, tt.is)
+			if tt.is != nil && !errors.Is(errAttr(got[0].attrs["err"]), tt.is) {
+				t.Errorf("rejection err = %v, want it to wrap %v", err, tt.is)
 			}
 			if tt.text != "" && err != tt.text {
 				t.Errorf("rejection err = %v, want %q", err, tt.text)
@@ -610,8 +610,8 @@ func TestReloadDeadlinePassingBetweenTwoReloadsIsAnUnnamedErrReloadTimeout(t *te
 	if r, ok := got[0].attrs["runner"]; !ok || r.String() != "b" {
 		t.Errorf("%q runner = %v (present %t), want b", msgReloadFailed, r, ok)
 	}
-	if e := got[0].attrs["err"].String(); !strings.Contains(e, ErrReloadTimeout.Error()) {
-		t.Errorf("%q err = %v, want it to hold ErrReloadTimeout", msgReloadFailed, e)
+	if e := got[0].attrs["err"]; !errors.Is(errAttr(e), ErrReloadTimeout) {
+		t.Errorf("%q err = %v, want it to wrap ErrReloadTimeout", msgReloadFailed, e)
 	}
 	checkOrder(t, "stop", h.rec.stopOrder(), []string{"c", "b", "a"})
 	h.finish()
@@ -656,8 +656,8 @@ func TestReloadReturningAContextErrorAfterTheDeadlineIsANamedErrReloadTimeout(t 
 	if r, ok := got[0].attrs["runner"]; !ok || r.String() != "b" {
 		t.Errorf("%q runner = %v (present %t), want b", msgReloadFailed, r, ok)
 	}
-	if e := got[0].attrs["err"].String(); !strings.Contains(e, ErrReloadTimeout.Error()) {
-		t.Errorf("%q err = %v, want it to hold ErrReloadTimeout", msgReloadFailed, e)
+	if e := got[0].attrs["err"]; !errors.Is(errAttr(e), ErrReloadTimeout) {
+		t.Errorf("%q err = %v, want it to wrap ErrReloadTimeout", msgReloadFailed, e)
 	}
 	checkOrder(t, "stop", h.rec.stopOrder(), []string{"c", "b", "a"})
 	h.finish()

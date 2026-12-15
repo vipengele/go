@@ -43,6 +43,11 @@
 // prefixes and value patterns are replaced in the text of messages and values. A secret under any
 // other key, with no known prefix and matching no pattern, is written as it is.
 //
+// A Redaction with no rule hands every value on as it is, so a handler beneath it still receives
+// an error of its own type. Once a Redaction holds any rule, a value of kind [slog.KindAny] reaches
+// the next and every downstream handler as rendered text, a string or a [encoding/json.RawMessage],
+// so a handler that inspects the type of an error cannot rely on the typed value.
+//
 // # Levels
 //
 //   - debug is detail only a developer diagnosing a problem wants.
