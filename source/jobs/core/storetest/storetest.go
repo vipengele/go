@@ -24,7 +24,7 @@ import (
 // per case and returns an empty Store; the cases run one after another and use identifiers unique
 // to the case, so the factory may return the same Store emptied each time.
 func Run(t *testing.T, newStore func(t *testing.T) core.Store) {
-	t.Helper()
+	t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	cases := []struct {
 		name string
 		run  func(*env)
@@ -119,7 +119,7 @@ func (e *env) spec(n int) core.JobSpec {
 
 // create creates a Job of spec, its first Task due now with a Wake-up at now.
 func (e *env) create(spec core.JobSpec) core.Job {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	j, err := e.s.CreateJob(e.ctx, core.CreateJobInput{
 		JobID: e.newID("job"), Spec: spec, Due: e.now(),
 		WakeSeq: e.next(), WakeHandle: "h", WakeAt: e.now(), Now: e.now(),
@@ -131,7 +131,7 @@ func (e *env) create(spec core.JobSpec) core.Job {
 }
 
 func (e *env) get(id string) core.Job {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	j, err := e.s.GetJob(e.ctx, id)
 	if err != nil {
 		e.t.Fatalf("GetJob(%q): %v", id, err)
@@ -141,7 +141,7 @@ func (e *env) get(id string) core.Job {
 
 // claimInput is a claim of the Task at index carrying the Task's current WakeSeq.
 func (e *env) claimInput(jobID string, index int) core.ClaimTaskInput {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	return core.ClaimTaskInput{
 		JobID: jobID, Index: index, ClaimRequestID: e.newID("claim"),
 		Sequence: e.get(jobID).Tasks[index].WakeSeq, Namespace: namespace,
@@ -151,7 +151,7 @@ func (e *env) claimInput(jobID string, index int) core.ClaimTaskInput {
 
 // claim claims the Task at index, which has to be granted.
 func (e *env) claim(jobID string, index int) core.ClaimResult {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	res, err := e.s.ClaimTask(e.ctx, e.claimInput(jobID, index))
 	if err != nil || res.Outcome != core.ClaimGranted {
 		e.t.Fatalf("ClaimTask = %q, %v; want granted", res.Outcome, err)
@@ -161,13 +161,13 @@ func (e *env) claim(jobID string, index int) core.ClaimResult {
 
 // seq returns the current WakeSeq of the Task at index.
 func (e *env) seq(jobID string, index int) int64 {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	return e.get(jobID).Tasks[index].WakeSeq
 }
 
 // complete completes the open Attempt of the Task at index with result.
 func (e *env) complete(jobID string, index, attempt int, result json.RawMessage) core.Transition {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	tr, err := e.s.CompleteTask(e.ctx, core.CompleteTaskInput{
 		JobID: jobID, Index: index, Attempt: attempt, Sequence: e.seq(jobID, index), Result: result,
 		WakeSeq: e.next(), WakeHandle: "next", WakeAt: e.now(), Now: e.now(),
@@ -180,7 +180,7 @@ func (e *env) complete(jobID string, index, attempt int, result json.RawMessage)
 
 // retry retries the open Attempt of the Task at index after retryAfter.
 func (e *env) retry(jobID string, index, attempt int, retryAfter time.Duration) core.Transition {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	tr, err := e.s.RetryTask(e.ctx, core.RetryTaskInput{
 		JobID: jobID, Index: index, Attempt: attempt, Sequence: e.seq(jobID, index),
 		RetryAfter: retryAfter, Error: "boom",
@@ -192,16 +192,16 @@ func (e *env) retry(jobID string, index, attempt int, retryAfter time.Duration) 
 	return tr
 }
 
-// unchanged fails the case when the stored Job differs from before.
-func (e *env) unchanged(before core.Job) {
-	e.t.Helper()
+// unchanged fails the case when the stored Job differs from before, naming the step as what.
+func (e *env) unchanged(what string, before core.Job) {
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	if after := e.get(before.ID); !reflect.DeepEqual(after, before) {
-		e.t.Errorf("job changed:\n got %+v\nwant %+v", after, before)
+		e.t.Errorf("%s: job changed:\n got %+v\nwant %+v", what, after, before)
 	}
 }
 
 func (e *env) wantErr(what string, err, target error) {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	if !errors.Is(err, target) {
 		e.t.Errorf("%s: error = %v, want %v", what, err, target)
 	}
@@ -288,7 +288,7 @@ func testCreateJobDuplicateKeyAndSpecID(e *env) {
 	if !reflect.DeepEqual(got, spec) {
 		e.t.Errorf("spec replaced:\n got %+v\nwant %+v", got, spec)
 	}
-	e.unchanged(first)
+	e.unchanged("CreateJob with a taken key and spec id", first)
 }
 
 func testCreateJobDuplicateSpecID(e *env) {
@@ -309,7 +309,7 @@ func testCreateJobDuplicateSpecID(e *env) {
 	if !reflect.DeepEqual(got, spec) {
 		e.t.Errorf("spec replaced:\n got %+v\nwant %+v", got, spec)
 	}
-	e.unchanged(first)
+	e.unchanged("CreateJob with a taken spec id", first)
 }
 
 func testCreateJobGeneratedKey(e *env) {
@@ -345,7 +345,7 @@ func testListJobs(e *env) {
 	e.claim(a.ID, 0)
 
 	ids := func(f core.JobFilter) []string {
-		e.t.Helper()
+		e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 		page, err := e.s.ListJobs(e.ctx, f)
 		if err != nil {
 			e.t.Fatalf("ListJobs(%+v): %v", f, err)
@@ -448,7 +448,7 @@ func testClaimRepeated(e *env) {
 	if !reflect.DeepEqual(repeat.Transition.Attempt(), first.Transition.Attempt()) {
 		e.t.Errorf("repeated claim attempt = %+v, want the first %+v", repeat.Transition.Attempt(), first.Transition.Attempt())
 	}
-	e.unchanged(stored)
+	e.unchanged("repeated claim", stored)
 
 	other, err := e.s.ClaimTask(e.ctx, e.claimInput(j.ID, 0))
 	if err != nil || other.Outcome != core.ClaimLeased {
@@ -493,7 +493,7 @@ func testClaimPreviousHeartbeat(e *env) {
 
 func testClaimOutcomes(e *env) {
 	outcome := func(what string, in core.ClaimTaskInput, want core.ClaimOutcome) {
-		e.t.Helper()
+		e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 		before := e.get(in.JobID)
 		res, err := e.s.ClaimTask(e.ctx, in)
 		if err != nil || res.Outcome != want {
@@ -503,7 +503,7 @@ func testClaimOutcomes(e *env) {
 		if res.Recorded || res.Spec.ID != before.SpecID || res.Transition.TaskIndex != in.Index {
 			e.t.Errorf("%s: result = %+v, want the job as read, unrecorded, with its spec", what, res)
 		}
-		e.unchanged(before)
+		e.unchanged(what, before)
 	}
 
 	j := e.create(e.spec(2))
@@ -543,7 +543,7 @@ func testStaleAttempt(e *env) {
 	// writes runs every fenced write against the Task at index 0 of the Job with attempt and
 	// sequence, and expects each to be refused as stale and to leave the Job unchanged.
 	writes := func(what, jobID string, attempt int, seq int64) {
-		e.t.Helper()
+		e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 		now := e.now()
 		before := e.get(jobID)
 		_, err := e.s.HeartbeatTask(e.ctx, core.HeartbeatTaskInput{JobID: jobID, Attempt: attempt, Sequence: seq, Now: now})
@@ -556,7 +556,7 @@ func testStaleAttempt(e *env) {
 		e.wantErr(what+": FailTask", err, core.ErrStaleAttempt)
 		_, err = e.s.TimeOutTask(e.ctx, core.TimeOutTaskInput{JobID: jobID, Attempt: attempt, Sequence: seq, WakeSeq: e.next(), Now: now.Add(timeout + time.Second)})
 		e.wantErr(what+": TimeOutTask", err, core.ErrStaleAttempt)
-		e.unchanged(before)
+		e.unchanged(what, before)
 	}
 
 	j := e.create(e.spec(1))
@@ -575,7 +575,7 @@ func testHeartbeat(e *env) {
 	e.claim(j.ID, 0)
 	seq := e.seq(j.ID, 0)
 	beat := func(payload json.RawMessage) core.Transition {
-		e.t.Helper()
+		e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 		tr, err := e.s.HeartbeatTask(e.ctx, core.HeartbeatTaskInput{JobID: j.ID, Attempt: 1, Sequence: seq, Payload: payload, Now: e.now()})
 		if err != nil {
 			e.t.Fatalf("HeartbeatTask: %v", err)
@@ -758,7 +758,7 @@ func testTimeOut(e *env) {
 	before := e.get(j.ID)
 	_, err := timeOut(1)
 	e.wantErr("TimeOutTask under a live lease", err, core.ErrLeased)
-	e.unchanged(before)
+	e.unchanged("TimeOutTask under a live lease", before)
 
 	// The Lease lapses at its LeaseUntil, the instant the claim's lease Wake-up is due, so the
 	// Wake-up delivered on time settles the Attempt.
@@ -798,7 +798,7 @@ func testReplaceTaskWakeup(e *env) {
 
 	err := e.s.ReplaceTaskWakeup(e.ctx, core.ReplaceTaskWakeupInput{JobID: j.ID, ExpectedSeq: seq + 1000, NewSeq: e.next(), Handle: "new", WakeAt: at})
 	e.wantErr("ReplaceTaskWakeup on another sequence", err, core.ErrStaleAttempt)
-	e.unchanged(before)
+	e.unchanged("ReplaceTaskWakeup on another sequence", before)
 
 	newSeq := e.next()
 	if err := e.s.ReplaceTaskWakeup(e.ctx, core.ReplaceTaskWakeupInput{JobID: j.ID, ExpectedSeq: seq, NewSeq: newSeq, Handle: "new", WakeAt: at}); err != nil {
@@ -836,17 +836,17 @@ func testListOverdueTasks(e *env) {
 	}
 	// A succeeded Task keeps the Wake-up of its claim, due at start plus the Lease, and is never
 	// overdue.
-	done := wakeAt(30 * time.Second)
+	done := e.create(e.spec(1))
 	e.claim(done.ID, 0)
 	e.complete(done.ID, 0, 1, nil)
-	wakeAt(3 * time.Minute)
+	third := wakeAt(3 * time.Minute)
 	first := wakeAt(time.Minute)
 	second := wakeAt(2 * time.Minute)
 	// fresh has its first Task's Wake-up at start and a waiting second Task with no Wake-up.
 	fresh := e.create(e.spec(2))
 
 	list := func(before time.Time, limit int) []string {
-		e.t.Helper()
+		e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 		got, err := e.s.ListOverdueTasks(e.ctx, before, limit)
 		if err != nil {
 			e.t.Fatalf("ListOverdueTasks: %v", err)
@@ -866,6 +866,9 @@ func testListOverdueTasks(e *env) {
 	}
 	if got := list(start.Add(time.Minute), 10); !reflect.DeepEqual(got, []string{fresh.ID}) {
 		e.t.Errorf("overdue before the first WakeAt = %v, want only %s, whose WakeAt is earlier", got, fresh.ID)
+	}
+	if got, want := list(start.Add(time.Hour), 10), []string{fresh.ID, first.ID, second.ID, third.ID}; !reflect.DeepEqual(got, want) {
+		e.t.Errorf("overdue past every WakeAt = %v, want %v", got, want)
 	}
 
 	got, err := e.s.ListOverdueTasks(e.ctx, threshold, 10)
@@ -898,13 +901,13 @@ func testRollback(e *env) {
 		WakeSeq: e.next(), WakeHandle: "next", WakeAt: e.now(), Now: e.now(),
 	})
 	e.wantErr("CompleteTask with an oversized result", err, core.ErrResultTooLarge)
-	e.unchanged(before)
+	e.unchanged("CompleteTask with an oversized result", before)
 
 	_, err = e.s.HeartbeatTask(e.ctx, core.HeartbeatTaskInput{
 		JobID: j.ID, Attempt: 1, Sequence: seq, Payload: oversized(core.DefaultMaxHeartbeatBytes), Now: e.now(),
 	})
 	e.wantErr("HeartbeatTask with an oversized payload", err, core.ErrResultTooLarge)
-	e.unchanged(before)
+	e.unchanged("HeartbeatTask with an oversized payload", before)
 }
 
 // oversized returns a JSON string one byte longer than limit.

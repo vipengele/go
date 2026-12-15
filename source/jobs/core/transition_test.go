@@ -67,6 +67,9 @@ func TestNewTasks(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("NewTasks = %+v, want %+v", got, want)
 	}
+	if got := NewTasks(JobSpec{}, t0()); len(got) != 0 {
+		t.Errorf("NewTasks of a spec with no Tasks = %+v, want none", got)
+	}
 }
 
 func TestClaimTaskGrants(t *testing.T) {
@@ -267,6 +270,10 @@ func TestCompleteTaskRefusals(t *testing.T) {
 				t.Fatalf("CompleteTask = %v, want %v", err, tt.want)
 			}
 		})
+	}
+	atLimit := json.RawMessage(`"` + strings.Repeat("x", DefaultMaxResultBytes-2) + `"`)
+	if tr, err := claimed(t, 1).CompleteTask(0, 1, atLimit, t0()); err != nil || len(tr.Task().Result) != DefaultMaxResultBytes {
+		t.Errorf("CompleteTask with a result of exactly %d bytes = %v, want it kept", DefaultMaxResultBytes, err)
 	}
 }
 
@@ -519,6 +526,9 @@ func TestBackoffDelay(t *testing.T) {
 		{"factor one is constant", Backoff{Initial: 7 * time.Second, Factor: 1}, 9, 7 * time.Second},
 		{"initial above max", Backoff{Initial: time.Hour, Max: time.Minute}, 1, time.Minute},
 		{"only max set", Backoff{Max: 3 * time.Second}, 3, 3 * time.Second},
+		// float64 rounds 2^53+1 to 2^53, so a delay that reaches Max is Max itself, not the
+		// product converted back.
+		{"reaching an unrepresentable max", Backoff{Initial: 1<<53 + 1, Factor: 1, Max: 1<<53 + 1}, 1, 1<<53 + 1},
 	}
 	for _, tt := range tests {
 		if got := tt.b.Delay(tt.attempt); got != tt.want {
@@ -604,5 +614,16 @@ func TestErrorIsTruncatedOnARuneBoundary(t *testing.T) {
 	got := mustTr(t)(claimed(t, 1).FailTask(0, 1, odd, now)).Attempt().Error
 	if !utf8.ValidString(got) || len(got) != MaxErrorBytes-1 {
 		t.Errorf("odd cut: %d bytes, valid %v", len(got), utf8.ValidString(got))
+	}
+}
+
+func TestTruncateErrorBounds(t *testing.T) {
+	exact := strings.Repeat("x", MaxErrorBytes)
+	if got := truncateError(exact); got != exact {
+		t.Errorf("truncateError of exactly %d bytes cut it to %d", MaxErrorBytes, len(got))
+	}
+	// A message of continuation bytes has no rune start to back up to, so the cut reaches 0.
+	if got := truncateError(strings.Repeat("\x80", MaxErrorBytes+1)); got != "" {
+		t.Errorf("truncateError with no rune start = %d bytes, want none", len(got))
 	}
 }

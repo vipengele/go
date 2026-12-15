@@ -361,7 +361,7 @@ func NewProblem(err error) Problem {
 	hasDupKey := errors.As(err, &dupKey)
 	hasDupName := errors.As(err, &dupName)
 	switch {
-	case status >= http.StatusInternalServerError:
+	case status >= http.StatusInternalServerError: // [lydite:exclude_from_mutation][a status of exactly 500 is CodeInternal, whose sentinelFor is nil, so the default case leaves Detail empty as well]
 	case hasDupKey:
 		p.Detail = dupKey.Error()
 	case hasDupName:

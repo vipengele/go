@@ -157,6 +157,43 @@ func TestRedelivery(t *testing.T) {
 	}
 }
 
+func TestRedeliveryOn3xx(t *testing.T) {
+	_, w, rec, srv := setup(t)
+	rec.setStatus(http.StatusMultipleChoices)
+	register(t, w, srv.URL, `{}`, start())
+
+	w.Advance(0)
+	rec.setStatus(http.StatusIMUsed)
+	w.Advance(wakertest.DefaultInitialBackoff)
+	if p := w.Pending(); len(p) != 0 || len(rec.got()) != 2 {
+		t.Errorf("Pending = %+v after %d deliveries, want a 300 redelivered and a 226 settled", p, len(rec.got()))
+	}
+}
+
+// TestRedeliveryBackoffNearTheDurationRange checks that a cap past half the range of
+// time.Duration is not doubled into an overflow: the second failure waits the cap, not a
+// negative backoff that would redeliver at once.
+func TestRedeliveryBackoffNearTheDurationRange(t *testing.T) {
+	const huge = time.Duration(1 << 62)
+	_, w, rec, srv := setup(t, wakertest.WithRedeliveryBackoff(huge, huge))
+	rec.setStatus(http.StatusInternalServerError)
+	rec.mu.Lock()
+	// Every delivery after the second succeeds, so a backoff that redelivers at once shows as a
+	// third delivery instead of an endless loop.
+	rec.onPost = func(string) {
+		if len(rec.got()) >= 2 {
+			rec.setStatus(http.StatusOK)
+		}
+	}
+	rec.mu.Unlock()
+	register(t, w, srv.URL, `{}`, start())
+
+	w.Advance(huge)
+	if n := len(rec.got()); n != 2 {
+		t.Fatalf("deliveries = %d, want 2: at start and after the capped backoff", n)
+	}
+}
+
 func TestRedeliveryTransportError(t *testing.T) {
 	_, w, rec, srv := setup(t)
 	register(t, w, "http://127.0.0.1:1/unreachable", `{}`, start())
@@ -215,9 +252,9 @@ func TestHorizon(t *testing.T) {
 		t.Fatalf("MaxAhead = %s, want 1h", w.MaxAhead())
 	}
 	register(t, w, srv.URL, `{}`, start().Add(time.Hour))
-	_, err := w.Register(t.Context(), core.Wakeup{Target: srv.URL, At: start().Add(time.Hour + time.Nanosecond)})
-	if !errors.Is(err, core.ErrInvalid) {
-		t.Errorf("Register beyond the horizon = %v, want ErrInvalid", err)
+	h, err := w.Register(t.Context(), core.Wakeup{Target: srv.URL, At: start().Add(time.Hour + time.Nanosecond)})
+	if !errors.Is(err, core.ErrInvalid) || h != "" {
+		t.Errorf("Register beyond the horizon = %q, %v; want no handle and ErrInvalid", h, err)
 	}
 	if n := len(w.Registrations()); n != 2 {
 		t.Errorf("Registrations = %d, want 2", n)
@@ -271,8 +308,8 @@ func TestFailRegister(t *testing.T) {
 	boom := errors.New("boom")
 	w.FailRegister(boom)
 	for range 2 {
-		if _, err := w.Register(t.Context(), core.Wakeup{Target: srv.URL, At: start()}); !errors.Is(err, boom) {
-			t.Fatalf("Register = %v, want boom", err)
+		if h, err := w.Register(t.Context(), core.Wakeup{Target: srv.URL, At: start()}); !errors.Is(err, boom) || h != "" {
+			t.Fatalf("Register = %q, %v; want no handle and boom", h, err)
 		}
 	}
 	if n := len(w.Registrations()); n != 0 {
