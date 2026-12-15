@@ -64,12 +64,15 @@ public package `go.vipengele.org/cli/core/logging`.
   bind, remote and server addresses are deliberately not keys. A value pattern, such as a US social security number or a card number with a
   valid Luhn digit, is redacted in messages, string values and the lines of the writer. The email
   pattern skips a match `://` precedes, and a match a colon follows when its local part is exactly
-  `git` or the text after the colon (up to white space, a quote or a backslash) holds a `/`: the SSH
-  remote `git@github.com:`, the scp remote `deploy@host:/srv/app` and the URL user. Any other
-  address before a colon, as in `alice@corp.com: password reset`, is redacted. Residuals: a non-git
-  SSH refusal such as `alice@server.example.com: Permission denied` loses its user@host; an address
-  whose local part is `git` is never redacted before a colon; `alice@corp.com:pass/word` is kept,
-  its slash read as a path; an scp target with no slash (`deploy@host:file.txt`) is redacted. Under the JSON
+  `git` or the text after the colon starts an scp path (a `/` within 256 bytes with only letters, digits
+  and `._~-` before it): the SSH remote `git@github.com:`, the scp remotes `deploy@host:/srv/app` and
+  `deploy@host:org/repo.git`, and the URL user. Any other address before a colon, as in
+  `alice@corp.com: password reset` or `alice@corp.com:primary;path=/inbox`, is redacted. Residuals: a
+  non-git SSH refusal such as `alice@server.example.com: Permission denied` loses its user@host; an
+  address whose local part is `git` is never redacted before a colon; `alice@corp.com:pass/word` and
+  `alice@corp.com:notes/2024` are kept, read as a path; an scp target with no slash
+  (`deploy@host:file.txt`) is redacted, as is a first path segment longer than 256 bytes or holding
+  `+`, `%`, `@` or a non-ASCII byte. Under the JSON
   format, a string in an encoded `slog.Any` value that is the base64 form of bytes, as
   `encoding/json` writes a byte slice at any depth, is replaced by those bytes, redacted, when they
   hold a secret, and a byte array, which `encoding/json` writes as a JSON array of its decimal

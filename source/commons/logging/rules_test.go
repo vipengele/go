@@ -203,6 +203,11 @@ func TestRedactionIdentityLeavesDiagnosticsInFreeText(t *testing.T) {
 		{"url user", "clone ssh://git@github.com/org/repo", "clone ssh://git@github.com/org/repo"},
 		{"scp remote with a path", "pull deploy@host.example.com:/srv/app", "pull deploy@host.example.com:/srv/app"},
 		{"git scp remote", "clone git@github.com:org/repo.git", "clone git@github.com:org/repo.git"},
+		{"scp remote of a user", "pull deploy@host.example.com:org/repo.git", "pull deploy@host.example.com:org/repo.git"},
+		{"scp remote of the home directory", "copy u@h:~/x", "copy u@h:~/x"},
+		{"address before a field with a later path", "recipients=alice@corp.com:primary;path=/inbox", "recipients=[REDACTED:email]:primary;path=/inbox"},
+		{"address before a list with a later path", "alice@corp.com:admin,/home/alice", "[REDACTED:email]:admin,/home/alice"},
+		{"scp target with no slash", "deploy@host.example.com:file.txt", "[REDACTED:email]:file.txt"},
 		{"address before a colon and a space", "delivery failed for alice@corp.example: mailbox full", "delivery failed for [REDACTED:email]: mailbox full"},
 		{"address before a colon and a value", "alice@corp.com:hunter2", "[REDACTED:email]:hunter2"},
 		{"address before a colon and a sentence", "alice@corp.com: password reset requested", "[REDACTED:email]: password reset requested"},
@@ -468,6 +473,19 @@ func TestRedactionLongDigitRunTakesLinearTime(t *testing.T) {
 	}
 	if buf.String() != run+"\n" {
 		t.Error("the writer changed a run that holds no card number")
+	}
+}
+
+func TestRedactionRepeatedAddressBeforeColonTakesLinearTime(t *testing.T) {
+	const n, unit = 150000, "a@b.co:"
+	in := strings.Repeat(unit, n)
+	begin := time.Now()
+	for i := range n {
+		start := i * len(unit)
+		findEmail(in, start, start+len("a@b.co"))
+	}
+	if d := time.Since(begin); d > 2*time.Second {
+		t.Errorf("findEmail took %v over %d addresses before a colon", d, n)
 	}
 }
 

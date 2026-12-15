@@ -83,13 +83,15 @@ func (r Redaction) HTTP() Redaction { r.sets |= setHTTP; return r }
 //
 // An email address matched by the value pattern is not redacted when "://" precedes it, the user of
 // a URL, or when a colon follows it and its local part is exactly "git", the service account of an
-// SSH remote, or the text after the colon, up to white space, a quote or a backslash, holds a "/",
-// the path of an scp remote. "git@github.com: Permission denied" and "deploy@host:/srv/app" are
-// written as they are, and "bob@example.org: sent" and "alice@corp.com:hunter2" are redacted. An
-// SSH refusal of another user, "alice@server.example.com: Permission denied", loses its user@host;
-// an address whose local part is "git" is never redacted before a colon; "alice@corp.com:pass/word"
-// is written as it is, its slash read as a path; an scp target with no slash, "deploy@host:file.txt",
-// is redacted.
+// SSH remote, or the text after the colon starts an scp path: a "/" within 256 bytes with only
+// letters, digits and "._~-" before it. "git@github.com: Permission denied", "deploy@host:/srv/app",
+// "deploy@host:org/repo.git" and "u@h:~/x" are written as they are, and "bob@example.org: sent",
+// "alice@corp.com:hunter2", "alice@corp.com:primary;path=/inbox" and "deploy@host:file.txt" are
+// redacted. Residuals: an SSH refusal of another user, "alice@server.example.com: Permission
+// denied", loses its user@host; an address whose local part is "git" is never redacted before a
+// colon; "alice@corp.com:pass/word" and "alice@corp.com:notes/2024" are written as they are, read
+// as a path; a first path segment longer than 256 bytes or holding "+", "%", "@" or a non-ASCII
+// byte is redacted.
 func (r Redaction) Identity() Redaction { r.sets |= setIdentity; return r }
 
 // Health returns r with health data added: the keys of a patient name (patient), a medical record
@@ -299,11 +301,16 @@ func digits(s string) string {
 	}, s)
 }
 
+// scpPathWindow is how many bytes after a colon findEmail reads to find the "/" of an scp path.
+const scpPathWindow = 256
+
 // findEmail returns s[start:end], a match of the email pattern, as the span to redact. It returns
 // none when "://" precedes the match, the user of a URL, and when a colon follows it and either the
-// local part is exactly "git", the service account of an SSH remote, or the bytes after the colon,
-// up to the next white space, quote or backslash, hold a "/", the path of an scp remote such as
-// "deploy@host:/srv/app". Every other colon ends a sentence or a field and the address is redacted.
+// local part is exactly "git", the service account of an SSH remote, or the bytes after the colon
+// are the start of an scp path: a "/" reached within [scpPathWindow] bytes with only the bytes
+// [A-Za-z0-9._~-] before it, as in "deploy@host:/srv/app", "deploy@host:org/repo.git" and
+// "u@h:~/x". Every other colon ends a sentence or a field and the address is redacted. The
+// look-ahead is bounded, so a line of many matches is read in linear time.
 func findEmail(s string, start, end int) ([][2]int, int) {
 	if strings.HasSuffix(s[:start], "://") {
 		return nil, end
@@ -313,15 +320,22 @@ func findEmail(s string, start, end int) ([][2]int, int) {
 			return nil, end
 		}
 		rest := s[end+1:]
-		if i := strings.IndexAny(rest, " \t\r\n\f\v\"\\"); i >= 0 {
-			rest = rest[:i]
-		}
-		if strings.Contains(rest, "/") {
-			return nil, end
+		rest = rest[:min(len(rest), scpPathWindow)]
+		for i := 0; i < len(rest); i++ {
+			c := rest[i]
+			if c == '/' {
+				return nil, end
+			}
+			if !isDigit(c) && !isLetter(c) && !strings.ContainsRune("._~-", rune(c)) {
+				break
+			}
 		}
 	}
 	return [][2]int{{start, end}}, end
 }
+
+// isLetter reports whether c is an ASCII letter.
+func isLetter(c byte) bool { return 'A' <= c&^0x20 && c&^0x20 <= 'Z' }
 
 // validSSN reports whether m, of the form ddd-dd-dddd, has an area, a group and a serial the SSA
 // issues: an area other than 000, 666 and 900 to 999, a group other than 00 and a serial other
