@@ -59,10 +59,10 @@ const (
 // there: a [RedactingWriter.Flush] that ends between the key and its value writes both unredacted.
 // A key at the start of a piece is recognised whatever byte ends the piece before it, so a longer
 // name split just before a key it ends in, such as X-Cookie split before Cookie, has its value
-// redacted. In a JSON line, whether a value pattern match is inside a string is read from the
-// start of its piece. A piece is therefore not a line on its own, and not a JSON document, but
-// the destination's lines are the redacted lines: the pieces of one line concatenate to that line
-// redacted whole.
+// redacted. In a JSON line, whether a value pattern match is inside a string follows the whole
+// line: each piece is read from the string state its earlier pieces and dropped bytes leave. A
+// piece is therefore not a line on its own, and not a JSON document, but the destination's lines
+// are the redacted lines: the pieces of one line concatenate to that line redacted whole.
 //
 // A line written in pieces, by an overflow or by [RedactingWriter.Flush], cannot be checked as a
 // JSON document before its end arrives, so its shape is decided by the bytes held when its first
@@ -90,6 +90,10 @@ type RedactingWriter struct {
 	// shape every later piece of that line is read as.
 	pieced bool
 	shape  lineShape
+	// at is the string state of the current line at the first byte held in buf, or at the next
+	// byte to arrive when buf is empty: the state the bytes of the line written or dropped before
+	// it leave.
+	at jsonString
 }
 
 // newRedactingWriter returns a writer that redacts with r and writes to dst.
@@ -139,15 +143,15 @@ func (w *RedactingWriter) Close() error { return w.Flush() }
 
 // redactLineEnd returns line, the bytes of the current line up to its newline, redacted: by the
 // shape its pieces were read as when a piece of it has been written, and by its own shape
-// otherwise. The next line starts unpieced.
+// otherwise. The next line starts unpieced, outside a string.
 func (w *RedactingWriter) redactLineEnd(line []byte) string {
-	shape := w.shape
+	shape, at := w.shape, w.at
 	if w.pieced {
-		w.pieced = false
+		w.pieced, w.at = false, jsonString{}
 	} else {
 		shape = shapeOf(line)
 	}
-	return w.r.lineAs(string(line), shape)
+	return w.r.lineFrom(string(line), shape, at)
 }
 
 // windowStart returns where the window an overflow flush retains begins, moved back to the start
@@ -176,7 +180,8 @@ func (w *RedactingWriter) appendPiece(out []byte, cut int) []byte {
 		// escape the next byte of the output instead.
 		head = head[:len(head)-1]
 	}
-	out = append(out, w.r.lineAs(string(head), w.shape)...)
+	out = append(out, w.r.lineFrom(string(head), w.shape, w.at)...)
+	w.at = w.at.advance(string(w.buf[:end]))
 	w.buf = w.buf[:copy(w.buf, w.buf[end:])]
 	w.cont = cont
 	return out
@@ -226,7 +231,7 @@ func (w *RedactingWriter) pieceEnd(cut int) (int, continuation) {
 				}
 			}
 		}
-		for _, m := range w.r.valueMatches(string(w.buf), w.shape) {
+		for _, m := range w.r.valueMatches(string(w.buf), w.shape, w.at) {
 			if m.start < cut && m.end >= cut {
 				end = max(end, m.end)
 				if m.end == len(w.buf) && cont == continueNone {
@@ -242,8 +247,17 @@ func (w *RedactingWriter) pieceEnd(cut int) (int, continuation) {
 }
 
 // skipContinuation returns p without the leading bytes that continue a flushed secret, and
-// clears the continuation once p holds the byte that ends the secret.
+// clears the continuation once p holds the byte that ends the secret. The string state moves
+// over the bytes it drops, which are part of the line.
 func (w *RedactingWriter) skipContinuation(p []byte) []byte {
+	rest := w.dropContinuation(p)
+	w.at = w.at.advance(string(p[:len(p)-len(rest)]))
+	return rest
+}
+
+// dropContinuation returns p without the leading bytes that continue a flushed secret, and
+// clears the continuation once p holds the byte that ends the secret.
+func (w *RedactingWriter) dropContinuation(p []byte) []byte {
 	for i, c := range p {
 		switch w.cont {
 		case continueNone:

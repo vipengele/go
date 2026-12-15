@@ -214,6 +214,13 @@ func (r *redactor) line(s string) string { return r.lineAs(s, shapeOf([]byte(s))
 // tokens, then value patterns. Redacting its own output again changes nothing, as a marker is
 // neither a token nor a key, and a value pattern match inside a marker is left alone.
 func (r *redactor) lineAs(s string, shape lineShape) string {
+	return r.lineFrom(s, shape, jsonString{})
+}
+
+// lineFrom returns s redacted as [redactor.lineAs] does, with s the rest of a line whose earlier
+// bytes leave a JSON line in the string state at: a value pattern match in s is inside a string as
+// the whole line has it, not as s alone would.
+func (r *redactor) lineFrom(s string, shape lineShape, at jsonString) string {
 	header := r.textHeader
 	if shape == shapeJSON {
 		header = r.jsonHeader
@@ -221,7 +228,7 @@ func (r *redactor) lineAs(s string, shape lineShape) string {
 	}
 	s = r.replaceKeys(header, s)
 	s = r.replacePrefixes(s)
-	return r.replaceValues(s, shape)
+	return r.replaceValues(s, shape, at)
 }
 
 // replaceKeys returns s with the value of every match of header, textHeader or jsonHeader,
@@ -275,8 +282,9 @@ type valueMatch struct {
 // one. A whole number outside a string is replaced by the marker as a JSON string. In a JSON line
 // a match that starts inside an escape, such as the "n" of "\nname@example.com", is matched again
 // from the end of that escape. Of two overlapping matches the one that starts first is kept, and
-// of two that start together the longer.
-func (r *redactor) valueMatches(s string, shape lineShape) []valueMatch {
+// of two that start together the longer. at is the string state at the start of s, the zero
+// [jsonString] when s starts a line.
+func (r *redactor) valueMatches(s string, shape lineShape, at jsonString) []valueMatch {
 	if len(r.values) == 0 {
 		return nil
 	}
@@ -287,7 +295,7 @@ func (r *redactor) valueMatches(s string, shape lineShape) []valueMatch {
 		for _, m := range v.re.FindAllStringIndex(s, -1) {
 			start, end := m[0], m[1]
 			if shape == shapeJSON {
-				if esc, ok := escapeEnd(s, start); ok {
+				if esc, ok := escapeEnd(s, start, at); ok {
 					again := v.re.FindStringIndex(s[esc:end])
 					if again == nil || again[0] != 0 {
 						continue
@@ -335,7 +343,7 @@ func (r *redactor) valueMatches(s string, shape lineShape) []valueMatch {
 		}
 	}
 	if shape == shapeJSON {
-		kept = outsideStrings(s, kept)
+		kept = outsideStrings(s, kept, at)
 	}
 	return kept
 }
@@ -344,26 +352,18 @@ func (r *redactor) valueMatches(s string, shape lineShape) []valueMatch {
 // outside a string that are not a whole number, and with the replacement of a whole number outside
 // a string quoted. A span a finder returned inside a whole number outside a string is widened to
 // that number, so a card number found among the digits of a longer number replaces the number
-// whole and the line stays valid JSON. Whether a
-// match is inside a string is read from the start of s.
-func outsideStrings(s string, ms []valueMatch) []valueMatch {
-	inString, escaped, pos := false, false, 0
+// whole and the line stays valid JSON. Whether a match is inside a string is read from the state at
+// at the start of s.
+func outsideStrings(s string, ms []valueMatch, at jsonString) []valueMatch {
+	pos := 0
 	out := ms[:0]
 	for _, m := range ms {
-		for ; pos < m.start; pos++ {
-			switch c := s[pos]; {
-			case escaped:
-				escaped = false
-			case inString && c == '\\':
-				escaped = true
-			case c == '"':
-				inString = !inString
-			}
-		}
+		at = at.advance(s[pos:m.start])
+		pos = m.start
 		if len(out) > 0 && m.start < out[len(out)-1].end {
 			continue
 		}
-		if inString {
+		if at.in {
 			out = append(out, m)
 			continue
 		}
@@ -380,6 +380,27 @@ func outsideStrings(s string, ms []valueMatch) []valueMatch {
 		}
 	}
 	return out
+}
+
+// jsonString is where a byte of a JSON line stands among its strings: in reports that it is inside
+// a string, escaped that it is the byte a backslash inside a string escapes.
+type jsonString struct {
+	in, escaped bool
+}
+
+// advance returns the state after the bytes of s, read from the state k.
+func (k jsonString) advance(s string) jsonString {
+	for i := range len(s) {
+		switch c := s[i]; {
+		case k.escaped:
+			k.escaped = false
+		case k.in && c == '\\':
+			k.escaped = true
+		case c == '"':
+			k.in = !k.in
+		}
+	}
+	return k
 }
 
 // wholeNumber reports whether s[start:end] is all digits and a whole JSON value: after white space
@@ -407,8 +428,19 @@ func overlaps(spans [][]int, start, end int) bool {
 
 // escapeEnd returns the end of the JSON string escape that s[i] lies inside, after its backslash,
 // and reports whether there is one: s[i] is the byte a backslash escapes, or one of the four hex
-// digits of a "\u" escape.
-func escapeEnd(s string, i int) (int, bool) {
+// digits of a "\u" escape. at is the string state at the start of s; when it is escaped, s[0] is
+// the byte a backslash before s escapes.
+func escapeEnd(s string, i int, at jsonString) (int, bool) {
+	if at.escaped {
+		// The escape opened by the backslash before s.
+		end := 1
+		if s[0] == 'u' {
+			end = 5
+		}
+		if i < end {
+			return min(end, len(s)), true
+		}
+	}
 	from := max(0, i-5)
 	j := strings.LastIndexByte(s[from:i], '\\')
 	if j < 0 {
@@ -419,7 +451,12 @@ func escapeEnd(s string, i int) (int, bool) {
 	for k > 0 && s[k-1] == '\\' {
 		k--
 	}
-	if (j-k)%2 == 1 {
+	run := j - k
+	if k == 0 && at.escaped {
+		// s[0] is the byte the backslash before s escapes.
+		run++
+	}
+	if run%2 == 1 {
 		return 0, false
 	}
 	end := j + 2
@@ -433,8 +470,9 @@ func escapeEnd(s string, i int) (int, bool) {
 }
 
 // replaceValues returns s, read as shape, with every match [redactor.valueMatches] finds replaced.
-func (r *redactor) replaceValues(s string, shape lineShape) string {
-	ms := r.valueMatches(s, shape)
+// at is the string state at the start of s, as [redactor.valueMatches] reads it.
+func (r *redactor) replaceValues(s string, shape lineShape, at jsonString) string {
+	ms := r.valueMatches(s, shape, at)
 	if len(ms) == 0 {
 		return s
 	}

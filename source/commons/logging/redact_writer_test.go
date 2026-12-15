@@ -825,3 +825,78 @@ func TestRedactingWriterNewlineEndsAFlushedJSONValue(t *testing.T) {
 		})
 	}
 }
+
+// writeChunks writes each chunk to a new writer that redacts with red and returns what reaches the
+// destination.
+func writeChunks(t *testing.T, red Redaction, chunks ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	writeAll(t, newRedactingWriter(&out, newRedactor(red)), chunks...)
+	return out.String()
+}
+
+// checkPiecedLine fails the test unless the chunks, which concatenate to one JSON line, are
+// redacted to what a single write of that line produces, without secret, as valid JSON.
+func checkPiecedLine(t *testing.T, red Redaction, secret string, chunks ...string) {
+	t.Helper()
+	got := writeChunks(t, red, chunks...)
+	want := writeChunks(t, red, strings.Join(chunks, ""))
+	if strings.Contains(got, secret) {
+		t.Errorf("secret %q leaked: %q", secret, got[max(0, len(got)-200):])
+	}
+	if got != want {
+		t.Errorf("pieced output ends %q, want %q", got[max(0, len(got)-200):], want[max(0, len(want)-200):])
+	}
+	if !json.Valid([]byte(strings.TrimSuffix(got, "\n"))) {
+		t.Error("output line is not valid JSON")
+	}
+}
+
+func TestRedactingWriterPieceStartsInsideString(t *testing.T) {
+	// The piece after an overflow starts inside the string value, so a value pattern match in it
+	// is inside a string although no quote of that piece opens one.
+	for _, tt := range []struct {
+		name   string
+		red    Redaction
+		secret string
+	}{
+		{"email", NewRedaction().Identity(), "bob@example.org"},
+		{"card", NewRedaction().Payment(), "4111111111111111"},
+	} {
+		tail := ` contact ` + tt.secret + `"}` + "\n"
+		for _, n := range []int{70000, maxBuffered + 1, maxBuffered + overflowWindow + 3, 100000} {
+			t.Run(fmt.Sprint(tt.name, "/write/", n), func(t *testing.T) {
+				checkPiecedLine(t, tt.red, tt.secret, `{"msg":"`+strings.Repeat("a", n), tail)
+			})
+			line := `{"msg":"` + strings.Repeat("a", n) + tail
+			for _, size := range []int{32 << 10, 32<<10 + 7, 50000} {
+				t.Run(fmt.Sprint(tt.name, "/chunks/", n, "/", size), func(t *testing.T) {
+					var chunks []string
+					for i := 0; i < len(line); i += size {
+						chunks = append(chunks, line[i:min(i+size, len(line))])
+					}
+					checkPiecedLine(t, tt.red, tt.secret, chunks...)
+				})
+			}
+		}
+	}
+}
+
+func TestRedactingWriterPieceStartsAfterBackslash(t *testing.T) {
+	// The overflow cut falls right after a backslash inside a string that holds no secret, so the
+	// next piece starts with the byte that backslash escapes.
+	red := NewRedaction().Identity()
+	head := `{"msg":"` + strings.Repeat("a", maxBuffered-overflowWindow) + `\`
+	for _, tt := range []struct{ name, window, rest string }{
+		// An escaped quote leaves the email inside the string.
+		{"quote", `"` + strings.Repeat("a", overflowWindow-1), ` contact bob@example.org"}`},
+		// The "n" of "\n" is not part of the email that follows it.
+		{"letter", "nbob@example.org" + strings.Repeat(" ", overflowWindow-len("nbob@example.org")), `"}`},
+		// An escaped backslash is followed by an escape of its own.
+		{"backslash", `\\nbob@example.org` + strings.Repeat(" ", overflowWindow-len(`\\nbob@example.org`)), `"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			checkPiecedLine(t, red, "bob@example.org", head+tt.window, tt.rest+"\n")
+		})
+	}
+}
