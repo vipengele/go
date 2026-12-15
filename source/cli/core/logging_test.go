@@ -619,3 +619,12 @@ func TestAbandonedRunIsFlushedWhenItEnds(t *testing.T) {
 		t.Errorf("stderr %q after the abandoned run ends, want %q", got, want)
 	}
 }
+
+func TestChainHooksOfNoHooksIsNil(t *testing.T) {
+	if got := cli.ChainHooks(); got != nil {
+		t.Error("ChainHooks() is not nil, want nil")
+	}
+	if got := cli.ChainHooks(nil, nil); got != nil {
+		t.Error("ChainHooks(nil, nil) is not nil, want nil")
+	}
+}

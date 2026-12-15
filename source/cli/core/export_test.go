@@ -55,3 +55,8 @@ func WithPathsPlatform(goos string, home func() (string, error)) Option {
 func NewUsageError(err error) error {
 	return &cobra.UsageError{Err: err}
 }
+
+// ChainHooks is [chainHooks].
+func ChainHooks(hs ...PreRunHook) PreRunHook {
+	return chainHooks(hs...)
+}
