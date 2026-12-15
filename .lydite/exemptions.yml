@@ -38,6 +38,8 @@ exemptions:
       - source/httpclient/go.sum
       - source/httpserver/go.mod
       - source/httpserver/go.sum
+      - source/jobs/core/go.mod
+      - source/jobs/core/go.sum
       - source/jsonschema/go.mod
       - source/jsonschema/go.sum
       - source/postgres/go.mod
