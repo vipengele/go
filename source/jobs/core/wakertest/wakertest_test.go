@@ -203,7 +203,8 @@ func TestRedeliveryBackoffNearTheDurationRange(t *testing.T) {
 }
 
 // TestRedeliveryBackoffBoundary checks the backoff where a doubling lands exactly on the maximum,
-// one nanosecond short of it, and where the initial backoff is already past half of it.
+// one nanosecond short of it, where the initial backoff is already past half of it, and where the
+// maximum is so large that doubling it would overflow.
 func TestRedeliveryBackoffBoundary(t *testing.T) {
 	const s = time.Second
 	for _, tc := range []struct {
@@ -214,6 +215,7 @@ func TestRedeliveryBackoffBoundary(t *testing.T) {
 		{"double lands on the maximum", s, 2 * s, []time.Duration{s, 2 * s, 2 * s}},
 		{"initial is exactly half the maximum rounded down", s, 2*s + 1, []time.Duration{s, 2 * s, 2*s + 1}},
 		{"initial is past half the maximum", s + 1, 2*s + 1, []time.Duration{s + 1, 2*s + 1, 2*s + 1}},
+		{"maximum is the largest duration", s, math.MaxInt64, []time.Duration{s, 2 * s, 4 * s}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, w, rec, srv := setup(t, wakertest.WithRedeliveryBackoff(tc.initial, tc.max))
