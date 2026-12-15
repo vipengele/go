@@ -150,6 +150,25 @@ func TestSlogListenerWithANilLoggerUsesTheDefault(t *testing.T) {
 	}
 }
 
+// A nil logger follows slog.Default per record, so a default installed after SlogListener returns
+// receives the events. This test replaces slog.Default and does not run in parallel.
+func TestSlogListenerWithANilLoggerFollowsADefaultInstalledLater(t *testing.T) {
+	listen := resilience.SlogListener(nil)
+
+	var b syncBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(textLogger(&b).Handler()))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	listen(resilience.Event{Policy: "p", Kind: resilience.EventRefused})
+
+	got := b.lines()
+	want := `level=WARN msg=refused policy=p`
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("logged %q, want one line %q", got, want)
+	}
+}
+
 func TestSlogListenerOnAPolicySetNamesEachPolicy(t *testing.T) {
 	t.Parallel()
 
