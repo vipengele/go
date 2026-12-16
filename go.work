@@ -24,6 +24,8 @@ use ./source/httpserver
 
 use ./source/postgres
 
+use ./source/jobs/core
+
 use ./source/jsonschema
 
 use ./source/examples/greet

@@ -44,6 +44,8 @@ dependabot:
   - ecosystem: gomod
     directory: /source/postgres
   - ecosystem: gomod
+    directory: /source/jobs/core
+  - ecosystem: gomod
     directory: /source/jsonschema
   - ecosystem: gomod
     directory: /source/examples/greet
