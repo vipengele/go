@@ -747,3 +747,47 @@ lost. A heartbeat extends it; once it has expired, the **Task**'s attempt counts
 retry limit applies. Every claim carries the attempt number, and a report from an earlier attempt is
 refused.
 _Avoid_: lock (a **Lock** is held on a file), timeout (the length of a Lease, not the Lease itself)
+
+## Redaction vocabulary
+
+These name what `commons/redaction` builds: one place that decides what in a piece of content is
+sensitive and what replaces it, used by everything that logs or sends content. A word here means
+what this section says, whatever another vocabulary uses it for.
+
+**Redactor**:
+The thing built from a **Redaction** that takes content (a string, a decoded value, a list of
+either, or JSON bytes with a media type) and returns it with every sensitive value replaced, and
+whether anything was replaced. When it cannot redact the content it says so, and the caller drops
+the content rather than using it raw.
+_Avoid_: scrubber, sanitiser, filter (a **Filter** is an HTTP client behaviour)
+
+**Redaction**:
+An immutable, ordered list of **Rule**s, built fluently by adding **Policy**s and single Rules. The
+zero value has no Rule and redacts nothing; the application decides the Rules once and a library
+never adds or removes one.
+
+**Rule**:
+A **Finder** paired with a **Strategy**. In a **Redaction** the first Rule that claims a node wins.
+_Avoid_: filter, matcher
+
+**Policy**:
+A named, ordered bundle of **Rule**s for one kind of sensitive data (HTTP credentials, identity,
+health, payment), added to a **Redaction** as a unit. No Policy is always on.
+_Avoid_: rule set, baseline
+
+**Finder**:
+The part of a **Rule** that locates what is sensitive: a whole node by JSONPath, a field by its
+normalised name at any depth, a string by a prefix, or a span by a pattern with a validator. Only
+name, prefix and pattern Finders can read plain text; a JSONPath Finder finds nothing there.
+_Avoid_: selector, locator, matcher
+
+**Strategy**:
+The part of a **Rule** that says what replaces what a **Finder** found: a typed marker, a full
+mask, or a partial mask that keeps characters at the start and the end. Applying a Strategy to its
+own output changes nothing.
+_Avoid_: action
+
+**Marker**:
+The text a Strategy leaves in place of a value, `[REDACTED]` or, when the Rule has a tag,
+`[REDACTED:<tag>]`.
+_Avoid_: placeholder, tombstone
