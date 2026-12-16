@@ -11,9 +11,9 @@
 //
 // # Seams
 //
-// A Store holds the Jobs, Tasks, Attempts and Schedules, and claims a Task in one atomic write
+// A Store holds the Jobs, Tasks, Attempts and Namespaces, and claims a Task in one atomic write
 // fenced on the state, the attempt and the sequence number it read. A Waker registers a Wake-up,
-// the delivery that tells a Job worker or the service to look at a Task or a Schedule, and cancels
+// the delivery that tells a Job worker or the service to look at a Task, and cancels
 // it by the handle it returned. An Authenticator signs the requests a caller sends and verifies the
 // requests it receives. Each seam is an interface, so an adapter in another project implements it
 // and this package knows no cloud, no database driver and no HTTP server.

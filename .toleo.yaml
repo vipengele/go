@@ -30,3 +30,5 @@ modules:
     language: go
   - path: source/update
     language: go
+  - path: source/jobs/core
+    language: go
