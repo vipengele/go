@@ -2,4 +2,4 @@ module go.vipengele.org/jobs/core
 
 go 1.27.5
 
-require go.vipengele.org/commons v0.2.0
+require go.vipengele.org/commons v0.3.0
