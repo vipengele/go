@@ -126,7 +126,10 @@ jobs:
           go-version-file: ${{ matrix.entry.path }}/go.mod
           cache: false
 
+      # toleo reads .toleo.yaml from its working directory, so it runs at the repository root.
+      # The environment it exports through GITHUB_ENV applies to the steps that follow.
       - name: Build as a consumer would
+        working-directory: ${{ github.workspace }}
         run: toleo init --release
 
       # Without GOWORK=off the module resolves its siblings from the committed go.work, and the
