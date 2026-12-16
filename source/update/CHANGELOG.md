@@ -1,0 +1,18 @@
+# Changelog
+
+## v0.2.2 - 2026-12-16
+
+### Fixes
+
+- build every project with go 1.27.5 (#355) (4cb4f96)
+
+### Other changes
+
+- **release:** release the projects with toleo (#420) (3750123)
+- **deps:** bump golang.org/x/sys from 0.50.0 to 0.51.0 in /source/update (#343) (284795e)
+- **deps:** bump golang.org/x/crypto from 0.59.0 to 0.60.0 in /source/update (#338) (ab0df0a)
+- **deps:** bump go.vipengele.org/commons from 0.1.0 to 0.2.0 in /source/update (#274) (be24934)
+- Require go.vipengele.org/cli/spec v0.4.0
+- Require go.vipengele.org/cli/state v0.1.1
+- Require go.vipengele.org/commons v0.3.0
+- Require go.vipengele.org/filelock v0.1.1
