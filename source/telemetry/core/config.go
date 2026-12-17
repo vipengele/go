@@ -30,6 +30,10 @@ const (
 // DefaultMetricsInterval is the time between two metric exports in DefaultConfig.
 const DefaultMetricsInterval = time.Minute
 
+// MinMetricsInterval is the shortest metrics_interval Validate accepts: a shorter one makes the
+// periodic reader export continuously.
+const MinMetricsInterval = time.Second
+
 // Config is the configuration section of a service's telemetry. It holds no credential: headers a
 // collector requires are passed with WithHeaders, so they are never written to a configuration file.
 type Config struct {
@@ -64,8 +68,8 @@ type Config struct {
 	// SampleRatio is the fraction of root traces sampled, from 0 to 1.
 	SampleRatio float64 `config:"sample_ratio" doc:"Fraction of root traces sampled, from 0 to 1."`
 
-	// MetricsInterval is the time between two metric exports. It must be positive when Enabled and
-	// Metrics are set.
+	// MetricsInterval is the time between two metric exports. It must be at least MinMetricsInterval
+	// when Enabled and Metrics are set.
 	MetricsInterval time.Duration `config:"metrics_interval" doc:"Time between two metric exports."`
 
 	// Traces switches the trace signal on.
@@ -92,7 +96,7 @@ func DefaultConfig() Config {
 }
 
 // Validate reports an unknown exporter and a sample_ratio outside 0..1 whether or not the Config is
-// enabled, and, when it is, an empty service_name and a metrics_interval that is not positive while
+// enabled, and, when it is, an empty service_name and a metrics_interval below MinMetricsInterval while
 // metrics are on. When it is enabled with an otlp_grpc or otlp_http exporter, a non-empty endpoint
 // must be host:port: an endpoint that is not is reported without quoting it, since a pasted URL can
 // carry a credential. Each error names the configuration key. An empty endpoint is valid.
@@ -116,8 +120,9 @@ func (c Config) Validate() error {
 			errs = append(errs, errors.New("telemetry: service_name is required when enabled"))
 		}
 
-		if c.Metrics && c.MetricsInterval <= 0 {
-			errs = append(errs, fmt.Errorf("telemetry: metrics_interval %v is not positive", c.MetricsInterval))
+		if c.Metrics && c.MetricsInterval < MinMetricsInterval {
+			errs = append(errs, fmt.Errorf(
+				"telemetry: metrics_interval %v is below the minimum %v", c.MetricsInterval, MinMetricsInterval))
 		}
 
 		if (c.Exporter == ExporterOTLPGRPC || c.Exporter == ExporterOTLPHTTP) &&

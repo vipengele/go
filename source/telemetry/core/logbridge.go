@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -18,24 +19,33 @@ const loggerName = "go.vipengele.org/telemetry/core"
 type logHandler struct {
 	logger log.Logger
 
-	// attrs holds the attributes WithAttrs added, keyed with the groups open when it was called.
-	attrs []attribute.KeyValue
+	// levels holds the attributes WithAttrs added at each open group: levels[0] is the top level, and
+	// each later level is a group WithGroup opened inside the one before it. It is never empty.
+	levels []logLevel
+}
 
-	// prefix is the dotted path of the open groups, with a trailing dot, or empty.
-	prefix string
+// logLevel is one open group of a logHandler and the attributes added inside it.
+type logLevel struct {
+	name  string
+	attrs []attribute.KeyValue
 }
 
 // NewLogHandler returns an slog.Handler that exports each record to the logger provider of t as an
 // OpenTelemetry log record: the record's time, its level as the severity, its message as the body
-// and its attributes as attributes. A group's attributes are keyed with the group's name and a dot,
-// as in "request.id". The trace and span IDs come from the context passed to Handle, so a record
+// and its attributes as attributes. A group is exported as a map attribute named after the group, so a
+// group "request" holding "id" is the attribute "request" with the entry "id", and stays apart from
+// a literal attribute keyed "request.id". An inline group (empty name) adds its attributes to the
+// enclosing level, and a group with no attributes adds nothing. The trace and span IDs come from the context passed to Handle, so a record
 // logged inside a span carries that span's IDs.
 //
 // The handler redacts nothing: it is the downstream handler of a redacting logger, which removes
 // secrets before a record reaches it. A disabled or nil t gives a handler whose Enabled reports
 // false, so slog skips the record before building it.
 func NewLogHandler(t *Telemetry) slog.Handler {
-	return &logHandler{logger: t.LoggerProvider().Logger(loggerName)}
+	return &logHandler{
+		logger: t.LoggerProvider().Logger(loggerName),
+		levels: []logLevel{{}},
+	}
 }
 
 // Enabled reports whether the logger exports records of level.
@@ -51,13 +61,27 @@ func (h *logHandler) Handle(ctx context.Context, r slog.Record) error {
 	rec.SetSeverity(severity(r.Level))
 	rec.SetSeverityText(r.Level.String())
 	rec.SetBody(attribute.StringValue(r.Message))
-	rec.AddAttributes(h.attrs...)
+
+	last := len(h.levels) - 1
+	kvs := slices.Clone(h.levels[last].attrs)
 
 	r.Attrs(func(a slog.Attr) bool {
-		rec.AddAttributes(appendAttr(nil, h.prefix, a)...)
+		kvs = appendAttr(kvs, a)
 
 		return true
 	})
+
+	// Each open group wraps what it holds, innermost first, and an empty group adds nothing.
+	for i := last; i > 0; i-- {
+		outer := slices.Clone(h.levels[i-1].attrs)
+		if len(kvs) > 0 {
+			outer = append(outer, attribute.Map(h.levels[i].name, kvs...))
+		}
+
+		kvs = outer
+	}
+
+	rec.AddAttributes(kvs...)
 
 	h.logger.Emit(ctx, rec)
 
@@ -71,23 +95,26 @@ func (h *logHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	}
 
 	c := *h
-	c.attrs = append([]attribute.KeyValue(nil), h.attrs...)
+	c.levels = slices.Clone(h.levels)
+
+	last := len(c.levels) - 1
+	c.levels[last].attrs = slices.Clone(c.levels[last].attrs)
 
 	for _, a := range attrs {
-		c.attrs = appendAttr(c.attrs, h.prefix, a)
+		c.levels[last].attrs = appendAttr(c.levels[last].attrs, a)
 	}
 
 	return &c
 }
 
-// WithGroup returns a handler that keys the attributes it later receives with name.
+// WithGroup returns a handler that nests the attributes it later receives in the map attribute name.
 func (h *logHandler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
 
 	c := *h
-	c.prefix = h.prefix + name + "."
+	c.levels = append(slices.Clone(h.levels), logLevel{name: name})
 
 	return &c
 }
@@ -108,27 +135,36 @@ func severity(l slog.Level) log.Severity {
 	}
 }
 
-// appendAttr appends a to kvs under prefix. A group is flattened into dotted keys, an inline group
-// (empty key) adds no key segment, and an empty attribute or group adds nothing.
-func appendAttr(kvs []attribute.KeyValue, prefix string, a slog.Attr) []attribute.KeyValue {
+// appendAttr appends a to kvs. A group is a map attribute named after it, an inline group (empty
+// key) splices its attributes into kvs, and an empty attribute or group adds nothing.
+func appendAttr(kvs []attribute.KeyValue, a slog.Attr) []attribute.KeyValue {
 	a.Value = a.Value.Resolve()
 	if a.Equal(slog.Attr{}) {
 		return kvs
 	}
 
-	if a.Value.Kind() == slog.KindGroup {
-		if a.Key != "" {
-			prefix += a.Key + "."
-		}
+	if a.Value.Kind() != slog.KindGroup {
+		return append(kvs, attribute.KeyValue{Key: attribute.Key(a.Key), Value: value(a.Value)})
+	}
 
+	if a.Key == "" {
 		for _, g := range a.Value.Group() {
-			kvs = appendAttr(kvs, prefix, g)
+			kvs = appendAttr(kvs, g)
 		}
 
 		return kvs
 	}
 
-	return append(kvs, attribute.KeyValue{Key: attribute.Key(prefix + a.Key), Value: value(a.Value)})
+	var children []attribute.KeyValue
+	for _, g := range a.Value.Group() {
+		children = appendAttr(children, g)
+	}
+
+	if len(children) == 0 {
+		return kvs
+	}
+
+	return append(kvs, attribute.Map(a.Key, children...))
 }
 
 // value maps a resolved, non-group slog value to an attribute value. A duration is its nanoseconds,

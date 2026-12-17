@@ -66,6 +66,7 @@ func TestConfigValidateNamesTheKey(t *testing.T) {
 		{"empty service name", func(c *Config) { c.ServiceName = "" }, "service_name"},
 		{"zero metrics interval", func(c *Config) { c.MetricsInterval = 0 }, "metrics_interval"},
 		{"negative metrics interval", func(c *Config) { c.MetricsInterval = -time.Second }, "metrics_interval"},
+		{"metrics interval below the minimum", func(c *Config) { c.MetricsInterval = 999 * time.Millisecond }, "metrics_interval"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -78,6 +79,16 @@ func TestConfigValidateNamesTheKey(t *testing.T) {
 				t.Errorf("Validate() = %v, want an error naming %q", err, tt.key)
 			}
 		})
+	}
+}
+
+func TestConfigValidateAcceptsTheMinimumMetricsInterval(t *testing.T) {
+	t.Parallel()
+
+	c := validEnabled()
+	c.MetricsInterval = MinMetricsInterval
+	if err := c.Validate(); err != nil {
+		t.Errorf("metrics_interval %v: Validate() = %v, want nil", c.MetricsInterval, err)
 	}
 }
 

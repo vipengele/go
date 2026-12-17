@@ -150,7 +150,7 @@ func TestStdoutExportersShareOneLockedWriter(t *testing.T) {
 	cfg := validEnabled()
 	cfg.Exporter = ExporterStdout
 	cfg.Traces, cfg.Metrics, cfg.Logs = true, true, true
-	cfg.MetricsInterval = time.Millisecond
+	cfg.MetricsInterval = MinMetricsInterval
 
 	// A bytes.Buffer is not safe for concurrent use.
 	var buf bytes.Buffer

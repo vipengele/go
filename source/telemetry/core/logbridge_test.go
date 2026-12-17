@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -106,6 +107,23 @@ func TestLogHandlerCorrelatesWithSpan(t *testing.T) {
 	}
 }
 
+// tree renders attributes as nested maps, so a map attribute compares by its entries.
+func tree(kvs []attribute.KeyValue) map[string]any {
+	m := map[string]any{}
+
+	for _, kv := range kvs {
+		if kv.Value.Type() == attribute.MAP {
+			m[string(kv.Key)] = tree(kv.Value.AsMap())
+
+			continue
+		}
+
+		m[string(kv.Key)] = kv.Value
+	}
+
+	return m
+}
+
 func TestLogHandlerAttributesAndGroups(t *testing.T) {
 	t.Parallel()
 
@@ -130,26 +148,70 @@ func TestLogHandlerAttributesAndGroups(t *testing.T) {
 		t.Errorf("severity = %v, want error", r.Severity())
 	}
 
-	got := attrsOf(r)
-	want := map[string]attribute.Value{
-		"a":       attribute.Int64Value(1),
-		"g.b":     attribute.BoolValue(true),
-		"g.h.c":   attribute.Float64Value(2.5),
-		"g.h.d":   attribute.Int64Value(int64(time.Second)),
-		"g.h.e":   attribute.StringValue("boom"),
-		"g.h.t":   attribute.StringValue("2026-01-02T03:04:05Z"),
-		"g.h.n.x": attribute.StringValue("y"),
-		"g.h.n.z": attribute.Int64Value(3),
+	want := map[string]any{
+		"a": attribute.Int64Value(1),
+		"g": map[string]any{
+			"b": attribute.BoolValue(true),
+			"h": map[string]any{
+				"c": attribute.Float64Value(2.5),
+				"d": attribute.Int64Value(int64(time.Second)),
+				"e": attribute.StringValue("boom"),
+				"t": attribute.StringValue("2026-01-02T03:04:05Z"),
+				"n": map[string]any{
+					"x": attribute.StringValue("y"),
+					"z": attribute.Int64Value(3),
+				},
+			},
+		},
 	}
 
-	if len(got) != len(want) {
+	var kvs []attribute.KeyValue
+
+	r.WalkAttributes(func(kv attribute.KeyValue) bool {
+		kvs = append(kvs, kv)
+
+		return true
+	})
+
+	if got := tree(kvs); !reflect.DeepEqual(got, want) {
 		t.Errorf("attributes = %v, want %v", got, want)
 	}
+}
 
-	for k, w := range want {
-		if g, ok := got[k]; !ok || g != w {
-			t.Errorf("%s = %v, want %v", k, g, w)
-		}
+func TestLogHandlerKeepsLiteralDottedKeyApartFromGroup(t *testing.T) {
+	t.Parallel()
+
+	tel, exp := recordingLogs(t)
+
+	slog.New(NewLogHandler(tel)).Info("msg", "request.id", "literal", slog.Group("request", slog.String("id", "grouped")))
+
+	var kvs []attribute.KeyValue
+
+	exp.records[0].WalkAttributes(func(kv attribute.KeyValue) bool {
+		kvs = append(kvs, kv)
+
+		return true
+	})
+
+	want := map[string]any{
+		"request.id": attribute.StringValue("literal"),
+		"request":    map[string]any{"id": attribute.StringValue("grouped")},
+	}
+
+	if got := tree(kvs); !reflect.DeepEqual(got, want) {
+		t.Errorf("attributes = %v, want %v", got, want)
+	}
+}
+
+func TestLogHandlerOmitsEmptyGroups(t *testing.T) {
+	t.Parallel()
+
+	tel, exp := recordingLogs(t)
+
+	slog.New(NewLogHandler(tel)).WithGroup("outer").WithGroup("inner").Info("msg", slog.Group("none"))
+
+	if n := len(attrsOf(exp.records[0])); n != 0 {
+		t.Errorf("attributes = %d, want 0", n)
 	}
 }
 
