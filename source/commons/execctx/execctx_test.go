@@ -11,8 +11,49 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/commons/clock/clocktest"
 )
+
+// readingClock is a clock whose Now reads a key from ctx, which holds the node being closed.
+type readingClock struct {
+	clock.Clock
+	key Key[int]
+	ctx context.Context
+	at  time.Time
+}
+
+func (c *readingClock) Now() time.Time {
+	if c.ctx != nil {
+		c.key.Get(c.ctx)
+	}
+	return c.at
+}
+
+func TestEndReadsClockOutsideNodeLock(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	c := &readingClock{key: NewKey[int]("execctx.test.reading"), at: at}
+	ctx, done := Entry(t.Context(), WithClock(c))
+	c.ctx = ctx
+	n := nodeFrom(ctx)
+
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		done()
+	}()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("done deadlocked on a clock that reads the node it closes")
+	}
+
+	got, ok := n.endedAt()
+	if !ok || !got.Equal(at) {
+		t.Errorf("endedAt = %v, %v, want %v, true", got, ok, at)
+	}
+}
 
 func TestIDIs32HexDigitsAndUnique(t *testing.T) {
 	t.Parallel()
