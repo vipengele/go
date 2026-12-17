@@ -57,11 +57,13 @@ func TestSettingsUnusedNamesSortedKeys(t *testing.T) {
 func TestParseSettingsErrors(t *testing.T) {
 	const secret = "s3cr3t"
 	for name, tc := range map[string]struct{ in, key string }{
-		"duplicate key":    {"k=" + secret + ";k=" + secret, `"k"`},
-		"empty key":        {"=" + secret, ""},
-		"blank key":        {"a=1; =" + secret, ""},
-		"key without =":    {"k", `"k"`},
-		"duplicate, later": {"a=1;b=" + secret + ";a=2", `"a"`},
+		"duplicate key":      {"k=" + secret + ";k=" + secret, `"k"`},
+		"empty key":          {"=" + secret, ""},
+		"blank key":          {"a=1; =" + secret, ""},
+		"key without =":      {"k", "segment 1 has no '='"},
+		"fragment without =": {"a=1;;" + secret, "segment 2 has no '='"},
+		"value with ;":       {"a=1;" + secret, "segment 2 has no '='"},
+		"duplicate, later":   {"a=1;b=" + secret + ";a=2", `"a"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ParseSettings(tc.in)

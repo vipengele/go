@@ -2,6 +2,7 @@ package conversational
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -14,7 +15,7 @@ import (
 // `;`.
 //
 // The grammar holds no secret and an adapter never takes an API key from it: credentials reach an adapter
-// by its own options, so a settings string can be logged. Errors name keys and never values.
+// by its own options, so a settings string can be logged. Errors name keys, or the position of a segment with no `=`, and never values or segment text.
 //
 // A Settings is not safe for concurrent use.
 type Settings struct {
@@ -25,15 +26,17 @@ type Settings struct {
 // ParseSettings parses s. The error is an *Error of Kind InvalidRequest.
 func ParseSettings(s string) (*Settings, error) {
 	st := &Settings{values: map[string]string{}, taken: map[string]bool{}}
+	n := 0
 	for seg := range strings.SplitSeq(s, ";") {
 		if strings.TrimSpace(seg) == "" {
 			continue
 		}
+		n++
 		key, value, ok := strings.Cut(seg, "=")
 		key = strings.TrimSpace(key)
 		switch {
 		case !ok:
-			return nil, settingsError("settings: key " + quote(key) + " has no value")
+			return nil, settingsError("settings: segment " + strconv.Itoa(n) + " has no '='")
 		case key == "":
 			return nil, settingsError("settings: a value has no key")
 		}
