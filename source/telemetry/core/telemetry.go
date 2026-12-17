@@ -218,15 +218,16 @@ func (t *Telemetry) LoggerProvider() log.LoggerProvider {
 	return t.loggerProvider
 }
 
-// Shutdown flushes and shuts down the providers: traces, then metrics, then logs. It returns the
-// errors of every provider and of every export that fails before the last step ends, joined. The
-// metric and log providers make their final export inside their step, under the step's deadline: a
-// final export that runs out of the step's share ends with it, and the step's deadline error is
-// joined to the result. The trace provider makes its final export from the batch span processor's
-// own goroutine, bounded by the processor's export timeout (and, for otlp_http, by otlpHTTPTimeout)
-// rather than by the step: when the traces step runs out of its share, that export carries on in the
-// background, and its error is joined to the result only when it fails before the last step ends.
-// An export that fails after that reaches only the handler WithErrorHandler set.
+// Shutdown flushes and shuts down the providers: traces, then metrics, then logs. It returns, joined,
+// the error of each provider's step and the error of every export that fails between the start of
+// the shutdown and the end of its last step, except an export whose context was cancelled, whose
+// error reaches only the handler WithErrorHandler set. A step that runs out of its share ends
+// with its deadline error joined to the result, and does not wait for the provider's exports to
+// stop. An export still running when its step ends, the provider's final export or one it started
+// earlier, may complete or fail after Shutdown has read the collected errors, and even after
+// Shutdown has returned; its error then reaches only the handler, and the records of a failed
+// export are lost. A nil result therefore means that no step ran out of its share and no collected
+// export failed, not that every export has finished.
 //
 // The first call starts the shutdown, which runs in the background to its end; cancelling ctx never
 // stops it. When ctx has a deadline, each provider's step is bounded by a share of the time left when
