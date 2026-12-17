@@ -21,6 +21,7 @@ func goldenTypes() map[string]reflect.Type {
 		"collision":  reflect.TypeFor[collisionRoot](),
 		"contract":   reflect.TypeFor[fixtureContract](),
 		"marshalers": reflect.TypeFor[conformMarshalers](),
+		"described":  reflect.TypeFor[describedRoot](),
 	}
 }
 

@@ -1,6 +1,7 @@
 package jsonschema
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 )
@@ -121,5 +122,28 @@ func TestEmptySchemaIsAnEmptyObject(t *testing.T) {
 	want := "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"type\": \"array\",\n  \"items\": {}\n}\n"
 	if string(got) != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDescriptionLeadsTheMembers(t *testing.T) {
+	s := &schema{description: "d", types: []string{"string"}, format: "f"}
+	if got := string(s.members().compact()); got != `{"description":"d","type":"string","format":"f"}` {
+		t.Fatalf("got %s", got)
+	}
+	ref := &schema{description: "d", ref: &def{name: "D"}}
+	if got := string(ref.members().compact()); got != `{"description":"d","$ref":"#/$defs/D"}` {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestDescriptionIsWrittenBesideARawSchema(t *testing.T) {
+	raw := json.RawMessage(`{"type":"string","description":"own","pattern":"x"}`)
+	got := string((&schema{raw: raw, description: "field"}).members().compact())
+	if want := `{"description":"field","type":"string","pattern":"x"}`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	got = string((&schema{raw: raw}).members().compact())
+	if got != string(raw) {
+		t.Fatalf("got %s, want %s", got, raw)
 	}
 }
