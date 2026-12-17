@@ -15,3 +15,4 @@ linters:
             - $gostd
             - go.opentelemetry.io/otel
             - go.vipengele.org/telemetry/core
+            - google.golang.org/grpc/credentials/insecure

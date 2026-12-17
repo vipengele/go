@@ -204,6 +204,8 @@ func TestConfigValidateEndpoint(t *testing.T) {
 			"non-numeric port": "host:abc",
 			"empty host":       ":4317",
 			"path":             "host:4318/v1",
+			"bad escape":       "%zz:4318",
+			"IPv6 zone":        "[fe80::1%en0]:4318",
 		}
 		for name, ep := range invalid {
 			c := validEnabled()

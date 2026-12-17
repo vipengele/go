@@ -3,14 +3,22 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -373,65 +381,144 @@ func TestEndpointWithoutInsecureUsesTLSWhateverTheEnvironmentSays(t *testing.T) 
 	for _, kind := range []Exporter{ExporterOTLPGRPC, ExporterOTLPHTTP} {
 		for name, cfg := range signalConfigs(kind) {
 			t.Run(string(kind)+"/"+name, func(t *testing.T) {
-				ln, err := net.Listen("tcp", "127.0.0.1:0")
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() { _ = ln.Close() }()
+				b := firstByteAtEndpoint(t, func(addr string) Config {
+					cfg.Endpoint = addr
+					cfg.Insecure = false
 
-				first := make(chan byte, 1)
-
-				go func() {
-					conn, err := ln.Accept()
-					if err != nil {
-						return
-					}
-					defer func() { _ = conn.Close() }()
-
-					b := make([]byte, 1)
-					if _, err := conn.Read(b); err == nil {
-						first <- b[0]
-					}
-				}()
-
-				cfg.Endpoint = ln.Addr().String()
-				cfg.Insecure = false
-
-				e, err := buildExporters(t.Context(), cfg, newOptions([]Option{
-					WithHeaders(map[string]string{"authorization": "Bearer x"}),
-				}), defaultConstructors())
-				if err != nil {
-					t.Fatalf("buildExporters() = %v", err)
-				}
-
-				ctx, cancel := context.WithCancel(t.Context())
-				done := make(chan struct{})
-
-				go func() {
-					defer close(done)
-
-					_ = exportOnce(ctx, e)
-				}()
-
-				// 0x16 opens a TLS handshake record; plaintext HTTP or HTTP/2 opens with a method or "PRI".
-				select {
-				case b := <-first:
-					if b != 0x16 {
-						t.Errorf("first byte at the endpoint = %q, want a TLS handshake (0x16)", b)
-					}
-				case <-time.After(10 * time.Second):
-					t.Error("no connection reached the endpoint")
-				}
-
-				cancel()
-				<-done
-
-				if err := e.shutdown(context.Background()); err != nil {
-					t.Logf("shutdown() = %v", err)
+					return cfg
+				})
+				if b != 0x16 {
+					t.Errorf("first byte at the endpoint = %q, want a TLS handshake (0x16)", b)
 				}
 			})
 		}
 	}
+}
+
+func TestInsecureGRPCSendsPlaintextWhateverTheCertificateVariableSays(t *testing.T) {
+	// t.Setenv rules out t.Parallel.
+	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", writeSelfSignedCertificate(t))
+
+	for name, cfg := range signalConfigs(ExporterOTLPGRPC) {
+		t.Run(name+"/endpoint", func(t *testing.T) {
+			b := firstByteAtEndpoint(t, func(addr string) Config {
+				cfg.Endpoint = addr
+				cfg.Insecure = true
+
+				return cfg
+			})
+			if b != 'P' {
+				t.Errorf("first byte at the endpoint = %q, want the plaintext HTTP/2 preface (P)", b)
+			}
+		})
+
+		t.Run(name+"/environment endpoint", func(t *testing.T) {
+			b := firstByteAtEndpoint(t, func(addr string) Config {
+				t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+addr)
+
+				cfg.Endpoint = ""
+				cfg.Insecure = true
+
+				return cfg
+			})
+			if b != 'P' {
+				t.Errorf("first byte at the endpoint = %q, want the plaintext HTTP/2 preface (P)", b)
+			}
+		})
+	}
+}
+
+// firstByteAtEndpoint listens on a local port, builds the exporters of the Config config returns for
+// its address, exports once and returns the first byte the exporter sends. 0x16 opens a TLS handshake
+// record; plaintext HTTP or HTTP/2 opens with a method or "PRI".
+func firstByteAtEndpoint(t *testing.T, config func(addr string) Config) byte {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	first := make(chan byte, 1)
+
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+
+		b := make([]byte, 1)
+		if _, err := conn.Read(b); err == nil {
+			first <- b[0]
+		}
+	}()
+
+	e, err := buildExporters(t.Context(), config(ln.Addr().String()), newOptions([]Option{
+		WithHeaders(map[string]string{"authorization": "Bearer x"}),
+	}), defaultConstructors())
+	if err != nil {
+		t.Fatalf("buildExporters() = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		_ = exportOnce(ctx, e)
+	}()
+
+	var b byte
+
+	select {
+	case b = <-first:
+	case <-time.After(10 * time.Second):
+		t.Error("no connection reached the endpoint")
+	}
+
+	cancel()
+	<-done
+
+	if err := e.shutdown(context.Background()); err != nil {
+		t.Logf("shutdown() = %v", err)
+	}
+
+	return b
+}
+
+// writeSelfSignedCertificate writes a self-signed PEM certificate to a temporary file and returns its
+// path.
+func writeSelfSignedCertificate(t *testing.T) string {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "collector"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		IsCA:         true,
+		KeyUsage:     x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	return path
 }
 
 func TestOTLPHTTPRefusesRedirects(t *testing.T) {

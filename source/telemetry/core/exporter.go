@@ -24,6 +24,7 @@ import (
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 // Option configures what a Config does not hold: the credentials a collector requires, the writer of
@@ -190,6 +191,13 @@ func newSpanExporter(ctx context.Context, cfg Config, o options) (sdktrace.SpanE
 			opts = append(opts, otlptracegrpc.WithInsecure())
 		}
 
+		// The insecure flag alone loses to the credentials OTEL_EXPORTER_OTLP_CERTIFICATE makes the SDK
+		// build, which would attempt a TLS handshake with a plaintext collector; explicit insecure
+		// credentials outrank them.
+		if cfg.Insecure {
+			opts = append(opts, otlptracegrpc.WithTLSCredentials(insecure.NewCredentials()))
+		}
+
 		if len(o.headers) > 0 {
 			opts = append(opts, otlptracegrpc.WithHeaders(o.headers))
 		}
@@ -239,6 +247,11 @@ func newMetricExporter(ctx context.Context, cfg Config, o options) (sdkmetric.Ex
 			opts = append(opts, otlpmetricgrpc.WithInsecure())
 		}
 
+		// Insecure credentials outrank the ones OTEL_EXPORTER_OTLP_CERTIFICATE makes the SDK build.
+		if cfg.Insecure {
+			opts = append(opts, otlpmetricgrpc.WithTLSCredentials(insecure.NewCredentials()))
+		}
+
 		if len(o.headers) > 0 {
 			opts = append(opts, otlpmetricgrpc.WithHeaders(o.headers))
 		}
@@ -286,6 +299,11 @@ func newLogExporter(ctx context.Context, cfg Config, o options) (sdklog.Exporter
 			opts = append(opts, otlploggrpc.WithEndpointURL(u))
 		case cfg.Insecure:
 			opts = append(opts, otlploggrpc.WithInsecure())
+		}
+
+		// Insecure credentials outrank the ones OTEL_EXPORTER_OTLP_CERTIFICATE makes the SDK build.
+		if cfg.Insecure {
+			opts = append(opts, otlploggrpc.WithTLSCredentials(insecure.NewCredentials()))
 		}
 
 		if len(o.headers) > 0 {

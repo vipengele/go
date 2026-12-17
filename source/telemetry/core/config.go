@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -56,13 +57,15 @@ type Config struct {
 	// set, it and Insecure decide the whole collector URL: the scheme is https unless Insecure, the
 	// otlp_http paths are /v1/traces, /v1/metrics and /v1/logs, and the endpoint, path and insecure
 	// settings of the OTEL_EXPORTER_OTLP_* variables are ignored. Empty leaves the endpoint to those
-	// variables, then the SDK's default. It is not used by the stdout and none exporters.
+	// variables, then the SDK's default. An IPv6 zone ([fe80::1%en0]:4318) is not supported. It is not
+	// used by the stdout and none exporters.
 	Endpoint string `config:"endpoint" doc:"host:port of the OTLP collector; empty uses OTEL_EXPORTER_OTLP_* or the SDK default."`
 
 	// Insecure sends OTLP without TLS. Headers given with WithHeaders then travel unencrypted, so set
 	// it only for a collector on a trusted network. With Endpoint set, false means TLS whatever
 	// OTEL_EXPORTER_OTLP_ENDPOINT or OTEL_EXPORTER_OTLP_INSECURE say. With Endpoint empty, false
-	// leaves transport security to those variables, and an http:// endpoint there sends plaintext.
+	// leaves transport security to those variables, and an http:// endpoint there sends plaintext. True
+	// sends otlp_grpc in plaintext whatever OTEL_EXPORTER_OTLP_CERTIFICATE and its per-signal forms say.
 	Insecure bool `config:"insecure" doc:"Connect to the OTLP collector without TLS."`
 
 	// SampleRatio is the fraction of root traces sampled, from 0 to 1.
@@ -146,7 +149,13 @@ func isHostPort(s string) bool {
 		return false
 	}
 
-	_, err = strconv.ParseUint(port, 10, 16)
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return false
+	}
 
-	return err == nil
+	// endpointURL refuses what url.Parse does not read back as the same host, such as a bad
+	// percent-escape or an IPv6 zone, so Validate refuses it too.
+	u, err := url.Parse("//" + s)
+
+	return err == nil && u.Host == s
 }
