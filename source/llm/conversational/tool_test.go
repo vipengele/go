@@ -1,0 +1,120 @@
+package conversational
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+type weatherIn struct {
+	City string `json:"city"`
+	Days int    `json:"days"`
+}
+
+func TestNewToolSchema(t *testing.T) {
+	tool, err := NewTool("weather", "Forecast.", func(context.Context, weatherIn) (Result, error) {
+		return Result{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := tool.Spec()
+	if spec.Name != "weather" || spec.Description != "Forecast." || spec.Uncached {
+		t.Fatalf("Spec() = %+v", spec)
+	}
+	var schema struct {
+		Type       string                     `json:"type"`
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(spec.Schema(), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if schema.Type != "object" || schema.Properties["city"] == nil || schema.Properties["days"] == nil {
+		t.Fatalf("Schema() = %s", spec.Schema())
+	}
+	type node struct {
+		Next *node `json:"next"`
+	}
+	if _, err := NewTool("tree", "", func(context.Context, node) (Result, error) { return Result{}, nil }); err != nil {
+		t.Fatalf("NewTool[recursive] = %v", err)
+	}
+	if !tool.Uncached().Spec().Uncached || tool.Spec().Uncached {
+		t.Fatal("Uncached() must return a marked copy and leave the tool as it is")
+	}
+}
+
+func TestNewToolRejects(t *testing.T) {
+	ok := func(context.Context, empty) (Result, error) { return Result{}, nil }
+	for _, name := range []string{"", "has space", "dot.ted", "é", strings.Repeat("a", 65)} {
+		if _, err := NewTool(name, "", ok); err == nil {
+			t.Errorf("NewTool(%q) accepted", name)
+		}
+	}
+	for _, name := range []string{"a", "A-z_0", strings.Repeat("a", 64)} {
+		if _, err := NewTool(name, "", ok); err != nil {
+			t.Errorf("NewTool(%q) = %v", name, err)
+		}
+	}
+	if _, err := NewTool("n", "", func(context.Context, int) (Result, error) { return Result{}, nil }); err == nil {
+		t.Error("NewTool[int] accepted a non-object input")
+	}
+	if _, err := NewTool("n", "", func(context.Context, chan int) (Result, error) { return Result{}, nil }); err == nil {
+		t.Error("NewTool[chan int] accepted an input with no schema")
+	}
+	if _, err := NewTool[empty]("n", "", nil); err == nil {
+		t.Error("NewTool accepted a nil handler")
+	}
+}
+
+func TestToolRun(t *testing.T) {
+	tool, err := NewTool("weather", "", func(_ context.Context, in weatherIn) (Result, error) {
+		switch in.City {
+		case "fail":
+			return Result{}, errString("no forecast")
+		case "reasoning":
+			return Result{Content: []Content{Reasoning{Text: "x"}}}, nil
+		}
+		return Result{Content: []Content{Text{Text: in.City, Cache: true}, Image{MediaType: "image/png", Cache: true}}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		input   string
+		want    string
+		isError bool
+	}{
+		{"decodes", `{"city":"Lisbon","days":2}`, "Lisbon", false},
+		{"empty input", ``, "", false},
+		{"wrong type names the field", `{"city":"Lisbon","days":"secret-value"}`, `field "days"`, true},
+		{"not JSON", `{"city":"secret-value`, "not a valid JSON document", true},
+		{"handler error", `{"city":"fail"}`, "no forecast", true},
+		{"other content", `{"city":"reasoning"}`, "other than text and images", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			content, isError := tool.run(t.Context(), json.RawMessage(tc.input))
+			if isError != tc.isError {
+				t.Fatalf("isError = %v, want %v (%+v)", isError, tc.isError, content)
+			}
+			text := content[0].(Text).Text
+			if !strings.Contains(text, tc.want) {
+				t.Fatalf("text = %q, want it to contain %q", text, tc.want)
+			}
+			if strings.Contains(text, "secret-value") {
+				t.Fatalf("text %q quotes the input", text)
+			}
+			for _, c := range content {
+				if c.cached() {
+					t.Fatalf("content %+v keeps its cacheable mark", c)
+				}
+			}
+		})
+	}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }

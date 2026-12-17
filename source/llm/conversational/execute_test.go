@@ -1,0 +1,174 @@
+package conversational
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+type sleepIn struct {
+	N int `json:"n"`
+}
+
+func toolSet(t *testing.T, tools ...Tool) ToolSet {
+	t.Helper()
+	s, err := NewToolSet(tools...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func handler(t *testing.T, name string, fn func(context.Context, sleepIn) (Result, error)) Tool {
+	t.Helper()
+	tool, err := NewTool(name, "", fn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tool
+}
+
+func callOf(id, name, input string) ToolUse {
+	return ToolUse{ID: id, Name: name, Input: json.RawMessage(input)}
+}
+
+func resultText(t *testing.T, c Content) (ToolResult, string) {
+	t.Helper()
+	r, ok := c.(ToolResult)
+	if !ok || len(r.Content) != 1 {
+		t.Fatalf("content %#v is not a one-block tool result", c)
+	}
+	return r, r.Content[0].(Text).Text
+}
+
+func TestExecuteOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const n = 50
+		s := toolSet(t, handler(t, "sleep", func(_ context.Context, in sleepIn) (Result, error) {
+			time.Sleep(time.Duration(n-in.N) * time.Millisecond)
+			return Result{Content: []Content{Text{Text: strconv.Itoa(in.N)}}}, nil
+		}))
+		msg := Message{Role: RoleAssistant, Content: []Content{Text{Text: "running"}}}
+		for i := range n {
+			msg.Content = append(msg.Content, callOf("id"+strconv.Itoa(i), "sleep", `{"n":`+strconv.Itoa(i)+`}`))
+		}
+		got, err := s.Execute(t.Context(), msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Role != RoleUser || len(got.Content) != n {
+			t.Fatalf("Execute() = %s with %d blocks", got.Role, len(got.Content))
+		}
+		for i, c := range got.Content {
+			r, text := resultText(t, c)
+			if r.ToolUseID != "id"+strconv.Itoa(i) || text != strconv.Itoa(i) || r.IsError {
+				t.Fatalf("result %d = %+v", i, r)
+			}
+		}
+		req := Request{Messages: []Message{{Role: RoleUser, Content: []Content{Text{}}}, msg, got}}
+		if err := req.Validate(); err != nil {
+			t.Fatalf("Validate() = %v", err)
+		}
+	})
+}
+
+func TestExecuteErrorResults(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := toolSet(t,
+			handler(t, "panics", func(context.Context, sleepIn) (Result, error) { panic("secret-value") }),
+			handler(t, "fails", func(context.Context, sleepIn) (Result, error) { return Result{}, errString("it failed") }),
+			handler(t, "ok", func(context.Context, sleepIn) (Result, error) {
+				return Result{Content: []Content{Text{Text: "fine"}}}, nil
+			}),
+		)
+		msg := Message{Role: RoleAssistant, Content: []Content{
+			callOf("1", "panics", `{}`), callOf("2", "missing", `{}`), callOf("3", "fails", `{}`),
+			callOf("4", "ok", `{"n":"secret-value"}`), callOf("5", "ok", `{}`),
+		}}
+		got, err := s.Execute(t.Context(), msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []struct {
+			text    string
+			isError bool
+		}{
+			{"the tool panicked", true},
+			{"unknown tool", true},
+			{"it failed", true},
+			{`invalid input: field "n": expected int`, true},
+			{"fine", false},
+		}
+		for i, w := range want {
+			r, text := resultText(t, got.Content[i])
+			if r.ToolUseID != strconv.Itoa(i+1) || text != w.text || r.IsError != w.isError {
+				t.Errorf("result %d = %+v, want %q (IsError %v)", i, r, w.text, w.isError)
+			}
+		}
+	})
+}
+
+func TestExecuteCancelled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := toolSet(t,
+			handler(t, "blocks", func(ctx context.Context, _ sleepIn) (Result, error) {
+				<-ctx.Done()
+				return Result{}, ctx.Err()
+			}),
+			handler(t, "ignores", func(context.Context, sleepIn) (Result, error) {
+				time.Sleep(time.Hour)
+				return Result{}, nil
+			}),
+		)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		msg := Message{Role: RoleAssistant, Content: []Content{callOf("1", "blocks", `{}`), callOf("2", "ignores", `{}`)}}
+		got, err := s.Execute(ctx, msg)
+		if !errors.Is(err, context.DeadlineExceeded) || got.Content != nil {
+			t.Fatalf("Execute() = %+v, %v; want no message and the context's error", got, err)
+		}
+		// The handler that ignores its context answers after Execute returned. A goroutine still blocked once
+		// it has, on its answer or anything else, fails the bubble as a deadlock.
+		time.Sleep(time.Hour)
+		synctest.Wait()
+	})
+}
+
+func TestExecuteDoneContext(t *testing.T) {
+	ran := false
+	s := toolSet(t, handler(t, "ok", func(context.Context, sleepIn) (Result, error) {
+		ran = true
+		return Result{}, nil
+	}))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.Execute(ctx, Message{Role: RoleAssistant, Content: []Content{callOf("1", "ok", `{}`)}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Execute() = %v, want context.Canceled", err)
+	}
+	if ran {
+		t.Fatal("a handler ran on a done context")
+	}
+}
+
+func TestExecuteRejects(t *testing.T) {
+	s := toolSet(t, handler(t, "ok", func(context.Context, sleepIn) (Result, error) { return Result{}, nil }))
+	for name, msg := range map[string]Message{
+		"no tool use": {Role: RoleAssistant, Content: []Content{Text{Text: "done"}}},
+		"user role":   {Role: RoleUser, Content: []Content{callOf("1", "ok", `{}`)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := s.Execute(t.Context(), msg)
+			var e *Error
+			if !errors.As(err, &e) || e.Kind != InvalidRequest {
+				t.Fatalf("Execute() = %v, want an InvalidRequest *Error", err)
+			}
+		})
+	}
+	if _, err := (ToolSet{}).Execute(t.Context(), Message{Role: RoleAssistant, Content: []Content{callOf("1", "ok", `{}`)}}); err != nil {
+		t.Fatalf("zero ToolSet: Execute() = %v", err)
+	}
+}

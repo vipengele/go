@@ -1,25 +1,58 @@
 package conversational
 
-import "encoding/json"
+import (
+	"fmt"
+	"slices"
+)
 
-// ToolSpec describes a tool to the model: its name, a description and the JSON Schema of its input.
-// Uncached marks a tool that may vary between requests, so it follows the cacheable ones.
-type ToolSpec struct {
-	Name        string
-	Description string
-	Uncached    bool
-	schema      json.RawMessage
-}
-
-// Schema returns the JSON Schema document of the tool's input.
-func (s ToolSpec) Schema() json.RawMessage { return s.schema }
-
-// ToolSet is the tools a Request offers. The zero value is the empty set.
+// ToolSet is the tools a Request offers, cacheable ones first. The zero value is the empty set. A ToolSet is
+// immutable and safe for concurrent use.
 type ToolSet struct {
-	specs []ToolSpec
+	tools []Tool
 }
 
-// Specs returns the tools in order.
-func (s ToolSet) Specs() []ToolSpec { return s.specs }
+// NewToolSet returns the set of tools, which must have unique names and be built by NewTool. The cacheable
+// tools come first and the uncached ones after them, each group in the order given.
+func NewToolSet(tools ...Tool) (ToolSet, error) {
+	seen := make(map[string]bool, len(tools))
+	for i, t := range tools {
+		if t.run == nil {
+			return ToolSet{}, fmt.Errorf("conversational: tool %d is not built by NewTool", i)
+		}
+		if seen[t.spec.Name] {
+			return ToolSet{}, fmt.Errorf("conversational: tool %d: duplicate name %q", i, t.spec.Name)
+		}
+		seen[t.spec.Name] = true
+	}
+	sorted := slices.Clone(tools)
+	slices.SortStableFunc(sorted, func(a, b Tool) int {
+		switch {
+		case a.spec.Uncached == b.spec.Uncached:
+			return 0
+		case b.spec.Uncached:
+			return -1
+		default:
+			return 1
+		}
+	})
+	return ToolSet{tools: sorted}, nil
+}
 
-func newToolSet(specs ...ToolSpec) ToolSet { return ToolSet{specs: specs} }
+// Specs returns the descriptions of the tools in order.
+func (s ToolSet) Specs() []ToolSpec {
+	specs := make([]ToolSpec, len(s.tools))
+	for i, t := range s.tools {
+		specs[i] = t.spec
+	}
+	return specs
+}
+
+// lookup returns the tool named name.
+func (s ToolSet) lookup(name string) (Tool, bool) {
+	for _, t := range s.tools {
+		if t.spec.Name == name {
+			return t, true
+		}
+	}
+	return Tool{}, false
+}
