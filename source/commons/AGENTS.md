@@ -2,7 +2,7 @@
 
 `go.vipengele.org/commons`: generic building blocks every library of the platform may require. It
 requires no sibling project and nothing beyond the standard library. Read `doc.go` first, then the
-`doc.go` of each package (`clock`, `envelope`, `envvar`, `logging`, `validate`).
+`doc.go` of each package (`clock`, `envelope`, `envvar`, `execctx`, `logging`, `validate`).
 
 ## Commands (run from `source/commons`)
 
@@ -25,6 +25,19 @@ Production code passes `clock.System()`. A test driving a sleep in another gorou
 JSON written for a program to read goes through `envelope.Write`, which puts `schema` first, indents
 by two spaces and ends with a newline (ADR-0014). It is the one implementation of the envelope, and
 `envelope_test.go` pins its bytes; a change to them is a change to every consumer's wire contract.
+
+## Execution context
+
+`execctx` keeps the execution context of a unit of work in the `context.Context` it is handed, as a
+node in a hierarchy (ADR-0056). `Entry` starts a child of the node the context holds, or a root when
+it holds none; `Isolated` starts a root; `Execute` and `ExecuteIsolated` run a function under a node
+and close it; `EntryRemote` starts a node under a Remote parent holding the ID another service sent.
+`done` closes a node, and a `Set` on it afterwards is dropped. A property is a typed `Key[T]`:
+`Set` writes on the node the context holds, `Get` walks up to the nearest ancestor, live. `Attrs`
+flattens a node into the group `execution_context` (`id`, `chain`, `entry_point`) and then one
+attribute per property, nearest value winning, sorted by name. Only the ID crosses a service
+boundary, in `IDHeader` and checked by `ValidID`. A key is returned by a function, not held in a
+package-level variable, because `gochecknoglobals` forbids a global in a consumer.
 
 ## Logging
 
