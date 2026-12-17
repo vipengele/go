@@ -32,11 +32,7 @@ func Attrs(ctx context.Context) []slog.Attr {
 	props := make(map[propKey]any)
 	for cur := n; cur != nil; cur = cur.parent {
 		ids = append(ids, cur.id)
-		for k, v := range cur.snapshot() {
-			if _, ok := props[k]; !ok {
-				props[k] = v
-			}
-		}
+		cur.mergeInto(props)
 	}
 	slices.Reverse(ids)
 
@@ -59,9 +55,14 @@ func Attrs(ctx context.Context) []slog.Attr {
 	return attrs
 }
 
-// snapshot returns a copy of the properties held on n itself, taken under n's lock alone.
-func (n *node) snapshot() map[propKey]any {
+// mergeInto copies into dst each property held on n itself whose key dst does not hold, under n's
+// lock alone. Called from the node upward, the nearest node's value wins.
+func (n *node) mergeInto(dst map[propKey]any) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
-	return maps.Clone(n.props)
+	for k, v := range n.props {
+		if _, ok := dst[k]; !ok {
+			dst[k] = v
+		}
+	}
 }
