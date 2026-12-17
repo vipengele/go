@@ -791,3 +791,72 @@ _Avoid_: action
 The text a Strategy leaves in place of a value, `[REDACTED]` or, when the Rule has a tag,
 `[REDACTED:<tag>]`.
 _Avoid_: placeholder, tombstone
+
+## Conversational vocabulary
+
+These name what the `llm` projects build: a neutral way to hold a conversation with a language model, with
+tool use and prompt caching, over any provider an adapter exists for (ADR-0055).
+
+**Model**:
+One configured language model that a conversation is held with: a provider's client bound to a model id and
+the settings that shape how it generates (temperature, output limit, thinking, cache retention). An adapter
+builds it; everything model-related is set there, and a **Request** carries none of it.
+_Avoid_: provider (also a layer of **Configuration**), driver (a **Service** manager's adapter), engine
+(an `httpclient` term), backend
+
+**Model settings**:
+The `key=value;key=value` string, or the builder it is applied to, from which an adapter builds a **Model**.
+It never holds the API key.
+_Avoid_: connection string in prose about the data it holds (it names no connection), config (a
+**Configuration** is read from providers)
+
+**Request**:
+What one call to a **Model** carries: the system **Prompt**, the **Tool set** and the **Message**s of the
+conversation so far, and nothing about the model.
+_Avoid_: call, query
+
+**Message**:
+One turn of a conversation: a role, user or assistant, and an ordered list of **Content**. The system
+instructions are a **Prompt**, not a role.
+_Avoid_: chat message, turn
+
+**Content**:
+One typed block of a **Message**: text, a tool use, a tool result, an image or reasoning. Every kind but
+reasoning can be marked cacheable.
+_Avoid_: part
+
+**Prompt**:
+The ordered text blocks of the system instructions, each marked cacheable or not.
+_Avoid_: system message, instructions
+
+**Cacheable**:
+A mark on a **Prompt** block, a **Tool**, or a piece of **Content** saying it belongs to the stable prefix
+of a **Request**, which the provider may keep and reuse. It is not a position: the adapter chooses where the
+provider's breakpoints go, and a cacheable item must follow only cacheable ones, apart from the **Tool
+set**, which puts the cacheable tools first.
+_Avoid_: cache hint, breakpoint (the provider's own placement), cached (what the provider reports)
+
+**Tool**:
+A named capability a **Model** may use: a description, an input type that its JSON Schema is generated
+from, and the handler that runs it. A **Tool** is cacheable unless it says otherwise.
+_Avoid_: function, plugin, action (a **Command** is a CLI term)
+
+**Tool set**:
+The **Tool**s of a **Request**, with unique names and the cacheable ones first. It runs the tool uses of an assistant **Message**
+and returns the tool results as one user **Message**; a failing handler or an unknown **Tool** becomes an
+error result the **Model** reads, not an error of the call. The loop around it belongs to the caller.
+_Avoid_: toolbox, registry
+
+**Event**:
+One thing that happened in a streamed response: a **Message** began, a **Content** block began, grew or
+ended, the **Message** ended with its stop reason and usage. A **Model** only streams; a whole response is
+the **Events** collected.
+_Avoid_: chunk, delta (one kind of **Event**), token
+
+**Accumulator**:
+What folds the **Event**s of one response into its **Message**, stop reason and usage.
+_Avoid_: collector, buffer
+
+**Usage**:
+The tokens a response used: input, output, and those read from or written to the provider's cache.
+_Avoid_: cost, billing
