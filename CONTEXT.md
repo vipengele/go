@@ -536,7 +536,9 @@ its context ends, shared by a standalone service and by the **Runner** of a daem
 
 **Request ID**:
 The identifier of one HTTP request, taken from a well-formed inbound `X-Request-Id` or generated, and
-carried in the request's context, on the response and in the log records of that request.
+carried in the request's context as a **Context property**, on the response and in the log records of
+that request. It names one request; the ID of an **Execution context** names one node and is the one
+that crosses to another service (ADR-0056).
 _Avoid_: correlation id, trace id (a trace belongs to telemetry and may carry the Request ID, not the
 other way round)
 
@@ -641,6 +643,45 @@ _Avoid_: token cache
 The origin (scheme, host and port) an access token may be sent to: the one the caller names, else the
 base URL of the client the Filter sits in. A request to any other origin carries no token.
 _Avoid_: audience, token scope (OAuth2 scopes name permissions, not hosts)
+
+## Execution context vocabulary
+
+These name what `commons/execctx` builds: values that every piece of work in a service runs under,
+carried in its `context.Context`, across the services it calls and into its log records.
+
+**Execution context**:
+One node in a hierarchy of units of work, carried in the work's `context.Context`, like a span. It
+is fixed at creation with its ID, its **Entry point**, the time it started and its parent, and it
+holds the **Context property** values set on it. It is ambient because every function of the
+platform's code is handed the `context.Context` that carries it, so code reads it without a
+parameter of its own. A process's work starts under a **Root context**, and each unit it enters
+below that is a child. It is closed when its work ends. Every log record carries the values of its
+whole chain (ADR-0056).
+_Avoid_: ambient context, span (a telemetry span is exported and timed; an Execution context is
+neither), request context (the `context.Context` of one HTTP request), context alone
+(`context.Context`)
+
+**Root context**:
+An **Execution context** with no parent: the one a tool's or a daemon's entry point starts, or one
+started isolated from the work that is running.
+_Avoid_: global context, background context (`context.Background()`)
+
+**Remote parent**:
+The parent of the **Execution context** a service starts for a request another service sent: it holds
+only the ID of the sender's Execution context, which joins the two services' log records. No
+**Context property** crosses with it, and its start and **Entry point** are unknown. It sits
+between the Execution context of the server's base context and the one started for the request.
+_Avoid_: upstream context, caller context
+
+**Entry point**:
+Where an **Execution context** was started: the function, file and line of the code that started it.
+
+**Context property**:
+One named, typed value set on an **Execution context** and read through its chain, from the nearest
+node that holds it. A value set on a node is seen by its descendants, never by its parent, and it
+never leaves the process.
+_Avoid_: attribute (an `httpclient` Attribute belongs to one request of the client), baggage (a
+wire format), tag, label
 
 ## Telemetry vocabulary
 
