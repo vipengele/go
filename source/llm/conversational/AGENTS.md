@@ -22,14 +22,16 @@ go mod tidy
   module (its subpackage `conversationaltest` included), nothing else.
 - `gochecknoglobals` rejects any package-level `var`, test files included: tables and fixtures are
   functions or constants.
-- Content types are used by value. A `*Text` or `*ToolUse` in a `Content` slice is not recognised by
-  `Validate`, the accumulator or an adapter.
+- Content types are used by value. `Validate` rejects a `*Text`, a `*ToolUse` or a nil in a `Content`
+  slice as `InvalidRequest`, and the accumulator and adapters handle only the value types.
 - `StopReason` constants carry a `Stop` prefix (`StopToolUse`) because `ToolUse` is a content type.
 - The cacheable rule is a leading run, and `Reasoning` never breaks it; content nested in a
   `ToolResult` is never marked. The accumulator and `Execute` produce unmarked content, so the caller
   marks earlier turns (`example_test.go`).
 - `Error.Error()` never prints the cause, except the text of `Validate`, which names positions and tool
   names and never content; keep it that way, since a cause may quote the prompt.
+- `Execute` runs at most `maxConcurrentTools` (16) handlers at once; the rest wait for a slot, and one still
+  waiting when the context is done never starts.
 - `Execute` returns on cancellation without waiting for handlers that ignore their context.
 - Settings carry no secret and an adapter never reads an API key from them.
 - `conversationaltest.New` takes a `testing.TB`, fails it when `Stream` is called beyond the scripts and

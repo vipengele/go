@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -72,6 +73,64 @@ func TestExecuteOrder(t *testing.T) {
 		req := Request{Messages: []Message{{Role: RoleUser, Content: []Content{Text{}}}, msg, got}}
 		if err := req.Validate(); err != nil {
 			t.Fatalf("Validate() = %v", err)
+		}
+	})
+}
+
+func TestExecuteCapsConcurrency(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const n = maxConcurrentTools * 3
+		var running, peak atomic.Int64
+		s := toolSet(t, handler(t, "count", func(_ context.Context, in sleepIn) (Result, error) {
+			now := running.Add(1)
+			for p := peak.Load(); now > p && !peak.CompareAndSwap(p, now); p = peak.Load() {
+			}
+			time.Sleep(time.Millisecond)
+			running.Add(-1)
+			return Result{Content: []Content{Text{Text: strconv.Itoa(in.N)}}}, nil
+		}))
+		msg := Message{Role: RoleAssistant}
+		for i := range n {
+			msg.Content = append(msg.Content, callOf("id"+strconv.Itoa(i), "count", `{"n":`+strconv.Itoa(i)+`}`))
+		}
+		got, err := s.Execute(t.Context(), msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := peak.Load(); p > maxConcurrentTools || p == 0 {
+			t.Fatalf("peak concurrent handlers = %d, want 1..%d", p, maxConcurrentTools)
+		}
+		for i, c := range got.Content {
+			r, text := resultText(t, c)
+			if r.ToolUseID != "id"+strconv.Itoa(i) || text != strconv.Itoa(i) || r.IsError {
+				t.Fatalf("result %d = %+v", i, r)
+			}
+		}
+	})
+}
+
+func TestExecuteCancelledWhileQueued(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var started atomic.Int64
+		s := toolSet(t, handler(t, "blocks", func(ctx context.Context, _ sleepIn) (Result, error) {
+			started.Add(1)
+			<-ctx.Done()
+			return Result{}, ctx.Err()
+		}))
+		msg := Message{Role: RoleAssistant}
+		for i := range maxConcurrentTools * 2 {
+			msg.Content = append(msg.Content, callOf(strconv.Itoa(i), "blocks", `{}`))
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		got, err := s.Execute(ctx, msg)
+		if !errors.Is(err, context.DeadlineExceeded) || got.Content != nil {
+			t.Fatalf("Execute() = %+v, %v; want no message and the context's error", got, err)
+		}
+		// Every goroutine has ended once the bubble is idle; one still blocked on a slot fails it as a deadlock.
+		synctest.Wait()
+		if n := started.Load(); n != maxConcurrentTools {
+			t.Fatalf("%d handlers started, want %d", n, maxConcurrentTools)
 		}
 	})
 }

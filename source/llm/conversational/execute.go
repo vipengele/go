@@ -2,15 +2,20 @@ package conversational
 
 import "context"
 
-// Execute runs every ToolUse of the assistant message at once, each in a goroutine of its own, and returns
-// the user message that answers them: one ToolResult per ToolUse, in the order of the tool uses.
+// maxConcurrentTools is how many handlers one Execute runs at once.
+const maxConcurrentTools = 16
+
+// Execute runs the ToolUses of the assistant message concurrently, each in a goroutine of its own, and
+// returns the user message that answers them: one ToolResult per ToolUse, in the order of the tool uses.
+// At most 16 handlers run at once; the tool uses beyond that wait, in no set order, and start as running
+// handlers end, so a model asking for hundreds of tool calls never has them all running together.
 //
 // A tool that fails reaches the model, not the caller: an unknown tool name, input that does not decode, a
 // handler error (the result holds the error's text) and a handler panic (the result says only that the tool
 // panicked) each become a ToolResult with IsError set.
 //
-// When ctx is done before every tool has answered, Execute returns ctx.Err() at once, with no message. The
-// handlers receive ctx; one that ignores it keeps running after Execute returns, and stopping it is the
+// When ctx is done before every tool has answered, Execute returns ctx.Err() at once, with no message, and
+// a tool use still waiting to start never starts. The handlers receive ctx; one that ignores it keeps running after Execute returns, and stopping it is the
 // handler's affair. Its result is discarded, and its goroutine ends when the handler does.
 //
 // A message that is not from the assistant or holds no ToolUse is an *Error of kind InvalidRequest.
@@ -37,8 +42,19 @@ func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error
 	}
 	// The buffer holds every answer, so a goroutine finishing after Execute returned never blocks.
 	answers := make(chan answer, len(uses))
+	slots := make(chan struct{}, maxConcurrentTools)
 	for i, u := range uses {
 		go func() {
+			// A use that never starts sends no answer, so Execute can only end on ctx.Done.
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-slots }()
+			if ctx.Err() != nil {
+				return
+			}
 			res := ToolResult{ToolUseID: u.ID, Content: []Content{Text{Text: "the tool panicked"}}, IsError: true}
 			defer func() {
 				_ = recover()

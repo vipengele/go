@@ -49,11 +49,12 @@
 // # Tools
 //
 // [NewTool] builds a typed tool whose input schema is generated from the Go type of its input with
-// [go.vipengele.org/jsonschema]. [ToolSet.Execute] runs every ToolUse of an assistant message at once
-// and returns the user message of their results. A failing tool reaches the model as a ToolResult with
-// IsError set, not the caller. When the context is done before every tool has answered, Execute
-// returns at once with the context's error; a handler that ignores its context keeps running after
-// that, and stopping it is the handler's affair.
+// [go.vipengele.org/jsonschema]. [ToolSet.Execute] runs the ToolUses of an assistant message
+// concurrently, at most 16 handlers at once, and returns the user message of their results. A failing
+// tool reaches the model as a ToolResult with IsError set, not the caller. When the context is done
+// before every tool has answered, Execute returns at once with the context's error and starts no tool
+// use still waiting; a handler that ignores its context keeps running after that, and stopping it is
+// the handler's affair.
 //
 // # Settings
 //
