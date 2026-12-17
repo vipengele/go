@@ -356,6 +356,12 @@ func TestEntryRemoteBuildsRootRemoteRequest(t *testing.T) {
 	if remote.parent != nodeFrom(root) {
 		t.Error("Remote parent is not a child of ctx's node")
 	}
+	if !remote.started.IsZero() {
+		t.Errorf("Remote parent started = %v, want the zero time", remote.started)
+	}
+	if n.started.IsZero() {
+		t.Error("request node has no start time")
+	}
 	if n.remote {
 		t.Error("request node is marked remote")
 	}

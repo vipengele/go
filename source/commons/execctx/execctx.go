@@ -80,7 +80,8 @@ func ExecuteIsolated(ctx context.Context, fn func(context.Context) error, opts .
 // holds or a root when ctx holds none, and done closes the Remote parent too. When id is not
 // ValidID it is ignored and EntryRemote behaves as Entry.
 //
-// The Remote parent stands for code in the other service, so its entry point is empty.
+// The Remote parent stands for code in the other service, so its entry point is empty and its
+// start time is the zero time, both unknown. The request node keeps the receiver's start.
 func EntryRemote(ctx context.Context, id string, opts ...Option) (context.Context, func()) {
 	o := resolve(ctx, opts)
 	if !ValidID(id) {
@@ -89,11 +90,10 @@ func EntryRemote(ctx context.Context, id string, opts ...Option) (context.Contex
 	}
 
 	remote := &node{
-		parent:  nodeFrom(ctx),
-		id:      id,
-		started: o.clock.Now(),
-		remote:  true,
-		clock:   o.clock,
+		parent: nodeFrom(ctx),
+		id:     id,
+		remote: true,
+		clock:  o.clock,
 	}
 	n := start(remote, o)
 	return with(ctx, n), func() {
@@ -228,11 +228,12 @@ type node struct {
 	ended  time.Time
 }
 
-// end closes n, recording the time it ended. Only the first call has an effect: its time is the
-// one recorded, and a call on a closed node does not read the clock. The clock is read before n.mu
-// is taken because foreign code must not run under the lock: a clock that reads n would deadlock,
-// and a slow one would stall every Get, Set and Attrs on n. Closers racing on an open node each
-// read the clock, and the re-check under the lock keeps the first one's time.
+// end closes n, recording the time it ended. A call on a closed node does nothing and does not
+// read the clock. The clock is read before n.mu is taken because foreign code must not run under
+// the lock: a clock that reads n would deadlock, and a slow one would stall every Get, Set and
+// Attrs on n. Closers racing on an open node each read the clock, and the time recorded is that of
+// the closer that takes n.mu first. That closer may not have read the clock first, so the recorded
+// end can be slightly later than the earliest reading.
 func (n *node) end() {
 	if n.isClosed() {
 		return
