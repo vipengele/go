@@ -123,3 +123,35 @@ func TestUnusedScriptsFailAtCleanup(t *testing.T) {
 		t.Errorf("failures = %d, want 1", r.errors)
 	}
 }
+
+func TestScriptIsTakenAtStreamNotAtIteration(t *testing.T) {
+	m := New(t, TextReply("first"), TextReply("second"))
+	a := userRequest()
+	b := userRequest()
+	b.System = conversational.Prompt{{Text: "b"}}
+	seqA := m.Stream(context.Background(), a)
+	seqB := m.Stream(context.Background(), b)
+
+	var acc conversational.Accumulator
+	for ev, e := range seqB {
+		if e != nil {
+			t.Fatal(e)
+		}
+		if err := acc.Add(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp := acc.Response()
+	if got := resp.Message.Content[0].(conversational.Text).Text; got != "second" {
+		t.Errorf("B text = %q, want second", got)
+	}
+	for _, e := range seqA {
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	reqs := m.Requests()
+	if len(reqs) != 2 || len(reqs[0].System) != 0 || len(reqs[1].System) != 1 {
+		t.Errorf("requests = %#v, want [A, B]", reqs)
+	}
+}

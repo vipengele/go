@@ -40,27 +40,28 @@ func New(t testing.TB, scripts ...Script) *Model {
 	return m
 }
 
-// Stream records req and yields the next script. A request that fails Request.Validate yields that error
-// alone and uses no script.
+// Stream records req and takes the next script when it is called, not when the returned sequence runs, so
+// the n-th call gets scripts[n] whatever order the sequences are ranged in. A request that fails
+// Request.Validate yields that error alone and uses no script.
 func (m *Model) Stream(_ context.Context, req conversational.Request) iter.Seq2[conversational.Event, error] {
-	return func(yield func(conversational.Event, error) bool) {
-		m.mu.Lock()
-		m.requests = append(m.requests, req)
-		if err := req.Validate(); err != nil {
-			m.mu.Unlock()
-			yield(nil, err)
-			return
-		}
-		if len(m.scripts) == 0 {
-			m.mu.Unlock()
+	m.mu.Lock()
+	m.requests = append(m.requests, req)
+	if err := req.Validate(); err != nil {
+		m.mu.Unlock()
+		return func(yield func(conversational.Event, error) bool) { yield(nil, err) }
+	}
+	if len(m.scripts) == 0 {
+		m.mu.Unlock()
+		return func(yield func(conversational.Event, error) bool) {
 			m.t.Errorf("conversationaltest: Stream called more often than scripted")
 			yield(nil, &conversational.Error{Kind: conversational.Other})
-			return
 		}
-		s := m.scripts[0]
-		m.scripts = m.scripts[1:]
-		m.mu.Unlock()
+	}
+	s := m.scripts[0]
+	m.scripts = m.scripts[1:]
+	m.mu.Unlock()
 
+	return func(yield func(conversational.Event, error) bool) {
 		for _, ev := range s.Events {
 			if !yield(ev, nil) {
 				return
