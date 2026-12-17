@@ -176,3 +176,43 @@ func ExampleSchemer() {
 	//   }
 	// }
 }
+
+type Account struct {
+	Email string  `json:"email" description:"Login address."`
+	Plan  *string `json:"plan" description:"Subscription plan, if any."`
+}
+
+func ExampleFor_description() {
+	schema, err := jsonschema.For[Account]()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Print(string(schema))
+	// Output:
+	// {
+	//   "$schema": "https://json-schema.org/draft/2020-12/schema",
+	//   "$ref": "#/$defs/Account",
+	//   "$defs": {
+	//     "Account": {
+	//       "type": "object",
+	//       "properties": {
+	//         "email": {
+	//           "description": "Login address.",
+	//           "type": "string"
+	//         },
+	//         "plan": {
+	//           "description": "Subscription plan, if any.",
+	//           "type": [
+	//             "string",
+	//             "null"
+	//           ]
+	//         }
+	//       },
+	//       "required": [
+	//         "email"
+	//       ]
+	//     }
+	//   }
+	// }
+}

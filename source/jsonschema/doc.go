@@ -26,9 +26,15 @@
 // Field names, skipping and embedding follow encoding/json: the json tag names a field, "-" skips
 // it, and an embedded struct is flattened by depth, the shallower field and then the tagged field
 // winning and an unresolved tie dropping the name. Properties are written in the order
-// encoding/json writes them. Only the json tag is read; the tag keys of other libraries are
-// ignored. A json option other than omitempty and omitzero fails generation, since a typo in a tag
+// encoding/json writes them. Only the json and description tags are read; the tag keys of other
+// libraries are ignored. A json option other than omitempty and omitzero fails generation, since a typo in a tag
 // is not checked at compile time, and so does ",string".
+//
+// A non-empty description tag is written as the description of the field's property, first among
+// its members, whatever the field's type. On a field that refers to a definition it sits beside
+// the "$ref", and on a nullable field on the outermost schema. A skipped or unexported field has no
+// property, so its tag is ignored, and a promoted field keeps its own description. The tag is read
+// for generation only and changes nothing about how the field is encoded.
 //
 // A field is required unless it is a pointer, carries omitempty or omitzero, or is promoted through
 // an embedded pointer, which a nil pointer omits. omitempty does not make a struct, a non-empty
