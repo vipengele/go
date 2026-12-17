@@ -3,23 +3,25 @@ package conversational
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 )
 
-// maxConcurrentTools is how many handlers one Execute runs at once.
+// maxConcurrentTools is how many workers, and so handlers, one Execute runs at once.
 const maxConcurrentTools = 16
 
-// Execute runs the ToolUses of the assistant message concurrently, each in a goroutine of its own, and
-// returns the user message that answers them: one ToolResult per ToolUse, in the order of the tool uses.
-// At most 16 handlers run at once; the tool uses beyond that wait, in no set order, and start as running
-// handlers end, so a model asking for hundreds of tool calls never has them all running together.
+// Execute runs the ToolUses of the assistant message concurrently and returns the user message that answers
+// them: one ToolResult per ToolUse, in the order of the tool uses. At most 16 workers run the handlers, so a
+// model asking for hundreds of tool calls never has more than 16 running together; the tool uses start in
+// order as workers free, and none is dropped for the size of the batch.
 //
 // A tool that fails reaches the model, not the caller: an unknown tool name, input that does not decode, a
 // handler error (the result holds the error's text) and a handler panic (the result says only that the tool
 // panicked) each become a ToolResult with IsError set.
 //
 // When ctx is done before every tool has answered, Execute returns ctx.Err() at once, with no message, and
-// a tool use still waiting to start never starts. The handlers receive ctx; one that ignores it keeps running after Execute returns, and stopping it is the
-// handler's affair. Its result is discarded, and its goroutine ends when the handler does.
+// a tool use no worker has taken yet never starts. The handlers receive ctx; one that ignores it keeps
+// running after Execute returns, and stopping it is the handler's affair. Its result is discarded, and its
+// worker ends when the handler does.
 //
 // A message that is not from the assistant, holds no ToolUse or holds two ToolUse blocks with one ID is an
 // *Error of kind InvalidRequest; no handler runs, and the error names the content positions, not the ID.
@@ -50,28 +52,38 @@ func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error
 		index  int
 		result ToolResult
 	}
-	// The buffer holds every answer, so a goroutine finishing after Execute returned never blocks.
+	// The buffer holds every answer, so a worker finishing after Execute returned never blocks.
 	answers := make(chan answer, len(uses))
-	slots := make(chan struct{}, maxConcurrentTools)
-	for i, u := range uses {
-		go func() {
-			// A use that never starts sends no answer, so Execute can only end on ctx.Done.
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
-				return
-			}
-			defer func() { <-slots }()
-			if ctx.Err() != nil {
-				return
-			}
-			res := ToolResult{ToolUseID: u.ID, Content: []Content{Text{Text: "the tool panicked"}}, IsError: true}
-			defer func() {
-				_ = recover()
-				answers <- answer{index: i, result: res}
-			}()
-			res = s.call(ctx, u)
+	var next atomic.Int64
+	run := func(i int) {
+		res := ToolResult{ToolUseID: uses[i].ID, Content: []Content{Text{Text: "the tool panicked"}}, IsError: true}
+		defer func() {
+			_ = recover()
+			answers <- answer{index: i, result: res}
 		}()
+		res = s.call(ctx, uses[i])
+	}
+	var work func()
+	work = func() {
+		finished := false
+		// A handler calling runtime.Goexit ends its worker; another takes its place so no use is lost.
+		defer func() {
+			if !finished {
+				go work()
+			}
+		}()
+		for {
+			i := int(next.Add(1) - 1)
+			// A use not taken once ctx is done never starts, and sends no answer, so Execute ends on ctx.Done.
+			if i >= len(uses) || ctx.Err() != nil {
+				finished = true
+				return
+			}
+			run(i)
+		}
+	}
+	for range min(maxConcurrentTools, len(uses)) {
+		go work()
 	}
 
 	results := make([]Content, len(uses))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -128,11 +129,71 @@ func TestExecuteCancelledWhileQueued(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) || got.Content != nil {
 			t.Fatalf("Execute() = %+v, %v; want no message and the context's error", got, err)
 		}
-		// Every goroutine has ended once the bubble is idle; one still blocked on a slot fails it as a deadlock.
+		// Every worker has ended once the bubble is idle; one still blocked fails it as a deadlock.
 		synctest.Wait()
 		if n := started.Load(); n != maxConcurrentTools {
 			t.Fatalf("%d handlers started, want %d", n, maxConcurrentTools)
 		}
+	})
+}
+
+func TestExecuteStartsNothingAfterCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var started atomic.Int64
+		s := toolSet(t, handler(t, "ignores", func(context.Context, sleepIn) (Result, error) {
+			started.Add(1)
+			time.Sleep(time.Hour)
+			return Result{}, nil
+		}))
+		msg := Message{Role: RoleAssistant}
+		for i := range maxConcurrentTools * 3 {
+			msg.Content = append(msg.Content, callOf(strconv.Itoa(i), "ignores", `{}`))
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := s.Execute(ctx, msg); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Execute() = %v, want context.DeadlineExceeded", err)
+		}
+		// The handlers that ignore ctx end after Execute returned; their workers then take no further use.
+		time.Sleep(2 * time.Hour)
+		synctest.Wait()
+		if n := started.Load(); n != maxConcurrentTools {
+			t.Fatalf("%d handlers started, want %d", n, maxConcurrentTools)
+		}
+	})
+}
+
+func TestExecutePanicsLoseNoUse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const n = maxConcurrentTools * 3
+		s := toolSet(t, handler(t, "sometimes", func(_ context.Context, in sleepIn) (Result, error) {
+			switch in.N % 3 {
+			case 0:
+				panic("boom")
+			case 1:
+				runtime.Goexit()
+			}
+			return Result{Content: []Content{Text{Text: strconv.Itoa(in.N)}}}, nil
+		}))
+		msg := Message{Role: RoleAssistant}
+		for i := range n {
+			msg.Content = append(msg.Content, callOf("id"+strconv.Itoa(i), "sometimes", `{"n":`+strconv.Itoa(i)+`}`))
+		}
+		got, err := s.Execute(t.Context(), msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range got.Content {
+			r, text := resultText(t, c)
+			want, isError := strconv.Itoa(i), false
+			if i%3 != 2 {
+				want, isError = "the tool panicked", true
+			}
+			if r.ToolUseID != "id"+strconv.Itoa(i) || text != want || r.IsError != isError {
+				t.Fatalf("result %d = %+v, want %q", i, r, want)
+			}
+		}
+		synctest.Wait()
 	})
 }
 
