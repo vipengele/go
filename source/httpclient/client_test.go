@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/httpclient/httpclienttest"
 	"go.vipengele.org/resilience"
 )
@@ -444,4 +445,68 @@ func TestClientRoundTripEndsOnCancelledContext(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || resp != nil {
 		t.Errorf("RoundTrip = %v, %v; want nil response and context.Canceled", resp, err)
 	}
+}
+
+func TestClientRoundTripBindsAnOAuth2FilterToTheBaseURL(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+
+	f, err := OAuth2(src, WithOAuth2Clock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wire := httpclienttest.New(t, httpclienttest.Respond(200, ""))
+
+	c, err := New(WithBaseURL(authOrigin+"/api"), WithEngine(wire), WithFilter(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, authOrigin+"/x", nil)
+
+	resp, err := c.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip error = %v, want none", err)
+	}
+
+	_ = resp.Body.Close()
+
+	assertSent(t, wire, "Bearer tok-1")
+}
+
+func TestClientRoundTripReplacesTheBaseURLOfAnEnclosingClient(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	src := &fakeSource{clock: clk}
+
+	f, err := OAuth2(src, WithOAuth2Clock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wire := httpclienttest.New(t, httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+
+	inner, err := New(WithBaseURL(authOrigin), WithEngine(wire), WithFilter(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	outer, err := New(WithBaseURL("https://outer.test"), WithEngine(inner))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := outer.Get("/b").Do(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := inner.Get("/a").Do(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	assertSent(t, wire, "", "Bearer tok-1")
 }

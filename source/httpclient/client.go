@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -161,13 +162,22 @@ func (c *Client) CloseIdleConnections() {
 // the response with its body unread, for the caller to close. It meets the Transport obligations:
 // the request's context bounds the exchange and the request is not modified.
 //
-// The base URL, the default headers and the response size caps are not applied, and a status of
-// 400 or above is returned as the Engine returned it, never as a *StatusError. RoundTrip records
-// no attributes, so a retrying Filter repeats the request only when it is idempotent by itself: a
-// safe method, an Idempotency-Key header, or the Idempotent attribute the caller sets in the
-// context with WithAttributes.
+// The base URL does not resolve or alter the request, but it is the origin an OAuth2 Filter in the
+// Client's chain binds when it has no bound origin of its own; it replaces any base URL the
+// request's context carries from an enclosing Client, so a Client used as another's Engine never
+// binds the enclosing Client's origin. The default headers and the response size caps are not
+// applied, and a status of 400 or above is returned as the Engine returned it, never as a
+// *StatusError. RoundTrip records no attributes, so a retrying Filter repeats the request only
+// when it is idempotent by itself: a safe method, an Idempotency-Key header, or the Idempotent
+// attribute the caller sets in the context with WithAttributes.
 func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
-	return c.transport.RoundTrip(req)
+	var bound *url.URL
+	if c.baseURL != nil {
+		b := *c.baseURL
+		bound = &b
+	}
+
+	return c.transport.RoundTrip(req.WithContext(context.WithValue(req.Context(), requestBaseURLKey{}, bound)))
 }
 
 // build applies opts to cfg and returns the Client it describes.
