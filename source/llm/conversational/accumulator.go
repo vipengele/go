@@ -1,0 +1,159 @@
+package conversational
+
+import (
+	"bytes"
+	"encoding/json"
+	"strconv"
+)
+
+// protocolError is the *Error of a stream that breaks the event order or carries a malformed block. Its
+// text names the event and the index, never the content of a block.
+func protocolError(msg string) error {
+	return &Error{Kind: Other, Err: invalidError(msg)}
+}
+
+// Accumulator folds the Events of a stream into a Response. The zero value is ready to use.
+//
+// Add returns an *Error of kind Other for an event out of order: an event before MessageStart, a second
+// MessageStart, an event after MessageStop, a delta or stop for a block never started, a block started
+// twice, a delta that does not match its block, an unsupported block content, or tool input that is not
+// valid JSON. The text of such an error names the problem and the block index, never content. After an
+// error the Accumulator is unusable.
+//
+// The final usage is the MessageStop's when that event arrived, else the MessageStart's.
+type Accumulator struct {
+	started, done bool
+	role          Role
+	stop          StopReason
+	usage         Usage
+	content       []Content
+	open          map[int]*openBlock
+	seen          map[int]bool
+}
+
+// openBlock is a started block: its initial content and the bytes its deltas have added.
+type openBlock struct {
+	content Content
+	text    []byte
+	opaque  []byte
+	input   []byte
+}
+
+// Add applies one event.
+func (a *Accumulator) Add(ev Event) error {
+	if a.done {
+		return protocolError("event after the message stop")
+	}
+	if ms, ok := ev.(MessageStart); ok {
+		if a.started {
+			return protocolError("second message start")
+		}
+		a.started, a.role, a.usage = true, ms.Role, ms.Usage
+		return nil
+	}
+	if !a.started {
+		return protocolError("event before the message start")
+	}
+	switch ev := ev.(type) {
+	case BlockStart:
+		return a.start(ev)
+	case BlockDelta:
+		return a.delta(ev)
+	case BlockStop:
+		return a.stopBlock(ev.Index)
+	case MessageStop:
+		if len(a.open) > 0 {
+			return protocolError("message stop with a block still open")
+		}
+		a.done, a.stop, a.usage = true, ev.Stop, ev.Usage
+		return nil
+	}
+	return protocolError("unknown event")
+}
+
+func (a *Accumulator) start(ev BlockStart) error {
+	if a.seen[ev.Index] {
+		return protocolError("block " + strconv.Itoa(ev.Index) + " started twice")
+	}
+	switch ev.Content.(type) {
+	case Text, ToolUse, Reasoning:
+	default:
+		return protocolError("block " + strconv.Itoa(ev.Index) + " starts with content a response cannot hold")
+	}
+	if a.open == nil {
+		a.open, a.seen = map[int]*openBlock{}, map[int]bool{}
+	}
+	a.open[ev.Index] = &openBlock{content: ev.Content}
+	a.seen[ev.Index] = true
+	return nil
+}
+
+func (a *Accumulator) delta(ev BlockDelta) error {
+	b, ok := a.open[ev.Index]
+	if !ok {
+		return protocolError("delta for block " + strconv.Itoa(ev.Index) + ", which is not open")
+	}
+	switch d := ev.Delta.(type) {
+	case TextDelta:
+		if _, ok := b.content.(Text); ok {
+			b.text = append(b.text, d.Text...)
+			return nil
+		}
+	case ToolInputDelta:
+		if _, ok := b.content.(ToolUse); ok {
+			b.input = append(b.input, d.PartialJSON...)
+			return nil
+		}
+	case ReasoningDelta:
+		if _, ok := b.content.(Reasoning); ok {
+			b.text = append(b.text, d.Text...)
+			return nil
+		}
+	case OpaqueDelta:
+		if _, ok := b.content.(Reasoning); ok {
+			b.opaque = append(b.opaque, d.Data...)
+			return nil
+		}
+	}
+	return protocolError("delta of the wrong type for block " + strconv.Itoa(ev.Index))
+}
+
+func (a *Accumulator) stopBlock(index int) error {
+	b, ok := a.open[index]
+	if !ok {
+		return protocolError("stop for block " + strconv.Itoa(index) + ", which is not open")
+	}
+	var c Content
+	switch v := b.content.(type) {
+	case Text:
+		v.Text += string(b.text)
+		c = v
+	case Reasoning:
+		v.Text += string(b.text)
+		v.Opaque = append(v.Opaque, b.opaque...)
+		c = v
+	case ToolUse:
+		in := bytes.TrimSpace(b.input)
+		if len(in) == 0 {
+			in = []byte("{}")
+		}
+		if !json.Valid(in) {
+			return protocolError("tool input of block " + strconv.Itoa(index) + " is not valid JSON")
+		}
+		v.Input = json.RawMessage(bytes.Clone(in))
+		c = v
+	}
+	delete(a.open, index)
+	a.content = append(a.content, c)
+	return nil
+}
+
+// Response returns the message built from the completed blocks, in the order they completed, with the stop
+// reason and usage known so far. The stop reason is empty until MessageStop.
+func (a *Accumulator) Response() *Response {
+	return &Response{
+		Message: Message{Role: a.role, Content: append([]Content(nil), a.content...)},
+		Stop:    a.stop,
+		Usage:   a.usage,
+	}
+}

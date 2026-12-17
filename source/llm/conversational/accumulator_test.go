@@ -1,0 +1,131 @@
+package conversational
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func fold(t *testing.T, evs ...Event) (*Accumulator, error) {
+	t.Helper()
+	var a Accumulator
+	for _, ev := range evs {
+		if err := a.Add(ev); err != nil {
+			return &a, err
+		}
+	}
+	return &a, nil
+}
+
+func TestAccumulatorTextThenToolUse(t *testing.T) {
+	a, err := fold(t,
+		MessageStart{Role: RoleAssistant, Usage: Usage{Input: 10}},
+		BlockStart{0, Text{}},
+		BlockDelta{0, TextDelta{"Hel"}},
+		BlockDelta{0, TextDelta{"lo"}},
+		BlockStop{0},
+		BlockStart{1, ToolUse{ID: "t1", Name: "add"}},
+		BlockDelta{1, ToolInputDelta{`{"a":`}},
+		BlockDelta{1, ToolInputDelta{` 1,`}},
+		BlockDelta{1, ToolInputDelta{`"b":2}`}},
+		BlockStop{1},
+		MessageStop{Stop: StopToolUse, Usage: Usage{Input: 10, Output: 5}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &Response{
+		Message: Message{Role: RoleAssistant, Content: []Content{
+			Text{Text: "Hello"},
+			ToolUse{ID: "t1", Name: "add", Input: json.RawMessage(`{"a": 1,"b":2}`)},
+		}},
+		Stop:  StopToolUse,
+		Usage: Usage{Input: 10, Output: 5},
+	}
+	if got := a.Response(); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestAccumulatorReasoningOpaque(t *testing.T) {
+	a, err := fold(t,
+		MessageStart{Role: RoleAssistant},
+		BlockStart{0, Reasoning{}},
+		BlockDelta{0, ReasoningDelta{"think"}},
+		BlockDelta{0, ReasoningDelta{"ing"}},
+		BlockDelta{0, OpaqueDelta{[]byte{1, 2}}},
+		BlockDelta{0, OpaqueDelta{[]byte{3}}},
+		BlockStop{0},
+		MessageStop{Stop: StopEndTurn},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Reasoning{Text: "thinking", Opaque: []byte{1, 2, 3}}
+	if got := a.Response().Message.Content[0]; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestAccumulatorUsageFallsBackToMessageStart(t *testing.T) {
+	a, err := fold(t, MessageStart{Role: RoleAssistant, Usage: Usage{Input: 3}})
+	if err != nil || a.Response().Usage.Input != 3 {
+		t.Errorf("usage = %+v, err = %v", a.Response().Usage, err)
+	}
+}
+
+func TestAccumulatorToolInput(t *testing.T) {
+	run := func(parts ...string) (Content, error) {
+		evs := []Event{MessageStart{Role: RoleAssistant}, BlockStart{0, ToolUse{ID: "t"}}}
+		for _, p := range parts {
+			evs = append(evs, BlockDelta{0, ToolInputDelta{p}})
+		}
+		a, err := fold(t, append(evs, BlockStop{0})...)
+		if err != nil {
+			return nil, err
+		}
+		return a.Response().Message.Content[0], nil
+	}
+	c, err := run()
+	if err != nil || string(c.(ToolUse).Input) != "{}" {
+		t.Errorf("empty input = %v, %v", c, err)
+	}
+	c, err = run("  ")
+	if err != nil || string(c.(ToolUse).Input) != "{}" {
+		t.Errorf("blank input = %v, %v", c, err)
+	}
+	_, err = run(`{"secret":`)
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != Other || strings.Contains(err.Error(), "secret") {
+		t.Errorf("invalid input err = %v", err)
+	}
+}
+
+func TestAccumulatorOutOfOrder(t *testing.T) {
+	start := MessageStart{Role: RoleAssistant}
+	cases := map[string][]Event{
+		"event before start":        {BlockStart{0, Text{}}},
+		"second start":              {start, start},
+		"delta for unknown block":   {start, BlockDelta{0, TextDelta{"x"}}},
+		"stop for unknown block":    {start, BlockStop{3}},
+		"block started twice":       {start, BlockStart{0, Text{}}, BlockStart{0, Text{}}},
+		"restart a closed block":    {start, BlockStart{0, Text{}}, BlockStop{0}, BlockStart{0, Text{}}},
+		"delta of the wrong type":   {start, BlockStart{0, Text{}}, BlockDelta{0, ToolInputDelta{"{}"}}},
+		"opaque delta on text":      {start, BlockStart{0, Text{}}, BlockDelta{0, OpaqueDelta{nil}}},
+		"unsupported block content": {start, BlockStart{0, Image{}}},
+		"event after stop":          {start, MessageStop{Stop: StopEndTurn}, BlockStart{0, Text{}}},
+		"stop with open block":      {start, BlockStart{0, Text{}}, MessageStop{Stop: StopEndTurn}},
+		"nil event":                 {start, nil},
+	}
+	for name, evs := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := fold(t, evs...)
+			var e *Error
+			if !errors.As(err, &e) || e.Kind != Other {
+				t.Errorf("err = %v, want *Error of kind Other", err)
+			}
+		})
+	}
+}
