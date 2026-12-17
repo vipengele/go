@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -379,6 +380,66 @@ func TestLogHandlerJoinsAttributesSharingAKey(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLogHandlerJoinsAttributesAboveTheSmallSliceLimit(t *testing.T) {
+	t.Parallel()
+
+	bound := make([]any, 0, 50)
+	want := map[string]any{}
+
+	for i := range 48 {
+		k := "k" + strconv.Itoa(i)
+		bound = append(bound, slog.Int(k, i))
+		want[k] = attribute.Int64Value(int64(i))
+	}
+
+	bound = append(bound, slog.Group("g", slog.Int("a", 1)), slog.Group("h", slog.Int("x", 1)))
+
+	tel, exp := recordingLogs(t)
+	slog.New(NewLogHandler(tel)).With(bound...).Info("msg",
+		"k0", 100,
+		slog.Group("g", slog.Int("b", 2)),
+		"r", "x",
+	)
+
+	want["k0"] = attribute.Int64Value(100)
+	want["g"] = map[string]any{"a": attribute.Int64Value(1), "b": attribute.Int64Value(2)}
+	want["h"] = map[string]any{"x": attribute.Int64Value(1)}
+	want["r"] = attribute.StringValue("x")
+
+	if got := attrTree(exp.records[0]); !reflect.DeepEqual(got, want) {
+		t.Errorf("attributes = %v, want %v", got, want)
+	}
+}
+
+func BenchmarkLogHandlerHandle(b *testing.B) {
+	bound := make([]any, 0, 50)
+	for i := range 50 {
+		bound = append(bound, slog.Int("k"+strconv.Itoa(i), i))
+	}
+
+	h := NewLogHandler(&Telemetry{loggerProvider: lognoop.NewLoggerProvider()}).
+		WithAttrs(slogAttrs(bound))
+	r := slog.NewRecord(time.Now(), slog.LevelInfo, "msg", 3)
+	r.AddAttrs(slog.Int("a", 1), slog.Int("k5", 2), slog.String("c", "x"))
+
+	ctx := context.Background()
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		_ = h.Handle(ctx, r)
+	}
+}
+
+func slogAttrs(args []any) []slog.Attr {
+	attrs := make([]slog.Attr, 0, len(args))
+	for _, a := range args {
+		attrs = append(attrs, a.(slog.Attr))
+	}
+
+	return attrs
 }
 
 func TestLogHandlerWithoutRecordAttributesDoesNotAllocate(t *testing.T) {

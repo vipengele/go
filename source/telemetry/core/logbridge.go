@@ -204,10 +204,12 @@ func mergeKeys(kvs []attribute.KeyValue) []attribute.KeyValue {
 	}
 
 	out := make([]attribute.KeyValue, 0, len(kvs))
+	index := make(map[attribute.Key]int, len(kvs))
 
 	for _, kv := range kvs {
-		i := slices.IndexFunc(out, func(o attribute.KeyValue) bool { return o.Key == kv.Key })
-		if i < 0 {
+		i, ok := index[kv.Key]
+		if !ok {
+			index[kv.Key] = len(out)
 			out = append(out, kv)
 
 			continue
@@ -225,8 +227,26 @@ func mergeKeys(kvs []attribute.KeyValue) []attribute.KeyValue {
 	return out
 }
 
+// smallKeySet is the length up to which hasRepeatedKey compares every pair, which allocates nothing
+// and beats a map for a handful of attributes.
+const smallKeySet = 8
+
 // hasRepeatedKey reports whether two attributes of kvs share a key.
 func hasRepeatedKey(kvs []attribute.KeyValue) bool {
+	if len(kvs) > smallKeySet {
+		seen := make(map[attribute.Key]struct{}, len(kvs))
+
+		for _, kv := range kvs {
+			if _, ok := seen[kv.Key]; ok {
+				return true
+			}
+
+			seen[kv.Key] = struct{}{}
+		}
+
+		return false
+	}
+
 	for i := range kvs {
 		for j := range i {
 			if kvs[i].Key == kvs[j].Key {
