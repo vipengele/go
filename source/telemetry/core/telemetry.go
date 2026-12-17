@@ -219,7 +219,10 @@ func (t *Telemetry) LoggerProvider() log.LoggerProvider {
 }
 
 // Shutdown flushes and shuts down the providers: traces, then metrics, then logs. It returns the
-// errors of every provider and of every export that fails while they flush, joined.
+// errors of every provider and of every export that fails before its step ends, joined. When a step
+// ends on its share of the deadline, the provider's final export carries on in the background under
+// the SDK's own export timeout, and its error reaches only the handler WithErrorHandler set, not
+// Shutdown's result.
 //
 // The first call starts the shutdown, which runs in the background to its end; cancelling ctx never
 // stops it. When ctx has a deadline, each provider's step is bounded by a share of the time left when
