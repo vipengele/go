@@ -183,6 +183,10 @@ func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 
 	resp, err := c.transport.RoundTrip(req.WithContext(context.WithValue(ctx, requestBaseURLKey{}, bound)))
+	if err == nil && resp == nil {
+		return nil, errNilResponse()
+	}
+
 	if err == nil && resp.StatusCode == http.StatusSwitchingProtocols && resp.Body != nil {
 		resp.Body = closeWhenDone(ctx, resp.Body)
 	}

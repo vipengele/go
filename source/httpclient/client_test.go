@@ -449,6 +449,22 @@ func TestClientRoundTripEndsOnCancelledContext(t *testing.T) {
 	}
 }
 
+func TestClientRoundTripFailsAnEngineReturningNeitherResponseNorError(t *testing.T) {
+	t.Parallel()
+
+	c, err := New(WithEngine(TransportFunc(func(*http.Request) (*http.Response, error) { return nil, nil })))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.test/x", nil)
+
+	resp, err := c.RoundTrip(req)
+	if resp != nil || err == nil || err.Error() != errNilResponse().Error() {
+		t.Errorf("RoundTrip = %v, %v; want a nil response and the nil-response error", resp, err)
+	}
+}
+
 func TestClientRoundTripBindsAnOAuth2FilterToTheBaseURL(t *testing.T) {
 	t.Parallel()
 
