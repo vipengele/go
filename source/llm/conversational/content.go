@@ -3,7 +3,8 @@ package conversational
 import "encoding/json"
 
 // Content is one block of a Message: Text, ToolUse, ToolResult, Image or Reasoning. The interface is
-// sealed, so an adapter handles exactly these types.
+// sealed, so an adapter handles exactly these types, used by value. Validate rejects any other
+// implementation, pointers and nil included.
 type Content interface {
 	// cached reports whether the block carries the cacheable mark; a block with no mark reports false.
 	cached() bool

@@ -90,6 +90,11 @@ func TestValidate(t *testing.T) {
 			Tools:    newToolSet(ToolSpec{Name: "a"}, ToolSpec{Name: "a"}),
 			Messages: []Message{user(Text{})},
 		}, "duplicate name"},
+		{"nil content", Request{Messages: []Message{user(nil)}}, "unknown content type"},
+		{"pointer text", Request{Messages: []Message{user(&Text{})}}, "unknown content type"},
+		{"pointer tool result", Request{
+			Messages: []Message{user(Text{}), assistant(use("a")), user(&ToolResult{ToolUseID: "a"})},
+		}, "unknown content type"},
 		{"uncached tool then cached", Request{
 			Tools:    newToolSet(ToolSpec{Name: "a", Uncached: true}, ToolSpec{Name: "b"}),
 			Messages: []Message{user(Text{})},

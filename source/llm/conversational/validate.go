@@ -13,6 +13,8 @@ import "fmt"
 //   - In the Prompt, in the tools and in the content of the messages taken together, the cacheable items form
 //     a leading run: one after an uncacheable item is invalid. Reasoning has no mark and never breaks the run.
 //   - Tool names are unique.
+//   - Every content block is one of the five value types: a pointer, a nil or any other implementation of
+//     Content is invalid.
 func (r Request) Validate() error {
 	if err := r.check(); err != nil {
 		return &Error{Kind: InvalidRequest, Err: invalidError(err.Error())}
@@ -44,11 +46,14 @@ func (r Request) check() error {
 			return fmt.Errorf("message 0: the first message is not from the user")
 		}
 		for j, c := range m.Content {
-			if _, ok := c.(Reasoning); ok {
-				continue
-			}
-			if err := run.next(c.cached()); err != nil {
-				return fmt.Errorf("message %d content %d: %w", i, j, err)
+			switch c.(type) {
+			case Reasoning:
+			case Text, ToolUse, ToolResult, Image:
+				if err := run.next(c.cached()); err != nil {
+					return fmt.Errorf("message %d content %d: %w", i, j, err)
+				}
+			default:
+				return fmt.Errorf("message %d content %d: unknown content type", i, j)
 			}
 		}
 		var prev *Message
