@@ -33,6 +33,11 @@ type Client struct {
 	maxResponseErrorBytes int64
 }
 
+var (
+	_ Transport         = (*Client)(nil)
+	_ http.RoundTripper = (*Client)(nil)
+)
+
 // An Option adjusts the configuration New and With build a Client from. An Option that cannot be
 // applied appends its error to config.errs, and New and With return the first and build nothing.
 type Option func(*config)
@@ -150,6 +155,19 @@ func (c *Client) CloseIdleConnections() {
 	if closer, ok := c.cfg.engine.(interface{ CloseIdleConnections() }); ok {
 		closer.CloseIdleConnections()
 	}
+}
+
+// RoundTrip sends req, which the caller built, through the Client's Filters and Engine and returns
+// the response with its body unread, for the caller to close. It meets the Transport obligations:
+// the request's context bounds the exchange and the request is not modified.
+//
+// The base URL, the default headers and the response size caps are not applied, and a status of
+// 400 or above is returned as the Engine returned it, never as a *StatusError. RoundTrip records
+// no attributes, so a retrying Filter repeats the request only when it is idempotent by itself: a
+// safe method, an Idempotency-Key header, or the Idempotent attribute the caller sets in the
+// context with WithAttributes.
+func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
+	return c.transport.RoundTrip(req)
 }
 
 // build applies opts to cfg and returns the Client it describes.

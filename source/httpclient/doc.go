@@ -25,6 +25,12 @@
 // once, through the Client's chain. JSON decodes one JSON value from the response body, Text returns
 // the body as a string, and Do discards it.
 //
+// Client.RoundTrip sends a request the caller built, through the same chain, and returns the
+// response with its body unread, as a Transport does. It applies no base URL, default header or
+// size cap, returns no status error, and seeds no attributes. A timeout or bulkhead Filter holds
+// its deadline or its place until the response body is closed, so on a streamed response it
+// applies for as long as the stream is open.
+//
 // JSON, Text and Do own the response: they read it and close its body. On a status of 400 or above
 // each returns a status error, a *StatusError, which carries a copy of the response holding at most
 // the error-body cap of the body, 64 KiB by default. Response returns the response with its body

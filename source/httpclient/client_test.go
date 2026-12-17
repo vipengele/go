@@ -1,9 +1,17 @@
 package httpclient
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
+
+	"go.vipengele.org/httpclient/httpclienttest"
+	"go.vipengele.org/resilience"
 )
 
 type closableEngine struct {
@@ -248,5 +256,192 @@ func TestOptionErrorFailsNewAndWith(t *testing.T) {
 
 	if _, err := base.With(); err != nil {
 		t.Errorf("With after a failed With = %v; want nil", err)
+	}
+}
+
+func TestClientRoundTripIsATransport(t *testing.T) {
+	t.Parallel()
+
+	var (
+		_ Transport         = (*Client)(nil)
+		_ http.RoundTripper = (*Client)(nil)
+	)
+}
+
+func TestClientRoundTripRunsFiltersInOrder(t *testing.T) {
+	t.Parallel()
+
+	var order []string
+
+	mark := func(name string, o int) Option {
+		return WithFilter(NewFilter(name, o, func(next Transport) Transport {
+			return TransportFunc(func(req *http.Request) (*http.Response, error) {
+				order = append(order, name)
+
+				return next.RoundTrip(req)
+			})
+		}))
+	}
+
+	engine := TransportFunc(func(*http.Request) (*http.Response, error) {
+		order = append(order, "engine")
+
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+
+	c, err := New(WithEngine(engine), mark("inner", OrderTimeout), mark("outer", OrderAuth))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.test/x", nil)
+
+	resp, err := c.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if got := strings.Join(order, ","); got != "outer,inner,engine" {
+		t.Errorf("order = %s, want outer,inner,engine", got)
+	}
+}
+
+func TestClientRoundTripRetriesOnlyIdempotent(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		mark      bool
+		wantCalls int
+	}{
+		"marked":   {true, 2},
+		"unmarked": {false, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			steps := []httpclienttest.Step{httpclienttest.Respond(http.StatusServiceUnavailable, "")}
+			if tc.mark {
+				steps = append(steps, httpclienttest.Respond(http.StatusOK, "ok"))
+			}
+
+			engine := httpclienttest.New(t, steps...)
+
+			b, err := resilience.FixedBackoff(time.Millisecond)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			p, err := resilience.NewRetry("api", resilience.RetryConfig{MaxAttempts: 2, Backoff: b})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			f, err := RetryFilter(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			c, err := New(WithEngine(engine), WithFilter(f))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ctx := WithAttributes(t.Context())
+			if tc.mark {
+				Idempotent().Set(AttributesFrom(ctx), true)
+			}
+
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://example.test/x", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			resp, err := c.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_ = resp.Body.Close()
+
+			if got := engine.Calls(); got != tc.wantCalls {
+				t.Errorf("calls = %d, want %d", got, tc.wantCalls)
+			}
+		})
+	}
+}
+
+func TestClientRoundTripAppliesNoClientConfiguration(t *testing.T) {
+	t.Parallel()
+
+	body := newTrackedBody("payload")
+
+	var seen *http.Request
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		seen = req
+
+		return &http.Response{StatusCode: http.StatusNotFound, Body: body}, nil
+	})
+
+	c, err := New(
+		WithEngine(engine),
+		WithBaseURL("https://base.test/api"),
+		WithHeader("X-Default", "1"),
+		WithMaxResponseBytes(1),
+		WithMaxResponseErrorBytes(1),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://other.test/x", nil)
+	before := req.Clone(t.Context())
+
+	resp, err := c.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("error = %v, want none for a 404", err)
+	}
+
+	if resp.StatusCode != http.StatusNotFound || resp.Body != body {
+		t.Errorf("response = %d with body %v, want the engine's 404 and body", resp.StatusCode, resp.Body)
+	}
+
+	if body.read.Load() != 0 || body.closed.Load() {
+		t.Errorf("body read %d bytes, closed %t; want neither", body.read.Load(), body.closed.Load())
+	}
+
+	if seen.URL.String() != "http://other.test/x" || seen.Header.Get("X-Default") != "" {
+		t.Errorf("engine saw %s with headers %v; base URL or default header applied", seen.URL, seen.Header)
+	}
+
+	if req.URL.String() != before.URL.String() || len(req.Header) != 0 || !reflect.DeepEqual(req.Header, before.Header) {
+		t.Errorf("request modified: %v", req.Header)
+	}
+}
+
+func TestClientRoundTripEndsOnCancelledContext(t *testing.T) {
+	t.Parallel()
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		<-req.Context().Done()
+
+		return nil, req.Context().Err()
+	})
+
+	c, err := New(WithEngine(engine))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://example.test/x", nil)
+
+	resp, err := c.RoundTrip(req)
+	if !errors.Is(err, context.Canceled) || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want nil response and context.Canceled", resp, err)
 	}
 }
