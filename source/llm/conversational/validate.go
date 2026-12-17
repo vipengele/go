@@ -1,0 +1,149 @@
+package conversational
+
+import "fmt"
+
+// Validate checks the rules a conversation must satisfy before any provider sees it, and returns an *Error of
+// kind InvalidRequest naming the first one broken.
+//
+//   - Messages holds at least one message, the first from the user, each with a known role. The last may be
+//     an assistant message, which continues a paused turn.
+//   - Every ToolUse of an assistant message is answered by a ToolResult in the message after it, when there
+//     is one. A ToolResult appears only in a user message and only for a ToolUse of the message before it.
+//   - A ToolResult holds Text and Image only, none marked cacheable.
+//   - In the Prompt, in the tools and in the content of the messages taken together, the cacheable items form
+//     a leading run: one after an uncacheable item is invalid. Reasoning has no mark and never breaks the run.
+//   - Tool names are unique.
+func (r Request) Validate() error {
+	if err := r.check(); err != nil {
+		return &Error{Kind: InvalidRequest, Err: invalidError(err.Error())}
+	}
+	return nil
+}
+
+func (r Request) check() error {
+	run := leadingRun{}
+	for i, t := range r.System {
+		if err := run.next(t.Cache); err != nil {
+			return fmt.Errorf("system block %d: %w", i, err)
+		}
+	}
+	if err := r.checkTools(); err != nil {
+		return err
+	}
+	if len(r.Messages) == 0 {
+		return fmt.Errorf("no messages")
+	}
+	run = leadingRun{}
+	for i, m := range r.Messages {
+		switch m.Role {
+		case RoleUser, RoleAssistant:
+		default:
+			return fmt.Errorf("message %d: unknown role", i)
+		}
+		if i == 0 && m.Role != RoleUser {
+			return fmt.Errorf("message 0: the first message is not from the user")
+		}
+		for j, c := range m.Content {
+			if _, ok := c.(Reasoning); ok {
+				continue
+			}
+			if err := run.next(c.cached()); err != nil {
+				return fmt.Errorf("message %d content %d: %w", i, j, err)
+			}
+		}
+		var prev *Message
+		if i > 0 {
+			prev = &r.Messages[i-1]
+		}
+		if err := checkToolPairs(prev, m); err != nil {
+			return fmt.Errorf("message %d: %w", i, err)
+		}
+		if err := checkNested(m); err != nil {
+			return fmt.Errorf("message %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func (r Request) checkTools() error {
+	run := leadingRun{}
+	seen := map[string]bool{}
+	for i, s := range r.Tools.Specs() {
+		if seen[s.Name] {
+			return fmt.Errorf("tool %d: duplicate name %q", i, s.Name)
+		}
+		seen[s.Name] = true
+		if err := run.next(!s.Uncached); err != nil {
+			return fmt.Errorf("tool %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// checkToolPairs checks m against the message before it: each ToolResult answers one ToolUse of prev, once,
+// in a user message, and a user message following an assistant one answers all of its ToolUse blocks.
+func checkToolPairs(prev *Message, m Message) error {
+	uses := map[string]bool{}
+	if prev != nil && prev.Role == RoleAssistant {
+		for _, c := range prev.Content {
+			if u, ok := c.(ToolUse); ok {
+				uses[u.ID] = true
+			}
+		}
+	}
+	answered := map[string]bool{}
+	for _, c := range m.Content {
+		res, ok := c.(ToolResult)
+		if !ok {
+			continue
+		}
+		switch {
+		case m.Role != RoleUser:
+			return fmt.Errorf("a tool result is outside a user message")
+		case !uses[res.ToolUseID]:
+			return fmt.Errorf("tool result %q answers no tool use of the message before", res.ToolUseID)
+		case answered[res.ToolUseID]:
+			return fmt.Errorf("tool use %q is answered twice", res.ToolUseID)
+		}
+		answered[res.ToolUseID] = true
+	}
+	if len(answered) != len(uses) {
+		return fmt.Errorf("a tool use of the message before is not answered")
+	}
+	return nil
+}
+
+// checkNested checks that a ToolResult holds only unmarked Text and Image.
+func checkNested(m Message) error {
+	for _, c := range m.Content {
+		res, ok := c.(ToolResult)
+		if !ok {
+			continue
+		}
+		for _, n := range res.Content {
+			switch n.(type) {
+			case Text, Image:
+			default:
+				return fmt.Errorf("tool result %q holds content other than text and images", res.ToolUseID)
+			}
+			if n.cached() {
+				return fmt.Errorf("tool result %q holds cacheable content", res.ToolUseID)
+			}
+		}
+	}
+	return nil
+}
+
+// leadingRun tracks that cacheable items come before every uncacheable one.
+type leadingRun struct{ ended bool }
+
+func (l *leadingRun) next(cacheable bool) error {
+	if !cacheable {
+		l.ended = true
+		return nil
+	}
+	if l.ended {
+		return fmt.Errorf("a cacheable item follows an uncacheable one")
+	}
+	return nil
+}
