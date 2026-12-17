@@ -159,20 +159,61 @@ func TestGetOfNilInterfaceValue(t *testing.T) {
 	}
 }
 
-// checkAttrs reports an error unless attrs holds "n" with value i and "s" with value "v".
+// checkAttrs reports an error unless attrs holds "n" with value i and "s" with value "v", each
+// exactly once.
 func checkAttrs(t *testing.T, attrs []slog.Attr, i int) {
 	t.Helper()
+	var nCount, sCount int
 	var n, s any
 	for _, a := range attrs {
 		switch a.Key {
 		case "n":
+			nCount++
 			n = a.Value.Any()
 		case "s":
+			sCount++
 			s = a.Value.Any()
 		}
 	}
-	if n != int64(i) || s != "v" {
-		t.Errorf("Attrs n = %v, s = %v, want %d, \"v\"", n, s, i)
+	if nCount != 1 || sCount != 1 || n != int64(i) || s != "v" {
+		t.Errorf("Attrs n = %v (x%d), s = %v (x%d), want %d, \"v\" once each", n, nCount, s, sCount, i)
+	}
+}
+
+func TestConcurrentAttrsAndDoneOnSameNode(t *testing.T) {
+	t.Parallel()
+	k := NewKey[int]("n")
+	root, rootDone := Entry(t.Context())
+	defer rootDone()
+	ctx, done := Entry(root)
+	k.Set(ctx, 7)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 100 {
+				_ = Attrs(ctx)
+			}
+		})
+		wg.Go(done)
+	}
+	wg.Wait()
+
+	k.Set(ctx, 8)
+	if got, ok := k.Get(ctx); !ok || got != 7 {
+		t.Errorf("Get after done = %d, %v, want 7, true", got, ok)
+	}
+	if !nodeFrom(ctx).isClosed() {
+		t.Error("node open after done")
+	}
+	var found bool
+	for _, a := range Attrs(ctx) {
+		if a.Key == "n" {
+			found = a.Value.Any() == int64(7)
+		}
+	}
+	if !found {
+		t.Error("Attrs lost the property set before done")
 	}
 }
 
