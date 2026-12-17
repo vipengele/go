@@ -9,6 +9,7 @@ import "fmt"
 //     an assistant message, which continues a paused turn.
 //   - Every ToolUse of an assistant message is answered by a ToolResult in the message after it, when there
 //     is one. A ToolResult appears only in a user message and only for a ToolUse of the message before it.
+//   - A ToolUse appears only in an assistant message, and the ToolUse blocks of one message have distinct IDs.
 //   - A ToolResult holds Text and Image only, none marked cacheable.
 //   - In the Prompt, in the tools and in the content of the messages taken together, the cacheable items form
 //     a leading run: one after an uncacheable item is invalid. Reasoning has no mark and never breaks the run.
@@ -45,10 +46,20 @@ func (r Request) check() error {
 		if i == 0 && m.Role != RoleUser {
 			return fmt.Errorf("message 0: the first message is not from the user")
 		}
+		ids := map[string]bool{}
 		for j, c := range m.Content {
 			switch c.(type) {
 			case Reasoning:
 			case Text, ToolUse, ToolResult, Image:
+				if u, ok := c.(ToolUse); ok {
+					if m.Role != RoleAssistant {
+						return fmt.Errorf("message %d content %d: a tool use is outside an assistant message", i, j)
+					}
+					if ids[u.ID] {
+						return fmt.Errorf("message %d content %d: a tool use repeats the ID of an earlier one", i, j)
+					}
+					ids[u.ID] = true
+				}
 				if err := run.next(c.cached()); err != nil {
 					return fmt.Errorf("message %d content %d: %w", i, j, err)
 				}
@@ -97,18 +108,18 @@ func checkToolPairs(prev *Message, m Message) error {
 		}
 	}
 	answered := map[string]bool{}
-	for _, c := range m.Content {
+	for j, c := range m.Content {
 		res, ok := c.(ToolResult)
 		if !ok {
 			continue
 		}
 		switch {
 		case m.Role != RoleUser:
-			return fmt.Errorf("a tool result is outside a user message")
+			return fmt.Errorf("content %d: a tool result is outside a user message", j)
 		case !uses[res.ToolUseID]:
-			return fmt.Errorf("tool result %q answers no tool use of the message before", res.ToolUseID)
+			return fmt.Errorf("content %d: a tool result answers no tool use of the message before", j)
 		case answered[res.ToolUseID]:
-			return fmt.Errorf("tool use %q is answered twice", res.ToolUseID)
+			return fmt.Errorf("content %d: a tool use is answered twice", j)
 		}
 		answered[res.ToolUseID] = true
 	}
@@ -120,7 +131,7 @@ func checkToolPairs(prev *Message, m Message) error {
 
 // checkNested checks that a ToolResult holds only unmarked Text and Image.
 func checkNested(m Message) error {
-	for _, c := range m.Content {
+	for j, c := range m.Content {
 		res, ok := c.(ToolResult)
 		if !ok {
 			continue
@@ -129,10 +140,10 @@ func checkNested(m Message) error {
 			switch n.(type) {
 			case Text, Image:
 			default:
-				return fmt.Errorf("tool result %q holds content other than text and images", res.ToolUseID)
+				return fmt.Errorf("content %d: a tool result holds content other than text and images", j)
 			}
 			if n.cached() {
-				return fmt.Errorf("tool result %q holds cacheable content", res.ToolUseID)
+				return fmt.Errorf("content %d: a tool result holds cacheable content", j)
 			}
 		}
 	}

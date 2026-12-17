@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -229,5 +230,25 @@ func TestExecuteRejects(t *testing.T) {
 	}
 	if _, err := (ToolSet{}).Execute(t.Context(), Message{Role: RoleAssistant, Content: []Content{callOf("1", "ok", `{}`)}}); err != nil {
 		t.Fatalf("zero ToolSet: Execute() = %v", err)
+	}
+}
+
+func TestExecuteRejectsDuplicateIDs(t *testing.T) {
+	var runs atomic.Int32
+	s := toolSet(t, handler(t, "ok", func(context.Context, sleepIn) (Result, error) {
+		runs.Add(1)
+		return Result{}, nil
+	}))
+	msg := Message{Role: RoleAssistant, Content: []Content{callOf("secret-id", "ok", `{}`), Text{}, callOf("secret-id", "ok", `{}`)}}
+	_, err := s.Execute(t.Context(), msg)
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != InvalidRequest {
+		t.Fatalf("Execute() = %v, want an InvalidRequest *Error", err)
+	}
+	if strings.Contains(err.Error(), "secret-id") {
+		t.Fatalf("Execute() = %q, want an error without the tool use ID", err)
+	}
+	if n := runs.Load(); n != 0 {
+		t.Fatalf("%d handlers ran, want none", n)
 	}
 }

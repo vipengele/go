@@ -1,6 +1,9 @@
 package conversational
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // maxConcurrentTools is how many handlers one Execute runs at once.
 const maxConcurrentTools = 16
@@ -18,11 +21,18 @@ const maxConcurrentTools = 16
 // a tool use still waiting to start never starts. The handlers receive ctx; one that ignores it keeps running after Execute returns, and stopping it is the
 // handler's affair. Its result is discarded, and its goroutine ends when the handler does.
 //
-// A message that is not from the assistant or holds no ToolUse is an *Error of kind InvalidRequest.
+// A message that is not from the assistant, holds no ToolUse or holds two ToolUse blocks with one ID is an
+// *Error of kind InvalidRequest; no handler runs, and the error names the content positions, not the ID.
 func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error) {
 	var uses []ToolUse
-	for _, c := range assistant.Content {
+	ids := map[string]int{}
+	for j, c := range assistant.Content {
 		if u, ok := c.(ToolUse); ok {
+			if first, dup := ids[u.ID]; dup {
+				return Message{}, &Error{Kind: InvalidRequest, Err: invalidError(
+					fmt.Sprintf("content %d: a tool use repeats the ID of content %d", j, first))}
+			}
+			ids[u.ID] = j
 			uses = append(uses, u)
 		}
 	}

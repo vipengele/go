@@ -47,6 +47,10 @@ func TestValidate(t *testing.T) {
 		{"tool result for a use two messages back", Request{Messages: []Message{
 			user(Text{}), assistant(use("a")), user(res("a")), assistant(Text{}), user(res("a")),
 		}}, "answers no tool use"},
+		{"tool use in user message", Request{Messages: []Message{user(use("a"))}}, "outside an assistant message"},
+		{"duplicate tool use ids", Request{Messages: []Message{
+			user(Text{}), assistant(use("a"), Text{}, use("a")),
+		}}, "message 1 content 2: a tool use repeats"},
 		{"prompt leading run", Request{System: Prompt{{Cache: true}, {Cache: true}, {}}}, "no messages"},
 		{"prompt run broken", Request{
 			System:   Prompt{{Cache: true}, {}, {Cache: true}},
@@ -129,5 +133,24 @@ func TestValidateErrorCarriesNoContent(t *testing.T) {
 	err := Request{Messages: []Message{user(Text{Text: secret}), assistant(Text{Text: secret, Cache: true})}}.Validate()
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("Validate() = %v, want an error without content", err)
+	}
+}
+
+func TestValidateErrorCarriesNoToolUseID(t *testing.T) {
+	const id = "secret-id"
+	use := ToolUse{ID: id, Name: "t"}
+	for name, msgs := range map[string][]Message{
+		"unanswered result": {user(Text{}), assistant(use), user(ToolResult{ToolUseID: id}, ToolResult{ToolUseID: "z"})},
+		"answered twice":    {user(Text{}), assistant(use), user(ToolResult{ToolUseID: id}, ToolResult{ToolUseID: id})},
+		"nested content":    {user(Text{}), assistant(use), user(ToolResult{ToolUseID: id, Content: []Content{Reasoning{}}})},
+		"nested cacheable":  {user(Text{}), assistant(use), user(ToolResult{ToolUseID: id, Content: []Content{Text{Cache: true}}})},
+		"duplicate use":     {user(Text{}), assistant(use, use)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := Request{Messages: msgs}.Validate()
+			if err == nil || strings.Contains(err.Error(), id) {
+				t.Fatalf("Validate() = %v, want an error without the tool use ID", err)
+			}
+		})
 	}
 }
