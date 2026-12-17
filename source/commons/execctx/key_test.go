@@ -4,7 +4,12 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/clock/clocktest"
 )
 
 func TestGetReturnsNearestValue(t *testing.T) {
@@ -180,24 +185,72 @@ func checkAttrs(t *testing.T, attrs []slog.Attr, i int) {
 	}
 }
 
+// checkN reports an error unless attrs holds exactly one attribute keyed "n", with value 7.
+func checkN(t *testing.T, attrs []slog.Attr) {
+	t.Helper()
+	var nCount int
+	var n any
+	for _, a := range attrs {
+		if a.Key == "n" {
+			nCount++
+			n = a.Value.Any()
+		}
+	}
+	if nCount != 1 || n != int64(7) {
+		t.Errorf("Attrs n = %v (x%d), want 7 once", n, nCount)
+	}
+}
+
+// pausingClock is a clock whose Now, once armed, signals entered and then blocks until release
+// is closed, so a test holds a closer at its clock read while other goroutines run.
+type pausingClock struct {
+	clock.Clock
+	armed   atomic.Bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *pausingClock) Now() time.Time {
+	if c.armed.CompareAndSwap(true, false) {
+		close(c.entered)
+		<-c.release
+	}
+	return c.Clock.Now()
+}
+
 func TestConcurrentAttrsAndDoneOnSameNode(t *testing.T) {
 	t.Parallel()
 	k := NewKey[int]("n")
+	c := &pausingClock{
+		Clock:   clocktest.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
 	root, rootDone := Entry(t.Context())
 	defer rootDone()
-	ctx, done := Entry(root)
+	ctx, done := Entry(root, WithClock(c))
 	k.Set(ctx, 7)
+	c.armed.Store(true)
 
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		done()
+	}()
+	<-c.entered
+
+	// done is held at its clock read, before it takes the node's lock, while every reader runs.
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
 			for range 100 {
-				_ = Attrs(ctx)
+				checkN(t, Attrs(ctx))
 			}
 		})
-		wg.Go(done)
 	}
 	wg.Wait()
+	close(c.release)
+	<-finished
 
 	k.Set(ctx, 8)
 	if got, ok := k.Get(ctx); !ok || got != 7 {
@@ -206,15 +259,7 @@ func TestConcurrentAttrsAndDoneOnSameNode(t *testing.T) {
 	if !nodeFrom(ctx).isClosed() {
 		t.Error("node open after done")
 	}
-	var found bool
-	for _, a := range Attrs(ctx) {
-		if a.Key == "n" {
-			found = a.Value.Any() == int64(7)
-		}
-	}
-	if !found {
-		t.Error("Attrs lost the property set before done")
-	}
+	checkN(t, Attrs(ctx))
 }
 
 func TestConcurrentSetGetDoneAttrs(t *testing.T) {
