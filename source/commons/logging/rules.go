@@ -359,7 +359,7 @@ func validCard(m string) bool {
 		d := int(m[i] - '0')
 		if n%2 == 1 {
 			d *= 2
-			if d > 9 {
+			if d >= 10 {
 				d -= 9
 			}
 		}
@@ -404,22 +404,22 @@ func findCards(s string, start, end int) ([][2]int, int) {
 		if !validCard(s[a:b]) {
 			return
 		}
-		if n := len(out); n > 0 && a < out[n-1][1] {
+		if n := len(out); n > 0 && a < out[n-1][1] { // [lydite:exclude_from_mutation][windows are a group apart or overlap, so none starts where the last span ends]
 			out[n-1][1] = max(out[n-1][1], b)
 			return
 		}
 		out = append(out, [2]int{a, b})
 	}
-	for gs := start; gs < end; {
+	for gs := start; gs < end; { // [lydite:exclude_from_mutation][a group that starts at end is empty and holds no window]
 		ge := gs
 		for ge < end && isDigit(s[ge]) {
 			ge++
 		}
 		short := ge-gs <= 19
-		for n := 13; short && n < ge-gs; n++ {
+		for n := 13; short && n < ge-gs; n++ { // [lydite:exclude_from_mutation][the window of the whole group is added by the next loop, which reaches the same end]
 			add(gs, gs+n)
 		}
-		for b, n := gs, 0; b < end && n <= 19; b++ {
+		for b, n := gs, 0; b < end && n <= 19; b++ { // [lydite:exclude_from_mutation][the extra iteration reaches 20 digits, past the window bound]
 			if isSeparator(s[b]) {
 				continue
 			}
@@ -487,13 +487,13 @@ func widenLeft(s string, lo, e int) int {
 		gs--
 	}
 	short, best := e-gs <= 19, e
-	for p, n := e-1, 0; p >= lo && n < 19; p-- {
+	for p, n := e-1, 0; p >= lo && n < 19; p-- { // [lydite:exclude_from_mutation][validCard refuses the 20-digit window the extra iteration reaches]
 		if isSeparator(s[p]) {
 			continue
 		}
 		n++
 		groupStart := p == lo || isSeparator(s[p-1])
-		if n >= 13 && (groupStart || short && p >= gs) && validCard(s[p:e]) {
+		if n >= 13 && (groupStart || short && p >= gs) && validCard(s[p:e]) { // [lydite:exclude_from_mutation][a group start is a groupStart: the byte before it is a separator or lo]
 			best = p
 		}
 	}
@@ -512,13 +512,13 @@ func widenRight(s string, e, hi int) int {
 		ge++
 	}
 	short, best := ge-e <= 19, e
-	for p, n := e, 0; p < hi && n < 19; p++ {
+	for p, n := e, 0; p < hi && n < 19; p++ { // [lydite:exclude_from_mutation][validCard refuses the 20-digit window the extra iteration reaches]
 		if isSeparator(s[p]) {
 			continue
 		}
 		n++
 		groupEnd := p+1 == hi || isSeparator(s[p+1])
-		if n >= 13 && (groupEnd || short && p < ge) && validCard(s[e:p+1]) {
+		if n >= 13 && (groupEnd || short && p < ge) && validCard(s[e:p+1]) { // [lydite:exclude_from_mutation][s[ge] is a separator inside the run, which the loop skips]
 			best = p + 1
 		}
 	}

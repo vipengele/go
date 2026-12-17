@@ -411,7 +411,7 @@ func outsideStrings(s string, ms []valueMatch, at jsonString) []valueMatch {
 		for m.found && end < len(s) && isDigit(s[end]) {
 			end++
 		}
-		if wholeNumber(s, start, end) && (len(out) == 0 || start >= out[len(out)-1].end) {
+		if wholeNumber(s, start, end) {
 			m.start, m.end, m.repl = start, end, `"`+m.repl+`"`
 			out = append(out, m)
 		}
@@ -475,7 +475,7 @@ func overlaps(spans [][]int, start, end int) bool {
 // digits of a "\u" escape. at is the string state at the start of s; when it is escaped, s[0] is
 // the byte a backslash before s escapes, and when it has hex digits pending, s starts with them.
 func escapeEnd(s string, i int, at jsonString) (int, bool) {
-	if at.hex > 0 && i < int(at.hex) {
+	if i < int(at.hex) {
 		return min(int(at.hex), len(s)), true
 	}
 	if at.escaped {
@@ -498,7 +498,7 @@ func escapeEnd(s string, i int, at jsonString) (int, bool) {
 	for k > 0 && s[k-1] == '\\' {
 		k--
 	}
-	run := j - k
+	run := j - k // [lydite:exclude_from_mutation][j+k and j-k have the same parity, the only thing read of run]
 	if k == 0 && at.escaped {
 		// s[0] is the byte the backslash before s escapes.
 		run++
