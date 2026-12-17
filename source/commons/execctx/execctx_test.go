@@ -342,8 +342,10 @@ func TestExecuteClosesOnPanic(t *testing.T) {
 func TestEntryRemoteBuildsRootRemoteRequest(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	root, rootDone := Isolated(t.Context(), WithClock(clocktest.New(start)))
+	c := clocktest.New(start)
+	root, rootDone := Isolated(t.Context(), WithClock(c))
 	defer rootDone()
+	c.Advance(time.Minute)
 
 	ctx, done := EntryRemote(root, "caller-id.1_A")
 	n := nodeFrom(ctx)
@@ -360,8 +362,11 @@ func TestEntryRemoteBuildsRootRemoteRequest(t *testing.T) {
 	if !remote.started.IsZero() {
 		t.Errorf("Remote parent started = %v, want the zero time", remote.started)
 	}
-	if !n.started.Equal(start) {
-		t.Errorf("request node started = %v, want %v", n.started, start)
+	if !n.started.Equal(start.Add(time.Minute)) {
+		t.Errorf("request node started = %v, want %v", n.started, start.Add(time.Minute))
+	}
+	if !nodeFrom(root).started.Equal(start) {
+		t.Errorf("root started = %v, want %v", nodeFrom(root).started, start)
 	}
 	if n.remote {
 		t.Error("request node is marked remote")
