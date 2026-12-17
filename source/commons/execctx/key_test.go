@@ -110,6 +110,25 @@ func TestKeyOnContextWithoutNode(t *testing.T) {
 	}
 }
 
+func TestZeroKeyIsInert(t *testing.T) {
+	t.Parallel()
+	var zero Key[string]
+	other := NewKey[string]("other")
+	ctx, done := Entry(t.Context())
+	defer done()
+
+	zero.Set(ctx, "v")
+	other.Set(ctx, "o")
+	if got, ok := zero.Get(ctx); ok || got != "" {
+		t.Errorf("Get = %q, %v, want empty, false", got, ok)
+	}
+	for _, a := range Attrs(ctx) {
+		if a.Key == "" {
+			t.Errorf("Attrs carries an empty-named attribute: %v", a)
+		}
+	}
+}
+
 func TestSetAfterDoneIsDropped(t *testing.T) {
 	t.Parallel()
 	k := NewKey[string]("k")

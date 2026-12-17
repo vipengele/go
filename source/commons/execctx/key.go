@@ -29,19 +29,25 @@ func NewKey[T any](name string) Key[T] {
 }
 
 // Set writes v as the property's value on the node ctx holds, replacing a value Set wrote there
-// before. It does nothing when ctx holds no node or the node is closed.
+// before. It does nothing when ctx holds no node, the node is closed, or k was not made by NewKey.
 func (k Key[T]) Set(ctx context.Context, v T) {
+	if k.k.typ == nil {
+		return
+	}
 	if n := nodeFrom(ctx); n != nil {
 		n.store(k.k, v)
 	}
 }
 
 // Get returns the property's value on the nearest node, from the one ctx holds up to its root,
-// that holds it, and false when none does or ctx holds no node. The lookup reads each node as it
+// that holds it, and false when none does, ctx holds no node or k was not made by NewKey. The lookup reads each node as it
 // is at the call: a value an ancestor sets after ctx's node started is seen, and a value a
 // descendant sets never is.
 func (k Key[T]) Get(ctx context.Context) (T, bool) {
 	var zero T
+	if k.k.typ == nil {
+		return zero, false
+	}
 	n := nodeFrom(ctx)
 	if n == nil {
 		return zero, false
