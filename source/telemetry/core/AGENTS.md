@@ -1,0 +1,30 @@
+# telemetry/core
+
+Module `go.vipengele.org/telemetry/core`, directory `source/telemetry/core`. The package is named
+`telemetry`, not `core`: importers write `telemetry "go.vipengele.org/telemetry/core"` or rely on the
+package name. It wires OpenTelemetry (traces, metrics, logs) for a vipengele service.
+
+## Commands
+
+Run from `source/telemetry/core`: `go build ./...`, `go vet ./...`, `go test -race -shuffle=on ./...`,
+`golangci-lint run`.
+
+## Layout
+
+- `config.go` — `Config` (the `config:`/`doc:`-tagged section a service embeds), `DefaultConfig`,
+  `Validate`. `Config` holds no credential; collector headers go through `WithHeaders`.
+- `exporter.go` — `Option`s (`WithHeaders`, `WithWriter`) and the per-signal exporter builders for
+  `otlp_grpc`, `otlp_http`, `stdout` and `none`.
+- `telemetry.go` — `New`, `Telemetry` (the three providers), `Shutdown`, `SetGlobal`,
+  `WithErrorHandler`. A disabled `Config` yields a `Telemetry` with no SDK.
+- `span.go` — `Span` and `Go` run a function in a span and record its error; `NewContext` and
+  `FromContext` carry a `Telemetry` in a context.
+- `logbridge.go` — `NewLogHandler`, an `slog.Handler` that emits to the logger provider.
+
+## Gotchas
+
+- `.golangci.yml` enables `depguard` in strict mode and `gochecknoglobals`: a new import outside
+  the allow list, or a package-level variable, fails lint.
+- The OTLP log exporters (`otlploggrpc`, `otlploghttp`) are pre-1.0; every other OpenTelemetry
+  dependency is stable. Keep their versions aligned when bumping.
+- `Insecure` sends headers unencrypted; keep that warning on the field.

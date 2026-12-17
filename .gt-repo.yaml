@@ -48,6 +48,8 @@ dependabot:
   - ecosystem: gomod
     directory: /source/jsonschema
   - ecosystem: gomod
+    directory: /source/telemetry/core
+  - ecosystem: gomod
     directory: /source/examples/greet
 dependabot_auto_merge:
   enabled: true

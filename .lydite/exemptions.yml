@@ -46,6 +46,8 @@ exemptions:
       - source/postgres/go.sum
       - source/resilience/go.mod
       - source/resilience/go.sum
+      - source/telemetry/core/go.mod
+      - source/telemetry/core/go.sum
       - source/update/go.mod
       - source/update/go.sum
     versions: patch-and-minor

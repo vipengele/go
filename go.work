@@ -28,6 +28,8 @@ use ./source/jobs/core
 
 use ./source/jsonschema
 
+use ./source/telemetry/core
+
 use ./source/examples/greet
 
 replace go.vipengele.org/cli/state v0.1.1 => ./source/cli/state
