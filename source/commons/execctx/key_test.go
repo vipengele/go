@@ -226,6 +226,9 @@ func TestConcurrentAttrsAndDoneOnSameNode(t *testing.T) {
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}
+	var releaseOnce sync.Once
+	releaseClock := func() { releaseOnce.Do(func() { close(c.release) }) }
+	t.Cleanup(releaseClock)
 	root, rootDone := Entry(t.Context())
 	defer rootDone()
 	ctx, done := Entry(root, WithClock(c))
@@ -237,7 +240,11 @@ func TestConcurrentAttrsAndDoneOnSameNode(t *testing.T) {
 		defer close(finished)
 		done()
 	}()
-	<-c.entered
+	select {
+	case <-c.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("done never reached its clock read")
+	}
 
 	// done is held at its clock read, before it takes the node's lock, while every reader runs.
 	var wg sync.WaitGroup
@@ -248,9 +255,53 @@ func TestConcurrentAttrsAndDoneOnSameNode(t *testing.T) {
 			}
 		})
 	}
+	readersDone := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(readersDone)
+	}()
+	select {
+	case <-readersDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("readers did not finish while done was held")
+	}
+	releaseClock()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("done did not finish after release")
+	}
+
+	k.Set(ctx, 8)
+	if got, ok := k.Get(ctx); !ok || got != 7 {
+		t.Errorf("Get after done = %d, %v, want 7, true", got, ok)
+	}
+	if !nodeFrom(ctx).isClosed() {
+		t.Error("node open after done")
+	}
+	checkN(t, Attrs(ctx))
+}
+
+func TestConcurrentAttrsAndDoneRaceOnSameNode(t *testing.T) {
+	t.Parallel()
+	k := NewKey[int]("n")
+	root, rootDone := Entry(t.Context())
+	defer rootDone()
+	ctx, done := Entry(root)
+	k.Set(ctx, 7)
+
+	// Nothing gates the goroutines, so under -race Attrs reads the node while done's locked
+	// write closes it.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 1000 {
+				checkN(t, Attrs(ctx))
+			}
+		})
+	}
+	wg.Go(done)
 	wg.Wait()
-	close(c.release)
-	<-finished
 
 	k.Set(ctx, 8)
 	if got, ok := k.Get(ctx); !ok || got != 7 {
