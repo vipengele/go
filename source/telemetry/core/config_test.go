@@ -1,0 +1,157 @@
+package telemetry
+
+import (
+	"math"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func validEnabled() Config {
+	c := DefaultConfig()
+	c.Enabled = true
+	c.ServiceName = "svc"
+
+	return c
+}
+
+func TestDefaultConfigIsDisabledAndValid(t *testing.T) {
+	t.Parallel()
+
+	got := DefaultConfig()
+	want := Config{
+		Exporter:        ExporterOTLPGRPC,
+		SampleRatio:     1,
+		MetricsInterval: time.Minute,
+		Traces:          true,
+		Metrics:         true,
+		Logs:            true,
+	}
+	if got != want {
+		t.Errorf("DefaultConfig() = %+v, want %+v", got, want)
+	}
+
+	if err := got.Validate(); err != nil {
+		t.Errorf("DefaultConfig().Validate() = %v, want nil", err)
+	}
+}
+
+func TestConfigValidateAcceptsEveryExporterAndAnEmptyEndpoint(t *testing.T) {
+	t.Parallel()
+
+	for _, e := range []Exporter{ExporterOTLPGRPC, ExporterOTLPHTTP, ExporterStdout, ExporterNone} {
+		c := validEnabled()
+		c.Exporter = e
+		c.Endpoint = ""
+		if err := c.Validate(); err != nil {
+			t.Errorf("Validate() with exporter %q and empty endpoint = %v, want nil", e, err)
+		}
+	}
+}
+
+func TestConfigValidateNamesTheKey(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		mutate func(*Config)
+		key    string
+	}{
+		{"unknown exporter", func(c *Config) { c.Exporter = "jaeger" }, "exporter"},
+		{"empty exporter", func(c *Config) { c.Exporter = "" }, "exporter"},
+		{"negative sample ratio", func(c *Config) { c.SampleRatio = -0.1 }, "sample_ratio"},
+		{"sample ratio above one", func(c *Config) { c.SampleRatio = 1.5 }, "sample_ratio"},
+		{"NaN sample ratio", func(c *Config) { c.SampleRatio = math.NaN() }, "sample_ratio"},
+		{"empty service name", func(c *Config) { c.ServiceName = "" }, "service_name"},
+		{"zero metrics interval", func(c *Config) { c.MetricsInterval = 0 }, "metrics_interval"},
+		{"negative metrics interval", func(c *Config) { c.MetricsInterval = -time.Second }, "metrics_interval"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := validEnabled()
+			tt.mutate(&c)
+			err := c.Validate()
+			if err == nil || !strings.Contains(err.Error(), tt.key) {
+				t.Errorf("Validate() = %v, want an error naming %q", err, tt.key)
+			}
+		})
+	}
+}
+
+func TestConfigValidateChecksEnabledOnlyKeysOnlyWhenTheyApply(t *testing.T) {
+	t.Parallel()
+
+	disabled := DefaultConfig()
+	disabled.MetricsInterval = 0
+	if err := disabled.Validate(); err != nil {
+		t.Errorf("disabled Config with no service_name and zero metrics_interval: Validate() = %v, want nil", err)
+	}
+
+	noMetrics := validEnabled()
+	noMetrics.Metrics = false
+	noMetrics.MetricsInterval = 0
+	if err := noMetrics.Validate(); err != nil {
+		t.Errorf("Config with metrics off and zero metrics_interval: Validate() = %v, want nil", err)
+	}
+}
+
+func TestConfigKeys(t *testing.T) {
+	t.Parallel()
+
+	keys := map[string]string{
+		"Enabled":         "enabled",
+		"ServiceName":     "service_name",
+		"Exporter":        "exporter",
+		"Endpoint":        "endpoint",
+		"Insecure":        "insecure",
+		"SampleRatio":     "sample_ratio",
+		"MetricsInterval": "metrics_interval",
+		"Traces":          "traces",
+		"Metrics":         "metrics",
+		"Logs":            "logs",
+	}
+	typ := reflect.TypeFor[Config]()
+	if typ.NumField() != len(keys) {
+		t.Errorf("Config has %d fields, want %d", typ.NumField(), len(keys))
+	}
+
+	for field, key := range keys {
+		f, ok := typ.FieldByName(field)
+		if !ok {
+			t.Errorf("Config has no field %s", field)
+
+			continue
+		}
+
+		if got := f.Tag.Get("config"); got != key {
+			t.Errorf("Config.%s config key = %q, want %q", field, got, key)
+		}
+
+		if f.Tag.Get("doc") == "" {
+			t.Errorf("Config.%s has no doc tag", field)
+		}
+	}
+}
+
+// A credential in Config would be written to a configuration file and printed by any dump of the
+// configuration; collector credentials go through WithHeaders.
+func TestConfigHoldsNoCredential(t *testing.T) {
+	t.Parallel()
+
+	forbidden := []string{"header", "token", "password", "secret", "credential", "key", "auth"}
+	typ := reflect.TypeFor[Config]()
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		for _, name := range []string{f.Name, f.Tag.Get("config"), f.Tag.Get("doc")} {
+			lower := strings.ToLower(name)
+			for _, word := range forbidden {
+				if strings.Contains(lower, word) {
+					t.Errorf("Config.%s: %q contains %q, which names a credential", f.Name, name, word)
+				}
+			}
+		}
+	}
+}
