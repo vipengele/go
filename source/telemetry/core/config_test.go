@@ -155,3 +155,67 @@ func TestConfigHoldsNoCredential(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigValidateEndpoint(t *testing.T) {
+	t.Parallel()
+
+	const password = "s3cret-pass"
+
+	valid := []string{"localhost:4317", "collector.example.org:4318", "[::1]:4317", "10.0.0.1:4317", ""}
+	for _, e := range []Exporter{ExporterOTLPGRPC, ExporterOTLPHTTP} {
+		for _, ep := range valid {
+			c := validEnabled()
+			c.Exporter = e
+			c.Endpoint = ep
+			if err := c.Validate(); err != nil {
+				t.Errorf("Validate() with exporter %q and endpoint %q = %v, want nil", e, ep, err)
+			}
+		}
+
+		invalid := map[string]string{
+			"space":            "a b:1",
+			"credential URL":   "https://user:" + password + "@host:4318",
+			"scheme":           "http://host:4318",
+			"missing port":     "host",
+			"empty port":       "host:",
+			"non-numeric port": "host:abc",
+			"empty host":       ":4317",
+			"path":             "host:4318/v1",
+		}
+		for name, ep := range invalid {
+			c := validEnabled()
+			c.Exporter = e
+			c.Endpoint = ep
+			err := c.Validate()
+			if err == nil || !strings.Contains(err.Error(), "endpoint") {
+				t.Errorf("%s, exporter %q: Validate() = %v, want an error naming endpoint", name, e, err)
+
+				continue
+			}
+
+			if got := err.Error(); got != "telemetry: endpoint is not host:port" || strings.Contains(got, password) {
+				t.Errorf("%s, exporter %q: Validate() = %q, want the fixed message without the endpoint", name, e, got)
+			}
+		}
+	}
+}
+
+func TestConfigValidateIgnoresTheEndpointUnlessItIsUsed(t *testing.T) {
+	t.Parallel()
+
+	for _, e := range []Exporter{ExporterStdout, ExporterNone} {
+		c := validEnabled()
+		c.Exporter = e
+		c.Endpoint = "not a host:port"
+		if err := c.Validate(); err != nil {
+			t.Errorf("Validate() with exporter %q and a malformed endpoint = %v, want nil", e, err)
+		}
+	}
+
+	c := validEnabled()
+	c.Enabled = false
+	c.Endpoint = "not a host:port"
+	if err := c.Validate(); err != nil {
+		t.Errorf("disabled Config with a malformed endpoint: Validate() = %v, want nil", err)
+	}
+}

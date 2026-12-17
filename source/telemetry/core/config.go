@@ -3,7 +3,11 @@ package telemetry
 import (
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // Exporter names where all three signals are sent.
@@ -39,8 +43,9 @@ type Config struct {
 	// Exporter names where the signals are sent: otlp_grpc, otlp_http, stdout or none.
 	Exporter Exporter `config:"exporter" doc:"Where signals are sent: otlp_grpc, otlp_http, stdout or none."`
 
-	// Endpoint is the host and port of the OTLP collector. Empty leaves it to the OTEL_EXPORTER_OTLP_*
-	// variables, then the SDK's default.
+	// Endpoint is the host and port of the OTLP collector, without a scheme, path or credential. Empty
+	// leaves it to the OTEL_EXPORTER_OTLP_* variables, then the SDK's default. It is not used by the
+	// stdout and none exporters.
 	Endpoint string `config:"endpoint" doc:"host:port of the OTLP collector; empty uses OTEL_EXPORTER_OTLP_* or the SDK default."`
 
 	// Insecure sends OTLP without TLS. Headers given with WithHeaders then travel unencrypted, so set
@@ -79,7 +84,9 @@ func DefaultConfig() Config {
 
 // Validate reports an unknown exporter and a sample_ratio outside 0..1 whether or not the Config is
 // enabled, and, when it is, an empty service_name and a metrics_interval that is not positive while
-// metrics are on. Each error names the configuration key. An empty endpoint is valid.
+// metrics are on. When it is enabled with an otlp_grpc or otlp_http exporter, a non-empty endpoint
+// must be host:port: an endpoint that is not is reported without quoting it, since a pasted URL can
+// carry a credential. Each error names the configuration key. An empty endpoint is valid.
 func (c Config) Validate() error {
 	var errs []error
 
@@ -103,7 +110,29 @@ func (c Config) Validate() error {
 		if c.Metrics && c.MetricsInterval <= 0 {
 			errs = append(errs, fmt.Errorf("telemetry: metrics_interval %v is not positive", c.MetricsInterval))
 		}
+
+		if (c.Exporter == ExporterOTLPGRPC || c.Exporter == ExporterOTLPHTTP) &&
+			c.Endpoint != "" && !isHostPort(c.Endpoint) {
+			errs = append(errs, errors.New("telemetry: endpoint is not host:port"))
+		}
 	}
 
 	return errors.Join(errs...)
+}
+
+// isHostPort reports whether s is a host and a numeric port. It rejects the characters of a URL, a
+// credential or a query, and whitespace.
+func isHostPort(s string) bool {
+	if strings.ContainsAny(s, "/@?#") || strings.ContainsFunc(s, unicode.IsSpace) {
+		return false
+	}
+
+	host, port, err := net.SplitHostPort(s)
+	if err != nil || host == "" {
+		return false
+	}
+
+	_, err = strconv.ParseUint(port, 10, 16)
+
+	return err == nil
 }
