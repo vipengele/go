@@ -107,3 +107,18 @@ func TestCollectOutOfOrderStopsReading(t *testing.T) {
 		t.Errorf("yielded %d events, want the stream cancelled after 1", yielded)
 	}
 }
+
+func TestCollectStopsAtMessageStop(t *testing.T) {
+	seq := func(yield func(Event, error) bool) {
+		for _, ev := range textReply() {
+			if !yield(ev, nil) {
+				return
+			}
+		}
+		t.Error("iterator resumed after the message stop")
+	}
+	resp, err := Collect(seq)
+	if err != nil || resp.Stop == "" {
+		t.Fatalf("resp = %+v, err = %v", resp, err)
+	}
+}

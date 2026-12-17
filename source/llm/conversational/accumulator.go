@@ -6,6 +6,9 @@ import (
 	"strconv"
 )
 
+// maxResponseBytes bounds the bytes of text, reasoning, opaque and tool-input deltas one Accumulator takes.
+const maxResponseBytes = 64 << 20
+
 // protocolError is the *Error of a stream that breaks the event order or carries a malformed block. Its
 // text names the event and the index, never the content of a block.
 func protocolError(msg string) error {
@@ -17,8 +20,10 @@ func protocolError(msg string) error {
 // Add returns an *Error of kind Other for an event out of order: an event before MessageStart, a second
 // MessageStart, an event after MessageStop, a delta or stop for a block never started, a block started
 // twice, a delta that does not match its block, an unsupported block content, or tool input that is not
-// valid JSON. The text of such an error names the problem and the block index, never content. After an
-// error the Accumulator is unusable.
+// valid JSON. A MessageStop with no stop reason, or with the stop reason StopToolUse when no completed block
+// is a ToolUse, is also an error, and leaves the Accumulator not done. The deltas of a response may total
+// at most 64 MiB; the delta that passes that is an error. The text of such an error names the problem and
+// the block index, never content. After an error the Accumulator is unusable.
 //
 // The final usage is the MessageStop's when that event arrived, else the MessageStart's.
 type Accumulator struct {
@@ -29,6 +34,7 @@ type Accumulator struct {
 	content       []Content
 	open          map[int]*openBlock
 	seen          map[int]bool
+	total, limit  int // delta bytes taken so far; limit is maxResponseBytes when zero
 }
 
 // openBlock is a started block: its initial content and the bytes its deltas have added.
@@ -65,10 +71,38 @@ func (a *Accumulator) Add(ev Event) error {
 		if len(a.open) > 0 {
 			return protocolError("message stop with a block still open")
 		}
+		if ev.Stop == "" {
+			return protocolError("message stop with no stop reason")
+		}
+		if ev.Stop == StopToolUse && !a.hasToolUse() {
+			return protocolError("tool-use stop with no tool use")
+		}
 		a.done, a.stop, a.usage = true, ev.Stop, ev.Usage
 		return nil
 	}
 	return protocolError("unknown event")
+}
+
+func (a *Accumulator) hasToolUse() bool {
+	for _, c := range a.content {
+		if _, ok := c.(ToolUse); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// take counts n delta bytes against the size budget.
+func (a *Accumulator) take(index, n int) error {
+	limit := a.limit
+	if limit == 0 {
+		limit = maxResponseBytes
+	}
+	a.total += n
+	if a.total > limit {
+		return protocolError("response exceeds the size limit at block " + strconv.Itoa(index))
+	}
+	return nil
 }
 
 func (a *Accumulator) start(ev BlockStart) error {
@@ -96,21 +130,33 @@ func (a *Accumulator) delta(ev BlockDelta) error {
 	switch d := ev.Delta.(type) {
 	case TextDelta:
 		if _, ok := b.content.(Text); ok {
+			if err := a.take(ev.Index, len(d.Text)); err != nil {
+				return err
+			}
 			b.text = append(b.text, d.Text...)
 			return nil
 		}
 	case ToolInputDelta:
 		if _, ok := b.content.(ToolUse); ok {
+			if err := a.take(ev.Index, len(d.PartialJSON)); err != nil {
+				return err
+			}
 			b.input = append(b.input, d.PartialJSON...)
 			return nil
 		}
 	case ReasoningDelta:
 		if _, ok := b.content.(Reasoning); ok {
+			if err := a.take(ev.Index, len(d.Text)); err != nil {
+				return err
+			}
 			b.text = append(b.text, d.Text...)
 			return nil
 		}
 	case OpaqueDelta:
 		if _, ok := b.content.(Reasoning); ok {
+			if err := a.take(ev.Index, len(d.Data)); err != nil {
+				return err
+			}
 			b.opaque = append(b.opaque, d.Data...)
 			return nil
 		}

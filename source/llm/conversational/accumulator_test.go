@@ -129,3 +129,32 @@ func TestAccumulatorOutOfOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestAccumulatorMessageStopChecks(t *testing.T) {
+	for name, stop := range map[string]MessageStop{
+		"no stop reason":        {},
+		"tool-use with no tool": {Stop: StopToolUse},
+	} {
+		a, err := fold(t, MessageStart{Role: RoleAssistant}, stop)
+		if err == nil || a.done {
+			t.Errorf("%s: err = %v, done = %v", name, err, a.done)
+		}
+	}
+}
+
+func TestAccumulatorSizeLimit(t *testing.T) {
+	a := Accumulator{limit: 4}
+	for _, ev := range []Event{
+		MessageStart{Role: RoleAssistant},
+		BlockStart{0, Text{}},
+		BlockDelta{0, TextDelta{"abcd"}},
+	} {
+		if err := a.Add(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := a.Add(BlockDelta{0, TextDelta{"e"}})
+	if err == nil || !strings.Contains(err.Error(), "size limit at block 0") || strings.Contains(err.Error(), "abcd") {
+		t.Fatalf("err = %v", err)
+	}
+}

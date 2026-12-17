@@ -26,6 +26,9 @@ func Complete(ctx context.Context, m Model, req Request) (*Response, error) {
 
 // Collect folds a stream into a Response with an Accumulator and stops reading at the first error.
 //
+// Collect stops pulling the stream at the MessageStop, so an adapter that waits for the transport to close
+// after it cannot hold back a complete response.
+//
 // When the stream fails after its MessageStart, or ends before its MessageStop, Collect returns the
 // Response assembled from the completed blocks together with the error, and a block still open is left out.
 // When the stream fails before any event, the Response is nil. A stream that ends with no MessageStop is an
@@ -39,6 +42,9 @@ func Collect(seq iter.Seq2[Event, error]) (*Response, error) {
 			break
 		}
 		if err = acc.Add(ev); err != nil {
+			break
+		}
+		if acc.done {
 			break
 		}
 	}
