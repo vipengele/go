@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -483,5 +484,181 @@ func TestOTLPHTTPRefusesRedirects(t *testing.T) {
 				t.Errorf("redirect target received %d requests, want 0", got)
 			}
 		})
+	}
+}
+
+// TestOTLPExportersSendTheHeaders sets an environment variable, so it does not run in parallel.
+// Headers given with WithHeaders replace those of OTEL_EXPORTER_OTLP_HEADERS, and without them the
+// variable's headers are sent.
+func TestOTLPExportersSendTheHeaders(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "x-env=from-env")
+
+	tests := []struct {
+		name    string
+		opts    []Option
+		want    string
+		wantVal string
+		absent  string
+	}{
+		{"with headers", []Option{WithHeaders(map[string]string{"X-Option": "from-option"})}, "x-option", "from-option", "x-env"},
+		{"without headers", nil, "x-env", "from-env", "x-option"},
+	}
+
+	for _, kind := range []Exporter{ExporterOTLPGRPC, ExporterOTLPHTTP} {
+		for name, cfg := range signalConfigs(kind) {
+			for _, tt := range tests {
+				t.Run(string(kind)+"/"+name+"/"+tt.name, func(t *testing.T) {
+					got := firstRequestHeaders(t, cfg, tt.opts)
+
+					if v := got.Get(tt.want); v != tt.wantVal {
+						t.Errorf("header %s = %q, want %q", tt.want, v, tt.wantVal)
+					}
+
+					if v := got.Get(tt.absent); v != "" {
+						t.Errorf("header %s = %q, want none", tt.absent, v)
+					}
+				})
+			}
+		}
+	}
+}
+
+// firstRequestHeaders exports one batch with cfg and opts to a plaintext collector that speaks
+// HTTP/1.1 and HTTP/2, and returns the headers of the first request it receives.
+func firstRequestHeaders(t *testing.T, cfg Config, opts []Option) http.Header {
+	t.Helper()
+
+	first := make(chan http.Header, 1)
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case first <- r.Header.Clone():
+		default:
+		}
+	}))
+	srv.Config.Protocols = new(http.Protocols)
+	srv.Config.Protocols.SetHTTP1(true)
+	srv.Config.Protocols.SetUnencryptedHTTP2(true)
+	srv.Start()
+	defer srv.Close()
+
+	cfg.Endpoint = srv.Listener.Addr().String()
+	cfg.Insecure = true
+
+	e, err := buildExporters(t.Context(), cfg, newOptions(opts), defaultConstructors())
+	if err != nil {
+		t.Fatalf("buildExporters() = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		_ = exportOnce(ctx, e)
+	}()
+
+	var got http.Header
+
+	select {
+	case got = <-first:
+	case <-time.After(10 * time.Second):
+		t.Error("no request reached the collector")
+	}
+
+	cancel()
+	<-done
+
+	if err := e.shutdown(context.Background()); err != nil {
+		t.Logf("shutdown() = %v", err)
+	}
+
+	return got
+}
+
+func TestBuildExportersLocksTheWriterOfStdoutOnly(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range []Exporter{ExporterStdout, ExporterOTLPGRPC, ExporterOTLPHTTP} {
+		var buf bytes.Buffer
+
+		var got []io.Writer
+
+		record := func(o options) { got = append(got, o.writer) }
+		c := constructors{
+			span: func(_ context.Context, _ Config, o options) (sdktrace.SpanExporter, error) {
+				record(o)
+
+				return nil, nil
+			},
+			metric: func(_ context.Context, _ Config, o options) (sdkmetric.Exporter, error) {
+				record(o)
+
+				return nil, nil
+			},
+			log: func(_ context.Context, _ Config, o options) (sdklog.Exporter, error) {
+				record(o)
+
+				return nil, nil
+			},
+		}
+
+		cfg := validEnabled()
+		cfg.Exporter = kind
+
+		if _, err := buildExporters(t.Context(), cfg, newOptions([]Option{WithWriter(&buf)}), c); err != nil {
+			t.Fatalf("buildExporters(%s) = %v", kind, err)
+		}
+
+		if len(got) != 3 {
+			t.Fatalf("buildExporters(%s) called %d constructors, want 3", kind, len(got))
+		}
+
+		for _, w := range got {
+			sw, locked := w.(*syncWriter)
+			if locked != (kind == ExporterStdout) {
+				t.Errorf("%s writer = %T, want a *syncWriter only for stdout", kind, w)
+			}
+
+			if locked && (sw.w != &buf || sw != got[0]) {
+				t.Errorf("%s writers do not share one lock over the WithWriter writer", kind)
+			}
+
+			if !locked && w != &buf {
+				t.Errorf("%s writer = %v, want the WithWriter writer", kind, w)
+			}
+		}
+	}
+}
+
+func TestHTTPClientTimesOutAfterTenSeconds(t *testing.T) {
+	t.Parallel()
+
+	if got := newHTTPClient().Timeout; got != 10*time.Second {
+		t.Errorf("Timeout = %v, want 10s", got)
+	}
+}
+
+func TestEndpointURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		endpoint string
+		insecure bool
+		want     string
+		wantErr  bool
+	}{
+		{"collector:4318", false, "https://collector:4318/v1/traces", false},
+		{"collector:4318", true, "http://collector:4318/v1/traces", false},
+		{"%zz", true, "", true},
+		{"user@collector:4318", false, "", true},
+	}
+	for _, tt := range tests {
+		got, err := endpointURL(Config{Endpoint: tt.endpoint, Insecure: tt.insecure}, "/v1/traces")
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("endpointURL(%q, insecure %v) = %q, %v; want %q, error %v",
+				tt.endpoint, tt.insecure, got, err, tt.want, tt.wantErr)
+		}
 	}
 }

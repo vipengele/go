@@ -175,7 +175,7 @@ func value(v slog.Value) attribute.Value {
 	case slog.KindBool:
 		return attribute.BoolValue(v.Bool())
 	case slog.KindDuration:
-		return attribute.Int64Value(int64(v.Duration() / time.Nanosecond))
+		return attribute.Int64Value(v.Duration().Nanoseconds())
 	case slog.KindFloat64:
 		return attribute.Float64Value(v.Float64())
 	case slog.KindInt64:

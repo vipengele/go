@@ -92,6 +92,18 @@ func TestConfigValidateAcceptsTheMinimumMetricsInterval(t *testing.T) {
 	}
 }
 
+func TestConfigValidateAcceptsTheBoundsOfTheSampleRatio(t *testing.T) {
+	t.Parallel()
+
+	for _, r := range []float64{0, 1} {
+		c := validEnabled()
+		c.SampleRatio = r
+		if err := c.Validate(); err != nil {
+			t.Errorf("sample_ratio %v: Validate() = %v, want nil", r, err)
+		}
+	}
+}
+
 func TestConfigValidateChecksEnabledOnlyKeysOnlyWhenTheyApply(t *testing.T) {
 	t.Parallel()
 

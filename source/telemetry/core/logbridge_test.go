@@ -227,3 +227,37 @@ func TestLogHandlerDisabled(t *testing.T) {
 		slog.New(h).With("a", 1).WithGroup("g").Error("msg", "k", "v")
 	}
 }
+
+func TestLogHandlerExportsTimeAndLevel(t *testing.T) {
+	t.Parallel()
+
+	when := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
+
+	tests := []struct {
+		level slog.Level
+		want  log.Severity
+	}{
+		{slog.LevelDebug - 1, log.SeverityTrace},
+		{slog.LevelDebug, log.SeverityDebug},
+		{slog.LevelInfo - 1, log.SeverityDebug},
+		{slog.LevelInfo, log.SeverityInfo},
+		{slog.LevelWarn - 1, log.SeverityInfo},
+		{slog.LevelWarn, log.SeverityWarn},
+		{slog.LevelError - 1, log.SeverityWarn},
+		{slog.LevelError, log.SeverityError},
+		{slog.LevelError + 4, log.SeverityError},
+	}
+	for _, tt := range tests {
+		tel, exp := recordingLogs(t)
+
+		if err := NewLogHandler(tel).Handle(context.Background(), slog.NewRecord(when, tt.level, "m", 0)); err != nil {
+			t.Fatalf("Handle() = %v", err)
+		}
+
+		r := exp.records[0]
+		if r.Severity() != tt.want || r.SeverityText() != tt.level.String() || !r.Timestamp().Equal(when) {
+			t.Errorf("level %v: severity %v %q, timestamp %v; want %v %q, %v",
+				tt.level, r.Severity(), r.SeverityText(), r.Timestamp(), tt.want, tt.level.String(), when)
+		}
+	}
+}

@@ -416,7 +416,7 @@ func newRedactor(headers map[string]string) *strings.Replacer {
 
 	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 
-	oldnew := make([]string, 0, 2*len(values))
+	oldnew := []string{}
 	for _, v := range values {
 		oldnew = append(oldnew, v, "[REDACTED]")
 	}

@@ -664,3 +664,17 @@ func TestNewRedactorWithoutHeaders(t *testing.T) {
 		t.Error("newRedactor(no values) is not nil, want nil")
 	}
 }
+
+// TestNewRedactorRedactsALongerValueWhole sets an environment variable, so it does not run in
+// parallel. The variable fixes the order the values are read in, shorter first.
+func TestNewRedactorRedactsALongerValueWhole(t *testing.T) {
+	for _, name := range headerVariables() {
+		t.Setenv(name, "")
+	}
+
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "a=tok,b=tok-long")
+
+	if got := newRedactor(nil).Replace("tok-long tok"); got != "[REDACTED] [REDACTED]" {
+		t.Errorf("Replace() = %q, want both values redacted whole", got)
+	}
+}
