@@ -30,6 +30,13 @@ func TestNewToolSchema(t *testing.T) {
 	if err := json.Unmarshal(spec.Schema(), &schema); err != nil {
 		t.Fatal(err)
 	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(spec.Schema(), &top); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := top["$ref"]; ok {
+		t.Fatalf("Schema() keeps a top-level $ref: %s", spec.Schema())
+	}
 	if schema.Type != "object" || schema.Properties["city"] == nil || schema.Properties["days"] == nil {
 		t.Fatalf("Schema() = %s", spec.Schema())
 	}
@@ -64,7 +71,7 @@ func TestNewToolRejects(t *testing.T) {
 			t.Errorf("NewTool(%q) accepted", name)
 		}
 	}
-	for _, name := range []string{"a", "A-z_0", strings.Repeat("a", 64)} {
+	for _, name := range []string{"a", "A-z_0", "Z", "9", "z", "a", "A", "0", strings.Repeat("a", 64)} {
 		if _, err := NewTool(name, "", ok); err != nil {
 			t.Errorf("NewTool(%q) = %v", name, err)
 		}

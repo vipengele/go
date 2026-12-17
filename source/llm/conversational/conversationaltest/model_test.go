@@ -12,10 +12,11 @@ import (
 type recorder struct {
 	testing.TB
 	errors   int
+	helpers  int
 	cleanups []func()
 }
 
-func (r *recorder) Helper()               {}
+func (r *recorder) Helper()               { r.helpers++ }
 func (r *recorder) Errorf(string, ...any) { r.errors++ }
 func (r *recorder) Cleanup(f func())      { r.cleanups = append(r.cleanups, f) }
 func (r *recorder) finish() {
@@ -105,13 +106,26 @@ func TestEarlyExit(t *testing.T) {
 func TestCallsBeyondTheScriptsFail(t *testing.T) {
 	r := &recorder{TB: t}
 	m := New(r)
-	for _, err := range m.Stream(context.Background(), userRequest()) {
-		if err == nil {
-			t.Error("want an error")
+	for range 2 {
+		var got error
+		for _, err := range m.Stream(context.Background(), userRequest()) {
+			got = err
+		}
+		var ce *conversational.Error
+		if !errors.As(got, &ce) || ce.Kind != conversational.Other {
+			t.Errorf("error = %v, want an Error of kind Other", got)
 		}
 	}
-	if r.errors != 1 {
-		t.Errorf("failures = %d, want 1", r.errors)
+	if r.errors != 2 {
+		t.Errorf("failures = %d, want 2", r.errors)
+	}
+}
+
+func TestNewMarksItselfAHelper(t *testing.T) {
+	r := &recorder{TB: t}
+	New(r)
+	if r.helpers == 0 {
+		t.Error("New did not call Helper")
 	}
 }
 

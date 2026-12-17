@@ -1,9 +1,6 @@
 package conversational
 
-import (
-	"fmt"
-	"slices"
-)
+import "fmt"
 
 // ToolSet is the tools a Request offers, cacheable ones first. The zero value is the empty set. A ToolSet is
 // immutable and safe for concurrent use.
@@ -25,17 +22,14 @@ func NewToolSet(tools ...Tool) (ToolSet, error) {
 		}
 		seen[t.spec.Name] = true
 	}
-	sorted := slices.Clone(tools)
-	slices.SortStableFunc(sorted, func(a, b Tool) int {
-		switch {
-		case a.spec.Uncached == b.spec.Uncached:
-			return 0
-		case b.spec.Uncached:
-			return -1
-		default:
-			return 1
+	sorted := make([]Tool, 0, len(tools))
+	for _, uncached := range []bool{false, true} {
+		for _, t := range tools {
+			if t.spec.Uncached == uncached {
+				sorted = append(sorted, t)
+			}
 		}
-	})
+	}
 	index := make(map[string]int, len(sorted))
 	for i, t := range sorted {
 		index[t.spec.Name] = i
