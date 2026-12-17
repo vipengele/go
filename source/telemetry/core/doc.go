@@ -1,0 +1,7 @@
+// Package telemetry wires OpenTelemetry for a vipengele service.
+//
+// A Config is a plain value naming the service and the exporter. New builds a Telemetry from it:
+// the tracer, meter and logger providers, each over the configured exporter. Shutdown flushes
+// every provider before the process exits. A span helper runs a function inside a span and records
+// its error, and a slog handler bridges log records to the logger provider.
+package telemetry
