@@ -303,9 +303,9 @@ func TestExportErrorsGoToTheSink(t *testing.T) {
 	sink := &exportErrors{handler: func(err error) { got = append(got, err) }}
 
 	results := []error{
-		spanExporter{failingSpanExporter{}, sink}.ExportSpans(t.Context(), nil),
-		metricExporter{failingMetricExporter{}, sink}.Export(t.Context(), &metricdata.ResourceMetrics{}),
-		logExporter{failingLogExporter{}, sink}.Export(t.Context(), nil),
+		spanExporter{failingSpanExporter{}, sink, 0}.ExportSpans(t.Context(), nil),
+		metricExporter{failingMetricExporter{}, sink, 0}.Export(t.Context(), &metricdata.ResourceMetrics{}),
+		logExporter{failingLogExporter{}, sink, 0}.Export(t.Context(), nil),
 	}
 	for i, err := range results {
 		if err != nil {

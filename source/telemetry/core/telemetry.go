@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/log"
@@ -42,6 +43,10 @@ type Telemetry struct {
 
 	// shutdowns runs in order: traces, then metrics, then logs.
 	shutdowns []shutdownStep
+
+	// httpClients holds the transports of the OTLP/HTTP exporters, whose idle connections the
+	// shutdown closes after its steps; nil for every other exporter.
+	httpClients *httpClients
 
 	// shutdownOnce starts the shutdown, which sets shutdownErr and then closes shutdownDone.
 	shutdownOnce sync.Once
@@ -110,6 +115,14 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Telemetry, error) {
 	t.enabled = true
 	t.errorHandler = o.errorHandler
 	t.exportErrors = sink
+	t.httpClients = e.httpClients
+
+	// The SDK bounds an OTLP/HTTP export only per request when it is given a client, so the wrappers
+	// bound the whole export, retries and their backoff included.
+	var timeout time.Duration
+	if cfg.Exporter == ExporterOTLPHTTP {
+		timeout = otlpHTTPTimeout
+	}
 
 	if cfg.Traces {
 		tpOpts := []sdktrace.TracerProviderOption{
@@ -117,7 +130,7 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Telemetry, error) {
 			sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRatio))),
 		}
 		if e.span != nil {
-			tpOpts = append(tpOpts, sdktrace.WithBatcher(spanExporter{e.span, sink}))
+			tpOpts = append(tpOpts, sdktrace.WithBatcher(spanExporter{e.span, sink, timeout}))
 		}
 
 		tp := sdktrace.NewTracerProvider(tpOpts...)
@@ -129,7 +142,7 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Telemetry, error) {
 		mpOpts := []sdkmetric.Option{sdkmetric.WithResource(res)}
 		if e.metric != nil {
 			mpOpts = append(mpOpts, sdkmetric.WithReader(sdkmetric.NewPeriodicReader(
-				metricExporter{e.metric, sink}, sdkmetric.WithInterval(cfg.MetricsInterval))))
+				metricExporter{e.metric, sink, timeout}, sdkmetric.WithInterval(cfg.MetricsInterval))))
 		}
 
 		mp := sdkmetric.NewMeterProvider(mpOpts...)
@@ -140,7 +153,7 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Telemetry, error) {
 	if cfg.Logs {
 		lpOpts := []sdklog.LoggerProviderOption{sdklog.WithResource(res)}
 		if e.log != nil {
-			lpOpts = append(lpOpts, sdklog.WithProcessor(sdklog.NewBatchProcessor(logExporter{e.log, sink})))
+			lpOpts = append(lpOpts, sdklog.WithProcessor(sdklog.NewBatchProcessor(logExporter{e.log, sink, timeout})))
 		}
 
 		lp := sdklog.NewLoggerProvider(lpOpts...)
@@ -243,6 +256,8 @@ func (t *Telemetry) shutdown(ctx context.Context) error {
 		}
 	}
 
+	t.httpClients.closeIdleConnections()
+
 	if t.exportErrors != nil {
 		errs = append(errs, t.exportErrors.collected())
 	}
@@ -272,9 +287,15 @@ type spanExporter struct {
 	sdktrace.SpanExporter
 
 	sink *exportErrors
+
+	// timeout bounds each export when non-zero.
+	timeout time.Duration
 }
 
 func (e spanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	ctx, cancel := withTimeout(ctx, e.timeout)
+	defer cancel()
+
 	if err := e.SpanExporter.ExportSpans(ctx, spans); err != nil {
 		e.sink.report("traces", err)
 	}
@@ -288,9 +309,15 @@ type metricExporter struct {
 	sdkmetric.Exporter
 
 	sink *exportErrors
+
+	// timeout bounds each export when non-zero.
+	timeout time.Duration
 }
 
 func (e metricExporter) Export(ctx context.Context, rm *metricdata.ResourceMetrics) error {
+	ctx, cancel := withTimeout(ctx, e.timeout)
+	defer cancel()
+
 	if err := e.Exporter.Export(ctx, rm); err != nil {
 		e.sink.report("metrics", err)
 	}
@@ -304,14 +331,29 @@ type logExporter struct {
 	sdklog.Exporter
 
 	sink *exportErrors
+
+	// timeout bounds each export when non-zero.
+	timeout time.Duration
 }
 
 func (e logExporter) Export(ctx context.Context, records []sdklog.Record) error {
+	ctx, cancel := withTimeout(ctx, e.timeout)
+	defer cancel()
+
 	if err := e.Exporter.Export(ctx, records); err != nil {
 		e.sink.report("logs", err)
 	}
 
 	return nil
+}
+
+// withTimeout returns ctx bounded by timeout, or ctx unchanged when timeout is zero.
+func withTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout == 0 {
+		return ctx, func() {}
+	}
+
+	return context.WithTimeout(ctx, timeout)
 }
 
 // exportErrors is where the exporter wrappers send export errors. Each goes, redacted, to handler, and

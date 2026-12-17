@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
@@ -110,7 +111,7 @@ func TestBuildExportersNoneBuildsNothing(t *testing.T) {
 		t.Fatalf("buildExporters() = %v, want nil", err)
 	}
 
-	if e != (exporters{}) {
+	if e.span != nil || e.metric != nil || e.log != nil || e.httpClients != nil {
 		t.Errorf("buildExporters(none) = %+v, want no exporter", e)
 	}
 }
@@ -428,6 +429,25 @@ func TestInsecureGRPCSendsPlaintextWhateverTheCertificateVariableSays(t *testing
 	}
 }
 
+func TestInsecureHTTPSendsPlaintextWhateverTheCertificateVariableSays(t *testing.T) {
+	// t.Setenv rules out t.Parallel.
+	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", writeSelfSignedCertificate(t))
+
+	for name, cfg := range signalConfigs(ExporterOTLPHTTP) {
+		t.Run(name, func(t *testing.T) {
+			b := firstByteAtEndpoint(t, func(addr string) Config {
+				cfg.Endpoint = addr
+				cfg.Insecure = true
+
+				return cfg
+			})
+			if b != 'P' {
+				t.Errorf("first byte at the endpoint = %q, want a plaintext POST (P)", b)
+			}
+		})
+	}
+}
+
 // firstByteAtEndpoint listens on a local port, builds the exporters of the Config config returns for
 // its address, exports once and returns the first byte the exporter sends. 0x16 opens a TLS handshake
 // record; plaintext HTTP or HTTP/2 opens with a method or "PRI".
@@ -722,9 +742,506 @@ func TestBuildExportersLocksTheWriterOfStdoutOnly(t *testing.T) {
 func TestHTTPClientTimesOutAfterTenSeconds(t *testing.T) {
 	t.Parallel()
 
-	if got := newHTTPClient().Timeout; got != 10*time.Second {
+	c, err := (&httpClients{}).client(Config{Insecure: true}, "TRACES")
+	if err != nil {
+		t.Fatalf("client() = %v", err)
+	}
+
+	if got := c.Timeout; got != 10*time.Second {
 		t.Errorf("Timeout = %v, want 10s", got)
 	}
+}
+
+func TestHTTPClientsShareATransportPerTLSConfiguration(t *testing.T) {
+	// t.Setenv rules out t.Parallel.
+	ca := newTestCA(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", ca.writePEM(t))
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE", newTestCA(t).writePEM(t))
+
+	var h httpClients
+
+	transport := func(signal string) http.RoundTripper {
+		c, err := h.client(Config{}, signal)
+		if err != nil {
+			t.Fatalf("client(%s) = %v", signal, err)
+		}
+
+		return c.Transport
+	}
+
+	traces, metrics, logs := transport("TRACES"), transport("METRICS"), transport("LOGS")
+	if traces != metrics {
+		t.Error("traces and metrics, which share their certificate variables, have distinct transports")
+	}
+
+	if logs == traces {
+		t.Error("logs, whose certificate variable differs, shares the transport of traces")
+	}
+
+	if len(h.transports) != 2 {
+		t.Errorf("built %d transports, want 2", len(h.transports))
+	}
+}
+
+func TestTLSFilesFromEnvironment(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want tlsFiles
+	}{
+		{"none", nil, tlsFiles{}},
+		{"general", map[string]string{
+			"OTEL_EXPORTER_OTLP_CERTIFICATE":        "ca",
+			"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE": "cert",
+			"OTEL_EXPORTER_OTLP_CLIENT_KEY":         "key",
+		}, tlsFiles{"ca", "cert", "key"}},
+		{"per-signal wins", map[string]string{
+			"OTEL_EXPORTER_OTLP_CERTIFICATE":               "ca",
+			"OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE":        "tca",
+			"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE":        "cert",
+			"OTEL_EXPORTER_OTLP_CLIENT_KEY":                "key",
+			"OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE": "tcert",
+			"OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY":         "tkey",
+		}, tlsFiles{"tca", "tcert", "tkey"}},
+		{"half a per-signal pair keeps the general pair", map[string]string{
+			"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE":        "cert",
+			"OTEL_EXPORTER_OTLP_CLIENT_KEY":                "key",
+			"OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE": "tcert",
+		}, tlsFiles{"", "cert", "key"}},
+		{"half a pair is no client certificate", map[string]string{
+			"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE": "cert",
+		}, tlsFiles{}},
+		{"another signal's variables do not apply", map[string]string{
+			"OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE": "lca",
+		}, tlsFiles{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// t.Setenv rules out t.Parallel; every variable is set so the host's environment does not leak in.
+			for _, sig := range []string{"", "TRACES_", "LOGS_"} {
+				for _, v := range []string{"CERTIFICATE", "CLIENT_CERTIFICATE", "CLIENT_KEY"} {
+					name := "OTEL_EXPORTER_OTLP_" + sig + v
+					t.Setenv(name, tt.env[name])
+				}
+			}
+
+			if got := tlsFilesFromEnvironment("TRACES"); got != tt.want {
+				t.Errorf("tlsFilesFromEnvironment(TRACES) = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOTLPHTTPFailsOnAnUnusableCertificateFile(t *testing.T) {
+	// t.Setenv rules out t.Parallel.
+	garbage := filepath.Join(t.TempDir(), "garbage.pem")
+	if err := os.WriteFile(garbage, []byte("secret-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+
+	tests := []struct {
+		name string
+		env  map[string]string
+	}{
+		{"unreadable CA", map[string]string{"OTEL_EXPORTER_OTLP_CERTIFICATE": missing}},
+		{"CA without PEM", map[string]string{"OTEL_EXPORTER_OTLP_CERTIFICATE": garbage}},
+		{"unreadable client certificate", map[string]string{
+			"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE": missing, "OTEL_EXPORTER_OTLP_CLIENT_KEY": garbage,
+		}},
+		{"unreadable client key", map[string]string{
+			"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE": garbage, "OTEL_EXPORTER_OTLP_CLIENT_KEY": missing,
+		}},
+		{"client pair without PEM", map[string]string{
+			"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE": garbage, "OTEL_EXPORTER_OTLP_CLIENT_KEY": garbage,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+
+			cfg := validEnabled()
+			cfg.Exporter = ExporterOTLPHTTP
+			cfg.Endpoint = "127.0.0.1:1"
+
+			_, err := New(t.Context(), cfg)
+			if err == nil {
+				t.Fatal("New() = nil, want an error")
+			}
+
+			if strings.Contains(err.Error(), "secret-content") {
+				t.Errorf("New() = %v, which echoes the file's content", err)
+			}
+		})
+	}
+}
+
+// roundTripperFunc is an http.RoundTripper that is not an *http.Transport.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// replaceDefaultTransport sets http.DefaultTransport to rt until t ends.
+func replaceDefaultTransport(t *testing.T, rt http.RoundTripper) {
+	t.Helper()
+
+	old := http.DefaultTransport
+	http.DefaultTransport = rt
+
+	t.Cleanup(func() { http.DefaultTransport = old })
+}
+
+func TestOTLPHTTPBuildsWhateverTransportTheHostInstalled(t *testing.T) {
+	// Replacing http.DefaultTransport rules out t.Parallel.
+	old := http.DefaultTransport
+	replaceDefaultTransport(t, roundTripperFunc(old.RoundTrip))
+
+	cfg := validEnabled()
+	cfg.Exporter = ExporterOTLPHTTP
+	cfg.Endpoint = "127.0.0.1:1"
+	cfg.Insecure = true
+
+	tel, err := New(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("New() = %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	_ = tel.Shutdown(ctx)
+}
+
+func TestOTLPHTTPVerifiesTheCollectorWhateverTheHostTransportSkips(t *testing.T) {
+	// Replacing http.DefaultTransport rules out t.Parallel.
+	replaceDefaultTransport(t, &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // the host setting under test
+	})
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+
+	for name, cfg := range signalConfigs(ExporterOTLPHTTP) {
+		t.Run(name, func(t *testing.T) {
+			err := exportTo(t, cfg, srv)
+			if !errors.As(err, new(*tls.CertificateVerificationError)) {
+				t.Errorf("export to a self-signed collector = %v, want a certificate verification error", err)
+			}
+		})
+	}
+}
+
+func TestOTLPHTTPTrustsTheCertificateVariableCA(t *testing.T) {
+	// t.Setenv rules out t.Parallel.
+	ca := newTestCA(t)
+	srv := ca.newTLSServer(t, nil)
+
+	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", ca.writePEM(t))
+
+	for name, cfg := range signalConfigs(ExporterOTLPHTTP) {
+		t.Run(name, func(t *testing.T) {
+			if err := exportTo(t, cfg, srv); err != nil {
+				t.Errorf("export to a collector the configured CA signed = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestOTLPHTTPTrustsOnlyTheCertificateVariableCA(t *testing.T) {
+	// t.Setenv rules out t.Parallel.
+	srv := newTestCA(t).newTLSServer(t, nil)
+
+	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", newTestCA(t).writePEM(t))
+
+	for name, cfg := range signalConfigs(ExporterOTLPHTTP) {
+		t.Run(name, func(t *testing.T) {
+			err := exportTo(t, cfg, srv)
+			if !errors.As(err, new(*tls.CertificateVerificationError)) {
+				t.Errorf("export to a collector another CA signed = %v, want a certificate verification error", err)
+			}
+		})
+	}
+}
+
+func TestOTLPHTTPPresentsTheClientCertificateVariables(t *testing.T) {
+	// t.Setenv rules out t.Parallel.
+	ca := newTestCA(t)
+	srv := ca.newTLSServer(t, func(c *tls.Config) {
+		c.ClientAuth = tls.RequireAndVerifyClientCert
+		c.ClientCAs = x509.NewCertPool()
+		c.ClientCAs.AddCert(ca.cert)
+	})
+
+	certFile, keyFile := ca.writeClientPair(t)
+
+	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", ca.writePEM(t))
+	t.Setenv("OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE", certFile)
+	t.Setenv("OTEL_EXPORTER_OTLP_CLIENT_KEY", keyFile)
+
+	for name, cfg := range signalConfigs(ExporterOTLPHTTP) {
+		t.Run(name, func(t *testing.T) {
+			if err := exportTo(t, cfg, srv); err != nil {
+				t.Errorf("export to a collector requiring a client certificate = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestShutdownClosesTheIdleOTLPHTTPConnections(t *testing.T) {
+	t.Parallel()
+
+	closed := make(chan struct{}, 1)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateClosed {
+			select {
+			case closed <- struct{}{}:
+			default:
+			}
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	cfg := validEnabled()
+	cfg.Exporter = ExporterOTLPHTTP
+	cfg.Endpoint = srv.Listener.Addr().String()
+	cfg.Insecure = true
+	cfg.Metrics, cfg.Logs = false, false
+
+	var exportErr atomic.Value
+
+	tel, err := New(t.Context(), cfg, WithErrorHandler(func(err error) { exportErr.Store(err) }))
+	if err != nil {
+		t.Fatalf("New() = %v", err)
+	}
+
+	_, span := tel.TracerProvider().Tracer("t").Start(t.Context(), "s")
+	span.End()
+
+	if err := tel.Shutdown(t.Context()); err != nil {
+		t.Fatalf("Shutdown() = %v", err)
+	}
+
+	if err := exportErr.Load(); err != nil {
+		t.Fatalf("export failed: %v", err)
+	}
+
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Error("the collector's connection was still open 5s after Shutdown")
+	}
+}
+
+func TestOTLPHTTPExportEndsWithinItsBudget(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+
+			return
+		}
+
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	cfg := validEnabled()
+	cfg.Exporter = ExporterOTLPHTTP
+	cfg.Endpoint = srv.Listener.Addr().String()
+	cfg.Insecure = true
+	cfg.Metrics, cfg.Logs = false, false
+
+	var exportErr atomic.Value
+
+	tel, err := New(t.Context(), cfg, WithErrorHandler(func(err error) { exportErr.Store(err) }))
+	if err != nil {
+		t.Fatalf("New() = %v", err)
+	}
+
+	_, span := tel.TracerProvider().Tracer("t").Start(t.Context(), "s")
+	span.End()
+
+	start := time.Now()
+
+	tp, _ := tel.TracerProvider().(*sdktrace.TracerProvider)
+	if err := tp.ForceFlush(context.Background()); err != nil {
+		t.Fatalf("ForceFlush() = %v", err)
+	}
+
+	if elapsed := time.Since(start); elapsed > otlpHTTPTimeout+3*time.Second {
+		t.Errorf("export took %v, want about %v", elapsed, otlpHTTPTimeout)
+	}
+
+	if exportErr.Load() == nil {
+		t.Error("an export that ran out of its budget reported no error")
+	}
+
+	if got := requests.Load(); got < 2 {
+		t.Errorf("collector received %d requests, want the retry after the 503", got)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	_ = tel.Shutdown(ctx)
+}
+
+// exportTo exports one batch with cfg to the collector srv over TLS and returns the export's error.
+func exportTo(t *testing.T, cfg Config, srv *httptest.Server) error {
+	t.Helper()
+
+	cfg.Endpoint = srv.Listener.Addr().String()
+	cfg.Insecure = false
+
+	e, err := buildExporters(t.Context(), cfg, newOptions(nil), defaultConstructors())
+	if err != nil {
+		t.Fatalf("buildExporters() = %v", err)
+	}
+
+	defer func() { _ = e.shutdown(context.Background()) }()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	return exportOnce(ctx, e)
+}
+
+// testCA is a certificate authority that issues certificates for 127.0.0.1.
+type testCA struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+}
+
+func newTestCA(t *testing.T) testCA {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return testCA{cert: cert, key: key}
+}
+
+// writePEM writes the CA's certificate to a temporary PEM file and returns its path.
+func (ca testCA) writePEM(t *testing.T) string {
+	t.Helper()
+
+	return writeTempFile(t, "ca.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw}))
+}
+
+// issue returns a certificate the CA signs for 127.0.0.1, usable by a server and a client.
+func (ca testCA) issue(t *testing.T) (certPEM, keyPEM []byte) {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "127.0.0.1"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+}
+
+// writeClientPair writes a certificate the CA issues and its key to temporary PEM files and returns
+// their paths.
+func (ca testCA) writeClientPair(t *testing.T) (certFile, keyFile string) {
+	t.Helper()
+
+	certPEM, keyPEM := ca.issue(t)
+
+	return writeTempFile(t, "client.pem", certPEM), writeTempFile(t, "client-key.pem", keyPEM)
+}
+
+// newTLSServer starts a collector answering 200 over TLS with a certificate the CA issues, its
+// configuration adjusted by configure when non-nil, and closes it when t ends.
+func (ca testCA) newTLSServer(t *testing.T, configure func(*tls.Config)) *httptest.Server {
+	t.Helper()
+
+	certPEM, keyPEM := ca.issue(t)
+
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+
+	if configure != nil {
+		configure(srv.TLS)
+	}
+
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	return srv
+}
+
+// writeTempFile writes b to a file named name in a temporary directory and returns its path.
+func writeTempFile(t *testing.T, name string, b []byte) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	return path
 }
 
 func TestEndpointURL(t *testing.T) {

@@ -47,10 +47,13 @@ type Config struct {
 
 	// Exporter names where the signals are sent: otlp_grpc, otlp_http, stdout or none. otlp_http
 	// follows no redirect, so a collector answering 3xx fails the export rather than receiving the
-	// WithHeaders credentials at another origin. It sends through its own HTTP client, with a 10 second
-	// timeout, so OTEL_EXPORTER_OTLP_TIMEOUT and the OTEL_EXPORTER_OTLP_CERTIFICATE,
-	// OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE and OTEL_EXPORTER_OTLP_CLIENT_KEY variables, and their
-	// per-signal forms, have no effect on it.
+	// WithHeaders credentials at another origin. It sends through its own HTTP client, which shares
+	// nothing with http.DefaultTransport and bounds each request, and each whole export with its
+	// retries, to 10 seconds, so OTEL_EXPORTER_OTLP_TIMEOUT and its per-signal forms have no effect on
+	// it. Unless Insecure, it reads its TLS configuration from OTEL_EXPORTER_OTLP_CERTIFICATE, whose CAs
+	// are then the only ones trusted, and OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE with
+	// OTEL_EXPORTER_OTLP_CLIENT_KEY, each overridden by its per-signal form; New fails when a file they
+	// name cannot be read or parsed.
 	Exporter Exporter `config:"exporter" doc:"Where signals are sent: otlp_grpc, otlp_http, stdout or none."`
 
 	// Endpoint is the host and port of the OTLP collector, without a scheme, path or credential. When

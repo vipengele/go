@@ -2,9 +2,12 @@ package telemetry
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,6 +39,10 @@ type options struct {
 	headers      map[string]string
 	writer       io.Writer
 	errorHandler func(error)
+
+	// httpClients builds the clients of the OTLP/HTTP exporters; buildExporters sets it for
+	// ExporterOTLPHTTP.
+	httpClients *httpClients
 }
 
 // WithHeaders sets the headers sent with every OTLP export, such as the credentials a collector
@@ -95,6 +102,9 @@ type exporters struct {
 	span   sdktrace.SpanExporter
 	metric sdkmetric.Exporter
 	log    sdklog.Exporter
+
+	// httpClients holds the transports of the OTLP/HTTP exporters, nil for every other exporter.
+	httpClients *httpClients
 }
 
 // constructors builds the exporter of each signal. New uses defaultConstructors; a test substitutes
@@ -121,9 +131,13 @@ func buildExporters(ctx context.Context, cfg Config, o options, c constructors) 
 		return e, nil
 	}
 
-	if cfg.Exporter == ExporterStdout {
-		// o is a copy, so the caller's options keep their writer.
+	// o is a copy, so the caller's options keep their writer and clients.
+	switch cfg.Exporter {
+	case ExporterStdout:
 		o.writer = &syncWriter{w: o.writer}
+	case ExporterOTLPHTTP:
+		o.httpClients = &httpClients{}
+		e.httpClients = o.httpClients
 	}
 
 	if cfg.Traces {
@@ -156,8 +170,10 @@ func buildExporters(ctx context.Context, cfg Config, o options, c constructors) 
 	return e, nil
 }
 
-// shutdown shuts down every exporter e holds.
+// shutdown shuts down every exporter e holds, then closes the idle connections of its transports.
 func (e exporters) shutdown(ctx context.Context) error {
+	defer e.httpClients.closeIdleConnections()
+
 	var errs []error
 	if e.span != nil {
 		errs = append(errs, e.span.Shutdown(ctx))
@@ -204,7 +220,14 @@ func newSpanExporter(ctx context.Context, cfg Config, o options) (sdktrace.SpanE
 
 		return otlptracegrpc.New(ctx, opts...)
 	case ExporterOTLPHTTP:
-		opts := []otlptracehttp.Option{otlptracehttp.WithHTTPClient(newHTTPClient())}
+		client, err := o.httpClients.client(cfg, "TRACES")
+		if err != nil {
+			return nil, err
+		}
+
+		// client carries the TLS configuration. The one the SDK reads from the certificate variables
+		// would fail the constructor of a plaintext endpoint, so it is cleared.
+		opts := []otlptracehttp.Option{otlptracehttp.WithHTTPClient(client), otlptracehttp.WithTLSClientConfig(nil)}
 
 		switch {
 		case cfg.Endpoint != "":
@@ -258,7 +281,14 @@ func newMetricExporter(ctx context.Context, cfg Config, o options) (sdkmetric.Ex
 
 		return otlpmetricgrpc.New(ctx, opts...)
 	case ExporterOTLPHTTP:
-		opts := []otlpmetrichttp.Option{otlpmetrichttp.WithHTTPClient(newHTTPClient())}
+		client, err := o.httpClients.client(cfg, "METRICS")
+		if err != nil {
+			return nil, err
+		}
+
+		// client carries the TLS configuration. The one the SDK reads from the certificate variables
+		// would fail the constructor of a plaintext endpoint, so it is cleared.
+		opts := []otlpmetrichttp.Option{otlpmetrichttp.WithHTTPClient(client), otlpmetrichttp.WithTLSClientConfig(nil)}
 
 		switch {
 		case cfg.Endpoint != "":
@@ -312,7 +342,14 @@ func newLogExporter(ctx context.Context, cfg Config, o options) (sdklog.Exporter
 
 		return otlploggrpc.New(ctx, opts...)
 	case ExporterOTLPHTTP:
-		opts := []otlploghttp.Option{otlploghttp.WithHTTPClient(newHTTPClient())}
+		client, err := o.httpClients.client(cfg, "LOGS")
+		if err != nil {
+			return nil, err
+		}
+
+		// client carries the TLS configuration. The one the SDK reads from the certificate variables
+		// would fail the constructor of a plaintext endpoint, so it is cleared.
+		opts := []otlploghttp.Option{otlploghttp.WithHTTPClient(client), otlploghttp.WithTLSClientConfig(nil)}
 
 		switch {
 		case cfg.Endpoint != "":
@@ -358,17 +395,160 @@ func endpointURL(cfg Config, path string) (string, error) {
 	return raw, nil
 }
 
-// newHTTPClient returns the client of the OTLP/HTTP exporters. It follows no redirect, since a
-// redirect replays the export and its WithHeaders credentials to wherever the response points; the
-// 3xx response is an export failure instead.
-func newHTTPClient() *http.Client {
+// otlpHTTPTimeout bounds one OTLP/HTTP request, and one whole export with its retries.
+const otlpHTTPTimeout = 10 * time.Second
+
+// tlsFiles names the files a TLS client configuration is read from: the CA certificate and the client
+// certificate and key. The zero value means the transport's defaults, the system roots and no client
+// certificate.
+type tlsFiles struct {
+	ca, cert, key string
+}
+
+// httpClients builds the clients of the OTLP/HTTP exporters, over one transport per distinct TLS
+// configuration, so signals that share their certificate variables share their connections. It is
+// not safe for concurrent use; buildExporters builds the exporters one after the other.
+type httpClients struct {
+	transports map[tlsFiles]*http.Transport
+}
+
+// client returns the client of the OTLP/HTTP exporter of signal (TRACES, METRICS or LOGS). It follows
+// no redirect, since a redirect replays the export and its WithHeaders credentials to wherever the
+// response points; the 3xx response is an export failure instead.
+//
+// Its transport shares nothing with http.DefaultTransport, which a host may have replaced or given a
+// TLS configuration of its own. Unless cfg.Insecure, its TLS configuration is read from the
+// environment, as the SDK reads it for a client it builds itself: OTEL_EXPORTER_OTLP_<signal>_CERTIFICATE,
+// else OTEL_EXPORTER_OTLP_CERTIFICATE, names the PEM file of the only CAs trusted, in place of the
+// system roots; OTEL_EXPORTER_OTLP_<signal>_CLIENT_CERTIFICATE and _CLIENT_KEY, else
+// OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE and OTEL_EXPORTER_OTLP_CLIENT_KEY, name the client certificate
+// and key, used only when both of a pair are set. A file that cannot be read or parsed is an error.
+func (h *httpClients) client(cfg Config, signal string) (*http.Client, error) {
+	var files tlsFiles
+	if !cfg.Insecure {
+		files = tlsFilesFromEnvironment(signal)
+	}
+
+	t, ok := h.transports[files]
+	if !ok {
+		tlsConf, err := files.config()
+		if err != nil {
+			return nil, err
+		}
+
+		t = newHTTPTransport(tlsConf)
+
+		if h.transports == nil {
+			h.transports = make(map[tlsFiles]*http.Transport, 1)
+		}
+
+		h.transports[files] = t
+	}
+
 	return &http.Client{
-		Transport: http.DefaultTransport.(*http.Transport).Clone(),
-		Timeout:   10 * time.Second,
+		Transport: t,
+		Timeout:   otlpHTTPTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
+	}, nil
+}
+
+// closeIdleConnections closes the idle connections of every transport h built. A nil h has none.
+func (h *httpClients) closeIdleConnections() {
+	if h == nil {
+		return
 	}
+
+	for _, t := range h.transports {
+		t.CloseIdleConnections()
+	}
+}
+
+// newHTTPTransport returns a transport with the settings of http.DefaultTransport's documented
+// defaults and tlsConf, which may be nil.
+func newHTTPTransport(tlsConf *tls.Config) *http.Transport {
+	return &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		TLSClientConfig:       tlsConf,
+	}
+}
+
+// tlsFilesFromEnvironment returns the files the certificate variables of signal name, a per-signal
+// variable taking precedence over the general one. A client certificate and key are taken as a pair:
+// the per-signal pair when both are set, else the general pair when both are set.
+func tlsFilesFromEnvironment(signal string) tlsFiles {
+	const prefix = "OTEL_EXPORTER_OTLP_"
+
+	var f tlsFiles
+
+	f.ca = os.Getenv(prefix + signal + "_CERTIFICATE")
+	if f.ca == "" {
+		f.ca = os.Getenv(prefix + "CERTIFICATE")
+	}
+
+	for _, p := range []string{prefix + signal + "_", prefix} {
+		cert, key := os.Getenv(p+"CLIENT_CERTIFICATE"), os.Getenv(p+"CLIENT_KEY")
+		if cert != "" && key != "" {
+			f.cert, f.key = cert, key
+
+			break
+		}
+	}
+
+	return f
+}
+
+// config returns the TLS configuration f names, or nil for the zero tlsFiles. Errors name the file,
+// never its content.
+func (f tlsFiles) config() (*tls.Config, error) {
+	if f == (tlsFiles{}) {
+		return nil, nil
+	}
+
+	c := &tls.Config{}
+
+	if f.ca != "" {
+		b, err := os.ReadFile(f.ca)
+		if err != nil {
+			return nil, fmt.Errorf("read CA certificate: %w", err)
+		}
+
+		c.RootCAs = x509.NewCertPool()
+		if !c.RootCAs.AppendCertsFromPEM(b) {
+			return nil, fmt.Errorf("CA certificate %s holds no PEM certificate", f.ca)
+		}
+	}
+
+	if f.cert != "" {
+		cert, err := os.ReadFile(f.cert)
+		if err != nil {
+			return nil, fmt.Errorf("read client certificate: %w", err)
+		}
+
+		key, err := os.ReadFile(f.key)
+		if err != nil {
+			return nil, fmt.Errorf("read client key: %w", err)
+		}
+
+		pair, err := tls.X509KeyPair(cert, key)
+		if err != nil {
+			return nil, fmt.Errorf("client certificate %s and key %s: %w", f.cert, f.key, err)
+		}
+
+		c.Certificates = []tls.Certificate{pair}
+	}
+
+	return c, nil
 }
 
 func unknownExporter(e Exporter) error {
