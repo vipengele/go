@@ -364,7 +364,7 @@ func TestEntryPointNamesCaller(t *testing.T) {
 		if !strings.HasPrefix(e.function, fn) {
 			t.Errorf("%s: function = %q, want %s", name, e.function, fn)
 		}
-		if !strings.HasSuffix(e.file, "execctx_test.go") || e.line == 0 {
+		if e.file != "execctx_test.go" || e.line == 0 {
 			t.Errorf("%s: file:line = %s:%d, want execctx_test.go", name, e.file, e.line)
 		}
 		want := e.function + " " + e.file + ":" + strconv.Itoa(e.line)

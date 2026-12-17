@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strconv"
@@ -173,7 +174,9 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// entryPoint is the code that started a node. The zero value names no code.
+// entryPoint is the code that started a node. The zero value names no code. file is the base
+// name of the source file: the full path of a binary built without -trimpath would expose the
+// build machine's directory layout in every log record.
 type entryPoint struct {
 	function string
 	file     string
@@ -186,7 +189,7 @@ func callerAt(skip int) entryPoint {
 	if !ok {
 		return entryPoint{}
 	}
-	e := entryPoint{file: file, line: line}
+	e := entryPoint{file: filepath.Base(file), line: line}
 	if fn := runtime.FuncForPC(pc); fn != nil {
 		e.function = fn.Name()
 	}
