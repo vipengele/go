@@ -40,16 +40,25 @@ type Config struct {
 	// Enabled is set.
 	ServiceName string `config:"service_name" doc:"Name of the service, the service.name resource attribute."`
 
-	// Exporter names where the signals are sent: otlp_grpc, otlp_http, stdout or none.
+	// Exporter names where the signals are sent: otlp_grpc, otlp_http, stdout or none. otlp_http
+	// follows no redirect, so a collector answering 3xx fails the export rather than receiving the
+	// WithHeaders credentials at another origin. It sends through its own HTTP client, with a 10 second
+	// timeout, so OTEL_EXPORTER_OTLP_TIMEOUT and the OTEL_EXPORTER_OTLP_CERTIFICATE,
+	// OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE and OTEL_EXPORTER_OTLP_CLIENT_KEY variables, and their
+	// per-signal forms, have no effect on it.
 	Exporter Exporter `config:"exporter" doc:"Where signals are sent: otlp_grpc, otlp_http, stdout or none."`
 
-	// Endpoint is the host and port of the OTLP collector, without a scheme, path or credential. Empty
-	// leaves it to the OTEL_EXPORTER_OTLP_* variables, then the SDK's default. It is not used by the
-	// stdout and none exporters.
+	// Endpoint is the host and port of the OTLP collector, without a scheme, path or credential. When
+	// set, it and Insecure decide the whole collector URL: the scheme is https unless Insecure, the
+	// otlp_http paths are /v1/traces, /v1/metrics and /v1/logs, and the endpoint, path and insecure
+	// settings of the OTEL_EXPORTER_OTLP_* variables are ignored. Empty leaves the endpoint to those
+	// variables, then the SDK's default. It is not used by the stdout and none exporters.
 	Endpoint string `config:"endpoint" doc:"host:port of the OTLP collector; empty uses OTEL_EXPORTER_OTLP_* or the SDK default."`
 
 	// Insecure sends OTLP without TLS. Headers given with WithHeaders then travel unencrypted, so set
-	// it only for a collector on a trusted network.
+	// it only for a collector on a trusted network. With Endpoint set, false means TLS whatever
+	// OTEL_EXPORTER_OTLP_ENDPOINT or OTEL_EXPORTER_OTLP_INSECURE say. With Endpoint empty, false
+	// leaves transport security to those variables, and an http:// endpoint there sends plaintext.
 	Insecure bool `config:"insecure" doc:"Connect to the OTLP collector without TLS."`
 
 	// SampleRatio is the fraction of root traces sampled, from 0 to 1.

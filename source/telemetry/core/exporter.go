@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
+	"net/url"
 	"os"
+	"time"
 
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
@@ -74,11 +77,24 @@ type exporters struct {
 	log    sdklog.Exporter
 }
 
-// buildExporters builds the exporter of each signal cfg switches on. OTLP exporters connect lazily,
-// so a collector that is down does not fail the build. When one exporter fails, those already built
-// are shut down. A constructor that fails may return a typed nil pointer, so its result is stored only
-// on success: a typed nil in an exporter field would be shut down as if it were built.
-func buildExporters(ctx context.Context, cfg Config, o options) (exporters, error) {
+// constructors builds the exporter of each signal. New uses defaultConstructors; a test substitutes
+// a failing constructor to observe the rollback of the exporters already built.
+type constructors struct {
+	span   func(context.Context, Config, options) (sdktrace.SpanExporter, error)
+	metric func(context.Context, Config, options) (sdkmetric.Exporter, error)
+	log    func(context.Context, Config, options) (sdklog.Exporter, error)
+}
+
+// defaultConstructors returns the constructors of the configured exporters.
+func defaultConstructors() constructors {
+	return constructors{span: newSpanExporter, metric: newMetricExporter, log: newLogExporter}
+}
+
+// buildExporters builds the exporter of each signal cfg switches on with c. OTLP exporters connect
+// lazily, so a collector that is down does not fail the build. When one exporter fails, those already
+// built are shut down. A constructor that fails may return a typed nil pointer, so its result is
+// stored only on success: a typed nil in an exporter field would be shut down as if it were built.
+func buildExporters(ctx context.Context, cfg Config, o options, c constructors) (exporters, error) {
 	var e exporters
 
 	if cfg.Exporter == ExporterNone {
@@ -86,7 +102,7 @@ func buildExporters(ctx context.Context, cfg Config, o options) (exporters, erro
 	}
 
 	if cfg.Traces {
-		x, err := newSpanExporter(ctx, cfg, o)
+		x, err := c.span(ctx, cfg, o)
 		if err != nil {
 			return exporters{}, errors.Join(fmt.Errorf("telemetry: trace exporter: %w", err), e.shutdown(ctx))
 		}
@@ -95,7 +111,7 @@ func buildExporters(ctx context.Context, cfg Config, o options) (exporters, erro
 	}
 
 	if cfg.Metrics {
-		x, err := newMetricExporter(ctx, cfg, o)
+		x, err := c.metric(ctx, cfg, o)
 		if err != nil {
 			return exporters{}, errors.Join(fmt.Errorf("telemetry: metric exporter: %w", err), e.shutdown(ctx))
 		}
@@ -104,7 +120,7 @@ func buildExporters(ctx context.Context, cfg Config, o options) (exporters, erro
 	}
 
 	if cfg.Logs {
-		x, err := newLogExporter(ctx, cfg, o)
+		x, err := c.log(ctx, cfg, o)
 		if err != nil {
 			return exporters{}, errors.Join(fmt.Errorf("telemetry: log exporter: %w", err), e.shutdown(ctx))
 		}
@@ -137,11 +153,16 @@ func newSpanExporter(ctx context.Context, cfg Config, o options) (sdktrace.SpanE
 	switch cfg.Exporter {
 	case ExporterOTLPGRPC:
 		var opts []otlptracegrpc.Option
-		if cfg.Endpoint != "" {
-			opts = append(opts, otlptracegrpc.WithEndpoint(cfg.Endpoint))
-		}
 
-		if cfg.Insecure {
+		switch {
+		case cfg.Endpoint != "":
+			u, err := endpointURL(cfg, "")
+			if err != nil {
+				return nil, err
+			}
+
+			opts = append(opts, otlptracegrpc.WithEndpointURL(u))
+		case cfg.Insecure:
 			opts = append(opts, otlptracegrpc.WithInsecure())
 		}
 
@@ -151,12 +172,17 @@ func newSpanExporter(ctx context.Context, cfg Config, o options) (sdktrace.SpanE
 
 		return otlptracegrpc.New(ctx, opts...)
 	case ExporterOTLPHTTP:
-		var opts []otlptracehttp.Option
-		if cfg.Endpoint != "" {
-			opts = append(opts, otlptracehttp.WithEndpoint(cfg.Endpoint))
-		}
+		opts := []otlptracehttp.Option{otlptracehttp.WithHTTPClient(newHTTPClient())}
 
-		if cfg.Insecure {
+		switch {
+		case cfg.Endpoint != "":
+			u, err := endpointURL(cfg, "/v1/traces")
+			if err != nil {
+				return nil, err
+			}
+
+			opts = append(opts, otlptracehttp.WithEndpointURL(u))
+		case cfg.Insecure:
 			opts = append(opts, otlptracehttp.WithInsecure())
 		}
 
@@ -176,11 +202,16 @@ func newMetricExporter(ctx context.Context, cfg Config, o options) (sdkmetric.Ex
 	switch cfg.Exporter {
 	case ExporterOTLPGRPC:
 		var opts []otlpmetricgrpc.Option
-		if cfg.Endpoint != "" {
-			opts = append(opts, otlpmetricgrpc.WithEndpoint(cfg.Endpoint))
-		}
 
-		if cfg.Insecure {
+		switch {
+		case cfg.Endpoint != "":
+			u, err := endpointURL(cfg, "")
+			if err != nil {
+				return nil, err
+			}
+
+			opts = append(opts, otlpmetricgrpc.WithEndpointURL(u))
+		case cfg.Insecure:
 			opts = append(opts, otlpmetricgrpc.WithInsecure())
 		}
 
@@ -190,12 +221,17 @@ func newMetricExporter(ctx context.Context, cfg Config, o options) (sdkmetric.Ex
 
 		return otlpmetricgrpc.New(ctx, opts...)
 	case ExporterOTLPHTTP:
-		var opts []otlpmetrichttp.Option
-		if cfg.Endpoint != "" {
-			opts = append(opts, otlpmetrichttp.WithEndpoint(cfg.Endpoint))
-		}
+		opts := []otlpmetrichttp.Option{otlpmetrichttp.WithHTTPClient(newHTTPClient())}
 
-		if cfg.Insecure {
+		switch {
+		case cfg.Endpoint != "":
+			u, err := endpointURL(cfg, "/v1/metrics")
+			if err != nil {
+				return nil, err
+			}
+
+			opts = append(opts, otlpmetrichttp.WithEndpointURL(u))
+		case cfg.Insecure:
 			opts = append(opts, otlpmetrichttp.WithInsecure())
 		}
 
@@ -215,11 +251,16 @@ func newLogExporter(ctx context.Context, cfg Config, o options) (sdklog.Exporter
 	switch cfg.Exporter {
 	case ExporterOTLPGRPC:
 		var opts []otlploggrpc.Option
-		if cfg.Endpoint != "" {
-			opts = append(opts, otlploggrpc.WithEndpoint(cfg.Endpoint))
-		}
 
-		if cfg.Insecure {
+		switch {
+		case cfg.Endpoint != "":
+			u, err := endpointURL(cfg, "")
+			if err != nil {
+				return nil, err
+			}
+
+			opts = append(opts, otlploggrpc.WithEndpointURL(u))
+		case cfg.Insecure:
 			opts = append(opts, otlploggrpc.WithInsecure())
 		}
 
@@ -229,12 +270,17 @@ func newLogExporter(ctx context.Context, cfg Config, o options) (sdklog.Exporter
 
 		return otlploggrpc.New(ctx, opts...)
 	case ExporterOTLPHTTP:
-		var opts []otlploghttp.Option
-		if cfg.Endpoint != "" {
-			opts = append(opts, otlploghttp.WithEndpoint(cfg.Endpoint))
-		}
+		opts := []otlploghttp.Option{otlploghttp.WithHTTPClient(newHTTPClient())}
 
-		if cfg.Insecure {
+		switch {
+		case cfg.Endpoint != "":
+			u, err := endpointURL(cfg, "/v1/logs")
+			if err != nil {
+				return nil, err
+			}
+
+			opts = append(opts, otlploghttp.WithEndpointURL(u))
+		case cfg.Insecure:
 			opts = append(opts, otlploghttp.WithInsecure())
 		}
 
@@ -247,6 +293,39 @@ func newLogExporter(ctx context.Context, cfg Config, o options) (sdklog.Exporter
 		return stdoutlog.New(stdoutlog.WithWriter(o.writer))
 	default:
 		return nil, unknownExporter(cfg.Exporter)
+	}
+}
+
+// endpointURL returns the URL of cfg.Endpoint followed by path, https unless cfg.Insecure. Passed with
+// WithEndpointURL, it replaces the scheme, host, path and transport security the OTEL_EXPORTER_OTLP_*
+// variables set, so a plaintext endpoint in the environment never downgrades insecure: false. The SDK
+// ignores a URL it cannot parse and keeps the variables' endpoint, so such an endpoint is an error.
+func endpointURL(cfg Config, path string) (string, error) {
+	scheme := "https"
+	if cfg.Insecure {
+		scheme = "http"
+	}
+
+	raw := scheme + "://" + cfg.Endpoint + path
+
+	u, err := url.Parse(raw)
+	if err != nil || u.Host != cfg.Endpoint {
+		return "", errors.New("endpoint is not a valid host:port")
+	}
+
+	return raw, nil
+}
+
+// newHTTPClient returns the client of the OTLP/HTTP exporters. It follows no redirect, since a
+// redirect replays the export and its WithHeaders credentials to wherever the response points; the
+// 3xx response is an export failure instead.
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Transport: http.DefaultTransport.(*http.Transport).Clone(),
+		Timeout:   10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 

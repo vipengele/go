@@ -90,7 +90,7 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Telemetry, error) {
 		return nil, fmt.Errorf("telemetry: resource: %w", err)
 	}
 
-	e, err := buildExporters(ctx, cfg, o)
+	e, err := buildExporters(ctx, cfg, o, defaultConstructors())
 	if err != nil {
 		return nil, err
 	}

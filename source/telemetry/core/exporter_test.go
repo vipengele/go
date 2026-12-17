@@ -3,11 +3,22 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestBuildExportersBuildsEachEnabledSignal(t *testing.T) {
@@ -37,7 +48,7 @@ func TestBuildExportersBuildsEachEnabledSignal(t *testing.T) {
 				e, err := buildExporters(t.Context(), cfg, newOptions([]Option{
 					WithHeaders(map[string]string{"authorization": "Bearer x"}),
 					WithWriter(&bytes.Buffer{}),
-				}))
+				}), defaultConstructors())
 				if err != nil {
 					t.Fatalf("buildExporters() = %v, want nil", err)
 				}
@@ -65,7 +76,7 @@ func TestBuildExportersWithAnEmptyEndpoint(t *testing.T) {
 		cfg := validEnabled()
 		cfg.Exporter = kind
 
-		e, err := buildExporters(t.Context(), cfg, newOptions(nil))
+		e, err := buildExporters(t.Context(), cfg, newOptions(nil), defaultConstructors())
 		if err != nil {
 			t.Fatalf("buildExporters(%q, empty endpoint) = %v, want nil", kind, err)
 		}
@@ -82,7 +93,7 @@ func TestBuildExportersNoneBuildsNothing(t *testing.T) {
 	cfg := validEnabled()
 	cfg.Exporter = ExporterNone
 
-	e, err := buildExporters(t.Context(), cfg, newOptions(nil))
+	e, err := buildExporters(t.Context(), cfg, newOptions(nil), defaultConstructors())
 	if err != nil {
 		t.Fatalf("buildExporters() = %v, want nil", err)
 	}
@@ -98,7 +109,7 @@ func TestBuildExportersRejectsAnUnknownExporter(t *testing.T) {
 	cfg := validEnabled()
 	cfg.Exporter = "jaeger"
 
-	if _, err := buildExporters(t.Context(), cfg, newOptions(nil)); err == nil {
+	if _, err := buildExporters(t.Context(), cfg, newOptions(nil), defaultConstructors()); err == nil {
 		t.Error("buildExporters(jaeger) = nil, want an error")
 	}
 }
@@ -112,7 +123,7 @@ func TestStdoutExporterWritesToTheWriter(t *testing.T) {
 
 	var buf bytes.Buffer
 
-	e, err := buildExporters(t.Context(), cfg, newOptions([]Option{WithWriter(&buf)}))
+	e, err := buildExporters(t.Context(), cfg, newOptions([]Option{WithWriter(&buf)}), defaultConstructors())
 	if err != nil {
 		t.Fatalf("buildExporters() = %v, want nil", err)
 	}
@@ -160,20 +171,19 @@ func TestOptions(t *testing.T) {
 func TestBuildExportersReturnsTheErrorOfAFailingSignal(t *testing.T) {
 	t.Parallel()
 
-	// "%zz" fails every gRPC constructor; "a b:1" fails the HTTP metric and log constructors after
-	// the HTTP trace constructor succeeded.
+	// "%zz" is no URL host, so every OTLP constructor refuses it.
 	tests := []struct {
 		name                  string
 		exporter              Exporter
-		endpoint              string
 		traces, metrics, logs bool
 		want                  string
 	}{
-		{"grpc trace", ExporterOTLPGRPC, "%zz", true, false, false, "telemetry: trace exporter: "},
-		{"grpc metric", ExporterOTLPGRPC, "%zz", false, true, false, "telemetry: metric exporter: "},
-		{"grpc log", ExporterOTLPGRPC, "%zz", false, false, true, "telemetry: log exporter: "},
-		{"http metric after trace", ExporterOTLPHTTP, "a b:1", true, true, false, "telemetry: metric exporter: "},
-		{"http log after trace", ExporterOTLPHTTP, "a b:1", true, false, true, "telemetry: log exporter: "},
+		{"grpc trace", ExporterOTLPGRPC, true, false, false, "telemetry: trace exporter: "},
+		{"grpc metric", ExporterOTLPGRPC, false, true, false, "telemetry: metric exporter: "},
+		{"grpc log", ExporterOTLPGRPC, false, false, true, "telemetry: log exporter: "},
+		{"http trace", ExporterOTLPHTTP, true, false, false, "telemetry: trace exporter: "},
+		{"http metric", ExporterOTLPHTTP, false, true, false, "telemetry: metric exporter: "},
+		{"http log", ExporterOTLPHTTP, false, false, true, "telemetry: log exporter: "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -181,13 +191,238 @@ func TestBuildExportersReturnsTheErrorOfAFailingSignal(t *testing.T) {
 
 			cfg := validEnabled()
 			cfg.Exporter = tt.exporter
-			cfg.Endpoint = tt.endpoint
-			cfg.Insecure = true
+			cfg.Endpoint = "%zz"
 			cfg.Traces, cfg.Metrics, cfg.Logs = tt.traces, tt.metrics, tt.logs
 
-			_, err := buildExporters(t.Context(), cfg, newOptions(nil))
+			_, err := buildExporters(t.Context(), cfg, newOptions(nil), defaultConstructors())
 			if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
 				t.Errorf("buildExporters() = %v, want an error starting %q", err, tt.want)
+			}
+		})
+	}
+}
+
+type countingSpanExporter struct {
+	sdktrace.SpanExporter
+
+	shutdowns *atomic.Int32
+}
+
+func (e countingSpanExporter) Shutdown(context.Context) error {
+	e.shutdowns.Add(1)
+
+	return nil
+}
+
+type countingMetricExporter struct {
+	sdkmetric.Exporter
+
+	shutdowns *atomic.Int32
+}
+
+func (e countingMetricExporter) Shutdown(context.Context) error {
+	e.shutdowns.Add(1)
+
+	return nil
+}
+
+func TestBuildExportersShutsDownTheExportersBuiltBeforeAFailure(t *testing.T) {
+	t.Parallel()
+
+	errBuild := errors.New("build failed")
+
+	tests := []struct {
+		name               string
+		metricFails        bool
+		want               string
+		wantMetricShutdown int32
+	}{
+		{"metric fails after trace", true, "telemetry: metric exporter: ", 0},
+		{"log fails after trace and metric", false, "telemetry: log exporter: ", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var spanShutdowns, metricShutdowns atomic.Int32
+
+			c := constructors{
+				span: func(context.Context, Config, options) (sdktrace.SpanExporter, error) {
+					return countingSpanExporter{shutdowns: &spanShutdowns}, nil
+				},
+				metric: func(context.Context, Config, options) (sdkmetric.Exporter, error) {
+					if tt.metricFails {
+						return nil, errBuild
+					}
+
+					return countingMetricExporter{shutdowns: &metricShutdowns}, nil
+				},
+				log: func(context.Context, Config, options) (sdklog.Exporter, error) {
+					return nil, errBuild
+				},
+			}
+
+			_, err := buildExporters(t.Context(), validEnabled(), newOptions(nil), c)
+			if !errors.Is(err, errBuild) || !strings.HasPrefix(err.Error(), tt.want) {
+				t.Errorf("buildExporters() = %v, want %v wrapped after %q", err, errBuild, tt.want)
+			}
+
+			if got := spanShutdowns.Load(); got != 1 {
+				t.Errorf("span exporter shut down %d times, want 1", got)
+			}
+
+			if got := metricShutdowns.Load(); got != tt.wantMetricShutdown {
+				t.Errorf("metric exporter shut down %d times, want %d", got, tt.wantMetricShutdown)
+			}
+		})
+	}
+}
+
+// exportOnce sends one batch of the signal through e and returns the export's error.
+func exportOnce(ctx context.Context, e exporters) error {
+	switch {
+	case e.span != nil:
+		return e.span.ExportSpans(ctx, []sdktrace.ReadOnlySpan{tracetest.SpanStub{Name: "s"}.Snapshot()})
+	case e.metric != nil:
+		return e.metric.Export(ctx, &metricdata.ResourceMetrics{})
+	default:
+		var r sdklog.Record
+		r.SetBody(attribute.StringValue("l"))
+
+		return e.log.Export(ctx, []sdklog.Record{r})
+	}
+}
+
+// signalConfigs returns, for kind, one Config per signal with only that signal on.
+func signalConfigs(kind Exporter) map[string]Config {
+	out := make(map[string]Config, 3)
+	for _, name := range []string{"traces", "metrics", "logs"} {
+		cfg := validEnabled()
+		cfg.Exporter = kind
+		cfg.Traces, cfg.Metrics, cfg.Logs = name == "traces", name == "metrics", name == "logs"
+		out[name] = cfg
+	}
+
+	return out
+}
+
+func TestEndpointWithoutInsecureUsesTLSWhateverTheEnvironmentSays(t *testing.T) {
+	// t.Setenv rules out t.Parallel.
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
+	t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+
+	for _, kind := range []Exporter{ExporterOTLPGRPC, ExporterOTLPHTTP} {
+		for name, cfg := range signalConfigs(kind) {
+			t.Run(string(kind)+"/"+name, func(t *testing.T) {
+				ln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = ln.Close() }()
+
+				first := make(chan byte, 1)
+
+				go func() {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					defer func() { _ = conn.Close() }()
+
+					b := make([]byte, 1)
+					if _, err := conn.Read(b); err == nil {
+						first <- b[0]
+					}
+				}()
+
+				cfg.Endpoint = ln.Addr().String()
+				cfg.Insecure = false
+
+				e, err := buildExporters(t.Context(), cfg, newOptions([]Option{
+					WithHeaders(map[string]string{"authorization": "Bearer x"}),
+				}), defaultConstructors())
+				if err != nil {
+					t.Fatalf("buildExporters() = %v", err)
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+
+				go func() {
+					defer close(done)
+
+					_ = exportOnce(ctx, e)
+				}()
+
+				// 0x16 opens a TLS handshake record; plaintext HTTP or HTTP/2 opens with a method or "PRI".
+				select {
+				case b := <-first:
+					if b != 0x16 {
+						t.Errorf("first byte at the endpoint = %q, want a TLS handshake (0x16)", b)
+					}
+				case <-time.After(10 * time.Second):
+					t.Error("no connection reached the endpoint")
+				}
+
+				cancel()
+				<-done
+
+				if err := e.shutdown(context.Background()); err != nil {
+					t.Logf("shutdown() = %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestOTLPHTTPRefusesRedirects(t *testing.T) {
+	t.Parallel()
+
+	for name, cfg := range signalConfigs(ExporterOTLPHTTP) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var redirected atomic.Int32
+
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				redirected.Add(1)
+
+				if r.Header.Get("Authorization") != "" {
+					t.Errorf("redirect target received the credential header")
+				}
+			}))
+			defer target.Close()
+
+			var collector atomic.Int32
+
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				collector.Add(1)
+				http.Redirect(w, r, target.URL+r.URL.Path, http.StatusTemporaryRedirect)
+			}))
+			defer origin.Close()
+
+			cfg.Endpoint = origin.Listener.Addr().String()
+			cfg.Insecure = true
+
+			e, err := buildExporters(t.Context(), cfg, newOptions([]Option{
+				WithHeaders(map[string]string{"Authorization": "Bearer x"}),
+			}), defaultConstructors())
+			if err != nil {
+				t.Fatalf("buildExporters() = %v", err)
+			}
+			defer func() { _ = e.shutdown(context.Background()) }()
+
+			err = exportOnce(t.Context(), e)
+			if err == nil || !strings.Contains(err.Error(), "307") {
+				t.Errorf("export = %v, want an error naming the 307 response", err)
+			}
+
+			if collector.Load() == 0 {
+				t.Error("the collector received no request")
+			}
+
+			if got := redirected.Load(); got != 0 {
+				t.Errorf("redirect target received %d requests, want 0", got)
 			}
 		})
 	}
