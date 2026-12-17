@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -32,6 +33,11 @@ type Client struct {
 	maxResponseBytes      int64
 	maxResponseErrorBytes int64
 }
+
+var (
+	_ Transport         = (*Client)(nil)
+	_ http.RoundTripper = (*Client)(nil)
+)
 
 // An Option adjusts the configuration New and With build a Client from. An Option that cannot be
 // applied appends its error to config.errs, and New and With return the first and build nothing.
@@ -150,6 +156,42 @@ func (c *Client) CloseIdleConnections() {
 	if closer, ok := c.cfg.engine.(interface{ CloseIdleConnections() }); ok {
 		closer.CloseIdleConnections()
 	}
+}
+
+// RoundTrip sends req, which the caller built, through the Client's Filters and Engine and returns
+// the response with its body unread, for the caller to close. It meets the Transport obligations:
+// the request's context bounds the exchange and the request is not modified.
+//
+// The base URL does not resolve or alter the request, but it is the origin an OAuth2 Filter in the
+// Client's chain binds when it has no bound origin of its own; it replaces any base URL the
+// request's context carries from an enclosing Client, so a Client used as another's Engine never
+// binds the enclosing Client's origin. The default headers and the response size caps are not
+// applied, and a status of 400 or above is returned as the Engine returned it, never as a
+// *StatusError. RoundTrip records no attributes, so a retrying Filter repeats the request only
+// when it is idempotent by itself: a safe method, an Idempotency-Key header, or the Idempotent
+// attribute the caller sets in the context with WithAttributes.
+//
+// net/http stops watching the request's context once it hands over the connection of a 101
+// Switching Protocols response, so RoundTrip closes that body when the context ends.
+func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
+	var bound *url.URL
+	if c.baseURL != nil {
+		b := *c.baseURL
+		bound = &b
+	}
+
+	ctx := req.Context()
+
+	resp, err := c.transport.RoundTrip(req.WithContext(context.WithValue(ctx, requestBaseURLKey{}, bound)))
+	if err == nil && resp == nil {
+		return nil, errNilResponse()
+	}
+
+	if err == nil && resp.StatusCode == http.StatusSwitchingProtocols && resp.Body != nil {
+		resp.Body = closeWhenDone(ctx, resp.Body)
+	}
+
+	return resp, err
 }
 
 // build applies opts to cfg and returns the Client it describes.
