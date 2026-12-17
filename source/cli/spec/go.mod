@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	go.vipengele.org/commons v0.3.0
-	golang.org/x/mod v0.43.0
+	golang.org/x/mod v0.44.0
 	golang.org/x/term v0.48.0
 )
 
