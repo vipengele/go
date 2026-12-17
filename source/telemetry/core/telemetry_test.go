@@ -393,16 +393,20 @@ func TestSetGlobal(t *testing.T) {
 	}
 }
 
-// gatedWriter holds every write until open is called, then writes to out.
+// gatedWriter holds every write until open is called, then writes to out. entered is closed when
+// the first write starts.
 type gatedWriter struct {
-	gate chan struct{}
-	once sync.Once
-	out  lockedBuffer
+	gate      chan struct{}
+	once      sync.Once
+	entered   chan struct{}
+	enterOnce sync.Once
+	out       lockedBuffer
 }
 
 func (w *gatedWriter) open() { w.once.Do(func() { close(w.gate) }) }
 
 func (w *gatedWriter) Write(p []byte) (int, error) {
+	w.enterOnce.Do(func() { close(w.entered) })
 	<-w.gate
 	return w.out.Write(p)
 }
@@ -413,7 +417,7 @@ func newGated(t *testing.T, cfg Config) (*Telemetry, *gatedWriter) {
 	t.Helper()
 
 	cfg.Exporter = ExporterStdout
-	w := &gatedWriter{gate: make(chan struct{})}
+	w := &gatedWriter{gate: make(chan struct{}), entered: make(chan struct{})}
 
 	tel, err := New(t.Context(), cfg, WithWriter(w))
 	if err != nil {
@@ -475,6 +479,13 @@ func TestShutdownConcurrentCallerHonoursItsOwnContext(t *testing.T) {
 	first := make(chan error, 1)
 
 	go func() { first <- tel.Shutdown(long) }()
+
+	// The second Shutdown starts only once the first holds the blocked write.
+	select {
+	case <-w.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first Shutdown did not start its write")
+	}
 
 	short, cancelShort := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancelShort()

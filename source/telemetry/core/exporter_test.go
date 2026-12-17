@@ -154,20 +154,53 @@ func TestStdoutExporterWritesToTheWriter(t *testing.T) {
 	}
 }
 
+// overlapWriter fails t when two writes run at once. Each write holds for a moment, so writes that
+// are not serialised overlap.
+type overlapWriter struct {
+	t        *testing.T
+	inFlight atomic.Int32
+	out      lockedBuffer
+}
+
+func (w *overlapWriter) Write(p []byte) (int, error) {
+	if n := w.inFlight.Add(1); n > 1 {
+		w.t.Errorf("%d writes in flight at once, want 1", n)
+	}
+	defer w.inFlight.Add(-1)
+
+	time.Sleep(time.Millisecond)
+
+	return w.out.Write(p)
+}
+
 func TestStdoutExportersShareOneLockedWriter(t *testing.T) {
 	t.Parallel()
 
 	cfg := validEnabled()
 	cfg.Exporter = ExporterStdout
 	cfg.Traces, cfg.Metrics, cfg.Logs = true, true, true
-	cfg.MetricsInterval = MinMetricsInterval
+	cfg.MetricsInterval = time.Hour
 
-	// A bytes.Buffer is not safe for concurrent use.
-	var buf bytes.Buffer
+	w := &overlapWriter{t: t}
 
-	tel, err := New(t.Context(), cfg, WithWriter(&buf))
+	tel, err := New(t.Context(), cfg, WithWriter(w))
 	if err != nil {
 		t.Fatalf("New() = %v, want nil", err)
+	}
+
+	tp, ok := tel.TracerProvider().(*sdktrace.TracerProvider)
+	if !ok {
+		t.Fatalf("TracerProvider() = %T, want *sdktrace.TracerProvider", tel.TracerProvider())
+	}
+
+	mp, ok := tel.MeterProvider().(*sdkmetric.MeterProvider)
+	if !ok {
+		t.Fatalf("MeterProvider() = %T, want *sdkmetric.MeterProvider", tel.MeterProvider())
+	}
+
+	lp, ok := tel.LoggerProvider().(*sdklog.LoggerProvider)
+	if !ok {
+		t.Fatalf("LoggerProvider() = %T, want *sdklog.LoggerProvider", tel.LoggerProvider())
 	}
 
 	tracer := tel.TracerProvider().Tracer("t")
@@ -180,22 +213,32 @@ func TestStdoutExportersShareOneLockedWriter(t *testing.T) {
 
 	var wg sync.WaitGroup
 
-	for range 50 {
-		wg.Go(func() {
+	// Each round records on every signal, then flushes the three providers at once, so their
+	// exporters write concurrently.
+	for range 10 {
+		for range 5 {
 			_, span := tracer.Start(context.Background(), "s")
 			span.End()
-		})
-		wg.Go(func() { counter.Add(context.Background(), 1) })
-		wg.Go(func() { logger.Info("m") })
-	}
+			counter.Add(context.Background(), 1)
+			logger.Info("m")
+		}
 
-	wg.Wait()
+		for _, flush := range []func(context.Context) error{tp.ForceFlush, mp.ForceFlush, lp.ForceFlush} {
+			wg.Go(func() {
+				if err := flush(context.Background()); err != nil {
+					t.Errorf("ForceFlush() = %v", err)
+				}
+			})
+		}
+
+		wg.Wait()
+	}
 
 	if err := tel.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown() = %v", err)
 	}
 
-	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	lines := strings.Split(strings.TrimSpace(w.out.String()), "\n")
 	if len(lines) < 3 {
 		t.Fatalf("wrote %d lines, want at least one per signal", len(lines))
 	}

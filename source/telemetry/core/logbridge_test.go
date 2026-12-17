@@ -11,6 +11,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/log"
+	lognoop "go.opentelemetry.io/otel/log/noop"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
 
@@ -259,5 +260,181 @@ func TestLogHandlerExportsTimeAndLevel(t *testing.T) {
 			t.Errorf("level %v: severity %v %q, timestamp %v; want %v %q, %v",
 				tt.level, r.Severity(), r.SeverityText(), r.Timestamp(), tt.want, tt.level.String(), when)
 		}
+	}
+}
+
+// attrTree renders the attributes of r as nested maps.
+func attrTree(r sdklog.Record) map[string]any {
+	var kvs []attribute.KeyValue
+
+	r.WalkAttributes(func(kv attribute.KeyValue) bool {
+		kvs = append(kvs, kv)
+
+		return true
+	})
+
+	return tree(kvs)
+}
+
+func TestLogHandlerJoinsAttributesSharingAKey(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		log  func(*slog.Logger)
+		want map[string]any
+	}{
+		{
+			name: "scalar and group",
+			log: func(l *slog.Logger) {
+				l.With("request", "incoming").WithGroup("request").Info("msg", "id", 7)
+			},
+			want: map[string]any{
+				"request": map[string]any{
+					"_value": attribute.StringValue("incoming"),
+					"id":     attribute.Int64Value(7),
+				},
+			},
+		},
+		{
+			name: "scalar and group with no record attributes",
+			log: func(l *slog.Logger) {
+				l.With("request", "incoming").WithGroup("request").With("id", 7).Info("msg")
+			},
+			want: map[string]any{
+				"request": map[string]any{
+					"_value": attribute.StringValue("incoming"),
+					"id":     attribute.Int64Value(7),
+				},
+			},
+		},
+		{
+			name: "bound group and record group",
+			log: func(l *slog.Logger) {
+				l.With(slog.Group("request", slog.String("id", "a1"))).
+					Info("msg", slog.Group("request", slog.String("method", "GET")))
+			},
+			want: map[string]any{
+				"request": map[string]any{
+					"id":     attribute.StringValue("a1"),
+					"method": attribute.StringValue("GET"),
+				},
+			},
+		},
+		{
+			name: "two record groups, nested",
+			log: func(l *slog.Logger) {
+				l.Info("msg",
+					slog.Group("request", slog.String("id", "a1"), slog.Group("h", slog.String("x", "1"))),
+					slog.Group("request", slog.String("method", "GET"), slog.Group("h", slog.String("y", "2"))),
+				)
+			},
+			want: map[string]any{
+				"request": map[string]any{
+					"id":     attribute.StringValue("a1"),
+					"method": attribute.StringValue("GET"),
+					"h": map[string]any{
+						"x": attribute.StringValue("1"),
+						"y": attribute.StringValue("2"),
+					},
+				},
+			},
+		},
+		{
+			name: "leaf clash keeps the later",
+			log: func(l *slog.Logger) {
+				l.With("k", 1, slog.Group("g", slog.Int("x", 1))).
+					Info("msg", "k", 2, slog.Group("g", slog.Int("x", 2)))
+			},
+			want: map[string]any{
+				"k": attribute.Int64Value(2),
+				"g": map[string]any{"x": attribute.Int64Value(2)},
+			},
+		},
+		{
+			name: "group inside a group",
+			log: func(l *slog.Logger) {
+				l.WithGroup("outer").With(slog.Group("request", slog.String("id", "a1"))).
+					Info("msg", slog.Group("request", slog.String("method", "GET")))
+			},
+			want: map[string]any{
+				"outer": map[string]any{
+					"request": map[string]any{
+						"id":     attribute.StringValue("a1"),
+						"method": attribute.StringValue("GET"),
+					},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tel, exp := recordingLogs(t)
+			tt.log(slog.New(NewLogHandler(tel)))
+
+			if got := attrTree(exp.records[0]); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("attributes = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLogHandlerWithoutRecordAttributesDoesNotAllocate(t *testing.T) {
+	h := NewLogHandler(&Telemetry{loggerProvider: lognoop.NewLoggerProvider()}).
+		WithAttrs([]slog.Attr{slog.Int("a", 1)}).WithGroup("g").WithAttrs([]slog.Attr{slog.Bool("b", true)})
+	r := slog.NewRecord(time.Now(), slog.LevelInfo, "msg", 0)
+	ctx := context.Background()
+
+	allocs := testing.AllocsPerRun(100, func() {
+		_ = h.Handle(ctx, r)
+	})
+	if allocs != 0 {
+		t.Errorf("Handle() allocates %v times per record, want 0", allocs)
+	}
+}
+
+// nestedLeaf logs "k" inside depth named groups and reports whether the exported record holds it.
+func nestedLeaf(t *testing.T, depth int) bool {
+	t.Helper()
+
+	tel, exp := recordingLogs(t)
+
+	logger := slog.New(NewLogHandler(tel))
+	for range depth {
+		logger = logger.WithGroup("g")
+	}
+
+	logger.Info("msg", "k", "v")
+
+	var kvs []attribute.KeyValue
+
+	exp.records[0].WalkAttributes(func(kv attribute.KeyValue) bool {
+		kvs = append(kvs, kv)
+
+		return true
+	})
+
+	for range depth {
+		if len(kvs) != 1 || kvs[0].Value.Type() != attribute.MAP {
+			return false
+		}
+
+		kvs = kvs[0].Value.AsMap()
+	}
+
+	return len(kvs) == 1 && kvs[0].Key == "k" && kvs[0].Value.AsString() == "v"
+}
+
+func TestLogHandlerNestsUpToTheSDKDepthLimit(t *testing.T) {
+	t.Parallel()
+
+	if !nestedLeaf(t, 64) {
+		t.Error("64 nested groups lost their attribute, want it kept")
+	}
+
+	if nestedLeaf(t, 65) {
+		t.Error("65 nested groups kept their attribute, want the SDK depth limit to empty the deepest map")
 	}
 }
