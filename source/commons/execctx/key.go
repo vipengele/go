@@ -54,7 +54,10 @@ func (k Key[T]) Set(ctx context.Context, v T) {
 // Get returns the property's value on the nearest node, from the one ctx holds up to its root,
 // that holds it, and false when none does, ctx holds no node or k was not made by NewKey. The lookup reads each node as it
 // is at the call: a value an ancestor sets after ctx's node started is seen, and a value a
-// descendant sets never is.
+// descendant sets never is. Get reads one node at a time, from the nearest upward, so while Sets
+// run concurrently on the chain it returns a value some node held when that node was read, not an
+// atomic snapshot of the chain; work that needs a consistent value sets it before it starts the
+// readers.
 func (k Key[T]) Get(ctx context.Context) (T, bool) {
 	var zero T
 	if k.k.typ == nil {
