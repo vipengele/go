@@ -44,6 +44,19 @@ func TestNewToolSchema(t *testing.T) {
 	}
 }
 
+func TestToolSpecSchemaIsACopy(t *testing.T) {
+	tool, err := NewTool("weather", "", noop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := tool.Spec()
+	want := string(spec.Schema())
+	spec.Schema()[0] = 'X'
+	if got := string(spec.Schema()); got != want {
+		t.Fatalf("Schema() = %s after a write to an earlier result, want %s", got, want)
+	}
+}
+
 func TestNewToolRejects(t *testing.T) {
 	ok := func(context.Context, empty) (Result, error) { return Result{}, nil }
 	for _, name := range []string{"", "has space", "dot.ted", "é", strings.Repeat("a", 65)} {
@@ -89,6 +102,9 @@ func TestToolRun(t *testing.T) {
 		{"decodes", `{"city":"Lisbon","days":2}`, "Lisbon", false},
 		{"empty input", ``, "", false},
 		{"wrong type names the field", `{"city":"Lisbon","days":"secret-value"}`, `field "days"`, true},
+		{"null", `null`, "expected an object", true},
+		{"array", `[1]`, "expected an object", true},
+		{"string", `"secret-value"`, "expected an object", true},
 		{"not JSON", `{"city":"secret-value`, "not a valid JSON document", true},
 		{"handler error", `{"city":"fail"}`, "no forecast", true},
 		{"other content", `{"city":"reasoning"}`, "other than text and images", true},

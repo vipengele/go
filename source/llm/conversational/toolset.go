@@ -9,6 +9,7 @@ import (
 // immutable and safe for concurrent use.
 type ToolSet struct {
 	tools []Tool
+	index map[string]int // position in tools by name; nil in the zero value
 }
 
 // NewToolSet returns the set of tools, which must have unique names and be built by NewTool. The cacheable
@@ -35,7 +36,11 @@ func NewToolSet(tools ...Tool) (ToolSet, error) {
 			return 1
 		}
 	})
-	return ToolSet{tools: sorted}, nil
+	index := make(map[string]int, len(sorted))
+	for i, t := range sorted {
+		index[t.spec.Name] = i
+	}
+	return ToolSet{tools: sorted, index: index}, nil
 }
 
 // Specs returns the descriptions of the tools in order.
@@ -49,10 +54,9 @@ func (s ToolSet) Specs() []ToolSpec {
 
 // lookup returns the tool named name.
 func (s ToolSet) lookup(name string) (Tool, bool) {
-	for _, t := range s.tools {
-		if t.spec.Name == name {
-			return t, true
-		}
+	i, ok := s.index[name]
+	if !ok {
+		return Tool{}, false
 	}
-	return Tool{}, false
+	return s.tools[i], true
 }

@@ -1,6 +1,7 @@
 package conversational
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,8 +22,8 @@ type ToolSpec struct {
 	schema      json.RawMessage
 }
 
-// Schema returns the JSON Schema document of the tool's input.
-func (s ToolSpec) Schema() json.RawMessage { return s.schema }
+// Schema returns a copy of the JSON Schema document of the tool's input.
+func (s ToolSpec) Schema() json.RawMessage { return bytes.Clone(s.schema) }
 
 // Result is what a tool hands back to the model: Text and Image content only. ToolSet.Execute turns a
 // Result holding any other content into an error result, and drops the cacheable mark of every block, since
@@ -41,8 +42,9 @@ type Tool struct {
 // In, with its top level "type": "object" as providers require; NewTool fails when it cannot be generated,
 // when In is not a JSON object, when fn is nil, or when name does not match ^[a-zA-Z0-9_-]{1,64}$.
 //
-// The tool decodes the model's input into In before calling fn, an empty input as {}. Input that does not
-// decode is answered with an error result naming the field at fault, never quoting the input. An error from
+// The input must be a JSON object, an empty input counting as {}; required fields and other schema
+// constraints are checked by the handler. The tool decodes the input into In before calling fn. Input that
+// is not an object or does not decode is answered with an error result naming the field at fault, never quoting the input. An error from
 // fn is answered with an error result holding the error's text, so that text is the handler's own output
 // to the model.
 func NewTool[In any](name, description string, fn func(ctx context.Context, in In) (Result, error)) (Tool, error) {
@@ -64,6 +66,9 @@ func NewTool[In any](name, description string, fn func(ctx context.Context, in I
 		var in In
 		if len(input) == 0 {
 			input = json.RawMessage(`{}`)
+		}
+		if trimmed := bytes.TrimLeft(input, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' {
+			return []Content{Text{Text: "invalid input: expected an object"}}, true
 		}
 		if err := json.Unmarshal(input, &in); err != nil {
 			return []Content{Text{Text: decodeError(err)}}, true

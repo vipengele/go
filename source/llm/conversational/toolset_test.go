@@ -48,6 +48,24 @@ func TestToolSet(t *testing.T) {
 	}
 }
 
+func TestToolSetLookup(t *testing.T) {
+	s, err := NewToolSet(mustTool(t, "a"), mustTool(t, "b"), mustTool(t, "c").Uncached())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		if got, ok := s.lookup(name); !ok || got.spec.Name != name {
+			t.Fatalf("lookup(%q) = %q, %v", name, got.spec.Name, ok)
+		}
+	}
+	if _, ok := s.lookup("d"); ok {
+		t.Fatal("lookup of an unknown name found a tool")
+	}
+	if _, ok := (ToolSet{}).lookup("a"); ok {
+		t.Fatal("the zero set found a tool")
+	}
+}
+
 func TestNewToolSetPartition(t *testing.T) {
 	s, err := NewToolSet(
 		mustTool(t, "u1").Uncached(), mustTool(t, "c1"), mustTool(t, "u2").Uncached(), mustTool(t, "c2"),
