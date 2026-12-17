@@ -16,6 +16,7 @@ linters:
             - $gostd
             - go.vipengele.org/commons/envelope
             - go.vipengele.org/commons/clock$
+            - go.vipengele.org/commons/logging$
             - go.vipengele.org/httpserver
         tests:
           files:
@@ -25,4 +26,5 @@ linters:
             - $gostd
             - go.vipengele.org/commons/envelope
             - go.vipengele.org/commons/clock
+            - go.vipengele.org/commons/logging
             - go.vipengele.org/httpserver

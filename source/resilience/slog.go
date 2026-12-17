@@ -3,10 +3,14 @@ package resilience
 import (
 	"context"
 	"log/slog"
+
+	"go.vipengele.org/commons/logging"
 )
 
-// SlogListener returns a Listener that writes each Event to l. A nil l means slog.Default(),
-// resolved when an event arrives, so a default installed after the call is honoured.
+// SlogListener returns a Listener that writes each Event to l. A nil l means logging.Default(),
+// resolved once, and it writes through slog.Default() per record, so a default installed after the
+// call is honoured. The logger
+// redacts each record before any handler sees it.
 //
 // The message is the EventKind. The level follows the kind, and a kind the package does not name
 // is logged at Info because the set of kinds is open:
@@ -22,12 +26,12 @@ import (
 //
 // The Listener keeps no state and takes no lock, so it is safe to call from several goroutines
 // whenever l is. Pass it to a policy with WithListener or to a PolicySet with WithSetListener.
-func SlogListener(l *slog.Logger) Listener {
+func SlogListener(l *logging.Logger) Listener {
+	logger := l
+	if logger == nil {
+		logger = logging.Default()
+	}
 	return func(e Event) {
-		logger := l
-		if logger == nil {
-			logger = slog.Default()
-		}
 		ctx := context.Background()
 		level := slogLevel(e.Kind)
 		if !logger.Enabled(ctx, level) {

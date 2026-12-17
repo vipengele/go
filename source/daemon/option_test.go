@@ -1,9 +1,13 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
+
+	"go.vipengele.org/commons/logging"
 )
 
 func TestWithLoggerRejectsNil(t *testing.T) {
@@ -13,7 +17,7 @@ func TestWithLoggerRejectsNil(t *testing.T) {
 }
 
 func TestRunUsesTheConfiguredLogger(t *testing.T) {
-	logger := slog.New(slog.DiscardHandler)
+	logger := logging.Discard()
 	s, err := New([]Runner{&fakeRunner{"a"}}, WithLogger(logger))
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -26,20 +30,23 @@ func TestRunUsesTheConfiguredLogger(t *testing.T) {
 	}
 }
 
-func TestRunResolvesTheDefaultLoggerWhenItBegins(t *testing.T) {
+func TestRunFollowsTheDefaultLoggerInstalledAfterItBegins(t *testing.T) {
 	s, err := New([]Runner{&fakeRunner{"a"}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	installed := slog.New(slog.DiscardHandler)
-	slog.SetDefault(installed)
+	var before, after bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&before, nil)))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_ = s.Run(ctx)
-	if s.log != installed {
-		t.Fatalf("Run resolved logger %p, want the default installed after New %p", s.log, installed)
+	slog.SetDefault(slog.New(slog.NewTextHandler(&after, nil)))
+	s.log.Info("probe")
+	if !strings.Contains(after.String(), "probe") || strings.Contains(before.String(), "probe") {
+		t.Fatalf("a default installed after Run began did not take the record; before %q, after %q",
+			before.String(), after.String())
 	}
 }

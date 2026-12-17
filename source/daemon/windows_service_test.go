@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"runtime"
 	"testing"
 	"time"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // fakeSCM stands in for the Windows service control manager: the test sends controls on requests
@@ -120,7 +121,7 @@ func newSCMRun(t *testing.T, opts []Option, runners ...*scriptedRunner) *scmRun 
 		sr.rec = rec
 		list[i] = sr
 	}
-	opts = append([]Option{WithLogger(slog.New(slog.DiscardHandler)), WithWindowsService()}, opts...)
+	opts = append([]Option{WithLogger(logging.Discard()), WithWindowsService()}, opts...)
 	s, err := New(list, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -570,7 +571,7 @@ func TestWindowsServiceOutsideTheSCMRunsAsWithoutIt(t *testing.T) {
 			if tt.option {
 				opts = append(opts, WithWindowsService())
 			}
-			s, err := New([]Runner{a}, append(opts, WithLogger(slog.New(slog.DiscardHandler)))...)
+			s, err := New([]Runner{a}, append(opts, WithLogger(logging.Discard()))...)
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}

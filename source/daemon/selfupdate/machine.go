@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"strings"
 
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/logging"
 )
 
 // Pending describes an update Begin records: the binary at Target is about to be replaced by
@@ -36,8 +36,8 @@ type Machine struct {
 	maxBootAttempts int
 
 	// logger is the logger given to WithLogger, nil when none was: Apply then logs through
-	// slog.Default(), read when it runs.
-	logger *slog.Logger
+	// logging.Default(), which writes through slog.Default() as it is when each record is written.
+	logger *logging.Logger
 	// label is the service label Apply's supervisor check matches against XPC_SERVICE_NAME.
 	label string
 	// lookupEnv reads the environment for Apply's supervisor check, as os.LookupEnv does.

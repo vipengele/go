@@ -8,8 +8,9 @@ import (
 	"strings"
 
 	"go.vipengele.org/cli/core/internal/cobra"
-	"go.vipengele.org/cli/core/logging"
+	clilogging "go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/logging"
 )
 
 // WithLogging gives the App the flags --log-level and --log-format, which configure the
@@ -20,12 +21,13 @@ import (
 // the format of the records, text or json, the spellings of [WithOutput], and is text when the
 // command line does not set it.
 //
-// The logger redacts secrets: a baseline of header names and Bearer and Basic values always, and
-// what [WithRedaction] adds. The records and the text written to the writer [LogWriterFrom]
-// returns pass through the same redactor; env.Stderr itself is not redacted.
+// The logger redacts the HTTP credentials and the personal identity data of
+// logging.NewRedaction().HTTP().Identity() (see [logging.Redaction]), and what [WithRedaction]
+// adds. The records and the text written to the writer [LogWriterFrom] returns pass through the
+// same redactor; env.Stderr itself is not redacted.
 //
 // Before every run function, after the configuration hook of [WithConfig] and ahead of every
-// [WithPreRun] hook, a pre-run hook installs the logger with [logging.Setup], writing to the
+// [WithPreRun] hook, a pre-run hook installs the logger with [clilogging.Setup], writing to the
 // env.Stderr of the execution, and stores it in the context it hands on, where [LoggerFrom] reads
 // it. The level is info, debug under -v, error under -q, and the one --log-level names when the
 // command line sets it. --log-level set beside -v or -q, a --log-level other than debug, info,
@@ -33,10 +35,10 @@ import (
 // the hook writes the problem, naming the flag, and the execution returns [ExitUsage] without
 // calling the run function.
 //
-// The logger the hook installs is the process-wide [slog.Default], so executions that overlap in
-// one process, of one App or of two, share the one installed last, and a record written through
-// the default may reach the env.Stderr of another execution. Code that needs the logger of its own
-// execution reads it with [LoggerFrom].
+// The hook installs a [slog.Logger] over the handler of that logger as the process-wide
+// [slog.Default], so executions that overlap in one process, of one App or of two, share the one
+// installed last, and a record written through the default may reach the env.Stderr of another
+// execution. Code that needs the logger of its own execution reads it with [LoggerFrom].
 //
 // The App also needs [WithVerbose] and [WithQuiet]: without either, every execution returns
 // [ExitError] after writing "<name>: invalid command tree" to env.Stderr, followed by a row naming
@@ -45,12 +47,11 @@ func WithLogging() Option {
 	return func(s *settings) { s.logging = true }
 }
 
-// WithRedaction adds the secrets of a tool to the ones the logger of [WithLogging] redacts: the
-// prefixes of its tokens and the names of its headers, as [logging.Redaction] describes. The
-// baseline of [logging.Redaction] is redacted whether or not the option is given, and a tool adds
-// to it and cannot remove from it. The option can be given more than once; the prefixes and the
-// header names of every call apply, in the order given. r is copied, so a caller changing its
-// slices afterwards changes nothing.
+// WithRedaction adds the rules of r to the ones the logger of [WithLogging] redacts, such as a
+// tool's token prefixes, its field names or another rule set, as [logging.Redaction] describes.
+// The rules of logging.NewRedaction().HTTP().Identity() apply whether or not the option is given,
+// and a tool adds to them and cannot remove from them. The option can be given more than once; the
+// rules of every call apply, merged with [logging.Redaction.With].
 //
 // The option needs [WithLogging]: without it, every execution returns [ExitError] after writing
 // "<name>: invalid command tree" to env.Stderr, followed by a row naming the option it lacks, and
@@ -58,8 +59,7 @@ func WithLogging() Option {
 // writes to the writer [LogWriterFrom] returns.
 func WithRedaction(r logging.Redaction) Option {
 	return func(s *settings) {
-		s.redaction.Prefixes = append(s.redaction.Prefixes, r.Prefixes...)
-		s.redaction.Headers = append(s.redaction.Headers, r.Headers...)
+		s.redaction = s.redaction.With(r)
 		s.redactionSet = true
 	}
 }
@@ -67,7 +67,7 @@ func WithRedaction(r logging.Redaction) Option {
 // loggingFlags holds the handles of the flags [WithLogging] declares for one execution. Both
 // handles are nil when the App does not take the option.
 type loggingFlags struct {
-	// redaction is the tool's addition to the baseline, a copy of the App's.
+	// redaction is what the logger redacts: the default rules and the App's additions.
 	redaction logging.Redaction
 	// writer holds the redacting writer the hook installs, for flush to find when the run ends.
 	// It is nil when the App does not take the option.
@@ -93,11 +93,8 @@ func newLoggingFlags(s settings) loggingFlags {
 		return loggingFlags{}
 	}
 	return loggingFlags{
-		redaction: logging.Redaction{
-			Prefixes: append([]string(nil), s.redaction.Prefixes...),
-			Headers:  append([]string(nil), s.redaction.Headers...),
-		},
-		writer: &writerSlot{},
+		redaction: logging.NewRedaction().HTTP().Identity().With(s.redaction),
+		writer:    &writerSlot{},
 		level: spec.StringFlag("log-level", "write log records at or above debug, info, warn or error",
 			spec.Inherited()),
 		format: spec.StringFlag("log-format", "write log records as text or json",
@@ -115,16 +112,15 @@ func (f loggingFlags) hook(verbose, quiet *spec.FlagOf[bool]) PreRunHook {
 		// Setup fails only on a format other than text or json, which is a problem of the command
 		// line like every one options reports, so both are one usage error.
 		opts, err := f.options(inv, verbose, quiet)
-		var result logging.Result
+		var result clilogging.Result
 		if err == nil {
-			result, err = logging.Setup(opts)
+			result, err = clilogging.Setup(opts)
 		}
 		if err != nil {
 			return ctx, &cobra.UsageError{Path: commandPath(cmd), Err: err}
 		}
-		f.writer.w = result.Writer
-		ctx = context.WithValue(ctx, loggerKey{}, result.Logger)
-		return context.WithValue(ctx, logWriterKey{}, result.Writer), nil
+		f.writer.w = result.Logger.Writer()
+		return context.WithValue(ctx, loggerKey{}, result.Logger), nil
 	}
 }
 
@@ -144,11 +140,11 @@ func (f loggingFlags) flush() {
 	_ = f.writer.w.Flush()
 }
 
-// options returns the [logging.Options] the command line of inv selects, writing to the
+// options returns the [clilogging.Options] the command line of inv selects, writing to the
 // execution's env.Stderr, or the problem of a command line that sets a level twice or names a
 // level or a format that does not exist.
-func (f loggingFlags) options(inv *spec.Invocation, verbose, quiet *spec.FlagOf[bool]) (logging.Options, error) {
-	opts := logging.Options{Level: slog.LevelInfo, Writer: inv.Env.Stderr, Redaction: f.redaction}
+func (f loggingFlags) options(inv *spec.Invocation, verbose, quiet *spec.FlagOf[bool]) (clilogging.Options, error) {
+	opts := clilogging.Options{Level: slog.LevelInfo, Writer: inv.Env.Stderr, Redaction: f.redaction}
 	switch {
 	case f.level.IsSet(inv):
 		if isSet(verbose, inv) {
@@ -158,7 +154,7 @@ func (f loggingFlags) options(inv *spec.Invocation, verbose, quiet *spec.FlagOf[
 			return opts, errors.New("--log-level and --quiet cannot be used together")
 		}
 		value := f.level.Get(inv)
-		level, err := logging.ParseLevel(value)
+		level, err := clilogging.ParseLevel(value)
 		if err != nil {
 			return opts, fmt.Errorf("--log-level must be debug, info, warn or error, not %q", value)
 		}
@@ -179,32 +175,33 @@ func (f loggingFlags) options(inv *spec.Invocation, verbose, quiet *spec.FlagOf[
 	return opts, nil
 }
 
-// loggerKey is the context key under which the hook of [WithLogging] stores the [*slog.Logger] it
-// installs.
+// loggerKey is the context key under which the hook of [WithLogging] stores the Redacting logger
+// it builds.
 type loggerKey struct{}
 
-// LoggerFrom returns the logger the hook of [WithLogging] installed for the command that runs,
-// from the context its run function, a later [PreRunHook] or a [PostRunHook] receives, and whether
-// the context carries one. It reports false when the App has no [WithLogging].
-func LoggerFrom(ctx context.Context) (*slog.Logger, bool) {
-	logger, ok := ctx.Value(loggerKey{}).(*slog.Logger)
+// LoggerFrom returns the Redacting logger the hook of [WithLogging] built for the command that
+// runs, whose handler the installed [slog.Default] writes through, from the context its run
+// function, a later [PreRunHook] or a [PostRunHook] receives, and whether the context carries one.
+// It reports false when the App has no [WithLogging].
+func LoggerFrom(ctx context.Context) (*logging.Logger, bool) {
+	logger, ok := ctx.Value(loggerKey{}).(*logging.Logger)
 	return logger, ok
 }
 
-// logWriterKey is the context key under which the hook of [WithLogging] stores the
-// [*logging.RedactingWriter] beneath the logger it installs.
-type logWriterKey struct{}
-
 // LogWriterFrom returns the redacting writer beneath the logger the hook of [WithLogging]
-// installed, and whether the context carries one, from the same contexts as [LoggerFrom]. It
+// built, its [logging.Logger.Writer], and whether the context carries one, from the same contexts
+// as [LoggerFrom]. It
 // reports false when the App has no [WithLogging]. Text written to it, raw or subprocess output
 // included, is redacted like the records of the logger, each line read as JSON or as plain text by
 // its own shape whatever --log-format, and reaches the env.Stderr of the execution line by line; the
 // App flushes what it still holds, a line without its newline, when the run ends, which for a run
 // abandoned on a second interrupt is after the execution returns.
 func LogWriterFrom(ctx context.Context) (*logging.RedactingWriter, bool) {
-	w, ok := ctx.Value(logWriterKey{}).(*logging.RedactingWriter)
-	return w, ok
+	logger, ok := LoggerFrom(ctx)
+	if !ok {
+		return nil, false
+	}
+	return logger.Writer(), true
 }
 
 // commandPath returns the path of cmd with the root's name left out, as a usage error of the

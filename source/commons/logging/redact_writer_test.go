@@ -12,9 +12,9 @@ import (
 	"unicode/utf8"
 )
 
-// testRedactor redacts the baseline plus the prefix "ghp_" and the header "X-Api-Key".
+// testRedactor redacts the HTTP credentials, the prefix "ghp_" and the key "X-Api-Key".
 func testRedactor() *redactor {
-	return newRedactor(Redaction{Prefixes: []string{"ghp_"}, Headers: []string{"X-Api-Key"}})
+	return newRedactor(NewRedaction().HTTP().Prefixes("ghp_").Keys("X-Api-Key"))
 }
 
 // writeAll writes each chunk to w and fails the test on an error.
@@ -68,6 +68,25 @@ func TestRedactingWriterSplitAtEveryOffset(t *testing.T) {
 	}
 }
 
+func TestRedactingWriterIdentitySplitAtEveryOffset(t *testing.T) {
+	r := newRedactor(NewRedaction().HTTP().Identity())
+	in := "git@github.com: Permission denied (publickey).\nserver listen address: 0.0.0.0:8080\n" +
+		"Address: 1 Main St\ncontact bob@example.org today\n" + `{"address":"1 Main St","msg":"IP address: 10.0.0.1"}` + "\n"
+	want := "git@github.com: Permission denied (publickey).\nserver listen address: 0.0.0.0:8080\n" +
+		"Address: [REDACTED:address]\ncontact [REDACTED:email] today\n" +
+		`{"address":"[REDACTED:address]","msg":"IP address: 10.0.0.1"}` + "\n"
+	for i := range len(in) + 1 {
+		for j := i; j <= len(in); j++ {
+			var out bytes.Buffer
+			w := newRedactingWriter(&out, r)
+			writeAll(t, w, in[:i], in[i:j], in[j:])
+			if got := out.String(); got != want {
+				t.Fatalf("split at %d,%d: got %q, want %q", i, j, got, want)
+			}
+		}
+	}
+}
+
 func TestRedactingWriterSplitAtPrefixBoundary(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -76,10 +95,10 @@ func TestRedactingWriterSplitAtPrefixBoundary(t *testing.T) {
 	}{
 		{"after tool prefix", []string{"token ghp_", "abc123 end\n"}, "token ghp_[REDACTED] end\n"},
 		{"inside tool prefix", []string{"token ghp", "_abc123 end\n"}, "token ghp_[REDACTED] end\n"},
-		{"after bearer prefix", []string{"Bearer ", "abc\n"}, "Bearer [REDACTED]\n"},
-		{"inside lower-case scheme", []string{"bea", "rer abc\n"}, "bearer [REDACTED]\n"},
-		{"after header separator", []string{"Cookie: ", "a=b\n"}, "Cookie: [REDACTED]\n"},
-		{"inside header name", []string{"Set-Coo", "kie: sid=1\n"}, "Set-Cookie: [REDACTED]\n"},
+		{"after bearer prefix", []string{"Bearer ", "abc\n"}, "Bearer [REDACTED:credential]\n"},
+		{"inside lower-case scheme", []string{"bea", "rer abc\n"}, "bearer [REDACTED:credential]\n"},
+		{"after header separator", []string{"Cookie: ", "a=b\n"}, "Cookie: [REDACTED:credential]\n"},
+		{"inside header name", []string{"Set-Coo", "kie: sid=1\n"}, "Set-Cookie: [REDACTED:credential]\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -121,7 +140,7 @@ func TestRedactingWriterFlushInsideMixedCaseSchemeToken(t *testing.T) {
 		t.Fatalf("Flush: %v", err)
 	}
 	writeAll(t, w, "en more\n")
-	if got, want := out.String(), "x bEaReR [REDACTED] more\n"; got != want {
+	if got, want := out.String(), "x bEaReR [REDACTED:credential] more\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -131,7 +150,7 @@ func TestRedactingWriterFlushInsideMixedCaseSchemeToken(t *testing.T) {
 // name holds no header name.
 func TestRedactingWriterFlushInsideLongerName(t *testing.T) {
 	for _, tt := range []struct{ head, rest, want string }{
-		{"X-", "Cookie: v\n", "X-Cookie: [REDACTED]\n"},
+		{"X-", "Cookie: v\n", "X-Cookie: [REDACTED:credential]\n"},
 		{"X", "-Cookie: v\n", "X-Cookie: v\n"},
 	} {
 		var out bytes.Buffer
@@ -154,7 +173,7 @@ func TestRedactingWriterCloseEmitsRemainder(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if got, want := out.String(), "line\nAuthorization: [REDACTED]"; got != want {
+	if got, want := out.String(), "line\nAuthorization: [REDACTED:credential]"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -237,10 +256,10 @@ func TestRedactingWriterOverflowTokenStraddlingCut(t *testing.T) {
 		want   string
 	}{
 		{"prefixed token", false, "ghp_", "SECRET", " end\n", "#ghp_[REDACTED] end\n"},
-		{"mixed-case scheme", false, "bEaReR ", "SECRET", " end\n", "#bEaReR [REDACTED] end\n"},
-		{"text header", false, "Authorization: ", "SECRET", "\n", "#Authorization: [REDACTED]\n"},
+		{"mixed-case scheme", false, "bEaReR ", "SECRET", " end\n", "#bEaReR [REDACTED:credential] end\n"},
+		{"text header", false, "Authorization: ", "SECRET", "\n", "#Authorization: [REDACTED:credential]\n"},
 		{"json header value", true, `"msg":"Cookie: `, `SECRET\"Q`, `","n":1}` + "\n",
-			`",` + `"msg":"Cookie: [REDACTED]","n":1}` + "\n"},
+			`",` + `"msg":"Cookie: [REDACTED:credential]","n":1}` + "\n"},
 		{"json header key", true, `"X-Api-Key":"`, `SECRET`, `"}` + "\n",
 			`",` + `"X-Api-Key":"[REDACTED]"}` + "\n"},
 	}
@@ -294,7 +313,7 @@ func TestRedactingWriterOverflowJSONTrailingEscape(t *testing.T) {
 			if strings.Contains(got, "LEAK") || strings.Contains(got, "SS") {
 				t.Fatalf("secret leaked: %q", got[max(0, len(got)-200):])
 			}
-			if want := `"msg":"Authorization: [REDACTED]","n":1}` + "\n"; !strings.HasSuffix(got, want) {
+			if want := `"msg":"Authorization: [REDACTED:credential]","n":1}` + "\n"; !strings.HasSuffix(got, want) {
 				t.Errorf("got suffix %q, want %q", got[max(0, len(got)-len(want)):], want)
 			}
 			if !json.Valid([]byte(strings.TrimSuffix(got, "\n"))) {
@@ -514,9 +533,9 @@ func TestRedactingWriterPiecedLineKeepsItsShape(t *testing.T) {
 	tests := []struct {
 		name, head, rest, want string
 	}{
-		{"json object", ` {"Cookie":"ab`, `c\"d","n":1}` + "\n", ` {"Cookie":"[REDACTED]","n":1}` + "\n"},
-		{"plain line", `Set-Cookie: sid="ab`, `c"; Path=/` + "\n", "Set-Cookie: [REDACTED]\n"},
-		{"json array is text", `[{"Cookie":"ab`, `c"}]` + "\n", `[{"Cookie":[REDACTED]` + "\n"},
+		{"json object", ` {"Cookie":"ab`, `c\"d","n":1}` + "\n", ` {"Cookie":"[REDACTED:credential]","n":1}` + "\n"},
+		{"plain line", `Set-Cookie: sid="ab`, `c"; Path=/` + "\n", "Set-Cookie: [REDACTED:credential]\n"},
+		{"json array is text", `[{"Cookie":"ab`, `c"}]` + "\n", `[{"Cookie":[REDACTED:credential]` + "\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -527,7 +546,7 @@ func TestRedactingWriterPiecedLineKeepsItsShape(t *testing.T) {
 				t.Fatalf("Flush: %v", err)
 			}
 			writeAll(t, w, tt.rest, "next Cookie: x\n")
-			if want := tt.want + "next Cookie: [REDACTED]\n"; out.String() != want {
+			if want := tt.want + "next Cookie: [REDACTED:credential]\n"; out.String() != want {
 				t.Errorf("got %q, want %q", out.String(), want)
 			}
 		})
@@ -542,9 +561,9 @@ func TestRedactingWriterFlushBraceLineThatIsNotJSON(t *testing.T) {
 		name, in, want string
 		secrets        []string
 	}{
-		{"cookie", `{Cookie: sid="abc"; Path=/`, "{Cookie: [REDACTED]", []string{"abc", "Path"}},
+		{"cookie", `{Cookie: sid="abc"; Path=/`, "{Cookie: [REDACTED:credential]", []string{"abc", "Path"}},
 		{"go value dump", `{Header:map[Authorization:[Token "s3cr3t"]]}`,
-			"{Header:map[Authorization:[REDACTED]", []string{"s3cr3t", "Token"}},
+			"{Header:map[Authorization:[REDACTED:credential]", []string{"s3cr3t", "Token"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -606,7 +625,7 @@ func TestRedactingWriterOverflowBraceLineThatIsNotJSON(t *testing.T) {
 	if strings.Contains(got, "s3cr3t") || strings.Contains(got, "MORE") || strings.Contains(got, "SS") {
 		t.Fatalf("secret leaked: %q", got[max(0, len(got)-200):])
 	}
-	if want := " Authorization:[REDACTED]\n"; !strings.HasSuffix(got, want) {
+	if want := " Authorization:[REDACTED:credential]\n"; !strings.HasSuffix(got, want) {
 		t.Errorf("got suffix %q, want %q", got[max(0, len(got)-len(want)-20):], want)
 	}
 }
@@ -645,22 +664,22 @@ func TestRedactorJSONHeaderValueOfAnyType(t *testing.T) {
 	tests := []struct {
 		name, in, want string
 	}{
-		{"array", `{"Cookie":["sid=abc"]}`, `{"Cookie":"[REDACTED]"}`},
-		{"object", `{"Cookie":{"a":"b"}}`, `{"Cookie":"[REDACTED]"}`},
-		{"number", `{"Cookie":123,"n":1}`, `{"Cookie":"[REDACTED]","n":1}`},
+		{"array", `{"Cookie":["sid=abc"]}`, `{"Cookie":"[REDACTED:credential]"}`},
+		{"object", `{"Cookie":{"a":"b"}}`, `{"Cookie":"[REDACTED:credential]"}`},
+		{"number", `{"Cookie":123,"n":1}`, `{"Cookie":"[REDACTED:credential]","n":1}`},
 		{"negative number", `{"x-api-key":-1.5e3}`, `{"x-api-key":"[REDACTED]"}`},
-		{"bool", `{"Cookie":true}`, `{"Cookie":"[REDACTED]"}`},
-		{"null", `{"Cookie":null}`, `{"Cookie":"[REDACTED]"}`},
-		{"spacing kept", `{ "Cookie" : [ "a" , "b" ] , "n" : 1 }`, `{ "Cookie" : "[REDACTED]" , "n" : 1 }`},
+		{"bool", `{"Cookie":true}`, `{"Cookie":"[REDACTED:credential]"}`},
+		{"null", `{"Cookie":null}`, `{"Cookie":"[REDACTED:credential]"}`},
+		{"spacing kept", `{ "Cookie" : [ "a" , "b" ] , "n" : 1 }`, `{ "Cookie" : "[REDACTED:credential]" , "n" : 1 }`},
 		{"nested", `{"req":{"In":{"Header":{"Cookie":["sid=abc"],"Accept":["*/*"]}}}}`,
-			`{"req":{"In":{"Header":{"Cookie":"[REDACTED]","Accept":["*/*"]}}}}`},
+			`{"req":{"In":{"Header":{"Cookie":"[REDACTED:credential]","Accept":["*/*"]}}}}`},
 		{"in an array", `[{"Set-Cookie":["a=1","b=2"]},{"Cookie":{"x":[1,{"y":"]"}]}}]`,
-			`[{"Set-Cookie":"[REDACTED]"},{"Cookie":"[REDACTED]"}]`},
-		{"brackets and quotes in strings", `{"Cookie":["a]\"}","{"],"n":1}`, `{"Cookie":"[REDACTED]","n":1}`},
+			`[{"Set-Cookie":"[REDACTED:credential]"},{"Cookie":"[REDACTED:credential]"}]`},
+		{"brackets and quotes in strings", `{"Cookie":["a]\"}","{"],"n":1}`, `{"Cookie":"[REDACTED:credential]","n":1}`},
 		{"repeated key", `{"Cookie":1,"cookie":[2],"COOKIE":"3"}`,
-			`{"Cookie":"[REDACTED]","cookie":"[REDACTED]","COOKIE":"[REDACTED]"}`},
+			`{"Cookie":"[REDACTED:credential]","cookie":"[REDACTED:credential]","COOKIE":"[REDACTED:credential]"}`},
 		{"escaped key text in a string", `{"msg":"see \"Cookie\": [1]"}`, `{"msg":"see \"Cookie\": [1]"}`},
-		{"key after an escaped backslash", `{"a":"x\\","Cookie":[1]}`, `{"a":"x\\","Cookie":"[REDACTED]"}`},
+		{"key after an escaped backslash", `{"a":"x\\","Cookie":[1]}`, `{"a":"x\\","Cookie":"[REDACTED:credential]"}`},
 		{"other key ending in a name", `{"X-Cookie":[1]}`, `{"X-Cookie":[1]}`},
 	}
 	for _, tt := range tests {
@@ -706,9 +725,9 @@ func TestRedactingWriterOverflowJSONHeaderValueStraddlingCut(t *testing.T) {
 	tests := []struct {
 		name, open, more, after, want string
 	}{
-		{"array", `["SECRET","S`, `MORE\"]"]`, `,"n":1}`, `"Cookie":"[REDACTED]","n":1}`},
-		{"object", `{"a":{"b":"SECRET\\`, `MORE"}}`, `,"n":1}`, `"Cookie":"[REDACTED]","n":1}`},
-		{"number", `1234`, `5678`, `,"n":1}`, `"Cookie":"[REDACTED]","n":1}`},
+		{"array", `["SECRET","S`, `MORE\"]"]`, `,"n":1}`, `"Cookie":"[REDACTED:credential]","n":1}`},
+		{"object", `{"a":{"b":"SECRET\\`, `MORE"}}`, `,"n":1}`, `"Cookie":"[REDACTED:credential]","n":1}`},
+		{"number", `1234`, `5678`, `,"n":1}`, `"Cookie":"[REDACTED:credential]","n":1}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -778,7 +797,7 @@ func TestRedactingWriterJSONHeaderValueCutAfterBackslash(t *testing.T) {
 			if want := r.line(tt.head+rest) + "\n"; got != want {
 				t.Errorf("got %q, want %q", got, want)
 			}
-			if want := `{"Cookie":"[REDACTED]"}` + "\n"; got != want {
+			if want := `{"Cookie":"[REDACTED:credential]"}` + "\n"; got != want {
 				t.Errorf("got %q, want %q", got, want)
 			}
 			if !json.Valid(bytes.TrimSuffix(out.Bytes(), []byte("\n"))) {
@@ -796,7 +815,7 @@ func TestRedactingWriterFlushInsideJSONHeaderValue(t *testing.T) {
 		t.Fatalf("Flush: %v", err)
 	}
 	writeAll(t, w, `bc","[\"]"],"n":1}`+"\n", `{"Cookie":["x"]}`+"\n")
-	want := `{"Cookie":"[REDACTED]","n":1}` + "\n" + `{"Cookie":"[REDACTED]"}` + "\n"
+	want := `{"Cookie":"[REDACTED:credential]","n":1}` + "\n" + `{"Cookie":"[REDACTED:credential]"}` + "\n"
 	if got := out.String(); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -807,8 +826,8 @@ func TestRedactingWriterFlushInsideJSONHeaderValue(t *testing.T) {
 // right after a backslash inside a string, so the lines after it are written.
 func TestRedactingWriterNewlineEndsAFlushedJSONValue(t *testing.T) {
 	tests := []struct{ name, head, want string }{
-		{"array", `{"Cookie":[1,`, `{"Cookie":"[REDACTED]"`},
-		{"escape", `{"Cookie":"ab\`, `{"Cookie":"[REDACTED]`},
+		{"array", `{"Cookie":[1,`, `{"Cookie":"[REDACTED:credential]"`},
+		{"escape", `{"Cookie":"ab\`, `{"Cookie":"[REDACTED:credential]`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -821,6 +840,114 @@ func TestRedactingWriterNewlineEndsAFlushedJSONValue(t *testing.T) {
 			writeAll(t, w, "\nafter\n", "next\n")
 			if got, want := out.String(), tt.want+"\nafter\nnext\n"; got != want {
 				t.Errorf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// writeChunks writes each chunk to a new writer that redacts with red and returns what reaches the
+// destination.
+func writeChunks(t *testing.T, red Redaction, chunks ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	writeAll(t, newRedactingWriter(&out, newRedactor(red)), chunks...)
+	return out.String()
+}
+
+// checkPiecedLine fails the test unless the chunks, which concatenate to one JSON line, are
+// redacted to what a single write of that line produces, without secret, as valid JSON.
+func checkPiecedLine(t *testing.T, red Redaction, secret string, chunks ...string) {
+	t.Helper()
+	got := writeChunks(t, red, chunks...)
+	want := writeChunks(t, red, strings.Join(chunks, ""))
+	if strings.Contains(got, secret) {
+		t.Errorf("secret %q leaked: %q", secret, got[max(0, len(got)-200):])
+	}
+	if got != want {
+		t.Errorf("pieced output ends %q, want %q", got[max(0, len(got)-200):], want[max(0, len(want)-200):])
+	}
+	if !json.Valid([]byte(strings.TrimSuffix(got, "\n"))) {
+		t.Error("output line is not valid JSON")
+	}
+}
+
+func TestRedactingWriterPieceStartsInsideString(t *testing.T) {
+	// The piece after an overflow starts inside the string value, so a value pattern match in it
+	// is inside a string although no quote of that piece opens one.
+	for _, tt := range []struct {
+		name   string
+		red    Redaction
+		secret string
+	}{
+		{"email", NewRedaction().Identity(), "bob@example.org"},
+		{"card", NewRedaction().Payment(), "4111111111111111"},
+	} {
+		tail := ` contact ` + tt.secret + `"}` + "\n"
+		for _, n := range []int{70000, maxBuffered + 1, maxBuffered + overflowWindow + 3, 100000} {
+			t.Run(fmt.Sprint(tt.name, "/write/", n), func(t *testing.T) {
+				checkPiecedLine(t, tt.red, tt.secret, `{"msg":"`+strings.Repeat("a", n), tail)
+			})
+			line := `{"msg":"` + strings.Repeat("a", n) + tail
+			for _, size := range []int{32 << 10, 32<<10 + 7, 50000} {
+				t.Run(fmt.Sprint(tt.name, "/chunks/", n, "/", size), func(t *testing.T) {
+					var chunks []string
+					for i := 0; i < len(line); i += size {
+						chunks = append(chunks, line[i:min(i+size, len(line))])
+					}
+					checkPiecedLine(t, tt.red, tt.secret, chunks...)
+				})
+			}
+		}
+	}
+}
+
+func TestRedactingWriterPieceStartsAfterBackslash(t *testing.T) {
+	// The overflow cut falls right after a backslash inside a string that holds no secret, so the
+	// next piece starts with the byte that backslash escapes.
+	red := NewRedaction().Identity()
+	head := `{"msg":"` + strings.Repeat("a", maxBuffered-overflowWindow) + `\`
+	for _, tt := range []struct{ name, window, rest string }{
+		// An escaped quote leaves the email inside the string.
+		{"quote", `"` + strings.Repeat("a", overflowWindow-1), ` contact bob@example.org"}`},
+		// The "n" of "\n" is not part of the email that follows it.
+		{"letter", "nbob@example.org" + strings.Repeat(" ", overflowWindow-len("nbob@example.org")), `"}`},
+		// An escaped backslash is followed by an escape of its own.
+		{"backslash", `\\nbob@example.org` + strings.Repeat(" ", overflowWindow-len(`\\nbob@example.org`)), `"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			checkPiecedLine(t, red, "bob@example.org", head+tt.window, tt.rest+"\n")
+		})
+	}
+}
+
+func TestRedactingWriterPieceCutInsideUnicodeEscape(t *testing.T) {
+	// A cut anywhere inside a "\u0041" escape, by overflow or by Flush, leaves the escape whole: the
+	// hex digits at the start of the next piece belong to it, not to the address that follows.
+	red := NewRedaction().Identity()
+	r := newRedactor(red)
+	const escape = `\u0041`
+	for cut := 1; cut < len(escape); cut++ {
+		prefix := `{"msg":"` + strings.Repeat("a", maxBuffered-overflowWindow)
+		head := prefix + escape[:cut]
+		rest := escape[cut:] + "bob@example.org"
+		window := rest + strings.Repeat(" ", overflowWindow-len(rest))
+		t.Run(fmt.Sprint("overflow/", cut), func(t *testing.T) {
+			checkPiecedLine(t, red, "bob@example.org", head+window, `"}`+"\n")
+		})
+		t.Run(fmt.Sprint("flush/", cut), func(t *testing.T) {
+			var out bytes.Buffer
+			w := newRedactingWriter(&out, r)
+			writeAll(t, w, `{"msg":"x`+escape[:cut])
+			if err := w.Flush(); err != nil {
+				t.Fatalf("Flush: %v", err)
+			}
+			writeAll(t, w, rest+`"}`+"\n")
+			got := out.String()
+			if want := writeChunks(t, red, `{"msg":"x`+escape+"bob@example.org"+`"}`+"\n"); got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+			if !json.Valid([]byte(strings.TrimSuffix(got, "\n"))) {
+				t.Errorf("output line is not valid JSON: %q", got)
 			}
 		})
 	}

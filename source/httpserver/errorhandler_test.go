@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/httpserver"
 )
 
@@ -179,7 +180,7 @@ func TestTheKitSetsNosniffWhateverTheHandlerAnswers(t *testing.T) {
 	rejected := rejecting(httpserver.Rejection{Status: http.StatusNotFound, Code: "not_found", Message: "m"})
 
 	for name, next := range map[string]http.Handler{"Recover": panicking, "Reject": rejected} {
-		rec := serveBuilt(t, httpserver.New(next).Logger(slog.New(slog.DiscardHandler)).ErrorHandler(html))
+		rec := serveBuilt(t, httpserver.New(next).Logger(logging.Discard()).ErrorHandler(html))
 		if got := rec.Header().Values("X-Content-Type-Options"); len(got) != 1 || got[0] != "nosniff" {
 			t.Errorf("%s: X-Content-Type-Options = %q, want [nosniff]", name, got)
 		}
@@ -359,7 +360,7 @@ func TestEachBuildHasItsOwnChain(t *testing.T) {
 	}
 }
 
-func testLogger() (*slog.Logger, *bytes.Buffer) {
+func testLogger() (*logging.Logger, *bytes.Buffer) {
 	var buf bytes.Buffer
-	return slog.New(slog.NewTextHandler(&buf, nil)), &buf
+	return logging.Wrap(slog.NewTextHandler(&buf, nil), logging.HandlerOptions{}), &buf
 }

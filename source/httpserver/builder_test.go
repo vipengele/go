@@ -20,6 +20,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.vipengele.org/commons/logging"
 )
 
 func builderHandler() http.Handler {
@@ -53,9 +55,9 @@ func serveStatus(srv *http.Server, path, authorization string, headers ...string
 	return rec.Code
 }
 
-func bufferLogger() (*slog.Logger, *bytes.Buffer) {
+func bufferLogger() (*logging.Logger, *bytes.Buffer) {
 	var buf bytes.Buffer
-	return slog.New(slog.NewTextHandler(&buf, nil)), &buf
+	return logging.Wrap(slog.NewTextHandler(&buf, nil), logging.HandlerOptions{}), &buf
 }
 
 func tokenAuth() Authenticator {

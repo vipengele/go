@@ -11,8 +11,8 @@ import (
 	"time"
 
 	cli "go.vipengele.org/cli/core"
-	"go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/logging"
 )
 
 // loggingApp returns an App with opts and a "run" command that records that it ran in ran.
@@ -223,7 +223,7 @@ func TestWithLoggingUsageErrors(t *testing.T) {
 func TestLoggerFromReturnsTheInstalledDefault(t *testing.T) {
 	restoreDefaultLogger(t)
 	var (
-		got *slog.Logger
+		got *logging.Logger
 		ok  bool
 		def *slog.Logger
 	)
@@ -240,8 +240,8 @@ func TestLoggerFromReturnsTheInstalledDefault(t *testing.T) {
 	if !ok || got == nil {
 		t.Fatalf("LoggerFrom = %v, %t; want a logger and true", got, ok)
 	}
-	if got != def {
-		t.Error("LoggerFrom returned a logger other than slog.Default")
+	if got.Handler() != def.Handler() {
+		t.Error("LoggerFrom returned a logger whose handler slog.Default does not write through")
 	}
 }
 
@@ -250,7 +250,7 @@ func TestLoggerFromWithoutWithLogging(t *testing.T) {
 		t.Errorf("LoggerFrom = %v, %t; want nil and false", got, ok)
 	}
 	var (
-		got *slog.Logger
+		got *logging.Logger
 		ok  = true
 	)
 	app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet())
@@ -282,7 +282,7 @@ func TestWithLoggingAndWithConfig(t *testing.T) {
 			before := slog.Default()
 			var (
 				ran       bool
-				logger    *slog.Logger
+				logger    *logging.Logger
 				hasLogger bool
 				def       *slog.Logger
 				conf      toolConfig
@@ -319,8 +319,8 @@ func TestWithLoggingAndWithConfig(t *testing.T) {
 			if !hasLogger || logger == nil {
 				t.Fatalf("LoggerFrom = %v, %t; want a logger and true", logger, hasLogger)
 			}
-			if logger != def {
-				t.Error("LoggerFrom returned a logger other than slog.Default")
+			if logger.Handler() != def.Handler() {
+				t.Error("LoggerFrom returned a logger whose handler slog.Default does not write through")
 			}
 			if def == before {
 				t.Error("default logger not replaced, want the one WithLogging installs")
@@ -356,7 +356,7 @@ func TestWithLoggingRunsBeforeEveryPreRunHook(t *testing.T) {
 const toolTokenRun = "fakefakefake"
 
 // secretApp returns an App taking WithLogging, -v and -q and opts, with a "run" command that logs
-// a "tkn_" token and a baseline bearer token, and writes tail, a line without its newline, to the
+// a "tkn_" token and a bearer token of the default redaction, and writes tail, a line without its newline, to the
 // writer LogWriterFrom returns.
 func secretApp(tail string, opts ...cli.Option) *cli.App {
 	app := cli.New(identity(), append([]cli.Option{cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging()}, opts...)...)
@@ -375,7 +375,7 @@ func TestWithRedactionRedactsToolPrefixes(t *testing.T) {
 	for _, format := range []string{"text", "json"} {
 		t.Run(format, func(t *testing.T) {
 			restoreDefaultLogger(t)
-			app := secretApp("", cli.WithRedaction(logging.Redaction{Prefixes: []string{"tkn_"}}))
+			app := secretApp("", cli.WithRedaction(logging.NewRedaction().Prefixes("tkn_")))
 			got := runApp(t, app, "run", "--log-format", format)
 			if got.code != cli.ExitOK {
 				t.Fatalf("result %+v, want 0", got)
@@ -392,46 +392,64 @@ func TestWithRedactionRedactsToolPrefixes(t *testing.T) {
 	}
 }
 
-// TestWithRedactionAccumulates pins that the prefixes of every WithRedaction are redacted, each
-// read from a copy taken when the option is given.
+// TestWithRedactionAccumulates pins that the rules of every WithRedaction are redacted, on top of
+// the default of WithLogging.
 func TestWithRedactionAccumulates(t *testing.T) {
 	restoreDefaultLogger(t)
-	prefixes := []string{"tkn_"}
 	app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging(),
-		cli.WithRedaction(logging.Redaction{Prefixes: prefixes}),
-		cli.WithRedaction(logging.Redaction{Prefixes: []string{"other_"}}))
+		cli.WithRedaction(logging.NewRedaction().Prefixes("tkn_")),
+		cli.WithRedaction(logging.NewRedaction().Keys("tenant")),
+		cli.WithRedaction(logging.NewRedaction().Payment()))
 	app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
-		slog.InfoContext(ctx, "token tkn_"+toolTokenRun+" auth Bearer basesecret99", "second", "other_secondtoken")
+		slog.InfoContext(ctx, "token tkn_"+toolTokenRun+" auth Bearer basesecret99",
+			"tenant", "acme-corp", "card", "4111 1111 1111 1111", "ssn", "123-45-6789")
 		return nil
 	}})
-	prefixes[0] = "zzz_"
 	got := runApp(t, app, "run")
-	for _, secret := range []string{toolTokenRun, "basesecret99", "secondtoken"} {
+	for _, secret := range []string{toolTokenRun, "basesecret99", "acme-corp", "4111", "6789"} {
 		if strings.Contains(got.stderr, secret) {
 			t.Errorf("stderr holds %q:\n%s", secret, got.stderr)
 		}
 	}
-	for _, want := range []string{"tkn_[REDACTED]", "second=other_[REDACTED]"} {
+	for _, want := range []string{"tkn_[REDACTED]", "tenant=[REDACTED]", "card=[REDACTED:card]", "ssn=[REDACTED:ssn]"} {
 		if !strings.Contains(got.stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, got.stderr)
 		}
 	}
 }
 
-func TestBaselineRedactedWithoutWithRedaction(t *testing.T) {
+// TestDefaultRedactionWithoutWithRedaction pins the default of WithLogging: the HTTP credentials
+// and personal identity data, and no other rule.
+func TestDefaultRedactionWithoutWithRedaction(t *testing.T) {
 	restoreDefaultLogger(t)
-	got := runApp(t, secretApp(""), "run")
-	if strings.Contains(got.stderr, "basesecret99") {
-		t.Errorf("stderr holds the baseline secret:\n%s", got.stderr)
+	app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging())
+	app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
+		slog.InfoContext(ctx, "token tkn_"+toolTokenRun, "Authorization", "Bearer basesecret99",
+			"applicant", "ssn 123-45-6789", "card", "4111 1111 1111 1111")
+		w, _ := cli.LogWriterFrom(ctx)
+		_, _ = w.Write([]byte("Proxy-Authorization: rawsecret\nemail bob@example.org\n"))
+		return nil
+	}})
+	got := runApp(t, app, "run")
+	for _, secret := range []string{"basesecret99", "6789", "rawsecret", "bob@example.org"} {
+		if strings.Contains(got.stderr, secret) {
+			t.Errorf("stderr holds %q:\n%s", secret, got.stderr)
+		}
 	}
-	if !strings.Contains(got.stderr, toolTokenRun) {
-		t.Errorf("stderr lacks the unregistered token, want it kept:\n%s", got.stderr)
+	for _, want := range []string{
+		"Authorization=[REDACTED:credential]", `applicant="ssn [REDACTED:ssn]"`,
+		"Proxy-Authorization: [REDACTED:credential]", "email [REDACTED:email]",
+		toolTokenRun, "4111 1111 1111 1111",
+	} {
+		if !strings.Contains(got.stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, got.stderr)
+		}
 	}
 }
 
 func TestWithRedactionRequiresWithLogging(t *testing.T) {
 	var ran bool
-	app := loggingApp(&ran, cli.WithVerbose(), cli.WithQuiet(), cli.WithRedaction(logging.Redaction{}))
+	app := loggingApp(&ran, cli.WithVerbose(), cli.WithQuiet(), cli.WithRedaction(logging.NewRedaction()))
 	got := runApp(t, app, "run")
 	want := "tool: invalid command tree\n  → WithRedaction requires WithLogging\n"
 	if got.code != cli.ExitError || got.stdout != "" || got.stderr != want {
@@ -478,7 +496,7 @@ func TestLogWriterFrom(t *testing.T) {
 func TestExecuteFlushesTheLogWriter(t *testing.T) {
 	restoreDefaultLogger(t)
 	app := secretApp("partial Bearer basesecret99",
-		cli.WithRedaction(logging.Redaction{Prefixes: []string{"tkn_"}}))
+		cli.WithRedaction(logging.NewRedaction().Prefixes("tkn_")))
 	got := runApp(t, app, "run")
 	if got.code != cli.ExitOK {
 		t.Fatalf("result %+v, want 0", got)
@@ -508,7 +526,7 @@ func TestExecuteFlushesTheLogWriterWhenTheRunPanics(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			restoreDefaultLogger(t)
 			app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging(),
-				cli.WithRedaction(logging.Redaction{Prefixes: []string{"tkn_"}}))
+				cli.WithRedaction(logging.NewRedaction().Prefixes("tkn_")))
 			app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
 				w, _ := cli.LogWriterFrom(ctx)
 				_, _ = w.Write([]byte("partial tkn_" + toolTokenRun))
@@ -592,12 +610,21 @@ func TestAbandonedRunIsFlushedWhenItEnds(t *testing.T) {
 	}
 	close(resume)
 
-	const want = "Authorization: [REDACTED]\nend Bearer [REDACTED]"
+	const want = "Authorization: [REDACTED:credential]\nend Bearer [REDACTED:credential]"
 	deadline := time.Now().Add(10 * time.Second)
 	for stderr.String() != want && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if got := stderr.String(); got != want {
 		t.Errorf("stderr %q after the abandoned run ends, want %q", got, want)
+	}
+}
+
+func TestChainHooksOfNoHooksIsNil(t *testing.T) {
+	if got := cli.ChainHooks(); got != nil {
+		t.Error("ChainHooks() is not nil, want nil")
+	}
+	if got := cli.ChainHooks(nil, nil); got != nil {
+		t.Error("ChainHooks(nil, nil) is not nil, want nil")
 	}
 }

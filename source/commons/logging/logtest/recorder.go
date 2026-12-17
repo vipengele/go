@@ -1,13 +1,15 @@
 // Package logtest captures [slog] records for tests to assert on.
 //
 // A [Recorder] is a capture handler for tests and is never the installed logger. It does not
-// redact: it stores every attribute as the code under test wrote it. Redaction is asserted through
-// the writer [go.vipengele.org/cli/core/logging.Setup] writes to, by passing a buffer as
-// [go.vipengele.org/cli/core/logging.Options] Writer and reading what reaches it. A test of
+// redact: it stores every attribute as it receives it. Given to a
+// [go.vipengele.org/commons/logging.Logger] as a downstream handler, it receives each record once
+// the Logger has redacted it. Redaction of what a Logger writes is asserted through the writer
+// [go.vipengele.org/commons/logging.New] writes to, by passing a buffer as
+// [go.vipengele.org/commons/logging.Options] Writer and reading what reaches it. A test of
 // redaction therefore runs both of its layers, the handler wrapper and the redacting writer, and a
-// Recorder is no option or constructor that skips either (ADR-0018).
+// Recorder is no option or constructor that skips either (ADR-0018, ADR-0051).
 //
-// The package [go.vipengele.org/cli/core/logging] documents the field names and levels a record
+// The package [go.vipengele.org/commons/logging] documents the field names and levels a record
 // is expected to use.
 package logtest
 

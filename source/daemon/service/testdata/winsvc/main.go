@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
 )
 
@@ -47,7 +48,7 @@ func run() error {
 		defer func() { _ = f.Close() }()
 		out = f
 	}
-	logger := slog.New(slog.NewTextHandler(out, nil)).With("pid", os.Getpid())
+	logger := logging.Wrap(slog.NewTextHandler(out, nil), logging.HandlerOptions{}).With("pid", os.Getpid())
 
 	markerPath := os.Getenv("WINSVC_MARKER")
 	if markerPath == "" {
@@ -89,7 +90,7 @@ func openDir(path string) (*os.Root, string, error) {
 // it has removed the marker file, the file marker in dir. A marker it cannot
 // remove is logged and looked for again, so that one marker asks for one
 // restart.
-func waitForMarker(ctx context.Context, logger *slog.Logger, dir *os.Root, marker string) error {
+func waitForMarker(ctx context.Context, logger *logging.Logger, dir *os.Root, marker string) error {
 	t := time.NewTicker(markerPoll)
 	defer t.Stop()
 	for {

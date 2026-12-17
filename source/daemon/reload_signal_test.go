@@ -4,11 +4,12 @@ package daemon
 
 import (
 	"context"
-	"log/slog"
 	"os"
 	"syscall"
 	"testing"
 	"time"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // signalGuard bounds each wait of the real-signal test so that a lost signal fails it rather than
@@ -21,7 +22,7 @@ func TestARealSIGHUPRunsOneReloadRound(t *testing.T) {
 	runner.rec = &recorder{}
 	s, err := New([]Runner{runner},
 		WithReload(func(context.Context) (int, error) { return 7, nil }),
-		WithLogger(slog.New(slog.DiscardHandler)))
+		WithLogger(logging.Discard()))
 	if err != nil {
 		t.Fatal(err)
 	}

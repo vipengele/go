@@ -11,6 +11,7 @@ import (
 
 	"go.vipengele.org/cli/spec/version"
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
 	"go.vipengele.org/update"
 )
@@ -47,7 +48,7 @@ type runner struct {
 	path  func() (string, error)
 
 	name         string
-	logger       *slog.Logger
+	logger       *logging.Logger
 	clock        clock.Clock
 	cycleTimeout time.Duration
 
@@ -103,7 +104,7 @@ func newRunner(
 		cycle:        cycle,
 		path:         path,
 		name:         defaultRunnerName,
-		logger:       slog.Default(),
+		logger:       logging.Default(),
 		clock:        clock.System(),
 		cycleTimeout: defaultCycleTimeout,
 		done:         make(chan struct{}),

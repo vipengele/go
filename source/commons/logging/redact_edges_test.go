@@ -1,0 +1,312 @@
+package logging
+
+import (
+	"bytes"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestValueMatchesTheLongerOfTwoStartingTogetherWins(t *testing.T) {
+	short, long := regexp.MustCompile(`foo`), regexp.MustCompile(`foobar`)
+	for name, red := range map[string]Redaction{
+		"short first": NewRedaction().Pattern("short", short, nil).Pattern("long", long, nil),
+		"long first":  NewRedaction().Pattern("long", long, nil).Pattern("short", short, nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertLine(t, newRedactor(red), "a foobar b", "a [REDACTED:long] b")
+			assertLine(t, newRedactor(red), `{"m":"a foobar b"}`, `{"m":"a [REDACTED:long] b"}`)
+		})
+	}
+}
+
+func TestValueMatchesAdjacentMatchesAreBothRedacted(t *testing.T) {
+	r := newRedactor(NewRedaction().
+		Pattern("a", regexp.MustCompile(`aa`), nil).
+		Pattern("b", regexp.MustCompile(`bb`), nil))
+	assertLine(t, r, "x aabb y", "x [REDACTED:a][REDACTED:b] y")
+	assertLine(t, r, `{"m":"x aabb y"}`, `{"m":"x [REDACTED:a][REDACTED:b] y"}`)
+}
+
+func TestValueMatchesNumberOutsideAStringRunningToTheEdgesOfTheText(t *testing.T) {
+	r := newRedactor(NewRedaction().Payment())
+	// A piece of a JSON line may start and end inside a number, with no byte before or after it.
+	const number = "4111111111111111123"
+	got := r.valueMatches(number, shapeJSON, jsonString{})
+	want := []valueMatch{{start: 0, end: len(number), repl: `"[REDACTED:card]"`, found: true}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("valueMatches(%q) = %v, want %v", number, got, want)
+	}
+}
+
+func TestValueMatchesTouchingAMarkerAreNotOverlappingIt(t *testing.T) {
+	r := newRedactor(NewRedaction().Identity())
+	assertLine(t, r, "[REDACTED]alice@example.com", "[REDACTED][REDACTED:email]")
+	assertLine(t, r, "alice@example.com[REDACTED]", "[REDACTED:email][REDACTED]")
+}
+
+func TestEscapeEnd(t *testing.T) {
+	var none jsonString
+	tests := []struct {
+		name string
+		s    string
+		i    int
+		at   jsonString
+		end  int
+		ok   bool
+	}{
+		{"plain text", "abc", 2, none, 0, false},
+		{"byte after a simple escape", `a\nb`, 3, none, 0, false},
+		{"escaped byte", `a\nb`, 2, none, 3, true},
+		{"unicode escape digit", `a\u0041x`, 6, none, 7, true},
+		{"unicode escape letter", `a\u0041x`, 3, none, 7, true},
+		{"byte after a unicode escape", `a\u0041x`, 7, none, 0, false},
+		{"escaped backslash then byte", `a\\nb`, 4, none, 0, false},
+		{"byte after an escaped backslash and a backslash", `a\\\nb`, 4, none, 5, true},
+		{"hex digits pending", "12abc", 1, jsonString{in: true, hex: 2}, 2, true},
+		{"byte after the pending hex digits", "12abc", 2, jsonString{in: true, hex: 2}, 0, false},
+		{"hex digits pending past the end", "1", 0, jsonString{in: true, hex: 3}, 1, true},
+		{"escape opened before the text", "nabc", 0, jsonString{in: true, escaped: true}, 1, true},
+		{"byte after the escape opened before the text", "nabc", 1, jsonString{in: true, escaped: true}, 0, false},
+		{"unicode escape opened before the text", "u1234x", 4, jsonString{in: true, escaped: true}, 5, true},
+		{"byte after the unicode escape opened before the text", "u1234x", 5, jsonString{in: true, escaped: true}, 0, false},
+		{"backslash ending the text", `a\`, 2, none, 2, true},
+		{"backslash escaped by one before the text", `\nabc`, 2, jsonString{in: true, escaped: true}, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			end, ok := escapeEnd(tt.s, tt.i, tt.at)
+			if end != tt.end || ok != tt.ok {
+				t.Errorf("escapeEnd(%q, %d, %+v) = %d, %v, want %d, %v", tt.s, tt.i, tt.at, end, ok, tt.end, tt.ok)
+			}
+		})
+	}
+}
+
+func TestHandlerRedactsAFloatHoldingAnInteger(t *testing.T) {
+	zero := regexp.MustCompile(`^0$`)
+	huge := regexp.MustCompile(`^\d{20}$`)
+	red := NewRedaction().Pattern("zero", zero, nil).Pattern("huge", huge, nil)
+	tests := []struct {
+		name string
+		in   float64
+		want any
+	}{
+		{"zero", 0, "[REDACTED:zero]"},
+		{"1e19", 1e19, 1e19},
+		{"negative", -1, -1.0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, rec := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", tt.in) })
+			if rec["v"] != tt.want {
+				t.Errorf("v = %v, want %v", rec["v"], tt.want)
+			}
+		})
+	}
+}
+
+func TestRedactingWriterOverflowValueMatchStartingAtTheCut(t *testing.T) {
+	r := newRedactor(NewRedaction().Identity())
+	cut := maxBuffered + 1 - overflowWindow
+	const email = "alice@example.com"
+	in := filler(cut) + email + filler(maxBuffered+1-cut-len(email))
+	var out bytes.Buffer
+	w := newRedactingWriter(&out, r)
+	writeAll(t, w, in)
+	if got := out.Len(); got != cut {
+		t.Fatalf("overflow flushed %d bytes, want %d", got, cut)
+	}
+	writeAll(t, w, "\n")
+	if got, want := out.String(), r.line(in)+"\n"; got != want {
+		t.Errorf("got suffix %q, want suffix %q", got[len(got)-100:], want[len(want)-100:])
+	}
+}
+
+func TestRedactionCardRunEdges(t *testing.T) {
+	r := newRedactor(NewRedaction().Payment().Identity())
+	tests := []struct{ name, in, want string }{
+		{"19 digits", "ref 2222222222242222222", "ref [REDACTED:card]"},
+		{"cards around a dash and a bracket",
+			"ref 796154084354771507102 pay 11 40128888888818-3740-3100053782822-222230031220032222]",
+			"ref 796154084354771507102 pay 11 [REDACTED:card]8-[REDACTED:card]]"},
+		{"card cut inside a group beside a group", "x 222222224222222222 789015073", "x [REDACTED:card]22222 789015073"},
+		{"card then a group", "3-053566002020360 0195557834391826", "[REDACTED:card] 0195557834391826"},
+		{"run of 13 digits with no card", "0051051051051  5", "0051051051051  5"},
+		{"card in a longer run", "ref 11111111-411111111111111141 166177 1111111]", "ref 11111111-[REDACTED:card]]"},
+		{"digits before a card", "ref 23003122003222", "ref 2[REDACTED:card]"},
+		{"run of 15 digits before a letter", "ref 378363002627291 77a", "ref 378363002627291 77a"},
+		{"card then a group then a comma", "ref 401288888888188140 1111111111111,", "ref [REDACTED:card]40 1111111111111,"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { assertLine(t, r, tt.in, tt.want) })
+	}
+}
+
+func TestFindCardsRunEnd(t *testing.T) {
+	in := "0051051051051  5"
+	m := cardPattern.FindStringIndex(in)
+	if m == nil {
+		t.Fatalf("cardPattern does not match %q", in)
+	}
+	if spans, end := findCards(in, m[0], m[1]); len(spans) != 0 || end != m[1] {
+		t.Errorf("findCards(%q) = %v, %d, want no spans and the end %d of the match", in, spans, end, m[1])
+	}
+}
+
+func TestDigits(t *testing.T) {
+	if got := digits("a0-1 2z3456789!"); got != "0123456789" {
+		t.Errorf("digits = %q, want all ten digits", got)
+	}
+	if got := digits("/:"); got != "" {
+		t.Errorf("digits(%q) = %q, want none", "/:", got)
+	}
+}
+
+func TestByteClasses(t *testing.T) {
+	for _, c := range "AMZamz" {
+		if !isLetter(byte(c)) || !isWordByte(byte(c)) {
+			t.Errorf("%q is a letter and a word byte", c)
+		}
+	}
+	for _, c := range "@[`{ 09/:-" {
+		if isLetter(byte(c)) {
+			t.Errorf("%q is not a letter", c)
+		}
+	}
+	for _, c := range "@[`{ /:-" {
+		if isWordByte(byte(c)) {
+			t.Errorf("%q is not a word byte", c)
+		}
+	}
+	for _, c := range "09_" {
+		if !isWordByte(byte(c)) {
+			t.Errorf("%q is a word byte", c)
+		}
+	}
+}
+
+func TestCardIssuer(t *testing.T) {
+	for _, p4 := range []int{
+		4000, 4999, 5100, 5599, 2221, 2720, 3400, 3499, 3700, 3799, 6011, 6500, 6599, 6440, 6499,
+		6200, 6299, 3528, 3589, 3600, 3699, 3800, 3899, 3000, 3059,
+	} {
+		if !cardIssuer(p4) {
+			t.Errorf("cardIssuer(%d) = false", p4)
+		}
+	}
+	for _, p4 := range []int{
+		1000, 3999, 5099, 5600, 2220, 2721, 3300, 3500, 3527, 3590, 3900, 3060, 3399, 6010, 6012,
+		6439, 6600, 6100, 6300, 7000, 0,
+	} {
+		if cardIssuer(p4) {
+			t.Errorf("cardIssuer(%d) = true", p4)
+		}
+	}
+}
+
+// ibanOfLength returns a valid IBAN of n characters: "XX", its check digits and n-4 digits.
+func ibanOfLength(n int) string {
+	bban := strings.Repeat("1", n-4)
+	rem := 0
+	for _, c := range bban + "XX00" {
+		if c == 'X' {
+			rem = (rem*100 + 33) % 97
+		} else {
+			rem = (rem*10 + int(c-'0')) % 97
+		}
+	}
+	return fmt.Sprintf("XX%02d%s", 98-rem, bban)
+}
+
+func TestValidIBANLengthBounds(t *testing.T) {
+	for n, want := range map[int]bool{14: false, 15: true, 34: true, 35: false} {
+		if got := validIBAN(ibanOfLength(n)); got != want {
+			t.Errorf("validIBAN of %d characters = %v, want %v", n, got, want)
+		}
+	}
+}
+
+func TestValidCardLengthBounds(t *testing.T) {
+	for _, c := range []struct {
+		card string
+		want bool
+	}{
+		{"4222222222222", true},
+		{"2222222222242222222", true},
+		{"411111111111", false},
+		{"41111111111111111111", false},
+	} {
+		if got := validCard(c.card); got != c.want {
+			t.Errorf("validCard(%q) = %v, want %v", c.card, got, c.want)
+		}
+	}
+}
+
+func TestWidenLeft(t *testing.T) {
+	tests := []struct {
+		name string
+		s    string
+		lo   int
+		e    int
+		want int
+	}{
+		{"card cut off at the end of the text", "4111111111111111", 0, 16, 0},
+		{"card before a letter", "4111111111111111 x", 0, 16, 0},
+		{"edge after a separator", "4111111111111111 55", 0, 17, 17},
+		{"card inside 19 digits", "9994111111111111111", 0, 19, 3},
+		{"no card inside 20 digits", "99994111111111111111", 0, 20, 20},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := widenLeft(tt.s, tt.lo, tt.e); got != tt.want {
+				t.Errorf("widenLeft(%q, %d, %d) = %d, want %d", tt.s, tt.lo, tt.e, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWidenRight(t *testing.T) {
+	tests := []struct {
+		name string
+		s    string
+		e    int
+		want int
+	}{
+		{"card inside 18 digits", "411111111111111199", 0, 16},
+		{"card inside 18 digits after a prefix", "aaaaa411111111111111199", 5, 21},
+		{"card inside 19 digits", "aaaaa4111111111111111999", 5, 21},
+		{"no card inside 20 digits", "aaaaa41111111111111111999", 5, 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := widenRight(tt.s, tt.e, len(tt.s)); got != tt.want {
+				t.Errorf("widenRight(%q, %d, %d) = %d, want %d", tt.s, tt.e, len(tt.s), got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDigitRun(t *testing.T) {
+	tests := []struct {
+		name       string
+		s          string
+		start, end int
+		wantStart  int
+		wantEnd    int
+	}{
+		{"one digit before the match", "3-4111111111111111", 2, 18, 0, 18},
+		{"group after the match", "4111111111111111 5", 0, 16, 0, 18},
+		{"digit after the match", "4111111111111111 5x", 0, 16, 0, 16},
+		{"digit before a word", "x3-4111111111111111", 3, 19, 3, 19},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if a, b := digitRun(tt.s, tt.start, tt.end); a != tt.wantStart || b != tt.wantEnd {
+				t.Errorf("digitRun(%q, %d, %d) = %d, %d, want %d, %d", tt.s, tt.start, tt.end, a, b, tt.wantStart, tt.wantEnd)
+			}
+		})
+	}
+}

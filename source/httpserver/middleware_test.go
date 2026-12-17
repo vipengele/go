@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/httpserver"
 )
 
@@ -38,9 +39,9 @@ func assertEnvelope(t *testing.T, rec *httptest.ResponseRecorder, status int, co
 	}
 }
 
-func newLogger() (*slog.Logger, *bytes.Buffer) {
+func newLogger() (*logging.Logger, *bytes.Buffer) {
 	var buf bytes.Buffer
-	return slog.New(slog.NewTextHandler(&buf, nil)), &buf
+	return logging.Wrap(slog.NewTextHandler(&buf, nil), logging.HandlerOptions{}), &buf
 }
 
 func TestRecoverAnswers500BeforeAnythingIsWritten(t *testing.T) {
@@ -79,7 +80,7 @@ func TestRecoverKeepsTheRequestIDAndRejectsThroughTheChain(t *testing.T) {
 	rec := serveBuilt(t, httpserver.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "abc")
 		inner.ServeHTTP(w, r)
-	})).Logger(slog.New(slog.DiscardHandler)).ErrorHandler(answering))
+	})).Logger(logging.Discard()).ErrorHandler(answering))
 
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != "answered" {
 		t.Errorf("got %d %q, want 500 from the handler", rec.Code, rec.Body)
@@ -125,7 +126,7 @@ func TestRecoverAbortsAResponseAlreadyStarted(t *testing.T) {
 }
 
 func TestRecoverAbortsAfterAFinalStatusWithoutABody(t *testing.T) {
-	h := httpserver.Recover(slog.New(slog.DiscardHandler))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := httpserver.Recover(logging.Discard())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		panic("boom")
 	}))
@@ -140,7 +141,7 @@ func TestRecoverAbortsAfterAFinalStatusWithoutABody(t *testing.T) {
 }
 
 func TestRecoverAnswersAfterAnInformationalStatus(t *testing.T) {
-	h := httpserver.Recover(slog.New(slog.DiscardHandler))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := httpserver.Recover(logging.Discard())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusEarlyHints)
 		panic("boom")
 	}))
@@ -261,8 +262,8 @@ func TestLogStatusSurvivesAFlush(t *testing.T) {
 
 func TestResponseControllerFlushesThroughTheWrappers(t *testing.T) {
 	for name, mw := range map[string]func(http.Handler) http.Handler{
-		"Log":     httpserver.Log(slog.New(slog.DiscardHandler)),
-		"Recover": httpserver.Recover(slog.New(slog.DiscardHandler)),
+		"Log":     httpserver.Log(logging.Discard()),
+		"Recover": httpserver.Recover(logging.Discard()),
 	} {
 		t.Run(name, func(t *testing.T) {
 			var flushErr error
@@ -499,10 +500,10 @@ func TestLimitBodyOversizeJSONIsAnswered413(t *testing.T) {
 func setDefaultLogger(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	prev := slog.Default()
-	logger, buf := newLogger()
-	slog.SetDefault(logger)
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	return buf
+	return &buf
 }
 
 func TestLogWithANilLoggerLogsToTheDefaultLogger(t *testing.T) {
@@ -531,7 +532,7 @@ func TestRecoverWithANilLoggerLogsToTheDefaultLogger(t *testing.T) {
 func TestMiddlewareWritersExposeTheUnderlyingWriter(t *testing.T) {
 	tests := map[string]func(http.Handler) http.Handler{
 		"Recover": httpserver.Recover(nil),
-		"Log":     httpserver.Log(slog.New(slog.DiscardHandler)),
+		"Log":     httpserver.Log(logging.Discard()),
 	}
 	for name, mw := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -557,8 +558,8 @@ func TestMiddlewareWritersExposeTheUnderlyingWriter(t *testing.T) {
 
 func TestMiddlewareWritersLetTheControllerReachTheConnection(t *testing.T) {
 	tests := map[string]func(http.Handler) http.Handler{
-		"Recover": httpserver.Recover(slog.New(slog.DiscardHandler)),
-		"Log":     httpserver.Log(slog.New(slog.DiscardHandler)),
+		"Recover": httpserver.Recover(logging.Discard()),
+		"Log":     httpserver.Log(logging.Discard()),
 	}
 	for name, mw := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -588,7 +589,7 @@ func TestMiddlewareWritersLetTheControllerReachTheConnection(t *testing.T) {
 func TestRecoverTreatsAHijackedResponseAsSent(t *testing.T) {
 	const raw = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
 	logs := make(chanWriter, 1)
-	srv := httptest.NewServer(httpserver.Recover(slog.New(slog.NewTextHandler(logs, nil)))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(httpserver.Recover(logging.Wrap(slog.NewTextHandler(logs, nil), logging.HandlerOptions{}))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		conn, rw, err := http.NewResponseController(w).Hijack()
 		if err != nil {
 			t.Errorf("Hijack() = %v, want nil", err)
@@ -634,7 +635,7 @@ func (w chanWriter) Write(p []byte) (int, error) {
 
 func TestRecoverAddsNoRequestIDWhenNoneWasSet(t *testing.T) {
 	rec := httptest.NewRecorder()
-	httpserver.Recover(slog.New(slog.DiscardHandler))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	httpserver.Recover(logging.Discard())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("boom")
 	})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
 

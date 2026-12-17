@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"go.vipengele.org/cli/core/logging/logtest"
+	"go.vipengele.org/commons/logging/logtest"
 )
 
 // only returns the single record rec has captured, failing t when there is not exactly one.

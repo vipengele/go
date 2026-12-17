@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/resilience"
 )
 
@@ -36,8 +37,8 @@ func (b *syncBuffer) lines() []string {
 }
 
 // textLogger returns a logger that writes every level, without the time, as text lines.
-func textLogger(b *syncBuffer) *slog.Logger {
-	return slog.New(slog.NewTextHandler(b, &slog.HandlerOptions{
+func textLogger(b *syncBuffer) *logging.Logger {
+	return logging.Wrap(slog.NewTextHandler(b, &slog.HandlerOptions{
 		Level: slog.LevelDebug,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if len(groups) == 0 && a.Key == slog.TimeKey {
@@ -45,7 +46,7 @@ func textLogger(b *syncBuffer) *slog.Logger {
 			}
 			return a
 		},
-	}))
+	}), logging.HandlerOptions{})
 }
 
 func TestSlogListenerLevelsAndAttributes(t *testing.T) {
@@ -121,7 +122,7 @@ func TestSlogListenerLogsNothingBelowTheLoggersLevel(t *testing.T) {
 	t.Parallel()
 
 	var b syncBuffer
-	l := slog.New(slog.NewTextHandler(&b, nil)) // Info and above
+	l := logging.Wrap(slog.NewTextHandler(&b, nil), logging.HandlerOptions{}) // Info and above
 	listen := resilience.SlogListener(l)
 	listen(resilience.Event{Policy: "p", Kind: resilience.EventAttemptStarted, Attempt: resilience.Attempt{Number: 1}})
 	listen(resilience.Event{Policy: "p", Kind: resilience.EventRetryExhausted})
@@ -132,14 +133,34 @@ func TestSlogListenerLogsNothingBelowTheLoggersLevel(t *testing.T) {
 	}
 }
 
-// A nil logger writes to slog.Default, which this test replaces; it does not run in parallel.
+// A nil logger writes to logging.Default, which writes through slog.Default. This test replaces
+// slog.Default and does not run in parallel.
 func TestSlogListenerWithANilLoggerUsesTheDefault(t *testing.T) {
 	var b syncBuffer
 	prev := slog.Default()
-	slog.SetDefault(textLogger(&b))
+	slog.SetDefault(slog.New(textLogger(&b).Handler()))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	resilience.SlogListener(nil)(resilience.Event{Policy: "p", Kind: resilience.EventRefused})
+
+	got := b.lines()
+	want := `level=WARN msg=refused policy=p`
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("logged %q, want one line %q", got, want)
+	}
+}
+
+// A nil logger follows slog.Default per record, so a default installed after SlogListener returns
+// receives the events. This test replaces slog.Default and does not run in parallel.
+func TestSlogListenerWithANilLoggerFollowsADefaultInstalledLater(t *testing.T) {
+	listen := resilience.SlogListener(nil)
+
+	var b syncBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(textLogger(&b).Handler()))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	listen(resilience.Event{Policy: "p", Kind: resilience.EventRefused})
 
 	got := b.lines()
 	want := `level=WARN msg=refused policy=p`

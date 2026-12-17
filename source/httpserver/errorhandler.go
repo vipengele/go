@@ -3,10 +3,11 @@ package httpserver
 import (
 	"cmp"
 	"context"
-	"log/slog"
 	"math"
 	"net/http"
 	"slices"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // Code is the machine-readable code of a Rejection, the "code" an error body carries.
@@ -56,18 +57,18 @@ type ErrorHandler interface {
 // errorChain is the chain Reject runs and the logger it logs to.
 type errorChain struct {
 	handlers []ErrorHandler
-	logger   *slog.Logger
+	logger   *logging.Logger
 }
 
 type errorChainKey struct{}
 
 // newErrorChain returns the chain of handlers sorted by order, ties kept in the order given,
 // followed by the built-in envelope handler. A nil logger discards.
-func newErrorChain(handlers []ErrorHandler, logger *slog.Logger) *errorChain {
+func newErrorChain(handlers []ErrorHandler, logger *logging.Logger) *errorChain {
 	sorted := slices.Clone(handlers)
 	slices.SortStableFunc(sorted, func(a, b ErrorHandler) int { return cmp.Compare(a.Order(), b.Order()) })
 	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
+		logger = logging.Discard()
 	}
 	return &errorChain{handlers: append(sorted, envelopeHandler{}), logger: logger}
 }

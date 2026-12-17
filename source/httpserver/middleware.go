@@ -11,6 +11,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // Recover returns middleware that recovers a panic in the next handler. A panic with
@@ -22,10 +24,10 @@ import (
 // readable by a listed origin, and a 500 CodeInternal Rejection, whose Err is the panic value, goes
 // to Reject; otherwise by panicking with http.ErrAbortHandler, since a response whose status is
 // already sent cannot be corrected and must not look complete. The stack is never rendered. A nil
-// logger logs to slog.Default().
-func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
+// logger logs to logging.Default().
+func Recover(logger *logging.Logger) func(http.Handler) http.Handler {
 	if logger == nil {
-		logger = slog.Default()
+		logger = logging.Default()
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -131,10 +133,10 @@ func (w *recoverWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // one. The status is 200 when the handler sets none, as the server sends it. Neither the query
 // string nor any header is logged, so neither can leak a credential such as the Authorization
 // value; the request ID is logged from the context, where only a well-formed value is kept. A
-// nil logger logs to slog.Default().
-func Log(logger *slog.Logger) func(http.Handler) http.Handler {
+// nil logger logs to logging.Default().
+func Log(logger *logging.Logger) func(http.Handler) http.Handler {
 	if logger == nil {
-		logger = slog.Default()
+		logger = logging.Default()
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

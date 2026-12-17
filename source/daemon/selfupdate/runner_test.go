@@ -13,6 +13,7 @@ import (
 
 	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/commons/clock/clocktest"
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
 )
 
@@ -147,7 +148,7 @@ func newHarness(t *testing.T, settings Settings, pathErr error, opts ...RunnerOp
 		quit:  make(chan struct{}),
 	}
 	h.clock = newArmingClock(h.start)
-	logger := slog.New(captureHandler{mu: &h.logMu, records: &h.records})
+	logger := logging.Wrap(captureHandler{mu: &h.logMu, records: &h.records}, logging.HandlerOptions{})
 
 	cycle := func(ctx context.Context) error {
 		c := cycleCall{ctx: ctx, at: h.clock.Now(), ret: make(chan error)}
@@ -1013,7 +1014,7 @@ func TestRunnerUnderASynchronousClockFiringReturnsWhileTheCheckRunsAndStopWaitsF
 	// A path that fails makes the first check due at once, at no delay.
 	path := func() (string, error) { return "", errors.New("no path") }
 	r, err := newRunner(cycle, path, DefaultSettings(),
-		WithRunnerClock(clock), WithRunnerLogger(slog.New(slog.DiscardHandler)), WithCycleTimeout(testTimeout))
+		WithRunnerClock(clock), WithRunnerLogger(logging.Discard()), WithCycleTimeout(testTimeout))
 	if err != nil {
 		t.Fatalf("newRunner() error = %v", err)
 	}

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"go.vipengele.org/cli/core/logging/logtest"
+	"go.vipengele.org/commons/logging/logtest"
 )
 
 // fakeTB records a Fatalf instead of failing the real test. When returns is false Fatalf ends its

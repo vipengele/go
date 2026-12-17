@@ -9,9 +9,9 @@ import (
 	"go.vipengele.org/cli/core/command/version"
 	"go.vipengele.org/cli/core/internal/cobra"
 	"go.vipengele.org/cli/core/internal/errrender"
-	"go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/logging"
 )
 
 // App is the shell of one tool: its [spec.Identity] and the commands it runs. A tool builds one
@@ -51,8 +51,8 @@ type settings struct {
 	output  bool
 	// logging opts the App into the flags of [WithLogging], which needs verbose and quiet.
 	logging bool
-	// redaction holds the prefixes and header names every [WithRedaction] adds to the baseline, in
-	// the order given, and redactionSet reports that the option was given at all, which needs
+	// redaction holds the rules every [WithRedaction] adds to the default of [WithLogging], and
+	// redactionSet reports that the option was given at all, which needs
 	// logging. Nothing changes them after [New], so concurrent executions share them.
 	redaction    logging.Redaction
 	redactionSet bool

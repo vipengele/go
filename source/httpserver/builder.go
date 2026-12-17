@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // Timeouts are the timeouts of the server Build builds, each set on the http.Server field of the
@@ -33,7 +35,7 @@ type Timeouts struct {
 type Builder struct {
 	handler      http.Handler
 	err          error
-	logger       *slog.Logger
+	logger       *logging.Logger
 	addr         string
 	tls          *tls.Config
 	hosts        []string
@@ -52,7 +54,7 @@ type Builder struct {
 func New(handler http.Handler) *Builder {
 	return &Builder{
 		handler: handler,
-		logger:  slog.New(slog.DiscardHandler),
+		logger:  logging.Discard(),
 		timeouts: Timeouts{
 			ReadHeader: DefaultReadHeaderTimeout,
 			Read:       DefaultReadTimeout,
@@ -74,7 +76,7 @@ func (b *Builder) fail(err error) *Builder {
 
 // Logger sets the logger of the server and of every middleware Build installs. Without it they
 // log nowhere. A nil logger is an error.
-func (b *Builder) Logger(logger *slog.Logger) *Builder {
+func (b *Builder) Logger(logger *logging.Logger) *Builder {
 	if b.err != nil {
 		return b
 	}

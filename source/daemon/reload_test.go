@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/logging"
 )
 
 type reloadsInt struct {
@@ -308,11 +311,11 @@ func TestReloadOfAConfigTheLoadFailsToProduceCallsNoRunnerAndKeepsRunning(t *tes
 			if r, ok := got[0].attrs["runner"]; ok {
 				t.Errorf("rejection record names runner %v, want none", r)
 			}
-			err, _ := got[0].attrs["err"].Any().(error)
-			if tt.is != nil && !errors.Is(err, tt.is) {
+			err := got[0].attrs["err"].String()
+			if tt.is != nil && !errors.Is(errAttr(got[0].attrs["err"]), tt.is) {
 				t.Errorf("rejection err = %v, want it to wrap %v", err, tt.is)
 			}
-			if tt.text != "" && (err == nil || err.Error() != tt.text) {
+			if tt.text != "" && err != tt.text {
 				t.Errorf("rejection err = %v, want %q", err, tt.text)
 			}
 
@@ -364,12 +367,76 @@ func TestReloadOffersAnAcceptedConfigInStartOrder(t *testing.T) {
 		if r.level != slog.LevelInfo || r.msg != msgReloadApplied {
 			t.Errorf("round record = %v %q, want %v %q", r.level, r.msg, slog.LevelInfo, msgReloadApplied)
 		}
-		if names, _ := r.attrs["runners"].Any().([]string); !slices.Equal(names, []string{"a", "b", "c"}) {
+		if names := r.attrs["runners"].String(); names != "[a b c]" {
 			t.Errorf("applied record runners = %v, want [a b c]", r.attrs["runners"])
 		}
 		if _, ok := r.attrs["err"]; ok {
 			t.Errorf("applied record carries err %v", r.attrs["err"])
 		}
+	}
+
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+	h.finish()
+}
+
+// lockedBuffer is a bytes.Buffer safe for a read while the supervisor writes.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// Not parallel: the test installs the process-wide slog default.
+func TestReloadAppliedRecordListsTheRunnersAsAJSONArrayUnderAJSONDefault(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	out := &lockedBuffer{}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(out, nil)))
+
+	log := &reloadLog[int]{}
+	a, b := newReloading("a", log), newReloading("b", log)
+	h, sub := runReloading(t, func(context.Context) (int, error) { return 7, nil },
+		[]Option{WithLogger(logging.Default())}, a, b)
+	hangup(sub)
+	<-h.waiting
+
+	var runners []any
+	found := false
+	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
+		var rec struct {
+			Msg     string          `json:"msg"`
+			Runners json.RawMessage `json:"runners"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line is not JSON: %v\n%s", err, line)
+		}
+		if rec.Msg != msgReloadApplied {
+			continue
+		}
+		found = true
+		if err := json.Unmarshal(rec.Runners, &runners); err != nil {
+			t.Errorf("runners = %s, want a JSON array: %v", rec.Runners, err)
+		}
+	}
+	if !found {
+		t.Fatalf("no %q record in:\n%s", msgReloadApplied, out.String())
+	}
+	if !slices.Equal(runners, []any{"a", "b"}) {
+		t.Errorf("runners = %v, want [a b]", runners)
 	}
 
 	h.cancelRun()
@@ -543,7 +610,7 @@ func TestReloadDeadlinePassingBetweenTwoReloadsIsAnUnnamedErrReloadTimeout(t *te
 	if r, ok := got[0].attrs["runner"]; !ok || r.String() != "b" {
 		t.Errorf("%q runner = %v (present %t), want b", msgReloadFailed, r, ok)
 	}
-	if e, _ := got[0].attrs["err"].Any().(error); !errors.Is(e, ErrReloadTimeout) {
+	if e := got[0].attrs["err"]; !errors.Is(errAttr(e), ErrReloadTimeout) {
 		t.Errorf("%q err = %v, want it to wrap ErrReloadTimeout", msgReloadFailed, e)
 	}
 	checkOrder(t, "stop", h.rec.stopOrder(), []string{"c", "b", "a"})
@@ -589,7 +656,7 @@ func TestReloadReturningAContextErrorAfterTheDeadlineIsANamedErrReloadTimeout(t 
 	if r, ok := got[0].attrs["runner"]; !ok || r.String() != "b" {
 		t.Errorf("%q runner = %v (present %t), want b", msgReloadFailed, r, ok)
 	}
-	if e, _ := got[0].attrs["err"].Any().(error); !errors.Is(e, ErrReloadTimeout) {
+	if e := got[0].attrs["err"]; !errors.Is(errAttr(e), ErrReloadTimeout) {
 		t.Errorf("%q err = %v, want it to wrap ErrReloadTimeout", msgReloadFailed, e)
 	}
 	checkOrder(t, "stop", h.rec.stopOrder(), []string{"c", "b", "a"})

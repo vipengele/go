@@ -3,12 +3,12 @@ package daemon
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/httpserver/health"
 )
 
@@ -233,10 +233,10 @@ func WithUpdateGuard(g UpdateGuard) Option {
 	}
 }
 
-// WithLogger sets the logger the Supervisor reports through. Without it Run uses slog.Default(),
-// read when Run begins, so a default installed after New is the one used. A nil logger is rejected
-// by New.
-func WithLogger(logger *slog.Logger) Option {
+// WithLogger sets the logger the Supervisor reports through. Without it Run's records go to
+// logging.Default(), which writes through slog.Default() as it is when each record is written, so a
+// default installed at any time takes the records that follow. A nil logger is rejected by New.
+func WithLogger(logger *logging.Logger) Option {
 	return func(s *Supervisor) error {
 		if logger == nil {
 			return fmt.Errorf("daemon: logger must not be nil")

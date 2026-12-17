@@ -31,16 +31,48 @@ public package `go.vipengele.org/cli/core/logging`.
   redacting `io.Writer` beneath it, built from one shared redactor. No option or constructor skips
   either: the writer is the backstop for text that reaches the destination without passing the
   handler.
-- **Baseline.** Always on: the header names Authorization, Proxy-Authorization, Cookie and
-  Set-Cookie, and the values `Bearer <token>` and `Basic <token>`, the scheme in any letter case (a
-  tool's prefix matches as given). `WithLogging()` alone is valid.
-- **Additions.** A tool adds with `cli.WithRedaction(logging.Redaction{Prefixes, Headers})` and
-  cannot remove from the baseline. `WithRedaction` without `WithLogging` is an invalid command tree.
+- **Rules are opt-in rule sets.** A `commons/logging.Redaction` is an immutable value built from
+  `logging.NewRedaction()`, whose zero value redacts nothing, by the rule sets `HTTP` (the keys
+  Authorization, Proxy-Authorization, Cookie and Set-Cookie, and the values `Bearer <token>` and
+  `Basic <token>`, the scheme in any letter case), `Identity`, `Health` and `Payment`, and the rules
+  a tool names with `Keys`, `Prefixes` and `Pattern`. `Redaction.With` merges two. There is no rule
+  that every Redaction carries; `logging.New`, `logging.Wrap` and `logging.Default()` redact only
+  what they are given.
+- **The App's default.** The logger of `WithLogging()` starts from
+  `logging.NewRedaction().HTTP().Identity()`: HTTP credentials and personal identity data, the
+  secrets a command-line tool most often meets. `WithLogging()` alone is valid.
+- **Additions.** A tool adds with `cli.WithRedaction(r)`, which merges `r` into the default and
+  cannot remove from it. The option may be given more than once, and the rules of every call apply.
+  `WithRedaction` without `WithLogging` is an invalid command tree.
+- **Markers.** A rule of a rule set or of `Pattern` writes a typed marker, `[REDACTED:<tag>]`, such
+  as `[REDACTED:credential]` for the HTTP rules or `[REDACTED:ssn]`, so a reader sees what kind of
+  secret was there; a rule of `Keys` or `Prefixes` writes `[REDACTED]`. `[REDACTED]` below stands
+  for either.
 - **Matching.** A prefix followed by a run of `[A-Za-z0-9_+/=.~-]` becomes the prefix followed by
-  `[REDACTED]`; a bare prefix is left alone. A header matches by attribute key, in any letter case
-  and at any group depth, or as `Name: value` in text, the name whole: after the start of the line,
-  a quote or a byte that is neither a word character nor `-`, or inside a JSON string the escape
-  `\n`, `\r` or `\t`, so `X-Authorization: v` is not the header Authorization. Under the JSON
+  its marker; a bare prefix is left alone. A key matches normalised, in any letter case and ignoring
+  `_`, `-`, `'`, spaces and camelCase boundaries, so `date_of_birth` and `dateOfBirth` are one key,
+  by attribute key at any group depth, or as `Name: value` in text, the name whole: after the start
+  of the line, a quote or a byte that is neither a word character nor `-`, or inside a JSON string
+  the escape `\n`, `\r` or `\t`, so `X-Authorization: v` is not the key Authorization. The
+  `Identity` keys that are ordinary words (`address`, `zip`, `phone`, `mobile`, `telephone`) match
+  as `Name: value` in text only after the start of the line, a line break, a JSON escape or a byte that is
+  neither a word character, `-` nor white space, with any white space between, so
+  `IP address: 10.0.0.1` keeps its value; as attribute keys and JSON object keys they match as
+  every key does. A qualified compound (`shipping address`, `home phone`, `zip code`) matches as
+  every key does, so `Shipping address: 1 Main St` is redacted; the qualifier list is closed, so
+  `Recipient address:` and `Emergency phone:` after a word keep their values, and IP, MAC, listen,
+  bind, remote and server addresses are deliberately not keys. A value pattern, such as a US social security number or a card number with a
+  valid Luhn digit, is redacted in messages, string values and the lines of the writer. The email
+  pattern skips a match `://` precedes, and a match a colon follows when its local part is exactly
+  `git` or the text after the colon starts an scp path (a `/` within 256 bytes with only letters, digits
+  and `._~-` before it): the SSH remote `git@github.com:`, the scp remotes `deploy@host.example.com:/srv/app` and
+  `deploy@host.example.com:org/repo.git`, and the URL user. Any other address before a colon, as in
+  `alice@corp.com: password reset` or `alice@corp.com:primary;path=/inbox`, is redacted. Residuals: a
+  non-git SSH refusal such as `alice@server.example.com: Permission denied` loses its user@host; an
+  address whose local part is `git` is never redacted before a colon; `alice@corp.com:pass/word` and
+  `alice@corp.com:notes/2024` are kept, read as a path; an scp target with no slash
+  (`deploy@host.example.com:file.txt`) is redacted, as is a first path segment 256 bytes or longer, or holding
+  `+`, `%`, `@` or a non-ASCII byte. Under the JSON
   format, a string in an encoded `slog.Any` value that is the base64 form of bytes, as
   `encoding/json` writes a byte slice at any depth, is replaced by those bytes, redacted, when they
   hold a secret, and a byte array, which `encoding/json` writes as a JSON array of its decimal
@@ -50,14 +82,14 @@ public package `go.vipengele.org/cli/core/logging`.
   `%+v` writes as its decimal byte values, is checked as its bytes, and when they hold a secret its
   decimal form is replaced by those bytes, redacted, as a quoted string. Each line is read by its own shape, whatever the
   log format: a whole line that is valid JSON (it starts with `{` or `[`) is read as JSON, where a
-  header value ends at the closing unescaped quote, and the value of a header key that is an array,
+  key value ends at the closing unescaped quote, and the value of a key that is an array,
   an object, a number, a boolean or null becomes the string `"[REDACTED]"`, so the line stays valid
   JSON; any other line is
   read as text, where the value runs to end of line and the quoted form `"Name": value` also
   matches. A line written in pieces, past the 64 KiB cap or by a flush, takes its shape from the
   bytes held when its first piece is written: JSON when they are a whole JSON line or start with
   `{` and are the start of a JSON document, every token well formed; text otherwise, so a line
-  that only starts with `{`, such as a Go `%+v` dump, never has a header value end at a quote.
+  that only starts with `{`, such as a Go `%+v` dump, never has a key value end at a quote.
 - **Shape, not format, selects the pattern.** The writer also carries raw and subprocess output,
   which is not in the format the logger was given.
 - **Writer scope.** Only the log writer is redacted, plus that same writer exposed by
@@ -95,7 +127,11 @@ public package `go.vipengele.org/cli/core/logging`.
   twice is refused.
 - **`WithLogging(opts...)` carrying the redaction.** Redaction is a separate `WithRedaction`, so
   `WithLogging()` stays argument-free and valid alone.
-- **A tool-only pattern set with no baseline.** A tool that forgot to list `Authorization` or
-  `Bearer` would log tokens.
+- **A tool-only rule set with no default in `cli/core`.** A tool that forgot to list
+  `Authorization` or `Bearer` would log tokens, so `WithLogging()` starts from `HTTP().Identity()`.
+- **An always-on baseline in every `Redaction`.** A fixed set of header names in every Redaction,
+  `commons/logging`'s included, decides for every service which keys are secrets, gives a caller no
+  way to build a logger that redacts nothing or something else, and writes one untyped marker for
+  every kind of secret. The rules are opt-in rule sets instead, and the App supplies its default.
 - **Wrapping `Env.Stderr`.** It would break the editor launcher, which needs the raw `*os.File`
   (ADR-0017), and change the golden-pinned error output and the streams of ADR-0013.

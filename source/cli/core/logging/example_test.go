@@ -8,6 +8,7 @@ import (
 
 	"go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
+	commonslog "go.vipengele.org/commons/logging"
 )
 
 func ExampleSetup() {
@@ -18,7 +19,7 @@ func ExampleSetup() {
 	res, err := logging.Setup(logging.Options{
 		Format:    spec.FormatJSON,
 		Writer:    &out,
-		Redaction: logging.Redaction{Prefixes: []string{"ghp_"}},
+		Redaction: commonslog.NewRedaction().HTTP().Prefixes("ghp_"),
 	})
 	if err != nil {
 		fmt.Println(err)
@@ -36,14 +37,14 @@ func ExampleSetup() {
 
 	// Text written to the writer directly is redacted in the same format.
 	out.Reset()
-	if _, err := fmt.Fprintln(res.Writer, `{"msg":"raw","Cookie":"session=abc"}`); err != nil {
+	if _, err := fmt.Fprintln(res.Logger.Writer(), `{"msg":"raw","Cookie":"session=abc"}`); err != nil {
 		fmt.Println(err)
 		return
 	}
 	fmt.Print(out.String())
 	// Output:
-	// ghp_[REDACTED] [REDACTED]
-	// {"msg":"raw","Cookie":"[REDACTED]"}
+	// ghp_[REDACTED] [REDACTED:credential]
+	// {"msg":"raw","Cookie":"[REDACTED:credential]"}
 }
 
 func ExampleParseLevel() {

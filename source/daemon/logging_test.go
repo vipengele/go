@@ -3,11 +3,15 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // logged is one record a captureHandler received, with its attributes by key.
@@ -65,13 +69,20 @@ func (h captureHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 func (h captureHandler) WithGroup(string) slog.Handler { return h }
 
 // newCapture returns a log to read records from and the logger that writes them.
-func newCapture() (*capturedLog, *slog.Logger) {
+func newCapture() (*capturedLog, *logging.Logger) {
 	c := &capturedLog{}
-	return c, slog.New(captureHandler{log: c})
+	return c, logging.Wrap(captureHandler{log: c}, logging.HandlerOptions{})
+}
+
+// errAttr returns the error an "err" attribute holds, or nil when it holds none: a logger with no
+// redaction rule hands the error on with its type.
+func errAttr(v slog.Value) error {
+	err, _ := v.Any().(error)
+	return err
 }
 
 // wantRecord is a record a test expects. A Warn or Error record must carry an "err" attribute,
-// matching err under errors.Is when err is set and holding a *PanicError when panicked is set; an
+// which wraps err when err is set and reports a panic of the runner when panicked is set; an
 // Info record must carry none.
 type wantRecord struct {
 	level    slog.Level
@@ -106,17 +117,12 @@ func checkRecords(t *testing.T, got []logged, want []wantRecord) {
 			t.Errorf("record %d %q: no err attribute", i, g.msg)
 			continue
 		}
-		err, ok := v.Any().(error)
-		if !ok {
-			t.Errorf("record %d %q: err = %v (%T), want an error", i, g.msg, v.Any(), v.Any())
-			continue
+		text := v.String()
+		if w.err != nil && !errors.Is(errAttr(v), w.err) {
+			t.Errorf("record %d %q: err = %v, want it to wrap %v", i, g.msg, text, w.err)
 		}
-		if w.err != nil && !errors.Is(err, w.err) {
-			t.Errorf("record %d %q: err = %v, want it to wrap %v", i, g.msg, err, w.err)
-		}
-		var pe *PanicError
-		if w.panicked && (!errors.As(err, &pe) || pe.Runner != w.runner) {
-			t.Errorf("record %d %q: err = %v, want a *PanicError of %q", i, g.msg, err, w.runner)
+		if w.panicked && !strings.Contains(text, fmt.Sprintf("runner %q panicked", w.runner)) {
+			t.Errorf("record %d %q: err = %v, want the panic of %q", i, g.msg, text, w.runner)
 		}
 	}
 }

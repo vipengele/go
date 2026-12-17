@@ -6,7 +6,7 @@ import (
 	"maps"
 	"slices"
 
-	"go.vipengele.org/cli/core/logging/logtest"
+	"go.vipengele.org/commons/logging/logtest"
 )
 
 func ExampleRecorder() {

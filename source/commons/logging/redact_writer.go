@@ -12,9 +12,9 @@ import (
 // flush writes all but the last [overflowWindow] bytes.
 const maxBuffered = 64 << 10
 
-// overflowWindow is the tail an overflow flush retains, so that a prefix or header name that
-// starts near the flush point is still followed by enough of its secret to be recognised when
-// the rest of the line arrives.
+// overflowWindow is the tail an overflow flush retains, so that a prefix, key or value pattern
+// match that starts near the flush point is still followed by enough of its secret to be
+// recognised when the rest of the line arrives.
 const overflowWindow = 256
 
 // continuation is what of a secret a [RedactingWriter] still drops from the bytes it receives,
@@ -26,49 +26,50 @@ const (
 	continueNone continuation = iota
 	// continueToken drops the token characters that follow a flushed prefixed token.
 	continueToken
-	// continueText drops a text header value up to the end of the line.
+	// continueText drops a text key value up to the end of the line.
 	continueText
-	// continueJSON drops a JSON header value up to its closing unescaped quote or the end of the
+	// continueJSON drops a JSON key value up to its closing unescaped quote or the end of the
 	// line.
 	continueJSON
 	// continueJSONEscape drops the byte a flushed backslash escapes, then continues as
 	// continueJSON.
 	continueJSONEscape
-	// continueJSONValue drops the rest of a JSON header value other than a string, such as an
+	// continueJSONValue drops the rest of a JSON key value other than a string, such as an
 	// array, an object or a number, up to its end or the end of the line, by the skip state held.
 	continueJSONValue
 )
 
-// RedactingWriter is an [io.Writer] that redacts every secret of a [Redaction], and of the
-// baseline, from the lines written to it before they reach its destination. It reads each line by
-// its shape, as [Redaction] describes, whatever the format of the handler above it, so the raw
-// output of a tool or a subprocess written beside the records is redacted as well: a line that is
-// a JSON document has a header value end at the closing unescaped quote, and the value of a header
-// key that is an array, an object, a number, a boolean or null replaced whole by the string
-// "[REDACTED]", so it stays valid JSON; any other line has a header value run to the end of the
-// line.
+// RedactingWriter is an [io.Writer] that redacts every secret of a [Redaction] from the lines
+// written to it before they reach its destination. It reads each line by its shape, as
+// [Redaction] describes, whatever the format of the handler above it, so the raw output of a tool
+// or a subprocess written beside the records is redacted as well: a line that is a JSON document
+// has a key value end at the closing unescaped quote, and the value of a key that is an array, an
+// object, a number, a boolean or null replaced whole by the key's marker as a JSON string, so it
+// stays valid JSON; any other line has a key value run to the end of the line.
 //
 // It is line-buffered: a complete line is redacted whole and written with the Write that
 // completes it, and the bytes after the last newline are held. A line longer than 64 KiB is
 // written in pieces: once more than that is held, the writer redacts and writes everything but
 // the last 256 bytes, never splitting a UTF-8 sequence, and extends the piece over any secret
 // that crosses its end. When a secret runs to the end of what is held, the piece ends with the
-// redacted secret and the rest of it is dropped as it arrives, a JSON header value that is not a
+// redacted secret and the rest of it is dropped as it arrives, a JSON key value that is not a
 // string up to the bracket that closes it or the delimiter after a scalar, following the strings
-// and nesting inside it. A JSON header key is recognised in a piece only when its value has
-// started there: a [RedactingWriter.Flush] that ends between the key and its value writes both
-// unredacted. A header name at the start of a piece is recognised whatever byte ends the piece
-// before it, so a longer name split just before a header name it ends in, such as X-Cookie split
-// before Cookie, has its value redacted. A piece is therefore not a line
-// on its own, and not a JSON document, but the destination's lines are the redacted lines: the
-// pieces of one line concatenate to that line redacted whole.
+// and nesting inside it, and a prefixed token or a value pattern match up to the first byte that
+// is not a token character. A JSON key is recognised in a piece only when its value has started
+// there: a [RedactingWriter.Flush] that ends between the key and its value writes both unredacted.
+// A key at the start of a piece is recognised whatever byte ends the piece before it, so a longer
+// name split just before a key it ends in, such as X-Cookie split before Cookie, has its value
+// redacted. In a JSON line, whether a value pattern match is inside a string follows the whole
+// line: each piece is read from the string state its earlier pieces and dropped bytes leave. A
+// piece is therefore not a line on its own, and not a JSON document, but the destination's lines
+// are the redacted lines: the pieces of one line concatenate to that line redacted whole.
 //
 // A line written in pieces, by an overflow or by [RedactingWriter.Flush], cannot be checked as a
 // JSON document before its end arrives, so its shape is decided by the bytes held when its first
 // piece is written, and every later piece of that line is read the same way. It is JSON when
 // those bytes are a whole JSON line, an object or an array, or when they start with "{" and are
 // the start of a JSON document, every token in them well formed; it is plain text otherwise, so a
-// line that starts with "{" but is not JSON, such as a Go %+v dump, has a header value run to the
+// line that starts with "{" but is not JSON, such as a Go %+v dump, has a key value run to the
 // end of the line. Only text that follows a complete JSON document on the same line, after a
 // piece of the line has been written, is read as JSON without being JSON.
 //
@@ -89,6 +90,10 @@ type RedactingWriter struct {
 	// shape every later piece of that line is read as.
 	pieced bool
 	shape  lineShape
+	// at is the string state of the current line at the first byte held in buf, or at the next
+	// byte to arrive when buf is empty: the state the bytes of the line written or dropped before
+	// it leave.
+	at jsonString
 }
 
 // newRedactingWriter returns a writer that redacts with r and writes to dst.
@@ -121,8 +126,8 @@ func (w *RedactingWriter) Write(p []byte) (int, error) {
 // Flush redacts and writes the bytes held after the last newline, as a piece of their line, read
 // by the shape of the line: the shape its earlier pieces were read as, or, for its first piece,
 // the shape of the held bytes as [RedactingWriter] describes. What it writes is redacted as it
-// stands: a prefix or header name the held bytes end inside is not recognised once the rest of it
-// arrives.
+// stands: a prefix, key or value pattern match the held bytes end inside is not recognised once
+// the rest of it arrives.
 func (w *RedactingWriter) Flush() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -138,15 +143,15 @@ func (w *RedactingWriter) Close() error { return w.Flush() }
 
 // redactLineEnd returns line, the bytes of the current line up to its newline, redacted: by the
 // shape its pieces were read as when a piece of it has been written, and by its own shape
-// otherwise. The next line starts unpieced.
+// otherwise. The next line starts unpieced, outside a string.
 func (w *RedactingWriter) redactLineEnd(line []byte) string {
-	shape := w.shape
+	shape, at := w.shape, w.at
 	if w.pieced {
-		w.pieced = false
+		w.pieced, w.at = false, jsonString{}
 	} else {
 		shape = shapeOf(line)
 	}
-	return w.r.lineAs(string(line), shape)
+	return w.r.lineFrom(string(line), shape, at)
 }
 
 // windowStart returns where the window an overflow flush retains begins, moved back to the start
@@ -175,15 +180,16 @@ func (w *RedactingWriter) appendPiece(out []byte, cut int) []byte {
 		// escape the next byte of the output instead.
 		head = head[:len(head)-1]
 	}
-	out = append(out, w.r.lineAs(string(head), w.shape)...)
+	out = append(out, w.r.lineFrom(string(head), w.shape, w.at)...)
+	w.at = w.at.advance(string(w.buf[:end]))
 	w.buf = w.buf[:copy(w.buf, w.buf[end:])]
 	w.cont = cont
 	return out
 }
 
-// pieceEnd returns cut extended to the end of every header value and prefixed token in buf
-// that starts before it and does not end before it, read as the shape of the line, and what to
-// drop of one that runs to the end of buf. A JSON header value that is not a string and runs to
+// pieceEnd returns cut extended to the end of every key value, prefixed token and value pattern
+// match in buf that starts before it and does not end before it, read as the shape of the line, and what to
+// drop of one that runs to the end of buf. A JSON key value that is not a string and runs to
 // the end of buf takes precedence over a string inside it, and its skip state is kept in skip.
 func (w *RedactingWriter) pieceEnd(cut int) (int, continuation) {
 	header, headerCont := w.r.textHeader, continueText
@@ -194,8 +200,9 @@ func (w *RedactingWriter) pieceEnd(cut int) (int, continuation) {
 	for {
 		end := cut
 		for _, m := range header.FindAllSubmatchIndex(w.buf, -1) {
-			// The secret starts at the header name; group 1 holds the byte before it.
-			start, stop, kind := m[3], m[1], headerCont
+			// The secret starts at the key, not at the bytes before it the match holds.
+			start, _, _ := headerSpan(m)
+			stop, kind := m[1], headerCont
 			// The value pattern stops short of an escape whose escaped byte is not held yet.
 			if w.shape == shapeJSON && stop == len(w.buf)-1 && w.buf[stop] == '\\' {
 				stop, kind = len(w.buf), continueJSONEscape
@@ -225,6 +232,14 @@ func (w *RedactingWriter) pieceEnd(cut int) (int, continuation) {
 				}
 			}
 		}
+		for _, m := range w.r.valueMatches(string(w.buf), w.shape, w.at) {
+			if m.start < cut && m.end >= cut {
+				end = max(end, m.end)
+				if m.end == len(w.buf) && cont == continueNone {
+					cont = continueToken
+				}
+			}
+		}
 		if end == cut {
 			return end, cont
 		}
@@ -233,8 +248,17 @@ func (w *RedactingWriter) pieceEnd(cut int) (int, continuation) {
 }
 
 // skipContinuation returns p without the leading bytes that continue a flushed secret, and
-// clears the continuation once p holds the byte that ends the secret.
+// clears the continuation once p holds the byte that ends the secret. The string state moves
+// over the bytes it drops, which are part of the line.
 func (w *RedactingWriter) skipContinuation(p []byte) []byte {
+	rest := w.dropContinuation(p)
+	w.at = w.at.advance(string(p[:len(p)-len(rest)]))
+	return rest
+}
+
+// dropContinuation returns p without the leading bytes that continue a flushed secret, and
+// clears the continuation once p holds the byte that ends the secret.
+func (w *RedactingWriter) dropContinuation(p []byte) []byte {
 	for i, c := range p {
 		switch w.cont {
 		case continueNone:

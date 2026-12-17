@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // Authenticator decides whether a request carries valid credentials. Authenticate returns nil for
@@ -170,7 +172,7 @@ func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Hand
 // respond offers the rejected request to rr and reports whether the response is answered: true when
 // rr wrote it, and when rr returned false after sending part of it, which is logged. A false
 // otherwise restores the headers w carried before the call.
-func respond(rr UnauthenticatedResponder, w http.ResponseWriter, r *http.Request, err error, logger *slog.Logger) bool {
+func respond(rr UnauthenticatedResponder, w http.ResponseWriter, r *http.Request, err error, logger *logging.Logger) bool {
 	before := w.Header().Clone()
 	w.Header().Set("Cache-Control", "no-store")
 	rw := &recoverWriter{ResponseWriter: w}
