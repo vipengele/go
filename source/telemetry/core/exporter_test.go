@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -153,5 +154,41 @@ func TestOptions(t *testing.T) {
 
 	if got.writer != &buf {
 		t.Error("WithWriter(nil) replaced the writer an earlier WithWriter set")
+	}
+}
+
+func TestBuildExportersReturnsTheErrorOfAFailingSignal(t *testing.T) {
+	t.Parallel()
+
+	// "%zz" fails every gRPC constructor; "a b:1" fails the HTTP metric and log constructors after
+	// the HTTP trace constructor succeeded.
+	tests := []struct {
+		name                  string
+		exporter              Exporter
+		endpoint              string
+		traces, metrics, logs bool
+		want                  string
+	}{
+		{"grpc trace", ExporterOTLPGRPC, "%zz", true, false, false, "telemetry: trace exporter: "},
+		{"grpc metric", ExporterOTLPGRPC, "%zz", false, true, false, "telemetry: metric exporter: "},
+		{"grpc log", ExporterOTLPGRPC, "%zz", false, false, true, "telemetry: log exporter: "},
+		{"http metric after trace", ExporterOTLPHTTP, "a b:1", true, true, false, "telemetry: metric exporter: "},
+		{"http log after trace", ExporterOTLPHTTP, "a b:1", true, false, true, "telemetry: log exporter: "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := validEnabled()
+			cfg.Exporter = tt.exporter
+			cfg.Endpoint = tt.endpoint
+			cfg.Insecure = true
+			cfg.Traces, cfg.Metrics, cfg.Logs = tt.traces, tt.metrics, tt.logs
+
+			_, err := buildExporters(t.Context(), cfg, newOptions(nil))
+			if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
+				t.Errorf("buildExporters() = %v, want an error starting %q", err, tt.want)
+			}
+		})
 	}
 }

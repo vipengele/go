@@ -76,33 +76,40 @@ type exporters struct {
 
 // buildExporters builds the exporter of each signal cfg switches on. OTLP exporters connect lazily,
 // so a collector that is down does not fail the build. When one exporter fails, those already built
-// are shut down.
+// are shut down. A constructor that fails may return a typed nil pointer, so its result is stored only
+// on success: a typed nil in an exporter field would be shut down as if it were built.
 func buildExporters(ctx context.Context, cfg Config, o options) (exporters, error) {
-	var (
-		e   exporters
-		err error
-	)
+	var e exporters
 
 	if cfg.Exporter == ExporterNone {
 		return e, nil
 	}
 
 	if cfg.Traces {
-		if e.span, err = newSpanExporter(ctx, cfg, o); err != nil {
+		x, err := newSpanExporter(ctx, cfg, o)
+		if err != nil {
 			return exporters{}, errors.Join(fmt.Errorf("telemetry: trace exporter: %w", err), e.shutdown(ctx))
 		}
+
+		e.span = x
 	}
 
 	if cfg.Metrics {
-		if e.metric, err = newMetricExporter(ctx, cfg, o); err != nil {
+		x, err := newMetricExporter(ctx, cfg, o)
+		if err != nil {
 			return exporters{}, errors.Join(fmt.Errorf("telemetry: metric exporter: %w", err), e.shutdown(ctx))
 		}
+
+		e.metric = x
 	}
 
 	if cfg.Logs {
-		if e.log, err = newLogExporter(ctx, cfg, o); err != nil {
+		x, err := newLogExporter(ctx, cfg, o)
+		if err != nil {
 			return exporters{}, errors.Join(fmt.Errorf("telemetry: log exporter: %w", err), e.shutdown(ctx))
 		}
+
+		e.log = x
 	}
 
 	return e, nil
