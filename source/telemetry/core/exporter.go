@@ -522,7 +522,7 @@ func (f tlsFiles) config() (*tls.Config, error) {
 		return nil, nil
 	}
 
-	c := &tls.Config{}
+	c := &tls.Config{MinVersion: tls.VersionTLS12}
 
 	if f.ca != "" {
 		b, err := os.ReadFile(f.ca)

@@ -671,7 +671,7 @@ func TestShutdownReportsAFailedFinalFlush(t *testing.T) {
 func TestExportErrorsRedactHeaderValues(t *testing.T) {
 	t.Parallel()
 
-	const key = "sk-live-0123456789abcdef"
+	const key = "placeholder-value"
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -848,7 +848,7 @@ func TestExportErrorsRedactAPathUnescapedHeaderVariable(t *testing.T) {
 func TestExportErrorsRedactTheTokenOfAnAuthorizationHeader(t *testing.T) {
 	t.Parallel()
 
-	const token = "tok-0123456789abcdef"
+	const token = "placeholder-value"
 
 	handled, shutdownErr := exportTo401(t, "invalid token "+token, "",
 		WithHeaders(map[string]string{"Authorization": "Bearer " + token}))
