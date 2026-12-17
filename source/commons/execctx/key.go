@@ -2,8 +2,10 @@ package execctx
 
 import (
 	"context"
+	"log/slog"
 	"reflect"
 	"strconv"
+	"strings"
 )
 
 // Key names a Context property of type T. A key is identified by its name and T, so two keys made
@@ -15,17 +17,27 @@ type Key[T any] struct {
 
 // NewKey returns the key of the property name of type T. The name is the attribute name under
 // which Attrs writes the property, so it names no secret and no personal data. NewKey panics when
-// name is empty or is the name of the group Attrs writes the ID and chain in: a property of that
-// name would make a JSON record carry the attribute twice and hide the group.
+// name is empty, is the name of the group Attrs writes the ID and chain in, starts with that name
+// and a dot, or is one of the record fields slog.TimeKey, slog.LevelKey, slog.MessageKey and
+// slog.SourceKey. Attrs writes each property as a top-level attribute, so such a name would make a
+// JSON record carry the field twice, or render in a text record exactly as the group's own field.
 //
 // Keys with the same name and different types are separate properties but are written under the
 // same attribute name, so a name should not be reused across types when records are decoded as
 // JSON.
 func NewKey[T any](name string) Key[T] {
-	if name == "" || name == groupKey {
+	if name == "" || name == groupKey || strings.HasPrefix(name, groupKey+".") || isRecordField(name) {
 		panic("execctx: invalid key name " + strconv.Quote(name))
 	}
 	return Key[T]{k: propKey{name: name, typ: reflect.TypeFor[T]()}}
+}
+
+func isRecordField(name string) bool {
+	switch name {
+	case slog.TimeKey, slog.LevelKey, slog.MessageKey, slog.SourceKey:
+		return true
+	}
+	return false
 }
 
 // Set writes v as the property's value on the node ctx holds, replacing a value Set wrote there
