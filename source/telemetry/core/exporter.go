@@ -5,10 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
@@ -38,18 +39,23 @@ type options struct {
 
 // WithHeaders sets the headers sent with every OTLP export, such as the credentials a collector
 // requires. They override OTEL_EXPORTER_OTLP_HEADERS and are never logged. Later calls add to and
-// replace the headers of earlier ones.
+// replace the headers of earlier ones. Header names are case-insensitive: they are stored in lower
+// case, so a later call replaces an earlier header whatever its casing, and one map holding a name in
+// two casings sends either value.
 func WithHeaders(headers map[string]string) Option {
 	return func(o *options) {
 		if o.headers == nil {
 			o.headers = make(map[string]string, len(headers))
 		}
 
-		maps.Copy(o.headers, headers)
+		for k, v := range headers {
+			o.headers[strings.ToLower(k)] = v
+		}
 	}
 }
 
 // WithWriter sets where the stdout exporter writes. The default is os.Stdout; a nil writer keeps it.
+// The writer need not be safe for concurrent use: the three signals' exporters write through one lock.
 func WithWriter(w io.Writer) Option {
 	return func(o *options) {
 		if w != nil {
@@ -66,6 +72,19 @@ func newOptions(opts []Option) options {
 	}
 
 	return o
+}
+
+// syncWriter serialises the writes of the stdout exporters, which export from separate goroutines.
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.w.Write(p)
 }
 
 // exporters holds one exporter per signal the Config switches on; a signal that is off, and every
@@ -99,6 +118,11 @@ func buildExporters(ctx context.Context, cfg Config, o options, c constructors) 
 
 	if cfg.Exporter == ExporterNone {
 		return e, nil
+	}
+
+	if cfg.Exporter == ExporterStdout {
+		// o is a copy, so the caller's options keep their writer.
+		o.writer = &syncWriter{w: o.writer}
 	}
 
 	if cfg.Traces {

@@ -3,12 +3,15 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -141,6 +144,59 @@ func TestStdoutExporterWritesToTheWriter(t *testing.T) {
 	}
 }
 
+func TestStdoutExportersShareOneLockedWriter(t *testing.T) {
+	t.Parallel()
+
+	cfg := validEnabled()
+	cfg.Exporter = ExporterStdout
+	cfg.Traces, cfg.Metrics, cfg.Logs = true, true, true
+	cfg.MetricsInterval = time.Millisecond
+
+	// A bytes.Buffer is not safe for concurrent use.
+	var buf bytes.Buffer
+
+	tel, err := New(t.Context(), cfg, WithWriter(&buf))
+	if err != nil {
+		t.Fatalf("New() = %v, want nil", err)
+	}
+
+	tracer := tel.TracerProvider().Tracer("t")
+	counter, err := tel.MeterProvider().Meter("t").Int64Counter("c")
+	if err != nil {
+		t.Fatalf("Int64Counter() = %v", err)
+	}
+
+	logger := slog.New(NewLogHandler(tel))
+
+	var wg sync.WaitGroup
+
+	for range 50 {
+		wg.Go(func() {
+			_, span := tracer.Start(context.Background(), "s")
+			span.End()
+		})
+		wg.Go(func() { counter.Add(context.Background(), 1) })
+		wg.Go(func() { logger.Info("m") })
+	}
+
+	wg.Wait()
+
+	if err := tel.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() = %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("wrote %d lines, want at least one per signal", len(lines))
+	}
+
+	for _, l := range lines {
+		if !json.Valid([]byte(l)) {
+			t.Errorf("output line is not valid JSON: %q", l)
+		}
+	}
+}
+
 func TestOptions(t *testing.T) {
 	t.Parallel()
 
@@ -154,13 +210,15 @@ func TestOptions(t *testing.T) {
 	got := newOptions([]Option{
 		WithHeaders(in),
 		WithHeaders(map[string]string{"b": "2"}),
+		WithHeaders(map[string]string{"authorization": "old"}),
+		WithHeaders(map[string]string{"Authorization": "new"}),
 		WithWriter(&buf),
 		WithWriter(nil),
 	})
 	in["a"] = "changed"
 
-	if got.headers["a"] != "1" || got.headers["b"] != "2" || len(got.headers) != 2 {
-		t.Errorf("headers = %v, want a=1 b=2 copied from the caller's maps", got.headers)
+	if got.headers["a"] != "1" || got.headers["b"] != "2" || got.headers["authorization"] != "new" || len(got.headers) != 3 {
+		t.Errorf("headers = %v, want a=1 b=2 authorization=new copied from the caller's maps", got.headers)
 	}
 
 	if got.writer != &buf {
