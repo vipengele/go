@@ -22,14 +22,15 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
-// Option configures what a Config does not hold: the credentials a collector requires and the
-// writer of the stdout exporter.
+// Option configures what a Config does not hold: the credentials a collector requires, the writer of
+// the stdout exporter and the sink of export errors.
 type Option func(*options)
 
 // options is what the Options given to New set.
 type options struct {
-	headers map[string]string
-	writer  io.Writer
+	headers      map[string]string
+	writer       io.Writer
+	errorHandler func(error)
 }
 
 // WithHeaders sets the headers sent with every OTLP export, such as the credentials a collector
