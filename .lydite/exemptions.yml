@@ -42,6 +42,8 @@ exemptions:
       - source/jobs/core/go.sum
       - source/jsonschema/go.mod
       - source/jsonschema/go.sum
+      - source/llm/conversational/go.mod
+      - source/llm/conversational/go.sum
       - source/postgres/go.mod
       - source/postgres/go.sum
       - source/resilience/go.mod
