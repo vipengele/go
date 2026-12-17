@@ -43,7 +43,8 @@ type Config struct {
 	// variables, then the SDK's default.
 	Endpoint string `config:"endpoint" doc:"host:port of the OTLP collector; empty uses OTEL_EXPORTER_OTLP_* or the SDK default."`
 
-	// Insecure sends OTLP without TLS.
+	// Insecure sends OTLP without TLS. Headers given with WithHeaders then travel unencrypted, so set
+	// it only for a collector on a trusted network.
 	Insecure bool `config:"insecure" doc:"Connect to the OTLP collector without TLS."`
 
 	// SampleRatio is the fraction of root traces sampled, from 0 to 1.
