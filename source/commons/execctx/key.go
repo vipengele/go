@@ -3,6 +3,7 @@ package execctx
 import (
 	"context"
 	"reflect"
+	"strconv"
 )
 
 // Key names a Context property of type T. A key is identified by its name and T, so two keys made
@@ -13,8 +14,17 @@ type Key[T any] struct {
 }
 
 // NewKey returns the key of the property name of type T. The name is the attribute name under
-// which Attrs writes the property, so it names no secret and no personal data.
+// which Attrs writes the property, so it names no secret and no personal data. NewKey panics when
+// name is empty or is the name of the group Attrs writes the ID and chain in: a property of that
+// name would make a JSON record carry the attribute twice and hide the group.
+//
+// Keys with the same name and different types are separate properties but are written under the
+// same attribute name, so a name should not be reused across types when records are decoded as
+// JSON.
 func NewKey[T any](name string) Key[T] {
+	if name == "" || name == groupKey {
+		panic("execctx: invalid key name " + strconv.Quote(name))
+	}
 	return Key[T]{k: propKey{name: name, typ: reflect.TypeFor[T]()}}
 }
 

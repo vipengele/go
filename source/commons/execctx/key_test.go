@@ -171,3 +171,23 @@ func TestConcurrentSetGetDoneAttrs(t *testing.T) {
 		t.Error("root lost its value")
 	}
 }
+
+func TestNewKeyPanicsOnReservedName(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"", "execution_context"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("NewKey(%q) did not panic", name)
+				}
+			}()
+			NewKey[string](name)
+		}()
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("NewKey(\"tenant\") panicked: %v", r)
+		}
+	}()
+	NewKey[string]("tenant")
+}
