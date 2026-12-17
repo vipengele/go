@@ -1,0 +1,49 @@
+package execctx
+
+import (
+	"context"
+	"reflect"
+)
+
+// Key names a Context property of type T. A key is identified by its name and T, so two keys made
+// by NewKey with the same name and type read and write the same value, and keys with the same
+// name and different types are separate properties.
+type Key[T any] struct {
+	k propKey
+}
+
+// NewKey returns the key of the property name of type T. The name is the attribute name under
+// which Attrs writes the property, so it names no secret and no personal data.
+func NewKey[T any](name string) Key[T] {
+	return Key[T]{k: propKey{name: name, typ: reflect.TypeFor[T]()}}
+}
+
+// Set writes v as the property's value on the node ctx holds, replacing a value Set wrote there
+// before. It does nothing when ctx holds no node or the node is closed.
+func (k Key[T]) Set(ctx context.Context, v T) {
+	if n := nodeFrom(ctx); n != nil {
+		n.store(k.k, v)
+	}
+}
+
+// Get returns the property's value on the nearest node, from the one ctx holds up to its root,
+// that holds it, and false when none does or ctx holds no node. The lookup reads each node as it
+// is at the call: a value an ancestor sets after ctx's node started is seen, and a value a
+// descendant sets never is.
+func (k Key[T]) Get(ctx context.Context) (T, bool) {
+	var zero T
+	n := nodeFrom(ctx)
+	if n == nil {
+		return zero, false
+	}
+	v, ok := n.lookup(k.k)
+	if !ok {
+		return zero, false
+	}
+	// A nil set through an interface T is stored as a nil any, which no assertion to T accepts.
+	// Any other value is a T, since T is part of the propKey it was stored under.
+	if v == nil {
+		return zero, true
+	}
+	return v.(T), true
+}

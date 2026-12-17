@@ -1,0 +1,173 @@
+package execctx
+
+import (
+	"errors"
+	"sync"
+	"testing"
+)
+
+func TestGetReturnsNearestValue(t *testing.T) {
+	t.Parallel()
+	tenant := NewKey[string]("tenant")
+	root, rootDone := Entry(t.Context())
+	defer rootDone()
+	mid, midDone := Entry(root)
+	defer midDone()
+	leaf, leafDone := Entry(mid)
+	defer leafDone()
+
+	tenant.Set(root, "root")
+	tenant.Set(mid, "mid")
+	if got, ok := tenant.Get(leaf); !ok || got != "mid" {
+		t.Errorf("Get = %q, %v, want mid, true", got, ok)
+	}
+	if got, ok := tenant.Get(root); !ok || got != "root" {
+		t.Errorf("root Get = %q, %v, want root, true", got, ok)
+	}
+}
+
+func TestAncestorNeverSeesDescendantValue(t *testing.T) {
+	t.Parallel()
+	tenant := NewKey[string]("tenant")
+	parent, parentDone := Entry(t.Context())
+	defer parentDone()
+	child, childDone := Entry(parent)
+	defer childDone()
+
+	tenant.Set(child, "child")
+	if got, ok := tenant.Get(parent); ok {
+		t.Errorf("parent Get = %q, true, want absent", got)
+	}
+}
+
+func TestGetSeesLaterAncestorSet(t *testing.T) {
+	t.Parallel()
+	tenant := NewKey[string]("tenant")
+	parent, parentDone := Entry(t.Context())
+	defer parentDone()
+	child, childDone := Entry(parent)
+	defer childDone()
+
+	if _, ok := tenant.Get(child); ok {
+		t.Fatal("Get found a value before any Set")
+	}
+	tenant.Set(parent, "late")
+	if got, ok := tenant.Get(child); !ok || got != "late" {
+		t.Errorf("Get = %q, %v, want late, true", got, ok)
+	}
+}
+
+func TestSetReplacesValue(t *testing.T) {
+	t.Parallel()
+	n := NewKey[int]("n")
+	ctx, done := Entry(t.Context())
+	defer done()
+
+	n.Set(ctx, 1)
+	n.Set(ctx, 2)
+	if got, _ := n.Get(ctx); got != 2 {
+		t.Errorf("Get = %d, want 2", got)
+	}
+}
+
+func TestKeysWithSameNameAndTypeShareValue(t *testing.T) {
+	t.Parallel()
+	ctx, done := Entry(t.Context())
+	defer done()
+
+	NewKey[string]("k").Set(ctx, "v")
+	if got, ok := NewKey[string]("k").Get(ctx); !ok || got != "v" {
+		t.Errorf("Get through a second key = %q, %v, want v, true", got, ok)
+	}
+}
+
+func TestKeysWithSameNameAndOtherTypeAreSeparate(t *testing.T) {
+	t.Parallel()
+	asString := NewKey[string]("k")
+	asInt := NewKey[int]("k")
+	ctx, done := Entry(t.Context())
+	defer done()
+
+	asString.Set(ctx, "v")
+	if got, ok := asInt.Get(ctx); ok {
+		t.Errorf("int Get = %d, true, want absent", got)
+	}
+	asInt.Set(ctx, 7)
+	if got, _ := asString.Get(ctx); got != "v" {
+		t.Errorf("string Get = %q, want v", got)
+	}
+	if got, _ := asInt.Get(ctx); got != 7 {
+		t.Errorf("int Get = %d, want 7", got)
+	}
+}
+
+func TestKeyOnContextWithoutNode(t *testing.T) {
+	t.Parallel()
+	k := NewKey[string]("k")
+	k.Set(t.Context(), "v")
+	if got, ok := k.Get(t.Context()); ok || got != "" {
+		t.Errorf("Get = %q, %v, want empty, false", got, ok)
+	}
+}
+
+func TestSetAfterDoneIsDropped(t *testing.T) {
+	t.Parallel()
+	k := NewKey[string]("k")
+	ctx, done := Entry(t.Context())
+	k.Set(ctx, "before")
+	done()
+	k.Set(ctx, "after")
+	if got, _ := k.Get(ctx); got != "before" {
+		t.Errorf("Get = %q, want before", got)
+	}
+}
+
+func TestGetOfNilInterfaceValue(t *testing.T) {
+	t.Parallel()
+	k := NewKey[error]("err")
+	ctx, done := Entry(t.Context())
+	defer done()
+
+	k.Set(ctx, nil)
+	if got, ok := k.Get(ctx); !ok || got != nil {
+		t.Errorf("Get = %v, %v, want nil, true", got, ok)
+	}
+	errSet := errors.New("set")
+	k.Set(ctx, errSet)
+	if got, _ := k.Get(ctx); !errors.Is(got, errSet) {
+		t.Errorf("Get = %v, want %v", got, errSet)
+	}
+}
+
+func TestConcurrentSetGetDoneAttrs(t *testing.T) {
+	t.Parallel()
+	k := NewKey[int]("n")
+	other := NewKey[string]("s")
+	root, rootDone := Entry(t.Context())
+	defer rootDone()
+
+	var wg sync.WaitGroup
+	for i := range 32 {
+		wg.Go(func() {
+			ctx, done := Entry(root)
+			for j := range 100 {
+				k.Set(root, j)
+				k.Set(ctx, i)
+				other.Set(ctx, "v")
+				if _, ok := k.Get(ctx); !ok {
+					t.Error("Get found no value after Set")
+				}
+				_ = Attrs(ctx)
+				_ = Attrs(root)
+				if j == 50 {
+					done()
+				}
+			}
+			done()
+		})
+	}
+	wg.Wait()
+	if _, ok := k.Get(root); !ok {
+		t.Error("root lost its value")
+	}
+}
