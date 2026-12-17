@@ -31,7 +31,8 @@
 // request, but an OAuth2 Filter in the chain binds its origin to it, and it replaces a base URL
 // inherited from an enclosing Client. A timeout or bulkhead Filter holds its deadline or its place
 // until the response body is closed, so on a streamed response it applies for as long as the
-// stream is open.
+// stream is open. The body of a 101 Switching Protocols response, the upgraded connection, is
+// closed when the request's context ends.
 //
 // JSON, Text and Do own the response: they read it and close its body. On a status of 400 or above
 // each returns a status error, a *StatusError, which carries a copy of the response holding at most

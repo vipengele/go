@@ -3,10 +3,12 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -509,4 +511,69 @@ func TestClientRoundTripReplacesTheBaseURLOfAnEnclosingClient(t *testing.T) {
 	}
 
 	assertSent(t, wire, "", "Bearer tok-1")
+}
+
+// blockingDuplexBody is the body of a 101 Switching Protocols response: Read blocks until Close.
+type blockingDuplexBody struct {
+	done chan struct{}
+	once sync.Once
+}
+
+func (b *blockingDuplexBody) Read([]byte) (int, error) {
+	<-b.done
+
+	return 0, io.EOF
+}
+
+func (b *blockingDuplexBody) Write(p []byte) (int, error) { return len(p), nil }
+
+func (b *blockingDuplexBody) Close() error {
+	b.once.Do(func() { close(b.done) })
+
+	return nil
+}
+
+func TestClientRoundTripClosesAnUpgradedBodyWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+
+	body := &blockingDuplexBody{done: make(chan struct{})}
+
+	c, err := New(WithEngine(switchingProtocols(body)))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.example.com/x", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+
+	resp, err := c.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+
+	rwc, ok := resp.Body.(io.ReadWriteCloser)
+	if !ok {
+		t.Fatalf("body %T is not an io.ReadWriteCloser", resp.Body)
+	}
+
+	read := make(chan struct{})
+
+	go func() {
+		defer close(read)
+
+		_, _ = rwc.Read(make([]byte, 1))
+	}()
+
+	cancel()
+
+	select {
+	case <-read:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Read stayed blocked after the context ended")
+	}
 }

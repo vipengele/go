@@ -170,6 +170,9 @@ func (c *Client) CloseIdleConnections() {
 // *StatusError. RoundTrip records no attributes, so a retrying Filter repeats the request only
 // when it is idempotent by itself: a safe method, an Idempotency-Key header, or the Idempotent
 // attribute the caller sets in the context with WithAttributes.
+//
+// The body of a 101 Switching Protocols response is the upgraded connection, which net/http no
+// longer ties to the request's context, so RoundTrip closes it when the request's context ends.
 func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
 	var bound *url.URL
 	if c.baseURL != nil {
@@ -177,7 +180,14 @@ func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
 		bound = &b
 	}
 
-	return c.transport.RoundTrip(req.WithContext(context.WithValue(req.Context(), requestBaseURLKey{}, bound)))
+	ctx := req.Context()
+
+	resp, err := c.transport.RoundTrip(req.WithContext(context.WithValue(ctx, requestBaseURLKey{}, bound)))
+	if err == nil && resp.StatusCode == http.StatusSwitchingProtocols && resp.Body != nil {
+		resp.Body = closeWhenDone(ctx, resp.Body)
+	}
+
+	return resp, err
 }
 
 // build applies opts to cfg and returns the Client it describes.
