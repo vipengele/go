@@ -55,7 +55,7 @@ func (e *Error) Error() string {
 		s += " (status " + strconv.Itoa(e.Status) + ")"
 	}
 	if e.RequestID != "" {
-		s += " (request " + e.RequestID + ")"
+		s += " (request " + strconv.Quote(e.RequestID) + ")"
 	}
 	return s
 }

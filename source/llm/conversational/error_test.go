@@ -31,7 +31,9 @@ func TestErrorText(t *testing.T) {
 		{"kind only", &Error{Kind: Other}, "conversational: other"},
 		{"status", &Error{Kind: Overloaded, Status: 529}, "conversational: overloaded (status 529)"},
 		{"status and request", &Error{Kind: Refused, Status: 400, RequestID: "req_1"},
-			"conversational: refused (status 400) (request req_1)"},
+			"conversational: refused (status 400) (request \"req_1\")"},
+		{"request with newline", &Error{Kind: Other, RequestID: "a\nb"},
+			"conversational: other (request \"a\\nb\")"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

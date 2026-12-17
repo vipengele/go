@@ -90,3 +90,18 @@ func TestSettingsUnusedErrorHoldsNoValue(t *testing.T) {
 		t.Errorf("Unused = %v; want an error without the value", err)
 	}
 }
+
+func TestSettingsErrorsEscapeKeys(t *testing.T) {
+	_, err := ParseSettings("a\nb=1;a\nb=2")
+	if err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), `"a\nb"`) {
+		t.Errorf("duplicate key error = %q; want the key escaped", err)
+	}
+	st, err := ParseSettings("a\nb=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.Unused()
+	if err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), `"a\nb"`) {
+		t.Errorf("Unused = %q; want the key escaped", err)
+	}
+}

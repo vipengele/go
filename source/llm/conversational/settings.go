@@ -80,4 +80,4 @@ func settingsError(msg string) error {
 	return &Error{Kind: InvalidRequest, Err: invalidError(msg)}
 }
 
-func quote(key string) string { return `"` + key + `"` }
+func quote(key string) string { return strconv.Quote(key) }
