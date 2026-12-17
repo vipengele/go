@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"slices"
 	"strings"
@@ -297,7 +300,7 @@ func TestExportErrorsGoToTheSink(t *testing.T) {
 
 	var got []error
 
-	sink := func(err error) { got = append(got, err) }
+	sink := &exportErrors{handler: func(err error) { got = append(got, err) }}
 
 	results := []error{
 		spanExporter{failingSpanExporter{}, sink}.ExportSpans(t.Context(), nil),
@@ -385,5 +388,279 @@ func TestSetGlobal(t *testing.T) {
 
 	if len(handled) != 1 || !errors.Is(handled[0], errSDK) {
 		t.Errorf("WithErrorHandler handler received %v, want %v", handled, errSDK)
+	}
+}
+
+// gatedWriter holds every write until open is called, then writes to out.
+type gatedWriter struct {
+	gate chan struct{}
+	once sync.Once
+	out  lockedBuffer
+}
+
+func (w *gatedWriter) open() { w.once.Do(func() { close(w.gate) }) }
+
+func (w *gatedWriter) Write(p []byte) (int, error) {
+	<-w.gate
+	return w.out.Write(p)
+}
+
+// newGated returns a stdout Telemetry of the signals cfg switches on, writing through a gatedWriter.
+// At cleanup the gate opens and the shutdown is waited for, so no write outlives the test.
+func newGated(t *testing.T, cfg Config) (*Telemetry, *gatedWriter) {
+	t.Helper()
+
+	cfg.Exporter = ExporterStdout
+	w := &gatedWriter{gate: make(chan struct{})}
+
+	tel, err := New(t.Context(), cfg, WithWriter(w))
+	if err != nil {
+		t.Fatalf("New() = %v, want nil", err)
+	}
+
+	t.Cleanup(func() {
+		w.open()
+
+		_ = tel.Shutdown(context.Background())
+	})
+
+	return tel, w
+}
+
+func metricsOnly() Config {
+	cfg := validEnabled()
+	cfg.Traces, cfg.Logs = false, false
+	cfg.MetricsInterval = time.Hour
+
+	return cfg
+}
+
+func addCounter(ctx context.Context, tel *Telemetry) {
+	counter, _ := tel.MeterProvider().Meter("test").Int64Counter("test.counter")
+	counter.Add(ctx, 1)
+}
+
+func TestShutdownReturnsWhenItsContextEndsDuringABlockedWrite(t *testing.T) {
+	t.Parallel()
+
+	tel, _ := newGated(t, metricsOnly())
+	addCounter(t.Context(), tel)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+
+	err := tel.Shutdown(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Shutdown() = %v, want %v", err, context.DeadlineExceeded)
+	}
+
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("Shutdown took %v, want it bounded by its 50ms context", elapsed)
+	}
+}
+
+func TestShutdownConcurrentCallerHonoursItsOwnContext(t *testing.T) {
+	t.Parallel()
+
+	tel, w := newGated(t, metricsOnly())
+	addCounter(t.Context(), tel)
+
+	long, cancelLong := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancelLong()
+
+	first := make(chan error, 1)
+
+	go func() { first <- tel.Shutdown(long) }()
+
+	short, cancelShort := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancelShort()
+
+	start := time.Now()
+
+	if err := tel.Shutdown(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("second Shutdown() = %v, want %v", err, context.DeadlineExceeded)
+	}
+
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("second Shutdown took %v, want it bounded by its 50ms context", elapsed)
+	}
+
+	w.open()
+
+	select {
+	case err := <-first:
+		if err != nil {
+			t.Errorf("first Shutdown() = %v, want nil once the write completes", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("first Shutdown did not return once the write completed")
+	}
+}
+
+func TestShutdownCompletesAfterAnExpiredContext(t *testing.T) {
+	t.Parallel()
+
+	cfg := validEnabled()
+	cfg.Metrics, cfg.Logs = false, false
+
+	tel, w := newGated(t, cfg)
+
+	_, span := tel.TracerProvider().Tracer("test").Start(t.Context(), "test-span")
+	span.End()
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if err := tel.Shutdown(cancelled); !errors.Is(err, context.Canceled) {
+		t.Errorf("Shutdown(cancelled) = %v, want %v", err, context.Canceled)
+	}
+
+	w.open()
+
+	if err := tel.Shutdown(t.Context()); err != nil {
+		t.Errorf("Shutdown() after the cancelled call = %v, want nil", err)
+	}
+
+	if got := w.out.String(); !strings.Contains(got, "test-span") {
+		t.Errorf("stdout output lacks the span flushed at shutdown:\n%s", got)
+	}
+
+	_, late := tel.TracerProvider().Tracer("test").Start(t.Context(), "late-span")
+	if late.IsRecording() {
+		t.Error("a span started after Shutdown records, want the tracer provider shut down")
+	}
+}
+
+var errWrite = errors.New("disk full")
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
+
+func TestShutdownReportsAFailedFinalFlush(t *testing.T) {
+	t.Parallel()
+
+	cfg := metricsOnly()
+	cfg.Exporter = ExporterStdout
+
+	tel, err := New(t.Context(), cfg, WithWriter(failingWriter{}))
+	if err != nil {
+		t.Fatalf("New() = %v, want nil", err)
+	}
+
+	addCounter(t.Context(), tel)
+
+	if err := tel.Shutdown(t.Context()); !errors.Is(err, errWrite) {
+		t.Errorf("Shutdown() = %v, want it to wrap %v", err, errWrite)
+	}
+}
+
+func TestExportErrorsRedactHeaderValues(t *testing.T) {
+	t.Parallel()
+
+	const key = "sk-live-0123456789abcdef"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprintf(w, "invalid api key %s", key)
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg := validEnabled()
+	cfg.Exporter = ExporterOTLPHTTP
+	cfg.Endpoint = strings.TrimPrefix(srv.URL, "http://")
+	cfg.Insecure = true
+	cfg.Metrics, cfg.Logs = false, false
+
+	var (
+		mu      sync.Mutex
+		handled []error
+	)
+
+	tel, err := New(t.Context(), cfg, WithHeaders(map[string]string{"X-Api-Key": key}),
+		WithErrorHandler(func(err error) {
+			mu.Lock()
+			defer mu.Unlock()
+
+			handled = append(handled, err)
+		}))
+	if err != nil {
+		t.Fatalf("New() = %v, want nil", err)
+	}
+
+	_, span := tel.TracerProvider().Tracer("test").Start(t.Context(), "test-span")
+	span.End()
+
+	shutdownErr := tel.Shutdown(t.Context())
+	if shutdownErr == nil || strings.Contains(shutdownErr.Error(), key) {
+		t.Errorf("Shutdown() = %v, want the failed export with the key redacted", shutdownErr)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(handled) == 0 {
+		t.Fatal("the error handler received no error, want the failed export")
+	}
+
+	for _, err := range handled {
+		msg := err.Error()
+		if strings.Contains(msg, key) || !strings.Contains(msg, "[REDACTED]") || !strings.Contains(msg, "401") {
+			t.Errorf("handler received %q, want the 401 response with the key redacted", msg)
+		}
+
+		if inner := errors.Unwrap(err); inner == nil || !strings.Contains(inner.Error(), "401") {
+			t.Errorf("errors.Unwrap(%q) = %v, want the exporter's error", msg, inner)
+		}
+	}
+}
+
+func TestExportErrorKeepsItsChain(t *testing.T) {
+	t.Parallel()
+
+	var got error
+
+	sink := &exportErrors{
+		handler: func(err error) { got = err },
+		redact:  newRedactor(map[string]string{"authorization": "Bearer secret"}),
+	}
+	sink.report("traces", fmt.Errorf("send with Bearer secret: %w", context.DeadlineExceeded))
+
+	if !errors.Is(got, context.DeadlineExceeded) {
+		t.Errorf("handler received %v, want it to wrap %v", got, context.DeadlineExceeded)
+	}
+
+	if want := "telemetry: export traces: send with [REDACTED]: context deadline exceeded"; got.Error() != want {
+		t.Errorf("handler received %q, want %q", got.Error(), want)
+	}
+}
+
+// TestNewRedactorReadsTheHeaderVariables sets environment variables, so it does not run in parallel.
+func TestNewRedactorReadsTheHeaderVariables(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "api-key=env%20secret, empty=")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "x=traces-secret")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "x=metrics-secret")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS", "x=logs-secret")
+
+	r := newRedactor(map[string]string{"a": "option-secret", "b": "", "c": "option-secret-longer"})
+
+	in := "env secret env%20secret traces-secret metrics-secret logs-secret option-secret-longer option-secret"
+	want := "[REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED]"
+
+	if got := r.Replace(in); got != want {
+		t.Errorf("Replace(%q) = %q, want %q", in, got, want)
+	}
+}
+
+// TestNewRedactorWithoutHeaders clears the header variables, so it does not run in parallel.
+func TestNewRedactorWithoutHeaders(t *testing.T) {
+	for _, name := range headerVariables() {
+		t.Setenv(name, "")
+	}
+
+	if r := newRedactor(map[string]string{"a": ""}); r != nil {
+		t.Error("newRedactor(no values) is not nil, want nil")
 	}
 }
