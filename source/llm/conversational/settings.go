@@ -12,10 +12,12 @@ import (
 // everything after the first `=` (so it may hold further `=`), and an empty value (`k=`) is the empty
 // string. Empty segments, such as the one a trailing `;` leaves, are ignored; the empty string is the empty
 // Settings. A duplicate key, a segment with no `=` and an empty key are errors. A value has no escape for
-// `;`.
+// `;`, so text after a `;` inside a value is read as another segment.
 //
 // The grammar holds no secret and an adapter never takes an API key from it: credentials reach an adapter
-// by its own options, so a settings string can be logged. Errors name keys, or the position of a segment with no `=`, and never values or segment text.
+// by its own options. Errors name keys, or the position of a segment with no `=` (counting non-empty
+// segments only), and never values. Because a `;` inside a value starts a new segment, the text after it can
+// be read as a key and named in an error, so a settings string that holds a secret must not be logged.
 //
 // A Settings is not safe for concurrent use.
 type Settings struct {
