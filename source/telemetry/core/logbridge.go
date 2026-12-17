@@ -233,7 +233,7 @@ const smallKeySet = 8
 
 // hasRepeatedKey reports whether two attributes of kvs share a key.
 func hasRepeatedKey(kvs []attribute.KeyValue) bool {
-	if len(kvs) > smallKeySet {
+	if len(kvs) > smallKeySet { // [lydite:exclude_from_mutation][the pairwise and the map paths answer alike at every length, and neither allocates up to smallKeySet; the threshold only picks the faster one]
 		seen := make(map[attribute.Key]struct{}, len(kvs))
 
 		for _, kv := range kvs {

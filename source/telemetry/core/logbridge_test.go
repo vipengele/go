@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -214,6 +215,55 @@ func TestLogHandlerOmitsEmptyGroups(t *testing.T) {
 
 	if n := len(attrsOf(exp.records[0])); n != 0 {
 		t.Errorf("attributes = %d, want 0", n)
+	}
+}
+
+func TestLogHandlerOmitsAGroupWhoseAttributesAllDrop(t *testing.T) {
+	t.Parallel()
+
+	empty := slog.Group("none", slog.Attr{})
+	want := map[string]any{"a": attribute.Int64Value(1)}
+
+	for name, logger := range map[string]func(*slog.Logger) *slog.Logger{
+		"record": func(l *slog.Logger) *slog.Logger { return l },
+		"bound":  func(l *slog.Logger) *slog.Logger { return l.With(empty) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			tel, exp := recordingLogs(t)
+			l := logger(slog.New(NewLogHandler(tel)).With("a", 1).WithGroup("g"))
+
+			if name == "record" {
+				l.Info("msg", empty)
+			} else {
+				l.Info("msg")
+			}
+
+			if got := attrTree(exp.records[0]); !reflect.DeepEqual(got, want) {
+				t.Errorf("attributes = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestMergeKeysReturnsTheSliceItselfWhenNoKeyRepeats(t *testing.T) {
+	t.Parallel()
+
+	for _, n := range []int{smallKeySet, smallKeySet + 1} {
+		kvs := make([]attribute.KeyValue, n)
+		for i := range kvs {
+			kvs[i] = attribute.Int("k"+strconv.Itoa(i), i)
+		}
+
+		if got := mergeKeys(kvs); &got[0] != &kvs[0] {
+			t.Errorf("mergeKeys(%d distinct keys) is a copy, want the slice itself", n)
+		}
+
+		repeated := append(slices.Clone(kvs), attribute.Int("k0", -1))
+		if got := mergeKeys(repeated); len(got) != n || got[0] != attribute.Int("k0", -1) {
+			t.Errorf("mergeKeys(%d keys, k0 repeated last) = %v, want %d keys with k0 = -1", n+1, got, n)
+		}
 	}
 }
 

@@ -795,6 +795,30 @@ func TestHTTPClientTimesOutAfterTenSeconds(t *testing.T) {
 	}
 }
 
+func TestHTTPTransportHasTheDefaultTransportSettings(t *testing.T) {
+	t.Parallel()
+
+	c, err := (&httpClients{}).client(Config{Insecure: true}, "TRACES")
+	if err != nil {
+		t.Fatalf("client() = %v", err)
+	}
+
+	tr, ok := c.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("Transport = %T, want *http.Transport", c.Transport)
+	}
+
+	if tr.MaxIdleConns != 100 || tr.IdleConnTimeout != 90*time.Second ||
+		tr.TLSHandshakeTimeout != 10*time.Second || tr.ExpectContinueTimeout != time.Second ||
+		!tr.ForceAttemptHTTP2 || tr.Proxy == nil || tr.DialContext == nil {
+		t.Errorf("transport = %+v, want http.DefaultTransport's documented settings", tr)
+	}
+
+	if otlpHTTPDialTimeout != 30*time.Second || otlpHTTPKeepAlive != 30*time.Second {
+		t.Errorf("dial timeout, keep-alive = %v, %v, want 30s, 30s", otlpHTTPDialTimeout, otlpHTTPKeepAlive)
+	}
+}
+
 func TestHTTPClientsShareATransportPerTLSConfiguration(t *testing.T) {
 	// t.Setenv rules out t.Parallel.
 	ca := newTestCA(t)

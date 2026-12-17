@@ -465,14 +465,21 @@ func (h *httpClients) closeIdleConnections() {
 	}
 }
 
+// otlpHTTPDialTimeout and otlpHTTPKeepAlive are the dialer settings of the transports newHTTPTransport
+// builds, those of http.DefaultTransport's documented defaults.
+const (
+	otlpHTTPDialTimeout = 30 * time.Second
+	otlpHTTPKeepAlive   = 30 * time.Second
+)
+
 // newHTTPTransport returns a transport with the settings of http.DefaultTransport's documented
 // defaults and tlsConf, which may be nil.
 func newHTTPTransport(tlsConf *tls.Config) *http.Transport {
 	return &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
-			Timeout:   30 * time.Second,
-			KeepAlive: 30 * time.Second,
+			Timeout:   otlpHTTPDialTimeout,
+			KeepAlive: otlpHTTPKeepAlive,
 		}).DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,

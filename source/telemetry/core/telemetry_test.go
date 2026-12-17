@@ -323,6 +323,11 @@ func TestShutdownGivesEachStepAShareOfTheDeadline(t *testing.T) {
 			t.Errorf("the %s step's deadline = %v, want one within the caller's %v", signal, d, callerDeadline)
 		}
 	}
+
+	// The last step's share is all the time left.
+	if d := deadlines["logs"]; d.Before(callerDeadline.Add(-50 * time.Millisecond)) {
+		t.Errorf("the logs step's deadline = %v, want the caller's %v", d, callerDeadline)
+	}
 }
 
 func TestShutdownWithoutADeadlineLeavesTheStepsUnbounded(t *testing.T) {
@@ -1003,6 +1008,42 @@ func TestNewRedactorReadsTheHeaderVariables(t *testing.T) {
 
 	if got := r.Replace(in); got != want {
 		t.Errorf("Replace(%q) = %q, want %q", in, got, want)
+	}
+}
+
+// TestNewRedactorRedactsTheQueryUnescapedHeaderValue clears the header and endpoint variables, so it
+// does not run in parallel.
+func TestNewRedactorRedactsTheQueryUnescapedHeaderValue(t *testing.T) {
+	clearOTLPVariables(t)
+
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "a=x+tok,b=%zz")
+
+	if got := newRedactor(nil).Replace("x tok"); got != "[REDACTED]" {
+		t.Errorf("Replace(%q) = %q, want it redacted whole", "x tok", got)
+	}
+}
+
+func TestEndpointCredentials(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		raw  string
+		want []string
+	}{
+		{"https://collector:4318", []string{""}},
+		{"https://collector:4318/", []string{""}},
+		{"https://collector:4318/v1/traces", []string{""}},
+		{"https://collector:4318/v1/metrics", []string{""}},
+		{"https://collector:4318/v1/logs", []string{""}},
+		{"https://user:pass@collector:4318/v1/traces?key=q", []string{"user:pass", "pass", "key=q"}},
+		{"https://user@collector:4318", []string{"user", ""}},
+		{"https://collector:4318/a%20b/v1/traces", []string{"", "/a b/v1/traces", "/a%20b/v1/traces"}},
+		{"://collector", nil},
+	}
+	for _, tt := range tests {
+		if got := endpointCredentials(tt.raw); !slices.Equal(got, tt.want) {
+			t.Errorf("endpointCredentials(%q) = %q, want %q", tt.raw, got, tt.want)
+		}
 	}
 }
 
