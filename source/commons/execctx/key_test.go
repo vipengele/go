@@ -165,6 +165,8 @@ func TestConcurrentSetGetDoneAttrs(t *testing.T) {
 	root, rootDone := Entry(t.Context())
 	defer rootDone()
 
+	// Each worker's node holds only its own i, and a Set after done is dropped, so the node
+	// keeps the values stored before done.
 	var wg sync.WaitGroup
 	for i := range 32 {
 		wg.Go(func() {
@@ -173,8 +175,11 @@ func TestConcurrentSetGetDoneAttrs(t *testing.T) {
 				k.Set(root, j)
 				k.Set(ctx, i)
 				other.Set(ctx, "v")
-				if _, ok := k.Get(ctx); !ok {
-					t.Error("Get found no value after Set")
+				if got, ok := k.Get(ctx); !ok || got != i {
+					t.Errorf("Get = %d, %v, want %d, true", got, ok, i)
+				}
+				if got, ok := other.Get(ctx); !ok || got != "v" {
+					t.Errorf("child-only Get = %q, %v, want \"v\", true", got, ok)
 				}
 				_ = Attrs(ctx)
 				_ = Attrs(root)
@@ -188,6 +193,14 @@ func TestConcurrentSetGetDoneAttrs(t *testing.T) {
 	wg.Wait()
 	if _, ok := k.Get(root); !ok {
 		t.Error("root lost its value")
+	}
+	if got, ok := other.Get(root); ok {
+		t.Errorf("child-only property leaked to root: %q", got)
+	}
+	for _, a := range Attrs(root) {
+		if a.Key == "s" {
+			t.Errorf("root Attrs holds the child-only property: %v", a)
+		}
 	}
 }
 
