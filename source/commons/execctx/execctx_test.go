@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,17 @@ func (c *readingClock) Now() time.Time {
 		c.key.Get(c.ctx)
 	}
 	return c.at
+}
+
+// countingClock counts the calls of Now.
+type countingClock struct {
+	clock.Clock
+	reads atomic.Int32
+}
+
+func (c *countingClock) Now() time.Time {
+	c.reads.Add(1)
+	return c.Clock.Now()
 }
 
 func TestEndReadsClockOutsideNodeLock(t *testing.T) {
@@ -165,6 +177,22 @@ func TestDoneRecordsEndTimeOnceFromClock(t *testing.T) {
 	got, ok := n.endedAt()
 	if !ok || !got.Equal(start.Add(time.Minute)) {
 		t.Errorf("endedAt = %v, %v, want %v, true", got, ok, start.Add(time.Minute))
+	}
+}
+
+func TestDoneOnClosedNodeDoesNotReadClock(t *testing.T) {
+	t.Parallel()
+	c := &countingClock{Clock: clocktest.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))}
+	_, done := Entry(t.Context(), WithClock(c))
+	before := c.reads.Load()
+
+	done()
+	if got := c.reads.Load() - before; got != 1 {
+		t.Errorf("first done read the clock %d times, want 1", got)
+	}
+	done()
+	if got := c.reads.Load() - before; got != 1 {
+		t.Errorf("second done read the clock %d times in total, want 1", got)
 	}
 }
 

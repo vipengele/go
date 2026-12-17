@@ -229,10 +229,14 @@ type node struct {
 }
 
 // end closes n, recording the time it ended. Only the first call has an effect: its time is the
-// one recorded, whatever a later call read from the clock. The clock is read before n.mu is taken
-// because foreign code must not run under the lock: a clock that reads n would deadlock, and a
-// slow one would stall every Get, Set and Attrs on n.
+// one recorded, and a call on a closed node does not read the clock. The clock is read before n.mu
+// is taken because foreign code must not run under the lock: a clock that reads n would deadlock,
+// and a slow one would stall every Get, Set and Attrs on n. Closers racing on an open node each
+// read the clock, and the re-check under the lock keeps the first one's time.
 func (n *node) end() {
+	if n.isClosed() {
+		return
+	}
 	now := n.clock.Now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
