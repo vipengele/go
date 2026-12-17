@@ -221,11 +221,18 @@ func (t *Telemetry) LoggerProvider() log.LoggerProvider {
 // Shutdown flushes and shuts down the providers: traces, then metrics, then logs. It returns the
 // errors of every provider and of every export that fails while they flush, joined.
 //
-// The first call starts the shutdown, which runs in the background to its end, bounded only by the
-// SDK's own export timeouts; a writer or exporter that blocks forever holds it forever. ctx bounds
-// only how long a caller waits: when ctx ends first, Shutdown returns its error and the shutdown
-// carries on. Every call, the first and any later or concurrent one, waits for the same shutdown and
-// returns its result. A disabled or nil Telemetry has nothing to shut down and returns nil at once.
+// The first call starts the shutdown, which runs in the background to its end; cancelling ctx never
+// stops it. When ctx has a deadline, each provider's step is bounded by a share of the time left when
+// it starts: that time divided by the steps left, at least shutdownStepFloor, so a step that finishes
+// early leaves its time to the next, and a step that stalls on its collector ends with its share
+// spent, its error joined to the result, and the next step still runs. An expired deadline gives
+// every step shutdownStepFloor. When ctx has no deadline, the steps are bounded only by the SDK's own
+// export timeouts; a writer or exporter that blocks forever holds the shutdown forever.
+//
+// ctx also bounds how long a caller waits: when ctx ends first, Shutdown returns its error and the
+// shutdown carries on. Every call, the first and any later or concurrent one, waits for the same
+// shutdown and returns its result. A disabled or nil Telemetry has nothing to shut down and returns
+// nil at once.
 func (t *Telemetry) Shutdown(ctx context.Context) error {
 	if t == nil || len(t.shutdowns) == 0 {
 		return nil
@@ -238,7 +245,7 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 		go func() {
 			defer close(done)
 
-			t.shutdownErr = t.shutdown(context.WithoutCancel(ctx))
+			t.shutdownErr = t.shutdown(ctx)
 		}()
 	})
 
@@ -256,15 +263,33 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 	}
 }
 
-// shutdown runs every shutdown step and collects the export errors of the final flush.
+// shutdownStepFloor is the least time a shutdown step gets when ctx has a deadline, so that a
+// deadline already spent still lets each provider stop its processors and attempt its final export.
+const shutdownStepFloor = 100 * time.Millisecond
+
+// shutdown runs every shutdown step and collects the export errors of the final flush. The steps run
+// under ctx's values but never under its cancellation; ctx's deadline only sizes each step's bound.
 func (t *Telemetry) shutdown(ctx context.Context) error {
 	if t.exportErrors != nil {
 		t.exportErrors.collect()
 	}
 
+	base := context.WithoutCancel(ctx)
+	deadline, bounded := ctx.Deadline()
+
 	var errs []error
-	for _, s := range t.shutdowns {
-		if err := s.fn(ctx); err != nil {
+	for i, s := range t.shutdowns {
+		stepCtx, cancel := base, context.CancelFunc(func() {})
+		if bounded {
+			now := time.Now()
+			share := max(deadline.Sub(now)/time.Duration(len(t.shutdowns)-i), shutdownStepFloor)
+			stepCtx, cancel = context.WithDeadline(base, now.Add(share))
+		}
+
+		err := s.fn(stepCtx)
+		cancel()
+
+		if err != nil {
 			errs = append(errs, fmt.Errorf("telemetry: shut down %s: %w", s.signal, err))
 		}
 	}
@@ -383,8 +408,8 @@ type exportErrors struct {
 
 // report hands the error of exporting signal under ctx to the handler, and keeps it while
 // collecting. An error of an export whose ctx was cancelled is not kept: PeriodicReader.Shutdown
-// cancels an in-flight periodic export before its final one, which Shutdown runs under a context
-// that is never cancelled.
+// cancels an in-flight periodic export before its final one, whose context only the step's deadline
+// can end while the step runs, and an export that runs into that deadline is kept.
 func (s *exportErrors) report(ctx context.Context, signal string, err error) {
 	err = s.sanitise(fmt.Errorf("telemetry: export %s: %w", signal, err))
 

@@ -278,6 +278,99 @@ func TestShutdownRunsTracesMetricsLogsOnce(t *testing.T) {
 	}
 }
 
+// deadlineStep returns a shutdown step that records the deadline of its context into deadlines.
+func deadlineStep(signal string, deadlines map[string]time.Time) shutdownStep {
+	return shutdownStep{signal, func(ctx context.Context) error {
+		d, _ := ctx.Deadline()
+		deadlines[signal] = d
+
+		return nil
+	}}
+}
+
+func TestShutdownGivesEachStepAShareOfTheDeadline(t *testing.T) {
+	t.Parallel()
+
+	deadlines := map[string]time.Time{}
+	tel := &Telemetry{shutdowns: []shutdownStep{
+		{"traces", func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}},
+		deadlineStep("metrics", deadlines), deadlineStep("logs", deadlines),
+	}}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 600*time.Millisecond)
+	defer cancel()
+
+	callerDeadline, _ := ctx.Deadline()
+	_ = tel.Shutdown(ctx)
+
+	// A later call waits for the same shutdown and returns its result whatever ctx did.
+	err := tel.Shutdown(context.Background())
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "shut down traces") {
+		t.Errorf("Shutdown() = %v, want the traces step's deadline error", err)
+	}
+
+	for _, signal := range []string{"metrics", "logs"} {
+		d, ok := deadlines[signal]
+		if !ok {
+			t.Errorf("the %s step did not run after the traces step stalled", signal)
+			continue
+		}
+
+		if d.IsZero() || d.After(callerDeadline) {
+			t.Errorf("the %s step's deadline = %v, want one within the caller's %v", signal, d, callerDeadline)
+		}
+	}
+}
+
+func TestShutdownWithoutADeadlineLeavesTheStepsUnbounded(t *testing.T) {
+	t.Parallel()
+
+	deadlines := map[string]time.Time{}
+	tel := &Telemetry{shutdowns: []shutdownStep{
+		deadlineStep("traces", deadlines), deadlineStep("metrics", deadlines), deadlineStep("logs", deadlines),
+	}}
+
+	if err := tel.Shutdown(t.Context()); err != nil {
+		t.Fatalf("Shutdown() = %v, want nil", err)
+	}
+
+	for _, signal := range []string{"traces", "metrics", "logs"} {
+		if d, ok := deadlines[signal]; !ok || !d.IsZero() {
+			t.Errorf("the %s step ran = %t with deadline %v, want it run with none", signal, ok, d)
+		}
+	}
+}
+
+func TestShutdownGivesEveryStepTheFloorAfterAnExpiredDeadline(t *testing.T) {
+	t.Parallel()
+
+	deadlines := map[string]time.Time{}
+	tel := &Telemetry{shutdowns: []shutdownStep{
+		deadlineStep("traces", deadlines), deadlineStep("metrics", deadlines), deadlineStep("logs", deadlines),
+	}}
+
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	start := time.Now()
+	_ = tel.Shutdown(expired)
+
+	if err := tel.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown() = %v, want nil once every step has run", err)
+	}
+
+	for _, signal := range []string{"traces", "metrics", "logs"} {
+		d, ok := deadlines[signal]
+		if !ok || d.Before(start) || d.After(time.Now().Add(shutdownStepFloor)) {
+			t.Errorf("the %s step ran = %t with deadline %v, want it run with about %v from %v",
+				signal, ok, d, shutdownStepFloor, start)
+		}
+	}
+}
+
 var errExport = errors.New("collector down")
 
 // failingSpanExporter, failingMetricExporter and failingLogExporter fail every export.
