@@ -1,0 +1,36 @@
+# conversational
+
+`go.vipengele.org/llm/conversational`: the provider-neutral core of conversational model access: the
+conversation types, validation, streaming events and the accumulator, typed tools and their concurrent
+execution, and the settings string. A provider adapter implements `Model` in a package of its own. Read
+`doc.go` first. It requires `go.vipengele.org/jsonschema` for tool schemas and nothing else.
+
+## Commands (run from `source/llm/conversational`)
+
+```bash
+go build ./...
+go vet ./...
+go test -race -shuffle=on ./...
+gofmt -l .
+golangci-lint run
+go mod tidy
+```
+
+## Gotchas
+
+- `depguard` in `.golangci.yml` allows the standard library, `go.vipengele.org/jsonschema` and this
+  module (its subpackage `conversationaltest` included), nothing else.
+- `gochecknoglobals` rejects any package-level `var`, test files included: tables and fixtures are
+  functions or constants.
+- Content types are used by value. A `*Text` or `*ToolUse` in a `Content` slice is not recognised by
+  `Validate`, the accumulator or an adapter.
+- `StopReason` constants carry a `Stop` prefix (`StopToolUse`) because `ToolUse` is a content type.
+- The cacheable rule is a leading run, and `Reasoning` never breaks it; content nested in a
+  `ToolResult` is never marked. The accumulator and `Execute` produce unmarked content, so the caller
+  marks earlier turns (`example_test.go`).
+- `Error.Error()` never prints the cause, except the text of `Validate`, which names positions and tool
+  names and never content; keep it that way, since a cause may quote the prompt.
+- `Execute` returns on cancellation without waiting for handlers that ignore their context.
+- Settings carry no secret and an adapter never reads an API key from them.
+- `conversationaltest.New` takes a `testing.TB`, fails it when `Stream` is called beyond the scripts and
+  when a script is left unused at cleanup; an example, which has no `testing.TB`, supplies a stub.

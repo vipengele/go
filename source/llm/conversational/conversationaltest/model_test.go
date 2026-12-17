@@ -1,0 +1,125 @@
+package conversationaltest
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"go.vipengele.org/llm/conversational"
+)
+
+// recorder is a testing.TB that records failures instead of failing the test.
+type recorder struct {
+	testing.TB
+	errors   int
+	cleanups []func()
+}
+
+func (r *recorder) Helper()               {}
+func (r *recorder) Errorf(string, ...any) { r.errors++ }
+func (r *recorder) Cleanup(f func())      { r.cleanups = append(r.cleanups, f) }
+func (r *recorder) finish() {
+	for _, f := range r.cleanups {
+		f()
+	}
+}
+
+func userRequest() conversational.Request {
+	return conversational.Request{Messages: []conversational.Message{
+		{Role: conversational.RoleUser, Content: []conversational.Content{conversational.Text{Text: "hi"}}},
+	}}
+}
+
+func TestScriptsAnswerInOrder(t *testing.T) {
+	m := New(t, TextReply("one"), TextReply("two"))
+	for _, want := range []string{"one", "two"} {
+		resp, err := conversational.Complete(context.Background(), m, userRequest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.Message.Content[0].(conversational.Text).Text; got != want {
+			t.Errorf("text = %q, want %q", got, want)
+		}
+	}
+	if n := len(m.Requests()); n != 2 {
+		t.Errorf("recorded %d requests, want 2", n)
+	}
+}
+
+func TestToolUseReply(t *testing.T) {
+	m := New(t, TextThenToolUseReply("let me look", "t1", "lookup", `{"q":"x"}`))
+	resp, err := conversational.Complete(context.Background(), m, userRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	use, ok := resp.Message.Content[1].(conversational.ToolUse)
+	if !ok || use.ID != "t1" || use.Name != "lookup" || string(use.Input) != `{"q":"x"}` {
+		t.Errorf("content = %#v", resp.Message.Content)
+	}
+	if resp.Stop != conversational.StopToolUse {
+		t.Errorf("stop = %q", resp.Stop)
+	}
+}
+
+func TestScriptError(t *testing.T) {
+	boom := &conversational.Error{Kind: conversational.Overloaded}
+	s := TextReply("partial")
+	s.Events = s.Events[:3]
+	s.Err = boom
+	m := New(t, s)
+	resp, err := conversational.Complete(context.Background(), m, userRequest())
+	if !errors.Is(err, boom) || resp == nil {
+		t.Errorf("resp = %v, err = %v", resp, err)
+	}
+}
+
+func TestInvalidRequestYieldsOnlyTheError(t *testing.T) {
+	m := New(t, TextReply("unused"))
+	n := 0
+	for ev, err := range m.Stream(context.Background(), conversational.Request{}) {
+		n++
+		var ce *conversational.Error
+		if ev != nil || !errors.As(err, &ce) || ce.Kind != conversational.InvalidRequest {
+			t.Errorf("got (%v, %v)", ev, err)
+		}
+	}
+	if n != 1 {
+		t.Errorf("yielded %d items, want 1", n)
+	}
+	// The script is still pending, so the real test would fail its cleanup; consume it.
+	if _, err := conversational.Complete(context.Background(), m, userRequest()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEarlyExit(t *testing.T) {
+	m := New(t, TextReply("x"))
+	for _, err := range m.Stream(context.Background(), userRequest()) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		break
+	}
+}
+
+func TestCallsBeyondTheScriptsFail(t *testing.T) {
+	r := &recorder{TB: t}
+	m := New(r)
+	for _, err := range m.Stream(context.Background(), userRequest()) {
+		if err == nil {
+			t.Error("want an error")
+		}
+	}
+	if r.errors != 1 {
+		t.Errorf("failures = %d, want 1", r.errors)
+	}
+}
+
+func TestUnusedScriptsFailAtCleanup(t *testing.T) {
+	r := &recorder{TB: t}
+	New(r, TextReply("x"))
+	r.finish()
+	if r.errors != 1 {
+		t.Errorf("failures = %d, want 1", r.errors)
+	}
+}
