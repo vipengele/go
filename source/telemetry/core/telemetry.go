@@ -7,9 +7,11 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/log"
@@ -67,10 +69,21 @@ type shutdownStep struct {
 // Telemetry's exporter: a failing export would then produce a log record that fails to export in
 // turn. A nil handler keeps the default.
 //
-// Every non-empty header value given with WithHeaders or set by OTEL_EXPORTER_OTLP_HEADERS or a
-// per-signal OTEL_EXPORTER_OTLP_*_HEADERS variable is replaced by [REDACTED] in the text of the
-// error handler receives, since a collector's response, which the error carries, can echo a
-// credential. The errors it wraps, which errors.Unwrap returns, keep their own text.
+// An error handler receives or Shutdown returns is one line, every control character escaped, since
+// its text carries the collector's response. A credential in that text is replaced by
+// [REDACTED]: every non-empty header value given with WithHeaders or set by
+// OTEL_EXPORTER_OTLP_HEADERS or a per-signal OTEL_EXPORTER_OTLP_*_HEADERS variable, and the part of
+// such a value after its first space, the token of "Bearer <token>"; and, from the URL of
+// OTEL_EXPORTER_OTLP_ENDPOINT or a per-signal OTEL_EXPORTER_OTLP_*_ENDPOINT variable, its user
+// information, its query and a path other than "/", /v1/traces, /v1/metrics and /v1/logs. An error
+// whose text redaction changed has no path to the exporter's error: errors.Unwrap returns
+// context.DeadlineExceeded or context.Canceled when the export ended with one, and nil otherwise. An
+// error redaction left unchanged wraps the exporter's error.
+//
+// Redaction covers only the errors handed to handler and returned by Shutdown. The SDK passes the
+// error of an export it retries, the collector's response included, to OpenTelemetry's own
+// diagnostic logger (otel.SetLogger) before the error reaches this package; a host that enables that logger's debug
+// output receives that text unredacted.
 func WithErrorHandler(handler func(error)) Option {
 	return func(o *options) {
 		if handler != nil {
@@ -297,7 +310,7 @@ func (e spanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnly
 	defer cancel()
 
 	if err := e.SpanExporter.ExportSpans(ctx, spans); err != nil {
-		e.sink.report("traces", err)
+		e.sink.report(ctx, "traces", err)
 	}
 
 	return nil
@@ -319,7 +332,7 @@ func (e metricExporter) Export(ctx context.Context, rm *metricdata.ResourceMetri
 	defer cancel()
 
 	if err := e.Exporter.Export(ctx, rm); err != nil {
-		e.sink.report("metrics", err)
+		e.sink.report(ctx, "metrics", err)
 	}
 
 	return nil
@@ -341,7 +354,7 @@ func (e logExporter) Export(ctx context.Context, records []sdklog.Record) error 
 	defer cancel()
 
 	if err := e.Exporter.Export(ctx, records); err != nil {
-		e.sink.report("logs", err)
+		e.sink.report(ctx, "logs", err)
 	}
 
 	return nil
@@ -356,9 +369,9 @@ func withTimeout(ctx context.Context, timeout time.Duration) (context.Context, c
 	return context.WithTimeout(ctx, timeout)
 }
 
-// exportErrors is where the exporter wrappers send export errors. Each goes, redacted, to handler, and
-// also to the collected errors once collect has been called, so that Shutdown reports a final flush
-// that fails.
+// exportErrors is where the exporter wrappers send export errors. Each goes, redacted and on one
+// line, to handler, and also to the collected errors once collect has been called, so that Shutdown
+// reports a final flush that fails.
 type exportErrors struct {
 	handler func(error)
 	redact  *strings.Replacer
@@ -368,15 +381,19 @@ type exportErrors struct {
 	errs       []error
 }
 
-// report hands the error of exporting signal to the handler, and keeps it while collecting.
-func (s *exportErrors) report(signal string, err error) {
-	err = fmt.Errorf("telemetry: export %s: %w", signal, err)
-	if s.redact != nil {
-		err = exportError{msg: s.redact.Replace(err.Error()), err: err}
-	}
+// report hands the error of exporting signal under ctx to the handler, and keeps it while
+// collecting. An error of an export whose ctx was cancelled is not kept: PeriodicReader.Shutdown
+// cancels an in-flight periodic export before its final one, which Shutdown runs under a context
+// that is never cancelled.
+func (s *exportErrors) report(ctx context.Context, signal string, err error) {
+	err = s.sanitise(fmt.Errorf("telemetry: export %s: %w", signal, err))
 
 	if s.handler != nil {
 		s.handler(err)
+	}
+
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return
 	}
 
 	s.mu.Lock()
@@ -385,6 +402,55 @@ func (s *exportErrors) report(signal string, err error) {
 	if s.collecting {
 		s.errs = append(s.errs, err)
 	}
+}
+
+// sanitise returns err with its credentials redacted and its control characters escaped. When
+// redaction changes the text, the result wraps only the context error err carries, if any, so that
+// walking its chain finds no credential.
+func (s *exportErrors) sanitise(err error) error {
+	raw := err.Error()
+
+	redacted := raw
+	if s.redact != nil {
+		redacted = s.redact.Replace(raw)
+	}
+
+	if redacted == raw {
+		return exportError{msg: escapeControl(redacted), err: err}
+	}
+
+	var cause error
+
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		cause = context.DeadlineExceeded
+	case errors.Is(err, context.Canceled):
+		cause = context.Canceled
+	}
+
+	return exportError{msg: escapeControl(redacted), err: cause}
+}
+
+// escapeControl returns s with every control character written as its Go escape, \n or \x01, so
+// that the text is one line.
+func escapeControl(s string) string {
+	if !strings.ContainsFunc(s, unicode.IsControl) {
+		return s
+	}
+
+	var b strings.Builder
+
+	for _, r := range s {
+		if !unicode.IsControl(r) {
+			b.WriteRune(r)
+			continue
+		}
+
+		q := strconv.QuoteRune(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+
+	return b.String()
 }
 
 // collect makes report keep every later error.
@@ -403,8 +469,8 @@ func (s *exportErrors) collected() error {
 	return errors.Join(s.errs...)
 }
 
-// exportError is an export error whose text has its header values redacted. Unwrap returns the
-// error unredacted, so errors.Is and errors.As see the exporter's error.
+// exportError is an export error whose text is sanitised. Unwrap returns the error exportErrors.sanitise
+// kept: the exporter's error, a context error, or nil.
 type exportError struct {
 	msg string
 	err error
@@ -424,15 +490,37 @@ func headerVariables() []string {
 	}
 }
 
-// newRedactor returns a Replacer of every non-empty value of headers and of the headers the
-// environment sets with [REDACTED], or nil when there is none. An environment value is
-// comma-separated key=value pairs whose values are URL-escaped; both the escaped and the unescaped
-// form are redacted. Longer values are matched first, so a value that contains another is redacted
-// whole.
+// endpointVariables are the environment variables the OTLP exporters read the collector URL from
+// when Config.Endpoint is empty.
+func endpointVariables() []string {
+	return []string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT",
+		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+		"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+	}
+}
+
+// newRedactor returns a Replacer of every credential the export errors can carry with [REDACTED],
+// or nil when there is none. The credentials are the non-empty values of headers and of the headers
+// the environment sets, each also without the scheme before its first space, and the parts of the
+// environment's endpoint URLs that can hold one. A header variable is comma-separated key=value
+// pairs whose values are URL-escaped; the raw value and its path- and query-unescaped forms are
+// redacted, the SDK decoding it as a path. Longer values are matched first, so a value that contains
+// another is redacted whole.
 func newRedactor(headers map[string]string) *strings.Replacer {
-	values := make([]string, 0, len(headers))
-	for _, v := range headers {
+	var values []string
+
+	addHeader := func(v string) {
 		values = append(values, v)
+
+		if _, token, ok := strings.Cut(v, " "); ok {
+			values = append(values, strings.TrimSpace(token))
+		}
+	}
+
+	for _, v := range headers {
+		addHeader(v)
 	}
 
 	for _, name := range headerVariables() {
@@ -443,12 +531,22 @@ func newRedactor(headers map[string]string) *strings.Replacer {
 			}
 
 			v = strings.TrimSpace(v)
-			values = append(values, v)
+			addHeader(v)
 
+			if u, err := url.PathUnescape(v); err == nil {
+				addHeader(u)
+			}
+
+			// The query-unescaped form is redacted whole: a space in it can be a decoded '+', and the
+			// part after it is no token.
 			if u, err := url.QueryUnescape(v); err == nil {
 				values = append(values, u)
 			}
 		}
+	}
+
+	for _, name := range endpointVariables() {
+		values = append(values, endpointCredentials(os.Getenv(name))...)
 	}
 
 	values = slices.DeleteFunc(values, func(v string) bool { return v == "" })
@@ -464,4 +562,35 @@ func newRedactor(headers map[string]string) *strings.Replacer {
 	}
 
 	return strings.NewReplacer(oldnew...)
+}
+
+// endpointCredentials returns the parts of the collector URL raw that can hold a credential and that
+// the SDK's errors, which name the request URL, can carry: the user information, the query and a path
+// other than "/" and the otlp_http signal paths, in decoded and escaped form. A raw that does not parse
+// has none.
+func endpointCredentials(raw string) []string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+
+	var parts []string
+
+	if u.User != nil {
+		parts = append(parts, u.User.String())
+
+		if p, ok := u.User.Password(); ok {
+			parts = append(parts, p)
+		}
+	}
+
+	parts = append(parts, u.RawQuery)
+
+	switch u.Path {
+	case "", "/", "/v1/traces", "/v1/metrics", "/v1/logs":
+	default:
+		parts = append(parts, u.Path, u.EscapedPath())
+	}
+
+	return parts
 }

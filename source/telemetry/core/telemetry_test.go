@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -611,9 +613,235 @@ func TestExportErrorsRedactHeaderValues(t *testing.T) {
 			t.Errorf("handler received %q, want the 401 response with the key redacted", msg)
 		}
 
-		if inner := errors.Unwrap(err); inner == nil || !strings.Contains(inner.Error(), "401") {
-			t.Errorf("errors.Unwrap(%q) = %v, want the exporter's error", msg, inner)
+		if chainContains(err, key) {
+			t.Errorf("the chain of %q holds the key, want no error in it to carry it", msg)
 		}
+	}
+
+	if chainContains(shutdownErr, key) {
+		t.Errorf("the chain of Shutdown() = %q holds the key, want no error in it to carry it", shutdownErr)
+	}
+}
+
+// chainContains reports whether the text of err or of any error its chain holds contains s.
+func chainContains(err error, s string) bool {
+	if err == nil {
+		return false
+	}
+
+	if strings.Contains(err.Error(), s) {
+		return true
+	}
+
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return chainContains(e.Unwrap(), s)
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), func(inner error) bool { return chainContains(inner, s) })
+	}
+
+	return false
+}
+
+// exportTo401 exports a span over OTLP/HTTP to a collector answering 401 with body, and returns the
+// errors the error handler received and Shutdown's. The endpoint is the collector's unless
+// endpointPath is non-empty, in which case Config.Endpoint is empty and
+// OTEL_EXPORTER_OTLP_TRACES_ENDPOINT names the collector with that path, so a test giving one does
+// not run in parallel.
+func exportTo401(t *testing.T, body, endpointPath string, opts ...Option) ([]error, error) {
+	t.Helper()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprint(w, body)
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg := validEnabled()
+	cfg.Exporter = ExporterOTLPHTTP
+	cfg.Insecure = true
+	cfg.Metrics, cfg.Logs = false, false
+
+	if endpointPath == "" {
+		cfg.Endpoint = strings.TrimPrefix(srv.URL, "http://")
+	} else {
+		t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", srv.URL+endpointPath)
+	}
+
+	var (
+		mu      sync.Mutex
+		handled []error
+	)
+
+	opts = append(opts, WithErrorHandler(func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		handled = append(handled, err)
+	}))
+
+	tel, err := New(t.Context(), cfg, opts...)
+	if err != nil {
+		t.Fatalf("New() = %v, want nil", err)
+	}
+
+	_, span := tel.TracerProvider().Tracer("test").Start(t.Context(), "test-span")
+	span.End()
+
+	shutdownErr := tel.Shutdown(t.Context())
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(handled) == 0 {
+		t.Fatal("the error handler received no error, want the failed export")
+	}
+
+	return slices.Clone(handled), shutdownErr
+}
+
+// assertRedacted fails t when the text or the chain of any of errs holds secret.
+func assertRedacted(t *testing.T, secret string, errs ...error) {
+	t.Helper()
+
+	for _, err := range errs {
+		if err == nil {
+			t.Error("got a nil error, want the failed export")
+			continue
+		}
+
+		if chainContains(err, secret) || !strings.Contains(err.Error(), "[REDACTED]") {
+			t.Errorf("got %q, want %q redacted from it and its chain", err, secret)
+		}
+	}
+}
+
+// clearOTLPVariables empties the header and endpoint variables, so a test calling it does not run in
+// parallel.
+func clearOTLPVariables(t *testing.T) {
+	t.Helper()
+
+	for _, name := range slices.Concat(headerVariables(), endpointVariables()) {
+		t.Setenv(name, "")
+	}
+}
+
+// TestExportErrorsRedactAPathUnescapedHeaderVariable sets environment variables, so it does not run
+// in parallel. The SDK decodes the value as a path, which keeps '+'.
+func TestExportErrorsRedactAPathUnescapedHeaderVariable(t *testing.T) {
+	clearOTLPVariables(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "k=a+b%21")
+
+	handled, shutdownErr := exportTo401(t, "invalid key a+b!", "")
+	assertRedacted(t, "a+b!", append(handled, shutdownErr)...)
+}
+
+func TestExportErrorsRedactTheTokenOfAnAuthorizationHeader(t *testing.T) {
+	t.Parallel()
+
+	const token = "tok-0123456789abcdef"
+
+	handled, shutdownErr := exportTo401(t, "invalid token "+token, "",
+		WithHeaders(map[string]string{"Authorization": "Bearer " + token}))
+	assertRedacted(t, token, append(handled, shutdownErr)...)
+}
+
+// TestExportErrorsRedactACredentialInTheEndpointVariable sets environment variables, so it does not
+// run in parallel.
+func TestExportErrorsRedactACredentialInTheEndpointVariable(t *testing.T) {
+	clearOTLPVariables(t)
+
+	const token = "path-token-0123456789"
+
+	handled, shutdownErr := exportTo401(t, "unauthorized", "/"+token+"/v1/traces")
+	assertRedacted(t, token, append(handled, shutdownErr)...)
+}
+
+func TestExportErrorsAreOneLine(t *testing.T) {
+	t.Parallel()
+
+	handled, shutdownErr := exportTo401(t, "line one\nline two\r\n\x01", "")
+
+	for _, err := range append(handled, shutdownErr) {
+		if err == nil {
+			t.Fatal("got a nil error, want the failed export")
+		}
+
+		msg := err.Error()
+		if strings.ContainsFunc(msg, unicode.IsControl) || !strings.Contains(msg, `line one\nline two\r\n\x01`) {
+			t.Errorf("got %q, want the body on one line with its control characters escaped", msg)
+		}
+	}
+}
+
+// blockingMetricExporter blocks its first export until the export's context ends and returns the
+// context's error; every later export succeeds.
+type blockingMetricExporter struct {
+	started chan struct{}
+	calls   atomic.Int32
+}
+
+func (e *blockingMetricExporter) Export(ctx context.Context, _ *metricdata.ResourceMetrics) error {
+	if e.calls.Add(1) > 1 {
+		return nil
+	}
+
+	close(e.started)
+	<-ctx.Done()
+
+	return ctx.Err()
+}
+
+func (*blockingMetricExporter) Temporality(k sdkmetric.InstrumentKind) metricdata.Temporality {
+	return sdkmetric.DefaultTemporalitySelector(k)
+}
+
+func (*blockingMetricExporter) Aggregation(k sdkmetric.InstrumentKind) sdkmetric.Aggregation {
+	return sdkmetric.DefaultAggregationSelector(k)
+}
+
+func (*blockingMetricExporter) ForceFlush(context.Context) error { return nil }
+
+func (*blockingMetricExporter) Shutdown(context.Context) error { return nil }
+
+func TestShutdownIgnoresTheCancelledPeriodicExport(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu      sync.Mutex
+		handled []error
+	)
+
+	sink := &exportErrors{handler: func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		handled = append(handled, err)
+	}}
+
+	exp := &blockingMetricExporter{started: make(chan struct{})}
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewPeriodicReader(
+		metricExporter{exp, sink, 0}, sdkmetric.WithInterval(10*time.Millisecond))))
+	tel := &Telemetry{enabled: true, exportErrors: sink, shutdowns: []shutdownStep{{"metrics", mp.Shutdown}}}
+
+	counter, _ := mp.Meter("test").Int64Counter("test.counter")
+	counter.Add(t.Context(), 1)
+
+	select {
+	case <-exp.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no periodic export started")
+	}
+
+	if err := tel.Shutdown(t.Context()); err != nil {
+		t.Errorf("Shutdown() = %v, want nil when the final export succeeds", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(handled) != 1 || !errors.Is(handled[0], context.Canceled) {
+		t.Errorf("handler received %v, want the cancelled periodic export", handled)
 	}
 }
 
@@ -626,7 +854,7 @@ func TestExportErrorKeepsItsChain(t *testing.T) {
 		handler: func(err error) { got = err },
 		redact:  newRedactor(map[string]string{"authorization": "Bearer secret"}),
 	}
-	sink.report("traces", fmt.Errorf("send with Bearer secret: %w", context.DeadlineExceeded))
+	sink.report(t.Context(), "traces", fmt.Errorf("send with Bearer secret: %w", context.DeadlineExceeded))
 
 	if !errors.Is(got, context.DeadlineExceeded) {
 		t.Errorf("handler received %v, want it to wrap %v", got, context.DeadlineExceeded)
@@ -634,6 +862,26 @@ func TestExportErrorKeepsItsChain(t *testing.T) {
 
 	if want := "telemetry: export traces: send with [REDACTED]: context deadline exceeded"; got.Error() != want {
 		t.Errorf("handler received %q, want %q", got.Error(), want)
+	}
+
+	if inner := errors.Unwrap(got); inner != context.DeadlineExceeded {
+		t.Errorf("errors.Unwrap(%q) = %v, want only %v", got, inner, context.DeadlineExceeded)
+	}
+}
+
+func TestExportErrorWithoutCredentialsKeepsTheExportersError(t *testing.T) {
+	t.Parallel()
+
+	var got error
+
+	sink := &exportErrors{
+		handler: func(err error) { got = err },
+		redact:  newRedactor(map[string]string{"authorization": "Bearer secret"}),
+	}
+	sink.report(t.Context(), "traces", errExport)
+
+	if inner := errors.Unwrap(got); !errors.Is(got, errExport) || inner == nil || inner.Error() != "telemetry: export traces: collector down" {
+		t.Errorf("handler received %v unwrapping to %v, want the exporter's error kept", got, inner)
 	}
 }
 
@@ -654,11 +902,9 @@ func TestNewRedactorReadsTheHeaderVariables(t *testing.T) {
 	}
 }
 
-// TestNewRedactorWithoutHeaders clears the header variables, so it does not run in parallel.
+// TestNewRedactorWithoutHeaders clears the header and endpoint variables, so it does not run in parallel.
 func TestNewRedactorWithoutHeaders(t *testing.T) {
-	for _, name := range headerVariables() {
-		t.Setenv(name, "")
-	}
+	clearOTLPVariables(t)
 
 	if r := newRedactor(map[string]string{"a": ""}); r != nil {
 		t.Error("newRedactor(no values) is not nil, want nil")
@@ -668,9 +914,7 @@ func TestNewRedactorWithoutHeaders(t *testing.T) {
 // TestNewRedactorRedactsALongerValueWhole sets an environment variable, so it does not run in
 // parallel. The variable fixes the order the values are read in, shorter first.
 func TestNewRedactorRedactsALongerValueWhole(t *testing.T) {
-	for _, name := range headerVariables() {
-		t.Setenv(name, "")
-	}
+	clearOTLPVariables(t)
 
 	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "a=tok,b=tok-long")
 
