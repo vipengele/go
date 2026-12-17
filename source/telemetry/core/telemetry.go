@@ -219,10 +219,14 @@ func (t *Telemetry) LoggerProvider() log.LoggerProvider {
 }
 
 // Shutdown flushes and shuts down the providers: traces, then metrics, then logs. It returns the
-// errors of every provider and of every export that fails before its step ends, joined. When a step
-// ends on its share of the deadline, the provider's final export carries on in the background under
-// the SDK's own export timeout, and its error reaches only the handler WithErrorHandler set, not
-// Shutdown's result.
+// errors of every provider and of every export that fails before the last step ends, joined. The
+// metric and log providers make their final export inside their step, under the step's deadline: a
+// final export that runs out of the step's share ends with it, and the step's deadline error is
+// joined to the result. The trace provider makes its final export from the batch span processor's
+// own goroutine, bounded by the processor's export timeout (and, for otlp_http, by otlpHTTPTimeout)
+// rather than by the step: when the traces step runs out of its share, that export carries on in the
+// background, and its error is joined to the result only when it fails before the last step ends.
+// An export that fails after that reaches only the handler WithErrorHandler set.
 //
 // The first call starts the shutdown, which runs in the background to its end; cancelling ctx never
 // stops it. When ctx has a deadline, each provider's step is bounded by a share of the time left when
