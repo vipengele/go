@@ -171,8 +171,8 @@ func (c *Client) CloseIdleConnections() {
 // when it is idempotent by itself: a safe method, an Idempotency-Key header, or the Idempotent
 // attribute the caller sets in the context with WithAttributes.
 //
-// The body of a 101 Switching Protocols response is the upgraded connection, which net/http no
-// longer ties to the request's context, so RoundTrip closes it when the request's context ends.
+// net/http stops watching the request's context once it hands over the connection of a 101
+// Switching Protocols response, so RoundTrip closes that body when the context ends.
 func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
 	var bound *url.URL
 	if c.baseURL != nil {
