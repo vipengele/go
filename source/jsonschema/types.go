@@ -207,6 +207,12 @@ func (g *generator) structShape(t reflect.Type, path string) (*schema, error) {
 		if canBeNull(f.typ) && !omitted {
 			fs = withNull(fs)
 		}
+		if f.description != "" {
+			// fs may be shared, so the description goes on a copy.
+			described := *fs
+			described.description = f.description
+			fs = &described
+		}
 		s.properties = append(s.properties, property{name: f.name, schema: fs})
 		if f.required() {
 			s.required = append(s.required, f.name)

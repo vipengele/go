@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/describedRoot",
+  "$defs": {
+    "describedInner": {
+      "type": "object",
+      "properties": {
+        "Deep": {
+          "description": "the deep one",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Deep"
+      ]
+    },
+    "describedRoot": {
+      "type": "object",
+      "properties": {
+        "Promoted": {
+          "description": "promoted keeps it",
+          "type": "string"
+        },
+        "Scalar": {
+          "description": "a scalar",
+          "type": "string"
+        },
+        "Slice": {
+          "description": "a slice",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "Ptr": {
+          "description": "a pointer",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "Map": {
+          "description": "a map",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "Ref": {
+          "description": "a ref",
+          "$ref": "#/$defs/describedInner"
+        },
+        "NullRef": {
+          "description": "a nullable ref",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/describedInner"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "Plain": {
+          "$ref": "#/$defs/describedInner"
+        },
+        "Other": {
+          "description": "another ref",
+          "$ref": "#/$defs/describedInner"
+        },
+        "Empty": {
+          "type": "string"
+        },
+        "Quoted": {
+          "description": "say \"hi\" <&>",
+          "type": "string"
+        },
+        "Schemed": {
+          "description": "a schemer",
+          "$ref": "#/$defs/schemerPoint"
+        },
+        "NullTime": {
+          "description": "a time",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "Promoted",
+        "Scalar",
+        "Slice",
+        "Map",
+        "Ref",
+        "Plain",
+        "Other",
+        "Empty",
+        "Quoted",
+        "Schemed"
+      ]
+    },
+    "schemerPoint": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "integer"
+      }
+    }
+  }
+}

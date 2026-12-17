@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // orderedKeys returns the keys of the JSON object raw in the order written.
@@ -405,5 +406,126 @@ func TestShadowedFieldIsDroppedWhenOtherNamesSortBetween(t *testing.T) {
 func TestFieldsOfAnEmptyStructAreNone(t *testing.T) {
 	if got := structFields(reflect.TypeFor[struct{}]()); len(got) != 0 {
 		t.Errorf("structFields = %v", got)
+	}
+}
+
+type describedInner struct {
+	Deep string `description:"the deep one"`
+}
+
+type describedEmbedded struct {
+	Promoted string `description:"promoted keeps it"`
+}
+
+type describedRoot struct {
+	describedEmbedded
+	Scalar   string            `description:"a scalar"`
+	Slice    []string          `description:"a slice"`
+	Ptr      *int              `description:"a pointer"`
+	Map      map[string]string `description:"a map"`
+	Ref      describedInner    `description:"a ref"`
+	NullRef  *describedInner   `description:"a nullable ref"`
+	Plain    describedInner
+	Other    describedInner `description:"another ref"`
+	Empty    string         `description:""`
+	Quoted   string         `description:"say \"hi\" <&>"`
+	Dropped  string         `json:"-" description:"never seen"`
+	hidden   string         `description:"never seen"`
+	Schemed  schemerPoint   `description:"a schemer"`
+	NullTime *time.Time     `description:"a time"`
+}
+
+func describedProps(t *testing.T) map[string]map[string]json.RawMessage {
+	t.Helper()
+	b, err := Generate(reflect.TypeFor[describedRoot]())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Defs map[string]struct {
+			Properties map[string]map[string]json.RawMessage `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Defs["describedRoot"].Properties
+}
+
+func TestDescriptionTagBecomesThePropertyDescription(t *testing.T) {
+	props := describedProps(t)
+	want := map[string]string{
+		"Scalar":   "a scalar",
+		"Slice":    "a slice",
+		"Ptr":      "a pointer",
+		"Map":      "a map",
+		"Ref":      "a ref",
+		"NullRef":  "a nullable ref",
+		"Other":    "another ref",
+		"Promoted": "promoted keeps it",
+		"Quoted":   `say "hi" <&>`,
+		"Schemed":  "a schemer",
+		"NullTime": "a time",
+	}
+	for name, desc := range want {
+		raw, ok := props[name]["description"]
+		var got string
+		if ok {
+			_ = json.Unmarshal(raw, &got)
+		}
+		if got != desc {
+			t.Errorf("%s description = %q, want %q", name, got, desc)
+		}
+	}
+	for _, name := range []string{"Plain", "Empty", "Dropped", "hidden"} {
+		if p, ok := props[name]; ok && p["description"] != nil {
+			t.Errorf("%s has a description: %s", name, p["description"])
+		}
+	}
+	if _, ok := props["Dropped"]; ok {
+		t.Error("a json:\"-\" field has a property")
+	}
+	if _, ok := props["hidden"]; ok || (describedRoot{hidden: "x"}).hidden == "" {
+		t.Error("an unexported field has a property")
+	}
+}
+
+func TestDescriptionSitsOnTheOutermostSchema(t *testing.T) {
+	props := describedProps(t)
+	if _, ok := props["NullRef"]["anyOf"]; !ok {
+		t.Fatalf("NullRef = %v, want an anyOf", props["NullRef"])
+	}
+	if props["NullRef"]["description"] == nil {
+		t.Fatal("the description is not on the anyOf")
+	}
+	if _, ok := props["Ref"]["$ref"]; !ok || props["Ref"]["description"] == nil {
+		t.Fatalf("Ref = %v, want a description beside $ref", props["Ref"])
+	}
+	var ptrType []string
+	if err := json.Unmarshal(props["Ptr"]["type"], &ptrType); err != nil || !slices.Equal(ptrType, []string{"integer", "null"}) {
+		t.Fatalf("Ptr type = %s", props["Ptr"]["type"])
+	}
+}
+
+func TestDescriptionDoesNotLeakBetweenFieldsOrIntoTheDefinition(t *testing.T) {
+	b, err := Generate(reflect.TypeFor[describedRoot]())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Defs map[string]map[string]json.RawMessage `json:"$defs"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if d := doc.Defs["describedInner"]["description"]; d != nil {
+		t.Fatalf("the definition has a description: %s", d)
+	}
+	props := describedProps(t)
+	if props["Plain"]["description"] != nil {
+		t.Fatalf("Plain = %v", props["Plain"])
+	}
+	if string(props["Ref"]["description"]) != `"a ref"` || string(props["Other"]["description"]) != `"another ref"` {
+		t.Fatalf("Ref = %v, Other = %v", props["Ref"], props["Other"])
 	}
 }

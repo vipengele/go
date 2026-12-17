@@ -49,6 +49,10 @@ type def struct {
 // schema is one JSON Schema object. Its fields are the keywords the emitter
 // writes, and members writes them in a fixed order.
 type schema struct {
+	// description is the annotation a field's description tag gives its
+	// property. It is the first member, ahead of the keywords that shape the
+	// value, and on a $ref it sits beside the reference.
+	description          string
 	types                []string
 	format               string
 	enum                 []string
@@ -146,9 +150,23 @@ func (o object) MarshalJSON() ([]byte, error) { return o.compact(), nil }
 
 func (s *schema) members() object {
 	if s.raw != nil {
-		return rawMembers(s.raw)
+		m := rawMembers(s.raw)
+		if s.description == "" {
+			return m
+		}
+		// The field's description replaces one the raw schema holds.
+		out := object{{"description", s.description}}
+		for _, rm := range m {
+			if rm.key != "description" {
+				out = append(out, rm)
+			}
+		}
+		return out
 	}
 	var m object
+	if s.description != "" {
+		m = append(m, member{"description", s.description})
+	}
 	switch len(s.types) {
 	case 0:
 	case 1:

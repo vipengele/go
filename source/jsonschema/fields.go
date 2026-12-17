@@ -18,6 +18,8 @@ type field struct {
 	goPath []string
 	typ    reflect.Type
 	tagged bool
+	// description is the field's description tag, written on its property.
+	description string
 	// viaPointer reports that the field is promoted through an embedded
 	// pointer, which omits it whenever the pointer is nil.
 	viaPointer bool
@@ -84,12 +86,13 @@ func structFields(t reflect.Type) []field {
 						name = sf.Name
 					}
 					nf := field{
-						name:       name,
-						index:      index,
-						goPath:     goPath,
-						typ:        sf.Type,
-						tagged:     tagged,
-						viaPointer: f.viaPointer,
+						name:        name,
+						index:       index,
+						goPath:      goPath,
+						typ:         sf.Type,
+						tagged:      tagged,
+						description: sf.Tag.Get("description"),
+						viaPointer:  f.viaPointer,
 					}
 					nf.omitEmpty, nf.omitZero, nf.optionErr = parseOptions(opts)
 					fields = append(fields, nf)
