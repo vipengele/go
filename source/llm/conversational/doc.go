@@ -59,8 +59,8 @@
 // # Settings
 //
 // [ParseSettings] reads the string a caller hands an adapter to configure a model: `key=value;key=value`.
-// It holds no secret, since a credential reaches an adapter by its own options and a settings string
-// can be logged. An adapter calls [Settings.Take] for each key it understands and then
-// [Settings.Unused], so a misspelt key fails. The key `model` is the provider's own model id, verbatim.
+// It holds no secret: a credential reaches an adapter by its own options, never through the settings
+// string. An adapter calls [Settings.Take] for each key it understands and then [Settings.Unused], so a
+// misspelt key fails. The key `model` is the provider's own model id, verbatim.
 // An adapter requires a key for the output limit, since providers disagree on its default.
 package conversational

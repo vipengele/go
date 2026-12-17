@@ -33,6 +33,7 @@ go mod tidy
 - `Execute` runs at most `maxConcurrentTools` (16) handlers at once; the rest wait for a slot, and one still
   waiting when the context is done never starts.
 - `Execute` returns on cancellation without waiting for handlers that ignore their context.
-- Settings carry no secret and an adapter never reads an API key from them.
+- Settings carry no secret and an adapter never reads an API key from them. An error from `ParseSettings` or
+  `Unused` can quote any text the grammar reads as a key, including a fragment of a value after a `;`.
 - `conversationaltest.New` takes a `testing.TB`, fails it when `Stream` is called beyond the scripts and
   when a script is left unused at cleanup; an example, which has no `testing.TB`, supplies a stub.

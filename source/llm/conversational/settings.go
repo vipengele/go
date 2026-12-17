@@ -14,10 +14,11 @@ import (
 // Settings. A duplicate key, a segment with no `=` and an empty key are errors. A value has no escape for
 // `;`, so text after a `;` inside a value is read as another segment.
 //
-// The grammar holds no secret and an adapter never takes an API key from it: credentials reach an adapter
-// by its own options. Errors name keys, or the position of a segment with no `=` (counting non-empty
-// segments only), and never values. Because a `;` inside a value starts a new segment, the text after it can
-// be read as a key and named in an error, so a settings string that holds a secret must not be logged.
+// The grammar holds no secret: an adapter never takes an API key or other credential from it, and
+// credentials reach an adapter by its own options. Errors name keys, or the position of a segment with no
+// `=` (counting non-blank segments only). Because a value has no escape for `;`, the text after a `;` inside
+// a value is read as a further segment, and the part of it before an `=` is a key that an error can name.
+// An error can therefore quote any part of the settings string.
 //
 // A Settings is not safe for concurrent use.
 type Settings struct {
