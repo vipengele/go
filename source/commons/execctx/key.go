@@ -19,29 +19,36 @@ type Key[T any] struct {
 // which Attrs writes the property, so it names no secret and no personal data. NewKey panics when
 // name is empty, is the name of the group Attrs writes the ID and chain in, starts with that name
 // and a dot, or is one of the record fields slog.TimeKey, slog.LevelKey, slog.MessageKey and
-// slog.SourceKey. Attrs writes each property as a top-level attribute, so such a name would make a
+// slog.SourceKey, each compared without regard to case, since encoding/json matches struct fields
+// case-insensitively. Attrs writes each property as a top-level attribute, so such a name would make a
 // JSON record carry the field twice, or render in a text record exactly as the group's own field.
 //
 // Keys with the same name and different types are separate properties but are written under the
 // same attribute name, so a name should not be reused across types when records are decoded as
 // JSON.
 func NewKey[T any](name string) Key[T] {
-	if name == "" || name == groupKey || strings.HasPrefix(name, groupKey+".") || isRecordField(name) {
+	if name == "" || strings.EqualFold(name, groupKey) ||
+		strings.HasPrefix(strings.ToLower(name), groupKey+".") || isRecordField(name) {
 		panic("execctx: invalid key name " + strconv.Quote(name))
 	}
 	return Key[T]{k: propKey{name: name, typ: reflect.TypeFor[T]()}}
 }
 
 func isRecordField(name string) bool {
-	switch name {
-	case slog.TimeKey, slog.LevelKey, slog.MessageKey, slog.SourceKey:
-		return true
+	for _, f := range []string{slog.TimeKey, slog.LevelKey, slog.MessageKey, slog.SourceKey} {
+		if strings.EqualFold(name, f) {
+			return true
+		}
 	}
 	return false
 }
 
 // Set writes v as the property's value on the node ctx holds, replacing a value Set wrote there
 // before. It does nothing when ctx holds no node, the node is closed, or k was not made by NewKey.
+//
+// The value is shared with every Get and with every record Attrs writes, from any goroutine, so a
+// value of a mutable type (a map, a slice, a pointer) must not be changed after Set unless it
+// synchronises itself.
 func (k Key[T]) Set(ctx context.Context, v T) {
 	if k.k.typ == nil {
 		return

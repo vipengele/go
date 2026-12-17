@@ -2,6 +2,7 @@ package execctx
 
 import (
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 )
@@ -158,6 +159,23 @@ func TestGetOfNilInterfaceValue(t *testing.T) {
 	}
 }
 
+// checkAttrs reports an error unless attrs holds "n" with value i and "s" with value "v".
+func checkAttrs(t *testing.T, attrs []slog.Attr, i int) {
+	t.Helper()
+	var n, s any
+	for _, a := range attrs {
+		switch a.Key {
+		case "n":
+			n = a.Value.Any()
+		case "s":
+			s = a.Value.Any()
+		}
+	}
+	if n != int64(i) || s != "v" {
+		t.Errorf("Attrs n = %v, s = %v, want %d, \"v\"", n, s, i)
+	}
+}
+
 func TestConcurrentSetGetDoneAttrs(t *testing.T) {
 	t.Parallel()
 	k := NewKey[int]("n")
@@ -181,13 +199,15 @@ func TestConcurrentSetGetDoneAttrs(t *testing.T) {
 				if got, ok := other.Get(ctx); !ok || got != "v" {
 					t.Errorf("child-only Get = %q, %v, want \"v\", true", got, ok)
 				}
-				_ = Attrs(ctx)
+				checkAttrs(t, Attrs(ctx), i)
 				_ = Attrs(root)
 				if j == 50 {
 					done()
+					checkAttrs(t, Attrs(ctx), i)
 				}
 			}
 			done()
+			checkAttrs(t, Attrs(ctx), i)
 		})
 	}
 	wg.Wait()
@@ -206,7 +226,7 @@ func TestConcurrentSetGetDoneAttrs(t *testing.T) {
 
 func TestNewKeyPanicsOnReservedName(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"", "execution_context", "execution_context.id", "time", "level", "msg", "source"} {
+	for _, name := range []string{"", "execution_context", "execution_context.id", "time", "level", "msg", "source", "EXECUTION_CONTEXT", "Msg", "Execution_Context.id"} {
 		func() {
 			defer func() {
 				if recover() == nil {
