@@ -121,6 +121,42 @@ func TestCallsBeyondTheScriptsFail(t *testing.T) {
 	}
 }
 
+func TestUnrangedCallBeyondTheScriptsFails(t *testing.T) {
+	r := &recorder{TB: t}
+	m := New(r)
+	seq := m.Stream(context.Background(), userRequest())
+	if r.errors != 1 {
+		t.Fatalf("failures before ranging = %d, want 1", r.errors)
+	}
+	n := 0
+	for _, err := range seq {
+		n++
+		if err == nil {
+			t.Error("want an error")
+		}
+	}
+	if n != 1 || r.errors != 1 {
+		t.Errorf("yielded %d, failures = %d, want 1 and 1", n, r.errors)
+	}
+}
+
+func TestScriptsMustEndAtTheirMessageStop(t *testing.T) {
+	boom := &conversational.Error{Kind: conversational.Overloaded}
+	withErr := TextReply("x")
+	withErr.Err = boom
+	trailing := TextReply("y")
+	trailing.Events = append(trailing.Events, conversational.BlockStop{Index: 1})
+	midStream := TextReply("z")
+	midStream.Events = midStream.Events[:3]
+	midStream.Err = boom
+
+	r := &recorder{TB: t}
+	New(r, withErr, trailing, midStream)
+	if r.errors != 2 {
+		t.Errorf("failures = %d, want 2", r.errors)
+	}
+}
+
 func TestNewMarksItselfAHelper(t *testing.T) {
 	r := &recorder{TB: t}
 	New(r)

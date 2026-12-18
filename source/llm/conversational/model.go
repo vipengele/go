@@ -12,6 +12,9 @@ import (
 // the stream: the iterator yields (nil, err) and stops, and a provider's error event is surfaced the same
 // way. Every error is an *Error.
 //
+// A MessageStop is terminal and means success: an adapter emits it only once the response is known to have
+// succeeded, and yields nothing after it, no error included.
+//
 // Leaving the range loop early cancels the stream: the adapter stops reading and releases the connection
 // before the loop statement returns.
 type Model interface {

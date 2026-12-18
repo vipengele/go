@@ -11,7 +11,9 @@ import (
 )
 
 // Script is the response to one Stream call: the events it yields and, when Err is not nil, the error it
-// yields after them.
+// yields after them. A MessageStop is terminal and means success, so a Script has no event after one and
+// no Err together with one; New fails the test for either. An Err with no MessageStop is an error
+// mid-stream.
 type Script struct {
 	Events []conversational.Event
 	Err    error
@@ -26,9 +28,24 @@ type Model struct {
 }
 
 // New returns a Model that answers its n-th Stream call with scripts[n]. The test fails when Stream is
-// called more often than there are scripts, and when the test ends with a script unused.
+// called more often than there are scripts, when the test ends with a script unused, and for a script that
+// does not end at its MessageStop.
 func New(t testing.TB, scripts ...Script) *Model {
 	t.Helper()
+	for i, s := range scripts {
+		for j, ev := range s.Events {
+			if _, ok := ev.(conversational.MessageStop); !ok {
+				continue
+			}
+			if j < len(s.Events)-1 {
+				t.Errorf("conversationaltest: script %d has events after its MessageStop", i)
+			}
+			if s.Err != nil {
+				t.Errorf("conversationaltest: script %d has an Err together with a MessageStop", i)
+			}
+			break
+		}
+	}
 	m := &Model{t: t, scripts: scripts}
 	t.Cleanup(func() {
 		m.mu.Lock()
@@ -52,8 +69,8 @@ func (m *Model) Stream(_ context.Context, req conversational.Request) iter.Seq2[
 	}
 	if len(m.scripts) == 0 {
 		m.mu.Unlock()
+		m.t.Errorf("conversationaltest: Stream called more often than scripted")
 		return func(yield func(conversational.Event, error) bool) {
-			m.t.Errorf("conversationaltest: Stream called more often than scripted")
 			yield(nil, &conversational.Error{Kind: conversational.Other})
 		}
 	}
