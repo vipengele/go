@@ -474,6 +474,9 @@ func (w *watchdog) disarm() {
 	w.stopped = true
 	if w.stop != nil {
 		w.stop()
+		// A stopped watchdog never re-arms; dropping the stop func releases the run context
+		// its timer closure holds.
+		w.stop = nil
 	}
 }
 
