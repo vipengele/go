@@ -8,6 +8,7 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/httpserver/health"
 )
@@ -44,6 +45,20 @@ func WithGrace(grace time.Duration) Option {
 			return fmt.Errorf("daemon: grace period must be positive, got %v", grace)
 		}
 		s.grace = grace
+		return nil
+	}
+}
+
+// WithServiceName sets the service name of the root execution context Run starts, which every
+// Runner's Start context reads with execctx.ServiceName. Without it the root takes the service name
+// of the context Run is given, and has none when that context holds none. A name that is not
+// execctx.ValidServiceName is rejected by New.
+func WithServiceName(name string) Option {
+	return func(s *Supervisor) error {
+		if !execctx.ValidServiceName(name) {
+			return fmt.Errorf("daemon: invalid service name %q", name)
+		}
+		s.serviceName = name
 		return nil
 	}
 }

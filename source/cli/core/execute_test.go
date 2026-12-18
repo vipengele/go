@@ -2349,3 +2349,19 @@ func TestExecuteArgsExitsTwoAnnotationInterrupted(t *testing.T) {
 		})
 	}
 }
+
+// TestExecuteArgsRootExecutionContextHoldsTheRootCommandName pins that the run function reads the
+// root command's name as the service name.
+func TestExecuteArgsRootExecutionContextHoldsTheRootCommandName(t *testing.T) {
+	var got string
+	root := returning(func(ctx context.Context) error {
+		got = execctx.ServiceName(ctx)
+		return nil
+	})
+	if code := cli.ExecuteArgsContext(context.Background(), &spec.Env{}, root, []string{"do"}, cli.ExecuteConfig{}); code != cli.ExitOK {
+		t.Fatalf("code %d, want %d", code, cli.ExitOK)
+	}
+	if got != root.Name {
+		t.Errorf("ServiceName = %q, want %q", got, root.Name)
+	}
+}

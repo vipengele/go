@@ -1613,3 +1613,34 @@ func TestRunWaitsForAStartThatReturnsAfterStop(t *testing.T) {
 		})
 	}
 }
+
+func TestRunStartContextsHoldTheServiceName(t *testing.T) {
+	h := runScriptedWith(t, []Option{WithServiceName("orders")}, newScripted("a"), newScripted("b"))
+	t.Cleanup(h.finish)
+	for i, ctx := range h.startCtx {
+		if got := execctx.ServiceName(ctx); got != "orders" {
+			t.Errorf("Start context %d service name = %q, want %q", i, got, "orders")
+		}
+	}
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+}
+
+func TestRunStartContextsInheritTheCallersServiceName(t *testing.T) {
+	parentCtx, end := execctx.Isolated(context.Background(), execctx.WithServiceName("caller"))
+	defer end()
+	a := newScripted("a")
+	h := launchRunUnder(t, parentCtx, nil, a)
+	t.Cleanup(h.finish)
+	got := execctx.ServiceName(<-a.started)
+	<-h.waiting
+	if got != "caller" {
+		t.Errorf("Start context service name = %q, want %q", got, "caller")
+	}
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+}

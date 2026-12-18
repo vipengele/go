@@ -103,6 +103,8 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   but the abandoning one. `ExecuteArgs` registers no OS signal handler; `Execute` and
   `App.Execute` register SIGINT and SIGTERM once, in `executeProcess`, forward them as `Interrupts`
   values and unregister on return. A test injects its own `chan struct{}`.
+  The root's service name is the root command's name (`execctx.WithServiceName`; execctx drops an
+  invalid one); there is no override.
   Every execution runs `cobra.Run` under `execctx.ExecuteIsolated` (`go.vipengele.org/commons/execctx`)
   inside `runThenEnd`, on whichever goroutine runs it: the hooks and the run function read the root's
   ID with `execctx.ID(ctx)`, a new root even when the given context holds a node, unless a pre-run

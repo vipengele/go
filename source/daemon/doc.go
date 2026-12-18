@@ -45,6 +45,9 @@
 // returns the Supervisor waits for Done to close, or, for a Runner whose Start has not returned,
 // for Start to return; the return of Stop alone is never taken as the Runner having exited.
 //
+// The root execution context Run starts holds the service name WithServiceName sets, or the
+// service name of the context Run is given.
+//
 // The Runners share one grace period for the whole shutdown, ten seconds unless WithGrace sets
 // another. It is shared, not a budget per Runner. A Runner whose Stop returns an error, or whose
 // Stop, Done or Start is still pending when the grace period ends, is reported as ErrStopTimeout,
