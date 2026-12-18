@@ -3,9 +3,12 @@ package httpclient_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,8 +19,33 @@ import (
 	"go.vipengele.org/resilience"
 )
 
-// received is the pair of correlation headers of one request a server received.
-type received struct{ id, service string }
+// received is the values of each correlation header of one request a server received, nil for a
+// header the request did not carry.
+type received struct{ id, service []string }
+
+// sent returns what a server receives for a request carrying the ID id and the service name
+// service, each as exactly one value, or no field at all where it is empty.
+func sent(id, service string) received {
+	var r received
+
+	if id != "" {
+		r.id = []string{id}
+	}
+
+	if service != "" {
+		r.service = []string{service}
+	}
+
+	return r
+}
+
+func (r received) equal(o received) bool {
+	return slices.Equal(r.id, o.id) && slices.Equal(r.service, o.service)
+}
+
+func (r received) String() string {
+	return fmt.Sprintf("{id: %q, service: %q}", r.id, r.service)
+}
 
 // recorder is the handler of a server that records the correlation headers of each request and
 // answers with the status script gives for that attempt, 200 when script is nil.
@@ -30,7 +58,7 @@ type recorder struct {
 
 func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
-	r.seen = append(r.seen, received{req.Header.Get(execctx.IDHeader), req.Header.Get(execctx.ServiceNameHeader)})
+	r.seen = append(r.seen, received{req.Header.Values(execctx.IDHeader), req.Header.Values(execctx.ServiceNameHeader)})
 	attempt := len(r.seen)
 	r.mu.Unlock()
 
@@ -113,7 +141,7 @@ func TestExecutionContextFilterSendsTheIDAndTheServiceName(t *testing.T) {
 
 	req := sendGet(t, newClient(t), ctx, server.URL, nil)
 
-	if got := rec.received(); len(got) != 1 || got[0] != (received{id, "billing"}) {
+	if got := rec.received(); len(got) != 1 || !got[0].equal(sent(id, "billing")) {
 		t.Errorf("received = %v, want one request with ID %q and service billing", got, id)
 	}
 
@@ -140,11 +168,11 @@ func TestExecutionContextFilterSendsNothingWithoutANodeOrAName(t *testing.T) {
 		t.Fatalf("received %d requests, want 2", len(got))
 	}
 
-	if got[0] != (received{}) {
+	if !got[0].equal(sent("", "")) {
 		t.Errorf("without a node: %v, want no headers", got[0])
 	}
 
-	if got[1].id == "" || got[1].service != "" {
+	if len(got[1].id) != 1 || got[1].id[0] == "" || got[1].service != nil {
 		t.Errorf("without a name: %v, want an ID and no service name", got[1])
 	}
 }
@@ -158,7 +186,7 @@ func TestExecutionContextFilterReplacesCallerValues(t *testing.T) {
 
 	sendGet(t, newClient(t), ctx, server.URL, header)
 
-	if got := rec.received(); len(got) != 1 || got[0] != (received{id, "billing"}) {
+	if got := rec.received(); len(got) != 1 || !got[0].equal(sent(id, "billing")) {
 		t.Errorf("received = %v, want the node's values", got)
 	}
 
@@ -166,7 +194,7 @@ func TestExecutionContextFilterReplacesCallerValues(t *testing.T) {
 
 	sendGet(t, newClient(t), t.Context(), server2.URL, header)
 
-	if got := rec2.received(); len(got) != 1 || got[0] != (received{"", ""}) {
+	if got := rec2.received(); len(got) != 1 || !got[0].equal(sent("", "")) {
 		t.Errorf("received = %v, want neither header when the context holds no node", got)
 	}
 
@@ -176,8 +204,186 @@ func TestExecutionContextFilterReplacesCallerValues(t *testing.T) {
 
 	sendGet(t, newClient(t), node, server3.URL, header)
 
-	if got := rec3.received(); len(got) != 1 || got[0] != (received{execctx.ID(node), ""}) {
+	if got := rec3.received(); len(got) != 1 || !got[0].equal(sent(execctx.ID(node), "")) {
 		t.Errorf("received = %v, want the node's ID and no service name", got)
+	}
+}
+
+func TestExecutionContextFilterReplacesCallerValuesUnderEverySpelling(t *testing.T) {
+	t.Parallel()
+
+	headers := map[string]http.Header{
+		"lowercase keys":     {"x-correlation-id": {"mine"}, "x-service-name": {"mine"}},
+		"empty values":       {execctx.IDHeader: {""}, execctx.ServiceNameHeader: {""}},
+		"empty then a value": {execctx.IDHeader: {"", "x"}, execctx.ServiceNameHeader: {"", "x"}},
+		"lowercase and canonical": {
+			"x-correlation-id": {"mine"}, execctx.IDHeader: {"theirs"},
+			"x-service-name": {"mine"}, execctx.ServiceNameHeader: {"theirs"},
+		},
+	}
+
+	for name, header := range headers {
+		t.Run(name+"/with a node", func(t *testing.T) {
+			t.Parallel()
+
+			rec, server := newRecorder(t, nil)
+			ctx, id := namedNode(t, "billing")
+			before := header.Clone()
+
+			req := sendGet(t, newClient(t), ctx, server.URL, header)
+
+			if got := rec.received(); len(got) != 1 || !got[0].equal(sent(id, "billing")) {
+				t.Errorf("received = %v, want only the node's values", got)
+			}
+
+			if !maps.EqualFunc(req.Header, before, slices.Equal) {
+				t.Errorf("the request passed in was modified: %v, want %v", req.Header, before)
+			}
+		})
+
+		t.Run(name+"/without a node", func(t *testing.T) {
+			t.Parallel()
+
+			rec, server := newRecorder(t, nil)
+			before := header.Clone()
+
+			req := sendGet(t, newClient(t), t.Context(), server.URL, header)
+
+			if got := rec.received(); len(got) != 1 || !got[0].equal(sent("", "")) {
+				t.Errorf("received = %v, want neither header", got)
+			}
+
+			if !maps.EqualFunc(req.Header, before, slices.Equal) {
+				t.Errorf("the request passed in was modified: %v, want %v", req.Header, before)
+			}
+		})
+	}
+}
+
+func TestExecutionContextFilterSendsNoFieldForAnEmptyRequestHeader(t *testing.T) {
+	t.Parallel()
+
+	rec, server := newRecorder(t, nil)
+
+	err := newClient(t).Get(server.URL).
+		Header(execctx.IDHeader, "").
+		Header(execctx.ServiceNameHeader, "").
+		Do(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := rec.received(); len(got) != 1 || !got[0].equal(sent("", "")) {
+		t.Errorf("received = %v, want neither header without a node", got)
+	}
+}
+
+func TestExecutionContextFilterSendsTheHeadersOfARequestWithANilHeader(t *testing.T) {
+	t.Parallel()
+
+	rec, server := newRecorder(t, nil)
+	ctx, id := namedNode(t, "billing")
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Header = nil
+
+	resp, err := newClient(t).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if got := rec.received(); len(got) != 1 || !got[0].equal(sent(id, "billing")) {
+		t.Errorf("received = %v, want the node's values", got)
+	}
+
+	if req.Header != nil {
+		t.Errorf("the request passed in was modified: %v", req.Header)
+	}
+}
+
+// probe returns the Filters that record the request entering the execution-context Filter, in in,
+// and the one it passes on, in out.
+func probe(in, out **http.Request) []httpclient.Option {
+	record := func(name string, order int, into **http.Request) httpclient.Option {
+		return httpclient.WithFilter(httpclient.NewFilter(name, order,
+			func(next httpclient.Transport) httpclient.Transport {
+				return httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
+					*into = req
+
+					return next.RoundTrip(req)
+				})
+			}))
+	}
+
+	return []httpclient.Option{
+		record("probe-in", httpclient.OrderExecutionContext-1, in),
+		record("probe-out", httpclient.OrderExecutionContext+1, out),
+	}
+}
+
+func TestExecutionContextFilterClonesOnlyWhenItHasAHeaderToSetOrRemove(t *testing.T) {
+	t.Parallel()
+
+	named := func(t *testing.T) context.Context {
+		ctx, _ := namedNode(t, "billing")
+
+		return ctx
+	}
+
+	unnamed := func(t *testing.T) context.Context {
+		ctx, done := execctx.Isolated(t.Context())
+		t.Cleanup(done)
+
+		return ctx
+	}
+
+	none := func(t *testing.T) context.Context { return t.Context() }
+
+	cases := []struct {
+		name   string
+		ctx    func(t *testing.T) context.Context
+		header http.Header
+		clone  bool
+	}{
+		{"no node, no header", none, nil, false},
+		{"no node, another header", none, http.Header{"X-Other": {"1"}}, false},
+		{"no node, an empty ID", none, http.Header{execctx.IDHeader: {""}}, true},
+		{"no node, an empty service name", none, http.Header{execctx.ServiceNameHeader: {""}}, true},
+		{"no node, a lowercase ID key", none, http.Header{"x-correlation-id": {""}}, true},
+		{"no node, a lowercase service name key", none, http.Header{"x-service-name": {""}}, true},
+		{"a node without a name", unnamed, nil, true},
+		{"a named node", named, nil, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, server := newRecorder(t, nil)
+
+			var in, out *http.Request
+
+			before := tc.header.Clone()
+			sendGet(t, newClient(t, probe(&in, &out)...), tc.ctx(t), server.URL, tc.header)
+
+			if in == nil || out == nil {
+				t.Fatal("the probes saw no request")
+			}
+
+			if cloned := in != out; cloned != tc.clone {
+				t.Errorf("request passed on as a clone = %t, want %t", cloned, tc.clone)
+			}
+
+			if !maps.EqualFunc(in.Header, before, slices.Equal) {
+				t.Errorf("the request passed in was modified: %v, want %v", in.Header, before)
+			}
+		})
 	}
 }
 
@@ -217,7 +423,7 @@ func TestExecutionContextFilterSendsOneIDOnEveryAttempt(t *testing.T) {
 	}
 
 	for i, r := range got {
-		if r != (received{id, "billing"}) {
+		if !r.equal(sent(id, "billing")) {
 			t.Errorf("attempt %d = %v, want ID %q and service billing", i+1, r, id)
 		}
 	}
@@ -237,7 +443,7 @@ func TestExecutionContextFilterSurvivesWith(t *testing.T) {
 
 	sendGet(t, derived, ctx, server.URL, nil)
 
-	if got := rec.received(); len(got) != 1 || got[0] != (received{id, "billing"}) {
+	if got := rec.received(); len(got) != 1 || !got[0].equal(sent(id, "billing")) {
 		t.Errorf("received = %v, want the node's values", got)
 	}
 }
@@ -257,7 +463,7 @@ func TestExecutionContextHeadersFollowRedirects(t *testing.T) {
 
 	sendGet(t, newClient(t, httpclient.WithEngine(engine)), ctx, redirector.URL, nil)
 
-	if got := rec.received(); len(got) != 1 || got[0] != (received{id, "billing"}) {
+	if got := rec.received(); len(got) != 1 || !got[0].equal(sent(id, "billing")) {
 		t.Errorf("received = %v, want the node's values after a redirect to another authority", got)
 	}
 
@@ -266,7 +472,7 @@ func TestExecutionContextHeadersFollowRedirects(t *testing.T) {
 
 	sendGet(t, newClient(t), ctx, same.URL, nil)
 
-	if got := rec2.received(); len(got) != 1 || got[0] != (received{id, "billing"}) {
+	if got := rec2.received(); len(got) != 1 || !got[0].equal(sent(id, "billing")) {
 		t.Errorf("received = %v, want the node's values after a redirect", got)
 	}
 }
@@ -304,7 +510,7 @@ func TestExecutionContextFilterIsReplacedByTheSameName(t *testing.T) {
 
 	sendGet(t, newClient(t, httpclient.WithFilter(own)), ctx, server.URL, nil)
 
-	if got := rec.received(); len(got) != 1 || got[0] != (received{"own", ""}) {
+	if got := rec.received(); len(got) != 1 || !got[0].equal(sent("own", "")) {
 		t.Errorf("received = %v, want only the substitute's ID", got)
 	}
 }
