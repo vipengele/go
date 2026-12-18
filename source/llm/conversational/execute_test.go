@@ -183,6 +183,9 @@ func TestExecutePanicsLoseNoUse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if got.Role != RoleUser || len(got.Content) != n {
+			t.Fatalf("got role %v with %d results, want %v with %d", got.Role, len(got.Content), RoleUser, n)
+		}
 		for i, c := range got.Content {
 			r, text := resultText(t, c)
 			want, isError := strconv.Itoa(i), false

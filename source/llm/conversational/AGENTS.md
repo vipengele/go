@@ -31,7 +31,7 @@ go mod tidy
 - `Error.Error()` never prints the cause, except the text of `Validate`, which names positions and tool
   names and never content; keep it that way, since a cause may quote the prompt.
 - `Execute` runs the handlers on at most `maxConcurrentTools` (16) workers, which take the tool uses in
-  order; none is dropped for batch size, and one no worker has taken when the context is done never starts.
+  message order, though handlers may begin and run in any order and results follow message order; none is dropped for batch size, and one no worker has taken when the context is done never starts.
 - `Execute` returns on cancellation without waiting for handlers that ignore their context.
 - Settings carry no secret and an adapter never reads an API key from them. An error from `ParseSettings` or
   `Unused` can quote any text the grammar reads as a key, including a fragment of a value after a `;`.

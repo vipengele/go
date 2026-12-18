@@ -11,8 +11,9 @@ const maxConcurrentTools = 16
 
 // Execute runs the ToolUses of the assistant message concurrently and returns the user message that answers
 // them: one ToolResult per ToolUse, in the order of the tool uses. At most 16 workers run the handlers, so a
-// model asking for hundreds of tool calls never has more than 16 running together; the tool uses start in
-// order as workers free, and none is dropped for the size of the batch.
+// model asking for hundreds of tool calls never has more than 16 running together. Workers take the tool uses
+// in message order as they free, but handlers may begin and run in any order; the results follow message
+// order, and none is dropped for the size of the batch.
 //
 // A tool that fails reaches the model, not the caller: an unknown tool name, input that does not decode, a
 // handler error (the result holds the error's text) and a handler panic (the result says only that the tool
