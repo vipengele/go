@@ -74,6 +74,7 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 //   - the method is GET, HEAD, OPTIONS, TRACE, PUT or DELETE, or the request carries an
 //     Idempotency-Key header or the Idempotent attribute set to true;
 //   - the request has no body, or a GetBody that opens it again;
+//   - the request declares no trailers: its Trailer field is nil;
 //   - the error is not a *resilience.RefusalError other than a timeout, a *resilience.ConfigError
 //     or a *ConfigError;
 //   - the request's context has not ended;
@@ -161,7 +162,11 @@ func newRetryFilter(name string, policy retryPolicy, opts []RetryOption) Filter 
 				return nil, err
 			}
 
-			call := &retryCall{cfg: cfg, next: next, req: req, retryable: retryableRequest(req)}
+			// A body declaring trailers sets their values on req's Trailer map at its end, while
+			// net/http may still be sending it after the attempt returns, so the request is sent
+			// once: a further attempt would clone the map as the first one writes it.
+			trailers := declaresTrailers(req)
+			call := &retryCall{cfg: cfg, next: next, req: req, retryable: !trailers && retryableRequest(req), trailers: trailers}
 
 			return call.run(p)
 		})
@@ -185,6 +190,7 @@ type retryCall struct {
 	next      Transport
 	req       *http.Request
 	retryable bool
+	trailers  bool
 
 	mu       sync.Mutex
 	attempts int
@@ -253,6 +259,12 @@ func (c *retryCall) attempt(opCtx context.Context) error {
 		cancel(nil)
 
 		return err
+	}
+
+	if c.trailers {
+		// Clone copies Trailer, and the body sets the trailer values at its end on req's map, so
+		// the attempt shares that map for them to be sent.
+		areq.Trailer = c.req.Trailer
 	}
 
 	resp, err := c.next.RoundTrip(areq)

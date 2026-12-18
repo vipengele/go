@@ -467,6 +467,61 @@ func TestRetryFilterSendsABodyWithoutGetBodyOnce(t *testing.T) {
 	}
 }
 
+func TestRetryFilterSendsARequestDeclaringTrailersOnceWithTheTrailerTheBodySets(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu       sync.Mutex
+		calls    int
+		checksum string
+	)
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+
+		mu.Lock()
+		calls++
+		checksum = r.Trailer.Get("X-Checksum")
+		mu.Unlock()
+
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+
+	trailer := http.Header{"X-Checksum": nil}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, server.URL,
+		&trailerBody{data: strings.NewReader("payload"), trailer: trailer})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(&trailerBody{data: strings.NewReader("payload"), trailer: trailer}), nil
+	}
+	req.ContentLength = -1
+	req.Trailer = trailer
+
+	_, p := newRetryHarness(t, 3, 0)
+
+	resp, err := retryChain(t, p, NewEngine(RedirectPolicy{})).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if resp.StatusCode != http.StatusServiceUnavailable || calls != 1 {
+		t.Errorf("status %d after %d calls; want 503 after 1", resp.StatusCode, calls)
+	}
+
+	if checksum != "sum" {
+		t.Errorf("trailer X-Checksum received = %q, want %q", checksum, "sum")
+	}
+}
+
 func TestRetryFilterDoesNotRetryRefusalsAndConfigurationErrors(t *testing.T) {
 	t.Parallel()
 
