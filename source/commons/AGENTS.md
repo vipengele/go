@@ -35,8 +35,11 @@ and close it; `EntryRemote` starts a node under a Remote parent holding the ID a
 `done` closes a node, and a `Set` on it afterwards is dropped. A property is a typed `Key[T]`:
 `Set` writes on the node the context holds, `Get` walks up to the nearest ancestor, live. `Attrs`
 flattens a node into the group `execution_context` (`id`, `chain`, `entry_point`) and then one
-attribute per property, nearest value winning, sorted by name. Only the ID crosses a service
-boundary, in `IDHeader` and checked by `ValidID`. A key is returned by a function, not held in a
+attribute per property, nearest value winning, sorted by name. The ID and the service name cross
+a service boundary, in `IDHeader` (`X-Correlation-Id`) and `ServiceNameHeader` (`X-Service-Name`),
+checked by `ValidID` and `ValidServiceName`; nothing else does. `WithServiceName` names the root
+`Isolated` or `ExecuteIsolated` starts, every node below it reads that name through `ServiceName`,
+and the other constructors ignore the option. A key is returned by a function, not held in a
 package-level variable, because `gochecknoglobals` forbids a global in a consumer.
 
 ## Logging

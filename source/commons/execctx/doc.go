@@ -10,7 +10,10 @@
 //
 // A node fixes at creation its ID (32 lowercase hex digits from crypto/rand), its entry point (the
 // function, file and line of the code that started it), the time it started, read from a
-// clock.Clock, and its parent. Only the ID crosses a service boundary, in the header IDHeader.
+// clock.Clock, its service name and its parent. A root takes its service name from WithServiceName
+// and every node below it reads the same name through ServiceName. The ID and the service name
+// cross a service boundary, in the headers IDHeader (X-Correlation-Id) and ServiceNameHeader
+// (X-Service-Name); nothing else does.
 //
 //	func main() {
 //		err := execctx.ExecuteIsolated(context.Background(), run)
