@@ -107,14 +107,15 @@ func TestToolRun(t *testing.T) {
 		isError bool
 	}{
 		{"decodes", `{"city":"Lisbon","days":2}`, "Lisbon", false},
-		{"empty input", ``, "", false},
+		{"empty input", ``, `missing field "city", missing field "days"`, true},
+		{"missing field", `{"days":1}`, `invalid input: missing field "city"`, true},
 		{"wrong type names the field", `{"city":"Lisbon","days":"secret-value"}`, `field "days"`, true},
 		{"null", `null`, "expected an object", true},
 		{"array", `[1]`, "expected an object", true},
 		{"string", `"secret-value"`, "expected an object", true},
 		{"not JSON", `{"city":"secret-value`, "not a valid JSON document", true},
-		{"handler error", `{"city":"fail"}`, "no forecast", true},
-		{"other content", `{"city":"reasoning"}`, "other than text and images", true},
+		{"handler error", `{"city":"fail","days":1}`, "no forecast", true},
+		{"other content", `{"city":"reasoning","days":1}`, "other than text and images", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,6 +133,46 @@ func TestToolRun(t *testing.T) {
 			for _, c := range content {
 				if c.cached() {
 					t.Fatalf("content %+v keeps its cacheable mark", c)
+				}
+			}
+		})
+	}
+}
+
+type requiredIn struct {
+	Path string  `json:"path"`
+	Note *string `json:"note,omitempty"`
+	Ptr  string  `json:"ptr"`
+}
+
+func TestToolRequiredFields(t *testing.T) {
+	calls := 0
+	tool, err := NewTool("r", "", func(context.Context, requiredIn) (Result, error) {
+		calls++
+		return Result{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, input, want string
+		called            bool
+	}{
+		{"absent", `{}`, `invalid input: missing field "path", missing field "ptr"`, false},
+		{"optional absent", `{"path":"a","ptr":"b"}`, "", true},
+		{"null counts as present", `{"path":null,"ptr":null}`, "", true},
+		{"name is the schema's", `{"secret-value":1}`, `missing field "path"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls = 0
+			content, isError := tool.run(t.Context(), json.RawMessage(tc.input))
+			if (calls == 1) != tc.called || isError == tc.called {
+				t.Fatalf("calls = %d, isError = %v, content %+v", calls, isError, content)
+			}
+			if !tc.called {
+				text := content[0].(Text).Text
+				if !strings.Contains(text, tc.want) || strings.Contains(text, "secret-value") {
+					t.Fatalf("text = %q, want it to contain %q and not quote the input", text, tc.want)
 				}
 			}
 		})

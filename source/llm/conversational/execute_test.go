@@ -14,7 +14,7 @@ import (
 )
 
 type sleepIn struct {
-	N int `json:"n"`
+	N int `json:"n,omitempty"`
 }
 
 func toolSet(t *testing.T, tools ...Tool) ToolSet {

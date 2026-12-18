@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 
 	"go.vipengele.org/jsonschema"
@@ -42,8 +43,10 @@ type Tool struct {
 // In, with its top level "type": "object" as providers require; NewTool fails when it cannot be generated,
 // when In is not a JSON object, when fn is nil, or when name does not match ^[a-zA-Z0-9_-]{1,64}$.
 //
-// The input must be a JSON object, an empty input counting as {}; required fields and other schema
-// constraints are checked by the handler. The tool decodes the input into In before calling fn. Input that
+// The input must be a JSON object, an empty input counting as {}. The tool answers an input that lacks a
+// field the schema lists under its top-level "required" with an error result naming the missing fields; a
+// field present as null counts as present. Other schema constraints (types of nested fields, ranges,
+// patterns) are checked by the handler. The tool decodes the input into In before calling fn. Input that
 // is not an object or does not decode is answered with an error result naming the field at fault, never quoting the input. An error from
 // fn is answered with an error result holding the error's text, so that text is the handler's own output
 // to the model.
@@ -62,6 +65,12 @@ func NewTool[In any](name, description string, fn func(ctx context.Context, in I
 	if !ok {
 		return Tool{}, fmt.Errorf("conversational: tool %q: the input schema is not an object", name)
 	}
+	var top struct {
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal(schema, &top); err != nil {
+		return Tool{}, fmt.Errorf("conversational: tool %q: %w", name, err)
+	}
 	run := func(ctx context.Context, input json.RawMessage) ([]Content, bool) {
 		var in In
 		if len(input) == 0 {
@@ -72,6 +81,9 @@ func NewTool[In any](name, description string, fn func(ctx context.Context, in I
 		}
 		if err := json.Unmarshal(input, &in); err != nil {
 			return []Content{Text{Text: decodeError(err)}}, true
+		}
+		if msg := missingFields(top.Required, input); msg != "" {
+			return []Content{Text{Text: msg}}, true
 		}
 		res, err := fn(ctx, in)
 		if err != nil {
@@ -148,6 +160,25 @@ func decodeError(err error) string {
 		return fmt.Sprintf("invalid input: field %q: expected %s", typ.Field, typ.Type)
 	}
 	return "invalid input: not a valid JSON document"
+}
+
+// missingFields describes the names of required absent from the input object, in the order of required, or
+// returns "" when none is. The names come from the schema, never from the input.
+func missingFields(required []string, input json.RawMessage) string {
+	var present map[string]json.RawMessage
+	if len(required) == 0 || json.Unmarshal(input, &present) != nil {
+		return ""
+	}
+	var missing []string
+	for _, name := range required {
+		if _, ok := present[name]; !ok {
+			missing = append(missing, "missing field "+strconv.Quote(name))
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return "invalid input: " + strings.Join(missing, ", ")
 }
 
 // resultContent copies a handler's content without cacheable marks, or reports an error result when it
