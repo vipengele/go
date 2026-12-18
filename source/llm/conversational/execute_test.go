@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 )
 
 type sleepIn struct {
@@ -257,6 +258,57 @@ func TestExecuteCancelled(t *testing.T) {
 		}
 		// The handler that ignores its context answers after Execute returned. A goroutine still blocked once
 		// it has, on its answer or anything else, fails the bubble as a deadlock.
+		time.Sleep(time.Hour)
+		synctest.Wait()
+	})
+}
+
+// paddedInput returns an empty JSON object padded with whitespace to 4 KiB, a heap object of its own that a
+// weak pointer can track, and that pointer.
+func paddedInput() (json.RawMessage, weak.Pointer[byte]) {
+	in := make(json.RawMessage, 4<<10)
+	for i := range in {
+		in[i] = ' '
+	}
+	in[0], in[len(in)-1] = '{', '}'
+	return in, weak.Make(&in[0])
+}
+
+func TestExecuteReleasesOtherInputsOnCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := toolSet(t,
+			handler(t, "ok", func(context.Context, sleepIn) (Result, error) { return Result{}, nil }),
+			handler(t, "ignores", func(context.Context, sleepIn) (Result, error) {
+				time.Sleep(time.Hour)
+				return Result{}, nil
+			}),
+		)
+		// The first tracked use answers before the cancellation; the second is still queued behind the
+		// handlers that ignore their context, so it never starts.
+		var finishedRef, queuedRef weak.Pointer[byte]
+		build := func() Message {
+			var finished, queued json.RawMessage
+			finished, finishedRef = paddedInput()
+			queued, queuedRef = paddedInput()
+			msg := Message{Role: RoleAssistant, Content: []Content{ToolUse{ID: "finished", Name: "ok", Input: finished}}}
+			for i := range maxConcurrentTools {
+				msg.Content = append(msg.Content, callOf(strconv.Itoa(i), "ignores", `{}`))
+			}
+			msg.Content = append(msg.Content, ToolUse{ID: "queued", Name: "ok", Input: queued})
+			return msg
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := s.Execute(ctx, build()); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Execute() = %v, want context.DeadlineExceeded", err)
+		}
+		runtime.GC()
+		if finishedRef.Value() != nil {
+			t.Error("the input of a use that answered is reachable while other handlers run")
+		}
+		if queuedRef.Value() != nil {
+			t.Error("the input of a use that never started is reachable while other handlers run")
+		}
 		time.Sleep(time.Hour)
 		synctest.Wait()
 	})

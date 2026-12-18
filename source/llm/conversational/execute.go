@@ -3,7 +3,6 @@ package conversational
 import (
 	"context"
 	"fmt"
-	"sync/atomic"
 )
 
 // maxConcurrentTools is how many workers, and so handlers, one Execute runs at once.
@@ -49,20 +48,31 @@ func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error
 		return Message{}, err
 	}
 
+	type job struct {
+		index int
+		use   ToolUse
+	}
 	type answer struct {
 		index  int
 		result ToolResult
 	}
+	// The workers share only the queue, never the slice of uses: a receive clears the slot it reads, and
+	// Execute drains the rest when ctx is done, so a handler still running after Execute returned keeps its
+	// own input reachable and no other.
+	queue := make(chan job, len(uses))
+	for i, u := range uses {
+		queue <- job{index: i, use: u}
+	}
+	close(queue)
 	// The buffer holds every answer, so a worker finishing after Execute returned never blocks.
 	answers := make(chan answer, len(uses))
-	var next atomic.Int64
-	run := func(i int) {
-		res := ToolResult{ToolUseID: uses[i].ID, Content: []Content{Text{Text: "the tool panicked"}}, IsError: true}
+	run := func(j job) {
+		res := ToolResult{ToolUseID: j.use.ID, Content: []Content{Text{Text: "the tool panicked"}}, IsError: true}
 		defer func() {
 			_ = recover()
-			answers <- answer{index: i, result: res}
+			answers <- answer{index: j.index, result: res}
 		}()
-		res = s.call(ctx, uses[i])
+		res = s.call(ctx, j.use)
 	}
 	var work func()
 	work = func() {
@@ -73,15 +83,14 @@ func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error
 				go work()
 			}
 		}()
-		for {
-			i := int(next.Add(1) - 1)
+		for j := range queue {
 			// A use not taken once ctx is done never starts, and sends no answer, so Execute ends on ctx.Done.
-			if i >= len(uses) || ctx.Err() != nil {
-				finished = true
-				return
+			if ctx.Err() != nil {
+				break
 			}
-			run(i)
+			run(j)
 		}
+		finished = true
 	}
 	for range min(maxConcurrentTools, len(uses)) {
 		go work()
@@ -93,6 +102,8 @@ func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error
 		case a := <-answers:
 			results[a.index] = a.result
 		case <-ctx.Done():
+			for range queue {
+			}
 			return Message{}, ctx.Err()
 		}
 	}
