@@ -538,9 +538,10 @@ its context ends, shared by a standalone service and by the **Runner** of a daem
 The identifier of one HTTP request, taken from a well-formed inbound `X-Request-Id` or generated, and
 carried in the request's context as a **Context property**, on the response and in the log records of
 that request. It names one request; the ID of an **Execution context** names one node and is the one
-that crosses to another service (ADR-0056).
-_Avoid_: correlation id, trace id (a trace belongs to telemetry and may carry the Request ID, not the
-other way round)
+that crosses to another service, with the **Service name** (ADR-0056).
+_Avoid_: correlation id (the header `X-Correlation-Id` is the wire name of an **Execution context**'s
+ID, not of the Request ID), trace id (a trace belongs to telemetry and may carry the Request ID, not
+the other way round)
 
 **Rejection**:
 A refusal of an HTTP request by the server: a status, a stable code, a message safe to show, the
@@ -668,10 +669,17 @@ _Avoid_: global context, background context (`context.Background()`)
 
 **Remote parent**:
 The parent of the **Execution context** a service starts for a request another service sent: it holds
-only the ID of the sender's Execution context, which joins the two services' log records. No
+only the ID of the sender's Execution context (`X-Correlation-Id`), which joins the two services' log records. No
 **Context property** crosses with it, and its start and **Entry point** are unknown. It sits
 between the Execution context of the server's base context and the one started for the request.
 _Avoid_: upstream context, caller context
+
+**Service name**:
+The name of the service a process runs as, fixed on the **Root context** when the process starts and
+read from any node below it. `httpclient` sends it, with the ID of the node, in `X-Service-Name` to
+every service it calls, and `httpserver` keeps the name it receives as the **Context property**
+`upstream_service`. It is a label for finding records and carries no authority (ADR-0056).
+_Avoid_: service id, application name
 
 **Entry point**:
 Where an **Execution context** was started: the function, file and line of the code that started it.
