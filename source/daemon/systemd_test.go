@@ -231,6 +231,8 @@ func TestSystemdWatchdogPingsEveryHalfInterval(t *testing.T) {
 		t.Fatalf("%d timers pending, want the watchdog's", got)
 	}
 
+	clock.Advance(0)
+	sdReceive(t, conn, systemd.Watchdog)
 	clock.Advance(time.Second - time.Millisecond)
 	sdSilent(t, conn)
 	clock.Advance(time.Millisecond)
@@ -283,8 +285,8 @@ func TestSystemdWatchdogDoesNotPingWhileLivenessFails(t *testing.T) {
 		newScripted("a"))
 	sdReceive(t, conn, systemd.Ready)
 
-	for range 3 {
-		clock.Advance(time.Second)
+	for _, d := range []time.Duration{0, time.Second, time.Second} {
+		clock.Advance(d)
 		sdSilent(t, conn)
 	}
 	alive.Store(true)
@@ -318,6 +320,7 @@ func TestSystemdWatchdogChecksAndPingFailureCarryTheExecutionNode(t *testing.T) 
 	env := sdEnv{"NOTIFY_SOCKET": path, "WATCHDOG_USEC": "2000000"}
 	h := runScriptedWith(t, []Option{WithClock(clock), WithLogger(logger), WithHealth(registry), WithSystemd(env.lookup)},
 		newScripted("a"))
+	t.Cleanup(h.finish)
 	sdReceive(t, conn, systemd.Ready)
 	id := execctx.ID(h.startCtx[0])
 	if id == "" {
@@ -327,7 +330,7 @@ func TestSystemdWatchdogChecksAndPingFailureCarryTheExecutionNode(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	clock.Advance(time.Second)
+	clock.Advance(0)
 	select {
 	case got := <-checkID:
 		if got != id {
@@ -352,7 +355,6 @@ func TestSystemdWatchdogChecksAndPingFailureCarryTheExecutionNode(t *testing.T) 
 	if err := <-h.result; err != nil {
 		t.Errorf("Run = %v, want nil", err)
 	}
-	h.finish()
 }
 
 func TestSystemdWatchdogTickRunningAtDisarmNeitherPingsNorRearms(t *testing.T) {
@@ -369,7 +371,7 @@ func TestSystemdWatchdogTickRunningAtDisarmNeitherPingsNorRearms(t *testing.T) {
 	ticked := make(chan struct{})
 	go func() {
 		defer close(ticked)
-		clock.Advance(time.Second)
+		clock.Advance(0)
 	}()
 	<-checking
 	w.disarm()
@@ -384,6 +386,46 @@ func TestSystemdWatchdogTickRunningAtDisarmNeitherPingsNorRearms(t *testing.T) {
 	}
 }
 
+// watchdogDue returns how long from now each tick armed on clock falls due.
+func watchdogDue(clock *manualClock) []time.Duration {
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	var due []time.Duration
+	for _, timer := range clock.timers {
+		due = append(due, timer.when.Sub(clock.now))
+	}
+	return due
+}
+
+func TestSystemdWatchdogFirstCheckRunsAtArming(t *testing.T) {
+	clock := newManualClock()
+	start := clock.Now()
+	var w watchdog
+	var checks, pings []time.Duration
+	// A first check longer than half the period: its ping still falls well inside the interval,
+	// two periods, that systemd allows from READY=1.
+	w.arm(clock, time.Second, func() bool {
+		checks = append(checks, clock.Now().Sub(start))
+		clock.Advance(600 * time.Millisecond)
+		return true
+	}, func() { pings = append(pings, clock.Now().Sub(start)) })
+	t.Cleanup(w.disarm)
+
+	if want := []time.Duration{0}; !slices.Equal(watchdogDue(clock), want) {
+		t.Fatalf("first tick armed due in %v, want %v", watchdogDue(clock), want)
+	}
+	clock.Advance(0)
+	if want := []time.Duration{0}; !slices.Equal(checks, want) {
+		t.Errorf("checks started at %v, want %v", checks, want)
+	}
+	if want := []time.Duration{600 * time.Millisecond}; !slices.Equal(pings, want) {
+		t.Errorf("pinged at %v, want %v", pings, want)
+	}
+	if want := []time.Duration{400 * time.Millisecond}; !slices.Equal(watchdogDue(clock), want) {
+		t.Errorf("second tick armed due in %v, want %v", watchdogDue(clock), want)
+	}
+}
+
 func TestSystemdWatchdogTicksOnePeriodApartWhateverTheCheckTakes(t *testing.T) {
 	clock := newManualClock()
 	start := clock.Now()
@@ -394,23 +436,26 @@ func TestSystemdWatchdogTicksOnePeriodApartWhateverTheCheckTakes(t *testing.T) {
 		checks = append(checks, clock.Now().Sub(start))
 		clock.Advance(600 * time.Millisecond)
 		return true
-	}, func() { pings.Add(1) })
+	}, func() {
+		pings.Add(1)
+		clock.Advance(100 * time.Millisecond)
+	})
 	t.Cleanup(w.disarm)
 
-	clock.Advance(time.Second)
+	clock.Advance(0)
 	if got := pings.Load(); got != 1 {
-		t.Fatalf("%d pings after one period, want 1", got)
+		t.Fatalf("%d pings after the first tick, want 1", got)
 	}
-	// The first check took 600ms of the period, so the second tick is 400ms away.
-	clock.Advance(399 * time.Millisecond)
+	// The first check and its ping took 700ms of the period, so the second tick is 300ms away.
+	clock.Advance(299 * time.Millisecond)
 	if got := pings.Load(); got != 1 {
-		t.Fatalf("%d pings before the second period ends, want 1", got)
+		t.Fatalf("%d pings before the period ends, want 1", got)
 	}
 	clock.Advance(time.Millisecond)
 	if got := pings.Load(); got != 2 {
 		t.Errorf("%d pings one period after the first tick started, want 2", got)
 	}
-	if want := []time.Duration{time.Second, 2 * time.Second}; !slices.Equal(checks, want) {
+	if want := []time.Duration{0, time.Second}; !slices.Equal(checks, want) {
 		t.Errorf("checks started at %v, want %v", checks, want)
 	}
 }
@@ -422,21 +467,18 @@ func TestSystemdWatchdogCheckOutlivingThePeriodArmsTheNextTickAtOnce(t *testing.
 	w.arm(clock, time.Second, func() bool {
 		clock.Advance(1500 * time.Millisecond)
 		return true
-	}, func() { pings.Add(1) })
+	}, func() {
+		pings.Add(1)
+		clock.Advance(100 * time.Millisecond)
+	})
 	t.Cleanup(w.disarm)
 
-	clock.Advance(time.Second)
+	clock.Advance(0)
 	if got := pings.Load(); got != 1 {
-		t.Fatalf("%d pings after one period, want 1", got)
+		t.Fatalf("%d pings after the first tick, want 1", got)
 	}
-	clock.mu.Lock()
-	var due []time.Duration
-	for _, timer := range clock.timers {
-		due = append(due, timer.when.Sub(clock.now))
-	}
-	clock.mu.Unlock()
-	if want := []time.Duration{0}; !slices.Equal(due, want) {
-		t.Errorf("ticks armed due in %v, want %v", due, want)
+	if want := []time.Duration{0}; !slices.Equal(watchdogDue(clock), want) {
+		t.Errorf("ticks armed due in %v, want %v", watchdogDue(clock), want)
 	}
 }
 

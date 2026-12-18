@@ -103,7 +103,8 @@
 //
 // WithSystemd has Run report to systemd through its notification protocol: READY=1 once every
 // Start has returned, STOPPING=1 as the stop phase begins and, when the unit sets WatchdogSec=, a
-// WATCHDOG=1 ping at half the interval for as long as the run is live. The function it takes reads
+// WATCHDOG=1 ping at READY=1 and then at half the interval for as long as the run is live; the
+// Liveness checks behind each ping must finish within half the interval. The function it takes reads
 // the environment, so a test passes its own and no code reads os.Getenv. Outside systemd, and on
 // any operating system but Linux, nothing is sent. A notification that fails is logged and never
 // changes what Run returns. A Run that cannot take the WithInstanceLock lock, or whose

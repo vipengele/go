@@ -393,8 +393,10 @@ func (s *Supervisor) notifySystemd(ctx context.Context, state string) {
 }
 
 // armWatchdog arms the systemd watchdog when WithSystemd was given and systemd expects pings: a
-// tick every half of the interval it reports, on the Supervisor's clock. A watchdog setting that
-// cannot be parsed is logged and arms nothing.
+// tick at once and then every half of the interval it reports, on the Supervisor's clock. A
+// liveness snapshot must finish within half of the interval: a ping is late by as much as its
+// check takes beyond that, and one that outlasts the whole interval lets systemd restart the
+// process. A watchdog setting that cannot be parsed is logged and arms nothing.
 func (s *Supervisor) armWatchdog(ctx context.Context) {
 	if s.systemd == nil {
 		return
@@ -433,7 +435,7 @@ type watchdog struct {
 	stopped bool
 }
 
-// arm has clk call tick every period from now on: each tick asks live, outside the lock so
+// arm has clk call tick at once and then every period: each tick asks live, outside the lock so
 // that a slow check never holds up disarm, then pings when it reports true and arms the next
 // tick, both under the lock and only while the watchdog is not stopped. The next tick falls one
 // period after the start of this one, so the time live takes does not stretch the interval
@@ -467,7 +469,9 @@ func (w *watchdog) arm(clk clock.Clock, period time.Duration, live func() bool, 
 	if w.stopped {
 		return
 	}
-	w.stop = clk.AfterFunc(period, tick)
+	// The first tick runs at once, so the first ping is due no later than its check takes, not
+	// one period plus that.
+	w.stop = clk.AfterFunc(0, tick)
 }
 
 // disarm stops the watchdog for good. Once it returns no tick pings or arms another. It does
