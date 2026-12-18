@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 )
 
@@ -1015,6 +1016,22 @@ func TestRunStartContextCarriesTheRunValuesAndEndsWithTheStartPhase(t *testing.T
 		if err := ctx.Err(); !errors.Is(err, context.Canceled) {
 			t.Errorf("Start context %d once every Runner started = %v, want cancelled", i, err)
 		}
+	}
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+	h.finish()
+}
+
+func TestRunStartContextsHoldOneRootExecutionContext(t *testing.T) {
+	h := runScripted(t, newScripted("a"), newScripted("b"))
+	id := execctx.ID(h.startCtx[0])
+	if id == "" {
+		t.Fatal("Start context holds no execution context")
+	}
+	if got := execctx.ID(h.startCtx[1]); got != id {
+		t.Errorf("second Start context ID = %q, want %q", got, id)
 	}
 	h.cancelRun()
 	if err := <-h.result; err != nil {

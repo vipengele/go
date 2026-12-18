@@ -19,6 +19,7 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon/systemd"
 	"go.vipengele.org/httpserver/health"
@@ -284,8 +285,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	return s.run(ctx)
 }
 
-// run is the body of Run, served as the service under the Windows service control manager.
+// run is the body of Run, served as the service under the Windows service control manager. It
+// runs under a Root execution context, so every Runner's Start context holds the same root.
 func (s *Supervisor) run(ctx context.Context) error {
+	return execctx.ExecuteIsolated(ctx, s.runRooted)
+}
+
+// runRooted runs the Supervisor with ctx, which holds the root execution context.
+func (s *Supervisor) runRooted(ctx context.Context) error {
 	defer s.feed.setPhase(phaseStopped)
 
 	s.log = s.logger
