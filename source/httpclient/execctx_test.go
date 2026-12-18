@@ -3,8 +3,10 @@ package httpclient_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -294,5 +296,62 @@ func TestExecutionContextFilterIsReplacedByTheSameName(t *testing.T) {
 
 	if got := rec.received(); len(got) != 1 || got[0] != (received{"own", ""}) {
 		t.Errorf("received = %v, want only the substitute's ID", got)
+	}
+}
+
+// checksumBody is a request body whose reader sets the trailer X-Checksum on trailer as it reaches
+// EOF.
+type checksumBody struct {
+	data    io.Reader
+	trailer http.Header
+}
+
+func (b *checksumBody) Read(p []byte) (int, error) {
+	n, err := b.data.Read(p)
+	if errors.Is(err, io.EOF) {
+		b.trailer.Set("X-Checksum", "sum")
+	}
+
+	return n, err
+}
+
+func TestExecutionContextFilterKeepsTrailerValuesTheBodySetsAtEOF(t *testing.T) {
+	t.Parallel()
+
+	var got struct{ checksum, id, service string }
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		got.checksum = r.Trailer.Get("X-Checksum")
+		got.id = r.Header.Get(execctx.IDHeader)
+		got.service = r.Header.Get(execctx.ServiceNameHeader)
+	}))
+	t.Cleanup(server.Close)
+
+	ctx, id := namedNode(t, "billing")
+	trailer := http.Header{"X-Checksum": nil}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL,
+		&checksumBody{data: strings.NewReader("payload"), trailer: trailer})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.ContentLength = -1
+	req.Trailer = trailer
+
+	resp, err := newClient(t).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if got.checksum != "sum" {
+		t.Errorf("trailer X-Checksum received = %q, want %q", got.checksum, "sum")
+	}
+
+	if got.id != id || got.service != "billing" {
+		t.Errorf("headers received = %q, %q, want %q, %q", got.id, got.service, id, "billing")
 	}
 }

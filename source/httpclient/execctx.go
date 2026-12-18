@@ -26,6 +26,9 @@ func executionContextFilter() Filter {
 			}
 
 			out := req.Clone(ctx)
+			// Clone copies Trailer, and the body sets the trailer values at its end on req's map, so
+			// the clone shares that map for them to be sent.
+			out.Trailer = req.Trailer
 			if id != "" {
 				out.Header.Set(execctx.IDHeader, id)
 			}
