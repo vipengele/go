@@ -17,7 +17,9 @@ func requestIDKey() execctx.Key[string] { return execctx.NewKey[string]("request
 
 // UpstreamServiceKey returns the key of the property holding the name the calling service sent in
 // X-Service-Name, on the request's execution context node. The property is absent when the request
-// carried no such name, or one that is not valid.
+// carried no such name, or one that is not valid. The value is what the client sent: it is
+// unauthenticated and any client, external ones included, can set it. It is a label for logs and
+// must never decide access or identify the caller.
 func UpstreamServiceKey() execctx.Key[string] { return execctx.NewKey[string]("upstream_service") }
 
 // RequestID returns the ID of the request whose context is ctx, or "" when the request did not
@@ -38,7 +40,9 @@ func RequestID(ctx context.Context) string {
 // X-Correlation-Id that is a valid execctx ID, so the caller's node is the parent of the request's,
 // and with execctx.Entry otherwise. The upstream_service property holds the one X-Service-Name
 // value that is a valid service name, independently of the ID. A malformed, empty or repeated
-// correlation header is ignored, never rejected. The node is closed when the handler returns or
+// correlation header is ignored, never rejected. X-Correlation-Id and X-Service-Name are accepted
+// from any client without authentication, so a received ID only threads the request under the ID
+// the caller claims. The node is closed when the handler returns or
 // panics. Nothing in it can panic: reading crypto/rand never returns an error.
 func requestID() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
