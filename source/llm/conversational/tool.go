@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -66,10 +67,17 @@ func NewTool[In any](name, description string, fn func(ctx context.Context, in I
 		return Tool{}, fmt.Errorf("conversational: tool %q: the input schema is not an object", name)
 	}
 	var top struct {
-		Required []string `json:"required"`
+		Required   []string                   `json:"required"`
+		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	if err := json.Unmarshal(schema, &top); err != nil {
 		return Tool{}, fmt.Errorf("conversational: tool %q: %w", name, err)
+	}
+	names := slices.Sorted(maps.Keys(top.Properties))
+	for _, name := range top.Required {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
 	}
 	run := func(ctx context.Context, input json.RawMessage) ([]Content, bool) {
 		var in In
@@ -79,11 +87,11 @@ func NewTool[In any](name, description string, fn func(ctx context.Context, in I
 		if trimmed := bytes.TrimLeft(input, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' {
 			return []Content{Text{Text: "invalid input: expected an object"}}, true
 		}
+		if msg := checkFields(names, top.Required, input); msg != "" {
+			return []Content{Text{Text: msg}}, true
+		}
 		if err := json.Unmarshal(input, &in); err != nil {
 			return []Content{Text{Text: decodeError(err)}}, true
-		}
-		if msg := missingFields(top.Required, input); msg != "" {
-			return []Content{Text{Text: msg}}, true
 		}
 		res, err := fn(ctx, in)
 		if err != nil {
@@ -162,16 +170,43 @@ func decodeError(err error) string {
 	return "invalid input: not a valid JSON document"
 }
 
-// missingFields describes the names of required absent from the input object, in the order of required, or
-// returns "" when none is. The names come from the schema, never from the input.
-func missingFields(required []string, input json.RawMessage) string {
-	var present map[string]json.RawMessage
-	if len(required) == 0 || json.Unmarshal(input, &present) != nil {
+// checkFields scans the top-level keys of the input object against names, the schema's property and
+// required names, and returns the error text for the first problem or "" when there is none. A key that
+// matches a name only case-insensitively, or a name given twice, is an error, since encoding/json would
+// match the key to the field case-insensitively and let the last one win while the presence check reads
+// exact keys. Otherwise it names the required fields the input lacks, in the order of required. The names
+// come from the schema, never from the input. A syntax error returns "", leaving the typed decode to
+// report it. Values are skipped token by token, so nothing of the input is retained.
+func checkFields(names, required []string, input json.RawMessage) string {
+	if len(names) == 0 {
 		return ""
+	}
+	dec := json.NewDecoder(bytes.NewReader(input))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return ""
+	}
+	seen := make([]bool, len(names))
+	for dec.More() {
+		tok, err := dec.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok {
+			return ""
+		}
+		if i := slices.Index(names, key); i >= 0 {
+			if seen[i] {
+				return "invalid input: field " + strconv.Quote(key) + " is given twice"
+			}
+			seen[i] = true
+		} else if i := slices.IndexFunc(names, func(n string) bool { return strings.EqualFold(n, key) }); i >= 0 {
+			return "invalid input: field " + strconv.Quote(names[i]) + " is given under another spelling"
+		}
+		if !skipValue(dec) {
+			return ""
+		}
 	}
 	var missing []string
 	for _, name := range required {
-		if _, ok := present[name]; !ok {
+		if !seen[slices.Index(names, name)] {
 			missing = append(missing, "missing field "+strconv.Quote(name))
 		}
 	}
@@ -179,6 +214,29 @@ func missingFields(required []string, input json.RawMessage) string {
 		return ""
 	}
 	return "invalid input: " + strings.Join(missing, ", ")
+}
+
+// skipValue consumes one JSON value from dec, tracking the nesting of objects and arrays, and reports
+// whether it read a whole value.
+func skipValue(dec *json.Decoder) bool {
+	depth := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{', '[':
+				depth++
+			default:
+				depth--
+			}
+		}
+		if depth == 0 {
+			return true
+		}
+	}
 }
 
 // resultContent copies a handler's content without cacheable marks, or reports an error result when it

@@ -179,6 +179,46 @@ func TestToolRequiredFields(t *testing.T) {
 	}
 }
 
+func TestToolInputFields(t *testing.T) {
+	type in struct {
+		City string `json:"city"`
+		Days int    `json:"days"`
+	}
+	calls := 0
+	tool, err := NewTool("f", "", func(context.Context, in) (Result, error) {
+		calls++
+		return Result{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, input, want string
+		called            bool
+	}{
+		{"missing reported before type error", `{"days":"tomorrow"}`, `invalid input: missing field "city"`, false},
+		{"other spelling", `{"city":"Lisbon","CiTy":"Porto"}`, `invalid input: field "city" is given under another spelling`, false},
+		{"given twice", `{"city":"a","city":"b"}`, `invalid input: field "city" is given twice`, false},
+		{"nested values skipped", `{"extra":{"a":[1,{"b":"}"}]},"city":"x","days":1}`, "", true},
+		{"malformed", `{"city":"x",`, "invalid input: not a valid JSON document", false},
+		{"type error", `{"city":"x","days":"no"}`, `invalid input: field "days": expected int`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls = 0
+			content, isError := tool.run(t.Context(), json.RawMessage(tc.input))
+			if (calls == 1) != tc.called || isError == tc.called {
+				t.Fatalf("calls = %d, isError = %v, content %+v", calls, isError, content)
+			}
+			if !tc.called {
+				text := content[0].(Text).Text
+				if text != tc.want || strings.Contains(text, "CiTy") || strings.Contains(text, "Porto") || strings.Contains(text, "tomorrow") {
+					t.Fatalf("text = %q, want %q", text, tc.want)
+				}
+			}
+		})
+	}
+}
+
 type errString string
 
 func (e errString) Error() string { return string(e) }
