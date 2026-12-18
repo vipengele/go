@@ -314,6 +314,68 @@ func TestExecuteReleasesOtherInputsOnCancellation(t *testing.T) {
 	})
 }
 
+func TestExecuteCancelledAtTheLastAnswer(t *testing.T) {
+	for range 200 {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			// Every handler starts before any answers. The first answers without cancelling, so the collector
+			// returns to its select while the others cancel and answer: it then meets the cancellation and
+			// the last answers ready together.
+			s := toolSet(t, handler(t, "cancels", func(ctx context.Context, in sleepIn) (Result, error) {
+				time.Sleep(time.Millisecond)
+				if in.N == 0 {
+					return Result{}, nil
+				}
+				cancel()
+				return Result{}, ctx.Err()
+			}))
+			msg := Message{Role: RoleAssistant}
+			for i := range 4 {
+				msg.Content = append(msg.Content, callOf(strconv.Itoa(i), "cancels", `{"n":`+strconv.Itoa(i)+`}`))
+			}
+			got, err := s.Execute(ctx, msg)
+			if !errors.Is(err, context.Canceled) || got.Content != nil {
+				t.Fatalf("Execute() = %+v, %v; want no message and the context's error", got, err)
+			}
+			synctest.Wait()
+		})
+	}
+}
+
+func TestExecuteReleasesLateResults(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var lateRef weak.Pointer[byte]
+		s := toolSet(t,
+			handler(t, "late", func(context.Context, sleepIn) (Result, error) {
+				time.Sleep(time.Hour)
+				data := make([]byte, 4<<10)
+				lateRef = weak.Make(&data[0])
+				return Result{Content: []Content{Image{MediaType: "image/png", Data: data}}}, nil
+			}),
+			handler(t, "later", func(context.Context, sleepIn) (Result, error) {
+				time.Sleep(3 * time.Hour)
+				return Result{}, nil
+			}),
+		)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		msg := Message{Role: RoleAssistant, Content: []Content{callOf("1", "late", `{}`), callOf("2", "later", `{}`)}}
+		if _, err := s.Execute(ctx, msg); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Execute() = %v, want context.DeadlineExceeded", err)
+		}
+		// The late result exists once its handler has returned, while the other handler still runs.
+		time.Sleep(2 * time.Hour)
+		synctest.Wait()
+		runtime.GC()
+		if lateRef.Value() != nil {
+			t.Error("a result produced after Execute returned is reachable while other handlers run")
+		}
+		time.Sleep(2 * time.Hour)
+		synctest.Wait()
+	})
+}
+
 func TestExecuteDoneContext(t *testing.T) {
 	ran := false
 	s := toolSet(t, handler(t, "ok", func(context.Context, sleepIn) (Result, error) {

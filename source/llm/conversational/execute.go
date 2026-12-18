@@ -64,13 +64,18 @@ func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error
 		queue <- job{index: i, use: u}
 	}
 	close(queue)
-	// The buffer holds every answer, so a worker finishing after Execute returned never blocks.
-	answers := make(chan answer, len(uses))
+	// The channel holds no answer: Execute receives each one while ctx is live, and a worker finishing once
+	// ctx is done drops its result, so it neither blocks nor leaves the result reachable from a worker still
+	// running.
+	answers := make(chan answer)
 	run := func(j job) {
 		res := ToolResult{ToolUseID: j.use.ID, Content: []Content{Text{Text: "the tool panicked"}}, IsError: true}
 		defer func() {
 			_ = recover()
-			answers <- answer{index: j.index, result: res}
+			select {
+			case answers <- answer{index: j.index, result: res}:
+			case <-ctx.Done():
+			}
 		}()
 		res = s.call(ctx, j.use)
 	}
@@ -96,16 +101,21 @@ func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error
 		go work()
 	}
 
+	// An answer and the cancellation can be ready together, and select picks either; the check after each
+	// receive keeps an answer that wins that race from completing the message once ctx is done.
 	results := make([]Content, len(uses))
 	for range uses {
 		select {
 		case a := <-answers:
 			results[a.index] = a.result
-		case <-ctx.Done():
-			for range queue {
+			if ctx.Err() == nil {
+				continue
 			}
-			return Message{}, ctx.Err()
+		case <-ctx.Done():
 		}
+		for range queue {
+		}
+		return Message{}, ctx.Err()
 	}
 	return Message{Role: RoleUser, Content: results}, nil
 }
