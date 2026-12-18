@@ -164,8 +164,10 @@ func newRetryFilter(name string, policy retryPolicy, opts []RetryOption) Filter 
 
 			// A body declaring trailers sets their values on req's Trailer map at its end, while
 			// net/http may still be sending it after the attempt returns, so the request is sent
-			// once: a further attempt would clone the map as the first one writes it.
-			trailers := declaresTrailers(req)
+			// once: a further attempt would clone the map as the first one writes it. The decision
+			// reads req's own field: the context marker declaresTrailers prefers is written by the
+			// Engine below this Filter, so one inherited from an outer request would misclassify req.
+			trailers := req.Trailer != nil
 			call := &retryCall{cfg: cfg, next: next, req: req, retryable: !trailers && retryableRequest(req), trailers: trailers}
 
 			return call.run(p)
@@ -196,6 +198,8 @@ type retryCall struct {
 	attempts int
 	held     *http.Response
 	done     bool
+	// firstErr is the error the first attempt of a request declaring trailers returned.
+	firstErr error
 }
 
 // run sends the request through p and returns the outcome.
@@ -235,12 +239,31 @@ func (c *retryCall) run(p resilience.Policy) (*http.Response, error) {
 // composed with a timeout bounds the send, and the response body outlives the policy's Do, which
 // ends opCtx as it returns. The derived context is released when the response body is closed, or
 // at once on an error or a response without a body.
-func (c *retryCall) attempt(opCtx context.Context) error {
+//
+// A request declaring trailers is sent once whatever the policy decides: a retry policy composed
+// inside p runs its own predicate rather than the call's, so every attempt after the first
+// returns the first one's error without sending, and the first response stays held.
+func (c *retryCall) attempt(opCtx context.Context) (err error) {
 	c.mu.Lock()
 	if c.done {
 		c.mu.Unlock()
 
 		return context.Canceled
+	}
+
+	if c.trailers {
+		if c.attempts > 0 {
+			first := c.firstErr
+			c.mu.Unlock()
+
+			return first
+		}
+
+		defer func() {
+			c.mu.Lock()
+			c.firstErr = err
+			c.mu.Unlock()
+		}()
 	}
 
 	c.attempts++
@@ -263,8 +286,10 @@ func (c *retryCall) attempt(opCtx context.Context) error {
 
 	if c.trailers {
 		// Clone copies Trailer, and the body sets the trailer values at its end on req's map, so
-		// the attempt shares that map for them to be sent.
+		// the attempt shares that map for them to be sent. Without GetBody nothing beneath the
+		// Filter, such as net/http resending on a new HTTP/2 connection, opens the body again.
 		areq.Trailer = c.req.Trailer
+		areq.GetBody = nil
 	}
 
 	resp, err := c.next.RoundTrip(areq)
@@ -378,24 +403,42 @@ func retryableRequest(req *http.Request) bool {
 		return true
 	}
 
-	return req.Header.Get("Idempotency-Key") != "" || idempotent(AttributesFrom(req.Context()))
+	return hasIdempotencyKey(req.Header) || idempotent(AttributesFrom(req.Context()))
+}
+
+// hasIdempotencyKey reports whether h carries a non-empty Idempotency-Key under any key that
+// canonicalizes to it: a caller assigning to the map directly may use a key in another case.
+func hasIdempotencyKey(h http.Header) bool {
+	for key, values := range h {
+		if len(values) > 0 && values[0] != "" && http.CanonicalHeaderKey(key) == "Idempotency-Key" {
+			return true
+		}
+	}
+
+	return false
 }
 
 // retryAfter returns the wait the Retry-After header of h asks for, measured from now, and false
 // when h has none or it is neither a number of seconds nor an HTTP date. A date in the past is no
-// wait; a number of seconds too large for a time.Duration is the longest one.
+// wait; a number of seconds too large for a time.Duration, or for a uint64, is the longest one.
 func retryAfter(h http.Header, now time.Time) (time.Duration, bool) {
 	v := strings.TrimSpace(h.Get("Retry-After"))
 	if v == "" {
 		return 0, false
 	}
 
-	if secs, err := strconv.ParseUint(v, 10, 64); err == nil {
+	secs, err := strconv.ParseUint(v, 10, 64)
+	if err == nil {
 		if secs > uint64(math.MaxInt64/int64(time.Second)) {
 			return math.MaxInt64, true
 		}
 
 		return time.Duration(secs) * time.Second, true
+	}
+
+	// ParseUint reports ErrRange only for a run of digits, too many seconds for a uint64.
+	if errors.Is(err, strconv.ErrRange) {
+		return math.MaxInt64, true
 	}
 
 	at, err := http.ParseTime(v)
