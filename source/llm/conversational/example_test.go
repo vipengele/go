@@ -64,7 +64,7 @@ func Example() {
 		}
 		for _, c := range results.Content {
 			if r, ok := c.(conversational.ToolResult); ok && r.IsError {
-				log.Fatalf("tool %s failed: %v", r.ToolUseID, r.Content)
+				log.Fatal("a tool answered with an error")
 			}
 		}
 		req.Messages = append(markCached(req.Messages), resp.Message, results)
