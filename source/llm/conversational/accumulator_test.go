@@ -227,3 +227,30 @@ func TestAccumulatorToolInputRejectsNonJSONWhitespace(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestAccumulatorChargesEveryPartOfABlock(t *testing.T) {
+	for name, tc := range map[string]struct {
+		start Content
+		delta Delta
+	}{
+		"tool use id and name":   {start: ToolUse{ID: "xxxxx", Name: "yyyyy"}},
+		"reasoning text, opaque": {start: Reasoning{Text: "xxxxx", Opaque: []byte("yyyyy")}},
+		"tool input delta":       {start: ToolUse{ID: "t"}, delta: ToolInputDelta{"xxxxx"}},
+		"reasoning text delta":   {start: Reasoning{}, delta: ReasoningDelta{"xxxxx"}},
+		"opaque delta":           {start: Reasoning{}, delta: OpaqueDelta{[]byte("xxxxx")}},
+	} {
+		a := Accumulator{limit: blockOverhead + 4}
+		_ = a.Add(MessageStart{Role: RoleAssistant})
+		err := a.Add(BlockStart{0, tc.start})
+		if tc.delta != nil {
+			if err != nil {
+				t.Errorf("%s: block start err = %v", name, err)
+				continue
+			}
+			err = a.Add(BlockDelta{0, tc.delta})
+		}
+		if err == nil || !strings.Contains(err.Error(), "size limit at block 0") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
