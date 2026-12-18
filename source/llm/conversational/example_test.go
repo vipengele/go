@@ -62,6 +62,11 @@ func Example() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		for _, c := range results.Content {
+			if r, ok := c.(conversational.ToolResult); ok && r.IsError {
+				log.Fatalf("tool %s failed: %v", r.ToolUseID, r.Content)
+			}
+		}
 		req.Messages = append(markCached(req.Messages), resp.Message, results)
 		if err := req.Validate(); err != nil {
 			log.Fatal(err)
