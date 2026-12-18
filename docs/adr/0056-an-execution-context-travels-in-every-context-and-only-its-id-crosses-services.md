@@ -57,15 +57,22 @@ Request ID, `httpclient` sends nothing, and no log handler reads a `context.Cont
   never holds a secret or personal data; the Redacting logger redacts what it finds by its rules,
   and it is the backstop, not the licence. A logger that was given a group nests these attributes in
   it, as `slog` does for every attribute added to a record.
-- **Only the ID crosses.** `httpclient` sends the ID of the node the request's context holds in the
-  header `Execution-Context-Id`, on every request it sends unless the client was built with
-  `WithoutExecutionContext()`, and never across a redirect to another authority. `httpserver` starts
-  the node of each request under a **Remote parent** that holds the received ID, when the value is
-  well-formed by the rules of the Request ID, and ignores it otherwise, never rejecting the request.
-  The Remote parent is a child of the node in the server's base context, usually the process root,
-  and the request's node is its child, so the chain of a request is root, Remote parent, request. No
-  property crosses: a value that must reach another service is a parameter of the call, where its
-  contract and its trust are explicit.
+- **Only the ID and the service name cross.** `httpclient` sends, on every request it sends and to
+  every authority, the ID of the node the request's context holds in the header `X-Correlation-Id`
+  and the name of the service in `X-Service-Name`, and keeps them across a redirect: the point is that
+  a third party, an external service included, logs them and lets us find its records of our work by
+  that ID. A header the caller set is replaced, and a request whose context holds no node or no name
+  carries no such header. The **Service name** is fixed at the root, by the `WithServiceName` option
+  of the node that starts the process (`cli/core` passes the root command's name and the `daemon` its
+  service name), read with `ServiceName(ctx)` from the nearest node that holds one, and valid when
+  `ValidServiceName` accepts it: 1 to 64 characters, each an ASCII letter or digit, '.', '_' or '-'.
+  `httpserver` starts the node of each request under a **Remote parent** that holds the received ID,
+  when the value is well-formed by the rules of the Request ID, and ignores it otherwise, never
+  rejecting the request. A valid `X-Service-Name` is stored as the property `upstream_service` of
+  the request's node; an invalid or repeated one is ignored. The Remote parent is a child of the node
+  in the server's base context, usually the process root, and the request's node is its child, so the
+  chain of a request is root, Remote parent, request. No other property crosses: a value that must
+  reach another service is a parameter of the call, where its contract and its trust are explicit.
 - **The Request ID is a property.** `httpserver` keeps the header contract of ADR-0049 (`X-Request-Id`
   in, validated or generated, and out) and stores the ID as a property of the request's node, so
   the log handler writes it with the rest and `httpserver.RequestID(ctx)` reads it from there. The
@@ -100,6 +107,13 @@ Request ID, `httpclient` sends nothing, and no log handler reads a `context.Cont
   a size bound and a trust decision per value, with the forged-value case: a caller of an exposed
   service would set another tenant's identity. The gain over a parameter of the call is small, and
   the cost lands on every server.
+- **Keeping the ID from external services** (dropping the header across a redirect to another
+  authority, and an opt-out on the client). Rejected. An external service that logs the ID is the
+  help we want: its records are found by the ID, and the label reveals nothing a request does not
+  already tell it.
+- **One header, `X-Correlation-Id: <service>:<id>`.** Rejected. The join key becomes a parsed
+  string, ':' is outside the ID's characters and a service name containing it is ambiguous, and a
+  party searching its logs by the ID matches a substring.
 - **Reusing `X-Request-Id` for the node ID.** Rejected. The server's node would share its caller's
   ID, and an ID would no longer name one node.
 - **A process-wide registry of properties.** Rejected for the reasons ADR-0052 rejects globals:
@@ -127,8 +141,9 @@ Request ID, `httpclient` sends nothing, and no log handler reads a `context.Cont
   one written before its first middleware, carries the node of its own `ctx` and nothing more.
 - A record written through a plain `*slog.Logger` instead of the Redacting logger carries the chain
   only when its handler is the one of `commons/logging`.
-- With an `httpclient` Engine that follows redirects by its own policy, the header follows them, since
-  the client's Filters never see a redirect; the default Engine removes it across authorities.
+- The headers go to every service the client calls, an external one included, and across every
+  redirect. A name and a node ID are labels and carry no secret, so a third party that logs them
+  learns which service called and which node, and nothing else.
 - A consumer that needs a value in a called service passes it in the call. The Wekea Host's
   cross-process contract (wekea-ke/wekea#18) can rely on the node ID joining the records of caller
   and callee, and on nothing else of the context arriving.
