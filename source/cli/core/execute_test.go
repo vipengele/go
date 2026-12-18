@@ -791,6 +791,11 @@ func TestExecuteArgsRunsUnderARootExecutionContext(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			key := execctx.NewKey[string]("sentinel")
+			var seen struct {
+				v  string
+				ok bool
+			}
 			execute := func(ctx context.Context) (pre, run, post string) {
 				c := cli.ExecuteConfig{
 					PreRun: []func(context.Context, *spec.Invocation, spec.CommandInfo) (context.Context, error){
@@ -808,6 +813,7 @@ func TestExecuteArgsRunsUnderARootExecutionContext(t *testing.T) {
 				}
 				root := returning(func(ctx context.Context) error {
 					run = execctx.ID(ctx)
+					seen.v, seen.ok = key.Get(ctx)
 					return nil
 				})
 				env := &spec.Env{Interrupts: tt.interrupts}
@@ -819,6 +825,7 @@ func TestExecuteArgsRunsUnderARootExecutionContext(t *testing.T) {
 
 			outer, done := execctx.Entry(context.Background())
 			defer done()
+			key.Set(outer, "outer")
 			pre, run, post := execute(outer)
 			if run == "" || pre != run || post != run {
 				t.Errorf("IDs pre %q, run %q, post %q, want one non-empty ID", pre, run, post)
@@ -826,8 +833,11 @@ func TestExecuteArgsRunsUnderARootExecutionContext(t *testing.T) {
 			if run == execctx.ID(outer) {
 				t.Errorf("run ID %q is the given context's, want a new root", run)
 			}
-			if _, again, _ := execute(context.Background()); again == run {
-				t.Errorf("two executions read the same ID %q", run)
+			if v, ok := seen.v, seen.ok; ok {
+				t.Errorf("run context inherits the given context's node value %q, want a new root", v)
+			}
+			if _, again, _ := execute(context.Background()); again == "" || again == run {
+				t.Errorf("second execution ID %q, want non-empty and not %q", again, run)
 			}
 		})
 	}
