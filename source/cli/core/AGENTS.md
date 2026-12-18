@@ -103,6 +103,12 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   but the abandoning one. `ExecuteArgs` registers no OS signal handler; `Execute` and
   `App.Execute` register SIGINT and SIGTERM once, in `executeProcess`, forward them as `Interrupts`
   values and unregister on return. A test injects its own `chan struct{}`.
+  Every execution runs `cobra.Run` under `execctx.ExecuteIsolated` (`go.vipengele.org/commons/execctx`)
+  inside `runThenEnd`, on whichever goroutine runs it: the hooks and the run function read one root
+  ID with `execctx.ID(ctx)`, a new root even when the given context holds a node, while the run's
+  cancellable context still carries interrupts. `report` reads that cancellable context for rule
+  130. The node closes when `cobra.Run` returns or panics, before `ended`; an abandoned run closes
+  it when it ends.
 - `internal/errrender` — `Render(w, tool, err, renderers)` prints the tree. The summary line is
   `<tool>: <outermost layer's own text>` (no prefix for an empty tool); each inner `%w` layer is a
   `→` row and each error of an `errors.Join` a `•` row, indented two spaces per depth; always UTF-8,
