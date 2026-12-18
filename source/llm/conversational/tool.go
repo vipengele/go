@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"go.vipengele.org/jsonschema"
 )
@@ -44,11 +45,13 @@ type Tool struct {
 // In, with its top level "type": "object" as providers require; NewTool fails when it cannot be generated,
 // when In is not a JSON object, when fn is nil, or when name does not match ^[a-zA-Z0-9_-]{1,64}$.
 //
-// The input must be a JSON object, an empty input counting as {}. The tool answers an input that lacks a
-// field the schema lists under its top-level "required" with an error result naming the missing fields; a
-// field present as null counts as present. Other schema constraints (types of nested fields, ranges,
-// patterns) are checked by the handler. The tool decodes the input into In before calling fn. Input that
-// is not an object or does not decode is answered with an error result naming the field at fault, never quoting the input. An error from
+// The input must be a JSON object, an empty input counting as {}. The tool answers an input that is not a
+// valid JSON document, that gives a top-level field of the schema under a spelling differing only in case,
+// or that lacks a field the schema lists under its top-level "required" with an error result; a field
+// present as null counts as present, and of a key given twice the last value counts. Other schema
+// constraints (types of nested fields, ranges, patterns) are checked by the handler. The tool decodes the
+// input into In before calling fn. Input that is not an object or does not decode is answered with an
+// error result naming the field at fault, never quoting the input. An error from
 // fn is answered with an error result holding the error's text, so that text is the handler's own output
 // to the model.
 func NewTool[In any](name, description string, fn func(ctx context.Context, in In) (Result, error)) (Tool, error) {
@@ -73,10 +76,19 @@ func NewTool[In any](name, description string, fn func(ctx context.Context, in I
 	if err := json.Unmarshal(schema, &top); err != nil {
 		return Tool{}, fmt.Errorf("conversational: tool %q: %w", name, err)
 	}
-	names := slices.Sorted(maps.Keys(top.Properties))
+	names := slices.Collect(maps.Keys(top.Properties))
 	for _, name := range top.Required {
 		if !slices.Contains(names, name) {
 			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	exact := make(map[string]bool, len(names))
+	folded := make(map[string]string, len(names))
+	for _, name := range names {
+		exact[name] = true
+		if _, ok := folded[foldKey(name)]; !ok {
+			folded[foldKey(name)] = name
 		}
 	}
 	run := func(ctx context.Context, input json.RawMessage) ([]Content, bool) {
@@ -87,7 +99,11 @@ func NewTool[In any](name, description string, fn func(ctx context.Context, in I
 		if trimmed := bytes.TrimLeft(input, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' {
 			return []Content{Text{Text: "invalid input: expected an object"}}, true
 		}
-		if msg := checkFields(names, top.Required, input); msg != "" {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(input, &fields); err != nil {
+			return []Content{Text{Text: decodeError(err)}}, true
+		}
+		if msg := checkFields(exact, folded, top.Required, fields); msg != "" {
 			return []Content{Text{Text: msg}}, true
 		}
 		if err := json.Unmarshal(input, &in); err != nil {
@@ -170,43 +186,29 @@ func decodeError(err error) string {
 	return "invalid input: not a valid JSON document"
 }
 
-// checkFields scans the top-level keys of the input object against names, the schema's property and
-// required names, and returns the error text for the first problem or "" when there is none. A key that
-// matches a name only case-insensitively, or a name given twice, is an error, since encoding/json would
-// match the key to the field case-insensitively and let the last one win while the presence check reads
-// exact keys. Otherwise it names the required fields the input lacks, in the order of required. The names
-// come from the schema, never from the input. A syntax error returns "", leaving the typed decode to
-// report it. Values are skipped token by token, so nothing of the input is retained.
-func checkFields(names, required []string, input json.RawMessage) string {
-	if len(names) == 0 {
-		return ""
+// checkFields checks the top-level keys of the input object against exact, the schema's property and
+// required names, and folded, the same names by their foldKey, and returns the error text for the first
+// problem or "" when there is none. A key that matches a name only case-insensitively is an error, since
+// encoding/json would match the key to the field case-insensitively while the presence check reads exact
+// keys; among several such keys the lowest schema name is reported. Otherwise it names the required fields
+// the input lacks, in the order of required. A key given twice is not an error: the presence check and the
+// typed decode both see its last value. The names come from the schema, never from the input.
+func checkFields(exact map[string]bool, folded map[string]string, required []string, fields map[string]json.RawMessage) string {
+	spelling := ""
+	for key := range fields {
+		if exact[key] {
+			continue
+		}
+		if name, ok := folded[foldKey(key)]; ok && (spelling == "" || name < spelling) {
+			spelling = name
+		}
 	}
-	dec := json.NewDecoder(bytes.NewReader(input))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return ""
-	}
-	seen := make([]bool, len(names))
-	for dec.More() {
-		tok, err := dec.Token()
-		key, ok := tok.(string)
-		if err != nil || !ok {
-			return ""
-		}
-		if i := slices.Index(names, key); i >= 0 {
-			if seen[i] {
-				return "invalid input: field " + strconv.Quote(key) + " is given twice"
-			}
-			seen[i] = true
-		} else if i := slices.IndexFunc(names, func(n string) bool { return strings.EqualFold(n, key) }); i >= 0 {
-			return "invalid input: field " + strconv.Quote(names[i]) + " is given under another spelling"
-		}
-		if !skipValue(dec) {
-			return ""
-		}
+	if spelling != "" {
+		return "invalid input: field " + strconv.Quote(spelling) + " is given under another spelling"
 	}
 	var missing []string
 	for _, name := range required {
-		if !seen[slices.Index(names, name)] {
+		if _, ok := fields[name]; !ok {
 			missing = append(missing, "missing field "+strconv.Quote(name))
 		}
 	}
@@ -216,27 +218,19 @@ func checkFields(names, required []string, input json.RawMessage) string {
 	return "invalid input: " + strings.Join(missing, ", ")
 }
 
-// skipValue consumes one JSON value from dec, tracking the nesting of objects and arrays, and reports
-// whether it read a whole value.
-func skipValue(dec *json.Decoder) bool {
-	depth := 0
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			return false
+// foldKey maps each rune of s to the smallest rune of its unicode.SimpleFold orbit, so two strings have the
+// same key exactly when strings.EqualFold reports them equal.
+func foldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		low := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			low = min(low, f)
 		}
-		if d, ok := tok.(json.Delim); ok {
-			switch d {
-			case '{', '[':
-				depth++
-			default:
-				depth--
-			}
-		}
-		if depth == 0 {
-			return true
-		}
+		b.WriteRune(low)
 	}
+	return b.String()
 }
 
 // resultContent copies a handler's content without cacheable marks, or reports an error result when it

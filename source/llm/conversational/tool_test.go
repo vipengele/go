@@ -3,6 +3,7 @@ package conversational
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -198,7 +199,10 @@ func TestToolInputFields(t *testing.T) {
 	}{
 		{"missing reported before type error", `{"days":"tomorrow"}`, `invalid input: missing field "city"`, false},
 		{"other spelling", `{"city":"Lisbon","CiTy":"Porto"}`, `invalid input: field "city" is given under another spelling`, false},
-		{"given twice", `{"city":"a","city":"b"}`, `invalid input: field "city" is given twice`, false},
+		{"given twice", `{"city":"a","city":"b","days":1}`, "", true},
+		{"unknown field outside float64", `{"extra":1e400,"days":1}`, `invalid input: missing field "city"`, false},
+		{"truncated object", `{`, "invalid input: not a valid JSON document", false},
+		{"truncated value", `{"city":`, "invalid input: not a valid JSON document", false},
 		{"nested values skipped", `{"extra":{"a":[1,{"b":"}"}]},"city":"x","days":1}`, "", true},
 		{"malformed", `{"city":"x",`, "invalid input: not a valid JSON document", false},
 		{"type error", `{"city":"x","days":"no"}`, `invalid input: field "days": expected int`, false},
@@ -216,6 +220,62 @@ func TestToolInputFields(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestToolDuplicateKeyKeepsTheLastValue(t *testing.T) {
+	var got string
+	tool, err := NewTool("f", "", func(_ context.Context, in weatherIn) (Result, error) {
+		got = in.City
+		return Result{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if content, isError := tool.run(t.Context(), json.RawMessage(`{"city":"a","days":1,"city":"b"}`)); isError {
+		t.Fatalf("run = %+v, an error result", content)
+	}
+	if got != "b" {
+		t.Fatalf("handler got city %q, want the last value %q", got, "b")
+	}
+}
+
+func TestToolOtherSpellingAmongManyKeys(t *testing.T) {
+	tool, err := NewTool("f", "", func(context.Context, weatherIn) (Result, error) {
+		t.Error("handler called")
+		return Result{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString(`{"days":1`)
+	for i := range 1000 {
+		b.WriteString(`,"extra` + strconv.Itoa(i) + `":` + strconv.Itoa(i))
+	}
+	b.WriteString(`,"CITY":"x"}`)
+	content, isError := tool.run(t.Context(), json.RawMessage(b.String()))
+	want := `invalid input: field "city" is given under another spelling`
+	if text := content[0].(Text).Text; !isError || text != want {
+		t.Fatalf("run = %q (isError %v), want %q", text, isError, want)
+	}
+}
+
+func TestExecuteTruncatedInput(t *testing.T) {
+	s := toolSet(t, handler(t, "ok", func(context.Context, sleepIn) (Result, error) {
+		t.Error("handler called")
+		return Result{}, nil
+	}))
+	msg := Message{Role: RoleAssistant, Content: []Content{callOf("1", "ok", `{`), callOf("2", "ok", `{"n":`)}}
+	got, err := s.Execute(t.Context(), msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range got.Content {
+		r, text := resultText(t, c)
+		if !r.IsError || text != "invalid input: not a valid JSON document" {
+			t.Errorf("result %d = %+v, want the invalid JSON error", i, r)
+		}
 	}
 }
 
