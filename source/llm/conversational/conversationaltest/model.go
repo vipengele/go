@@ -31,6 +31,9 @@ type Model struct {
 // New returns a Model that answers its n-th Stream call with scripts[n]. The test fails when Stream is
 // called more often than there are scripts, when the test ends with a script unused, and for a script that
 // does not end at its MessageStop.
+//
+// New copies the scripts and their event slices, not the content or bytes the events hold: a delta's byte
+// slice stays shared with the caller, so a test leaves those unchanged until the model has streamed them.
 func New(t testing.TB, scripts ...Script) *Model {
 	t.Helper()
 	scripts = slices.Clone(scripts)
