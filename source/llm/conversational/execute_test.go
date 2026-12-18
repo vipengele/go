@@ -314,32 +314,32 @@ func TestExecuteReleasesOtherInputsOnCancellation(t *testing.T) {
 	})
 }
 
+// lateCancel is a live context whose Err reports context.Canceled once cancelled is set, while Done stays
+// open: a worker's send of its answer still succeeds, so only the collector's check of Err after the
+// receive can refuse the answer.
+type lateCancel struct {
+	context.Context
+	cancelled *atomic.Bool
+}
+
+func (c lateCancel) Err() error {
+	if c.cancelled.Load() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
 func TestExecuteCancelledAtTheLastAnswer(t *testing.T) {
-	for range 200 {
-		synctest.Test(t, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			// Every handler starts before any answers. The first answers without cancelling, so the collector
-			// returns to its select while the others cancel and answer: it then meets the cancellation and
-			// the last answers ready together.
-			s := toolSet(t, handler(t, "cancels", func(ctx context.Context, in sleepIn) (Result, error) {
-				time.Sleep(time.Millisecond)
-				if in.N == 0 {
-					return Result{}, nil
-				}
-				cancel()
-				return Result{}, ctx.Err()
-			}))
-			msg := Message{Role: RoleAssistant}
-			for i := range 4 {
-				msg.Content = append(msg.Content, callOf(strconv.Itoa(i), "cancels", `{"n":`+strconv.Itoa(i)+`}`))
-			}
-			got, err := s.Execute(ctx, msg)
-			if !errors.Is(err, context.Canceled) || got.Content != nil {
-				t.Fatalf("Execute() = %+v, %v; want no message and the context's error", got, err)
-			}
-			synctest.Wait()
-		})
+	var cancelled atomic.Bool
+	ctx := lateCancel{Context: t.Context(), cancelled: &cancelled}
+	// The handler runs after its worker has taken the only use, and cancels as it returns.
+	s := toolSet(t, handler(t, "cancels", func(context.Context, sleepIn) (Result, error) {
+		cancelled.Store(true)
+		return Result{}, nil
+	}))
+	got, err := s.Execute(ctx, Message{Role: RoleAssistant, Content: []Content{callOf("1", "cancels", `{}`)}})
+	if !errors.Is(err, context.Canceled) || got.Content != nil || got.Role != "" {
+		t.Fatalf("Execute() = %+v, %v; want no message and context.Canceled", got, err)
 	}
 }
 
