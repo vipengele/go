@@ -106,18 +106,19 @@ func TestAccumulatorToolInput(t *testing.T) {
 func TestAccumulatorOutOfOrder(t *testing.T) {
 	start := MessageStart{Role: RoleAssistant}
 	cases := map[string][]Event{
-		"event before start":        {BlockStart{0, Text{}}},
-		"second start":              {start, start},
-		"delta for unknown block":   {start, BlockDelta{0, TextDelta{"x"}}},
-		"stop for unknown block":    {start, BlockStop{3}},
-		"block started twice":       {start, BlockStart{0, Text{}}, BlockStart{0, Text{}}},
-		"restart a closed block":    {start, BlockStart{0, Text{}}, BlockStop{0}, BlockStart{0, Text{}}},
-		"delta of the wrong type":   {start, BlockStart{0, Text{}}, BlockDelta{0, ToolInputDelta{"{}"}}},
-		"opaque delta on text":      {start, BlockStart{0, Text{}}, BlockDelta{0, OpaqueDelta{nil}}},
-		"unsupported block content": {start, BlockStart{0, Image{}}},
-		"event after stop":          {start, MessageStop{Stop: StopEndTurn}, BlockStart{0, Text{}}},
-		"stop with open block":      {start, BlockStart{0, Text{}}, MessageStop{Stop: StopEndTurn}},
-		"nil event":                 {start, nil},
+		"event before start":           {BlockStart{0, Text{}}},
+		"second start":                 {start, start},
+		"delta for unknown block":      {start, BlockDelta{0, TextDelta{"x"}}},
+		"stop for unknown block":       {start, BlockStop{3}},
+		"block started twice":          {start, BlockStart{0, Text{}}, BlockStart{0, Text{}}},
+		"restart a closed block":       {start, BlockStart{0, Text{}}, BlockStop{0}, BlockStart{0, Text{}}},
+		"delta of the wrong type":      {start, BlockStart{0, Text{}}, BlockDelta{0, ToolInputDelta{"{}"}}},
+		"opaque delta on text":         {start, BlockStart{0, Text{}}, BlockDelta{0, OpaqueDelta{nil}}},
+		"unsupported block content":    {start, BlockStart{0, Image{}}},
+		"event after stop":             {start, MessageStop{Stop: StopEndTurn}, BlockStart{0, Text{}}},
+		"stop with open block":         {start, BlockStart{0, Text{}}, MessageStop{Stop: StopEndTurn}},
+		"nil event":                    {start, nil},
+		"tool use starting with input": {start, BlockStart{0, ToolUse{ID: "t", Input: json.RawMessage(`{}`)}}},
 	}
 	for name, evs := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -143,7 +144,7 @@ func TestAccumulatorMessageStopChecks(t *testing.T) {
 }
 
 func TestAccumulatorSizeLimit(t *testing.T) {
-	a := Accumulator{limit: blockOverhead + 4}
+	a := Accumulator{limit: blockOverhead + deltaOverhead + 4}
 	for _, ev := range []Event{
 		MessageStart{Role: RoleAssistant},
 		BlockStart{0, Text{}},
@@ -155,6 +156,22 @@ func TestAccumulatorSizeLimit(t *testing.T) {
 	}
 	err := a.Add(BlockDelta{0, TextDelta{"e"}})
 	if err == nil || !strings.Contains(err.Error(), "size limit at block 0") || strings.Contains(err.Error(), "abcd") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAccumulatorEmptyDeltasReachTheSizeLimit(t *testing.T) {
+	a := Accumulator{limit: blockOverhead + 3}
+	for _, ev := range []Event{MessageStart{Role: RoleAssistant}, BlockStart{0, Text{}}} {
+		if err := a.Add(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var err error
+	for i := 0; i < 4 && err == nil; i++ {
+		err = a.Add(BlockDelta{0, TextDelta{""}})
+	}
+	if err == nil || !strings.Contains(err.Error(), "size limit at block 0") {
 		t.Fatalf("err = %v", err)
 	}
 }

@@ -8,12 +8,15 @@ import (
 
 const (
 	// maxResponseBytes bounds the bytes of block starts and of text, reasoning, opaque and tool-input deltas
-	// one Accumulator takes.
+	// one Accumulator takes, each delta also counting deltaOverhead.
 	maxResponseBytes = 64 << 20
 	// maxBlocks bounds the blocks one Accumulator starts.
 	maxBlocks = 1024
 	// blockOverhead is what a block start costs the size budget besides its initial content.
 	blockOverhead = 64
+	// deltaOverhead is what a delta costs the size budget besides its payload, so a stream of empty deltas
+	// still reaches the limit.
+	deltaOverhead = 1
 )
 
 // protocolError is the *Error of a stream that breaks the event order or carries a malformed block. Its
@@ -26,11 +29,11 @@ func protocolError(msg string) error {
 //
 // Add returns an *Error of kind Other for an event out of order: an event before MessageStart, a second
 // MessageStart, an event after MessageStop, a delta or stop for a block never started, a block started
-// twice, a delta that does not match its block, an unsupported block content, or tool input that is not
-// valid JSON. A MessageStop with no stop reason, or with the stop reason StopToolUse when no completed block
+// twice, a delta that does not match its block, an unsupported block content, a tool use that starts with
+// input, or tool input that is not valid JSON. A MessageStop with no stop reason, or with the stop reason StopToolUse when no completed block
 // is a ToolUse, is also an error, and leaves the Accumulator not done. The deltas of a response may total
 // at most 64 MiB, counting each block start as a fixed overhead plus its initial content (a tool use's ID and
-// name included), and a response may start at most 1024 blocks; the event that passes either is an error. The text of such an error names the problem and
+// name included) and each delta as a fixed overhead plus its payload, and a response may start at most 1024 blocks; the event that passes either is an error. The text of such an error names the problem and
 // the block index, never content. After an error the Accumulator is unusable.
 //
 // The final usage is the MessageStop's when that event arrived, else the MessageStart's.
@@ -122,6 +125,9 @@ func (a *Accumulator) start(ev BlockStart) error {
 	default:
 		return protocolError("block " + strconv.Itoa(ev.Index) + " starts with content a response cannot hold")
 	}
+	if tu, ok := ev.Content.(ToolUse); ok && len(tu.Input) > 0 {
+		return protocolError("block " + strconv.Itoa(ev.Index) + " starts a tool use with input")
+	}
 	if len(a.seen) >= maxBlocks {
 		return protocolError("block " + strconv.Itoa(ev.Index) + " starts past the limit of " + strconv.Itoa(maxBlocks) + " blocks")
 	}
@@ -130,7 +136,7 @@ func (a *Accumulator) start(ev BlockStart) error {
 	case Text:
 		n += len(c.Text)
 	case ToolUse:
-		n += len(c.ID) + len(c.Name) + len(c.Input)
+		n += len(c.ID) + len(c.Name)
 	case Reasoning:
 		n += len(c.Text) + len(c.Opaque)
 	}
@@ -153,7 +159,7 @@ func (a *Accumulator) delta(ev BlockDelta) error {
 	switch d := ev.Delta.(type) {
 	case TextDelta:
 		if _, ok := b.content.(Text); ok {
-			if err := a.take(ev.Index, len(d.Text)); err != nil {
+			if err := a.take(ev.Index, deltaOverhead+len(d.Text)); err != nil {
 				return err
 			}
 			b.text = append(b.text, d.Text...)
@@ -161,7 +167,7 @@ func (a *Accumulator) delta(ev BlockDelta) error {
 		}
 	case ToolInputDelta:
 		if _, ok := b.content.(ToolUse); ok {
-			if err := a.take(ev.Index, len(d.PartialJSON)); err != nil {
+			if err := a.take(ev.Index, deltaOverhead+len(d.PartialJSON)); err != nil {
 				return err
 			}
 			b.input = append(b.input, d.PartialJSON...)
@@ -169,7 +175,7 @@ func (a *Accumulator) delta(ev BlockDelta) error {
 		}
 	case ReasoningDelta:
 		if _, ok := b.content.(Reasoning); ok {
-			if err := a.take(ev.Index, len(d.Text)); err != nil {
+			if err := a.take(ev.Index, deltaOverhead+len(d.Text)); err != nil {
 				return err
 			}
 			b.text = append(b.text, d.Text...)
@@ -177,7 +183,7 @@ func (a *Accumulator) delta(ev BlockDelta) error {
 		}
 	case OpaqueDelta:
 		if _, ok := b.content.(Reasoning); ok {
-			if err := a.take(ev.Index, len(d.Data)); err != nil {
+			if err := a.take(ev.Index, deltaOverhead+len(d.Data)); err != nil {
 				return err
 			}
 			b.opaque = append(b.opaque, d.Data...)
