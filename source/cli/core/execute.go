@@ -282,8 +282,8 @@ func executeArgsEnded(ctx context.Context, env *spec.Env, root *spec.Command, ar
 // runThenEnd returns what cobra.Run returns, calling ended, when it is not nil, once cobra.Run
 // has returned or panicked. cobra.Run runs under a root execution context node derived from ctx
 // ([execctx.ExecuteIsolated]), so every hook and the run function read the root's ID with
-// [execctx.ID] and the root command's name with [execctx.ServiceName] (none when it is not a valid
-// service name) while ctx's cancellation still reaches them, unless a pre-run hook returns a context
+// [execctx.ID] and the root command's name with [execctx.ServiceName] (when it is not a valid
+// service name, the service name of the node ctx holds) while ctx's cancellation still reaches them, unless a pre-run hook returns a context
 // holding another node (one from [execctx.Entry], say), which what follows then reads. The node
 // closes when cobra.Run returns or panics, before ended is called; a run abandoned on a second
 // interrupt closes it when that run ends.
