@@ -205,7 +205,7 @@ func (a *Accumulator) stopBlock(index int) error {
 		c = v
 	case Reasoning:
 		v.Text += string(b.text)
-		v.Opaque = append(v.Opaque, b.opaque...)
+		v.Opaque = append(v.Opaque[:len(v.Opaque):len(v.Opaque)], b.opaque...)
 		c = v
 	case ToolUse:
 		in := bytes.Trim(b.input, " \t\r\n")

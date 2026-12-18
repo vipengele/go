@@ -69,6 +69,22 @@ func TestAccumulatorReasoningOpaque(t *testing.T) {
 	}
 }
 
+func TestAccumulatorReasoningOpaqueLeavesCallerArray(t *testing.T) {
+	backing := []byte{1, 9}
+	_, err := fold(t,
+		MessageStart{Role: RoleAssistant},
+		BlockStart{0, Reasoning{Opaque: backing[:1]}},
+		BlockDelta{0, OpaqueDelta{[]byte{2}}},
+		BlockStop{0},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backing[1] != 9 {
+		t.Errorf("caller's backing array overwritten: %v", backing)
+	}
+}
+
 func TestAccumulatorUsageFallsBackToMessageStart(t *testing.T) {
 	a, err := fold(t, MessageStart{Role: RoleAssistant, Usage: Usage{Input: 3}})
 	if err != nil || a.Response().Usage.Input != 3 {
