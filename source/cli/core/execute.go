@@ -124,8 +124,9 @@ func processEnv() (*spec.Env, error) {
 // default [spec.Env.Resolved] gives it, and a nil args is no arguments. It registers no signal
 // handler of its own.
 //
-// Every run function and hook receives one context, cancelled when ExecuteArgs returns, holding
-// the root node of the execution's [execctx] hierarchy, whose ID [execctx.ID] reads. The
+// Every run function and hook receives a context cancelled when ExecuteArgs returns, holding
+// the root node of the execution's [execctx] hierarchy, whose ID [execctx.ID] reads, unless a
+// pre-run hook returns a context holding another node, which what follows then reads. The
 // first value env.Interrupts delivers cancels it and does nothing else: the run goes on, and what
 // it returns decides the exit code as it does without an interrupt, except that
 // [context.Canceled] then returns [ExitInterrupted] and is written nowhere. A run that returns nil
@@ -280,9 +281,11 @@ func executeArgsEnded(ctx context.Context, env *spec.Env, root *spec.Command, ar
 
 // runThenEnd returns what cobra.Run returns, calling ended, when it is not nil, once cobra.Run
 // has returned or panicked. cobra.Run runs under a root execution context node derived from ctx
-// ([execctx.ExecuteIsolated]), so every hook and the run function read one ID with [execctx.ID]
-// while ctx's cancellation still reaches them. The node closes when cobra.Run returns or panics,
-// before ended is called; a run abandoned on a second interrupt closes it when that run ends.
+// ([execctx.ExecuteIsolated]), so every hook and the run function read the root's ID with
+// [execctx.ID] while ctx's cancellation still reaches them, unless a pre-run hook returns a context
+// holding another node (one from [execctx.Entry], say), which what follows then reads. The node
+// closes when cobra.Run returns or panics, before ended is called; a run abandoned on a second
+// interrupt closes it when that run ends.
 func runThenEnd(ctx context.Context, env *spec.Env, root *spec.Command, args []string,
 	cfg cobra.Config, ended func(),
 ) error {
