@@ -138,18 +138,25 @@ func TestValidateErrorCarriesNoContent(t *testing.T) {
 
 func TestValidateErrorCarriesNoToolUseID(t *testing.T) {
 	const id = "secret-id"
+	const other = "unmatched-secret-id"
 	use := ToolUse{ID: id, Name: "t"}
-	for name, msgs := range map[string][]Message{
-		"unanswered result": {user(Text{}), assistant(use), user(ToolResult{ToolUseID: id}, ToolResult{ToolUseID: "z"})},
-		"answered twice":    {user(Text{}), assistant(use), user(ToolResult{ToolUseID: id}, ToolResult{ToolUseID: id})},
-		"nested content":    {user(Text{}), assistant(use), user(ToolResult{ToolUseID: id, Content: []Content{Reasoning{}}})},
-		"nested cacheable":  {user(Text{}), assistant(use), user(ToolResult{ToolUseID: id, Content: []Content{Text{Cache: true}}})},
-		"duplicate use":     {user(Text{}), assistant(use, use)},
+	for name, tc := range map[string]struct {
+		msgs []Message
+		want string
+	}{
+		"unanswered result": {[]Message{user(Text{}), assistant(use), user(ToolResult{ToolUseID: id}, ToolResult{ToolUseID: other})}, "answers no tool use"},
+		"answered twice":    {[]Message{user(Text{}), assistant(use), user(ToolResult{ToolUseID: id}, ToolResult{ToolUseID: id})}, "answered twice"},
+		"nested content":    {[]Message{user(Text{}), assistant(use), user(ToolResult{ToolUseID: id, Content: []Content{Reasoning{}}})}, "other than text and images"},
+		"nested cacheable":  {[]Message{user(Text{}), assistant(use), user(ToolResult{ToolUseID: id, Content: []Content{Text{Cache: true}}})}, "holds cacheable content"},
+		"duplicate use":     {[]Message{user(Text{}), assistant(use, use)}, "repeats the ID"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := Request{Messages: msgs}.Validate()
-			if err == nil || strings.Contains(err.Error(), id) {
-				t.Fatalf("Validate() = %v, want an error without the tool use ID", err)
+			err := Request{Messages: tc.msgs}.Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate() = %v, want an error containing %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), id) || strings.Contains(err.Error(), other) {
+				t.Fatalf("Validate() = %q, want an error without the tool use ID", err)
 			}
 		})
 	}
