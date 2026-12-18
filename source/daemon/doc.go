@@ -104,10 +104,11 @@
 // WithSystemd has Run report to systemd through its notification protocol: READY=1 once every
 // Start has returned, STOPPING=1 as the stop phase begins and, when the unit sets WatchdogSec=, a
 // WATCHDOG=1 ping at READY=1 and then at half the interval for as long as the run is live; the
-// Liveness snapshot and the WATCHDOG=1 write of each tick, measured from its start, must together
-// finish within half the interval; the write alone can take up to the one-second bound
-// systemd.Notify puts on it, and a tick that runs over makes its ping late by the overrun. The
-// function it takes reads
+// half interval is the target the ticks are scheduled for, not a deadline: a tick, the Liveness
+// snapshot plus the WATCHDOG=1 write, that runs past it starts the next tick as soon as it
+// finishes, so its ping is late against that schedule by the overrun, and systemd restarts the
+// process only when the time since the preceding accepted ping exceeds the whole interval. The
+// write alone is bounded at the one second systemd.Notify puts on it. The function it takes reads
 // the environment, so a test passes its own and no code reads os.Getenv. Outside systemd, and on
 // any operating system but Linux, nothing is sent. A notification that fails is logged and never
 // changes what Run returns. A Run that cannot take the WithInstanceLock lock, or whose
