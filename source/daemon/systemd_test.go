@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -380,6 +381,62 @@ func TestSystemdWatchdogTickRunningAtDisarmNeitherPingsNorRearms(t *testing.T) {
 	}
 	if got := clock.pending(); got != 0 {
 		t.Errorf("%d timers pending after disarm, want none", got)
+	}
+}
+
+func TestSystemdWatchdogTicksOnePeriodApartWhateverTheCheckTakes(t *testing.T) {
+	clock := newManualClock()
+	start := clock.Now()
+	var w watchdog
+	var checks []time.Duration
+	var pings atomic.Int32
+	w.arm(clock, time.Second, func() bool {
+		checks = append(checks, clock.Now().Sub(start))
+		clock.Advance(600 * time.Millisecond)
+		return true
+	}, func() { pings.Add(1) })
+	t.Cleanup(w.disarm)
+
+	clock.Advance(time.Second)
+	if got := pings.Load(); got != 1 {
+		t.Fatalf("%d pings after one period, want 1", got)
+	}
+	// The first check took 600ms of the period, so the second tick is 400ms away.
+	clock.Advance(399 * time.Millisecond)
+	if got := pings.Load(); got != 1 {
+		t.Fatalf("%d pings before the second period ends, want 1", got)
+	}
+	clock.Advance(time.Millisecond)
+	if got := pings.Load(); got != 2 {
+		t.Errorf("%d pings one period after the first tick started, want 2", got)
+	}
+	if want := []time.Duration{time.Second, 2 * time.Second}; !slices.Equal(checks, want) {
+		t.Errorf("checks started at %v, want %v", checks, want)
+	}
+}
+
+func TestSystemdWatchdogCheckOutlivingThePeriodArmsTheNextTickAtOnce(t *testing.T) {
+	clock := newManualClock()
+	var w watchdog
+	var pings atomic.Int32
+	w.arm(clock, time.Second, func() bool {
+		clock.Advance(1500 * time.Millisecond)
+		return true
+	}, func() { pings.Add(1) })
+	t.Cleanup(w.disarm)
+
+	clock.Advance(time.Second)
+	if got := pings.Load(); got != 1 {
+		t.Fatalf("%d pings after one period, want 1", got)
+	}
+	clock.mu.Lock()
+	var due []time.Duration
+	for _, timer := range clock.timers {
+		due = append(due, timer.when.Sub(clock.now))
+	}
+	clock.mu.Unlock()
+	if want := []time.Duration{0}; !slices.Equal(due, want) {
+		t.Errorf("ticks armed due in %v, want %v", due, want)
 	}
 }
 

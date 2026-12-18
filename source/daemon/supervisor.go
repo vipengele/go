@@ -435,7 +435,10 @@ type watchdog struct {
 
 // arm has clk call tick every period from now on: each tick asks live, outside the lock so
 // that a slow check never holds up disarm, then pings when it reports true and arms the next
-// tick, both under the lock and only while the watchdog is not stopped.
+// tick, both under the lock and only while the watchdog is not stopped. The next tick falls one
+// period after the start of this one, so the time live takes does not stretch the interval
+// between pings; a check that outlives the period arms the next tick at once, and its ping is
+// late by as much as the check overran.
 func (w *watchdog) arm(clk clock.Clock, period time.Duration, live func() bool, ping func()) {
 	var tick func()
 	tick = func() {
@@ -445,6 +448,7 @@ func (w *watchdog) arm(clk clock.Clock, period time.Duration, live func() bool, 
 		if stopped {
 			return
 		}
+		start := clk.Now()
 		ok := live()
 
 		w.mu.Lock()
@@ -455,7 +459,7 @@ func (w *watchdog) arm(clk clock.Clock, period time.Duration, live func() bool, 
 		if ok {
 			ping()
 		}
-		w.stop = clk.AfterFunc(period, tick)
+		w.stop = clk.AfterFunc(max(period-clk.Now().Sub(start), 0), tick)
 	}
 
 	w.mu.Lock()
