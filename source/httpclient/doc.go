@@ -117,8 +117,8 @@
 // and auth and outside the retry Filter. It sends the ID of the request context's
 // execution-context node in X-Correlation-Id and the node's service name in X-Service-Name, each
 // replacing a value the caller set, so every attempt of a retried request carries the same ID. A
-// request whose context has no node, or a node with no service name, goes without the header
-// concerned, and a value the caller set for it stays. A Client derived with With keeps the Filter;
+// request whose context has no node, or a node with no service name, carries no header for what
+// is missing, a value the caller set being removed. A Client derived with With keeps the Filter;
 // a Filter added under the name "execution-context" replaces it, and a Filter of another name on
 // order 150 makes New return a *DuplicateOrderError.
 //

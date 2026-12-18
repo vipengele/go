@@ -166,8 +166,18 @@ func TestExecutionContextFilterReplacesCallerValues(t *testing.T) {
 
 	sendGet(t, newClient(t), t.Context(), server2.URL, header)
 
-	if got := rec2.received(); len(got) != 1 || got[0] != (received{"mine", "mine"}) {
-		t.Errorf("received = %v, want the caller's values when there is nothing to send", got)
+	if got := rec2.received(); len(got) != 1 || got[0] != (received{"", ""}) {
+		t.Errorf("received = %v, want neither header when the context holds no node", got)
+	}
+
+	rec3, server3 := newRecorder(t, nil)
+	node, done := execctx.Isolated(t.Context())
+	t.Cleanup(done)
+
+	sendGet(t, newClient(t), node, server3.URL, header)
+
+	if got := rec3.received(); len(got) != 1 || got[0] != (received{execctx.ID(node), ""}) {
+		t.Errorf("received = %v, want the node's ID and no service name", got)
 	}
 }
 

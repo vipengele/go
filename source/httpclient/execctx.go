@@ -12,7 +12,8 @@ const executionContextFilterName = "execution-context"
 
 // executionContextFilter returns the Filter that sends the ID of the request context's execution
 // context node in the X-Correlation-Id header and its service name in X-Service-Name, each
-// replacing a value the caller set. A header with nothing to send is left as the request has it.
+// replacing a value the caller set. A request whose context holds no node, or a node with no
+// service name, carries no header for what is missing, a value the caller set being removed.
 // The Filter sits outside the retry Filter, so every attempt carries the same ID, and sends the
 // request on as a clone.
 func executionContextFilter() Filter {
@@ -21,7 +22,8 @@ func executionContextFilter() Filter {
 			ctx := req.Context()
 			id, name := execctx.ID(ctx), execctx.ServiceName(ctx)
 
-			if id == "" && name == "" {
+			if id == "" && name == "" && req.Header.Get(execctx.IDHeader) == "" &&
+				req.Header.Get(execctx.ServiceNameHeader) == "" {
 				return next.RoundTrip(req)
 			}
 
@@ -29,15 +31,21 @@ func executionContextFilter() Filter {
 			// Clone copies Trailer, and the body sets the trailer values at its end on req's map, so
 			// the clone shares that map for them to be sent.
 			out.Trailer = req.Trailer
-			if id != "" {
-				out.Header.Set(execctx.IDHeader, id)
-			}
-
-			if name != "" {
-				out.Header.Set(execctx.ServiceNameHeader, name)
-			}
+			setOrDelete(out.Header, execctx.IDHeader, id)
+			setOrDelete(out.Header, execctx.ServiceNameHeader, name)
 
 			return next.RoundTrip(out)
 		})
 	})
+}
+
+// setOrDelete sets the header to value, or removes it when value is empty.
+func setOrDelete(h http.Header, key, value string) {
+	if value == "" {
+		h.Del(key)
+
+		return
+	}
+
+	h.Set(key, value)
 }
