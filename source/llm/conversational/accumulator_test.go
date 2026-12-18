@@ -71,7 +71,7 @@ func TestAccumulatorReasoningOpaque(t *testing.T) {
 
 func TestAccumulatorReasoningOpaqueLeavesCallerArray(t *testing.T) {
 	backing := []byte{1, 9}
-	_, err := fold(t,
+	a, err := fold(t,
 		MessageStart{Role: RoleAssistant},
 		BlockStart{0, Reasoning{Opaque: backing[:1]}},
 		BlockDelta{0, OpaqueDelta{[]byte{2}}},
@@ -79,6 +79,9 @@ func TestAccumulatorReasoningOpaqueLeavesCallerArray(t *testing.T) {
 	)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := a.Response().Message.Content[0]; !reflect.DeepEqual(got, Reasoning{Opaque: []byte{1, 2}}) {
+		t.Errorf("content = %+v, want the opaque bytes 1 and 2", got)
 	}
 	if backing[1] != 9 {
 		t.Errorf("caller's backing array overwritten: %v", backing)
