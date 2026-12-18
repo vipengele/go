@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 )
 
@@ -132,7 +133,10 @@ func TestWithRequestIDWithoutAttrsHoldsOnlyTheRequestID(t *testing.T) {
 	if got := withRequestID(r); len(got) != 0 {
 		t.Errorf("withRequestID without an ID = %v, want empty", got)
 	}
-	r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, "req-1"))
+	ctx, done := execctx.Entry(r.Context())
+	defer done()
+	requestIDKey().Set(ctx, "req-1")
+	r = r.WithContext(ctx)
 	got := withRequestID(r)
 	if len(got) != 1 || !got[0].(slog.Attr).Equal(slog.String("request_id", "req-1")) {
 		t.Errorf("withRequestID = %v, want [request_id=req-1]", got)
@@ -147,5 +151,118 @@ func TestLogOmitsTheRequestIDWhenTheContextHasNone(t *testing.T) {
 
 	if out := logs.String(); strings.Contains(out, "request_id") {
 		t.Errorf("log %q carries request_id", out)
+	}
+}
+
+// chainOf returns the IDs from the root to the node ctx holds.
+func chainOf(ctx context.Context) string {
+	for _, a := range execctx.Attrs(ctx) {
+		if a.Key == "execution_context" {
+			for _, g := range a.Value.Group() {
+				if g.Key == "chain" {
+					return g.Value.String()
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func serveWith(t *testing.T, header http.Header, h http.HandlerFunc) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	for k, v := range header {
+		r.Header[k] = v
+	}
+	requestID()(h).ServeHTTP(rec, r)
+	return rec
+}
+
+func TestRequestIDStartsTheNodeUnderAValidCorrelationID(t *testing.T) {
+	var chain, node string
+	serveWith(t, http.Header{"X-Correlation-Id": {"caller-1"}}, func(_ http.ResponseWriter, r *http.Request) {
+		chain, node = chainOf(r.Context()), execctx.ID(r.Context())
+	})
+	if node == "" || chain != "caller-1,"+node {
+		t.Errorf("chain = %q, node = %q, want caller-1 then the node", chain, node)
+	}
+}
+
+func TestRequestIDIgnoresAnInvalidCorrelationID(t *testing.T) {
+	for name, values := range map[string][]string{
+		"absent":   nil,
+		"empty":    {""},
+		"space":    {"a b"},
+		"too long": {strings.Repeat("x", 300)},
+		"repeated": {"a", "b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var chain, node string
+			rec := serveWith(t, http.Header{"X-Correlation-Id": values}, func(_ http.ResponseWriter, r *http.Request) {
+				chain, node = chainOf(r.Context()), execctx.ID(r.Context())
+			})
+			if node == "" || chain != node {
+				t.Errorf("chain = %q, node = %q, want a root node", chain, node)
+			}
+			if rec.Code != http.StatusOK || rec.Header().Get("X-Correlation-Id") != "" {
+				t.Errorf("status %d, X-Correlation-Id %q, want 200 and none", rec.Code, rec.Header().Get("X-Correlation-Id"))
+			}
+		})
+	}
+}
+
+func TestRequestIDHoldsTheUpstreamServiceIndependentlyOfTheCorrelationID(t *testing.T) {
+	for name, tc := range map[string]struct {
+		header http.Header
+		want   string
+		wantID string
+	}{
+		"name only":  {http.Header{"X-Service-Name": {"billing"}}, "billing", ""},
+		"both":       {http.Header{"X-Service-Name": {"billing"}, "X-Correlation-Id": {"c-1"}}, "billing", "c-1"},
+		"id only":    {http.Header{"X-Correlation-Id": {"c-1"}}, "", "c-1"},
+		"empty":      {http.Header{"X-Service-Name": {""}}, "", ""},
+		"invalid":    {http.Header{"X-Service-Name": {"bad name"}}, "", ""},
+		"repeated":   {http.Header{"X-Service-Name": {"a", "b"}}, "", ""},
+		"bad id too": {http.Header{"X-Service-Name": {"billing"}, "X-Correlation-Id": {"a b"}}, "billing", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got, chain, node string
+			serveWith(t, tc.header, func(_ http.ResponseWriter, r *http.Request) {
+				got, _ = UpstreamServiceKey().Get(r.Context())
+				chain, node = chainOf(r.Context()), execctx.ID(r.Context())
+			})
+			if got != tc.want {
+				t.Errorf("upstream_service = %q, want %q", got, tc.want)
+			}
+			if tc.wantID == "" && chain != node || tc.wantID != "" && chain != tc.wantID+","+node {
+				t.Errorf("chain = %q, node = %q, want correlation ID %q", chain, node, tc.wantID)
+			}
+		})
+	}
+}
+
+func TestRequestIDClosesTheNodeWhenTheHandlerReturnsOrPanics(t *testing.T) {
+	for name, panics := range map[string]bool{"returns": false, "panics": true} {
+		t.Run(name, func(t *testing.T) {
+			var ctx context.Context
+			func() {
+				defer func() { _ = recover() }()
+				serveWith(t, nil, func(_ http.ResponseWriter, r *http.Request) {
+					ctx = r.Context()
+					if got, _ := requestIDKey().Get(ctx); got == "" {
+						t.Error("handler context holds no request_id property")
+					}
+					if panics {
+						panic("boom")
+					}
+				})
+			}()
+			before := RequestID(ctx)
+			requestIDKey().Set(ctx, "after")
+			if got := RequestID(ctx); got != before {
+				t.Errorf("RequestID = %q after the request ended, want %q: node still open", got, before)
+			}
+		})
 	}
 }

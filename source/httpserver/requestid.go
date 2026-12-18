@@ -5,17 +5,25 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+
+	"go.vipengele.org/commons/execctx"
 )
 
 // maxRequestIDLen is the longest inbound X-Request-Id kept.
 const maxRequestIDLen = 128
 
-type requestIDKey struct{}
+// requestIDKey returns the key of the Request ID property on the request's execution context node.
+func requestIDKey() execctx.Key[string] { return execctx.NewKey[string]("request_id") }
+
+// UpstreamServiceKey returns the key of the property holding the name the calling service sent in
+// X-Service-Name, on the request's execution context node. The property is absent when the request
+// carried no such name, or one that is not valid.
+func UpstreamServiceKey() execctx.Key[string] { return execctx.NewKey[string]("upstream_service") }
 
 // RequestID returns the ID of the request whose context is ctx, or "" when the request did not
 // pass through a server built by Build.
 func RequestID(ctx context.Context) string {
-	id, _ := ctx.Value(requestIDKey{}).(string)
+	id, _ := requestIDKey().Get(ctx)
 	return id
 }
 
@@ -23,8 +31,15 @@ func RequestID(ctx context.Context) string {
 // request carries exactly one that is well-formed, otherwise 32 hex digits from crypto/rand. A
 // malformed value is replaced, never rejected. The ID is set on the response header and on the
 // request header X-Request-Id, so a reader of either never sees a client value that is not
-// well-formed, and stored in the request context for RequestID. Nothing in it can panic: reading
-// crypto/rand never returns an error.
+// well-formed, and held as the request_id property of the request's execution context node, for
+// RequestID.
+//
+// The node is started with execctx.EntryRemote when the request carries exactly one
+// X-Correlation-Id that is a valid execctx ID, so the caller's node is the parent of the request's,
+// and with execctx.Entry otherwise. The upstream_service property holds the one X-Service-Name
+// value that is a valid service name, independently of the ID. A malformed, empty or repeated
+// correlation header is ignored, never rejected. The node is closed when the handler returns or
+// panics. Nothing in it can panic: reading crypto/rand never returns an error.
 func requestID() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +51,25 @@ func requestID() func(http.Handler) http.Handler {
 			}
 			r.Header.Set("X-Request-Id", id)
 			w.Header().Set("X-Request-Id", id)
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+
+			remoteID := ""
+			if values := r.Header.Values(execctx.IDHeader); len(values) == 1 && execctx.ValidID(values[0]) {
+				remoteID = values[0]
+			}
+			var ctx context.Context
+			var done func()
+			if remoteID != "" {
+				ctx, done = execctx.EntryRemote(r.Context(), remoteID)
+			} else {
+				ctx, done = execctx.Entry(r.Context())
+			}
+			defer done()
+
+			requestIDKey().Set(ctx, id)
+			if values := r.Header.Values(execctx.ServiceNameHeader); len(values) == 1 && execctx.ValidServiceName(values[0]) {
+				UpstreamServiceKey().Set(ctx, values[0])
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
