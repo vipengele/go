@@ -353,7 +353,7 @@ func TestRunLogsAStartThatReturnsNilAfterTheStartPhaseAsAStartAndAStop(t *testin
 				stop := context.AfterFunc(expire, cancel)
 				return ctx, func() { stop(); cancel() }
 			}
-			s.newStopContext = func() (context.Context, context.CancelFunc) {
+			s.newStopContext = func(context.Context) (context.Context, context.CancelFunc) {
 				return context.WithCancel(context.Background())
 			}
 			runCtx, cancelRun := context.WithCancel(context.Background())

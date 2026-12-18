@@ -65,8 +65,9 @@ type Supervisor struct {
 	newStartContext func(parent context.Context) (context.Context, context.CancelFunc)
 
 	// newStopContext returns the context handed to Stop and the function that releases it. It
-	// bounds the stop phase by the grace period.
-	newStopContext func() (context.Context, context.CancelFunc)
+	// bounds the stop phase by the grace period and keeps the execution node of parent without its
+	// cancellation.
+	newStopContext func(parent context.Context) (context.Context, context.CancelFunc)
 
 	// ready is the callback WithReady registered, called once per Run as the waiting loop is first
 	// entered; it does nothing without WithReady.
@@ -160,8 +161,8 @@ func New(runners []Runner, opts ...Option) (*Supervisor, error) {
 	s.newReloadContext = s.newStartContext
 	s.notify, s.unnotify = signal.Notify, signal.Stop
 	s.isWindowsService, s.runWindowsService = hostIsWindowsService, hostRunWindowsService
-	s.newStopContext = func() (context.Context, context.CancelFunc) {
-		return withDeadline(clk, context.Background(), grace)
+	s.newStopContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+		return withDeadline(clk, context.WithoutCancel(parent), grace)
 	}
 	s.feed.track(s.runners)
 	if s.health != nil {
@@ -332,7 +333,7 @@ func (s *Supervisor) runRooted(ctx context.Context) error {
 	s.watchdog.disarm()
 	s.notifySystemd(ctx, systemd.Stopping)
 
-	stopCtx, cancel := s.newStopContext()
+	stopCtx, cancel := s.newStopContext(ctx)
 	defer cancel()
 
 	errs := []error{failure}
