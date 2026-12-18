@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/daemon/systemd"
 	"go.vipengele.org/httpserver/health"
 )
@@ -229,6 +231,8 @@ func TestSystemdWatchdogPingsEveryHalfInterval(t *testing.T) {
 		t.Fatalf("%d timers pending, want the watchdog's", got)
 	}
 
+	clock.Advance(0)
+	sdReceive(t, conn, systemd.Watchdog)
 	clock.Advance(time.Second - time.Millisecond)
 	sdSilent(t, conn)
 	clock.Advance(time.Millisecond)
@@ -281,8 +285,8 @@ func TestSystemdWatchdogDoesNotPingWhileLivenessFails(t *testing.T) {
 		newScripted("a"))
 	sdReceive(t, conn, systemd.Ready)
 
-	for range 3 {
-		clock.Advance(time.Second)
+	for _, d := range []time.Duration{0, time.Second, time.Second} {
+		clock.Advance(d)
 		sdSilent(t, conn)
 	}
 	alive.Store(true)
@@ -295,6 +299,62 @@ func TestSystemdWatchdogDoesNotPingWhileLivenessFails(t *testing.T) {
 	}
 	sdReceive(t, conn, systemd.Stopping)
 	h.finish()
+}
+
+func TestSystemdWatchdogChecksAndPingFailureCarryTheExecutionNode(t *testing.T) {
+	path, conn := sdNotifySocket(t)
+	clock := newManualClock()
+	capture, logger := newCapture()
+	checkID := make(chan string, 1)
+	registry := health.New()
+	err := registry.Add("heart", func(ctx context.Context) error {
+		select {
+		case checkID <- execctx.ID(ctx):
+		default:
+		}
+		return nil
+	}, health.Liveness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := sdEnv{"NOTIFY_SOCKET": path, "WATCHDOG_USEC": "2000000"}
+	h := runScriptedWith(t, []Option{WithClock(clock), WithLogger(logger), WithHealth(registry), WithSystemd(env.lookup)},
+		newScripted("a"))
+	t.Cleanup(h.finish)
+	sdReceive(t, conn, systemd.Ready)
+	id := execctx.ID(h.startCtx[0])
+	if id == "" {
+		t.Fatal("Start context holds no execution context")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	clock.Advance(0)
+	select {
+	case got := <-checkID:
+		if got != id {
+			t.Errorf("liveness check context ID = %q, want %q", got, id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("liveness check not called within 5s of the tick")
+	}
+	var failed []logged
+	for range 500 {
+		if failed = systemdRecords(capture); len(failed) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	checkSystemdWarning(t, failed, msgNotifyFailed)
+	if got := failed[0].execID; got != id {
+		t.Errorf("ping failure logged under ID %q, want %q", got, id)
+	}
+
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
 }
 
 func TestSystemdWatchdogTickRunningAtDisarmNeitherPingsNorRearms(t *testing.T) {
@@ -311,7 +371,7 @@ func TestSystemdWatchdogTickRunningAtDisarmNeitherPingsNorRearms(t *testing.T) {
 	ticked := make(chan struct{})
 	go func() {
 		defer close(ticked)
-		clock.Advance(time.Second)
+		clock.Advance(0)
 	}()
 	<-checking
 	w.disarm()
@@ -323,6 +383,102 @@ func TestSystemdWatchdogTickRunningAtDisarmNeitherPingsNorRearms(t *testing.T) {
 	}
 	if got := clock.pending(); got != 0 {
 		t.Errorf("%d timers pending after disarm, want none", got)
+	}
+}
+
+// watchdogDue returns how long from now each tick armed on clock falls due.
+func watchdogDue(clock *manualClock) []time.Duration {
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	var due []time.Duration
+	for _, timer := range clock.timers {
+		due = append(due, timer.when.Sub(clock.now))
+	}
+	return due
+}
+
+func TestSystemdWatchdogFirstCheckRunsAtArming(t *testing.T) {
+	clock := newManualClock()
+	start := clock.Now()
+	var w watchdog
+	var checks, pings []time.Duration
+	// A first check longer than half the period: its ping still falls well inside the interval,
+	// two periods, that systemd allows from READY=1.
+	w.arm(clock, time.Second, func() bool {
+		checks = append(checks, clock.Now().Sub(start))
+		clock.Advance(600 * time.Millisecond)
+		return true
+	}, func() { pings = append(pings, clock.Now().Sub(start)) })
+	t.Cleanup(w.disarm)
+
+	if want := []time.Duration{0}; !slices.Equal(watchdogDue(clock), want) {
+		t.Fatalf("first tick armed due in %v, want %v", watchdogDue(clock), want)
+	}
+	clock.Advance(0)
+	if want := []time.Duration{0}; !slices.Equal(checks, want) {
+		t.Errorf("checks started at %v, want %v", checks, want)
+	}
+	if want := []time.Duration{600 * time.Millisecond}; !slices.Equal(pings, want) {
+		t.Errorf("pinged at %v, want %v", pings, want)
+	}
+	if want := []time.Duration{400 * time.Millisecond}; !slices.Equal(watchdogDue(clock), want) {
+		t.Errorf("second tick armed due in %v, want %v", watchdogDue(clock), want)
+	}
+}
+
+func TestSystemdWatchdogTicksOnePeriodApartWhateverTheCheckTakes(t *testing.T) {
+	clock := newManualClock()
+	start := clock.Now()
+	var w watchdog
+	var checks []time.Duration
+	var pings atomic.Int32
+	w.arm(clock, time.Second, func() bool {
+		checks = append(checks, clock.Now().Sub(start))
+		clock.Advance(600 * time.Millisecond)
+		return true
+	}, func() {
+		pings.Add(1)
+		clock.Advance(100 * time.Millisecond)
+	})
+	t.Cleanup(w.disarm)
+
+	clock.Advance(0)
+	if got := pings.Load(); got != 1 {
+		t.Fatalf("%d pings after the first tick, want 1", got)
+	}
+	// The first check and its ping took 700ms of the period, so the second tick is 300ms away.
+	clock.Advance(299 * time.Millisecond)
+	if got := pings.Load(); got != 1 {
+		t.Fatalf("%d pings before the period ends, want 1", got)
+	}
+	clock.Advance(time.Millisecond)
+	if got := pings.Load(); got != 2 {
+		t.Errorf("%d pings one period after the first tick started, want 2", got)
+	}
+	if want := []time.Duration{0, time.Second}; !slices.Equal(checks, want) {
+		t.Errorf("checks started at %v, want %v", checks, want)
+	}
+}
+
+func TestSystemdWatchdogCheckOutlivingThePeriodArmsTheNextTickAtOnce(t *testing.T) {
+	clock := newManualClock()
+	var w watchdog
+	var pings atomic.Int32
+	w.arm(clock, time.Second, func() bool {
+		clock.Advance(1500 * time.Millisecond)
+		return true
+	}, func() {
+		pings.Add(1)
+		clock.Advance(100 * time.Millisecond)
+	})
+	t.Cleanup(w.disarm)
+
+	clock.Advance(0)
+	if got := pings.Load(); got != 1 {
+		t.Fatalf("%d pings after the first tick, want 1", got)
+	}
+	if want := []time.Duration{0}; !slices.Equal(watchdogDue(clock), want) {
+		t.Errorf("ticks armed due in %v, want %v", watchdogDue(clock), want)
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/execctx"
 )
 
 // newRoot builds the command tree of a tool named "tool", as its main package would.
@@ -645,6 +646,9 @@ func TestExecuteArgsInterruptCancelsTheContext(t *testing.T) {
 	if err := ctx.Err(); err != nil {
 		t.Fatalf("context before an interrupt: %v, want nil", err)
 	}
+	if execctx.ID(ctx) == "" {
+		t.Error("run context holds no execution context node")
+	}
 	ch <- struct{}{}
 	select {
 	case code := <-codes:
@@ -770,6 +774,71 @@ func TestExecuteArgsPanicReachesTheCaller(t *testing.T) {
 				t.Errorf("stderr %q, want none", stderr.String())
 			}
 			waitGoroutines(t, baseline)
+		})
+	}
+}
+
+// TestExecuteArgsRunsUnderARootExecutionContext pins that the pre-run hook, the run function and
+// the post-run hook of one execution read the same non-empty execution context ID, a root even
+// when the given context holds a node, and that two executions read different IDs.
+func TestExecuteArgsRunsUnderARootExecutionContext(t *testing.T) {
+	tests := []struct {
+		name       string
+		interrupts chan struct{}
+	}{
+		{name: "without interrupts"},
+		{name: "with interrupts", interrupts: make(chan struct{})},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			key := execctx.NewKey[string]("sentinel")
+			var seen struct {
+				v  string
+				ok bool
+			}
+			execute := func(ctx context.Context) (pre, run, post string) {
+				c := cli.ExecuteConfig{
+					PreRun: []func(context.Context, *spec.Invocation, spec.CommandInfo) (context.Context, error){
+						func(ctx context.Context, _ *spec.Invocation, _ spec.CommandInfo) (context.Context, error) {
+							pre = execctx.ID(ctx)
+							return ctx, nil
+						},
+					},
+					PostRun: []func(context.Context, *spec.Invocation, spec.CommandInfo, error) error{
+						func(ctx context.Context, _ *spec.Invocation, _ spec.CommandInfo, _ error) error {
+							post = execctx.ID(ctx)
+							return nil
+						},
+					},
+				}
+				root := returning(func(ctx context.Context) error {
+					run = execctx.ID(ctx)
+					seen.v, seen.ok = key.Get(ctx)
+					return nil
+				})
+				env := &spec.Env{Interrupts: tt.interrupts}
+				if code := cli.ExecuteArgsContext(ctx, env, root, []string{"do"}, c); code != cli.ExitOK {
+					t.Fatalf("code %d, want %d", code, cli.ExitOK)
+				}
+				return pre, run, post
+			}
+
+			outer, done := execctx.Entry(context.Background())
+			defer done()
+			key.Set(outer, "outer")
+			pre, run, post := execute(outer)
+			if run == "" || pre != run || post != run {
+				t.Errorf("IDs pre %q, run %q, post %q, want one non-empty ID", pre, run, post)
+			}
+			if run == execctx.ID(outer) {
+				t.Errorf("run ID %q is the given context's, want a new root", run)
+			}
+			if v, ok := seen.v, seen.ok; ok {
+				t.Errorf("run context inherits the given context's node value %q, want a new root", v)
+			}
+			if _, again, _ := execute(context.Background()); again == "" || again == run {
+				t.Errorf("second execution ID %q, want non-empty and not %q", again, run)
+			}
 		})
 	}
 }

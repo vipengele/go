@@ -37,7 +37,7 @@ func startHTTPRun(t *testing.T, runners ...Runner) *httpRun {
 	}
 	h := &httpRun{waiting: make(chan struct{}, 16), result: make(chan error, 1)}
 	stopCtx, cancelStop := context.WithCancel(context.Background())
-	s.newStopContext = func() (context.Context, context.CancelFunc) { return stopCtx, cancelStop }
+	s.newStopContext = func(context.Context) (context.Context, context.CancelFunc) { return stopCtx, cancelStop }
 	s.waiting = func() {
 		select {
 		case h.waiting <- struct{}{}:

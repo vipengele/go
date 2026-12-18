@@ -27,7 +27,9 @@ golangci-lint run
   run context is done or a Runner exits, then calls `Stop` once on every Runner whose `Start` was
   called, in reverse start order within one grace period, and waits for its `Done`. `guard`
   recovers panics into `*PanicError`; `launched` tracks one Runner whose `Start` was called and
-  is touched only by Run's goroutine. The health feed is separate, mutex-guarded state Run
+  is touched only by Run's goroutine. `Run` executes under `execctx.ExecuteIsolated`
+  (`go.vipengele.org/commons/execctx`), so every Runner's `Start` context holds one Root
+  execution context. The health feed is separate, mutex-guarded state Run
   publishes at each transition (`feed`, `runPhase`, `runnerPhase`); `New` registers
   `supervisor.live`, `supervisor.ready` and each `HealthChecker` in the `WithHealth` registry, a
   `*health.Health` of `go.vipengele.org/httpserver/health`, as `health.NamedCheck`s through one
@@ -400,7 +402,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   `go.vipengele.org/commons` (for `commons/clock`, the clock seam, `commons/envelope` and `commons/logging`, the redacting logger every `WithLogger` takes), which brings in `golang.org/x/sys`
   indirectly. Only `daemoncmd` imports any other `cli/spec` package. `go.vipengele.org/update` is
   required, at its last tag, for `selfupdate` alone.
-- The grace period's context is made from `context.Background()`, never from the cancelled run context.
+- The grace period's context is made with `context.WithoutCancel` of the run context, so it keeps the run's execution node and never inherits its cancellation.
 - Work that outlives `Start` is never bound to the start context, which is cancelled when the start
   phase ends: `Func` and the HTTP Runner derive theirs with `context.WithoutCancel`.
 - The package handles only SIGHUP, and only under `WithReload`: the context passed to `Run` drives

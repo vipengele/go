@@ -19,6 +19,7 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon/systemd"
 	"go.vipengele.org/httpserver/health"
@@ -64,8 +65,9 @@ type Supervisor struct {
 	newStartContext func(parent context.Context) (context.Context, context.CancelFunc)
 
 	// newStopContext returns the context handed to Stop and the function that releases it. It
-	// bounds the stop phase by the grace period.
-	newStopContext func() (context.Context, context.CancelFunc)
+	// bounds the stop phase by the grace period and keeps the execution node of parent without its
+	// cancellation.
+	newStopContext func(parent context.Context) (context.Context, context.CancelFunc)
 
 	// ready is the callback WithReady registered, called once per Run as the waiting loop is first
 	// entered; it does nothing without WithReady.
@@ -159,8 +161,8 @@ func New(runners []Runner, opts ...Option) (*Supervisor, error) {
 	s.newReloadContext = s.newStartContext
 	s.notify, s.unnotify = signal.Notify, signal.Stop
 	s.isWindowsService, s.runWindowsService = hostIsWindowsService, hostRunWindowsService
-	s.newStopContext = func() (context.Context, context.CancelFunc) {
-		return withDeadline(clk, context.Background(), grace)
+	s.newStopContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+		return withDeadline(clk, context.WithoutCancel(parent), grace)
 	}
 	s.feed.track(s.runners)
 	if s.health != nil {
@@ -284,8 +286,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	return s.run(ctx)
 }
 
-// run is the body of Run, served as the service under the Windows service control manager.
+// run is the body of Run, served as the service under the Windows service control manager. It
+// runs under a Root execution context, so every Runner's Start context holds the same root.
 func (s *Supervisor) run(ctx context.Context) error {
+	return execctx.ExecuteIsolated(ctx, s.runRooted)
+}
+
+// runRooted runs the Supervisor with ctx, which holds the root execution context.
+func (s *Supervisor) runRooted(ctx context.Context) error {
 	defer s.feed.setPhase(phaseStopped)
 
 	s.log = s.logger
@@ -325,7 +333,7 @@ func (s *Supervisor) run(ctx context.Context) error {
 	s.watchdog.disarm()
 	s.notifySystemd(ctx, systemd.Stopping)
 
-	stopCtx, cancel := s.newStopContext()
+	stopCtx, cancel := s.newStopContext(ctx)
 	defer cancel()
 
 	errs := []error{failure}
@@ -385,8 +393,13 @@ func (s *Supervisor) notifySystemd(ctx context.Context, state string) {
 }
 
 // armWatchdog arms the systemd watchdog when WithSystemd was given and systemd expects pings: a
-// tick every half of the interval it reports, on the Supervisor's clock. A watchdog setting that
-// cannot be parsed is logged and arms nothing.
+// tick at once and then every half of the interval it reports, on the Supervisor's clock. Half the
+// interval is the target the ticks are scheduled for, not a deadline: a tick, the liveness
+// snapshot plus the WATCHDOG=1 write, that runs past it starts the next tick as soon as it
+// finishes, so its ping is late against that schedule by the overrun. The write alone is bounded
+// at the one second systemd.Notify puts on it (notifyTimeout). systemd restarts the process only
+// when the time since the preceding accepted ping exceeds the whole interval. A watchdog setting
+// that cannot be parsed is logged and arms nothing.
 func (s *Supervisor) armWatchdog(ctx context.Context) {
 	if s.systemd == nil {
 		return
@@ -399,18 +412,21 @@ func (s *Supervisor) armWatchdog(ctx context.Context) {
 	if !enabled {
 		return
 	}
-	s.watchdog.arm(s.clock, interval/2, s.live, func() {
-		s.notifySystemd(context.Background(), systemd.Watchdog)
+	// The watchdog outlives the run's cancellation, which only disarms it at the stop phase, but
+	// keeps the execution node so what a check or a failed ping logs belongs to the run.
+	wctx := context.WithoutCancel(ctx)
+	s.watchdog.arm(s.clock, interval/2, func() bool { return s.live(wctx) }, func() {
+		s.notifySystemd(wctx, systemd.Watchdog)
 	})
 }
 
 // live reports whether every Liveness check of the Health passes, each under the Health's check
 // timeout, and true without a Health.
-func (s *Supervisor) live() bool {
+func (s *Supervisor) live(ctx context.Context) bool {
 	if s.health == nil {
 		return true
 	}
-	return s.health.SnapshotOf(context.Background(), health.Liveness).Live
+	return s.health.SnapshotOf(ctx, health.Liveness).Live
 }
 
 // watchdog is the systemd watchdog timer. stop cancels the armed tick, and stopped, once set by
@@ -422,9 +438,12 @@ type watchdog struct {
 	stopped bool
 }
 
-// arm has clk call tick every period from now on: each tick asks live, outside the lock so
+// arm has clk call tick at once and then every period: each tick asks live, outside the lock so
 // that a slow check never holds up disarm, then pings when it reports true and arms the next
-// tick, both under the lock and only while the watchdog is not stopped.
+// tick, both under the lock and only while the watchdog is not stopped. The next tick falls one
+// period after the start of this one, so the time live takes does not stretch the interval
+// between pings; a check that outlives the period arms the next tick at once, and its ping is
+// late by as much as the check overran.
 func (w *watchdog) arm(clk clock.Clock, period time.Duration, live func() bool, ping func()) {
 	var tick func()
 	tick = func() {
@@ -434,6 +453,7 @@ func (w *watchdog) arm(clk clock.Clock, period time.Duration, live func() bool, 
 		if stopped {
 			return
 		}
+		start := clk.Now()
 		ok := live()
 
 		w.mu.Lock()
@@ -444,7 +464,7 @@ func (w *watchdog) arm(clk clock.Clock, period time.Duration, live func() bool, 
 		if ok {
 			ping()
 		}
-		w.stop = clk.AfterFunc(period, tick)
+		w.stop = clk.AfterFunc(max(period-clk.Now().Sub(start), 0), tick)
 	}
 
 	w.mu.Lock()
@@ -452,7 +472,9 @@ func (w *watchdog) arm(clk clock.Clock, period time.Duration, live func() bool, 
 	if w.stopped {
 		return
 	}
-	w.stop = clk.AfterFunc(period, tick)
+	// The first tick runs at once, so the first ping is due no later than its check takes, not
+	// one period plus that.
+	w.stop = clk.AfterFunc(0, tick)
 }
 
 // disarm stops the watchdog for good. Once it returns no tick pings or arms another. It does
@@ -463,6 +485,9 @@ func (w *watchdog) disarm() {
 	w.stopped = true
 	if w.stop != nil {
 		w.stop()
+		// A stopped watchdog never re-arms; dropping the stop func releases the run context
+		// its timer closure holds.
+		w.stop = nil
 	}
 }
 

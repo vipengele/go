@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 )
 
@@ -187,7 +188,7 @@ func TestDefaultStopContextIsBoundedByGrace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	ctx, cancel := s.newStopContext()
+	ctx, cancel := s.newStopContext(context.Background())
 	defer cancel()
 
 	if err := ctx.Err(); err != nil {
@@ -460,6 +461,12 @@ type subscription struct {
 // returns at once.
 func launchRun(t *testing.T, opts []Option, list ...Runner) *harness {
 	t.Helper()
+	return launchRunUnder(t, context.Background(), opts, list...)
+}
+
+// launchRunUnder is launchRun with the run context derived from parent.
+func launchRunUnder(t *testing.T, parent context.Context, opts []Option, list ...Runner) *harness {
+	t.Helper()
 	h := &harness{t: t, baseline: runtime.NumGoroutine(), rec: &recorder{}}
 	for _, r := range list {
 		sc, ok := r.(interface{ script() *scriptedRunner })
@@ -496,7 +503,7 @@ func launchRun(t *testing.T, opts []Option, list ...Runner) *harness {
 		h.unnotified <- subscription{ch: c, starts: h.rec.startOrder(), stops: h.rec.stopOrder()}
 	}
 	stopCtx, cancelStop := context.WithCancel(context.Background())
-	s.newStopContext = func() (context.Context, context.CancelFunc) { return stopCtx, cancelStop }
+	s.newStopContext = func(context.Context) (context.Context, context.CancelFunc) { return stopCtx, cancelStop }
 	h.waiting = make(chan struct{}, 16)
 	s.waiting = func() {
 		select {
@@ -504,7 +511,7 @@ func launchRun(t *testing.T, opts []Option, list ...Runner) *harness {
 		default:
 		}
 	}
-	runCtx, cancelRun := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "run"))
+	runCtx, cancelRun := context.WithCancel(context.WithValue(parent, ctxKey{}, "run"))
 	h.cancelRun, h.expireStart, h.expireReload, h.cancelStop = cancelRun, expireStart, expireReload, cancelStop
 
 	h.result = make(chan error, 1)
@@ -813,7 +820,7 @@ func TestRunStartPhaseEndingBetweenTwoStartsStopsTheStartedRunners(t *testing.T)
 			s.newStartContext = func(parent context.Context) (context.Context, context.CancelFunc) {
 				return phaseContext{Context: context.WithoutCancel(parent), ended: &ended}, func() {}
 			}
-			s.newStopContext = func() (context.Context, context.CancelFunc) {
+			s.newStopContext = func(context.Context) (context.Context, context.CancelFunc) {
 				return context.WithCancel(context.Background())
 			}
 			waited := make(chan struct{}, 1)
@@ -902,7 +909,7 @@ func TestRunStartReturningTheEndOfItsContextAfterThePhaseEndedIsNoStartFailure(t
 			s.newStartContext = func(parent context.Context) (context.Context, context.CancelFunc) {
 				return phaseContext{Context: context.WithoutCancel(parent), ended: &ended}, func() {}
 			}
-			s.newStopContext = func() (context.Context, context.CancelFunc) {
+			s.newStopContext = func(context.Context) (context.Context, context.CancelFunc) {
 				return context.WithCancel(context.Background())
 			}
 			b.onStart = func() {
@@ -1021,6 +1028,92 @@ func TestRunStartContextCarriesTheRunValuesAndEndsWithTheStartPhase(t *testing.T
 		t.Errorf("Run = %v, want nil", err)
 	}
 	h.finish()
+}
+
+func TestRunStartContextsHoldOneRootExecutionContext(t *testing.T) {
+	h := runScripted(t, newScripted("a"), newScripted("b"))
+	t.Cleanup(h.finish)
+	id := execctx.ID(h.startCtx[0])
+	if id == "" {
+		t.Fatal("Start context holds no execution context")
+	}
+	if got := execctx.ID(h.startCtx[1]); got != id {
+		t.Errorf("second Start context ID = %q, want %q", got, id)
+	}
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+}
+
+func TestRunStartContextsDoNotInheritTheCallersExecutionContext(t *testing.T) {
+	parentCtx, end := execctx.Entry(context.Background())
+	defer end()
+	key := execctx.NewKey[string]("parent.property")
+	key.Set(parentCtx, "x")
+
+	a, b := newScripted("a"), newScripted("b")
+	h := launchRunUnder(t, parentCtx, nil, a, b)
+	t.Cleanup(h.finish)
+	for _, r := range []*scriptedRunner{a, b} {
+		h.startCtx = append(h.startCtx, <-r.started)
+	}
+	<-h.waiting
+	for i, ctx := range h.startCtx {
+		if v, ok := key.Get(ctx); ok {
+			t.Errorf("Start context %d reads the caller's property %q", i, v)
+		}
+		if got := execctx.ID(ctx); got == "" || got == execctx.ID(parentCtx) {
+			t.Errorf("Start context %d ID = %q, want a root distinct from the caller's %q", i, got, execctx.ID(parentCtx))
+		}
+	}
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+}
+
+type stopCapture struct {
+	*scriptedRunner
+	stopCtx chan context.Context
+	stopErr chan error
+}
+
+func (c *stopCapture) Stop(ctx context.Context) error {
+	c.stopCtx <- ctx
+	c.stopErr <- ctx.Err()
+	return c.scriptedRunner.Stop(ctx)
+}
+
+func TestRunStopContextKeepsTheExecutionNodeAndSurvivesTheRunCancellation(t *testing.T) {
+	r := &stopCapture{scriptedRunner: newScripted("a"), stopCtx: make(chan context.Context, 1), stopErr: make(chan error, 1)}
+	r.rec = &recorder{}
+	s, err := New([]Runner{r}, WithLogger(logging.Discard()))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- s.Run(runCtx) }()
+	startCtx := <-r.started
+	cancelRun()
+	if err := <-result; err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	stopCtx := <-r.stopCtx
+	if err := <-r.stopErr; err != nil {
+		t.Errorf("Stop context when called = %v, want not cancelled", err)
+	}
+	id := execctx.ID(startCtx)
+	if id == "" {
+		t.Fatal("Start context holds no execution context")
+	}
+	if got := execctx.ID(stopCtx); got != id {
+		t.Errorf("Stop context ID = %q, want %q", got, id)
+	}
+	if _, ok := stopCtx.Deadline(); !ok {
+		t.Error("Stop context has no grace deadline")
+	}
 }
 
 func TestRunStopsEachRunnerOnlyAfterTheLaterOnesHaveExited(t *testing.T) {
@@ -1482,11 +1575,11 @@ func TestRunWaitsForAStartThatReturnsAfterStop(t *testing.T) {
 				t.Fatalf("New: %v", err)
 			}
 			if tt.start == nil {
-				s.newStopContext = func() (context.Context, context.CancelFunc) {
+				s.newStopContext = func(context.Context) (context.Context, context.CancelFunc) {
 					return newGraceEndingInFinish(), func() {}
 				}
 			} else {
-				s.newStopContext = func() (context.Context, context.CancelFunc) {
+				s.newStopContext = func(context.Context) (context.Context, context.CancelFunc) {
 					return context.WithCancel(context.Background())
 				}
 			}

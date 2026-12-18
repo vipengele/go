@@ -11,14 +11,16 @@ import (
 	"sync"
 	"testing"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 )
 
 // logged is one record a captureHandler received, with its attributes by key.
 type logged struct {
-	level slog.Level
-	msg   string
-	attrs map[string]slog.Value
+	level  slog.Level
+	msg    string
+	attrs  map[string]slog.Value
+	execID string // the ID of the execution context the record was logged under
 }
 
 // capturedLog is the records of one test, in the order they were handled. Run logs from one
@@ -49,8 +51,8 @@ type captureHandler struct {
 
 func (h captureHandler) Enabled(context.Context, slog.Level) bool { return true }
 
-func (h captureHandler) Handle(_ context.Context, r slog.Record) error {
-	rec := logged{level: r.Level, msg: r.Message, attrs: make(map[string]slog.Value)}
+func (h captureHandler) Handle(ctx context.Context, r slog.Record) error {
+	rec := logged{level: r.Level, msg: r.Message, attrs: make(map[string]slog.Value), execID: execctx.ID(ctx)}
 	for _, a := range h.attrs {
 		rec.attrs[a.Key] = a.Value
 	}
@@ -353,7 +355,7 @@ func TestRunLogsAStartThatReturnsNilAfterTheStartPhaseAsAStartAndAStop(t *testin
 				stop := context.AfterFunc(expire, cancel)
 				return ctx, func() { stop(); cancel() }
 			}
-			s.newStopContext = func() (context.Context, context.CancelFunc) {
+			s.newStopContext = func(context.Context) (context.Context, context.CancelFunc) {
 				return context.WithCancel(context.Background())
 			}
 			runCtx, cancelRun := context.WithCancel(context.Background())
