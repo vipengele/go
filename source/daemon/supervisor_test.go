@@ -461,6 +461,12 @@ type subscription struct {
 // returns at once.
 func launchRun(t *testing.T, opts []Option, list ...Runner) *harness {
 	t.Helper()
+	return launchRunUnder(t, context.Background(), opts, list...)
+}
+
+// launchRunUnder is launchRun with the run context derived from parent.
+func launchRunUnder(t *testing.T, parent context.Context, opts []Option, list ...Runner) *harness {
+	t.Helper()
 	h := &harness{t: t, baseline: runtime.NumGoroutine(), rec: &recorder{}}
 	for _, r := range list {
 		sc, ok := r.(interface{ script() *scriptedRunner })
@@ -505,7 +511,7 @@ func launchRun(t *testing.T, opts []Option, list ...Runner) *harness {
 		default:
 		}
 	}
-	runCtx, cancelRun := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "run"))
+	runCtx, cancelRun := context.WithCancel(context.WithValue(parent, ctxKey{}, "run"))
 	h.cancelRun, h.expireStart, h.expireReload, h.cancelStop = cancelRun, expireStart, expireReload, cancelStop
 
 	h.result = make(chan error, 1)
@@ -1026,6 +1032,7 @@ func TestRunStartContextCarriesTheRunValuesAndEndsWithTheStartPhase(t *testing.T
 
 func TestRunStartContextsHoldOneRootExecutionContext(t *testing.T) {
 	h := runScripted(t, newScripted("a"), newScripted("b"))
+	t.Cleanup(h.finish)
 	id := execctx.ID(h.startCtx[0])
 	if id == "" {
 		t.Fatal("Start context holds no execution context")
@@ -1037,7 +1044,33 @@ func TestRunStartContextsHoldOneRootExecutionContext(t *testing.T) {
 	if err := <-h.result; err != nil {
 		t.Errorf("Run = %v, want nil", err)
 	}
-	h.finish()
+}
+
+func TestRunStartContextsDoNotInheritTheCallersExecutionContext(t *testing.T) {
+	parentCtx, end := execctx.Entry(context.Background())
+	defer end()
+	key := execctx.NewKey[string]("parent.property")
+	key.Set(parentCtx, "x")
+
+	a, b := newScripted("a"), newScripted("b")
+	h := launchRunUnder(t, parentCtx, nil, a, b)
+	t.Cleanup(h.finish)
+	for _, r := range []*scriptedRunner{a, b} {
+		h.startCtx = append(h.startCtx, <-r.started)
+	}
+	<-h.waiting
+	for i, ctx := range h.startCtx {
+		if v, ok := key.Get(ctx); ok {
+			t.Errorf("Start context %d reads the caller's property %q", i, v)
+		}
+		if got := execctx.ID(ctx); got == "" || got == execctx.ID(parentCtx) {
+			t.Errorf("Start context %d ID = %q, want a root distinct from the caller's %q", i, got, execctx.ID(parentCtx))
+		}
+	}
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
 }
 
 type stopCapture struct {
