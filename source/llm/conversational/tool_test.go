@@ -240,6 +240,55 @@ func TestToolDuplicateKeyKeepsTheLastValue(t *testing.T) {
 	}
 }
 
+func TestToolDuplicateKeyDecodesOnlyTheLastValue(t *testing.T) {
+	type in struct {
+		City string `json:"city"`
+		N    int    `json:"n"`
+	}
+	var got in
+	tool, err := NewTool("f", "", func(_ context.Context, v in) (Result, error) {
+		got = v
+		return Result{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, input string
+		want        in
+	}{
+		{"null last", `{"city":"Lisbon","city":null,"n":1}`, in{N: 1}},
+		{"valid last after a type error", `{"city":"x","n":"x","n":1}`, in{City: "x", N: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got = in{}
+			if content, isError := tool.run(t.Context(), json.RawMessage(tc.input)); isError {
+				t.Fatalf("run = %+v, an error result", content)
+			}
+			if got != tc.want {
+				t.Fatalf("handler got %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestToolMapInputKeepsEveryKey(t *testing.T) {
+	var got map[string]int
+	tool, err := NewTool("f", "", func(_ context.Context, in map[string]int) (Result, error) {
+		got = in
+		return Result{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if content, isError := tool.run(t.Context(), json.RawMessage(`{"a":1,"b":2,"a":3}`)); isError {
+		t.Fatalf("run = %+v, an error result", content)
+	}
+	if len(got) != 2 || got["a"] != 3 || got["b"] != 2 {
+		t.Fatalf("handler got %v, want map[a:3 b:2]", got)
+	}
+}
+
 func TestToolOtherSpellingAmongManyKeys(t *testing.T) {
 	tool, err := NewTool("f", "", func(context.Context, weatherIn) (Result, error) {
 		t.Error("handler called")
@@ -271,8 +320,14 @@ func TestExecuteTruncatedInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(got.Content) != 2 {
+		t.Fatalf("got %d results, want 2", len(got.Content))
+	}
 	for i, c := range got.Content {
 		r, text := resultText(t, c)
+		if want := strconv.Itoa(i + 1); r.ToolUseID != want {
+			t.Errorf("result %d answers %q, want %q", i, r.ToolUseID, want)
+		}
 		if !r.IsError || text != "invalid input: not a valid JSON document" {
 			t.Errorf("result %d = %+v, want the invalid JSON error", i, r)
 		}
