@@ -111,6 +111,21 @@
 // body is open: both are released when the body is closed, or at once when the send fails or the
 // response has no body to close.
 //
+// # Execution context
+//
+// New installs the execution-context Filter (OrderExecutionContext, 150), between observability
+// and auth and outside the retry Filter. It sends the ID of the request context's
+// execution-context node in X-Correlation-Id and the node's service name in X-Service-Name, each
+// replacing a value the caller set, so every attempt of a retried request carries the same ID. A
+// request whose context has no node, or a node with no service name, goes without the header
+// concerned, and a value the caller set for it stays. A Client derived with With keeps the Filter;
+// a Filter added under the name "execution-context" replaces it, and a Filter of another name on
+// order 150 makes New return a *DuplicateOrderError.
+//
+// The headers go to every authority the request reaches, a redirect to another authority
+// included, whatever the Engine's redirect policy: a third party can find the ID in its logs on
+// purpose, and the headers carry no credential.
+//
 // # Auth Filter
 //
 // OAuth2 returns the auth Filter (OrderAuth, 200), which sends each request with an OAuth2 bearer

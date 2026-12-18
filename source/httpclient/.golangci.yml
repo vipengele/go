@@ -16,3 +16,4 @@ linters:
             - go.vipengele.org/httpclient
             - go.vipengele.org/resilience
             - go.vipengele.org/commons/clock
+            - go.vipengele.org/commons/execctx

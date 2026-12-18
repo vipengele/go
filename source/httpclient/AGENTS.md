@@ -21,12 +21,20 @@ go mod tidy
 ## Gotchas
 
 - `depguard` in `.golangci.yml` allows the standard library, this module,
-  `go.vipengele.org/resilience` and `go.vipengele.org/commons/clock`, nothing else, and
+  `go.vipengele.org/resilience`, `go.vipengele.org/commons/clock` and
+  `go.vipengele.org/commons/execctx`, nothing else, and
   `gochecknoglobals` is on: defaults are built by functions (`defaultTransport()`), never package
   variables.
 - Every `Transport` meets three obligations (`transport.go`): honour the request context, leave
   closing the response body to the caller, and never modify the request (send a clone). An error
   comes with a nil response.
+- `New` installs the `execution-context` Filter (`execctx.go`, `OrderExecutionContext` 150) in the
+  config's chain before the options run, so `With` keeps it and a `WithFilter` of that name is the
+  one way to replace it; a consumer Filter on order 150 makes `New` fail with a
+  `*DuplicateOrderError`. It clones the request and sets `X-Correlation-Id` and `X-Service-Name`
+  from the context's node, outside retry so every attempt carries one ID. `CheckRedirect` never
+  strips them: they follow every redirect, to another authority too, on purpose, so third parties
+  can find the ID in their logs.
 - `Engine` sends `req.Clone(...)` through an `*http.Client`, so the client's `CheckRedirect`, `Jar`
   and `Timeout` apply beneath every Filter. `NewEngine` builds its own `http.Transport` with
   `http.DefaultTransport`'s settings rather than cloning the global, which any package can replace.

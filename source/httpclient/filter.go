@@ -8,6 +8,10 @@ const (
 	// everything else, so it sees the request as the caller sent it.
 	OrderObservability = 100
 
+	// OrderExecutionContext places the Filter that sends the execution context in the request
+	// headers, outside the retry Filter so that every attempt carries the same ID.
+	OrderExecutionContext = 150
+
 	// OrderAuth places a Filter that adds credentials to the request.
 	OrderAuth = 200
 
