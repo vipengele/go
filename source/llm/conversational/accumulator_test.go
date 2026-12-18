@@ -143,7 +143,7 @@ func TestAccumulatorMessageStopChecks(t *testing.T) {
 }
 
 func TestAccumulatorSizeLimit(t *testing.T) {
-	a := Accumulator{limit: 4}
+	a := Accumulator{limit: blockOverhead + 4}
 	for _, ev := range []Event{
 		MessageStart{Role: RoleAssistant},
 		BlockStart{0, Text{}},
@@ -156,5 +156,38 @@ func TestAccumulatorSizeLimit(t *testing.T) {
 	err := a.Add(BlockDelta{0, TextDelta{"e"}})
 	if err == nil || !strings.Contains(err.Error(), "size limit at block 0") || strings.Contains(err.Error(), "abcd") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAccumulatorBlockLimits(t *testing.T) {
+	var a Accumulator
+	if err := a.Add(MessageStart{Role: RoleAssistant}); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	for i := 0; i <= maxBlocks && err == nil; i++ {
+		err = a.Add(BlockStart{i, Text{}})
+	}
+	if err == nil || !strings.Contains(err.Error(), "block 1024") {
+		t.Errorf("many empty blocks err = %v", err)
+	}
+
+	b := Accumulator{limit: blockOverhead + 8}
+	_ = b.Add(MessageStart{Role: RoleAssistant})
+	err = b.Add(BlockStart{0, ToolUse{ID: strings.Repeat("x", 9)}})
+	if err == nil || !strings.Contains(err.Error(), "size limit at block 0") || strings.Contains(err.Error(), "xxx") {
+		t.Errorf("oversized tool use id err = %v", err)
+	}
+}
+
+func TestAccumulatorToolInputRejectsNonJSONWhitespace(t *testing.T) {
+	_, err := fold(t,
+		MessageStart{Role: RoleAssistant},
+		BlockStart{0, ToolUse{ID: "t"}},
+		BlockDelta{0, ToolInputDelta{"\u00a0{}"}},
+		BlockStop{0},
+	)
+	if err == nil || !strings.Contains(err.Error(), "not valid JSON") {
+		t.Errorf("err = %v", err)
 	}
 }

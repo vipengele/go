@@ -6,8 +6,15 @@ import (
 	"strconv"
 )
 
-// maxResponseBytes bounds the bytes of text, reasoning, opaque and tool-input deltas one Accumulator takes.
-const maxResponseBytes = 64 << 20
+const (
+	// maxResponseBytes bounds the bytes of block starts and of text, reasoning, opaque and tool-input deltas
+	// one Accumulator takes.
+	maxResponseBytes = 64 << 20
+	// maxBlocks bounds the blocks one Accumulator starts.
+	maxBlocks = 1024
+	// blockOverhead is what a block start costs the size budget besides its initial content.
+	blockOverhead = 64
+)
 
 // protocolError is the *Error of a stream that breaks the event order or carries a malformed block. Its
 // text names the event and the index, never the content of a block.
@@ -22,7 +29,8 @@ func protocolError(msg string) error {
 // twice, a delta that does not match its block, an unsupported block content, or tool input that is not
 // valid JSON. A MessageStop with no stop reason, or with the stop reason StopToolUse when no completed block
 // is a ToolUse, is also an error, and leaves the Accumulator not done. The deltas of a response may total
-// at most 64 MiB; the delta that passes that is an error. The text of such an error names the problem and
+// at most 64 MiB, counting each block start as a fixed overhead plus its initial content (a tool use's ID and
+// name included), and a response may start at most 1024 blocks; the event that passes either is an error. The text of such an error names the problem and
 // the block index, never content. After an error the Accumulator is unusable.
 //
 // The final usage is the MessageStop's when that event arrived, else the MessageStart's.
@@ -34,7 +42,7 @@ type Accumulator struct {
 	content       []Content
 	open          map[int]*openBlock
 	seen          map[int]bool
-	total, limit  int // delta bytes taken so far; limit is maxResponseBytes when zero
+	total, limit  int // bytes taken so far; limit is maxResponseBytes when zero
 }
 
 // openBlock is a started block: its initial content and the bytes its deltas have added.
@@ -92,7 +100,7 @@ func (a *Accumulator) hasToolUse() bool {
 	return false
 }
 
-// take counts n delta bytes against the size budget.
+// take counts n bytes against the size budget.
 func (a *Accumulator) take(index, n int) error {
 	limit := a.limit
 	if limit == 0 {
@@ -113,6 +121,21 @@ func (a *Accumulator) start(ev BlockStart) error {
 	case Text, ToolUse, Reasoning:
 	default:
 		return protocolError("block " + strconv.Itoa(ev.Index) + " starts with content a response cannot hold")
+	}
+	if len(a.seen) >= maxBlocks {
+		return protocolError("block " + strconv.Itoa(ev.Index) + " starts past the limit of " + strconv.Itoa(maxBlocks) + " blocks")
+	}
+	n := blockOverhead
+	switch c := ev.Content.(type) {
+	case Text:
+		n += len(c.Text)
+	case ToolUse:
+		n += len(c.ID) + len(c.Name) + len(c.Input)
+	case Reasoning:
+		n += len(c.Text) + len(c.Opaque)
+	}
+	if err := a.take(ev.Index, n); err != nil {
+		return err
 	}
 	if a.open == nil {
 		a.open, a.seen = map[int]*openBlock{}, map[int]bool{}
@@ -179,7 +202,7 @@ func (a *Accumulator) stopBlock(index int) error {
 		v.Opaque = append(v.Opaque, b.opaque...)
 		c = v
 	case ToolUse:
-		in := bytes.TrimSpace(b.input)
+		in := bytes.Trim(b.input, " \t\r\n")
 		if len(in) == 0 {
 			in = []byte("{}")
 		}
