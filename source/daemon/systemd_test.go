@@ -327,8 +327,13 @@ func TestSystemdWatchdogChecksAndPingFailureCarryTheExecutionNode(t *testing.T) 
 	}
 
 	clock.Advance(time.Second)
-	if got := <-checkID; got != id {
-		t.Errorf("liveness check context ID = %q, want %q", got, id)
+	select {
+	case got := <-checkID:
+		if got != id {
+			t.Errorf("liveness check context ID = %q, want %q", got, id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("liveness check not called within 5s of the tick")
 	}
 	var failed []logged
 	for range 500 {
