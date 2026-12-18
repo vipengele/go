@@ -393,10 +393,11 @@ func (s *Supervisor) notifySystemd(ctx context.Context, state string) {
 }
 
 // armWatchdog arms the systemd watchdog when WithSystemd was given and systemd expects pings: a
-// tick at once and then every half of the interval it reports, on the Supervisor's clock. A
-// liveness snapshot must finish within half of the interval: a ping is late by as much as its
-// check takes beyond that, and one that outlasts the whole interval lets systemd restart the
-// process. A watchdog setting that cannot be parsed is logged and arms nothing.
+// tick at once and then every half of the interval it reports, on the Supervisor's clock. The
+// liveness snapshot and the WATCHDOG=1 write together, measured from the start of the tick, must
+// finish within half of the interval; the write alone can take up to the one-second bound
+// systemd.Notify puts on it (notifyTimeout). A tick that runs over makes its ping late by the
+// overrun, and one that outlasts the whole interval lets systemd restart the process. A watchdog setting that cannot be parsed is logged and arms nothing.
 func (s *Supervisor) armWatchdog(ctx context.Context) {
 	if s.systemd == nil {
 		return
