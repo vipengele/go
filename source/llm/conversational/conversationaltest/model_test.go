@@ -205,3 +205,17 @@ func TestScriptIsTakenAtStreamNotAtIteration(t *testing.T) {
 		t.Errorf("requests = %#v, want [A, B]", reqs)
 	}
 }
+
+func TestNewCopiesItsScripts(t *testing.T) {
+	scripts := []Script{TextReply("one")}
+	m := New(t, scripts...)
+	scripts[0].Events[1] = conversational.BlockStart{Index: 0, Content: conversational.Image{}}
+	scripts[0] = TextReply("two")
+	resp, err := conversational.Complete(context.Background(), m, userRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resp.Message.Content[0].(conversational.Text).Text; got != "one" {
+		t.Errorf("text = %q, want %q", got, "one")
+	}
+}

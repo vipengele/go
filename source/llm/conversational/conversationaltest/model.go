@@ -4,6 +4,7 @@ package conversationaltest
 import (
 	"context"
 	"iter"
+	"slices"
 	"sync"
 	"testing"
 
@@ -32,6 +33,10 @@ type Model struct {
 // does not end at its MessageStop.
 func New(t testing.TB, scripts ...Script) *Model {
 	t.Helper()
+	scripts = slices.Clone(scripts)
+	for i := range scripts {
+		scripts[i].Events = slices.Clone(scripts[i].Events)
+	}
 	for i, s := range scripts {
 		for j, ev := range s.Events {
 			if _, ok := ev.(conversational.MessageStop); !ok {
