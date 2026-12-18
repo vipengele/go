@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/daemon/systemd"
 	"go.vipengele.org/httpserver/health"
 )
@@ -294,6 +295,57 @@ func TestSystemdWatchdogDoesNotPingWhileLivenessFails(t *testing.T) {
 		t.Errorf("Run = %v, want nil", err)
 	}
 	sdReceive(t, conn, systemd.Stopping)
+	h.finish()
+}
+
+func TestSystemdWatchdogChecksAndPingFailureCarryTheExecutionNode(t *testing.T) {
+	path, conn := sdNotifySocket(t)
+	clock := newManualClock()
+	capture, logger := newCapture()
+	checkID := make(chan string, 1)
+	registry := health.New()
+	err := registry.Add("heart", func(ctx context.Context) error {
+		select {
+		case checkID <- execctx.ID(ctx):
+		default:
+		}
+		return nil
+	}, health.Liveness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := sdEnv{"NOTIFY_SOCKET": path, "WATCHDOG_USEC": "2000000"}
+	h := runScriptedWith(t, []Option{WithClock(clock), WithLogger(logger), WithHealth(registry), WithSystemd(env.lookup)},
+		newScripted("a"))
+	sdReceive(t, conn, systemd.Ready)
+	id := execctx.ID(h.startCtx[0])
+	if id == "" {
+		t.Fatal("Start context holds no execution context")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	clock.Advance(time.Second)
+	if got := <-checkID; got != id {
+		t.Errorf("liveness check context ID = %q, want %q", got, id)
+	}
+	var failed []logged
+	for range 500 {
+		if failed = systemdRecords(capture); len(failed) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	checkSystemdWarning(t, failed, msgNotifyFailed)
+	if got := failed[0].execID; got != id {
+		t.Errorf("ping failure logged under ID %q, want %q", got, id)
+	}
+
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
 	h.finish()
 }
 

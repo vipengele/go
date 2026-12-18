@@ -407,18 +407,21 @@ func (s *Supervisor) armWatchdog(ctx context.Context) {
 	if !enabled {
 		return
 	}
-	s.watchdog.arm(s.clock, interval/2, s.live, func() {
-		s.notifySystemd(context.Background(), systemd.Watchdog)
+	// The watchdog outlives the run's cancellation, which only disarms it at the stop phase, but
+	// keeps the execution node so what a check or a failed ping logs belongs to the run.
+	wctx := context.WithoutCancel(ctx)
+	s.watchdog.arm(s.clock, interval/2, func() bool { return s.live(wctx) }, func() {
+		s.notifySystemd(wctx, systemd.Watchdog)
 	})
 }
 
 // live reports whether every Liveness check of the Health passes, each under the Health's check
 // timeout, and true without a Health.
-func (s *Supervisor) live() bool {
+func (s *Supervisor) live(ctx context.Context) bool {
 	if s.health == nil {
 		return true
 	}
-	return s.health.SnapshotOf(context.Background(), health.Liveness).Live
+	return s.health.SnapshotOf(ctx, health.Liveness).Live
 }
 
 // watchdog is the systemd watchdog timer. stop cancels the armed tick, and stopped, once set by
