@@ -64,7 +64,14 @@ func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request)
 // input is valid JSON, since the Accumulator fails on a malformed input before the stop reason arrives. A
 // block whose input is malformed stays in malformed: a reply cut off by the output limit drops it and still
 // ends with StopMaxTokens, and any other stop reason fails the stream.
+//
+// MessageStop is emitted only for a complete sequence: message_start seen and every started block stopped.
+// A block event before message_start, a start for an open index and a delta or stop for one that is not
+// open fail the stream as Other; a message_stop that arrives with no message_start or with a block still
+// open fails it as Unavailable, like a stream cut off before message_stop.
 type streamState struct {
+	started   bool
+	open      map[int]bool
 	usage     conversational.Usage
 	stop      conversational.StopReason
 	done      bool
@@ -82,6 +89,9 @@ type toolBlock struct {
 // (a ping, a citation) maps to none.
 func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.Event, error) {
 	idx := int(ev.Index)
+	if err := s.track(ev.Type, idx); err != nil {
+		return nil, err
+	}
 	switch ev.Type {
 	case "message_start":
 		u := ev.Message.Usage
@@ -170,13 +180,47 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 		set(&s.usage.CacheWrite, u.CacheCreationInputTokens)
 		return nil, nil
 	case "message_stop":
-		if s.stop == "" {
+		if s.stop == "" || !s.started || len(s.open) > 0 {
 			return nil, &conversational.Error{Kind: conversational.Unavailable, Err: io.ErrUnexpectedEOF}
 		}
 		s.done = true
 		return []conversational.Event{conversational.MessageStop{Stop: s.stop, Usage: s.usage}}, nil
 	}
 	return nil, nil
+}
+
+// track records the message and block lifecycle and refuses an event out of order. It names indexes only.
+func (s *streamState) track(typ string, idx int) error {
+	switch typ {
+	case "message_start":
+		s.started = true
+		return nil
+	case "content_block_start", "content_block_delta", "content_block_stop":
+	default:
+		return nil
+	}
+	var violation string
+	switch {
+	case !s.started:
+		violation = typ + " before message_start"
+	case typ == "content_block_start" && s.open[idx]:
+		violation = typ + " for block " + strconv.Itoa(idx) + ", which is already open"
+	case typ != "content_block_start" && !s.open[idx]:
+		violation = typ + " for block " + strconv.Itoa(idx) + ", which is not open"
+	}
+	if violation != "" {
+		return &conversational.Error{Kind: conversational.Other, Err: protocolError(violation)}
+	}
+	switch typ {
+	case "content_block_start":
+		if s.open == nil {
+			s.open = map[int]bool{}
+		}
+		s.open[idx] = true
+	case "content_block_stop":
+		delete(s.open, idx)
+	}
+	return nil
 }
 
 // stopReason maps the provider's stop reason. A stop sequence is the model finishing its turn, and a reply
@@ -208,3 +252,9 @@ type malformedInput int
 func (e malformedInput) Error() string {
 	return "anthropic: tool input of block " + strconv.Itoa(int(e)) + " is not valid JSON"
 }
+
+// protocolError is an event the Messages stream protocol does not allow at that point. It names the event and
+// the block index, never content.
+type protocolError string
+
+func (e protocolError) Error() string { return "anthropic: stream protocol violation: " + string(e) }

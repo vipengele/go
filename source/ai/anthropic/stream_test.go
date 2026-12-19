@@ -193,6 +193,66 @@ func TestStreamCutOffMidReply(t *testing.T) {
 	}
 }
 
+// sseEvents is an event stream of the given data lines, each event named after its type.
+func sseEvents(events ...string) httpclienttest.Step {
+	var b strings.Builder
+	for _, data := range events {
+		var head struct{ Type string }
+		_ = json.Unmarshal([]byte(data), &head)
+		b.WriteString("event: " + head.Type + "\ndata: " + data + "\n\n")
+	}
+	return httpclienttest.Respond(200, b.String(), httpclienttest.Header("Content-Type", "text/event-stream"))
+}
+
+const (
+	evMessageStart = `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}`
+	evBlockStart   = `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`
+	evBlockDelta   = `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"secret"}}`
+	evBlockStop    = `{"type":"content_block_stop","index":0}`
+	evMessageDelta = `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`
+	evMessageStop  = `{"type":"message_stop"}`
+)
+
+func TestStreamIncompleteSequenceIsNotAStop(t *testing.T) {
+	for name, step := range map[string]httpclienttest.Step{
+		"no message_start":   sseEvents(evMessageDelta, evMessageStop),
+		"block left open":    sseEvents(evMessageStart, evBlockStart, evBlockDelta, evMessageDelta, evMessageStop),
+		"no stop reason yet": sseEvents(evMessageStart, evBlockStart, evBlockStop, evMessageStop),
+	} {
+		c, _ := scriptedClient(t, nil, step)
+		evs, err := drain(buildModel(t, c), hiRequest())
+		for _, ev := range evs {
+			if _, ok := ev.(conversational.MessageStop); ok {
+				t.Errorf("%s: MessageStop emitted", name)
+			}
+		}
+		if ce := wantKind(t, err, conversational.Unavailable); !errors.Is(ce, io.ErrUnexpectedEOF) {
+			t.Errorf("%s: cause %v", name, ce.Err)
+		}
+	}
+}
+
+func TestStreamOutOfOrderBlockEventIsOther(t *testing.T) {
+	for name, tc := range map[string]struct {
+		step httpclienttest.Step
+		want string
+	}{
+		"delta before message_start": {sseEvents(evBlockDelta, evMessageStart), "before message_start"},
+		"start before message_start": {sseEvents(evBlockStart, evMessageStart), "before message_start"},
+		"stop of a block not open":   {sseEvents(evMessageStart, evBlockStop), "block 0, which is not open"},
+		"delta of a block not open":  {sseEvents(evMessageStart, evBlockDelta), "block 0, which is not open"},
+		"start of an open block":     {sseEvents(evMessageStart, evBlockStart, evBlockStart), "block 0, which is already open"},
+		"stop of a stopped block":    {sseEvents(evMessageStart, evBlockStart, evBlockStop, evBlockStop), "block 0, which is not open"},
+	} {
+		c, _ := scriptedClient(t, nil, tc.step)
+		_, err := drain(buildModel(t, c), hiRequest())
+		ce := wantKind(t, err, conversational.Other)
+		if msg := ce.Err.Error(); !strings.Contains(msg, tc.want) || strings.Contains(msg, "secret") {
+			t.Errorf("%s: cause %q", name, msg)
+		}
+	}
+}
+
 func TestStreamErrorEvent(t *testing.T) {
 	c, _ := scriptedClient(t, nil, sseStep(t, "errorevent.sse"))
 	evs, err := drain(buildModel(t, c), hiRequest())
