@@ -662,6 +662,33 @@ func TestRetryFilterRetriesAPostWithAnIdempotencyKeyInAnyCase(t *testing.T) {
 	}
 }
 
+func TestRetryFilterDoesNotRetryAPostWhoseIdempotencyKeyHasNoValue(t *testing.T) {
+	t.Parallel()
+
+	for name, values := range map[string][]string{"no values": nil, "empty value": {""}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, p := newRetryHarness(t, 3, 0)
+			engine := httpclienttest.New(t, httpclienttest.Respond(http.StatusServiceUnavailable, ""))
+
+			req := newRetryRequest(t, t.Context(), http.MethodPost, strings.NewReader("x"))
+			req.Header["Idempotency-Key"] = values
+
+			resp, err := retryChain(t, p, engine).RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_ = resp.Body.Close()
+
+			if engine.Calls() != 1 {
+				t.Errorf("%d calls; want 1", engine.Calls())
+			}
+		})
+	}
+}
+
 func TestRetryFilterDoesNotRetryARetryAfterBeyondAUint64(t *testing.T) {
 	t.Parallel()
 
