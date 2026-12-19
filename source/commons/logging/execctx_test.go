@@ -249,3 +249,83 @@ func TestRecordAnAdapterChangesBeforeANestedLoggerCarriesTheExecutionContextOnce
 		t.Errorf("record carries the execution context %d times, want 1:\n%s", n, out.String())
 	}
 }
+
+// captureHandler keeps each record it handles as it arrives.
+type captureHandler struct{ records *[]slog.Record }
+
+func (h captureHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h captureHandler) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h captureHandler) WithGroup(string) slog.Handler            { return h }
+
+func (h captureHandler) Handle(_ context.Context, rec slog.Record) error {
+	*h.records = append(*h.records, rec.Clone())
+	return nil
+}
+
+func TestCallerAttributeKeyedExecutionContextCannotSuppressTheExecutionContext(t *testing.T) {
+	cases := []struct {
+		name   string
+		log    func(l *logging.Logger, ctx context.Context)
+		caller slog.Value
+	}{
+		{
+			name: "group",
+			log: func(l *logging.Logger, ctx context.Context) {
+				l.InfoContext(ctx, "m", slog.Group("execution_context", slog.String("id", "forged")))
+			},
+			caller: slog.GroupValue(slog.String("id", "forged")),
+		},
+		{
+			name: "string",
+			log: func(l *logging.Logger, ctx context.Context) {
+				l.LogAttrs(ctx, slog.LevelInfo, "m", slog.String("execution_context", "forged"))
+			},
+			caller: slog.StringValue("forged"),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, rootID, childID := nodeContext(t)
+			var records []slog.Record
+			tc.log(logging.Wrap(captureHandler{records: &records}, logging.HandlerOptions{}), ctx)
+			if len(records) != 1 {
+				t.Fatalf("records = %d, want 1", len(records))
+			}
+
+			var callerKept, real bool
+			var tenant any
+			records[0].Attrs(func(a slog.Attr) bool {
+				switch a.Key {
+				case "execution_context":
+					v := a.Value.Resolve()
+					if v.Equal(tc.caller) {
+						callerKept = true
+						return true
+					}
+					members := map[string]string{}
+					for _, m := range v.Group() {
+						members[m.Key] = m.Value.String()
+					}
+					real = members["id"] == childID && members["chain"] == rootID+","+childID
+				case "tenant":
+					tenant = a.Value.Any()
+				}
+				return true
+			})
+			if !callerKept || !real || tenant != "acme" {
+				t.Errorf("caller attribute kept = %v, execution context of %s = %v, tenant = %#v; record attributes: %v",
+					callerKept, childID, real, tenant, attrList(records[0]))
+			}
+		})
+	}
+}
+
+// attrList returns the top-level attributes of rec.
+func attrList(rec slog.Record) []slog.Attr {
+	var attrs []slog.Attr
+	rec.Attrs(func(a slog.Attr) bool {
+		attrs = append(attrs, a)
+		return true
+	})
+	return attrs
+}
