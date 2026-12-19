@@ -1,9 +1,12 @@
 package anthropic
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"iter"
+	"strconv"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
 	"go.vipengele.org/ai/conversational"
@@ -56,10 +59,23 @@ func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request)
 
 // streamState holds what a stream's events add up to: the usage so far and the stop reason, both known in
 // full only at the end.
+//
+// A tool_use block's events are held back until its content_block_stop and yielded together only when its
+// input is valid JSON, since the Accumulator fails on a malformed input before the stop reason arrives. A
+// block whose input is malformed stays in malformed: a reply cut off by the output limit drops it and still
+// ends with StopMaxTokens, and any other stop reason fails the stream.
 type streamState struct {
-	usage conversational.Usage
-	stop  conversational.StopReason
-	done  bool
+	usage     conversational.Usage
+	stop      conversational.StopReason
+	done      bool
+	tools     map[int]*toolBlock
+	malformed []int
+}
+
+// toolBlock is a tool_use block held back until its stop: its events so far and its input.
+type toolBlock struct {
+	events []conversational.Event
+	input  []byte
 }
 
 // handle maps one SDK event to zero or more neutral events. An event the neutral model has no place for
@@ -80,7 +96,13 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 		case "text":
 			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.Text{}}}, nil
 		case "tool_use":
-			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.ToolUse{ID: b.ID, Name: b.Name}}}, nil
+			if s.tools == nil {
+				s.tools = map[int]*toolBlock{}
+			}
+			s.tools[idx] = &toolBlock{events: []conversational.Event{
+				conversational.BlockStart{Index: idx, Content: conversational.ToolUse{ID: b.ID, Name: b.Name}},
+			}}
+			return nil, nil
 		case "thinking":
 			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.Reasoning{}}}, nil
 		case "redacted_thinking":
@@ -105,14 +127,35 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 		default:
 			return nil, nil
 		}
-		return []conversational.Event{conversational.BlockDelta{Index: idx, Delta: delta}}, nil
+		out := conversational.BlockDelta{Index: idx, Delta: delta}
+		if tb, ok := s.tools[idx]; ok {
+			tb.events = append(tb.events, out)
+			if d.Type == "input_json_delta" {
+				tb.input = append(tb.input, d.PartialJSON...)
+			}
+			return nil, nil
+		}
+		return []conversational.Event{out}, nil
 	case "content_block_stop":
-		return []conversational.Event{conversational.BlockStop{Index: idx}}, nil
+		tb, ok := s.tools[idx]
+		if !ok {
+			return []conversational.Event{conversational.BlockStop{Index: idx}}, nil
+		}
+		delete(s.tools, idx)
+		if in := bytes.Trim(tb.input, " \t\r\n"); len(in) > 0 && !json.Valid(in) {
+			s.malformed = append(s.malformed, idx)
+			return nil, nil
+		}
+		return append(tb.events, conversational.BlockStop{Index: idx}), nil
 	case "message_delta":
 		stop, err := stopReason(ev.Delta.StopReason)
 		if err != nil {
 			return nil, err
 		}
+		if len(s.malformed) > 0 && stop != conversational.StopMaxTokens {
+			return nil, &conversational.Error{Kind: conversational.Other, Err: malformedInput(s.malformed[0])}
+		}
+		s.malformed = nil
 		s.stop = stop
 		// The delta's counts are cumulative; a field it leaves at zero keeps the message_start value.
 		u := ev.Usage
@@ -157,3 +200,11 @@ func stopReason(r sdk.StopReason) (conversational.StopReason, error) {
 type unsupported string
 
 func (e unsupported) Error() string { return "anthropic: unsupported " + string(e) }
+
+// malformedInput is the index of a tool_use block whose input is not valid JSON in a reply that was not cut
+// off by the output limit. It never carries the input itself.
+type malformedInput int
+
+func (e malformedInput) Error() string {
+	return "anthropic: tool input of block " + strconv.Itoa(int(e)) + " is not valid JSON"
+}

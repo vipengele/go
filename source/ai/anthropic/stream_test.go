@@ -150,6 +150,29 @@ func TestStreamStopReasons(t *testing.T) {
 	}
 }
 
+func TestStreamToolInputCutOffByTheOutputLimitIsMaxTokens(t *testing.T) {
+	resp := streamResponse(t, sseStep(t, "truncatedtool.sse"))
+	if resp.Stop != conversational.StopMaxTokens {
+		t.Errorf("stop %q", resp.Stop)
+	}
+	if len(resp.Message.Content) != 1 || resp.Message.Content[0] != (conversational.Text{Text: "Checking the weather."}) {
+		t.Errorf("content %#v", resp.Message.Content)
+	}
+}
+
+func TestStreamMalformedToolInputIsOther(t *testing.T) {
+	body := strings.Replace(fixture(t, "truncatedtool.sse"), `"max_tokens"`, `"tool_use"`, 1)
+	c, _ := scriptedClient(t, nil, httpclienttest.Respond(200, body, httpclienttest.Header("Content-Type", "text/event-stream")))
+	resp, err := conversational.Complete(context.Background(), buildModel(t, c), hiRequest())
+	ce := wantKind(t, err, conversational.Other)
+	if msg := ce.Err.Error(); !strings.Contains(msg, "block 1") || strings.Contains(msg, "Hel") {
+		t.Errorf("cause %q", msg)
+	}
+	if resp == nil || len(resp.Message.Content) != 1 {
+		t.Errorf("response %#v", resp)
+	}
+}
+
 func wantKind(t *testing.T, err error, kind conversational.Kind) *conversational.Error {
 	t.Helper()
 	var ce *conversational.Error
