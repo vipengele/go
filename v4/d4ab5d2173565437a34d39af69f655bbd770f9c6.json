@@ -1,0 +1,87 @@
+{
+  "ai-conversational": {
+    "covered": 432,
+    "total": 437,
+    "producer": "go 1.27.5"
+  },
+  "cli-core": {
+    "covered": 845,
+    "total": 854,
+    "producer": "go 1.27.5"
+  },
+  "cli-spec": {
+    "covered": 971,
+    "total": 981,
+    "producer": "go 1.27.5"
+  },
+  "cli-state": {
+    "covered": 91,
+    "total": 93,
+    "producer": "go 1.27.5"
+  },
+  "commons": {
+    "covered": 1303,
+    "total": 1305,
+    "producer": "go 1.27.5"
+  },
+  "config": {
+    "covered": 1157,
+    "total": 1163,
+    "producer": "go 1.27.5"
+  },
+  "daemon": {
+    "covered": 3263,
+    "total": 3264,
+    "producer": "go 1.27.5"
+  },
+  "examples-greet": {
+    "covered": 31,
+    "total": 34,
+    "producer": "go 1.27.5"
+  },
+  "filelock": {
+    "covered": 61,
+    "total": 64,
+    "producer": "go 1.27.5"
+  },
+  "httpclient": {
+    "covered": 1504,
+    "total": 1509,
+    "producer": "go 1.27.5"
+  },
+  "httpserver": {
+    "covered": 1125,
+    "total": 1125,
+    "producer": "go 1.27.5"
+  },
+  "jobs-core": {
+    "covered": 1055,
+    "total": 1163,
+    "producer": "go 1.27.5"
+  },
+  "jsonschema": {
+    "covered": 673,
+    "total": 686,
+    "producer": "go 1.27.5"
+  },
+  "postgres": {
+    "covered": 408,
+    "total": 409,
+    "producer": "go 1.27.5"
+  },
+  "resilience": {
+    "covered": 673,
+    "total": 673,
+    "producer": "go 1.27.5"
+  },
+  "telemetry-core": {
+    "covered": 525,
+    "total": 540,
+    "producer": "go 1.27.5"
+  },
+  "update": {
+    "covered": 2294,
+    "total": 2294,
+    "producer": "go 1.27.5"
+  }
+}
