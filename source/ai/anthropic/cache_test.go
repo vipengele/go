@@ -57,14 +57,15 @@ func breakpointPaths(t *testing.T, doc map[string]any, ttl string) []string {
 	return found
 }
 
-// cachedConversation is a request whose tools, system prompt and messages each lead with cacheable items
-// and end with uncached ones. The last cacheable content is followed by a reasoning block.
+// cachedConversation is a request whose tools and system prompt are wholly cacheable and whose messages
+// lead with cacheable content and end with uncached content. The last cacheable content is followed by a
+// reasoning block.
 func cachedConversation(t *testing.T) conversational.Request {
 	t.Helper()
 	return conversational.Request{
-		Tools: toolSet(t, newTool(t, "late").Uncached(), newTool(t, "first"), newTool(t, "second")),
+		Tools: toolSet(t, newTool(t, "first"), newTool(t, "second")),
 		System: conversational.Prompt{
-			{Text: "stable 1", Cache: true}, {Text: "stable 2", Cache: true}, {Text: "today is Friday"},
+			{Text: "stable 1", Cache: true}, {Text: "stable 2", Cache: true},
 		},
 		Messages: []conversational.Message{
 			{Role: conversational.RoleUser, Content: []conversational.Content{conversational.Text{Text: "q1", Cache: true}}},
@@ -98,7 +99,9 @@ func TestBreakpointsOnTheLastCacheableOfEachPrefix(t *testing.T) {
 }
 
 func TestUncachedToolFollowsCachedOnes(t *testing.T) {
-	doc := decoded(t, testSettings(), cachedConversation(t))
+	req := cachedConversation(t)
+	req.Tools = toolSet(t, newTool(t, "late").Uncached(), newTool(t, "first"), newTool(t, "second"))
+	doc := decoded(t, testSettings(), req)
 	var names []string
 	for _, tool := range doc["tools"].([]any) {
 		names = append(names, tool.(map[string]any)["name"].(string))
@@ -108,6 +111,42 @@ func TestUncachedToolFollowsCachedOnes(t *testing.T) {
 	}
 	if _, ok := path(t, doc, "tools", 2).(map[string]any)["cache_control"]; ok {
 		t.Error("the uncached tool carries a breakpoint")
+	}
+}
+
+func TestUncachedToolLeavesLaterPrefixesUncached(t *testing.T) {
+	req := cachedConversation(t)
+	req.Tools = toolSet(t, newTool(t, "first"), newTool(t, "late").Uncached())
+	if err := req.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got := breakpointPaths(t, decoded(t, testSettings(), req), "5m")
+	if want := []string{"tools.0"}; !slices.Equal(got, want) {
+		t.Errorf("breakpoints = %v, want %v", got, want)
+	}
+}
+
+func TestUnmarkedSystemBlockLeavesMessagesUncached(t *testing.T) {
+	req := cachedConversation(t)
+	req.System = append(req.System, conversational.Text{Text: "today is Friday"})
+	if err := req.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got := breakpointPaths(t, decoded(t, testSettings(), req), "5m")
+	if want := []string{"tools.1", "system.1"}; !slices.Equal(got, want) {
+		t.Errorf("breakpoints = %v, want %v", got, want)
+	}
+}
+
+func TestBlankUnmarkedSystemBlockKeepsMessageBreakpoint(t *testing.T) {
+	req := cachedConversation(t)
+	req.System = append(req.System, conversational.Text{Text: " \n"})
+	if err := req.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got := breakpointPaths(t, decoded(t, testSettings(), req), "5m")
+	if want := []string{"tools.1", "system.1", "messages.2.content.0"}; !slices.Equal(got, want) {
+		t.Errorf("breakpoints = %v, want %v", got, want)
 	}
 }
 

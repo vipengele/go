@@ -1,6 +1,8 @@
 package anthropic
 
 import (
+	"slices"
+
 	sdk "github.com/anthropics/anthropic-sdk-go"
 	"go.vipengele.org/ai/conversational"
 )
@@ -15,6 +17,11 @@ import (
 // thinking block never carries one: Reasoning reports no mark, so the last cacheable content is always the
 // last marked non-reasoning block. An empty or whitespace-only Text is dropped from the request and so is never cacheable: the
 // breakpoint moves to the last marked block before it. Positions are those of the request's own slices.
+//
+// The provider caches the prefixes in wire order, so a breakpoint's prefix holds every earlier prefix whole.
+// The system prompt carries one only when no tool is uncached, and the messages only when, in addition,
+// every sent system block is marked; otherwise the breakpoint would cache content that changes between
+// requests. The tool breakpoint has no earlier prefix and always sits on the last cacheable tool.
 type breakpoints struct {
 	tool    int
 	system  int
@@ -25,11 +32,19 @@ type breakpoints struct {
 // placeBreakpoints returns the breakpoints of req. The tools are in the order of req.Tools.Specs, which
 // puts every cacheable tool before the uncached ones, so the last cacheable tool ends the cached run.
 func placeBreakpoints(req conversational.Request) breakpoints {
+	specs := req.Tools.Specs()
 	bp := breakpoints{
-		tool:    lastIndex(req.Tools.Specs(), func(s conversational.ToolSpec) bool { return !s.Uncached }),
-		system:  lastIndex(req.System, func(t conversational.Text) bool { return t.Cache && !blank(t.Text) }),
+		tool:    lastIndex(specs, func(s conversational.ToolSpec) bool { return !s.Uncached }),
+		system:  -1,
 		message: -1,
 		block:   -1,
+	}
+	if slices.ContainsFunc(specs, func(s conversational.ToolSpec) bool { return s.Uncached }) {
+		return bp
+	}
+	bp.system = lastIndex(req.System, func(t conversational.Text) bool { return t.Cache && !blank(t.Text) })
+	if slices.ContainsFunc(req.System, func(t conversational.Text) bool { return !t.Cache && !blank(t.Text) }) {
+		return bp
 	}
 	for i := len(req.Messages) - 1; i >= 0 && bp.message < 0; i-- {
 		if j := lastIndex(req.Messages[i].Content, cacheable); j >= 0 {
