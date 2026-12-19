@@ -38,8 +38,8 @@ const (
 //
 // A span carries the Runner's name as daemon.runner and the kind of the event that ended it as
 // daemon.event. A failure, rejection or update error ends it with the Error status and, as error.type,
-// the name of the daemon sentinel or *daemon.PanicError the error wraps, else the type of its innermost
-// error, never its text: an error can carry a credential, and a span attribute bypasses
+// the name of the daemon sentinel, *daemon.PanicError or context error the error wraps, else the type of
+// the first error in its chain that is not a generic wrapper, never its text: an error can carry a credential, and a span attribute bypasses
 // the redaction of the logger. The text stays in the log record the Supervisor writes for the event.
 // An event that ends a span none started is dropped. Each span is a child of the span the context of
 // its first event holds, if any.
@@ -130,9 +130,12 @@ func end(s trace.Span, e daemon.Event) {
 	s.End(trace.WithTimestamp(e.Time))
 }
 
-// errType names err without its text: the daemon sentinel or *daemon.PanicError it wraps, else the type
-// of the innermost error of its single-Unwrap chain. ErrStopTimeout is checked first because the stop
-// error also wraps the Runner's own error.
+// errType names err without its text. It returns the name of the first daemon sentinel err wraps, else
+// *daemon.PanicError, context.DeadlineExceeded or context.Canceled, else the type of the first error in
+// the chain that is not a generic wrapper (errors.New, fmt.Errorf and errors.Join results), following a
+// joined or multiply wrapped error through its first error only. A chain of generic errors only is named
+// by the type of err itself. ErrStopTimeout is checked first because the stop error also wraps the
+// Runner's own error.
 func errType(err error) string {
 	for _, s := range []struct {
 		err  error
@@ -142,6 +145,13 @@ func errType(err error) string {
 		{daemon.ErrStartTimeout, "daemon.ErrStartTimeout"},
 		{daemon.ErrReloadTimeout, "daemon.ErrReloadTimeout"},
 		{daemon.ErrRunnerExited, "daemon.ErrRunnerExited"},
+		{daemon.ErrRestartRequired, "daemon.ErrRestartRequired"},
+		{daemon.ErrAlreadyRan, "daemon.ErrAlreadyRan"},
+		{daemon.ErrAlreadyRunning, "daemon.ErrAlreadyRunning"},
+		{daemon.ErrNilFunc, "daemon.ErrNilFunc"},
+		{daemon.ErrNilServer, "daemon.ErrNilServer"},
+		{daemon.ErrNilListener, "daemon.ErrNilListener"},
+		{daemon.ErrNoCertificate, "daemon.ErrNoCertificate"},
 	} {
 		if errors.Is(err, s.err) {
 			return s.name
@@ -150,11 +160,29 @@ func errType(err error) string {
 	if errors.As(err, new(*daemon.PanicError)) {
 		return "*daemon.PanicError"
 	}
-	for {
-		next := errors.Unwrap(err)
-		if next == nil {
-			return fmt.Sprintf("%T", err)
-		}
-		err = next
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "context.DeadlineExceeded"
 	}
+	if errors.Is(err, context.Canceled) {
+		return "context.Canceled"
+	}
+	for e := err; e != nil; {
+		switch name := fmt.Sprintf("%T", e); name {
+		case "*errors.errorString", "*fmt.wrapError", "*fmt.wrapErrors", "*errors.joinError":
+		default:
+			return name
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			e = u.Unwrap()
+		case interface{ Unwrap() []error }:
+			e = nil
+			if errs := u.Unwrap(); len(errs) > 0 {
+				e = errs[0]
+			}
+		default:
+			e = nil
+		}
+	}
+	return fmt.Sprintf("%T", err)
 }

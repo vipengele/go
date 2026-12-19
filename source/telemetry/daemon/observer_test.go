@@ -1,10 +1,13 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -135,8 +138,26 @@ func TestErrType(t *testing.T) {
 		{"stop timeout", fmt.Errorf("daemon: runner %q: %w: %w", "r", daemon.ErrStopTimeout, cause), "daemon.ErrStopTimeout"},
 		{"start timeout", fmt.Errorf("wrap: %w", daemon.ErrStartTimeout), "daemon.ErrStartTimeout"},
 		{"panic", fmt.Errorf("wrap: %w", &daemon.PanicError{Value: "boom"}), "*daemon.PanicError"},
-		{"innermost", fmt.Errorf("wrap: %w", &url.Error{Op: "Get", URL: "http://x", Err: cause}), "*errors.errorString"},
+		{"wrapper type over a generic cause", fmt.Errorf("wrap: %w", &url.Error{Op: "Get", URL: "http://x", Err: cause}), "*url.Error"},
 		{"url error", fmt.Errorf("wrap: %w", &url.Error{Op: "Get", URL: "http://x"}), "*url.Error"},
+		{"reload timeout", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrReloadTimeout), "daemon.ErrReloadTimeout"},
+		{"runner exited", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrRunnerExited), "daemon.ErrRunnerExited"},
+		{"restart required", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrRestartRequired), "daemon.ErrRestartRequired"},
+		{"already ran", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrAlreadyRan), "daemon.ErrAlreadyRan"},
+		{"already running", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrAlreadyRunning), "daemon.ErrAlreadyRunning"},
+		{"nil func", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrNilFunc), "daemon.ErrNilFunc"},
+		{"nil server", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrNilServer), "daemon.ErrNilServer"},
+		{"nil listener", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrNilListener), "daemon.ErrNilListener"},
+		{"no certificate", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrNoCertificate), "daemon.ErrNoCertificate"},
+		{"joined sentinels", errors.Join(daemon.ErrStopTimeout, daemon.ErrRestartRequired), "daemon.ErrStopTimeout"},
+		{"canceled", fmt.Errorf("wrap: %w", context.Canceled), "context.Canceled"},
+		{"deadline exceeded", fmt.Errorf("wrap: %w", context.DeadlineExceeded), "context.DeadlineExceeded"},
+		{"op error", fmt.Errorf("x: %w", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}), "*net.OpError"},
+		{"join with typed first", errors.Join(&url.Error{Op: "Get", URL: "http://x"}, errors.New("b")), "*url.Error"},
+		{"join with generic first", errors.Join(errors.New("a"), &url.Error{Op: "Get", URL: "http://x"}), "*errors.joinError"},
+		{"multiple wrap with typed first", fmt.Errorf("%w: %w", &url.Error{Op: "Get", URL: "http://x"}, errors.New("b")), "*url.Error"},
+		{"generic wrap", fmt.Errorf("a: %w", errors.New("b")), "*fmt.wrapError"},
+		{"generic error", errors.New("b"), "*errors.errorString"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
