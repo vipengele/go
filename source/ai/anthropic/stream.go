@@ -16,6 +16,10 @@ import (
 // by the block's data, byte for byte.
 const redactedPrefix = "redacted_thinking:"
 
+// maxHeldBytes bounds what a stream holds back for tool_use blocks that have not stopped, the size the
+// Accumulator bounds a whole response to. Each held delta counts its payload plus one byte of overhead.
+const maxHeldBytes = 64 << 20
+
 // Stream validates req, maps it to a Messages call and yields the reply as neutral events. A failure before
 // the first event is yielded as one *conversational.Error; one after it ends the iteration with that error.
 // Nothing is retried here. Leaving the iteration early closes the SDK stream and with it the response body.
@@ -33,7 +37,7 @@ func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request)
 		stream := m.client.Messages.NewStreaming(ctx, p)
 		defer func() { _ = stream.Close() }()
 
-		var st streamState
+		st := streamState{limit: maxHeldBytes}
 		for stream.Next() {
 			evs, err := st.handle(stream.Current())
 			for _, ev := range evs {
@@ -69,6 +73,9 @@ func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request)
 // A block event before message_start, a start for an open index and a delta or stop for one that is not
 // open fail the stream as Other; a message_stop that arrives with no message_start or with a block still
 // open fails it as Unavailable, like a stream cut off before message_stop.
+//
+// The deltas of the blocks held back add up in held; one past limit fails the stream as Other, since an
+// endpoint that never stops a tool_use block would otherwise grow memory without bound.
 type streamState struct {
 	started   bool
 	open      map[int]bool
@@ -77,12 +84,17 @@ type streamState struct {
 	done      bool
 	tools     map[int]*toolBlock
 	malformed []int
+	held      int
+	limit     int
 }
 
-// toolBlock is a tool_use block held back until its stop: its events so far and its input.
+// toolBlock is a tool_use block held back until its stop: its start, its input and any other delta, and the
+// bytes it counts in streamState.held.
 type toolBlock struct {
-	events []conversational.Event
-	input  []byte
+	start conversational.BlockStart
+	input []byte
+	other []conversational.Event
+	held  int
 }
 
 // handle maps one SDK event to zero or more neutral events. An event the neutral model has no place for
@@ -109,9 +121,7 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 			if s.tools == nil {
 				s.tools = map[int]*toolBlock{}
 			}
-			s.tools[idx] = &toolBlock{events: []conversational.Event{
-				conversational.BlockStart{Index: idx, Content: conversational.ToolUse{ID: b.ID, Name: b.Name}},
-			}}
+			s.tools[idx] = &toolBlock{start: conversational.BlockStart{Index: idx, Content: conversational.ToolUse{ID: b.ID, Name: b.Name}}}
 			return nil, nil
 		case "thinking":
 			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.Reasoning{}}}, nil
@@ -125,23 +135,30 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 	case "content_block_delta":
 		d := ev.Delta
 		var delta conversational.Delta
+		var size int
 		switch d.Type {
 		case "text_delta":
-			delta = conversational.TextDelta{Text: d.Text}
+			delta, size = conversational.TextDelta{Text: d.Text}, len(d.Text)
 		case "input_json_delta":
-			delta = conversational.ToolInputDelta{PartialJSON: d.PartialJSON}
+			delta, size = conversational.ToolInputDelta{PartialJSON: d.PartialJSON}, len(d.PartialJSON)
 		case "thinking_delta":
-			delta = conversational.ReasoningDelta{Text: d.Thinking}
+			delta, size = conversational.ReasoningDelta{Text: d.Thinking}, len(d.Thinking)
 		case "signature_delta":
-			delta = conversational.OpaqueDelta{Data: []byte(d.Signature)}
+			delta, size = conversational.OpaqueDelta{Data: []byte(d.Signature)}, len(d.Signature)
 		default:
 			return nil, nil
 		}
 		out := conversational.BlockDelta{Index: idx, Delta: delta}
 		if tb, ok := s.tools[idx]; ok {
-			tb.events = append(tb.events, out)
+			s.held += size + 1
+			tb.held += size + 1
+			if s.held > s.limit {
+				return nil, &conversational.Error{Kind: conversational.Other, Err: heldTooLarge(idx)}
+			}
 			if d.Type == "input_json_delta" {
 				tb.input = append(tb.input, d.PartialJSON...)
+			} else {
+				tb.other = append(tb.other, out)
 			}
 			return nil, nil
 		}
@@ -152,11 +169,16 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 			return []conversational.Event{conversational.BlockStop{Index: idx}}, nil
 		}
 		delete(s.tools, idx)
+		s.held -= tb.held
 		if in := bytes.Trim(tb.input, " \t\r\n"); len(in) > 0 && !json.Valid(in) {
 			s.malformed = append(s.malformed, idx)
 			return nil, nil
 		}
-		return append(tb.events, conversational.BlockStop{Index: idx}), nil
+		evs := []conversational.Event{tb.start}
+		if len(tb.input) > 0 {
+			evs = append(evs, conversational.BlockDelta{Index: idx, Delta: conversational.ToolInputDelta{PartialJSON: string(tb.input)}})
+		}
+		return append(append(evs, tb.other...), conversational.BlockStop{Index: idx}), nil
 	case "message_delta":
 		stop, err := stopReason(ev.Delta.StopReason)
 		if err != nil {
@@ -251,6 +273,14 @@ type malformedInput int
 
 func (e malformedInput) Error() string {
 	return "anthropic: tool input of block " + strconv.Itoa(int(e)) + " is not valid JSON"
+}
+
+// heldTooLarge is the index of a tool_use block whose held deltas pass the size limit. It never carries the
+// input itself.
+type heldTooLarge int
+
+func (e heldTooLarge) Error() string {
+	return "anthropic: tool input of block " + strconv.Itoa(int(e)) + " exceeds the size limit"
 }
 
 // protocolError is an event the Messages stream protocol does not allow at that point. It names the event and

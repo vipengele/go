@@ -236,6 +236,57 @@ func TestStreamIncompleteSequenceIsNotAStop(t *testing.T) {
 	}
 }
 
+func toolStartEvent(idx int) sdk.MessageStreamEventUnion {
+	return decodeEvent(fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"t","name":"n","input":{}}}`, idx))
+}
+
+func toolDeltaEvent(idx int, partial string) sdk.MessageStreamEventUnion {
+	return decodeEvent(fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"input_json_delta","partial_json":%q}}`, idx, partial))
+}
+
+func decodeEvent(data string) sdk.MessageStreamEventUnion {
+	var ev sdk.MessageStreamEventUnion
+	_ = json.Unmarshal([]byte(data), &ev)
+	return ev
+}
+
+func TestStreamHeldToolInputIsBounded(t *testing.T) {
+	st := streamState{limit: 100}
+	for _, ev := range []sdk.MessageStreamEventUnion{decodeEvent(evMessageStart), toolStartEvent(0)} {
+		if _, err := st.handle(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var err error
+	for range 10 {
+		if _, err = st.handle(toolDeltaEvent(0, "secretsecret")); err != nil {
+			break
+		}
+	}
+	ce := wantKind(t, err, conversational.Other)
+	if msg := ce.Err.Error(); !strings.Contains(msg, "block 0") || strings.Contains(msg, "secret") {
+		t.Errorf("cause %q", msg)
+	}
+}
+
+func TestStreamStoppedToolBlockReleasesItsBytes(t *testing.T) {
+	st := streamState{limit: 100}
+	if _, err := st.handle(decodeEvent(evMessageStart)); err != nil {
+		t.Fatal(err)
+	}
+	for idx := range 2 {
+		stop := decodeEvent(fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, idx))
+		for _, ev := range []sdk.MessageStreamEventUnion{toolStartEvent(idx), toolDeltaEvent(idx, `{"a":"`+strings.Repeat("x", 60)+`"}`), stop} {
+			if _, err := st.handle(ev); err != nil {
+				t.Fatalf("block %d: %v", idx, err)
+			}
+		}
+	}
+	if st.held != 0 {
+		t.Errorf("held %d after both blocks stopped", st.held)
+	}
+}
+
 func TestStreamOutOfOrderBlockEventIsOther(t *testing.T) {
 	for name, tc := range map[string]struct {
 		step httpclienttest.Step
