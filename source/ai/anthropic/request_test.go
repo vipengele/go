@@ -291,3 +291,44 @@ func TestParamsInvalid(t *testing.T) {
 		})
 	}
 }
+
+func TestParamsDropsEmptyText(t *testing.T) {
+	req := conversational.Request{
+		System: conversational.Prompt{{Text: ""}, {Text: "sys"}},
+		Messages: []conversational.Message{
+			userText("hi"),
+			{Role: conversational.RoleAssistant, Content: []conversational.Content{
+				conversational.Text{},
+				conversational.ToolUse{ID: "a", Name: "weather", Input: json.RawMessage(`{}`)},
+			}},
+			{Role: conversational.RoleUser, Content: []conversational.Content{
+				conversational.ToolResult{ToolUseID: "a", Content: []conversational.Content{
+					conversational.Text{}, conversational.Text{Text: "ok"},
+				}},
+			}},
+		},
+	}
+	doc := decoded(t, testSettings(), req)
+	if got := path(t, doc, "system"); len(got.([]any)) != 1 {
+		t.Errorf("system = %v, want only the non-empty text", got)
+	}
+	content := path(t, doc, "messages", 1, "content").([]any)
+	if len(content) != 1 || path(t, content, 0, "type") != "tool_use" {
+		t.Errorf("assistant content = %v, want only the tool_use", content)
+	}
+	result := path(t, doc, "messages", 2, "content", 0, "content").([]any)
+	if len(result) != 1 || path(t, result, 0, "text") != "ok" {
+		t.Errorf("tool result content = %v, want only the non-empty text", result)
+	}
+}
+
+func TestParamsRefusesMessageWithOnlyEmptyText(t *testing.T) {
+	_, err := testSettings().params(conversational.Request{Messages: []conversational.Message{userText("")}})
+	var ce *conversational.Error
+	if !errors.As(err, &ce) || ce.Kind != conversational.InvalidRequest {
+		t.Fatalf("err = %v, want an InvalidRequest", err)
+	}
+	if !bytes.Contains([]byte(errors.Unwrap(err).Error()), []byte("message 0: no content")) {
+		t.Errorf("err = %v, want it to name the message", err)
+	}
+}

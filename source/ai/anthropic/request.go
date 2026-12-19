@@ -16,6 +16,11 @@ import (
 // params maps req and the model's settings to the SDK's message parameters, with the cache breakpoints of
 // placeBreakpoints. Input it cannot map is a conversational.Error of kind InvalidRequest whose cause names
 // the position at fault and never the content.
+//
+// A Text with no text is dropped from the system prompt, the messages and the tool results: the provider
+// rejects an empty text block, and a streamed block that received no delta folds into one. Positions in
+// breakpoints and in error causes are those of the request, dropped blocks included. A message left with no
+// content is refused.
 func (s settings) params(req conversational.Request) (sdk.MessageNewParams, error) {
 	p := sdk.MessageNewParams{
 		Model:     sdk.Model(s.model),
@@ -31,6 +36,9 @@ func (s settings) params(req conversational.Request) (sdk.MessageNewParams, erro
 	cc := s.cacheControl()
 
 	for i, t := range req.System {
+		if t.Text == "" {
+			continue
+		}
 		p.System = append(p.System, sdk.TextBlockParam{Text: t.Text, CacheControl: at(i, bp.system, cc)})
 	}
 	for i, spec := range req.Tools.Specs() {
@@ -53,6 +61,9 @@ func (s settings) params(req conversational.Request) (sdk.MessageNewParams, erro
 		}
 		blocks := make([]sdk.ContentBlockParamUnion, 0, len(m.Content))
 		for j, c := range m.Content {
+			if t, ok := c.(conversational.Text); ok && t.Text == "" {
+				continue
+			}
 			want := -1
 			if i == bp.message {
 				want = bp.block
@@ -62,6 +73,9 @@ func (s settings) params(req conversational.Request) (sdk.MessageNewParams, erro
 				return sdk.MessageNewParams{}, invalid("message %d content %d: %v", i, j, err)
 			}
 			blocks = append(blocks, b)
+		}
+		if len(blocks) == 0 {
+			return sdk.MessageNewParams{}, invalid("message %d: no content", i)
 		}
 		p.Messages = append(p.Messages, sdk.MessageParam{Role: role, Content: blocks})
 	}
@@ -117,6 +131,9 @@ func contentBlock(c conversational.Content, cc sdk.CacheControlEphemeralParam) (
 		for k, n := range v.Content {
 			switch n := n.(type) {
 			case conversational.Text:
+				if n.Text == "" {
+					continue
+				}
 				res.Content = append(res.Content, sdk.ToolResultBlockParamContentUnion{OfText: &sdk.TextBlockParam{Text: n.Text}})
 			case conversational.Image:
 				img, err := imageBlock(n, sdk.CacheControlEphemeralParam{})

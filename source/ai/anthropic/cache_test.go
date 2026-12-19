@@ -202,3 +202,20 @@ func TestLastIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestBreakpointSkipsEmptyText(t *testing.T) {
+	req := conversational.Request{
+		System: conversational.Prompt{{Text: "stable", Cache: true}, {Text: "", Cache: true}},
+		Messages: []conversational.Message{
+			{Role: conversational.RoleAssistant, Content: []conversational.Content{
+				conversational.Text{Text: "kept", Cache: true},
+				conversational.Text{Text: "", Cache: true},
+			}},
+		},
+	}
+	got := breakpointPaths(t, decoded(t, testSettings(), req), "5m")
+	want := []string{"system.0", "messages.0.content.0"}
+	if !slices.Equal(got, want) {
+		t.Errorf("breakpoints = %v, want %v", got, want)
+	}
+}
