@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -297,7 +298,7 @@ func TestRequireAuthRedirectGetsNoStoreAndNoChallenge(t *testing.T) {
 // it is not empty, and no session cookie.
 func serveSession(t *testing.T, b *httpserver.Builder, method, target, accept string) *httptest.ResponseRecorder {
 	t.Helper()
-	srv, err := b.Build()
+	srv, err := b.Build(context.Background())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -492,7 +493,7 @@ func serveResponding(t *testing.T, a httpserver.Authenticator) (*httptest.Respon
 	chain := testHandler{handle: func(_ *http.Request, _ *httpserver.Rejection, resp *httpserver.Response) {
 		resp.Body("text/plain", []byte("chain"))
 	}}
-	srv, err := httpserver.New(okHandler()).Logger(logger).Authenticator(httpserver.Static(a)).ErrorHandler(chain).Build()
+	srv, err := httpserver.New(okHandler()).Logger(logger).Authenticator(httpserver.Static(a)).ErrorHandler(chain).Build(context.Background())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -544,7 +545,15 @@ func TestUnauthenticatedResponderTrueAnswersTheRequest(t *testing.T) {
 	if gotErr == nil || gotErr.Error() != "no credentials" {
 		t.Errorf("err = %v, want the error of Authenticate", gotErr)
 	}
-	for _, want := range []string{"level=DEBUG", "request_id=req-1", `error="no credentials"`} {
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if !strings.Contains(line, "http request") {
+			continue
+		}
+		if n := strings.Count(line, "request_id=req-1"); n != 1 {
+			t.Errorf("record %q carries request_id=req-1 %d times, want once", line, n)
+		}
+	}
+	for _, want := range []string{"level=DEBUG", `error="no credentials"`} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("log %q lacks %q", logs, want)
 		}

@@ -143,10 +143,9 @@ func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Hand
 			}
 			if err := a.Authenticate(r); err != nil {
 				logger := errorChainFrom(r.Context()).logger
-				logger.Debug("http request unauthenticated",
+				logger.DebugContext(r.Context(), "http request unauthenticated",
 					slog.String("method", r.Method),
 					slog.String("path", cleanPath(r.URL.Path)),
-					slog.String("request_id", r.Header.Get("X-Request-Id")),
 					slog.String("error", err.Error()),
 				)
 				if responder != nil && respond(responder, w, r, err, logger) {
@@ -180,7 +179,7 @@ func respond(rr UnauthenticatedResponder, w http.ResponseWriter, r *http.Request
 		return true
 	}
 	if rw.written {
-		logger.Error("http unauthenticated responder returned false after the response began",
+		logger.ErrorContext(r.Context(), "http unauthenticated responder returned false after the response began",
 			slog.String("method", r.Method),
 			slog.String("path", cleanPath(r.URL.Path)),
 		)

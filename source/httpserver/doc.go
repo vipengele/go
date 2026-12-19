@@ -1,6 +1,6 @@
 // Package httpserver builds the *http.Server a service serves its API with: New returns a Builder
 // of a server that wraps a handler in a fixed chain of hardening middleware with conservative
-// timeouts and limits, and Build returns it. Serve, or Builder.Serve, serves a server until a
+// timeouts and limits, and Build returns it, logging its warnings with the context given. Serve, or Builder.Serve, serves a server until a
 // context ends and then drains it, as Serving describes; a server served by hand without TLS uses
 // ListenAndServe or Serve, one built with TLS ListenAndServeTLS("", "") or ServeTLS(l, "", ""). The
 // middleware are exported for a server assembled by hand.
@@ -9,7 +9,7 @@
 //		Addr(":8080").
 //		BearerTokenFunc(tok).
 //		UnauthenticatedPaths("/livez").
-//		Build()
+//		Build(ctx)
 //
 // Every Builder method returns the Builder, so calls chain. A method given a value it rejects, such
 // as a nil logger, records the error and Build returns the first one; a nil handler is reported as
@@ -180,7 +180,7 @@
 // cancelled once the drain ends, or closes the connection itself. ServeListener
 // does the same on a listener the caller bound, such as a socket-activated one. ServeListener and
 // StartListener do not call CheckListener, so a caller serving plain HTTP on a listener it bound
-// calls CheckListener(srv, l, logger) first. Builder.Serve is Build then Serve, and returns a Build
+// calls CheckListener(ctx, srv, l, logger) first. Builder.Serve is Build then Serve, and returns a Build
 // error before binding anything.
 //
 //	err := httpserver.New(h).Addr(":8080").Serve(ctx, 10*time.Second)

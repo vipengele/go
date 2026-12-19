@@ -35,7 +35,7 @@ func Serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
 // every connection the server accepted but the hijacked ones, as Running.Stop describes.
 //
 // It does not call CheckListener, so a caller serving plain HTTP on a listener it bound calls
-// CheckListener(srv, l, logger) first.
+// CheckListener(ctx, srv, l, logger) first.
 //
 // It returns the start error of StartListener when the server never served. Otherwise it returns
 // nil when the drain ended within the grace, an error matching ErrDrainTimeout when the grace ended
@@ -126,7 +126,7 @@ func Start(ctx context.Context, srv *http.Server, _ ...StartOption) (*Running, e
 // Running.Stop, or through the context of Serve and ServeListener.
 //
 // StartListener does not call CheckListener, so a caller serving plain HTTP on a listener it bound
-// calls CheckListener(srv, l, logger) first.
+// calls CheckListener(ctx, srv, l, logger) first.
 //
 // srv belongs to the returned Running until Done closes. It must not be passed to another Start or
 // StartListener, or served any other way, meanwhile: Start rewrites srv.BaseContext, and Stop shuts

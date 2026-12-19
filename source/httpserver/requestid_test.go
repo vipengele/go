@@ -110,7 +110,7 @@ func TestRequestIDReachesThePanicLogAndThe500(t *testing.T) {
 	if got := rec.Header().Get("X-Request-Id"); got != "req-1" {
 		t.Errorf("X-Request-Id = %q, want req-1", got)
 	}
-	if out := logs.String(); !strings.Contains(out, "http handler panic") || !strings.Contains(out, "request_id=req-1") {
+	if out := logs.String(); !strings.Contains(out, "http handler panic") || strings.Count(out, "request_id=req-1") != 1 {
 		t.Errorf("log %q lacks the panic record with request_id=req-1", out)
 	}
 }
@@ -123,23 +123,8 @@ func TestRequestIDReachesTheRequestLog(t *testing.T) {
 	r.Header.Set("X-Request-Id", "req-1")
 	h.ServeHTTP(httptest.NewRecorder(), r)
 
-	if out := logs.String(); !strings.Contains(out, "request_id=req-1") {
-		t.Errorf("log %q lacks request_id=req-1", out)
-	}
-}
-
-func TestWithRequestIDWithoutAttrsHoldsOnlyTheRequestID(t *testing.T) {
-	r := httptest.NewRequest(http.MethodGet, "/x", nil)
-	if got := withRequestID(r); len(got) != 0 {
-		t.Errorf("withRequestID without an ID = %v, want empty", got)
-	}
-	ctx, done := execctx.Entry(r.Context())
-	defer done()
-	requestIDKey().Set(ctx, "req-1")
-	r = r.WithContext(ctx)
-	got := withRequestID(r)
-	if len(got) != 1 || !got[0].(slog.Attr).Equal(slog.String("request_id", "req-1")) {
-		t.Errorf("withRequestID = %v, want [request_id=req-1]", got)
+	if out := logs.String(); strings.Count(out, "request_id=req-1") != 1 {
+		t.Errorf("log %q does not carry request_id=req-1 exactly once", out)
 	}
 }
 
