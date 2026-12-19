@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,10 @@ import (
 )
 
 const secret = "s3cr3t-token"
+
+// requestIDReq1 matches the attribute request_id=req-1 as a whole token, so a longer
+// value such as req-10 does not match.
+var requestIDReq1 = regexp.MustCompile(`(^|\s)request_id=req-1(\s|$)`)
 
 func authRequest(header string) *http.Request {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -549,7 +554,7 @@ func TestUnauthenticatedResponderTrueAnswersTheRequest(t *testing.T) {
 		if !strings.Contains(line, "http request") {
 			continue
 		}
-		if n := strings.Count(line, "request_id=req-1"); n != 1 {
+		if n := len(requestIDReq1.FindAllString(line, -1)); n != 1 {
 			t.Errorf("record %q carries request_id=req-1 %d times, want once", line, n)
 		}
 	}
@@ -585,10 +590,13 @@ func TestUnauthenticatedResponderFalseRaisesThe401(t *testing.T) {
 			rec, logs := serveResponding(t, a)
 
 			assertRejected(t, rec)
-			for _, want := range []string{"level=DEBUG", "request_id=req-1", `error="no credentials"`} {
+			for _, want := range []string{"level=DEBUG", `error="no credentials"`} {
 				if !strings.Contains(logs, want) {
 					t.Errorf("log %q lacks %q", logs, want)
 				}
+			}
+			if n := len(requestIDReq1.FindAllString(logs, -1)); n == 0 {
+				t.Errorf("log %q lacks request_id=req-1", logs)
 			}
 		})
 	}
