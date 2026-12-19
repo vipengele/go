@@ -49,7 +49,7 @@ func serve(ctx context.Context) error {
 	srv, err := httpserver.New(mux).
 		BearerTokenFunc(func() string { return "s3cret" }).
 		UnauthenticatedPaths("/livez").
-		Build()
+		Build(context.Background())
 	if err != nil {
 		return err
 	}
@@ -111,7 +111,7 @@ func ExampleBuilder_ErrorHandler() {
 	srv, err := httpserver.New(mux).
 		ErrorHandler(httpserver.ProblemDetails()).
 		ErrorHandler(orderNotFound{}).
-		Build()
+		Build(context.Background())
 	if err != nil {
 		fmt.Println("build:", err)
 		return
@@ -191,7 +191,7 @@ func ExampleBuilder_Authenticator() {
 	srv, err := httpserver.New(mux).
 		Authenticator(newSessions(noSessions{})).
 		ErrorHandler(httpserver.ProblemDetails()).
-		Build()
+		Build(context.Background())
 	if err != nil {
 		fmt.Println("build:", err)
 		return
@@ -239,7 +239,7 @@ func ExampleUnauthenticatedResponder() {
 	srv, err := httpserver.New(mux).
 		Authenticator(httpserver.Static(a)).
 		ErrorHandler(httpserver.ProblemDetails()).
-		Build()
+		Build(context.Background())
 	if err != nil {
 		fmt.Println("build:", err)
 		return
@@ -263,7 +263,7 @@ func ExampleServeListener() {
 	mux.HandleFunc("/livez", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok")
 	})
-	srv, err := httpserver.New(mux).Build()
+	srv, err := httpserver.New(mux).Build(context.Background())
 	if err != nil {
 		fmt.Println("build:", err)
 		return
@@ -320,7 +320,7 @@ func Example_service() {
 		Addr(":8080").
 		Logger(logger).
 		ErrorHandler(httpserver.ProblemDetails()).
-		Build()
+		Build(context.Background())
 	if err != nil {
 		fmt.Println("build:", err)
 		return

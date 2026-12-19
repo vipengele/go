@@ -16,8 +16,9 @@ type downstreams struct {
 	hs []slog.Handler
 }
 
-// add appends h.
+// add appends h, or the handler beneath its enrichment when h is the handler of a [Logger].
 func (d *downstreams) add(h slog.Handler) {
+	h = unwrapExecctx(h)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.hs = append(d.hs, h)
@@ -74,12 +75,13 @@ func newFanout(next slog.Handler, down *downstreams) *fanout {
 	return &fanout{next: next, down: down, cache: &derivedCache{}}
 }
 
-// target returns the handler the record is written through.
+// target returns the handler the record is written through. A [slog] default whose handler is
+// that of a [Logger] is entered beneath its enrichment.
 func (f *fanout) target() slog.Handler {
 	if f.next != nil {
 		return f.next
 	}
-	return apply(slog.Default().Handler(), f.ds)
+	return apply(unwrapExecctx(slog.Default().Handler()), f.ds)
 }
 
 // derived returns every downstream handler with f's derivations applied.

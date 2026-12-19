@@ -130,8 +130,10 @@ func (b bearerToken) Authenticate(r *http.Request) error {
 //
 // When a implements UnauthenticatedResponder, a rejected request is first offered to its
 // RespondUnauthenticated, and the 401 is raised only when it returns false. Whichever answers, the
-// error of a is logged at Debug level, with the method, the cleaned path and the request's
-// X-Request-Id, to the logger of the server the request came through.
+// error of a is logged at Debug level, with the method and the cleaned path, to the logger of the
+// server the request came through. The record carries the request's ID only as the request_id
+// execution-context property, which a server built by the Builder sets and a handler chain
+// without its request-ID middleware lacks.
 func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Handler) http.Handler {
 	open := append([]string(nil), unauthenticatedPaths...)
 	responder, _ := a.(UnauthenticatedResponder)
@@ -143,10 +145,9 @@ func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Hand
 			}
 			if err := a.Authenticate(r); err != nil {
 				logger := errorChainFrom(r.Context()).logger
-				logger.Debug("http request unauthenticated",
+				logger.DebugContext(r.Context(), "http request unauthenticated",
 					slog.String("method", r.Method),
 					slog.String("path", cleanPath(r.URL.Path)),
-					slog.String("request_id", r.Header.Get("X-Request-Id")),
 					slog.String("error", err.Error()),
 				)
 				if responder != nil && respond(responder, w, r, err, logger) {
@@ -180,7 +181,7 @@ func respond(rr UnauthenticatedResponder, w http.ResponseWriter, r *http.Request
 		return true
 	}
 	if rw.written {
-		logger.Error("http unauthenticated responder returned false after the response began",
+		logger.ErrorContext(r.Context(), "http unauthenticated responder returned false after the response began",
 			slog.String("method", r.Method),
 			slog.String("path", cleanPath(r.URL.Path)),
 		)

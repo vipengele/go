@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -18,6 +19,18 @@ import (
 )
 
 const secret = "s3cr3t-token"
+
+// countRequestIDReq1 counts the whole-token occurrences of the attribute request_id=req-1,
+// so a longer value such as req-10 does not count and adjacent duplicates each do.
+func countRequestIDReq1(s string) int {
+	n := 0
+	for _, f := range strings.Fields(s) {
+		if f == "request_id=req-1" {
+			n++
+		}
+	}
+	return n
+}
 
 func authRequest(header string) *http.Request {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -297,7 +310,7 @@ func TestRequireAuthRedirectGetsNoStoreAndNoChallenge(t *testing.T) {
 // it is not empty, and no session cookie.
 func serveSession(t *testing.T, b *httpserver.Builder, method, target, accept string) *httptest.ResponseRecorder {
 	t.Helper()
-	srv, err := b.Build()
+	srv, err := b.Build(context.Background())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -492,7 +505,7 @@ func serveResponding(t *testing.T, a httpserver.Authenticator) (*httptest.Respon
 	chain := testHandler{handle: func(_ *http.Request, _ *httpserver.Rejection, resp *httpserver.Response) {
 		resp.Body("text/plain", []byte("chain"))
 	}}
-	srv, err := httpserver.New(okHandler()).Logger(logger).Authenticator(httpserver.Static(a)).ErrorHandler(chain).Build()
+	srv, err := httpserver.New(okHandler()).Logger(logger).Authenticator(httpserver.Static(a)).ErrorHandler(chain).Build(context.Background())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -544,7 +557,15 @@ func TestUnauthenticatedResponderTrueAnswersTheRequest(t *testing.T) {
 	if gotErr == nil || gotErr.Error() != "no credentials" {
 		t.Errorf("err = %v, want the error of Authenticate", gotErr)
 	}
-	for _, want := range []string{"level=DEBUG", "request_id=req-1", `error="no credentials"`} {
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if !strings.Contains(line, "http request") {
+			continue
+		}
+		if n := countRequestIDReq1(line); n != 1 {
+			t.Errorf("record %q carries request_id=req-1 %d times, want once", line, n)
+		}
+	}
+	for _, want := range []string{"level=DEBUG", `error="no credentials"`} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("log %q lacks %q", logs, want)
 		}
@@ -576,10 +597,23 @@ func TestUnauthenticatedResponderFalseRaisesThe401(t *testing.T) {
 			rec, logs := serveResponding(t, a)
 
 			assertRejected(t, rec)
-			for _, want := range []string{"level=DEBUG", "request_id=req-1", `error="no credentials"`} {
-				if !strings.Contains(logs, want) {
-					t.Errorf("log %q lacks %q", logs, want)
+			var lines []string
+			for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+				if strings.Contains(line, "http request unauthenticated") {
+					lines = append(lines, line)
 				}
+			}
+			if len(lines) != 1 {
+				t.Fatalf("log %q has %d unauthenticated records, want 1", logs, len(lines))
+			}
+			line := lines[0]
+			for _, want := range []string{"level=DEBUG", `error="no credentials"`} {
+				if !strings.Contains(line, want) {
+					t.Errorf("record %q lacks %q", line, want)
+				}
+			}
+			if n := countRequestIDReq1(line); n != 1 {
+				t.Errorf("record %q carries request_id=req-1 %d times, want once", line, n)
 			}
 		})
 	}
@@ -729,5 +763,14 @@ func TestUnauthenticatedResponderHiddenByAnEmbeddingWrapperFallsBackTo401(t *tes
 func TestBearerTokenIsNotAnUnauthenticatedResponder(t *testing.T) {
 	if _, ok := httpserver.BearerToken(func() string { return secret }).(httpserver.UnauthenticatedResponder); ok {
 		t.Error("BearerToken implements UnauthenticatedResponder")
+	}
+}
+
+func TestCountRequestIDReq1CountsWholeTokens(t *testing.T) {
+	if got := countRequestIDReq1("a request_id=req-1 request_id=req-1"); got != 2 {
+		t.Errorf("adjacent duplicates counted %d, want 2", got)
+	}
+	if got := countRequestIDReq1("request_id=req-10"); got != 0 {
+		t.Errorf("longer value counted %d, want 0", got)
 	}
 }

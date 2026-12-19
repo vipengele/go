@@ -750,7 +750,7 @@ func TestRedactionConcurrentUse(t *testing.T) {
 				return
 			}
 			for range 20 {
-				l.Info("ssn 123-45-6789", fmt.Sprintf("k%d", i), "v", "Authorization", "x")
+				l.InfoContext(t.Context(), "ssn 123-45-6789", fmt.Sprintf("k%d", i), "v", "Authorization", "x")
 			}
 			if strings.Contains(out.String(), "123-45-6789") || strings.Contains(out.String(), `"v"`) {
 				t.Errorf("output leaks: %s", out.String())

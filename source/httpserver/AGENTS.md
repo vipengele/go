@@ -2,12 +2,12 @@
 
 `go.vipengele.org/httpserver`: the HTTP server kit. `New(handler)` returns a fluent `Builder`
 (`Addr`, `Logger`, `TLS`, `AllowedHosts`, `AllowedOrigins`, `CORS`, `CacheControl`, `Authenticator`,
-`BearerTokenFunc`, `UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build()`
+`BearerTokenFunc`, `UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build(ctx)`
 wraps the handler in a fixed chain of hardening middleware (request ID, recover, log, secure headers,
 host and origin allow-lists, CORS when configured, authentication when configured, body limit), sets conservative timeouts and limits, and returns the `*http.Server` (ADR-0026, ADR-0049):
 
 ```go
-srv, err := httpserver.New(h).Addr(":8080").BearerTokenFunc(tok).UnauthenticatedPaths("/livez").Build()
+srv, err := httpserver.New(h).Addr(":8080").BearerTokenFunc(tok).UnauthenticatedPaths("/livez").Build(ctx)
 ```
 
 Every refusal is a `Rejection` answered by `Reject` through an ordered chain of `ErrorHandler`s

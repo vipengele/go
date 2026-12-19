@@ -69,7 +69,7 @@ func Reject(w http.ResponseWriter, r *http.Request, rej *Rejection) {
 	case status == 0:
 		status = rej.Status
 	case !answerable(status):
-		c.logger.Error("http error handler set an invalid status",
+		c.logger.ErrorContext(r.Context(), "http error handler set an invalid status",
 			slog.Int("status", status),
 			slog.String("code", string(rej.Code)),
 		)
@@ -127,7 +127,7 @@ func (c *errorChain) answer(r *http.Request, rej *Rejection) *Response {
 func (c *errorChain) try(eh ErrorHandler, r *http.Request, rej *Rejection) (resp *Response, handled, ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			c.logger.Error("http error handler panic",
+			c.logger.ErrorContext(r.Context(), "http error handler panic",
 				slog.String("code", string(rej.Code)),
 				slog.Any("panic", v),
 				slog.String("stack", string(debug.Stack())),

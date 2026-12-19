@@ -36,7 +36,7 @@ func Handler(fn func(w http.ResponseWriter, r *http.Request) error) http.Handler
 		}
 		logger := errorChainFrom(r.Context()).logger
 		if rw.written {
-			logger.Error("http handler error after the response began",
+			logger.ErrorContext(r.Context(), "http handler error after the response began",
 				slog.String("method", r.Method),
 				slog.String("path", cleanPath(r.URL.Path)),
 				slog.String("error", err.Error()),
@@ -72,7 +72,7 @@ func rejectionOf(err error, r *http.Request, logger *logging.Logger) *Rejection 
 			Err:     err,
 		}
 	}
-	logger.Error("http handler error",
+	logger.ErrorContext(r.Context(), "http handler error",
 		slog.String("method", r.Method),
 		slog.String("path", cleanPath(r.URL.Path)),
 		slog.String("error", err.Error()),
@@ -91,7 +91,7 @@ func logServerCause(rej *Rejection, r *http.Request, logger *logging.Logger) {
 	if rej.Err == nil || (answerable(rej.Status) && rej.Status < http.StatusInternalServerError) {
 		return
 	}
-	logger.Error("http handler error",
+	logger.ErrorContext(r.Context(), "http handler error",
 		slog.String("method", r.Method),
 		slog.String("path", cleanPath(r.URL.Path)),
 		slog.String("code", string(rej.Code)),

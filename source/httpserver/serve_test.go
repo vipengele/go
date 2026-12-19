@@ -1303,7 +1303,7 @@ func TestBuilderServeReturnsTheBuildErrorWithoutBinding(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			want := b.Serve(context.Background(), time.Second)
-			_, built := b.Build()
+			_, built := b.Build(context.Background())
 			if want == nil || !errors.Is(want, built) {
 				t.Errorf("Serve = %v, want the Build error %v and no bind attempt", want, built)
 			}

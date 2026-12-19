@@ -3,6 +3,7 @@ package httpserver
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -32,7 +33,7 @@ func builderHandler() http.Handler {
 
 func mustBuild(t *testing.T, b *Builder) *http.Server {
 	t.Helper()
-	srv, err := b.Build()
+	srv, err := b.Build(context.Background())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -81,7 +82,7 @@ func TestBuilderRejectsInvalidValues(t *testing.T) {
 		"negative max body len":      func(b *Builder) *Builder { return b.MaxBodyBytes(-1) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv, err := configure(New(builderHandler())).Build()
+			srv, err := configure(New(builderHandler())).Build(context.Background())
 			if err == nil {
 				t.Fatal("Build succeeded, want an error")
 			}
@@ -93,7 +94,7 @@ func TestBuilderRejectsInvalidValues(t *testing.T) {
 }
 
 func TestBuilderNilAuthenticatorFactoryIsErrNilAuthenticator(t *testing.T) {
-	_, err := New(builderHandler()).Authenticator(nil).Build()
+	_, err := New(builderHandler()).Authenticator(nil).Build(context.Background())
 	if !errors.Is(err, ErrNilAuthenticator) {
 		t.Errorf("err = %v, want ErrNilAuthenticator", err)
 	}
@@ -103,7 +104,7 @@ func TestBuilderKeepsTheFirstErrorAndIgnoresLaterCalls(t *testing.T) {
 	logger, logs := bufferLogger()
 	b := New(builderHandler()).MaxBodyBytes(0)
 	original := b.logger
-	_, first := b.Build()
+	_, first := b.Build(context.Background())
 	if first == nil {
 		t.Fatal("Build succeeded, want an error")
 	}
@@ -111,7 +112,7 @@ func TestBuilderKeepsTheFirstErrorAndIgnoresLaterCalls(t *testing.T) {
 	b.Logger(nil).Logger(logger).Addr("0.0.0.0:8080").MaxBodyBytes(64)
 	b.TLS(&tls.Config{MinVersion: tls.VersionTLS12})
 
-	_, err := b.Build()
+	_, err := b.Build(context.Background())
 	if err == nil || err.Error() != first.Error() {
 		t.Errorf("err = %v, want the first error %v", err, first)
 	}
@@ -193,7 +194,7 @@ func TestBuildRoutesOptionsStarThroughTheMiddleware(t *testing.T) {
 }
 
 func TestBuilderReportsANilHandlerBeforeARecordedError(t *testing.T) {
-	srv, err := New(nil).Logger(nil).Build()
+	srv, err := New(nil).Logger(nil).Build(context.Background())
 	if !errors.Is(err, ErrNilHandler) {
 		t.Errorf("err = %v, want ErrNilHandler", err)
 	}
@@ -674,7 +675,7 @@ func TestBindingNilErrorHandlerFailsTheBuild(t *testing.T) {
 			bd.ErrorHandler(nil)
 			bd.ErrorHandler(envelopeHandler{})
 			return tokenAuth()
-		}).Build()
+		}).Build(context.Background())
 	if !errors.Is(err, errNilErrorHandler) {
 		t.Errorf("err = %v, want errNilErrorHandler", err)
 	}
@@ -688,7 +689,7 @@ func TestBuilderDoesNotCallTheFactoryWhenAnErrorIsRecorded(t *testing.T) {
 			return tokenAuth()
 		}).
 		MaxBodyBytes(0).
-		Build()
+		Build(context.Background())
 	if err == nil {
 		t.Fatal("Build succeeded, want an error")
 	}
@@ -699,7 +700,7 @@ func TestBuilderDoesNotCallTheFactoryWhenAnErrorIsRecorded(t *testing.T) {
 	_, err = New(nil).Authenticator(func(*Binding) Authenticator {
 		calls++
 		return tokenAuth()
-	}).Build()
+	}).Build(context.Background())
 	if !errors.Is(err, ErrNilHandler) {
 		t.Errorf("err = %v, want ErrNilHandler", err)
 	}
@@ -837,7 +838,7 @@ func TestBuilderFailsOnANilAuthenticatorResult(t *testing.T) {
 		"Static(typed nil)": Static((*typedNilAuth)(nil)),
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv, err := New(builderHandler()).Authenticator(factory).Build()
+			srv, err := New(builderHandler()).Authenticator(factory).Build(context.Background())
 			if !errors.Is(err, ErrNilAuthenticator) {
 				t.Errorf("err = %v, want ErrNilAuthenticator", err)
 			}
@@ -860,7 +861,7 @@ func TestBuilderFailsWhenTheFactoryRecordsAnErrorOnTheBuilder(t *testing.T) {
 		b.MaxBodyBytes(0)
 		return tokenAuth()
 	})
-	srv, first := b.Build()
+	srv, first := b.Build(context.Background())
 	if first == nil {
 		t.Fatal("Build succeeded, want the max body bytes error")
 	}
@@ -870,7 +871,7 @@ func TestBuilderFailsWhenTheFactoryRecordsAnErrorOnTheBuilder(t *testing.T) {
 	if !strings.Contains(first.Error(), "max body bytes") {
 		t.Errorf("err = %v, want the max body bytes error", first)
 	}
-	if _, second := b.Build(); second == nil || second.Error() != first.Error() {
+	if _, second := b.Build(context.Background()); second == nil || second.Error() != first.Error() {
 		t.Errorf("second Build err = %v, want %v", second, first)
 	}
 }
@@ -882,7 +883,7 @@ func TestBuilderReportsTheBuilderErrorOfAFactoryThatReturnsNil(t *testing.T) {
 		return nil
 	})
 	for _, attempt := range []string{"first", "second"} {
-		srv, err := b.Build()
+		srv, err := b.Build(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "max body bytes") {
 			t.Errorf("%s Build err = %v, want the max body bytes error", attempt, err)
 		}
@@ -902,7 +903,7 @@ func TestBuilderFailsOnABindingError(t *testing.T) {
 		bd.fail(errors.New("second"))
 		return tokenAuth()
 	})
-	srv, err := b.Build()
+	srv, err := b.Build(context.Background())
 	if !errors.Is(err, bad) {
 		t.Errorf("err = %v, want the first Binding error", err)
 	}
@@ -924,7 +925,7 @@ func TestBuilderPropagatesAFactoryPanic(t *testing.T) {
 				t.Errorf("recovered %v, want the factory's panic", v)
 			}
 		}()
-		_, _ = b.Build()
+		_, _ = b.Build(context.Background())
 		t.Error("Build returned, want it to panic")
 	}()
 
@@ -1046,7 +1047,7 @@ func TestBuildKeepsTheCORSHeadersOnAPanicsResponse(t *testing.T) {
 
 func TestBuilderIgnoresCacheControlAndCORSAfterAnError(t *testing.T) {
 	b := New(builderHandler()).MaxBodyBytes(0)
-	_, first := b.Build()
+	_, first := b.Build(context.Background())
 	if first == nil {
 		t.Fatal("Build succeeded, want an error")
 	}
@@ -1059,7 +1060,7 @@ func TestBuilderIgnoresCacheControlAndCORSAfterAnError(t *testing.T) {
 	if b.cors != nil {
 		t.Errorf("cors = %+v, want nil", b.cors)
 	}
-	if _, err := b.Build(); err == nil || err.Error() != first.Error() {
+	if _, err := b.Build(context.Background()); err == nil || err.Error() != first.Error() {
 		t.Errorf("err = %v, want the first error %v", err, first)
 	}
 }

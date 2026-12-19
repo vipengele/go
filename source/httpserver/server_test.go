@@ -1,6 +1,7 @@
 package httpserver_test
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"io"
@@ -19,7 +20,7 @@ const plainHTTPWarning = "exposed over plain HTTP beyond loopback"
 
 func mustBuild(t *testing.T, b *httpserver.Builder) *http.Server {
 	t.Helper()
-	srv, err := b.Build()
+	srv, err := b.Build(context.Background())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -70,7 +71,7 @@ func TestNewLeavesBaseContextNil(t *testing.T) {
 }
 
 func TestNewRejectsANilHandler(t *testing.T) {
-	srv, err := httpserver.New(nil).Build()
+	srv, err := httpserver.New(nil).Build(context.Background())
 	if !errors.Is(err, httpserver.ErrNilHandler) {
 		t.Errorf("err = %v, want ErrNilHandler", err)
 	}
@@ -101,7 +102,7 @@ func TestBuildRejectsInvalidSettings(t *testing.T) {
 		"negative max body len": func(b *httpserver.Builder) *httpserver.Builder { return b.MaxBodyBytes(-1) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv, err := set(httpserver.New(okHandler())).Build()
+			srv, err := set(httpserver.New(okHandler())).Build(context.Background())
 			if err == nil {
 				t.Fatal("Build succeeded, want an error")
 			}
@@ -287,7 +288,7 @@ func TestCheckListenerIsSilentOnLoopback(t *testing.T) {
 	t.Cleanup(func() { _ = l.Close() })
 	logger, logs := newLogger()
 	srv := mustBuild(t, httpserver.New(okHandler()).Addr("127.0.0.1:0"))
-	httpserver.CheckListener(srv, l, logger)
+	httpserver.CheckListener(context.Background(), srv, l, logger)
 
 	if out := logs.String(); out != "" {
 		t.Errorf("log = %q, want nothing", out)
@@ -298,7 +299,7 @@ func TestCheckListenerWarnsAboutPlainHTTPOnAllInterfaces(t *testing.T) {
 	l := fakeListener{addr: &net.TCPAddr{IP: net.IPv4zero, Port: 8080}}
 	logger, logs := newLogger()
 	srv := mustBuild(t, httpserver.New(okHandler()).Addr("127.0.0.1:0"))
-	httpserver.CheckListener(srv, l, logger)
+	httpserver.CheckListener(context.Background(), srv, l, logger)
 
 	out := logs.String()
 	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, plainHTTPWarning) {
@@ -313,7 +314,7 @@ func TestCheckListenerIsSilentForTLS(t *testing.T) {
 	l := fakeListener{addr: &net.TCPAddr{IP: net.IPv4zero, Port: 8443}}
 	logger, logs := newLogger()
 	srv := mustBuild(t, httpserver.New(okHandler()).TLS(&tls.Config{MinVersion: tls.VersionTLS12}))
-	httpserver.CheckListener(srv, l, logger)
+	httpserver.CheckListener(context.Background(), srv, l, logger)
 
 	if out := logs.String(); out != "" {
 		t.Errorf("log = %q, want nothing", out)
@@ -324,7 +325,7 @@ func TestCheckListenerIsSilentForAUnixSocket(t *testing.T) {
 	l := fakeListener{addr: &net.UnixAddr{Name: "/run/app.sock", Net: "unix"}}
 	logger, logs := newLogger()
 
-	httpserver.CheckListener(&http.Server{}, l, logger)
+	httpserver.CheckListener(context.Background(), &http.Server{}, l, logger)
 
 	if out := logs.String(); out != "" {
 		t.Errorf("log = %q, want nothing", out)
@@ -438,7 +439,7 @@ func TestCheckListenerGivenANilLoggerWarnsOnTheDefaultLogger(t *testing.T) {
 	logs := setDefaultLogger(t)
 	l := fakeListener{addr: &net.TCPAddr{IP: net.IPv4zero, Port: 8080}}
 	srv := mustBuild(t, httpserver.New(okHandler()).Addr("127.0.0.1:0"))
-	httpserver.CheckListener(srv, l, nil)
+	httpserver.CheckListener(context.Background(), srv, l, nil)
 
 	if out := logs.String(); !strings.Contains(out, plainHTTPWarning) {
 		t.Errorf("default log = %q lacks the plain HTTP warning", out)

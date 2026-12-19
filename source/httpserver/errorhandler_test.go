@@ -2,6 +2,7 @@ package httpserver_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -54,7 +55,7 @@ func rejecting(rej httpserver.Rejection) http.Handler {
 // serveBuilt builds b and serves it one GET of /x.
 func serveBuilt(t *testing.T, b *httpserver.Builder) *httptest.ResponseRecorder {
 	t.Helper()
-	srv, err := b.Build()
+	srv, err := b.Build(context.Background())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -289,7 +290,7 @@ func TestAPanickingHandlerIsAnsweredByTheBuiltIn(t *testing.T) {
 
 func TestErrorHandlerNilFailsBuild(t *testing.T) {
 	b := httpserver.New(rejecting(notFound())).ErrorHandler(nil).ErrorHandler(answering(0, 200, ""))
-	if _, err := b.Build(); err == nil {
+	if _, err := b.Build(context.Background()); err == nil {
 		t.Fatal("Build: nil error, want the nil error handler")
 	}
 }
@@ -299,7 +300,7 @@ func TestBindingErrorHandlerNilFailsBuild(t *testing.T) {
 		b.ErrorHandler(nil)
 		return allowAll{}
 	})
-	if _, err := b.Build(); err == nil {
+	if _, err := b.Build(context.Background()); err == nil {
 		t.Fatal("Build: nil error, want the nil error handler")
 	}
 }
@@ -342,7 +343,7 @@ func TestABindingHandlerIsInTheChainAfterTheServicesOnATie(t *testing.T) {
 
 func TestEachBuildHasItsOwnChain(t *testing.T) {
 	b := httpserver.New(rejecting(notFound())).ErrorHandler(answering(0, http.StatusGone, "first"))
-	first, err := b.Build()
+	first, err := b.Build(context.Background())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
