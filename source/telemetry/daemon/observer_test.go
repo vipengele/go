@@ -176,18 +176,37 @@ func TestObserverGivesALateStartFailureItsOwnSpanWhenStopFailedFirst(t *testing.
 	for _, e := range []daemon.Event{
 		{Kind: daemon.EventRunnerStarting, Runner: "a", Time: at(0)},
 		{Kind: daemon.EventRunnerStopping, Runner: "a", Time: at(1)},
-		{Kind: daemon.EventRunnerFailed, Runner: "a", Time: at(2), Err: errors.New("stop")},
-		{Kind: daemon.EventRunnerFailed, Runner: "a", Time: at(3), Err: errors.New("start")},
+		{Kind: daemon.EventRunnerFailed, Runner: "a", Time: at(2), Err: fmt.Errorf("stop: %w", daemon.ErrStopTimeout)},
+		{Kind: daemon.EventRunnerFailed, Runner: "a", Time: at(3), Err: &url.Error{Op: "Get", URL: "http://x"}},
 	} {
 		o.Observe(t.Context(), e)
 	}
 
-	counts := map[string]int{}
-	for _, s := range rec.Ended() {
-		counts[s.Name()]++
+	type want struct {
+		name    string
+		end     int
+		errType string
 	}
-	if counts[spanRunnerStop] != 1 || counts[spanRunnerFail] != 1 || len(rec.Ended()) != 3 {
-		t.Errorf("ended spans by name = %v, want one stop and one failure besides the start", counts)
+	wants := []want{
+		{spanRunnerStart, 1, ""},
+		{spanRunnerStop, 2, "daemon.ErrStopTimeout"},
+		{spanRunnerFail, 3, "*url.Error"},
+	}
+	ended := rec.Ended()
+	if len(ended) != len(wants) {
+		t.Fatalf("%d spans ended, want %d", len(ended), len(wants))
+	}
+	for i, w := range wants {
+		s := ended[i]
+		if s.Name() != w.name || !s.EndTime().Equal(at(w.end)) {
+			t.Errorf("span %d = %s ended %v, want %s ended %v", i, s.Name(), s.EndTime(), w.name, at(w.end))
+		}
+		if failed := s.Status().Code == codes.Error; failed != (w.errType != "") {
+			t.Errorf("span %d (%s) status %v, want failed=%v", i, s.Name(), s.Status(), w.errType != "")
+		}
+		if got := attrOf(s, attrErrType).AsString(); got != w.errType {
+			t.Errorf("span %d (%s) %s = %q, want %q", i, s.Name(), attrErrType, got, w.errType)
+		}
 	}
 }
 
