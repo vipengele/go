@@ -46,9 +46,10 @@ func placeBreakpoints(req conversational.Request) breakpoints {
 	if slices.ContainsFunc(req.System, func(t conversational.Text) bool { return !t.Cache && !blank(t.Text) }) {
 		return bp
 	}
-	for i := len(req.Messages) - 1; i >= 0 && bp.message < 0; i-- {
+	for i := len(req.Messages) - 1; i >= 0; i-- {
 		if j := lastIndex(req.Messages[i].Content, cacheable); j >= 0 {
 			bp.message, bp.block = i, j
+			break
 		}
 	}
 	return bp

@@ -306,9 +306,88 @@ func TestStreamStoppedToolBlockReleasesItsBytes(t *testing.T) {
 	for idx := range 2 {
 		handleAll(t, &st, toolStartEvent(idx), toolDeltaEvent(idx, `{"a":"`+strings.Repeat("x", 100)+`"}`), toolStopEvent(idx))
 	}
-	if st.held != 0 {
-		t.Errorf("held %d after both blocks stopped", st.held)
+	if st.held != 0 || len(st.tools) != 0 {
+		t.Errorf("held %d bytes and %d blocks after both blocks stopped", st.held, len(st.tools))
 	}
+}
+
+func TestStreamHeldToolInputMayReachTheBound(t *testing.T) {
+	const partial = "secret"
+	st := streamState{limit: toolStartCharge + len(partial) + 1}
+	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolDeltaEvent(0, partial))
+	_, err := st.handle(toolDeltaEvent(0, ""))
+	if ce := wantKind(t, err, conversational.Other); !errors.Is(ce, heldTooLarge(0)) {
+		t.Errorf("one byte past the bound: cause %q", ce.Err)
+	}
+}
+
+func TestStreamToolBlockWithoutInput(t *testing.T) {
+	for name, tc := range map[string]struct {
+		deltas []sdk.MessageStreamEventUnion
+		want   []conversational.Event
+	}{
+		"no delta": {nil, []conversational.Event{
+			conversational.BlockStart{Index: 0, Content: conversational.ToolUse{ID: "t", Name: "n"}},
+			conversational.BlockStop{Index: 0},
+		}},
+		"whitespace only": {[]sdk.MessageStreamEventUnion{toolDeltaEvent(0, " \n")}, []conversational.Event{
+			conversational.BlockStart{Index: 0, Content: conversational.ToolUse{ID: "t", Name: "n"}},
+			conversational.BlockDelta{Index: 0, Delta: conversational.ToolInputDelta{PartialJSON: " \n"}},
+			conversational.BlockStop{Index: 0},
+		}},
+	} {
+		st := streamState{limit: maxHeldBytes}
+		handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0))
+		handleAll(t, &st, tc.deltas...)
+		evs, err := st.handle(toolStopEvent(0))
+		if err != nil || fmt.Sprint(evs) != fmt.Sprint(tc.want) {
+			t.Errorf("%s: events %#v err %v, want %#v", name, evs, err, tc.want)
+		}
+	}
+}
+
+func TestStreamRedactedThinkingBlockTakesThinkingDeltas(t *testing.T) {
+	const redactedStart = `{"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"x"}}`
+	for name, tc := range map[string]struct {
+		delta string
+		want  conversational.Delta
+	}{
+		"thinking_delta":  {`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"t"}}`, conversational.ReasoningDelta{Text: "t"}},
+		"signature_delta": {`{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"s"}}`, conversational.OpaqueDelta{Data: []byte("s")}},
+	} {
+		st := streamState{limit: maxHeldBytes}
+		handleAll(t, &st, decodeEvent(evMessageStart), decodeEvent(redactedStart))
+		evs, err := st.handle(decodeEvent(tc.delta))
+		if err != nil || len(evs) != 1 || fmt.Sprint(evs[0]) != fmt.Sprint(conversational.BlockDelta{Index: 0, Delta: tc.want}) {
+			t.Errorf("%s: events %#v err %v", name, evs, err)
+		}
+	}
+	st := streamState{limit: maxHeldBytes}
+	handleAll(t, &st, decodeEvent(evMessageStart), decodeEvent(redactedStart))
+	_, err := st.handle(decodeEvent(evBlockDelta))
+	if ce := wantKind(t, err, conversational.Other); !strings.Contains(ce.Err.Error(), "delta of the wrong type for block 0") {
+		t.Errorf("text_delta: cause %q", ce.Err)
+	}
+}
+
+func TestStreamMessageDeltaUsageReachesTheStop(t *testing.T) {
+	st := streamState{limit: maxHeldBytes}
+	handleAll(t, &st,
+		decodeEvent(`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4}}}`),
+		decodeEvent(`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":30,"cache_creation_input_tokens":40}}`))
+	evs, err := st.handle(decodeEvent(evMessageStop))
+	want := conversational.MessageStop{Stop: conversational.StopEndTurn, Usage: conversational.Usage{Input: 10, Output: 20, CacheRead: 30, CacheWrite: 40}}
+	if err != nil || len(evs) != 1 || evs[0] != want {
+		t.Errorf("events %#v err %v, want %#v", evs, err, want)
+	}
+}
+
+func TestStopReasonUnknownIsEmpty(t *testing.T) {
+	stop, err := stopReason("secret_reason")
+	if stop != "" {
+		t.Errorf("stop %q, want none", stop)
+	}
+	_ = wantKind(t, err, conversational.Other)
 }
 
 func TestStreamHeldToolStartsAreBounded(t *testing.T) {
@@ -622,7 +701,7 @@ func TestRetryAfter(t *testing.T) {
 	maxDuration := time.Duration(math.MaxInt64).String()
 	testNow := time.Date(2015, 10, 21, 7, 28, 0, 0, time.UTC)
 	for in, want := range map[string]string{"3": "3s", " 5 ": "5s", "-2": "0s", "soon": "0s", "": "0s",
-		"9223372037": maxDuration, "1000000000000000000000000": maxDuration} {
+		"9223372036": "2562047h47m16s", "9223372037": maxDuration, "1000000000000000000000000": maxDuration} {
 		if got := retryAfter(in, testNow).String(); got != want {
 			t.Errorf("%q: %s, want %s", in, got, want)
 		}

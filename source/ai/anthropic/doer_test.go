@@ -202,6 +202,31 @@ func TestDoerCapsAnErrorBody(t *testing.T) {
 	}
 }
 
+func TestDoerCapsTheBodyFromStatus400(t *testing.T) {
+	for status, want := range map[int]int{399: maxErrorBody + 1, 400: maxErrorBody} {
+		engine := httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: &endlessBody{}, Request: req}, nil
+		})
+		c, err := httpclient.New(httpclient.WithEngine(engine))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://example.test/v1/messages", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := doer{client: c}.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody+1))
+		_ = resp.Body.Close()
+		if err != nil || len(got) != want {
+			t.Errorf("status %d: read %d bytes (%v), want %d", status, len(got), err, want)
+		}
+	}
+}
+
 // capped returns an eventCappedBody over s that allows limit bytes per event, with Close recorded in closed.
 func capped(s string, limit int, closed *bool) *eventCappedBody {
 	return &eventCappedBody{body: closeRecorder{strings.NewReader(s), closed}, limit: limit}
@@ -227,6 +252,9 @@ func TestEventCappedBodyFailsOnAnEventPastTheLimit(t *testing.T) {
 	}
 	if err.Error() != "anthropic: response event exceeds the size limit" {
 		t.Errorf("err = %q", err)
+	}
+	if n, err := capped(body, 100, nil).Read(make([]byte, len(body))); n != 0 || !errors.Is(err, errEventTooLarge{}) {
+		t.Errorf("one read past the limit = %d bytes, %v; want 0 bytes, errEventTooLarge", n, err)
 	}
 }
 
