@@ -1,0 +1,125 @@
+package daemon
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.vipengele.org/daemon"
+)
+
+func newRecordedObserver() (*observer, *tracetest.SpanRecorder) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	return newObserver(tp.Tracer(scopeName)), rec
+}
+
+func attrOf(s sdktrace.ReadOnlySpan, key string) attribute.Value {
+	for _, kv := range s.Attributes() {
+		if string(kv.Key) == key {
+			return kv.Value
+		}
+	}
+	return attribute.Value{}
+}
+
+func TestObserverTurnsEventsIntoSpans(t *testing.T) {
+	o, rec := newRecordedObserver()
+	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	boom := errors.New("boom")
+
+	for _, e := range []daemon.Event{
+		{Kind: daemon.EventRunnerStarting, Runner: "a", Time: at(0)},
+		{Kind: daemon.EventRunnerStarted, Runner: "a", Time: at(1)},
+		{Kind: daemon.EventRunnerStarting, Runner: "b", Time: at(1)},
+		{Kind: daemon.EventRunnerFailed, Runner: "b", Err: boom, Time: at(2)},
+		{Kind: daemon.EventReloadStarted, Time: at(3)},
+		{Kind: daemon.EventReloadApplied, Runners: []string{"a"}, Time: at(4)},
+		{Kind: daemon.EventReloadStarted, Time: at(5)},
+		{Kind: daemon.EventReloadRejected, Err: boom, Time: at(6)},
+		{Kind: daemon.EventUpdateConfirmed, Time: at(7)},
+		{Kind: daemon.EventRunnerFailed, Runner: "a", Err: boom, Time: at(8)},
+		{Kind: daemon.EventRunnerStopping, Runner: "a", Time: at(9)},
+		{Kind: daemon.EventRunnerStopped, Runner: "a", Time: at(10)},
+		// Ends no span: none was started for it.
+		{Kind: daemon.EventRunnerStopped, Runner: "c", Time: at(11)},
+	} {
+		o.Observe(t.Context(), e)
+	}
+
+	type want struct {
+		name, runner, event string
+		start, end          int
+		failed              bool
+	}
+	wants := []want{
+		{spanRunnerStart, "a", string(daemon.EventRunnerStarted), 0, 1, false},
+		{spanRunnerStart, "b", string(daemon.EventRunnerFailed), 1, 2, true},
+		{spanReload, "", string(daemon.EventReloadApplied), 3, 4, false},
+		{spanReload, "", string(daemon.EventReloadRejected), 5, 6, true},
+		{spanUpdate, "", string(daemon.EventUpdateConfirmed), 7, 7, false},
+		{spanRunnerFail, "a", string(daemon.EventRunnerFailed), 8, 8, true},
+		{spanRunnerStop, "a", string(daemon.EventRunnerStopped), 9, 10, false},
+	}
+
+	ended := rec.Ended()
+	if len(ended) != len(wants) {
+		t.Fatalf("%d spans ended, want %d", len(ended), len(wants))
+	}
+	if n := len(rec.Started()); n != len(wants) {
+		t.Errorf("%d spans started, want %d", n, len(wants))
+	}
+	for i, w := range wants {
+		s := ended[i]
+		t.Run(fmt.Sprintf("%d %s", i, w.name), func(t *testing.T) {
+			if s.Name() != w.name {
+				t.Errorf("name = %q, want %q", s.Name(), w.name)
+			}
+			if got := attrOf(s, attrRunner).AsString(); got != w.runner {
+				t.Errorf("%s = %q, want %q", attrRunner, got, w.runner)
+			}
+			if got := attrOf(s, attrEvent).AsString(); got != w.event {
+				t.Errorf("%s = %q, want %q", attrEvent, got, w.event)
+			}
+			if !s.StartTime().Equal(at(w.start)) || !s.EndTime().Equal(at(w.end)) {
+				t.Errorf("span from %v to %v, want %v to %v", s.StartTime(), s.EndTime(), at(w.start), at(w.end))
+			}
+			if failed := s.Status().Code == codes.Error; failed != w.failed {
+				t.Errorf("status %v, want failed=%v", s.Status(), w.failed)
+			}
+		})
+	}
+	if got := attrOf(ended[2], attrRunners).AsStringSlice(); len(got) != 1 || got[0] != "a" {
+		t.Errorf("%s = %q, want [a]", attrRunners, got)
+	}
+}
+
+func TestObserverIsSafeForConcurrentUse(t *testing.T) {
+	o, rec := newRecordedObserver()
+	const runners = 32
+
+	var wg sync.WaitGroup
+	for i := range runners {
+		name := fmt.Sprintf("r%d", i)
+		wg.Go(func() {
+			for _, k := range []daemon.EventKind{
+				daemon.EventRunnerStarting, daemon.EventRunnerStarted,
+				daemon.EventRunnerStopping, daemon.EventRunnerStopped,
+			} {
+				o.Observe(t.Context(), daemon.Event{Kind: k, Runner: name, Time: time.Now()})
+			}
+		})
+	}
+	wg.Wait()
+
+	if got := len(rec.Ended()); got != 2*runners {
+		t.Errorf("%d spans ended, want %d", got, 2*runners)
+	}
+}
