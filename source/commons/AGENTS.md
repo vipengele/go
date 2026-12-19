@@ -59,6 +59,10 @@ or `Pattern` rule writes the typed marker `[REDACTED:<tag>]`, a `Keys` or `Prefi
 `[REDACTED]`. Rule definitions and validators (Luhn, mod-97, SSN) are in `rules.go`.
 Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every
 `With`/`WithGroup` logger of one built `Logger`) receive each record after redaction and decide their
-own level. Redacting a redacted record changes nothing. `redact_test.go` and
+own level. A `Logger` has only context-taking methods (`DebugContext`, `InfoContext`, `WarnContext`,
+`ErrorContext`, `Log`, `LogAttrs`); an outermost handler (`execctx.go`) adds `execctx.Attrs(ctx)`
+(id, chain, entry point, properties) to each record before redaction, so they are redacted like the
+record's own attributes, and a context mark keeps nested Loggers from adding them twice. Redacting a
+redacted record changes nothing. `redact_test.go` and
 `redact_writer_test.go` pin the redaction rules; `logtest` is the non-redacting test recorder. A test
 that sets `slog.Default` does not run in parallel and restores it in `t.Cleanup`.

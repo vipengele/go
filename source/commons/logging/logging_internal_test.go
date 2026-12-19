@@ -109,7 +109,7 @@ func TestNewWritesToStderrWithNoWriter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	l.Info("to stderr")
+	l.InfoContext(t.Context(), "to stderr")
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestHandlerPassesAttributesOfOtherKindsAsTheyAre(t *testing.T) {
 		Redaction:  NewRedaction().Payment(),
 		Downstream: []slog.Handler{captureHandler{&got}},
 	})
-	l.Info("m", "ok", true, "d", slog.DurationValue(3))
+	l.InfoContext(t.Context(), "m", "ok", true, "d", slog.DurationValue(3))
 	want := []slog.Attr{slog.Bool("ok", true), slog.Duration("d", 3)}
 	if !slices.EqualFunc(got, want, slog.Attr.Equal) {
 		t.Errorf("attributes %v, want %v", got, want)

@@ -40,12 +40,12 @@ func Recover(logger *logging.Logger) func(http.Handler) http.Handler {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
-				logger.Error("http handler panic", withRequestID(r,
+				logger.ErrorContext(r.Context(), "http handler panic",
 					slog.String("method", r.Method),
 					slog.String("path", cleanPath(r.URL.Path)),
 					slog.Any("panic", v),
 					slog.String("stack", string(debug.Stack())),
-				)...)
+				)
 				if rw.written {
 					panic(http.ErrAbortHandler)
 				}
@@ -68,19 +68,6 @@ func Recover(logger *logging.Logger) func(http.Handler) http.Handler {
 			next.ServeHTTP(rw, r)
 		})
 	}
-}
-
-// withRequestID returns attrs as log arguments, followed by request_id when the context of r
-// carries one.
-func withRequestID(r *http.Request, attrs ...slog.Attr) []any {
-	args := make([]any, 0, len(attrs)+1)
-	for _, a := range attrs {
-		args = append(args, a)
-	}
-	if id := RequestID(r.Context()); id != "" {
-		args = append(args, slog.String("request_id", id))
-	}
-	return args
 }
 
 // panicError returns the panic value v as an error: v itself when it is one.
@@ -147,12 +134,12 @@ func Log(logger *logging.Logger) func(http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
-			logger.Info("http request", withRequestID(r,
+			logger.InfoContext(r.Context(), "http request",
 				slog.String("method", r.Method),
 				slog.String("path", cleanPath(r.URL.Path)),
 				slog.Int("status", status),
 				slog.Duration("duration", time.Since(start)),
-			)...)
+			)
 		})
 	}
 }

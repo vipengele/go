@@ -387,6 +387,8 @@ func (b *Builder) CORS(opts CORSOptions) *Builder {
 // Without TLS, whatever method later serves the server, every Build logs a Warn when the address
 // of Addr is reachable beyond loopback, as CheckListener describes; with TLS it logs none.
 //
+// The warning is logged with ctx.
+//
 // Build returns ErrNilHandler for a nil handler, otherwise the first error a method recorded, and
 // otherwise, when CORS is configured, an error for an empty AllowedOrigins, an origin of "*" or
 // empty CORSOptions.Methods. Only then does it call the authenticator factory, once, and it fails
@@ -396,7 +398,7 @@ func (b *Builder) CORS(opts CORSOptions) *Builder {
 // that Build too, and takes precedence over ErrNilAuthenticator and a Binding error, so that Build
 // and every later one report the same error. Build uses the Builder's values as they are when the factory is called. A
 // panic in the factory propagates out of Build.
-func (b *Builder) Build() (*http.Server, error) {
+func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 	if b.handler == nil {
 		return nil, ErrNilHandler
 	}
@@ -457,7 +459,7 @@ func (b *Builder) Build() (*http.Server, error) {
 	h = withErrorChain(newErrorChain(handlers, logger))(h)
 
 	if tlsConfig == nil && exposedBeyondLoopback(addr) {
-		warnPlainHTTP(logger, addr)
+		warnPlainHTTP(ctx, logger, addr)
 	}
 
 	return &http.Server{
@@ -478,7 +480,7 @@ func (b *Builder) Build() (*http.Server, error) {
 // Serve builds the server and serves it on its Addr until ctx ends, then drains it within grace,
 // as the package-level Serve does. A Build error is returned before anything is bound.
 func (b *Builder) Serve(ctx context.Context, grace time.Duration) error {
-	srv, err := b.Build()
+	srv, err := b.Build(ctx)
 	if err != nil {
 		return err
 	}

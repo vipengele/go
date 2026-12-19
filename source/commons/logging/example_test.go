@@ -1,11 +1,13 @@
 package logging_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/logging/logtest"
 )
@@ -23,7 +25,7 @@ func ExampleNew() {
 	}
 
 	// A record carries its time, so only the redacted attributes are printed.
-	logger.Info("cloning", "token", "ghp_abc123", "Authorization", "Bearer abc123")
+	logger.InfoContext(context.Background(), "cloning", "token", "ghp_abc123", "Authorization", "Bearer abc123")
 	var rec map[string]any
 	if err := json.Unmarshal([]byte(out.String()), &rec); err != nil {
 		fmt.Println(err)
@@ -50,7 +52,7 @@ func ExampleLogger_AddDownstream() {
 	// redacted.
 	exporter := logtest.New()
 	logger.AddDownstream(exporter)
-	logger.Info("request sent", "Authorization", "Bearer abc123")
+	logger.InfoContext(context.Background(), "request sent", "Authorization", "Bearer abc123")
 
 	for _, r := range exporter.Records() {
 		fmt.Println(r.Message, r.Attrs["Authorization"])
@@ -62,9 +64,28 @@ func ExampleLogger_AddDownstream() {
 func ExampleWrap() {
 	exporter := logtest.New()
 	logger := logging.Wrap(exporter, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()})
-	logger.Warn("retrying", slog.Group("http", "Cookie", "session=abc"))
+	logger.WarnContext(context.Background(), "retrying", slog.Group("http", "Cookie", "session=abc"))
 
 	fmt.Println(exporter.Records()[0].Attrs["http.Cookie"])
 	// Output:
 	// [REDACTED:credential]
+}
+
+func ExampleLogger_InfoContext() {
+	exporter := logtest.New()
+	logger := logging.Wrap(exporter, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()})
+
+	// A record written under an execution context carries its ID, chain, entry point and
+	// properties, redacted by the same rules as the record's own attributes.
+	_ = execctx.ExecuteIsolated(context.Background(), func(ctx context.Context) error {
+		execctx.NewKey[string]("tenant").Set(ctx, "acme")
+		execctx.NewKey[string]("Authorization").Set(ctx, "Bearer abc123")
+		logger.InfoContext(ctx, "request served")
+
+		a := exporter.Records()[0].Attrs
+		fmt.Println(a["execution_context.id"] == execctx.ID(ctx), a["tenant"], a["Authorization"])
+		return nil
+	})
+	// Output:
+	// true acme [REDACTED:credential]
 }

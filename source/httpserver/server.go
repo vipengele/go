@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -29,13 +30,13 @@ var ErrNilHandler = errors.New("httpserver: nil handler")
 // handler.
 var errNilErrorHandler = errors.New("httpserver: nil error handler")
 
-// CheckListener logs a Warn to logger when srv serves plain HTTP on l and the address l is bound
+// CheckListener logs a Warn, with ctx, to logger when srv serves plain HTTP on l and the address l is bound
 // to is reachable beyond loopback: its host is empty, unspecified (0.0.0.0, ::), an IP address
 // that is not loopback, or a name other than "localhost". It is silent when srv has a TLSConfig,
 // and for a listener whose network is not TCP, such as a Unix socket. Call it once l is bound, as
 // the bound address is the one Build could only infer from srv.Addr. A nil logger logs to
 // logging.Default(); a nil srv counts as plain HTTP, and a nil l is not checked.
-func CheckListener(srv *http.Server, l net.Listener, logger *logging.Logger) {
+func CheckListener(ctx context.Context, srv *http.Server, l net.Listener, logger *logging.Logger) {
 	if l == nil || (srv != nil && srv.TLSConfig != nil) {
 		return
 	}
@@ -47,12 +48,12 @@ func CheckListener(srv *http.Server, l net.Listener, logger *logging.Logger) {
 		return
 	}
 	if exposedBeyondLoopback(addr.String()) {
-		warnPlainHTTP(logger, addr.String())
+		warnPlainHTTP(ctx, logger, addr.String())
 	}
 }
 
-func warnPlainHTTP(logger *logging.Logger, addr string) {
-	logger.Warn("http server is exposed over plain HTTP beyond loopback", slog.String("addr", addr))
+func warnPlainHTTP(ctx context.Context, logger *logging.Logger, addr string) {
+	logger.WarnContext(ctx, "http server is exposed over plain HTTP beyond loopback", slog.String("addr", addr))
 }
 
 // exposedBeyondLoopback reports whether a server listening on addr, a "host:port" or a bare host,

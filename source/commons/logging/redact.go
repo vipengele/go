@@ -1140,9 +1140,10 @@ func newFollowingHandler(next slog.Handler, r *redactor) slog.Handler {
 
 // defaultFormat returns the format the handler of [slog.Default] writes a value of kind
 // [slog.KindAny] in: that of a redacting handler of this package, [FormatJSON] for a
-// [slog.JSONHandler], and [FormatText] for any other handler.
+// [slog.JSONHandler], and [FormatText] for any other handler. The handler of a [Logger] reports
+// the format of the redacting handler beneath its enrichment.
 func defaultFormat() Format {
-	switch h := slog.Default().Handler().(type) {
+	switch h := unwrapExecctx(slog.Default().Handler()).(type) {
 	case *redactingHandler:
 		return h.format
 	case *slog.JSONHandler:

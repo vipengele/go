@@ -94,6 +94,7 @@ type cycleCall struct {
 
 // record is one log record a captureHandler kept.
 type record struct {
+	ctx   context.Context
 	level slog.Level
 	msg   string
 	attrs map[string]slog.Value
@@ -107,8 +108,8 @@ type captureHandler struct {
 
 func (h captureHandler) Enabled(context.Context, slog.Level) bool { return true }
 
-func (h captureHandler) Handle(_ context.Context, r slog.Record) error {
-	rec := record{level: r.Level, msg: r.Message, attrs: map[string]slog.Value{}}
+func (h captureHandler) Handle(ctx context.Context, r slog.Record) error {
+	rec := record{ctx: ctx, level: r.Level, msg: r.Message, attrs: map[string]slog.Value{}}
 	r.Attrs(func(a slog.Attr) bool {
 		rec.attrs[a.Key] = a.Value
 		return true
@@ -386,7 +387,7 @@ func TestRunnerJitterUsesTheIntervalAtStart(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, Settings{Interval: 5 * time.Hour}, nil)
-	h.r.reload(Settings{Interval: 3 * time.Hour})
+	h.r.reload(t.Context(), Settings{Interval: 3 * time.Hour})
 
 	if got, want := h.begin(), jitter(testPath, 3*time.Hour); got != want {
 		t.Errorf("first check armed for %v, want %v", got, want)
@@ -414,7 +415,7 @@ func TestRunnerReloadMovesAWaitingCheckToLastCheckPlusTheNewInterval(t *testing.
 	first := h.check(j, nil, DefaultInterval)
 
 	h.clock.Advance(time.Hour)
-	h.r.reload(Settings{Interval: 3 * time.Hour, AutoApply: true})
+	h.r.reload(t.Context(), Settings{Interval: 3 * time.Hour, AutoApply: true})
 	h.wantArmed(2 * time.Hour)
 
 	c := h.check(2*time.Hour, nil, 3*time.Hour)
@@ -431,7 +432,7 @@ func TestRunnerReloadChecksAtOnceWhenTheNewIntervalHasPassed(t *testing.T) {
 	h.check(j, nil, DefaultInterval)
 
 	h.clock.Advance(5 * time.Hour)
-	h.r.reload(Settings{Interval: 2 * time.Hour, AutoApply: true})
+	h.r.reload(t.Context(), Settings{Interval: 2 * time.Hour, AutoApply: true})
 	h.wantArmed(0)
 	h.check(0, nil, 2*time.Hour)
 }
@@ -442,7 +443,7 @@ func TestRunnerReloadDoesNotMoveTheFirstCheck(t *testing.T) {
 	h := newHarness(t, DefaultSettings(), nil)
 	j := h.begin()
 
-	h.r.reload(Settings{Interval: 2 * time.Hour, AutoApply: true})
+	h.r.reload(t.Context(), Settings{Interval: 2 * time.Hour, AutoApply: true})
 	h.wantNoArm()
 	h.check(j, nil, 2*time.Hour)
 }
@@ -455,7 +456,7 @@ func TestRunnerReloadDuringACheckSchedulesTheNextWithTheNewInterval(t *testing.T
 	h.clock.Advance(j)
 	c := h.call()
 
-	h.r.reload(Settings{Interval: 2 * time.Hour, AutoApply: true})
+	h.r.reload(t.Context(), Settings{Interval: 2 * time.Hour, AutoApply: true})
 	h.wantNoArm()
 	c.ret <- nil
 	h.wantArmed(2 * time.Hour)
@@ -468,7 +469,7 @@ func TestRunnerReloadOfTheSameIntervalKeepsTheSchedule(t *testing.T) {
 	j := h.begin()
 	h.check(j, nil, DefaultInterval)
 
-	h.r.reload(Settings{AutoApply: true})
+	h.r.reload(t.Context(), Settings{AutoApply: true})
 	h.wantNoArm()
 }
 
@@ -479,11 +480,11 @@ func TestRunnerReloadTogglesAutoApply(t *testing.T) {
 	if !h.r.autoApply() {
 		t.Fatal("autoApply() = false, want true from DefaultSettings")
 	}
-	h.r.reload(Settings{Interval: DefaultInterval, AutoApply: false})
+	h.r.reload(t.Context(), Settings{Interval: DefaultInterval, AutoApply: false})
 	if h.r.autoApply() {
 		t.Error("autoApply() = true after a reload turning it off")
 	}
-	h.r.reload(Settings{Interval: DefaultInterval, AutoApply: true})
+	h.r.reload(t.Context(), Settings{Interval: DefaultInterval, AutoApply: true})
 	if !h.r.autoApply() {
 		t.Error("autoApply() = false after a reload turning it on")
 	}
@@ -496,7 +497,7 @@ func TestRunnerReloadOfAnInvalidIntervalKeepsTheCurrentOneAndWarns(t *testing.T)
 	j := h.begin()
 	h.check(j, nil, 2*time.Hour)
 
-	h.r.reload(Settings{Interval: time.Minute, AutoApply: false})
+	h.r.reload(t.Context(), Settings{Interval: time.Minute, AutoApply: false})
 	h.wantNoArm()
 	if h.r.autoApply() {
 		t.Error("autoApply() = true, want the reload's false despite its invalid interval")
@@ -550,7 +551,7 @@ func TestRunnerStopBetweenChecks(t *testing.T) {
 		t.Errorf("Err() = %v, want nil after Stop", err)
 	}
 	h.wantStopped(next)
-	h.r.reload(Settings{Interval: time.Hour, AutoApply: true})
+	h.r.reload(t.Context(), Settings{Interval: time.Hour, AutoApply: true})
 	h.clock.Advance(DefaultInterval)
 	h.wantNoCall()
 	h.wantNoArm()
@@ -657,6 +658,46 @@ func TestRunnerCheckContextOutlivesTheStartContextAndKeepsItsValues(t *testing.T
 	}
 	c.ret <- nil
 	h.wantArmed(DefaultInterval)
+}
+
+func TestRunnerCycleTimeoutRecordIsLoggedUnderTheStartContextsValues(t *testing.T) {
+	t.Parallel()
+
+	type key struct{}
+	h := newHarness(t, DefaultSettings(), nil)
+	if err := h.r.Start(context.WithValue(t.Context(), key{}, "v")); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	h.clock.Advance(h.armed())
+	c := h.call()
+	h.clock.Advance(testTimeout)
+	<-c.ctx.Done()
+	c.ret <- c.ctx.Err()
+	h.wantArmed(DefaultInterval - testTimeout)
+
+	got := h.logged(slog.LevelWarn, msgCycleTimedOut)
+	if len(got) != 1 {
+		t.Fatalf("logged %d %q warnings, want 1", len(got), msgCycleTimedOut)
+	}
+	if v := got[0].ctx.Value(key{}); v != "v" {
+		t.Errorf("%q record context Value() = %v, want the start context's v", msgCycleTimedOut, v)
+	}
+}
+
+func TestRunnerRejectedReloadIsLoggedUnderTheReloadContextsValues(t *testing.T) {
+	t.Parallel()
+
+	type key struct{}
+	h := newHarness(t, Settings{Interval: 2 * time.Hour, AutoApply: true}, nil)
+	h.r.reload(context.WithValue(t.Context(), key{}, "v"), Settings{Interval: time.Minute})
+
+	got := h.logged(slog.LevelWarn, msgReloadRejected)
+	if len(got) != 1 {
+		t.Fatalf("logged %d %q warnings, want 1", len(got), msgReloadRejected)
+	}
+	if v := got[0].ctx.Value(key{}); v != "v" {
+		t.Errorf("%q record context Value() = %v, want the reload context's v", msgReloadRejected, v)
+	}
 }
 
 func TestRunnerCheckRequiringARestartEndsTheRunner(t *testing.T) {
@@ -894,7 +935,7 @@ func TestRunnerReloadStopsTheTimerItReplacesAndItsFiredCallbackRunsNoCycle(t *te
 	replaced := h.timer(DefaultInterval)
 
 	h.clock.Advance(time.Hour)
-	h.r.reload(Settings{Interval: 3 * time.Hour, AutoApply: true})
+	h.r.reload(t.Context(), Settings{Interval: 3 * time.Hour, AutoApply: true})
 	h.wantArmed(2 * time.Hour)
 	h.wantStopped(replaced)
 

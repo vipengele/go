@@ -138,8 +138,8 @@ func (r *Runner[T]) Stop(ctx context.Context) error {
 // Reload applies the Settings settingsOf takes from cfg: AutoApply at once, and a new valid
 // Interval to the next check that is waiting. An invalid Interval is logged and the current one
 // kept. Reload never returns an error.
-func (r *Runner[T]) Reload(_ context.Context, cfg T) error {
-	r.sched.reload(r.settingsOf(cfg))
+func (r *Runner[T]) Reload(ctx context.Context, cfg T) error {
+	r.sched.reload(ctx, r.settingsOf(cfg))
 	return nil
 }
 

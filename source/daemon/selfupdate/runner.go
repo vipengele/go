@@ -262,7 +262,7 @@ func (r *runner) Stop(ctx context.Context) error {
 // check, which waits for the jitter, does not move, and a check in flight schedules the next with
 // the new Interval when it returns. An Interval that fails Validate is logged and the current one
 // kept. reload never fails.
-func (r *runner) reload(settings Settings) {
+func (r *runner) reload(ctx context.Context, settings Settings) {
 	invalid := settings.Validate()
 	interval := settings.withDefaults().Interval
 
@@ -279,7 +279,7 @@ func (r *runner) reload(settings Settings) {
 	r.mu.Unlock()
 
 	if invalid != nil {
-		r.logger.LogAttrs(context.Background(), slog.LevelWarn, msgReloadRejected,
+		r.logger.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected,
 			slog.String("runner", r.name), slog.Duration("interval", current), slog.Any("err", invalid))
 	}
 }
@@ -324,7 +324,7 @@ func (r *runner) fire(gen uint64) {
 
 	go func() {
 		timedOut, err := r.runCycle(parent)
-		r.finishCycle(timedOut, err)
+		r.finishCycle(context.WithoutCancel(parent), timedOut, err)
 	}()
 }
 
@@ -349,8 +349,9 @@ func (r *runner) runCycle(parent context.Context) (timedOut bool, err error) {
 
 // finishCycle ends the runner after a cycle that requires a restart or panicked, or that ran while
 // Stop was called, and otherwise logs a failed cycle and schedules the next. It logs before it
-// ends the runner or arms the timer, so the record precedes whatever the runner does next.
-func (r *runner) finishCycle(timedOut bool, err error) {
+// ends the runner or arms the timer, so the record precedes whatever the runner does next. ctx
+// carries the values the records are written under.
+func (r *runner) finishCycle(ctx context.Context, timedOut bool, err error) {
 	var panicErr *daemon.PanicError
 	restart := errors.Is(err, daemon.ErrRestartRequired)
 	panicked := errors.As(err, &panicErr)
@@ -359,7 +360,6 @@ func (r *runner) finishCycle(timedOut bool, err error) {
 	defer r.mu.Unlock()
 	r.running = false
 
-	ctx := context.Background()
 	runnerAttr := slog.String("runner", r.name)
 	switch {
 	case panicked:

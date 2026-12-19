@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -292,7 +293,7 @@ func TestBuildRefusesAnIncompleteCORSConfiguration(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv, err := configure(New(builderHandler())).Build()
+			srv, err := configure(New(builderHandler())).Build(context.Background())
 			if err == nil {
 				t.Fatal("Build succeeded, want an error")
 			}

@@ -44,7 +44,7 @@ func TestRunFollowsTheDefaultLoggerInstalledAfterItBegins(t *testing.T) {
 	cancel()
 	_ = s.Run(ctx)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&after, nil)))
-	s.log.Info("probe")
+	s.log.InfoContext(ctx, "probe")
 	if !strings.Contains(after.String(), "probe") || strings.Contains(before.String(), "probe") {
 		t.Fatalf("a default installed after Run began did not take the record; before %q, after %q",
 			before.String(), after.String())

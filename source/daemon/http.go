@@ -66,7 +66,7 @@ func NewHTTPServer(srv *http.Server, opts ...HTTPOption) Runner {
 // NewHTTPServerListener returns a Runner that serves srv on l, a listener the caller has already
 // bound. Start does not bind: the Runner is ready as soon as it starts serving. Start does not
 // call httpserver.CheckListener, so a caller serving plain HTTP on a listener it bound calls
-// httpserver.CheckListener(srv, l, logger) first.
+// httpserver.CheckListener(ctx, srv, l, logger) first.
 //
 // The Runner is called "http" unless WithHTTPName names it, and has Order DefaultHTTPOrder unless
 // WithOrder places it, so by default it starts last and is stopped first.
