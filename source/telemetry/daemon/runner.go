@@ -24,7 +24,11 @@ const shutdownMarginMax = 250 * time.Millisecond
 //
 // Its Stop runs within what remains of the Supervisor's grace period once the other Runners have
 // stopped: a tool sizes daemon.WithGrace to cover their stop and the final export. A flush cut short
-// by the grace loses the records not yet exported. The span of the runner's own stop ends after the
+// by the grace loses the records not yet exported. When another Runner has spent the grace period,
+// Stop still starts the shutdown with the expired context, and the core then gives each signal only
+// its floor; a later Shutdown, the tool's deferred one included, waits for that shutdown and cannot
+// extend it, so its timeout bounds only how long the process waits. A tool whose final flush needs
+// more time sizes the grace period so it does not run out. The span of the runner's own stop ends after the
 // shutdown and is never exported.
 //
 // Stop bounds the shutdown by a deadline earlier than the one of its context by a margin, a tenth

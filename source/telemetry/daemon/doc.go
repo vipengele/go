@@ -15,7 +15,10 @@
 //	// Run that ends before it starts a Runner (the instance lock is held, the update guard rolls the
 //	// update back, Boot fails) and a daemon.New error have no stop phase to flush in. After a grace
 //	// period that ran out it can itself start the shutdown and hold the process up to its timeout
-//	// past Run: fit the grace period and this timeout within the service manager's stop window.
+//	// past Run: fit the grace period and this timeout within the service manager's stop window. When
+//	// the Runner's Stop starts the shutdown after the grace period ran out, each signal gets only
+//	// the core's floor and this call waits for it without extending it: size the grace period so
+//	// it does not run out if the final flush needs more time.
 //	defer func() {
 //		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 //		defer cancel()

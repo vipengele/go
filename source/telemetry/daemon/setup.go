@@ -104,7 +104,10 @@ func (r *Result) Options() []daemon.Option { return r.options }
 // idempotent, so that call is safe after the Runner's own. After a grace period that ran out, that
 // call can itself start the shutdown and hold the process up to its timeout past Run, since the
 // Runner's Stop may not have begun: a tool fits the grace period and this timeout within its service
-// manager's stop window.
+// manager's stop window. When the grace period has run out, the Runner's Stop can still start the
+// shutdown, which then gives each signal only the core's floor; a later Shutdown waits for it and
+// cannot extend it, so its timeout bounds only how long the process waits. A tool whose final flush
+// needs more time sizes the grace period so it does not run out.
 func Setup(ctx context.Context, settings Settings, logger *logging.Logger, opts ...Option) (*Result, error) {
 	if err := settings.Validate(); err != nil {
 		return nil, err

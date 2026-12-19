@@ -168,6 +168,29 @@ func TestErrType(t *testing.T) {
 	}
 }
 
+func TestObserverGivesALateStartFailureItsOwnSpanWhenStopFailedFirst(t *testing.T) {
+	o, rec := newRecordedObserver()
+	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+
+	for _, e := range []daemon.Event{
+		{Kind: daemon.EventRunnerStarting, Runner: "a", Time: at(0)},
+		{Kind: daemon.EventRunnerStopping, Runner: "a", Time: at(1)},
+		{Kind: daemon.EventRunnerFailed, Runner: "a", Time: at(2), Err: errors.New("stop")},
+		{Kind: daemon.EventRunnerFailed, Runner: "a", Time: at(3), Err: errors.New("start")},
+	} {
+		o.Observe(t.Context(), e)
+	}
+
+	counts := map[string]int{}
+	for _, s := range rec.Ended() {
+		counts[s.Name()]++
+	}
+	if counts[spanRunnerStop] != 1 || counts[spanRunnerFail] != 1 || len(rec.Ended()) != 3 {
+		t.Errorf("ended spans by name = %v, want one stop and one failure besides the start", counts)
+	}
+}
+
 func TestObserverEndsSpansTheStopPhaseInterrupts(t *testing.T) {
 	o, rec := newRecordedObserver()
 	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

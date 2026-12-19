@@ -31,8 +31,10 @@ const (
 //
 //   - daemon.runner.start, from a Runner's starting to its started or failed, or to its stopping when
 //     the stop phase begins while it is still starting;
-//   - daemon.runner.stop, from a Runner's stopping to its stopped or failed, including the failure of
-//     a Start the stop phase reads late, whose error.type the stop span then carries;
+//   - daemon.runner.stop, from a Runner's stopping to the first stopped or failed event of the stop. A
+//     Start failure the stop phase reads late is carried by its error.type when Stop returned nil; when
+//     Stop failed or panicked first, that failure ends the stop span and the late Start failure gets a
+//     daemon.runner.failure span of its own;
 //   - daemon.runner.failure, a span of no duration for a failure with no start or stop under way,
 //     such as an exit before shutdown;
 //   - daemon.reload, from a reload's started to its applied, rejected or failed, or to the stop phase
