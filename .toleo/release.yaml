@@ -1,98 +1,78 @@
 version: 1
 releases:
-  - path: source/cli/state
-    module: go.vipengele.org/cli/state
-    previous: v0.1.0
-    version: v0.1.1
-    level: 0
-    tree: b64dd73abc9b2d5258e9b399fb7d9ead0e0ea3d1
-    reason: changed
   - path: source/commons
     module: go.vipengele.org/commons
-    previous: v0.2.0
-    version: v0.3.0
+    previous: v0.3.0
+    version: v0.4.0
     level: 0
-    tree: 522d052e9cda2787702a98aa89367fd1a62a2b10
-    reason: changed
-  - path: source/config
-    module: go.vipengele.org/config
-    previous: v0.2.0
-    version: v0.2.1
-    level: 0
-    tree: 0b3544926c6165d38610b31a1976417c1a9da277
-    reason: changed
-  - path: source/filelock
-    module: go.vipengele.org/filelock
-    previous: v0.1.0
-    version: v0.1.1
-    level: 0
-    tree: 8e5837f7ed0b43b86f76d4b96c4113c62e76289f
+    tree: 57dac7ec3872d9712e20f3d9c2354264cd674938
     reason: changed
   - path: source/jsonschema
     module: go.vipengele.org/jsonschema
-    previous: v0.1.0
-    version: v0.1.1
+    previous: v0.1.1
+    version: v0.2.0
     level: 0
-    tree: 0f1e653150347a8d5ea474b13306c0f6787b49d4
-    reason: changed
-  - path: source/postgres
-    module: go.vipengele.org/postgres
-    version: v0.1.0
-    level: 0
-    tree: fe1ea4cf6e03d90432bf23ff3064faae31ac352d
+    tree: 76825a323fa8a6773af3416eeb1fdfb27df15e82
     reason: changed
   - path: source/cli/spec
     module: go.vipengele.org/cli/spec
-    previous: v0.3.1
-    version: v0.4.0
+    previous: v0.4.0
+    version: v0.4.1
     level: 1
-    tree: 7cc75eac6554220683a7d1a810e00188df865477
+    tree: 66e03f13c1e65d166ca401bfac7ae911af67eb7f
     reason: changed
   - path: source/httpserver
     module: go.vipengele.org/httpserver
-    previous: v0.0.0
-    version: v0.0.1
+    previous: v0.0.1
+    version: v0.1.0
     level: 1
-    tree: 0aa11e221570b32ab7190c9f20510cc0a9194185
+    tree: f7cc0de4bf0aa153367cddd744cdbc14de2afa0b
     reason: changed
   - path: source/jobs/core
     module: go.vipengele.org/jobs/core
-    previous: v0.0.0
+    previous: v0.0.1
+    version: v0.0.2
+    level: 1
+    tree: 9a08dcd8e5b16d6830708464d9b05698d745de63
+    reason: cascade
+  - path: source/llm/conversational
+    module: go.vipengele.org/llm/conversational
     version: v0.0.1
     level: 1
-    tree: 2d3cb213f00ac1c07b9ee6e5112983a81a34d6d9
+    tree: b8c75f7c340c95dcbc469c4e6a24e16f196cd634
     reason: changed
   - path: source/resilience
     module: go.vipengele.org/resilience
-    previous: v0.1.0
-    version: v0.2.0
+    previous: v0.2.0
+    version: v0.3.0
     level: 1
-    tree: ceacce6f67195ef0a998db63939e22feac9b7504
+    tree: 45e8637b4b00bf0d96a02a033eca8c471fec4f7a
     reason: changed
   - path: source/cli/core
     module: go.vipengele.org/cli/core
-    previous: v0.4.0
-    version: v0.5.0
+    previous: v0.5.0
+    version: v0.6.0
     level: 2
-    tree: 8e8e4c6f3e56aada31e11706b98110fee5f8efbf
+    tree: 134714450b1220758b49e23b0aadcd4a3dd755cb
     reason: changed
   - path: source/httpclient
     module: go.vipengele.org/httpclient
-    version: v0.1.0
+    previous: v0.1.0
+    version: v0.2.0
     level: 2
-    tree: 411fb293628c979a4f900d6c6eb787fe32e5a091
+    tree: c400a7aabcbcfc24925c327d61eee7bd71234cb4
     reason: changed
   - path: source/update
     module: go.vipengele.org/update
-    previous: v0.2.1
-    version: v0.2.2
+    previous: v0.2.2
+    version: v0.2.3
     level: 2
-    tree: 97b68194377a16ee6aad50986cf18ffc00d95f5a
+    tree: e4bb72961975121f0b26aaec3184d9b4ce738fb1
     reason: changed
   - path: source/daemon
     module: go.vipengele.org/daemon
-    previous: v0.2.0
-    version: v0.3.0
+    previous: v0.3.0
+    version: v0.4.0
     level: 3
-    tree: f3016a0f529dd12b85a6b9e556e7dd095455b03e
+    tree: 62af1ce1912bbf89dea8a4f75e825422c652d7f8
     reason: changed

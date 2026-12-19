@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.4.1 - 2026-12-19
+
+### Other changes
+
+- **deps:** bump golang.org/x/term from 0.48.0 to 0.49.0 in /source/cli/spec (#463) (1ba8d63)
+- **deps:** bump golang.org/x/mod from 0.43.0 to 0.44.0 in /source/cli/spec (#461) (5a60bc1)
+- Require go.vipengele.org/commons v0.4.0
+
 ## v0.4.0 - 2026-12-16
 
 ### Breaking changes
