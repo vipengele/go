@@ -99,8 +99,8 @@ func TestNewDefaultEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, ok := c.transport.(*Engine); !ok {
-		t.Errorf("transport = %T, want *Engine", c.transport)
+	if _, ok := c.cfg.engine.(*Engine); !ok {
+		t.Errorf("engine = %T, want *Engine", c.cfg.engine)
 	}
 }
 

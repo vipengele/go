@@ -31,7 +31,15 @@
 //     is kept and set again on the response. An inbound X-Request-Id is kept only when it is
 //     1 to 128 characters of [A-Za-z0-9._-]; any other, or a repeated one, is replaced by 32 hex
 //     digits from crypto/rand. RequestID(ctx) returns the ID from the request context, and
-//     ProblemDetails and the log records carry it.
+//     ProblemDetails and the log records carry it. RequestID also starts the request's execution
+//     context node (go.vipengele.org/commons/execctx), closed when the request ends, a panic
+//     included, and holds the ID as the node's request_id property. A request carrying exactly
+//     one valid X-Correlation-Id starts the node as a child of the caller's, through
+//     execctx.EntryRemote; the property UpstreamServiceKey names holds the one valid
+//     X-Service-Name value. A malformed, empty or repeated value of either header is ignored,
+//     never rejected. Both headers are accepted from any client without authentication, so a
+//     received ID only threads the request under the ID the caller claims, and the service name
+//     is a label for logs, never a basis for access.
 //   - Recover comes next, so a panic in any later middleware or in the handler is caught. It
 //     logs the panic itself and answers a CodeInternal 500, so a panicking request is logged by
 //     Recover, not by Log: the panic unwinds through Log without Log reaching its line.

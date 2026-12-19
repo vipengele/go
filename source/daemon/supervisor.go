@@ -39,6 +39,10 @@ type Supervisor struct {
 	startTimeout time.Duration
 	policy       PanicPolicy
 
+	// serviceName is the service name of the root execution context, "" when WithServiceName was
+	// not given.
+	serviceName string
+
 	// clock is what the start, stop and reload contexts measure their deadlines against.
 	clock clock.Clock
 
@@ -289,7 +293,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 // run is the body of Run, served as the service under the Windows service control manager. It
 // runs under a Root execution context, so every Runner's Start context holds the same root.
 func (s *Supervisor) run(ctx context.Context) error {
-	return execctx.ExecuteIsolated(ctx, s.runRooted)
+	return execctx.ExecuteIsolated(ctx, s.runRooted, execctx.WithServiceName(s.serviceName))
 }
 
 // runRooted runs the Supervisor with ctx, which holds the root execution context.

@@ -101,15 +101,32 @@
 // The retry Filter sends a failed attempt again, a transport error or a status of 5xx, 408 or 429,
 // when the method is GET, HEAD, OPTIONS, TRACE, PUT or DELETE, or the request carries an
 // Idempotency-Key header or the Idempotent attribute set to true, and its body is absent or
-// replayable. A refusal of a policy and a configuration error are never retried. The wait is the
-// response's Retry-After, in seconds or as an HTTP date, and a response asking for more than the
-// ceiling, 30 seconds by default (WithRetryAfterCeiling), is not retried. When the attempts run out
-// the last response is returned, so the terminals report its status. The Attempts attribute holds
-// the number of attempts made, and CircuitState the state of the circuit the breaker consulted.
+// replayable. A request declaring trailers is sent once: its body writes the trailer values to
+// the request's Trailer map as it ends, which a further attempt would read. A refusal of a policy
+// and a configuration error are never retried. The wait is the response's Retry-After, in seconds
+// or as an HTTP date, and a response asking for more than the ceiling, 30 seconds by default
+// (WithRetryAfterCeiling), is not retried. When the attempts run out the last response is returned,
+// so the terminals report its status. The Attempts attribute holds the number of attempts made, and
+// CircuitState the state of the circuit the breaker consulted.
 //
 // The timeout and bulkhead Filters hold their deadline and their place for as long as the response
 // body is open: both are released when the body is closed, or at once when the send fails or the
 // response has no body to close.
+//
+// # Execution context
+//
+// New installs the execution-context Filter (OrderExecutionContext, 150), between observability
+// and auth and outside the retry Filter. It sends the ID of the request context's
+// execution-context node in X-Correlation-Id and the node's service name in X-Service-Name, each
+// replacing a value the caller set, so every attempt of a retried request carries the same ID. A
+// request whose context has no node, or a node with no service name, carries no header for what
+// is missing, a value the caller set being removed. A Client derived with With keeps the Filter;
+// a Filter added under the name "execution-context" replaces it, and a Filter of another name on
+// order 150 makes New return a *DuplicateOrderError.
+//
+// The headers go to every authority the request reaches, a redirect to another authority
+// included, whatever the Engine's redirect policy: a third party can find the ID in its logs on
+// purpose, and the headers carry no credential.
 //
 // # Auth Filter
 //

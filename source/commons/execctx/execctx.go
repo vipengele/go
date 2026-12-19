@@ -15,10 +15,17 @@ import (
 )
 
 // IDHeader is the HTTP header that carries the ID of the caller's node to the service it calls.
-const IDHeader = "Execution-Context-Id"
+const IDHeader = "X-Correlation-Id"
+
+// ServiceNameHeader is the HTTP header that carries the caller's service name to the service it
+// calls.
+const ServiceNameHeader = "X-Service-Name"
 
 // maxIDLength is the longest ID ValidID accepts.
 const maxIDLength = 128
+
+// maxServiceNameLength is the longest service name ValidServiceName accepts.
+const maxServiceNameLength = 64
 
 // callerSkip is the number of frames between start and the code that called an exported
 // constructor: the exported function, then its caller. Every exported constructor calls start
@@ -30,6 +37,7 @@ type Option func(*options)
 
 type options struct {
 	clock clock.Clock
+	name  string
 }
 
 // WithClock makes the node read its start and end times from c. Without it a node uses the clock
@@ -39,6 +47,19 @@ func WithClock(c clock.Clock) Option {
 	return func(o *options) { o.clock = c }
 }
 
+// WithServiceName makes the root node that Isolated or ExecuteIsolated starts hold name as its
+// service name. Entry, Execute and EntryRemote ignore it, and so do both when name is not
+// ValidServiceName. Without it a node holds the service name of the node the given context holds,
+// and none when that context holds none, so a name given to a root reaches every node started
+// beneath it.
+func WithServiceName(name string) Option {
+	return func(o *options) {
+		if ValidServiceName(name) {
+			o.name = name
+		}
+	}
+}
+
 // Entry returns a context derived from ctx holding a new node, the child of the node ctx holds or
 // a root when ctx holds none, and a done that closes the node. The returned context keeps every
 // value, the cancellation and the deadline of ctx; ctx itself still holds its own node.
@@ -46,7 +67,7 @@ func WithClock(c clock.Clock) Option {
 // done records the time the node ended, and a property set on the node afterwards is dropped.
 // Calling done again does nothing.
 func Entry(ctx context.Context, opts ...Option) (context.Context, func()) {
-	n := start(nodeFrom(ctx), resolve(ctx, opts))
+	n := start(nodeFrom(ctx), resolve(ctx, opts, false))
 	return with(ctx, n), n.end
 }
 
@@ -54,14 +75,14 @@ func Entry(ctx context.Context, opts ...Option) (context.Context, func()) {
 // as Entry's does. The returned context keeps every value, the cancellation and the deadline of
 // ctx; only the node has no parent.
 func Isolated(ctx context.Context, opts ...Option) (context.Context, func()) {
-	n := start(nil, resolve(ctx, opts))
+	n := start(nil, resolve(ctx, opts, true))
 	return with(ctx, n), n.end
 }
 
 // Execute runs fn under a node Entry would start and closes the node when fn returns or panics.
 // It returns what fn returns.
 func Execute(ctx context.Context, fn func(context.Context) error, opts ...Option) error {
-	n := start(nodeFrom(ctx), resolve(ctx, opts))
+	n := start(nodeFrom(ctx), resolve(ctx, opts, false))
 	defer n.end()
 	return fn(with(ctx, n))
 }
@@ -69,7 +90,7 @@ func Execute(ctx context.Context, fn func(context.Context) error, opts ...Option
 // ExecuteIsolated runs fn under a root node Isolated would start and closes the node when fn
 // returns or panics. It returns what fn returns.
 func ExecuteIsolated(ctx context.Context, fn func(context.Context) error, opts ...Option) error {
-	n := start(nil, resolve(ctx, opts))
+	n := start(nil, resolve(ctx, opts, true))
 	defer n.end()
 	return fn(with(ctx, n))
 }
@@ -83,7 +104,7 @@ func ExecuteIsolated(ctx context.Context, fn func(context.Context) error, opts .
 // The Remote parent stands for code in the other service, so its entry point is empty and its
 // start time is the zero time, both unknown. The request node keeps the receiver's start.
 func EntryRemote(ctx context.Context, id string, opts ...Option) (context.Context, func()) {
-	o := resolve(ctx, opts)
+	o := resolve(ctx, opts, false)
 	if !ValidID(id) {
 		n := start(nodeFrom(ctx), o)
 		return with(ctx, n), n.end
@@ -93,6 +114,7 @@ func EntryRemote(ctx context.Context, id string, opts ...Option) (context.Contex
 		parent: nodeFrom(ctx),
 		id:     id,
 		remote: true,
+		name:   o.name,
 		clock:  o.clock,
 	}
 	n := start(remote, o)
@@ -110,14 +132,35 @@ func ID(ctx context.Context) string {
 	return ""
 }
 
+// ServiceName returns the service name of the node ctx holds, and "" when ctx holds none or the
+// node has none.
+func ServiceName(ctx context.Context) string {
+	if n := nodeFrom(ctx); n != nil {
+		return n.name
+	}
+	return ""
+}
+
+// ValidServiceName reports whether name is 1 to 64 characters, each an ASCII letter or digit, '.',
+// '_' or '-'. Only a valid name becomes the service name of a node.
+func ValidServiceName(name string) bool {
+	return validToken(name, maxServiceNameLength)
+}
+
 // ValidID reports whether id is 1 to 128 characters, each an ASCII letter or digit, '.', '_' or
 // '-'. Only a valid ID received from another service becomes a Remote parent.
 func ValidID(id string) bool {
-	if id == "" || len(id) > maxIDLength {
+	return validToken(id, maxIDLength)
+}
+
+// validToken reports whether s is 1 to max characters, each an ASCII letter or digit, '.', '_' or
+// '-'.
+func validToken(s string, max int) bool {
+	if s == "" || len(s) > max {
 		return false
 	}
-	for i := range len(id) {
-		c := id[i]
+	for i := range len(s) {
+		c := s[i]
 		switch {
 		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
 		case c == '.', c == '_', c == '-':
@@ -142,14 +185,21 @@ func with(ctx context.Context, n *node) context.Context {
 	return context.WithValue(ctx, ctxKey{}, n)
 }
 
-// resolve applies opts over the defaults for a node started from ctx.
-func resolve(ctx context.Context, opts []Option) options {
+// resolve applies opts over the defaults for a node started from ctx. The service name is the
+// option's only when named is true, and otherwise the name of the node ctx holds.
+func resolve(ctx context.Context, opts []Option, named bool) options {
 	o := options{clock: clock.System()}
+	inherited := ""
 	if n := nodeFrom(ctx); n != nil {
 		o.clock = n.clock
+		inherited = n.name
 	}
+	o.name = inherited
 	for _, opt := range opts {
 		opt(&o)
+	}
+	if !named {
+		o.name = inherited
 	}
 	return o
 }
@@ -162,6 +212,7 @@ func start(parent *node, o options) *node {
 		id:      newID(),
 		entry:   callerAt(callerSkip + 1),
 		started: o.clock.Now(),
+		name:    o.name,
 		clock:   o.clock,
 	}
 }
@@ -211,7 +262,7 @@ type propKey struct {
 	typ  reflect.Type
 }
 
-// node is an execution context. parent, id, entry, started, remote and clock are fixed at creation
+// node is an execution context. parent, id, entry, started, remote, name and clock are fixed at creation
 // and read without a lock; props, closed and ended are guarded by mu.
 type node struct {
 	parent  *node
@@ -220,7 +271,9 @@ type node struct {
 	started time.Time
 	// remote marks a Remote parent: the node of a caller in another service, holding its ID.
 	remote bool
-	clock  clock.Clock
+	// name is the service name, "" when none.
+	name  string
+	clock clock.Clock
 
 	mu     sync.RWMutex
 	props  map[propKey]any

@@ -50,3 +50,9 @@ func TestRunFollowsTheDefaultLoggerInstalledAfterItBegins(t *testing.T) {
 			before.String(), after.String())
 	}
 }
+
+func TestWithServiceNameRejectsInvalidName(t *testing.T) {
+	if _, err := New([]Runner{newScripted("a")}, WithServiceName("bad name")); err == nil {
+		t.Error("New with an invalid service name = nil error, want one")
+	}
+}

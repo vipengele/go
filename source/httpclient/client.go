@@ -134,6 +134,10 @@ func resolveCap(n, def int64) int64 {
 // New returns a Client configured by opts. It returns a *ConfigError for a base URL that is not
 // an absolute http or https URL without userinfo, query and fragment, or for a nil Engine or
 // Filter, and a *DuplicateOrderError for Filters that share an order; see Chain.Build.
+//
+// New installs the execution-context Filter (OrderExecutionContext, 150), which a Filter added
+// under that name replaces; a Filter on order 150 under another name makes New return the
+// *DuplicateOrderError.
 func New(opts ...Option) (*Client, error) {
 	cfg := config{
 		maxResponseBytes:      defaultMaxResponseBytes,
@@ -214,7 +218,14 @@ func build(cfg config, opts []Option) (*Client, error) {
 		cfg.engineSet = true
 	}
 
-	transport, err := cfg.chain.Build(cfg.engine)
+	chain := Chain{filters: slices.Clone(cfg.chain.filters)}
+	if !slices.ContainsFunc(chain.filters, func(f Filter) bool {
+		return f != nil && f.Name() == executionContextFilterName
+	}) {
+		chain.Add(executionContextFilter())
+	}
+
+	transport, err := chain.Build(cfg.engine)
 	if err != nil {
 		return nil, err
 	}

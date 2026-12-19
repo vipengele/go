@@ -20,7 +20,10 @@ An `Authenticator` that also implements `UnauthenticatedResponder` answers a ref
 embeds `Authenticator` hides it and must forward `RespondUnauthenticated`.
 
 `RequestID(ctx)` returns the ID `Build`'s chain gave the request (a well-formed inbound `X-Request-Id`
-or 32 random hex digits). `CORS` is opt-in, answers only the `AllowedOrigins`, never `*`, and sits
+or 32 random hex digits), held as the `request_id` property of the execution context node the same
+middleware starts (`execctx.EntryRemote` for exactly one valid `X-Correlation-Id`, else `execctx.Entry`; closed by
+`defer`, so a panic closes it too). `UpstreamServiceKey()` names the property holding the one valid
+`X-Service-Name`; invalid, empty or repeated values of either header are ignored, never rejected. Both headers are accepted from any client without authentication: a received ID only threads the request under the ID the caller claims, and the service name never decides access or identifies the caller. `CORS` is opt-in, answers only the `AllowedOrigins`, never `*`, and sits
 behind `AllowOrigins` and ahead of `RequireAuth`; `Build` fails without origins or methods.
 `CacheControl` replaces the `no-store` of `SecureHeaders`, never that of a refusal.
 

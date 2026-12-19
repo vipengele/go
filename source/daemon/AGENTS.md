@@ -29,7 +29,7 @@ golangci-lint run
   recovers panics into `*PanicError`; `launched` tracks one Runner whose `Start` was called and
   is touched only by Run's goroutine. `Run` executes under `execctx.ExecuteIsolated`
   (`go.vipengele.org/commons/execctx`), so every Runner's `Start` context holds one Root
-  execution context. The health feed is separate, mutex-guarded state Run
+  execution context, named by `WithServiceName` or else by the context `Run` is given. The health feed is separate, mutex-guarded state Run
   publishes at each transition (`feed`, `runPhase`, `runnerPhase`); `New` registers
   `supervisor.live`, `supervisor.ready` and each `HealthChecker` in the `WithHealth` registry, a
   `*health.Health` of `go.vipengele.org/httpserver/health`, as `health.NamedCheck`s through one

@@ -520,3 +520,107 @@ func TestDoneRacesStoreAndLookup(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceNameReadByDescendants(t *testing.T) {
+	t.Parallel()
+	root, rootDone := Isolated(t.Context(), WithServiceName("billing"))
+	defer rootDone()
+	child, childDone := Entry(root)
+	defer childDone()
+	remote, remoteDone := EntryRemote(child, "abc")
+	defer remoteDone()
+
+	for name, ctx := range map[string]context.Context{"root": root, "child": child, "remote": remote} {
+		if got := ServiceName(ctx); got != "billing" {
+			t.Errorf("ServiceName(%s) = %q, want billing", name, got)
+		}
+	}
+	if got := nodeFrom(remote).parent.name; got != "billing" {
+		t.Errorf("Remote parent name = %q, want billing", got)
+	}
+}
+
+func TestIsolatedWithoutNameKeepsContextNodeName(t *testing.T) {
+	t.Parallel()
+	root, rootDone := Isolated(t.Context(), WithServiceName("billing"))
+	defer rootDone()
+	isolated, done := Isolated(root)
+	defer done()
+	if got := ServiceName(isolated); got != "billing" {
+		t.Errorf("ServiceName = %q, want billing", got)
+	}
+	renamed, renamedDone := Isolated(root, WithServiceName("audit"))
+	defer renamedDone()
+	if got := ServiceName(renamed); got != "audit" {
+		t.Errorf("ServiceName = %q, want audit", got)
+	}
+}
+
+func TestInvalidServiceNameReadsAbsent(t *testing.T) {
+	t.Parallel()
+	if got := ServiceName(t.Context()); got != "" {
+		t.Errorf("ServiceName(bare) = %q, want empty", got)
+	}
+	for _, name := range []string{"", "has space", strings.Repeat("a", 65)} {
+		ctx, done := Isolated(t.Context(), WithServiceName(name))
+		if got := ServiceName(ctx); got != "" {
+			t.Errorf("WithServiceName(%q): ServiceName = %q, want empty", name, got)
+		}
+		done()
+	}
+}
+
+func TestEntryAndEntryRemoteIgnoreServiceName(t *testing.T) {
+	t.Parallel()
+	root, rootDone := Isolated(t.Context(), WithServiceName("billing"))
+	defer rootDone()
+
+	entry, entryDone := Entry(root, WithServiceName("other"))
+	defer entryDone()
+	remote, remoteDone := EntryRemote(root, "abc", WithServiceName("other"))
+	defer remoteDone()
+	invalid, invalidDone := EntryRemote(root, "", WithServiceName("other"))
+	defer invalidDone()
+	if err := Execute(root, func(ctx context.Context) error {
+		if got := ServiceName(ctx); got != "billing" {
+			t.Errorf("Execute: ServiceName = %q, want billing", got)
+		}
+		return nil
+	}, WithServiceName("other")); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, ctx := range map[string]context.Context{"Entry": entry, "EntryRemote": remote, "EntryRemote invalid": invalid} {
+		if got := ServiceName(ctx); got != "billing" {
+			t.Errorf("%s: ServiceName = %q, want billing", name, got)
+		}
+	}
+	bare, bareDone := Entry(t.Context(), WithServiceName("other"))
+	defer bareDone()
+	if got := ServiceName(bare); got != "" {
+		t.Errorf("Entry on bare context: ServiceName = %q, want empty", got)
+	}
+}
+
+func TestValidServiceName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{"", false},
+		{"a", true},
+		{"AZaz09._-", true},
+		{strings.Repeat("x", 64), true},
+		{strings.Repeat("x", 65), false},
+		{"a b", false},
+		{"a/b", false},
+		{"é", false},
+		{"a\n", false},
+	}
+	for _, tt := range tests {
+		if got := ValidServiceName(tt.name); got != tt.want {
+			t.Errorf("ValidServiceName(%q) = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

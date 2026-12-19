@@ -21,12 +21,21 @@ go mod tidy
 ## Gotchas
 
 - `depguard` in `.golangci.yml` allows the standard library, this module,
-  `go.vipengele.org/resilience` and `go.vipengele.org/commons/clock`, nothing else, and
+  `go.vipengele.org/resilience`, `go.vipengele.org/commons/clock` and
+  `go.vipengele.org/commons/execctx`, nothing else, and
   `gochecknoglobals` is on: defaults are built by functions (`defaultTransport()`), never package
   variables.
 - Every `Transport` meets three obligations (`transport.go`): honour the request context, leave
   closing the response body to the caller, and never modify the request (send a clone). An error
   comes with a nil response.
+- `New` installs the `execution-context` Filter (`execctx.go`, `OrderExecutionContext` 150) in the
+  config's chain before the options run, so `With` keeps it and a `WithFilter` of that name is the
+  one way to replace it; a consumer Filter on order 150 makes `New` fail with a
+  `*DuplicateOrderError`. It clones the request and sets `X-Correlation-Id` and `X-Service-Name`
+  from the context's node, removing a caller-set header the context has no value for, outside
+  retry so every attempt carries one ID. `CheckRedirect` never
+  strips them: they follow every redirect, to another authority too, on purpose, so third parties
+  can find the ID in their logs.
 - `Engine` sends `req.Clone(...)` through an `*http.Client`, so the client's `CheckRedirect`, `Jar`
   and `Timeout` apply beneath every Filter. `NewEngine` builds its own `http.Transport` with
   `http.DefaultTransport`'s settings rather than cloning the global, which any package can replace.
@@ -125,7 +134,9 @@ go mod tidy
   method, an `Idempotency-Key` header or the `Idempotent` attribute, with a replayable body, never
   after a `*resilience.RefusalError` that is not a timeout or a config error, and not when
   `Retry-After` (seconds or a date) exceeds the 30 s ceiling. It returns the last response when
-  the attempts run out and records `Attempts`; the breaker records `CircuitState`.
+  the attempts run out and records `Attempts`; the breaker records `CircuitState`. A request
+  whose `Trailer` field is non-nil is sent once, its one attempt sharing the caller's map: the body
+  writes the trailer values to it at EOF, while a further attempt's `Clone` would iterate it.
 - The timeout and bulkhead Filters use `Deadline` and `Acquire` rather than `Do`, because `Do`
   ends the context or frees the place when the call returns, with the body still unread. The
   deadline and the place are released when the response body is closed, or at once on an error or
