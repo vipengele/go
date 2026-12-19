@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -120,5 +122,94 @@ func TestSpansCarryNoErrorText(t *testing.T) {
 	}
 	if !failed {
 		t.Errorf("no span of the failing Runner has the Error status:\n%s", raw)
+	}
+}
+
+// A record a library writes through logging.Default reaches the exporter, redacted by the logger's
+// Redaction, when slog.Default writes through the logger's handler.
+func TestSetupExportsDefaultLoggerRecordsWhenSlogDefaultIsTheLoggerHandler(t *testing.T) {
+	const headerSecret = "header-secret-value-1234"
+
+	logger, err := logging.New(logging.Options{
+		Writer:    io.Discard,
+		Redaction: logging.NewRedaction().HTTP(),
+	})
+	if err != nil {
+		t.Fatalf("logging.New: %v", err)
+	}
+
+	out := &lockedBuffer{}
+	res, err := Setup(t.Context(), stdoutSettings(), logger,
+		WithTelemetryOptions(telemetry.WithWriter(out)))
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+
+	previous := slog.Default()
+	slog.SetDefault(slog.New(logger.Handler()))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	logging.Default().InfoContext(t.Context(), "library record", "Authorization", headerSecret)
+
+	if err := res.Telemetry().Shutdown(t.Context()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+
+	raw := out.Bytes()
+	if bytes.Contains(raw, []byte(headerSecret)) {
+		t.Errorf("exported output holds %q, want it redacted:\n%s", headerSecret, raw)
+	}
+	var found bool
+	for _, body := range decodeStdout(t, raw).logs {
+		if strings.Contains(body, "library record") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("record written through logging.Default was not exported:\n%s", raw)
+	}
+	if !bytes.Contains(raw, []byte("[REDACTED")) {
+		t.Errorf("exported output lacks the redaction marker:\n%s", raw)
+	}
+}
+
+// The log record of a Runner's failure carries the error text the Supervisor logs under "err"; a
+// Pattern rule of the logger keeps the credential in it off the collector.
+func TestExportedLogsCarryNoCredentialThePatternRedacts(t *testing.T) {
+	const secret = "SECRET-access-token-9876"
+
+	out := &lockedBuffer{}
+	logger, err := logging.New(logging.Options{
+		Writer: io.Discard,
+		Redaction: logging.NewRedaction().HTTP().Pattern("query-token",
+			regexp.MustCompile(`access_token=[^&\s"]+`), nil),
+	})
+	if err != nil {
+		t.Fatalf("logging.New: %v", err)
+	}
+	res, err := Setup(t.Context(), stdoutSettings(), logger,
+		WithTelemetryOptions(telemetry.WithWriter(out)))
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+
+	failing := daemon.Func("failing", func(context.Context) error {
+		return &url.Error{Op: "Get", URL: "https://api.example/v1?access_token=" + secret, Err: errors.New("connection refused")}
+	})
+	sup, err := daemon.New(append(res.Runners(), failing),
+		append(res.Options(), daemon.WithLogger(logger))...)
+	if err != nil {
+		t.Fatalf("daemon.New: %v", err)
+	}
+	if err := sup.Run(t.Context()); err == nil {
+		t.Fatal("Run = nil, want the failing Runner's error")
+	}
+
+	raw := out.Bytes()
+	if bytes.Contains(raw, []byte(secret)) {
+		t.Errorf("exported output holds %q:\n%s", secret, raw)
+	}
+	if !bytes.Contains(raw, []byte("[REDACTED:query-token]")) {
+		t.Errorf("exported output lacks the query-token marker, so the failure record was not exported:\n%s", raw)
 	}
 }

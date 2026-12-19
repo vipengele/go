@@ -18,7 +18,9 @@ const shutdownMarginMax = 250 * time.Millisecond
 
 // runner keeps a Telemetry for the daemon's lifetime. Its Order is the lowest there is, so the
 // Supervisor, which stops Runners in reverse start order, stops it after every other Runner and its
-// Stop flushes the spans, metrics and log records of their shutdown.
+// Stop flushes the spans, metrics and log records of their shutdown, provided it is listed ahead of
+// every other Runner with that Order: a Runner with Order math.MinInt listed before it starts before
+// it and stops after it, and its shutdown records are lost.
 //
 // Its Stop runs within what remains of the Supervisor's grace period once the other Runners have
 // stopped: a tool sizes daemon.WithGrace to cover their stop and the final export. A flush cut short

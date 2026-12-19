@@ -18,9 +18,10 @@ Run from `source/telemetry/daemon`: `go build ./...`, `go vet ./...`, `go test -
 - `setup.go` — `Setup` builds the `Telemetry` and returns a `Result` whose `Runners()` and
   `Options()` a tool appends to its daemon; both are empty when telemetry is disabled. `Option`s:
   `WithErrorHandler`, `WithTelemetryOptions`. When enabled, `Setup` sets the OpenTelemetry global
-  and sends the records of the tool's `Redacting` logger to the exporter.
+  and adds the log bridge to the tool's `Redacting` logger.
 - `runner.go` — the Runner `Setup` returns: `Order()` is `math.MinInt`, so it starts first and
-  stops last. `Start` begins the process metrics; `Stop` flushes every signal and shuts the
+  stops last when listed ahead of every other Runner with that Order (a tool lists `Runners()`
+  first). `Start` begins the process metrics; `Stop` flushes every signal and shuts the
   `Telemetry` down within what remains of the grace period.
 - `observer.go` — the `daemon.Observer` the Options install: one span per Runner, reload and update
   event sequence. A span carries `error.type` and never error text.
@@ -28,9 +29,17 @@ Run from `source/telemetry/daemon`: `go build ./...`, `go vet ./...`, `go test -
 
 ## Gotchas
 
-- A run that ends before any Runner starts (instance lock held, update guard rollback, `Boot`
-  failure) has no stop phase to flush in; the tool calls `Result.Telemetry().Shutdown` after `Run`
-  returns. `Shutdown` is idempotent, so the call is safe after a normal run too.
+- A `daemon.New` error, and a run that ends before any Runner starts (instance lock held, update
+  guard rollback, `Boot` failure), have no stop phase to flush in; the tool defers a bounded
+  `Result.Telemetry().Shutdown` right after `Setup` succeeds. `Shutdown` is idempotent, so the call
+  is safe after a normal run too.
+- The exporter receives exactly what the logger writes locally, redacted by the logger's `Redaction`
+  and nothing more. Error text the Supervisor logs under `"err"` is exported as written, so a
+  credential the `Redaction` does not match (a URL query's `access_token`) reaches the collector;
+  the tool adds a `Keys` or `Pattern` rule. Every record reaching the logger's handler is exported,
+  including `logging.Default` records of libraries when `slog.Default` writes through
+  `logger.Handler()` (cli core's `WithLogging`); a tool keeps those off the collector by passing
+  `Setup` a Logger that is not the slog default. Records written before `Setup` are not exported.
 - Error text never reaches a span, since it can hold secrets; label failures with the daemon
   sentinel or the innermost error type (`errType`). `redaction_test.go` guards this.
 - A collector that is down never fails the daemon: its errors go to the `WithErrorHandler` sink.

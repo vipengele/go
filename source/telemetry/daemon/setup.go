@@ -55,8 +55,10 @@ type Result struct {
 func (r *Result) Telemetry() *telemetry.Telemetry { return r.telemetry }
 
 // Runners returns the Runner that keeps the telemetry for the daemon's lifetime, or nothing when the
-// Settings are disabled. It has the lowest Order, so the Supervisor starts it first and stops it
-// last.
+// Settings are disabled. Its Order is math.MinInt, so the Supervisor starts it first and stops it
+// last only when it is listed ahead of every other Runner with that Order: a Runner with Order
+// math.MinInt listed before it starts before it and stops after it, and the records of its shutdown
+// are lost. A tool lists Runners first.
 func (r *Result) Runners() []daemon.Runner { return r.runners }
 
 // Options returns daemon.WithObserver of the observer that turns the Supervisor's events into spans,
@@ -70,15 +72,24 @@ func (r *Result) Options() []daemon.Option { return r.options }
 // Disabled settings build no SDK, and the Result holds no Runner and no Option. Enabled settings
 // build the Telemetry, make it the OpenTelemetry global with SetGlobal (a daemon is one per
 // process), and add its log bridge (telemetry.NewLogHandler) as a downstream handler of logger, the
-// Redacting logger of the tool, so the exporter receives its records once redacted; a nil logger
-// exports no log record. Only records
-// logger writes from then on are exported: one written before Setup, and one a library given no
-// logger writes through logging.Default, are not. The Result's Runner starts the runtime and host
-// process metrics and shuts the Telemetry down in the stop phase, and its Option installs the
-// observer. A Run that ends before it starts any Runner (instance lock not acquired, update guard
-// rollback or Boot error) has no stop phase, so the tool calls Result.Telemetry().Shutdown with a
-// bounded context after Run returns; Shutdown is idempotent, so that call is safe after the
-// Runner's own.
+// Redacting logger of the tool; a nil logger exports no log record. The exporter receives exactly
+// what logger writes locally, redacted by logger's Redaction and nothing more: error text the
+// Supervisor logs under "err" is exported as written, and a credential the Redaction does not match,
+// one in a URL query for instance, reaches the collector, so a tool that exports logs adds a rule
+// for it (Redaction.Keys, Redaction.Pattern).
+//
+// Only records that reach logger's handler from then on are exported, whoever writes them: a record
+// written before Setup is not, and a record of a library given no logger, written through
+// logging.Default, is when slog.Default writes through logger.Handler(), as it does under the cli
+// core's WithLogging. A tool that wants those records kept off the collector passes Setup a
+// separately built Logger that is not the slog default.
+//
+// The Result's Runner starts the runtime and host process metrics and shuts the Telemetry down in
+// the stop phase, and its Option installs the observer. The tool shuts the Telemetry down with
+// Result.Telemetry().Shutdown, under a bounded context, once Setup succeeds, whether or not
+// daemon.New or Run follow: a daemon.New error, and a Run that ends before it starts any Runner
+// (instance lock not acquired, update guard rollback or Boot error), have no stop phase. Shutdown is
+// idempotent, so that call is safe after the Runner's own.
 func Setup(ctx context.Context, settings Settings, logger *logging.Logger, opts ...Option) (*Result, error) {
 	if err := settings.Validate(); err != nil {
 		return nil, err
