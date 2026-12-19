@@ -167,3 +167,42 @@ func TestErrType(t *testing.T) {
 		})
 	}
 }
+
+func TestObserverEndsSpansTheStopPhaseInterrupts(t *testing.T) {
+	o, rec := newRecordedObserver()
+	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+
+	for _, e := range []daemon.Event{
+		{Kind: daemon.EventRunnerStarting, Runner: "a", Time: at(0)},
+		{Kind: daemon.EventReloadStarted, Time: at(1)},
+		{Kind: daemon.EventRunnerStopping, Runner: "a", Time: at(2)},
+		// Ends no span: the stopping ended the start span.
+		{Kind: daemon.EventRunnerStarted, Runner: "a", Time: at(3)},
+		{Kind: daemon.EventRunnerStopped, Runner: "a", Time: at(4)},
+	} {
+		o.Observe(t.Context(), e)
+	}
+
+	type want struct {
+		name, event string
+		start, end  int
+	}
+	wants := []want{
+		{spanRunnerStart, string(daemon.EventRunnerStopping), 0, 2},
+		{spanReload, string(daemon.EventRunnerStopping), 1, 2},
+		{spanRunnerStop, string(daemon.EventRunnerStopped), 2, 4},
+	}
+	ended := rec.Ended()
+	if len(ended) != len(wants) || len(rec.Started()) != len(wants) {
+		t.Fatalf("%d spans ended and %d started, want %d of each", len(ended), len(rec.Started()), len(wants))
+	}
+	for i, w := range wants {
+		s := ended[i]
+		if s.Name() != w.name || attrOf(s, attrEvent).AsString() != w.event ||
+			!s.StartTime().Equal(at(w.start)) || !s.EndTime().Equal(at(w.end)) {
+			t.Errorf("span %d = %s %q from %v to %v, want %s %q from %v to %v", i, s.Name(),
+				attrOf(s, attrEvent).AsString(), s.StartTime(), s.EndTime(), w.name, w.event, at(w.start), at(w.end))
+		}
+	}
+}

@@ -29,11 +29,13 @@ const (
 // observer is the daemon.Observer that turns a Supervisor's events into spans, each started and
 // ended at the time of its events:
 //
-//   - daemon.runner.start, from a Runner's starting to its started or failed;
+//   - daemon.runner.start, from a Runner's starting to its started or failed, or to its stopping when
+//     the Supervisor's context ends during the start and no closing event follows;
 //   - daemon.runner.stop, from a Runner's stopping to its stopped or failed;
 //   - daemon.runner.failure, a span of no duration for a failure with no start or stop under way,
 //     such as an exit before shutdown;
-//   - daemon.reload, from a reload's started to its applied, rejected or failed;
+//   - daemon.reload, from a reload's started to its applied, rejected or failed, or to the stop phase
+//     that interrupts it;
 //   - daemon.update, a span of no duration for each Boot and Confirm of the update guard.
 //
 // A span carries the Runner's name as daemon.runner and the kind of the event that ended it as
@@ -41,7 +43,8 @@ const (
 // the name of the daemon sentinel, *daemon.PanicError or context error the error wraps, else the type of
 // the first error in its chain that is not a generic wrapper, never its text: an error can carry a credential, and a span attribute bypasses
 // the redaction of the logger. The text stays in the log record the Supervisor writes for the event.
-// An event that ends a span none started is dropped. Each span is a child of the span the context of
+// An event that ends a span none started is dropped, as a started that follows the stopping which
+// ended its start span. Each span is a child of the span the context of
 // its first event holds, if any.
 //
 // The Supervisor calls Observe on several goroutines and waits for it, so every call holds the lock
@@ -71,6 +74,9 @@ func (o *observer) Observe(ctx context.Context, e daemon.Event) {
 	case daemon.EventRunnerStarted:
 		end(take(o.starts, e.Runner), e)
 	case daemon.EventRunnerStopping:
+		end(take(o.starts, e.Runner), e)
+		end(o.reload, e)
+		o.reload = nil
 		o.stops[e.Runner] = o.start(ctx, spanRunnerStop, e)
 	case daemon.EventRunnerStopped:
 		end(take(o.stops, e.Runner), e)
