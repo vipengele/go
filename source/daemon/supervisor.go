@@ -273,8 +273,10 @@ func (s *Supervisor) checks() []health.NamedCheck {
 //
 // With WithObserver, Run gives each Observer the Events of each Runner's start, stop and failure,
 // of each reload round and of the update guard's Boot and Confirm; see Observer and EventKind. A
-// panicking Observer never changes what Run returns. An Observe that blocks delays Run, since no
-// phase deadline cancels it, and its time counts against the deadline of the phase that gives the
+// panicking Observer never changes what Run returns. Observe gets the run's context, except in the
+// stop phase, where it gets the grace period's context, which never reports the run's cancellation
+// and is cancelled when the grace period ends. Observe is synchronous, so one that blocks delays
+// Run whatever its context, and its time counts against the deadline of the phase that gives the
 // event, so a later check of that deadline can make Run return ErrStartTimeout, ErrReloadTimeout
 // or ErrStopTimeout.
 //
@@ -572,6 +574,13 @@ func (s *Supervisor) start(ctx context.Context) (runs []*launched, failure error
 			return runs, s.interrupted(ctx, l.name, l.name), false
 		}
 	}
+	// A last Start that returns nil once the start context is done, as one that ignores its context
+	// does when an Observer outlasts the start timeout, ends the phase as a deadline between two
+	// Starts does: with both select arms ready the result can win, and accepting the start would
+	// take Run to readiness after its deadline. The Runner is running, so the stop phase stops it.
+	if startCtx.Err() != nil {
+		return runs, s.interrupted(ctx, runs[len(runs)-1].name, ""), false
+	}
 	return runs, nil, true
 }
 
@@ -591,8 +600,8 @@ func interrupted(ctx context.Context, name string) error {
 
 // interrupted returns interrupted(ctx, name) and logs the start timeout it may return as a start
 // failure of the Runner called runner, and gives it to the Observers as that Runner's failure: the
-// one whose Start was running or, when the phase ended between two Starts, the one whose Start is
-// not called.
+// one whose Start was running or, when the phase ended after a Start returned, the one whose Start
+// is not called, or the last one when every Start was called.
 func (s *Supervisor) interrupted(ctx context.Context, runner, name string) error {
 	err := interrupted(ctx, name)
 	if err == nil {

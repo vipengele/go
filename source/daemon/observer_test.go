@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"go.vipengele.org/commons/clock/clocktest"
+	"go.vipengele.org/commons/logging"
 )
 
 // observed is the ordered record of the Events an Observer received. Its lock keeps a reader in
@@ -394,4 +396,43 @@ func TestObserverWithTwoRunnersStoppingTogether(t *testing.T) {
 			t.Errorf("events of %s = %v, want %v or %v", name, got, failedFirst, stoppingFirst)
 		}
 	}
+}
+
+// phaseEndingObserver ends the start phase on every EventRunnerStarting, as an Observe that
+// outlasts the start timeout does.
+type phaseEndingObserver struct{ ended *atomic.Bool }
+
+func (o phaseEndingObserver) Observe(_ context.Context, e Event) {
+	if e.Kind == EventRunnerStarting {
+		o.ended.Store(true)
+	}
+}
+
+func TestObserverOutlastingTheStartTimeoutEndsTheRunWithErrStartTimeout(t *testing.T) {
+	var ready atomic.Int32
+	var ended atomic.Bool
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	defer cancelRun()
+	r := Func("a", func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	s, err := New([]Runner{r},
+		WithObserver(phaseEndingObserver{ended: &ended}),
+		// A run that reaches readiness ends there rather than waiting for a cancellation.
+		WithReady(func() { ready.Add(1); cancelRun() }),
+		WithLogger(logging.Discard()))
+	if err != nil {
+		t.Fatalf("New = %v", err)
+	}
+	// Done never closes, so the select always takes the nil Start, the order in which a Start
+	// that ignores its expired context can win over the deadline.
+	s.newStartContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+		return phaseContext{Context: context.WithoutCancel(parent), ended: &ended}, func() {}
+	}
+
+	if err := s.Run(runCtx); !errors.Is(err, ErrStartTimeout) {
+		t.Errorf("Run = %v, want it to wrap %v", err, ErrStartTimeout)
+	}
+	checkReadyCalls(t, &ready, 0)
 }
