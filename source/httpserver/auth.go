@@ -130,8 +130,10 @@ func (b bearerToken) Authenticate(r *http.Request) error {
 //
 // When a implements UnauthenticatedResponder, a rejected request is first offered to its
 // RespondUnauthenticated, and the 401 is raised only when it returns false. Whichever answers, the
-// error of a is logged at Debug level, with the method, the cleaned path and the request's
-// X-Request-Id, to the logger of the server the request came through.
+// error of a is logged at Debug level, with the method and the cleaned path, to the logger of the
+// server the request came through. The record carries the request's ID only as the request_id
+// execution-context property, which a server built by the Builder sets and a handler chain
+// without its request-ID middleware lacks.
 func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Handler) http.Handler {
 	open := append([]string(nil), unauthenticatedPaths...)
 	responder, _ := a.(UnauthenticatedResponder)
