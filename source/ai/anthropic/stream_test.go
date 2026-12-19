@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"strings"
@@ -371,8 +372,10 @@ func TestStreamLeavingEarlyClosesTheBody(t *testing.T) {
 }
 
 func TestRetryAfter(t *testing.T) {
+	maxDuration := time.Duration(math.MaxInt64).String()
 	testNow := time.Date(2015, 10, 21, 7, 28, 0, 0, time.UTC)
-	for in, want := range map[string]string{"3": "3s", " 5 ": "5s", "-2": "0s", "soon": "0s", "": "0s"} {
+	for in, want := range map[string]string{"3": "3s", " 5 ": "5s", "-2": "0s", "soon": "0s", "": "0s",
+		"9223372037": maxDuration, "1000000000000000000000000": maxDuration} {
 		if got := retryAfter(in, testNow).String(); got != want {
 			t.Errorf("%q: %s, want %s", in, got, want)
 		}

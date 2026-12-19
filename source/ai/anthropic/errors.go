@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -92,10 +93,14 @@ func invalidKind(ae *sdk.Error) conversational.Kind {
 }
 
 // retryAfter reads a Retry-After header, either whole seconds or an HTTP date, and returns 0 for anything
-// else or for a time already past.
+// else or for a time already past. A number of seconds too large for a Duration gives the largest Duration.
 func retryAfter(v string, now time.Time) time.Duration {
-	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-		return max(time.Duration(n)*time.Second, 0)
+	n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+	if err == nil && n <= uint64(math.MaxInt64/int64(time.Second)) {
+		return time.Duration(n) * time.Second
+	}
+	if err == nil || errors.Is(err, strconv.ErrRange) {
+		return time.Duration(math.MaxInt64)
 	}
 	if t, err := http.ParseTime(v); err == nil {
 		return max(t.Sub(now), 0)
