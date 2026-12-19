@@ -2,6 +2,8 @@ package updatetest
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -93,6 +95,16 @@ func TestBuildReleaseProgramFailsWithoutItsDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing")
 	if b, err := buildReleaseProgram(t.Context(), dir, programTag, runtime.GOOS, runtime.GOARCH); err == nil {
 		t.Errorf("buildReleaseProgram into a missing directory = %d bytes, nil; want an error", len(b))
+	}
+}
+
+func TestBuildReleaseProgramStopsOnACancelledContext(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	b, err := buildReleaseProgram(ctx, t.TempDir(), programTag, runtime.GOOS, runtime.GOARCH)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("buildReleaseProgram with a cancelled context = %d bytes, %v; want an error matching context.Canceled", len(b), err)
 	}
 }
 
