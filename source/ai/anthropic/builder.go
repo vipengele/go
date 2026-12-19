@@ -49,6 +49,9 @@ func (b Builder) String() string {
 	return fmt.Sprintf("anthropic.Builder(model=%q max_tokens=%d)", b.s.model, b.s.maxTokens)
 }
 
+// GoString is String, so %#v leaves out the API key too.
+func (b Builder) GoString() string { return b.String() }
+
 // WithModel sets the provider's model id, used verbatim.
 func (b *Builder) WithModel(model string) *Builder {
 	return b.with(func(s *settings) { s.model = model })
@@ -112,6 +115,8 @@ func (s settings) validate() error {
 		return errors.New(`anthropic: setting "max_tokens" is required and must be positive`)
 	case s.cacheTTL != 0 && s.cacheTTL != cacheTTL5m && s.cacheTTL != cacheTTL1h:
 		return errors.New(`anthropic: setting "cache_ttl" must be 5m or 1h`)
+	case s.temperature != nil && !(*s.temperature >= 0 && *s.temperature <= 1):
+		return errors.New(`anthropic: setting "temperature" must be between 0 and 1`)
 	case s.thinking != 0 && s.temperature != nil:
 		return errors.New(`anthropic: settings "thinking" and "temperature" cannot be combined`)
 	case s.thinking != 0 && s.thinking < minThinkingBudget:

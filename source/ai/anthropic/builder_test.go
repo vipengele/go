@@ -1,6 +1,8 @@
 package anthropic
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +97,29 @@ func TestStringsOmitTheKey(t *testing.T) {
 	for _, s := range []string{b.String(), (*b).String(), m.(*anthropicModel).String()} {
 		if strings.Contains(s, testKey) {
 			t.Errorf("%q contains the key", s)
+		}
+	}
+	for _, v := range []any{b, *b, m} {
+		for _, verb := range []string{"%v", "%+v", "%#v"} {
+			if s := fmt.Sprintf(verb, v); strings.Contains(s, testKey) {
+				t.Errorf("Sprintf(%q, %T) = %q contains the key", verb, v, s)
+			}
+		}
+	}
+}
+
+func TestTemperatureRange(t *testing.T) {
+	c, _ := scriptedClient(t, nil)
+	base := NewBuilder(c, testKey).WithModel("m").WithMaxTokens(1)
+	for _, temp := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -0.1, 1.5} {
+		_, err := base.WithTemperature(temp).Build()
+		if err == nil || err.Error() != `anthropic: setting "temperature" must be between 0 and 1` {
+			t.Errorf("temperature %v: err = %v", temp, err)
+		}
+	}
+	for _, temp := range []float64{0, 1} {
+		if _, err := base.WithTemperature(temp).Build(); err != nil {
+			t.Errorf("temperature %v: %v", temp, err)
 		}
 	}
 }

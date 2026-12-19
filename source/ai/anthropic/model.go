@@ -12,3 +12,6 @@ type anthropicModel struct {
 
 // String names the model id only: the SDK client holds the API key.
 func (m *anthropicModel) String() string { return "anthropic.Model(" + m.settings.model + ")" }
+
+// GoString is String, so %#v leaves out the API key too.
+func (m *anthropicModel) GoString() string { return m.String() }
