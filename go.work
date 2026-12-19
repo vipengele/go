@@ -32,6 +32,8 @@ use ./source/telemetry/core
 
 use ./source/ai/conversational
 
+use ./source/ai/anthropic
+
 use ./source/examples/greet
 
 replace go.vipengele.org/cli/state v0.1.1 => ./source/cli/state
