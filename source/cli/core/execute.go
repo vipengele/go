@@ -190,6 +190,7 @@ func ExecuteArgs(env *spec.Env, root *spec.Command, args []string) int {
 
 // executeArgs is [ExecuteArgs] with the adapter configured by cfg.
 func executeArgs(env *spec.Env, root *spec.Command, args []string, cfg cobra.Config) int {
+	//nolint:forbidigo // executeArgs is the entry point of ExecuteArgs: it starts the execution context
 	return executeArgsCtx(context.Background(), env, root, args, cfg, nil)
 }
 

@@ -71,6 +71,7 @@ func (c Config) Install(staged *Staged) (*Installed, error) {
 
 // install is [Config.Install] through s.
 func (c Config) install(staged *Staged, s fsSteps) (*Installed, error) {
+	//nolint:forbidigo // Install takes no context: it is the entry point of the install
 	return c.installWithin(context.Background(), staged, s)
 }
 

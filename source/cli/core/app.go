@@ -279,6 +279,7 @@ func (a *App) ExecuteArgs(env *spec.Env, args []string) int {
 	conf := a.configFor(env.Resolved().LookupEnv)
 	pre, post := a.settings.hookFuncs(chainHooks(a.settings.layoutHook(), conf.hook, logFlags.hook(flags.verbose, flags.quiet)))
 	cfg := cobra.Config{Output: resolver.resolve, PreRun: pre, PostRun: post, Completion: a.settings.completion}
+	//nolint:forbidigo // Run is the process entry point: it starts the execution context
 	return executeArgsEnded(context.Background(), env, a.root(flags, logFlags, conf.group), args, cfg,
 		logFlags.flush, a.settings.exitMatchers, a.settings.errorRenderers...)
 }

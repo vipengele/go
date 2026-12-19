@@ -3,8 +3,21 @@ linters:
   default: standard
   enable:
     - depguard
+    - forbidigo
     - gochecknoglobals
+    - noctx
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - forbidigo
+          - noctx
   settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^context\.(Background|TODO)$
+          msg: start an execution context only at an entry point; take a ctx from the caller
     depguard:
       rules:
         stdlib-envelope-and-clock:
