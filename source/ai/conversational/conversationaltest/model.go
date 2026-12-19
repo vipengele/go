@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"go.vipengele.org/llm/conversational"
+	"go.vipengele.org/ai/conversational"
 )
 
 // Script is the response to one Stream call: the events it yields and, when Err is not nil, the error it

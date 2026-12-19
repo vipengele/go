@@ -843,7 +843,7 @@ _Avoid_: placeholder, tombstone
 
 ## Conversational vocabulary
 
-These name what the `llm` projects build: a neutral way to hold a conversation with a language model, with
+These name what the `ai` projects build: a neutral way to hold a conversation with a language model, with
 tool use and prompt caching, over any provider an adapter exists for (ADR-0055).
 
 **Model**:

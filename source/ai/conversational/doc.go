@@ -1,7 +1,7 @@
 // Package conversational is the provider-neutral core of conversational model access: the types a
 // conversation is built from and the interface each provider adapter implements. A provider adapter
 // lives in a package of its own and implements [Model]; a caller depends on this package alone.
-// Package [go.vipengele.org/llm/conversational/conversationaltest] is a scripted Model for tests.
+// Package [go.vipengele.org/ai/conversational/conversationaltest] is a scripted Model for tests.
 //
 // # The conversation
 //

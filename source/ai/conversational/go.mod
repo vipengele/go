@@ -1,4 +1,4 @@
-module go.vipengele.org/llm/conversational
+module go.vipengele.org/ai/conversational
 
 go 1.27.5
 

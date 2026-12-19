@@ -1,11 +1,11 @@
 # conversational
 
-`go.vipengele.org/llm/conversational`: the provider-neutral core of conversational model access: the
+`go.vipengele.org/ai/conversational`: the provider-neutral core of conversational model access: the
 conversation types, validation, streaming events and the accumulator, typed tools and their concurrent
 execution, and the settings string. A provider adapter implements `Model` in a package of its own. Read
 `doc.go` first. It requires `go.vipengele.org/jsonschema` for tool schemas and nothing else.
 
-## Commands (run from `source/llm/conversational`)
+## Commands (run from `source/ai/conversational`)
 
 ```bash
 go build ./...
