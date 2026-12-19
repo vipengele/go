@@ -45,7 +45,7 @@ under `source/`; tooling that is not a Go project lives in a repository of its o
   against the sibling's directory. A sibling with no tag is required at `v0.0.0`, a tag pushed by hand
   on `main` before another project requires it
   (`agentic/rules/a-sibling-is-required-at-a-tag-and-developed-through-go-work.md`, ADR-0053).
-- `.toleo.yaml` — the release configuration: the fifteen library projects as Go modules,
+- `.toleo.yaml` — the release configuration: the seventeen library projects as Go modules,
   `defaults.bump_on: all` (a sibling's release patches every project that requires it) and
   `exclude: [source/examples]`. `.toleo/release.yaml` is the release plan a release pull request
   carries, and each project's `CHANGELOG.md` is written by toleo.

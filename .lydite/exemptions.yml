@@ -18,6 +18,8 @@ exemptions:
   - name: dependency-version-bump
     reason: 'A version bump of a dependency the base already declares, in a file lydite reads a version comparison from on both sides. A bump is exempt only when it stays within patch or minor and its licence and SCA rows are green, whoever wrote it. Rendered by gt from the dependabot: block of .gt-repo.yaml.'
     paths:
+      - source/ai/anthropic/go.mod
+      - source/ai/anthropic/go.sum
       - source/ai/conversational/go.mod
       - source/ai/conversational/go.sum
       - source/cli/core/go.mod
