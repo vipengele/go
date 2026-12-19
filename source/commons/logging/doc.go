@@ -31,8 +31,11 @@
 // [Wrap], carries them once, because the nested Logger is entered beneath its enrichment. A
 // handler of the caller's own that forwards a record it received to [Logger.Handler] has them
 // added again, unredacted by the rules of the outer Logger, so it must not forward an enriched
-// record there. A caller attribute keyed "execution_context" is written under
-// "execution_context_caller", so a record carries one "execution_context" attribute.
+// record there. A caller attribute keyed "execution_context", or named like a property, whether a
+// record attribute, bound with With or inside an inline group, is redacted by the rules for its
+// own key and written beside the execution context's attributes as [slog] writes any repeated
+// key. The execution context's attributes are added after every attribute of the record and every
+// bound attribute at their level, so a reader that keeps the last of repeated keys reads them.
 //
 // # Field names
 //

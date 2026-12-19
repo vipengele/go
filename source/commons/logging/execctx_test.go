@@ -227,58 +227,35 @@ func TestFreshRecordWrittenThroughANestedLoggerCarriesTheExecutionContext(t *tes
 	}
 }
 
-func TestCallerGroupHoldingTheCurrentIDDoesNotSuppressTheExecutionContext(t *testing.T) {
+func TestCallerGroupKeyedExecutionContextHoldingTheCurrentIDIsWrittenBesideTheExecutionContext(t *testing.T) {
 	ctx, rootID, childID := nodeContext(t)
-	rec := logtest.New()
-	logging.Wrap(rec, logging.HandlerOptions{}).InfoContext(ctx, "m", slog.Group("g", slog.String("id", childID)))
-	got := rec.Records()[0].Attrs
-	if got["g.id"] != childID || got["execution_context.id"] != childID ||
-		got["execution_context.chain"] != rootID+","+childID || got["tenant"] != "acme" {
-		t.Errorf("attributes = %v", got)
+	var out bytes.Buffer
+	l := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
+	l.LogAttrs(ctx, slog.LevelInfo, "m", slog.Group("execution_context", slog.String("id", childID)))
+
+	if n := topLevelKeyCount(t, out.Bytes(), "execution_context"); n != 2 {
+		t.Errorf("record carries %d execution_context keys, want 2:\n%s", n, out.String())
+	}
+	line := jsonLine(t, &out)
+	group, _ := line["execution_context"].(map[string]any)
+	if group["chain"] != rootID+","+childID || line["tenant"] != "acme" {
+		t.Errorf("record = %v, want the execution context of %s last", line, childID)
 	}
 }
 
-func TestCallerAttributeKeyedExecutionContextIsWrittenUnderExecutionContextCaller(t *testing.T) {
-	cases := []struct {
-		name   string
-		attr   slog.Attr
-		caller any
-	}{
-		{"string", slog.String("execution_context", "forged"), "forged"},
-		{"group", slog.Group("execution_context", slog.String("id", "forged")), map[string]any{"id": "forged"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, rootID, childID := nodeContext(t)
-			var out bytes.Buffer
-			l := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
-			l.LogAttrs(ctx, slog.LevelInfo, "m", slog.String("before", "b"), tc.attr, slog.String("after", "a"))
+func TestCallerAttributeKeyedExecutionContextIsRedactedByItsOwnKey(t *testing.T) {
+	ctx, _, _ := nodeContext(t)
+	var out bytes.Buffer
+	l := newLogger(t, logging.Options{
+		Format:    logging.FormatJSON,
+		Writer:    &out,
+		Redaction: logging.NewRedaction().Keys("execution_context"),
+	})
+	l.LogAttrs(ctx, slog.LevelInfo, "m", slog.String("execution_context", "forged-secret"))
 
-			if n := topLevelKeyCount(t, out.Bytes(), "execution_context"); n != 1 {
-				t.Errorf("record carries %d execution_context keys, want 1:\n%s", n, out.String())
-			}
-			line := jsonLine(t, &out)
-			group, _ := line["execution_context"].(map[string]any)
-			if group["id"] != childID || group["chain"] != rootID+","+childID || line["tenant"] != "acme" {
-				t.Errorf("execution context = %v, want that of %s", line, childID)
-			}
-			if got, _ := json.Marshal(line["execution_context_caller"]); string(got) != mustJSON(t, tc.caller) {
-				t.Errorf("execution_context_caller = %s, want %s", got, mustJSON(t, tc.caller))
-			}
-			if line["before"] != "b" || line["after"] != "a" {
-				t.Errorf("record = %v, want the other caller attributes kept", line)
-			}
-		})
+	if s := out.String(); strings.Contains(s, "forged-secret") || strings.Contains(s, "execution_context_caller") {
+		t.Errorf("record = %s, want the forged value redacted and no renamed key", s)
 	}
-}
-
-func mustJSON(t *testing.T, v any) string {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }
 
 // topLevelKeyCount returns how many times key occurs among the top-level keys of the JSON object

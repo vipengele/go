@@ -14,14 +14,6 @@ import (
 // group carries them inside that group, as it carries its own attributes.
 type execctxHandler struct{ next slog.Handler }
 
-// groupKey is the key of the group [execctx.Attrs] returns first, defined as groupKey in
-// go.vipengele.org/commons/execctx, which refuses it as a property name.
-const groupKey = "execution_context"
-
-// callerKey is the key a top-level record attribute keyed [groupKey] is written under once the
-// execution context attributes are added, so the record carries one [groupKey] attribute.
-const callerKey = "execution_context_caller"
-
 func newExecctxHandler(next slog.Handler) slog.Handler { return &execctxHandler{next: next} }
 
 // unwrapExecctx returns the handler beneath h when h is the execctxHandler of a [Logger], and h
@@ -48,43 +40,18 @@ func (h *execctxHandler) Enabled(ctx context.Context, level slog.Level) bool {
 // it received to [Logger.Handler] has the attributes added again, unredacted by the rules of the
 // Logger that enriched it first, so such a handler must not forward an enriched record there.
 //
-// A top-level attribute of rec keyed [groupKey] is written under [callerKey] instead, in its
-// place, so the record carries exactly one [groupKey] attribute, the execution context's.
+// A caller attribute keyed "execution_context", or named like a property, whether an attribute of
+// rec, bound with With or inside an inline group, is redacted by the rules for its own key and
+// written beside the execution context's attributes as [slog] writes any repeated key. The
+// execution context's attributes are added after every attribute of rec and every bound attribute
+// at their level, so a reader that keeps the last of repeated keys reads them.
 func (h *execctxHandler) Handle(ctx context.Context, rec slog.Record) error {
 	if ctx == nil || execctx.ID(ctx) == "" {
 		return h.next.Handle(ctx, rec)
 	}
-	if hasGroupKey(rec) {
-		rec = renameGroupKey(rec)
-	} else {
-		rec = rec.Clone()
-	}
+	rec = rec.Clone()
 	rec.AddAttrs(execctx.Attrs(ctx)...)
 	return h.next.Handle(ctx, rec)
-}
-
-// hasGroupKey reports whether rec carries a top-level attribute keyed [groupKey].
-func hasGroupKey(rec slog.Record) bool {
-	found := false
-	rec.Attrs(func(a slog.Attr) bool {
-		found = a.Key == groupKey
-		return !found
-	})
-	return found
-}
-
-// renameGroupKey returns a copy of rec with each top-level attribute keyed [groupKey] keyed
-// [callerKey], every attribute in its order.
-func renameGroupKey(rec slog.Record) slog.Record {
-	out := slog.NewRecord(rec.Time, rec.Level, rec.Message, rec.PC)
-	rec.Attrs(func(a slog.Attr) bool {
-		if a.Key == groupKey {
-			a.Key = callerKey
-		}
-		out.AddAttrs(a)
-		return true
-	})
-	return out
 }
 
 // WithAttrs returns a handler whose next carries attrs.
