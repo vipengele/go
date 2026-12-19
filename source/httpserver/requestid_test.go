@@ -14,9 +14,17 @@ import (
 	"go.vipengele.org/commons/logging"
 )
 
-// requestIDReq1 matches the attribute request_id=req-1 as a whole token, so a longer
-// value such as req-10 does not match.
-var requestIDReq1 = regexp.MustCompile(`(^|\s)request_id=req-1(\s|$)`)
+// countRequestIDReq1 counts the whole-token occurrences of the attribute request_id=req-1,
+// so a longer value such as req-10 does not count and adjacent duplicates each do.
+func countRequestIDReq1(s string) int {
+	n := 0
+	for _, f := range strings.Fields(s) {
+		if f == "request_id=req-1" {
+			n++
+		}
+	}
+	return n
+}
 
 func TestRequestIDKeepsAWellFormedInboundID(t *testing.T) {
 	for _, id := range []string{"a", "z", "A", "Z", "0", "9", "req-1", "A.b_C-9", strings.Repeat("x", 128)} {
@@ -114,7 +122,7 @@ func TestRequestIDReachesThePanicLogAndThe500(t *testing.T) {
 	if got := rec.Header().Get("X-Request-Id"); got != "req-1" {
 		t.Errorf("X-Request-Id = %q, want req-1", got)
 	}
-	if out := logs.String(); !strings.Contains(out, "http handler panic") || len(requestIDReq1.FindAllString(out, -1)) != 1 {
+	if out := logs.String(); !strings.Contains(out, "http handler panic") || countRequestIDReq1(out) != 1 {
 		t.Errorf("log %q lacks the panic record with request_id=req-1", out)
 	}
 }
@@ -127,7 +135,7 @@ func TestRequestIDReachesTheRequestLog(t *testing.T) {
 	r.Header.Set("X-Request-Id", "req-1")
 	h.ServeHTTP(httptest.NewRecorder(), r)
 
-	if out := logs.String(); len(requestIDReq1.FindAllString(out, -1)) != 1 {
+	if out := logs.String(); countRequestIDReq1(out) != 1 {
 		t.Errorf("log %q does not carry request_id=req-1 exactly once", out)
 	}
 }
@@ -253,5 +261,14 @@ func TestRequestIDClosesTheNodeWhenTheHandlerReturnsOrPanics(t *testing.T) {
 				t.Errorf("RequestID = %q after the request ended, want %q: node still open", got, before)
 			}
 		})
+	}
+}
+
+func TestCountRequestIDReq1CountsWholeTokens(t *testing.T) {
+	if got := countRequestIDReq1("a request_id=req-1 request_id=req-1"); got != 2 {
+		t.Errorf("adjacent duplicates counted %d, want 2", got)
+	}
+	if got := countRequestIDReq1("request_id=req-10"); got != 0 {
+		t.Errorf("longer value counted %d, want 0", got)
 	}
 }
