@@ -262,7 +262,7 @@ func (r *runner) Stop(ctx context.Context) error {
 // check, which waits for the jitter, does not move, and a check in flight schedules the next with
 // the new Interval when it returns. An Interval that fails Validate is logged and the current one
 // kept. reload never fails.
-func (r *runner) reload(settings Settings) {
+func (r *runner) reload(ctx context.Context, settings Settings) {
 	invalid := settings.Validate()
 	interval := settings.withDefaults().Interval
 
@@ -279,8 +279,7 @@ func (r *runner) reload(settings Settings) {
 	r.mu.Unlock()
 
 	if invalid != nil {
-		//nolint:forbidigo // reload runs outside any caller context: the record is the runner's own
-		r.logger.LogAttrs(context.Background(), slog.LevelWarn, msgReloadRejected,
+		r.logger.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected,
 			slog.String("runner", r.name), slog.Duration("interval", current), slog.Any("err", invalid))
 	}
 }
