@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.0 - 2026-12-19
+
+### Features
+
+- **jsonschema:** emit a field's description tag (#458) (aa1a584)
+
 ## v0.1.1 - 2026-12-16
 
 ### Fixes

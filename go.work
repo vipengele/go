@@ -30,36 +30,71 @@ use ./source/jsonschema
 
 use ./source/telemetry/core
 
-use ./source/llm/conversational
+use ./source/ai/conversational
 
 use ./source/examples/greet
 
 replace go.vipengele.org/cli/state v0.1.1 => ./source/cli/state
 
-replace go.vipengele.org/commons v0.3.0 => ./source/commons
+replace (
+	go.vipengele.org/commons v0.3.0 => ./source/commons
+	go.vipengele.org/commons v0.4.0 => ./source/commons
+)
 
 replace go.vipengele.org/config v0.2.1 => ./source/config
 
 replace go.vipengele.org/filelock v0.1.1 => ./source/filelock
 
-replace go.vipengele.org/jsonschema v0.1.1 => ./source/jsonschema
+replace (
+	go.vipengele.org/jsonschema v0.1.1 => ./source/jsonschema
+	go.vipengele.org/jsonschema v0.2.0 => ./source/jsonschema
+)
 
 replace go.vipengele.org/postgres v0.1.0 => ./source/postgres
 
-replace go.vipengele.org/cli/spec v0.4.0 => ./source/cli/spec
+replace (
+	go.vipengele.org/cli/spec v0.4.0 => ./source/cli/spec
+	go.vipengele.org/cli/spec v0.4.1 => ./source/cli/spec
+)
 
-replace go.vipengele.org/httpserver v0.0.1 => ./source/httpserver
+replace (
+	go.vipengele.org/httpserver v0.0.1 => ./source/httpserver
+	go.vipengele.org/httpserver v0.1.0 => ./source/httpserver
+)
 
-replace go.vipengele.org/jobs/core v0.0.1 => ./source/jobs/core
+replace (
+	go.vipengele.org/jobs/core v0.0.1 => ./source/jobs/core
+	go.vipengele.org/jobs/core v0.0.2 => ./source/jobs/core
+)
 
-replace go.vipengele.org/resilience v0.2.0 => ./source/resilience
+replace (
+	go.vipengele.org/resilience v0.2.0 => ./source/resilience
+	go.vipengele.org/resilience v0.3.0 => ./source/resilience
+)
 
-replace go.vipengele.org/cli/core v0.5.0 => ./source/cli/core
+replace (
+	go.vipengele.org/cli/core v0.5.0 => ./source/cli/core
+	go.vipengele.org/cli/core v0.6.0 => ./source/cli/core
+)
 
-replace go.vipengele.org/httpclient v0.1.0 => ./source/httpclient
+replace (
+	go.vipengele.org/httpclient v0.1.0 => ./source/httpclient
+	go.vipengele.org/httpclient v0.2.0 => ./source/httpclient
+)
 
-replace go.vipengele.org/update v0.2.2 => ./source/update
+replace (
+	go.vipengele.org/update v0.2.2 => ./source/update
+	go.vipengele.org/update v0.2.3 => ./source/update
+)
 
-replace go.vipengele.org/daemon v0.3.0 => ./source/daemon
+replace (
+	go.vipengele.org/daemon v0.3.0 => ./source/daemon
+	go.vipengele.org/daemon v0.4.0 => ./source/daemon
+)
 
-replace go.vipengele.org/llm/conversational v0.0.0 => ./source/llm/conversational
+replace (
+	go.vipengele.org/ai/conversational v0.0.0 => ./source/ai/conversational
+	go.vipengele.org/ai/conversational v0.0.1 => ./source/ai/conversational
+)
+
+replace go.vipengele.org/telemetry/core v0.0.1 => ./source/telemetry/core

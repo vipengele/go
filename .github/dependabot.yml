@@ -254,7 +254,7 @@ updates:
     open-pull-requests-limit: 25
 
   - package-ecosystem: "gomod"
-    directory: "/source/llm/conversational"
+    directory: "/source/ai/conversational"
     schedule:
       interval: "weekly"
     # Dependabot's commit message is also its PR title, and PRs are
