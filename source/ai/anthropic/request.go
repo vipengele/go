@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
@@ -92,6 +93,10 @@ func toolParam(spec conversational.ToolSpec) (sdk.ToolParam, error) {
 // request whose earlier thinking block differs from the one it returned, so the signature is never
 // re-encoded, trimmed or normalised, and one that a JSON string cannot carry byte for byte is refused.
 // A thinking block carries no breakpoint.
+//
+// A Reasoning whose Opaque starts with redactedPrefix stands for a redacted_thinking block: the rest of the
+// Opaque is its data, sent back unchanged. No signature starts with the prefix, whose colon is outside the
+// base64 alphabet.
 func contentBlock(c conversational.Content, cc sdk.CacheControlEphemeralParam) (sdk.ContentBlockParamUnion, error) {
 	switch v := c.(type) {
 	case conversational.Text:
@@ -136,6 +141,9 @@ func contentBlock(c conversational.Content, cc sdk.CacheControlEphemeralParam) (
 		}
 		if !utf8.Valid(v.Opaque) {
 			return sdk.ContentBlockParamUnion{}, errors.New("reasoning has a signature that is not UTF-8")
+		}
+		if data, ok := strings.CutPrefix(string(v.Opaque), redactedPrefix); ok {
+			return sdk.ContentBlockParamUnion{OfRedactedThinking: &sdk.RedactedThinkingBlockParam{Data: data}}, nil
 		}
 		return sdk.ContentBlockParamUnion{OfThinking: &sdk.ThinkingBlockParam{
 			Thinking: v.Text, Signature: string(v.Opaque),

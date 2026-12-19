@@ -1,0 +1,159 @@
+package anthropic
+
+import (
+	"context"
+	"io"
+	"iter"
+
+	sdk "github.com/anthropics/anthropic-sdk-go"
+	"go.vipengele.org/ai/conversational"
+)
+
+// redactedPrefix tags the Opaque of a Reasoning that carries a redacted_thinking block: the prefix followed
+// by the block's data, byte for byte.
+const redactedPrefix = "redacted_thinking:"
+
+// Stream validates req, maps it to a Messages call and yields the reply as neutral events. A failure before
+// the first event is yielded as one *conversational.Error; one after it ends the iteration with that error.
+// Nothing is retried here. Leaving the iteration early closes the SDK stream and with it the response body.
+func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request) iter.Seq2[conversational.Event, error] {
+	return func(yield func(conversational.Event, error) bool) {
+		if err := req.Validate(); err != nil {
+			yield(nil, err)
+			return
+		}
+		p, err := m.settings.params(req)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		stream := m.client.Messages.NewStreaming(ctx, p)
+		defer func() { _ = stream.Close() }()
+
+		var st streamState
+		for stream.Next() {
+			evs, err := st.handle(stream.Current())
+			for _, ev := range evs {
+				if !yield(ev, nil) {
+					return
+				}
+			}
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if st.done {
+				return
+			}
+		}
+		err = stream.Err()
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
+		yield(nil, classify(err))
+	}
+}
+
+// streamState holds what a stream's events add up to: the usage so far and the stop reason, both known in
+// full only at the end.
+type streamState struct {
+	usage conversational.Usage
+	stop  conversational.StopReason
+	done  bool
+}
+
+// handle maps one SDK event to zero or more neutral events. An event the neutral model has no place for
+// (a ping, a citation) maps to none.
+func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.Event, error) {
+	idx := int(ev.Index)
+	switch ev.Type {
+	case "message_start":
+		u := ev.Message.Usage
+		s.usage = conversational.Usage{
+			Input: int(u.InputTokens), Output: int(u.OutputTokens),
+			CacheRead: int(u.CacheReadInputTokens), CacheWrite: int(u.CacheCreationInputTokens),
+		}
+		return []conversational.Event{conversational.MessageStart{Role: conversational.RoleAssistant, Usage: s.usage}}, nil
+	case "content_block_start":
+		b := ev.ContentBlock
+		switch b.Type {
+		case "text":
+			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.Text{}}}, nil
+		case "tool_use":
+			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.ToolUse{ID: b.ID, Name: b.Name}}}, nil
+		case "thinking":
+			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.Reasoning{}}}, nil
+		case "redacted_thinking":
+			return []conversational.Event{
+				conversational.BlockStart{Index: idx, Content: conversational.Reasoning{}},
+				conversational.BlockDelta{Index: idx, Delta: conversational.OpaqueDelta{Data: []byte(redactedPrefix + b.Data)}},
+			}, nil
+		}
+		return nil, &conversational.Error{Kind: conversational.Other, Err: unsupported("content block type " + b.Type)}
+	case "content_block_delta":
+		d := ev.Delta
+		var delta conversational.Delta
+		switch d.Type {
+		case "text_delta":
+			delta = conversational.TextDelta{Text: d.Text}
+		case "input_json_delta":
+			delta = conversational.ToolInputDelta{PartialJSON: d.PartialJSON}
+		case "thinking_delta":
+			delta = conversational.ReasoningDelta{Text: d.Thinking}
+		case "signature_delta":
+			delta = conversational.OpaqueDelta{Data: []byte(d.Signature)}
+		default:
+			return nil, nil
+		}
+		return []conversational.Event{conversational.BlockDelta{Index: idx, Delta: delta}}, nil
+	case "content_block_stop":
+		return []conversational.Event{conversational.BlockStop{Index: idx}}, nil
+	case "message_delta":
+		stop, err := stopReason(ev.Delta.StopReason)
+		if err != nil {
+			return nil, err
+		}
+		s.stop = stop
+		// The delta's counts are cumulative; a field it leaves at zero keeps the message_start value.
+		u := ev.Usage
+		set := func(dst *int, v int64) {
+			if v > 0 {
+				*dst = int(v)
+			}
+		}
+		set(&s.usage.Input, u.InputTokens)
+		set(&s.usage.Output, u.OutputTokens)
+		set(&s.usage.CacheRead, u.CacheReadInputTokens)
+		set(&s.usage.CacheWrite, u.CacheCreationInputTokens)
+		return nil, nil
+	case "message_stop":
+		if s.stop == "" {
+			return nil, &conversational.Error{Kind: conversational.Unavailable, Err: io.ErrUnexpectedEOF}
+		}
+		s.done = true
+		return []conversational.Event{conversational.MessageStop{Stop: s.stop, Usage: s.usage}}, nil
+	}
+	return nil, nil
+}
+
+// stopReason maps the provider's stop reason. A stop sequence is the model finishing its turn, and a reply
+// cut off by the context window is the output limit being reached.
+func stopReason(r sdk.StopReason) (conversational.StopReason, error) {
+	switch r {
+	case sdk.StopReasonEndTurn, sdk.StopReasonStopSequence:
+		return conversational.StopEndTurn, nil
+	case sdk.StopReasonMaxTokens, sdk.StopReasonModelContextWindowExceeded:
+		return conversational.StopMaxTokens, nil
+	case sdk.StopReasonToolUse:
+		return conversational.StopToolUse, nil
+	case sdk.StopReasonRefusal:
+		return conversational.StopRefusal, nil
+	case sdk.StopReasonPauseTurn:
+		return conversational.StopPause, nil
+	}
+	return "", &conversational.Error{Kind: conversational.Other, Err: unsupported("stop reason " + string(r))}
+}
+
+type unsupported string
+
+func (e unsupported) Error() string { return "anthropic: unsupported " + string(e) }

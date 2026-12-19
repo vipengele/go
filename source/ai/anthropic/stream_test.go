@@ -1,0 +1,298 @@
+package anthropic
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/httpclient"
+	"go.vipengele.org/httpclient/httpclienttest"
+)
+
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func sseStep(t *testing.T, name string) httpclienttest.Step {
+	return httpclienttest.Respond(200, fixture(t, name), httpclienttest.Header("Content-Type", "text/event-stream"))
+}
+
+func hiRequest() conversational.Request {
+	return conversational.Request{Messages: []conversational.Message{userText("hi")}}
+}
+
+// drain collects the events of a stream and its error, if any.
+func drain(m *anthropicModel, req conversational.Request) ([]conversational.Event, error) {
+	var evs []conversational.Event
+	for ev, err := range m.Stream(context.Background(), req) {
+		if err != nil {
+			return evs, err
+		}
+		evs = append(evs, ev)
+	}
+	return evs, nil
+}
+
+func streamResponse(t *testing.T, step httpclienttest.Step) *conversational.Response {
+	t.Helper()
+	c, _ := scriptedClient(t, nil, step)
+	resp, err := conversational.Complete(context.Background(), buildModel(t, c), hiRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func TestStreamText(t *testing.T) {
+	c, _ := scriptedClient(t, nil, sseStep(t, "text.sse"))
+	evs, err := drain(buildModel(t, c), hiRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ms, ok := evs[0].(conversational.MessageStart); !ok || ms.Role != conversational.RoleAssistant {
+		t.Errorf("first event %#v", evs[0])
+	}
+	if d := evs[2].(conversational.BlockDelta); d.Delta != (conversational.TextDelta{Text: "Hello"}) {
+		t.Errorf("delta %#v", d)
+	}
+	want := conversational.Usage{Input: 25, Output: 15, CacheRead: 11, CacheWrite: 7}
+	if stop := evs[len(evs)-1]; stop != (conversational.MessageStop{Stop: conversational.StopEndTurn, Usage: want}) {
+		t.Errorf("last event %#v", stop)
+	}
+}
+
+func TestStreamToolUseInputArrivesInParts(t *testing.T) {
+	resp := streamResponse(t, sseStep(t, "tooluse.sse"))
+	tu, ok := resp.Message.Content[0].(conversational.ToolUse)
+	if !ok || tu.ID != "toolu_1" || tu.Name != "weather" || resp.Stop != conversational.StopToolUse {
+		t.Fatalf("got %#v stop %q", resp.Message.Content, resp.Stop)
+	}
+	var in struct {
+		City string
+		Days int
+	}
+	if err := json.Unmarshal(tu.Input, &in); err != nil || in.City != "Helsinki" || in.Days != 3 {
+		t.Errorf("input %s (%v)", tu.Input, err)
+	}
+}
+
+func TestStreamThinkingKeepsTheSignatureAndRedactedData(t *testing.T) {
+	resp := streamResponse(t, sseStep(t, "thinking.sse"))
+	r0 := resp.Message.Content[0].(conversational.Reasoning)
+	if r0.Text != "Let me think about it." || string(r0.Opaque) != "EqQB+/sig==" {
+		t.Errorf("thinking %#v", r0)
+	}
+	r1 := resp.Message.Content[1].(conversational.Reasoning)
+	if string(r1.Opaque) != "redacted_thinking:EmwKAhgB+opaque==" {
+		t.Errorf("redacted %q", r1.Opaque)
+	}
+	if resp.Message.Content[2] != (conversational.Text{Text: "Done."}) {
+		t.Errorf("text %#v", resp.Message.Content[2])
+	}
+}
+
+func TestRedactedThinkingRoundTrips(t *testing.T) {
+	resp := streamResponse(t, sseStep(t, "thinking.sse"))
+	req := conversational.Request{Messages: []conversational.Message{userText("hi"), resp.Message, userText("again")}}
+	c, tr := scriptedClient(t, nil, sseStep(t, "text.sse"))
+	if _, err := drain(buildModel(t, c), req); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Messages []struct {
+			Content []map[string]any
+		}
+	}
+	if err := json.Unmarshal(tr.Bodies()[0], &body); err != nil {
+		t.Fatal(err)
+	}
+	blocks := body.Messages[1].Content
+	if blocks[0]["type"] != "thinking" || blocks[0]["signature"] != "EqQB+/sig==" {
+		t.Errorf("thinking block %v", blocks[0])
+	}
+	if blocks[1]["type"] != "redacted_thinking" || blocks[1]["data"] != "EmwKAhgB+opaque==" {
+		t.Errorf("redacted block %v", blocks[1])
+	}
+}
+
+func TestStreamRefusalIsAStopReason(t *testing.T) {
+	resp := streamResponse(t, sseStep(t, "refusal.sse"))
+	if resp.Stop != conversational.StopRefusal {
+		t.Errorf("stop %q", resp.Stop)
+	}
+}
+
+func TestStreamStopReasons(t *testing.T) {
+	for in, want := range map[string]conversational.StopReason{
+		"stop_sequence":                 conversational.StopEndTurn,
+		"max_tokens":                    conversational.StopMaxTokens,
+		"pause_turn":                    conversational.StopPause,
+		"model_context_window_exceeded": conversational.StopMaxTokens,
+	} {
+		body := strings.Replace(fixture(t, "refusal.sse"), `"refusal"`, `"`+in+`"`, 1)
+		step := httpclienttest.Respond(200, body, httpclienttest.Header("Content-Type", "text/event-stream"))
+		if got := streamResponse(t, step).Stop; got != want {
+			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+func wantKind(t *testing.T, err error, kind conversational.Kind) *conversational.Error {
+	t.Helper()
+	var ce *conversational.Error
+	if !errors.As(err, &ce) || ce.Kind != kind {
+		t.Fatalf("got %v, want kind %s", err, kind)
+	}
+	return ce
+}
+
+func TestStreamCutOffMidReply(t *testing.T) {
+	c, _ := scriptedClient(t, nil, sseStep(t, "cutoff.sse"))
+	evs, err := drain(buildModel(t, c), hiRequest())
+	if len(evs) != 3 {
+		t.Errorf("%d events before the failure", len(evs))
+	}
+	if ce := wantKind(t, err, conversational.Unavailable); !errors.Is(ce, io.ErrUnexpectedEOF) {
+		t.Errorf("cause %v", ce.Err)
+	}
+}
+
+func TestStreamErrorEvent(t *testing.T) {
+	c, _ := scriptedClient(t, nil, sseStep(t, "errorevent.sse"))
+	evs, err := drain(buildModel(t, c), hiRequest())
+	if len(evs) != 3 {
+		t.Errorf("%d events before the failure", len(evs))
+	}
+	if ce := wantKind(t, err, conversational.Overloaded); ce.Status != 0 {
+		t.Errorf("status %d", ce.Status)
+	}
+}
+
+func TestStreamHTTPErrors(t *testing.T) {
+	errBody := func(typ, msg string) string {
+		return `{"type":"error","error":{"type":"` + typ + `","message":"` + msg + `"}}`
+	}
+	for _, tc := range []struct {
+		status int
+		body   string
+		kind   conversational.Kind
+	}{
+		{400, errBody("invalid_request_error", "bad field"), conversational.InvalidRequest},
+		{400, errBody("invalid_request_error", "prompt is too long: 300000 tokens > 200000 maximum"), conversational.ContextTooLong},
+		{401, errBody("authentication_error", "invalid x-api-key"), conversational.Unauthenticated},
+		{403, errBody("permission_error", "no"), conversational.Unauthenticated},
+		{404, errBody("not_found_error", "no model"), conversational.Other},
+		{429, errBody("rate_limit_error", "slow down"), conversational.RateLimited},
+		{500, errBody("api_error", "boom"), conversational.Unavailable},
+		{503, errBody("api_error", "down"), conversational.Unavailable},
+		{529, errBody("overloaded_error", "busy"), conversational.Overloaded},
+	} {
+		c, _ := scriptedClient(t, nil, httpclienttest.Respond(tc.status, tc.body,
+			httpclienttest.Header("Content-Type", "application/json"),
+			httpclienttest.Header("Request-Id", "req_9"),
+			httpclienttest.Header("Retry-After", "17")))
+		evs, err := drain(buildModel(t, c), hiRequest())
+		if len(evs) != 0 {
+			t.Errorf("%d: %d events", tc.status, len(evs))
+		}
+		ce := wantKind(t, err, tc.kind)
+		if ce.Status != tc.status || ce.RequestID != "req_9" {
+			t.Errorf("%d: status %d request %q", tc.status, ce.Status, ce.RequestID)
+		}
+		if strings.Contains(ce.Error(), "slow down") || strings.Contains(ce.Error(), "bad field") {
+			t.Errorf("%d: provider message in %q", tc.status, ce.Error())
+		}
+		if wantAfter := tc.status == 429; (ce.RetryAfter == 17e9) != wantAfter {
+			t.Errorf("%d: retry after %v", tc.status, ce.RetryAfter)
+		}
+	}
+}
+
+func TestStreamTransportFailureIsUnavailable(t *testing.T) {
+	c, _ := scriptedClient(t, nil, httpclienttest.Fail(errors.New("connection reset")))
+	_, err := drain(buildModel(t, c), hiRequest())
+	_ = wantKind(t, err, conversational.Unavailable)
+}
+
+func TestStreamContextCancellationIsOther(t *testing.T) {
+	c, err := httpclient.New(httpclient.WithEngine(httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, req.Context().Err()
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, e := range buildModel(t, c).Stream(ctx, hiRequest()) {
+		err = e
+	}
+	if ce := wantKind(t, err, conversational.Other); !errors.Is(ce, context.Canceled) {
+		t.Errorf("cause %v", ce.Err)
+	}
+}
+
+func TestStreamInvalidRequestSendsNothing(t *testing.T) {
+	c, tr := scriptedClient(t, nil)
+	_, err := drain(buildModel(t, c), conversational.Request{})
+	_ = wantKind(t, err, conversational.InvalidRequest)
+	if tr.Calls() != 0 {
+		t.Errorf("%d calls", tr.Calls())
+	}
+}
+
+type trackedBody struct {
+	io.Reader
+	closed *bool
+}
+
+func (b trackedBody) Close() error { *b.closed = true; return nil }
+
+func TestStreamLeavingEarlyClosesTheBody(t *testing.T) {
+	closed := false
+	engine := httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       trackedBody{Reader: bytes.NewReader([]byte(fixture(t, "text.sse"))), closed: &closed},
+			Request:    req,
+		}, nil
+	})
+	c, err := httpclient.New(httpclient.WithEngine(engine))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range buildModel(t, c).Stream(context.Background(), hiRequest()) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		break
+	}
+	if !closed {
+		t.Error("the response body is still open")
+	}
+}
+
+func TestRetryAfter(t *testing.T) {
+	testNow := time.Date(2015, 10, 21, 7, 28, 0, 0, time.UTC)
+	for in, want := range map[string]string{"3": "3s", " 5 ": "5s", "-2": "0s", "soon": "0s", "": "0s"} {
+		if got := retryAfter(in, testNow).String(); got != want {
+			t.Errorf("%q: %s, want %s", in, got, want)
+		}
+	}
+	if got := retryAfter("Wed, 21 Oct 2015 07:28:30 GMT", testNow).String(); got != "30s" {
+		t.Errorf("date: %s", got)
+	}
+}

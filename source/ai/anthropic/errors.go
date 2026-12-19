@@ -1,0 +1,94 @@
+package anthropic
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	sdk "github.com/anthropics/anthropic-sdk-go"
+	"go.vipengele.org/ai/conversational"
+)
+
+// classify maps an error of the SDK, the transport or the stream to a *conversational.Error. The provider's
+// message is never copied into the result; the SDK error stays reachable through Err.
+//
+// A status of 400 or above decides the kind. An error event inside a 200 response carries no status of its
+// own, so its error type decides, and the result has Status 0. A context error is Other and keeps the
+// context error as its cause. An error that is not the provider's answer is the network failing: Unavailable.
+func classify(err error) error {
+	var ce *conversational.Error
+	if errors.As(err, &ce) {
+		return err
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return &conversational.Error{Kind: conversational.Other, Err: err}
+	}
+	var ae *sdk.Error
+	if !errors.As(err, &ae) {
+		return &conversational.Error{Kind: conversational.Unavailable, Err: err}
+	}
+	out := &conversational.Error{Kind: kindOf(ae), RequestID: ae.RequestID, Err: err}
+	if ae.StatusCode >= http.StatusBadRequest {
+		out.Status = ae.StatusCode
+	}
+	if out.Kind == conversational.RateLimited && ae.Response != nil {
+		out.RetryAfter = retryAfter(ae.Response.Header.Get("Retry-After"), time.Now())
+	}
+	return out
+}
+
+func kindOf(ae *sdk.Error) conversational.Kind {
+	switch {
+	case ae.StatusCode == http.StatusTooManyRequests:
+		return conversational.RateLimited
+	case ae.StatusCode == 529:
+		return conversational.Overloaded
+	case ae.StatusCode == http.StatusUnauthorized, ae.StatusCode == http.StatusForbidden:
+		return conversational.Unauthenticated
+	case ae.StatusCode == http.StatusBadRequest:
+		return invalidKind(ae)
+	case ae.StatusCode >= 500:
+		return conversational.Unavailable
+	case ae.StatusCode >= http.StatusBadRequest:
+		return conversational.Other
+	}
+	switch ae.Type() {
+	case "rate_limit_error":
+		return conversational.RateLimited
+	case "overloaded_error":
+		return conversational.Overloaded
+	case "authentication_error", "permission_error":
+		return conversational.Unauthenticated
+	case "invalid_request_error":
+		return invalidKind(ae)
+	case "api_error", "timeout_error":
+		return conversational.Unavailable
+	}
+	return conversational.Other
+}
+
+// invalidKind is ContextTooLong for a rejection that says the prompt does not fit the context window, else
+// InvalidRequest.
+func invalidKind(ae *sdk.Error) conversational.Kind {
+	raw := strings.ToLower(ae.RawJSON())
+	if strings.Contains(raw, "prompt is too long") || strings.Contains(raw, "context window") ||
+		strings.Contains(raw, "context length") {
+		return conversational.ContextTooLong
+	}
+	return conversational.InvalidRequest
+}
+
+// retryAfter reads a Retry-After header, either whole seconds or an HTTP date, and returns 0 for anything
+// else or for a time already past.
+func retryAfter(v string, now time.Time) time.Duration {
+	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+		return max(time.Duration(n)*time.Second, 0)
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(t.Sub(now), 0)
+	}
+	return 0
+}
