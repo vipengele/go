@@ -86,9 +86,9 @@ func TestSetupWritesAtLevel(t *testing.T) {
 				t.Fatalf("Setup: %v", err)
 			}
 			logger := res.Logger
-			logger.Debug("hidden")
-			logger.Info("shown", "k", "v")
-			logger.Error("failed")
+			logger.DebugContext(t.Context(), "hidden")
+			logger.InfoContext(t.Context(), "shown", "k", "v")
+			logger.ErrorContext(t.Context(), "failed")
 			out := buf.String()
 			for _, w := range tt.want {
 				if !strings.Contains(out, w) {
@@ -150,7 +150,7 @@ func TestSetupNilWriterUsesStderr(t *testing.T) {
 		os.Stderr = orig
 		t.Fatalf("Setup: %v", err)
 	}
-	res.Logger.Info("to stderr")
+	res.Logger.InfoContext(t.Context(), "to stderr")
 	os.Stderr = orig
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
@@ -222,9 +222,9 @@ func TestSetupRedactsHTTPThroughHandler(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Setup: %v", err)
 				}
-				res.Logger.Info("request", sec.key, sec.value)
-				res.Logger.Info("sent " + sec.key + ": " + sec.value)
-				res.Logger.With(sec.key, sec.value).WithGroup("g").Info("grouped", sec.key, sec.value)
+				res.Logger.InfoContext(t.Context(), "request", sec.key, sec.value)
+				res.Logger.InfoContext(t.Context(), "sent "+sec.key+": "+sec.value)
+				res.Logger.With(sec.key, sec.value).WithGroup("g").InfoContext(t.Context(), "grouped", sec.key, sec.value)
 				out := buf.String()
 				checkRedacted(t, format, out, secretPart(sec.value, sec.kept))
 				if !strings.Contains(out, sec.key) {
@@ -281,7 +281,7 @@ func TestSetupRedactsToolAdditions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Setup: %v", err)
 			}
-			res.Logger.Info("pushed with ghp_handlerToken1", "x-api-key", "handler-key", "auth", "Bearer handler-bearer")
+			res.Logger.InfoContext(t.Context(), "pushed with ghp_handlerToken1", "x-api-key", "handler-key", "auth", "Bearer handler-bearer")
 			line := "raw ghp_writerToken2 X-Api-Key: writer-key\n"
 			if format == spec.FormatJSON {
 				line = `{"msg":"raw ghp_writerToken2","X-Api-Key":"writer-key"}` + "\n"
@@ -306,7 +306,7 @@ func TestSetupZeroRedactionRedactsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
-	res.Logger.Info("ssn 123-45-6789", "Authorization", "Bearer abc")
+	res.Logger.InfoContext(t.Context(), "ssn 123-45-6789", "Authorization", "Bearer abc")
 	if _, err := io.WriteString(res.Logger.Writer(), "Cookie: sid=abc\n"); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
@@ -383,7 +383,7 @@ func TestSetupJSONLinesStayValidThroughBothLayers(t *testing.T) {
 				t.Fatalf("Setup: %v", err)
 			}
 			if format == spec.FormatJSON {
-				res.Logger.Info(`Set-Cookie: sid="abc"; Path=/`, "Cookie", "abc", "body", `{"X-Api-Key":"abc"}`,
+				res.Logger.InfoContext(t.Context(), `Set-Cookie: sid="abc"; Path=/`, "Cookie", "abc", "body", `{"X-Api-Key":"abc"}`,
 					"note", "Authorization: Bearer abc", "tok", "ghp_abc")
 			}
 			if _, err := io.WriteString(res.Logger.Writer(), raw); err != nil {
@@ -422,7 +422,7 @@ func TestSetupRedactsHeaderBehindNestedPointers(t *testing.T) {
 			req := &request{In: &headerHolder{Header: http.Header{
 				"Cookie": {"sid=abc"}, "Set-Cookie": {"a=1", "b=2"}, "Accept": {"*/*"},
 			}}}
-			res.Logger.Info("m", slog.Any("req", req), slog.Any("map", map[string]any{"Cookie": 9876543210}))
+			res.Logger.InfoContext(t.Context(), "m", slog.Any("req", req), slog.Any("map", map[string]any{"Cookie": 9876543210}))
 			out := buf.String()
 			for _, secret := range []string{"sid=abc", "a=1", "b=2", "9876543210"} {
 				if strings.Contains(out, secret) {
@@ -470,7 +470,7 @@ func TestSetupJSONRedactsByteSlices(t *testing.T) {
 		t.Fatalf("Setup: %v", err)
 	}
 	dump := "GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer tok\r\n\r\n"
-	res.Logger.Info("m",
+	res.Logger.InfoContext(t.Context(), "m",
 		slog.Any("dump", []byte(dump)),
 		slog.Any("named", dumpBytes("Authorization: Bearer tok")),
 		slog.Any("req", struct{ Body []byte }{Body: []byte("Cookie: sid=tok")}),
@@ -545,7 +545,7 @@ func TestSetupTextRedactsNestedByteSlices(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Setup: %v", err)
 			}
-			res.Logger.Info("m", slog.Any("v", tt.value))
+			res.Logger.InfoContext(t.Context(), "m", slog.Any("v", tt.value))
 			out := buf.String()
 			for _, s := range []string{"tok", strings.Trim(fmt.Sprintf("%d", secret), "[]")} {
 				if strings.Contains(out, s) {
@@ -599,7 +599,7 @@ func TestSetupJSONRedactsNestedByteArrays(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Setup: %v", err)
 			}
-			res.Logger.Info("m", slog.Any("v", tt.value))
+			res.Logger.InfoContext(t.Context(), "m", slog.Any("v", tt.value))
 			out := buf.String()
 			for _, s := range []string{"tok", strings.ReplaceAll(strings.Trim(fmt.Sprintf("%d", secret), "[]"), " ", ",")} {
 				if strings.Contains(out, s) {
@@ -626,7 +626,7 @@ func TestSetupTextRedactsNestedHeaderBytes(t *testing.T) {
 		t.Fatalf("Setup: %v", err)
 	}
 	body := []byte("Cookie: sid=tok")
-	res.Logger.Info("m", slog.Any("req", bodyHolder{Body: body}))
+	res.Logger.InfoContext(t.Context(), "m", slog.Any("req", bodyHolder{Body: body}))
 	out := buf.String()
 	for _, s := range []string{"sid=tok", strings.Trim(fmt.Sprintf("%d", body), "[]")} {
 		if strings.Contains(out, s) {

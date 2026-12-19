@@ -1,6 +1,7 @@
 package logging_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -27,7 +28,7 @@ func ExampleSetup() {
 	}
 
 	// A record carries its time, so only the redacted attributes are printed.
-	res.Logger.Info("cloning", "token", "ghp_abc123", "Authorization", "Bearer abc123")
+	res.Logger.InfoContext(context.Background(), "cloning", "token", "ghp_abc123", "Authorization", "Bearer abc123")
 	var rec map[string]any
 	if err := json.Unmarshal([]byte(out.String()), &rec); err != nil {
 		fmt.Println(err)
