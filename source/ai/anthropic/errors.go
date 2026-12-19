@@ -15,7 +15,9 @@ import (
 )
 
 // classify maps an error of the SDK, the transport or the stream to a *conversational.Error. The provider's
-// message is never copied into the result; the SDK error stays reachable through Err.
+// message is never copied into the result; the SDK error stays reachable through Err, as a copy without the
+// request: the request holds the API key and the prompt, and the copy keeps only its method and URL for
+// Error. The copy's Error text still carries the provider's body.
 //
 // A status of 400 or above decides the kind. An error event inside a 200 response carries no status of its
 // own, so its error type decides, and the result has Status 0. A context error is Other and keeps the
@@ -32,7 +34,7 @@ func classify(err error) error {
 	if !errors.As(err, &ae) {
 		return &conversational.Error{Kind: conversational.Unavailable, Err: err}
 	}
-	out := &conversational.Error{Kind: kindOf(ae), RequestID: ae.RequestID, Err: err}
+	out := &conversational.Error{Kind: kindOf(ae), RequestID: ae.RequestID, Err: stripped(ae)}
 	if ae.StatusCode >= http.StatusBadRequest {
 		out.Status = ae.StatusCode
 	}
@@ -40,6 +42,22 @@ func classify(err error) error {
 		out.RetryAfter = retryAfter(ae.Response.Header.Get("Retry-After"), time.Now())
 	}
 	return out
+}
+
+// stripped copies ae without the request headers and body or the request the response points back to. Error
+// and DumpRequest dereference Request, so a request holding only the method and URL stays.
+func stripped(ae *sdk.Error) *sdk.Error {
+	cp := *ae
+	if ae.Request != nil {
+		cp.Request = &http.Request{Method: ae.Request.Method, URL: ae.Request.URL, Header: http.Header{}}
+	}
+	if ae.Response != nil {
+		resp := *ae.Response
+		resp.Request = nil
+		resp.Body = http.NoBody
+		cp.Response = &resp
+	}
+	return &cp
 }
 
 func kindOf(ae *sdk.Error) conversational.Kind {

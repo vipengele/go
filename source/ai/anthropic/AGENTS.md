@@ -44,6 +44,9 @@ ANTHROPIC_TEST_API_KEY=... go test -run Live -v ./...   # the live test, by hand
   `{"type":"disabled"}`, a budget sends `enabled` with `budget_tokens`, and `WithAdaptiveThinking` sends
   `{"type":"adaptive"}`. A model that thinks only adaptively refuses a budget, and nothing checks that
   offline. A budget and adaptive thinking each refuse a temperature.
+- The cause of a classified error is a copy of the SDK's `*sdk.Error` whose request keeps only its method and
+  URL and whose response has no body and no request. Its `Error()` text can carry the provider's message, so
+  it is documented as unfit to log or show to an end user.
 - Errors name a position or a setting and never a value, the API key or the prompt.
 - The `testdata/*.sse` fixtures are written by hand from the API's documented events, so they prove the
   mapping and not that the API still behaves so; `live_test.go` is that check. It is skipped without

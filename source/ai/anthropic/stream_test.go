@@ -5,14 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
+	"net/http/httputil"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	sdk "github.com/anthropics/anthropic-sdk-go"
 	"go.vipengele.org/ai/conversational"
 	"go.vipengele.org/httpclient"
 	"go.vipengele.org/httpclient/httpclienttest"
@@ -382,5 +385,47 @@ func TestRetryAfter(t *testing.T) {
 	}
 	if got := retryAfter("Wed, 21 Oct 2015 07:28:30 GMT", testNow).String(); got != "30s" {
 		t.Errorf("date: %s", got)
+	}
+}
+
+func TestClassifyStripsTheRequestFromTheCause(t *testing.T) {
+	c, _ := scriptedClient(t, nil, httpclienttest.Respond(429,
+		`{"type":"error","error":{"type":"rate_limit_error","message":"SECRET-PROVIDER-DETAIL"}}`,
+		httpclienttest.Header("Content-Type", "application/json"),
+		httpclienttest.Header("Request-Id", "req_9"),
+		httpclienttest.Header("Retry-After", "17")))
+	err := classify(send(t, buildModel(t, c)))
+
+	ce := wantKind(t, err, conversational.RateLimited)
+	if ce.Status != 429 || ce.RequestID != "req_9" || ce.RetryAfter != 17*time.Second {
+		t.Errorf("status %d request %q retry-after %v", ce.Status, ce.RequestID, ce.RetryAfter)
+	}
+	var ae *sdk.Error
+	if !errors.As(err, &ae) {
+		t.Fatal("*sdk.Error not reachable")
+	}
+	if ae.StatusCode != 429 || ae.RequestID != "req_9" {
+		t.Errorf("cause status %d request %q", ae.StatusCode, ae.RequestID)
+	}
+	if got := ae.Request.Header.Get("X-Api-Key"); got != "" {
+		t.Errorf("x-api-key %q reachable through the cause's request", got)
+	}
+	if ae.Request.Body != nil || ae.Request.GetBody != nil {
+		t.Error("request body reachable through the cause")
+	}
+	if ae.Response.Request != nil {
+		t.Error("the response points back to the request")
+	}
+	dump, _ := httputil.DumpRequest(ae.Request, true)
+	if strings.Contains(string(dump), testKey) {
+		t.Errorf("dump of the cause's request holds the key:\n%s", dump)
+	}
+	for _, s := range []string{ae.Error(), err.Error(), fmt.Sprintf("%+v %#v", err, ae.Request)} {
+		if strings.Contains(s, testKey) {
+			t.Errorf("the key is printed: %s", s)
+		}
+	}
+	if strings.Contains(err.Error(), "SECRET-PROVIDER-DETAIL") {
+		t.Errorf("the conversational error prints the provider body: %s", err.Error())
 	}
 }
