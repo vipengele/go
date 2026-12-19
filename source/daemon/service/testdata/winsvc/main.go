@@ -66,9 +66,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logger.Info("winsvc: run")
-	err = s.Run(context.Background())
-	logger.Info("winsvc: run returned", "err", err, "restart", daemon.RestartRequested(err))
+	ctx := context.Background()
+	logger.InfoContext(ctx, "winsvc: run")
+	err = s.Run(ctx)
+	logger.InfoContext(ctx, "winsvc: run returned", "err", err, "restart", daemon.RestartRequested(err))
 	if err != nil && !daemon.RestartRequested(err) {
 		return err
 	}
@@ -103,10 +104,10 @@ func waitForMarker(ctx context.Context, logger *logging.Logger, dir *os.Root, ma
 			continue
 		}
 		if err := dir.Remove(marker); err != nil {
-			logger.Warn("winsvc: remove the marker", "err", err)
+			logger.WarnContext(ctx, "winsvc: remove the marker", "err", err)
 			continue
 		}
-		logger.Info("winsvc: marker found, restart requested")
+		logger.InfoContext(ctx, "winsvc: marker found, restart requested")
 		return daemon.ErrRestartRequired
 	}
 }
