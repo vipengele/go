@@ -28,7 +28,8 @@ ANTHROPIC_TEST_API_KEY=... go test -run Live -v ./...   # the live test, by hand
   `Idempotent`, so the client's retry filter may repeat a POST: 429 and 529 retry safely, and a repeat after an
   ambiguous transport failure (the request reached the provider, the response was lost) can bill the call
   twice. The application's retry policy decides which outcomes repeat. The body of a response with status 400
-  or above is capped at `maxErrorBody`, since the SDK reads it to its end. The mark goes into a fresh
+  or above is capped at `maxErrorBody`, since the SDK reads it to its end; any other body fails once
+  `maxEventBytes` arrive without a blank line, since the SDK buffers one event whole. The mark goes into a fresh
   `httpclient.Attributes` per request, with the caller's set hidden: `httpclient.WithAttributes` reuses a
   set the context already carries, and marking that one would make the caller's later POSTs retryable. The
   filters therefore neither see the caller's attributes nor write theirs back: the caller cannot read

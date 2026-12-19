@@ -3,9 +3,11 @@ package anthropic
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
 	"go.vipengele.org/httpclient"
@@ -197,5 +199,82 @@ func TestDoerCapsAnErrorBody(t *testing.T) {
 	}
 	if !body.closed {
 		t.Error("the original body is not closed")
+	}
+}
+
+// capped returns an eventCappedBody over s that allows limit bytes per event, with Close recorded in closed.
+func capped(s string, limit int, closed *bool) *eventCappedBody {
+	return &eventCappedBody{body: closeRecorder{strings.NewReader(s), closed}, limit: limit}
+}
+
+type closeRecorder struct {
+	io.Reader
+	closed *bool
+}
+
+func (r closeRecorder) Close() error {
+	if r.closed != nil {
+		*r.closed = true
+	}
+	return nil
+}
+
+func TestEventCappedBodyFailsOnAnEventPastTheLimit(t *testing.T) {
+	body := "event: content_block_delta\n" + strings.Repeat("data: xxxxxxxx\n", 20)
+	_, err := io.ReadAll(capped(body, 100, nil))
+	if !errors.Is(err, errEventTooLarge{}) {
+		t.Fatalf("err = %v, want errEventTooLarge", err)
+	}
+	if err.Error() != "anthropic: response event exceeds the size limit" {
+		t.Errorf("err = %q", err)
+	}
+}
+
+func TestEventCappedBodyReadsManySmallEvents(t *testing.T) {
+	body := strings.Repeat("event: ping\ndata: {\"type\":\"ping\"}\n\n", 1000)
+	got, err := io.ReadAll(capped(body, 64, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != body {
+		t.Errorf("read %d bytes, want %d", len(got), len(body))
+	}
+}
+
+func TestEventCappedBodyDelimiters(t *testing.T) {
+	event := strings.Repeat("data: xxxxxxxx\n", 4) // 60 bytes
+	for _, tc := range []struct {
+		name, delim string
+		resets      bool
+	}{
+		{"LF", "\n", true},              // the event's last "\n" and this one make "\n\n"
+		{"CRLF", "\r\n", true},          // "\n\r\n"
+		{"CRLF CRLF", "\r\n\r\n", true}, // a CRLF stream: the event's lines end in "\n", then two CRLF lines
+		{"CR CR", "\r\r", false},        // the SDK splits lines at "\n" only, so no line ends here
+	} {
+		body := strings.Repeat(event+tc.delim, 10)
+		for _, split := range []bool{false, true} {
+			var r io.Reader = capped(body, 80, nil)
+			if split {
+				r = iotest.OneByteReader(r)
+			}
+			_, err := io.ReadAll(r)
+			if tc.resets && err != nil {
+				t.Errorf("%s (split %v): err = %v, want none", tc.name, split, err)
+			}
+			if !tc.resets && !errors.Is(err, errEventTooLarge{}) {
+				t.Errorf("%s (split %v): err = %v, want errEventTooLarge", tc.name, split, err)
+			}
+		}
+	}
+}
+
+func TestEventCappedBodyClosesTheBody(t *testing.T) {
+	var closed bool
+	if err := capped("", 1, &closed).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !closed {
+		t.Error("the body underneath is not closed")
 	}
 }
