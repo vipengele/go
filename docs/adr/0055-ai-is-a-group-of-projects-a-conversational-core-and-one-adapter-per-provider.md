@@ -1,19 +1,23 @@
-# `llm` is a group of projects: a conversational core and one adapter per provider
+# `ai` is a group of projects: a conversational core and one adapter per provider
 
 Status: accepted. It applies ADR-0001 and ADR-0004 (a project is released alone, in a directory of its own)
 and follows ADR-0052 (telemetry is a group of projects, a core and one adapter per sibling) and ADR-0050
 (postgres is a project of its own, so the SDK's graph reaches only the consumers that choose it).
 
-`go.vipengele.org/llm/conversational`, the project `source/llm/conversational`, is the neutral model of a
-conversation with a language model, with tool use and prompt caching. `go.vipengele.org/llm/anthropic`,
-`source/llm/anthropic`, is the first adapter, on Anthropic's official Go SDK. A service that switches from
+`go.vipengele.org/ai/conversational`, the project `source/ai/conversational`, is the neutral model of a
+conversation with a language model, with tool use and prompt caching. `go.vipengele.org/ai/anthropic`,
+`source/ai/anthropic`, is the first adapter, on Anthropic's official Go SDK. A service that switches from
 one model to another by configuration changes nothing but that configuration.
+
+`ai` is the group of the model projects: `conversational` is its first core, and a core for embeddings is
+its next, each with its own adapters. A provider that offers both is one adapter project that implements each core
+it supports, so `ai/<provider>` is not conversational-only.
 
 ## The rule
 
 - **A core with no SDK, and an adapter per provider.** `conversational` requires `jsonschema` and the
   standard library only. An adapter requires `conversational`, `httpclient` and its provider's SDK.
-  Adapters are siblings in the grouping directory `source/llm`, never nested in the core's directory
+  Adapters are siblings in the grouping directory `source/ai`, never nested in the core's directory
   (ADR-0004). The core has no registry of adapters; the application chooses its adapter (ADR-0024).
 - **The model is the content-block Messages shape.** A **Message** is a role and ordered **Content**: text,
   tool use, tool result, image, reasoning. Reasoning carries the provider's own data, opaque to the core and
@@ -45,7 +49,7 @@ one model to another by configuration changes nothing but that configuration.
 - **Typed errors, no content.** A failure is a `conversational.Error` with a kind (rate limited, overloaded,
   unauthenticated, invalid request, context too long, refused, unavailable, other), the status and the
   provider's request id. It carries no prompt or response text.
-- **No logger.** The projects of `llm` log nothing; the `httpclient` chain logs.
+- **No logger.** The projects of `ai` log nothing; the `httpclient` chain logs.
 
 ## Considered options
 

@@ -30,7 +30,7 @@ use ./source/jsonschema
 
 use ./source/telemetry/core
 
-use ./source/llm/conversational
+use ./source/ai/conversational
 
 use ./source/examples/greet
 
@@ -62,4 +62,4 @@ replace go.vipengele.org/update v0.2.2 => ./source/update
 
 replace go.vipengele.org/daemon v0.3.0 => ./source/daemon
 
-replace go.vipengele.org/llm/conversational v0.0.0 => ./source/llm/conversational
+replace go.vipengele.org/ai/conversational v0.0.0 => ./source/ai/conversational
