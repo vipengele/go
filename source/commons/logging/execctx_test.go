@@ -127,9 +127,12 @@ func assertEnrichedOnce(t *testing.T, out *bytes.Buffer) {
 }
 
 func TestNestedLoggerAsDownstreamCarriesTheExecutionContextOnceUnderOuterKeyRules(t *testing.T) {
-	redactions := map[string]logging.Redaction{
-		"id":                logging.NewRedaction().HTTP().Keys("id"),
-		"execution_context": logging.NewRedaction().HTTP().Keys("execution_context"),
+	redactions := map[string]struct {
+		rule   logging.Redaction
+		marker string
+	}{
+		"id":                {logging.NewRedaction().HTTP().Keys("id"), "[REDACTED]"},
+		"execution_context": {logging.NewRedaction().HTTP().Keys("execution_context"), "[REDACTED]"},
 	}
 	attach := map[string]func(inner *logging.Logger, r logging.Redaction) *logging.Logger{
 		"Options.Downstream": func(inner *logging.Logger, r logging.Redaction) *logging.Logger {
@@ -144,14 +147,22 @@ func TestNestedLoggerAsDownstreamCarriesTheExecutionContextOnceUnderOuterKeyRule
 			return logging.Wrap(inner.Handler(), logging.HandlerOptions{Redaction: r})
 		},
 	}
-	for rname, r := range redactions {
+	for rname, red := range redactions {
 		for aname, a := range attach {
 			t.Run(rname+"/"+aname, func(t *testing.T) {
 				ctx, _, _ := nodeContext(t)
 				var out bytes.Buffer
 				inner := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
-				a(inner, r).InfoContext(ctx, "m")
+				a(inner, red.rule).InfoContext(ctx, "m")
 				assertEnrichedOnce(t, &out)
+				got := jsonLine(t, &out)["execution_context"]
+				if rname == "id" {
+					group, _ := got.(map[string]any)
+					got = group["id"]
+				}
+				if got != red.marker {
+					t.Errorf("execution_context under the outer %s rule = %#v, want %q", rname, got, red.marker)
+				}
 			})
 		}
 	}
