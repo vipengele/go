@@ -139,3 +139,40 @@ func TestLoggerHandedInAsDownstreamAddsTheExecutionContextOnce(t *testing.T) {
 		t.Errorf("record carries the execution context %d times, want 1:\n%s", n, out.String())
 	}
 }
+
+// relayHandler hands each record to forward, and writes a fresh record with the same context
+// through fresh.
+type relayHandler struct {
+	forward slog.Handler
+	fresh   *logging.Logger
+}
+
+func (h relayHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h relayHandler) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h relayHandler) WithGroup(string) slog.Handler            { return h }
+
+func (h relayHandler) Handle(ctx context.Context, rec slog.Record) error {
+	if err := h.forward.Handle(ctx, rec); err != nil {
+		return err
+	}
+	h.fresh.InfoContext(ctx, "fresh")
+	return nil
+}
+
+func TestFreshRecordADownstreamWritesWithTheContextCarriesTheExecutionContext(t *testing.T) {
+	ctx, _, childID := nodeContext(t)
+	var forwarded, fresh bytes.Buffer
+	nested := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &forwarded})
+	other := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &fresh})
+	relay := relayHandler{forward: nested.Handler(), fresh: other}
+	logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Downstream: []slog.Handler{relay}}).InfoContext(ctx, "m")
+
+	if n := strings.Count(forwarded.String(), `"execution_context"`); n != 1 {
+		t.Errorf("forwarded record carries the execution context %d times, want 1:\n%s", n, forwarded.String())
+	}
+	line := jsonLine(t, &fresh)
+	group, _ := line["execution_context"].(map[string]any)
+	if group["id"] != childID || line["tenant"] != "acme" {
+		t.Errorf("fresh record = %v, want the execution context of %s", line, childID)
+	}
+}

@@ -3,6 +3,7 @@ package logging
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"go.vipengele.org/commons/execctx"
 )
@@ -14,11 +15,28 @@ import (
 // group carries them inside that group, as it carries its own attributes.
 type execctxHandler struct{ next slog.Handler }
 
-// execctxAdded is the context key that marks a context whose execution context attributes a
-// handler has added to the record handed on with it. An execctxHandler beneath another, such as
+// execctxAdded is the context key under which a handler records the identity of the record it
+// handed on with the execution context attributes added. An execctxHandler beneath another, such as
 // the one of a Logger installed as the [slog] default under [Default], or of a Logger handed in as
-// a downstream handler, finds the mark and adds nothing, so a record carries the attributes once.
+// a downstream handler, adds nothing to that same record, so it carries the attributes once. Any
+// other record written with the context, such as a fresh one a downstream handler writes through
+// another Logger, has another identity and gets the attributes.
 type execctxAdded struct{}
+
+// recordID identifies a record as it passes through the handlers of a Logger. The message is left
+// out because the redacting handler rewrites it; a fresh record differs in its time and its PC.
+type recordID struct {
+	time  time.Time
+	level slog.Level
+	pc    uintptr
+}
+
+func idOf(rec slog.Record) recordID { return recordID{time: rec.Time, level: rec.Level, pc: rec.PC} }
+
+// is reports whether rec is the record id identifies.
+func (id recordID) is(rec slog.Record) bool {
+	return id.time.Equal(rec.Time) && id.level == rec.Level && id.pc == rec.PC
+}
 
 func newExecctxHandler(next slog.Handler) slog.Handler { return &execctxHandler{next: next} }
 
@@ -28,9 +46,12 @@ func (h *execctxHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 // Handle hands next rec with the execution context attributes of ctx added, and rec as it is when
-// ctx holds no node or a handler above has added them.
+// ctx holds no node or a handler above has added them to this record.
 func (h *execctxHandler) Handle(ctx context.Context, rec slog.Record) error {
-	if ctx == nil || ctx.Value(execctxAdded{}) != nil {
+	if ctx == nil {
+		return h.next.Handle(ctx, rec)
+	}
+	if id, ok := ctx.Value(execctxAdded{}).(recordID); ok && id.is(rec) {
 		return h.next.Handle(ctx, rec)
 	}
 	attrs := execctx.Attrs(ctx)
@@ -39,7 +60,7 @@ func (h *execctxHandler) Handle(ctx context.Context, rec slog.Record) error {
 	}
 	rec = rec.Clone()
 	rec.AddAttrs(attrs...)
-	return h.next.Handle(context.WithValue(ctx, execctxAdded{}, true), rec)
+	return h.next.Handle(context.WithValue(ctx, execctxAdded{}, idOf(rec)), rec)
 }
 
 // WithAttrs returns a handler whose next carries attrs.
