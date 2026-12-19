@@ -23,6 +23,9 @@ const maxHeldBytes = 64 << 20
 // Stream validates req, maps it to a Messages call and yields the reply as neutral events. A failure before
 // the first event is yielded as one *conversational.Error; one after it ends the iteration with that error.
 // Nothing is retried here. Leaving the iteration early closes the SDK stream and with it the response body.
+//
+// A tool_use block is released as one run of events when its content_block_stop arrives, so a caller that
+// renders a tool call while it is produced sees nothing of that block until it ends.
 func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request) iter.Seq2[conversational.Event, error] {
 	return func(yield func(conversational.Event, error) bool) {
 		if err := req.Validate(); err != nil {
