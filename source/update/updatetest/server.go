@@ -130,7 +130,7 @@ func releaseExecutable(t testing.TB, tag, goos, goarch string) []byte {
 	if goos != "windows" {
 		return releaseScript(tag, goos, goarch)
 	}
-	b, err := buildReleaseProgram(t.TempDir(), tag, goos, goarch)
+	b, err := buildReleaseProgram(t.Context(), t.TempDir(), tag, goos, goarch)
 	if err != nil {
 		t.Fatalf("updatetest: building the release program of %s for %s/%s: %v", tag, goos, goarch, err)
 	}

@@ -3,8 +3,24 @@ linters:
   default: standard
   enable:
     - depguard
+    - forbidigo
     - gochecknoglobals
+    - noctx
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - forbidigo
+          - noctx
+      - path: ^(daemontest|servicetest)/
+        linters:
+          - forbidigo
   settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^context\.(Background|TODO)$
+          msg: start an execution context only at an entry point; take a ctx from the caller
     depguard:
       rules:
         # A pkg entry matches by prefix; a glob such as "/**" is taken literally and matches nothing.

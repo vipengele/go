@@ -91,7 +91,7 @@ func TestReleaseExecutableStepsAreTestHelpers(t *testing.T) {
 func TestBuildReleaseProgramFailsWithoutItsDirectory(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "missing")
-	if b, err := buildReleaseProgram(dir, programTag, runtime.GOOS, runtime.GOARCH); err == nil {
+	if b, err := buildReleaseProgram(t.Context(), dir, programTag, runtime.GOOS, runtime.GOARCH); err == nil {
 		t.Errorf("buildReleaseProgram into a missing directory = %d bytes, nil; want an error", len(b))
 	}
 }
@@ -100,7 +100,7 @@ func TestBuildReleaseProgramFailsWithoutItsDirectory(t *testing.T) {
 // parallel: a process a parallel test forks while this one's file is open for writing inherits that
 // descriptor until it execs, and the exec then fails with ETXTBSY.
 func TestReleaseProgramAnswersAsTheScript(t *testing.T) {
-	program, err := buildReleaseProgram(t.TempDir(), programTag, runtime.GOOS, runtime.GOARCH)
+	program, err := buildReleaseProgram(t.Context(), t.TempDir(), programTag, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatalf("buildReleaseProgram: %v", err)
 	}

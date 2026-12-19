@@ -279,6 +279,7 @@ func (r *runner) reload(settings Settings) {
 	r.mu.Unlock()
 
 	if invalid != nil {
+		//nolint:forbidigo // reload runs outside any caller context: the record is the runner's own
 		r.logger.LogAttrs(context.Background(), slog.LevelWarn, msgReloadRejected,
 			slog.String("runner", r.name), slog.Duration("interval", current), slog.Any("err", invalid))
 	}
@@ -359,7 +360,7 @@ func (r *runner) finishCycle(timedOut bool, err error) {
 	defer r.mu.Unlock()
 	r.running = false
 
-	ctx := context.Background()
+	ctx := context.Background() //nolint:forbidigo // a finished run reports from the runner's own goroutine, with no caller context
 	runnerAttr := slog.String("runner", r.name)
 	switch {
 	case panicked:

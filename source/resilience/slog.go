@@ -32,7 +32,7 @@ func SlogListener(l *logging.Logger) Listener {
 		logger = logging.Default()
 	}
 	return func(e Event) {
-		ctx := context.Background()
+		ctx := context.Background() //nolint:forbidigo // a listener is called with an Event only, so it has no caller context
 		level := slogLevel(e.Kind)
 		if !logger.Enabled(ctx, level) {
 			return

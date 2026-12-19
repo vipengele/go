@@ -1,6 +1,7 @@
 package updatetest
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -34,10 +35,10 @@ func main() {
 `
 
 // buildReleaseProgram writes [releaseProgramSource] for tag and goos/goarch as a module of its own
-// in dir, an existing directory, builds it for goos/goarch and returns the executable's content.
+// in dir, an existing directory, builds it under ctx for goos/goarch and returns the executable's content.
 // The module stands outside this one and the build runs with GOWORK=off, so it reads no go.mod or
 // go.work of the repository. A failed build's error carries the go command's output.
-func buildReleaseProgram(dir, tag, goos, goarch string) ([]byte, error) {
+func buildReleaseProgram(ctx context.Context, dir, tag, goos, goarch string) ([]byte, error) {
 	src := fmt.Sprintf(releaseProgramSource, strconv.Quote(tag), strconv.Quote(versionDocument(tag, goos, goarch)))
 	for _, f := range []struct{ name, body string }{
 		{"go.mod", "module releaseprogram\n\ngo 1.21\n"},
@@ -47,7 +48,7 @@ func buildReleaseProgram(dir, tag, goos, goarch string) ([]byte, error) {
 			return nil, err
 		}
 	}
-	build := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", "release", ".")
+	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", "release", ".")
 	build.Dir = dir
 	build.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0", "GOWORK=off", "GOFLAGS=")
 	if out, err := build.CombinedOutput(); err != nil {
