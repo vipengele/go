@@ -340,10 +340,35 @@ func TestPanickingObserverIsRecoveredAndLoggedAndTheNextOneStillObserves(t *test
 	}
 }
 
+// reverser is an Observer that reverses the Runners of every Event it is given.
+type reverser struct{}
+
+func (reverser) Observe(_ context.Context, e Event) { slices.Reverse(e.Runners) }
+
+func TestObserverEditingRunnersDoesNotReachTheNext(t *testing.T) {
+	obs := &observed{}
+	log := &reloadLog[int]{}
+	h, sub := runReloading(t, func(context.Context) (int, error) { return 7, nil },
+		[]Option{WithObserver(reverser{}), WithObserver(obs)}, newReloading("a", log), newReloading("b", log))
+	hangup(sub)
+	<-h.waiting
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+	h.finish()
+
+	if got := eventOf(t, obs.all(), EventReloadApplied).Runners; !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("reload applied runners = %v, want [a b] in start order", got)
+	}
+}
+
 func TestObserverWithTwoRunnersStoppingTogether(t *testing.T) {
 	boom := errors.New("boom")
 	obs := &observed{}
-	h := runScriptedWith(t, []Option{WithObserver(obs)}, newScripted("a"), newScripted("b"))
+	a, b := newScripted("a"), newScripted("b")
+	a.keepRunning, b.keepRunning = true, true
+	h := runScriptedWith(t, []Option{WithObserver(obs)}, a, b)
 
 	var wg sync.WaitGroup
 	for _, r := range h.runners {
@@ -359,16 +384,14 @@ func TestObserverWithTwoRunnersStoppingTogether(t *testing.T) {
 	events := obs.all()
 	for _, name := range []string{"a", "b"} {
 		got := kinds(ofRunner(events, name))
-		if len(got) < 4 || !slices.Equal(got[:2], []string{"runner starting " + name, "runner started " + name}) {
-			t.Errorf("events of %s = %v, want start, then its failure and its stop", name, got)
-			continue
-		}
 		// The exit is seen either before the stop, which Stopped then closes, or during it, which
 		// the failure closes.
-		rest := slices.DeleteFunc(slices.Clone(got[2:]), func(k string) bool { return k == "runner stopped "+name })
-		slices.Sort(rest)
-		if len(got) > 5 || !slices.Equal(rest, []string{"runner failed " + name, "runner stopping " + name}) {
-			t.Errorf("events of %s after its start = %v, want one failure and one stop", name, got[2:])
+		failedFirst := []string{"runner starting " + name, "runner started " + name, "runner failed " + name,
+			"runner stopping " + name, "runner stopped " + name}
+		stoppingFirst := []string{"runner starting " + name, "runner started " + name, "runner stopping " + name,
+			"runner failed " + name}
+		if !slices.Equal(got, failedFirst) && !slices.Equal(got, stoppingFirst) {
+			t.Errorf("events of %s = %v, want %v or %v", name, got, failedFirst, stoppingFirst)
 		}
 	}
 }

@@ -256,7 +256,10 @@ func WithUpdateGuard(g UpdateGuard) Option {
 // WithObserver adds o to the Observers of the Supervisor, after any added before it. Run gives
 // every Observer, in turn, the Events of each Runner's start, stop and failure, of each reload
 // round of WithReload and of the Boot and Confirm of WithUpdateGuard; see Observer for how it is
-// called. A nil o is rejected by New.
+// called. Observe runs within the start timeout, the reload deadline and the grace period of the
+// phase that gives the event, so an Observe that blocks consumes them and can make Run return
+// ErrStartTimeout, ErrReloadTimeout or ErrStopTimeout; a panicking one never changes what Run
+// returns. A nil o is rejected by New.
 func WithObserver(o Observer) Option {
 	return func(s *Supervisor) error {
 		if o == nil {

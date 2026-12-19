@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"time"
 )
 
@@ -84,9 +85,12 @@ type Event struct {
 
 // Observer receives the Events of a Supervisor. Run calls Observe synchronously, on the goroutine
 // that sees the event, with a context carrying the run's values and execution context, so an
-// Observe that blocks delays Run. Calls may come from more than one goroutine, so an Observer must
-// be safe for concurrent use. A panic in Observe is recovered and logged; it is never a Runner's
-// failure and no PanicPolicy applies to it.
+// Observe that blocks delays Run: it runs within the start timeout, the reload deadline or the
+// grace period of the phase that gives the event, so an Observe that blocks consumes them and can
+// make Run return ErrStartTimeout, ErrReloadTimeout or ErrStopTimeout. Calls may come from more
+// than one goroutine, so an Observer must be safe for concurrent use. A panic in Observe is
+// recovered and logged; it is never a Runner's failure, no PanicPolicy applies to it and it never
+// changes what Run returns.
 type Observer interface {
 	Observe(ctx context.Context, e Event)
 }
@@ -96,15 +100,20 @@ type Observer interface {
 // and the stack of the panicking goroutine under "stack".
 const msgObserverPanicked = "observer panicked"
 
-// observe gives e, stamped with the Supervisor's clock, to every Observer in turn. It does nothing
-// without an Observer.
+// observe gives e, stamped with the Supervisor's clock, to every Observer in turn, each with a copy
+// of e.Runners so that one Observer's edit never reaches the next. It does nothing without an
+// Observer.
 func (s *Supervisor) observe(ctx context.Context, e Event) {
 	if len(s.observers) == 0 {
 		return
 	}
 	e.Time = s.clock.Now()
 	for _, o := range s.observers {
-		s.observeOne(ctx, o, e)
+		ev := e
+		if e.Runners != nil {
+			ev.Runners = slices.Clone(e.Runners)
+		}
+		s.observeOne(ctx, o, ev)
 	}
 }
 
