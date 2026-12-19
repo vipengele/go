@@ -325,7 +325,7 @@ func (r *runner) fire(gen uint64) {
 
 	go func() {
 		timedOut, err := r.runCycle(parent)
-		r.finishCycle(timedOut, err)
+		r.finishCycle(context.WithoutCancel(parent), timedOut, err)
 	}()
 }
 
@@ -350,8 +350,9 @@ func (r *runner) runCycle(parent context.Context) (timedOut bool, err error) {
 
 // finishCycle ends the runner after a cycle that requires a restart or panicked, or that ran while
 // Stop was called, and otherwise logs a failed cycle and schedules the next. It logs before it
-// ends the runner or arms the timer, so the record precedes whatever the runner does next.
-func (r *runner) finishCycle(timedOut bool, err error) {
+// ends the runner or arms the timer, so the record precedes whatever the runner does next. ctx
+// carries the values the records are written under.
+func (r *runner) finishCycle(ctx context.Context, timedOut bool, err error) {
 	var panicErr *daemon.PanicError
 	restart := errors.Is(err, daemon.ErrRestartRequired)
 	panicked := errors.As(err, &panicErr)
@@ -360,7 +361,6 @@ func (r *runner) finishCycle(timedOut bool, err error) {
 	defer r.mu.Unlock()
 	r.running = false
 
-	ctx := context.Background() //nolint:forbidigo // a finished run reports from the runner's own goroutine, with no caller context
 	runnerAttr := slog.String("runner", r.name)
 	switch {
 	case panicked:

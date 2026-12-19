@@ -94,6 +94,7 @@ type cycleCall struct {
 
 // record is one log record a captureHandler kept.
 type record struct {
+	ctx   context.Context
 	level slog.Level
 	msg   string
 	attrs map[string]slog.Value
@@ -107,8 +108,8 @@ type captureHandler struct {
 
 func (h captureHandler) Enabled(context.Context, slog.Level) bool { return true }
 
-func (h captureHandler) Handle(_ context.Context, r slog.Record) error {
-	rec := record{level: r.Level, msg: r.Message, attrs: map[string]slog.Value{}}
+func (h captureHandler) Handle(ctx context.Context, r slog.Record) error {
+	rec := record{ctx: ctx, level: r.Level, msg: r.Message, attrs: map[string]slog.Value{}}
 	r.Attrs(func(a slog.Attr) bool {
 		rec.attrs[a.Key] = a.Value
 		return true
@@ -657,6 +658,30 @@ func TestRunnerCheckContextOutlivesTheStartContextAndKeepsItsValues(t *testing.T
 	}
 	c.ret <- nil
 	h.wantArmed(DefaultInterval)
+}
+
+func TestRunnerCycleTimeoutRecordIsLoggedUnderTheStartContextsValues(t *testing.T) {
+	t.Parallel()
+
+	type key struct{}
+	h := newHarness(t, DefaultSettings(), nil)
+	if err := h.r.Start(context.WithValue(t.Context(), key{}, "v")); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	h.clock.Advance(h.armed())
+	c := h.call()
+	h.clock.Advance(testTimeout)
+	<-c.ctx.Done()
+	c.ret <- c.ctx.Err()
+	h.wantArmed(DefaultInterval - testTimeout)
+
+	got := h.logged(slog.LevelWarn, msgCycleTimedOut)
+	if len(got) != 1 {
+		t.Fatalf("logged %d %q warnings, want 1", len(got), msgCycleTimedOut)
+	}
+	if v := got[0].ctx.Value(key{}); v != "v" {
+		t.Errorf("%q record context Value() = %v, want the start context's v", msgCycleTimedOut, v)
+	}
 }
 
 func TestRunnerCheckRequiringARestartEndsTheRunner(t *testing.T) {
