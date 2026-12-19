@@ -1,0 +1,87 @@
+{
+  "ai-conversational": {
+    "above": 0,
+    "worst": 19.001443728579027,
+    "producer": "go 1.27.5"
+  },
+  "cli-core": {
+    "above": 0,
+    "worst": 20.063174935344403,
+    "producer": "go 1.27.5"
+  },
+  "cli-spec": {
+    "above": 0,
+    "worst": 29,
+    "producer": "go 1.27.5"
+  },
+  "cli-state": {
+    "above": 0,
+    "worst": 7.048702776513427,
+    "producer": "go 1.27.5"
+  },
+  "commons": {
+    "above": 0,
+    "worst": 26,
+    "producer": "go 1.27.5"
+  },
+  "config": {
+    "above": 0,
+    "worst": 29,
+    "producer": "go 1.27.5"
+  },
+  "daemon": {
+    "above": 0,
+    "worst": 23,
+    "producer": "go 1.27.5"
+  },
+  "examples-greet": {
+    "above": 0,
+    "worst": 5,
+    "producer": "go 1.27.5"
+  },
+  "filelock": {
+    "above": 0,
+    "worst": 9,
+    "producer": "go 1.27.5"
+  },
+  "httpclient": {
+    "above": 0,
+    "worst": 20,
+    "producer": "go 1.27.5"
+  },
+  "httpserver": {
+    "above": 0,
+    "worst": 16,
+    "producer": "go 1.27.5"
+  },
+  "jobs-core": {
+    "above": 4,
+    "worst": 40.752773896605575,
+    "producer": "go 1.27.5"
+  },
+  "jsonschema": {
+    "above": 0,
+    "worst": 28.159576633421537,
+    "producer": "go 1.27.5"
+  },
+  "postgres": {
+    "above": 0,
+    "worst": 12,
+    "producer": "go 1.27.5"
+  },
+  "resilience": {
+    "above": 0,
+    "worst": 13,
+    "producer": "go 1.27.5"
+  },
+  "telemetry-core": {
+    "above": 0,
+    "worst": 18.744,
+    "producer": "go 1.27.5"
+  },
+  "update": {
+    "above": 0,
+    "worst": 30,
+    "producer": "go 1.27.5"
+  }
+}
