@@ -34,3 +34,5 @@ modules:
     language: go
   - path: source/llm/conversational
     language: go
+  - path: source/telemetry/core
+    language: go
