@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.3.0 - 2026-12-19
+
+### Breaking changes
+
+- **logging:** add the redacting logger to commons and take it in every library (#434) (154ce8d)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.4.0
+
 ## v0.2.0 - 2026-12-16
 
 ### Features

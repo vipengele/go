@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.0 - 2026-12-19
+
+### Features
+
+- **http:** carry the execution context ID and service name from httpclient to httpserver (#478) (0c23f38)
+- **httpclient:** add RoundTrip to send a built request through the client (#465) (6bdb132)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.4.0
+- Require go.vipengele.org/resilience v0.3.0
+
 ## v0.1.0 - 2026-12-16
 
 ### Features

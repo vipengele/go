@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.3 - 2026-12-19
+
+### Other changes
+
+- **deps:** bump golang.org/x/crypto from 0.60.0 to 0.61.0 in /source/update (#460) (09c43de)
+- **deps:** bump golang.org/x/mod from 0.43.0 to 0.44.0 in /source/update (#459) (d9a9203)
+- Require go.vipengele.org/cli/spec v0.4.1
+- Require go.vipengele.org/commons v0.4.0
+
 ## v0.2.2 - 2026-12-16
 
 ### Fixes
