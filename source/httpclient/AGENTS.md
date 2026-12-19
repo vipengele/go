@@ -134,7 +134,9 @@ go mod tidy
   method, an `Idempotency-Key` header or the `Idempotent` attribute, with a replayable body, never
   after a `*resilience.RefusalError` that is not a timeout or a config error, and not when
   `Retry-After` (seconds or a date) exceeds the 30 s ceiling. It returns the last response when
-  the attempts run out and records `Attempts`; the breaker records `CircuitState`.
+  the attempts run out and records `Attempts`; the breaker records `CircuitState`. A request
+  whose `Trailer` field is non-nil is sent once, its one attempt sharing the caller's map: the body
+  writes the trailer values to it at EOF, while a further attempt's `Clone` would iterate it.
 - The timeout and bulkhead Filters use `Deadline` and `Acquire` rather than `Do`, because `Do`
   ends the context or frees the place when the call returns, with the body still unread. The
   deadline and the place are released when the response body is closed, or at once on an error or

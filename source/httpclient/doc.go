@@ -101,11 +101,13 @@
 // The retry Filter sends a failed attempt again, a transport error or a status of 5xx, 408 or 429,
 // when the method is GET, HEAD, OPTIONS, TRACE, PUT or DELETE, or the request carries an
 // Idempotency-Key header or the Idempotent attribute set to true, and its body is absent or
-// replayable. A refusal of a policy and a configuration error are never retried. The wait is the
-// response's Retry-After, in seconds or as an HTTP date, and a response asking for more than the
-// ceiling, 30 seconds by default (WithRetryAfterCeiling), is not retried. When the attempts run out
-// the last response is returned, so the terminals report its status. The Attempts attribute holds
-// the number of attempts made, and CircuitState the state of the circuit the breaker consulted.
+// replayable. A request declaring trailers is sent once: its body writes the trailer values to
+// the request's Trailer map as it ends, which a further attempt would read. A refusal of a policy
+// and a configuration error are never retried. The wait is the response's Retry-After, in seconds
+// or as an HTTP date, and a response asking for more than the ceiling, 30 seconds by default
+// (WithRetryAfterCeiling), is not retried. When the attempts run out the last response is returned,
+// so the terminals report its status. The Attempts attribute holds the number of attempts made, and
+// CircuitState the state of the circuit the breaker consulted.
 //
 // The timeout and bulkhead Filters hold their deadline and their place for as long as the response
 // body is open: both are released when the body is closed, or at once when the send fails or the

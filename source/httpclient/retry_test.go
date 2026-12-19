@@ -467,6 +467,223 @@ func TestRetryFilterSendsABodyWithoutGetBodyOnce(t *testing.T) {
 	}
 }
 
+func TestRetryFilterSendsARequestDeclaringTrailersOnceWithTheTrailerTheBodySets(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu       sync.Mutex
+		calls    int
+		checksum string
+	)
+
+	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+
+		mu.Lock()
+		calls++
+		checksum = r.Trailer.Get("X-Checksum")
+		mu.Unlock()
+
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+
+	trailer := http.Header{"X-Checksum": nil}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, server.URL,
+		&trailerBody{data: strings.NewReader("payload"), trailer: trailer})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(&trailerBody{data: strings.NewReader("payload"), trailer: trailer}), nil
+	}
+	req.ContentLength = -1
+	req.Trailer = trailer
+
+	_, p := newRetryHarness(t, 3, 0)
+
+	resp, err := retryChain(t, p, NewEngine(RedirectPolicy{})).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if resp.StatusCode != http.StatusServiceUnavailable || calls != 1 {
+		t.Errorf("status %d after %d calls; want 503 after 1", resp.StatusCode, calls)
+	}
+
+	if checksum != "sum" {
+		t.Errorf("trailer X-Checksum received = %q, want %q", checksum, "sum")
+	}
+}
+
+// newRetryTrailerRequest returns a PUT whose body GetBody opens again and whose Trailer is non-nil.
+func newRetryTrailerRequest(t *testing.T, ctx context.Context) *http.Request {
+	t.Helper()
+
+	req := newRetryRequest(t, ctx, http.MethodPut, strings.NewReader("payload"))
+	req.Trailer = http.Header{"X-Checksum": nil}
+
+	return req
+}
+
+func TestRetryFilterDecidesTrailersByTheRequestsOwnField(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu       sync.Mutex
+		calls    int
+		trailers []http.Header
+	)
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		calls++
+		trailers = append(trailers, req.Trailer)
+		mu.Unlock()
+
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Request: req}, nil
+	})
+
+	// An outer request's Engine records that it declares no trailers in the context this one inherits.
+	ctx := context.WithValue(t.Context(), trailersDeclaredKey{}, false)
+	req := newRetryTrailerRequest(t, ctx)
+
+	_, p := newRetryHarness(t, 3, 0)
+
+	resp, err := retryChain(t, p, engine).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if resp.StatusCode != http.StatusServiceUnavailable || calls != 1 {
+		t.Fatalf("status %d after %d calls; want 503 after 1", resp.StatusCode, calls)
+	}
+
+	trailers[0].Set("X-Checksum", "sum")
+
+	if got := req.Trailer.Get("X-Checksum"); got != "sum" {
+		t.Errorf("request trailer X-Checksum = %q after the attempt set it; want the attempt to share the map", got)
+	}
+}
+
+func TestRetryFilterSendsARequestDeclaringTrailersOnceThroughComposedRetries(t *testing.T) {
+	t.Parallel()
+
+	_, outer := newRetryHarness(t, 3, 0)
+	_, inner := newRetryHarness(t, 3, 0)
+
+	composed, err := resilience.Compose(outer, inner)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	engine := httpclienttest.New(t, httpclienttest.Respond(http.StatusServiceUnavailable, ""))
+	req := newRetryTrailerRequest(t, WithAttributes(t.Context()))
+
+	resp, err := retryChain(t, composed, engine).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	attempts, ok := Attempts(AttributesFrom(req.Context()))
+
+	if resp.StatusCode != http.StatusServiceUnavailable || engine.Calls() != 1 || !ok || attempts != 1 {
+		t.Errorf("status %d after %d calls, Attempts = %d, %t; want 503 after 1, 1, true",
+			resp.StatusCode, engine.Calls(), attempts, ok)
+	}
+}
+
+func TestRetryFilterSendsARequestDeclaringTrailersWithoutGetBody(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu        sync.Mutex
+		getBodies []bool
+	)
+
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		getBodies = append(getBodies, req.GetBody != nil)
+		mu.Unlock()
+
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+	})
+
+	_, p := newRetryHarness(t, 3, 0)
+
+	resp, err := retryChain(t, p, engine).RoundTrip(newRetryTrailerRequest(t, t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(getBodies) != 1 || getBodies[0] {
+		t.Errorf("GetBody set on the attempts = %v; want one attempt without it", getBodies)
+	}
+}
+
+func TestRetryFilterRetriesAPostWithAnIdempotencyKeyInAnyCase(t *testing.T) {
+	t.Parallel()
+
+	_, p := newRetryHarness(t, 3, 0)
+	engine := httpclienttest.New(t,
+		httpclienttest.Respond(http.StatusServiceUnavailable, ""),
+		httpclienttest.Respond(http.StatusCreated, ""))
+
+	req := newRetryRequest(t, t.Context(), http.MethodPost, strings.NewReader("x"))
+	req.Header["idempotency-key"] = []string{"k1"}
+
+	resp, err := retryChain(t, p, engine).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated || engine.Calls() != 2 {
+		t.Errorf("status %d after %d calls; want 201 after 2", resp.StatusCode, engine.Calls())
+	}
+}
+
+func TestRetryFilterDoesNotRetryARetryAfterBeyondAUint64(t *testing.T) {
+	t.Parallel()
+
+	h, p := newRetryHarness(t, 2, 0)
+	engine := &closeTrackedEngine{
+		statuses: []int{http.StatusTooManyRequests, http.StatusOK},
+		headers:  []http.Header{retryAfterHeader("18446744073709551616")},
+	}
+	tr := retryChain(t, p, engine, WithRetryClock(h.clock))
+
+	resp, err := h.roundTrip(tr, newRetryRequest(t, t.Context(), http.MethodGet, nil), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	closed := engine.closed()
+
+	if resp.StatusCode != http.StatusTooManyRequests || len(closed) != 1 || closed[0] {
+		t.Errorf("status %d, closed %v; want the 429 returned unclosed", resp.StatusCode, closed)
+	}
+}
+
 func TestRetryFilterDoesNotRetryRefusalsAndConfigurationErrors(t *testing.T) {
 	t.Parallel()
 
@@ -1182,6 +1399,7 @@ func TestRetryAfterValues(t *testing.T) {
 		"past date":                 {retryStart().Add(-time.Minute).Format(http.TimeFormat), 0, true},
 		"the most seconds":          {strconv.FormatUint(most, 10), time.Duration(most) * time.Second, true},
 		"one past the most seconds": {strconv.FormatUint(most+1, 10), math.MaxInt64, true},
+		"beyond a uint64":           {"18446744073709551616", math.MaxInt64, true},
 	}
 
 	for name, tc := range cases {
