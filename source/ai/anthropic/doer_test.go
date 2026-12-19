@@ -151,3 +151,51 @@ func TestDoerRequestFollowsTheCallersCancellation(t *testing.T) {
 		t.Errorf("request context error = %v, want context.Canceled", err)
 	}
 }
+
+// endlessBody yields 'x' without end, counts the bytes read and records Close.
+type endlessBody struct {
+	read   int
+	closed bool
+}
+
+func (b *endlessBody) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	b.read += len(p)
+	return len(p), nil
+}
+
+func (b *endlessBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+func TestDoerCapsAnErrorBody(t *testing.T) {
+	body := &endlessBody{}
+	swap := httpclient.NewFilter("swap", httpclient.OrderRetry, func(next httpclient.Transport) httpclient.Transport {
+		return httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
+			resp, err := next.RoundTrip(req)
+			if err == nil {
+				_ = resp.Body.Close()
+				resp.Body = body
+			}
+			return resp, err
+		})
+	})
+	c, _ := scriptedClient(t, []httpclient.Option{httpclient.WithFilter(swap)}, httpclienttest.Respond(500, "x"))
+	err := send(t, buildModel(t, c))
+	var ae *sdk.Error
+	if !errors.As(err, &ae) || ae.StatusCode != 500 {
+		t.Fatalf("err = %v, want the SDK's 500", err)
+	}
+	if body.read > maxErrorBody {
+		t.Errorf("read %d bytes, want at most %d", body.read, maxErrorBody)
+	}
+	if got := len(ae.RawJSON()); got > maxErrorBody {
+		t.Errorf("raw body = %d bytes, want at most %d", got, maxErrorBody)
+	}
+	if !body.closed {
+		t.Error("the original body is not closed")
+	}
+}

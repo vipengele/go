@@ -19,7 +19,9 @@
 //
 // Requests go through the given httpclient.Client and nothing else: the adapter reads no ANTHROPIC_*
 // environment variable. It marks each request idempotent, so the client's retry filter may repeat it, and it
-// sends none itself. Each request carries an httpclient.Attributes of its own: the client's filters do not
+// sends none itself. A repeat makes 429 and 529 safe to retry, and it can also follow an ambiguous transport
+// failure, where the request reached the provider and the response was lost, so the call can be billed twice;
+// the application's retry policy decides which outcomes repeat. Each request carries an httpclient.Attributes of its own: the client's filters do not
 // see the attributes the caller's context carries, and the caller cannot read back from its own set what
 // they record, such as httpclient.Attempts or the circuit state.
 //
