@@ -333,3 +333,58 @@ func TestParamsRefusesMessageWithOnlyEmptyText(t *testing.T) {
 		t.Errorf("err = %v, want it to name the message", err)
 	}
 }
+
+// toolTurn is a request whose last user message, answering tool uses "a" and "b", holds content.
+func toolTurn(content ...conversational.Content) conversational.Request {
+	return conversational.Request{Messages: []conversational.Message{
+		userText("hi"),
+		{Role: conversational.RoleAssistant, Content: []conversational.Content{
+			conversational.ToolUse{ID: "a", Name: "weather", Input: json.RawMessage(`{}`)},
+			conversational.ToolUse{ID: "b", Name: "weather", Input: json.RawMessage(`{}`)},
+		}},
+		{Role: conversational.RoleUser, Content: content},
+	}}
+}
+
+func result(id, text string) conversational.ToolResult {
+	return conversational.ToolResult{ToolUseID: id, Content: []conversational.Content{conversational.Text{Text: text}}}
+}
+
+func TestParamsRefusesToolResultAfterOtherContent(t *testing.T) {
+	_, err := testSettings().params(toolTurn(conversational.Text{Text: "secret"}, result("a", "secret")))
+	var ce *conversational.Error
+	if !errors.As(err, &ce) || ce.Kind != conversational.InvalidRequest {
+		t.Fatalf("err = %v, want an InvalidRequest", err)
+	}
+	cause := errors.Unwrap(err).Error()
+	if want := "message 2 content 1: a tool result follows other content"; !bytes.Contains([]byte(cause), []byte(want)) {
+		t.Errorf("cause = %q, want it to contain %q", cause, want)
+	}
+	if bytes.Contains([]byte(cause), []byte("secret")) || bytes.Contains([]byte(err.Error()), []byte("secret")) {
+		t.Errorf("error %q quotes the content", cause)
+	}
+}
+
+func TestParamsKeepsToolResultsFirst(t *testing.T) {
+	tests := []struct {
+		name    string
+		content []conversational.Content
+		want    []string
+	}{
+		{"result then text", []conversational.Content{result("a", "ok"), conversational.Text{Text: "more"}}, []string{"tool_result", "text"}},
+		{"blank text then result", []conversational.Content{conversational.Text{Text: " \n"}, result("a", "ok")}, []string{"tool_result"}},
+		{"results then text", []conversational.Content{result("a", "ok"), result("b", "ok"), conversational.Text{Text: "more"}}, []string{"tool_result", "tool_result", "text"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			content := path(t, decoded(t, testSettings(), toolTurn(tt.content...)), "messages", 2, "content").([]any)
+			var got []string
+			for k := range content {
+				got = append(got, path(t, content, k, "type").(string))
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("content types = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

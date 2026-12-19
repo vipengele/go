@@ -21,6 +21,9 @@ import (
 // rejects an empty or whitespace-only text block, and a streamed block that received no delta folds into one. Positions in
 // breakpoints and in error causes are those of the request, dropped blocks included. A message left with no
 // content is refused.
+//
+// In a user message every tool result comes before any other block sent, as the provider requires; a tool
+// result that follows one is refused rather than moved, since breakpoints are positions in the request.
 func (s settings) params(req conversational.Request) (sdk.MessageNewParams, error) {
 	p := sdk.MessageNewParams{
 		Model:     sdk.Model(s.model),
@@ -60,9 +63,15 @@ func (s settings) params(req conversational.Request) (sdk.MessageNewParams, erro
 			return sdk.MessageNewParams{}, invalid("message %d: unknown role", i)
 		}
 		blocks := make([]sdk.ContentBlockParamUnion, 0, len(m.Content))
+		other := false
 		for j, c := range m.Content {
 			if t, ok := c.(conversational.Text); ok && blank(t.Text) {
 				continue
+			}
+			if _, ok := c.(conversational.ToolResult); !ok {
+				other = true
+			} else if other && role == sdk.MessageParamRoleUser {
+				return sdk.MessageNewParams{}, invalid("message %d content %d: a tool result follows other content", i, j)
 			}
 			want := -1
 			if i == bp.message {
