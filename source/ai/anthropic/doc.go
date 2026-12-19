@@ -1,6 +1,26 @@
 // Package anthropic is the Anthropic adapter of [go.vipengele.org/ai/conversational]: it implements
 // conversational.Model over the Anthropic Messages API.
 //
+// A model is built from options, or from a settings string of the same options:
+//
+//	model, err := anthropic.NewBuilder(client, apiKey).
+//		WithModel("claude-haiku-5-5").
+//		WithMaxTokens(1024).
+//		WithCacheTTL(time.Hour).
+//		Build()
+//
+//	model, err := anthropic.New(client, apiKey, "model=claude-haiku-5-5;max_tokens=1024;cache_ttl=1h")
+//
+// The API key is never part of the settings. The model streams a request as conversational events;
+// conversational.Complete folds them into a response. A conversation with tools is a loop: complete, run
+// the tools the assistant message asks for with ToolSet.Execute, append both messages and complete again.
+// The caller marks the content of earlier turns cacheable, and the adapter puts at most three cache
+// breakpoints on the last marked block of the tools, the system prompt and the messages.
+//
+// Requests go through the given httpclient.Client and nothing else: the adapter reads no ANTHROPIC_*
+// environment variable. It marks each request idempotent, so the client's retry filter may repeat it, and it
+// sends none itself.
+//
 // The httpclient.Client given to the adapter must have no timeout or bulkhead filter that holds its
 // deadline until the response body closes, since it would cut a stream mid-response.
 package anthropic

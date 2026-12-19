@@ -1,0 +1,39 @@
+# anthropic
+
+`go.vipengele.org/ai/anthropic`: the Anthropic adapter of `go.vipengele.org/ai/conversational`. It
+implements `conversational.Model` over the Messages API, streaming, through the official SDK, which sends
+through a caller-supplied `httpclient.Client`. Read `doc.go` first. The package is named `anthropic`; the
+SDK is imported as `sdk`.
+
+## Commands (run from `source/ai/anthropic`)
+
+```bash
+go build ./...
+go vet ./...
+go test -race -shuffle=on ./...
+gofmt -l .
+golangci-lint run
+go mod tidy
+ANTHROPIC_TEST_API_KEY=... go test -run Live -v ./...   # the live test, by hand
+```
+
+## Gotchas
+
+- `depguard` in `.golangci.yml` allows the standard library, this module,
+  `go.vipengele.org/ai/conversational`, `go.vipengele.org/httpclient` and the Anthropic SDK, nothing else.
+- `gochecknoglobals` rejects any package-level `var`, test files included: tables and fixtures are
+  functions or constants.
+- The SDK client is built with `WithoutEnvironmentDefaults` and `WithMaxRetries(0)`: no `ANTHROPIC_*`
+  variable reaches a request, and retries belong to the `httpclient.Client`. The doer marks every request
+  `Idempotent`, so the client's retry filter may repeat a POST.
+- The `httpclient.Client` given to the adapter must have no timeout or bulkhead filter that holds its
+  deadline until the response body closes: it cuts a stream mid-response.
+- At most three cache breakpoints, one each in the tools, the system prompt and the messages, each on the
+  last block marked cacheable. A `Reasoning` carries no mark and never gets a breakpoint.
+- A `Reasoning` is a thinking block whose signature is its `Opaque`, sent back byte for byte. A redacted
+  thinking block is a `Reasoning` whose `Opaque` starts with `redactedPrefix` followed by the block's data.
+- Errors name a position or a setting and never a value, the API key or the prompt.
+- The `testdata/*.sse` fixtures are written by hand from the API's documented events, so they prove the
+  mapping and not that the API still behaves so; `live_test.go` is that check. It is skipped without
+  `ANTHROPIC_TEST_API_KEY` and has no CI job. A person runs it once before the Feature closes and puts its
+  output in the pull request.
