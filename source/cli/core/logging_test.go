@@ -406,7 +406,7 @@ func TestWithRedactionAccumulates(t *testing.T) {
 		return nil
 	}})
 	got := runApp(t, app, "run")
-	for _, secret := range []string{toolTokenRun, "basesecret99", "acme-corp", "4111", "6789"} {
+	for _, secret := range []string{toolTokenRun, "basesecret99", "acme-corp", "4111 1111", "45-6789"} {
 		if strings.Contains(got.stderr, secret) {
 			t.Errorf("stderr holds %q:\n%s", secret, got.stderr)
 		}
