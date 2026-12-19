@@ -34,5 +34,7 @@ modules:
     language: go
   - path: source/ai/conversational
     language: go
+  - path: source/ai/anthropic
+    language: go
   - path: source/telemetry/core
     language: go
