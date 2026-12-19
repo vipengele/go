@@ -23,17 +23,13 @@ Request ID, `httpclient` sends nothing, and no log handler reads a `context.Cont
   its ID (32 hex digits from `crypto/rand`), its **Entry point** (function, file and line of the
   code that started it, from `runtime.Caller`), the time it started (from a `commons/clock` Clock,
   `clock.System()` unless `WithClock` gave the context another) and its parent. These never change.
-- **Ambient because the context is always passed.** The node travels in the `context.Context`, and
-  the platform's code takes a `context.Context` as the first parameter of every function and method
-  that is not a plain accessor of its own fields, `main`, `init`, a test, a function literal, a
-  function that already receives a value carrying a context (`*http.Request`) and a method whose name
-  and signature match a method of an interface declared outside the module. An analyzer enforces it
-  against a baseline of the functions that existed when it was introduced, so it binds new functions
-  and the baseline shrinks as they are fixed; it runs in CI with a ban on `context.Background()` and
-  `context.TODO()` outside `main`, tests and test-kit packages. A `go` statement in a function that
-  holds a context references one. Code that is handed the context therefore reads the node without
-  any other channel, and the log handler, `Get` and a filter in a data layer read the same one. Code
-  the platform does not own gets a node only when it is handed one.
+- **Ambient because the context is passed where work happens.** The node travels in the
+  `context.Context`. A function that does work on behalf of a request, a job or a command takes the
+  context its caller holds, usually as its first parameter, and no rule or analyzer requires it of
+  every function. `context.Background()` and `context.TODO()` are banned outside `main`, tests and
+  test-kit packages, so code starts a node only at an entry point. Code that is handed the context
+  reads the node without any other channel, and the log handler, `Get` and a filter in a data layer
+  read the same one. Code the platform does not own gets a node only when it is handed one.
 - **Starting and ending.** `Entry(ctx)` returns a context holding a child of the node `ctx` holds,
   and a root when `ctx` holds none. `Isolated(ctx)` returns one holding a root, keeping `ctx`'s
   cancellation and deadline. Each also returns a `done` that closes the node: it records the end
@@ -123,6 +119,10 @@ Request ID, `httpclient` sends nothing, and no log handler reads a `context.Cont
 - **Snapshot children, copying the parent's values when they start.** Rejected. A property set late
   in the parent, such as a tenant learned after authentication, would not reach work the parent
   already started.
+- **A `context.Context` first parameter on every function, enforced by an analyzer against a
+  baseline.** Rejected: the rule binds functions that do no work for a request, its exemptions
+  (accessors, interface matches, `*http.Request`) decide what the repository may write, and a new
+  project to carry it costs more than it protects.
 - **A package named `context`.** Rejected: it shadows the standard library.
 
 ## Consequences
@@ -131,12 +131,9 @@ Request ID, `httpclient` sends nothing, and no log handler reads a `context.Cont
   `commons` gains a package, which `bump_on: all` releases every dependent for.
 - Removing the context-less methods of `Logger` is a breaking change at `v0` for every project that
   logs, and each function that logs must be handed a context.
-- The rule is enforced by an analyzer, and an exemption comment bypasses it, so it is a convention
-  that CI checks and not a compile error. Functions that existed before the analyzer sit in a
-  per-project baseline until a retrofit removes them; `contextcheck` and `sloglint`, which would flag
-  that code, are enabled with the retrofit.
-- A goroutine that is started without the context carries no node; the analyzer flags a `go`
-  statement in a function that holds a context and references none.
+- The ban on `context.Background()` and `context.TODO()` is a lint (`forbidigo`), and an exemption
+  comment bypasses it, so it is a convention that CI checks and not a compile error.
+- A goroutine that is started without the context carries no node.
 - A record written outside the request's node, such as the build-time warning of `httpserver` or
   one written before its first middleware, carries the node of its own `ctx` and nothing more.
 - A record written through a plain `*slog.Logger` instead of the Redacting logger carries the chain
