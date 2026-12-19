@@ -84,13 +84,14 @@ type Event struct {
 }
 
 // Observer receives the Events of a Supervisor. Run calls Observe synchronously, on the goroutine
-// that sees the event, with a context carrying the run's values and execution context, so an
-// Observe that blocks delays Run: it runs within the start timeout, the reload deadline or the
-// grace period of the phase that gives the event, so an Observe that blocks consumes them and can
-// make Run return ErrStartTimeout, ErrReloadTimeout or ErrStopTimeout. Calls may come from more
-// than one goroutine, so an Observer must be safe for concurrent use. A panic in Observe is
-// recovered and logged; it is never a Runner's failure, no PanicPolicy applies to it and it never
-// changes what Run returns.
+// that sees the event, with the run's context, which no phase deadline cancels: an Observe that
+// blocks delays Run for as long as it blocks, and one that never returns keeps Run from returning.
+// The time it takes counts against the start timeout, reload deadline or grace period of the phase
+// that gives the event, so a later check of that deadline can make Run return ErrStartTimeout,
+// ErrReloadTimeout or ErrStopTimeout; an Observe of the last event of a phase delays Run with no
+// such error. Calls may come from more than one goroutine, so an Observer must be safe for
+// concurrent use. A panic in Observe is recovered and logged; it is never a Runner's failure, no
+// PanicPolicy applies to it and it never changes what Run returns.
 type Observer interface {
 	Observe(ctx context.Context, e Event)
 }

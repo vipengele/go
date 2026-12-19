@@ -273,10 +273,10 @@ func (s *Supervisor) checks() []health.NamedCheck {
 //
 // With WithObserver, Run gives each Observer the Events of each Runner's start, stop and failure,
 // of each reload round and of the update guard's Boot and Confirm; see Observer and EventKind. A
-// panicking Observer never changes what Run returns, but Observe runs within the start timeout,
-// the reload deadline and the grace period of the phase that gives the event, so an Observe that
-// blocks consumes them and can make Run return ErrStartTimeout, ErrReloadTimeout or
-// ErrStopTimeout.
+// panicking Observer never changes what Run returns. An Observe that blocks delays Run, since no
+// phase deadline cancels it, and its time counts against the deadline of the phase that gives the
+// event, so a later check of that deadline can make Run return ErrStartTimeout, ErrReloadTimeout
+// or ErrStopTimeout.
 //
 // With WithWindowsService, when the process runs under the Windows service control manager, all
 // of the above runs as the service, with the Stop and Shutdown controls of the manager taking the
