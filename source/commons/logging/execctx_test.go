@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
@@ -174,5 +175,77 @@ func TestFreshRecordADownstreamWritesWithTheContextCarriesTheExecutionContext(t 
 	group, _ := line["execution_context"].(map[string]any)
 	if group["id"] != childID || line["tenant"] != "acme" {
 		t.Errorf("fresh record = %v, want the execution context of %s", line, childID)
+	}
+}
+
+// sameIdentityHandler forwards each record to nested, then writes there a distinct record with the
+// same context, the zero time, the record's level and PC 0.
+type sameIdentityHandler struct{ nested slog.Handler }
+
+func (h sameIdentityHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h sameIdentityHandler) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h sameIdentityHandler) WithGroup(string) slog.Handler            { return h }
+
+func (h sameIdentityHandler) Handle(ctx context.Context, rec slog.Record) error {
+	if err := h.nested.Handle(ctx, rec); err != nil {
+		return err
+	}
+	return h.nested.Handle(ctx, slog.NewRecord(time.Time{}, rec.Level, "second", 0))
+}
+
+func TestDistinctRecordsSharingTimeLevelAndPCEachCarryTheExecutionContextOnce(t *testing.T) {
+	ctx, _, childID := nodeContext(t)
+	var out bytes.Buffer
+	nested := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
+	outer := logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{
+		Downstream: []slog.Handler{sameIdentityHandler{nested: nested.Handler()}},
+	})
+	if err := outer.Handler().Handle(ctx, slog.NewRecord(time.Time{}, slog.LevelInfo, "first", 0)); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("written %d records, want 2:\n%s", len(lines), out.String())
+	}
+	for _, l := range lines {
+		if n := strings.Count(l, `"execution_context"`); n != 1 {
+			t.Errorf("record carries the execution context %d times, want 1:\n%s", n, l)
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(l), &rec); err != nil {
+			t.Fatalf("record is not JSON: %v\n%s", err, l)
+		}
+		group, _ := rec["execution_context"].(map[string]any)
+		if group["id"] != childID {
+			t.Errorf("record = %v, want the execution context of %s", rec, childID)
+		}
+	}
+}
+
+// adapterHandler forwards each record to next with its time truncated to the hour and its level
+// raised to warn.
+type adapterHandler struct{ next slog.Handler }
+
+func (h adapterHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h adapterHandler) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h adapterHandler) WithGroup(string) slog.Handler            { return h }
+
+func (h adapterHandler) Handle(ctx context.Context, rec slog.Record) error {
+	rec = rec.Clone()
+	rec.Time = rec.Time.Truncate(time.Hour)
+	rec.Level = slog.LevelWarn
+	return h.next.Handle(ctx, rec)
+}
+
+func TestRecordAnAdapterChangesBeforeANestedLoggerCarriesTheExecutionContextOnce(t *testing.T) {
+	ctx, _, _ := nodeContext(t)
+	var out bytes.Buffer
+	nested := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
+	logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{
+		Downstream: []slog.Handler{adapterHandler{next: nested.Handler()}},
+	}).InfoContext(ctx, "m")
+	if n := strings.Count(out.String(), `"execution_context"`); n != 1 {
+		t.Errorf("record carries the execution context %d times, want 1:\n%s", n, out.String())
 	}
 }

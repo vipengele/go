@@ -3,7 +3,6 @@ package logging
 import (
 	"context"
 	"log/slog"
-	"time"
 
 	"go.vipengele.org/commons/execctx"
 )
@@ -15,28 +14,10 @@ import (
 // group carries them inside that group, as it carries its own attributes.
 type execctxHandler struct{ next slog.Handler }
 
-// execctxAdded is the context key under which a handler records the identity of the record it
-// handed on with the execution context attributes added. An execctxHandler beneath another, such as
-// the one of a Logger installed as the [slog] default under [Default], or of a Logger handed in as
-// a downstream handler, adds nothing to that same record, so it carries the attributes once. Any
-// other record written with the context, such as a fresh one a downstream handler writes through
-// another Logger, has another identity and gets the attributes.
-type execctxAdded struct{}
-
-// recordID identifies a record as it passes through the handlers of a Logger. The message is left
-// out because the redacting handler rewrites it; a fresh record differs in its time and its PC.
-type recordID struct {
-	time  time.Time
-	level slog.Level
-	pc    uintptr
-}
-
-func idOf(rec slog.Record) recordID { return recordID{time: rec.Time, level: rec.Level, pc: rec.PC} }
-
-// is reports whether rec is the record id identifies.
-func (id recordID) is(rec slog.Record) bool {
-	return id.time.Equal(rec.Time) && id.level == rec.Level && id.pc == rec.PC
-}
+// groupKey is the key of the group [execctx.Attrs] returns first, defined as groupKey in
+// go.vipengele.org/commons/execctx, which refuses it as a property name. A record that carries a
+// top-level attribute with this key already has the execution context attributes.
+const groupKey = "execution_context"
 
 func newExecctxHandler(next slog.Handler) slog.Handler { return &execctxHandler{next: next} }
 
@@ -46,12 +27,15 @@ func (h *execctxHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 // Handle hands next rec with the execution context attributes of ctx added, and rec as it is when
-// ctx holds no node or a handler above has added them to this record.
+// ctx holds no node or rec already carries them. The check reads the record, not the context: an
+// execctxHandler beneath another, such as the one of a Logger installed as the [slog] default under
+// [Default], or of a Logger handed in as a downstream handler, receives the record the one above
+// enriched and adds nothing, whatever an adapter between them changed in its time or level, while
+// any record that does not carry them, such as a fresh one a downstream handler writes through
+// another Logger with the same context, gets them. Only the key is compared, so a group a
+// redaction rule rewrote into another kind of value still counts.
 func (h *execctxHandler) Handle(ctx context.Context, rec slog.Record) error {
-	if ctx == nil {
-		return h.next.Handle(ctx, rec)
-	}
-	if id, ok := ctx.Value(execctxAdded{}).(recordID); ok && id.is(rec) {
+	if ctx == nil || hasExecctx(rec) {
 		return h.next.Handle(ctx, rec)
 	}
 	attrs := execctx.Attrs(ctx)
@@ -60,7 +44,17 @@ func (h *execctxHandler) Handle(ctx context.Context, rec slog.Record) error {
 	}
 	rec = rec.Clone()
 	rec.AddAttrs(attrs...)
-	return h.next.Handle(context.WithValue(ctx, execctxAdded{}, idOf(rec)), rec)
+	return h.next.Handle(ctx, rec)
+}
+
+// hasExecctx reports whether rec carries a top-level attribute keyed [groupKey].
+func hasExecctx(rec slog.Record) bool {
+	found := false
+	rec.Attrs(func(a slog.Attr) bool {
+		found = a.Key == groupKey
+		return !found
+	})
+	return found
 }
 
 // WithAttrs returns a handler whose next carries attrs.
