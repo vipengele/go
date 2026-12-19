@@ -32,3 +32,5 @@ modules:
     language: go
   - path: source/jobs/core
     language: go
+  - path: source/llm/conversational
+    language: go

@@ -96,6 +96,10 @@ components:
     dir: source/telemetry/core
     runner: go-test
     args: ["-race", "./..."]
+  - name: llm-conversational
+    dir: source/llm/conversational
+    runner: go-test
+    args: ["-race", "./..."]
   - name: examples-greet
     dir: source/examples/greet
     runner: go-test
