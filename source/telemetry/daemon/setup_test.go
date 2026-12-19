@@ -269,3 +269,38 @@ func TestSupervisorExportsLifecycleSpansAndProcessMetricsAndFlushesLast(t *testi
 		t.Errorf("error handler received %v, want nothing", sunk)
 	}
 }
+
+// rollbackGuard is an UpdateGuard whose Boot rolls the update back.
+type rollbackGuard struct{}
+
+func (rollbackGuard) Boot(context.Context) (bool, error) { return true, nil }
+func (rollbackGuard) Confirm(context.Context) error      { return nil }
+
+func TestShutdownAfterARunThatEndsBeforeAnyRunnerStartsExportsTheUpdateSpan(t *testing.T) {
+	out := &lockedBuffer{}
+	res, err := Setup(t.Context(), stdoutSettings(), nil,
+		WithTelemetryOptions(telemetry.WithWriter(out)))
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+
+	sup, err := daemon.New(res.Runners(),
+		append(res.Options(), daemon.WithUpdateGuard(rollbackGuard{}))...)
+	if err != nil {
+		t.Fatalf("daemon.New: %v", err)
+	}
+	if err := sup.Run(t.Context()); !errors.Is(err, daemon.ErrRestartRequired) {
+		t.Fatalf("Run = %v, want ErrRestartRequired", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := res.Telemetry().Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+
+	got := decodeStdout(t, out.Bytes())
+	if !slices.ContainsFunc(got.spans, func(s stdoutSpan) bool { return s.Name == spanUpdate }) {
+		t.Errorf("no span %s among %d spans", spanUpdate, len(got.spans))
+	}
+}

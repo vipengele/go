@@ -74,8 +74,11 @@ func (r *Result) Options() []daemon.Option { return r.options }
 // exports no log record. Only records
 // logger writes from then on are exported: one written before Setup, and one a library given no
 // logger writes through logging.Default, are not. The Result's Runner starts the runtime and host
-// process metrics and shuts the Telemetry down when the daemon stops, and its Option installs the
-// observer.
+// process metrics and shuts the Telemetry down in the stop phase, and its Option installs the
+// observer. A Run that ends before it starts any Runner (instance lock not acquired, update guard
+// rollback or Boot error) has no stop phase, so the tool calls Result.Telemetry().Shutdown with a
+// bounded context after Run returns; Shutdown is idempotent, so that call is safe after the
+// Runner's own.
 func Setup(ctx context.Context, settings Settings, logger *logging.Logger, opts ...Option) (*Result, error) {
 	if err := settings.Validate(); err != nil {
 		return nil, err
