@@ -30,8 +30,9 @@ const (
 // ended at the time of its events:
 //
 //   - daemon.runner.start, from a Runner's starting to its started or failed, or to its stopping when
-//     the Supervisor's context ends during the start and no closing event follows;
-//   - daemon.runner.stop, from a Runner's stopping to its stopped or failed;
+//     the stop phase begins while it is still starting;
+//   - daemon.runner.stop, from a Runner's stopping to its stopped or failed, including the failure of
+//     a Start the stop phase reads late, whose error.type the stop span then carries;
 //   - daemon.runner.failure, a span of no duration for a failure with no start or stop under way,
 //     such as an exit before shutdown;
 //   - daemon.reload, from a reload's started to its applied, rejected or failed, or to the stop phase

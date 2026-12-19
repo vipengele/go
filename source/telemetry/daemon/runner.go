@@ -30,7 +30,9 @@ const shutdownMarginMax = 250 * time.Millisecond
 // Stop bounds the shutdown by a deadline earlier than the one of its context by a margin, a tenth
 // of the time remaining and at most shutdownMarginMax. The Supervisor reports a Runner still
 // stopping when its context ends as ErrStopTimeout, so a shutdown that ran up to that deadline, an
-// export blocked on a collector that is down, would fail the daemon's stop.
+// export blocked on a collector that is down, would fail the daemon's stop. The margin is read on the wall clock: under daemon.WithClock with
+// a clock other than the system one, whose grace deadline is not a wall-clock time, Stop may keep no
+// margin and a blocked export can still end in ErrStopTimeout.
 type runner struct {
 	t            *telemetry.Telemetry
 	errorHandler func(error)
@@ -67,7 +69,8 @@ func (r *runner) Err() error { return nil }
 
 // Stop flushes and shuts the Telemetry down within ctx, as telemetry.Telemetry.Shutdown does, ending
 // the shutdown a margin before ctx's deadline, and returns nil: the error of the shutdown, an export that failed or a flush the deadline cut short,
-// goes to the error handler, since a collector that is down must not fail the daemon's stop.
+// goes to the error handler, since a collector that is down must not fail the daemon's stop. The
+// error handler runs before Stop returns.
 func (r *runner) Stop(ctx context.Context) error {
 	r.stopOnce.Do(func() {
 		defer close(r.done)
@@ -81,7 +84,7 @@ func (r *runner) Stop(ctx context.Context) error {
 }
 
 // withShutdownMargin returns ctx with a deadline earlier than its own by a tenth of the time
-// remaining, at most shutdownMarginMax. A ctx with no deadline, or one already passed, is returned
+// remaining, at most shutdownMarginMax, read on the wall clock. A ctx with no deadline, or one already passed, is returned
 // as it is.
 func withShutdownMargin(ctx context.Context) (context.Context, context.CancelFunc) {
 	deadline, ok := ctx.Deadline()

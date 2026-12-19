@@ -104,7 +104,12 @@ func TestRunnerStopEndsBeforeTheGraceWhenTheFinalExportBlocks(t *testing.T) {
 	var sinkMu sync.Mutex
 	var sunk []error
 
-	res, err := Setup(t.Context(), stdoutSettings(), nil,
+	// Only traces are exported, so the one shutdown step that blocks gets the whole time left and
+	// only the margin keeps the shutdown inside the grace.
+	s := stdoutSettings()
+	s.Metrics = false
+	s.Logs = false
+	res, err := Setup(t.Context(), s, nil,
 		WithTelemetryOptions(telemetry.WithWriter(w)),
 		WithErrorHandler(func(err error) {
 			sinkMu.Lock()

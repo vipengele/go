@@ -22,8 +22,10 @@ type options struct {
 // when the Runner starts, and the error of the shutdown the Runner's Stop runs. Without it they are
 // discarded. handler is called from several goroutines and must be safe for concurrent use. It must
 // not write to the logger given to Setup, nor to any logger whose records reach the exporter: a
-// failing export would then produce a record that fails to export in turn. A nil handler keeps the
-// default.
+// failing export would then produce a record that fails to export in turn. The Runner's Stop calls
+// it with the shutdown's error before it returns, within the Supervisor's grace period, so a handler
+// that blocks longer than the margin Stop keeps (a tenth of the time left, at most 250ms) makes Run
+// return ErrStopTimeout; it returns promptly. A nil handler keeps the default.
 func WithErrorHandler(handler func(error)) Option {
 	return func(o *options) {
 		if handler != nil {
