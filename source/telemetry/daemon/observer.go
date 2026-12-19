@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -36,8 +37,9 @@ const (
 //   - daemon.update, a span of no duration for each Boot and Confirm of the update guard.
 //
 // A span carries the Runner's name as daemon.runner and the kind of the event that ended it as
-// daemon.event. A failure, rejection or update error ends it with the Error status and the error's
-// type as error.type, never its text: an error can carry a credential, and a span attribute bypasses
+// daemon.event. A failure, rejection or update error ends it with the Error status and, as error.type,
+// the name of the daemon sentinel or *daemon.PanicError the error wraps, else the type of its innermost
+// error, never its text: an error can carry a credential, and a span attribute bypasses
 // the redaction of the logger. The text stays in the log record the Supervisor writes for the event.
 // An event that ends a span none started is dropped. Each span is a child of the span the context of
 // its first event holds, if any.
@@ -115,15 +117,44 @@ func take(spans map[string]trace.Span, runner string) trace.Span {
 	return s
 }
 
-// end ends s at e.Time, recording e's kind and the type of its error. A nil s is ignored.
+// end ends s at e.Time, recording e's kind and the errType of its error. A nil s is ignored.
 func end(s trace.Span, e daemon.Event) {
 	if s == nil {
 		return
 	}
 	s.SetAttributes(attribute.String(attrEvent, string(e.Kind)))
 	if e.Err != nil {
-		s.SetAttributes(attribute.String(attrErrType, fmt.Sprintf("%T", e.Err)))
+		s.SetAttributes(attribute.String(attrErrType, errType(e.Err)))
 		s.SetStatus(codes.Error, "")
 	}
 	s.End(trace.WithTimestamp(e.Time))
+}
+
+// errType names err without its text: the daemon sentinel or *daemon.PanicError it wraps, else the type
+// of the innermost error of its single-Unwrap chain. ErrStopTimeout is checked first because the stop
+// error also wraps the Runner's own error.
+func errType(err error) string {
+	for _, s := range []struct {
+		err  error
+		name string
+	}{
+		{daemon.ErrStopTimeout, "daemon.ErrStopTimeout"},
+		{daemon.ErrStartTimeout, "daemon.ErrStartTimeout"},
+		{daemon.ErrReloadTimeout, "daemon.ErrReloadTimeout"},
+		{daemon.ErrRunnerExited, "daemon.ErrRunnerExited"},
+	} {
+		if errors.Is(err, s.err) {
+			return s.name
+		}
+	}
+	if errors.As(err, new(*daemon.PanicError)) {
+		return "*daemon.PanicError"
+	}
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return fmt.Sprintf("%T", err)
+		}
+		err = next
+	}
 }

@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -121,5 +122,27 @@ func TestObserverIsSafeForConcurrentUse(t *testing.T) {
 
 	if got := len(rec.Ended()); got != 2*runners {
 		t.Errorf("%d spans ended, want %d", got, 2*runners)
+	}
+}
+
+func TestErrType(t *testing.T) {
+	cause := errors.New("secret")
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"stop timeout", fmt.Errorf("daemon: runner %q: %w: %w", "r", daemon.ErrStopTimeout, cause), "daemon.ErrStopTimeout"},
+		{"start timeout", fmt.Errorf("wrap: %w", daemon.ErrStartTimeout), "daemon.ErrStartTimeout"},
+		{"panic", fmt.Errorf("wrap: %w", &daemon.PanicError{Value: "boom"}), "*daemon.PanicError"},
+		{"innermost", fmt.Errorf("wrap: %w", &url.Error{Op: "Get", URL: "http://x", Err: cause}), "*errors.errorString"},
+		{"url error", fmt.Errorf("wrap: %w", &url.Error{Op: "Get", URL: "http://x"}), "*url.Error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := errType(tt.err); got != tt.want {
+				t.Errorf("errType = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
