@@ -2,4 +2,4 @@ module go.vipengele.org/ai/conversational
 
 go 1.27.5
 
-require go.vipengele.org/jsonschema v0.1.1
+require go.vipengele.org/jsonschema v0.2.0
