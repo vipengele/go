@@ -359,6 +359,43 @@ func TestStreamNonInputDeltaOnAToolBlockIsOther(t *testing.T) {
 	}
 }
 
+func TestStreamToolStartWithInputIsOther(t *testing.T) {
+	st := streamState{limit: maxHeldBytes}
+	handleAll(t, &st, decodeEvent(evMessageStart))
+	_, err := st.handle(decodeEvent(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"n","input":{"city":"secret"}}}`))
+	ce := wantKind(t, err, conversational.Other)
+	if msg := ce.Err.Error(); !strings.Contains(msg, "tool_use block 0 starts with input") || strings.Contains(msg, "secret") || strings.Contains(msg, "city") {
+		t.Errorf("cause %q", msg)
+	}
+	if len(st.tools) != 0 {
+		t.Errorf("the block is held: %+v", st.tools)
+	}
+	for _, input := range []string{"", `,"input":null`, `,"input":{}`} {
+		st := streamState{limit: maxHeldBytes}
+		handleAll(t, &st, decodeEvent(evMessageStart),
+			decodeEvent(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"n"`+input+`}}`))
+	}
+}
+
+func TestStreamDeltaOfTheWrongTypeIsOther(t *testing.T) {
+	const thinkingStart = `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`
+	for name, tc := range map[string]struct{ start, delta string }{
+		"input_json_delta on text":  {evBlockStart, `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"secret"}}`},
+		"text_delta on thinking":    {thinkingStart, evBlockDelta},
+		"thinking_delta on text":    {evBlockStart, `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"secret"}}`},
+		"signature_delta on text":   {evBlockStart, `{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"secret"}}`},
+		"input_json_delta on think": {thinkingStart, `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"secret"}}`},
+	} {
+		st := streamState{limit: maxHeldBytes}
+		handleAll(t, &st, decodeEvent(evMessageStart), decodeEvent(tc.start))
+		evs, err := st.handle(decodeEvent(tc.delta))
+		ce := wantKind(t, err, conversational.Other)
+		if msg := ce.Err.Error(); !strings.Contains(msg, "delta of the wrong type for block 0") || strings.Contains(msg, "secret") || len(evs) != 0 {
+			t.Errorf("%s: cause %q events %#v", name, msg, evs)
+		}
+	}
+}
+
 func TestStreamMalformedToolInputAfterTheStopReasonIsOther(t *testing.T) {
 	st := streamState{limit: maxHeldBytes}
 	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolDeltaEvent(0, `{"city":"secr`),

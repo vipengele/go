@@ -269,6 +269,37 @@ func TestEventCappedBodyDelimiters(t *testing.T) {
 	}
 }
 
+func TestEventCappedBodyAllowsAnEventOfExactlyTheLimit(t *testing.T) {
+	event := strings.Repeat("data: xxxxxxxx\n", 4) // 60 bytes
+	for _, tc := range []struct {
+		name, delim string
+		limit       int
+		fits        bool
+	}{
+		{"LF at the limit", "\n", len(event), true},
+		{"CRLF at the limit", "\r\n", len(event), true},
+		{"CRLF CRLF at the limit", "\r\n\r\n", len(event), true},
+		{"LF one byte past", "\n", len(event) - 1, false},
+		{"CRLF one byte past", "\r\n", len(event) - 1, false},
+		{"CR then data at the limit", "\rx\n", len(event), false},
+	} {
+		body := strings.Repeat(event+tc.delim, 3)
+		for _, split := range []bool{false, true} {
+			var r io.Reader = capped(body, tc.limit, nil)
+			if split {
+				r = iotest.OneByteReader(r)
+			}
+			_, err := io.ReadAll(r)
+			if tc.fits && err != nil {
+				t.Errorf("%s (split %v): err = %v, want none", tc.name, split, err)
+			}
+			if !tc.fits && !errors.Is(err, errEventTooLarge{}) {
+				t.Errorf("%s (split %v): err = %v, want errEventTooLarge", tc.name, split, err)
+			}
+		}
+	}
+}
+
 func TestEventCappedBodyClosesTheBody(t *testing.T) {
 	var closed bool
 	if err := capped("", 1, &closed).Close(); err != nil {

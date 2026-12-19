@@ -80,7 +80,14 @@ func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request)
 // first block whose input is malformed is recorded in malformed and decided at message_stop by the last stop
 // reason a message_delta carried: a reply cut off by the output limit drops the block and still ends with
 // StopMaxTokens, and any other stop reason fails the stream as Other. A delta other than input_json_delta on
-// a held block fails the stream as Other, since the Accumulator takes only tool input for a tool use.
+// a held block fails the stream as Other, since the Accumulator takes only tool input for a tool use. A
+// tool_use start whose input is anything but absent, null or an empty object fails it as Other too: the
+// input arrives only in deltas, and a populated start would be dropped.
+//
+// The kind of every open block that is not held is recorded in kinds, "text" or "thinking" (redacted_thinking
+// included). A recognised delta whose type does not match its block's kind fails the stream as Other:
+// text_delta belongs to text, thinking_delta and signature_delta to thinking, and input_json_delta to no block
+// that is not held.
 //
 // MessageStop is emitted only for a complete sequence: message_start seen and every started block stopped.
 // A second message_start, a message_delta or block event before message_start, a start for an index already
@@ -99,6 +106,7 @@ type streamState struct {
 	stop         conversational.StopReason
 	done         bool
 	tools        map[int]*toolBlock
+	kinds        map[int]string
 	malformed    int
 	hasMalformed bool
 	emittedTool  bool
@@ -133,8 +141,12 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 		b := ev.ContentBlock
 		switch b.Type {
 		case "text":
+			s.setKind(idx, "text")
 			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.Text{}}}, nil
 		case "tool_use":
+			if in, ok := b.Input.(map[string]any); b.Input != nil && (!ok || len(in) > 0) {
+				return nil, &conversational.Error{Kind: conversational.Other, Err: protocolError("tool_use block " + strconv.Itoa(idx) + " starts with input")}
+			}
 			n := blockOverhead + len(b.ID) + len(b.Name)
 			s.held += n
 			if s.held > s.limit {
@@ -146,8 +158,10 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 			s.tools[idx] = &toolBlock{start: conversational.BlockStart{Index: idx, Content: conversational.ToolUse{ID: b.ID, Name: b.Name}}, held: n}
 			return nil, nil
 		case "thinking":
+			s.setKind(idx, "thinking")
 			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.Reasoning{}}}, nil
 		case "redacted_thinking":
+			s.setKind(idx, "thinking")
 			return []conversational.Event{
 				conversational.BlockStart{Index: idx, Content: conversational.Reasoning{}},
 				conversational.BlockDelta{Index: idx, Delta: conversational.OpaqueDelta{Data: []byte(redactedPrefix + b.Data)}},
@@ -162,17 +176,21 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 		}
 		var delta conversational.Delta
 		var size int
+		var kind string
 		switch d.Type {
 		case "text_delta":
-			delta, size = conversational.TextDelta{Text: d.Text}, len(d.Text)
+			delta, size, kind = conversational.TextDelta{Text: d.Text}, len(d.Text), "text"
 		case "input_json_delta":
 			delta, size = conversational.ToolInputDelta{PartialJSON: d.PartialJSON}, len(d.PartialJSON)
 		case "thinking_delta":
-			delta, size = conversational.ReasoningDelta{Text: d.Thinking}, len(d.Thinking)
+			delta, size, kind = conversational.ReasoningDelta{Text: d.Thinking}, len(d.Thinking), "thinking"
 		case "signature_delta":
-			delta, size = conversational.OpaqueDelta{Data: []byte(d.Signature)}, len(d.Signature)
+			delta, size, kind = conversational.OpaqueDelta{Data: []byte(d.Signature)}, len(d.Signature), "thinking"
 		default:
 			return nil, nil
+		}
+		if !held && kind != s.kinds[idx] {
+			return nil, &conversational.Error{Kind: conversational.Other, Err: protocolError("delta of the wrong type for block " + strconv.Itoa(idx))}
 		}
 		out := conversational.BlockDelta{Index: idx, Delta: delta}
 		if held {
@@ -236,6 +254,14 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 		return []conversational.Event{conversational.MessageStop{Stop: s.stop, Usage: s.usage}}, nil
 	}
 	return nil, nil
+}
+
+// setKind records the kind of the open block idx that is not held.
+func (s *streamState) setKind(idx int, kind string) {
+	if s.kinds == nil {
+		s.kinds = map[int]string{}
+	}
+	s.kinds[idx] = kind
 }
 
 // track records the message and block lifecycle and refuses an event out of order. It names indexes only.

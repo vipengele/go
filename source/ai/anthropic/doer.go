@@ -82,7 +82,10 @@ func (b *eventCappedBody) Read(p []byte) (int, error) {
 		default:
 			b.tail = 0
 		}
-		if b.n++; b.n > b.limit {
+		// A "\r" right after a line's "\n" may open a CRLF blank line, whose "\n" resets the count, so it
+		// alone may pass the limit by one: an event of exactly limit bytes then reads the same with either
+		// framing. Any byte other than that "\n" leaves the count over the limit and fails.
+		if b.n++; b.n > b.limit && (b.tail != 2 || b.n != b.limit+1) {
 			b.err = errEventTooLarge{}
 			return 0, b.err
 		}
