@@ -954,7 +954,7 @@ func TestRedactorIntegerValuesHoldingACardNumber(t *testing.T) {
 		Redaction:  NewRedaction().Payment(),
 		Downstream: []slog.Handler{captureHandler{&got}},
 	})
-	l.Info("m", "card", int64(4111111111111111), "ucard", uint64(4111111111111111), "n", int64(42), "u", uint64(7),
+	l.InfoContext(t.Context(), "m", "card", int64(4111111111111111), "ucard", uint64(4111111111111111), "n", int64(42), "u", uint64(7),
 		"fcard", float64(4111111111111111), "f", 42.5)
 	want := map[string]slog.Kind{
 		"card": slog.KindString, "ucard": slog.KindString, "n": slog.KindInt64, "u": slog.KindUint64,

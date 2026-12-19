@@ -15,6 +15,21 @@
 // already redacted changes nothing, so a Logger may sit over a handler that redacts already, as
 // [Default] does over a [slog] default that redacts.
 //
+// # Execution context
+//
+// Every record is written with a context: a Logger has [Logger.Log], [Logger.LogAttrs] and the
+// methods [Logger.DebugContext], [Logger.InfoContext], [Logger.WarnContext] and
+// [Logger.ErrorContext], and no method that writes without one. A record written under a context
+// that holds an execution context node of go.vipengele.org/commons/execctx carries the attributes
+// execctx.Attrs returns for it: the group "execution_context" with the node's "id", "chain" and
+// "entry_point", and each property set on the node or an ancestor. They are added before
+// redaction, so a property whose name is a key of the [Redaction] is redacted as any attribute
+// is, and they reach the Logger's handler and every downstream handler. A record written under a
+// group carries them inside that group, and a record written under a context with no node carries
+// none. A [slog.Logger] built over [Logger.Handler] adds them too, and a Logger whose records pass
+// through the handler of another Logger, as a downstream handler or as the [slog] default under
+// [Default], carries them once.
+//
 // # Field names
 //
 // Attribute keys are lower-case, short and stable across calls, so a log query written against one

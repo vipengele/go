@@ -73,9 +73,9 @@ func TestNewWritesAtLevelInFormat(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 			l := newLogger(t, logging.Options{Level: tt.level, Format: tt.format, Writer: &out})
-			l.Debug("hidden")
-			l.Info("shown", "k", "v")
-			l.Error("failed")
+			l.DebugContext(t.Context(), "hidden")
+			l.InfoContext(t.Context(), "shown", "k", "v")
+			l.ErrorContext(t.Context(), "failed")
 			for _, want := range tt.want {
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("output lacks %q:\n%s", want, out.String())
@@ -99,7 +99,7 @@ func TestNewRefusesAnUnknownFormat(t *testing.T) {
 func TestNewWithTheZeroRedactionRedactsNothing(t *testing.T) {
 	var out bytes.Buffer
 	l := newLogger(t, logging.Options{Writer: &out})
-	l.Info("ssn 123-45-6789", "Authorization", "Bearer abc123")
+	l.InfoContext(t.Context(), "ssn 123-45-6789", "Authorization", "Bearer abc123")
 	if _, err := fmt.Fprintln(l.Writer(), "raw Cookie: session=abc"); err != nil {
 		t.Fatal(err)
 	}
@@ -113,8 +113,8 @@ func TestNewWithTheZeroRedactionRedactsNothing(t *testing.T) {
 func TestNewRedactsRecordsAndWriter(t *testing.T) {
 	var out bytes.Buffer
 	l := newLogger(t, logging.Options{Writer: &out, Redaction: logging.NewRedaction().HTTP().Prefixes("ghp_")})
-	l.Info("token ghp_abc123", "Authorization", "Bearer abc123")
-	l.With("Cookie", "session=abc").WithGroup("g").Warn("m", "t", "ghp_abc123")
+	l.InfoContext(t.Context(), "token ghp_abc123", "Authorization", "Bearer abc123")
+	l.With("Cookie", "session=abc").WithGroup("g").WarnContext(t.Context(), "m", "t", "ghp_abc123")
 	l.LogAttrs(context.Background(), slog.LevelError, "m", slog.String("authorization", "abc123"))
 	if _, err := fmt.Fprintln(l.Writer(), "raw Cookie: session=abc"); err != nil {
 		t.Fatal(err)
@@ -129,19 +129,17 @@ func TestEveryLevelMethodWrites(t *testing.T) {
 	var out bytes.Buffer
 	l := newLogger(t, logging.Options{Level: slog.LevelDebug, Writer: &out})
 	ctx := context.Background()
-	l.Debug("m1")
-	l.DebugContext(ctx, "m2")
-	l.Info("m3")
-	l.InfoContext(ctx, "m4")
-	l.Warn("m5")
-	l.WarnContext(ctx, "m6")
-	l.Error("m7")
-	l.ErrorContext(ctx, "m8")
-	l.Log(ctx, slog.LevelInfo, "m9")
-	l.LogAttrs(ctx, slog.LevelInfo, "m10")
+	l.DebugContext(ctx, "m1")
+	l.InfoContext(ctx, "m2")
+	l.WarnContext(ctx, "m3")
+	l.ErrorContext(ctx, "m4")
+	l.Log(ctx, slog.LevelInfo, "m5")
+	l.LogAttrs(ctx, slog.LevelInfo, "m6")
 	//nolint:staticcheck // A nil context is accepted as slog accepts it.
-	l.Log(nil, slog.LevelInfo, "m11")
-	for i := 1; i <= 11; i++ {
+	l.Log(nil, slog.LevelInfo, "m7")
+	//nolint:staticcheck // A nil context is accepted as slog accepts it.
+	l.InfoContext(nil, "m8")
+	for i := 1; i <= 8; i++ {
 		if want := fmt.Sprintf("msg=m%d\n", i); !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
@@ -152,7 +150,7 @@ func TestRecordSourceIsTheCaller(t *testing.T) {
 	rec := logtest.New()
 	l := logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Downstream: []slog.Handler{&sourceHandler{rec: rec}}})
 	_, _, line, _ := runtime.Caller(0)
-	l.Info("here")
+	l.InfoContext(t.Context(), "here")
 	l.LogAttrs(context.Background(), slog.LevelInfo, "there")
 	got := rec.Records()
 	if len(got) != 2 {
@@ -184,7 +182,7 @@ func TestWrapRedactsBeforeTheHandler(t *testing.T) {
 	if l.Writer() != nil {
 		t.Error("Writer() of a wrapped handler is not nil")
 	}
-	l.With("Authorization", "Bearer abc123").Info("m", "k", "Bearer abc123")
+	l.With("Authorization", "Bearer abc123").InfoContext(t.Context(), "m", "k", "Bearer abc123")
 	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"Authorization": "[REDACTED:credential]", "k": "Bearer [REDACTED:credential]"})
 }
 
@@ -194,7 +192,7 @@ func (e *typedError) Error() string { return fmt.Sprintf("typed failure %d", e.c
 
 func TestWrapWithNoRuleKeepsTheTypeOfAnError(t *testing.T) {
 	rec := logtest.New()
-	logging.Wrap(rec, logging.HandlerOptions{}).Info("m", slog.Any("err", &typedError{code: 7}))
+	logging.Wrap(rec, logging.HandlerOptions{}).InfoContext(t.Context(), "m", slog.Any("err", &typedError{code: 7}))
 	got := rec.Records()[0].Attrs["err"]
 	err, ok := got.(error)
 	var te *typedError
@@ -205,7 +203,7 @@ func TestWrapWithNoRuleKeepsTheTypeOfAnError(t *testing.T) {
 
 func TestWrapWithARuleDeliversAnErrorAsText(t *testing.T) {
 	rec := logtest.New()
-	logging.Wrap(rec, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()}).Info("m", slog.Any("err", &typedError{code: 7}))
+	logging.Wrap(rec, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()}).InfoContext(t.Context(), "m", slog.Any("err", &typedError{code: 7}))
 	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"err": "typed failure 7"})
 }
 
@@ -223,7 +221,7 @@ func TestDownstreamReceivesRedactedRecords(t *testing.T) {
 
 	added := logtest.New()
 	l.AddDownstream(added)
-	child.Info("served", "Authorization", "Bearer abc123", "status", 200)
+	child.InfoContext(t.Context(), "served", "Authorization", "Bearer abc123", "status", 200)
 
 	want := map[string]any{"Cookie": "[REDACTED:credential]", "http.Authorization": "[REDACTED:credential]", "http.status": int64(200)}
 	given.RequireRecord(t, slog.LevelInfo, "served", want)
@@ -244,7 +242,7 @@ func TestDownstreamDecidesItsOwnLevel(t *testing.T) {
 	if !l.Enabled(context.Background(), slog.LevelDebug) {
 		t.Error("Enabled(debug) is false with a downstream handler enabled for it")
 	}
-	l.Debug("detail")
+	l.DebugContext(t.Context(), "detail")
 	rec.RequireRecord(t, slog.LevelDebug, "detail", nil)
 	if out.Len() != 0 {
 		t.Errorf("destination below its level got:\n%s", out.String())
@@ -263,12 +261,12 @@ func TestAddDownstreamWhileLogging(t *testing.T) {
 		wg.Go(func() { l.AddDownstream(recs[i]) })
 		wg.Go(func() {
 			for range 20 {
-				child.Info("m", "Authorization", "abc123")
+				child.InfoContext(t.Context(), "m", "Authorization", "abc123")
 			}
 		})
 	}
 	wg.Wait()
-	child.Info("last", "Authorization", "abc123")
+	child.InfoContext(t.Context(), "last", "Authorization", "abc123")
 	for _, rec := range recs {
 		rec.RequireRecord(t, slog.LevelInfo, "last", map[string]any{"k": "v", "Authorization": "[REDACTED:credential]"})
 		for _, r := range rec.Records() {
@@ -313,7 +311,7 @@ func TestRedactingTwiceEqualsOnce(t *testing.T) {
 		Raw:    [6]byte{'C', 'o', 'o', 'k', 'i', 'e'},
 	}
 	write := func(l *logging.Logger) {
-		l.With("X-Api-Key", "abc123").WithGroup("g").Info("token ghp_abc123",
+		l.With("X-Api-Key", "abc123").WithGroup("g").InfoContext(t.Context(), "token ghp_abc123",
 			"v", value, "s", `{"Cookie":"session=abc","n":1}`, "b", []byte("Basic abc123"), "e", fmt.Errorf("ghp_abc123"))
 	}
 	for _, format := range []logging.Format{logging.FormatText, logging.FormatJSON} {
@@ -348,12 +346,12 @@ func TestDefaultWritesThroughTheCurrentSlogDefaultRedactingNothing(t *testing.T)
 
 	first := logtest.New()
 	slog.SetDefault(slog.New(first))
-	l.Info("one", "k", "Bearer abc123")
+	l.InfoContext(t.Context(), "one", "k", "Bearer abc123")
 	first.RequireRecord(t, slog.LevelInfo, "one", map[string]any{"Cookie": "session=abc", "g.k": "Bearer abc123"})
 
 	second := logtest.New()
 	slog.SetDefault(slog.New(second))
-	l.Info("two")
+	l.InfoContext(t.Context(), "two")
 	second.RequireRecord(t, slog.LevelInfo, "two", map[string]any{"Cookie": "session=abc"})
 	if len(first.Records()) != 1 {
 		t.Errorf("the replaced default got %d records, want 1", len(first.Records()))
@@ -366,7 +364,7 @@ func TestDefaultOverARedactingDefault(t *testing.T) {
 	installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: logging.NewRedaction().HTTP()})
 	slog.SetDefault(slog.New(installed.Handler()))
 
-	logging.Default().Info("m", "v", errValue{Header: map[string][]string{"Cookie": {"session=abc"}}}, "Authorization", "abc123")
+	logging.Default().InfoContext(t.Context(), "m", "v", errValue{Header: map[string][]string{"Cookie": {"session=abc"}}}, "Authorization", "abc123")
 	assertNoSecret(t, out.String())
 	if !json.Valid(bytes.TrimSpace(out.Bytes())) {
 		t.Errorf("output is not one JSON line:\n%s", out.String())
@@ -408,8 +406,8 @@ func TestDefaultWritesASliceAndAStructAsJSONOverAJSONDefault(t *testing.T) {
 			var out bytes.Buffer
 			slog.SetDefault(slog.New(tt.install(t, &out)))
 
-			l.WithGroup("g").Info("m", "in", structured{Name: "g", Count: 1})
-			l.Info("m", "list", []string{"a", "b", "c"}, "obj", structured{Name: "n", Count: 2},
+			l.WithGroup("g").InfoContext(t.Context(), "m", "in", structured{Name: "g", Count: 1})
+			l.InfoContext(t.Context(), "m", "list", []string{"a", "b", "c"}, "obj", structured{Name: "n", Count: 2},
 				"secretSlice", []string{"Bearer abc123"})
 			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 			if len(lines) != 2 {
@@ -444,7 +442,7 @@ func TestDefaultWritesASliceInTextFormOverATextDefault(t *testing.T) {
 	var out bytes.Buffer
 	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
 
-	logging.Default().With("with", []string{"x", "y"}).Info("m", "list", []string{"a", "b", "c"})
+	logging.Default().With("with", []string{"x", "y"}).InfoContext(t.Context(), "m", "list", []string{"a", "b", "c"})
 	if s := out.String(); !strings.Contains(s, `with="[x y]"`) || !strings.Contains(s, `list="[a b c]"`) {
 		t.Errorf("output:\n%s", s)
 	}
@@ -458,8 +456,8 @@ func TestDefaultFollowsTheSlogDefaultLevel(t *testing.T) {
 	if l.Enabled(context.Background(), slog.LevelInfo) {
 		t.Error("Enabled(info) over a default at warn")
 	}
-	l.Info("hidden")
-	l.Warn("shown")
+	l.InfoContext(t.Context(), "hidden")
+	l.WarnContext(t.Context(), "shown")
 	if strings.Contains(out.String(), "hidden") || !strings.Contains(out.String(), "shown") {
 		t.Errorf("output:\n%s", out.String())
 	}
@@ -474,14 +472,14 @@ func TestDiscardWritesNothingButFeedsDownstreamRedactingNothing(t *testing.T) {
 	if l.Enabled(context.Background(), slog.LevelError) {
 		t.Error("Discard() is enabled with no downstream handler")
 	}
-	l.Error("dropped")
+	l.ErrorContext(t.Context(), "dropped")
 	if l.Writer() != nil {
 		t.Error("Discard().Writer() is not nil")
 	}
 
 	rec := logtest.New()
 	l.AddDownstream(rec)
-	l.Info("m", "Authorization", "abc123")
+	l.InfoContext(t.Context(), "m", "Authorization", "abc123")
 	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"Authorization": "abc123"})
 	if out.Len() != 0 {
 		t.Errorf("Discard wrote to the slog default:\n%s", out.String())

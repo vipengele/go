@@ -126,7 +126,8 @@ func Discard() *Logger {
 
 // build returns a Logger whose redacting handler redacts with r and writes through next in
 // format, or through the [slog] default in its own format when next is nil, and through every
-// handler of downstream.
+// handler of downstream. Above the redacting handler sits the handler that adds the execution
+// context attributes of each record's context, so they are redacted with the record.
 func build(next slog.Handler, r *redactor, format Format, downstream []slog.Handler) *Logger {
 	down := &downstreams{}
 	for _, h := range downstream {
@@ -136,10 +137,11 @@ func build(next slog.Handler, r *redactor, format Format, downstream []slog.Hand
 	if next == nil {
 		h = newFollowingHandler(newFanout(nil, down), r)
 	}
-	return &Logger{logger: slog.New(h), down: down}
+	return &Logger{logger: slog.New(newExecctxHandler(h)), down: down}
 }
 
-// Handler returns the redacting handler of l. A [slog.Logger] built over it redacts as l does.
+// Handler returns the handler of l, which adds the execution context attributes of each record's
+// context and redacts. A [slog.Logger] built over it does both as l does.
 func (l *Logger) Handler() slog.Handler { return l.logger.Handler() }
 
 // Writer returns the redacting writer beneath the handler of a Logger built by [New], for raw and
@@ -180,19 +182,9 @@ func (l *Logger) LogAttrs(ctx context.Context, level slog.Level, msg string, att
 	l.logAttrs(ctx, level, msg, attrs...)
 }
 
-// Debug writes a record at [slog.LevelDebug].
-func (l *Logger) Debug(msg string, args ...any) {
-	l.log(context.Background(), slog.LevelDebug, msg, args...)
-}
-
 // DebugContext writes a record at [slog.LevelDebug] with ctx.
 func (l *Logger) DebugContext(ctx context.Context, msg string, args ...any) {
 	l.log(ctx, slog.LevelDebug, msg, args...)
-}
-
-// Info writes a record at [slog.LevelInfo].
-func (l *Logger) Info(msg string, args ...any) {
-	l.log(context.Background(), slog.LevelInfo, msg, args...)
 }
 
 // InfoContext writes a record at [slog.LevelInfo] with ctx.
@@ -200,19 +192,9 @@ func (l *Logger) InfoContext(ctx context.Context, msg string, args ...any) {
 	l.log(ctx, slog.LevelInfo, msg, args...)
 }
 
-// Warn writes a record at [slog.LevelWarn].
-func (l *Logger) Warn(msg string, args ...any) {
-	l.log(context.Background(), slog.LevelWarn, msg, args...)
-}
-
 // WarnContext writes a record at [slog.LevelWarn] with ctx.
 func (l *Logger) WarnContext(ctx context.Context, msg string, args ...any) {
 	l.log(ctx, slog.LevelWarn, msg, args...)
-}
-
-// Error writes a record at [slog.LevelError].
-func (l *Logger) Error(msg string, args ...any) {
-	l.log(context.Background(), slog.LevelError, msg, args...)
 }
 
 // ErrorContext writes a record at [slog.LevelError] with ctx.
