@@ -941,6 +941,11 @@ func (l *launched) finish(ctx context.Context, log *logging.Logger, stopOK bool)
 	if l.state != running || l.exited {
 		return l.closeStop(ctx, stopOK)
 	}
+	// An Observe of the late EventRunnerStarted may have outlasted the grace period; with ctx done
+	// and the Runner finished, the select below would pick either arm.
+	if ctx.Err() != nil {
+		return l.pending(ctx, log, stopOK)
+	}
 	select {
 	case <-l.done:
 		o := guard(l.name, l.runner.Err)

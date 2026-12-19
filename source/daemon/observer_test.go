@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -435,4 +436,44 @@ func TestObserverOutlastingTheStartTimeoutEndsTheRunWithErrStartTimeout(t *testi
 		t.Errorf("Run = %v, want it to wrap %v", err, ErrStartTimeout)
 	}
 	checkReadyCalls(t, &ready, 0)
+}
+
+// observerFunc is an Observer that calls a function on every event.
+type observerFunc func(Event)
+
+func (f observerFunc) Observe(_ context.Context, e Event) { f(e) }
+
+func TestObserverOutlastingTheGraceOnALateStartedEndsTheRunWithErrStopTimeout(t *testing.T) {
+	baseline := runtime.NumGoroutine()
+	r := newHeldStart("late")
+	stopCtx, cancelStop := context.WithCancel(context.Background())
+	defer cancelStop()
+	// The Observe of the late EventRunnerStarted ends the grace period and the Runner together, so
+	// both arms of the wait that follows are ready.
+	obs := observerFunc(func(e Event) {
+		if e.Kind == EventRunnerStarted {
+			cancelStop()
+			r.exit(nil)
+		}
+	})
+	s, err := New([]Runner{r}, WithObserver(obs), WithLogger(logging.Discard()))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	s.newStopContext = func(context.Context) (context.Context, context.CancelFunc) { return stopCtx, cancelStop }
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	result := make(chan error, 1)
+	go func() { result <- s.Run(runCtx) }()
+
+	<-r.entered
+	cancelRun()
+	<-r.stopped
+	r.start <- func() error { return nil }
+	err = <-result
+
+	if !errors.Is(err, ErrStopTimeout) {
+		t.Errorf("Run = %v, want it to wrap %v", err, ErrStopTimeout)
+	}
+	settle(t, baseline)
 }

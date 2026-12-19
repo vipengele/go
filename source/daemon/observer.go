@@ -92,10 +92,13 @@ type Event struct {
 // Observe that blocks delays Run for as long as it blocks, and one that never returns keeps Run
 // from returning. The time it takes counts against the start timeout, reload deadline or grace
 // period of the phase that gives the event, so a later check of that deadline can make Run return
-// ErrStartTimeout, ErrReloadTimeout or ErrStopTimeout; an Observe of the last event of a phase
-// delays Run with no such error. Calls may come from more than one goroutine, so an Observer must
-// be safe for concurrent use. A panic in Observe is recovered and logged; it is never a Runner's
-// failure, no PanicPolicy applies to it and it never changes what Run returns.
+// ErrStartTimeout, ErrReloadTimeout or ErrStopTimeout. That includes the Observe of the last
+// EventRunnerStarted of the start phase, which can make Run return ErrStartTimeout and skip
+// readiness, and of a late EventRunnerStarted in the stop phase, which can make it return
+// ErrStopTimeout; only an Observe of the event that ends a reload round or of the stop phase's last
+// event delays Run with no such error. Calls may come from more than one goroutine, so an
+// Observer must be safe for concurrent use. A panic in Observe is recovered and logged; it is never
+// a Runner's failure, no PanicPolicy applies to it and it never changes what Run returns.
 type Observer interface {
 	Observe(ctx context.Context, e Event)
 }
