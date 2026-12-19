@@ -205,11 +205,12 @@ func TestLastIndex(t *testing.T) {
 
 func TestBreakpointSkipsEmptyText(t *testing.T) {
 	req := conversational.Request{
-		System: conversational.Prompt{{Text: "stable", Cache: true}, {Text: "", Cache: true}},
+		System: conversational.Prompt{{Text: "stable", Cache: true}, {Text: "", Cache: true}, {Text: " \n", Cache: true}},
 		Messages: []conversational.Message{
 			{Role: conversational.RoleAssistant, Content: []conversational.Content{
 				conversational.Text{Text: "kept", Cache: true},
 				conversational.Text{Text: "", Cache: true},
+				conversational.Text{Text: "\n\n", Cache: true},
 			}},
 		},
 	}

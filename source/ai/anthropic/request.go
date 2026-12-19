@@ -17,8 +17,8 @@ import (
 // placeBreakpoints. Input it cannot map is a conversational.Error of kind InvalidRequest whose cause names
 // the position at fault and never the content.
 //
-// A Text with no text is dropped from the system prompt, the messages and the tool results: the provider
-// rejects an empty text block, and a streamed block that received no delta folds into one. Positions in
+// A Text with no text, or only whitespace, is dropped from the system prompt, the messages and the tool results: the provider
+// rejects an empty or whitespace-only text block, and a streamed block that received no delta folds into one. Positions in
 // breakpoints and in error causes are those of the request, dropped blocks included. A message left with no
 // content is refused.
 func (s settings) params(req conversational.Request) (sdk.MessageNewParams, error) {
@@ -36,7 +36,7 @@ func (s settings) params(req conversational.Request) (sdk.MessageNewParams, erro
 	cc := s.cacheControl()
 
 	for i, t := range req.System {
-		if t.Text == "" {
+		if blank(t.Text) {
 			continue
 		}
 		p.System = append(p.System, sdk.TextBlockParam{Text: t.Text, CacheControl: at(i, bp.system, cc)})
@@ -61,7 +61,7 @@ func (s settings) params(req conversational.Request) (sdk.MessageNewParams, erro
 		}
 		blocks := make([]sdk.ContentBlockParamUnion, 0, len(m.Content))
 		for j, c := range m.Content {
-			if t, ok := c.(conversational.Text); ok && t.Text == "" {
+			if t, ok := c.(conversational.Text); ok && blank(t.Text) {
 				continue
 			}
 			want := -1
@@ -81,6 +81,9 @@ func (s settings) params(req conversational.Request) (sdk.MessageNewParams, erro
 	}
 	return p, nil
 }
+
+// blank reports whether s is empty or only whitespace, which the provider rejects as a text block.
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
 
 // toolParam maps a tool's spec. The input schema goes to the provider as the document ToolSpec.Schema
 // returns, unchanged: the tools open the prefix the provider caches, so their bytes are the same on every
@@ -131,7 +134,7 @@ func contentBlock(c conversational.Content, cc sdk.CacheControlEphemeralParam) (
 		for k, n := range v.Content {
 			switch n := n.(type) {
 			case conversational.Text:
-				if n.Text == "" {
+				if blank(n.Text) {
 					continue
 				}
 				res.Content = append(res.Content, sdk.ToolResultBlockParamContentUnion{OfText: &sdk.TextBlockParam{Text: n.Text}})

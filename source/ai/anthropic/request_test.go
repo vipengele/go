@@ -294,16 +294,17 @@ func TestParamsInvalid(t *testing.T) {
 
 func TestParamsDropsEmptyText(t *testing.T) {
 	req := conversational.Request{
-		System: conversational.Prompt{{Text: ""}, {Text: "sys"}},
+		System: conversational.Prompt{{Text: ""}, {Text: " \t"}, {Text: "sys"}},
 		Messages: []conversational.Message{
 			userText("hi"),
 			{Role: conversational.RoleAssistant, Content: []conversational.Content{
 				conversational.Text{},
+				conversational.Text{Text: "\n\n"},
 				conversational.ToolUse{ID: "a", Name: "weather", Input: json.RawMessage(`{}`)},
 			}},
 			{Role: conversational.RoleUser, Content: []conversational.Content{
 				conversational.ToolResult{ToolUseID: "a", Content: []conversational.Content{
-					conversational.Text{}, conversational.Text{Text: "ok"},
+					conversational.Text{}, conversational.Text{Text: "\n"}, conversational.Text{Text: "ok"},
 				}},
 			}},
 		},

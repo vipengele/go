@@ -13,7 +13,7 @@ import (
 // marked cacheable: one placed earlier leaves cacheable blocks out of the cache, and one placed on an
 // unmarked block makes every request that varies there write a new cache entry and never read one. A
 // thinking block never carries one: Reasoning reports no mark, so the last cacheable content is always the
-// last marked non-reasoning block. An empty Text is dropped from the request and so is never cacheable: the
+// last marked non-reasoning block. An empty or whitespace-only Text is dropped from the request and so is never cacheable: the
 // breakpoint moves to the last marked block before it. Positions are those of the request's own slices.
 type breakpoints struct {
 	tool    int
@@ -27,7 +27,7 @@ type breakpoints struct {
 func placeBreakpoints(req conversational.Request) breakpoints {
 	bp := breakpoints{
 		tool:    lastIndex(req.Tools.Specs(), func(s conversational.ToolSpec) bool { return !s.Uncached }),
-		system:  lastIndex(req.System, func(t conversational.Text) bool { return t.Cache && t.Text != "" }),
+		system:  lastIndex(req.System, func(t conversational.Text) bool { return t.Cache && !blank(t.Text) }),
 		message: -1,
 		block:   -1,
 	}
@@ -40,11 +40,11 @@ func placeBreakpoints(req conversational.Request) breakpoints {
 }
 
 // cacheable reports whether c carries the cacheable mark and is sent. Reasoning has no mark, and an empty
-// Text is not sent.
+// or whitespace-only Text is not sent.
 func cacheable(c conversational.Content) bool {
 	switch v := c.(type) {
 	case conversational.Text:
-		return v.Cache && v.Text != ""
+		return v.Cache && !blank(v.Text)
 	case conversational.ToolUse:
 		return v.Cache
 	case conversational.ToolResult:
