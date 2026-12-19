@@ -72,11 +72,21 @@ func (r *Result) Options() []daemon.Option { return r.options }
 // Disabled settings build no SDK, and the Result holds no Runner and no Option. Enabled settings
 // build the Telemetry, make it the OpenTelemetry global with SetGlobal (a daemon is one per
 // process), and add its log bridge (telemetry.NewLogHandler) as a downstream handler of logger, the
-// Redacting logger of the tool; a nil logger exports no log record. The exporter receives exactly
-// what logger writes locally, redacted by logger's Redaction and nothing more: error text the
-// Supervisor logs under "err" is exported as written, and a credential the Redaction does not match,
-// one in a URL query for instance, reaches the collector, so a tool that exports logs adds a rule
-// for it (Redaction.Keys, Redaction.Pattern).
+// Redacting logger of the tool. A nil logger attaches no bridge, so no slog record is exported, but
+// the global logger provider still exports what an OpenTelemetry log emitter writes to it;
+// Settings.Logs false disables all log export.
+//
+// The exporter receives every record logger's redacting handler emits, redacted by logger's
+// Redaction and nothing more. The bridge decides its own level, so a record below the level of
+// logger's local output (a Debug record under an Info writer) is exported though never written. What
+// only the RedactingWriter beneath a Logger built by logging.New redacts in the written line, such
+// as the whole object of a group opened by WithGroup under a sensitive key name (Authorization) in
+// a JSON line, is exported unredacted: a tool logs a secret as an attribute whose key the Redaction
+// names, never as the child of a group so named. Error text the Supervisor logs under "err" is
+// exported as written, and a credential in it the Redaction does not match, one in a URL query for
+// instance, reaches the collector, so a tool that exports logs adds a Redaction.Pattern rule for it:
+// Redaction.Keys matches an attribute key, "Name:" in text and a JSON key, never a name=value query
+// parameter inside a string.
 //
 // Only records that reach logger's handler from then on are exported, whoever writes them: a record
 // written before Setup is not, and a record of a library given no logger, written through
@@ -89,7 +99,10 @@ func (r *Result) Options() []daemon.Option { return r.options }
 // Result.Telemetry().Shutdown, under a bounded context, once Setup succeeds, whether or not
 // daemon.New or Run follow: a daemon.New error, and a Run that ends before it starts any Runner
 // (instance lock not acquired, update guard rollback or Boot error), have no stop phase. Shutdown is
-// idempotent, so that call is safe after the Runner's own.
+// idempotent, so that call is safe after the Runner's own. After a grace period that ran out, that
+// call can itself start the shutdown and hold the process up to its timeout past Run, since the
+// Runner's Stop may not have begun: a tool fits the grace period and this timeout within its service
+// manager's stop window.
 func Setup(ctx context.Context, settings Settings, logger *logging.Logger, opts ...Option) (*Result, error) {
 	if err := settings.Validate(); err != nil {
 		return nil, err

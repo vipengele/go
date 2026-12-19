@@ -32,11 +32,19 @@ Run from `source/telemetry/daemon`: `go build ./...`, `go vet ./...`, `go test -
 - A `daemon.New` error, and a run that ends before any Runner starts (instance lock held, update
   guard rollback, `Boot` failure), have no stop phase to flush in; the tool defers a bounded
   `Result.Telemetry().Shutdown` right after `Setup` succeeds. `Shutdown` is idempotent, so the call
-  is safe after a normal run too.
-- The exporter receives exactly what the logger writes locally, redacted by the logger's `Redaction`
-  and nothing more. Error text the Supervisor logs under `"err"` is exported as written, so a
-  credential the `Redaction` does not match (a URL query's `access_token`) reaches the collector;
-  the tool adds a `Keys` or `Pattern` rule. Every record reaching the logger's handler is exported,
+  is safe after a normal run too. After a grace period that ran out it can itself start the shutdown
+  and hold the process up to its timeout past `Run` (`Stop` may not have begun); the tool fits the
+  grace period and that timeout within its service manager's stop window.
+- The exporter receives every record the logger's redacting handler emits, redacted by the logger's
+  `Redaction` and nothing more. The bridge decides its own level, so a record below the logger's
+  local level is exported though never written. What only the `RedactingWriter` redacts in the
+  written line (the object of a `WithGroup` group under a sensitive key name) is exported
+  unredacted; a secret is logged as an attribute whose key the `Redaction` names. Error text the
+  Supervisor logs under `"err"` is exported as written, so a credential the `Redaction` does not
+  match (a URL query's `access_token`) reaches the collector; the tool adds a `Pattern` rule, since
+  `Keys` never matches a `name=value` parameter inside a string. A nil logger attaches no bridge,
+  but the global logger provider still exports what an OpenTelemetry log emitter writes;
+  `Settings.Logs` false disables all log export. Every record reaching the logger's handler is exported,
   including `logging.Default` records of libraries when `slog.Default` writes through
   `logger.Handler()` (cli core's `WithLogging`); a tool keeps those off the collector by passing
   `Setup` a Logger that is not the slog default. Records written before `Setup` are not exported.

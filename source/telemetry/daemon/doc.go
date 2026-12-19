@@ -13,7 +13,9 @@
 //
 //	// The Runner flushes in the stop phase and Shutdown is idempotent, so this is safe after it. A
 //	// Run that ends before it starts a Runner (the instance lock is held, the update guard rolls the
-//	// update back, Boot fails) and a daemon.New error have no stop phase to flush in.
+//	// update back, Boot fails) and a daemon.New error have no stop phase to flush in. After a grace
+//	// period that ran out it can itself start the shutdown and hold the process up to its timeout
+//	// past Run: fit the grace period and this timeout within the service manager's stop window.
 //	defer func() {
 //		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 //		defer cancel()
@@ -27,10 +29,17 @@
 //	runErr := sup.Run(ctx)
 //
 // When telemetry is enabled, Setup makes the Telemetry the OpenTelemetry global and adds the log
-// bridge to the tool's Redacting logger. The exporter receives exactly what that logger writes
-// locally, redacted by its Redaction and nothing more: error text the Supervisor logs under "err" is
-// exported as written, so a credential the Redaction does not match, one in a URL query for
-// instance, reaches the collector, and a tool that exports logs adds a Keys or Pattern rule for it.
+// bridge to the tool's Redacting logger; a nil logger attaches no bridge, so no slog record is
+// exported, but the global logger provider still exports what an OpenTelemetry log emitter writes to
+// it, and Settings.Logs false disables all log export. The exporter receives every record the
+// logger's redacting handler emits, redacted by its Redaction and nothing more. The bridge decides
+// its own level, so a record below the level of the logger's local output is exported though never
+// written, and what only the RedactingWriter redacts in the written line, such as the object of a
+// WithGroup group under a sensitive key name, is exported unredacted: a tool logs a secret as an
+// attribute whose key the Redaction names, never as the child of such a group. Error text the
+// Supervisor logs under "err" is exported as written, so a credential in it the Redaction does not
+// match, one in a URL query for instance, reaches the collector, and a tool that exports logs adds a
+// Redaction.Pattern rule for it, since Redaction.Keys never matches a name=value query parameter.
 // Every record that reaches the logger's handler is exported, including those of libraries given no
 // logger that write through logging.Default while slog.Default writes through that handler; a tool
 // that wants them kept off the collector passes Setup a Logger that is not the slog default. The
