@@ -903,17 +903,19 @@ func (l *launched) stop(ctx context.Context, log *logging.Logger) []error {
 // finish waits, under ctx, for a stopped Runner to finish and reports its problem: an exit Err
 // other than the cancellation it was asked for, or a Start that returned late with an error other
 // than the end of its context or panicked. A Runner whose late Start returned nil is waited for
-// as a running one. A Runner still pending when ctx is done is reported as a timeout only when
-// reportTimeout is set. It logs what it reports, and the late start and the stop of a Runner,
-// through log, and gives each to the Observers.
-func (l *launched) finish(ctx context.Context, log *logging.Logger, reportTimeout bool) []error {
+// as a running one. When stopOK is set, Stop returned nil: a Runner still pending when ctx is done
+// is reported as a timeout, and a Runner that finishes with no problem and no stopped event of its
+// own (a Start that ended with a context error, a Start that failed or timed out, or an exit
+// already reported) gets the EventRunnerStopped that closes the stop. It logs what it reports, and
+// the late start and the stop of a Runner, through log, and gives each to the Observers.
+func (l *launched) finish(ctx context.Context, log *logging.Logger, stopOK bool) []error {
 	if l.state == starting {
 		select {
 		case o := <-l.result:
 			if o.err != nil {
 				l.state = failed
 				if !o.isPanic() && isContextErr(o.err) {
-					return nil
+					return l.closeStop(ctx, stopOK)
 				}
 				return []error{l.failed(ctx, logProblem(ctx, log, msgStartFailed, l.name, l.wrap(o)))}
 			}
@@ -921,11 +923,11 @@ func (l *launched) finish(ctx context.Context, log *logging.Logger, reportTimeou
 			logRunner(ctx, log, slog.LevelInfo, msgStarted, l.name, nil)
 			l.observe(ctx, Event{Kind: EventRunnerStarted, Runner: l.name})
 		case <-ctx.Done():
-			return l.pending(ctx, log, reportTimeout)
+			return l.pending(ctx, log, stopOK)
 		}
 	}
 	if l.state != running || l.exited {
-		return nil
+		return l.closeStop(ctx, stopOK)
 	}
 	select {
 	case <-l.done:
@@ -937,14 +939,23 @@ func (l *launched) finish(ctx context.Context, log *logging.Logger, reportTimeou
 		}
 		return []error{l.failed(ctx, logProblem(ctx, log, msgExited, l.name, l.wrap(o)))}
 	case <-ctx.Done():
-		return l.pending(ctx, log, reportTimeout)
+		return l.pending(ctx, log, stopOK)
 	}
 }
 
-// pending reports and logs a Runner still pending when the grace period ended, when reportTimeout
-// is set.
-func (l *launched) pending(ctx context.Context, log *logging.Logger, reportTimeout bool) []error {
-	if reportTimeout {
+// closeStop gives the Observers the EventRunnerStopped that ends the stop of a Runner with nothing
+// left to wait for, when stopOK is set; every other stop already ends with EventRunnerFailed.
+func (l *launched) closeStop(ctx context.Context, stopOK bool) []error {
+	if stopOK {
+		l.observe(ctx, Event{Kind: EventRunnerStopped, Runner: l.name})
+	}
+	return nil
+}
+
+// pending reports and logs a Runner still pending when the grace period ended, when timeout is
+// set.
+func (l *launched) pending(ctx context.Context, log *logging.Logger, timeout bool) []error {
+	if timeout {
 		return []error{l.timedOut(ctx, log, l.timeout())}
 	}
 	return nil

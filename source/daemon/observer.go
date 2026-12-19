@@ -21,8 +21,10 @@ const (
 	// EventRunnerStopping reports that Run is about to call the Runner's Stop.
 	EventRunnerStopping EventKind = "runner stopping"
 
-	// EventRunnerStopped reports that the Runner's Done closed after its Stop with an Err that was
-	// nil or reported the cancellation. It follows the EventRunnerFailed of a Stop that returned an
+	// EventRunnerStopped reports that the stop of a Runner ended without a problem: its Done closed
+	// after its Stop with an Err that was nil or reported the cancellation, or a Stop that returned
+	// nil found nothing to wait for, since the Runner had exited, or its Start had failed, timed out
+	// or ended with a context error. It follows the EventRunnerFailed of a Stop that returned an
 	// error or panicked when the Runner then exits so.
 	EventRunnerStopped EventKind = "runner stopped"
 

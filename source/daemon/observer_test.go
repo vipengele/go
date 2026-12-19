@@ -132,7 +132,7 @@ func TestObserverSeesEachFailureWithTheErrorRunReturns(t *testing.T) {
 			setup: func(_, b *scriptedRunner) { b.startErr = boom },
 			want: []string{
 				"runner starting a", "runner started a", "runner starting b", "runner failed b",
-				"runner stopping b", "runner stopping a", "runner stopped a",
+				"runner stopping b", "runner stopped b", "runner stopping a", "runner stopped a",
 			},
 		},
 		{
@@ -140,7 +140,7 @@ func TestObserverSeesEachFailureWithTheErrorRunReturns(t *testing.T) {
 			script: func(h *harness) { h.runners[0].exit(boom) },
 			want: []string{
 				"runner starting a", "runner started a", "runner starting b", "runner started b",
-				"runner failed a", "runner stopping b", "runner stopped b", "runner stopping a",
+				"runner failed a", "runner stopping b", "runner stopped b", "runner stopping a", "runner stopped a",
 			},
 		},
 		{
@@ -165,7 +165,7 @@ func TestObserverSeesEachFailureWithTheErrorRunReturns(t *testing.T) {
 			},
 			want: []string{
 				"runner starting a", "runner started a", "runner starting b", "runner started b",
-				"runner failed b", "runner stopping b", "runner stopping a", "runner stopped a",
+				"runner failed b", "runner stopping b", "runner stopped b", "runner stopping a", "runner stopped a",
 			},
 		},
 	}
@@ -359,13 +359,15 @@ func TestObserverWithTwoRunnersStoppingTogether(t *testing.T) {
 	events := obs.all()
 	for _, name := range []string{"a", "b"} {
 		got := kinds(ofRunner(events, name))
-		if len(got) != 4 || !slices.Equal(got[:2], []string{"runner starting " + name, "runner started " + name}) {
+		if len(got) < 4 || !slices.Equal(got[:2], []string{"runner starting " + name, "runner started " + name}) {
 			t.Errorf("events of %s = %v, want start, then its failure and its stop", name, got)
 			continue
 		}
-		rest := got[2:]
+		// The exit is seen either before the stop, which Stopped then closes, or during it, which
+		// the failure closes.
+		rest := slices.DeleteFunc(slices.Clone(got[2:]), func(k string) bool { return k == "runner stopped "+name })
 		slices.Sort(rest)
-		if !slices.Equal(rest, []string{"runner failed " + name, "runner stopping " + name}) {
+		if len(got) > 5 || !slices.Equal(rest, []string{"runner failed " + name, "runner stopping " + name}) {
 			t.Errorf("events of %s after its start = %v, want one failure and one stop", name, got[2:])
 		}
 	}
