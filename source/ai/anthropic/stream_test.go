@@ -219,7 +219,7 @@ const (
 
 func TestStreamIncompleteSequenceIsNotAStop(t *testing.T) {
 	for name, step := range map[string]httpclienttest.Step{
-		"no message_start":   sseEvents(evMessageDelta, evMessageStop),
+		"no message_start":   sseEvents(evMessageStop),
 		"block left open":    sseEvents(evMessageStart, evBlockStart, evBlockDelta, evMessageDelta, evMessageStop),
 		"no stop reason yet": sseEvents(evMessageStart, evBlockStart, evBlockStop, evMessageStop),
 	} {
@@ -312,13 +312,22 @@ func TestStreamStoppedToolBlockReleasesItsBytes(t *testing.T) {
 }
 
 func TestStreamHeldToolStartsAreBounded(t *testing.T) {
+	st := streamState{limit: toolStartCharge - 1}
+	handleAll(t, &st, decodeEvent(evMessageStart))
+	_, err := st.handle(toolStartEvent(0))
+	if ce := wantKind(t, err, conversational.Other); !errors.Is(ce, heldTooLarge(0)) {
+		t.Errorf("limit below one start: cause %q", ce.Err)
+	}
+	st = streamState{limit: toolStartCharge}
+	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0))
+
 	const blocks = 3
-	st := streamState{limit: blocks * toolStartCharge}
+	st = streamState{limit: blocks * toolStartCharge}
 	handleAll(t, &st, decodeEvent(evMessageStart))
 	for idx := range blocks {
 		handleAll(t, &st, toolStartEvent(idx))
 	}
-	_, err := st.handle(toolStartEvent(blocks))
+	_, err = st.handle(toolStartEvent(blocks))
 	if ce := wantKind(t, err, conversational.Other); !errors.Is(ce, heldTooLarge(blocks)) {
 		t.Errorf("cause %q", ce.Err)
 	}
@@ -342,7 +351,7 @@ func TestStreamNonInputDeltaOnAToolBlockIsOther(t *testing.T) {
 	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0))
 	_, err := st.handle(decodeEvent(evBlockDelta))
 	ce := wantKind(t, err, conversational.Other)
-	if msg := ce.Err.Error(); !strings.Contains(msg, "text_delta for tool_use block 0") || strings.Contains(msg, "secret") {
+	if msg := ce.Err.Error(); !strings.Contains(msg, "non-input delta for tool_use block 0") || strings.Contains(msg, "text_delta") || strings.Contains(msg, "secret") {
 		t.Errorf("cause %q", msg)
 	}
 	if st.tools[0].held != toolStartCharge || len(st.tools[0].input) != 0 {
@@ -368,10 +377,66 @@ func TestStreamMalformedToolInputAfterMaxTokensIsDropped(t *testing.T) {
 	st := streamState{limit: maxHeldBytes}
 	maxTokens := strings.Replace(evMessageDelta, "end_turn", "max_tokens", 1)
 	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolDeltaEvent(0, `{"city":"secr`),
-		decodeEvent(maxTokens), toolStopEvent(0))
-	evs, err := st.handle(decodeEvent(evMessageStop))
+		decodeEvent(maxTokens))
+	evs, err := st.handle(toolStopEvent(0))
+	if err != nil || len(evs) != 0 {
+		t.Fatalf("stop of the malformed block: events %#v err %v", evs, err)
+	}
+	evs, err = st.handle(decodeEvent(evMessageStop))
 	if err != nil || len(evs) != 1 || evs[0].(conversational.MessageStop).Stop != conversational.StopMaxTokens {
 		t.Errorf("events %#v err %v", evs, err)
+	}
+}
+
+func TestStreamMalformedToolInputIsDecidedByTheLastStopReason(t *testing.T) {
+	st := streamState{limit: maxHeldBytes}
+	maxTokens := strings.Replace(evMessageDelta, "end_turn", "max_tokens", 1)
+	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolDeltaEvent(0, `{"city":"secr`),
+		toolStopEvent(0), decodeEvent(maxTokens), decodeEvent(evMessageDelta))
+	evs, err := st.handle(decodeEvent(evMessageStop))
+	ce := wantKind(t, err, conversational.Other)
+	if !errors.Is(ce, malformedInput(0)) || len(evs) != 0 || st.done {
+		t.Errorf("cause %q events %#v done %v", ce.Err, evs, st.done)
+	}
+}
+
+func TestStreamToolUseStopWithNoToolBlockIsOther(t *testing.T) {
+	toolUse := strings.Replace(evMessageDelta, "end_turn", "tool_use", 1)
+	c, _ := scriptedClient(t, nil, sseEvents(evMessageStart, evBlockStart, evBlockDelta, evBlockStop, toolUse, evMessageStop))
+	evs, err := drain(buildModel(t, c), hiRequest())
+	ce := wantKind(t, err, conversational.Other)
+	if msg := ce.Err.Error(); !strings.Contains(msg, "tool_use stop with no tool_use block") {
+		t.Errorf("cause %q", msg)
+	}
+	for _, ev := range evs {
+		if _, ok := ev.(conversational.MessageStop); ok {
+			t.Error("MessageStop emitted")
+		}
+	}
+}
+
+func TestStreamUnsupportedProviderValuesAreNotEchoed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		step     httpclienttest.Step
+		want     string
+		provider string
+	}{
+		"block type": {
+			sseEvents(evMessageStart, `{"type":"content_block_start","index":0,"content_block":{"type":"secret_block"}}`),
+			"content block type of block 0", "secret_block",
+		},
+		"stop reason": {
+			sseEvents(evMessageStart, strings.Replace(evMessageDelta, "end_turn", "secret_reason", 1)),
+			"stop reason in message_delta", "secret_reason",
+		},
+	} {
+		c, _ := scriptedClient(t, nil, tc.step)
+		_, err := drain(buildModel(t, c), hiRequest())
+		ce := wantKind(t, err, conversational.Other)
+		var u unsupported
+		if msg := ce.Err.Error(); !errors.As(ce, &u) || !strings.Contains(msg, tc.want) || strings.Contains(msg, tc.provider) {
+			t.Errorf("%s: cause %q", name, msg)
+		}
 	}
 }
 
@@ -387,6 +452,8 @@ func TestStreamOutOfOrderBlockEventIsOther(t *testing.T) {
 		"start of an open block":     {sseEvents(evMessageStart, evBlockStart, evBlockStart), "block 0, which already started"},
 		"start of a stopped block":   {sseEvents(evMessageStart, evBlockStart, evBlockStop, evBlockStart), "block 0, which already started"},
 		"stop of a stopped block":    {sseEvents(evMessageStart, evBlockStart, evBlockStop, evBlockStop), "block 0, which is not open"},
+		"second message_start":       {sseEvents(evMessageStart, evMessageStart), "second message_start"},
+		"message_delta before start": {sseEvents(evMessageDelta, evMessageStart), "message_delta before message_start"},
 	} {
 		c, _ := scriptedClient(t, nil, tc.step)
 		_, err := drain(buildModel(t, c), hiRequest())

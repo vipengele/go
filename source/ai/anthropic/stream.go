@@ -77,16 +77,17 @@ func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request)
 //
 // A tool_use block's events are held back until its content_block_stop and yielded together only when its
 // input is valid JSON, since the Accumulator fails on a malformed input before the stop reason arrives. The
-// first block whose input is malformed is recorded in malformed: a reply cut off by the output limit drops
-// it and still ends with StopMaxTokens, and any other stop reason, in a message_delta before or after that
-// block's stop, fails the stream. A delta other than input_json_delta on a held block fails the stream as
-// Other, since the Accumulator takes only tool input for a tool use.
+// first block whose input is malformed is recorded in malformed and decided at message_stop by the last stop
+// reason a message_delta carried: a reply cut off by the output limit drops the block and still ends with
+// StopMaxTokens, and any other stop reason fails the stream as Other. A delta other than input_json_delta on
+// a held block fails the stream as Other, since the Accumulator takes only tool input for a tool use.
 //
 // MessageStop is emitted only for a complete sequence: message_start seen and every started block stopped.
-// A block event before message_start, a start for an index already started, a start past maxBlocks and a
-// delta or stop for a block that is not open fail the stream as Other; a message_stop that arrives with no
-// message_start or with a block still open fails it as Unavailable, like a stream cut off before
-// message_stop.
+// A second message_start, a message_delta or block event before message_start, a start for an index already
+// started, a start past maxBlocks and a delta or stop for a block that is not open fail the stream as Other;
+// a message_stop that arrives with no message_start or with a block still open fails it as Unavailable, like
+// a stream cut off before message_stop. A tool_use stop reason with no tool_use block emitted fails it as
+// Other, since the Accumulator refuses a tool-use stop with no tool use.
 //
 // The starts and deltas of the blocks held back add up in held; one past limit fails the stream as Other,
 // since an endpoint that never stops a tool_use block would otherwise grow memory without bound.
@@ -100,6 +101,7 @@ type streamState struct {
 	tools        map[int]*toolBlock
 	malformed    int
 	hasMalformed bool
+	emittedTool  bool
 	held         int
 	limit        int
 }
@@ -151,12 +153,12 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 				conversational.BlockDelta{Index: idx, Delta: conversational.OpaqueDelta{Data: []byte(redactedPrefix + b.Data)}},
 			}, nil
 		}
-		return nil, &conversational.Error{Kind: conversational.Other, Err: unsupported("content block type " + b.Type)}
+		return nil, &conversational.Error{Kind: conversational.Other, Err: unsupported("content block type of block " + strconv.Itoa(idx))}
 	case "content_block_delta":
 		d := ev.Delta
 		tb, held := s.tools[idx]
 		if held && d.Type != "input_json_delta" {
-			return nil, &conversational.Error{Kind: conversational.Other, Err: protocolError(d.Type + " for tool_use block " + strconv.Itoa(idx))}
+			return nil, &conversational.Error{Kind: conversational.Other, Err: protocolError("non-input delta for tool_use block " + strconv.Itoa(idx))}
 		}
 		var delta conversational.Delta
 		var size int
@@ -196,6 +198,7 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 			}
 			return nil, nil
 		}
+		s.emittedTool = true
 		evs := []conversational.Event{tb.start}
 		if len(tb.input) > 0 {
 			evs = append(evs, conversational.BlockDelta{Index: idx, Delta: conversational.ToolInputDelta{PartialJSON: string(tb.input)}})
@@ -206,10 +209,6 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 		if err != nil {
 			return nil, err
 		}
-		if s.hasMalformed && stop != conversational.StopMaxTokens {
-			return nil, &conversational.Error{Kind: conversational.Other, Err: malformedInput(s.malformed)}
-		}
-		s.hasMalformed = false
 		s.stop = stop
 		// The delta's counts are cumulative; a field it leaves at zero keeps the message_start value.
 		u := ev.Usage
@@ -230,6 +229,9 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 		if s.hasMalformed && s.stop != conversational.StopMaxTokens {
 			return nil, &conversational.Error{Kind: conversational.Other, Err: malformedInput(s.malformed)}
 		}
+		if s.stop == conversational.StopToolUse && !s.emittedTool {
+			return nil, &conversational.Error{Kind: conversational.Other, Err: protocolError("tool_use stop with no tool_use block")}
+		}
 		s.done = true
 		return []conversational.Event{conversational.MessageStop{Stop: s.stop, Usage: s.usage}}, nil
 	}
@@ -240,9 +242,12 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 func (s *streamState) track(typ string, idx int) error {
 	switch typ {
 	case "message_start":
+		if s.started {
+			return &conversational.Error{Kind: conversational.Other, Err: protocolError("second message_start")}
+		}
 		s.started = true
 		return nil
-	case "content_block_start", "content_block_delta", "content_block_stop":
+	case "message_delta", "content_block_start", "content_block_delta", "content_block_stop":
 	default:
 		return nil
 	}
@@ -254,6 +259,7 @@ func (s *streamState) track(typ string, idx int) error {
 		violation = typ + " for block " + strconv.Itoa(idx) + ", which already started"
 	case typ == "content_block_start" && len(s.seen) >= maxBlocks:
 		violation = typ + " for block " + strconv.Itoa(idx) + " past the limit of " + strconv.Itoa(maxBlocks) + " blocks"
+	case typ == "message_delta":
 	case typ != "content_block_start" && !s.open[idx]:
 		violation = typ + " for block " + strconv.Itoa(idx) + ", which is not open"
 	}
@@ -288,7 +294,7 @@ func stopReason(r sdk.StopReason) (conversational.StopReason, error) {
 	case sdk.StopReasonPauseTurn:
 		return conversational.StopPause, nil
 	}
-	return "", &conversational.Error{Kind: conversational.Other, Err: unsupported("stop reason " + string(r))}
+	return "", &conversational.Error{Kind: conversational.Other, Err: unsupported("stop reason in message_delta")}
 }
 
 type unsupported string
