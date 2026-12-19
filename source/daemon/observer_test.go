@@ -446,13 +446,12 @@ func (f observerFunc) Observe(_ context.Context, e Event) { f(e) }
 func TestObserverOutlastingTheGraceOnALateStartedEndsTheRunWithErrStopTimeout(t *testing.T) {
 	baseline := runtime.NumGoroutine()
 	r := newHeldStart("late")
-	stopCtx, cancelStop := context.WithCancel(context.Background())
-	defer cancelStop()
-	// The Observe of the late EventRunnerStarted ends the grace period and the Runner together, so
-	// both arms of the wait that follows are ready.
+	var ended atomic.Bool
+	// The Observe of the late EventRunnerStarted ends the grace period and the Runner exits
+	// together. Done never closes, so only the check made after the late started event sees the end.
 	obs := observerFunc(func(e Event) {
 		if e.Kind == EventRunnerStarted {
-			cancelStop()
+			ended.Store(true)
 			r.exit(nil)
 		}
 	})
@@ -460,7 +459,9 @@ func TestObserverOutlastingTheGraceOnALateStartedEndsTheRunWithErrStopTimeout(t 
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	s.newStopContext = func(context.Context) (context.Context, context.CancelFunc) { return stopCtx, cancelStop }
+	s.newStopContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+		return phaseContext{Context: context.WithoutCancel(parent), ended: &ended}, func() {}
+	}
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
 	result := make(chan error, 1)
