@@ -14,7 +14,8 @@ import (
 // The mark goes into an httpclient.Attributes of the request's own. httpclient.WithAttributes returns a
 // context that already carries one as it is, so marking the caller's set would make every later request
 // sent with the caller's context idempotent, a POST with side effects included. The request therefore
-// starts from an empty set and sees none of the attributes the caller's context carries.
+// starts from an empty set: the client's filters neither see the attributes the caller's context carries nor
+// write theirs back to it.
 type doer struct {
 	client *httpclient.Client
 }

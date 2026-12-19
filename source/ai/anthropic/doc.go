@@ -19,7 +19,9 @@
 //
 // Requests go through the given httpclient.Client and nothing else: the adapter reads no ANTHROPIC_*
 // environment variable. It marks each request idempotent, so the client's retry filter may repeat it, and it
-// sends none itself.
+// sends none itself. Each request carries an httpclient.Attributes of its own: the client's filters do not
+// see the attributes the caller's context carries, and the caller cannot read back from its own set what
+// they record, such as httpclient.Attempts or the circuit state.
 //
 // The httpclient.Client given to the adapter must have no timeout or bulkhead filter that holds its
 // deadline until the response body closes, since it would cut a stream mid-response.
