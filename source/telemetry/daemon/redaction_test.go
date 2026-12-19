@@ -2,11 +2,15 @@ package daemon
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
+	"net/url"
 	"strings"
 	"testing"
 
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/daemon"
 	telemetry "go.vipengele.org/telemetry/core"
 )
 
@@ -67,5 +71,54 @@ func TestSetupExportsLogRecordsRedactedAndOnlyThoseWrittenAfterSetup(t *testing.
 	}
 	if !bytes.Contains(raw, []byte("[REDACTED:credential]")) {
 		t.Errorf("exported output lacks the marker:\n%s", raw)
+	}
+}
+
+// A span carries the Error status and the type of a failure, never its text: the text of an error
+// can hold a credential, and only the log record of the Supervisor is redacted.
+func TestSpansCarryNoErrorText(t *testing.T) {
+	const secret = "SECRET-access-token-9876"
+
+	out := &lockedBuffer{}
+	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: logging.NewRedaction().HTTP()})
+	if err != nil {
+		t.Fatalf("logging.New: %v", err)
+	}
+	res, err := Setup(t.Context(), stdoutSettings(), logger,
+		WithTelemetryOptions(telemetry.WithWriter(out)))
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+
+	failing := daemon.Func("failing", func(context.Context) error {
+		return &url.Error{Op: "Get", URL: "https://api.example/v1?access_token=" + secret, Err: errors.New("connection refused")}
+	})
+	sup, err := daemon.New(append([]daemon.Runner{failing}, res.Runners()...),
+		append(res.Options(), daemon.WithLogger(logger))...)
+	if err != nil {
+		t.Fatalf("daemon.New: %v", err)
+	}
+	if err := sup.Run(t.Context()); err == nil {
+		t.Fatal("Run = nil, want the failing Runner's error")
+	}
+
+	// The log record of the failure is the logger's to redact; the spans are the observer's.
+	raw := out.Bytes()
+	for line := range bytes.Lines(raw) {
+		if bytes.HasPrefix(line, []byte(`{"Name":"daemon.`)) && bytes.Contains(line, []byte(secret)) {
+			t.Errorf("exported span holds %q:\n%s", secret, line)
+		}
+	}
+	var failed bool
+	for _, s := range decodeStdout(t, raw).spans {
+		if s.attr(attrRunner) == "failing" && s.Status.Code == "Error" {
+			failed = true
+			if got, _ := s.attr(attrErrType).(string); got == "" {
+				t.Errorf("%s = %v, want the type of the error", attrErrType, s.attr(attrErrType))
+			}
+		}
+	}
+	if !failed {
+		t.Errorf("no span of the failing Runner has the Error status:\n%s", raw)
 	}
 }

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -21,6 +22,7 @@ const (
 	attrRunner  = "daemon.runner"
 	attrRunners = "daemon.reload.runners"
 	attrEvent   = "daemon.event"
+	attrErrType = "error.type"
 )
 
 // observer is the daemon.Observer that turns a Supervisor's events into spans, each started and
@@ -34,7 +36,9 @@ const (
 //   - daemon.update, a span of no duration for each Boot and Confirm of the update guard.
 //
 // A span carries the Runner's name as daemon.runner and the kind of the event that ended it as
-// daemon.event, and a failure, rejection or update error is recorded on it with the Error status.
+// daemon.event. A failure, rejection or update error ends it with the Error status and the error's
+// type as error.type, never its text: an error can carry a credential, and a span attribute bypasses
+// the redaction of the logger. The text stays in the log record the Supervisor writes for the event.
 // An event that ends a span none started is dropped. Each span is a child of the span the context of
 // its first event holds, if any.
 //
@@ -111,15 +115,15 @@ func take(spans map[string]trace.Span, runner string) trace.Span {
 	return s
 }
 
-// end ends s at e.Time, recording e's kind and its error. A nil s is ignored.
+// end ends s at e.Time, recording e's kind and the type of its error. A nil s is ignored.
 func end(s trace.Span, e daemon.Event) {
 	if s == nil {
 		return
 	}
 	s.SetAttributes(attribute.String(attrEvent, string(e.Kind)))
 	if e.Err != nil {
-		s.RecordError(e.Err, trace.WithTimestamp(e.Time))
-		s.SetStatus(codes.Error, e.Err.Error())
+		s.SetAttributes(attribute.String(attrErrType, fmt.Sprintf("%T", e.Err)))
+		s.SetStatus(codes.Error, "")
 	}
 	s.End(trace.WithTimestamp(e.Time))
 }
