@@ -1,0 +1,149 @@
+package daemon
+
+import (
+	"context"
+	"log/slog"
+	"runtime/debug"
+	"time"
+)
+
+// EventKind says what an Event reports.
+type EventKind string
+
+const (
+	// EventRunnerStarting reports that Run is about to call the Runner's Start.
+	EventRunnerStarting EventKind = "runner starting"
+
+	// EventRunnerStarted reports that the Runner's Start returned nil, in the start phase or, for a
+	// Start the start phase gave up on, during shutdown.
+	EventRunnerStarted EventKind = "runner started"
+
+	// EventRunnerStopping reports that Run is about to call the Runner's Stop.
+	EventRunnerStopping EventKind = "runner stopping"
+
+	// EventRunnerStopped reports that the Runner's Done closed after its Stop with an Err that was
+	// nil or reported the cancellation. It follows the EventRunnerFailed of a Stop that returned an
+	// error or panicked when the Runner then exits so.
+	EventRunnerStopped EventKind = "runner stopped"
+
+	// EventRunnerFailed reports a problem of the Runner, with the error Run returns for it as Err:
+	// a start failure or start timeout, an exit before shutdown, a panic exit isolated under
+	// PanicIsolate, or a stop problem.
+	EventRunnerFailed EventKind = "runner failed"
+
+	// EventReloadStarted reports that a reload round of WithReload begins.
+	EventReloadStarted EventKind = "reload started"
+
+	// EventReloadApplied reports that every Runner offered the reloaded configuration took it. Its
+	// Runners are the names of those Runners, in start order.
+	EventReloadApplied EventKind = "reload applied"
+
+	// EventReloadRejected reports that the load of a reload round failed, with its error as Err. No
+	// Runner was offered the configuration.
+	EventReloadRejected EventKind = "reload rejected"
+
+	// EventReloadFailed reports that the Reload of the Runner failed, panicked or overran the
+	// round's deadline, with the error Run returns as Err; it begins shutdown. A deadline that
+	// passes between two Reloads names the Runner whose Reload is not called.
+	EventReloadFailed EventKind = "reload failed"
+
+	// EventUpdateBooted reports that the Boot of the update guard of WithUpdateGuard returned with
+	// no rollback, with Boot's error as Err, which then ends Run.
+	EventUpdateBooted EventKind = "update booted"
+
+	// EventUpdateRolledBack reports that the Boot of the update guard rolled the update back, with
+	// the error of a rollback whose record was not stored as Err.
+	EventUpdateRolledBack EventKind = "update rolled back"
+
+	// EventUpdateConfirmed reports that the Confirm of the update guard returned, with its error as
+	// Err.
+	EventUpdateConfirmed EventKind = "update confirmed"
+)
+
+// Event is a notification a Supervisor gives its Observers while it runs.
+type Event struct {
+	// Kind says what the event reports.
+	Kind EventKind
+
+	// Runner is the name of the Runner the event concerns, empty for a reload or update event that
+	// concerns none.
+	Runner string
+
+	// Runners is the names of the Runners that took the configuration of an EventReloadApplied,
+	// nil for every other event.
+	Runners []string
+
+	// Err is the error the event reports, nil when it reports none.
+	Err error
+
+	// Time is when the event happened, read from the Supervisor's clock.
+	Time time.Time
+}
+
+// Observer receives the Events of a Supervisor. Run calls Observe synchronously, on the goroutine
+// that sees the event, with a context carrying the run's values and execution context, so an
+// Observe that blocks delays Run. Calls may come from more than one goroutine, so an Observer must
+// be safe for concurrent use. A panic in Observe is recovered and logged; it is never a Runner's
+// failure and no PanicPolicy applies to it.
+type Observer interface {
+	Observe(ctx context.Context, e Event)
+}
+
+// msgObserverPanicked is the message of the record, at Error with no "runner", logged for a panic
+// in an Observer: the kind of the event it was given under "event", the panic value under "panic"
+// and the stack of the panicking goroutine under "stack".
+const msgObserverPanicked = "observer panicked"
+
+// observe gives e, stamped with the Supervisor's clock, to every Observer in turn. It does nothing
+// without an Observer.
+func (s *Supervisor) observe(ctx context.Context, e Event) {
+	if len(s.observers) == 0 {
+		return
+	}
+	e.Time = s.clock.Now()
+	for _, o := range s.observers {
+		s.observeOne(ctx, o, e)
+	}
+}
+
+// observeOne gives e to o and logs a panic in it, so one Observer's panic never keeps the next
+// from the event nor reaches Run.
+func (s *Supervisor) observeOne(ctx context.Context, o Observer, e Event) {
+	defer func() {
+		if v := recover(); v != nil {
+			s.log.LogAttrs(ctx, slog.LevelError, msgObserverPanicked,
+				slog.String("event", string(e.Kind)), slog.Any("panic", v), slog.String("stack", string(debug.Stack())))
+		}
+	}()
+	o.Observe(ctx, e)
+}
+
+// runnerFailed gives the Observers an EventRunnerFailed of the Runner called name with err, and
+// returns err.
+func (s *Supervisor) runnerFailed(ctx context.Context, name string, err error) error {
+	s.observe(ctx, Event{Kind: EventRunnerFailed, Runner: name, Err: err})
+	return err
+}
+
+// observedGuard is the update guard of a Supervisor with an Observer: it gives the Observers the
+// outcome of each Boot and Confirm of g.
+type observedGuard struct {
+	g UpdateGuard
+	s *Supervisor
+}
+
+func (o observedGuard) Boot(ctx context.Context) (bool, error) {
+	rolledBack, err := o.g.Boot(ctx)
+	kind := EventUpdateBooted
+	if rolledBack {
+		kind = EventUpdateRolledBack
+	}
+	o.s.observe(ctx, Event{Kind: kind, Err: err})
+	return rolledBack, err
+}
+
+func (o observedGuard) Confirm(ctx context.Context) error {
+	err := o.g.Confirm(ctx)
+	o.s.observe(ctx, Event{Kind: EventUpdateConfirmed, Err: err})
+	return err
+}

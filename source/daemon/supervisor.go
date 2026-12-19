@@ -94,6 +94,9 @@ type Supervisor struct {
 	// before the first Start and its Confirm once after the ready notifications.
 	updateGuard UpdateGuard
 
+	// observers are the Observers WithObserver added, in the order given.
+	observers []Observer
+
 	// newReloadContext returns the context handed to one reload round and the function that
 	// releases it. It carries the values and the cancellation of parent and bounds the round by the
 	// start timeout.
@@ -156,6 +159,10 @@ func New(runners []Runner, opts ...Option) (*Supervisor, error) {
 		if err := opt(s); err != nil {
 			return nil, err
 		}
+	}
+
+	if s.updateGuard != nil && len(s.observers) > 0 {
+		s.updateGuard = observedGuard{g: s.updateGuard, s: s}
 	}
 
 	clk, startTimeout, grace := s.clock, s.startTimeout, s.grace
@@ -263,6 +270,10 @@ func (s *Supervisor) checks() []health.NamedCheck {
 // started and no systemd notification is sent. Run calls the guard's Confirm once, after the
 // callback of WithReady, READY=1 and the running status of the Windows service control manager,
 // and logs its error without ending the run; see WithUpdateGuard.
+//
+// With WithObserver, Run gives each Observer the Events of each Runner's start, stop and failure,
+// of each reload round and of the update guard's Boot and Confirm; see Observer and EventKind. An
+// Observer never changes what Run returns, a panicking one included.
 //
 // With WithWindowsService, when the process runs under the Windows service control manager, all
 // of the above runs as the service, with the Stop and Shutdown controls of the manager taking the
@@ -533,9 +544,10 @@ func (s *Supervisor) start(ctx context.Context) (runs []*launched, failure error
 		if startCtx.Err() != nil {
 			return runs, s.interrupted(ctx, r.Name(), ""), false
 		}
-		l := &launched{runner: r, name: r.Name(), state: starting, result: make(chan outcome, 1)}
+		l := &launched{runner: r, name: r.Name(), state: starting, result: make(chan outcome, 1), observe: s.observe}
 		runs = append(runs, l)
 		s.feed.setRunner(l.name, runnerStarting, nil)
+		s.observe(ctx, Event{Kind: EventRunnerStarting, Runner: l.name})
 		go func() { l.result <- guard(l.name, func() error { return r.Start(startCtx) }) }()
 
 		select {
@@ -545,12 +557,13 @@ func (s *Supervisor) start(ctx context.Context) (runs []*launched, failure error
 				l.running()
 				s.feed.setRunner(l.name, runnerRunning, l.done)
 				logRunner(ctx, s.log, slog.LevelInfo, msgStarted, l.name, nil)
+				s.observe(ctx, Event{Kind: EventRunnerStarted, Runner: l.name})
 			case !o.isPanic() && startCtx.Err() != nil && isContextErr(o.err):
 				l.state = failed
 				return runs, s.interrupted(ctx, l.name, l.name), false
 			default:
 				l.state = failed
-				return runs, logProblem(ctx, s.log, msgStartFailed, l.name, l.wrap(o)), false
+				return runs, s.runnerFailed(ctx, l.name, logProblem(ctx, s.log, msgStartFailed, l.name, l.wrap(o))), false
 			}
 		case <-startCtx.Done():
 			return runs, s.interrupted(ctx, l.name, l.name), false
@@ -574,14 +587,15 @@ func interrupted(ctx context.Context, name string) error {
 }
 
 // interrupted returns interrupted(ctx, name) and logs the start timeout it may return as a start
-// failure of the Runner called runner: the one whose Start was running or, when the phase ended
-// between two Starts, the one whose Start is not called.
+// failure of the Runner called runner, and gives it to the Observers as that Runner's failure: the
+// one whose Start was running or, when the phase ended between two Starts, the one whose Start is
+// not called.
 func (s *Supervisor) interrupted(ctx context.Context, runner, name string) error {
 	err := interrupted(ctx, name)
 	if err == nil {
 		return nil
 	}
-	return logProblem(ctx, s.log, msgStartFailed, runner, err)
+	return s.runnerFailed(ctx, runner, logProblem(ctx, s.log, msgStartFailed, runner, err))
 }
 
 // isContextErr reports whether err only reports the end of a context.
@@ -629,14 +643,14 @@ func (s *Supervisor) wait(ctx context.Context, runs []*launched, hangup <-chan o
 			l.exited = true
 			o := guard(l.name, l.runner.Err)
 			if s.policy == PanicIsolate && o.isPanic() {
-				l.isolated = logProblem(ctx, s.log, msgExited, l.name, o.err)
+				l.isolated = s.runnerFailed(ctx, l.name, logProblem(ctx, s.log, msgExited, l.name, o.err))
 				s.feed.setRunner(l.name, runnerIsolated, nil)
 				continue
 			}
 			if o.err == nil {
-				return logProblem(ctx, s.log, msgExited, l.name, fmt.Errorf("daemon: runner %q: %w", l.name, ErrRunnerExited))
+				return s.runnerFailed(ctx, l.name, logProblem(ctx, s.log, msgExited, l.name, fmt.Errorf("daemon: runner %q: %w", l.name, ErrRunnerExited)))
 			}
-			return logProblem(ctx, s.log, msgExited, l.name, l.wrap(o))
+			return s.runnerFailed(ctx, l.name, logProblem(ctx, s.log, msgExited, l.name, l.wrap(o)))
 		}
 	}
 }
@@ -654,10 +668,12 @@ func (s *Supervisor) reloadRound(ctx context.Context, runs []*launched) error {
 	roundCtx, cancel := s.newReloadContext(ctx)
 	defer cancel()
 
+	s.observe(ctx, Event{Kind: EventReloadStarted})
 	offer, err := s.loadConfig(roundCtx)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.log.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected, slog.Any("err", err))
+			s.observe(ctx, Event{Kind: EventReloadRejected, Err: err})
 		}
 		return nil
 	}
@@ -686,14 +702,22 @@ func (s *Supervisor) reloadRound(ctx context.Context, runs []*launched) error {
 			case !o.isPanic() && roundCtx.Err() != nil && isContextErr(o.err):
 				return s.reloadInterrupted(ctx, l.name, l.name)
 			default:
-				return logProblem(ctx, s.log, msgReloadFailed, l.name, l.wrap(o))
+				return s.reloadFailed(ctx, l.name, logProblem(ctx, s.log, msgReloadFailed, l.name, l.wrap(o)))
 			}
 		case <-roundCtx.Done():
 			return s.reloadInterrupted(ctx, l.name, l.name)
 		}
 	}
 	s.log.LogAttrs(ctx, slog.LevelInfo, msgReloadApplied, slog.Any("runners", reloaded))
+	s.observe(ctx, Event{Kind: EventReloadApplied, Runners: reloaded})
 	return nil
+}
+
+// reloadFailed gives the Observers an EventReloadFailed of the Runner called name with err, and
+// returns err.
+func (s *Supervisor) reloadFailed(ctx context.Context, name string, err error) error {
+	s.observe(ctx, Event{Kind: EventReloadFailed, Runner: name, Err: err})
+	return err
 }
 
 // loadConfig calls the reload's load in its own goroutine and waits for it under ctx. A load that
@@ -733,7 +757,7 @@ func (s *Supervisor) loadConfig(ctx context.Context) (offerFunc, error) {
 // reloadInterrupted returns what ends a reload round whose context is done: nil when ctx, the
 // context passed to Run, is done, and otherwise ErrReloadTimeout, naming the Runner whose Reload
 // was running when name is not empty. It logs the timeout as a reload failure of the Runner called
-// runner: the one whose Reload was running or, when the round ended between two Reloads, the one
+// runner, and gives it to the Observers as one: the one whose Reload was running or, when the round ended between two Reloads, the one
 // whose Reload is not called.
 func (s *Supervisor) reloadInterrupted(ctx context.Context, runner, name string) error {
 	if ctx.Err() != nil {
@@ -743,7 +767,7 @@ func (s *Supervisor) reloadInterrupted(ctx context.Context, runner, name string)
 	if name != "" {
 		err = fmt.Errorf("daemon: runner %q: %w", name, ErrReloadTimeout)
 	}
-	return logProblem(ctx, s.log, msgReloadFailed, runner, err)
+	return s.reloadFailed(ctx, runner, logProblem(ctx, s.log, msgReloadFailed, runner, err))
 }
 
 // outcome is what a Runner's Start, Stop or Err came to: the error it returned, or, with panicked
@@ -802,6 +826,15 @@ type launched struct {
 
 	// isolated is the *PanicError of a panic exit before shutdown under PanicIsolate.
 	isolated error
+
+	// observe gives an Event to the Supervisor's Observers.
+	observe func(ctx context.Context, e Event)
+}
+
+// failed gives the Observers an EventRunnerFailed of the Runner with err, and returns err.
+func (l *launched) failed(ctx context.Context, err error) error {
+	l.observe(ctx, Event{Kind: EventRunnerFailed, Runner: l.name, Err: err})
+	return err
 }
 
 // running records that the Runner's Start returned nil.
@@ -840,9 +873,11 @@ func (l *launched) wrap(o outcome) error {
 // its cause, a Stop panic as its *PanicError, or a Stop or the Runner still pending when ctx is
 // done as ErrStopTimeout; and the Runner's exit or late Start problem as itself. Once ctx is done
 // it still calls Stop, but reports a timeout without waiting. It logs each problem it reports, and
-// the late start and the stop of a Runner, through log.
+// the late start and the stop of a Runner, through log, and gives each, and the call of Stop, to
+// the Observers.
 func (l *launched) stop(ctx context.Context, log *logging.Logger) []error {
 	stopped := make(chan outcome, 1)
+	l.observe(ctx, Event{Kind: EventRunnerStopping, Runner: l.name})
 	go func() { stopped <- guard(l.name, func() error { return l.runner.Stop(ctx) }) }()
 
 	if ctx.Err() != nil {
@@ -852,7 +887,7 @@ func (l *launched) stop(ctx context.Context, log *logging.Logger) []error {
 	case o := <-stopped:
 		switch {
 		case o.panicked:
-			problem := logProblem(ctx, log, msgPanicked, l.name, o.err)
+			problem := l.failed(ctx, logProblem(ctx, log, msgPanicked, l.name, o.err))
 			return append([]error{problem}, l.finish(ctx, log, false)...)
 		case o.err != nil:
 			problem := fmt.Errorf("daemon: runner %q: %w: %w", l.name, ErrStopTimeout, o.err)
@@ -870,7 +905,7 @@ func (l *launched) stop(ctx context.Context, log *logging.Logger) []error {
 // than the end of its context or panicked. A Runner whose late Start returned nil is waited for
 // as a running one. A Runner still pending when ctx is done is reported as a timeout only when
 // reportTimeout is set. It logs what it reports, and the late start and the stop of a Runner,
-// through log.
+// through log, and gives each to the Observers.
 func (l *launched) finish(ctx context.Context, log *logging.Logger, reportTimeout bool) []error {
 	if l.state == starting {
 		select {
@@ -880,10 +915,11 @@ func (l *launched) finish(ctx context.Context, log *logging.Logger, reportTimeou
 				if !o.isPanic() && isContextErr(o.err) {
 					return nil
 				}
-				return []error{logProblem(ctx, log, msgStartFailed, l.name, l.wrap(o))}
+				return []error{l.failed(ctx, logProblem(ctx, log, msgStartFailed, l.name, l.wrap(o)))}
 			}
 			l.running()
 			logRunner(ctx, log, slog.LevelInfo, msgStarted, l.name, nil)
+			l.observe(ctx, Event{Kind: EventRunnerStarted, Runner: l.name})
 		case <-ctx.Done():
 			return l.pending(ctx, log, reportTimeout)
 		}
@@ -896,9 +932,10 @@ func (l *launched) finish(ctx context.Context, log *logging.Logger, reportTimeou
 		o := guard(l.name, l.runner.Err)
 		if o.err == nil || (!o.isPanic() && errors.Is(o.err, context.Canceled)) {
 			logRunner(ctx, log, slog.LevelInfo, msgStopped, l.name, nil)
+			l.observe(ctx, Event{Kind: EventRunnerStopped, Runner: l.name})
 			return nil
 		}
-		return []error{logProblem(ctx, log, msgExited, l.name, l.wrap(o))}
+		return []error{l.failed(ctx, logProblem(ctx, log, msgExited, l.name, l.wrap(o)))}
 	case <-ctx.Done():
 		return l.pending(ctx, log, reportTimeout)
 	}
@@ -913,10 +950,11 @@ func (l *launched) pending(ctx context.Context, log *logging.Logger, reportTimeo
 	return nil
 }
 
-// timedOut logs err, a stop problem of the Runner other than a panic, at Warn and returns it.
+// timedOut logs err, a stop problem of the Runner other than a panic, at Warn, gives it to the
+// Observers and returns it.
 func (l *launched) timedOut(ctx context.Context, log *logging.Logger, err error) error {
 	logRunner(ctx, log, slog.LevelWarn, msgStopTimedOut, l.name, err)
-	return err
+	return l.failed(ctx, err)
 }
 
 // timeout reports that the Runner did not finish stopping within the grace period.
