@@ -21,7 +21,31 @@ func TestNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := m.(*anthropicModel).settings; s.thinking != 2048 || s.cacheTTL != cacheTTL5m {
+	if s := m.(*anthropicModel).settings; s.thinking != thinkingBudget || s.budget != 2048 || s.cacheTTL != cacheTTL5m {
+		t.Errorf("settings = %+v", s)
+	}
+
+	m, err = New(c, testKey, "model=m;max_tokens=4096;thinking=adaptive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := m.(*anthropicModel).settings; s.thinking != thinkingAdaptive {
+		t.Errorf("settings = %+v", s)
+	}
+
+	m, err = New(c, testKey, "model=m;max_tokens=4096;thinking=0;temperature=0.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := m.(*anthropicModel).settings; s.thinking != thinkingOff {
+		t.Errorf("settings = %+v", s)
+	}
+
+	m, err = New(c, testKey, "model=m;max_tokens=4096")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := m.(*anthropicModel).settings; s.thinking != thinkingUnset {
 		t.Errorf("settings = %+v", s)
 	}
 
@@ -52,6 +76,9 @@ func TestNewErrors(t *testing.T) {
 		{"high temperature", testKey, "model=m;max_tokens=1;temperature=1.5", `"temperature"`},
 		{"bad max tokens", testKey, "model=m;max_tokens=" + secret, `"max_tokens"`},
 		{"bad thinking", testKey, "model=m;max_tokens=1;thinking=" + secret, `"thinking"`},
+		{"thinking word", testKey, "model=m;max_tokens=1;thinking=" + secret + "adaptive", `"thinking"`},
+		{"duplicate thinking", testKey, "model=m;max_tokens=4096;thinking=adaptive;thinking=" + secret, `"thinking"`},
+		{"adaptive thinking and temperature", testKey, "model=" + secret + ";max_tokens=2048;thinking=adaptive;temperature=1", `"temperature"`},
 		{"bad cache ttl", testKey, "model=m;max_tokens=1;cache_ttl=" + secret, `"cache_ttl"`},
 		{"cache ttl not allowed", testKey, "model=m;max_tokens=1;cache_ttl=" + secret + "s", `"cache_ttl"`},
 		{"missing model", testKey, "max_tokens=1", `"model"`},

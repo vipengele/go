@@ -32,8 +32,14 @@ func (s settings) params(req conversational.Request) (sdk.MessageNewParams, erro
 	if s.temperature != nil {
 		p.Temperature = sdk.Float(*s.temperature)
 	}
-	if s.thinking > 0 {
-		p.Thinking = sdk.ThinkingConfigParamOfEnabled(int64(s.thinking))
+	switch s.thinking {
+	case thinkingUnset:
+	case thinkingOff:
+		p.Thinking = sdk.ThinkingConfigParamUnion{OfDisabled: &sdk.ThinkingConfigDisabledParam{}}
+	case thinkingBudget:
+		p.Thinking = sdk.ThinkingConfigParamOfEnabled(int64(s.budget))
+	case thinkingAdaptive:
+		p.Thinking = sdk.ThinkingConfigParamUnion{OfAdaptive: &sdk.ThinkingConfigAdaptiveParam{}}
 	}
 	bp := placeBreakpoints(req)
 	cc := s.cacheControl()

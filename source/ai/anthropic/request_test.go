@@ -106,7 +106,7 @@ func TestParamsSettings(t *testing.T) {
 	}
 
 	s = testSettings()
-	s.thinking = 2048
+	s.thinking, s.budget = thinkingBudget, 2048
 	doc = decoded(t, s, req)
 	if _, ok := doc["temperature"]; ok {
 		t.Errorf("temperature = %v, want none", doc["temperature"])
@@ -114,6 +114,55 @@ func TestParamsSettings(t *testing.T) {
 	want := map[string]any{"type": "enabled", "budget_tokens": 2048.0}
 	if !reflect.DeepEqual(doc["thinking"], want) {
 		t.Errorf("thinking = %v, want %v", doc["thinking"], want)
+	}
+}
+
+// TestParamsThinkingModes checks the thinking field each settings value sends, through New: the field is
+// left out only when the setting is absent, so the provider's default for the model applies only then.
+func TestParamsThinkingModes(t *testing.T) {
+	c, _ := scriptedClient(t, nil)
+	req := conversational.Request{Messages: []conversational.Message{userText("hi")}}
+	tests := []struct {
+		name     string
+		settings string
+		want     string
+	}{
+		{"unset", "model=claude-haiku-5-5;max_tokens=4096", ""},
+		{"off", "model=claude-haiku-5-5;max_tokens=4096;thinking=0", `{"type":"disabled"}`},
+		{"adaptive", "model=claude-haiku-5-5;max_tokens=4096;thinking=adaptive", `{"type":"adaptive"}`},
+		{"budget", "model=claude-haiku-5-5;max_tokens=4096;thinking=1024", `{"budget_tokens":1024,"type":"enabled"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := New(c, testKey, tt.settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]json.RawMessage
+			if err := json.Unmarshal(body(t, m.(*anthropicModel).settings, req), &doc); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := doc["thinking"]
+			if tt.want == "" {
+				if ok {
+					t.Errorf("thinking = %s, want none", got)
+				}
+				return
+			}
+			if !ok {
+				t.Fatalf("thinking missing, want %s", tt.want)
+			}
+			var gotV, wantV any
+			if err := json.Unmarshal(got, &gotV); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(tt.want), &wantV); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(gotV, wantV) {
+				t.Errorf("thinking = %s, want %s", got, tt.want)
+			}
+		})
 	}
 }
 

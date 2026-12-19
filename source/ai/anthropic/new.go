@@ -15,6 +15,9 @@ import (
 //
 //	model=claude-haiku-5-5;max_tokens=1024;cache_ttl=1h
 //
+// thinking is an integer budget, 0 turning thinking off as WithThinking(0) does, or the word adaptive for
+// WithAdaptiveThinking; without it the provider's default for the model applies.
+//
 // The API key is never part of the settings. An error names the key at fault and never its value.
 func New(client *httpclient.Client, apiKey, settings string) (conversational.Model, error) {
 	set, err := conversational.ParseSettings(settings)
@@ -40,11 +43,15 @@ func New(client *httpclient.Client, apiKey, settings string) (conversational.Mod
 		b = b.WithMaxTokens(n)
 	}
 	if v, ok := set.Take("thinking"); ok {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return nil, badValue("thinking", "an integer")
+		if v == "adaptive" {
+			b = b.WithAdaptiveThinking()
+		} else {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return nil, badValue("thinking", `an integer or "adaptive"`)
+			}
+			b = b.WithThinking(n)
 		}
-		b = b.WithThinking(n)
 	}
 	if v, ok := set.Take("cache_ttl"); ok {
 		d, err := time.ParseDuration(v)

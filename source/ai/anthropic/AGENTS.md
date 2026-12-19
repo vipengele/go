@@ -39,6 +39,11 @@ ANTHROPIC_TEST_API_KEY=... go test -run Live -v ./...   # the live test, by hand
   last block marked cacheable. A `Reasoning` carries no mark and never gets a breakpoint.
 - A `Reasoning` is a thinking block whose signature is its `Opaque`, sent back byte for byte. A redacted
   thinking block is a `Reasoning` whose `Opaque` starts with `redactedPrefix` followed by the block's data.
+- Thinking is `settings.thinking`, a `thinkingMode`, with the budget in `settings.budget`. Unset sends no
+  `thinking` field, so the provider's default for the model applies; `WithThinking(0)` sends
+  `{"type":"disabled"}`, a budget sends `enabled` with `budget_tokens`, and `WithAdaptiveThinking` sends
+  `{"type":"adaptive"}`. A model that thinks only adaptively refuses a budget, and nothing checks that
+  offline. A budget and adaptive thinking each refuse a temperature.
 - Errors name a position or a setting and never a value, the API key or the prompt.
 - The `testdata/*.sse` fixtures are written by hand from the API's documented events, so they prove the
   mapping and not that the API still behaves so; `live_test.go` is that check. It is skipped without

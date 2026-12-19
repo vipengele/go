@@ -11,7 +11,13 @@
 //
 //	model, err := anthropic.New(client, apiKey, "model=claude-haiku-5-5;max_tokens=1024;cache_ttl=1h")
 //
-// The API key is never part of the settings. The model streams a request as conversational events;
+// The API key is never part of the settings. Thinking has four states: unset, the default, sends no
+// thinking field and leaves the choice to the provider's default for the model; WithThinking(0), or
+// thinking=0, sends it disabled; WithThinking with a budget of at least 1024 tokens, or thinking=<budget>,
+// sends it enabled with that budget; WithAdaptiveThinking, or thinking=adaptive, sends adaptive thinking. A
+// budget and adaptive thinking each refuse a temperature.
+//
+// The model streams a request as conversational events;
 // conversational.Complete folds them into a response. A conversation with tools is a loop: complete, run
 // the tools the assistant message asks for with ToolSet.Execute, append both messages and complete again.
 // The caller marks the content of earlier turns cacheable, and the adapter puts at most three cache

@@ -21,7 +21,11 @@ func TestBuilderOptions(t *testing.T) {
 	}{
 		{"model", base, settings{model: "m", maxTokens: 2048, cacheTTL: cacheTTL5m}},
 		{"temperature", base.WithTemperature(temp), settings{model: "m", maxTokens: 2048, temperature: &temp, cacheTTL: cacheTTL5m}},
-		{"thinking", base.WithThinking(1024), settings{model: "m", maxTokens: 2048, thinking: 1024, cacheTTL: cacheTTL5m}},
+		{"thinking", base.WithThinking(1024), settings{model: "m", maxTokens: 2048, thinking: thinkingBudget, budget: 1024, cacheTTL: cacheTTL5m}},
+		{"thinking off", base.WithThinking(0), settings{model: "m", maxTokens: 2048, thinking: thinkingOff, cacheTTL: cacheTTL5m}},
+		{"thinking off with temperature", base.WithThinking(0).WithTemperature(temp), settings{model: "m", maxTokens: 2048, thinking: thinkingOff, temperature: &temp, cacheTTL: cacheTTL5m}},
+		{"adaptive thinking", base.WithAdaptiveThinking(), settings{model: "m", maxTokens: 2048, thinking: thinkingAdaptive, cacheTTL: cacheTTL5m}},
+		{"adaptive replaces a budget", base.WithThinking(1024).WithAdaptiveThinking(), settings{model: "m", maxTokens: 2048, thinking: thinkingAdaptive, cacheTTL: cacheTTL5m}},
 		{"cache ttl", base.WithCacheTTL(time.Hour), settings{model: "m", maxTokens: 2048, cacheTTL: time.Hour}},
 	}
 	for _, tt := range tests {
@@ -32,6 +36,7 @@ func TestBuilderOptions(t *testing.T) {
 			}
 			got := m.(*anthropicModel).settings
 			if got.model != tt.want.model || got.maxTokens != tt.want.maxTokens || got.thinking != tt.want.thinking ||
+				got.budget != tt.want.budget ||
 				got.cacheTTL != tt.want.cacheTTL || (got.temperature == nil) != (tt.want.temperature == nil) ||
 				(got.temperature != nil && *got.temperature != *tt.want.temperature) {
 				t.Errorf("settings = %+v, want %+v", got, tt.want)
@@ -58,6 +63,26 @@ func TestBuilderIsImmutable(t *testing.T) {
 	if s := m2.(*anthropicModel).settings; s.model != "b" || s.maxTokens != 200 {
 		t.Errorf("derived: %+v", s)
 	}
+
+	budget := base.WithMaxTokens(4096).WithThinking(1024)
+	adaptive := budget.WithAdaptiveThinking()
+	m3, err := budget.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m4, err := adaptive.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := m1.(*anthropicModel).settings; s.thinking != thinkingUnset {
+		t.Errorf("base changed: %+v", s)
+	}
+	if s := m3.(*anthropicModel).settings; s.thinking != thinkingBudget || s.budget != 1024 {
+		t.Errorf("budget changed: %+v", s)
+	}
+	if s := m4.(*anthropicModel).settings; s.thinking != thinkingAdaptive || s.budget != 0 {
+		t.Errorf("adaptive: %+v", s)
+	}
 }
 
 func TestBuildErrors(t *testing.T) {
@@ -73,7 +98,9 @@ func TestBuildErrors(t *testing.T) {
 		{"no model", NewBuilder(c, testKey).WithMaxTokens(1), `"model"`},
 		{"no max tokens", NewBuilder(c, testKey).WithModel("m"), `"max_tokens"`},
 		{"thinking with temperature", ok().WithThinking(1024).WithTemperature(1), `"temperature"`},
+		{"adaptive thinking with temperature", ok().WithAdaptiveThinking().WithTemperature(1), `"temperature"`},
 		{"thinking too small", ok().WithThinking(1023), `"thinking"`},
+		{"thinking negative", ok().WithThinking(-1), `"thinking"`},
 		{"thinking not below max tokens", ok().WithThinking(2048), `"thinking"`},
 		{"cache ttl", ok().WithCacheTTL(time.Minute), `"cache_ttl"`},
 	}

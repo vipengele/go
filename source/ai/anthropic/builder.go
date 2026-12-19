@@ -20,12 +20,27 @@ const (
 // minThinkingBudget is the smallest thinking budget the API accepts, in tokens.
 const minThinkingBudget = 1024
 
+// thinkingMode is how a request asks for extended thinking.
+type thinkingMode int
+
+const (
+	// thinkingUnset sends no thinking field, so the model's own default applies.
+	thinkingUnset thinkingMode = iota
+	// thinkingOff sends thinking disabled.
+	thinkingOff
+	// thinkingBudget sends thinking enabled with the budget of settings.budget.
+	thinkingBudget
+	// thinkingAdaptive sends adaptive thinking: the model decides how much to think.
+	thinkingAdaptive
+)
+
 // settings are the options of a model.
 type settings struct {
 	model       string
 	temperature *float64
 	maxTokens   int
-	thinking    int
+	thinking    thinkingMode
+	budget      int
 	cacheTTL    time.Duration
 }
 
@@ -57,7 +72,8 @@ func (b *Builder) WithModel(model string) *Builder {
 	return b.with(func(s *settings) { s.model = model })
 }
 
-// WithTemperature sets the sampling temperature. It cannot be combined with thinking.
+// WithTemperature sets the sampling temperature. It cannot be combined with a thinking budget or adaptive
+// thinking.
 func (b *Builder) WithTemperature(t float64) *Builder {
 	return b.with(func(s *settings) { s.temperature = &t })
 }
@@ -66,9 +82,22 @@ func (b *Builder) WithTemperature(t float64) *Builder {
 func (b *Builder) WithMaxTokens(n int) *Builder { return b.with(func(s *settings) { s.maxTokens = n }) }
 
 // WithThinking enables extended thinking with a budget of tokens. The budget is at least 1024 and below the
-// max tokens; 0 leaves thinking off.
+// max tokens. A budget of 0 turns thinking off explicitly, sending it disabled. Without WithThinking or
+// WithAdaptiveThinking a request carries no thinking field, and the provider's default for the model
+// applies. A model that thinks only adaptively refuses a budget.
 func (b *Builder) WithThinking(budget int) *Builder {
-	return b.with(func(s *settings) { s.thinking = budget })
+	return b.with(func(s *settings) {
+		s.thinking, s.budget = thinkingBudget, budget
+		if budget == 0 {
+			s.thinking = thinkingOff
+		}
+	})
+}
+
+// WithAdaptiveThinking enables adaptive thinking: the model decides whether and how much to think, within
+// the max tokens. It replaces any budget WithThinking set, and cannot be combined with temperature.
+func (b *Builder) WithAdaptiveThinking() *Builder {
+	return b.with(func(s *settings) { s.thinking, s.budget = thinkingAdaptive, 0 })
 }
 
 // WithCacheTTL sets the lifetime of a prompt cache breakpoint: 5m, the default, or 1h. 0 selects the default.
@@ -117,11 +146,11 @@ func (s settings) validate() error {
 		return errors.New(`anthropic: setting "cache_ttl" must be 5m or 1h`)
 	case s.temperature != nil && !(*s.temperature >= 0 && *s.temperature <= 1):
 		return errors.New(`anthropic: setting "temperature" must be between 0 and 1`)
-	case s.thinking != 0 && s.temperature != nil:
+	case (s.thinking == thinkingBudget || s.thinking == thinkingAdaptive) && s.temperature != nil:
 		return errors.New(`anthropic: settings "thinking" and "temperature" cannot be combined`)
-	case s.thinking != 0 && s.thinking < minThinkingBudget:
+	case s.thinking == thinkingBudget && s.budget < minThinkingBudget:
 		return errors.New(`anthropic: setting "thinking" must be at least 1024`)
-	case s.thinking != 0 && s.thinking >= s.maxTokens:
+	case s.thinking == thinkingBudget && s.budget >= s.maxTokens:
 		return errors.New(`anthropic: setting "thinking" must be below "max_tokens"`)
 	}
 	return nil
