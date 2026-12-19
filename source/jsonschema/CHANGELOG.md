@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.1 - 2026-12-19
+
+### Other changes
+
+- **lint:** enable forbidigo and noctx (#494) (e4a3255)
+
 ## v0.2.0 - 2026-12-19
 
 ### Features

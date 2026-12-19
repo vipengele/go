@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.4 - 2026-12-19
+
+### Other changes
+
+- **lint:** enable forbidigo and noctx (#494) (e4a3255)
+- Require go.vipengele.org/cli/spec v0.4.2
+- Require go.vipengele.org/cli/state v0.1.2
+- Require go.vipengele.org/commons v0.5.0
+- Require go.vipengele.org/filelock v0.1.2
+
 ## v0.2.3 - 2026-12-19
 
 ### Other changes

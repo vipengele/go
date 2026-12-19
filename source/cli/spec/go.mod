@@ -3,7 +3,7 @@ module go.vipengele.org/cli/spec
 go 1.27.5
 
 require (
-	go.vipengele.org/commons v0.4.0
+	go.vipengele.org/commons v0.5.0
 	golang.org/x/mod v0.44.0
 	golang.org/x/term v0.49.0
 )
