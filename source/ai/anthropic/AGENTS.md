@@ -25,7 +25,9 @@ ANTHROPIC_TEST_API_KEY=... go test -run Live -v ./...   # the live test, by hand
   functions or constants.
 - The SDK client is built with `WithoutEnvironmentDefaults` and `WithMaxRetries(0)`: no `ANTHROPIC_*`
   variable reaches a request, and retries belong to the `httpclient.Client`. The doer marks every request
-  `Idempotent`, so the client's retry filter may repeat a POST.
+  `Idempotent`, so the client's retry filter may repeat a POST. The mark goes into a fresh
+  `httpclient.Attributes` per request, with the caller's set hidden: `httpclient.WithAttributes` reuses a
+  set the context already carries, and marking that one would make the caller's later POSTs retryable.
 - The `httpclient.Client` given to the adapter must have no timeout or bulkhead filter that holds its
   deadline until the response body closes: it cuts a stream mid-response.
 - At most three cache breakpoints, one each in the tools, the system prompt and the messages, each on the

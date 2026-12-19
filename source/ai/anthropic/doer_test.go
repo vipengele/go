@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,7 +14,12 @@ import (
 
 func send(t *testing.T, m *anthropicModel) error {
 	t.Helper()
-	_, err := m.client.Messages.New(context.Background(), sdk.MessageNewParams{
+	return sendWith(t, context.Background(), m)
+}
+
+func sendWith(t *testing.T, ctx context.Context, m *anthropicModel) error {
+	t.Helper()
+	_, err := m.client.Messages.New(ctx, sdk.MessageNewParams{
 		Model:     "m",
 		MaxTokens: 16,
 		Messages:  []sdk.MessageParam{sdk.NewUserMessage(sdk.NewTextBlock("hi"))},
@@ -98,5 +104,50 @@ func TestDoerMarksRequestsIdempotent(t *testing.T) {
 	}
 	if m := tr.Requests()[0].Method; m != http.MethodPost {
 		t.Errorf("method = %s", m)
+	}
+}
+
+// inspect runs f on each request that reaches the filter chain at OrderRetry.
+func inspect(f func(*http.Request)) httpclient.Filter {
+	return httpclient.NewFilter("inspect", httpclient.OrderRetry, func(next httpclient.Transport) httpclient.Transport {
+		return httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
+			f(req)
+			return next.RoundTrip(req)
+		})
+	})
+}
+
+func TestDoerLeavesTheCallersAttributesUnmarked(t *testing.T) {
+	var seen bool
+	c, _ := scriptedClient(t, []httpclient.Option{httpclient.WithFilter(inspect(func(req *http.Request) {
+		seen, _ = httpclient.Idempotent().Get(httpclient.AttributesFrom(req.Context()))
+	}))}, httpclienttest.Respond(200, messageJSON, httpclienttest.Header("Content-Type", "application/json")))
+	ctx := httpclient.WithAttributes(context.Background())
+	if err := sendWith(t, ctx, buildModel(t, c)); err != nil {
+		t.Fatal(err)
+	}
+	if !seen {
+		t.Error("the request is not marked idempotent")
+	}
+	if idem, ok := httpclient.Idempotent().Get(httpclient.AttributesFrom(ctx)); ok || idem {
+		t.Errorf("caller's Idempotent = %v, %v; want unset", idem, ok)
+	}
+}
+
+func TestDoerRequestFollowsTheCallersCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(httpclient.WithAttributes(context.Background()))
+	defer cancel()
+	var err error
+	stop := httpclient.NewFilter("stop", httpclient.OrderRetry, func(httpclient.Transport) httpclient.Transport {
+		return httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
+			cancel()
+			err = req.Context().Err()
+			return nil, err
+		})
+	})
+	c, _ := scriptedClient(t, []httpclient.Option{httpclient.WithFilter(stop)})
+	_ = sendWith(t, ctx, buildModel(t, c))
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("request context error = %v, want context.Canceled", err)
 	}
 }
