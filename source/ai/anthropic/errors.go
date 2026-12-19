@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -70,13 +71,22 @@ func kindOf(ae *sdk.Error) conversational.Kind {
 	return conversational.Other
 }
 
-// invalidKind is ContextTooLong for a rejection that says the prompt does not fit the context window, else
-// InvalidRequest.
+// invalidKind is ContextTooLong for a rejection whose message says the input does not fit the context window
+// or limit, else InvalidRequest. Only the message is searched; a body that does not parse is InvalidRequest.
 func invalidKind(ae *sdk.Error) conversational.Kind {
-	raw := strings.ToLower(ae.RawJSON())
-	if strings.Contains(raw, "prompt is too long") || strings.Contains(raw, "context window") ||
-		strings.Contains(raw, "context length") {
-		return conversational.ContextTooLong
+	var body struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal([]byte(ae.RawJSON()), &body) != nil {
+		return conversational.InvalidRequest
+	}
+	msg := strings.ToLower(body.Error.Message)
+	for _, phrase := range []string{"prompt is too long", "context window", "context length", "context limit"} {
+		if strings.Contains(msg, phrase) {
+			return conversational.ContextTooLong
+		}
 	}
 	return conversational.InvalidRequest
 }

@@ -192,6 +192,8 @@ func TestStreamHTTPErrors(t *testing.T) {
 	}{
 		{400, errBody("invalid_request_error", "bad field"), conversational.InvalidRequest},
 		{400, errBody("invalid_request_error", "prompt is too long: 300000 tokens > 200000 maximum"), conversational.ContextTooLong},
+		{400, errBody("invalid_request_error", "input length and `max_tokens` exceed context limit: 199000 + 8192 > 200000, decrease input length or `max_tokens` and try again"), conversational.ContextTooLong},
+		{400, `{"type":"error","error":{"type":"invalid_request_error","message":"bad field"},"detail":"prompt is too long"}`, conversational.InvalidRequest},
 		{401, errBody("authentication_error", "invalid x-api-key"), conversational.Unauthenticated},
 		{403, errBody("permission_error", "no"), conversational.Unauthenticated},
 		{404, errBody("not_found_error", "no model"), conversational.Other},
