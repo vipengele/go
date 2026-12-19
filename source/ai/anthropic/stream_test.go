@@ -250,40 +250,128 @@ func decodeEvent(data string) sdk.MessageStreamEventUnion {
 	return ev
 }
 
-func TestStreamHeldToolInputIsBounded(t *testing.T) {
-	st := streamState{limit: 100}
-	for _, ev := range []sdk.MessageStreamEventUnion{decodeEvent(evMessageStart), toolStartEvent(0)} {
+func toolStopEvent(idx int) sdk.MessageStreamEventUnion {
+	return decodeEvent(fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, idx))
+}
+
+// toolStartCharge is what toolStartEvent counts against the held budget.
+const toolStartCharge = blockOverhead + len("t") + len("n")
+
+// handleAll feeds evs to st and fails the test on the first error.
+func handleAll(t *testing.T, st *streamState, evs ...sdk.MessageStreamEventUnion) {
+	t.Helper()
+	for _, ev := range evs {
 		if _, err := st.handle(ev); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var err error
-	for range 10 {
-		if _, err = st.handle(toolDeltaEvent(0, "secretsecret")); err != nil {
-			break
+}
+
+func TestStreamHeldToolInputIsBounded(t *testing.T) {
+	const limit, partial = 100, "secretsecret"
+	st := streamState{limit: limit}
+	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0))
+	fit := (limit - toolStartCharge) / (len(partial) + 1)
+	for i := range fit {
+		if _, err := st.handle(toolDeltaEvent(0, partial)); err != nil {
+			t.Fatalf("delta %d of %d that fit: %v", i, fit, err)
 		}
 	}
+	_, err := st.handle(toolDeltaEvent(0, partial))
 	ce := wantKind(t, err, conversational.Other)
-	if msg := ce.Err.Error(); !strings.Contains(msg, "block 0") || strings.Contains(msg, "secret") {
-		t.Errorf("cause %q", msg)
+	if !errors.Is(ce, heldTooLarge(0)) || strings.Contains(ce.Err.Error(), "secret") {
+		t.Errorf("cause %q", ce.Err)
+	}
+}
+
+func TestStreamHeldToolBlocksOpenTogetherShareTheBound(t *testing.T) {
+	const limit = 200
+	partial := strings.Repeat("s", 40)
+	perBlock := toolStartCharge + len(partial) + 1
+	if perBlock >= limit || 2*perBlock <= limit {
+		t.Fatalf("charge %d per block does not cross %d only together", perBlock, limit)
+	}
+	st := streamState{limit: limit}
+	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolStartEvent(1), toolDeltaEvent(0, partial))
+	_, err := st.handle(toolDeltaEvent(1, partial))
+	ce := wantKind(t, err, conversational.Other)
+	if !errors.Is(ce, heldTooLarge(1)) || strings.Contains(ce.Err.Error(), "sss") {
+		t.Errorf("cause %q", ce.Err)
 	}
 }
 
 func TestStreamStoppedToolBlockReleasesItsBytes(t *testing.T) {
-	st := streamState{limit: 100}
-	if _, err := st.handle(decodeEvent(evMessageStart)); err != nil {
-		t.Fatal(err)
-	}
+	st := streamState{limit: 200}
+	handleAll(t, &st, decodeEvent(evMessageStart))
 	for idx := range 2 {
-		stop := decodeEvent(fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, idx))
-		for _, ev := range []sdk.MessageStreamEventUnion{toolStartEvent(idx), toolDeltaEvent(idx, `{"a":"`+strings.Repeat("x", 60)+`"}`), stop} {
-			if _, err := st.handle(ev); err != nil {
-				t.Fatalf("block %d: %v", idx, err)
-			}
-		}
+		handleAll(t, &st, toolStartEvent(idx), toolDeltaEvent(idx, `{"a":"`+strings.Repeat("x", 100)+`"}`), toolStopEvent(idx))
 	}
 	if st.held != 0 {
 		t.Errorf("held %d after both blocks stopped", st.held)
+	}
+}
+
+func TestStreamHeldToolStartsAreBounded(t *testing.T) {
+	const blocks = 3
+	st := streamState{limit: blocks * toolStartCharge}
+	handleAll(t, &st, decodeEvent(evMessageStart))
+	for idx := range blocks {
+		handleAll(t, &st, toolStartEvent(idx))
+	}
+	_, err := st.handle(toolStartEvent(blocks))
+	if ce := wantKind(t, err, conversational.Other); !errors.Is(ce, heldTooLarge(blocks)) {
+		t.Errorf("cause %q", ce.Err)
+	}
+}
+
+func TestStreamBlockCountIsBounded(t *testing.T) {
+	st := streamState{limit: maxHeldBytes}
+	handleAll(t, &st, decodeEvent(evMessageStart))
+	for idx := range maxBlocks {
+		handleAll(t, &st, toolStartEvent(idx))
+	}
+	_, err := st.handle(toolStartEvent(maxBlocks))
+	ce := wantKind(t, err, conversational.Other)
+	if msg := ce.Err.Error(); !strings.Contains(msg, fmt.Sprintf("block %d past the limit of %d blocks", maxBlocks, maxBlocks)) {
+		t.Errorf("cause %q", msg)
+	}
+}
+
+func TestStreamNonInputDeltaOnAToolBlockIsOther(t *testing.T) {
+	st := streamState{limit: maxHeldBytes}
+	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0))
+	_, err := st.handle(decodeEvent(evBlockDelta))
+	ce := wantKind(t, err, conversational.Other)
+	if msg := ce.Err.Error(); !strings.Contains(msg, "text_delta for tool_use block 0") || strings.Contains(msg, "secret") {
+		t.Errorf("cause %q", msg)
+	}
+	if st.tools[0].held != toolStartCharge || len(st.tools[0].input) != 0 {
+		t.Errorf("the rejected delta is held: %+v", st.tools[0])
+	}
+}
+
+func TestStreamMalformedToolInputAfterTheStopReasonIsOther(t *testing.T) {
+	st := streamState{limit: maxHeldBytes}
+	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolDeltaEvent(0, `{"city":"secr`),
+		decodeEvent(evMessageDelta), toolStopEvent(0))
+	evs, err := st.handle(decodeEvent(evMessageStop))
+	ce := wantKind(t, err, conversational.Other)
+	if !errors.Is(ce, malformedInput(0)) || strings.Contains(ce.Err.Error(), "secr") {
+		t.Errorf("cause %q", ce.Err)
+	}
+	if len(evs) != 0 || st.done {
+		t.Errorf("events %#v done %v", evs, st.done)
+	}
+}
+
+func TestStreamMalformedToolInputAfterMaxTokensIsDropped(t *testing.T) {
+	st := streamState{limit: maxHeldBytes}
+	maxTokens := strings.Replace(evMessageDelta, "end_turn", "max_tokens", 1)
+	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolDeltaEvent(0, `{"city":"secr`),
+		decodeEvent(maxTokens), toolStopEvent(0))
+	evs, err := st.handle(decodeEvent(evMessageStop))
+	if err != nil || len(evs) != 1 || evs[0].(conversational.MessageStop).Stop != conversational.StopMaxTokens {
+		t.Errorf("events %#v err %v", evs, err)
 	}
 }
 
@@ -296,7 +384,8 @@ func TestStreamOutOfOrderBlockEventIsOther(t *testing.T) {
 		"start before message_start": {sseEvents(evBlockStart, evMessageStart), "before message_start"},
 		"stop of a block not open":   {sseEvents(evMessageStart, evBlockStop), "block 0, which is not open"},
 		"delta of a block not open":  {sseEvents(evMessageStart, evBlockDelta), "block 0, which is not open"},
-		"start of an open block":     {sseEvents(evMessageStart, evBlockStart, evBlockStart), "block 0, which is already open"},
+		"start of an open block":     {sseEvents(evMessageStart, evBlockStart, evBlockStart), "block 0, which already started"},
+		"start of a stopped block":   {sseEvents(evMessageStart, evBlockStart, evBlockStop, evBlockStart), "block 0, which already started"},
 		"stop of a stopped block":    {sseEvents(evMessageStart, evBlockStart, evBlockStop, evBlockStop), "block 0, which is not open"},
 	} {
 		c, _ := scriptedClient(t, nil, tc.step)
