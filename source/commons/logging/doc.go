@@ -26,9 +26,13 @@
 // redaction, so a property whose name is a key of the [Redaction] is redacted as any attribute
 // is, and they reach the Logger's handler and every downstream handler. A record written under a
 // group carries them inside that group, and a record written under a context with no node carries
-// none. A [slog.Logger] built over [Logger.Handler] adds them too, and a Logger whose records pass
-// through the handler of another Logger, as a downstream handler or as the [slog] default under
-// [Default], carries them once.
+// none. A [slog.Logger] built over [Logger.Handler] adds them too. A record passing through
+// another Logger, as a downstream handler, as the [slog] default under [Default] or through
+// [Wrap], carries them once, because the nested Logger is entered beneath its enrichment. A
+// handler of the caller's own that forwards a record it received to [Logger.Handler] has them
+// added again, unredacted by the rules of the outer Logger, so it must not forward an enriched
+// record there. A caller attribute keyed "execution_context" is written under
+// "execution_context_caller", so a record carries one "execution_context" attribute.
 //
 // # Field names
 //

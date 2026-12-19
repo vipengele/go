@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
-	"time"
 
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
@@ -111,6 +110,80 @@ func TestSlogLoggerOverTheHandlerCarriesTheExecutionContext(t *testing.T) {
 	}
 }
 
+// assertEnrichedOnce fails unless out holds one JSON record carrying one execution_context key, one
+// copy of each property, and no raw value of the Authorization property.
+func assertEnrichedOnce(t *testing.T, out *bytes.Buffer) {
+	t.Helper()
+	s := out.String()
+	for _, key := range []string{`"execution_context"`, `"tenant"`, `"Authorization"`} {
+		if n := strings.Count(s, key); n != 1 {
+			t.Errorf("record carries %s %d times, want 1:\n%s", key, n, s)
+		}
+	}
+	if strings.Contains(s, "abc123") {
+		t.Errorf("record holds the raw Authorization property:\n%s", s)
+	}
+	jsonLine(t, out)
+}
+
+func TestNestedLoggerAsDownstreamCarriesTheExecutionContextOnceUnderOuterKeyRules(t *testing.T) {
+	redactions := map[string]logging.Redaction{
+		"id":                logging.NewRedaction().HTTP().Keys("id"),
+		"execution_context": logging.NewRedaction().HTTP().Keys("execution_context"),
+	}
+	attach := map[string]func(inner *logging.Logger, r logging.Redaction) *logging.Logger{
+		"Options.Downstream": func(inner *logging.Logger, r logging.Redaction) *logging.Logger {
+			return logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Redaction: r, Downstream: []slog.Handler{inner.Handler()}})
+		},
+		"AddDownstream": func(inner *logging.Logger, r logging.Redaction) *logging.Logger {
+			outer := logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Redaction: r})
+			outer.AddDownstream(inner.Handler())
+			return outer
+		},
+		"Wrap": func(inner *logging.Logger, r logging.Redaction) *logging.Logger {
+			return logging.Wrap(inner.Handler(), logging.HandlerOptions{Redaction: r})
+		},
+	}
+	for rname, r := range redactions {
+		for aname, a := range attach {
+			t.Run(rname+"/"+aname, func(t *testing.T) {
+				ctx, _, _ := nodeContext(t)
+				var out bytes.Buffer
+				inner := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
+				a(inner, r).InfoContext(ctx, "m")
+				assertEnrichedOnce(t, &out)
+			})
+		}
+	}
+}
+
+func TestDefaultOverALoggerDefaultCarriesTheExecutionContextOnce(t *testing.T) {
+	cases := map[string]func(*logging.Logger) *logging.Logger{
+		"Default":        func(l *logging.Logger) *logging.Logger { return l },
+		"Default().With": func(l *logging.Logger) *logging.Logger { return l.With("a", 1) },
+	}
+	for name, derive := range cases {
+		t.Run(name, func(t *testing.T) {
+			restoreDefault(t)
+			ctx, _, childID := nodeContext(t)
+			var out bytes.Buffer
+			installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: logging.NewRedaction().HTTP()})
+			slog.SetDefault(slog.New(installed.Handler()))
+
+			derive(logging.Default()).InfoContext(ctx, "m", "list", []string{"x", "y"})
+			assertEnrichedOnce(t, &out)
+			line := jsonLine(t, &out)
+			group, _ := line["execution_context"].(map[string]any)
+			if group["id"] != childID || line["Authorization"] != "[REDACTED:credential]" {
+				t.Errorf("written record = %v", line)
+			}
+			if list, ok := line["list"].([]any); !ok || len(list) != 2 {
+				t.Errorf("list = %#v, want a JSON array", line["list"])
+			}
+		})
+	}
+}
+
 func TestDefaultOverALoggerDefaultCarriesTheExecutionContextOnceInsideItsGroup(t *testing.T) {
 	restoreDefault(t)
 	ctx, _, childID := nodeContext(t)
@@ -119,213 +192,116 @@ func TestDefaultOverALoggerDefaultCarriesTheExecutionContextOnceInsideItsGroup(t
 	slog.SetDefault(slog.New(installed.Handler()))
 
 	logging.Default().With("a", 1).WithGroup("g").InfoContext(ctx, "m")
-	if n := strings.Count(out.String(), `"execution_context"`); n != 1 {
-		t.Fatalf("record carries the execution context %d times, want 1:\n%s", n, out.String())
-	}
+	assertEnrichedOnce(t, &out)
 	line := jsonLine(t, &out)
 	g, _ := line["g"].(map[string]any)
 	group, _ := g["execution_context"].(map[string]any)
 	if group["id"] != childID || g["Authorization"] != "[REDACTED:credential]" || line["a"] != float64(1) {
 		t.Errorf("written record = %v", line)
 	}
-	assertNoSecret(t, out.String())
 }
 
-func TestLoggerHandedInAsDownstreamAddsTheExecutionContextOnce(t *testing.T) {
-	ctx, _, _ := nodeContext(t)
-	var out bytes.Buffer
-	inner := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
-	logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Downstream: []slog.Handler{inner.Handler()}}).InfoContext(ctx, "m")
-	if n := strings.Count(out.String(), `"execution_context"`); n != 1 {
-		t.Errorf("record carries the execution context %d times, want 1:\n%s", n, out.String())
-	}
-}
+// freshHandler writes a fresh record with the context of each record it handles through fresh.
+type freshHandler struct{ fresh *logging.Logger }
 
-// relayHandler hands each record to forward, and writes a fresh record with the same context
-// through fresh.
-type relayHandler struct {
-	forward slog.Handler
-	fresh   *logging.Logger
-}
+func (h freshHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h freshHandler) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h freshHandler) WithGroup(string) slog.Handler            { return h }
 
-func (h relayHandler) Enabled(context.Context, slog.Level) bool { return true }
-func (h relayHandler) WithAttrs([]slog.Attr) slog.Handler       { return h }
-func (h relayHandler) WithGroup(string) slog.Handler            { return h }
-
-func (h relayHandler) Handle(ctx context.Context, rec slog.Record) error {
-	if err := h.forward.Handle(ctx, rec); err != nil {
-		return err
-	}
+func (h freshHandler) Handle(ctx context.Context, _ slog.Record) error {
 	h.fresh.InfoContext(ctx, "fresh")
 	return nil
 }
 
-func TestFreshRecordADownstreamWritesWithTheContextCarriesTheExecutionContext(t *testing.T) {
+func TestFreshRecordWrittenThroughANestedLoggerCarriesTheExecutionContext(t *testing.T) {
 	ctx, _, childID := nodeContext(t)
-	var forwarded, fresh bytes.Buffer
-	nested := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &forwarded})
-	other := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &fresh})
-	relay := relayHandler{forward: nested.Handler(), fresh: other}
-	logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Downstream: []slog.Handler{relay}}).InfoContext(ctx, "m")
+	var out bytes.Buffer
+	inner := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: logging.NewRedaction().HTTP()})
+	logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Downstream: []slog.Handler{freshHandler{fresh: inner}}}).InfoContext(ctx, "m")
 
-	if n := strings.Count(forwarded.String(), `"execution_context"`); n != 1 {
-		t.Errorf("forwarded record carries the execution context %d times, want 1:\n%s", n, forwarded.String())
-	}
-	line := jsonLine(t, &fresh)
+	assertEnrichedOnce(t, &out)
+	line := jsonLine(t, &out)
 	group, _ := line["execution_context"].(map[string]any)
-	if group["id"] != childID || line["tenant"] != "acme" {
+	if line["msg"] != "fresh" || group["id"] != childID || line["tenant"] != "acme" {
 		t.Errorf("fresh record = %v, want the execution context of %s", line, childID)
 	}
 }
 
-// sameIdentityHandler forwards each record to nested, then writes there a distinct record with the
-// same context, the zero time, the record's level and PC 0.
-type sameIdentityHandler struct{ nested slog.Handler }
-
-func (h sameIdentityHandler) Enabled(context.Context, slog.Level) bool { return true }
-func (h sameIdentityHandler) WithAttrs([]slog.Attr) slog.Handler       { return h }
-func (h sameIdentityHandler) WithGroup(string) slog.Handler            { return h }
-
-func (h sameIdentityHandler) Handle(ctx context.Context, rec slog.Record) error {
-	if err := h.nested.Handle(ctx, rec); err != nil {
-		return err
-	}
-	return h.nested.Handle(ctx, slog.NewRecord(time.Time{}, rec.Level, "second", 0))
-}
-
-func TestDistinctRecordsSharingTimeLevelAndPCEachCarryTheExecutionContextOnce(t *testing.T) {
-	ctx, _, childID := nodeContext(t)
-	var out bytes.Buffer
-	nested := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
-	outer := logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{
-		Downstream: []slog.Handler{sameIdentityHandler{nested: nested.Handler()}},
-	})
-	if err := outer.Handler().Handle(ctx, slog.NewRecord(time.Time{}, slog.LevelInfo, "first", 0)); err != nil {
-		t.Fatal(err)
-	}
-
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("written %d records, want 2:\n%s", len(lines), out.String())
-	}
-	for _, l := range lines {
-		if n := strings.Count(l, `"execution_context"`); n != 1 {
-			t.Errorf("record carries the execution context %d times, want 1:\n%s", n, l)
-		}
-		var rec map[string]any
-		if err := json.Unmarshal([]byte(l), &rec); err != nil {
-			t.Fatalf("record is not JSON: %v\n%s", err, l)
-		}
-		group, _ := rec["execution_context"].(map[string]any)
-		if group["id"] != childID {
-			t.Errorf("record = %v, want the execution context of %s", rec, childID)
-		}
+func TestCallerGroupHoldingTheCurrentIDDoesNotSuppressTheExecutionContext(t *testing.T) {
+	ctx, rootID, childID := nodeContext(t)
+	rec := logtest.New()
+	logging.Wrap(rec, logging.HandlerOptions{}).InfoContext(ctx, "m", slog.Group("g", slog.String("id", childID)))
+	got := rec.Records()[0].Attrs
+	if got["g.id"] != childID || got["execution_context.id"] != childID ||
+		got["execution_context.chain"] != rootID+","+childID || got["tenant"] != "acme" {
+		t.Errorf("attributes = %v", got)
 	}
 }
 
-// adapterHandler forwards each record to next with its time truncated to the hour and its level
-// raised to warn.
-type adapterHandler struct{ next slog.Handler }
-
-func (h adapterHandler) Enabled(context.Context, slog.Level) bool { return true }
-func (h adapterHandler) WithAttrs([]slog.Attr) slog.Handler       { return h }
-func (h adapterHandler) WithGroup(string) slog.Handler            { return h }
-
-func (h adapterHandler) Handle(ctx context.Context, rec slog.Record) error {
-	rec = rec.Clone()
-	rec.Time = rec.Time.Truncate(time.Hour)
-	rec.Level = slog.LevelWarn
-	return h.next.Handle(ctx, rec)
-}
-
-func TestRecordAnAdapterChangesBeforeANestedLoggerCarriesTheExecutionContextOnce(t *testing.T) {
-	ctx, _, _ := nodeContext(t)
-	var out bytes.Buffer
-	nested := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
-	logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{
-		Downstream: []slog.Handler{adapterHandler{next: nested.Handler()}},
-	}).InfoContext(ctx, "m")
-	if n := strings.Count(out.String(), `"execution_context"`); n != 1 {
-		t.Errorf("record carries the execution context %d times, want 1:\n%s", n, out.String())
-	}
-}
-
-// captureHandler keeps each record it handles as it arrives.
-type captureHandler struct{ records *[]slog.Record }
-
-func (h captureHandler) Enabled(context.Context, slog.Level) bool { return true }
-func (h captureHandler) WithAttrs([]slog.Attr) slog.Handler       { return h }
-func (h captureHandler) WithGroup(string) slog.Handler            { return h }
-
-func (h captureHandler) Handle(_ context.Context, rec slog.Record) error {
-	*h.records = append(*h.records, rec.Clone())
-	return nil
-}
-
-func TestCallerAttributeKeyedExecutionContextCannotSuppressTheExecutionContext(t *testing.T) {
+func TestCallerAttributeKeyedExecutionContextIsWrittenUnderExecutionContextCaller(t *testing.T) {
 	cases := []struct {
 		name   string
-		log    func(l *logging.Logger, ctx context.Context)
-		caller slog.Value
+		attr   slog.Attr
+		caller any
 	}{
-		{
-			name: "group",
-			log: func(l *logging.Logger, ctx context.Context) {
-				l.InfoContext(ctx, "m", slog.Group("execution_context", slog.String("id", "forged")))
-			},
-			caller: slog.GroupValue(slog.String("id", "forged")),
-		},
-		{
-			name: "string",
-			log: func(l *logging.Logger, ctx context.Context) {
-				l.LogAttrs(ctx, slog.LevelInfo, "m", slog.String("execution_context", "forged"))
-			},
-			caller: slog.StringValue("forged"),
-		},
+		{"string", slog.String("execution_context", "forged"), "forged"},
+		{"group", slog.Group("execution_context", slog.String("id", "forged")), map[string]any{"id": "forged"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, rootID, childID := nodeContext(t)
-			var records []slog.Record
-			tc.log(logging.Wrap(captureHandler{records: &records}, logging.HandlerOptions{}), ctx)
-			if len(records) != 1 {
-				t.Fatalf("records = %d, want 1", len(records))
-			}
+			var out bytes.Buffer
+			l := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
+			l.LogAttrs(ctx, slog.LevelInfo, "m", slog.String("before", "b"), tc.attr, slog.String("after", "a"))
 
-			var callerKept, real bool
-			var tenant any
-			records[0].Attrs(func(a slog.Attr) bool {
-				switch a.Key {
-				case "execution_context":
-					v := a.Value.Resolve()
-					if v.Equal(tc.caller) {
-						callerKept = true
-						return true
-					}
-					members := map[string]string{}
-					for _, m := range v.Group() {
-						members[m.Key] = m.Value.String()
-					}
-					real = members["id"] == childID && members["chain"] == rootID+","+childID
-				case "tenant":
-					tenant = a.Value.Any()
-				}
-				return true
-			})
-			if !callerKept || !real || tenant != "acme" {
-				t.Errorf("caller attribute kept = %v, execution context of %s = %v, tenant = %#v; record attributes: %v",
-					callerKept, childID, real, tenant, attrList(records[0]))
+			if n := topLevelKeyCount(t, out.Bytes(), "execution_context"); n != 1 {
+				t.Errorf("record carries %d execution_context keys, want 1:\n%s", n, out.String())
+			}
+			line := jsonLine(t, &out)
+			group, _ := line["execution_context"].(map[string]any)
+			if group["id"] != childID || group["chain"] != rootID+","+childID || line["tenant"] != "acme" {
+				t.Errorf("execution context = %v, want that of %s", line, childID)
+			}
+			if got, _ := json.Marshal(line["execution_context_caller"]); string(got) != mustJSON(t, tc.caller) {
+				t.Errorf("execution_context_caller = %s, want %s", got, mustJSON(t, tc.caller))
+			}
+			if line["before"] != "b" || line["after"] != "a" {
+				t.Errorf("record = %v, want the other caller attributes kept", line)
 			}
 		})
 	}
 }
 
-// attrList returns the top-level attributes of rec.
-func attrList(rec slog.Record) []slog.Attr {
-	var attrs []slog.Attr
-	rec.Attrs(func(a slog.Attr) bool {
-		attrs = append(attrs, a)
-		return true
-	})
-	return attrs
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// topLevelKeyCount returns how many times key occurs among the top-level keys of the JSON object
+// data holds, counting duplicates a map would merge.
+func topLevelKeyCount(t *testing.T, data []byte, key string) int {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		t.Fatalf("output is not a JSON object: %v\n%s", err, data)
+	}
+	n := 0
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatalf("decoding key: %v\n%s", err, data)
+		}
+		if tok == key {
+			n++
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			t.Fatalf("decoding value: %v\n%s", err, data)
+		}
+	}
+	return n
 }
