@@ -7,7 +7,7 @@
 //
 //	srv, err := httpserver.New(h).
 //		Addr(":8080").
-//		BearerTokenFunc(tok).
+//		BearerTokenFunc(tok, securityctx.User("svc")).
 //		UnauthenticatedPaths("/livez").
 //		Build(ctx)
 //
@@ -63,21 +63,24 @@
 //
 // # Authentication
 //
-// An Authenticator decides whether a request carries valid credentials: Authenticate returns nil
-// or an error that never contains a credential, and Challenge is the value of the
+// An Authenticator decides whether a request carries valid credentials: Authenticate returns the
+// securityctx.Principal the request runs as, or an error that never contains a credential, and Challenge is the value of the
 // WWW-Authenticate header sent with a rejection. Builder.Authenticator installs one, given as a
 // factory that Build calls once per server with a Binding through which the authenticator
 // configures that server; Static wraps an authenticator that needs nothing from it, and a factory
 // that returns nil fails Build with ErrNilAuthenticator, and a nil pointer, map, slice, func or
 // chan stored in the returned Authenticator counts as nil too. Builder.BearerTokenFunc installs
-// BearerToken, which matches "Authorization: Bearer <token>", the
+// BearerToken, which authenticates as the Principal it is given (an invalid one fails Build) and matches "Authorization: Bearer <token>", the
 // scheme case-insensitively, against the token a func returns on every request, so a rotated
 // token takes effect at once. The comparison is of SHA-256 digests in constant time, which
 // reveals the content of neither token. Hashing each token takes time that follows its length, so
 // the comparison does not hide the length of either: the length of the expected token is
 // configuration, not a secret. An empty token, or a nil func, rejects every request.
 //
-// RequireAuth rejects a request the authenticator refuses with a CodeUnauthenticated 401 carrying
+// RequireAuth establishes a security context (securityctx.Establish) running as the Principal an
+// authenticated request returns and hands the handler the request carrying it. The access record of
+// Log and the panic record of Recover carry no security context, since RequireAuth sits inside both.
+// It rejects a request the authenticator refuses with a CodeUnauthenticated 401 carrying
 // the challenge. The error handler chain decides how it looks, so an authenticator whose factory
 // registers a handler can answer a browser with a redirect. Authenticate runs before the body limit applies, so an authenticator that
 // reads the body must bound the read itself, for example with http.MaxBytesReader.
@@ -224,7 +227,7 @@
 //	mux.Handle("/", checks.Handler())
 //	err := httpserver.New(mux).Addr(":8080").Logger(logger).
 //		ErrorHandler(httpserver.ProblemDetails()).
-//		BearerTokenFunc(token).UnauthenticatedPaths("/livez", "/readyz").
+//		BearerTokenFunc(token, securityctx.User("svc")).UnauthenticatedPaths("/livez", "/readyz").
 //		Serve(ctx, 30*time.Second)
 //
 // # Timeouts

@@ -2,17 +2,21 @@
 
 `go.vipengele.org/httpserver`: the HTTP server kit. `New(handler)` returns a fluent `Builder`
 (`Addr`, `Logger`, `TLS`, `AllowedHosts`, `AllowedOrigins`, `CORS`, `CacheControl`, `Authenticator`,
-`BearerTokenFunc`, `UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build(ctx)`
+`BearerTokenFunc` (token func and the `securityctx.Principal` it authenticates as), `UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build(ctx)`
 wraps the handler in a fixed chain of hardening middleware (request ID, recover, log, secure headers,
 host and origin allow-lists, CORS when configured, authentication when configured, body limit), sets conservative timeouts and limits, and returns the `*http.Server` (ADR-0026, ADR-0049):
 
 ```go
-srv, err := httpserver.New(h).Addr(":8080").BearerTokenFunc(tok).UnauthenticatedPaths("/livez").Build(ctx)
+srv, err := httpserver.New(h).Addr(":8080").BearerTokenFunc(tok, securityctx.User("svc")).UnauthenticatedPaths("/livez").Build(ctx)
 ```
 
 Every refusal is a `Rejection` answered by `Reject` through an ordered chain of `ErrorHandler`s
 (`ProblemDetails()` for RFC 9457, the envelope as the fallback); `Handler` adapts a
 `func(w, r) error` so its errors go through the same chain.
+
+`Authenticate` returns the `securityctx.Principal` the request runs as; `RequireAuth` establishes a security
+context for it, so the handler sees it while the `Log` access and `Recover` panic records carry none
+(`RequireAuth` sits inside both).
 
 An `Authenticator` that also implements `UnauthenticatedResponder` answers a refused request itself
 (`RespondUnauthenticated` returns true once it wrote the response, false with nothing written to let the
@@ -59,7 +63,7 @@ go mod tidy
 ## Gotchas
 
 - `depguard` in `.golangci.yml` allows the standard library, `go.vipengele.org/commons/envelope`,
-  `go.vipengele.org/commons/clock`, `go.vipengele.org/commons/logging` and this module, nothing else, with
+  `go.vipengele.org/commons/clock`, `go.vipengele.org/commons/logging`, `go.vipengele.org/commons/securityctx` and this module, nothing else, with
   `go.vipengele.org/commons/clock/clocktest` in tests only, and `gochecknoglobals` is on: defaults
   are built by functions, never package variables.
 - The middleware order `Build` installs is fixed and each position has a reason (`doc.go`); a change to it
