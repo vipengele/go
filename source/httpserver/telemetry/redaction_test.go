@@ -2,6 +2,8 @@ package telemetry
 
 import (
 	"bytes"
+	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -104,5 +106,55 @@ func TestWrapRedactsTheErrorTextAHandlerGivesTheSpan(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A recorded error wrapped by generic wrappers is named by the first error in its chain that is not
+// one, never by the wrapper.
+func TestWrapNamesARecordedErrorByTheFirstNonGenericErrorOfItsChain(t *testing.T) {
+	rec := newRecorder(t)
+	srv := build(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		trace.SpanFromContext(r.Context()).RecordError(fmt.Errorf("outer: %w", &detailError{"inner"}))
+	}))
+	Wrap(rec.tel, srv)
+
+	serve(srv, httptest.NewRequest(http.MethodGet, "http://localhost/", nil))
+
+	_, s := rec.onlySpan()
+	if len(s.Events) != 1 {
+		t.Fatalf("span has %d events, want 1: %+v", len(s.Events), s.Events)
+	}
+	if v, _ := attr(s.Events[0].Attributes, "exception.type"); v != "*telemetry.detailError" {
+		t.Errorf("exception.type = %v, want *telemetry.detailError", v)
+	}
+}
+
+// A multipart form a handler parses is handed back to the request the server passed in, where
+// net/http removes its files.
+func TestWrapHandsTheParsedMultipartFormBackToTheRequest(t *testing.T) {
+	rec := newRecorder(t)
+	srv := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 10); err != nil {
+			t.Errorf("ParseMultipartForm: %v", err)
+		}
+	})}
+	Wrap(rec.tel, srv)
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if err := mw.WriteField("k", "v"); err != nil {
+		t.Fatalf("WriteField: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	serve(srv, req)
+	rec.spans()
+
+	if req.MultipartForm == nil {
+		t.Error("request has no MultipartForm after the handler parsed one")
 	}
 }
