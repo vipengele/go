@@ -865,9 +865,9 @@ conversation so far, and nothing about the model.
 _Avoid_: call, query
 
 **Message**:
-One turn of a conversation: a role, user or assistant, and an ordered list of **Content**. The system
+One entry of a conversation: a role, user or assistant, and an ordered list of **Content**. The system
 instructions are a **Prompt**, not a role.
-_Avoid_: chat message, turn
+_Avoid_: chat message, turn (a **Turn** is the work an **Agent** does, and it appends **Message**s)
 
 **Content**:
 One typed block of a **Message**: text, a tool use, a tool result, an image or reasoning. Every kind but
@@ -909,3 +909,105 @@ _Avoid_: collector, buffer
 **Usage**:
 The tokens a response used: input, output, and those read from or written to the provider's cache.
 _Avoid_: cost, billing
+
+## Agent vocabulary
+
+These name what the `ai/agent` projects build: a long-running conversation with a language model that
+uses tools, held across many inputs that may be days apart, over any **Model** and any store.
+
+**Agent**:
+The definition of how a conversation is held: a **Model**, a **Prompt**, a **Tool set**, a store of
+**Session**s and a **Busy policy** default. It holds no state of its own; everything that persists is in a
+**Session**.
+_Avoid_: bot, assistant, service (a **Service** is a daemon's registration)
+
+**Session**:
+The durable conversation between one party and an **Agent**, identified by a session id: the append-only
+log of its **Message**s, with the record of each **Turn** that wrote them. It outlives any process.
+_Avoid_: thread, chat, conversation (the whole subject of the `ai` projects), database session (a
+**Direct endpoint** term)
+
+**Input**:
+What a caller hands an **Agent** to start a **Turn**: the content, the provider's id for the message it
+came from, and a **Busy policy** that may override the **Agent**'s. It need not come from a person: a
+timer or an event is an **Input** too.
+_Avoid_: request (a **Request** goes to a **Model**), event (an **Event** is a streamed response's)
+
+**Turn**:
+Everything an **Agent** does for one **Input**: it claims the **Session**, runs **Round**s until the **Model**
+stops asking for tools, commits what it appended and returns the outgoing **Message**s, then awaits the
+application's **Acknowledgement** of them. A **Turn** that shares an **Input**'s provider id with an earlier
+one does nothing.
+_Avoid_: step, run (an eval's), job (a **Job** is scheduled work)
+
+**Round**:
+One call to the **Model** inside a **Turn**, with the execution of the tool uses it asked for. A **Turn**
+has one or more.
+_Avoid_: step, iteration
+
+**Claim**:
+A **Turn**'s exclusive hold on a **Session**, with an expiry, kept from its first **Round** until its
+**Acknowledgement**. A later **Turn** may take over an expired **Claim**, and the earlier **Turn** can no longer
+commit.
+_Avoid_: lease (a **Task**'s, in **Jobs**), lock (held on a file)
+
+**Busy policy**:
+What an **Input** asks for when its **Session** already has a **Turn** that is not acknowledged: reject it,
+queue it to run after that **Turn**, or interrupt that **Turn**. An interrupted **Turn** finishes the tool
+uses already running, keeps them and their results, drops its unfinished output and hands the **Claim** over.
+_Avoid_: concurrency mode, double-texting strategy
+
+**Compaction**:
+What keeps a long **Session** inside the **Model**'s context window without rewriting it: the most recent
+**Turn**s stay word for word, the tool results older than the last few tool calls are cleared, and what is
+left before them becomes one summary **Message**. It is recorded as an entry of the **Session**, with the
+**Turn** it covers up to, and later **Request**s are built from it; the **Message**s it replaced stay in the log.
+_Avoid_: truncation, trimming, pruning
+
+**Compactor**:
+What an **Agent** asks to make a **Compaction** when a **Session** has grown past a threshold. Its result is
+the summary **Message** and the point it covers up to.
+_Avoid_: summarizer (a **Summarizer** only turns text into a shorter text)
+
+**Acknowledgement**:
+What an application tells an **Agent** about the outgoing **Message**s of a **Turn**: delivered, failed, or
+delivered in part with the text that reached the user. Until it arrives the **Turn** is not finished, and a
+**Request** built meanwhile says that delivery was not confirmed.
+_Avoid_: receipt, delivery report, ack
+
+## Query and eval vocabulary
+
+These name the one-shot layer of the `ai` projects and how they are scored (ADR-0057, ADR-0059).
+
+**Query**:
+One call to a **Model** with a **Prompt** and no **Tool**s, whose answer is a value of a declared Go type. The
+type defines the JSON Schema the provider is asked to follow, so the answer is typed or the call fails.
+_Avoid_: completion, ask, structured call
+
+**Classifier**:
+What picks one label from a closed set for a subject, given an instruction: the label, a probability for each
+label when it has them, an optional reason and the **Usage**. One built on a **Query** has no probabilities and
+says so; a caller may add an explicit "unsure" label to it.
+_Avoid_: judge (a judge is a **Classifier** used in an eval), router
+
+**Summarizer**:
+What turns a text into a shorter text, with a predefined prompt that a caller may replace.
+_Avoid_: compactor (a **Compactor** also keeps recent **Turn**s and clears tool results)
+
+**Case**:
+One task an eval gives a subject, with the checks its result must pass. A **Case** belongs to a **Dataset**
+and has an id and a version.
+_Avoid_: test, scenario, sample
+
+**Dataset**:
+A versioned set of **Case**s. Its digest identifies its content, so two runs are only compared on the same one.
+_Avoid_: suite, corpus, fixture
+
+**Trial**:
+One execution of a **Case**. A **Case** runs several, because a model's answer varies, and its pass rate is the
+share of its **Trial**s that passed.
+_Avoid_: attempt (a **Task**'s run in **Jobs**), run (the whole eval), iteration
+
+**Verdict**:
+A **Classifier**'s answer to one assertion of a **Trial**: the label, its confidence, its reason.
+_Avoid_: grade, score (a score is a number an assertion records)
