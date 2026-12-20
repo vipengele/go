@@ -698,3 +698,12 @@ func TestRewritingPrefixRuleTokenInAJSONPropertyNameTakesTheMarker(t *testing.T)
 		t.Errorf("Text(%q) = %q, want it unchanged", want, got)
 	}
 }
+
+// A pattern whose source ends inside a \Q quote builds a Redactor, its follower written from the
+// parsed pattern rather than from the source, and its match is still redacted.
+func TestPatternEndingInsideAQuoteBuildsARedactor(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\b\Qfoo`), nil), Marker("q"))))
+	if got, want := r.Text("a foo b"), "a [REDACTED:q] b"; got != want {
+		t.Errorf("Text = %q, want %q", got, want)
+	}
+}

@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -142,7 +144,20 @@ type Redactor struct {
 	rules bool
 	// rewrites is set when a Rule of r has a Strategy that rewrites the text it replaces.
 	rewrites bool
+	// names holds what [Redactor.Name] returned for a name, by the name, and named how many entries
+	// it holds. A name depends only on r's Rules, so its result never changes. At most
+	// [nameCacheSize] names of at most [nameCacheKeyLen] bytes are held; once full, a new name is
+	// redacted every time and never stored, so a stream of distinct names cannot grow it.
+	names sync.Map
+	named atomic.Int64
 }
+
+// nameCacheSize bounds the names [Redactor.Name] holds, and nameCacheKeyLen the length of a name
+// it holds, so the cache holds at most their product of key bytes and the results beside them.
+const (
+	nameCacheSize   = 1024
+	nameCacheKeyLen = 256
+)
 
 // nameStart matches what precedes a key in textHeader and jsonHeader, so a key matches only
 // whole: the start of the text, a byte that cannot be part of a key, neither a word character nor
@@ -203,9 +218,10 @@ func (c contentRule) oneToken(token string) bool {
 // text, marker c's marker, which a part of m takes when [claim] splits it, and rule the index of c.
 // A whole number outside a JSON string, quoted, is rewritten as [Strategy.applyJSON] writes it. A
 // match inside a JSON property name takes the marker, which keeps the text valid JSON and never
-// collides with a rewritten name or a real key: rewritten, a name could become another name the
-// object holds, and a parser keeps only one of them. Two distinct names one Rule claims share its
-// marker, as they do under a Marker Rule.
+// collides with a rewritten name: rewritten, a name could become another, starred name the object
+// holds, and a parser keeps only one of them. The marker is not unique: two distinct names one Rule
+// claims share it, and so does a name the text already holds that is that marker, which is
+// protected as a marker, as they do under a Marker Rule.
 func (c contentRule) rewritten(s string, m valueMatch, rule int) valueMatch {
 	m.marker, m.rule = c.strategy.marker(), rule
 	if m.name {
@@ -256,13 +272,17 @@ func readsBeside(re *syntax.Regexp) bool {
 // and matches none of "[", "]" and the quote, the bytes a marker, quoted or not, starts and ends
 // with. A match of such a v never runs across a marker, and the byte before a span's end, "]" or a
 // quote, is no word character, as the start of the text is not.
+//
+// The anchored pattern is written from the parsed tree, not from v's source: the source may end
+// inside a \Q quote, which would take the closing ")" as a literal and leave the group open. The
+// tree writes every literal escaped, so it parses back under the same Perl flags.
 func follower(v valueRule) *regexp.Regexp {
 	// v.re was compiled from this source, so it parses.
 	re, _ := syntax.Parse(v.re.String(), syntax.Perl)
 	if v.find != nil || !readsBeside(re) || readsFurther(re) {
 		return nil
 	}
-	return regexp.MustCompile(`^(?:` + v.re.String() + `)`)
+	return regexp.MustCompile(`^(?:` + re.String() + `)`)
 }
 
 // readsFurther reports whether re or any expression inside it is an assertion other than a word
@@ -1644,25 +1664,44 @@ func (r *Redactor) JSON(s string) string { return r.lineAs(s, shapeJSON) }
 // Name returns s, an attribute or group name written as a JSON property name or as the key of a
 // text line, with every secret replaced as it is inside a JSON property name: a prefix or pattern
 // match takes its Rule's marker under every Strategy, as [contentRule.rewritten] gives it, and
-// "Name:" text inside s has its value replaced. A name holding no secret is returned as it is. A
-// redacted name that does not read back as a JSON property name fails closed to the marker
-// "[REDACTED]".
+// "Name:" text inside s has its value replaced. A name holding no secret is returned as it is.
+// Quoting can hide a secret from a Rule, a tab or line break becoming a JSON escape a prefix or a
+// \b no longer matches, so the result is also read as text; a result [Redactor.Text] still
+// changes, or a redacted name that does not read back as a JSON property name, fails closed to the
+// marker "[REDACTED]". Results are cached per Redactor, within the bound [nameCacheSize] sets.
 func (r *Redactor) Name(s string) string {
 	if !r.rules {
 		return s
 	}
+	if v, ok := r.names.Load(s); ok {
+		return v.(string)
+	}
+	name := r.name(s)
+	if len(s) <= nameCacheKeyLen && r.named.Load() < nameCacheSize {
+		if _, loaded := r.names.LoadOrStore(s, name); !loaded {
+			r.named.Add(1)
+		}
+	}
+	return name
+}
+
+// name is [Redactor.Name] without its cache.
+func (r *Redactor) name(s string) string {
+	name := s
 	in := "{" + quoteJSON(s) + ":0}"
-	out := r.JSON(in)
-	if out == in {
-		return s
+	if out := r.JSON(in); out != in {
+		dec := json.NewDecoder(strings.NewReader(out))
+		if _, err := dec.Token(); err != nil {
+			return marker("")
+		}
+		tok, err := dec.Token()
+		decoded, ok := tok.(string)
+		if err != nil || !ok {
+			return marker("")
+		}
+		name = decoded
 	}
-	dec := json.NewDecoder(strings.NewReader(out))
-	if _, err := dec.Token(); err != nil {
-		return marker("")
-	}
-	tok, err := dec.Token()
-	name, ok := tok.(string)
-	if err != nil || !ok {
+	if r.Text(name) != name {
 		return marker("")
 	}
 	return name

@@ -881,3 +881,73 @@ func TestMarkerKeyValueIsTheMarkerBesideARewritingRule(t *testing.T) {
 		t.Errorf("JSON = %q, want %q", got, want)
 	}
 }
+
+// A secret JSON quoting hides from a Rule, a tab in a prefix or a line break before a \b, is found
+// in the name as it is, and the name fails closed to the marker with no part of the secret.
+func TestRedactorNameFindsASecretQuotingHides(t *testing.T) {
+	tests := []struct {
+		r      *Redactor
+		in     string
+		secret string
+	}{
+		{New(NewRedaction().Add(NewRule(Prefix("Tok\t"), Partial("tok")))), "Tok\tabcdef123456", "abcdef"},
+		{New(NewRedaction().Identity()), "\n123-45-6789", "6789"},
+	}
+	for _, tt := range tests {
+		got := tt.r.Name(tt.in)
+		if got != marker("") {
+			t.Errorf("Name(%q) = %q, want %q", tt.in, got, marker(""))
+		}
+		if strings.Contains(got, tt.secret) {
+			t.Errorf("Name(%q) = %q, holds part of the secret", tt.in, got)
+		}
+	}
+}
+
+// A literal name that is a Rule's marker is protected as a marker, so it and a name the Rule claims
+// share the marker: the marker never collides with a rewritten name, but it is not unique.
+func TestALiteralMarkerNameAndAClaimedNameShareTheMarker(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`abcdefghij`), nil), Mask("field"))))
+	got := r.Text(`{"abcdefghij":1,"[REDACTED:field]":2}`)
+	if want := `{"[REDACTED:field]":1,"[REDACTED:field]":2}`; got != want {
+		t.Errorf("Text = %q, want %q", got, want)
+	}
+	if a, b := r.Name("abcdefghij"), r.Name("[REDACTED:field]"); a != b {
+		t.Errorf("Name = %q and %q, want both the marker", a, b)
+	}
+}
+
+// Name returns a repeated name's result from its cache, and the cache holds at most nameCacheSize
+// names, none longer than nameCacheKeyLen.
+func TestRedactorNameCacheIsBounded(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	for range 2 {
+		if got, want := r.Name("ghp_abcdefghij"), "ghp_[REDACTED:gh]"; got != want {
+			t.Errorf("Name = %q, want %q", got, want)
+		}
+	}
+	if v, ok := r.names.Load("ghp_abcdefghij"); !ok || v != "ghp_[REDACTED:gh]" {
+		t.Errorf("cache holds %v, %v for the name, want its result", v, ok)
+	}
+	for i := range 2 * nameCacheSize {
+		name := fmt.Sprintf("status%d", i)
+		if got := r.Name(name); got != name {
+			t.Fatalf("Name(%q) = %q, want it unchanged", name, got)
+		}
+	}
+	long := "ghp_" + strings.Repeat("a", nameCacheKeyLen)
+	if got, want := r.Name(long), "ghp_[REDACTED:gh]"; got != want {
+		t.Errorf("Name(long) = %q, want %q", got, want)
+	}
+	held := 0
+	r.names.Range(func(k, _ any) bool {
+		held++
+		if len(k.(string)) > nameCacheKeyLen {
+			t.Errorf("cache holds a name of %d bytes", len(k.(string)))
+		}
+		return true
+	})
+	if held != nameCacheSize || r.named.Load() != nameCacheSize {
+		t.Errorf("cache holds %d names, counts %d, want %d", held, r.named.Load(), nameCacheSize)
+	}
+}
