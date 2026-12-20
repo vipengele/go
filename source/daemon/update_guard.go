@@ -48,7 +48,7 @@ func (s *Supervisor) bootUpdate(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		s.log.LogAttrs(ctx, slog.LevelWarn, msgUpdateRollbackUnrecorded, slog.Any("err", err))
+		s.log.LogAttrs(ctx, slog.LevelWarn, msgUpdateRollbackUnrecorded, slog.Any("err", redactURLs(err)))
 	}
 	return fmt.Errorf("daemon: update guard rolled the update back: %w", ErrRestartRequired)
 }
@@ -60,6 +60,6 @@ func (s *Supervisor) confirmUpdate(ctx context.Context) {
 		return
 	}
 	if err := s.updateGuard.Confirm(ctx); err != nil {
-		s.log.LogAttrs(ctx, slog.LevelError, msgUpdateConfirmFailed, slog.Any("err", err))
+		s.log.LogAttrs(ctx, slog.LevelError, msgUpdateConfirmFailed, slog.Any("err", redactURLs(err)))
 	}
 }

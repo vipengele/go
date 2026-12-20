@@ -373,7 +373,7 @@ func (s *Supervisor) runRooted(ctx context.Context) error {
 // when the grace period ends, and otherwise at Error, as msgPanicked when it carries a *PanicError
 // and with the message of its event when not. A panic exit isolated under PanicIsolate is logged
 // when it happens. Warn and Error records carry the
-// error under the attribute "err". msgStarted and msgStopped, at Info, are logged for a Runner
+// error under the attribute "err", its URL credentials stripped by redactURLs. msgStarted and msgStopped, at Info, are logged for a Runner
 // whose Start returned nil and for one whose Done then closed in the stop phase without a problem.
 //
 // A reload round ends with one record, or none when Run's context ends it: msgReloadRejected at
@@ -517,7 +517,7 @@ func logRunner(ctx context.Context, log *logging.Logger, level slog.Level, msg, 
 		log.LogAttrs(ctx, level, msg, slog.String("runner", name))
 		return
 	}
-	log.LogAttrs(ctx, level, msg, slog.String("runner", name), slog.Any("err", err))
+	log.LogAttrs(ctx, level, msg, slog.String("runner", name), slog.Any("err", redactURLs(err)))
 }
 
 // logProblem logs err, a problem of the Runner called name, at Error: as msgPanicked when it
@@ -684,7 +684,7 @@ func (s *Supervisor) reloadRound(ctx context.Context, runs []*launched) error {
 	offer, err := s.loadConfig(roundCtx)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.log.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected, slog.Any("err", err))
+			s.log.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected, slog.Any("err", redactURLs(err)))
 			s.observe(ctx, Event{Kind: EventReloadRejected, Err: err})
 		}
 		return nil

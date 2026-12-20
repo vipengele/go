@@ -41,9 +41,11 @@ Run from `source/telemetry/daemon`: `go build ./...`, `go vet ./...`, `go test -
   local level is exported though never written. What only the `RedactingWriter` redacts in the
   written line (the object of a `WithGroup` group under a sensitive key name) is exported
   unredacted; a secret is logged as an attribute whose key the `Redaction` names. Error text the
-  Supervisor logs under `"err"` is exported as written, so a credential the `Redaction` does not
-  match (a URL query's `access_token`) reaches the collector; the tool adds a `Pattern` rule, since
-  `Keys` never matches a `name=value` parameter inside a string; that rule covers the spans too. A nil logger attaches no bridge,
+  Supervisor logs under `"err"` has the query values, fragment and userinfo password of every
+  `*url.Error` stripped by the Supervisor; any other credential the `Redaction` does not match
+  reaches the collector, and the tool adds a `Pattern` rule, since `Keys` never matches a
+  `name=value` parameter inside a string. `redaction_test.go` guards the query case with the HTTP
+  preset and no `Pattern` rule. A nil logger attaches no bridge,
   but the global logger provider still exports what an OpenTelemetry log emitter writes;
   `Settings.Logs` false disables all log export. Every record reaching the logger's handler is exported,
   including `logging.Default` records of libraries when `slog.Default` writes through
@@ -53,7 +55,9 @@ Run from `source/telemetry/daemon`: `go build ./...`, `go vet ./...`, `go test -
   by the Redaction the tool builds its logger with (one `redaction.Redactor`, never one reached
   through a logger). Without it a failure is labelled by the daemon sentinel or the innermost error
   type (`errType`) alone, so no text is exported unredacted by default. The zero Redaction redacts
-  nothing: passing it exports error text as written. `redaction_test.go` guards this.
+  nothing: passing it exports error text as written. The observer's error is the Supervisor's
+  unstripped one, so a URL query token reaches the span description unless a `Pattern` rule of
+  that Redaction matches it. `redaction_test.go` guards this.
 - A collector that is down never fails the daemon: its errors go to the `WithErrorHandler` sink.
 - `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new
   import outside the allow list or a package-level variable fails lint.

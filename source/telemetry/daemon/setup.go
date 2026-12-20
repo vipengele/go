@@ -48,10 +48,11 @@ func WithTelemetryOptions(opts ...telemetry.Option) Option {
 // WithRedaction gives the observer red, the Redaction the tool builds its logger with, so spans and
 // log records are redacted by one rule: the Error status description of a span is then the text of
 // its error redacted by red. Without it a span carries the error's type and no error text. red
-// redacts text as the logger does, so a credential it does not match, a token in a URL query for
-// instance, reaches the collector in spans as in logs, and a tool adds a Redaction.Pattern rule for
-// it: Redaction.Keys matches an attribute key, "Name:" in text and a JSON key, never a name=value
-// query parameter inside a string. The zero Redaction redacts nothing, so passing it exports every
+// redacts text as the logger does, so a credential it does not match reaches the collector, and a
+// tool adds a Redaction.Pattern rule for it: Redaction.Keys matches an attribute key, "Name:" in
+// text and a JSON key, never a name=value query parameter inside a string. The span's error is the
+// one the Supervisor gives its observers, with a URL's query values left in, which the Supervisor
+// strips only from the log record, so a URL query token needs that rule to stay out of the spans. The zero Redaction redacts nothing, so passing it exports every
 // error text as written.
 func WithRedaction(red redaction.Redaction) Option {
 	return func(o *options) {
@@ -100,11 +101,11 @@ func (r *Result) Options() []daemon.Option { return r.options }
 // only the RedactingWriter beneath a Logger built by logging.New redacts in the written line, such
 // as the whole object of a group opened by WithGroup under a sensitive key name (Authorization) in
 // a JSON line, is exported unredacted: a tool logs a secret as an attribute whose key the Redaction
-// names, never as the child of a group so named. Error text the Supervisor logs under "err" is
-// exported as written, and a credential in it the Redaction does not match, one in a URL query for
-// instance, reaches the collector, so a tool that exports logs adds a Redaction.Pattern rule for it:
-// Redaction.Keys matches an attribute key, "Name:" in text and a JSON key, never a name=value query
-// parameter inside a string.
+// names, never as the child of a group so named. Error text the Supervisor logs under "err" has the
+// query values, fragment and userinfo password of every *url.Error in it stripped; any other
+// credential in it the Redaction does not match reaches the collector, so a tool that exports logs
+// adds a Redaction.Pattern rule for it: Redaction.Keys matches an attribute key, "Name:" in text and
+// a JSON key, never a name=value parameter inside a string.
 //
 // Only records that reach logger's handler from then on are exported, whoever writes them: a record
 // written before Setup is not, and a record of a library given no logger, written through

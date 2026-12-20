@@ -47,10 +47,11 @@ const (
 // the name of the daemon sentinel, *daemon.PanicError or context error the error wraps, else the type of
 // the first error in its chain that is not a generic wrapper. With a redactor, the observer of a Setup
 // given WithRedaction, the Error status description is the error's text redacted by it, the
-// Redaction the tool's logger applies, so a span exposes what the log record of the event exposes;
-// a credential the Redaction does not match, such as a token in a URL query that no Pattern rule
-// names, is exported in both. Without one the status has no description and a span carries no error
-// text, since nothing redacts it: the text stays in the log record the Supervisor writes for the event.
+// Redaction the tool's logger applies. The error is the one the Supervisor gives its observers,
+// whose URL credentials it does not strip as it does in the log record, so a token in a URL query
+// that no Pattern rule names is exported in the span though not in the record. Without one the
+// status has no description and a span carries no error text, since nothing redacts it: the text
+// stays in the log record the Supervisor writes for the event.
 // An event that ends a span none started is dropped, as a started that follows the stopping which
 // ended its start span. Each span is a child of the span the context of
 // its first event holds, if any.

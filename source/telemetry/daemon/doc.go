@@ -12,7 +12,8 @@
 //		return err
 //	}
 //
-//	// The same Redaction redacts the error text of the spans and the log records.
+//	// The same Redaction redacts the error text of the spans and the log records; the query-token
+//	// rule covers a URL query in span text, which the Supervisor strips only from its log records.
 //	tel, err := telemetrydaemon.Setup(ctx, cfg.Telemetry, logger,
 //		telemetrydaemon.WithRedaction(red),
 //		telemetrydaemon.WithErrorHandler(onTelemetryError))
@@ -49,12 +50,13 @@
 // written, and what only the RedactingWriter redacts in the written line, such as the object of a
 // WithGroup group under a sensitive key name, is exported unredacted: a tool logs a secret as an
 // attribute whose key the Redaction names, never as the child of such a group. Error text the
-// Supervisor logs under "err" is exported as written, so a credential in it the Redaction does not
-// match, one in a URL query for instance, reaches the collector, and a tool that exports logs adds a
-// Redaction.Pattern rule for it, since Redaction.Keys never matches a name=value query parameter.
-// The spans carry the error text only when Setup is given WithRedaction, redacted by that Redaction,
-// so the rule that keeps a credential out of the log records keeps it out of the spans; without it
-// they carry the error's type alone.
+// Supervisor logs under "err" has the query values, fragment and userinfo password of every
+// *url.Error in it stripped; any other credential in it the Redaction does not match reaches the
+// collector, and a tool that exports logs adds a Redaction.Pattern rule for it, since Redaction.Keys
+// never matches a name=value parameter inside a string. The spans carry the error text only when
+// Setup is given WithRedaction, redacted by that Redaction and nothing more: the Supervisor gives its
+// observers the error unstripped, so a URL query token reaches a span's description unless a Pattern
+// rule of that Redaction matches it. Without WithRedaction the spans carry the error's type alone.
 // Every record that reaches the logger's handler is exported, including those of libraries given no
 // logger that write through logging.Default while slog.Default writes through that handler; a tool
 // that wants them kept off the collector passes Setup a Logger that is not the slog default. The

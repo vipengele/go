@@ -245,43 +245,32 @@ func TestSetupExportsDefaultLoggerRecordsWhenSlogDefaultIsTheLoggerHandler(t *te
 	}
 }
 
-// The log record of a Runner's failure carries the error text the Supervisor logs under "err"; a
-// Pattern rule of the logger keeps the credential in it off the collector.
-func TestExportedLogsCarryNoCredentialThePatternRedacts(t *testing.T) {
+// The log record of a Runner's failure carries the error text the Supervisor logs under "err", with
+// the query values of a URL in it stripped, so the HTTP preset alone, with no Pattern rule, keeps a
+// query token off the collector.
+func TestExportedLogsCarryNoURLQueryCredentialWithoutAPatternRule(t *testing.T) {
 	const secret = "SECRET-access-token-9876"
 
-	out := &lockedBuffer{}
-	logger, err := logging.New(logging.Options{
-		Writer: io.Discard,
-		Redaction: redaction.NewRedaction().HTTP().Pattern("query-token",
-			regexp.MustCompile(`access_token=[^&\s"]+`), nil),
-	})
+	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: redaction.NewRedaction().HTTP()})
 	if err != nil {
 		t.Fatalf("logging.New: %v", err)
 	}
-	res, err := Setup(t.Context(), stdoutSettings(), logger,
-		WithTelemetryOptions(telemetry.WithWriter(out)))
-	if err != nil {
-		t.Fatalf("Setup: %v", err)
-	}
+	raw := runFailing(t, logger, &url.Error{Op: "Get", URL: "https://api.example/v1?access_token=" + secret,
+		Err: errors.New("connection refused")})
 
-	failing := daemon.Func("failing", func(context.Context) error {
-		return &url.Error{Op: "Get", URL: "https://api.example/v1?access_token=" + secret, Err: errors.New("connection refused")}
-	})
-	sup, err := daemon.New(append(res.Runners(), failing),
-		append(res.Options(), daemon.WithLogger(logger))...)
-	if err != nil {
-		t.Fatalf("daemon.New: %v", err)
-	}
-	if err := sup.Run(t.Context()); err == nil {
-		t.Fatal("Run = nil, want the failing Runner's error")
-	}
-
-	raw := out.Bytes()
 	if bytes.Contains(raw, []byte(secret)) {
 		t.Errorf("exported output holds %q:\n%s", secret, raw)
 	}
-	if !bytes.Contains(raw, []byte("[REDACTED:query-token]")) {
-		t.Errorf("exported output lacks the query-token marker, so the failure record was not exported:\n%s", raw)
+	var found bool
+	for _, body := range decodeStdout(t, raw).logs {
+		if strings.Contains(body, "runner exited") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the failure record was not exported:\n%s", raw)
+	}
+	if !bytes.Contains(raw, []byte(`https://api.example/v1?access_token=REDACTED`)) {
+		t.Errorf("exported output lacks the stripped URL, so the error text was not exported:\n%s", raw)
 	}
 }
