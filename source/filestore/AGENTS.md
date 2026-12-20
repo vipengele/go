@@ -1,7 +1,9 @@
 # filestore
 
 `go.vipengele.org/filestore`: named files that a service reads from a store and keeps current while
-it runs. Read `doc.go` first. Its only sibling dependency is `go.vipengele.org/commons`.
+it runs: the `Store` seam, the polling `Cache` with per-file hooks, and an on-disk copy as the
+fallback when the store is unreachable. `memstore` is the in-memory store and `storetest` the
+conformance suite every store passes. Read `doc.go` first. Its only sibling dependency is `go.vipengele.org/commons`.
 
 ## Commands (run from `source/filestore`)
 
