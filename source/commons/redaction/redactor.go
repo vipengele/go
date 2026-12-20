@@ -423,7 +423,10 @@ func (r *Redactor) redact(s string, shape lineShape, at jsonString, md mode) str
 
 // replaceKeys returns s with the value of every match of the header of shape, textHeader or
 // jsonHeader, replaced by the marker of its key, or, in modeRewrite, as the Strategy of its key
-// rewrites it: a text value as it stands, and the content of a JSON string decoded.
+// rewrites it when the match is exactly one value: the content of a JSON string the quoted
+// separator opens, decoded. A text header's value runs to the end of the line and a JSON header's
+// bare-colon value to the end of the string, so either holds more than the secret and takes the
+// marker.
 func (r *Redactor) replaceKeys(s string, shape lineShape, md mode) string {
 	header := r.textHeader
 	if shape == shapeJSON {
@@ -442,10 +445,8 @@ func (r *Redactor) replaceKeys(s string, shape lineShape, md mode) string {
 		repl := st.marker()
 		switch {
 		case md != modeRewrite || !st.rewritesText():
-		case shape == shapeJSON:
+		case shape == shapeJSON && strings.HasPrefix(s[keyEnd:value], `"`):
 			repl = rewriteContent(st, s[value:m[1]])
-		default:
-			repl, _ = st.apply(s[value:m[1]])
 		}
 		b.WriteString(repl)
 		last = m[1]

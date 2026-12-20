@@ -1630,3 +1630,14 @@ func TestRedactingWriterMarksAValueCutByAnOverflow(t *testing.T) {
 		t.Errorf("output = %.80q, want %q", got, want)
 	}
 }
+
+func TestRedactingWriterMarksAPartialTextHeaderValueRunningToTheEndOfTheLine(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, New(NewRedaction().Add(NewRule(Name("password"), Partial("pw")))))
+	if _, err := w.Write([]byte("password: hunter2 user=alice path=/api/v1/things\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "password: [REDACTED:pw]\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}

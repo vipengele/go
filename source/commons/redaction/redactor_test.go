@@ -372,7 +372,7 @@ func TestRewritingStrategiesRewriteWhatTheyClaim(t *testing.T) {
 		Add(NewRule(Prefix("ghp_"), Partial("gh"))).
 		Add(NewRule(Pattern(regexp.MustCompile(`\b[a-z]+@[a-z]+\.com\b`), nil), Mask("email"))))
 	tests := []struct{ name, in, want string }{
-		{"text key", "password: abcdefghij", "password: ab*******j"},
+		{"text key", "password: abcdefghij", "password: [REDACTED:pw]"},
 		{"prefix token", "token ghp_abcdefghij end", "token ghp_ab*******j end"},
 		{"pattern", "to alice@example.com now", "to ***************** now"},
 		{"json string key", `{"password":"abcdefghij"}`, `{"password":"ab*******j"}`},
@@ -457,5 +457,30 @@ func TestKeyTextAndKeyJSONApplyTheKeyStrategy(t *testing.T) {
 	}
 	if _, ok := r.KeyText("other", "x"); ok {
 		t.Error("KeyText(other) reports a key, want none")
+	}
+}
+
+func TestPartialHeaderValueSpanningMoreThanTheSecretTakesTheMarker(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Name("password"), Partial("pw"))))
+	line := "password: hunter2 user=alice path=/api/v1/things status=200 duration=12ms"
+	for name, in := range map[string]string{
+		"text":      line,
+		"json":      `{"msg":"` + line + `"}`,
+		"json bare": `{"msg":"x password: hunter2 user=alice"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := r.Text(in)
+			for i := 1; i <= len("hunter2"); i++ {
+				if strings.Contains(got, "hunter2"[:i]) {
+					t.Errorf("Text(%q) = %q, holds %q", in, got, "hunter2"[:i])
+				}
+			}
+			if !strings.Contains(got, "[REDACTED:pw]") {
+				t.Errorf("Text(%q) = %q, want the marker", in, got)
+			}
+		})
+	}
+	if got, want := r.Text(`{"password":"hunter2xyz","a":"b"}`), `{"password":"hu*******z","a":"b"}`; got != want {
+		t.Errorf("Text = %q, want %q", got, want)
 	}
 }
