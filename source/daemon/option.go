@@ -253,6 +253,23 @@ func WithUpdateGuard(g UpdateGuard) Option {
 	}
 }
 
+// WithObserver adds o to the Observers of the Supervisor, after any added before it. Run gives
+// every Observer, in turn, the Events of each Runner's start, stop and failure, of each reload
+// round of WithReload and of the Boot and Confirm of WithUpdateGuard; see Observer for how it is
+// called and with which context. Observe is synchronous, so one that blocks delays Run whatever its
+// context, and its time counts against the deadline of the phase that gives the event, so a later
+// check of that deadline can make Run return ErrStartTimeout, ErrReloadTimeout or ErrStopTimeout; a
+// panicking one never changes what Run returns. A nil o is rejected by New.
+func WithObserver(o Observer) Option {
+	return func(s *Supervisor) error {
+		if o == nil {
+			return errors.New("daemon: nil observer")
+		}
+		s.observers = append(s.observers, o)
+		return nil
+	}
+}
+
 // WithLogger sets the logger the Supervisor reports through. Without it Run's records go to
 // logging.Default(), which writes through slog.Default() as it is when each record is written, so a
 // default installed at any time takes the records that follow. A nil logger is rejected by New.

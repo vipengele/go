@@ -65,6 +65,15 @@ golangci-lint run
   `ErrRestartRequired` alone (an error beside a rollback is logged, never joined, since a join
   makes `RestartRequested` false), and `confirmUpdate` in `wait` after `READY=1`, `serviceReady`
   and the watchdog, whose error is logged. Tests: `update_guard_test.go`.
+- `observer.go` — `Observer`, `Event` and `EventKind`, the standard-library-only seam
+  `WithObserver` installs: Runner starting, started, stopping, stopped and failed, reload started,
+  applied, rejected and failed, and update booted, rolled back and confirmed. `observe` gives each
+  Event, stamped from the Supervisor's clock, to every Observer synchronously on the goroutine that
+  sees it, recovering and logging a panic (`msgObserverPanicked`) that never meets the panic policy;
+  it does nothing without an Observer. Each `EventRunnerFailed` and `EventReloadFailed` carries the
+  error Run returns and is given where that error is logged. `launched.observe` reaches the stop
+  phase; `observedGuard` wraps the update guard in `New`, only when there is an Observer, to see
+  `Boot`'s rollback and `Confirm`'s error. Tests: `observer_test.go`.
 - `restart.go` — `RestartRequested`, true only when every leaf of an error is `ErrRestartRequired`
   and none is a `*PanicError`.
 - `reload.go` — `Reloader[T]`, the optional Runner interface for applying a new configuration, and
@@ -72,7 +81,7 @@ golangci-lint run
 - `option.go` — `WithGrace`, `WithStartTimeout`, `WithHealth`, `WithPanicPolicy` (`PanicFail`,
   the default, or `PanicIsolate`), `WithInstanceLock`, which `New` rejects for an identity that
   fails `Validate`, `WithLogger`, `WithClock` (the clock seam, a `clock.Clock`), `WithReady` (the Ready seam), `WithSystemd`,
-  `WithWindowsService` and `WithUpdateGuard`. Tests: `systemd_test.go`.
+  `WithWindowsService`, `WithUpdateGuard` and `WithObserver`. Tests: `systemd_test.go`.
 - `windows_service.go` — `WithWindowsService`'s behaviour: `Run` serves under the Windows service
   control manager when the process runs as a service, and exits with `WindowsRestartExitCode` for a
   requested restart and `WindowsFailureExitCode` for every other ending the SCM did not ask for
@@ -185,6 +194,8 @@ project of its own (ADR-0049).
   `Advance`, so the selfupdate Runner's timer callback hands each cycle to its own goroutine.
 - Ready: `WithReady` is called once per `Run`, after every `Start` has returned, synchronously on
   `Run`'s goroutine.
+- Observer: `WithObserver` adds Observers in order; Run calls each synchronously, and calls may
+  come from more than one goroutine, so an Observer is safe for concurrent use.
 - Environment: `WithSystemd` and the `systemd` package take a `lookup func(key string)
   (string, bool)`, never `os.Getenv`; a test passes a map-backed one.
 
