@@ -34,7 +34,9 @@ S3-compatible object store, which includes Cloudflare R2.
   served and its disk copy is deleted, at `Load` and in every round of `Run`. A revoked document is then
   never served again from disk after a restart during a store outage, and the directory holds only what
   the store still lists. A listing that fails revokes nothing under its prefix; a listing that comes back
-  empty, from a wrong or emptied bucket, revokes everything under it.
+  empty, from a wrong or emptied bucket, revokes everything under it. Revocation is visible through `Get`
+  alone, which reports the file absent, and no hook runs: a `Hook` validates versions, and a consumer
+  reads state through `Get`.
 - **The disk copy is the cache's own.** A temp file in the target directory, synced and renamed over it, in a
   directory the caller names, one file per name, named by the hex SHA-256 of the name with the name stored
   in the file, so a name from a bucket cannot name a path and any name length fits a path component. A missing or corrupt file is skipped.
@@ -56,6 +58,8 @@ S3-compatible object store, which includes Cloudflare R2.
 - **Keeping the last copy of every missing file, prefix or not.** A deleted file under a prefix would keep its
   disk copy forever, be served again after a restart during a store outage, and the directory would grow
   without bound.
+- **A removal callback or a tombstone `Hook` call on revocation.** A `Hook` stays a validator of versions,
+  and a consumer reads state through `Get`.
 
 ## Consequences
 

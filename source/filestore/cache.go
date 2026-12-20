@@ -16,6 +16,11 @@ import (
 
 // Hook is run on each new version of a file before the Cache serves it. An error refuses that
 // version, and the copy served before it stays in force. Hook must not modify f.Content.
+//
+// A Hook validates versions; it is not a change feed. It can run for a version the Cache ends up
+// not serving, such as a store version rejected at Load before the disk copy takes its place, and
+// it never runs when a file stops being served by revocation. State derived from what a file
+// holds is read through Cache.Get, which reports a revoked file absent.
 type Hook func(ctx context.Context, f File) error
 
 // An Option adjusts a Cache that New builds.
@@ -36,7 +41,8 @@ func WithLogger(l *logging.Logger) Option {
 // content a Hook accepted, and keeps the last such copy of a file when a refresh fails, finds the
 // file missing or brings a version the hook refuses. A file served through a prefix and not
 // registered by name is revoked once the store lists every registered prefix covering it and none
-// of those listings holds it: Get stops serving it and its disk copy is deleted.
+// of those listings holds it: Get stops serving it and its disk copy is deleted. Revocation is
+// signalled only by Get returning false; no hook is called.
 //
 // Register and RegisterPrefix are called before Load, and Run after Load returns; Load and Run
 // are never called concurrently. Get is safe to call from any goroutine at any time.
@@ -96,7 +102,8 @@ func (c *Cache) Register(name string, h Hook) {
 
 // RegisterPrefix serves every file whose name begins with prefix, each run through h, including
 // files that appear under it while Run refreshes. A name registered with Register takes its own
-// hook, and a name under several prefixes takes the hook of the longest.
+// hook, and a name under several prefixes takes the hook of the longest. A file revoked under
+// prefix is signalled only by Get returning false; h is not called for it.
 func (c *Cache) RegisterPrefix(prefix string, h Hook) {
 	c.prefixes = append(c.prefixes, prefixHook{prefix: prefix, hook: h})
 }
