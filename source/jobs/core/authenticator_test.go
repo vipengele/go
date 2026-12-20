@@ -65,6 +65,12 @@ func TestBearerAuthenticatorRefusesEmptyToken(t *testing.T) {
 	}
 }
 
+func TestBearerAuthenticatorRefusesTokenWithLeadingSpace(t *testing.T) {
+	if a, err := NewBearerAuthenticator(" s3cret", securityctx.System("jobs")); !errors.Is(err, ErrInvalid) || a != nil {
+		t.Errorf("NewBearerAuthenticator(leading space) = %v, %v; want nil, ErrInvalid", a, err)
+	}
+}
+
 func TestNewBearerAuthenticatorRejectsInvalidPrincipal(t *testing.T) {
 	a, err := NewBearerAuthenticator("s3cret", securityctx.Principal{})
 	if a != nil || !errors.Is(err, ErrInvalid) {
