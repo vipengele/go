@@ -200,9 +200,15 @@ func (c contentRule) oneToken(token string) bool {
 
 // rewritten returns m, a match of c in s, with repl what c's Strategy puts in place of its whole
 // text, marker c's marker, which a part of m takes when [claim] splits it, and rule the index of c.
-// A whole number outside a JSON string, quoted, is rewritten as [Strategy.applyJSON] writes it.
+// A whole number outside a JSON string, quoted, is rewritten as [Strategy.applyJSON] writes it. A
+// match inside a JSON property name takes the marker: rewritten, two distinct names could become
+// one, or the name of another property, and a parser keeps only one of them.
 func (c contentRule) rewritten(s string, m valueMatch, rule int) valueMatch {
 	m.marker, m.rule = c.strategy.marker(), rule
+	if m.name {
+		m.repl = m.marker
+		return m
+	}
 	if m.quoted {
 		m.repl, m.marker = c.strategy.applyJSON(s[m.start:m.end]), `"`+m.marker+`"`
 		return m
@@ -671,6 +677,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 			chainEnd := 0
 			ms := c.starred.FindAllStringSubmatchIndex(s, -1)
 			found, recognised = make([]valueMatch, 0, len(ms)), make([]valueMatch, 0, len(ms))
+			names := jsonNames{s: s, state: at}
 			for _, m := range ms {
 				start, end := m[3], max(m[1], chainEnd)
 				for {
@@ -694,6 +701,9 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 				vm := valueMatch{start: start, end: end, repl: c.strategy.marker()}
 				if md == modeRewrite && c.strategy.rewritesText() && start == m[3] && end == m[1] &&
 					c.oneToken(s[m[0]:m[1]]) {
+					if shape == shapeJSON {
+						_, vm.name = names.read(m[0])
+					}
 					vm = c.rewritten(s, vm, i)
 				}
 				found = append(found, vm)
@@ -936,8 +946,9 @@ func mapSpans(ms []valueMatch, edits []keyEdit) {
 // reports a span a rule's finder returned, which may lie inside a longer number. token reports an
 // extent [Redactor.contentSpans] returns for a prefixed token, which continues across marker-shaped
 // text after it; a pattern's extent does not. quoted reports a whole number outside a JSON string,
-// whose repl is a JSON string. marker, when set, is what a part of the match becomes, as repl is
-// its whole text rewritten, and rule is the index in [Redactor.content] of the Rule that rewrote it.
+// whose repl is a JSON string, and name a match inside a JSON property name. marker, when set, is
+// what a part of the match becomes, as repl is its whole text rewritten, and rule is the index in
+// [Redactor.content] of the Rule that rewrote it.
 type valueMatch struct {
 	start, end int
 	repl       string
@@ -946,6 +957,7 @@ type valueMatch struct {
 	found      bool
 	token      bool
 	quoted     bool
+	name       bool
 }
 
 // matchValues returns, in order and not overlapping, the matches of the value patterns values in
@@ -956,6 +968,7 @@ type valueMatch struct {
 // such as the "n" of "\nname@example.com", is matched again from the end of that escape. Of two
 // overlapping matches the one that starts first is kept, and of two that start together the
 // longer. at is the string state at the start of s, the zero [jsonString] when s starts a line.
+// A match inside a JSON property name is marked name.
 func (r *Redactor) matchValues(values []valueRule, s string, shape lineShape, at jsonString) []valueMatch {
 	markers := r.markers(s)
 	var out []valueMatch
@@ -1023,18 +1036,18 @@ func (r *Redactor) matchValues(values []valueRule, s string, shape lineShape, at
 // outside a string that are not a whole number, and with the replacement of a whole number outside
 // a string quoted. A span a finder returned inside a whole number outside a string is widened to
 // that number, so a card number found among the digits of a longer number replaces the number
-// whole and the line stays valid JSON. Whether a match is inside a string is read from the state at
-// at the start of s.
+// whole and the line stays valid JSON. Whether a match is inside a string, and inside a property
+// name, is read from the state at at the start of s.
 func outsideStrings(s string, ms []valueMatch, at jsonString) []valueMatch {
-	pos := 0
+	names := jsonNames{s: s, state: at}
 	out := ms[:0]
 	for _, m := range ms {
-		at = at.advance(s[pos:m.start])
-		pos = m.start
+		in, name := names.read(m.start)
 		if len(out) > 0 && m.start < out[len(out)-1].end {
 			continue
 		}
-		if at.in {
+		if in {
+			m.name = name
 			out = append(out, m)
 			continue
 		}
@@ -1051,6 +1064,37 @@ func outsideStrings(s string, ms []valueMatch, at jsonString) []valueMatch {
 		}
 	}
 	return out
+}
+
+// jsonNames reads, for positions of the JSON text s asked for in order, whether each is inside a
+// string and inside a property name: a string whose closing quote is followed, after white space,
+// by a colon. It reads each string to its end once, so a text costs one pass however many
+// positions it is asked for. A string s does not close is not a property name.
+type jsonNames struct {
+	s     string
+	pos   int
+	state jsonString
+	// end is where the string read last ends, after its closing quote, and name whether it is a
+	// property name.
+	end  int
+	name bool
+}
+
+// read reports whether s[i], at or after every position asked for before, is inside a string, and
+// whether that string is a property name.
+func (n *jsonNames) read(i int) (in, name bool) {
+	n.state, n.pos = n.state.advance(n.s[n.pos:i]), i
+	if !n.state.in {
+		return false, false
+	}
+	if i >= n.end {
+		k, j := n.state, i
+		for ; j < len(n.s) && k.in; j++ {
+			k = k.advance(n.s[j : j+1])
+		}
+		n.end, n.name = j, !k.in && strings.HasPrefix(n.s[skipSpace(n.s, j):], ":")
+	}
+	return true, n.name
 }
 
 // jsonString is where a byte of a JSON line stands among its strings: in reports that it is inside

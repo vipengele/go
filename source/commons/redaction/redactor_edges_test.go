@@ -2,6 +2,7 @@ package redaction
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -593,6 +594,46 @@ func TestValueMatchesOfSeveralPatterns(t *testing.T) {
 func TestStarredTokenContinuesAcrossAMarker(t *testing.T) {
 	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
 	const in, want = "x ghp_abc[REDACTED]*rest y", "x ghp_[REDACTED:gh][REDACTED][REDACTED:gh] y"
+	if got := r.Text(in); got != want {
+		t.Errorf("Text(%q) = %q, want %q", in, got, want)
+	}
+	if got := r.Text(want); got != want {
+		t.Errorf("Text(%q) = %q, want it unchanged", want, got)
+	}
+}
+
+// A rewriting Strategy is never applied to a JSON property name: a match inside one takes the
+// Rule's marker, so two distinct names never become one, while a match inside a string value is
+// still rewritten.
+func TestRewritingRuleMatchInAJSONPropertyNameTakesTheMarker(t *testing.T) {
+	pattern := Pattern(regexp.MustCompile(`abcdefghij`), nil)
+	for _, st := range []Strategy{Mask("field"), Partial("field")} {
+		r := New(NewRedaction().Add(NewRule(pattern, st)))
+		got := r.Text(`{"abcdefghij":1,"ab*******j":2}`)
+		var fields map[string]any
+		if err := json.Unmarshal([]byte(got), &fields); err != nil {
+			t.Fatalf("Text gave %q, not JSON: %v", got, err)
+		}
+		if len(fields) != 2 {
+			t.Errorf("Text gave %q, %d distinct property names, want 2", got, len(fields))
+		}
+		if want := `{"[REDACTED:field]":1,"ab*******j":2}`; got != want {
+			t.Errorf("Text = %q, want %q", got, want)
+		}
+		if twice := r.Text(got); twice != got {
+			t.Errorf("Text(%q) = %q, want it unchanged", got, twice)
+		}
+		value, _ := st.apply("abcdefghij")
+		if got, want := r.Text(`{"k":"abcdefghij"}`), `{"k":"`+value+`"}`; got != want {
+			t.Errorf("Text = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestRewritingPrefixRuleTokenInAJSONPropertyNameTakesTheMarker(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	const in = `{"ghp_abcdefghij" :1,"k":"ghp_abcdefghij"}`
+	const want = `{"ghp_[REDACTED:gh]" :1,"k":"ghp_ab*******j"}`
 	if got := r.Text(in); got != want {
 		t.Errorf("Text(%q) = %q, want %q", in, got, want)
 	}

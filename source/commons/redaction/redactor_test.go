@@ -399,18 +399,25 @@ func TestRewrittenTextIsStableUnderASecondPass(t *testing.T) {
 		name string
 		s    func(string) Strategy
 	}{{"mask", Mask}, {"partial", Partial}} {
+		// alone builds the Redactor from the row's finder only; a second prefix Rule for the same
+		// prefix would overlap every token and turn each rewrite into the marker.
 		for _, f := range []struct {
 			name   string
 			finder Finder
+			alone  bool
 			in     string
 		}{
-			{"prefix", Prefix("ghp_"), "a ghp_abcdefghij b ghp_ab*******j c ghp_x*y"},
-			{"pattern", Pattern(digits, nil), "a 1234567890 b"},
-			{"pattern in json", Pattern(digits, nil), `{"msg":"a 1234567890 b","n":1234567890}`},
-			{"pattern beside a token", Pattern(digits, nil), "ghp_12345678 9876543210"},
+			{"prefix", Prefix("ghp_"), true, "a ghp_abcdefghij b ghp_ab*******j c ghp_x*y"},
+			{"pattern", Pattern(digits, nil), false, "a 1234567890 b"},
+			{"pattern in json", Pattern(digits, nil), false, `{"msg":"a 1234567890 b","n":1234567890}`},
+			{"pattern beside a token", Pattern(digits, nil), false, "ghp_12345678 9876543210"},
 		} {
 			t.Run(st.name+"/"+f.name, func(t *testing.T) {
-				r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), st.s("gh"))).Add(NewRule(f.finder, st.s("t"))))
+				red := NewRedaction()
+				if !f.alone {
+					red = red.Add(NewRule(Prefix("ghp_"), st.s("gh")))
+				}
+				r := New(red.Add(NewRule(f.finder, st.s("t"))))
 				once := r.Text(f.in)
 				if once == f.in {
 					t.Fatalf("Text(%q) replaced nothing", f.in)
@@ -420,6 +427,37 @@ func TestRewrittenTextIsStableUnderASecondPass(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A rewriting prefix Rule reads "*" as a token character, so a token already starred, in part or
+// whole, is rewritten under its Strategy like any other token, and the rewrite is read again as
+// itself.
+func TestStarredPrefixTokenIsRewrittenAndStableUnderASecondPass(t *testing.T) {
+	tests := []struct {
+		name string
+		st   Strategy
+		in   string
+		want string
+	}{
+		{"mask plain", Mask("t"), "ghp_abcdefghij", "ghp_**********"},
+		{"mask starred", Mask("t"), "ghp_ab*******j", "ghp_**********"},
+		{"mask short starred", Mask("t"), "ghp_x*y", "ghp_***"},
+		{"partial plain", Partial("t"), "ghp_abcdefghij", "ghp_ab*******j"},
+		{"partial starred", Partial("t"), "ghp_ab*******j", "ghp_ab*******j"},
+		{"partial short starred", Partial("t"), "ghp_x*y", "ghp_***"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), tt.st)))
+			once := r.Text(tt.in)
+			if once != tt.want {
+				t.Fatalf("Text(%q) = %q, want %q", tt.in, once, tt.want)
+			}
+			if twice := r.Text(once); twice != once {
+				t.Errorf("Text(%q) = %q, want it unchanged", once, twice)
+			}
+		})
 	}
 }
 

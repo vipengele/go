@@ -84,8 +84,8 @@ or `Pattern` rule writes the typed marker `[REDACTED:<tag>]`, a `Keys` or `Prefi
 `Mask` replaces every rune of a match with `*`; `Partial` keeps floor(0.3n) of the n runes (first ones
 when 2 or fewer, else split front and end) and masks the rest. Both are stable on a second pass and fail
 closed to the typed marker where only part of the text is at hand or the result cannot be trusted: a cut
-value, a header value running past its secret, overlapping rules, a content-rule hit on a kept rune, a JSON
-object, boolean or null. `Redactor.KeyText` and `KeyJSON` rewrite the value of a key under its Strategy;
+value, a header value running past its secret, overlapping rules, a content-rule hit on a kept rune, a match
+inside a JSON property name (so two names never become one), a JSON object, boolean or null. `Redactor.KeyText` and `KeyJSON` rewrite the value of a key under its Strategy;
 `logging`'s handler uses them (`keyValue` in `logging/redact.go`) and writes the marker for a group,
 boolean, time, duration or structured value it cannot rewrite.
 Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every

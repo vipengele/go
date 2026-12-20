@@ -47,7 +47,8 @@ import (
 // marker. Mask replaces every rune with "*". Partial keeps floor(0.3n) of the n runes, the front
 // ones only when n is 2 or less, else ceil of them at the front and floor at the end, and masks the
 // rest. Mask and Partial write the Rule's marker instead where the value is cut, runs past its
-// secret, overlaps another Rule's match, or is not one a content Rule leaves alone in what is kept.
+// secret, overlaps another Rule's match, is not one a content Rule leaves alone in what is kept, or
+// lies inside a JSON property name.
 //
 // The marker of a rule of [Redaction.HTTP], [Redaction.Identity], [Redaction.Health],
 // [Redaction.Payment] and [Redaction.Pattern] is typed, "[REDACTED:<tag>]", with tag the short
@@ -57,12 +58,18 @@ import (
 // A line of text is read by its shape, whatever the log format. A line that is a JSON object or
 // array, starting with "{" or "[" after any leading white space, is read as JSON: the value after
 // "Name:" inside a string, and the string value of the key "Name", end at the closing unescaped
-// quote, and a value of the key "Name" of any other type, an array, an object, a number, a boolean
-// or null, becomes the marker as a JSON string whole, under every Strategy, so the line stays valid JSON. The key is
-// recognised when it is written as the plain string "Name", with no escape in it. A pattern match
-// outside a JSON string is redacted only when it is a whole number, which becomes the marker as a
-// JSON string, under every Strategy. Any other line is read as plain text: the value after "Name:", and after the
-// quoted key form `"Name":` of a JSON fragment, runs to the end of the line.
+// quote. A value of the key "Name" of any other type is replaced whole, so the line stays valid
+// JSON: under Marker it becomes the marker as a JSON string; under Mask and Partial a number
+// becomes its digits rewritten as a JSON string, an array an array with each element replaced the
+// same way, each string and number rewritten and each object, boolean and null the marker, and an
+// object, a boolean or null the marker as a JSON string. The key is recognised when it is written
+// as the plain string "Name", with no escape in it. A pattern match outside a JSON string is
+// redacted only when it is a whole number, which becomes the marker as a JSON string under Marker
+// and its digits rewritten as a JSON string under Mask and Partial. A prefix or pattern match
+// inside a JSON property name, a string followed by a colon, takes the Rule's marker under every
+// Strategy: rewritten, two distinct names could become one, or the name of another property, and a
+// parser would keep only one of them. Any other line is read as plain text: the value after
+// "Name:", and after the quoted key form `"Name":` of a JSON fragment, runs to the end of the line.
 //
 // A Redaction is safe for concurrent use.
 type Redaction struct {
