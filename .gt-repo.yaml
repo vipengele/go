@@ -56,6 +56,8 @@ dependabot:
   - ecosystem: gomod
     directory: /source/postgres/telemetry
   - ecosystem: gomod
+    directory: /source/ai/agent/core
+  - ecosystem: gomod
     directory: /source/ai/conversational/core
   - ecosystem: gomod
     directory: /source/ai/anthropic
