@@ -1,12 +1,12 @@
 ---
 about: "The Payment card finder redacts the union of every valid 13-19 digit window in a digit run and must leave digits that hold no valid window once span edges count as group boundaries, or redacting its own output changes it"
 saw:
-  - source/commons/logging/rules.go
-  - source/commons/logging/redact.go
+  - source/commons/redaction/rules.go
+  - source/commons/redaction/redactor.go
 ---
 
-`findCards` (`source/commons/logging/rules.go`) is called once per digit run, not once per regex
-match: `valueMatches` (`source/commons/logging/redact.go`) keeps the run end it returns and skips
+`findCards` (`source/commons/redaction/rules.go`) is called once per digit run, not once per regex
+match: `valueMatches` (`source/commons/redaction/redactor.go`) keeps the run end it returns and skips
 later matches that start inside it, because calling it per match would make the work quadratic on a
 long run of one-digit groups (`TestRedactionLongDigitRunTakesLinearTime` pins it).
 
