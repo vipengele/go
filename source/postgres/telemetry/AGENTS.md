@@ -1,0 +1,30 @@
+# postgres/telemetry
+
+Module `go.vipengele.org/postgres/telemetry`, directory `source/postgres/telemetry`, tag
+`source/postgres/telemetry/vX.Y.Z`: a project nested inside `postgres` (ADR-0060), whose module
+leaves this directory out. The package is named `telemetry`, like the core it adapts to; it imports
+`go.vipengele.org/telemetry/core` under that same name, and an importer that needs both aliases the
+core. It adapts a `postgres` pool to `go.vipengele.org/telemetry/core`: a query tracer option for
+`postgres.Connect` built from a `*telemetry.Telemetry`, and the pool's statistics as metrics.
+
+It requires `go.vipengele.org/postgres` and `go.vipengele.org/telemetry/core` at their tags, built
+against their directories through `go.work`; neither requires it, so `postgres` stays free of the
+OpenTelemetry SDK.
+
+## Commands
+
+Run from `source/postgres/telemetry`: `go build ./...`, `go vet ./...`, `go test -race -shuffle=on ./...`,
+`golangci-lint run`. The database-gated tests, named `TestDB*`, skip unless `POSTGRES_TEST_DIRECT_URL`
+and `POSTGRES_TEST_POOLED_URL` are set; `source/postgres/testdata/compose.yaml` starts the services
+they need.
+
+## Gotchas
+
+- The tracer takes its tracer provider from the `Telemetry`, never from the OpenTelemetry global.
+- Spans carry no statement text and no arguments. Statement text is left out because a literal in
+  a query is data the collector must not receive.
+- A disabled `Telemetry` returns no option and no tracer; the pool is built as if this package were
+  not imported.
+- `RecordStats` reads the pool's statistics through the `Telemetry`'s meter provider.
+- `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new
+  import outside the allow list or a package-level variable fails lint.
