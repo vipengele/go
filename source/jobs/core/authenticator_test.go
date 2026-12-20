@@ -72,14 +72,25 @@ func TestBearerAuthenticatorRefusesTokenWithLeadingSpace(t *testing.T) {
 }
 
 func TestBearerAuthenticatorRefusesTokenWithTrailingWhitespaceOrControlByte(t *testing.T) {
-	for _, token := range []string{"s3cret ", "s3cret\n", "s3c\nret", "s3cret\t", "s3c\x00ret", "s3c\x7fret"} {
-		a, err := NewBearerAuthenticator(token, securityctx.System("jobs"))
+	const (
+		trailing = "invalid: bearer token ends in a space or tab"
+		control  = "invalid: bearer token contains a control character"
+	)
+	for _, tc := range []struct{ token, want string }{
+		{"s3cret ", trailing},
+		{"s3cret\t", trailing},
+		{"s3cret\n", control},
+		{"s3c\nret", control},
+		{"s3c\x00ret", control},
+		{"s3c\x7fret", control},
+	} {
+		a, err := NewBearerAuthenticator(tc.token, securityctx.System("jobs"))
 		if !errors.Is(err, ErrInvalid) || a != nil {
-			t.Errorf("NewBearerAuthenticator(%q) = %v, %v; want nil, ErrInvalid", token, a, err)
+			t.Errorf("NewBearerAuthenticator(%q) = %v, %v; want nil, ErrInvalid", tc.token, a, err)
 			continue
 		}
-		if strings.Contains(err.Error(), "s3c") {
-			t.Errorf("NewBearerAuthenticator(%q) error %q contains the token", token, err)
+		if err.Error() != tc.want {
+			t.Errorf("NewBearerAuthenticator(%q) error = %q, want %q", tc.token, err.Error(), tc.want)
 		}
 	}
 }
@@ -90,13 +101,25 @@ func TestBearerAuthenticatorAcceptsInteriorTab(t *testing.T) {
 	if err != nil || a == nil {
 		t.Fatalf("NewBearerAuthenticator = %v, %v; want an authenticator and nil", a, err)
 	}
-	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
-	if err := a.Sign(t.Context(), r); err != nil {
+	signed := httptest.NewRequest(http.MethodGet, "/jobs", nil)
+	if err := a.Sign(t.Context(), signed); err != nil {
 		t.Fatal(err)
 	}
+	if got := signed.Header.Get("Authorization"); got != "Bearer s3c\tret" {
+		t.Fatalf("Authorization = %q, want %q", got, "Bearer s3c\tret")
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
+	r.Header.Set("Authorization", "Bearer s3c\tret")
 	p, err := a.Verify(t.Context(), r)
 	if err != nil || p != want {
-		t.Errorf("Verify of a signed request = %+v, %v; want %+v", p, err, want)
+		t.Errorf("Verify of the literal header = %+v, %v; want %+v", p, err, want)
+	}
+
+	r = httptest.NewRequest(http.MethodGet, "/jobs", nil)
+	r.Header.Set("Authorization", "Bearer s3cret")
+	if _, err := a.Verify(t.Context(), r); !errors.Is(err, ErrUnauthenticated) {
+		t.Errorf("Verify of another token = %v, want ErrUnauthenticated", err)
 	}
 }
 
