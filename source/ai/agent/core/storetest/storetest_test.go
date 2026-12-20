@@ -142,6 +142,9 @@ func TestDefectsAreCaught(t *testing.T) {
 		{flawedWith(claimLapsesEarly), "", map[string][]string{
 			"BusyRejects": {`Admit("BusyRejects.session1", "m3")`, "busy Admit changed", "Commit({"},
 		}},
+		{flawedWith(claimLapsesInclusive), "", map[string][]string{
+			"LapsedFenceRefused": append(staleWrites("lapsed"), `Admit("LapsedFenceRefused.session1", "m1")`),
+		}},
 		{flawedWith(claimLapsesLate), "", map[string][]string{
 			"RenewExtendsClaim": {`Admit("RenewExtendsClaim.session1", "m2")`},
 		}},
@@ -353,6 +356,7 @@ const (
 	resumeUnrecorded         defect = "a resumed Claim's token is not recorded"
 	busyAppendsInput         defect = "a busy Admit appends the Input"
 	claimLapsesEarly         defect = "a Claim lapses before its expiry"
+	claimLapsesInclusive     defect = "a Claim is still live at its expiry"
 	claimLapsesLate          defect = "a Claim lapses well after its expiry"
 	resumedNotHolding        defect = "a resumed Claim does not hold the session"
 	commitReleasesHold       defect = "a Turn that has committed does not hold the session"
@@ -471,7 +475,11 @@ func (f *flawed) claimed(t *fturn, now time.Time) bool {
 	case claimLapsesLate:
 		expires = expires.Add(10 * past)
 	}
-	return t.state == running && t.token != 0 && now.Before(expires)
+	live := now.Before(expires)
+	if f.defect == claimLapsesInclusive {
+		live = !now.After(expires)
+	}
+	return t.state == running && t.token != 0 && live
 }
 
 func (f *flawed) holds(t *fturn, now time.Time) bool {

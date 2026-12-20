@@ -88,8 +88,8 @@ func runCase(t tb, ctx context.Context, name string, run func(*env), newStore fu
 	})
 }
 
-// The leases every case uses. Each case moves the clock a second past an expiry, never onto it,
-// so the suite does not decide whether a lease ending at now has ended.
+// The leases every case uses. testLapsedFenceRefused sets the clock exactly on a Claim's expiry,
+// where its fence is already stale; every other case moves the clock a second off an expiry.
 const (
 	lease         = time.Minute
 	deliveryLease = 5 * time.Minute
@@ -531,7 +531,7 @@ func (e *env) fenceStaleOn(what string, fence agent.Fence) {
 func testLapsedFenceRefused(e *env) {
 	s := e.session()
 	f := e.claim(s, "m1")
-	e.clk.Advance(lease + past)
+	e.clk.Advance(lease)
 	e.fenceStaleOn("lapsed", f)
 	e.admitAs(s, "m1", agent.Resumed)
 }

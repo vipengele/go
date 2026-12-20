@@ -10,8 +10,9 @@ saw:
 Abort refuse a fence from the expiry instant on, not from the moment another Admit takes the Turn
 over; a caller that renews late repeats Admit and gets `Resumed`. The contract says so
 (`ErrStaleFence`, `Store.Renew`) and `storetest.Run` holds every Store to it
-(`testLapsedFenceRefused`, `testCommitRacesTakeover`). The suite never sets the clock exactly on an
-expiry, so a Store on database time may decide that boundary either way.
+(`testLapsedFenceRefused`, `testCommitRacesTakeover`). `testLapsedFenceRefused` sets the clock
+exactly on the Claim's expiry, so the suite holds every Store, one on database time included, to a
+fence that is already stale at that instant.
 
 An Admit of the message id of an abandoned Turn is `Replayed` with no outgoing messages and appends
 nothing: the contract has no admission for it, and starting a Turn would break "never a second Turn
