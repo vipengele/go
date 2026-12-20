@@ -16,7 +16,7 @@ const (
 	// claimed again.
 	Resumed
 	// Replayed means the Turn of the same message id completed, and Admitted.Outgoing holds its
-	// outgoing messages.
+	// outgoing messages. A Turn that was abandoned is Replayed with no outgoing messages.
 	Replayed
 	// InProgress means the Turn of the same message id is running or awaiting acknowledgement
 	// under a live Claim or delivery lease.
