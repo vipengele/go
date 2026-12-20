@@ -144,8 +144,8 @@ type Redactor struct {
 	rules bool
 	// rewrites is set when a Rule of r has a Strategy that rewrites the text it replaces.
 	rewrites bool
-	// names holds what [Redactor.Name] returned for a name, by the name, and named how many entries
-	// it holds. A name depends only on r's Rules and on the answers of their validators, which
+	// names holds the names [Redactor.Name] returned unchanged, each by itself, and named how many
+	// entries it holds. A name depends only on r's Rules and on the answers of their validators, which
 	// [Pattern] requires to be the same for the same match on every call, so its result never
 	// changes. At most
 	// [nameCacheSize] names of at most [nameCacheKeyLen] bytes are held; once full, a new name is
@@ -155,7 +155,7 @@ type Redactor struct {
 }
 
 // nameCacheSize bounds the names [Redactor.Name] holds, and nameCacheKeyLen the length of a name
-// it holds, so the cache holds at most their product of key bytes and the results beside them.
+// it holds, so the cache holds at most their product of bytes.
 const (
 	nameCacheSize   = 1024
 	nameCacheKeyLen = 256
@@ -1670,7 +1670,8 @@ func (r *Redactor) JSON(s string) string { return r.lineAs(s, shapeJSON) }
 // Quoting can hide a secret from a Rule, a tab or line break becoming a JSON escape a prefix or a
 // \b no longer matches, so a name quoting changes that [Redactor.Text] changes, a result
 // [Redactor.Text] still changes, or a redacted name that does not read back as a JSON property name,
-// fails closed to the marker "[REDACTED]". Results are cached per Redactor, within the bound [nameCacheSize] sets.
+// fails closed to the marker "[REDACTED]". A name holding no secret is cached per Redactor, within the
+// bound [nameCacheSize] sets.
 func (r *Redactor) Name(s string) string {
 	if !r.rules {
 		return s
@@ -1681,11 +1682,16 @@ func (r *Redactor) Name(s string) string {
 	name := r.name(s)
 	// A slot is reserved before the insert and released when it is not used, so goroutines racing
 	// past the cheap check cannot hold more than nameCacheSize entries between them.
-	if len(s) <= nameCacheKeyLen && r.named.Load() < nameCacheSize {
+	// Only a name holding no secret is cached, so a credential in a name is never kept reachable
+	// from the Redactor; the key is a copy, so it pins no larger buffer s is a slice of.
+	if name == s && len(s) <= nameCacheKeyLen && r.named.Load() < nameCacheSize {
 		if r.named.Add(1) > nameCacheSize {
 			r.named.Add(-1)
-		} else if _, loaded := r.names.LoadOrStore(s, name); loaded {
-			r.named.Add(-1)
+		} else {
+			c := strings.Clone(s)
+			if _, loaded := r.names.LoadOrStore(c, c); loaded {
+				r.named.Add(-1)
+			}
 		}
 	}
 	return name
@@ -1712,6 +1718,13 @@ func (r *Redactor) name(s string) string {
 			return marker("")
 		}
 		name = decoded
+	}
+	// A Rule anchored to the whole name cannot match inside the synthetic line while another Rule
+	// rewrites part of the name there, which leaves the rest of the anchored match in the result; the
+	// raw name with every Rule writing its marker over it is what the JSON pass gives when no match
+	// is lost that way.
+	if name != s && r.Text(s) != s && name != r.settled(s, shapeText, jsonString{}, modeMark) {
+		return marker("")
 	}
 	if r.Text(name) != name {
 		return marker("")

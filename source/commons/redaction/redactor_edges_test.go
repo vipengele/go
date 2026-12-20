@@ -722,3 +722,40 @@ func TestNameMatchQuotingHidesAndAnotherRuleRewritesFailsClosed(t *testing.T) {
 		t.Errorf("Name(%q) = %q, holds the label", in, got)
 	}
 }
+
+// A pattern anchored to the whole name cannot match inside the line the JSON pass reads, so when
+// another Rule rewrites part of the name there, the name fails closed to the marker rather than
+// keeping the rest of the anchored match.
+func TestNameAnchoredWholeNamePatternFailsClosed(t *testing.T) {
+	tests := []struct {
+		name string
+		red  Redaction
+		in   string
+		kept string
+	}{
+		{
+			name: "identity number inside an anchored pattern",
+			red:  NewRedaction().Identity().Pattern("acct", regexp.MustCompile(`^AB12CD34EF56-\d{3}-\d{2}-\d{4}$`), nil),
+			in:   "AB12CD34EF56-234-56-7890",
+			kept: "AB12CD34EF56",
+		},
+		{
+			name: "prefix token inside an anchored pattern",
+			red:  NewRedaction().Prefixes("ghp_").Pattern("pair", regexp.MustCompile(`^private-label ghp_[a-z]+$`), nil),
+			in:   "private-label ghp_abcdefghij",
+			kept: "private-label",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New(tt.red)
+			got := r.Name(tt.in)
+			if got != marker("") {
+				t.Errorf("Name(%q) = %q, want %q", tt.in, got, marker(""))
+			}
+			if strings.Contains(got, tt.kept) {
+				t.Errorf("Name(%q) = %q, holds %q", tt.in, got, tt.kept)
+			}
+		})
+	}
+}

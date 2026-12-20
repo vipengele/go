@@ -918,8 +918,8 @@ func TestALiteralMarkerNameAndAClaimedNameShareTheMarker(t *testing.T) {
 	}
 }
 
-// Name returns a repeated name's result from its cache, and the cache holds at most nameCacheSize
-// names, none longer than nameCacheKeyLen.
+// Name caches only a name holding no secret, and the cache holds at most nameCacheSize names, none
+// longer than nameCacheKeyLen.
 func TestRedactorNameCacheIsBounded(t *testing.T) {
 	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
 	for range 2 {
@@ -927,8 +927,8 @@ func TestRedactorNameCacheIsBounded(t *testing.T) {
 			t.Errorf("Name = %q, want %q", got, want)
 		}
 	}
-	if v, ok := r.names.Load("ghp_abcdefghij"); !ok || v != "ghp_[REDACTED:gh]" {
-		t.Errorf("cache holds %v, %v for the name, want its result", v, ok)
+	if v, ok := r.names.Load("ghp_abcdefghij"); ok {
+		t.Errorf("cache holds %v for a name holding a secret, want it absent", v)
 	}
 	for i := range 2 * nameCacheSize {
 		name := fmt.Sprintf("status%d", i)
@@ -950,6 +950,16 @@ func TestRedactorNameCacheIsBounded(t *testing.T) {
 	})
 	if held != nameCacheSize || r.named.Load() != nameCacheSize {
 		t.Errorf("cache holds %d names, counts %d, want %d", held, r.named.Load(), nameCacheSize)
+	}
+}
+
+// Name answers a cached name from the cache, without redacting it again.
+func TestRedactorNameReadsTheCache(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	r.names.Store("plain", "sentinel")
+	r.named.Add(1)
+	if got, want := r.Name("plain"), "sentinel"; got != want {
+		t.Errorf("Name = %q, want the cached %q", got, want)
 	}
 }
 
