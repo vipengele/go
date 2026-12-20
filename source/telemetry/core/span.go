@@ -170,7 +170,7 @@ func finishSpan(ctx context.Context, span trace.Span, started startedAttributes,
 				continue
 			}
 
-			if applied, ok := started.applied[k]; ok && applied == v {
+			if applied, ok := started.applied[k]; ok && applied.Type() == v.Type() && applied.String() == v.String() {
 				continue
 			}
 

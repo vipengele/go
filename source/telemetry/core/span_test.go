@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"sync"
 	"testing"
 
@@ -443,6 +444,29 @@ func TestSpanAttributeSetOnUnchangedPropertyIsExported(t *testing.T) {
 
 	if got := attrMap(onlySpan(t, rec))["k"].AsString(); got != "fn" {
 		t.Errorf("k = %q, want fn", got)
+	}
+}
+
+func TestSpanAttributeSetOnUnchangedNaNPropertyIsExported(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	defer endNode()
+
+	execctx.NewKey[float64]("ratio").Set(ctx, math.NaN())
+
+	err := Span(ctx, "op", func(ctx context.Context) error {
+		trace.SpanFromContext(ctx).SetAttributes(attribute.Float64("ratio", 0.5))
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := attrMap(onlySpan(t, rec))["ratio"].AsFloat64(); got != 0.5 {
+		t.Errorf("ratio = %v, want 0.5", got)
 	}
 }
 
