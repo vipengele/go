@@ -27,5 +27,7 @@ linters:
           allow:
             - $gostd
             - go.opentelemetry.io/otel
+            - go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
             - go.vipengele.org/commons/redaction
+            - go.vipengele.org/httpserver
             - go.vipengele.org/telemetry/core

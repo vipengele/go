@@ -20,6 +20,19 @@ Run from `source/httpserver/telemetry`: `go build ./...`, `go vet ./...`,
 ## Layout
 
 - `doc.go` — the package documentation, the contract of the adapter.
+- `wrap.go` — `Wrap` instruments the `Handler` of the `*http.Server` that `httpserver.Build`
+  returns with `otelhttp`, using the `Telemetry`'s providers and propagator, and leaves it unchanged
+  when telemetry is disabled. `Option`s: `WithRedaction`. `serveStripped` and `serveOriginal` are
+  the URL-stripping shim pair: the first hands `otelhttp` a request whose URL has no query values or
+  userinfo and keeps the original in the request context, the second restores the original request
+  for the wrapped handler. `redactingSpan` wraps the server span so the error text of
+  `SetStatus`, `RecordError` and `AddEvent` is redacted by the `Redaction` it is given, and is
+  reduced to the error type without one.
+- `wrap_test.go` — the server span, its route name, trace context continuation, a `recover` 500,
+  the disabled case and the request the handler receives, against a recorder that exports spans as
+  JSON.
+- `redaction_test.go` — guards that no span carries a query value or userinfo, and that error text
+  is redacted for every `Redaction` case.
 
 ## Gotchas
 
