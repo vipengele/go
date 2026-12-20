@@ -10,8 +10,10 @@
 // (go.vipengele.org/commons/execctx) onto the span as the attributes execution_context.id,
 // execution_context.chain and execution_context.entry_point, and each property under its key's
 // name. Only string, bool, int64 and float64 properties are carried; every other kind is dropped.
-// The properties are read again when the span ends, so one set during the span is carried. Values
-// are copied unredacted, since a property never holds a secret.
+// The properties are read again when the span ends, so one set or changed during the span is
+// carried. A value the caller gave the span, in its start options or by setting it while the span
+// ran, is not overwritten by an unchanged property. Values are copied unredacted, since a property
+// never holds a secret.
 //
 // WithSpanErrorText passes the error text of every span the tracer provider exports, child spans
 // Span starts included, through a function the caller supplies: the description of an Error status

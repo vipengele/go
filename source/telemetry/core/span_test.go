@@ -403,6 +403,49 @@ func TestStartCallerAttributeWinsAtStart(t *testing.T) {
 	}
 }
 
+func TestStartCallerAttributeIsExported(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	defer endNode()
+
+	key := execctx.NewKey[string]("k")
+	key.Set(ctx, "property")
+
+	_, end := Start(ctx, "op", trace.WithAttributes(attribute.String("k", "caller")))
+
+	key.Set(ctx, "changed")
+	end(nil)
+
+	if got := attrMap(onlySpan(t, rec))["k"].AsString(); got != "caller" {
+		t.Errorf("k = %q, want caller", got)
+	}
+}
+
+func TestSpanAttributeSetOnUnchangedPropertyIsExported(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	defer endNode()
+
+	execctx.NewKey[string]("k").Set(ctx, "property")
+
+	err := Span(ctx, "op", func(ctx context.Context) error {
+		trace.SpanFromContext(ctx).SetAttributes(attribute.String("k", "fn"))
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := attrMap(onlySpan(t, rec))["k"].AsString(); got != "fn" {
+		t.Errorf("k = %q, want fn", got)
+	}
+}
+
 func TestStartLaterAttributeOfSharedNameWins(t *testing.T) {
 	t.Parallel()
 

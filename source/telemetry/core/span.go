@@ -41,7 +41,7 @@ func FromContext(ctx context.Context) *Telemetry {
 // status to Error, and is re-raised with the same value once the span has ended. The span always
 // ends before Span returns or re-panics.
 func Span(ctx context.Context, name string, fn func(context.Context) error, opts ...trace.SpanStartOption) (err error) {
-	ctx, span := startSpan(ctx, name, opts)
+	ctx, span, started := startSpan(ctx, name, opts)
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -50,12 +50,12 @@ func Span(ctx context.Context, name string, fn func(context.Context) error, opts
 				perr = fmt.Errorf("%v", r)
 			}
 
-			finishSpan(ctx, span, fmt.Errorf("panic: %w", perr), trace.WithStackTrace(true))
+			finishSpan(ctx, span, started, fmt.Errorf("panic: %w", perr), trace.WithStackTrace(true))
 
 			panic(r)
 		}
 
-		finishSpan(ctx, span, err)
+		finishSpan(ctx, span, started, err)
 	}()
 
 	return fn(ctx)
@@ -74,14 +74,16 @@ func Span(ctx context.Context, name string, fn func(context.Context) error, opts
 // and entry point of the commons/execctx node as execution_context.id, execution_context.chain and
 // execution_context.entry_point, and each of its properties of a string, bool, int64 or float64
 // value under its key's name. Properties of any other type are not carried. The properties are
-// read again when the span ends, so one set while the span runs is carried.
+// read again when the span ends, so one set or changed while the span runs is carried. An attribute
+// of opts, or one set on the span while it runs, is never overwritten by a property of an
+// unchanged value, and an attribute of opts is never overwritten at all.
 func Start(ctx context.Context, name string, opts ...trace.SpanStartOption) (context.Context, func(error)) {
-	ctx, span := startSpan(ctx, name, opts)
+	ctx, span, started := startSpan(ctx, name, opts)
 
 	var once sync.Once
 
 	return ctx, func(err error) {
-		once.Do(func() { finishSpan(ctx, span, err) })
+		once.Do(func() { finishSpan(ctx, span, started, err) })
 	}
 }
 
@@ -114,27 +116,66 @@ func tracerProvider(ctx context.Context) trace.TracerProvider {
 	return trace.SpanFromContext(ctx).TracerProvider()
 }
 
+// startedAttributes records what startSpan put on a span: the execution context attributes applied
+// at start by key, and the keys of the attributes the caller passed in opts.
+type startedAttributes struct {
+	applied map[attribute.Key]attribute.Value
+	caller  map[attribute.Key]struct{}
+}
+
 // startSpan starts the span of Span and Start from the tracer provider of ctx. The execution
 // context attributes precede opts, so an attribute of opts with the same key wins, and reach the
 // sampler and span processors at start. A no-op provider records nothing, so they are not read for
 // it.
-func startSpan(ctx context.Context, name string, opts []trace.SpanStartOption) (context.Context, trace.Span) {
+func startSpan(ctx context.Context, name string, opts []trace.SpanStartOption) (context.Context, trace.Span, startedAttributes) {
 	tp := tracerProvider(ctx)
+
+	var started startedAttributes
 
 	if _, isNoop := tp.(tracenoop.TracerProvider); !isNoop {
 		if attrs := executionAttributes(ctx); len(attrs) > 0 {
+			started.applied = make(map[attribute.Key]attribute.Value, len(attrs))
+			for _, a := range attrs {
+				started.applied[a.Key] = a.Value
+			}
+
+			started.caller = make(map[attribute.Key]struct{})
+			cfg := trace.NewSpanStartConfig(opts...)
+			for _, a := range cfg.Attributes() {
+				started.caller[a.Key] = struct{}{}
+			}
+
 			opts = append([]trace.SpanStartOption{trace.WithAttributes(attrs...)}, opts...)
 		}
 	}
 
-	return tp.Tracer(tracerName).Start(ctx, name, opts...)
+	ctx, span := tp.Tracer(tracerName).Start(ctx, name, opts...)
+
+	return ctx, span, started
 }
 
 // finishSpan records err on span, when non-nil, with recordOpts and sets the status to Error, then
-// ends it. A recording span carries the execution context ctx holds as it is at the end.
-func finishSpan(ctx context.Context, span trace.Span, err error, recordOpts ...trace.EventOption) {
+// ends it. A recording span carries the execution context attributes ctx holds as they are at the
+// end, except those already applied at start with the same value, which leave an attribute the
+// span's own code set under that key in place, and those whose key opts supplied.
+func finishSpan(ctx context.Context, span trace.Span, started startedAttributes, err error, recordOpts ...trace.EventOption) {
 	if span.IsRecording() {
-		span.SetAttributes(executionAttributes(ctx)...)
+		current := make(map[attribute.Key]attribute.Value)
+		for _, a := range executionAttributes(ctx) {
+			current[a.Key] = a.Value
+		}
+
+		for k, v := range current {
+			if _, ok := started.caller[k]; ok {
+				continue
+			}
+
+			if applied, ok := started.applied[k]; ok && applied == v {
+				continue
+			}
+
+			span.SetAttributes(attribute.KeyValue{Key: k, Value: v})
+		}
 	}
 
 	if err != nil {
