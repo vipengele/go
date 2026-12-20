@@ -10,7 +10,10 @@
 // a service that propagates outbound carries it on. A disabled Telemetry leaves the server's Handler
 // unchanged.
 //
-// WithRedaction gives the adapter the Redaction that redacts the error text of a span. Without it a
-// span carries the error's type alone, so no error text is exported unredacted by default. The URL
-// attributes of a span never carry a query value or the userinfo of a URL.
+// WithRedaction gives the adapter the Redaction that redacts the error text of the server span.
+// Without it that span carries the error's type alone. The error text of a span a handler starts
+// itself, through telemetry.Span or any tracer, is redacted only when the service builds the core
+// Telemetry with telemetry.WithSpanErrorText over the same Redaction, as
+// telemetry.WithSpanErrorText(redaction.New(red).Text) beside WithRedaction(red); without it those
+// spans export their error text as written. The URL attributes of a span never carry a query value or the userinfo of a URL.
 package telemetry

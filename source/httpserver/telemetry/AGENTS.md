@@ -27,18 +27,23 @@ Run from `source/httpserver/telemetry`: `go build ./...`, `go vet ./...`,
   userinfo and keeps the original in the request context, the second restores the original request
   for the wrapped handler. `redactingSpan` wraps the server span so the error text of
   `SetStatus`, `RecordError` and `AddEvent` is redacted by the `Redaction` it is given, and is
-  reduced to the error type without one.
+  reduced to the error type without one. It covers the server span only.
 - `wrap_test.go` — the server span, its route name, trace context continuation and its link on a public endpoint, a `recover` 500,
   the disabled case and the request the handler receives, against a recorder that exports spans as
   JSON.
 - `redaction_test.go` — guards that no span carries a query value or userinfo, and that error text
   is redacted for every `Redaction` case.
+- `childspan_test.go` — guards that a span a handler starts through `telemetry.Span` is redacted when
+  the core is built with `WithSpanErrorText`.
 
 ## Gotchas
 
 - A disabled `Telemetry` leaves the server's `Handler` unchanged.
-- A span carries error text only with `WithRedaction`, redacted by the `Redaction` it is given.
-  Without it a span carries the error's type alone, so no text is exported unredacted by default.
+- The server span carries error text only with `WithRedaction`, redacted by the `Redaction` it is
+  given; without it, the error's type alone. A span a handler starts itself (`telemetry.Span` or any
+  tracer) is redacted only when the service builds `telemetry/core` with
+  `telemetry.WithSpanErrorText(redaction.New(red).Text)` over the same `Redaction`; without it that
+  span exports its error text as written.
 - An incoming `traceparent` and baggage are trusted by default: a client's sampled flag decides
   sampling under the core's `ParentBased` sampler and it chooses the trace ID, as any client may claim
   an `X-Correlation-Id`. `WithPublicEndpoint` and `WithPublicEndpointFn` make a request's trace

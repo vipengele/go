@@ -403,7 +403,7 @@ func TestExportErrorsGoToTheSink(t *testing.T) {
 	sink := &exportErrors{handler: func(err error) { got = append(got, err) }}
 
 	results := []error{
-		spanExporter{failingSpanExporter{}, sink, 0}.ExportSpans(t.Context(), nil),
+		spanExporter{failingSpanExporter{}, sink, 0, nil}.ExportSpans(t.Context(), nil),
 		metricExporter{failingMetricExporter{}, sink, 0}.Export(t.Context(), &metricdata.ResourceMetrics{}),
 		logExporter{failingLogExporter{}, sink, 0}.Export(t.Context(), nil),
 	}

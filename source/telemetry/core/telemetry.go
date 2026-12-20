@@ -143,7 +143,7 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Telemetry, error) {
 			sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRatio))),
 		}
 		if e.span != nil {
-			tpOpts = append(tpOpts, sdktrace.WithBatcher(spanExporter{e.span, sink, timeout}))
+			tpOpts = append(tpOpts, sdktrace.WithBatcher(spanExporter{e.span, sink, timeout, o.spanErrorText}))
 		}
 
 		tp := sdktrace.NewTracerProvider(tpOpts...)
@@ -333,7 +333,7 @@ func (t *Telemetry) SetGlobal() {
 }
 
 // spanExporter sends the errors of ExportSpans to sink instead of the SDK, which would pass them to
-// the global error handler.
+// the global error handler, and passes each span's error text through redact first.
 type spanExporter struct {
 	sdktrace.SpanExporter
 
@@ -341,11 +341,18 @@ type spanExporter struct {
 
 	// timeout bounds each export when non-zero.
 	timeout time.Duration
+
+	// redact is the function of WithSpanErrorText; nil exports the spans as they are.
+	redact func(string) string
 }
 
 func (e spanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
 	ctx, cancel := withTimeout(ctx, e.timeout)
 	defer cancel()
+
+	if e.redact != nil {
+		spans = redactSpans(spans, e.redact)
+	}
 
 	if err := e.SpanExporter.ExportSpans(ctx, spans); err != nil {
 		e.sink.report(ctx, "traces", err)

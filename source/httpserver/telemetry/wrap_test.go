@@ -69,7 +69,8 @@ type recorder struct {
 	out *lockedBuffer
 }
 
-func newRecorder(t *testing.T) *recorder {
+// newRecorder returns a recorder whose Telemetry is built with coreOpts besides the exporter writer.
+func newRecorder(t *testing.T, coreOpts ...telemetry.Option) *recorder {
 	t.Helper()
 	out := &lockedBuffer{}
 	tel, err := telemetry.New(t.Context(), telemetry.Config{
@@ -78,7 +79,7 @@ func newRecorder(t *testing.T) *recorder {
 		Exporter:    telemetry.ExporterStdout,
 		SampleRatio: 1,
 		Traces:      true,
-	}, telemetry.WithWriter(out))
+	}, append([]telemetry.Option{telemetry.WithWriter(out)}, coreOpts...)...)
 	if err != nil {
 		t.Fatalf("telemetry.New: %v", err)
 	}

@@ -39,6 +39,16 @@ type options struct {
 // Without it the span keeps the error's type and drops its text. red redacts text as the logger does,
 // so a credential it does not match reaches the collector, and a service adds a Redaction.Pattern
 // rule for it. The zero Redaction redacts nothing, so passing it exports every error text as written.
+//
+// It reaches the server span alone. The error text of a span a handler starts itself, through
+// telemetry.Span or any tracer, is redacted only when the service builds telemetry/core with
+// telemetry.WithSpanErrorText and the same Redaction; without that option those spans export their
+// text as written:
+//
+//	red := redaction.NewRedaction().HTTP()
+//	tel, err := telemetry.New(ctx, cfg, telemetry.WithSpanErrorText(redaction.New(red).Text))
+//	...
+//	telemetry.Wrap(tel, srv, telemetry.WithRedaction(red))
 func WithRedaction(red redaction.Redaction) Option {
 	return func(o *options) {
 		o.redactor = redaction.New(red)
@@ -82,8 +92,9 @@ func WithPublicEndpoint() Option {
 // a copy of the URL that keeps the scheme, host and path alone, and the handler still sees the
 // request's own URL. Headers are not recorded, the request ID among them.
 //
-// The span a handler finds in its request's context redacts the error text it is given, as
-// WithRedaction describes.
+// The server span a handler finds in its request's context redacts the error text it is given, as
+// WithRedaction describes. The spans the handler starts under it are redacted only by the core's
+// WithSpanErrorText.
 func Wrap(t *telemetry.Telemetry, srv *http.Server, opts ...Option) {
 	if !t.Enabled() {
 		return
