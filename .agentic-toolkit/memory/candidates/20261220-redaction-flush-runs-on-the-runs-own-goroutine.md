@@ -14,5 +14,7 @@ header name (`Author`), so the rest (`ization: secret`) arrives later and matche
 `TestAbandonedRunIsFlushedWhenItEnds` (`source/cli/core/logging_test.go:577`) pins it.
 
 Cost: an abandoned run's last unterminated line is flushed when that run ends, possibly after
-`ExecuteArgs` returned; if the process exits first, the line is lost. Closing the writer instead was
-rejected because it would silence the process-wide `slog.Default` after every normal run.
+`ExecuteArgs` returned; if the process exits first, the line is lost. The run flushes its pending
+bytes when it ends; `Writer.Close` only flushes and leaves the destination open
+(`source/commons/redaction/writer.go:140-142`), so the installed default logger keeps writing
+through the writer.
