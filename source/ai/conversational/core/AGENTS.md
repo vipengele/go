@@ -37,3 +37,10 @@ go mod tidy
   `Unused` can quote any text the grammar reads as a key, including a fragment of a value after a `;`.
 - `conversationaltest.New` takes a `testing.TB`, fails it when `Stream` is called beyond the scripts and
   when a script is left unused at cleanup; an example, which has no `testing.TB`, supplies a stub.
+- The JSON encoding (`codec.go`) is versioned: `EncodeMessage` and `EncodeResponse` write `"v":1`, and a
+  decode of any other version returns `UnsupportedVersionError`. A change to the wire shape that old
+  readers cannot read bumps `codecVersion`. Strings are JSON strings, so invalid UTF-8 becomes U+FFFD.
+- `PromptDigest` and `ToolSetDigest` length-prefix every field and ignore cache marks; a new field that
+  changes what a provider sees belongs in the digest.
+- `ModelDescription.Settings` is sorted `key=value` pairs joined by `;` and carries no credential or
+  transport detail, since a record embeds it as it is.
