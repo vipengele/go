@@ -42,6 +42,13 @@ checked by `ValidID` and `ValidServiceName`; nothing else does. `WithServiceName
 and the other constructors ignore the option. A key is returned by a function, not held in a
 package-level variable, because `gochecknoglobals` forbids a global in a consumer.
 
+## Redaction
+
+`redaction` is the one definition of the platform's redaction rules (ADR-0054): `Redaction` (the
+immutable rule set), the redactor that applies it to keys and values, and `Writer`, an `io.Writer`
+that redacts what is written through it. It imports no logging package, so a consumer that is not
+`slog` (`cli/core`) takes its rules from here, and `logging` adapts it.
+
 ## Logging
 
 `logging` adapts `commons/redaction` (the rules, the redactor and the writer: ADR-0054) to `slog`, and its
