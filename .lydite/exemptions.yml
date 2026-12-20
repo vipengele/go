@@ -50,6 +50,8 @@ exemptions:
       - source/jsonschema/go.sum
       - source/postgres/go.mod
       - source/postgres/go.sum
+      - source/postgres/telemetry/go.mod
+      - source/postgres/telemetry/go.sum
       - source/resilience/go.mod
       - source/resilience/go.sum
       - source/telemetry/core/go.mod

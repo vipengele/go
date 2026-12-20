@@ -20,10 +20,18 @@ import (
 // fail fast calls Ping. A floor above 0 makes the pool dial in the background to reach it. It
 // fails with a *ConfigError when no URL serves role, the URL cannot be parsed or a setting is
 // refused.
-func Connect(ctx context.Context, cfg Config, role Role) (*pgxpool.Pool, error) {
+//
+// An Option receives the pool configuration after the role's settings are validated and applied.
+// The options in this package (WithQueryTracer) set only the tracer; an Option that changes pool
+// settings bypasses the Config's validation.
+func Connect(ctx context.Context, cfg Config, role Role, opts ...Option) (*pgxpool.Pool, error) {
 	pc, err := cfg.poolConfig(role)
 	if err != nil {
 		return nil, err
+	}
+
+	for _, opt := range opts {
+		opt(pc)
 	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, pc)
@@ -38,6 +46,19 @@ func Connect(ctx context.Context, cfg Config, role Role) (*pgxpool.Pool, error) 
 	)
 
 	return pool, nil
+}
+
+// Option adjusts the pgxpool configuration Connect builds, after the role's settings are
+// validated. An Option that changes pool settings bypasses the Config's validation.
+type Option func(*pgxpool.Config)
+
+// WithQueryTracer sets t as the tracer of every connection of the pool, so it sees each query,
+// batch, copy, prepare and connect the pool runs. Without it the pool is untraced. The migration
+// runner opens its own connection and is not traced.
+func WithQueryTracer(t pgx.QueryTracer) Option {
+	return func(pc *pgxpool.Config) {
+		pc.ConnConfig.Tracer = t
+	}
 }
 
 // poolConfig returns the pgxpool configuration of role: the URL that serves it, parsed, with the
