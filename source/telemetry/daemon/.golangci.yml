@@ -30,6 +30,7 @@ linters:
             - go.opentelemetry.io/contrib/instrumentation/host
             - go.opentelemetry.io/contrib/instrumentation/runtime
             - go.vipengele.org/commons/logging
+            - go.vipengele.org/commons/redaction
             - go.vipengele.org/daemon
             - go.vipengele.org/telemetry/core
             - google.golang.org/grpc/credentials/insecure

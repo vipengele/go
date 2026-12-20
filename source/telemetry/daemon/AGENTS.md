@@ -17,14 +17,15 @@ Run from `source/telemetry/daemon`: `go build ./...`, `go vet ./...`, `go test -
   core's `Config`), `DefaultSettings`, `Config`, `Validate`.
 - `setup.go` — `Setup` builds the `Telemetry` and returns a `Result` whose `Runners()` and
   `Options()` a tool appends to its daemon; both are empty when telemetry is disabled. `Option`s:
-  `WithErrorHandler`, `WithTelemetryOptions`. When enabled, `Setup` sets the OpenTelemetry global
+  `WithErrorHandler`, `WithTelemetryOptions`, `WithRedaction`. When enabled, `Setup` sets the OpenTelemetry global
   and adds the log bridge to the tool's `Redacting` logger.
 - `runner.go` — the Runner `Setup` returns: `Order()` is `math.MinInt`, so it starts first and
   stops last when listed ahead of every other Runner with that Order (a tool lists `Runners()`
   first). `Start` begins the process metrics; `Stop` flushes every signal and shuts the
   `Telemetry` down within what remains of the grace period.
 - `observer.go` — the `daemon.Observer` the Options install: one span per Runner, reload and update
-  event sequence. A span carries `error.type` and never error text.
+  event sequence. A span carries `error.type`, and the error text redacted by the `WithRedaction`
+  Redaction as its Error status description, never unredacted text.
 - `metrics.go` — `startProcessMetrics`, the runtime and host instrumentation.
 
 ## Gotchas
@@ -42,14 +43,17 @@ Run from `source/telemetry/daemon`: `go build ./...`, `go vet ./...`, `go test -
   unredacted; a secret is logged as an attribute whose key the `Redaction` names. Error text the
   Supervisor logs under `"err"` is exported as written, so a credential the `Redaction` does not
   match (a URL query's `access_token`) reaches the collector; the tool adds a `Pattern` rule, since
-  `Keys` never matches a `name=value` parameter inside a string. A nil logger attaches no bridge,
+  `Keys` never matches a `name=value` parameter inside a string; that rule covers the spans too. A nil logger attaches no bridge,
   but the global logger provider still exports what an OpenTelemetry log emitter writes;
   `Settings.Logs` false disables all log export. Every record reaching the logger's handler is exported,
   including `logging.Default` records of libraries when `slog.Default` writes through
   `logger.Handler()` (cli core's `WithLogging`); a tool keeps those off the collector by passing
   `Setup` a Logger that is not the slog default. Records written before `Setup` are not exported.
-- Error text never reaches a span, since it can hold secrets; label failures with the daemon
-  sentinel or the innermost error type (`errType`). `redaction_test.go` guards this.
+- A span carries error text only with `WithRedaction`, as the Error status description, redacted
+  by the Redaction the tool builds its logger with (one `redaction.Redactor`, never one reached
+  through a logger). Without it a failure is labelled by the daemon sentinel or the innermost error
+  type (`errType`) alone, so no text is exported unredacted by default. The zero Redaction redacts
+  nothing: passing it exports error text as written. `redaction_test.go` guards this.
 - A collector that is down never fails the daemon: its errors go to the `WithErrorHandler` sink.
 - `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new
   import outside the allow list or a package-level variable fails lint.

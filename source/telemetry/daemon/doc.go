@@ -5,7 +5,16 @@
 // Options a tool appends to its daemon, both empty when telemetry is disabled. With this package
 // imported as telemetrydaemon beside go.vipengele.org/daemon:
 //
+//	red := redaction.NewRedaction().HTTP().
+//		Pattern("query-token", regexp.MustCompile(`access_token=[^&\s"]+`), nil)
+//	logger, err := logging.New(logging.Options{Writer: os.Stderr, Redaction: red})
+//	if err != nil {
+//		return err
+//	}
+//
+//	// The same Redaction redacts the error text of the spans and the log records.
 //	tel, err := telemetrydaemon.Setup(ctx, cfg.Telemetry, logger,
+//		telemetrydaemon.WithRedaction(red),
 //		telemetrydaemon.WithErrorHandler(onTelemetryError))
 //	if err != nil {
 //		return err
@@ -43,6 +52,9 @@
 // Supervisor logs under "err" is exported as written, so a credential in it the Redaction does not
 // match, one in a URL query for instance, reaches the collector, and a tool that exports logs adds a
 // Redaction.Pattern rule for it, since Redaction.Keys never matches a name=value query parameter.
+// The spans carry the error text only when Setup is given WithRedaction, redacted by that Redaction,
+// so the rule that keeps a credential out of the log records keeps it out of the spans; without it
+// they carry the error's type alone.
 // Every record that reaches the logger's handler is exported, including those of libraries given no
 // logger that write through logging.Default while slog.Default writes through that handler; a tool
 // that wants them kept off the collector passes Setup a Logger that is not the slog default. The

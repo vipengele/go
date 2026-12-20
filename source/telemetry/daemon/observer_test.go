@@ -15,13 +15,14 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
 )
 
 func newRecordedObserver() (*observer, *tracetest.SpanRecorder) {
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
-	return newObserver(tp.Tracer(scopeName)), rec
+	return newObserver(tp.Tracer(scopeName), nil), rec
 }
 
 func attrOf(s sdktrace.ReadOnlySpan, key string) attribute.Value {
@@ -102,6 +103,44 @@ func TestObserverTurnsEventsIntoSpans(t *testing.T) {
 	}
 	if got := attrOf(ended[2], attrRunners).AsStringSlice(); len(got) != 1 || got[0] != "a" {
 		t.Errorf("%s = %q, want [a]", attrRunners, got)
+	}
+}
+
+// The Error status description of a span is the error text its redactor redacts, and empty when the
+// observer has no redactor; error.type is set either way.
+func TestObserverStatusDescriptionIsTheRedactedErrorText(t *testing.T) {
+	const secret = "bearer-secret-token-5678"
+	failure := daemon.Event{
+		Kind: daemon.EventRunnerFailed, Runner: "a", Time: time.Now(),
+		Err: fmt.Errorf("call upstream: Authorization: Bearer %s", secret),
+	}
+
+	tests := []struct {
+		name     string
+		redactor *redaction.Redactor
+		want     string
+	}{
+		{"no redactor", nil, ""},
+		{"redactor", redaction.New(redaction.NewRedaction().HTTP()), "call upstream: Authorization: [REDACTED:credential]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := tracetest.NewSpanRecorder()
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+			newObserver(tp.Tracer(scopeName), tt.redactor).Observe(t.Context(), failure)
+
+			ended := rec.Ended()
+			if len(ended) != 1 {
+				t.Fatalf("%d spans ended, want 1", len(ended))
+			}
+			st := ended[0].Status()
+			if st.Code != codes.Error || st.Description != tt.want {
+				t.Errorf("status = %v %q, want Error %q", st.Code, st.Description, tt.want)
+			}
+			if got := attrOf(ended[0], attrErrType).AsString(); got != "*errors.errorString" {
+				t.Errorf("%s = %q, want *errors.errorString", attrErrType, got)
+			}
+		})
 	}
 }
 

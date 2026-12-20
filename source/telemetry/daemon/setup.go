@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
 	telemetry "go.vipengele.org/telemetry/core"
 )
@@ -15,6 +16,7 @@ type Option func(*options)
 type options struct {
 	errorHandler func(error)
 	telemetry    []telemetry.Option
+	redactor     *redaction.Redactor
 }
 
 // WithErrorHandler sets the sink of every telemetry problem that must not stop the daemon: the
@@ -40,6 +42,20 @@ func WithErrorHandler(handler func(error)) Option {
 func WithTelemetryOptions(opts ...telemetry.Option) Option {
 	return func(o *options) {
 		o.telemetry = append(o.telemetry, opts...)
+	}
+}
+
+// WithRedaction gives the observer red, the Redaction the tool builds its logger with, so spans and
+// log records are redacted by one rule: the Error status description of a span is then the text of
+// its error redacted by red. Without it a span carries the error's type and no error text. red
+// redacts text as the logger does, so a credential it does not match, a token in a URL query for
+// instance, reaches the collector in spans as in logs, and a tool adds a Redaction.Pattern rule for
+// it: Redaction.Keys matches an attribute key, "Name:" in text and a JSON key, never a name=value
+// query parameter inside a string. The zero Redaction redacts nothing, so passing it exports every
+// error text as written.
+func WithRedaction(red redaction.Redaction) Option {
+	return func(o *options) {
+		o.redactor = redaction.New(red)
 	}
 }
 
@@ -97,7 +113,9 @@ func (r *Result) Options() []daemon.Option { return r.options }
 // separately built Logger that is not the slog default.
 //
 // The Result's Runner starts the runtime and host process metrics and shuts the Telemetry down in
-// the stop phase, and its Option installs the observer. The tool shuts the Telemetry down with
+// the stop phase, and its Option installs the observer, whose spans carry error text only when
+// WithRedaction gives it the Redaction to redact it by; a tool passes the Redaction it builds logger
+// with, so a span exposes no more than the log record of its event. The tool shuts the Telemetry down with
 // Result.Telemetry().Shutdown, under a bounded context, once Setup succeeds, whether or not
 // daemon.New or Run follow: a daemon.New error, and a Run that ends before it starts any Runner
 // (instance lock not acquired, update guard rollback or Boot error), have no stop phase. Shutdown is
@@ -140,7 +158,7 @@ func Setup(ctx context.Context, settings Settings, logger *logging.Logger, opts 
 	return &Result{
 		telemetry: t,
 		runners:   []daemon.Runner{newRunner(t, o.errorHandler)},
-		options:   []daemon.Option{daemon.WithObserver(newObserver(t.TracerProvider().Tracer(scopeName)))},
+		options:   []daemon.Option{daemon.WithObserver(newObserver(t.TracerProvider().Tracer(scopeName), o.redactor))},
 	}, nil
 }
 

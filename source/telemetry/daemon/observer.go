@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
 )
 
@@ -32,7 +33,7 @@ const (
 //   - daemon.runner.start, from a Runner's starting to its started or failed, or to its stopping when
 //     the stop phase begins while it is still starting;
 //   - daemon.runner.stop, from a Runner's stopping to the first stopped or failed event of the stop. A
-//     Start failure the stop phase reads late is carried by its error.type when Stop returned nil; when
+//     Start failure the stop phase reads late is recorded on the stop span when Stop returned nil; when
 //     Stop failed or panicked first, that failure ends the stop span and the late Start failure gets a
 //     daemon.runner.failure span of its own;
 //   - daemon.runner.failure, a span of no duration for a failure with no start or stop under way,
@@ -44,8 +45,12 @@ const (
 // A span carries the Runner's name as daemon.runner and the kind of the event that ended it as
 // daemon.event. A failure, rejection or update error ends it with the Error status and, as error.type,
 // the name of the daemon sentinel, *daemon.PanicError or context error the error wraps, else the type of
-// the first error in its chain that is not a generic wrapper, never its text: an error can carry a credential, and a span attribute bypasses
-// the redaction of the logger. The text stays in the log record the Supervisor writes for the event.
+// the first error in its chain that is not a generic wrapper. With a redactor, the observer of a Setup
+// given WithRedaction, the Error status description is the error's text redacted by it, the
+// Redaction the tool's logger applies, so a span exposes what the log record of the event exposes;
+// a credential the Redaction does not match, such as a token in a URL query that no Pattern rule
+// names, is exported in both. Without one the status has no description and a span carries no error
+// text, since nothing redacts it: the text stays in the log record the Supervisor writes for the event.
 // An event that ends a span none started is dropped, as a started that follows the stopping which
 // ended its start span. Each span is a child of the span the context of
 // its first event holds, if any.
@@ -54,7 +59,8 @@ const (
 // only to update the open spans and never waits on an export: the tracer provider's batcher exports
 // in the background.
 type observer struct {
-	tracer trace.Tracer
+	tracer   trace.Tracer
+	redactor *redaction.Redactor
 
 	mu     sync.Mutex
 	starts map[string]trace.Span
@@ -62,8 +68,10 @@ type observer struct {
 	reload trace.Span
 }
 
-func newObserver(tracer trace.Tracer) *observer {
-	return &observer{tracer: tracer, starts: map[string]trace.Span{}, stops: map[string]trace.Span{}}
+// newObserver returns an observer emitting spans through tracer. A nil redactor keeps error text off
+// every span.
+func newObserver(tracer trace.Tracer, redactor *redaction.Redactor) *observer {
+	return &observer{tracer: tracer, redactor: redactor, starts: map[string]trace.Span{}, stops: map[string]trace.Span{}}
 }
 
 // Observe starts or ends the span of e.
@@ -75,14 +83,14 @@ func (o *observer) Observe(ctx context.Context, e daemon.Event) {
 	case daemon.EventRunnerStarting:
 		o.starts[e.Runner] = o.start(ctx, spanRunnerStart, e)
 	case daemon.EventRunnerStarted:
-		end(take(o.starts, e.Runner), e)
+		o.end(take(o.starts, e.Runner), e)
 	case daemon.EventRunnerStopping:
-		end(take(o.starts, e.Runner), e)
-		end(o.reload, e)
+		o.end(take(o.starts, e.Runner), e)
+		o.end(o.reload, e)
 		o.reload = nil
 		o.stops[e.Runner] = o.start(ctx, spanRunnerStop, e)
 	case daemon.EventRunnerStopped:
-		end(take(o.stops, e.Runner), e)
+		o.end(take(o.stops, e.Runner), e)
 	case daemon.EventRunnerFailed:
 		s := take(o.stops, e.Runner)
 		if s == nil {
@@ -91,7 +99,7 @@ func (o *observer) Observe(ctx context.Context, e daemon.Event) {
 		if s == nil {
 			s = o.start(ctx, spanRunnerFail, e)
 		}
-		end(s, e)
+		o.end(s, e)
 	case daemon.EventReloadStarted:
 		o.reload = o.start(ctx, spanReload, e)
 	case daemon.EventReloadApplied, daemon.EventReloadRejected, daemon.EventReloadFailed:
@@ -103,9 +111,9 @@ func (o *observer) Observe(ctx context.Context, e daemon.Event) {
 		if s != nil && e.Runners != nil {
 			s.SetAttributes(attribute.StringSlice(attrRunners, e.Runners))
 		}
-		end(s, e)
+		o.end(s, e)
 	case daemon.EventUpdateBooted, daemon.EventUpdateRolledBack, daemon.EventUpdateConfirmed:
-		end(o.start(ctx, spanUpdate, e), e)
+		o.end(o.start(ctx, spanUpdate, e), e)
 	}
 }
 
@@ -126,15 +134,20 @@ func take(spans map[string]trace.Span, runner string) trace.Span {
 	return s
 }
 
-// end ends s at e.Time, recording e's kind and the errType of its error. A nil s is ignored.
-func end(s trace.Span, e daemon.Event) {
+// end ends s at e.Time, recording e's kind, the errType of its error and, when o has a redactor, the
+// error text it redacts as the Error status description. A nil s is ignored.
+func (o *observer) end(s trace.Span, e daemon.Event) {
 	if s == nil {
 		return
 	}
 	s.SetAttributes(attribute.String(attrEvent, string(e.Kind)))
 	if e.Err != nil {
 		s.SetAttributes(attribute.String(attrErrType, errType(e.Err)))
-		s.SetStatus(codes.Error, "")
+		var description string
+		if o.redactor != nil {
+			description = o.redactor.Text(e.Err.Error())
+		}
+		s.SetStatus(codes.Error, description)
 	}
 	s.End(trace.WithTimestamp(e.Time))
 }

@@ -107,7 +107,7 @@ type exported struct {
 type stdoutSpan struct {
 	Name       string
 	Attributes []map[string]any
-	Status     struct{ Code string }
+	Status     struct{ Code, Description string }
 }
 
 func (s stdoutSpan) attr(key string) any {
