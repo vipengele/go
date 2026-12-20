@@ -105,6 +105,39 @@ func TestRedactorLineJSON(t *testing.T) {
 	}
 }
 
+// TestReadsMarkers pins which patterns a sweep reads again after their own claims: those with an
+// assertion, those that can match the "]" that ends a marker, and those with a finder.
+func TestReadsMarkers(t *testing.T) {
+	for _, tt := range []struct {
+		pattern string
+		want    bool
+	}{
+		{`\d{4}`, false},
+		{`ab|c+`, false},
+		{`[a-z\[]`, false},
+		{`[^\]]`, false},
+		{`\bx`, true},
+		{`x\B`, true},
+		{`^x`, true},
+		{`(?m)x$`, true},
+		{`\Ax`, true},
+		{`x\z`, true},
+		{`x.`, true},
+		{`(?s)x.`, true},
+		{`a\]`, true},
+		{`(x|[\]y])`, true},
+		{`[\]-a]`, true},
+		{`[A-\]]`, true},
+	} {
+		if got := readsMarkers(valueRule{re: regexp.MustCompile(tt.pattern)}); got != tt.want {
+			t.Errorf("readsMarkers(%q) = %v, want %v", tt.pattern, got, tt.want)
+		}
+	}
+	if !readsMarkers(valueRule{re: regexp.MustCompile(`x`), find: func(string, int, int) ([][2]int, int) { return nil, 0 }}) {
+		t.Error("readsMarkers of a pattern with a finder = false, want true")
+	}
+}
+
 func TestNonEmptyDropsEmptyAndDuplicates(t *testing.T) {
 	got := nonEmpty([]string{"b", "", "a", "b", "", "a"})
 	if len(got) != 2 || !slices.Contains(got, "a") || !slices.Contains(got, "b") {

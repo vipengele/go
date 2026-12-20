@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"sort"
 	"strings"
@@ -136,11 +137,43 @@ func headerSpan(m []int) (key, keyEnd, value int) {
 
 // contentRule is a prefix or a pattern Rule as the [Redactor] applies it to text: prefix, set for
 // a prefix Rule, matches a prefix in group 1 followed by its token, which becomes repl; value is
-// the pattern Rule otherwise.
+// the pattern Rule otherwise. rereads reports a pattern Rule whose own markers can change what it
+// matches beside them, as [readsMarkers] decides.
 type contentRule struct {
-	prefix *regexp.Regexp
-	repl   string
-	value  valueRule
+	prefix  *regexp.Regexp
+	repl    string
+	value   valueRule
+	rereads bool
+}
+
+// readsMarkers reports whether replacing matches of the pattern v by markers can change what v
+// matches in the rest of the text: when its finder reads the text around a match, when re holds
+// an assertion that reads the byte beside a match, such as \b, or when re can match the "]" that
+// ends a marker, so a match that starts inside a marker and runs past it moves where the next match
+// is looked for. A pattern with none of these matches the bytes between two markers as it matched
+// them before.
+func readsMarkers(v valueRule) bool {
+	// v.re was compiled from this source, so it parses.
+	re, _ := syntax.Parse(v.re.String(), syntax.Perl)
+	return v.find != nil || readsBeside(re)
+}
+
+// readsBeside reports whether re or any expression inside it is an assertion or can match "]".
+func readsBeside(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText,
+		syntax.OpWordBoundary, syntax.OpNoWordBoundary, syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return true
+	case syntax.OpLiteral:
+		return slices.Contains(re.Rune, ']')
+	case syntax.OpCharClass:
+		for i := 0; i < len(re.Rune); i += 2 {
+			if re.Rune[i] <= ']' && ']' <= re.Rune[i+1] {
+				return true
+			}
+		}
+	}
+	return slices.ContainsFunc(re.Sub, readsBeside)
 }
 
 // New returns a Redactor for the rules of red.
@@ -177,7 +210,7 @@ func New(red Redaction) *Redactor {
 		case findPattern:
 			v := valueRule{tag: rule.strategy.tag, re: f.re, validate: f.validate, find: f.find}
 			r.values = append(r.values, v)
-			r.content = append(r.content, contentRule{value: v})
+			r.content = append(r.content, contentRule{value: v, rereads: readsMarkers(v)})
 		case findNothing:
 		}
 	}
@@ -265,8 +298,9 @@ func (r *Redactor) line(s string) string { return r.lineAs(s, shapeOf([]byte(s))
 
 // lineAs returns s with every secret replaced, reading s as shape: key values first, then the
 // spans [Redactor.contentSpans] finds in what the keys left. Redacting its own output again
-// changes nothing, as a marker is neither a token nor a key, and a value pattern match inside a
-// marker is left alone.
+// changes nothing, as a marker is neither a token nor a key, a value pattern match inside a marker
+// is left alone, and a match a marker gives its boundary is found in the same pass, within the
+// bound [Redactor.contentSpans] names.
 func (r *Redactor) lineAs(s string, shape lineShape) string {
 	return r.lineFrom(s, shape, jsonString{})
 }
@@ -313,8 +347,12 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 // a marker in s is not found for a pattern Rule. A pattern Rule also matches s with the spans
 // claimed before it replaced, as [Redactor.replacedMatches] does, and claims the union of both, so a match
 // that needs a marker beside it is found, and a match of s that overlaps an earlier Rule's span
-// still has its other bytes redacted. A pattern Rule after which another Rule claims spans matches
-// s with them replaced as well, so a match that needs a later Rule's marker beside it is found.
+// still has its other bytes redacted. A pattern Rule matches s again with every span replaced
+// whenever a span claimed since its last read can change what it matches, a later Rule's, or its
+// own when [readsMarkers] reports it reads the bytes beside a match, so a match that needs one of
+// those markers beside it is found. Redacting the output again changes nothing unless a run of
+// matches, each needing the marker of the one before, is longer than the sweeps can follow, as
+// "xyz" under \b[xyz] alone is.
 //
 // A marker in s is one r writes, as [Redactor.markers] finds it; any other marker-shaped text is
 // ordinary text the Rules match.
@@ -340,8 +378,12 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 	for _, m := range r.markers(s) {
 		spans = append(spans, valueMatch{start: m[0], end: m[1], repl: s[m[0]:m[1]]})
 	}
-	claims := claimLog{last: -1, lastRule: -1, other: -1}
+	// version counts the Rule reads that claimed new spans, and seen holds, for each Rule, the
+	// version its last read reflects: the one it read at, or, for a Rule its own spans cannot
+	// change, the one after its own claims.
+	version, seen := 0, make([]int, len(r.content))
 	for i, c := range r.content {
+		v := version
 		var found, recognised []valueMatch
 		if c.prefix == nil {
 			found = unionMatches(r.matchValues([]valueRule{c.value}, s, shape, at),
@@ -388,62 +430,46 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 		n := len(spans)
 		spans = claim(spans, found)
 		if len(spans) > n {
-			claims.add(i, i)
+			version++
 		}
+		if !c.rereads {
+			v = version
+		}
+		seen[i] = v
 		extents = append(extents, recognised)
 	}
-	// A later Rule's span can give a pattern Rule before it the boundary its match needs, as the
-	// marker of "foo" does for the card in "foo4111111111111111", which a second redaction then
-	// finds. Every pattern Rule that another Rule claimed spans after matches s with every span
-	// replaced again, sweep after sweep in Rule order, until no Rule claims a byte no span holds, so
-	// redacting the output again changes nothing. A sweep claims only unclaimed bytes, so the Rule
-	// that claimed bytes first keeps them. Sweep p reads Rule i at the position p*len(r.content)+i.
-	stale := func(p int) bool {
+	// A span can give a pattern Rule the boundary its match needs: a later Rule's, as the marker of
+	// "foo" does for the card in "foo4111111111111111", and, for a Rule whose rereads is set, its
+	// own, as the marker of "x" does for the "y" of "xy" under \b[xy]. Every pattern Rule that a span
+	// claimed since its last read can change matches s with every span replaced again, sweep after
+	// sweep in Rule order, until a sweep claims nothing or len(r.content) sweeps have run, so a line
+	// costs at most len(r.content)+1 reads of each Rule. A sweep claims only unclaimed bytes, so the
+	// Rule that claimed bytes first keeps them.
+	for range r.content {
+		start := version
 		for i, c := range r.content {
-			if c.prefix == nil && claims.since(p*len(r.content)+i, i) {
-				return true
-			}
-		}
-		return false
-	}
-	for p := 1; p <= len(r.content) && stale(p-1); p++ {
-		for i, c := range r.content {
-			if c.prefix != nil || !claims.since((p-1)*len(r.content)+i, i) {
+			if c.prefix != nil || seen[i] == version {
 				continue
 			}
+			v := version
 			found := r.replacedMatches(c.value, s, spans, shape, at)
 			n := len(spans)
 			spans = claim(spans, found)
 			if len(spans) > n {
-				claims.add(p*len(r.content)+i, i)
+				version++
 				extents[i] = unionMatches(extents[i], found)
 			}
+			if !c.rereads {
+				v = version
+			}
+			seen[i] = v
+		}
+		if version == start {
+			break
 		}
 	}
 	spans = slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
 	return spans, extents
-}
-
-// claimLog records, by position in the sweeps of [Redactor.contentSpans], the last time a Rule
-// claimed new spans and the last time a Rule other than that one did.
-type claimLog struct {
-	last, lastRule, other int
-}
-
-// add records that Rule rule claimed new spans at position at.
-func (l *claimLog) add(at, rule int) {
-	if rule != l.lastRule {
-		l.other = l.last
-	}
-	l.last, l.lastRule = at, rule
-}
-
-// since reports whether a Rule other than rule claimed new spans after position at.
-func (l claimLog) since(at, rule int) bool {
-	if rule != l.lastRule {
-		return l.last > at
-	}
-	return l.other > at
 }
 
 // replacedMatches returns, in order and not overlapping, the matches of the pattern Rule v in s
@@ -505,14 +531,18 @@ func claim(spans, matches []valueMatch) []valueMatch {
 			j++
 		}
 		for k := j; start < m.end; k++ {
-			if k >= len(spans) || spans[k].start >= m.end {
-				gaps = append(gaps, valueMatch{start: start, end: m.end, repl: m.repl})
+			// next is where the bytes of m after start that no span holds end.
+			next := m.end
+			if k < len(spans) {
+				next = min(next, spans[k].start)
+			}
+			if next > start {
+				gaps = append(gaps, valueMatch{start: start, end: next, repl: m.repl})
+			}
+			if k == len(spans) {
 				break
 			}
-			if spans[k].start > start {
-				gaps = append(gaps, valueMatch{start: start, end: spans[k].start, repl: m.repl})
-			}
-			start = max(start, spans[k].end)
+			start = spans[k].end
 		}
 	}
 	if len(gaps) == 0 {
@@ -520,7 +550,7 @@ func claim(spans, matches []valueMatch) []valueMatch {
 	}
 	out := make([]valueMatch, 0, len(spans)+len(gaps))
 	for len(spans) > 0 && len(gaps) > 0 {
-		if spans[0].start < gaps[0].start {
+		if spans[0].end <= gaps[0].start {
 			out, spans = append(out, spans[0]), spans[1:]
 		} else {
 			out, gaps = append(out, gaps[0]), gaps[1:]
@@ -610,11 +640,9 @@ func (r *Redactor) matchValues(values []valueRule, s string, shape lineShape, at
 			start, end := m[0], m[1]
 			if shape == shapeJSON {
 				if esc, ok := escapeEnd(s, start, at); ok {
-					if esc >= end {
-						// The match lies inside the escape, which is not text to redact.
-						continue
-					}
-					again := v.re.FindStringIndex(s[esc:end])
+					// A match that lies inside the escape, which is not text to redact, leaves nothing
+					// after it to match again, or only an empty match, which is skipped below.
+					again := v.re.FindStringIndex(s[min(esc, end):end])
 					if again == nil || again[0] != 0 {
 						continue
 					}

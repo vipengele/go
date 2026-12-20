@@ -1495,3 +1495,41 @@ func TestRedactingWriterOverflowCardASweepFinds(t *testing.T) {
 		t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
 	}
 }
+
+// TestRedactingWriterOverflowCutBetweenTouchingMatches pins that an overflow cut where one match
+// ends and the next, touching it, starts ends the piece there: matches that only touch are apart,
+// so the piece takes the first and leaves the second whole for the next piece.
+func TestRedactingWriterOverflowCutBetweenTouchingMatches(t *testing.T) {
+	r := New(NewRedaction().Pattern("n", regexp.MustCompile(`\d{4}`), nil))
+	cut := maxBuffered + 1 - overflowWindow
+	head := filler(cut-4) + "1234"
+	in := head + "5678" + filler(maxBuffered+1-len(head)-4)
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, in)
+	if got, want := out.String(), r.line(head); got != want {
+		t.Errorf("overflow wrote %q, want %q", got[max(0, len(got)-40):], want[max(0, len(want)-40):])
+	}
+	writeAll(t, w, "\n")
+	if got, want := out.String(), r.line(in)+"\n"; got != want {
+		t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+	}
+}
+
+// TestOpenMarker pins that a whole marker is not the proper prefix of one, nor is empty text, and
+// that the start of a marker is.
+func TestOpenMarker(t *testing.T) {
+	for in, want := range map[string]bool{
+		"":             false,
+		"[":            true,
+		"[REDACTED":    true,
+		"[REDACTED:a":  true,
+		"[REDACTED:a]": false,
+		"[REDACTED]":   false,
+		"[x":           false,
+	} {
+		if got := openMarker([]byte(in)); got != want {
+			t.Errorf("openMarker(%q) = %v, want %v", in, got, want)
+		}
+	}
+}

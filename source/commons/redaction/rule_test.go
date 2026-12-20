@@ -2,6 +2,7 @@ package redaction
 
 import (
 	"regexp"
+	"slices"
 	"testing"
 )
 
@@ -108,6 +109,79 @@ func TestRedactionBoundaryFromAMarkerIsIdempotentInEitherOrder(t *testing.T) {
 		if again := r.Text(once); again != once {
 			t.Errorf("%s: Text(%q) = %q, want it unchanged", name, once, again)
 		}
+	}
+}
+
+// TestRedactionBoundaryFromARulesOwnMarkerIsIdempotent pins that a match whose word boundary only
+// the marker of an earlier match of the same Rule gives is redacted in one pass, so redacting the
+// output again changes nothing.
+func TestRedactionBoundaryFromARulesOwnMarkerIsIdempotent(t *testing.T) {
+	tests := []struct {
+		name, in, want string
+		red            Redaction
+	}{
+		{"one rule", "xy", "[REDACTED:a][REDACTED:a]",
+			NewRedaction().Pattern("a", regexp.MustCompile(`\b[xy]`), nil)},
+		{"after an earlier rule's match", "b xy", "[REDACTED:b] [REDACTED:j][REDACTED:j]",
+			NewRedaction().Pattern("b", regexp.MustCompile(`b`), nil).Pattern("j", regexp.MustCompile(`\b[xy]`), nil)},
+		{"two rules, each its own chain", "pq xyz", "[REDACTED:p][REDACTED:p] [REDACTED:x][REDACTED:x][REDACTED:x]",
+			NewRedaction().Pattern("p", regexp.MustCompile(`\b[pq]`), nil).Pattern("x", regexp.MustCompile(`\b[xyz]`), nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New(tt.red)
+			once := r.Text(tt.in)
+			if once != tt.want {
+				t.Errorf("Text(%q) = %q, want %q", tt.in, once, tt.want)
+			}
+			if again := r.Text(once); again != once {
+				t.Errorf("Text(%q) = %q, want it unchanged", once, again)
+			}
+		})
+	}
+}
+
+// TestRedactionSweepReadsOnlyTheRulesASpanCanChange pins which Rules a sweep reads again: a
+// pattern Rule is read again only when a span claimed since its last read can change what it
+// matches, another Rule's or, for a pattern that reads the bytes beside a match, its own, and the
+// sweeps stop once one claims nothing. Every Rule also matches the "w" at the end of the line,
+// which its validator rejects and counts, so the count is the number of times the Rule read the
+// line: once as it is, once more with the spans before it replaced when there are any, and once
+// per sweep.
+func TestRedactionSweepReadsOnlyTheRulesASpanCanChange(t *testing.T) {
+	tests := []struct {
+		name  string
+		in    string
+		rules []string
+		want  []int
+	}{
+		{"nothing claimed", "a b", []string{`x`, `y`}, []int{1, 1}},
+		{"a claim its own pattern cannot see", "x", []string{`x`}, []int{1}},
+		{"a claim its own pattern can see", "x", []string{`\bx`}, []int{2}},
+		{"a later rule claims", "x y", []string{`x`, `y`}, []int{2, 2}},
+		{"a later rule claims nothing", "x", []string{`x`, `y`}, []int{1, 2}},
+		{"a later rule claims beside its own claim", "xy", []string{`\bx`, `y`}, []int{2, 2}},
+		{"chains of two rules", "pq xyz", []string{`\b[pq]`, `\b[xyz]`}, []int{3, 4}},
+		{"only the first rule claims in a sweep", "pq", []string{`\b[pq]`, `x`, `y`}, []int{3, 3, 3}},
+		{"a chain longer than the sweeps", "xyz", []string{`\b[xyz]`}, []int{2}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reads := make([]int, len(tt.rules))
+			red := NewRedaction()
+			for i, p := range tt.rules {
+				red = red.Pattern(string(rune('a'+i)), regexp.MustCompile(p+`|w`), func(m string) bool {
+					if m == "w" {
+						reads[i]++
+					}
+					return m != "w"
+				})
+			}
+			New(red).Text(tt.in + " w")
+			if !slices.Equal(reads, tt.want) {
+				t.Errorf("Text(%q) read the line %v times, want %v", tt.in+" w", reads, tt.want)
+			}
+		})
 	}
 }
 
