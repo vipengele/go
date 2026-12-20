@@ -144,6 +144,32 @@ func TestObserverStatusDescriptionIsTheRedactedErrorText(t *testing.T) {
 	}
 }
 
+// A reload span carries the runner of the event that ends it, and no runner attribute when that event
+// names none.
+func TestObserverReloadSpanCarriesTheRunnerOfTheEndingEvent(t *testing.T) {
+	o, rec := newRecordedObserver()
+	now := time.Now()
+	for _, e := range []daemon.Event{
+		{Kind: daemon.EventReloadStarted, Time: now},
+		{Kind: daemon.EventReloadFailed, Runner: "a", Err: errors.New("boom"), Time: now},
+		{Kind: daemon.EventReloadStarted, Time: now},
+		{Kind: daemon.EventReloadApplied, Time: now},
+	} {
+		o.Observe(t.Context(), e)
+	}
+
+	ended := rec.Ended()
+	if len(ended) != 2 {
+		t.Fatalf("%d spans ended, want 2", len(ended))
+	}
+	if got := attrOf(ended[0], attrRunner); got.Type() != attribute.STRING || got.AsString() != "a" {
+		t.Errorf("failed reload %s = %v, want %q", attrRunner, got.String(), "a")
+	}
+	if got := attrOf(ended[1], attrRunner); got.Type() != attribute.EMPTY {
+		t.Errorf("applied reload has %s = %q, want none", attrRunner, got.String())
+	}
+}
+
 func TestObserverIsSafeForConcurrentUse(t *testing.T) {
 	o, rec := newRecordedObserver()
 	const runners = 32
@@ -169,6 +195,7 @@ func TestObserverIsSafeForConcurrentUse(t *testing.T) {
 
 func TestErrType(t *testing.T) {
 	cause := errors.New("secret")
+	var noErr error
 	tests := []struct {
 		name string
 		err  error
@@ -197,6 +224,7 @@ func TestErrType(t *testing.T) {
 		{"multiple wrap with typed first", fmt.Errorf("%w: %w", &url.Error{Op: "Get", URL: "http://x"}, errors.New("b")), "*url.Error"},
 		{"generic wrap", fmt.Errorf("a: %w", errors.New("b")), "*fmt.wrapError"},
 		{"generic error", errors.New("b"), "*errors.errorString"},
+		{"multiple wrap of nil errors only", fmt.Errorf("%w %w", noErr, noErr), "*fmt.wrapErrors"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

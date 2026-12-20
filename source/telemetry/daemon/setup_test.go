@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
 	telemetry "go.vipengele.org/telemetry/core"
@@ -52,6 +53,55 @@ func TestSetupRejectsInvalidSettings(t *testing.T) {
 				t.Errorf("Setup error = %q, want the Validate error %v", err, want)
 			}
 		})
+	}
+}
+
+// An enabled Setup makes its Telemetry's providers the OpenTelemetry globals and the WithErrorHandler
+// handler the global error handler, which receives the SDK errors that are not export errors.
+func TestSetupSetsTheGlobalsAndTheGlobalErrorHandler(t *testing.T) {
+	prevTracer, prevMeter := otel.GetTracerProvider(), otel.GetMeterProvider()
+	prevPropagator, prevHandler := otel.GetTextMapPropagator(), otel.GetErrorHandler()
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prevTracer)
+		otel.SetMeterProvider(prevMeter)
+		otel.SetTextMapPropagator(prevPropagator)
+		otel.SetErrorHandler(prevHandler)
+	})
+
+	handled := make(chan error, 16)
+	res, err := Setup(t.Context(), stdoutSettings(), nil,
+		WithTelemetryOptions(telemetry.WithWriter(io.Discard)),
+		WithErrorHandler(func(err error) {
+			select {
+			case handled <- err:
+			default:
+			}
+		}))
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := res.Telemetry().Shutdown(t.Context()); err != nil {
+			t.Logf("Shutdown: %v", err)
+		}
+	})
+
+	if otel.GetTracerProvider() != res.Telemetry().TracerProvider() {
+		t.Error("global tracer provider is not the Telemetry's")
+	}
+	if otel.GetMeterProvider() != res.Telemetry().MeterProvider() {
+		t.Error("global meter provider is not the Telemetry's")
+	}
+
+	sdkErr := errors.New("sdk failure")
+	otel.Handle(sdkErr)
+	select {
+	case got := <-handled:
+		if !errors.Is(got, sdkErr) {
+			t.Errorf("error handler received %v, want %v", got, sdkErr)
+		}
+	default:
+		t.Error("error handler received nothing from the global error handler")
 	}
 }
 

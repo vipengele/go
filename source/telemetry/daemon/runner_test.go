@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.vipengele.org/commons/logging"
@@ -207,5 +208,17 @@ func TestWithShutdownMarginEndsBeforeTheDeadline(t *testing.T) {
 		if ctx != parent {
 			t.Error("context differs from its parent, want the parent")
 		}
+	})
+	// The bubble's clock stands still, so the deadline is exactly now: no time remains.
+	t.Run("deadline now", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			parent, cancelParent := context.WithDeadline(t.Context(), time.Now())
+			defer cancelParent()
+			ctx, cancel := withShutdownMargin(parent)
+			defer cancel()
+			if ctx != parent {
+				t.Error("context differs from its parent, want the parent")
+			}
+		})
 	})
 }
