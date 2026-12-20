@@ -539,3 +539,46 @@ func TestPartialRuleOverAJSONLineIsTheSameAfterTheHandlerAndTheWriter(t *testing
 		t.Errorf("output is not JSON:\n%s", once.String())
 	}
 }
+
+func TestHandlerWritesTheKeyMarkerForBytesHoldingACredentialUnderAPartialKey(t *testing.T) {
+	red := redaction.NewRedaction().
+		Add(redaction.NewRule(redaction.Name("authorization"), redaction.Partial("secret"))).
+		Add(redaction.NewRule(redaction.Prefix("tok_"), redaction.Marker("tok")))
+	text := strings.Repeat("ordinary request text ", 6)[:120]
+	var long [130]byte
+	copy(long[:], text+"tok_ABCDEF")
+	for name, v := range map[string]any{
+		"long credential":  []byte(text + "tok_" + strings.Repeat("a1B2c3", 6)),
+		"short credential": []byte(text + "tok_ABCDEF"),
+		"byte array":       long,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			h := slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: noTime})
+			logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red}).InfoContext(t.Context(), "m",
+				"authorization", v)
+			if want := `"authorization":"[REDACTED:secret]"`; !strings.Contains(out.String(), want) {
+				t.Errorf("output lacks %s:\n%s", want, out.String())
+			}
+		})
+	}
+}
+
+// failingMarshaler fails the test when its MarshalJSON is called.
+type failingMarshaler struct{ t *testing.T }
+
+func (m failingMarshaler) MarshalJSON() ([]byte, error) {
+	m.t.Error("MarshalJSON called for a value under a marker key")
+	return []byte(`"value"`), nil
+}
+
+func TestHandlerWritesTheMarkerOfAMarkerKeyWithoutMarshalingTheValue(t *testing.T) {
+	red := redaction.NewRedaction().Add(redaction.NewRule(redaction.Name("authorization"), redaction.Marker("secret")))
+	var out bytes.Buffer
+	h := slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: noTime})
+	logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red}).InfoContext(t.Context(), "m",
+		"authorization", failingMarshaler{t})
+	if want := `"authorization":"[REDACTED:secret]"`; !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %s:\n%s", want, out.String())
+	}
+}

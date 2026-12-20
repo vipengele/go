@@ -340,6 +340,13 @@ func (r *Redactor) KeyMarker(key string) (string, bool) {
 	return st.marker(), ok
 }
 
+// KeyRewrites reports whether key is a key r redacts whose Strategy rewrites its value's text, a
+// mask or partial Strategy, rather than putting the marker in its place.
+func (r *Redactor) KeyRewrites(key string) bool {
+	st, ok := r.keys[normaliseKey(key)]
+	return ok && st.rewritesText()
+}
+
 // KeyText returns what replaces value, the whole text of a value of key, and reports whether key
 // is a key r redacts: the marker of key, or value with its runes masked as the Strategy of key's
 // Rule says, checked by [Redactor.keyText]. A mask or partial Strategy rewrites its own output to

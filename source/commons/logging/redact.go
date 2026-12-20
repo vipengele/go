@@ -65,17 +65,24 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 // [slog.KindAny] rendered as JSON and rewritten by [redaction.Redactor.KeyJSON]; and mk in place
 // of a group, a boolean, a time, a duration, a value whose rendering fails and, for [FormatText], a
 // value of kind [slog.KindAny], so a structured value fails closed.
+//
+// A value of kind [slog.KindAny] under a key whose Strategy writes the marker is not rendered, so
+// its MarshalJSON is never called for a result that is discarded. A rendered value holding bytes
+// that hold a secret, found as [redactor.jsonAny] finds them, by [redaction.Redactor.DecodeBytes]
+// and [redactor.jsonBytes], is replaced by mk: the encoder writes those bytes in base64 or as
+// decimal values, where no content Rule sees the secret, and the runes a mask or partial Strategy
+// keeps would encode part of it.
 func (r *redactor) keyValue(key string, v slog.Value, mk string, format Format) slog.Value {
 	switch v.Kind() {
 	case slog.KindString, slog.KindInt64, slog.KindUint64, slog.KindFloat64:
 		out, _ := r.KeyText(key, v.String())
 		return slog.StringValue(out)
 	case slog.KindAny:
-		if format != FormatJSON {
+		if format != FormatJSON || !r.KeyRewrites(key) {
 			break
 		}
 		raw, err := render(func() (string, error) { return encodeJSON(v.Any()) })
-		if err != nil {
+		if err != nil || r.DecodeBytes(raw) != raw || len(r.jsonBytes(v.Any())) > 0 {
 			break
 		}
 		out, _ := r.KeyJSON(key, raw)
