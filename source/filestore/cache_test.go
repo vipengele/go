@@ -1,0 +1,510 @@
+package filestore_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"go.vipengele.org/commons/clock/clocktest"
+	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/logging/logtest"
+	"go.vipengele.org/filestore"
+	"go.vipengele.org/filestore/memstore"
+)
+
+const interval = time.Minute
+
+var errUnreachable = errors.New("store unreachable")
+
+type read struct {
+	name, ifVersion string
+	downloaded      bool
+}
+
+// countingStore records every Read and fails reads or lists while told to.
+type countingStore struct {
+	*memstore.Store
+	failRead atomic.Bool
+	failList atomic.Bool
+
+	mu    sync.Mutex
+	reads []read
+}
+
+func newCountingStore() *countingStore {
+	return &countingStore{Store: memstore.New()}
+}
+
+func (s *countingStore) Read(ctx context.Context, name, ifVersion string) (filestore.File, error) {
+	if s.failRead.Load() {
+		return filestore.File{}, errUnreachable
+	}
+	f, err := s.Store.Read(ctx, name, ifVersion)
+	s.mu.Lock()
+	s.reads = append(s.reads, read{name: name, ifVersion: ifVersion, downloaded: err == nil})
+	s.mu.Unlock()
+	return f, err
+}
+
+func (s *countingStore) List(ctx context.Context, prefix string) ([]string, error) {
+	if s.failList.Load() {
+		return nil, errUnreachable
+	}
+	return s.Store.List(ctx, prefix)
+}
+
+func (s *countingStore) takeReads() []read {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.reads
+	s.reads = nil
+	return r
+}
+
+// hook counts its calls and rejects content equal to reject.
+type hook struct {
+	reject string
+	calls  atomic.Int64
+}
+
+func (h *hook) run(_ context.Context, f filestore.File) error {
+	h.calls.Add(1)
+	if h.reject != "" && string(f.Content) == h.reject {
+		return errors.New("rejected content")
+	}
+	return nil
+}
+
+type harness struct {
+	cache *filestore.Cache
+	clock *clocktest.Manual
+	rec   *logtest.Recorder
+}
+
+func newHarness(store filestore.Store, dir string) *harness {
+	h := &harness{clock: clocktest.New(time.Unix(0, 0)), rec: logtest.New()}
+	h.cache = filestore.New(store, filestore.Config{Interval: interval, Dir: dir},
+		filestore.WithClock(h.clock),
+		filestore.WithLogger(logging.Wrap(h.rec, logging.HandlerOptions{})))
+	return h
+}
+
+func (h *harness) mustLoad(t *testing.T) {
+	t.Helper()
+	if err := h.cache.Load(t.Context()); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+}
+
+// run starts Run and returns once it sleeps; the test's cleanup stops it.
+func (h *harness) run(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.cache.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("Run = %v, want context.Canceled", err)
+		}
+	})
+	h.waitSleep()
+}
+
+func (h *harness) waitSleep() {
+	for h.clock.Pending() < 1 {
+		runtime.Gosched()
+	}
+}
+
+// tick runs one refresh round and returns once Run sleeps again.
+func (h *harness) tick() {
+	h.clock.Advance(interval)
+	h.waitSleep()
+}
+
+func (h *harness) count(level slog.Level) int {
+	n := 0
+	for _, r := range h.rec.Records() {
+		if r.Level == level {
+			n++
+		}
+	}
+	return n
+}
+
+func requireContent(t *testing.T, c *filestore.Cache, name, want string) {
+	t.Helper()
+	f, ok := c.Get(name)
+	if !ok {
+		t.Fatalf("Get(%q) served nothing, want %q", name, want)
+	}
+	if string(f.Content) != want {
+		t.Fatalf("Get(%q) = %q, want %q", name, f.Content, want)
+	}
+}
+
+func TestUnchangedFileIsReadConditionallyAndNotDownloaded(t *testing.T) {
+	store := newCountingStore()
+	store.Put("a", []byte("one"))
+	h := newHarness(store, "")
+	h.cache.Register("a", (&hook{}).run)
+	h.mustLoad(t)
+	loaded := store.takeReads()
+	if len(loaded) != 1 || !loaded[0].downloaded {
+		t.Fatalf("Load reads = %+v, want one download", loaded)
+	}
+
+	h.run(t)
+	h.tick()
+	h.tick()
+
+	reads := store.takeReads()
+	if len(reads) != 2 {
+		t.Fatalf("reads = %+v, want one per round", reads)
+	}
+	for _, r := range reads {
+		if r.downloaded || r.ifVersion != "1" {
+			t.Fatalf("read = %+v, want a conditional read on version 1 that downloads nothing", r)
+		}
+	}
+}
+
+func TestChangedFileReachesGetWithinOneInterval(t *testing.T) {
+	store := memstore.New()
+	store.Put("a", []byte("one"))
+	h := newHarness(store, "")
+	h.cache.Register("a", (&hook{}).run)
+	h.mustLoad(t)
+	h.run(t)
+
+	store.Put("a", []byte("two"))
+	h.tick()
+
+	requireContent(t, h.cache, "a", "two")
+}
+
+func TestRejectedVersionKeepsPreviousCopyAndRunsHookOnce(t *testing.T) {
+	store := memstore.New()
+	store.Put("a", []byte("good"))
+	hk := &hook{reject: "bad"}
+	h := newHarness(store, "")
+	h.cache.Register("a", hk.run)
+	h.mustLoad(t)
+	h.run(t)
+
+	store.Put("a", []byte("bad"))
+	h.tick()
+	h.tick()
+	h.tick()
+
+	requireContent(t, h.cache, "a", "good")
+	if got := hk.calls.Load(); got != 2 {
+		t.Fatalf("hook calls = %d, want 2 (load and the rejected version)", got)
+	}
+	if got := h.count(slog.LevelError); got != 1 {
+		t.Fatalf("ERROR records = %d, want 1", got)
+	}
+	h.rec.RequireRecord(t, slog.LevelError, "filestore change hook rejected a version, keeping the last good copy",
+		map[string]any{"name": "a"})
+
+	store.Put("a", []byte("better"))
+	h.tick()
+	requireContent(t, h.cache, "a", "better")
+	if got := hk.calls.Load(); got != 3 {
+		t.Fatalf("hook calls = %d, want 3", got)
+	}
+}
+
+func TestUnreachableStoreKeepsLastGoodCopy(t *testing.T) {
+	store := newCountingStore()
+	store.Put("a", []byte("one"))
+	store.Put("p/1", []byte("x"))
+	h := newHarness(store, "")
+	h.cache.Register("a", (&hook{}).run)
+	h.cache.RegisterPrefix("p/", (&hook{}).run)
+	h.mustLoad(t)
+	h.run(t)
+
+	store.failRead.Store(true)
+	store.failList.Store(true)
+	h.tick()
+
+	requireContent(t, h.cache, "a", "one")
+	requireContent(t, h.cache, "p/1", "x")
+	h.rec.RequireRecord(t, slog.LevelWarn, "filestore refresh failed, keeping the last good copy",
+		map[string]any{"name": "a"})
+	h.rec.RequireRecord(t, slog.LevelWarn, "filestore list failed", map[string]any{"prefix": "p/"})
+	h.rec.RequireNone(t, slog.LevelError)
+}
+
+func TestDeletedFileKeepsItsCopy(t *testing.T) {
+	store := memstore.New()
+	store.Put("a", []byte("one"))
+	h := newHarness(store, "")
+	h.cache.Register("a", (&hook{}).run)
+	h.mustLoad(t)
+	h.run(t)
+
+	store.Delete("a")
+	h.tick()
+
+	requireContent(t, h.cache, "a", "one")
+	h.rec.RequireRecord(t, slog.LevelWarn, "filestore refresh failed, keeping the last good copy",
+		map[string]any{"name": "a"})
+}
+
+func TestLoadWithNoGoodCopyNamesTheFile(t *testing.T) {
+	store := memstore.New()
+	store.Put("rejected", []byte("bad"))
+	store.Put("fine", []byte("ok"))
+	h := newHarness(store, t.TempDir())
+	h.cache.Register("missing", (&hook{}).run)
+	h.cache.Register("rejected", (&hook{reject: "bad"}).run)
+	h.cache.Register("fine", (&hook{}).run)
+
+	err := h.cache.Load(t.Context())
+	if err == nil {
+		t.Fatal("Load = nil, want an error")
+	}
+	for _, name := range []string{`"missing"`, `"rejected"`} {
+		if !strings.Contains(err.Error(), name) {
+			t.Fatalf("Load = %v, want it to name %s", err, name)
+		}
+	}
+	if strings.Contains(err.Error(), `"fine"`) {
+		t.Fatalf("Load = %v, names a file it served", err)
+	}
+	if !errors.Is(err, filestore.ErrNotFound) {
+		t.Fatalf("Load = %v, want it to wrap ErrNotFound", err)
+	}
+	requireContent(t, h.cache, "fine", "ok")
+	if _, ok := h.cache.Get("rejected"); ok {
+		t.Fatal("Get served a rejected version")
+	}
+}
+
+// seedDisk loads the store's files through a Cache writing to dir.
+func seedDisk(t *testing.T, store filestore.Store, dir string, register func(*filestore.Cache)) {
+	t.Helper()
+	h := newHarness(store, dir)
+	register(h.cache)
+	h.mustLoad(t)
+}
+
+func TestDiskFallbackPassesTheHook(t *testing.T) {
+	dir := t.TempDir()
+	store := newCountingStore()
+	store.Put("a", []byte("from disk"))
+	seedDisk(t, store, dir, func(c *filestore.Cache) { c.Register("a", (&hook{}).run) })
+	store.failRead.Store(true)
+
+	hk := &hook{}
+	h := newHarness(store, dir)
+	h.cache.Register("a", hk.run)
+	h.mustLoad(t)
+
+	requireContent(t, h.cache, "a", "from disk")
+	if got := hk.calls.Load(); got != 1 {
+		t.Fatalf("hook calls = %d, want 1", got)
+	}
+	h.rec.RequireRecord(t, slog.LevelWarn, "filestore serving the disk copy", map[string]any{"name": "a", "version": "1"})
+
+	rejecting := newHarness(store, dir)
+	rejecting.cache.Register("a", (&hook{reject: "from disk"}).run)
+	if err := rejecting.cache.Load(t.Context()); err == nil || !strings.Contains(err.Error(), `"a"`) {
+		t.Fatalf("Load = %v, want an error naming a", err)
+	}
+	if _, ok := rejecting.cache.Get("a"); ok {
+		t.Fatal("Get served a disk copy the hook rejected")
+	}
+}
+
+func TestDiskFallbackIsReadConditionallyOnItsVersion(t *testing.T) {
+	dir := t.TempDir()
+	store := newCountingStore()
+	store.Put("a", []byte("one"))
+	seedDisk(t, store, dir, func(c *filestore.Cache) { c.Register("a", (&hook{}).run) })
+	store.failRead.Store(true)
+
+	h := newHarness(store, dir)
+	h.cache.Register("a", (&hook{}).run)
+	h.mustLoad(t)
+	h.run(t)
+	store.takeReads()
+	store.failRead.Store(false)
+	h.tick()
+
+	reads := store.takeReads()
+	if len(reads) != 1 || reads[0].downloaded || reads[0].ifVersion != "1" {
+		t.Fatalf("reads = %+v, want a conditional read on the disk copy's version", reads)
+	}
+}
+
+func TestRejectingHookAtLoadFallsBackToDiskCopy(t *testing.T) {
+	dir := t.TempDir()
+	store := memstore.New()
+	store.Put("a", []byte("good"))
+	seedDisk(t, store, dir, func(c *filestore.Cache) { c.Register("a", (&hook{}).run) })
+	store.Put("a", []byte("bad"))
+
+	hk := &hook{reject: "bad"}
+	h := newHarness(store, dir)
+	h.cache.Register("a", hk.run)
+	h.mustLoad(t)
+
+	requireContent(t, h.cache, "a", "good")
+	h.rec.RequireRecord(t, slog.LevelError, "filestore change hook rejected a version", map[string]any{"name": "a", "version": "2"})
+	h.rec.RequireRecord(t, slog.LevelWarn, "filestore serving the disk copy", map[string]any{"name": "a", "version": "1"})
+
+	// The rejected version is the one seen, so its hook does not run again.
+	h.run(t)
+	h.tick()
+	if got := hk.calls.Load(); got != 2 {
+		t.Fatalf("hook calls = %d, want 2", got)
+	}
+	requireContent(t, h.cache, "a", "good")
+}
+
+func TestListFailureAtLoadTakesNamesFromDisk(t *testing.T) {
+	dir := t.TempDir()
+	store := newCountingStore()
+	store.Put("p/1", []byte("one"))
+	store.Put("p/2", []byte("two"))
+	store.Put("q/1", []byte("other"))
+	seedDisk(t, store, dir, func(c *filestore.Cache) {
+		c.RegisterPrefix("p/", (&hook{}).run)
+		c.RegisterPrefix("q/", (&hook{}).run)
+	})
+	store.failList.Store(true)
+
+	h := newHarness(store, dir)
+	h.cache.RegisterPrefix("p/", (&hook{}).run)
+	h.mustLoad(t)
+
+	requireContent(t, h.cache, "p/1", "one")
+	requireContent(t, h.cache, "p/2", "two")
+	if _, ok := h.cache.Get("q/1"); ok {
+		t.Fatal("Get served a file under no registered prefix")
+	}
+}
+
+func TestPrefixWithNoFilesLoads(t *testing.T) {
+	h := newHarness(memstore.New(), "")
+	h.cache.RegisterPrefix("p/", (&hook{}).run)
+	h.mustLoad(t)
+}
+
+func TestPrefixPicksUpNewFile(t *testing.T) {
+	store := memstore.New()
+	store.Put("p/1", []byte("one"))
+	store.Put("p/own", []byte("own"))
+	prefixHook, ownHook := &hook{}, &hook{}
+	h := newHarness(store, "")
+	h.cache.RegisterPrefix("p/", prefixHook.run)
+	h.cache.Register("p/own", ownHook.run)
+	h.mustLoad(t)
+	h.run(t)
+
+	if _, ok := h.cache.Get("p/2"); ok {
+		t.Fatal("Get served a file before it existed")
+	}
+	store.Put("p/2", []byte("two"))
+	h.tick()
+
+	requireContent(t, h.cache, "p/1", "one")
+	requireContent(t, h.cache, "p/2", "two")
+	requireContent(t, h.cache, "p/own", "own")
+	if got := prefixHook.calls.Load(); got != 2 {
+		t.Fatalf("prefix hook calls = %d, want 2", got)
+	}
+	if got := ownHook.calls.Load(); got != 1 {
+		t.Fatalf("own hook calls = %d, want 1", got)
+	}
+}
+
+func TestDiskCopyFollowsAcceptedVersions(t *testing.T) {
+	dir := t.TempDir()
+	store := newCountingStore()
+	store.Put("a", []byte("one"))
+	h := newHarness(store, dir)
+	h.cache.Register("a", (&hook{reject: "bad"}).run)
+	h.mustLoad(t)
+	h.run(t)
+	store.Put("a", []byte("two"))
+	h.tick()
+	store.Put("a", []byte("bad"))
+	h.tick()
+
+	store.failRead.Store(true)
+	fresh := newHarness(store, dir)
+	fresh.cache.Register("a", (&hook{}).run)
+	fresh.mustLoad(t)
+	requireContent(t, fresh.cache, "a", "two")
+}
+
+func TestGetDuringRounds(t *testing.T) {
+	store := memstore.New()
+	store.Put("a", []byte("v0"))
+	h := newHarness(store, t.TempDir())
+	h.cache.Register("a", (&hook{reject: "bad"}).run)
+	h.mustLoad(t)
+	h.run(t)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				f, ok := h.cache.Get("a")
+				if !ok || !strings.HasPrefix(string(f.Content), "v") {
+					t.Errorf("Get = %q, %v", f.Content, ok)
+					return
+				}
+			}
+		})
+	}
+	for i := range 20 {
+		if i%3 == 0 {
+			store.Put("a", []byte("bad"))
+		} else {
+			store.Put("a", []byte("v"+string(rune('a'+i))))
+		}
+		h.tick()
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func TestConfigValidate(t *testing.T) {
+	if err := (filestore.Config{}).Validate(); err != nil {
+		t.Fatalf("zero Config: %v", err)
+	}
+	if err := (filestore.Config{Interval: -time.Second}).Validate(); err == nil {
+		t.Fatal("negative interval: want an error")
+	}
+	c := filestore.New(memstore.New(), filestore.Config{Interval: -time.Second})
+	if err := c.Run(t.Context()); err == nil {
+		t.Fatal("Run with a negative interval: want an error")
+	}
+}
+
+func TestRegisterRejectsEmptyName(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Register with an empty name did not panic")
+		}
+	}()
+	filestore.New(memstore.New(), filestore.Config{}).Register("", (&hook{}).run)
+}
