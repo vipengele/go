@@ -14,9 +14,11 @@
 // [Redaction] redacts nothing; every rule is opt-in.
 //
 // The value of a key of the Redaction, such as "Authorization" or "date_of_birth", is replaced
-// whatever the letter case and separators of the key, by a marker that names the rule, such as
-// "[REDACTED:credential]". The configured token prefixes and value patterns are replaced in free
-// text. A secret under any other key, with no known prefix and matching no pattern, is left as it
+// whatever the letter case and separators of the key, under the Strategy of its Rule: by a marker
+// that names the rule, such as "[REDACTED:credential]", by "*" for every rune ([Mask]), or by a
+// share of the runes kept and the rest masked ([Partial]). Mask and Partial write the marker where
+// the value is cut, runs past its secret, overlaps another Rule's match, or a content rule claims
+// what is kept. The configured token prefixes and value patterns are replaced in free text. A secret under any other key, with no known prefix and matching no pattern, is left as it
 // is.
 //
 // [Redaction.Identity] narrows two of its rules in free text, so ordinary diagnostics survive it.
