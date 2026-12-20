@@ -436,8 +436,9 @@ func TestRedactingWriterOverflowEarlierRuleMatchStraddlingCut(t *testing.T) {
 // TestRedactingWriterOverflowCutsAtLineRedactionSpans pins that an overflow piece ends where the
 // spans line redaction replaces end, as the Rules claim them in order: a prefixed token that runs
 // across a marker continues past it, so a cut inside its tail is moved to the end of the token,
-// and a later pattern that does not match beside an earlier Rule's match in the line does not
-// match there in a piece either. The pieces concatenate to the line redacted whole.
+// and a later pattern that matches beside an earlier Rule's match, such as a card number right
+// after a `foo` marker, is redacted in a piece the same way it is in the whole line. The pieces
+// concatenate to the line redacted whole.
 func TestRedactingWriterOverflowCutsAtLineRedactionSpans(t *testing.T) {
 	cut := maxBuffered + 1 - overflowWindow
 	tests := []struct {
