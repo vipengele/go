@@ -36,7 +36,9 @@ type options struct {
 // WithRedaction gives the server span red, the Redaction the service builds its logger with, so
 // spans and log records are redacted by one rule: the Error status description a handler sets on the
 // request's span, and the exception.message of an error it records there, are then redacted by red.
-// Without it the span keeps the error's type and drops its text. red redacts text as the logger does,
+// Without it the span keeps the error's type and drops its text. Only that status description and
+// the exception events are rewritten: other events and span attributes a handler sets carry their text
+// as written. red redacts text as the logger does,
 // so a credential it does not match reaches the collector, and a service adds a Redaction.Pattern
 // rule for it. The zero Redaction redacts nothing, so passing it exports every error text as written.
 //
