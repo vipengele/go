@@ -234,10 +234,9 @@ func (s *Store) Load(_ context.Context, name string, after int64) ([]agent.Entry
 		return nil, fmt.Errorf("%w: session %q", agent.ErrUnknown, name)
 	}
 	from := int(min(max(after, 0), int64(len(sess.entries))))
-	out := make([]agent.Entry, 0, len(sess.entries)-from)
-	for _, e := range sess.entries[from:] {
-		e.Payload = slices.Clone(e.Payload)
-		out = append(out, e)
+	out := slices.Clone(sess.entries[from:])
+	for i := range out {
+		out[i].Payload = slices.Clone(out[i].Payload)
 	}
 	return out, nil
 }

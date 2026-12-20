@@ -28,11 +28,29 @@ import (
 // Store; the cases use session names unique to the case, so the factory may return a Store
 // sharing storage with another case's.
 func Run(t *testing.T, newStore func(t *testing.T, clock agent.Clock) agent.Store) {
-	t.Helper()
-	cases := []struct {
-		name string
-		run  func(*env)
-	}{
+	t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
+	for _, c := range cases() {
+		t.Run(c.name, func(t *testing.T) {
+			runCase(t, t.Context(), t.Name(), c.run, func(clock agent.Clock) agent.Store { return newStore(t, clock) })
+		})
+	}
+}
+
+// tb is the part of *testing.T a case reports through.
+type tb interface {
+	Helper()
+	Errorf(format string, args ...any)
+	Fatalf(format string, args ...any)
+}
+
+// testCase is one case of the suite.
+type testCase struct {
+	name string
+	run  func(*env)
+}
+
+func cases() []testCase {
+	return []testCase{
 		{"AdmitClaims", testAdmitClaims},
 		{"AdmitReplaysCompletedTurn", testAdmitReplaysCompletedTurn},
 		{"AdmitReportsTurnInProgress", testAdmitReportsTurnInProgress},
@@ -55,18 +73,19 @@ func Run(t *testing.T, newStore func(t *testing.T, clock agent.Clock) agent.Stor
 		{"ConcurrentAdmitDifferentMessages", testConcurrentAdmitDifferentMessages},
 		{"CommitRacesTakeover", testCommitRacesTakeover},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			clk := clocktest.NewManual(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
-			c.run(&env{
-				t:   t,
-				ctx: t.Context(),
-				s:   newStore(t, clk),
-				clk: clk,
-				id:  strings.ReplaceAll(t.Name(), "/", "."),
-			})
-		})
-	}
+}
+
+// runCase runs run, reporting through t, against the Store newStore returns for a fresh clock.
+// name prefixes every session the case creates.
+func runCase(t tb, ctx context.Context, name string, run func(*env), newStore func(clock agent.Clock) agent.Store) {
+	clk := clocktest.NewManual(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
+	run(&env{
+		t:   t,
+		ctx: ctx,
+		s:   newStore(clk),
+		clk: clk,
+		id:  strings.ReplaceAll(name, "/", "."),
+	})
 }
 
 // The leases every case uses. Each case moves the clock a second past an expiry, never onto it,
@@ -82,7 +101,7 @@ const concurrency = 16
 
 // env is the state of one case.
 type env struct {
-	t   *testing.T
+	t   tb
 	ctx context.Context
 	s   agent.Store
 	clk *clocktest.Manual
@@ -106,7 +125,7 @@ func (e *env) admit(session, message string) (agent.Admitted, error) {
 
 // admitAs admits message, which has to be answered with want and no error.
 func (e *env) admitAs(session, message string, want agent.Admission) agent.Admitted {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	a, err := e.admit(session, message)
 	if err != nil || a.Admission != want {
 		e.t.Fatalf("Admit(%q, %q) = %v, %v; want admission %v", session, message, a.Admission, err, want)
@@ -123,13 +142,13 @@ func (e *env) admitAs(session, message string, want agent.Admission) agent.Admit
 }
 
 func (e *env) claim(session, message string) agent.Fence {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	return e.admitAs(session, message, agent.Claimed).Fence
 }
 
 // wantBusy checks that admitting message is rejected as busy, held by holder, and records nothing.
 func (e *env) wantBusy(session, message, holder string) {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	before := e.load(session)
 	a, err := e.admit(session, message)
 	var busy *agent.BusyError
@@ -143,14 +162,14 @@ func (e *env) wantBusy(session, message, holder string) {
 }
 
 func (e *env) commit(fence agent.Fence, round agent.Round) {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	if err := e.s.Commit(e.ctx, fence, round); err != nil {
 		e.t.Fatalf("Commit(%+v): %v", fence, err)
 	}
 }
 
 func (e *env) acknowledge(turn agent.TurnID) {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	if err := e.s.Acknowledge(e.ctx, turn, ack(turn)); err != nil {
 		e.t.Fatalf("Acknowledge(%+v): %v", turn, err)
 	}
@@ -158,7 +177,7 @@ func (e *env) acknowledge(turn agent.TurnID) {
 
 // load returns the whole log of session and checks that its sequences strictly increase.
 func (e *env) load(session string) []agent.Entry {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	entries, err := e.s.Load(e.ctx, session, 0)
 	if err != nil {
 		e.t.Fatalf("Load(%q): %v", session, err)
@@ -173,7 +192,7 @@ func (e *env) load(session string) []agent.Entry {
 
 // wantLog checks that the log of session is entries of these kinds and payloads, in order.
 func (e *env) wantLog(session string, want ...agent.Entry) {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	got := e.load(session)
 	if !sameEntries(got, want) {
 		e.t.Errorf("log of %q:\n got %s\nwant %s", session, describe(got), describe(want))
@@ -182,14 +201,14 @@ func (e *env) wantLog(session string, want ...agent.Entry) {
 
 // unchanged checks that the log of session still reads before.
 func (e *env) unchanged(what, session string, before []agent.Entry) {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	if after := e.load(session); !sameEntries(after, before) || !sameSequences(after, before) {
 		e.t.Errorf("%s changed the log of %q:\n got %s\nwant %s", what, session, describe(after), describe(before))
 	}
 }
 
 func (e *env) wantErr(what string, err, target error) {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	if !errors.Is(err, target) {
 		e.t.Errorf("%s: error = %v, want %v", what, err, target)
 	}
@@ -293,7 +312,7 @@ func testAdmitClaims(e *env) {
 }
 
 func wantOutgoing(e *env, got []agent.Outgoing, tag string) {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	want := finalRound(tag).Final.Outgoing
 	if !slices.EqualFunc(got, want, func(x, y agent.Outgoing) bool {
 		return x.ID == y.ID && bytes.Equal(x.Payload, y.Payload)
@@ -309,6 +328,7 @@ func testAdmitReplaysCompletedTurn(e *env) {
 	e.commit(f, round("a"))
 	e.commit(f, finalRound("a"))
 	e.acknowledge(f.Turn)
+	e.wantLog(s, joined(inputEntry("m1"), entry(agent.KindRound, "round a"), finalEntries("a"), ackEntry("m1"))...)
 	before := e.load(s)
 	a := e.admitAs(s, "m1", agent.Replayed)
 	wantOutgoing(e, a.Outgoing, "a")
@@ -421,7 +441,7 @@ func testAbandonedTurnReplaysEmpty(e *env) {
 	before := e.load(s)
 
 	wantReplayedEmpty := func(when string) {
-		e.t.Helper()
+		e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 		if a := e.admitAs(s, "m1", agent.Replayed); len(a.Outgoing) != 0 {
 			e.t.Errorf("Admit of the abandoned id, session %s: Outgoing = %v, want none", when, a.Outgoing)
 		}
@@ -484,7 +504,7 @@ func testRenewExtendsClaim(e *env) {
 // fenceStaleOn checks that Commit, Renew and Abort all refuse fence and leave the log of its
 // session as it is.
 func (e *env) fenceStaleOn(what string, fence agent.Fence) {
-	e.t.Helper()
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	before := e.load(fence.Turn.Session)
 	e.wantErr(what+": Commit", e.s.Commit(e.ctx, fence, round("stale")), agent.ErrStaleFence)
 	e.wantErr(what+": final Commit", e.s.Commit(e.ctx, fence, finalRound("stale")), agent.ErrStaleFence)
@@ -554,46 +574,46 @@ func testRoundCommitsAtomically(e *env) {
 		{Sequence: 99, Kind: agent.KindRound, Payload: []byte("tool result 3")},
 	}}
 
-	// Readers loading while the Round commits see none of its entries or all of them.
+	// Readers loading while the Round commits see none of its entries or all of them. Each reader
+	// sends what it read wrong once it has loaded after the Commit returned.
 	var committed atomic.Bool
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var torn []string
+	reports := make(chan []string, concurrency)
 	for range concurrency {
-		wg.Go(func() {
+		go func() {
+			var torn []string
 			for {
 				done := committed.Load()
 				entries, err := e.s.Load(e.ctx, s, 0)
 				if err != nil {
-					mu.Lock()
-					torn = append(torn, err.Error())
-					mu.Unlock()
+					reports <- append(torn, err.Error())
 					return
 				}
 				if n := len(entries) - 1; n != 0 && n != len(r.Entries) {
-					mu.Lock()
 					torn = append(torn, describe(entries))
-					mu.Unlock()
 				}
 				if done {
+					reports <- torn
 					return
 				}
 			}
-		})
+		}()
 	}
 	err := e.s.Commit(e.ctx, f, r)
 	committed.Store(true)
-	wg.Wait()
+	var torn []string
+	for range concurrency {
+		torn = append(torn, <-reports...)
+	}
 	if err != nil {
 		e.t.Fatalf("Commit: %v", err)
 	}
-	for _, x := range torn {
-		e.t.Errorf("Load during Commit read %s", x)
+	if len(torn) > 0 {
+		e.t.Errorf("Load during Commit read %s", strings.Join(torn, ", "))
 	}
 
 	entries := e.load(s)
 	e.wantLog(s, joined(inputEntry("m1"), r.Entries)...)
-	for i := 2; i < len(entries); i++ {
+	for i := 1; i < len(entries); i++ {
 		if entries[i].Sequence == 99 {
 			e.t.Errorf("entry %d kept the Sequence the caller passed", i)
 		}
@@ -785,7 +805,7 @@ func race(n int, f func(i int)) {
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Go(func() {
-			<-start
+			<-start // [lydite:exclude_from_mutation][the gate only releases the calls together to raise contention; every interleaving it allows is possible without it, and each case accepts any interleaving]
 			f(i)
 		})
 	}
