@@ -345,70 +345,80 @@ func (r *Redactor) KeyText(key, value string) (string, bool) {
 	return r.keyText(st, value), ok
 }
 
-// keyText returns value rewritten by st, or the marker of st when redacting the rewritten text
-// again, as a line is, changes it. The runes a mask or partial Strategy keeps may be what a content
-// Rule claims, such as the prefix and first runes of a token, and a Rule that claims them in the
-// rewritten text means it held a secret: written as rewritten, the kept runes would leak part of it,
-// so the value fails closed as [Redactor] describes for a line.
+// keyText returns value rewritten by st, or the marker of st when redacting value or the rewritten
+// text again, as a line is, changes it. The runes a mask or partial Strategy keeps may be what a
+// content Rule claims, such as the prefix and first runes of a token, and a Rule that claims them in
+// the rewritten text means it held a secret. A token at the end of a longer value keeps its last
+// runes while its prefix is starred, so no Rule claims it in the rewritten text, and only the
+// original value shows it. Written as rewritten, the kept runes would leak part of the secret, so the
+// value fails closed as [Redactor] describes for a line.
 func (r *Redactor) keyText(st Strategy, value string) string {
 	out, _ := st.apply(value)
-	if st.rewritesText() && r.line(out) != out {
+	if st.rewritesText() && (r.line(value) != value || r.line(out) != out) {
 		return st.marker()
 	}
 	return out
 }
 
 // KeyJSON returns the JSON text that replaces raw, a whole JSON value of key, and reports whether
-// key is a key r redacts: the marker of key as a JSON string, or, for a mask or partial Strategy, a
-// string or a number with its runes masked as a JSON string, an array with each element replaced
-// so, and the marker as a JSON string in place of an object, a boolean or null. Each string a mask
-// or partial Strategy writes is checked as [Redactor.keyText] checks it, and becomes the marker
-// when a content Rule claims part of it.
+// key is a key r redacts, as [Redactor.keyJSON] writes it.
 func (r *Redactor) KeyJSON(key, raw string) (string, bool) {
 	st, ok := r.keys[normaliseKey(key)]
-	out := st.applyJSON(raw)
+	return r.keyJSON(st, raw), ok
+}
+
+// keyJSON returns the JSON text st puts in place of raw, a whole JSON value: the marker of st as a
+// JSON string, or, for a mask or partial st, a string or a number with its runes masked as a JSON
+// string, an array with each element replaced so, and the marker as a JSON string in place of an
+// object, a boolean, null or raw that is not one JSON value. Each string and number is checked as
+// [Redactor.keyText] checks it, the original text and the rewritten one, and becomes the marker
+// when a content Rule claims part of either.
+func (r *Redactor) keyJSON(st Strategy, raw string) string {
 	if !st.rewritesText() {
-		return out, ok
+		return st.applyJSON(raw)
 	}
-	// applyJSON writes a JSON string or an array of strings and arrays, which decodes and encodes.
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
 	var v any
-	_ = json.Unmarshal([]byte(out), &v)
+	if dec.Decode(&v) != nil || dec.More() {
+		return quoteJSON(st.marker())
+	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(r.checkedJSON(st, v))
-	return strings.TrimSuffix(b.String(), "\n"), ok
+	// jsonValue returns only strings and slices of them, which encode.
+	_ = enc.Encode(r.jsonValue(st, v))
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// checkedJSON returns v, a value decoded from what a mask or partial st writes, with every string
-// in it that a content Rule claims part of replaced by the marker of st.
-func (r *Redactor) checkedJSON(st Strategy, v any) any {
+// jsonValue returns what a mask or partial st puts in place of the decoded JSON value v, each string
+// and number rewritten by [Redactor.keyText].
+func (r *Redactor) jsonValue(st Strategy, v any) any {
 	switch v := v.(type) {
 	case string:
-		if r.line(v) != v {
-			return st.marker()
-		}
-		return v
+		return r.keyText(st, v)
+	case json.Number:
+		return r.keyText(st, v.String())
 	case []any:
 		for i, e := range v {
-			v[i] = r.checkedJSON(st, e)
+			v[i] = r.jsonValue(st, e)
 		}
 		return v
 	default:
-		return v
+		return st.marker()
 	}
 }
 
 // rewriteContent returns what st puts in place of the content of a JSON string, between its quotes
-// and with its escapes: the decoded text rewritten and written back with JSON's escapes, or the
-// marker of st when the escapes do not decode, as in content a piece cut.
-func rewriteContent(st Strategy, content string) string {
+// and with its escapes: the decoded text rewritten and checked by [Redactor.keyText], the original
+// text and the rewritten one, and written back with JSON's escapes, or the marker of st when the
+// escapes do not decode, as in content a piece cut.
+func (r *Redactor) rewriteContent(st Strategy, content string) string {
 	var v string
 	if json.Unmarshal([]byte(`"`+content+`"`), &v) != nil {
 		return st.marker()
 	}
-	out, _ := st.apply(v)
-	q := quoteJSON(out)
+	q := quoteJSON(r.keyText(st, v))
 	return q[1 : len(q)-1]
 }
 
@@ -491,7 +501,7 @@ func (r *Redactor) replaceKeys(s string, shape lineShape, md mode) string {
 		switch {
 		case md != modeRewrite || !st.rewritesText():
 		case shape == shapeJSON && strings.HasPrefix(s[keyEnd:value], `"`):
-			repl = rewriteContent(st, s[value:m[1]])
+			repl = r.rewriteContent(st, s[value:m[1]])
 		}
 		b.WriteString(repl)
 		last = m[1]
@@ -1226,16 +1236,17 @@ func (v headerValue) repl() string {
 
 // rewritten returns what replaces v in s, the text it was found in, as the Strategy of its key
 // rewrites it: the content of a string decoded, rewritten and written back with JSON's escapes, and
-// any other value as [Strategy.applyJSON] writes it. A value cut by the end of s, a string with no
-// closing quote or one that runs to the end of s, takes [headerValue.repl], the marker.
-func (v headerValue) rewritten(s string) string {
+// any other value as [Redactor.keyJSON] writes it, each checked by r as [Redactor.keyText] checks
+// a value. A value cut by the end of s, a string with no closing quote or one that runs to the end
+// of s, takes [headerValue.repl], the marker.
+func (v headerValue) rewritten(r *Redactor, s string) string {
 	switch {
 	case !v.strategy.rewritesText() || v.open != nil || v.str && (v.end == len(s) || s[v.end] != '"'):
 		return v.repl()
 	case v.str:
-		return rewriteContent(v.strategy, s[v.value:v.end])
+		return r.rewriteContent(v.strategy, s[v.value:v.end])
 	default:
-		return v.strategy.applyJSON(s[v.value:v.end])
+		return r.keyJSON(v.strategy, s[v.value:v.end])
 	}
 }
 
@@ -1252,7 +1263,7 @@ func (r *Redactor) jsonValues(s string, md mode) string {
 	for _, v := range values {
 		b.WriteString(s[last:v.value])
 		if md == modeRewrite {
-			b.WriteString(v.rewritten(s))
+			b.WriteString(v.rewritten(r, s))
 		} else {
 			b.WriteString(v.repl())
 		}

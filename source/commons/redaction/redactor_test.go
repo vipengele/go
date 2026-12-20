@@ -527,6 +527,35 @@ func TestKeyValueWhoseKeptRunesAContentRuleClaimsTakesTheMarker(t *testing.T) {
 	}
 }
 
+func TestKeyValueEndingInATokenTakesTheMarker(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Name("authorization"), Partial("secret"))).
+		Add(NewRule(Prefix("ghp_"), Marker("gh"))))
+	tail := strings.Repeat("a1B2c3", 6)
+	value := strings.Repeat("a", 60) + " ghp_" + tail
+	if got, ok := r.KeyText("authorization", value); !ok || got != "[REDACTED:secret]" {
+		t.Errorf("KeyText = %q, %v, want [REDACTED:secret], true", got, ok)
+	}
+	for name, got := range map[string]string{
+		"KeyJSON string": func() string { s, _ := r.KeyJSON("authorization", `"`+value+`"`); return s }(),
+		"KeyJSON array":  func() string { s, _ := r.KeyJSON("authorization", `["`+value+`"]`); return s }(),
+		"line string":    r.Text(`{"authorization":"` + value + `"}`),
+		"line array":     r.Text(`{"authorization":["` + value + `"]}`),
+		"line escaped":   r.Text(`{"authoriz\u0061tion":"` + value + `"}`),
+	} {
+		if strings.Contains(got, tail[len(tail)-6:]) || !strings.Contains(got, "[REDACTED:secret]") {
+			t.Errorf("%s = %s, want the marker in place of the value", name, got)
+		}
+	}
+	plain := strings.Repeat("a", 60) + " " + tail
+	if got, _ := r.KeyText("authorization", plain); got != partial(plain) {
+		t.Errorf("KeyText(plain) = %q, want %q", got, partial(plain))
+	}
+	if got, want := r.Text(`{"authorization":"`+plain+`"}`), `{"authorization":"`+partial(plain)+`"}`; got != want {
+		t.Errorf("Text(plain) = %s, want %s", got, want)
+	}
+}
+
 func TestPartialHeaderValueSpanningMoreThanTheSecretTakesTheMarker(t *testing.T) {
 	r := New(NewRedaction().Add(NewRule(Name("password"), Partial("pw"))))
 	line := "password: hunter2 user=alice path=/api/v1/things status=200 duration=12ms"
