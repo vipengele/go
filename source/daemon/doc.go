@@ -302,7 +302,12 @@
 //
 // WithLogger sets the logger Run reports through. Without it Run's records go to logging.Default(),
 // which writes through slog.Default() as it is when each record is written. Every record about a Runner names it under the attribute "runner", and each error Run
-// returns is logged once, as it is found, under the attribute "err".
+// returns is logged once, as it is found, under the attribute "err". The text of a Runner, reload or
+// update guard error logged there has the query values, fragment and userinfo password of every
+// *url.Error in its chain stripped, so a credential an HTTP client puts in a URL stays out of the
+// record; errors.Is and errors.As on the logged error still see the original chain. Any other
+// credential in error text is the logger's Redaction to match. The Event an Observer is given
+// carries the error unstripped.
 //
 // At Info, "runner started" is logged for a Runner whose Start returned nil and "runner stopped"
 // for one whose Done closed in the stop phase without a problem. At Warn, "runner stop timed out"

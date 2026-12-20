@@ -30,6 +30,8 @@ use ./source/jsonschema
 
 use ./source/telemetry/core
 
+use ./source/telemetry/daemon
+
 use ./source/ai/conversational/core
 
 use ./source/ai/anthropic

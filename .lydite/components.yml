@@ -96,6 +96,10 @@ components:
     dir: source/telemetry/core
     runner: go-test
     args: ["-race", "./..."]
+  - name: telemetry-daemon
+    dir: source/telemetry/daemon
+    runner: go-test
+    args: ["-race", "./..."]
   - name: ai-conversational-core
     dir: source/ai/conversational/core
     runner: go-test
