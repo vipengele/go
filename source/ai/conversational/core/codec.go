@@ -50,8 +50,9 @@ type wireText struct {
 	Text string `json:"text"`
 }
 
-// wireToolUse carries Input as a string of its exact bytes, so the document is not re-indented or
-// re-escaped; a nil Input is null and an empty one is "".
+// wireToolUse carries Input as a string of its exact text, so the document is not re-indented or
+// re-escaped; a nil Input is null and an empty one is "". Like every string field, it is a JSON
+// string, so invalid UTF-8 bytes in it become U+FFFD.
 type wireToolUse struct {
 	Type  string  `json:"type"`
 	ID    string  `json:"id"`
@@ -80,7 +81,10 @@ type wireReasoning struct {
 
 // EncodeMessage encodes m as a JSON object in the envelope {"v":1,…}. Content is a tagged object whose
 // type is text, tool_use, tool_result, image or reasoning. The Cache marks are not encoded. The output
-// is not HTML-escaped, and DecodeMessage returns a Message equal to m apart from the marks.
+// is not HTML-escaped. Strings are written as JSON strings, so invalid UTF-8 bytes in a string field
+// are replaced with U+FFFD, as in any JSON request to a provider; byte slices (image data, reasoning
+// opaque data) are base64 and exact. DecodeMessage returns a Message equal to m apart from the marks
+// when m's strings are valid UTF-8.
 func EncodeMessage(m Message) ([]byte, error) {
 	w, err := toWireMessage(m)
 	if err != nil {

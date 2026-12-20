@@ -113,6 +113,21 @@ func TestMessageNilContentRoundTrip(t *testing.T) {
 	}
 }
 
+func TestInvalidUTF8IsReplaced(t *testing.T) {
+	data, err := EncodeMessage(Message{Role: RoleUser, Content: []Content{Text{Text: "a\xffb"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeMessage(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Message{Role: RoleUser, Content: []Content{Text{Text: "a\ufffdb"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %#v, want %#v", got, want)
+	}
+}
+
 func TestResponseRoundTrip(t *testing.T) {
 	for _, stop := range []StopReason{StopToolUse, "from_the_future"} {
 		r := Response{
