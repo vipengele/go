@@ -501,7 +501,10 @@ func TestSetGlobal(t *testing.T) {
 		t.Errorf("global propagator fields = %v, want traceparent and baggage", fields)
 	}
 
-	if got, want := otel.GetTextMapPropagator().Fields(), tel.Propagator().Fields(); !slices.Equal(got, want) {
+	// A composite propagator's Fields order is not deterministic.
+	got := slices.Sorted(slices.Values(otel.GetTextMapPropagator().Fields()))
+	want := slices.Sorted(slices.Values(tel.Propagator().Fields()))
+	if !slices.Equal(got, want) {
 		t.Errorf("global propagator fields = %v, want Propagator() fields %v", got, want)
 	}
 
