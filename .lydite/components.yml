@@ -96,8 +96,8 @@ components:
     dir: source/telemetry/core
     runner: go-test
     args: ["-race", "./..."]
-  - name: ai-conversational
-    dir: source/ai/conversational
+  - name: ai-conversational-core
+    dir: source/ai/conversational/core
     runner: go-test
     args: ["-race", "./..."]
   - name: ai-anthropic

@@ -50,7 +50,7 @@ dependabot:
   - ecosystem: gomod
     directory: /source/telemetry/core
   - ecosystem: gomod
-    directory: /source/ai/conversational
+    directory: /source/ai/conversational/core
   - ecosystem: gomod
     directory: /source/ai/anthropic
   - ecosystem: gomod
