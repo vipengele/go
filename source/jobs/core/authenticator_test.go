@@ -72,15 +72,31 @@ func TestBearerAuthenticatorRefusesTokenWithLeadingSpace(t *testing.T) {
 }
 
 func TestBearerAuthenticatorRefusesTokenWithTrailingWhitespaceOrControlByte(t *testing.T) {
-	for _, token := range []string{"s3cret ", "s3cret\n", "s3c\nret", "s3cret\t"} {
+	for _, token := range []string{"s3cret ", "s3cret\n", "s3c\nret", "s3cret\t", "s3c\x00ret", "s3c\x7fret"} {
 		a, err := NewBearerAuthenticator(token, securityctx.System("jobs"))
 		if !errors.Is(err, ErrInvalid) || a != nil {
 			t.Errorf("NewBearerAuthenticator(%q) = %v, %v; want nil, ErrInvalid", token, a, err)
 			continue
 		}
-		if strings.Contains(err.Error(), token) {
+		if strings.Contains(err.Error(), "s3c") {
 			t.Errorf("NewBearerAuthenticator(%q) error %q contains the token", token, err)
 		}
+	}
+}
+
+func TestBearerAuthenticatorAcceptsInteriorTab(t *testing.T) {
+	want := securityctx.System("jobs")
+	a, err := NewBearerAuthenticator("s3c\tret", want)
+	if err != nil || a == nil {
+		t.Fatalf("NewBearerAuthenticator = %v, %v; want an authenticator and nil", a, err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
+	if err := a.Sign(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.Verify(t.Context(), r)
+	if err != nil || p != want {
+		t.Errorf("Verify of a signed request = %+v, %v; want %+v", p, err, want)
 	}
 }
 
