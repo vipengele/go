@@ -18,5 +18,4 @@ start of a JSON document, text otherwise.
 
 Both layers run over the same bytes (the logging handler redacts, then the writer sees the
 formatted line), so redaction must be idempotent: `[REDACTED]` is neither a token nor a header name.
-This note replaces the one anchored to the removed `cli/core/logging/redact*.go`. See also
-[[redaction-flush-runs-on-the-runs-own-goroutine]].
+See also [[redaction-flush-runs-on-the-runs-own-goroutine]].
