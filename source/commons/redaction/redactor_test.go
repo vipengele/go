@@ -157,10 +157,15 @@ func TestRedactorAuthSchemeInAnyCase(t *testing.T) {
 	}
 }
 
-// TestRedactorToolPrefixExtendingAScheme pins that a tool prefix that extends an HTTP scheme
-// is tried first and matched as given, while the scheme alone still matches in any letter case.
+// TestRedactorToolPrefixExtendingAScheme pins that a tool prefix that extends an HTTP scheme and
+// is added before it matches as given, while the scheme alone still matches in any letter case,
+// and that the scheme added first claims the token of both.
 func TestRedactorToolPrefixExtendingAScheme(t *testing.T) {
-	r := New(NewRedaction().HTTP().Prefixes("Basic ab_"))
+	if got, want := New(NewRedaction().HTTP().Prefixes("Basic ab_")).lineAs("x Basic ab_XYZ y", shapeText),
+		"x Basic [REDACTED:credential] y"; got != want {
+		t.Errorf("HTTP first: line = %q, want %q", got, want)
+	}
+	r := New(NewRedaction().Prefixes("Basic ab_").HTTP())
 	for in, want := range map[string]string{
 		"x Basic ab_XYZ y": "x Basic ab_[REDACTED] y",
 		"x basic ab_XYZ y": "x basic [REDACTED:credential] y",

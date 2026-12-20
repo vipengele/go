@@ -74,15 +74,15 @@ func shapeOfStart(s []byte) lineShape {
 // Redactor redacts the secrets of a [Redaction] from text. It is immutable after [New] and safe
 // for concurrent use.
 type Redactor struct {
-	// keys holds the tag of every key, by its [normaliseKey] form; the tag of a key of
-	// [Redaction.Keys] alone is empty.
+	// keys holds the tag of every name, by its [normaliseKey] form: the tag of the first name Rule
+	// that names it.
 	keys map[string]string
-	// foldPrefixes holds the prefixes of [Redaction.HTTP] when r holds it, which match in any
-	// letter case and carry [credentialTag]; every other prefix carries no tag.
-	foldPrefixes []string
-	// prefix matches a prefix, in group 1, followed by its token: a prefix of foldPrefixes in any
-	// letter case, so group 1 keeps the scheme as it is written, and any other prefix as given.
+	// prefix matches a prefix of any prefix Rule, in group 1, followed by its token. [Writer] reads
+	// the extent of a token from it; redaction applies each Rule's own pattern, in content.
 	prefix *regexp.Regexp
+	// prefixes holds the prefixes of every prefix Rule, and folded those that match in any letter
+	// case.
+	prefixes, folded []string
 	// textHeader and jsonHeader match a key, its separator and the value the shape delimits after
 	// them: a key that is not a word after what [nameStart] admits, and a word key of a rule set
 	// after what [wordStart] admits. [headerSpan] reads the key and the value from a match.
@@ -99,8 +99,9 @@ type Redactor struct {
 	// quote follows what jsonKey's does, so it opens a string, and the content holds no backslash,
 	// so the closing quote ends that string.
 	base64String *regexp.Regexp
-	// values are the value patterns.
-	values []valueRule
+	// content holds the prefix and pattern Rules, in order, and values the pattern Rules among them.
+	content []contentRule
+	values  []valueRule
 	// rules is set when r holds any key, prefix or value pattern. A Redactor with no rule changes
 	// nothing, which [Redactor.HasRules] reports.
 	rules bool
@@ -131,39 +132,61 @@ func headerSpan(m []int) (key, keyEnd, value int) {
 	return m[12], m[13], m[11]
 }
 
+// contentRule is a prefix or a pattern Rule as the [Redactor] applies it to text: prefix, set for
+// a prefix Rule, matches a prefix in group 1 followed by its token, which becomes repl; value is
+// the pattern Rule otherwise.
+type contentRule struct {
+	prefix *regexp.Regexp
+	repl   string
+	value  valueRule
+}
+
 // New returns a Redactor for the rules of red.
 func New(red Redaction) *Redactor {
 	r := &Redactor{keys: map[string]string{}}
 	words := map[string]bool{}
-	for _, name := range red.keys {
-		if k := normaliseKey(name); k != "" {
-			r.keys[k] = ""
-		}
-	}
-	for _, set := range builtins() {
-		if red.sets&set.set == 0 {
-			continue
-		}
-		for _, rule := range set.keys {
-			for _, name := range rule.names {
-				r.keys[normaliseKey(name)] = rule.tag
+	for _, rule := range red.rules {
+		f := rule.finder
+		switch f.kind {
+		case findName:
+			for _, name := range f.names {
+				k := normaliseKey(name)
+				if _, claimed := r.keys[k]; k == "" || claimed {
+					continue
+				}
+				r.keys[k] = rule.strategy.tag
+				words[k] = slices.ContainsFunc(f.words, func(w string) bool { return normaliseKey(w) == k })
 			}
+		case findPrefix:
+			lits := nonEmpty(f.prefixes)
+			if len(lits) == 0 {
+				continue
+			}
+			pattern := literal
+			if f.fold {
+				pattern, r.folded = foldedLiteral, append(r.folded, lits...)
+			}
+			r.prefixes = append(r.prefixes, lits...)
+			r.content = append(r.content, contentRule{
+				prefix: regexp.MustCompile(`(` + alternation(lits, pattern) + `)` + suffixChars + `+`),
+				repl:   rule.strategy.replacement(),
+			})
+		case findPattern:
+			v := valueRule{tag: rule.strategy.tag, re: f.re, validate: f.validate, find: f.find}
+			r.values = append(r.values, v)
+			r.content = append(r.content, contentRule{value: v})
+		case findNothing:
 		}
-		for _, name := range set.words {
-			words[normaliseKey(name)] = true
-		}
-		r.values = append(r.values, set.values...)
-	}
-	r.values = append(r.values, red.patterns...)
-	prefixes := red.prefixes
-	if red.sets&setHTTP != 0 {
-		r.foldPrefixes = httpPrefixes()
-		prefixes = slices.Concat(r.foldPrefixes, prefixes)
 	}
 
 	// The alternations try the longest literal first, so a prefix or key that extends another
 	// matches whole: Proxy-Authorization ahead of Authorization.
-	prefixAlt := alternation(nonEmpty(prefixes), r.prefixPattern)
+	prefixAlt := alternation(nonEmpty(r.prefixes), func(s string) string {
+		if slices.Contains(r.folded, s) {
+			return foldedLiteral(s)
+		}
+		return literal(s)
+	})
 	names := slices.Sorted(maps.Keys(r.keys))
 	var keyNames, wordNames []string
 	for _, k := range names {
@@ -175,7 +198,7 @@ func New(red Redaction) *Redactor {
 	}
 	nameAlt := alternation(names, keyPattern)
 	keyAlt, wordAlt := alternation(keyNames, keyPattern), alternation(wordNames, keyPattern)
-	r.rules = len(r.keys) > 0 || len(r.values) > 0 || len(nonEmpty(prefixes)) > 0
+	r.rules = len(r.keys) > 0 || len(r.content) > 0
 	r.prefix = regexp.MustCompile(`(` + prefixAlt + `)` + suffixChars + `+`)
 	header := func(sep, value string) *regexp.Regexp {
 		return regexp.MustCompile(`(?i)(?:(` + nameStart + `)((` + keyAlt + `)` + sep + `)|(` +
@@ -210,23 +233,15 @@ func alternation(ss []string, pattern func(string) string) string {
 	return strings.Join(patterns, "|")
 }
 
-// prefixPattern returns the pattern of the prefix s: a prefix of foldPrefixes in any letter case,
-// and any other prefix as written.
-func (r *Redactor) prefixPattern(s string) string {
-	if slices.Contains(r.foldPrefixes, s) {
-		return `(?i:` + regexp.QuoteMeta(s) + `)`
-	}
-	return regexp.QuoteMeta(s)
-}
+// literal returns the pattern of the prefix s as written, and foldedLiteral that of s in any
+// letter case.
+func literal(s string) string       { return regexp.QuoteMeta(s) }
+func foldedLiteral(s string) string { return `(?i:` + regexp.QuoteMeta(s) + `)` }
 
-// prefixMarker returns the marker of the prefix p as it is written in the text.
-func (r *Redactor) prefixMarker(p string) string {
-	for _, f := range r.foldPrefixes {
-		if strings.EqualFold(p, f) {
-			return marker(credentialTag)
-		}
-	}
-	return redacted
+// isPrefix reports whether p is a prefix of a prefix Rule of r, as the Rule matches it.
+func (r *Redactor) isPrefix(p string) bool {
+	return slices.Contains(r.prefixes, p) ||
+		slices.ContainsFunc(r.folded, func(f string) bool { return strings.EqualFold(f, p) })
 }
 
 // KeyMarker returns the marker of key and reports whether key is a key r redacts, matched
@@ -239,9 +254,10 @@ func (r *Redactor) KeyMarker(key string) (string, bool) {
 // line returns the whole line s with every secret replaced, reading s by its [shapeOf].
 func (r *Redactor) line(s string) string { return r.lineAs(s, shapeOf([]byte(s))) }
 
-// lineAs returns s with every secret replaced, reading s as shape: key values first, then prefixed
-// tokens, then value patterns. Redacting its own output again changes nothing, as a marker is
-// neither a token nor a key, and a value pattern match inside a marker is left alone.
+// lineAs returns s with every secret replaced, reading s as shape: key values first, then each
+// prefix and pattern Rule in order, on what the Rules before it left. Redacting its own output
+// again changes nothing, as a marker is neither a token nor a key, and a value pattern match
+// inside a marker is left alone.
 func (r *Redactor) lineAs(s string, shape lineShape) string {
 	return r.lineFrom(s, shape, jsonString{})
 }
@@ -256,8 +272,14 @@ func (r *Redactor) lineFrom(s string, shape lineShape, at jsonString) string {
 		s = r.jsonValues(s)
 	}
 	s = r.replaceKeys(header, s)
-	s = r.replacePrefixes(s)
-	return r.replaceValues(s, shape, at)
+	for _, c := range r.content {
+		if c.prefix != nil {
+			s = r.replacePrefixes(c.prefix, c.repl, s)
+		} else {
+			s = replaceValues([]valueRule{c.value}, s, shape, at)
+		}
+	}
+	return s
 }
 
 // replaceKeys returns s with the value of every match of header, textHeader or jsonHeader,
@@ -280,17 +302,25 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 	return b.String()
 }
 
-// replacePrefixes returns s with the token after every prefix replaced by the prefix's marker.
-func (r *Redactor) replacePrefixes(s string) string {
-	ms := r.prefix.FindAllStringSubmatchIndex(s, -1)
+// replacePrefixes returns s with the token after every match of prefix replaced by repl. A match
+// that is a whole prefix of r followed by a marker, such as "ghp_" in "ghp_[REDACTED]" for the
+// prefix "gh", is a prefix whose token is redacted already and is left as it is; without that, a
+// prefix that another prefix extends redacts the other's output again. Any other token that runs
+// up to a marker is redacted, as it may be the start of a secret whose end a Rule before this one
+// redacted.
+func (r *Redactor) replacePrefixes(prefix *regexp.Regexp, repl, s string) string {
+	ms := prefix.FindAllStringSubmatchIndex(s, -1)
 	if ms == nil {
 		return s
 	}
 	var b strings.Builder
 	last := 0
 	for _, m := range ms {
+		if r.isPrefix(s[m[0]:m[1]]) && markerAtStart.MatchString(s[m[1]:]) {
+			continue
+		}
 		b.WriteString(s[last:m[3]])
-		b.WriteString(r.prefixMarker(s[m[2]:m[3]]))
+		b.WriteString(repl)
 		last = m[1]
 	}
 	b.WriteString(s[last:])
@@ -313,14 +343,20 @@ type valueMatch struct {
 // a match that starts inside an escape, such as the "n" of "\nname@example.com", is matched again
 // from the end of that escape. Of two overlapping matches the one that starts first is kept, and
 // of two that start together the longer. at is the string state at the start of s, the zero
-// [jsonString] when s starts a line.
+// [jsonString] when s starts a line. The matches are those of every pattern Rule of r at once,
+// the extent a [Writer] keeps a piece from cutting.
 func (r *Redactor) valueMatches(s string, shape lineShape, at jsonString) []valueMatch {
-	if len(r.values) == 0 {
+	return matchValues(r.values, s, shape, at)
+}
+
+// matchValues returns the matches of values in s as [Redactor.valueMatches] describes.
+func matchValues(values []valueRule, s string, shape lineShape, at jsonString) []valueMatch {
+	if len(values) == 0 {
 		return nil
 	}
 	markers := markerPattern.FindAllStringIndex(s, -1)
 	var out []valueMatch
-	for _, v := range r.values {
+	for _, v := range values {
 		covered := 0
 		for _, m := range v.re.FindAllStringIndex(s, -1) {
 			start, end := m[0], m[1]
@@ -509,10 +545,10 @@ func escapeEnd(s string, i int, at jsonString) (int, bool) {
 	return 0, false
 }
 
-// replaceValues returns s, read as shape, with every match [Redactor.valueMatches] finds replaced.
+// replaceValues returns s, read as shape, with every match of values [matchValues] finds replaced.
 // at is the string state at the start of s, as [Redactor.valueMatches] reads it.
-func (r *Redactor) replaceValues(s string, shape lineShape, at jsonString) string {
-	ms := r.valueMatches(s, shape, at)
+func replaceValues(values []valueRule, s string, shape lineShape, at jsonString) string {
+	ms := matchValues(values, s, shape, at)
 	if len(ms) == 0 {
 		return s
 	}

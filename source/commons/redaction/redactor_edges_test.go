@@ -9,15 +9,23 @@ import (
 	"testing"
 )
 
-func TestValueMatchesTheLongerOfTwoStartingTogetherWins(t *testing.T) {
+func TestValueMatchesOfTwoStartingTogetherGoToTheEarlierRule(t *testing.T) {
 	short, long := regexp.MustCompile(`foo`), regexp.MustCompile(`foobar`)
-	for name, red := range map[string]Redaction{
-		"short first": NewRedaction().Pattern("short", short, nil).Pattern("long", long, nil),
-		"long first":  NewRedaction().Pattern("long", long, nil).Pattern("short", short, nil),
-	} {
-		t.Run(name, func(t *testing.T) {
-			assertLine(t, New(red), "a foobar b", "a [REDACTED:long] b")
-			assertLine(t, New(red), `{"m":"a foobar b"}`, `{"m":"a [REDACTED:long] b"}`)
+	tests := []struct {
+		name     string
+		red      Redaction
+		text     string
+		jsonLine string
+	}{
+		{"short first", NewRedaction().Pattern("short", short, nil).Pattern("long", long, nil),
+			"a [REDACTED:short]bar b", `{"m":"a [REDACTED:short]bar b"}`},
+		{"long first", NewRedaction().Pattern("long", long, nil).Pattern("short", short, nil),
+			"a [REDACTED:long] b", `{"m":"a [REDACTED:long] b"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertLine(t, New(tt.red), "a foobar b", tt.text)
+			assertLine(t, New(tt.red), `{"m":"a foobar b"}`, tt.jsonLine)
 		})
 	}
 }
