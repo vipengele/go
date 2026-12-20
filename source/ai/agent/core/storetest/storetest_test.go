@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -226,6 +227,9 @@ func TestDefectsAreCaught(t *testing.T) {
 		{flawedWith(tornCommit), "", map[string][]string{
 			"RoundCommitsAtomically": {`round("tool use")]`},
 		}},
+		{flawedWith(tornOnceReadersLoad), "", map[string][]string{
+			"RoundCommitsAtomically": {`round("tool use")]`},
+		}},
 		{flawedWith(loadFailsMidCommit), "", map[string][]string{
 			"RoundCommitsAtomically": {"Load during Commit read load failed"},
 		}},
@@ -378,6 +382,7 @@ const (
 	unknownAbortReleases     defect = "Abort of an unknown Turn releases the session's Claim"
 	refusedCommitWrites      defect = "a refused Commit writes its entries"
 	tornCommit               defect = "Commit writes a Round's entries one at a time"
+	tornOnceReadersLoad      defect = "Commit writes a Round's entries one at a time once every reader has loaded"
 	loadFailsMidCommit       defect = "Load fails while a Commit is half written"
 	keepsCallerSequence      defect = "Commit keeps the Sequence the caller passes"
 	keepsCallerOutcome       defect = "Commit keeps the Message and Outcome the caller passes"
@@ -398,6 +403,9 @@ const (
 	aliasesLoad              defect = "Load returns the Store's payloads"
 	aliasesReplay            defect = "Admit replays the Store's outgoing messages"
 )
+
+// readerDelay is how long a Load of tornOnceReadersLoad waits before it is counted.
+const readerDelay = 10 * time.Millisecond
 
 func flawedWith(d defect) func(agent.Clock) agent.Store {
 	return func(clock agent.Clock) agent.Store { return newFlawed(clock, d) }
@@ -432,6 +440,7 @@ type flawed struct {
 	sessions map[string]*fsession
 	tokens   int64
 	partial  chan struct{} // closed by the Load that reads a half-written Round
+	loads    atomic.Int64  // Loads started
 }
 
 type fsession struct {
@@ -663,6 +672,13 @@ func (f *flawed) Renew(_ context.Context, fence agent.Fence, lease time.Duration
 }
 
 func (f *flawed) Commit(_ context.Context, fence agent.Fence, round agent.Round) error {
+	// tornOnceReadersLoad tears only a Commit called after RoundCommitsAtomically's readers have
+	// made concurrency Loads between them, which only the case's wait for them makes certain:
+	// each Load is counted readerDelay after it starts, so a Commit that does not wait finds the
+	// count short. The count is read before the lock, which readers keep taking while Commit
+	// waits for it.
+	tear := f.defect == tornCommit || f.defect == loadFailsMidCommit ||
+		f.defect == tornOnceReadersLoad && f.loads.Load() >= concurrency
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := f.clock.Now()
@@ -679,7 +695,7 @@ func (f *flawed) Commit(_ context.Context, fence agent.Fence, round agent.Round)
 		if f.defect == commitDropsEntries {
 			break
 		}
-		if (f.defect == tornCommit || f.defect == loadFailsMidCommit) && i == 1 {
+		if tear && i == 1 {
 			partial := make(chan struct{})
 			f.partial = partial
 			f.mu.Unlock()
@@ -782,6 +798,10 @@ func (f *flawed) Abort(_ context.Context, fence agent.Fence) error {
 }
 
 func (f *flawed) Load(_ context.Context, name string, after int64) ([]agent.Entry, error) {
+	if f.defect == tornOnceReadersLoad {
+		time.Sleep(readerDelay)
+	}
+	f.loads.Add(1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	sess := f.sessions[name]

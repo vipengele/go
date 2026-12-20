@@ -593,15 +593,22 @@ func testRoundCommitsAtomically(e *env) {
 	}
 
 	// Readers loading while the Round commits see none of its entries or all of them. Each reader
-	// sends what it read wrong once it has loaded after the Commit returned.
+	// sends what it read wrong once it has loaded after the Commit returned. The Commit waits until
+	// every reader has loaded once, so all of them are looping while it runs. A black-box suite
+	// cannot force an interleaving, so this case finds a torn write only when a Load happens to
+	// land inside it.
 	var committed atomic.Bool
+	var loaded sync.WaitGroup
+	loaded.Add(concurrency)
 	reports := make(chan []string, concurrency)
 	for range concurrency {
 		go func() {
 			var torn []string
+			var first sync.Once
 			for {
 				done := committed.Load()
 				entries, err := e.s.Load(e.ctx, s, 0)
+				first.Do(loaded.Done)
 				if err != nil {
 					reports <- append(torn, err.Error())
 					return
@@ -616,6 +623,7 @@ func testRoundCommitsAtomically(e *env) {
 			}
 		}()
 	}
+	loaded.Wait()
 	err := e.s.Commit(e.ctx, f, r)
 	committed.Store(true)
 	var torn []string
