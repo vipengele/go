@@ -12,7 +12,8 @@ var ErrNotFound = errors.New("filestore: file not found")
 // caller already holds.
 var ErrNotModified = errors.New("filestore: file not modified")
 
-// File is the content of a named file at one version.
+// File is the content of a named file at one version. A Store returns a non-empty Version: the
+// Cache reads conditionally on it, and an empty one makes every round read the file whole.
 type File struct {
 	Name    string
 	Content []byte
