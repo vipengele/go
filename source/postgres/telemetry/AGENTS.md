@@ -21,8 +21,9 @@ they need.
 ## Gotchas
 
 - The tracer takes its tracer provider from the `Telemetry`, never from the OpenTelemetry global.
-- Spans carry no statement text and no arguments. Statement text is left out because a literal in
-  a query is data the collector must not receive.
+- Spans carry no statement text, no arguments and no error text. Statement text is left out because
+  a literal in a query is data the collector must not receive; error text because a Postgres error
+  quotes the value it rejects. otelpgx traces a statement only under a recording span in its context.
 - A disabled `Telemetry` returns no option and no tracer; the pool is built as if this package were
   not imported.
 - `RecordStats` reads the pool's statistics through the `Telemetry`'s meter provider.

@@ -271,8 +271,8 @@ jobs:
           if [ "$missing" -ne 0 ]; then
             exit 1
           fi
-      # The adapter's database-gated tests are the TestDB* ones: the same
-      # rules as above, with the pattern naming each test that has to pass.
+      # The adapter's database-gated tests, the TestDB* ones: the same rules
+      # as above. The list names each of them and changes when one is added.
       - name: test postgres/telemetry
         working-directory: source/postgres/telemetry
         run: |
@@ -283,8 +283,17 @@ jobs:
             echo "::error::a postgres/telemetry test skipped"
             exit 1
           fi
-          if ! grep -q -- '--- PASS: TestDB' telemetry.log; then
-            echo "::error::no postgres/telemetry TestDB test passed"
+          missing=0
+          for name in \
+            TestDBQuerySpanCarriesNoStatementOrArgument \
+            TestDBErrorSpanCarriesNoErrorText \
+            TestDBRecordStatsExportsPoolMetrics; do
+            if ! grep -q -- "--- PASS: ${name} " telemetry.log; then
+              echo "::error::postgres/telemetry test ${name} did not pass"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
             exit 1
           fi
       - name: remove postgres containers
