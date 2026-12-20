@@ -67,8 +67,16 @@ func TestBearerAuthenticatorWithInvalidPrincipalAuthenticatesNothing(t *testing.
 	if err := a.Sign(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Verify(t.Context(), r); !errors.Is(err, ErrUnauthenticated) {
-		t.Errorf("Verify = %v, want ErrUnauthenticated", err)
+	_, err = a.Verify(t.Context(), r)
+	if !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("Verify = %v, want ErrUnauthenticated", err)
+	}
+	if err.Error() == ErrUnauthenticated.Error() {
+		t.Errorf("Verify error %q does not name the invalid Principal", err)
+	}
+	r.Header.Set("Authorization", "Bearer wrong")
+	if _, err := a.Verify(t.Context(), r); err != ErrUnauthenticated {
+		t.Errorf("Verify with a wrong token = %v, want bare ErrUnauthenticated", err)
 	}
 }
 
