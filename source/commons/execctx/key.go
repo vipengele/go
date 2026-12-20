@@ -18,21 +18,29 @@ type Key[T any] struct {
 // NewKey returns the key of the property name of type T. The name is the attribute name under
 // which Attrs writes the property, so it names no secret and no personal data. NewKey panics when
 // name is empty, is the name of the group Attrs writes the ID and chain in, starts with that name
-// and a dot, or is one of the record fields slog.TimeKey, slog.LevelKey, slog.MessageKey and
-// slog.SourceKey, each compared without regard to case, since encoding/json matches struct fields
-// case-insensitively. Attrs writes each property as a top-level attribute, so such a name would make a
-// JSON record carry the field twice, or render in a text record exactly as the group's own field.
+// and a dot, is security_context (the group securityctx writes the principal in) or starts with
+// that name and a dot, or is one of the record fields slog.TimeKey, slog.LevelKey, slog.MessageKey
+// and slog.SourceKey, each compared without regard to case, since encoding/json matches struct
+// fields case-insensitively. Attrs writes each property as a top-level attribute, so such a name
+// would make a JSON record carry the field twice, or render in a text record exactly as the
+// group's own field.
 //
 // Keys with the same name and different types are separate properties but are written under the
 // same attribute name, so a name should not be reused across types when records are decoded as
 // JSON.
 func NewKey[T any](name string) Key[T] {
-	if name == "" || strings.EqualFold(name, groupKey) ||
-		strings.HasPrefix(strings.ToLower(name), groupKey+".") || isRecordField(name) {
+	lower := strings.ToLower(name)
+	if name == "" || lower == groupKey || strings.HasPrefix(lower, groupKey+".") ||
+		lower == securityContextKey || strings.HasPrefix(lower, securityContextKey+".") ||
+		isRecordField(name) {
 		panic("execctx: invalid key name " + strconv.Quote(name))
 	}
 	return Key[T]{k: propKey{name: name, typ: reflect.TypeFor[T]()}}
 }
+
+// securityContextKey is the group commons/securityctx writes the principal in. execctx cannot
+// import securityctx, so the name is repeated here.
+const securityContextKey = "security_context"
 
 func isRecordField(name string) bool {
 	for _, f := range []string{slog.TimeKey, slog.LevelKey, slog.MessageKey, slog.SourceKey} {
