@@ -488,6 +488,79 @@ func TestRedactingWriterOverflowCutsAtLineRedactionSpans(t *testing.T) {
 	}
 }
 
+// TestRedactingWriterOverflowCutsOutsideRecognisedMatches pins that an overflow piece is extended
+// over the whole of every match a Rule recognises, not only over the bytes it replaces: a match
+// whose bytes an earlier Rule's match shares, a prefixed token whose scheme is not replaced, and a
+// token holding a match of an earlier Rule are each split by a cut between their replaced bytes,
+// and the bytes retained past the cut no longer match on their own. The pieces concatenate to the
+// line redacted whole, and none of them holds a byte of the secret.
+func TestRedactingWriterOverflowCutsOutsideRecognisedMatches(t *testing.T) {
+	cut := maxBuffered + 1 - overflowWindow
+	short, long := regexp.MustCompile(`foo`), regexp.MustCompile(`foobar`)
+	tests := []struct {
+		name   string
+		red    Redaction
+		secret string
+		// before is how many bytes of secret come before the cut.
+		before int
+		// leak is a run of secret that line redaction replaces and the output must not hold.
+		leak string
+	}{
+		{
+			name:   "match claimed in two parts, cut where they meet",
+			red:    NewRedaction().Pattern("short", short, nil).Pattern("long", long, nil),
+			secret: "foobar ",
+			before: len("foo"),
+			leak:   "bar",
+		},
+		{
+			name:   "cut inside the scheme",
+			red:    NewRedaction().HTTP(),
+			secret: "Bearer SECRETTOKEN ",
+			before: len("Bea"),
+			leak:   "SECRET",
+		},
+		{
+			name:   "cut at the token's first byte",
+			red:    NewRedaction().HTTP(),
+			secret: "Bearer SECRETTOKEN ",
+			before: len("Bearer "),
+			leak:   "SECRET",
+		},
+		{
+			name:   "cut at the end of an earlier Rule's match inside a token",
+			red:    NewRedaction().Identity().HTTP(),
+			secret: "Bearer abc.123-45-6789.SECRETTAIL ",
+			before: len("Bearer abc.123-45-6789"),
+			leak:   "SECRET",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New(tt.red)
+			head := filler(cut-tt.before) + tt.secret
+			in := head + filler(maxBuffered+1-len(head))
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, in)
+			if out.Len() == 0 {
+				t.Fatal("overflow flushed nothing")
+			}
+			if first := out.String(); strings.Contains(first, tt.leak) {
+				t.Fatalf("first piece leaked: %q", first[max(0, len(first)-300):])
+			}
+			writeAll(t, w, "\n")
+			got := out.String()
+			if strings.Contains(got, tt.leak) {
+				t.Fatalf("secret leaked: %q", got[max(0, len(got)-300):])
+			}
+			if want := r.line(in) + "\n"; got != want {
+				t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+			}
+		})
+	}
+}
+
 // TestSourceOffset pins how an offset in replaced text maps back: before, at and after each
 // replacement by its length change, and inside one to its start, or to its end for a span end.
 func TestSourceOffset(t *testing.T) {

@@ -263,7 +263,8 @@ func (r *Redactor) lineFrom(s string, shape lineShape, at jsonString) string {
 		s = r.jsonValues(s)
 	}
 	s = r.replaceKeys(header, s)
-	return replaceSpans(s, r.contentSpans(s, shape, at))
+	spans, _ := r.contentSpans(s, shape, at)
+	return replaceSpans(s, spans)
 }
 
 // replaceKeys returns s with the value of every match of header, textHeader or jsonHeader,
@@ -301,19 +302,27 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 // from its start to the first byte already claimed are kept when they are a whole prefix of r,
 // such as "ghp_" in "ghp_[REDACTED]" for the prefix "gh": that prefix's token is redacted already,
 // and without that a prefix that another prefix extends redacts the other's output again.
-func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) []valueMatch {
+//
+// It also returns, for each Rule, the extents of the matches it recognised, in order of start: a
+// prefixed token's from the start of its prefix to the end of the token and of the markers and
+// token characters it continues across, and a pattern's the union of the matches it claims from.
+// An extent holds every span its match was claimed as, and the bytes of the match that claim gives
+// to an earlier Rule or that a span keeps as they are.
+func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]valueMatch, [][]valueMatch) {
 	if len(r.content) == 0 {
-		return nil
+		return nil, nil
 	}
 	var spans []valueMatch
+	extents := make([][]valueMatch, 0, len(r.content))
 	for _, m := range markerPattern.FindAllStringIndex(s, -1) {
 		spans = append(spans, valueMatch{start: m[0], end: m[1], repl: s[m[0]:m[1]]})
 	}
 	for _, c := range r.content {
-		var found []valueMatch
+		var found, recognised []valueMatch
 		if c.prefix == nil {
 			found = unionMatches(matchValues([]valueRule{c.value}, s, shape, at),
 				replacedMatches(c.value, s, spans, shape, at))
+			recognised = found
 		} else {
 			// The spans are the earlier Rules' and the markers', unchanged while this Rule's matches are
 			// read, and a match starts after the one before it: cursor only moves forward.
@@ -322,7 +331,9 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) []valu
 			// any position inside the chain it crossed, so a match ending inside the chain takes
 			// chainEnd without walking, and a run of adjacent fragments is not walked once per match.
 			chainEnd := 0
-			for _, m := range c.prefix.FindAllStringSubmatchIndex(s, -1) {
+			ms := c.prefix.FindAllStringSubmatchIndex(s, -1)
+			found, recognised = make([]valueMatch, 0, len(ms)), make([]valueMatch, 0, len(ms))
+			for _, m := range ms {
 				start, end := m[3], m[1]
 				if end <= chainEnd {
 					end = chainEnd
@@ -347,11 +358,14 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) []valu
 					start = max(start, spans[cursor].start)
 				}
 				found = append(found, valueMatch{start: start, end: end, repl: c.repl})
+				recognised = append(recognised, valueMatch{start: m[0], end: end})
 			}
 		}
 		spans = claim(spans, found)
+		extents = append(extents, recognised)
 	}
-	return slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
+	spans = slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
+	return spans, extents
 }
 
 // replacedMatches returns, in order and not overlapping, the matches of the pattern Rule v in s

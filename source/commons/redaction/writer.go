@@ -2,7 +2,9 @@ package redaction
 
 import (
 	"bytes"
+	"cmp"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -195,10 +197,11 @@ func (w *Writer) appendPiece(out []byte, cut int) []byte {
 	return out
 }
 
-// pieceEnd returns cut extended to the end of every key value, prefixed token and value pattern
-// match in buf that starts before it and does not end before it, read as the shape of the line, and what to
-// drop of one that runs to the end of buf. A JSON key value that is not a string and runs to
-// the end of buf takes precedence over a string inside it, and its skip state is kept in skip.
+// pieceEnd returns cut extended to the end of every key value, and every extent of a prefixed
+// token or value pattern match, in buf that starts before it and does not end before it, read as
+// the shape of the line, and what to drop of one that runs to the end of buf. A JSON key value
+// that is not a string and runs to the end of buf takes precedence over a string inside it, and
+// its skip state is kept in skip.
 func (w *Writer) pieceEnd(cut int) (int, continuation) {
 	header, headerCont := w.r.textHeader, continueText
 	if w.shape == shapeJSON {
@@ -248,11 +251,14 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 	}
 }
 
-// contentMatches returns the extent in buf of every span a prefix or pattern Rule replaces when
-// buf is redacted as a piece of its line: the spans [Redactor.contentSpans] finds, read as the
-// shape of the line from the string state at, in buf with its key values replaced as
-// [Redactor.lineFrom] replaces them, each mapped back to buf. A piece cut outside them splits no
-// span line redaction replaces. A span that reaches into a replaced key value, such as a prefixed
+// contentMatches returns, in order of start, the extent in buf of every match a prefix or pattern
+// Rule recognises when buf is redacted as a piece of its line, with the extents that overlap joined
+// into one: the extents [Redactor.contentSpans] returns, read as the shape of the line from the
+// string state at, in buf with its key values replaced as [Redactor.lineFrom] replaces them, each
+// mapped back to buf. A piece cut outside them splits no match line redaction replaces, whether
+// the match is claimed whole, in parts shared with earlier Rules' matches, or with bytes it keeps,
+// such as the scheme before a Bearer token; bytes of a match retained past a cut that splits it no
+// longer match on their own. An extent that reaches into a replaced key value, such as a prefixed
 // token that runs across its marker, extends over the whole of that value in buf.
 func (w *Writer) contentMatches() []valueMatch {
 	s, edits := string(w.buf), []keyEdit(nil)
@@ -270,10 +276,23 @@ func (w *Writer) contentMatches() []valueMatch {
 		mk, _ := w.r.KeyMarker(s[key:keyEnd])
 		keys = append(keys, keyEdit{start: value, end: m[1], n: len(mk)})
 	}
-	spans := w.r.contentSpans(w.r.replaceKeys(header, s), w.shape, w.at)
-	mapSpans(spans, keys)
-	mapSpans(spans, edits)
-	return spans
+	_, perRule := w.r.contentSpans(w.r.replaceKeys(header, s), w.shape, w.at)
+	var extents []valueMatch
+	for _, ms := range perRule {
+		extents = append(extents, ms...)
+	}
+	slices.SortFunc(extents, func(a, b valueMatch) int { return cmp.Compare(a.start, b.start) })
+	joined := extents[:0]
+	for _, e := range extents {
+		if n := len(joined); n > 0 && e.start < joined[n-1].end {
+			joined[n-1].end = max(joined[n-1].end, e.end)
+			continue
+		}
+		joined = append(joined, e)
+	}
+	mapSpans(joined, keys)
+	mapSpans(joined, edits)
+	return joined
 }
 
 // skipContinuation returns p without the leading bytes that continue a flushed secret, and
