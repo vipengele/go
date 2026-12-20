@@ -22,15 +22,18 @@ they need.
 
 - The tracer takes its tracer provider from the `Telemetry`, never from the OpenTelemetry global.
 - The spans this package records carry no statement text, no arguments and no error text: a literal
-  in a query is data, and a Postgres error quotes the value it rejects. The span a caller runs the
-  query under is the caller's own, and `telemetry.Span` records the text of any error its fn
-  returns, so a caller that must keep arguments out of the collector does not return the raw
-  database error from it. otelpgx traces a statement only under a recording span in its context.
+  in a query is data, and a Postgres error quotes the value it rejects. A span is named by the
+  statement's command keyword when it is in `operationName`'s fixed set, and `UNKNOWN` otherwise,
+  so a statement run by its prepared statement name is `UNKNOWN`; a COPY span is named `COPY` and
+  carries no table or column name. The span a caller runs the query under is the caller's own, and
+  `telemetry.Span` records the text of any error its fn returns, so a caller that must keep
+  arguments out of the collector does not return the raw database error from it. otelpgx traces a
+  statement only under a recording span in its context.
 - otelpgx's connection details stay on: spans carry `server.address`, `server.port`, the user name
-  and the database name, and the pool metrics' pool name is `host:port/database`; no password is
-  included.
+  and the database name; no password is included.
 - A disabled `Telemetry` returns no option and no tracer; the pool is built as if this package were
   not imported.
-- `RecordStats` reads the pool's statistics through the `Telemetry`'s meter provider.
+- `RecordStats` reads the pool's statistics through the `Telemetry`'s meter provider, and its
+  metrics' `db.client.connection.pool.name` is the name the caller passes, such as the pool's role.
 - `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new
   import outside the allow list or a package-level variable fails lint.

@@ -194,6 +194,53 @@ func TestDBErrorSpanCarriesNoErrorText(t *testing.T) {
 	}
 }
 
+// A statement run by its prepared statement name reaches the tracer as that name, which must not
+// name the span.
+func TestDBStatementRunByNameIsUnknown(t *testing.T) {
+	tel, buf := stdoutTelemetry(t)
+
+	direct, pooled := databaseURLs(t)
+
+	// A named prepared statement lives in one session, so it runs on the direct endpoint.
+	pool, err := postgres.Connect(t.Context(), postgres.Config{Direct: direct, Pooled: pooled}, postgres.Direct, Options(tel)...)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+
+	defer pool.Close()
+
+	const name = "customerlookup"
+
+	err = traced(t, tel, func(ctx context.Context) error {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			return err
+		}
+
+		defer conn.Release()
+
+		if _, err := conn.Conn().Prepare(ctx, name, "SELECT 1"); err != nil {
+			return err
+		}
+
+		var n int
+		return conn.QueryRow(ctx, name).Scan(&n)
+	})
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+
+	if err := tel.Shutdown(t.Context()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+
+	assertExportedNone(t, buf.Bytes(), name)
+
+	if s := spanNamed(t, exportedSpans(t, buf.Bytes()), "UNKNOWN"); s.attr("pgx.rows_affected") == nil {
+		t.Errorf("the UNKNOWN span %+v is not the query's", s)
+	}
+}
+
 func TestDBRecordStatsExportsPoolMetrics(t *testing.T) {
 	tel, buf := stdoutTelemetry(t)
 
@@ -206,7 +253,9 @@ func TestDBRecordStatsExportsPoolMetrics(t *testing.T) {
 
 	defer pool.Close()
 
-	if err := RecordStats(tel, pool); err != nil {
+	const name = "poolnamesentinel"
+
+	if err := RecordStats(tel, pool, name); err != nil {
 		t.Fatalf("RecordStats: %v", err)
 	}
 
@@ -219,7 +268,19 @@ func TestDBRecordStatsExportsPoolMetrics(t *testing.T) {
 		t.Fatalf("Shutdown: %v", err)
 	}
 
-	if !bytes.Contains(buf.Bytes(), []byte(`"pgxpool.acquires"`)) {
-		t.Errorf("the exported metrics hold no pgxpool.acquires; output:\n%s", buf.Bytes())
+	points := exportedPoints(t, buf.Bytes(), "pgxpool.acquires")
+
+	var acquires float64
+
+	for _, p := range points {
+		if p.Attributes["db.client.connection.pool.name"] != name {
+			t.Errorf("pgxpool.acquires data point %+v, want pool name %q", p, name)
+		}
+
+		acquires = max(acquires, p.Value)
+	}
+
+	if acquires < 1 {
+		t.Errorf("pgxpool.acquires = %v after a Ping, want at least 1; data points: %+v", acquires, points)
 	}
 }

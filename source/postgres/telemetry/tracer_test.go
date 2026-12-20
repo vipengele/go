@@ -3,10 +3,12 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"testing"
 
@@ -128,6 +130,49 @@ func exportedSpans(t *testing.T, out []byte) []exportedSpan {
 	}
 }
 
+// exportedPoint is the part of a metric data point the stdout exporter writes that a test reads.
+type exportedPoint struct {
+	Attributes map[string]any
+	Value      float64
+}
+
+// exportedPoints decodes the data points of the metric named name from every collection in the
+// stdout exporter's output, skipping the spans and the other metrics.
+func exportedPoints(t *testing.T, out []byte, name string) []exportedPoint {
+	t.Helper()
+
+	var points []exportedPoint
+
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var obj struct {
+			ScopeMetrics []struct {
+				Metrics []struct {
+					Name string
+					Data struct{ DataPoints []exportedPoint }
+				}
+			}
+		}
+
+		err := dec.Decode(&obj)
+		if errors.Is(err, io.EOF) {
+			return points
+		}
+
+		if err != nil {
+			t.Fatalf("decode the exporter's output: %v", err)
+		}
+
+		for _, sm := range obj.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				if m.Name == name {
+					points = append(points, m.Data.DataPoints...)
+				}
+			}
+		}
+	}
+}
+
 // spanNamed returns the only span named name.
 func spanNamed(t *testing.T, spans []exportedSpan, name string) exportedSpan {
 	t.Helper()
@@ -199,7 +244,7 @@ func TestOptionsDisabledReturnsNone(t *testing.T) {
 			}
 
 			// A nil pool proves RecordStats reads nothing from it.
-			if err := RecordStats(tel, nil); err != nil {
+			if err := RecordStats(tel, nil, "pooled"); err != nil {
 				t.Errorf("RecordStats = %v, want nil", err)
 			}
 		})
@@ -279,7 +324,7 @@ func TestTracerRecordsNoStatementArgumentOrErrorText(t *testing.T) {
 	stmt := "SELECT $1::text::int, '" + literalSentinel + "'"
 	args := []any{paramSentinel}
 	pgErr := &pgconn.PgError{
-		Severity: "ERROR", Code: "22P02",
+		Severity: "ERROR", SeverityUnlocalized: "ERROR", Code: "22P02",
 		Message: `invalid input syntax for type integer: "` + paramSentinel + `"`,
 		Detail:  literalSentinel, Where: stmt, InternalQuery: stmt,
 	}
@@ -334,17 +379,38 @@ func TestTracerRecordsNoStatementArgumentOrErrorText(t *testing.T) {
 	}
 }
 
-func TestOperationNameIsTheLeadingKeyword(t *testing.T) {
+func TestOperationNameIsARecognisedKeyword(t *testing.T) {
 	for stmt, want := range map[string]string{
-		"select 1":                        "SELECT",
-		"SELECT'" + literalSentinel + "'": "SELECT",
-		"-- name: q\nINSERT INTO t":       "INSERT",
-		"(SELECT 1)":                      "UNKNOWN",
-		"":                                "UNKNOWN",
+		"select 1":                                       "SELECT",
+		"SELECT'" + literalSentinel + "'":                "SELECT",
+		"SELECT'" + strings.Repeat("x", 1<<16) + "'":     "SELECT",
+		"-- name: q\nINSERT INTO t":                      "INSERT",
+		"-- name: q\rUPDATE t":                           "UPDATE",
+		" \t/* a */ /* b */\ndelete FROM t":              "DELETE",
+		"/* /* x */ " + literalSentinel + " */ SELECT 1": "SELECT",
+		"/* /* x */ SELECT 1":                            "UNKNOWN",
+		"/* x":                                           "UNKNOWN",
+		"-- x":                                           "UNKNOWN",
+		"checkpoint":                                     "CHECKPOINT",
+		"customeralias":                                  "UNKNOWN",
+		"select_customer":                                "UNKNOWN",
+		"SELECT1":                                        "UNKNOWN",
+		strings.Repeat("a", 40):                          "UNKNOWN",
+		"(SELECT 1)":                                     "UNKNOWN",
+		"":                                               "UNKNOWN",
 	} {
 		if got := operationName(t.Context(), stmt); got != want {
 			t.Errorf("operationName(%q) = %q, want %q", stmt, got, want)
 		}
+	}
+}
+
+// A literal written against the keyword is never copied, whatever its size.
+func TestOperationNameAllocatesNothing(t *testing.T) {
+	stmt := "SELECT'" + strings.Repeat("x", 1<<16) + "'"
+
+	if allocs := testing.AllocsPerRun(10, func() { operationName(t.Context(), stmt) }); allocs != 0 {
+		t.Errorf("operationName allocates %v times, want 0", allocs)
 	}
 }
 
@@ -359,9 +425,10 @@ func TestSpanErrorKeepsOnlyWhatCarriesNoData(t *testing.T) {
 		err  error
 		want error
 	}{
-		"no rows":  {fmt.Errorf("get %s: %w", paramSentinel, pgx.ErrNoRows), pgx.ErrNoRows},
-		"canceled": {fmt.Errorf("%s: %w", paramSentinel, context.Canceled), context.Canceled},
-		"deadline": {fmt.Errorf("%s: %w", paramSentinel, context.DeadlineExceeded), context.DeadlineExceeded},
+		"no rows":     {fmt.Errorf("get %s: %w", paramSentinel, pgx.ErrNoRows), pgx.ErrNoRows},
+		"sql no rows": {fmt.Errorf("get %s: %w", paramSentinel, sql.ErrNoRows), pgx.ErrNoRows},
+		"canceled":    {fmt.Errorf("%s: %w", paramSentinel, context.Canceled), context.Canceled},
+		"deadline":    {fmt.Errorf("%s: %w", paramSentinel, context.DeadlineExceeded), context.DeadlineExceeded},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := spanError(tc.err); got != tc.want {
@@ -377,5 +444,95 @@ func TestSpanErrorKeepsOnlyWhatCarriesNoData(t *testing.T) {
 
 	if got.Code != "23505" || got.Severity != "ERROR" || got.Message != "" || got.Detail != "" {
 		t.Errorf("spanError of a Postgres error = %+v, want only its severity and code", got)
+	}
+}
+
+// A Postgres error's code and severity reach the span only in the forms PostgreSQL sends them; the
+// localized severity is server text and never does.
+func TestSpanErrorRejectsAPostgresErrorOfAnotherForm(t *testing.T) {
+	localized := spanError(&pgconn.PgError{Severity: "FEHLER " + paramSentinel, SeverityUnlocalized: "ERROR", Code: "23505"})
+
+	var got *pgconn.PgError
+	if !errors.As(localized, &got) || got.Severity != "ERROR" || got.SeverityUnlocalized != "ERROR" {
+		t.Errorf("spanError of a localized Postgres error = %#v, want the unlocalized severity in both fields", localized)
+	}
+
+	for name, pgErr := range map[string]*pgconn.PgError{
+		"short code":       {SeverityUnlocalized: "ERROR", Code: "2350"},
+		"long code":        {SeverityUnlocalized: "ERROR", Code: "235050"},
+		"lower-case code":  {SeverityUnlocalized: "ERROR", Code: "22p02"},
+		"data in code":     {SeverityUnlocalized: "ERROR", Code: paramSentinel},
+		"unknown severity": {SeverityUnlocalized: paramSentinel, Code: "23505"},
+		"no unlocalized":   {Severity: "ERROR", Code: "23505"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := spanError(pgErr); got != (typeError{"*pgconn.PgError"}) {
+				t.Errorf("spanError = %#v, want the error's type", got)
+			}
+		})
+	}
+}
+
+// A statement pgx runs by its prepared statement name reaches the tracer as that name.
+func TestTracerNamesAStatementRunByNameUnknown(t *testing.T) {
+	tr, rec, ctx := recordingTracer(t)
+
+	qctx := tr.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{SQL: "customerlookup"})
+	tr.TraceQueryEnd(qctx, nil, pgx.TraceQueryEndData{})
+
+	spans := rec.Ended()
+	if len(spans) != 1 || spans[0].Name() != "UNKNOWN" {
+		t.Fatalf("spans %v, want one named UNKNOWN", spans)
+	}
+
+	assertNoneContains(t, spans, "customerlookup")
+}
+
+func TestTracerCopySpanCarriesNoTableOrColumnName(t *testing.T) {
+	tr, rec, ctx := recordingTracer(t)
+
+	table := pgx.Identifier{"schemasentinel5e2a", "tablesentinel9f3c"}
+
+	cctx := tr.TraceCopyFromStart(ctx, nil, pgx.TraceCopyFromStartData{TableName: table, ColumnNames: []string{"columnsentinel1d8b"}})
+	tr.TraceCopyFromEnd(cctx, nil, pgx.TraceCopyFromEndData{CommandTag: pgconn.NewCommandTag("COPY 1")})
+
+	spans := rec.Ended()
+	if len(spans) != 1 || spans[0].Name() != "COPY" {
+		t.Fatalf("spans %v, want one named COPY", spans)
+	}
+
+	assertNoneContains(t, spans, "schemasentinel5e2a", "tablesentinel9f3c", "columnsentinel1d8b")
+}
+
+// A failed batch statement and the failed batch it ends are counted in different series of
+// db.client.operation.errors: the statement's carries its operation name, the batch's none.
+func TestTracerCountsABatchStatementErrorApartFromTheBatch(t *testing.T) {
+	tel, buf := stdoutTelemetry(t)
+
+	pc := &pgxpool.Config{ConnConfig: &pgx.ConnConfig{}}
+	Options(tel)[0](pc)
+	tr, ok := pc.ConnConfig.Tracer.(pgx.BatchTracer)
+	if !ok {
+		t.Fatal("the tracer is not a pgx.BatchTracer")
+	}
+
+	ctx := tr.TraceBatchStart(t.Context(), nil, pgx.TraceBatchStartData{Batch: &pgx.Batch{}})
+	tr.TraceBatchQuery(ctx, nil, pgx.TraceBatchQueryData{SQL: "INSERT INTO t VALUES (1)", Err: errors.New("statement")})
+	tr.TraceBatchEnd(ctx, nil, pgx.TraceBatchEndData{Err: errors.New("batch")})
+
+	if err := tel.Shutdown(t.Context()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+
+	got := map[any]float64{}
+
+	for _, p := range exportedPoints(t, buf.Bytes(), "db.client.operation.errors") {
+		if p.Attributes["pgx.operation.type"] == "batch" {
+			got[p.Attributes["db.operation.name"]] = p.Value
+		}
+	}
+
+	if want := map[any]float64{"INSERT": 1, nil: 1}; !maps.Equal(got, want) {
+		t.Errorf("batch errors by db.operation.name = %v, want %v", got, want)
 	}
 }

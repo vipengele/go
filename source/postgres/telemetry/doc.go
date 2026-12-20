@@ -6,11 +6,13 @@
 // RecordStats exports the pool's statistics through its meter provider. A disabled Telemetry
 // returns no option, so the pool runs untraced.
 //
-// A span this package records carries the operation and no statement text, no arguments and no
-// error text. otelpgx's connection details stay on: a span carries server.address, server.port,
-// the user name and the database name, and the pool metrics' pool name is host:port/database; no
-// password is included. The span a caller runs the query under is the caller's own: telemetry.Span records
-// the text of any error its fn returns, and a database error quotes the value it rejects, so a
-// caller that must keep arguments out of the collector does not return the raw database error from
-// a telemetry.Span.
+// A span this package records is named by the statement's command keyword when it is one the
+// tracer recognises, and UNKNOWN otherwise; a COPY span is named COPY and carries no table name. It
+// carries no statement text, no arguments and no error text. otelpgx's connection details stay on:
+// a span carries server.address, server.port, the user name and the database name; no password is
+// included. The pool metrics' db.client.connection.pool.name is the name the caller passes to
+// RecordStats, such as the pool's role. The span a caller runs the query under is the caller's own:
+// telemetry.Span records the text of any error its fn returns, and a database error quotes the
+// value it rejects, so a caller that must keep arguments out of the collector does not return the
+// raw database error from a telemetry.Span.
 package telemetry
