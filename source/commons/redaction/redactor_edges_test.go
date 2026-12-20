@@ -382,3 +382,42 @@ func BenchmarkPrefixChainOfAdjacentFragments(b *testing.B) {
 		})
 	}
 }
+
+// TestRedactorEscapedJSONKeyName pins that a JSON key whose name a decoder reads as a key r
+// redacts, written with escapes, has its value redacted like the key written plainly, and that a
+// name whose escapes do not decode leaves the line as it is.
+func TestRedactorEscapedJSONKeyName(t *testing.T) {
+	r := New(NewRedaction().HTTP().Keys("X-Api-Key"))
+	tests := []struct{ in, want string }{
+		{`{"Coo\u006bie":"sessionvalue"}`, `{"Coo\u006bie":"[REDACTED:credential]"}`},
+		{`{"\u0041uthorization":"Bearer abc123"}`, `{"\u0041uthorization":"[REDACTED:credential]"}`},
+		{`{"a":"b\\","Coo\u006Bie" : "s\"v","n":1}`, `{"a":"b\\","Coo\u006Bie" : "[REDACTED:credential]","n":1}`},
+		{`{"X-Api-\u004bey":["k1",{"k":"k2"}],"n":1}`, `{"X-Api-\u004bey":"[REDACTED]","n":1}`},
+		{`{"h":{"Set\u002dCookie":12345}}`, `{"h":{"Set\u002dCookie":"[REDACTED:credential]"}}`},
+		{`{"Coo\u006bie":""}`, `{"Coo\u006bie":"[REDACTED:credential]"}`},
+	}
+	for _, tt := range tests {
+		assertLine(t, r, tt.in, tt.want)
+		if got := r.JSON(tt.in); got != tt.want {
+			t.Errorf("JSON(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+		if got := r.Text(tt.in); got != tt.want {
+			t.Errorf("Text(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+	for _, in := range []string{
+		`{"Coo\x6bie":"sessionvalue"}`,
+		`{"Coo\u006"`,
+		`{"Coo\u006bie`,
+		`{"Coo\u006bie":`,
+		`{"a\nCookie\\":"v"}`,
+		`{"x\u0041":"v","msg":"Coo\u006bie\": v"}`,
+	} {
+		if got := r.JSON(in); got != in {
+			t.Errorf("JSON(%q) = %q, want it unchanged", in, got)
+		}
+		if got := r.Text(in); got != in {
+			t.Errorf("Text(%q) = %q, want it unchanged", in, got)
+		}
+	}
+}

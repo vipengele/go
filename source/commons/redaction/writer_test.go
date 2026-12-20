@@ -1144,3 +1144,62 @@ func TestRedactingWriterReleasesOversizedBufferAfterLargeBatch(t *testing.T) {
 		t.Errorf("held %q, want %q", got, "tail")
 	}
 }
+
+// TestRedactingWriterEscapedJSONKeyName pins that the value of a JSON key whose name holds an
+// escape is redacted through the writer as line redaction redacts it, whole, when the line is
+// split anywhere and when an overflow cut falls inside the value.
+func TestRedactingWriterEscapedJSONKeyName(t *testing.T) {
+	r := testRedactor()
+	in := `{"Coo\u006bie":"session\"value","\u0041uthorization":"Bearer abc","n":1}` + "\n" +
+		`{"X-Api-\u004bey":[1,"two"],"n":2}` + "\n"
+	var want strings.Builder
+	for line := range strings.Lines(in) {
+		want.WriteString(r.line(strings.TrimSuffix(line, "\n")) + "\n")
+	}
+	for _, s := range []string{"session", "value", "abc", "two"} {
+		if strings.Contains(want.String(), s) {
+			t.Fatalf("%q leaked from line redaction: %q", s, want.String())
+		}
+	}
+	for i := range len(in) + 1 {
+		for j := i; j <= len(in); j++ {
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, in[:i], in[i:j], in[j:])
+			if got := out.String(); got != want.String() {
+				t.Fatalf("split at %d,%d: got %q, want %q", i, j, got, want.String())
+			}
+		}
+	}
+
+	cut := maxBuffered + 1 - overflowWindow
+	head := `{"pad":"` + filler(cut-20) + `","Coo\u006bie":"SECRET`
+	tests := []struct{ name, body, more string }{
+		{"open", strings.Repeat("S", overflowWindow+20), `MORE\"MORE","n":1}`},
+		{"escape", strings.Repeat("S", overflowWindow+20) + `\`, `"MORE","n":1}`},
+		{"closed", strings.Repeat("S", overflowWindow) + `","n":1`, `,"m":2}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, head+tt.body)
+			if out.Len() == 0 {
+				t.Fatal("overflow flushed nothing")
+			}
+			writeAll(t, w, tt.more+"\n")
+			got := out.String()
+			for _, s := range []string{"SECRET", "MORE", "SS"} {
+				if strings.Contains(got, s) {
+					t.Fatalf("%q leaked: %q", s, got[max(0, len(got)-200):])
+				}
+			}
+			if want := r.line(head+tt.body+tt.more) + "\n"; got != want {
+				t.Errorf("got %q, want %q", got[max(0, len(got)-120):], want[max(0, len(want)-120):])
+			}
+			if !json.Valid(bytes.TrimSuffix(out.Bytes(), []byte("\n"))) {
+				t.Error("output line is not valid JSON")
+			}
+		})
+	}
+}

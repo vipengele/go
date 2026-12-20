@@ -792,12 +792,16 @@ func replaceSpans(s string, ms []valueMatch) string {
 	return b.String()
 }
 
-// headerValue is the value of a key in JSON text that is not a string.
+// headerValue is the value of a key in JSON text that is not a string, or the content of a string
+// value of a key whose name holds an escape.
 type headerValue struct {
 	// start is where the key's match starts, value where the value starts and end where it ends.
 	start, value, end int
 	// marker is the marker of the key.
 	marker string
+	// str reports the content of a string, from after its opening quote to its closing unescaped
+	// quote, or to the end of the text, before a backslash that ends it.
+	str bool
 	// open holds the state of the skip over the value when it runs to the end of the text, and is
 	// nil when the value ends inside it.
 	open *jsonSkip
@@ -805,21 +809,53 @@ type headerValue struct {
 
 // headerValues returns, in order, the values of the keys in the JSON text s that are not strings:
 // an array, an object, a number, a boolean or null, including one that runs to the end of s. A key
-// whose value has not started before the end of s has none. A string value is left to the
-// jsonHeader pattern, which ends it at its closing unescaped quote.
+// whose value has not started before the end of s has none. The string value of a key written as
+// jsonKey matches it is left to the jsonHeader pattern, which ends it at its closing unescaped
+// quote; that of a key whose name holds an escape, which jsonHeader does not match, is returned as
+// its content, ended where jsonHeader would end it. A name whose escapes do not decode is no key.
+// Text with no backslash holds no such name and costs no search for one.
 func (r *Redactor) headerValues(s string) []headerValue {
 	var out []headerValue
+	// esc is the next key [escapedKey] finds at or after from, and searchEsc reports that one may
+	// still follow.
+	esc := escaped{start: -1}
+	searchEsc := strings.IndexByte(s, '\\') >= 0
 	for from := 0; ; {
 		m := r.jsonKey.FindStringSubmatchIndex(s[from:])
-		if m == nil {
-			break
+		if searchEsc && esc.start < from {
+			esc, searchEsc = escapedKey(s, from)
 		}
-		start, value := from+m[2], from+m[3]
-		if value == len(s) || s[value] == '"' {
-			from = value
+		if m != nil && (!searchEsc || from+m[2] < esc.start) {
+			start, value := from+m[2], from+m[3]
+			if value == len(s) || s[value] == '"' {
+				from = value
+				continue
+			}
+			mk, _ := r.KeyMarker(s[from+m[4] : from+m[5]])
+			end, open := skipJSONValue(s, value)
+			out = append(out, headerValue{start: start, value: value, end: end, marker: mk, open: open})
+			from = end
 			continue
 		}
-		mk, _ := r.KeyMarker(s[from+m[4] : from+m[5]])
+		if !searchEsc {
+			break
+		}
+		start, value := esc.start, esc.value
+		from = value
+		var name string
+		if json.Unmarshal([]byte(s[esc.start:esc.nameEnd]), &name) != nil || value == len(s) {
+			continue
+		}
+		mk, ok := r.KeyMarker(name)
+		if !ok {
+			continue
+		}
+		if s[value] == '"' {
+			end := stringEnd(s, value+1)
+			out = append(out, headerValue{start: start, value: value + 1, end: end, marker: mk, str: true})
+			from = end
+			continue
+		}
 		end, open := skipJSONValue(s, value)
 		out = append(out, headerValue{start: start, value: value, end: end, marker: mk, open: open})
 		from = end
@@ -827,8 +863,87 @@ func (r *Redactor) headerValues(s string) []headerValue {
 	return out
 }
 
+// escaped is a JSON object key whose name holds an escape, such as "Coo\u006bie": its quoted name
+// is s[start:nameEnd] and its value starts at value, after the colon and the white space around it.
+type escaped struct {
+	start, nameEnd, value int
+}
+
+// escapedKey returns the first key in s at or after from whose name holds an escape, and reports
+// whether there is one. A JSON decoder reads a name with its escapes decoded, and jsonKey and
+// jsonHeader match a name only as written, so [Redactor.headerValues] decodes the name and looks it
+// up by [Redactor.KeyMarker]. The opening quote follows what jsonKey's does: from, or a byte other
+// than a backslash and then an even run of backslashes. The quotes a string's content holds are
+// escaped, so the search moves from a quote to the end of the string it opens, and reads each byte
+// a bounded number of times.
+func escapedKey(s string, from int) (escaped, bool) {
+	for q := from; ; {
+		i := strings.IndexByte(s[q:], '"')
+		if i < 0 {
+			return escaped{}, false
+		}
+		q += i
+		run := 0
+		for q-run > from && s[q-run-1] == '\\' {
+			run++
+		}
+		if run%2 == 1 {
+			q++
+			continue
+		}
+		e := stringEnd(s, q+1)
+		if e == len(s) {
+			return escaped{}, false
+		}
+		if s[e] != '"' {
+			// A backslash before a line break ends the content without closing the string.
+			q = e + 1
+			continue
+		}
+		j := skipSpace(s, e+1)
+		if j == len(s) || s[j] != ':' || strings.IndexByte(s[q+1:e], '\\') < 0 {
+			q = e
+			continue
+		}
+		return escaped{start: q, nameEnd: e + 1, value: skipSpace(s, j+1)}, true
+	}
+}
+
+// skipSpace returns where the run of white space, as \s matches it, that starts at s[i] ends.
+func skipSpace(s string, i int) int {
+	for i < len(s) && strings.IndexByte(" \t\n\f\r", s[i]) >= 0 {
+		i++
+	}
+	return i
+}
+
+// stringEnd returns where the content of the JSON string that starts at s[i], after its opening
+// quote, ends, as jsonHeader's value pattern ends it: at its closing unescaped quote, at a backslash
+// that ends s or comes before a line break, or at the end of s.
+func stringEnd(s string, i int) int {
+	for i < len(s) && s[i] != '"' {
+		if s[i] == '\\' {
+			if i+1 == len(s) || s[i+1] == '\n' {
+				break
+			}
+			i++
+		}
+		i++
+	}
+	return i
+}
+
+// repl returns what replaces v: the marker of its key, as a JSON string unless v is the content of
+// one.
+func (v headerValue) repl() string {
+	if v.str {
+		return v.marker
+	}
+	return `"` + v.marker + `"`
+}
+
 // jsonValues returns the JSON text s with every value [Redactor.headerValues] finds replaced by
-// the marker of its key as a JSON string.
+// the marker of its key, as a JSON string unless the value is the content of one.
 func (r *Redactor) jsonValues(s string) string {
 	values := r.headerValues(s)
 	if len(values) == 0 {
@@ -838,7 +953,7 @@ func (r *Redactor) jsonValues(s string) string {
 	last := 0
 	for _, v := range values {
 		b.WriteString(s[last:v.value])
-		b.WriteString(`"` + v.marker + `"`)
+		b.WriteString(v.repl())
 		last = v.end
 	}
 	b.WriteString(s[last:])

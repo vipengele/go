@@ -228,10 +228,18 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 		}
 		if w.shape == shapeJSON {
 			for _, v := range w.r.headerValues(string(w.buf)) {
-				if v.start < cut && v.end >= cut {
-					end = max(end, v.end)
-					if v.open != nil {
+				stop, kind := v.end, continueJSON
+				// A string value stops short of an escape whose escaped byte is not held yet.
+				if v.str && stop == len(w.buf)-1 && w.buf[stop] == '\\' {
+					stop, kind = len(w.buf), continueJSONEscape
+				}
+				if v.start < cut && stop >= cut {
+					end = max(end, stop)
+					switch {
+					case v.open != nil:
 						cont, w.skip = continueJSONValue, *v.open
+					case v.str && stop == len(w.buf):
+						cont = kind
 					}
 				}
 			}
@@ -266,7 +274,7 @@ func (w *Writer) contentMatches() []valueMatch {
 	if w.shape == shapeJSON {
 		header = w.r.jsonHeader
 		for _, v := range w.r.headerValues(s) {
-			edits = append(edits, keyEdit{start: v.value, end: v.end, n: len(v.marker) + 2})
+			edits = append(edits, keyEdit{start: v.value, end: v.end, n: len(v.repl())})
 		}
 		s = w.r.jsonValues(s)
 	}
