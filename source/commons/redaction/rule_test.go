@@ -81,6 +81,8 @@ func TestRedactionFirstRuleClaimsAndOverlapsGoToTheEarlierRule(t *testing.T) {
 			"xfoo4111111111111111 ", "[REDACTED:x][REDACTED:f][REDACTED:card] "},
 		{"prefix that another prefix extends, before a marker in the text", NewRedaction().Prefixes("gh").Prefixes("ghp_"),
 			"ghp_[REDACTED]secret", "ghp_[REDACTED][REDACTED]"},
+		{"prefix that another prefix extends, before a marker no rule writes", NewRedaction().Prefixes("gh").Prefixes("ghp_"),
+			"ghp_[REDACTED:n]secret", "gh[REDACTED]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

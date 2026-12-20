@@ -319,8 +319,9 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 // A marker in s is one r writes, as [Redactor.markers] finds it; any other marker-shaped text is
 // ordinary text the Rules match.
 //
-// A prefixed token that runs up to a marker in s continues across it and the token characters
-// after it, as it may be a secret whose middle was redacted before. The bytes of a match that run
+// A prefixed token that runs up to marker-shaped text continues across it and the token characters
+// after it, as it may be a secret whose middle was redacted before; the text need not be a marker
+// r writes, since only a marker r writes is protected from matches. The bytes of a match that run
 // from its start to the first byte already claimed are kept when they are a whole prefix of r,
 // such as "ghp_" in "ghp_[REDACTED]" for the prefix "gh": that prefix's token is redacted already,
 // and without that a prefix that another prefix extends redacts the other's output again.
@@ -363,7 +364,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 				} else {
 					for {
 						loc := markerAtStart.FindStringIndex(s[end:])
-						if loc == nil || !r.isMarker(s[end:end+loc[1]]) {
+						if loc == nil {
 							break
 						}
 						end += loc[1]
