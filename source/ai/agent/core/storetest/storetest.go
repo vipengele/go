@@ -39,6 +39,7 @@ func Run(t *testing.T, newStore func(t *testing.T, clock agent.Clock) agent.Stor
 		{"BusyRejects", testBusyRejects},
 		{"ExpiredClaimResumes", testExpiredClaimResumes},
 		{"ExpiredTurnAbandoned", testExpiredTurnAbandoned},
+		{"AbandonedTurnReplaysEmpty", testAbandonedTurnReplaysEmpty},
 		{"AbortReleasesClaim", testAbortReleasesClaim},
 		{"RenewExtendsClaim", testRenewExtendsClaim},
 		{"StaleFenceRefused", testStaleFenceRefused},
@@ -407,6 +408,30 @@ func testExpiredTurnAbandoned(e *env) {
 	if got := e.load(s); len(got) != 5 || !sameEntries(got[:4], entries) || got[4].Kind != agent.KindRound {
 		e.t.Errorf("log after commit = %s, want %s followed by the round", describe(got), describe(entries))
 	}
+}
+
+// testAbandonedTurnReplaysEmpty checks that the message id of an abandoned Turn starts no second
+// Turn and appends nothing, while the session is held and once it is free.
+func testAbandonedTurnReplaysEmpty(e *env) {
+	s := e.session()
+	if err := e.s.Abort(e.ctx, e.claim(s, "m1")); err != nil {
+		e.t.Fatalf("Abort: %v", err)
+	}
+	f := e.claim(s, "m2")
+	before := e.load(s)
+
+	wantReplayedEmpty := func(when string) {
+		e.t.Helper()
+		if a := e.admitAs(s, "m1", agent.Replayed); len(a.Outgoing) != 0 {
+			e.t.Errorf("Admit of the abandoned id, session %s: Outgoing = %v, want none", when, a.Outgoing)
+		}
+	}
+	wantReplayedEmpty("held")
+	if err := e.s.Abort(e.ctx, f); err != nil {
+		e.t.Fatalf("Abort: %v", err)
+	}
+	wantReplayedEmpty("free")
+	e.unchanged("Admit of the abandoned id", s, before)
 }
 
 func testAbortReleasesClaim(e *env) {
@@ -830,9 +855,9 @@ func testConcurrentAdmitDifferentMessages(e *env) {
 }
 
 // testCommitRacesTakeover races the final Commit of an expired Claim against the Admit of the same
-// message id that resumes it. Exactly one wins: either the Commit lands first, and the Admit finds
-// the Turn awaiting acknowledgement, or the Admit takes the Claim over first, and the Commit is
-// stale and writes nothing. A Store that refuses an expired fence outright always takes the second.
+// message id that resumes it. A fence is stale from its Claim's expiry, whether or not the Admit
+// has taken the Claim over yet, so whatever the order the Commit is refused and writes nothing, and
+// the Admit resumes the Turn.
 func testCommitRacesTakeover(e *env) {
 	const rounds = 32
 	for n := range rounds {
@@ -852,17 +877,13 @@ func testCommitRacesTakeover(e *env) {
 		if admitErr != nil {
 			e.t.Fatalf("round %d: Admit: %v", n, admitErr)
 		}
-
-		switch {
-		case commitErr == nil && a.Admission == agent.InProgress:
-			e.wantLog(s, joined(inputEntry("m1"), finalEntries("old"))...)
-		case errors.Is(commitErr, agent.ErrStaleFence) && a.Admission == agent.Resumed:
-			e.wantLog(s, inputEntry("m1"))
-			e.commit(a.Fence, finalRound("new"))
-			e.wantLog(s, joined(inputEntry("m1"), finalEntries("new"))...)
-		default:
-			e.t.Fatalf("round %d: Commit = %v and Admit = %v; want exactly one to win", n, commitErr, a.Admission)
+		e.wantErr(fmt.Sprintf("round %d: Commit with the expired fence", n), commitErr, agent.ErrStaleFence)
+		if a.Admission != agent.Resumed {
+			e.t.Fatalf("round %d: Admit = %v, want Resumed", n, a.Admission)
 		}
+		e.wantLog(s, inputEntry("m1"))
+		e.commit(a.Fence, finalRound("new"))
+		e.wantLog(s, joined(inputEntry("m1"), finalEntries("new"))...)
 		e.wantErr(fmt.Sprintf("round %d: Commit with the old fence", n),
 			e.s.Commit(e.ctx, old, round("late")), agent.ErrStaleFence)
 	}
