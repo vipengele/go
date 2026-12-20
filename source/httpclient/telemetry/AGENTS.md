@@ -24,8 +24,9 @@ Run from `source/httpclient/telemetry`: `go build ./...`, `go vet ./...`,
   `otelhttp.NewTransport` with the `Telemetry`'s providers and propagator, and returns `nil, false`
   for a disabled or nil `Telemetry`. `Option`: `WithRedaction`. `sendStripped` and `sendOriginal`
   are the URL-stripping shim pair: the first hands `otelhttp` a request whose URL has no userinfo,
-  query, fragment or opaque text and keeps the original in the request context, the second restores
-  it for the wrapped `Transport`. `redactingTracerProvider` hands `otelhttp` a tracer whose spans are
+  query, fragment or opaque text and keeps the original request in the request context, the second restores
+  its URL and its `Trailer` map (`otelhttp` clones the request, and a body writes trailer values into
+  the caller's map) for the wrapped `Transport`. `redactingTracerProvider` hands `otelhttp` a tracer whose spans are
   `redactingSpan`s, so the error text of `SetStatus`, `RecordError` and `AddEvent` is redacted by the
   `Redaction` given, and reduced to the error type without one.
 - `filter_test.go` — the client span and the `traceparent` it sends, one span for a retried request,

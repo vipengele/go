@@ -278,3 +278,34 @@ func TestFilterSendsTheRequestURLAsTheCallerGaveIt(t *testing.T) {
 		t.Errorf("server received %q, want the request's own path and query", urls)
 	}
 }
+
+func TestFilterSendsTheCallersTrailerMap(t *testing.T) {
+	rec := newRecorder(t)
+
+	var sent http.Header
+	terminal := httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
+		sent = req.Trailer
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+	})
+	tr, err := httpclient.NewChain(terminal, rec.filter())
+	if err != nil {
+		t.Fatalf("NewChain: %v", err)
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://example.test/upload", strings.NewReader("x"))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Trailer = http.Header{"X-Checksum": nil}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	// A body sets trailer values on the map the Transport sent, at EOF.
+	sent.Set("X-Checksum", "abc")
+	if got := req.Trailer.Get("X-Checksum"); got != "abc" {
+		t.Errorf("caller's Trailer X-Checksum = %q, want %q: the Transport was sent a copy of the map", got, "abc")
+	}
+}

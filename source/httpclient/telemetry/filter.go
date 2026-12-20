@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
@@ -113,9 +112,9 @@ func Filter(t *telemetry.Telemetry, opts ...Option) (httpclient.Filter, bool) {
 	}), true
 }
 
-// originalURLKey is the context key under which sendStripped keeps the request's URL for
+// originalRequestKey is the context key under which sendStripped keeps the caller's request for
 // sendOriginal.
-type originalURLKey struct{}
+type originalRequestKey struct{}
 
 // sendStripped sends a copy of req through instrumented whose URL has no userinfo, query or
 // fragment, since otelhttp records the span's URL attributes from it and redacts only the values of
@@ -130,18 +129,21 @@ func sendStripped(req *http.Request, instrumented http.RoundTripper) (*http.Resp
 	u.Fragment = ""
 	u.RawFragment = ""
 
-	stripped := req.WithContext(context.WithValue(req.Context(), originalURLKey{}, req.URL))
+	stripped := req.WithContext(context.WithValue(req.Context(), originalRequestKey{}, req))
 	stripped.URL = &u
 
 	return instrumented.RoundTrip(stripped)
 }
 
 // sendOriginal sends req, the request otelhttp hands on with the traceparent in its headers, through
-// next with the URL sendStripped kept.
+// next with the URL and the Trailer map of the request sendStripped kept. otelhttp clones the
+// request, and the clone's Trailer is a copy: the body sets the trailer values at EOF on the
+// caller's map, so sending the copy would send empty trailers.
 func sendOriginal(req *http.Request, next httpclient.Transport) (*http.Response, error) {
-	if u, ok := req.Context().Value(originalURLKey{}).(*url.URL); ok {
+	if orig, ok := req.Context().Value(originalRequestKey{}).(*http.Request); ok {
 		req = req.WithContext(req.Context())
-		req.URL = u
+		req.URL = orig.URL
+		req.Trailer = orig.Trailer
 	}
 
 	return next.RoundTrip(req)
