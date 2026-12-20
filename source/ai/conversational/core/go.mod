@@ -1,4 +1,4 @@
-module go.vipengele.org/ai/conversational
+module go.vipengele.org/ai/conversational/core
 
 go 1.27.5
 

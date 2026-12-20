@@ -32,7 +32,7 @@ use ./source/telemetry/core
 
 use ./source/telemetry/daemon
 
-use ./source/ai/conversational
+use ./source/ai/conversational/core
 
 use ./source/ai/anthropic
 
@@ -116,12 +116,6 @@ replace (
 	go.vipengele.org/daemon v0.3.0 => ./source/daemon
 	go.vipengele.org/daemon v0.4.0 => ./source/daemon
 	go.vipengele.org/daemon v0.5.0 => ./source/daemon
-)
-
-replace (
-	go.vipengele.org/ai/conversational v0.0.0 => ./source/ai/conversational
-	go.vipengele.org/ai/conversational v0.0.1 => ./source/ai/conversational
-	go.vipengele.org/ai/conversational v0.0.2 => ./source/ai/conversational
 )
 
 replace (
