@@ -71,6 +71,19 @@ func TestBearerAuthenticatorRefusesTokenWithLeadingSpace(t *testing.T) {
 	}
 }
 
+func TestBearerAuthenticatorRefusesTokenWithTrailingWhitespaceOrControlByte(t *testing.T) {
+	for _, token := range []string{"s3cret ", "s3cret\n", "s3c\nret", "s3cret\t"} {
+		a, err := NewBearerAuthenticator(token, securityctx.System("jobs"))
+		if !errors.Is(err, ErrInvalid) || a != nil {
+			t.Errorf("NewBearerAuthenticator(%q) = %v, %v; want nil, ErrInvalid", token, a, err)
+			continue
+		}
+		if strings.Contains(err.Error(), token) {
+			t.Errorf("NewBearerAuthenticator(%q) error %q contains the token", token, err)
+		}
+	}
+}
+
 func TestNewBearerAuthenticatorRejectsInvalidPrincipal(t *testing.T) {
 	a, err := NewBearerAuthenticator("s3cret", securityctx.Principal{})
 	if a != nil || !errors.Is(err, ErrInvalid) {
