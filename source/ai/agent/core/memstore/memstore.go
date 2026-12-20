@@ -181,14 +181,16 @@ func (s *Store) Commit(_ context.Context, fence agent.Fence, round agent.Round) 
 	if round.Final == nil {
 		return nil
 	}
-	for _, o := range round.Final.Outgoing {
-		sess.append(agent.KindRound, o.Payload)
+	// The log's KindRound entries share the payloads of t.outgoing: both are Store-owned, never
+	// modified, and cloned again on the way out.
+	t.outgoing = cloneOutgoing(round.Final.Outgoing)
+	for _, o := range t.outgoing {
+		sess.own(agent.KindRound, o.Payload)
 	}
 	sess.append(agent.KindTurn, round.Final.Record)
 	t.state = awaiting
 	t.token = 0
 	t.deliveryExpires = now.Add(t.deliveryLease)
-	t.outgoing = cloneOutgoing(round.Final.Outgoing)
 	return nil
 }
 
@@ -231,13 +233,15 @@ func (s *Store) Abort(_ context.Context, fence agent.Fence) error {
 // Load implements agent.Store.
 func (s *Store) Load(_ context.Context, name string, after int64) ([]agent.Entry, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	sess := s.sessions[name]
 	if sess == nil {
+		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: session %q", agent.ErrUnknown, name)
 	}
 	from := int(min(max(after, 0), int64(len(sess.entries))))
 	out := slices.Clone(sess.entries[from:])
+	s.mu.Unlock()
+	// No payload in the log is modified once appended, so it is copied outside the lock.
 	for i := range out {
 		out[i].Payload = slices.Clone(out[i].Payload)
 	}
@@ -246,10 +250,16 @@ func (s *Store) Load(_ context.Context, name string, after int64) ([]agent.Entry
 
 // append adds an entry of kind with a copy of payload at the next sequence.
 func (sess *session) append(kind agent.Kind, payload []byte) {
+	sess.own(kind, slices.Clone(payload))
+}
+
+// own adds an entry of kind at the next sequence holding payload itself, which the Store owns and
+// no one modifies.
+func (sess *session) own(kind agent.Kind, payload []byte) {
 	sess.entries = append(sess.entries, agent.Entry{
 		Sequence: int64(len(sess.entries)) + 1,
 		Kind:     kind,
-		Payload:  slices.Clone(payload),
+		Payload:  payload,
 	})
 }
 
