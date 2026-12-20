@@ -116,6 +116,14 @@ func (w *Writer) Write(p []byte) (int, error) {
 			out = append(out, '\n')
 		}
 		w.buf = w.buf[:copy(w.buf, w.buf[i+1:])]
+		if cap(w.buf) > 2*maxBuffered {
+			// A large batch leaves a backing array far past what a held line needs.
+			if len(w.buf) == 0 {
+				w.buf = nil
+			} else {
+				w.buf = bytes.Clone(w.buf)
+			}
+		}
 	}
 	if len(w.buf) > maxBuffered {
 		out = w.appendPiece(out, w.windowStart())

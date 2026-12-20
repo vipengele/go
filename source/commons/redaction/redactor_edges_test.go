@@ -348,3 +348,37 @@ func TestCloseSpansMergesASpanWidenedLeftIntoThePreviousOne(t *testing.T) {
 		t.Errorf("closeSpans = %v, want %v", got, want)
 	}
 }
+
+func TestPatternMatchInsideUnicodeEscapeIsLeftAlone(t *testing.T) {
+	r := New(NewRedaction().Pattern("digit", regexp.MustCompile(`\d`), nil))
+	in := `{"m":"a\u0031b"}`
+	if got := r.line(in); got != in {
+		t.Errorf("line(%q) = %q, want it unchanged", in, got)
+	}
+}
+
+func fragmentChain(n int) string {
+	return "x " + strings.Repeat("tok_a[REDACTED]", n) + " y"
+}
+
+func TestPrefixChainOfAdjacentFragmentsRedactsEveryFragment(t *testing.T) {
+	r := New(NewRedaction().Prefixes("tok_"))
+	for _, n := range []int{1, 2, 50, 2000} {
+		want := "x tok_" + strings.Repeat("[REDACTED]", 2*n) + " y"
+		if got := r.line(fragmentChain(n)); got != want {
+			t.Errorf("line(chain of %d) = %.80q, want %.80q", n, got, want)
+		}
+	}
+}
+
+func BenchmarkPrefixChainOfAdjacentFragments(b *testing.B) {
+	r := New(NewRedaction().Prefixes("tok_"))
+	for _, n := range []int{1000, 4000} {
+		in := fragmentChain(n)
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			for range b.N {
+				r.line(in)
+			}
+		})
+	}
+}

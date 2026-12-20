@@ -318,17 +318,26 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) []valu
 			// The spans are the earlier Rules' and the markers', unchanged while this Rule's matches are
 			// read, and a match starts after the one before it: cursor only moves forward.
 			cursor := 0
+			// chainEnd is the end the last walk reached. The walk from a marker start is the same from
+			// any position inside the chain it crossed, so a match ending inside the chain takes
+			// chainEnd without walking, and a run of adjacent fragments is not walked once per match.
+			chainEnd := 0
 			for _, m := range c.prefix.FindAllStringSubmatchIndex(s, -1) {
 				start, end := m[3], m[1]
-				for {
-					loc := markerAtStart.FindStringIndex(s[end:])
-					if loc == nil {
-						break
+				if end <= chainEnd {
+					end = chainEnd
+				} else {
+					for {
+						loc := markerAtStart.FindStringIndex(s[end:])
+						if loc == nil {
+							break
+						}
+						end += loc[1]
+						for end < len(s) && isTokenChar(s[end]) {
+							end++
+						}
 					}
-					end += loc[1]
-					for end < len(s) && isTokenChar(s[end]) {
-						end++
-					}
+					chainEnd = end
 				}
 				for cursor < len(spans) && spans[cursor].end <= start {
 					cursor++
@@ -513,6 +522,10 @@ func matchValues(values []valueRule, s string, shape lineShape, at jsonString) [
 			start, end := m[0], m[1]
 			if shape == shapeJSON {
 				if esc, ok := escapeEnd(s, start, at); ok {
+					if esc >= end {
+						// The match lies inside the escape, which is not text to redact.
+						continue
+					}
 					again := v.re.FindStringIndex(s[esc:end])
 					if again == nil || again[0] != 0 {
 						continue

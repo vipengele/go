@@ -1059,3 +1059,15 @@ func TestRedactingWriterPieceCutInsideUnicodeEscape(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactingWriterReleasesOversizedBufferAfterLargeBatch(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, testRedactor())
+	writeAll(t, w, strings.Repeat("short line\n", 1<<20/11)+"tail")
+	if c := cap(w.buf); c > 2*maxBuffered {
+		t.Errorf("cap(buf) = %d after the batch, want at most %d", c, 2*maxBuffered)
+	}
+	if got := string(w.buf); got != "tail" {
+		t.Errorf("held %q, want %q", got, "tail")
+	}
+}
