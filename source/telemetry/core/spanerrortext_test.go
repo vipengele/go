@@ -138,6 +138,7 @@ func TestErrTypeNamesTheFirstNonGenericErrorOfTheChain(t *testing.T) {
 		{"a wrapped custom error", fmt.Errorf("wrap: %w", customError{}), "telemetry.customError"},
 		{"a joined error through its first error", errors.Join(customError{}, errors.New("x")), "telemetry.customError"},
 		{"a multiply wrapped error through its first error", fmt.Errorf("%w %w", errors.New("x"), customError{}), "*fmt.wrapErrors"},
+		{"a multiply wrapped error with no wrapped errors", fmt.Errorf("%w %w", nil, nil), "*fmt.wrapErrors"},
 		{"a deadline", fmt.Errorf("wrap: %w", context.DeadlineExceeded), "context.DeadlineExceeded"},
 		{"a cancellation", fmt.Errorf("wrap: %w", context.Canceled), "context.Canceled"},
 	}
