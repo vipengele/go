@@ -5,10 +5,12 @@ import (
 	"log/slog"
 
 	"go.vipengele.org/commons/execctx"
+	"go.vipengele.org/commons/securityctx"
 )
 
 // execctxHandler is the outermost handler of a [Logger]. It adds to each record the attributes
-// [execctx.Attrs] returns for the context the record is written with, before the redacting handler
+// [execctx.Attrs] and [securityctx.Attrs] return for the context the record is written with, in that
+// order, before the redacting handler
 // beneath it sees the record, so they are redacted by the same rules as the record's own
 // attributes and reach the Logger's handler and every downstream handler. A record written under a
 // group carries them inside that group, as it carries its own attributes.
@@ -32,11 +34,13 @@ func (h *execctxHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.next.Enabled(ctx, level)
 }
 
-// Handle hands next rec with the execution context attributes of ctx added, and rec as it is when
-// ctx is nil or holds no node. It enriches every record it is handed, whatever the record carries:
-// a record passing through another Logger, as a downstream handler, as the [slog] default under
-// [Default] or as the handler [Wrap] writes through, is enriched once, because that Logger's
-// handler is entered beneath its execctxHandler. A handler of the caller's own that hands a record
+// Handle hands next rec with the execution context attributes of ctx added when ctx holds a node,
+// then the security context attributes when ctx holds a security context, and rec as it is when
+// ctx is nil or holds neither. Each is added on its own condition, so a security context reaches
+// the record whatever execution context ctx holds. It enriches every record it is handed, whatever
+// the record carries: a record passing through another Logger, as a downstream handler, as the
+// [slog] default under [Default] or as the handler [Wrap] writes through, is enriched once, because
+// that Logger's handler is entered beneath its execctxHandler. A handler of the caller's own that hands a record
 // it received to [Logger.Handler] has the attributes added again, unredacted by the rules of the
 // Logger that enriched it first, so such a handler must not forward an enriched record there.
 //
@@ -44,13 +48,22 @@ func (h *execctxHandler) Enabled(ctx context.Context, level slog.Level) bool {
 // rec, bound with With or inside an inline group, is redacted by the rules for its own key and
 // written beside the execution context's attributes as [slog] writes any repeated key. The
 // execution context's attributes are added after every attribute of rec and every bound attribute
-// at their level, so a reader that keeps the last of repeated keys reads them.
+// at their level, so a reader that keeps the last of repeated keys reads them. The same holds for a
+// caller attribute keyed "security_context" and the security context's group.
 func (h *execctxHandler) Handle(ctx context.Context, rec slog.Record) error {
-	if ctx == nil || execctx.ID(ctx) == "" {
+	if ctx == nil {
+		return h.next.Handle(ctx, rec)
+	}
+	var attrs []slog.Attr
+	if execctx.ID(ctx) != "" {
+		attrs = execctx.Attrs(ctx)
+	}
+	attrs = append(attrs, securityctx.Attrs(ctx)...)
+	if len(attrs) == 0 {
 		return h.next.Handle(ctx, rec)
 	}
 	rec = rec.Clone()
-	rec.AddAttrs(execctx.Attrs(ctx)...)
+	rec.AddAttrs(attrs...)
 	return h.next.Handle(ctx, rec)
 }
 
