@@ -1085,3 +1085,57 @@ func TestRequireAuthWithoutAnExecutionContextAnswersAServerError(t *testing.T) {
 		t.Error("handler ran though the request holds no execution context")
 	}
 }
+
+func TestStartedServerRequestsDoNotInheritTheStartContextsPrincipal(t *testing.T) {
+	root, end := execctx.Isolated(context.Background())
+	defer end()
+	ctx, err := securityctx.Establish(root, securityctx.System("billing"))
+	if err != nil {
+		t.Fatalf("Establish: %v", err)
+	}
+	next := &securityRecorder{}
+	srv, err := httpserver.New(next).BearerTokenFunc(func() string { return secret }, securityctx.User("svc")).
+		UnauthenticatedPaths("/public/").Build(context.Background())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	srv.Addr = "127.0.0.1:0"
+	r, err := httpserver.Start(ctx, srv)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = r.Stop(context.Background()) }()
+
+	get := func(path, token string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+r.Addr().String()+path, nil)
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", path, resp.StatusCode)
+		}
+	}
+
+	get("/public/x", "")
+	if !next.called || next.ok {
+		t.Errorf("open path: called %t, security context %q as %q, want none", next.called, next.sc.ID(), next.sc.Principal().ID())
+	}
+
+	*next = securityRecorder{}
+	get("/jobs", secret)
+	if !next.ok || next.sc.Principal() != securityctx.User("svc") {
+		t.Fatalf("authenticated path: security context as %q (held %t), want svc", next.sc.Principal().ID(), next.ok)
+	}
+	if p, ok := next.sc.Parent(); ok {
+		t.Errorf("authenticated request's security context has parent %q as %q, want none", p.ID(), p.Principal().ID())
+	}
+}

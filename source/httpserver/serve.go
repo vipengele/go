@@ -10,6 +10,8 @@ import (
 	"runtime/debug"
 	"sync"
 	"time"
+
+	"go.vipengele.org/commons/securityctx"
 )
 
 // StartOption configures Start and StartListener. The package defines none; a nil option is
@@ -109,8 +111,11 @@ func Start(ctx context.Context, srv *http.Server, _ ...StartOption) (*Running, e
 // returns at once.
 //
 // It sets srv.BaseContext, replacing any function already there, to return a context that carries
-// the values of ctx but not its cancellation or deadline. Every request context derives from it, so
-// handlers keep running when ctx ends. That context is cancelled only once the drain of Stop ends.
+// the values of ctx but not its cancellation, its deadline or its security context. Every request
+// context derives from it, so handlers keep running when ctx ends, and a request runs as no
+// principal until its authenticator establishes one: a principal established in ctx, such as a
+// daemon's system principal, reaches no request. That context is cancelled only once the drain of
+// Stop ends.
 // It also sets srv.ConnState to a function that calls the one already there, if any, and tracks
 // the connections the server accepted until they close or are hijacked, so that a Stop whose
 // context ends first can close them.
@@ -166,9 +171,10 @@ func listenAddress(addr string) string {
 	return addr
 }
 
-// serve sets srv's base context from ctx and launches Serve on l.
+// serve sets srv's base context from ctx, without its cancellation or security context, and
+// launches Serve on l.
 func serve(ctx context.Context, srv *http.Server, l net.Listener) *Running {
-	base, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	base, cancel := context.WithCancel(securityctx.Detach(context.WithoutCancel(ctx)))
 	srv.BaseContext = func(net.Listener) context.Context { return base }
 	l = &onceCloseListener{Listener: l}
 	r := &Running{

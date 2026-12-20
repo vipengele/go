@@ -117,6 +117,17 @@ func From(ctx context.Context) (SecurityContext, bool) {
 	return from(ctx)
 }
 
+// Detach returns a context derived from ctx that keeps its values, cancellation and deadline but
+// holds no security context: From reports none, and a security context established over it has no
+// parent. ctx itself keeps its security context.
+//
+// Detach belongs where work starts under the identity of no caller, such as a server's requests
+// served under a context a daemon established its own principal in.
+func Detach(ctx context.Context) context.Context {
+	// A nil value under ctxKey shadows every security context above it, and from reads it as none.
+	return context.WithValue(ctx, ctxKey{}, nil)
+}
+
 // Attrs returns the attributes a log record written under ctx carries, and nil when ctx holds no
 // security context: one group "security_context" holding "id", the security context's ID;
 // "principal_kind", "user" or "system"; and "principal_id", the user ID or service name.

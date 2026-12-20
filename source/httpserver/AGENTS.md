@@ -35,7 +35,7 @@ behind `AllowOrigins` and ahead of `RequireAuth`; `Build` fails without origins 
 and `Close` when it ends first (`ErrDrainTimeout`); `Builder.Serve` is `Build` then `Serve`.
 `Start`/`StartListener` return a `Running` (`Done`, `Err`, `Stop`) once bound. They bind, pick
 `ServeTLS` by `TLSConfig` (`ErrNoCertificate` without one), detach `BaseContext` from the start
-context until the drain ends, recover a panic in `Serve` into a `*PanicError` and handle no signal.
+context's cancellation and security context until the drain ends, recover a panic in `Serve` into a `*PanicError` and handle no signal.
 
 A rejected value is recorded and `Build` returns the first error. Read `doc.go` first. It requires `go.vipengele.org/commons` for the
 error envelope, the clock and the redacting logger, and nothing beyond the standard library. `Logger` takes a

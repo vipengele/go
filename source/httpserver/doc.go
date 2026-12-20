@@ -201,8 +201,11 @@
 // start failure. A server with a TLSConfig is served with ServeTLS and one without with Serve, and
 // a TLSConfig with no Certificates, GetCertificate or GetConfigForClient is ErrNoCertificate before
 // anything is bound or served. srv.BaseContext is replaced by one that carries the start
-// context's values but not its cancellation, so handlers outlive it, and is cancelled once the
-// drain ends; srv.ConnState is wrapped to track the server's connections. srv belongs to the
+// context's values but not its cancellation, so handlers outlive it, nor its security context, so
+// a principal established in it, such as a daemon's system principal, reaches no request; it is
+// cancelled once the drain ends. A server the caller serves with its own srv.Serve, not through
+// Start or StartListener, uses the caller's BaseContext, which is the caller's to keep free of a
+// security context. srv.ConnState is wrapped to track the server's connections. srv belongs to the
 // Running until Done closes. http.ErrServerClosed, or net.ErrClosed from the listener Stop closes,
 // is a clean exit once Stop has begun; a server closed by anything else reports it, but only when
 // Serve returned before Stop began, since a Shutdown or Close that races a Stop reads as a clean
