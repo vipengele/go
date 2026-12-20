@@ -31,15 +31,15 @@ public package `go.vipengele.org/cli/core/logging`.
   redacting `io.Writer` beneath it, built from one shared redactor. No option or constructor skips
   either: the writer is the backstop for text that reaches the destination without passing the
   handler.
-- **Rules are opt-in rule sets.** A `commons/logging.Redaction` is an immutable value built from
-  `logging.NewRedaction()`, whose zero value redacts nothing, by the rule sets `HTTP` (the keys
+- **Rules are opt-in rule sets.** A `commons/redaction.Redaction` is an immutable value built from
+  `redaction.NewRedaction()`, whose zero value redacts nothing, by the rule sets `HTTP` (the keys
   Authorization, Proxy-Authorization, Cookie and Set-Cookie, and the values `Bearer <token>` and
   `Basic <token>`, the scheme in any letter case), `Identity`, `Health` and `Payment`, and the rules
   a tool names with `Keys`, `Prefixes` and `Pattern`. `Redaction.With` merges two. There is no rule
   that every Redaction carries; `logging.New`, `logging.Wrap` and `logging.Default()` redact only
   what they are given.
 - **The App's default.** The logger of `WithLogging()` starts from
-  `logging.NewRedaction().HTTP().Identity()`: HTTP credentials and personal identity data, the
+  `redaction.NewRedaction().HTTP().Identity()`: HTTP credentials and personal identity data, the
   secrets a command-line tool most often meets. `WithLogging()` alone is valid.
 - **Additions.** A tool adds with `cli.WithRedaction(r)`, which merges `r` into the default and
   cannot remove from it. The option may be given more than once, and the rules of every call apply.

@@ -104,6 +104,10 @@ components:
     dir: source/ai/conversational
     runner: go-test
     args: ["-race", "./..."]
+  - name: ai-anthropic
+    dir: source/ai/anthropic
+    runner: go-test
+    args: ["-race", "./..."]
   - name: examples-greet
     dir: source/examples/greet
     runner: go-test

@@ -8,6 +8,7 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	commonslog "go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/redaction"
 )
 
 // Options configures [Setup].
@@ -19,9 +20,9 @@ type Options struct {
 	// Writer receives the records. A nil Writer means [os.Stderr].
 	Writer io.Writer
 	// Redaction names what the logger redacts, used as given. The zero value redacts nothing;
-	// the cli package passes commonslog.NewRedaction().HTTP().Identity() and the rules of its
+	// the cli package passes redaction.NewRedaction().HTTP().Identity() and the rules of its
 	// WithRedaction options.
-	Redaction commonslog.Redaction
+	Redaction redaction.Redaction
 }
 
 // Result is what [Setup] builds.

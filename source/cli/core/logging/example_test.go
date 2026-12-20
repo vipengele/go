@@ -9,7 +9,7 @@ import (
 
 	"go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
-	commonslog "go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/redaction"
 )
 
 func ExampleSetup() {
@@ -20,7 +20,7 @@ func ExampleSetup() {
 	res, err := logging.Setup(logging.Options{
 		Format:    spec.FormatJSON,
 		Writer:    &out,
-		Redaction: commonslog.NewRedaction().HTTP().Prefixes("ghp_"),
+		Redaction: redaction.NewRedaction().HTTP().Prefixes("ghp_"),
 	})
 	if err != nil {
 		fmt.Println(err)

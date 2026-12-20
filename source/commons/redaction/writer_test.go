@@ -1,4 +1,4 @@
-package logging
+package redaction
 
 import (
 	"bytes"
@@ -13,8 +13,8 @@ import (
 )
 
 // testRedactor redacts the HTTP credentials, the prefix "ghp_" and the key "X-Api-Key".
-func testRedactor() *redactor {
-	return newRedactor(NewRedaction().HTTP().Prefixes("ghp_").Keys("X-Api-Key"))
+func testRedactor() *Redactor {
+	return New(NewRedaction().HTTP().Prefixes("ghp_").Keys("X-Api-Key"))
 }
 
 // writeAll writes each chunk to w and fails the test on an error.
@@ -57,7 +57,7 @@ func TestRedactingWriterSplitAtEveryOffset(t *testing.T) {
 			for i := range len(tt.in) + 1 {
 				for j := i; j <= len(tt.in); j++ {
 					var out bytes.Buffer
-					w := newRedactingWriter(&out, r)
+					w := NewWriter(&out, r)
 					writeAll(t, w, tt.in[:i], tt.in[i:j], tt.in[j:])
 					if got := out.String(); got != want.String() {
 						t.Fatalf("split at %d,%d: got %q, want %q", i, j, got, want.String())
@@ -69,7 +69,7 @@ func TestRedactingWriterSplitAtEveryOffset(t *testing.T) {
 }
 
 func TestRedactingWriterIdentitySplitAtEveryOffset(t *testing.T) {
-	r := newRedactor(NewRedaction().HTTP().Identity())
+	r := New(NewRedaction().HTTP().Identity())
 	in := "git@github.com: Permission denied (publickey).\nserver listen address: 0.0.0.0:8080\n" +
 		"Address: 1 Main St\ncontact bob@example.org today\n" + `{"address":"1 Main St","msg":"IP address: 10.0.0.1"}` + "\n"
 	want := "git@github.com: Permission denied (publickey).\nserver listen address: 0.0.0.0:8080\n" +
@@ -78,7 +78,7 @@ func TestRedactingWriterIdentitySplitAtEveryOffset(t *testing.T) {
 	for i := range len(in) + 1 {
 		for j := i; j <= len(in); j++ {
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, r)
+			w := NewWriter(&out, r)
 			writeAll(t, w, in[:i], in[i:j], in[j:])
 			if got := out.String(); got != want {
 				t.Fatalf("split at %d,%d: got %q, want %q", i, j, got, want)
@@ -103,7 +103,7 @@ func TestRedactingWriterSplitAtPrefixBoundary(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, testRedactor())
+			w := NewWriter(&out, testRedactor())
 			writeAll(t, w, tt.chunks...)
 			if got := out.String(); got != tt.want {
 				t.Errorf("got %q, want %q", got, tt.want)
@@ -114,7 +114,7 @@ func TestRedactingWriterSplitAtPrefixBoundary(t *testing.T) {
 
 func TestRedactingWriterHoldsPartialLine(t *testing.T) {
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, testRedactor())
+	w := NewWriter(&out, testRedactor())
 	writeAll(t, w, "first\nsecond ghp_abc")
 	if got := out.String(); got != "first\n" {
 		t.Fatalf("before Flush: got %q, want %q", got, "first\n")
@@ -134,7 +134,7 @@ func TestRedactingWriterHoldsPartialLine(t *testing.T) {
 
 func TestRedactingWriterFlushInsideMixedCaseSchemeToken(t *testing.T) {
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, testRedactor())
+	w := NewWriter(&out, testRedactor())
 	writeAll(t, w, "x bEaReR tok")
 	if err := w.Flush(); err != nil {
 		t.Fatalf("Flush: %v", err)
@@ -154,7 +154,7 @@ func TestRedactingWriterFlushInsideLongerName(t *testing.T) {
 		{"X", "-Cookie: v\n", "X-Cookie: v\n"},
 	} {
 		var out bytes.Buffer
-		w := newRedactingWriter(&out, testRedactor())
+		w := NewWriter(&out, testRedactor())
 		writeAll(t, w, tt.head)
 		if err := w.Flush(); err != nil {
 			t.Fatalf("Flush: %v", err)
@@ -168,7 +168,7 @@ func TestRedactingWriterFlushInsideLongerName(t *testing.T) {
 
 func TestRedactingWriterCloseEmitsRemainder(t *testing.T) {
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, testRedactor())
+	w := NewWriter(&out, testRedactor())
 	writeAll(t, w, "line\nAuthorization: secret")
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -188,7 +188,7 @@ func (c *closeRecorder) Close() error { c.closed = true; return nil }
 
 func TestRedactingWriterCloseLeavesDestinationOpen(t *testing.T) {
 	dst := &closeRecorder{}
-	w := newRedactingWriter(dst, testRedactor())
+	w := NewWriter(dst, testRedactor())
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -199,7 +199,7 @@ func TestRedactingWriterCloseLeavesDestinationOpen(t *testing.T) {
 
 func TestRedactingWriterFlushEmptyWritesNothing(t *testing.T) {
 	dst := &countingWriter{}
-	w := newRedactingWriter(dst, testRedactor())
+	w := NewWriter(dst, testRedactor())
 	if err := w.Flush(); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
@@ -215,7 +215,7 @@ func (c *countingWriter) Write(p []byte) (int, error) { c.calls++; return len(p)
 
 func TestRedactingWriterCapAndWindow(t *testing.T) {
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, testRedactor())
+	w := NewWriter(&out, testRedactor())
 	writeAll(t, w, filler(maxBuffered))
 	if out.Len() != 0 {
 		t.Fatalf("at the cap: %d bytes written, want 0", out.Len())
@@ -235,7 +235,7 @@ func TestRedactingWriterCapAndWindow(t *testing.T) {
 func TestRedactingWriterOverflowKeepsTokenInWindow(t *testing.T) {
 	// The token starts inside the retained window, so it is redacted whole once the line ends.
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, testRedactor())
+	w := NewWriter(&out, testRedactor())
 	head := filler(maxBuffered + 1 - overflowWindow + 10)
 	writeAll(t, w, head+"ghp_SECRET", "MORE", filler(overflowWindow-20)+" end\n")
 	want := head + "ghp_[REDACTED]" + filler(overflowWindow-20) + " end\n"
@@ -274,7 +274,7 @@ func TestRedactingWriterOverflowTokenStraddlingCut(t *testing.T) {
 			}
 			body := strings.Repeat("S", overflowWindow+20)
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, r)
+			w := NewWriter(&out, r)
 			writeAll(t, w, head+body)
 			if out.Len() == 0 {
 				t.Fatal("overflow flushed nothing")
@@ -306,7 +306,7 @@ func TestRedactingWriterOverflowJSONTrailingEscape(t *testing.T) {
 			// buffer's memory just past the held bytes, where a piece that ran one byte past
 			// them would pick it up.
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, r)
+			w := NewWriter(&out, r)
 			writeAll(t, w, earlier+line)
 			writeAll(t, w, `"LEAK","n":1}`+"\n")
 			got := strings.TrimPrefix(out.String(), earlier)
@@ -332,7 +332,7 @@ func TestRedactingWriterOverflowKeepsRunesWhole(t *testing.T) {
 				// bytes earlier, at the rune's first byte.
 				in := filler(cut-back) + r + filler(maxBuffered+1-(cut-back)-len(r))
 				var out bytes.Buffer
-				w := newRedactingWriter(&out, testRedactor())
+				w := NewWriter(&out, testRedactor())
 				writeAll(t, w, in)
 				if got, want := out.Len(), cut-back; got != want {
 					t.Fatalf("overflow flushed %d bytes, want %d", got, want)
@@ -355,7 +355,7 @@ func TestRedactingWriterOverflowBacksUpAtMostARune(t *testing.T) {
 	run := strings.Repeat("\x80", 6)
 	in := filler(cut-5) + run + filler(maxBuffered+1-(cut-5)-len(run))
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, testRedactor())
+	w := NewWriter(&out, testRedactor())
 	writeAll(t, w, in)
 	if got, want := out.Len(), cut-(utf8.UTFMax-1); got != want {
 		t.Fatalf("overflow flushed %d bytes, want %d", got, want)
@@ -388,7 +388,7 @@ func TestRedactingWriterOverflowSecretAtTheCut(t *testing.T) {
 			}
 			in := tt.head + tt.secret + filler(maxBuffered+1-cut-len(tt.secret))
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, r)
+			w := NewWriter(&out, r)
 			writeAll(t, w, in)
 			if got := out.Len(); got != cut {
 				t.Fatalf("overflow flushed %d bytes, want %d", got, cut)
@@ -407,7 +407,7 @@ func TestRedactingWriterOverflowSecretAtTheCut(t *testing.T) {
 // every range of them.
 func TestRedactingWriterContinuationDropsEveryTokenChar(t *testing.T) {
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, testRedactor())
+	w := NewWriter(&out, testRedactor())
 	writeAll(t, w, "x ghp_q")
 	if err := w.Flush(); err != nil {
 		t.Fatalf("Flush: %v", err)
@@ -429,7 +429,7 @@ func TestRedactingWriterJSONLinesStayValid(t *testing.T) {
 	for _, size := range []int{1, 2, 3, 7, 64} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, testRedactor())
+			w := NewWriter(&out, testRedactor())
 			for i := 0; i < len(in); i += size {
 				writeAll(t, w, in[i:min(i+size, len(in))])
 			}
@@ -453,7 +453,7 @@ func TestRedactingWriterJSONLinesStayValid(t *testing.T) {
 
 func TestRedactingWriterConcurrentWriters(t *testing.T) {
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, testRedactor())
+	w := NewWriter(&out, testRedactor())
 	const writers, perWriter = 8, 200
 	var wg sync.WaitGroup
 	for g := range writers {
@@ -493,33 +493,33 @@ func (f *failingWriter) Write(p []byte) (int, error) { return min(f.n, len(p)), 
 func TestRedactingWriterDestinationError(t *testing.T) {
 	errBoom := errors.New("boom")
 	t.Run("write", func(t *testing.T) {
-		w := newRedactingWriter(&failingWriter{err: errBoom}, testRedactor())
+		w := NewWriter(&failingWriter{err: errBoom}, testRedactor())
 		if _, err := w.Write([]byte("line\n")); !errors.Is(err, errBoom) {
 			t.Errorf("Write error = %v, want %v", err, errBoom)
 		}
 	})
 	t.Run("partial line is not written", func(t *testing.T) {
-		w := newRedactingWriter(&failingWriter{err: errBoom}, testRedactor())
+		w := NewWriter(&failingWriter{err: errBoom}, testRedactor())
 		if n, err := w.Write([]byte("held")); err != nil || n != 4 {
 			t.Errorf("Write = %d, %v; want 4, nil", n, err)
 		}
 	})
 	t.Run("flush", func(t *testing.T) {
-		w := newRedactingWriter(&failingWriter{err: errBoom}, testRedactor())
+		w := NewWriter(&failingWriter{err: errBoom}, testRedactor())
 		writeAll(t, w, "held")
 		if err := w.Flush(); !errors.Is(err, errBoom) {
 			t.Errorf("Flush error = %v, want %v", err, errBoom)
 		}
 	})
 	t.Run("close", func(t *testing.T) {
-		w := newRedactingWriter(&failingWriter{err: errBoom}, testRedactor())
+		w := NewWriter(&failingWriter{err: errBoom}, testRedactor())
 		writeAll(t, w, "held")
 		if err := w.Close(); !errors.Is(err, errBoom) {
 			t.Errorf("Close error = %v, want %v", err, errBoom)
 		}
 	})
 	t.Run("short write", func(t *testing.T) {
-		w := newRedactingWriter(&failingWriter{n: 2}, testRedactor())
+		w := NewWriter(&failingWriter{n: 2}, testRedactor())
 		if _, err := w.Write([]byte("line\n")); !errors.Is(err, io.ErrShortWrite) {
 			t.Errorf("Write error = %v, want %v", err, io.ErrShortWrite)
 		}
@@ -540,7 +540,7 @@ func TestRedactingWriterPiecedLineKeepsItsShape(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, testRedactor())
+			w := NewWriter(&out, testRedactor())
 			writeAll(t, w, tt.head)
 			if err := w.Flush(); err != nil {
 				t.Fatalf("Flush: %v", err)
@@ -568,7 +568,7 @@ func TestRedactingWriterFlushBraceLineThatIsNotJSON(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, testRedactor())
+			w := NewWriter(&out, testRedactor())
 			writeAll(t, w, tt.in)
 			if err := w.Flush(); err != nil {
 				t.Fatalf("Flush: %v", err)
@@ -593,7 +593,7 @@ func TestRedactingWriterFlushWholeJSONLineStaysValid(t *testing.T) {
 	} {
 		t.Run(in, func(t *testing.T) {
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, testRedactor())
+			w := NewWriter(&out, testRedactor())
 			writeAll(t, w, in)
 			if err := w.Flush(); err != nil {
 				t.Fatalf("Flush: %v", err)
@@ -615,7 +615,7 @@ func TestRedactingWriterOverflowBraceLineThatIsNotJSON(t *testing.T) {
 	// The line starts with "{" but is not JSON, and its header value straddles the overflow cut.
 	head := "{Header:map[" + filler(maxBuffered-overflowWindow) + " Authorization:[Token \"s3cr3t"
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, testRedactor())
+	w := NewWriter(&out, testRedactor())
 	writeAll(t, w, head+strings.Repeat("S", overflowWindow))
 	if out.Len() == 0 {
 		t.Fatal("overflow flushed nothing")
@@ -710,7 +710,7 @@ func TestRedactingWriterJSONHeaderValueSplitAtEveryOffset(t *testing.T) {
 	for i := range len(in) + 1 {
 		for j := i; j <= len(in); j++ {
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, r)
+			w := NewWriter(&out, r)
 			writeAll(t, w, in[:i], in[i:j], in[j:])
 			if got := out.String(); got != want.String() {
 				t.Fatalf("split at %d,%d: got %q, want %q", i, j, got, want.String())
@@ -739,7 +739,7 @@ func TestRedactingWriterOverflowJSONHeaderValueStraddlingCut(t *testing.T) {
 				body = strings.Repeat("9", overflowWindow+20)
 			}
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, r)
+			w := NewWriter(&out, r)
 			writeAll(t, w, head+body)
 			if out.Len() == 0 {
 				t.Fatal("overflow flushed nothing")
@@ -777,7 +777,7 @@ func TestRedactingWriterJSONHeaderValueCutAfterBackslash(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, r)
+			w := NewWriter(&out, r)
 			writeAll(t, w, tt.head)
 			if tt.flush {
 				if err := w.Flush(); err != nil {
@@ -809,7 +809,7 @@ func TestRedactingWriterJSONHeaderValueCutAfterBackslash(t *testing.T) {
 
 func TestRedactingWriterFlushInsideJSONHeaderValue(t *testing.T) {
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, testRedactor())
+	w := NewWriter(&out, testRedactor())
 	writeAll(t, w, `{"Cookie":["sid=a`)
 	if err := w.Flush(); err != nil {
 		t.Fatalf("Flush: %v", err)
@@ -832,7 +832,7 @@ func TestRedactingWriterNewlineEndsAFlushedJSONValue(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, testRedactor())
+			w := NewWriter(&out, testRedactor())
 			writeAll(t, w, tt.head)
 			if err := w.Flush(); err != nil {
 				t.Fatalf("Flush: %v", err)
@@ -850,7 +850,7 @@ func TestRedactingWriterNewlineEndsAFlushedJSONValue(t *testing.T) {
 func writeChunks(t *testing.T, red Redaction, chunks ...string) string {
 	t.Helper()
 	var out bytes.Buffer
-	writeAll(t, newRedactingWriter(&out, newRedactor(red)), chunks...)
+	writeAll(t, NewWriter(&out, New(red)), chunks...)
 	return out.String()
 }
 
@@ -924,7 +924,7 @@ func TestRedactingWriterPieceCutInsideUnicodeEscape(t *testing.T) {
 	// A cut anywhere inside a "\u0041" escape, by overflow or by Flush, leaves the escape whole: the
 	// hex digits at the start of the next piece belong to it, not to the address that follows.
 	red := NewRedaction().Identity()
-	r := newRedactor(red)
+	r := New(red)
 	const escape = `\u0041`
 	for cut := 1; cut < len(escape); cut++ {
 		prefix := `{"msg":"` + strings.Repeat("a", maxBuffered-overflowWindow)
@@ -936,7 +936,7 @@ func TestRedactingWriterPieceCutInsideUnicodeEscape(t *testing.T) {
 		})
 		t.Run(fmt.Sprint("flush/", cut), func(t *testing.T) {
 			var out bytes.Buffer
-			w := newRedactingWriter(&out, r)
+			w := NewWriter(&out, r)
 			writeAll(t, w, `{"msg":"x`+escape[:cut])
 			if err := w.Flush(); err != nil {
 				t.Fatalf("Flush: %v", err)

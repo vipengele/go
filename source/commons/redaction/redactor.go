@@ -1,0 +1,699 @@
+package redaction
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// redacted is the marker of a rule with no tag.
+const redacted = "[REDACTED]"
+
+// suffixChars is the character class of the run that follows a prefix.
+const suffixChars = `[A-Za-z0-9_+/=.~-]`
+
+// noMatch is a pattern that matches nothing, the alternation of no literals.
+const noMatch = `[^\x00-\x{10FFFF}]`
+
+// lineShape selects how [Redactor.lineAs] reads a line.
+type lineShape int
+
+const (
+	// shapeText reads a line as plain text: the value of "Name: value", and of the quoted key form
+	// `"Name": value` a fragment of JSON carries, runs to the end of the line.
+	shapeText lineShape = iota
+	// shapeJSON reads a line as JSON: the value of "Name: value" inside a string, and the string
+	// value of the key "Name", end at the closing unescaped quote, and a value of the key "Name"
+	// of any other type becomes the marker of the key as a JSON string whole, so the line stays
+	// valid JSON.
+	shapeJSON
+)
+
+// shapeOf returns the shape of the whole line s: [shapeJSON] when s, without its surrounding
+// white space, starts with "{" or "[" and is valid JSON, and [shapeText] otherwise.
+func shapeOf(s []byte) lineShape {
+	s = bytes.TrimSpace(s)
+	if len(s) > 0 && (s[0] == '{' || s[0] == '[') && json.Valid(s) {
+		return shapeJSON
+	}
+	return shapeText
+}
+
+// shapeOfStart returns the shape of a line known only by its start s: [shapeJSON] when s is a
+// whole JSON line by [shapeOf], or when s, without its leading white space, starts with "{" and is
+// the start of a JSON document, every token in it well formed and only the rest of the document
+// missing; [shapeText] otherwise, including when s is all white space. A line that merely starts
+// with "{", such as a Go %+v dump or "{Cookie: ...", is text: read as JSON, a header value in it
+// would end at its first quote and the rest of the secret would be written. An unfinished "[" is
+// text too, as "[" starts many plain log lines, such as "[INFO] ...".
+func shapeOfStart(s []byte) lineShape {
+	if shapeOf(s) == shapeJSON {
+		return shapeJSON
+	}
+	s = bytes.TrimLeft(s, " \t\r")
+	if len(s) == 0 || s[0] != '{' {
+		return shapeText
+	}
+	dec := json.NewDecoder(bytes.NewReader(s))
+	for {
+		if _, err := dec.Token(); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return shapeJSON
+			}
+			return shapeText
+		}
+	}
+}
+
+// Redactor redacts the secrets of a [Redaction] from text. It is immutable after [New] and safe
+// for concurrent use.
+type Redactor struct {
+	// keys holds the tag of every key, by its [normaliseKey] form; the tag of a key of
+	// [Redaction.Keys] alone is empty.
+	keys map[string]string
+	// foldPrefixes holds the prefixes of [Redaction.HTTP] when r holds it, which match in any
+	// letter case and carry [credentialTag]; every other prefix carries no tag.
+	foldPrefixes []string
+	// prefix matches a prefix, in group 1, followed by its token: a prefix of foldPrefixes in any
+	// letter case, so group 1 keeps the scheme as it is written, and any other prefix as given.
+	prefix *regexp.Regexp
+	// textHeader and jsonHeader match a key, its separator and the value the shape delimits after
+	// them: a key that is not a word after what [nameStart] admits, and a word key of a rule set
+	// after what [wordStart] admits. [headerSpan] reads the key and the value from a match.
+	textHeader *regexp.Regexp
+	jsonHeader *regexp.Regexp
+	// jsonKey matches a key written as a JSON object key, the quoted name and the colon and white
+	// space after it, in group 1, and the name alone, in group 2. The opening quote follows the
+	// start of the text or a byte other than a backslash and then an even run of backslashes, so it
+	// is not an escaped quote inside a string. The quote before the name is one of the starts
+	// [nameStart] admits, so the key is the whole name, as for textHeader and jsonHeader.
+	jsonKey *regexp.Regexp
+	// base64String matches a JSON string whose content, in group 1, is a run of the standard
+	// base64 alphabet and its padding, the form a [json.Encoder] gives a byte slice. The opening
+	// quote follows what jsonKey's does, so it opens a string, and the content holds no backslash,
+	// so the closing quote ends that string.
+	base64String *regexp.Regexp
+	// values are the value patterns.
+	values []valueRule
+	// rules is set when r holds any key, prefix or value pattern. A Redactor with no rule changes
+	// nothing, which [Redactor.HasRules] reports.
+	rules bool
+}
+
+// nameStart matches what precedes a key in textHeader and jsonHeader, so a key matches only
+// whole: the start of the text, a byte that cannot be part of a key, neither a word character nor
+// "-", or the JSON escape "\n", "\r" or "\t" of a line break or a tab inside a string, its letter
+// in lower case as JSON writes it. A longer name that ends in a key, such as X-Authorization or
+// my_cookie, is not that key.
+const nameStart = `(?:^|[^\w-]|\\(?-i:[nrt]))`
+
+// wordStart matches what precedes a word key, a key such as address or phone that is also an
+// ordinary word, in textHeader and jsonHeader: the start of the text, a raw line break, a JSON
+// escape as in [nameStart], or a byte that is neither a word character, "-" nor white space, each
+// followed by any white space. "Address: x" at the start of a line, "details\naddress: x" after a
+// line break and ", phone: x" after a delimiter match; "listen address: x" and "IP address: x",
+// where the word follows another word, do not.
+const wordStart = `(?:^|[^\w\s-]|[\r\n]|\\(?-i:[nrt]))\s*`
+
+// headerSpan returns, for a match m of textHeader or jsonHeader, where its key starts and ends and
+// where its value starts. Groups 1 to 3 hold what precedes a key that is not a word, the key and
+// its separator, and the key alone; groups 4 to 6 hold the same for a word key.
+func headerSpan(m []int) (key, keyEnd, value int) {
+	if m[4] >= 0 {
+		return m[6], m[7], m[5]
+	}
+	return m[12], m[13], m[11]
+}
+
+// New returns a Redactor for the rules of red.
+func New(red Redaction) *Redactor {
+	r := &Redactor{keys: map[string]string{}}
+	words := map[string]bool{}
+	for _, name := range red.keys {
+		if k := normaliseKey(name); k != "" {
+			r.keys[k] = ""
+		}
+	}
+	for _, set := range builtins() {
+		if red.sets&set.set == 0 {
+			continue
+		}
+		for _, rule := range set.keys {
+			for _, name := range rule.names {
+				r.keys[normaliseKey(name)] = rule.tag
+			}
+		}
+		for _, name := range set.words {
+			words[normaliseKey(name)] = true
+		}
+		r.values = append(r.values, set.values...)
+	}
+	r.values = append(r.values, red.patterns...)
+	prefixes := red.prefixes
+	if red.sets&setHTTP != 0 {
+		r.foldPrefixes = httpPrefixes()
+		prefixes = slices.Concat(r.foldPrefixes, prefixes)
+	}
+
+	// The alternations try the longest literal first, so a prefix or key that extends another
+	// matches whole: Proxy-Authorization ahead of Authorization.
+	prefixAlt := alternation(nonEmpty(prefixes), r.prefixPattern)
+	names := slices.Sorted(maps.Keys(r.keys))
+	var keyNames, wordNames []string
+	for _, k := range names {
+		if words[k] {
+			wordNames = append(wordNames, k)
+		} else {
+			keyNames = append(keyNames, k)
+		}
+	}
+	nameAlt := alternation(names, keyPattern)
+	keyAlt, wordAlt := alternation(keyNames, keyPattern), alternation(wordNames, keyPattern)
+	r.rules = len(r.keys) > 0 || len(r.values) > 0 || len(nonEmpty(prefixes)) > 0
+	r.prefix = regexp.MustCompile(`(` + prefixAlt + `)` + suffixChars + `+`)
+	header := func(sep, value string) *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(?:(` + nameStart + `)((` + keyAlt + `)` + sep + `)|(` +
+			wordStart + `)((` + wordAlt + `)` + sep + `))` + value)
+	}
+	r.textHeader = header(`"?\s*:\s*`, `[^\r\n]*`)
+	r.jsonHeader = header(`(?:"\s*:\s*"|\s*:\s*)`, `(?:[^"\\]|\\.)*`)
+	r.jsonKey = regexp.MustCompile(`(?i)(?:^|[^\\])(?:\\\\)*("(` + nameAlt + `)"\s*:\s*)`)
+	r.base64String = regexp.MustCompile(`(?:^|[^\\])(?:\\\\)*"([A-Za-z0-9+/]+=*)"`)
+	return r
+}
+
+// nonEmpty returns the distinct non-empty strings of ss.
+func nonEmpty(ss []string) []string {
+	out := slices.DeleteFunc(slices.Clone(ss), func(s string) bool { return s == "" })
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// alternation returns a regular expression alternation of the literals ss, longest literal first,
+// each written as pattern returns it, and [noMatch] when ss is empty.
+func alternation(ss []string, pattern func(string) string) string {
+	if len(ss) == 0 {
+		return noMatch
+	}
+	sorted := slices.Clone(ss)
+	slices.SortStableFunc(sorted, func(a, b string) int { return len(b) - len(a) })
+	patterns := make([]string, len(sorted))
+	for i, s := range sorted {
+		patterns[i] = pattern(s)
+	}
+	return strings.Join(patterns, "|")
+}
+
+// prefixPattern returns the pattern of the prefix s: a prefix of foldPrefixes in any letter case,
+// and any other prefix as written.
+func (r *Redactor) prefixPattern(s string) string {
+	if slices.Contains(r.foldPrefixes, s) {
+		return `(?i:` + regexp.QuoteMeta(s) + `)`
+	}
+	return regexp.QuoteMeta(s)
+}
+
+// prefixMarker returns the marker of the prefix p as it is written in the text.
+func (r *Redactor) prefixMarker(p string) string {
+	for _, f := range r.foldPrefixes {
+		if strings.EqualFold(p, f) {
+			return marker(credentialTag)
+		}
+	}
+	return redacted
+}
+
+// KeyMarker returns the marker of key and reports whether key is a key r redacts, matched
+// normalised.
+func (r *Redactor) KeyMarker(key string) (string, bool) {
+	tag, ok := r.keys[normaliseKey(key)]
+	return marker(tag), ok
+}
+
+// line returns the whole line s with every secret replaced, reading s by its [shapeOf].
+func (r *Redactor) line(s string) string { return r.lineAs(s, shapeOf([]byte(s))) }
+
+// lineAs returns s with every secret replaced, reading s as shape: key values first, then prefixed
+// tokens, then value patterns. Redacting its own output again changes nothing, as a marker is
+// neither a token nor a key, and a value pattern match inside a marker is left alone.
+func (r *Redactor) lineAs(s string, shape lineShape) string {
+	return r.lineFrom(s, shape, jsonString{})
+}
+
+// lineFrom returns s redacted as [Redactor.lineAs] does, with s the rest of a line whose earlier
+// bytes leave a JSON line in the string state at: a value pattern match in s is inside a string as
+// the whole line has it, not as s alone would.
+func (r *Redactor) lineFrom(s string, shape lineShape, at jsonString) string {
+	header := r.textHeader
+	if shape == shapeJSON {
+		header = r.jsonHeader
+		s = r.jsonValues(s)
+	}
+	s = r.replaceKeys(header, s)
+	s = r.replacePrefixes(s)
+	return r.replaceValues(s, shape, at)
+}
+
+// replaceKeys returns s with the value of every match of header, textHeader or jsonHeader,
+// replaced by the marker of its key.
+func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
+	ms := header.FindAllStringSubmatchIndex(s, -1)
+	if ms == nil {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range ms {
+		key, keyEnd, value := headerSpan(m)
+		b.WriteString(s[last:value])
+		mk, _ := r.KeyMarker(s[key:keyEnd])
+		b.WriteString(mk)
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// replacePrefixes returns s with the token after every prefix replaced by the prefix's marker.
+func (r *Redactor) replacePrefixes(s string) string {
+	ms := r.prefix.FindAllStringSubmatchIndex(s, -1)
+	if ms == nil {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range ms {
+		b.WriteString(s[last:m[3]])
+		b.WriteString(r.prefixMarker(s[m[2]:m[3]]))
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// valueMatch is a match of a value pattern that is redacted: s[start:end] becomes repl. found
+// reports a span a rule's finder returned, which may lie inside a longer number.
+type valueMatch struct {
+	start, end int
+	repl       string
+	found      bool
+}
+
+// valueMatches returns, in order and not overlapping, the matches of the value patterns in s, read
+// as shape, that are redacted: those a pattern's validator accepts, or the spans its finder
+// returns for a match, that overlap no marker and, in
+// a JSON line, that hold no quote or backslash and are inside a string or a whole number outside
+// one. A whole number outside a string is replaced by the marker as a JSON string. In a JSON line
+// a match that starts inside an escape, such as the "n" of "\nname@example.com", is matched again
+// from the end of that escape. Of two overlapping matches the one that starts first is kept, and
+// of two that start together the longer. at is the string state at the start of s, the zero
+// [jsonString] when s starts a line.
+func (r *Redactor) valueMatches(s string, shape lineShape, at jsonString) []valueMatch {
+	if len(r.values) == 0 {
+		return nil
+	}
+	markers := markerPattern.FindAllStringIndex(s, -1)
+	var out []valueMatch
+	for _, v := range r.values {
+		covered := 0
+		for _, m := range v.re.FindAllStringIndex(s, -1) {
+			start, end := m[0], m[1]
+			if shape == shapeJSON {
+				if esc, ok := escapeEnd(s, start, at); ok {
+					again := v.re.FindStringIndex(s[esc:end])
+					if again == nil || again[0] != 0 {
+						continue
+					}
+					start, end = esc, esc+again[1]
+				}
+				if strings.ContainsAny(s[start:end], `"\`) {
+					continue
+				}
+			}
+			if end == start || overlaps(markers, start, end) {
+				continue
+			}
+			if v.find != nil {
+				// The finder has read the whole run of this match; running it again per match
+				// would make the work quadratic in the length of the run.
+				if start < covered {
+					continue
+				}
+				spans, runEnd := v.find(s, start, end)
+				covered = runEnd
+				for _, sp := range spans {
+					if !overlaps(markers, sp[0], sp[1]) {
+						out = append(out, valueMatch{start: sp[0], end: sp[1], repl: marker(v.tag), found: true})
+					}
+				}
+				continue
+			}
+			if v.validate != nil && !v.validate(s[start:end]) {
+				continue
+			}
+			out = append(out, valueMatch{start: start, end: end, repl: marker(v.tag)})
+		}
+	}
+	slices.SortFunc(out, func(a, b valueMatch) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		return b.end - a.end
+	})
+	kept := out[:0]
+	for _, m := range out {
+		if len(kept) == 0 || m.start >= kept[len(kept)-1].end {
+			kept = append(kept, m)
+		}
+	}
+	if shape == shapeJSON {
+		kept = outsideStrings(s, kept, at)
+	}
+	return kept
+}
+
+// outsideStrings returns ms, the matches of value patterns in the JSON text s, without those
+// outside a string that are not a whole number, and with the replacement of a whole number outside
+// a string quoted. A span a finder returned inside a whole number outside a string is widened to
+// that number, so a card number found among the digits of a longer number replaces the number
+// whole and the line stays valid JSON. Whether a match is inside a string is read from the state at
+// at the start of s.
+func outsideStrings(s string, ms []valueMatch, at jsonString) []valueMatch {
+	pos := 0
+	out := ms[:0]
+	for _, m := range ms {
+		at = at.advance(s[pos:m.start])
+		pos = m.start
+		if len(out) > 0 && m.start < out[len(out)-1].end {
+			continue
+		}
+		if at.in {
+			out = append(out, m)
+			continue
+		}
+		start, end := m.start, m.end
+		for m.found && start > 0 && isDigit(s[start-1]) {
+			start--
+		}
+		for m.found && end < len(s) && isDigit(s[end]) {
+			end++
+		}
+		if wholeNumber(s, start, end) {
+			m.start, m.end, m.repl = start, end, `"`+m.repl+`"`
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// jsonString is where a byte of a JSON line stands among its strings: in reports that it is inside
+// a string, escaped that it is the byte a backslash inside a string escapes, and hex how many of the
+// four hex digits of a "\u" escape are still to come.
+type jsonString struct {
+	in, escaped bool
+	hex         uint8
+}
+
+// advance returns the state after the bytes of s, read from the state k.
+func (k jsonString) advance(s string) jsonString {
+	for i := range len(s) {
+		switch c := s[i]; {
+		case k.hex > 0:
+			k.hex--
+		case k.escaped:
+			k.escaped = false
+			if c == 'u' {
+				k.hex = 4
+			}
+		case k.in && c == '\\':
+			k.escaped = true
+		case c == '"':
+			k.in = !k.in
+		}
+	}
+	return k
+}
+
+// wholeNumber reports whether s[start:end] is all digits and a whole JSON value: after white space
+// it follows the start of s, a colon, a comma or "[", and comes before the end of s, a comma, "]"
+// or "}".
+func wholeNumber(s string, start, end int) bool {
+	if digits(s[start:end]) != s[start:end] {
+		return false
+	}
+	before := strings.TrimRight(s[:start], " \t\r\n")
+	after := strings.TrimLeft(s[end:], " \t\r\n")
+	return (before == "" || strings.ContainsRune(":,[", rune(before[len(before)-1]))) &&
+		(after == "" || strings.ContainsRune(",]}", rune(after[0])))
+}
+
+// overlaps reports whether s[start:end] overlaps any of the spans.
+func overlaps(spans [][]int, start, end int) bool {
+	for _, sp := range spans {
+		if start < sp[1] && sp[0] < end {
+			return true
+		}
+	}
+	return false
+}
+
+// escapeEnd returns the end of the JSON string escape that s[i] lies inside, after its backslash,
+// and reports whether there is one: s[i] is the byte a backslash escapes, or one of the four hex
+// digits of a "\u" escape. at is the string state at the start of s; when it is escaped, s[0] is
+// the byte a backslash before s escapes, and when it has hex digits pending, s starts with them.
+func escapeEnd(s string, i int, at jsonString) (int, bool) {
+	if i < int(at.hex) {
+		return min(int(at.hex), len(s)), true
+	}
+	if at.escaped {
+		// The escape opened by the backslash before s.
+		end := 1
+		if s[0] == 'u' {
+			end = 5
+		}
+		if i < end {
+			return min(end, len(s)), true
+		}
+	}
+	from := max(0, i-5)
+	j := strings.LastIndexByte(s[from:i], '\\')
+	if j < 0 {
+		return 0, false
+	}
+	j += from
+	k := j
+	for k > 0 && s[k-1] == '\\' {
+		k--
+	}
+	run := j - k // [lydite:exclude_from_mutation][j+k and j-k have the same parity, the only thing read of run]
+	if k == 0 && at.escaped {
+		// s[0] is the byte the backslash before s escapes.
+		run++
+	}
+	if run%2 == 1 {
+		return 0, false
+	}
+	end := j + 2
+	if j+1 < len(s) && s[j+1] == 'u' {
+		end = j + 6
+	}
+	if i < end {
+		return min(end, len(s)), true
+	}
+	return 0, false
+}
+
+// replaceValues returns s, read as shape, with every match [Redactor.valueMatches] finds replaced.
+// at is the string state at the start of s, as [Redactor.valueMatches] reads it.
+func (r *Redactor) replaceValues(s string, shape lineShape, at jsonString) string {
+	ms := r.valueMatches(s, shape, at)
+	if len(ms) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range ms {
+		b.WriteString(s[last:m.start])
+		b.WriteString(m.repl)
+		last = m.end
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// headerValue is the value of a key in JSON text that is not a string.
+type headerValue struct {
+	// start is where the key's match starts, value where the value starts and end where it ends.
+	start, value, end int
+	// marker is the marker of the key.
+	marker string
+	// open holds the state of the skip over the value when it runs to the end of the text, and is
+	// nil when the value ends inside it.
+	open *jsonSkip
+}
+
+// headerValues returns, in order, the values of the keys in the JSON text s that are not strings:
+// an array, an object, a number, a boolean or null, including one that runs to the end of s. A key
+// whose value has not started before the end of s has none. A string value is left to the
+// jsonHeader pattern, which ends it at its closing unescaped quote.
+func (r *Redactor) headerValues(s string) []headerValue {
+	var out []headerValue
+	for from := 0; ; {
+		m := r.jsonKey.FindStringSubmatchIndex(s[from:])
+		if m == nil {
+			break
+		}
+		start, value := from+m[2], from+m[3]
+		if value == len(s) || s[value] == '"' {
+			from = value
+			continue
+		}
+		mk, _ := r.KeyMarker(s[from+m[4] : from+m[5]])
+		end, open := skipJSONValue(s, value)
+		out = append(out, headerValue{start: start, value: value, end: end, marker: mk, open: open})
+		from = end
+	}
+	return out
+}
+
+// jsonValues returns the JSON text s with every value [Redactor.headerValues] finds replaced by
+// the marker of its key as a JSON string.
+func (r *Redactor) jsonValues(s string) string {
+	values := r.headerValues(s)
+	if len(values) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, v := range values {
+		b.WriteString(s[last:v.value])
+		b.WriteString(`"` + v.marker + `"`)
+		last = v.end
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// jsonSkip is the state of a skip over one JSON value that is not a string, a byte at a time.
+type jsonSkip struct {
+	// scalar reports a number, a boolean or null, which ends before the first delimiter; any
+	// other value is an array or an object, which ends with the bracket that closes it.
+	scalar bool
+	// depth is the number of arrays and objects open, inString reports a position inside a
+	// string of the value, and escaped one right after a backslash in that string.
+	depth             int
+	inString, escaped bool
+}
+
+// skipStep is where a byte stands relative to the value a [jsonSkip] skips.
+type skipStep int
+
+const (
+	// skipInside is a byte of the value that is not its last.
+	skipInside skipStep = iota
+	// skipLast is the last byte of the value, the bracket that closes it.
+	skipLast
+	// skipAfter is the first byte after a scalar, the delimiter that ends it.
+	skipAfter
+)
+
+// next advances the skip over c and returns where c stands relative to the value. An array or an
+// object runs across newlines to the bracket that closes it, so a pretty-printed value is skipped
+// whole.
+func (k *jsonSkip) next(c byte) skipStep {
+	if k.scalar {
+		if strings.IndexByte(",}] \t\r\n", c) >= 0 {
+			return skipAfter
+		}
+		return skipInside
+	}
+	switch {
+	case k.inString && k.escaped:
+		k.escaped = false
+	case k.inString && c == '\\':
+		k.escaped = true
+	case k.inString:
+		k.inString = c != '"'
+	case c == '"':
+		k.inString = true
+	case c == '{' || c == '[':
+		k.depth++
+	case c == '}' || c == ']':
+		k.depth--
+		if k.depth == 0 {
+			return skipLast
+		}
+	}
+	return skipInside
+}
+
+// skipJSONValue returns where the value that starts at s[i], not a string, ends: after its
+// closing bracket, before the delimiter that ends a scalar, or at the end of s, together with
+// the state of the skip when the value runs to the end of s.
+func skipJSONValue(s string, i int) (int, *jsonSkip) {
+	k := &jsonSkip{scalar: s[i] != '{' && s[i] != '['}
+	for j := i; j < len(s); j++ {
+		switch k.next(s[j]) {
+		case skipLast:
+			return j + 1, nil
+		case skipAfter:
+			return j, nil
+		case skipInside:
+		}
+	}
+	return len(s), k
+}
+
+// Text returns s, a message or an attribute's string value, with every secret replaced, read by
+// its shape as a line is: as JSON when s, without its surrounding white space, is a JSON object or
+// array, and as plain text otherwise.
+func (r *Redactor) Text(s string) string { return r.line(s) }
+
+// JSON returns s, JSON text, with every secret replaced, read as JSON whatever its shape: the
+// value of a key r redacts that is not a string becomes the key's marker as a JSON string.
+func (r *Redactor) JSON(s string) string { return r.lineAs(s, shapeJSON) }
+
+// HasRules reports whether r holds any key, prefix or value pattern. A Redactor with no rule
+// returns every text as it is.
+func (r *Redactor) HasRules() bool { return r.rules }
+
+// HasValueRules reports whether r holds any value pattern.
+func (r *Redactor) HasValueRules() bool { return len(r.values) > 0 }
+
+// DecodeBytes returns the JSON text s with every string that is the base64 form of bytes holding
+// a secret replaced by those bytes as a JSON string, redacted by [Redactor.Text], and every other
+// string as it is. The bytes decoded before an error in the base64 are checked as well, so a
+// string with its padding cut still has its secret found. A [json.Encoder] writes a byte slice in
+// this form.
+func (r *Redactor) DecodeBytes(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range r.base64String.FindAllStringSubmatchIndex(s, -1) {
+		raw, _ := base64.StdEncoding.DecodeString(s[m[2]:m[3]])
+		clean := r.Text(string(raw))
+		if clean == string(raw) {
+			continue
+		}
+		b.WriteString(s[last : m[2]-1])
+		b.WriteString(quoteJSON(clean))
+		last = m[3] + 1
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// quoteJSON returns s as a JSON string, written by a [json.Encoder] that does not escape HTML, as
+// the [log/slog] JSON handler writes a string.
+func quoteJSON(s string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	return strings.TrimSuffix(buf.String(), "\n")
+}

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.0 - 2026-12-19
+
+### Breaking changes
+
+- **logging:** take a context on every log call and write the execution context into every record (#484) (ff2bb17)
+
+### Other changes
+
+- **lint:** enable forbidigo and noctx (#494) (e4a3255)
+- Require go.vipengele.org/cli/spec v0.4.2
+- Require go.vipengele.org/cli/state v0.1.2
+- Require go.vipengele.org/commons v0.5.0
+- Require go.vipengele.org/config v0.2.2
+
 ## v0.6.0 - 2026-12-19
 
 ### Breaking changes

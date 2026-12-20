@@ -1,0 +1,303 @@
+package redaction
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestRedactorLineText(t *testing.T) {
+	r := New(NewRedaction().HTTP().Prefixes("ghp_", "sk-").Keys("X-Api-Key"))
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"tool prefix", "token ghp_abc123/+=.~-_ end", "token ghp_[REDACTED] end"},
+		{"second tool prefix", "key=sk-XYZ", "key=sk-[REDACTED]"},
+		{"bare prefix untouched", "the ghp_ prefix", "the ghp_ prefix"},
+		{"prefix at end untouched", "ends with ghp_", "ends with ghp_"},
+		{"bearer", "sent Bearer abc.def-ghi now", "sent Bearer [REDACTED:credential] now"},
+		{"basic", "sent Basic dXNlcjpwYXNz= now", "sent Basic [REDACTED:credential] now"},
+		{"bare bearer untouched", "a Bearer  token", "a Bearer  token"},
+		{"http header", "Authorization: Bearer abc", "Authorization: [REDACTED:credential]"},
+		{"header case-insensitive", "authorization: secret value", "authorization: [REDACTED:credential]"},
+		{"proxy header", "Proxy-Authorization: Basic xyz", "Proxy-Authorization: [REDACTED:credential]"},
+		{"cookie", "Cookie: a=b; c=d", "Cookie: [REDACTED:credential]"},
+		{"set-cookie", "SET-COOKIE: sid=1; Path=/", "SET-COOKIE: [REDACTED:credential]"},
+		{"tool header", "x-api-key: 12345", "x-api-key: [REDACTED]"},
+		{"header value ends at line end", "Cookie: a=b\nnext line", "Cookie: [REDACTED:credential]\nnext line"},
+		{"nothing to redact", "plain text", "plain text"},
+		{"name after a space", "sent Cookie: a=b", "sent Cookie: [REDACTED:credential]"},
+		{"name after a tab", "\tCookie: a=b", "\tCookie: [REDACTED:credential]"},
+		{"name after a quote", `"Authorization: x"`, `"Authorization: [REDACTED:credential]`},
+		{"name after a brace", "{Cookie: a=b}", "{Cookie: [REDACTED:credential]"},
+		{"name after a comma", "a,Cookie: a=b", "a,Cookie: [REDACTED:credential]"},
+		{"name after an equals sign", "h=Authorization: x", "h=Authorization: [REDACTED:credential]"},
+		{"name after an escaped newline", `a\nCookie: x`, `a\nCookie: [REDACTED:credential]`},
+		{"longer name ending in a name", "X-Authorization: v", "X-Authorization: v"},
+		{"longer cookie name", "X-Cookie: v", "X-Cookie: v"},
+		{"name after an underscore", "my_cookie: v", "my_cookie: v"},
+		{"name after a letter", "xAuthorization: v", "xAuthorization: v"},
+		{"name after a digit", "2Cookie: v", "2Cookie: v"},
+		{"name after an upper-case escape letter", `a\NCookie: v`, `a\NCookie: v`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := r.lineAs(tt.in, shapeText); got != tt.want {
+				t.Errorf("line(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRedactorLineJSON(t *testing.T) {
+	r := New(NewRedaction().HTTP().Prefixes("ghp_"))
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			"header in a string ends at the closing quote",
+			`{"msg":"Authorization: Bearer abc","n":1}`,
+			`{"msg":"Authorization: [REDACTED:credential]","n":1}`,
+		},
+		{
+			"escaped quote does not end the value",
+			`{"msg":"Cookie: a=\"b\" c","n":1}`,
+			`{"msg":"Cookie: [REDACTED:credential]","n":1}`,
+		},
+		{
+			"header key",
+			`{"AUTHORIZATION":"secret","n":1}`,
+			`{"AUTHORIZATION":"[REDACTED:credential]","n":1}`,
+		},
+		{
+			"prefix",
+			`{"msg":"use ghp_abc","n":1}`,
+			`{"msg":"use ghp_[REDACTED]","n":1}`,
+		},
+		{"longer key ending in a name", `{"X-Cookie":"v","n":1}`, `{"X-Cookie":"v","n":1}`},
+		{"longer authorization key", `{"X-Authorization":"v"}`, `{"X-Authorization":"v"}`},
+		{"longer name in a string", `{"msg":"X-Authorization: v"}`, `{"msg":"X-Authorization: v"}`},
+		{"name after a letter in a string", `{"msg":"aCookie: v"}`, `{"msg":"aCookie: v"}`},
+		{"name after a space in a string", `{"msg":"sent Cookie: v","n":1}`, `{"msg":"sent Cookie: [REDACTED:credential]","n":1}`},
+		{"name after an escaped newline", `{"msg":"a\nCookie: v","n":1}`, `{"msg":"a\nCookie: [REDACTED:credential]","n":1}`},
+		{"name after an escaped return", `{"msg":"a\rCookie: v"}`, `{"msg":"a\rCookie: [REDACTED:credential]"}`},
+		{"name after an escaped tab", `{"msg":"a\tCookie: v"}`, `{"msg":"a\tCookie: [REDACTED:credential]"}`},
+		{"name after another escape", `{"msg":"a\bCookie: v"}`, `{"msg":"a\bCookie: v"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := r.lineAs(tt.in, shapeJSON)
+			if got != tt.want {
+				t.Errorf("line(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+			if !json.Valid([]byte(got)) {
+				t.Errorf("line(%q) = %q, not valid JSON", tt.in, got)
+			}
+		})
+	}
+}
+
+func TestNonEmptyDropsEmptyAndDuplicates(t *testing.T) {
+	got := nonEmpty([]string{"b", "", "a", "b", "", "a"})
+	if len(got) != 2 || !slices.Contains(got, "a") || !slices.Contains(got, "b") {
+		t.Errorf("nonEmpty = %q, want a and b once each", got)
+	}
+}
+
+// TestRedactorPrefixExtendingAnother pins that a prefix that extends another is matched whole,
+// whatever order the prefixes are given in: the run after the shorter prefix would otherwise keep
+// the rest of the longer one in front of "[REDACTED]".
+func TestRedactorPrefixExtendingAnother(t *testing.T) {
+	for _, prefixes := range [][]string{{"ab_", "ab_long_"}, {"ab_long_", "ab_"}} {
+		r := New(NewRedaction().HTTP().Prefixes(prefixes...))
+		for in, want := range map[string]string{
+			"x ab_long_XYZ y": "x ab_long_[REDACTED] y",
+			"x ab_XYZ y":      "x ab_[REDACTED] y",
+		} {
+			if got := r.lineAs(in, shapeText); got != want {
+				t.Errorf("prefixes %q: line(%q) = %q, want %q", prefixes, in, got, want)
+			}
+		}
+	}
+}
+
+// TestRedactorAuthSchemeInAnyCase pins that the prefixes of HTTP, its authentication schemes,
+// match in any letter case and keep the scheme as written, while a tool prefix matches only as
+// given.
+func TestRedactorAuthSchemeInAnyCase(t *testing.T) {
+	r := New(NewRedaction().HTTP().Prefixes("ghp_"))
+	for in, want := range map[string]string{
+		"Bearer x":                 "Bearer [REDACTED:credential]",
+		"bearer x":                 "bearer [REDACTED:credential]",
+		"BEARER x":                 "BEARER [REDACTED:credential]",
+		"bEaReR tok":               "bEaReR [REDACTED:credential]",
+		"Basic x":                  "Basic [REDACTED:credential]",
+		"basic x":                  "basic [REDACTED:credential]",
+		"BASIC x":                  "BASIC [REDACTED:credential]",
+		`{"auth":"bearer abc123"}`: `{"auth":"bearer [REDACTED:credential]"}`,
+		"ghp_x":                    "ghp_[REDACTED]",
+		"GHP_x":                    "GHP_x",
+		"Ghp_x":                    "Ghp_x",
+		"bearer":                   "bearer",
+		"bearer  x":                "bearer  x",
+	} {
+		got := r.line(in)
+		if got != want {
+			t.Errorf("line(%q) = %q, want %q", in, got, want)
+		}
+		if again := r.line(got); again != got {
+			t.Errorf("line(%q) = %q, not idempotent on %q", got, again, in)
+		}
+	}
+}
+
+// TestRedactorToolPrefixExtendingAScheme pins that a tool prefix that extends an HTTP scheme
+// is tried first and matched as given, while the scheme alone still matches in any letter case.
+func TestRedactorToolPrefixExtendingAScheme(t *testing.T) {
+	r := New(NewRedaction().HTTP().Prefixes("Basic ab_"))
+	for in, want := range map[string]string{
+		"x Basic ab_XYZ y": "x Basic ab_[REDACTED] y",
+		"x basic ab_XYZ y": "x basic [REDACTED:credential] y",
+		"x BASIC XYZ y":    "x BASIC [REDACTED:credential] y",
+	} {
+		if got := r.lineAs(in, shapeText); got != want {
+			t.Errorf("line(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRedactorZeroRedactionRedactsNothing(t *testing.T) {
+	r := New(NewRedaction())
+	for _, in := range []string{
+		"Authorization: x",
+		"Cookie: x",
+		"Bearer abc",
+		"Basic abc",
+		"ssn: 123-45-6789",
+		"card 4111 1111 1111 1111",
+		"mail alice@example.com",
+		`{"Authorization":"x","n":1}`,
+		`{"Cookie":[1,2]}`,
+		"any: value",
+		"plain text",
+	} {
+		if got := r.line(in); got != in {
+			t.Errorf("line(%q) = %q, want it unchanged", in, got)
+		}
+	}
+	if _, ok := r.KeyMarker("Authorization"); ok {
+		t.Error("KeyMarker(Authorization) reports a key, want none")
+	}
+}
+
+func TestRedactorHTTPRedactsTheCredentials(t *testing.T) {
+	r := New(NewRedaction().HTTP())
+	for in, want := range map[string]string{
+		"Authorization: x":       "Authorization: [REDACTED:credential]",
+		"Proxy-Authorization: x": "Proxy-Authorization: [REDACTED:credential]",
+		"Cookie: x":              "Cookie: [REDACTED:credential]",
+		"Set-Cookie: x":          "Set-Cookie: [REDACTED:credential]",
+		"Bearer abc":             "Bearer [REDACTED:credential]",
+		"Basic abc":              "Basic [REDACTED:credential]",
+	} {
+		if got := r.lineAs(in, shapeText); got != want {
+			t.Errorf("line(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, key := range []string{"authorization", "Proxy-Authorization", "COOKIE", "set-cookie", "set_cookie", "setCookie"} {
+		if mk, ok := r.KeyMarker(key); !ok || mk != "[REDACTED:credential]" {
+			t.Errorf("KeyMarker(%q) = %q, %v, want [REDACTED:credential], true", key, mk, ok)
+		}
+	}
+}
+
+func TestRedactorLineByShape(t *testing.T) {
+	r := New(NewRedaction().HTTP().Prefixes("ghp_").Keys("X-Api-Key"))
+	tests := []struct {
+		name, in, want string
+	}{
+		{"plain quoted cookie", `Set-Cookie: sid="abc123"; Path=/`, "Set-Cookie: [REDACTED:credential]"},
+		{"json cookie key", `{"Cookie":"sid=abc"}`, `{"Cookie":"[REDACTED:credential]"}`},
+		{"json tool header key", `{"X-Api-Key":"k1","n":1}`, `{"X-Api-Key":"[REDACTED]","n":1}`},
+		{"json with spaces", `  {"x-api-key" : "k1"} `, `  {"x-api-key" : "[REDACTED]"} `},
+		{"json header in a string", `{"msg":"Cookie: a=\"b\" c","n":1}`, `{"msg":"Cookie: [REDACTED:credential]","n":1}`},
+		{"invalid json is text", `{"Cookie":"cut`, `{"Cookie":[REDACTED:credential]`},
+		{"quoted key in text", `plain "X-Api-Key":"k2" tail`, `plain "X-Api-Key":[REDACTED]`},
+		{"json array", `[{"Cookie":"a"}]`, `[{"Cookie":"[REDACTED:credential]"}]`},
+		{"bracketed text", `[INFO] Cookie: a="b" c`, `[INFO] Cookie: [REDACTED:credential]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := r.line(tt.in)
+			if got != tt.want {
+				t.Errorf("line(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+			if again := r.line(got); again != got {
+				t.Errorf("line(%q) = %q, want it unchanged", got, again)
+			}
+			if json.Valid([]byte(tt.in)) && !json.Valid([]byte(got)) {
+				t.Errorf("line(%q) = %q, not valid JSON", tt.in, got)
+			}
+		})
+	}
+}
+
+// TestRedactorIndentedJSONValue pins that the value of a redacted key that is an array or an object
+// spanning several lines of an indented document is replaced whole, up to its closing bracket.
+func TestRedactorIndentedJSONValue(t *testing.T) {
+	r := New(NewRedaction().HTTP())
+	in := "{\n  \"Cookie\": [\n    \"sid=secret1\",\n    \"tok=secret2\"\n  ],\n  \"Set-Cookie\": {\n    \"a\": \"secret3\"\n  },\n  \"n\": 1\n}\n"
+	want := "{\n  \"Cookie\": \"[REDACTED:credential]\",\n  \"Set-Cookie\": \"[REDACTED:credential]\",\n  \"n\": 1\n}\n"
+	for name, redact := range map[string]func(string) string{"JSON": r.JSON, "Text": r.Text} {
+		got := redact(in)
+		if got != want {
+			t.Errorf("%s(%q) = %q, want %q", name, in, got, want)
+		}
+		if !json.Valid([]byte(got)) {
+			t.Errorf("%s(%q) = %q, not valid JSON", name, in, got)
+		}
+		if strings.Contains(got, "secret") {
+			t.Errorf("%s(%q) = %q, holds a secret", name, in, got)
+		}
+	}
+}
+
+// TestRedactorDecodeBytes pins that a JSON string that is the base64 form of bytes holding a
+// secret becomes those bytes, redacted, as a JSON string, wherever it sits, while every other
+// string, including base64 of clean bytes and base64 that follows an escaped quote inside a
+// string, is left as it is.
+func TestRedactorDecodeBytes(t *testing.T) {
+	r := New(NewRedaction().HTTP())
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	secret := b64("Authorization: Bearer tok")
+	tests := []struct {
+		name, in, want string
+	}{
+		{"whole value", `"` + secret + `"`, `"Authorization: [REDACTED:credential]"`},
+		{"among clean strings", `["` + b64("safe") + `","` + secret + `","` + b64("x") + `"]`,
+			`["` + b64("safe") + `","Authorization: [REDACTED:credential]","` + b64("x") + `"]`},
+		{"in an object", `{"Body":"` + secret + `","n":1}`, `{"Body":"Authorization: [REDACTED:credential]","n":1}`},
+		{"padding cut", `"` + strings.TrimSuffix(secret, "=") + `"`, `"Authorization: [REDACTED:credential]"`},
+		{"quote in the bytes", `"` + b64("say \"hi\" <&> Bearer tok") + `"`, `"say \"hi\" <&> Bearer [REDACTED:credential]"`},
+		{"clean bytes", `"` + b64("raw bytes") + `"`, `"` + b64("raw bytes") + `"`},
+		{"after an escaped quote", `{"m":"x \"` + secret + `"}`, `{"m":"x \"` + secret + `"}`},
+		{"after an escaped backslash", `{"a":"\\","b":"` + secret + `"}`, `{"a":"\\","b":"Authorization: [REDACTED:credential]"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := r.DecodeBytes(tt.in)
+			if got != tt.want {
+				t.Errorf("decodeBytes(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+			if !json.Valid([]byte(got)) {
+				t.Errorf("decodeBytes(%q) = %q, not valid JSON", tt.in, got)
+			}
+		})
+	}
+}

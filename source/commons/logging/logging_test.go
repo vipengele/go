@@ -15,6 +15,7 @@ import (
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/logging/logtest"
+	"go.vipengele.org/commons/redaction"
 )
 
 // restoreDefault puts back the slog default when t ends.
@@ -112,7 +113,7 @@ func TestNewWithTheZeroRedactionRedactsNothing(t *testing.T) {
 
 func TestNewRedactsRecordsAndWriter(t *testing.T) {
 	var out bytes.Buffer
-	l := newLogger(t, logging.Options{Writer: &out, Redaction: logging.NewRedaction().HTTP().Prefixes("ghp_")})
+	l := newLogger(t, logging.Options{Writer: &out, Redaction: redaction.NewRedaction().HTTP().Prefixes("ghp_")})
 	l.InfoContext(t.Context(), "token ghp_abc123", "Authorization", "Bearer abc123")
 	l.With("Cookie", "session=abc").WithGroup("g").WarnContext(t.Context(), "m", "t", "ghp_abc123")
 	l.LogAttrs(context.Background(), slog.LevelError, "m", slog.String("authorization", "abc123"))
@@ -178,7 +179,7 @@ func (h *sourceHandler) WithGroup(string) slog.Handler      { return h }
 
 func TestWrapRedactsBeforeTheHandler(t *testing.T) {
 	rec := logtest.New()
-	l := logging.Wrap(rec, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: logging.NewRedaction().HTTP()})
+	l := logging.Wrap(rec, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: redaction.NewRedaction().HTTP()})
 	if l.Writer() != nil {
 		t.Error("Writer() of a wrapped handler is not nil")
 	}
@@ -203,20 +204,20 @@ func TestWrapWithNoRuleKeepsTheTypeOfAnError(t *testing.T) {
 
 func TestWrapWithARuleDeliversAnErrorAsText(t *testing.T) {
 	rec := logtest.New()
-	logging.Wrap(rec, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()}).InfoContext(t.Context(), "m", slog.Any("err", &typedError{code: 7}))
+	logging.Wrap(rec, logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()}).InfoContext(t.Context(), "m", slog.Any("err", &typedError{code: 7}))
 	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"err": "typed failure 7"})
 }
 
 func TestHandlerRedactsUnderAPlainSlogLogger(t *testing.T) {
 	rec := logtest.New()
-	slog.New(logging.Wrap(rec, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()}).Handler()).Info("m", "Cookie", "session=abc")
+	slog.New(logging.Wrap(rec, logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()}).Handler()).Info("m", "Cookie", "session=abc")
 	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"Cookie": "[REDACTED:credential]"})
 }
 
 func TestDownstreamReceivesRedactedRecords(t *testing.T) {
 	var out bytes.Buffer
 	given := logtest.New()
-	l := newLogger(t, logging.Options{Writer: &out, Downstream: []slog.Handler{given}, Redaction: logging.NewRedaction().HTTP()})
+	l := newLogger(t, logging.Options{Writer: &out, Downstream: []slog.Handler{given}, Redaction: redaction.NewRedaction().HTTP()})
 	child := l.With("Cookie", "session=abc").WithGroup("http")
 
 	added := logtest.New()
@@ -251,7 +252,7 @@ func TestDownstreamDecidesItsOwnLevel(t *testing.T) {
 
 func TestAddDownstreamWhileLogging(t *testing.T) {
 	var out syncBuffer
-	l := newLogger(t, logging.Options{Writer: &out, Redaction: logging.NewRedaction().HTTP()})
+	l := newLogger(t, logging.Options{Writer: &out, Redaction: redaction.NewRedaction().HTTP()})
 	child := l.With("k", "v")
 	const n = 8
 	recs := make([]*logtest.Recorder, n)
@@ -304,7 +305,7 @@ type errValue struct {
 }
 
 func TestRedactingTwiceEqualsOnce(t *testing.T) {
-	red := logging.NewRedaction().HTTP().Prefixes("ghp_").Keys("X-Api-Key")
+	red := redaction.NewRedaction().HTTP().Prefixes("ghp_").Keys("X-Api-Key")
 	value := errValue{
 		Header: map[string][]string{"Authorization": {"Bearer abc123"}, "Accept": {"*/*"}},
 		Body:   []byte("token ghp_abc123"),
@@ -361,7 +362,7 @@ func TestDefaultWritesThroughTheCurrentSlogDefaultRedactingNothing(t *testing.T)
 func TestDefaultOverARedactingDefault(t *testing.T) {
 	restoreDefault(t)
 	var out bytes.Buffer
-	installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: logging.NewRedaction().HTTP()})
+	installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: redaction.NewRedaction().HTTP()})
 	slog.SetDefault(slog.New(installed.Handler()))
 
 	logging.Default().InfoContext(t.Context(), "m", "v", errValue{Header: map[string][]string{"Cookie": {"session=abc"}}}, "Authorization", "abc123")
@@ -394,7 +395,7 @@ func TestDefaultWritesASliceAndAStructAsJSONOverAJSONDefault(t *testing.T) {
 			return slog.NewJSONHandler(out, nil)
 		}},
 		{"a redacting JSON logger", "[REDACTED:credential]", []any{"Bearer [REDACTED:credential]"}, func(t *testing.T, out *bytes.Buffer) slog.Handler {
-			return newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: out, Redaction: logging.NewRedaction().HTTP()}).Handler()
+			return newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: out, Redaction: redaction.NewRedaction().HTTP()}).Handler()
 		}},
 	}
 	for _, tt := range tests {

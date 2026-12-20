@@ -1,4 +1,4 @@
-go.vipengele.org/commons v0.4.0 h1:KWpXoTxUuoDoL4mDM1l9VBa8Mr1Su3volwVLCtWv8EM=
-go.vipengele.org/commons v0.4.0/go.mod h1:67kfSOi2Ii6u/qGtwerv1/WdaOmZyo7NDxFmQr4Xyzs=
-go.vipengele.org/resilience v0.3.0 h1:szpOIUmc/zb/3p4ue0AY1U5JwOLvt35ME3y6UHsbzkE=
-go.vipengele.org/resilience v0.3.0/go.mod h1:KGCFeQzMw5ku/IWBwdnvhVJICO0WBHxRJ3SAcSICKik=
+go.vipengele.org/commons v0.5.0 h1:+N3ZxaeLb6fUmnKUC7oWMLp/6QtgeKd/EQCPgT+uOBU=
+go.vipengele.org/commons v0.5.0/go.mod h1:67kfSOi2Ii6u/qGtwerv1/WdaOmZyo7NDxFmQr4Xyzs=
+go.vipengele.org/resilience v0.3.1 h1:MdImCJhEqZ2H8RxWGWfXYpfHpNNGU24FHD0qN91OtTk=
+go.vipengele.org/resilience v0.3.1/go.mod h1:iTOjUFF/yWhBlf+5zPQdD5JsE8//CQz+Ntm/jSzJzjQ=
