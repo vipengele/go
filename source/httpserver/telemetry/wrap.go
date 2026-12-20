@@ -60,7 +60,8 @@ func WithRedaction(red redaction.Redaction) Option {
 // WithPublicEndpointFn makes the request fn reports true for a public endpoint: its span is a new
 // root linked to the incoming span context instead of a continuation of it, so the caller's sampled
 // flag and trace ID decide neither the sampling nor the trace ID. Baggage stays in the request
-// context, so a service that propagates outbound carries it on.
+// context, so a service that propagates outbound carries it on. fn sees the request as otelhttp does,
+// whose URL has no query, userinfo or fragment.
 func WithPublicEndpointFn(fn func(*http.Request) bool) Option {
 	return func(o *options) {
 		o.publicEndpoint = fn
