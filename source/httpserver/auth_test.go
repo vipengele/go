@@ -14,7 +14,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/securityctx"
 	"go.vipengele.org/httpserver"
 )
 
@@ -55,12 +57,15 @@ func TestBearerTokenAuthenticate(t *testing.T) {
 		{name: "correct token is accepted", header: "Bearer " + secret, ok: true},
 		{name: "scheme is case-insensitive", header: "bEaReR " + secret, ok: true},
 	}
-	a := httpserver.BearerToken(func() string { return secret })
+	a := httpserver.BearerToken(func() string { return secret }, securityctx.User("alice"))
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := a.Authenticate(authRequest(tt.header))
+			p, err := a.Authenticate(authRequest(tt.header))
 			if (err == nil) != tt.ok {
 				t.Fatalf("Authenticate() = %v, want ok = %v", err, tt.ok)
+			}
+			if err == nil && p != securityctx.User("alice") {
+				t.Errorf("Authenticate() principal = %q %q, want the configured one", p.Kind(), p.ID())
 			}
 			if err != nil && strings.Contains(err.Error(), secret) {
 				t.Errorf("error %q contains the token", err)
@@ -72,38 +77,58 @@ func TestBearerTokenAuthenticate(t *testing.T) {
 func TestBearerTokenRotationTakesEffectAtOnce(t *testing.T) {
 	var current atomic.Value
 	current.Store("old-token")
-	a := httpserver.BearerToken(func() string { return current.Load().(string) })
+	a := httpserver.BearerToken(func() string { return current.Load().(string) }, securityctx.User("alice"))
 
-	if err := a.Authenticate(authRequest("Bearer old-token")); err != nil {
+	if _, err := a.Authenticate(authRequest("Bearer old-token")); err != nil {
 		t.Fatalf("old token before rotation: %v", err)
 	}
 	current.Store("new-token")
-	if err := a.Authenticate(authRequest("Bearer old-token")); err == nil {
+	if _, err := a.Authenticate(authRequest("Bearer old-token")); err == nil {
 		t.Error("old token after rotation is accepted")
 	}
-	if err := a.Authenticate(authRequest("Bearer new-token")); err != nil {
+	if _, err := a.Authenticate(authRequest("Bearer new-token")); err != nil {
 		t.Errorf("new token after rotation: %v", err)
 	}
 }
 
 func TestBearerTokenEmptyExpectedTokenRejectsEveryRequest(t *testing.T) {
-	a := httpserver.BearerToken(func() string { return "" })
+	a := httpserver.BearerToken(func() string { return "" }, securityctx.User("alice"))
 	for _, header := range []string{"", "Bearer ", "Bearer x"} {
-		if err := a.Authenticate(authRequest(header)); err == nil {
+		if _, err := a.Authenticate(authRequest(header)); err == nil {
 			t.Errorf("Authenticate(%q) accepted with an empty expected token", header)
 		}
 	}
 }
 
 func TestBearerTokenNilFuncRejectsEveryRequest(t *testing.T) {
-	a := httpserver.BearerToken(nil)
-	if err := a.Authenticate(authRequest("Bearer " + secret)); err == nil {
+	a := httpserver.BearerToken(nil, securityctx.User("alice"))
+	if _, err := a.Authenticate(authRequest("Bearer " + secret)); err == nil {
 		t.Error("Authenticate accepted with a nil token func")
 	}
 }
 
+func TestBearerTokenInvalidPrincipalRejectsEveryRequest(t *testing.T) {
+	for name, p := range map[string]securityctx.Principal{
+		"zero principal":     {},
+		"empty user":         securityctx.User(""),
+		"user with newline":  securityctx.User("alice\nbob"),
+		"service with space": securityctx.System("bill ing"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := httpserver.BearerToken(func() string { return secret }, p)
+			for _, header := range []string{"", "Bearer wrong", "Bearer " + secret} {
+				if _, err := a.Authenticate(authRequest(header)); err == nil {
+					t.Errorf("Authenticate(%q) accepted with an invalid principal", header)
+				}
+			}
+			rec := serveRejected(t, a, nil)
+			assertEnvelope(t, rec, http.StatusUnauthorized, "unauthorized")
+		})
+	}
+}
+
 func TestBearerTokenChallenge(t *testing.T) {
-	if got := httpserver.BearerToken(func() string { return secret }).Challenge(); got != "Bearer" {
+	if got := httpserver.BearerToken(func() string { return secret }, securityctx.User("alice")).Challenge(); got != "Bearer" {
 		t.Errorf("Challenge() = %q, want %q", got, "Bearer")
 	}
 }
@@ -115,14 +140,23 @@ func serveAuth(t *testing.T, urlPath, header string) *httptest.ResponseRecorder 
 		_, _ = w.Write([]byte(handlerRan))
 	})
 	h := httpserver.RequireAuth(
-		httpserver.BearerToken(func() string { return secret }),
+		httpserver.BearerToken(func() string { return secret }, securityctx.User("alice")),
 		"/livez", "/probe/",
 	)(ok)
 	req := authRequest(header)
 	req.URL.Path = urlPath
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, withExecutionContext(t, req))
 	return rec
+}
+
+// withExecutionContext returns r with an execution context, as the request-ID middleware of a
+// server built by the Builder gives it, which RequireAuth needs to establish a security context.
+func withExecutionContext(t *testing.T, r *http.Request) *http.Request {
+	t.Helper()
+	ctx, end := execctx.Entry(r.Context())
+	t.Cleanup(end)
+	return r.WithContext(ctx)
 }
 
 func TestRequireAuthUnauthenticatedPaths(t *testing.T) {
@@ -173,11 +207,11 @@ func serveAuthURL(t *testing.T, target string) *httptest.ResponseRecorder {
 		_, _ = w.Write([]byte(handlerRan))
 	})
 	h := httpserver.RequireAuth(
-		httpserver.BearerToken(func() string { return secret }),
+		httpserver.BearerToken(func() string { return secret }, securityctx.User("alice")),
 		"/livez", "/probe/",
 	)(ok)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	h.ServeHTTP(rec, withExecutionContext(t, httptest.NewRequest(http.MethodGet, target, nil)))
 	return rec
 }
 
@@ -245,7 +279,9 @@ func TestRequireAuthRejectionCarriesChallengeAndEnvelope(t *testing.T) {
 // challenging is an authenticator that rejects every request with the challenge it holds.
 type challenging string
 
-func (challenging) Authenticate(*http.Request) error { return errors.New("no credentials") }
+func (challenging) Authenticate(*http.Request) (securityctx.Principal, error) {
+	return securityctx.Principal{}, errors.New("no credentials")
+}
 
 func (c challenging) Challenge() string { return string(c) }
 
@@ -266,7 +302,7 @@ func TestRequireAuthChallengeSurvivesAHandler(t *testing.T) {
 		resp.Header().Del("Www-Authenticate")
 		resp.Body("text/plain", []byte("denied"))
 	}}
-	rec := serveRejected(t, httpserver.BearerToken(func() string { return secret }), h)
+	rec := serveRejected(t, httpserver.BearerToken(func() string { return secret }, securityctx.User("alice")), h)
 
 	if rec.Code != http.StatusUnauthorized || rec.Body.String() != "denied" {
 		t.Errorf("got %d %q, want 401 from the handler", rec.Code, rec.Body)
@@ -487,7 +523,9 @@ func TestSessionReplacedFactoryAddsNothing(t *testing.T) {
 // answers it with respond.
 type responding func(w http.ResponseWriter, r *http.Request, err error) bool
 
-func (responding) Authenticate(*http.Request) error { return errors.New("no credentials") }
+func (responding) Authenticate(*http.Request) (securityctx.Principal, error) {
+	return securityctx.Principal{}, errors.New("no credentials")
+}
 
 func (responding) Challenge() string { return "Bearer" }
 
@@ -761,7 +799,7 @@ func TestUnauthenticatedResponderHiddenByAnEmbeddingWrapperFallsBackTo401(t *tes
 }
 
 func TestBearerTokenIsNotAnUnauthenticatedResponder(t *testing.T) {
-	if _, ok := httpserver.BearerToken(func() string { return secret }).(httpserver.UnauthenticatedResponder); ok {
+	if _, ok := httpserver.BearerToken(func() string { return secret }, securityctx.User("alice")).(httpserver.UnauthenticatedResponder); ok {
 		t.Error("BearerToken implements UnauthenticatedResponder")
 	}
 }
@@ -772,5 +810,278 @@ func TestCountRequestIDReq1CountsWholeTokens(t *testing.T) {
 	}
 	if got := countRequestIDReq1("request_id=req-10"); got != 0 {
 		t.Errorf("longer value counted %d, want 0", got)
+	}
+}
+
+func TestUnauthenticatedResponderForwardedByAnEmbeddingWrapperAnswers(t *testing.T) {
+	inner := responding(func(w http.ResponseWriter, _ *http.Request, _ error) bool {
+		w.WriteHeader(http.StatusSeeOther)
+		return true
+	})
+	wrapped := forwarding{Authenticator: inner, responder: inner}
+
+	rec, _ := serveResponding(t, wrapped)
+
+	if rec.Code != http.StatusSeeOther || rec.Body.String() == "chain" {
+		t.Errorf("got %d %q, want the forwarded responder's 303", rec.Code, rec.Body)
+	}
+}
+
+// forwarding wraps an Authenticator by embedding it and forwards RespondUnauthenticated to
+// responder.
+type forwarding struct {
+	httpserver.Authenticator
+	responder httpserver.UnauthenticatedResponder
+}
+
+func (f forwarding) RespondUnauthenticated(w http.ResponseWriter, r *http.Request, err error) bool {
+	return f.responder.RespondUnauthenticated(w, r, err)
+}
+
+// authenticating is an authenticator that accepts every request as the principal it holds.
+type authenticating struct{ principal securityctx.Principal }
+
+func (a authenticating) Authenticate(*http.Request) (securityctx.Principal, error) {
+	return a.principal, nil
+}
+
+func (authenticating) Challenge() string { return "Bearer" }
+
+// securityRecorder is a handler that records the security context its request holds, and writes
+// handlerRan.
+type securityRecorder struct {
+	called bool
+	sc     securityctx.SecurityContext
+	ok     bool
+}
+
+func (s *securityRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.called = true
+	s.sc, s.ok = securityctx.From(r.Context())
+	_, _ = w.Write([]byte(handlerRan))
+}
+
+// debugLogger returns a logger writing text records at Debug level and above to the buffer it
+// returns.
+func debugLogger() (*logging.Logger, *bytes.Buffer) {
+	var buf bytes.Buffer
+	return logging.Wrap(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}), logging.HandlerOptions{}), &buf
+}
+
+// serveX serves srv one GET of target carrying the request ID "req-1".
+func serveX(srv *http.Server, target string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodGet, target, nil)
+	r.Host = "127.0.0.1"
+	r.Header.Set("X-Request-Id", "req-1")
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, r)
+	return rec
+}
+
+func TestRequireAuthRunsTheHandlerAsTheAuthenticatedPrincipal(t *testing.T) {
+	logger, logs := debugLogger()
+	var (
+		sc          securityctx.SecurityContext
+		ok          bool
+		executionID string
+	)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sc, ok = securityctx.From(r.Context())
+		executionID = execctx.ID(r.Context())
+		logger.InfoContext(r.Context(), "handler record")
+		_, _ = w.Write([]byte(handlerRan))
+	})
+	srv, err := httpserver.New(handler).Logger(logger).
+		Authenticator(httpserver.Static(authenticating{securityctx.User("bob")})).
+		Build(context.Background())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	rec := serveX(srv, "/x")
+
+	if rec.Code != http.StatusOK || rec.Body.String() != handlerRan {
+		t.Fatalf("got %d %q, want the handler's 200", rec.Code, rec.Body)
+	}
+	if !ok {
+		t.Fatal("handler's context holds no security context")
+	}
+	if p := sc.Principal(); p != securityctx.User("bob") {
+		t.Errorf("principal = %q %q, want the authenticator's user bob", p.Kind(), p.ID())
+	}
+	if executionID == "" || sc.ExecutionContextID() != executionID {
+		t.Errorf("security context execution ID = %q, want the request's %q", sc.ExecutionContextID(), executionID)
+	}
+	if _, hasParent := sc.Parent(); hasParent {
+		t.Error("security context has a parent, want none")
+	}
+
+	var handlerLine, accessLine string
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		switch {
+		case strings.Contains(line, `msg="handler record"`):
+			handlerLine = line
+		case strings.Contains(line, `msg="http request"`):
+			accessLine = line
+		}
+	}
+	for _, want := range []string{
+		"security_context.id=" + sc.ID(),
+		"security_context.principal_kind=user",
+		"security_context.principal_id=bob",
+		"request_id=req-1",
+	} {
+		if !strings.Contains(handlerLine, want) {
+			t.Errorf("handler record %q lacks %q", handlerLine, want)
+		}
+	}
+	if accessLine == "" {
+		t.Fatalf("log %q has no access record", logs)
+	}
+	if strings.Contains(accessLine, "security_context") {
+		t.Errorf("access record %q carries a security context", accessLine)
+	}
+}
+
+func TestRequireAuthOpenPathPassesTheRequestUnchanged(t *testing.T) {
+	ctx, end := execctx.Entry(context.Background())
+	defer end()
+	ctx, err := securityctx.Establish(ctx, securityctx.System("gateway"))
+	if err != nil {
+		t.Fatalf("Establish: %v", err)
+	}
+	outer, _ := securityctx.From(ctx)
+	next := &securityRecorder{}
+	h := httpserver.RequireAuth(authenticating{securityctx.User("bob")}, "/livez")(next)
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/livez", nil))
+	if !next.called || !next.ok || next.sc.ID() != outer.ID() {
+		t.Errorf("open path: called %t, security context %q (held %t), want the caller's %q",
+			next.called, next.sc.ID(), next.ok, outer.ID())
+	}
+
+	next = &securityRecorder{}
+	h = httpserver.RequireAuth(authenticating{securityctx.User("bob")}, "/livez")(next)
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/jobs", nil))
+	parent, hasParent := next.sc.Parent()
+	if !next.ok || next.sc.Principal() != securityctx.User("bob") || !hasParent || parent.ID() != outer.ID() {
+		t.Errorf("authenticated path: security context %q as %q, parent %q (%t), want bob under %q",
+			next.sc.ID(), next.sc.Principal().ID(), parent.ID(), hasParent, outer.ID())
+	}
+}
+
+func TestRequireAuthOpenPathOfABuiltServerEstablishesNothing(t *testing.T) {
+	next := &securityRecorder{}
+	srv, err := httpserver.New(next).Authenticator(httpserver.Static(authenticating{securityctx.User("bob")})).
+		UnauthenticatedPaths("/livez").Build(context.Background())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	rec := serveX(srv, "/livez")
+
+	if rec.Code != http.StatusOK || !next.called {
+		t.Fatalf("got %d, handler called %t, want the handler's 200", rec.Code, next.called)
+	}
+	if next.ok {
+		t.Errorf("open path's handler holds security context %q, want none", next.sc.ID())
+	}
+}
+
+func TestRequireAuthFailedCheckEstablishesNothing(t *testing.T) {
+	type seen struct{ called, ok bool }
+	tests := map[string]func(*seen) httpserver.Authenticator{
+		"rejected through the chain": func(*seen) httpserver.Authenticator { return challenging("Bearer") },
+		"answered by the responder": func(s *seen) httpserver.Authenticator {
+			return responding(func(w http.ResponseWriter, r *http.Request, _ error) bool {
+				s.called = true
+				_, s.ok = securityctx.From(r.Context())
+				w.WriteHeader(http.StatusSeeOther)
+				return true
+			})
+		},
+	}
+	for name, authenticator := range tests {
+		t.Run(name, func(t *testing.T) {
+			var s seen
+			chain := testHandler{handle: func(r *http.Request, _ *httpserver.Rejection, _ *httpserver.Response) {
+				s.called = true
+				_, s.ok = securityctx.From(r.Context())
+			}}
+			next := &securityRecorder{}
+			srv, err := httpserver.New(next).Authenticator(httpserver.Static(authenticator(&s))).
+				ErrorHandler(chain).Build(context.Background())
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+
+			serveX(srv, "/x")
+
+			if next.called {
+				t.Error("handler ran for a request that failed authentication")
+			}
+			if !s.called {
+				t.Fatal("neither the chain nor the responder answered the request")
+			}
+			if s.ok {
+				t.Error("the rejected request holds a security context")
+			}
+		})
+	}
+}
+
+func TestRequireAuthInvalidPrincipalAnswersAServerError(t *testing.T) {
+	logger, logs := debugLogger()
+	var (
+		chainOK bool
+		code    httpserver.Code
+	)
+	chain := testHandler{
+		handles: func(r *http.Request, rej *httpserver.Rejection) bool {
+			_, chainOK = securityctx.From(r.Context())
+			code = rej.Code
+			return false
+		},
+	}
+	next := &securityRecorder{}
+	srv, err := httpserver.New(next).Logger(logger).
+		Authenticator(httpserver.Static(authenticating{securityctx.User("")})).
+		ErrorHandler(chain).Build(context.Background())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	rec := serveX(srv, "/x")
+
+	assertEnvelope(t, rec, http.StatusInternalServerError, "internal_error")
+	if next.called {
+		t.Error("handler ran though the security context was not established")
+	}
+	if code != httpserver.CodeInternal || chainOK {
+		t.Errorf("chain saw code %q, security context held %t, want internal_error and none", code, chainOK)
+	}
+	var line string
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(l, "security context not established") {
+			line = l
+		}
+	}
+	for _, want := range []string{"level=ERROR", "invalid principal", "request_id=req-1", "path=/x"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("record %q lacks %q", line, want)
+		}
+	}
+}
+
+func TestRequireAuthWithoutAnExecutionContextAnswersAServerError(t *testing.T) {
+	next := &securityRecorder{}
+	h := httpserver.RequireAuth(httpserver.BearerToken(func() string { return secret }, securityctx.User("alice")))(next)
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, authRequest("Bearer "+secret))
+
+	assertEnvelope(t, rec, http.StatusInternalServerError, "internal_error")
+	if next.called {
+		t.Error("handler ran though the request holds no execution context")
 	}
 }
