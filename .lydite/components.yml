@@ -14,7 +14,11 @@
 # its go.mod resolves alone, against their tags.
 #
 # Every project under source/ has one component with `name` (the project), `dir` (its directory),
-# `runner: go-test` and `args: ["-race", "./..."]`.
+# `runner: go-test` and `args: ["-race", "./..."]`. A project nested inside another (ADR-0060) is a
+# component of its own (daemon-telemetry in source/daemon/telemetry): the enclosing module's
+# `./...` leaves it out, so neither suite, coverage profile nor mutation run reaches the other's
+# code. A change inside the nested directory also selects the enclosing component under
+# `--affected`, which matches by directory: an extra run, never a missed one.
 #
 # The postgres component also brings up the Postgres and PgBouncer services of
 # source/postgres/testdata/compose.yaml and sets POSTGRES_TEST_DIRECT_URL and
@@ -23,10 +27,13 @@
 # .github/scripts/set-go-version.sh sets or checks every project's go directive, and
 # set-go-version_test.sh is its self-test. lydite has no runner for a bash suite, so both are
 # excluded, and .github/workflows/ci-preflight.yml runs the self-test and the check on every change.
-# They need go, git and jq on the runner.
+# They need go, git and jq on the runner. The same holds for .github/actions/changed-projects/detect.sh
+# and its self-test detect_test.sh, which ci-preflight.yml runs before the action selects.
 excludes:
   - ".github/scripts/set-go-version.sh"
   - ".github/scripts/set-go-version_test.sh"
+  - ".github/actions/changed-projects/detect.sh"
+  - ".github/actions/changed-projects/detect_test.sh"
 
 components:
   - name: cli-core
@@ -96,8 +103,8 @@ components:
     dir: source/telemetry/core
     runner: go-test
     args: ["-race", "./..."]
-  - name: telemetry-daemon
-    dir: source/telemetry/daemon
+  - name: daemon-telemetry
+    dir: source/daemon/telemetry
     runner: go-test
     args: ["-race", "./..."]
   - name: ai-conversational-core

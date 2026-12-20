@@ -44,6 +44,10 @@ once the entry is deployed.
   (`go.vipengele.org/<path>/v2`), set in the release pull request of `v2.0.0`, and the tag stays
   `source/<path>/v2.0.0`. A dependent requires the suffixed path at its tag, and `go.work` resolves
   it to `source/<path>`, the project that owns it.
+- A nested project (ADR-0060): the same formula at its own directory. `source/daemon/telemetry` is
+  `go.vipengele.org/daemon/telemetry`, tagged `source/daemon/telemetry/vX.Y.Z`, with its own registry
+  entry keyed `daemon/telemetry`; the enclosing `daemon` keeps its module path, tags and entry, and
+  a major version of `daemon` (`go.vipengele.org/daemon/v2`) leaves the nested path unchanged.
 
 ## Example
 
@@ -58,4 +62,11 @@ module go.vipengele.org/cli/core
 
 ```
 module go.vipengele.org/commons/v2
+```
+
+`source/daemon/telemetry/go.mod`, a project nested inside `daemon`, released by the tag
+`source/daemon/telemetry/v0.1.0`:
+
+```
+module go.vipengele.org/daemon/telemetry
 ```

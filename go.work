@@ -30,7 +30,7 @@ use ./source/jsonschema
 
 use ./source/telemetry/core
 
-use ./source/telemetry/daemon
+use ./source/daemon/telemetry
 
 use ./source/ai/conversational/core
 

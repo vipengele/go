@@ -1,4 +1,4 @@
-package daemon
+package telemetry
 
 import (
 	"context"
@@ -164,4 +164,4 @@ func Setup(ctx context.Context, settings Settings, logger *logging.Logger, opts 
 }
 
 // scopeName is the instrumentation scope of the spans the observer emits.
-const scopeName = "go.vipengele.org/telemetry/daemon"
+const scopeName = "go.vipengele.org/daemon/telemetry"

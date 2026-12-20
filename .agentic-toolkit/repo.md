@@ -5,7 +5,8 @@ self-contained Go module in a directory at any depth under `source/` (ADR-0004),
 module path `go.vipengele.org/<path>`, where `<path>` is its directory relative to `source/`. A
 project is released alone, by the tag `source/<path>/vX.Y.Z` (ADR-0001), which toleo creates when
 the release pull request `toleo release` opens merges (ADR-0053). See `CONTEXT.md` for the
-glossary (Project, Grouping directory, Package, Release, Prefixed tag, Workspace, Sibling) before
+glossary (Project, Grouping directory, Nested project, Package, Release, Prefixed tag, Workspace,
+Sibling) before
 naming things.
 
 **No code at the repo root** — the Go framework, everything that builds, tests or ships, lives
@@ -17,7 +18,13 @@ under `source/`; tooling that is not a Go project lives in a repository of its o
 - `source/<path>/` — one Go module per project, with its own `go.mod`, `go.sum` and, where it
   differs from the repo default, `.golangci.yml`. A project may sit at any depth: a directory under
   `source/` is either a project, holding a `go.mod`, or a grouping directory (`source/cli`), holding
-  projects and no `go.mod`; a project directory contains no other `go.mod` (ADR-0004).
+  projects and no `go.mod` (ADR-0004). A project may contain a nested project, a module with its own
+  `go.mod` that the enclosing module leaves out (`source/daemon/telemetry`, the module
+  `go.vipengele.org/daemon/telemetry`, tagged `source/daemon/telemetry/vX.Y.Z`); every `go.mod`
+  under `source/` is a project (ADR-0060).
+- `source/<project>/telemetry` — the adapter wiring a project to telemetry is the project's own
+  nested project, requiring it and `telemetry/core`; `source/telemetry` holds only `telemetry/core`
+  and knows no project (ADR-0060).
 - `source/examples` — a grouping directory holding examples: projects that demonstrate released
   projects. An example is never tagged (`.toleo.yaml` excludes `source/examples`); it requires its
   siblings at their tags, carries no `replace` and builds in CI with `GOWORK=off`.
@@ -53,7 +60,9 @@ under `source/`; tooling that is not a Go project lives in a repository of its o
   builds only those. A project's identifier is its path relative to `source/` (`cli/core`), a file
   belongs to the project with the longest matching directory, and a require of
   `go.vipengele.org/<path>` is an edge to the project owning `<path>`. A change to
-  `.github/workflows/release-tool*.yml` selects `update`, which owns those workflows.
+  `.github/workflows/release-tool*.yml` selects `update`, which owns those workflows. A change
+  inside a nested project selects it and its dependents, not the enclosing project. Its logic is
+  `detect.sh`, tested by `detect_test.sh`, which `ci-preflight.yml` runs before it selects.
 - `.github/workflows/toleo*.yml` and `.github/actions/toleo` — toleo's release pipeline.
   `toleo.yml` is managed by toleo, rendered from `.toleo.yaml` by `toleo repo sync` and never edited;
   `toleo-validate.yml`, `toleo-build.yml` and `toleo-ship.yml` are this repository's own stages.

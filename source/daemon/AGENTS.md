@@ -180,6 +180,12 @@ golangci-lint run
   `selfupdate`: `health.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
   and `daemoncmd.NewUpdateStatus(resolve, selfupdate.Reporter(store, release))` on the CLI side.
 
+- `telemetry/` — not a package of this module: the nested project `go.vipengele.org/daemon/telemetry`
+  (ADR-0060), with its own `go.mod`, tags `source/daemon/telemetry/vX.Y.Z` and `AGENTS.md`. It
+  adapts a daemon to `telemetry/core` through `WithObserver` and requires this module; this module
+  never imports it, so it stays free of the OpenTelemetry SDK. `./...` run here leaves it out: build,
+  test and lint it from `source/daemon/telemetry`.
+
 The hardened `*http.Server` the HTTP Runner serves is built by `go.vipengele.org/httpserver`, a
 project of its own (ADR-0049).
 

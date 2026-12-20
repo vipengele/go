@@ -52,8 +52,9 @@ jobs:
       - id: projects
         uses: ./.github/actions/changed-projects
       # The affected projects with a `*_windows.go` or `*_windows_test.go` file
-      # in any of their packages, as a JSON array. A project directory holds no
-      # other go.mod (ADR-0004), so every file found belongs to that project.
+      # in any of their packages, as a JSON array. The search also reaches a
+      # project nested inside it (ADR-0060), so a Windows file of the nested
+      # project selects the enclosing one too: an extra run, never a missed one.
       - id: windows
         name: detect projects with Windows files
         env:
