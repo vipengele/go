@@ -1578,3 +1578,55 @@ func TestOpenMarker(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactingWriterRewritesWholeLinesAndMarksCutValues(t *testing.T) {
+	red := NewRedaction().
+		Add(NewRule(Name("password"), Partial("pw"))).
+		Add(NewRule(Prefix("ghp_"), Mask("gh")))
+	tests := []struct {
+		name   string
+		writes []string
+		want   string
+	}{
+		{"whole line", []string{`{"password":"abcdefghij","t":"ghp_abcd"}` + "\n"}, `{"password":"ab*******j","t":"ghp_****"}` + "\n"},
+		{"split line", []string{`{"password":"abcde`, `fghij","t":"ghp_ab`, `cd"}` + "\n"}, `{"password":"ab*******j","t":"ghp_****"}` + "\n"},
+		{"json value cut by a flush", []string{`{"password":"abcde`, "", `fghij"}` + "\n"}, `{"password":"[REDACTED:pw]"}` + "\n"},
+		{"token cut by a flush", []string{"t ghp_ab", "", "cd end\n"}, "t ghp_[REDACTED:gh] end\n"},
+		{"text value cut by a flush", []string{"password: abc", "", "defghij\n"}, "password: [REDACTED:pw]\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, New(red))
+			for _, p := range tt.writes {
+				if p == "" {
+					if err := w.Flush(); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if _, err := w.Write([]byte(p)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := out.String(); got != tt.want {
+				t.Errorf("output = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRedactingWriterMarksAValueCutByAnOverflow(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh")))))
+	// The token runs past what the writer holds, so a piece ends inside it.
+	line := "a ghp_" + strings.Repeat("b", maxBuffered+1000) + " end\n"
+	for i := 0; i < len(line); i += 1000 {
+		if _, err := w.Write([]byte(line[i:min(i+1000, len(line))])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := out.String(), "a ghp_[REDACTED:gh] end\n"; got != want {
+		t.Errorf("output = %.80q, want %q", got, want)
+	}
+}

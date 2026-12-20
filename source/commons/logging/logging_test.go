@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -484,5 +486,43 @@ func TestDiscardWritesNothingButFeedsDownstreamRedactingNothing(t *testing.T) {
 	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"Authorization": "abc123"})
 	if out.Len() != 0 {
 		t.Errorf("Discard wrote to the slog default:\n%s", out.String())
+	}
+}
+
+func TestPartialRuleOverAJSONLineIsTheSameAfterTheHandlerAndTheWriter(t *testing.T) {
+	red := redaction.NewRedaction().
+		Add(redaction.NewRule(redaction.Name("password", "authorization", "pin"), redaction.Partial("secret"))).
+		Add(redaction.NewRule(redaction.Prefix("ghp_"), redaction.Partial("token"))).
+		Add(redaction.NewRule(redaction.Pattern(regexp.MustCompile(`[a-z]+@[a-z]+\.com`), nil), redaction.Partial("email")))
+	write := func(w io.Writer) {
+		h := slog.NewJSONHandler(w, &slog.HandlerOptions{ReplaceAttr: noTime})
+		logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red}).InfoContext(t.Context(),
+			"Authorization: s3cr\"et\\value\tend",
+			"detail", "token ghp_abcdefghijkl to bob@example.com",
+			"password", "p\"ss\\wo\trd-<secret>\u00e9",
+			"pin", 123456789,
+			"authorization", []string{"abcdefghij", `x"yz\w`},
+			slog.Group("g", "password", "abcdefghij"),
+			"note", `{"password":"abcdefghij"}`,
+		)
+	}
+	var once, twice bytes.Buffer
+	write(&once)
+	write(redaction.NewWriter(&twice, redaction.New(red)))
+	if once.String() != twice.String() {
+		t.Errorf("handler then writer =\n%s\nhandler alone =\n%s", twice.String(), once.String())
+	}
+	for _, secret := range []string{"et\\\\value", "ghp_abcdefghijkl", "bob@example.com", "wo\\trd", "123456789", "abcdefghij"} {
+		if strings.Contains(once.String(), secret) {
+			t.Errorf("output holds %q:\n%s", secret, once.String())
+		}
+	}
+	for _, want := range []string{`"detail":"token ghp_ab*********l to bo***********om"`, `"pin":"12*******"`, `"g":{"password":"ab*******j"}`} {
+		if !strings.Contains(once.String(), want) {
+			t.Errorf("output lacks %s:\n%s", want, once.String())
+		}
+	}
+	if !json.Valid(bytes.TrimSpace(once.Bytes())) {
+		t.Errorf("output is not JSON:\n%s", once.String())
 	}
 }

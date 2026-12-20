@@ -365,3 +365,97 @@ func BenchmarkContentSpans(b *testing.B) {
 		}
 	}
 }
+
+func TestRewritingStrategiesRewriteWhatTheyClaim(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Name("password"), Partial("pw"))).
+		Add(NewRule(Prefix("ghp_"), Partial("gh"))).
+		Add(NewRule(Pattern(regexp.MustCompile(`\b[a-z]+@[a-z]+\.com\b`), nil), Mask("email"))))
+	tests := []struct{ name, in, want string }{
+		{"text key", "password: abcdefghij", "password: ab*******j"},
+		{"prefix token", "token ghp_abcdefghij end", "token ghp_ab*******j end"},
+		{"pattern", "to alice@example.com now", "to ***************** now"},
+		{"json string key", `{"password":"abcdefghij"}`, `{"password":"ab*******j"}`},
+		{"json escaped key value", `{"password":"a\"bcdefghij"}`, `{"password":"a\"********j"}`},
+		{"json number key", `{"password":1234567890}`, `{"password":"12*******0"}`},
+		{"json array key", `{"password":["abcdefghij",1234]}`, `{"password":["ab*******j","1***"]}`},
+		{"json object key", `{"password":{"a":"abcdefghij"}}`, `{"password":"[REDACTED:pw]"}`},
+		{"json array element object", `{"password":[{"a":1}]}`, `{"password":["[REDACTED:pw]"]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := r.Text(tt.in); got != tt.want {
+				t.Errorf("Text(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRewrittenTextIsStableUnderASecondPass(t *testing.T) {
+	digits := regexp.MustCompile(`\d+`)
+	for _, st := range []struct {
+		name string
+		s    func(string) Strategy
+	}{{"mask", Mask}, {"partial", Partial}} {
+		for _, f := range []struct {
+			name   string
+			finder Finder
+			in     string
+		}{
+			{"prefix", Prefix("ghp_"), "a ghp_abcdefghij b ghp_ab*******j c ghp_x*y"},
+			{"pattern", Pattern(digits, nil), "a 1234567890 b"},
+			{"pattern in json", Pattern(digits, nil), `{"msg":"a 1234567890 b","n":1234567890}`},
+			{"pattern beside a token", Pattern(digits, nil), "ghp_12345678 9876543210"},
+		} {
+			t.Run(st.name+"/"+f.name, func(t *testing.T) {
+				r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), st.s("gh"))).Add(NewRule(f.finder, st.s("t"))))
+				once := r.Text(f.in)
+				if once == f.in {
+					t.Fatalf("Text(%q) replaced nothing", f.in)
+				}
+				if twice := r.Text(once); twice != once {
+					t.Errorf("Text(Text(%q)) = %q, want %q", f.in, twice, once)
+				}
+			})
+		}
+	}
+}
+
+func TestPartialPatternWhoseOutputMatchesAgainFallsBackToTheMarker(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\d+`), nil), Partial("n"))))
+	// The digits Partial keeps match \d+ again, so the line is written with the marker.
+	if got, want := r.Text("id 1234567890 x"), "id [REDACTED:n] x"; got != want {
+		t.Errorf("Text = %q, want %q", got, want)
+	}
+	m := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\d+`), nil), Mask("n"))))
+	if got, want := m.Text("id 1234567890 x"), "id ********** x"; got != want {
+		t.Errorf("Text = %q, want %q", got, want)
+	}
+}
+
+func TestPrefixTokenRewrittenKeepsItsRunesUnderASecondPass(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	const once = "x ghp_ab*******j y"
+	if got := r.Text("x ghp_abcdefghij y"); got != once {
+		t.Fatalf("Text = %q, want %q", got, once)
+	}
+	if got := r.Text(once); got != once {
+		t.Errorf("Text(%q) = %q, want it unchanged", once, got)
+	}
+}
+
+func TestKeyTextAndKeyJSONApplyTheKeyStrategy(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Name("password"), Mask("pw"))).Keys("token"))
+	if got, ok := r.KeyText("Password", "secret"); !ok || got != "******" {
+		t.Errorf("KeyText(Password) = %q, %v, want ******, true", got, ok)
+	}
+	if got, ok := r.KeyText("token", "secret"); !ok || got != "[REDACTED]" {
+		t.Errorf("KeyText(token) = %q, %v, want [REDACTED], true", got, ok)
+	}
+	if got, ok := r.KeyJSON("password", `[12,{"a":1}]`); !ok || got != `["**","[REDACTED:pw]"]` {
+		t.Errorf("KeyJSON(password) = %q, %v", got, ok)
+	}
+	if _, ok := r.KeyText("other", "x"); ok {
+		t.Error("KeyText(other) reports a key, want none")
+	}
+}

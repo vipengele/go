@@ -75,7 +75,11 @@ const (
 // redacted. In a JSON line, whether a value pattern match is inside a string follows the whole
 // line: each piece is read from the string state its earlier pieces and dropped bytes leave. A
 // piece is therefore not a line on its own, and not a JSON document, but the destination's lines
-// are the redacted lines: the pieces of one line concatenate to that line redacted whole.
+// are the redacted lines: the pieces of one line concatenate to that line redacted whole with every
+// Rule's marker. A piece may end inside a value, which a mask or partial Strategy cannot rewrite
+// from a part, so every piece of a line written in pieces, its last included, writes the marker of
+// the Rule that claims a secret, whatever its Strategy, and fails closed; a line written whole is
+// redacted as [Redactor.Text] redacts a line, each Rule's Strategy applied.
 //
 // A line written in pieces, by an overflow or by [Writer.Flush], cannot be checked as a
 // JSON document before its end arrives, so its shape is decided by the bytes held when its first
@@ -184,17 +188,16 @@ func (w *Writer) flush() error {
 	return w.emit(w.appendPiece(nil, len(w.buf)))
 }
 
-// redactLineEnd returns line, the bytes of the current line up to its newline, redacted: by the
-// shape its pieces were read as when a piece of it has been written, and by its own shape
-// otherwise. The next line starts unpieced, outside a string.
+// redactLineEnd returns line, the bytes of the current line up to its newline, redacted: as the
+// last piece of the line, by the shape its pieces were read as, when a piece of it has been
+// written, and whole, by its own shape, otherwise. The next line starts unpieced, outside a string.
 func (w *Writer) redactLineEnd(line []byte) string {
-	shape, at := w.shape, w.at
-	if w.pieced {
-		w.pieced, w.at = false, jsonString{}
-	} else {
-		shape = shapeOf(line)
+	if !w.pieced {
+		return w.r.lineFrom(string(line), shapeOf(line), w.at)
 	}
-	return w.r.lineFrom(string(line), shape, at)
+	shape, at := w.shape, w.at
+	w.pieced, w.at = false, jsonString{}
+	return w.r.pieceFrom(string(line), shape, at)
 }
 
 // windowStart returns where the window an overflow flush retains begins, moved back to the start
@@ -223,7 +226,7 @@ func (w *Writer) appendPiece(out []byte, cut int) []byte {
 		// escape the next byte of the output instead.
 		head = head[:len(head)-1]
 	}
-	out = append(out, w.r.lineFrom(string(head), w.shape, w.at)...)
+	out = append(out, w.r.pieceFrom(string(head), w.shape, w.at)...)
 	w.at = w.at.advance(string(w.buf[:end]))
 	w.buf = w.buf[:copy(w.buf, w.buf[end:])]
 	w.cont = cont
@@ -353,7 +356,7 @@ func (w *Writer) contentMatches() []valueMatch {
 		for _, v := range w.r.headerValues(s) {
 			edits = append(edits, keyEdit{start: v.value, end: v.end, n: len(v.repl())})
 		}
-		s = w.r.jsonValues(s)
+		s = w.r.jsonValues(s, modePiece)
 	}
 	var keys []keyEdit
 	for _, m := range header.FindAllStringSubmatchIndex(s, -1) {
@@ -361,7 +364,7 @@ func (w *Writer) contentMatches() []valueMatch {
 		mk, _ := w.r.KeyMarker(s[key:keyEnd])
 		keys = append(keys, keyEdit{start: value, end: m[1], n: len(mk)})
 	}
-	_, perRule := w.r.contentSpans(w.r.replaceKeys(header, s), w.shape, w.at)
+	_, perRule := w.r.contentSpans(w.r.replaceKeys(s, w.shape, modePiece), w.shape, w.at, modePiece)
 	var extents []valueMatch
 	for _, ms := range perRule {
 		extents = append(extents, ms...)

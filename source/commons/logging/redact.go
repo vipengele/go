@@ -26,7 +26,7 @@ func newRedactor(red redaction.Redaction) *redactor { return &redactor{redaction
 
 // attr returns a with its value resolved and every secret in it replaced, at any group depth,
 // for a handler of format. The whole value of an attribute whose key is a key of the redactor
-// becomes the marker of that key. A value of kind [slog.KindAny] is redacted by [redactor.anyValue].
+// is replaced as that key's Strategy says, by [redactor.keyValue]. A value of kind [slog.KindAny] is redacted by [redactor.anyValue].
 // A redactor with no rule returns a with its value resolved and otherwise as it is, so a value of
 // kind [slog.KindAny], an error included, keeps its type.
 func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
@@ -35,7 +35,8 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 		return a
 	}
 	if mk, ok := r.KeyMarker(a.Key); ok {
-		return slog.String(a.Key, mk)
+		a.Value = r.keyValue(a.Key, a.Value, mk, format)
+		return a
 	}
 	switch a.Value.Kind() {
 	case slog.KindString:
@@ -55,6 +56,37 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 	default:
 	}
 	return a
+}
+
+// keyValue returns what replaces v, the resolved value of an attribute whose key is key, a key of
+// the redactor with the marker mk, as a string unless the key's Strategy rewrites an array: a string
+// and a number rewritten from their text by [redaction.Redactor.KeyText], so a number a mask or
+// partial Strategy claims becomes a masked string; for [FormatJSON], a value of kind
+// [slog.KindAny] rendered as JSON and rewritten by [redaction.Redactor.KeyJSON]; and mk in place
+// of a group, a boolean, a time, a duration, a value whose rendering fails and, for [FormatText], a
+// value of kind [slog.KindAny], so a structured value fails closed.
+func (r *redactor) keyValue(key string, v slog.Value, mk string, format Format) slog.Value {
+	switch v.Kind() {
+	case slog.KindString, slog.KindInt64, slog.KindUint64, slog.KindFloat64:
+		out, _ := r.KeyText(key, v.String())
+		return slog.StringValue(out)
+	case slog.KindAny:
+		if format != FormatJSON {
+			break
+		}
+		raw, err := render(func() (string, error) { return encodeJSON(v.Any()) })
+		if err != nil {
+			break
+		}
+		out, _ := r.KeyJSON(key, raw)
+		var s string
+		if json.Unmarshal([]byte(out), &s) == nil {
+			return slog.StringValue(s)
+		}
+		return slog.AnyValue(json.RawMessage(out))
+	default:
+	}
+	return slog.StringValue(mk)
 }
 
 // number returns v, an integer value or a float holding an integer, whose decimal form is s, as

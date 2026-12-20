@@ -17,8 +17,14 @@ import (
 // redacted is the marker of a rule with no tag.
 const redacted = "[REDACTED]"
 
-// suffixChars is the character class of the run that follows a prefix.
-const suffixChars = `[A-Za-z0-9_+/=.~-]`
+// suffixChars is the character class of the run that follows a prefix, and starredChars that of a
+// prefix Rule whose Strategy rewrites the token: its own output holds "*", so a token it masked is
+// read again whole and rewritten to itself, where under suffixChars the run after the prefix would
+// end at the first "*" and the runes kept before it be masked.
+const (
+	suffixChars  = `[A-Za-z0-9_+/=.~-]`
+	starredChars = `[A-Za-z0-9_+/=.~*-]`
+)
 
 // noMatch is a pattern that matches nothing, the alternation of no literals.
 const noMatch = `[^\x00-\x{10FFFF}]`
@@ -73,12 +79,33 @@ func shapeOfStart(s []byte) lineShape {
 	}
 }
 
+// mode is what a [Redactor] puts in place of what its Rules find.
+type mode uint8
+
+const (
+	// modeRewrite applies each Rule's Strategy: a mask or partial Strategy rewrites the whole text it
+	// claims, and writes its marker in place of a part of a match or of a value that is cut.
+	modeRewrite mode = iota
+	// modeMark writes every Rule's marker, with the Rules finding what they find in modeRewrite, so a
+	// line redacted in modeMark is redacted again in modeRewrite to itself.
+	modeMark
+	// modePiece writes every Rule's marker, with a prefix Rule's token the run of [suffixChars] a
+	// [Writer] drops when a piece ends inside it.
+	modePiece
+)
+
 // Redactor redacts the secrets of a [Redaction] from text. It is immutable after [New] and safe
 // for concurrent use.
+//
+// Redacting its own output again changes nothing. A marker is protected from every Rule, and a mask
+// or partial Strategy rewrites its own output to itself; but a Rule may find something new in text
+// a Strategy rewrote, such as \d+ in the digits a partial Strategy kept. A line whose rewritten form
+// is not redacted again to itself is written with every Rule's marker instead, in modeMark: it
+// fails closed.
 type Redactor struct {
-	// keys holds the tag of every name, by its [normaliseKey] form: the tag of the first name Rule
-	// that names it.
-	keys map[string]string
+	// keys holds the Strategy of every name, by its [normaliseKey] form: the Strategy of the first
+	// name Rule that names it.
+	keys map[string]Strategy
 	// prefixes holds the prefixes of every prefix Rule, and folded those that match in any letter
 	// case.
 	prefixes, folded []string
@@ -108,6 +135,8 @@ type Redactor struct {
 	// rules is set when r holds any key, prefix or value pattern. A Redactor with no rule changes
 	// nothing, which [Redactor.HasRules] reports.
 	rules bool
+	// rewrites is set when a Rule of r has a Strategy that rewrites the text it replaces.
+	rewrites bool
 }
 
 // nameStart matches what precedes a key in textHeader and jsonHeader, so a key matches only
@@ -136,14 +165,37 @@ func headerSpan(m []int) (key, keyEnd, value int) {
 }
 
 // contentRule is a prefix or a pattern Rule as the [Redactor] applies it to text: prefix, set for
-// a prefix Rule, matches a prefix in group 1 followed by its token, which becomes repl; value is
-// the pattern Rule otherwise. rereads reports a pattern Rule whose own markers can change what it
-// matches beside them, as [readsMarkers] decides.
+// a prefix Rule, matches a prefix in group 1 followed by its token of [suffixChars], and starred
+// the same with the token of the characters the Rule's own output may hold, [starredChars] for a
+// Strategy that rewrites text; value is the pattern Rule otherwise. strategy replaces what the Rule
+// finds. rereads reports a pattern Rule whose own markers can change what it matches beside them,
+// as [readsMarkers] decides.
 type contentRule struct {
-	prefix  *regexp.Regexp
-	repl    string
-	value   valueRule
-	rereads bool
+	prefix, starred *regexp.Regexp
+	strategy        Strategy
+	value           valueRule
+	rereads         bool
+}
+
+// token returns the pattern of c's prefix and token that md reads with.
+func (c contentRule) token(md mode) *regexp.Regexp {
+	if md == modePiece {
+		return c.prefix
+	}
+	return c.starred
+}
+
+// rewritten returns m, a match of c in s, with repl what c's Strategy puts in place of its whole
+// text, and marker c's marker, which a part of m takes when [claim] splits it. A whole number
+// outside a JSON string, quoted, is rewritten as [Strategy.applyJSON] writes it.
+func (c contentRule) rewritten(s string, m valueMatch) valueMatch {
+	m.marker = c.strategy.marker()
+	if m.quoted {
+		m.repl, m.marker = c.strategy.applyJSON(s[m.start:m.end]), `"`+m.marker+`"`
+		return m
+	}
+	m.repl, _ = c.strategy.apply(s[m.start:m.end])
+	return m
 }
 
 // readsMarkers reports whether replacing matches of the pattern v by markers can change what v
@@ -178,10 +230,11 @@ func readsBeside(re *syntax.Regexp) bool {
 
 // New returns a Redactor for the rules of red.
 func New(red Redaction) *Redactor {
-	r := &Redactor{keys: map[string]string{}, tags: map[string]bool{"": true}}
+	r := &Redactor{keys: map[string]Strategy{}, tags: map[string]bool{"": true}}
 	words := map[string]bool{}
 	for _, rule := range red.rules {
 		r.tags[rule.strategy.tag] = true
+		r.rewrites = r.rewrites || rule.strategy.rewritesText()
 		f := rule.finder
 		switch f.kind {
 		case findName:
@@ -190,7 +243,7 @@ func New(red Redaction) *Redactor {
 				if _, claimed := r.keys[k]; k == "" || claimed {
 					continue
 				}
-				r.keys[k] = rule.strategy.tag
+				r.keys[k] = rule.strategy
 				words[k] = slices.ContainsFunc(f.words, func(w string) bool { return normaliseKey(w) == k })
 			}
 		case findPrefix:
@@ -203,14 +256,17 @@ func New(red Redaction) *Redactor {
 				pattern, r.folded = foldedLiteral, append(r.folded, lits...)
 			}
 			r.prefixes = append(r.prefixes, lits...)
-			r.content = append(r.content, contentRule{
-				prefix: regexp.MustCompile(`(` + alternation(lits, pattern) + `)` + suffixChars + `+`),
-				repl:   rule.strategy.marker(),
-			})
+			prefix := `(` + alternation(lits, pattern) + `)`
+			c := contentRule{prefix: regexp.MustCompile(prefix + suffixChars + `+`), strategy: rule.strategy}
+			c.starred = c.prefix
+			if rule.strategy.rewritesText() {
+				c.starred = regexp.MustCompile(prefix + starredChars + `+`)
+			}
+			r.content = append(r.content, c)
 		case findPattern:
 			v := valueRule{tag: rule.strategy.tag, re: f.re, validate: f.validate, find: f.find}
 			r.values = append(r.values, v)
-			r.content = append(r.content, contentRule{value: v, rereads: readsMarkers(v)})
+			r.content = append(r.content, contentRule{value: v, strategy: rule.strategy, rereads: readsMarkers(v)})
 		case findNothing:
 		}
 	}
@@ -276,8 +332,39 @@ func (r *Redactor) isPrefix(p string) bool {
 // KeyMarker returns the marker of key and reports whether key is a key r redacts, matched
 // normalised.
 func (r *Redactor) KeyMarker(key string) (string, bool) {
-	tag, ok := r.keys[normaliseKey(key)]
-	return marker(tag), ok
+	st, ok := r.keys[normaliseKey(key)]
+	return st.marker(), ok
+}
+
+// KeyText returns what replaces value, the whole text of a value of key, and reports whether key
+// is a key r redacts: the marker of key, or value with its runes masked as the Strategy of key's
+// Rule says. A mask or partial Strategy rewrites its own output to itself.
+func (r *Redactor) KeyText(key, value string) (string, bool) {
+	st, ok := r.keys[normaliseKey(key)]
+	out, _ := st.apply(value)
+	return out, ok
+}
+
+// KeyJSON returns the JSON text that replaces raw, a whole JSON value of key, and reports whether
+// key is a key r redacts: the marker of key as a JSON string, or, for a mask or partial Strategy, a
+// string or a number with its runes masked as a JSON string, an array with each element replaced
+// so, and the marker as a JSON string in place of an object, a boolean or null.
+func (r *Redactor) KeyJSON(key, raw string) (string, bool) {
+	st, ok := r.keys[normaliseKey(key)]
+	return st.applyJSON(raw), ok
+}
+
+// rewriteContent returns what st puts in place of the content of a JSON string, between its quotes
+// and with its escapes: the decoded text rewritten and written back with JSON's escapes, or the
+// marker of st when the escapes do not decode, as in content a piece cut.
+func rewriteContent(st Strategy, content string) string {
+	var v string
+	if json.Unmarshal([]byte(`"`+content+`"`), &v) != nil {
+		return st.marker()
+	}
+	out, _ := st.apply(v)
+	q := quoteJSON(out)
+	return q[1 : len(q)-1]
 }
 
 // markers returns, in order, the markers in s that r writes, a match of markerPattern whose tag
@@ -307,21 +394,41 @@ func (r *Redactor) lineAs(s string, shape lineShape) string {
 
 // lineFrom returns s redacted as [Redactor.lineAs] does, with s the rest of a line whose earlier
 // bytes leave a JSON line in the string state at: a value pattern match in s is inside a string as
-// the whole line has it, not as s alone would.
+// the whole line has it, not as s alone would. s is redacted in modeRewrite when that output is
+// redacted again to itself, and in modeMark otherwise, as [Redactor] describes.
 func (r *Redactor) lineFrom(s string, shape lineShape, at jsonString) string {
-	header := r.textHeader
-	if shape == shapeJSON {
-		header = r.jsonHeader
-		s = r.jsonValues(s)
+	out := r.redact(s, shape, at, modeRewrite)
+	if r.rewrites && out != s && r.redact(out, shape, at, modeRewrite) != out {
+		return r.redact(s, shape, at, modeMark)
 	}
-	s = r.replaceKeys(header, s)
-	spans, _ := r.contentSpans(s, shape, at)
+	return out
+}
+
+// pieceFrom returns s redacted as [Redactor.lineFrom] reads it, in modePiece: s is a piece of a
+// line a [Writer] cut, which may end inside a value, so every secret becomes its marker.
+func (r *Redactor) pieceFrom(s string, shape lineShape, at jsonString) string {
+	return r.redact(s, shape, at, modePiece)
+}
+
+// redact returns s, read as shape from the string state at, with its key values and then the spans
+// [Redactor.contentSpans] finds in what the keys left replaced as md says.
+func (r *Redactor) redact(s string, shape lineShape, at jsonString, md mode) string {
+	if shape == shapeJSON {
+		s = r.jsonValues(s, md)
+	}
+	s = r.replaceKeys(s, shape, md)
+	spans, _ := r.contentSpans(s, shape, at, md)
 	return replaceSpans(s, spans)
 }
 
-// replaceKeys returns s with the value of every match of header, textHeader or jsonHeader,
-// replaced by the marker of its key.
-func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
+// replaceKeys returns s with the value of every match of the header of shape, textHeader or
+// jsonHeader, replaced by the marker of its key, or, in modeRewrite, as the Strategy of its key
+// rewrites it: a text value as it stands, and the content of a JSON string decoded.
+func (r *Redactor) replaceKeys(s string, shape lineShape, md mode) string {
+	header := r.textHeader
+	if shape == shapeJSON {
+		header = r.jsonHeader
+	}
 	ms := header.FindAllStringSubmatchIndex(s, -1)
 	if ms == nil {
 		return s
@@ -331,8 +438,16 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 	for _, m := range ms {
 		key, keyEnd, value := headerSpan(m)
 		b.WriteString(s[last:value])
-		mk, _ := r.KeyMarker(s[key:keyEnd])
-		b.WriteString(mk)
+		st := r.keys[normaliseKey(s[key:keyEnd])]
+		repl := st.marker()
+		switch {
+		case md != modeRewrite || !st.rewritesText():
+		case shape == shapeJSON:
+			repl = rewriteContent(st, s[value:m[1]])
+		default:
+			repl, _ = st.apply(s[value:m[1]])
+		}
+		b.WriteString(repl)
 		last = m[1]
 	}
 	b.WriteString(s[last:])
@@ -369,7 +484,11 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 // token characters it continues across, marked token, and a pattern's the union of the matches it
 // claims from. An extent holds every span its match was claimed as, and the bytes of the match that claim gives
 // to an earlier Rule or that a span keeps as they are.
-func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]valueMatch, [][]valueMatch) {
+//
+// In modeRewrite a match of a Rule whose Strategy rewrites text, claimed whole, is replaced as the
+// Strategy rewrites it, and a part of one, or a prefixed token continued across marker-shaped text,
+// takes the Rule's marker. md also chooses the token of a prefix Rule, by [contentRule.token].
+func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mode) ([]valueMatch, [][]valueMatch) {
 	if len(r.content) == 0 {
 		return nil, nil
 	}
@@ -389,6 +508,11 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 			found = unionMatches(r.matchValues([]valueRule{c.value}, s, shape, at),
 				r.replacedMatches(c.value, s, spans, shape, at))
 			recognised = found
+			if md == modeRewrite && c.strategy.rewritesText() {
+				for j := range found {
+					found[j] = c.rewritten(s, found[j])
+				}
+			}
 		} else {
 			// The spans are the earlier Rules' and the markers', unchanged while this Rule's matches are
 			// read, and a match starts after the one before it: cursor only moves forward.
@@ -398,7 +522,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 			// the chain walks on from chainEnd, which stops at once, and a run of adjacent fragments is
 			// not walked once per match.
 			chainEnd := 0
-			ms := c.prefix.FindAllStringSubmatchIndex(s, -1)
+			ms := c.token(md).FindAllStringSubmatchIndex(s, -1)
 			found, recognised = make([]valueMatch, 0, len(ms)), make([]valueMatch, 0, len(ms))
 			for _, m := range ms {
 				start, end := m[3], max(m[1], chainEnd)
@@ -420,7 +544,11 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 					r.isPrefix(s[m[0]:max(start, spans[cursor].start)]) {
 					start = max(start, spans[cursor].start)
 				}
-				found = append(found, valueMatch{start: start, end: end, repl: c.repl})
+				vm := valueMatch{start: start, end: end, repl: c.strategy.marker()}
+				if md == modeRewrite && c.strategy.rewritesText() && start == m[3] && end == m[1] {
+					vm = c.rewritten(s, vm)
+				}
+				found = append(found, vm)
 				recognised = append(recognised, valueMatch{start: m[0], end: end, token: true})
 			}
 		}
@@ -450,6 +578,11 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 			}
 			v := version
 			found := r.replacedMatches(c.value, s, spans, shape, at)
+			if md == modeRewrite && c.strategy.rewritesText() {
+				for j := range found {
+					found[j] = c.rewritten(s, found[j])
+				}
+			}
 			n := len(spans)
 			spans = claim(spans, found)
 			if len(spans) > n {
@@ -534,7 +667,11 @@ func claim(spans, matches []valueMatch) []valueMatch {
 				next = min(next, spans[k].start)
 			}
 			if next > start {
-				gaps = append(gaps, valueMatch{start: start, end: next, repl: m.repl})
+				repl := m.repl
+				if m.marker != "" && (start != m.start || next != m.end) {
+					repl = m.marker
+				}
+				gaps = append(gaps, valueMatch{start: start, end: next, repl: repl})
 			}
 			if k == len(spans) {
 				break
@@ -612,12 +749,16 @@ func mapSpans(ms []valueMatch, edits []keyEdit) {
 // valueMatch is a match of a value pattern that is redacted: s[start:end] becomes repl. found
 // reports a span a rule's finder returned, which may lie inside a longer number. token reports an
 // extent [Redactor.contentSpans] returns for a prefixed token, which continues across marker-shaped
-// text after it; a pattern's extent does not.
+// text after it; a pattern's extent does not. quoted reports a whole number outside a JSON string,
+// whose repl is a JSON string. marker, when set, is what a part of the match becomes, as repl is
+// its whole text rewritten.
 type valueMatch struct {
 	start, end int
 	repl       string
+	marker     string
 	found      bool
 	token      bool
+	quoted     bool
 }
 
 // matchValues returns, in order and not overlapping, the matches of the value patterns values in
@@ -718,7 +859,7 @@ func outsideStrings(s string, ms []valueMatch, at jsonString) []valueMatch {
 			end++
 		}
 		if wholeNumber(s, start, end) {
-			m.start, m.end, m.repl = start, end, `"`+m.repl+`"`
+			m.start, m.end, m.repl, m.quoted = start, end, `"`+m.repl+`"`, true
 			out = append(out, m)
 		}
 	}
@@ -840,8 +981,8 @@ func replaceSpans(s string, ms []valueMatch) string {
 type headerValue struct {
 	// start is where the key's match starts, value where the value starts and end where it ends.
 	start, value, end int
-	// marker is the marker of the key.
-	marker string
+	// strategy is the Strategy of the key.
+	strategy Strategy
 	// str reports the content of a string, from after its opening quote to its closing unescaped
 	// quote, or to the end of the text, before a backslash that ends it.
 	str bool
@@ -890,9 +1031,9 @@ func (r *Redactor) headerValues(s string) []headerValue {
 				from = value
 				continue
 			}
-			mk, _ := r.KeyMarker(s[m[4]:m[5]])
+			st := r.keys[normaliseKey(s[m[4]:m[5]])]
 			end, open := skipJSONValue(s, value)
-			out = append(out, headerValue{start: start, value: value, end: end, marker: mk, open: open})
+			out = append(out, headerValue{start: start, value: value, end: end, strategy: st, open: open})
 			from = end
 			continue
 		}
@@ -905,18 +1046,18 @@ func (r *Redactor) headerValues(s string) []headerValue {
 		if json.Unmarshal([]byte(s[esc.start:esc.nameEnd]), &name) != nil || value == len(s) {
 			continue
 		}
-		mk, ok := r.KeyMarker(name)
+		st, ok := r.keys[normaliseKey(name)]
 		if !ok {
 			continue
 		}
 		if s[value] == '"' {
 			end := stringEnd(s, value+1)
-			out = append(out, headerValue{start: start, value: value + 1, end: end, marker: mk, str: true})
+			out = append(out, headerValue{start: start, value: value + 1, end: end, strategy: st, str: true})
 			from = end
 			continue
 		}
 		end, open := skipJSONValue(s, value)
-		out = append(out, headerValue{start: start, value: value, end: end, marker: mk, open: open})
+		out = append(out, headerValue{start: start, value: value, end: end, strategy: st, open: open})
 		from = end
 	}
 	return out
@@ -1005,14 +1146,30 @@ func stringEnd(s string, i int) int {
 // one.
 func (v headerValue) repl() string {
 	if v.str {
-		return v.marker
+		return v.strategy.marker()
 	}
-	return `"` + v.marker + `"`
+	return `"` + v.strategy.marker() + `"`
+}
+
+// rewritten returns what replaces v in s, the text it was found in, as the Strategy of its key
+// rewrites it: the content of a string decoded, rewritten and written back with JSON's escapes, and
+// any other value as [Strategy.applyJSON] writes it. A value cut by the end of s, a string with no
+// closing quote or one that runs to the end of s, takes [headerValue.repl], the marker.
+func (v headerValue) rewritten(s string) string {
+	switch {
+	case !v.strategy.rewritesText() || v.open != nil || v.str && (v.end == len(s) || s[v.end] != '"'):
+		return v.repl()
+	case v.str:
+		return rewriteContent(v.strategy, s[v.value:v.end])
+	default:
+		return v.strategy.applyJSON(s[v.value:v.end])
+	}
 }
 
 // jsonValues returns the JSON text s with every value [Redactor.headerValues] finds replaced by
-// the marker of its key, as a JSON string unless the value is the content of one.
-func (r *Redactor) jsonValues(s string) string {
+// the marker of its key, as a JSON string unless the value is the content of one, or, in
+// modeRewrite, by [headerValue.rewritten].
+func (r *Redactor) jsonValues(s string, md mode) string {
 	values := r.headerValues(s)
 	if len(values) == 0 {
 		return s
@@ -1021,7 +1178,11 @@ func (r *Redactor) jsonValues(s string) string {
 	last := 0
 	for _, v := range values {
 		b.WriteString(s[last:v.value])
-		b.WriteString(v.repl())
+		if md == modeRewrite {
+			b.WriteString(v.rewritten(s))
+		} else {
+			b.WriteString(v.repl())
+		}
 		last = v.end
 	}
 	b.WriteString(s[last:])
