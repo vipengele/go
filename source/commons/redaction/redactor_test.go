@@ -248,6 +248,26 @@ func TestRedactorLineByShape(t *testing.T) {
 	}
 }
 
+// TestRedactorIndentedJSONValue pins that the value of a redacted key that is an array or an object
+// spanning several lines of an indented document is replaced whole, up to its closing bracket.
+func TestRedactorIndentedJSONValue(t *testing.T) {
+	r := New(NewRedaction().HTTP())
+	in := "{\n  \"Cookie\": [\n    \"sid=secret1\",\n    \"tok=secret2\"\n  ],\n  \"Set-Cookie\": {\n    \"a\": \"secret3\"\n  },\n  \"n\": 1\n}\n"
+	want := "{\n  \"Cookie\": \"[REDACTED:credential]\",\n  \"Set-Cookie\": \"[REDACTED:credential]\",\n  \"n\": 1\n}\n"
+	for name, redact := range map[string]func(string) string{"JSON": r.JSON, "Text": r.Text} {
+		got := redact(in)
+		if got != want {
+			t.Errorf("%s(%q) = %q, want %q", name, in, got, want)
+		}
+		if !json.Valid([]byte(got)) {
+			t.Errorf("%s(%q) = %q, not valid JSON", name, in, got)
+		}
+		if strings.Contains(got, "secret") {
+			t.Errorf("%s(%q) = %q, holds a secret", name, in, got)
+		}
+	}
+}
+
 // TestRedactorDecodeBytes pins that a JSON string that is the base64 form of bytes holding a
 // secret becomes those bytes, redacted, as a JSON string, wherever it sits, while every other
 // string, including base64 of clean bytes and base64 that follows an escaped quote inside a

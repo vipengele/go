@@ -599,18 +599,16 @@ const (
 	skipInside skipStep = iota
 	// skipLast is the last byte of the value, the bracket that closes it.
 	skipLast
-	// skipAfter is the first byte after the value, the delimiter that ends a scalar or a newline.
+	// skipAfter is the first byte after a scalar, the delimiter that ends it.
 	skipAfter
 )
 
-// next advances the skip over c and returns where c stands relative to the value. A newline ends
-// the value, as it ends the line.
+// next advances the skip over c and returns where c stands relative to the value. An array or an
+// object runs across newlines to the bracket that closes it, so a pretty-printed value is skipped
+// whole.
 func (k *jsonSkip) next(c byte) skipStep {
-	if c == '\n' {
-		return skipAfter
-	}
 	if k.scalar {
-		if strings.IndexByte(",}] \t\r", c) >= 0 {
+		if strings.IndexByte(",}] \t\r\n", c) >= 0 {
 			return skipAfter
 		}
 		return skipInside

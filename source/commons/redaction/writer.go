@@ -280,6 +280,11 @@ func (w *Writer) dropContinuation(p []byte) []byte {
 			}
 			w.cont = continueJSON
 		case continueJSONValue:
+			// A newline ends the record, and with it the value the record cut off.
+			if c == '\n' {
+				w.cont = continueNone
+				return p[i:]
+			}
 			switch w.skip.next(c) {
 			case skipLast:
 				w.cont = continueNone
