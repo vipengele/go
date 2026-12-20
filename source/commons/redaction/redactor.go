@@ -328,8 +328,8 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 //
 // It also returns, for each Rule, the extents of the matches it recognised, in order of start: a
 // prefixed token's from the start of its prefix to the end of the token and of the markers and
-// token characters it continues across, and a pattern's the union of the matches it claims from.
-// An extent holds every span its match was claimed as, and the bytes of the match that claim gives
+// token characters it continues across, marked token, and a pattern's the union of the matches it
+// claims from. An extent holds every span its match was claimed as, and the bytes of the match that claim gives
 // to an earlier Rule or that a span keeps as they are.
 func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]valueMatch, [][]valueMatch) {
 	if len(r.content) == 0 {
@@ -382,7 +382,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 					start = max(start, spans[cursor].start)
 				}
 				found = append(found, valueMatch{start: start, end: end, repl: c.repl})
-				recognised = append(recognised, valueMatch{start: m[0], end: end})
+				recognised = append(recognised, valueMatch{start: m[0], end: end, token: true})
 			}
 		}
 		n := len(spans)
@@ -587,11 +587,14 @@ func mapSpans(ms []valueMatch, edits []keyEdit) {
 }
 
 // valueMatch is a match of a value pattern that is redacted: s[start:end] becomes repl. found
-// reports a span a rule's finder returned, which may lie inside a longer number.
+// reports a span a rule's finder returned, which may lie inside a longer number. token reports an
+// extent [Redactor.contentSpans] returns for a prefixed token, which continues across marker-shaped
+// text after it; a pattern's extent does not.
 type valueMatch struct {
 	start, end int
 	repl       string
 	found      bool
+	token      bool
 }
 
 // matchValues returns, in order and not overlapping, the matches of the value patterns values in

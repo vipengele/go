@@ -29,6 +29,9 @@ const (
 	// continueToken drops the token characters that follow a flushed prefixed token, and the
 	// marker-shaped text it continues across with the token characters after that.
 	continueToken
+	// continueTokenChars drops the token characters that follow a flushed value pattern match, up
+	// to the first byte that is not one; a marker's "[" ends it like any other such byte.
+	continueTokenChars
 	// continueText drops a text key value up to the end of the line.
 	continueText
 	// continueJSON drops a JSON key value up to its closing unescaped quote or the end of the
@@ -58,8 +61,8 @@ const (
 // redacted secret and the rest of it is dropped as it arrives, a JSON key value that is not a
 // string up to the bracket that closes it or the delimiter after a scalar, following the strings
 // and nesting inside it, and a prefixed token or a value pattern match up to the first byte that
-// is not a token character. As line redaction follows a token, the drop follows it across
-// marker-shaped text, "[REDACTED]" or "[REDACTED:<tag>]", that comes right after it, and over the
+// is not a token character. As line redaction follows a prefixed token, and only a prefixed token,
+// the drop follows it across marker-shaped text, "[REDACTED]" or "[REDACTED:<tag>]", that comes right after it, and over the
 // token characters after that text. Bytes that start like a marker there are held until they
 // settle: a whole marker is dropped, and bytes that cannot become one are the start of the next
 // piece, as they are when the held bytes end inside them; [Writer.Flush] holds them back and
@@ -224,10 +227,12 @@ func (w *Writer) appendPiece(out []byte, cut int) []byte {
 // token or value pattern match, in buf that starts before it and does not end before it, read as
 // the shape of the line, and what to drop of one that runs to the end of buf. A JSON key value
 // that is not a string and runs to the end of buf takes precedence over a string inside it, and
-// its skip state is kept in skip. When the last such extent is followed by the proper prefix of a
-// marker up to the end of buf, at most [maxBuffered] bytes, it ends the piece there instead, and
-// the prefix stays in buf for [Writer.dropContinuation] to settle: the extent may go on across the
-// marker.
+// its skip state is kept in skip. An extent of a prefixed token that runs to the end of buf goes on
+// as continueToken, and one of a value pattern match as continueTokenChars. When the last such
+// extent is a prefixed token's and is followed by the proper prefix of a marker up to the end of
+// buf, at most [maxBuffered] bytes, it ends the piece there instead, and the prefix stays in buf for
+// [Writer.dropContinuation] to settle: the token may go on across the marker. A value pattern match
+// never goes on across a marker, so the bytes after it are cut as any others are.
 func (w *Writer) pieceEnd(cut int) (int, continuation) {
 	header, headerCont := w.r.textHeader, continueText
 	if w.shape == shapeJSON {
@@ -274,14 +279,17 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 			if m.start < cut && m.end >= cut {
 				end = max(end, m.end)
 				if m.end == len(w.buf) && cont == continueNone {
-					cont = continueToken
+					cont = continueTokenChars
+					if m.token {
+						cont = continueToken
+					}
 				}
 			}
 		}
 		if end == cut {
 			if n := len(matches); n > 0 && cont == continueNone {
 				m := matches[n-1]
-				if m.start < end && m.end <= end && len(w.buf)-m.end <= maxBuffered && openMarker(w.buf[m.end:]) {
+				if m.token && m.start < end && m.end <= end && len(w.buf)-m.end <= maxBuffered && openMarker(w.buf[m.end:]) {
 					return m.end, continueToken
 				}
 			}
@@ -295,7 +303,8 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 // Rule recognises when buf is redacted as a piece of its line, with the extents that overlap joined
 // into one: the extents [Redactor.contentSpans] returns, read as the shape of the line from the
 // string state at, in buf with its key values replaced as [Redactor.lineFrom] replaces them, each
-// mapped back to buf. A piece cut outside them splits no match line redaction replaces, whether
+// mapped back to buf. A joined extent is a prefixed token's, marked token, when the extent that
+// sets its end is, or either of two that end together is. A piece cut outside them splits no match line redaction replaces, whether
 // the match is claimed whole, in parts shared with earlier Rules' matches, or with bytes it keeps,
 // such as the scheme before a Bearer token; bytes of a match retained past a cut that splits it no
 // longer match on their own. An extent that reaches into a replaced key value, such as a prefixed
@@ -325,7 +334,12 @@ func (w *Writer) contentMatches() []valueMatch {
 	joined := extents[:0]
 	for _, e := range extents {
 		if n := len(joined); n > 0 && e.start < joined[n-1].end {
-			joined[n-1].end = max(joined[n-1].end, e.end)
+			switch j := &joined[n-1]; {
+			case e.end > j.end:
+				j.end, j.token = e.end, e.token
+			case e.end == j.end:
+				j.token = j.token || e.token
+			}
 			continue
 		}
 		joined = append(joined, e)
@@ -369,6 +383,11 @@ func (w *Writer) dropContinuation(p []byte) []byte {
 			case open && len(w.buf) < maxBuffered:
 				w.buf = append(w.buf, c)
 			default:
+				w.cont = continueNone
+				return p[i:]
+			}
+		case continueTokenChars:
+			if !isTokenChar(c) {
 				w.cont = continueNone
 				return p[i:]
 			}

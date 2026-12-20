@@ -1292,6 +1292,33 @@ func TestRedactingWriterTokenAcrossMarkerSplitAtEveryOffset(t *testing.T) {
 	}
 }
 
+// TestRedactingWriterPatternMatchStopsAtMarker pins that the rest of a value pattern match written
+// as the end of a piece is dropped up to the first byte that is not a token character, and does not
+// follow the match across marker-shaped text after it, as line redaction does not: only a prefixed
+// token continues across a marker.
+func TestRedactingWriterPatternMatchStopsAtMarker(t *testing.T) {
+	r := New(NewRedaction().Payment())
+	tests := []struct{ name, head, rest string }{
+		{"inside marker", "card 4111111111111111[RE", "DACTED]note end\n"},
+		{"at match end", "card 4111111111111111", "[REDACTED]note end\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, tt.head)
+			if err := w.Flush(); err != nil {
+				t.Fatalf("Flush: %v", err)
+			}
+			writeAll(t, w, tt.rest)
+			line := strings.TrimSuffix(tt.head+tt.rest, "\n")
+			if got, want := out.String(), r.Text(line)+"\n"; got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // TestRedactingWriterCloseWritesHeldMarkerStart pins that the start of a marker held after a
 // flushed token is written by Close, as line redaction keeps text that never becomes a marker.
 func TestRedactingWriterCloseWritesHeldMarkerStart(t *testing.T) {
