@@ -672,3 +672,70 @@ func TestRegisterRejectsEmptyName(t *testing.T) {
 	}()
 	filestore.New(memstore.New(), filestore.Config{}).Register("", (&hook{}).run)
 }
+
+func TestLongestPrefixTakesItsHookWhateverTheRegistrationOrder(t *testing.T) {
+	store := memstore.New()
+	store.Put("p/x/1", []byte("one"))
+	for _, order := range [][]string{{"p/", "p/x/"}, {"p/x/", "p/"}} {
+		hooks := map[string]*hook{"p/": {}, "p/x/": {}}
+		h := newHarness(store, "")
+		for _, prefix := range order {
+			h.cache.RegisterPrefix(prefix, hooks[prefix].run)
+		}
+		h.mustLoad(t)
+		if got := hooks["p/x/"].calls.Load(); got != 1 {
+			t.Fatalf("order %v: longest prefix hook calls = %d, want 1", order, got)
+		}
+		if got := hooks["p/"].calls.Load(); got != 0 {
+			t.Fatalf("order %v: shorter prefix hook calls = %d, want 0", order, got)
+		}
+	}
+}
+
+func TestRepeatedPrefixTakesTheHookRegisteredFirst(t *testing.T) {
+	store := memstore.New()
+	store.Put("p/1", []byte("one"))
+	first, second := &hook{}, &hook{}
+	h := newHarness(store, "")
+	h.cache.RegisterPrefix("p/", first.run)
+	h.cache.RegisterPrefix("p/", second.run)
+	h.mustLoad(t)
+	if first.calls.Load() != 1 || second.calls.Load() != 0 {
+		t.Fatalf("hook calls = %d, %d, want 1, 0", first.calls.Load(), second.calls.Load())
+	}
+}
+
+func TestRevocationDropsEachNameOnceAndDeletesItsDiskCopyCleanly(t *testing.T) {
+	dir := t.TempDir()
+	store := newCountingStore()
+	store.Put("p/1", []byte("one"))
+	store.Put("p/2", []byte("two"))
+	h := newHarness(store, dir)
+	h.cache.RegisterPrefix("p/", (&hook{}).run)
+	h.mustLoad(t)
+
+	// A second Load revokes names that are both tracked and on disk.
+	store.Delete("p/1")
+	store.Delete("p/2")
+	h.mustLoad(t)
+
+	requireNotServed(t, h.cache, "p/1")
+	requireNotServed(t, h.cache, "p/2")
+	if got := h.count(slog.LevelInfo); got != 2 {
+		t.Fatalf("info records = %d, want one drop per name: %+v", got, h.rec.Records())
+	}
+	if got := h.count(slog.LevelWarn); got != 0 {
+		t.Fatalf("warn records = %d, want none: %+v", got, h.rec.Records())
+	}
+}
+
+func TestServingWithADiskCopyLogsNoWarning(t *testing.T) {
+	store := memstore.New()
+	store.Put("a", []byte("one"))
+	h := newHarness(store, t.TempDir())
+	h.cache.Register("a", (&hook{}).run)
+	h.mustLoad(t)
+	if got := h.count(slog.LevelWarn); got != 0 {
+		t.Fatalf("warn records = %d, want none: %+v", got, h.rec.Records())
+	}
+}

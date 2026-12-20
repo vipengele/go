@@ -1,6 +1,8 @@
 package filestore
 
 import (
+	"encoding/binary"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"slices"
@@ -185,5 +187,98 @@ func TestDiskStoredNameMismatchReadsAbsent(t *testing.T) {
 	}
 	if _, _, ok := readDisk(dir, "n"); ok {
 		t.Fatal("file storing another name read as present")
+	}
+}
+
+// withChecksum appends the CRC-32 a disk file ends with, so body reaches the field parsing.
+func withChecksum(body []byte) []byte {
+	return binary.BigEndian.AppendUint32(slices.Clone(body), crc32.ChecksumIEEE(body))
+}
+
+func TestDiskDecodeEmptyFields(t *testing.T) {
+	name, content, version, ok := decodeDisk(encodeDisk("", nil, ""))
+	if !ok || name != "" || len(content) != 0 || version != "" {
+		t.Fatalf("got %q, %q, %q, %v", name, content, version, ok)
+	}
+}
+
+func TestDiskDecodeLongVersionAndContent(t *testing.T) {
+	version := strings.Repeat("v", 100)
+	content := []byte(strings.Repeat("c", 100))
+	name, gotContent, gotVersion, ok := decodeDisk(encodeDisk("n", nil, version))
+	if !ok || name != "n" || len(gotContent) != 0 || gotVersion != version {
+		t.Fatalf("got %q, %q, %q, %v", name, gotContent, gotVersion, ok)
+	}
+	name, gotContent, gotVersion, ok = decodeDisk(encodeDisk("n", content, "v"))
+	if !ok || name != "n" || string(gotContent) != string(content) || gotVersion != "v" {
+		t.Fatalf("got %q, %q, %q, %v", name, gotContent, gotVersion, ok)
+	}
+}
+
+func TestDiskEncodeAllocatesOnce(t *testing.T) {
+	content := []byte("content")
+	if n := testing.AllocsPerRun(10, func() { encodeDisk("name", content, "version") }); n != 1 {
+		t.Fatalf("encodeDisk allocates %v times, want 1", n)
+	}
+}
+
+func TestDiskDecodeFailureReturnsZeroValues(t *testing.T) {
+	valid := encodeDisk("n", []byte("c"), "v")
+	corrupt := slices.Clone(valid)
+	corrupt[len(corrupt)-1] ^= 0xff
+	nameTooLong := withChecksum([]byte{0, 0, 0, 9, 'n'})
+	versionTooLong := withChecksum([]byte{0, 0, 0, 1, 'n', 0, 0, 0, 9, 'v'})
+	for label, data := range map[string][]byte{
+		"empty":            nil,
+		"shorter than min": valid[:2*lengthSize+checksumSize-1],
+		"bad checksum":     corrupt,
+		"name too long":    nameTooLong,
+		"version too long": versionTooLong,
+	} {
+		name, content, version, ok := decodeDisk(data)
+		if ok || name != "" || content != nil || version != "" {
+			t.Errorf("%s: got %q, %q, %q, %v", label, name, content, version, ok)
+		}
+	}
+}
+
+func TestDiskReadFailureReturnsZeroValues(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(diskPath(dir, "other"), encodeDisk("n", []byte("x"), "v"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(diskPath(dir, "corrupt"), []byte("not a disk file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"missing", "other", "corrupt"} {
+		content, version, ok := readDisk(dir, name)
+		if ok || content != nil || version != "" {
+			t.Errorf("%s: got %q, %q, %v", name, content, version, ok)
+		}
+	}
+}
+
+func TestDiskRemoveReportsAFailedRemoval(t *testing.T) {
+	dir := t.TempDir()
+	// A non-empty directory squatting on the copy's path cannot be removed.
+	squat := diskPath(dir, "n")
+	if err := os.MkdirAll(filepath.Join(squat, "child"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeDisk(dir, "n"); err == nil {
+		t.Fatal("removing a non-empty directory succeeded")
+	}
+}
+
+func TestDiskNamesSkipsAValidFileWithAShortHexName(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeDisk(dir, "cfg/a", []byte("x"), "v"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "abcd"), encodeDisk("cfg/b", []byte("x"), "v"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := diskNames(dir, ""); !slices.Equal(got, []string{"cfg/a"}) {
+		t.Fatalf("got %v", got)
 	}
 }
