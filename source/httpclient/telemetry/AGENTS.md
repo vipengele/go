@@ -19,8 +19,31 @@ Run from `source/httpclient/telemetry`: `go build ./...`, `go vet ./...`,
 ## Layout
 
 - `doc.go` — the package documentation, the contract of the adapter.
+- `filter.go` — `Filter` returns the `httpclient.Filter` (named `FilterName`, at
+  `httpclient.OrderObservability`, outside the retry band) that sends each request through
+  `otelhttp.NewTransport` with the `Telemetry`'s providers and propagator, and returns `nil, false`
+  for a disabled or nil `Telemetry`. `Option`: `WithRedaction`. `sendStripped` and `sendOriginal`
+  are the URL-stripping shim pair: the first hands `otelhttp` a request whose URL has no userinfo,
+  query, fragment or opaque text and keeps the original in the request context, the second restores
+  it for the wrapped `Transport`. `redactingTracerProvider` hands `otelhttp` a tracer whose spans are
+  `redactingSpan`s, so the error text of `SetStatus`, `RecordError` and `AddEvent` is redacted by the
+  `Redaction` given, and reduced to the error type without one.
+- `filter_test.go` — the client span and the `traceparent` it sends, one span for a retried request,
+  the disabled case and the URL the wrapped `Transport` sends, against a recorder that exports spans
+  as JSON.
+- `redaction_test.go` — guards that no span carries a query value or userinfo, for a sent and a
+  failed request, and that error text is redacted for every `Redaction` case.
 
 ## Gotchas
+
+- A disabled or nil `Telemetry` returns no Filter; httpclient refuses a nil Filter, so a caller adds
+  it only when `Filter` reports true.
+- The client span carries error text only with `WithRedaction`; without it, the error's type alone.
+  The text is that of the error the wrapped `Transport` returns: httpclient's `Engine` cuts a
+  `*url.Error`'s URL to scheme, host and path, and another engine's error text reaches the
+  `Redaction` as written.
+- The tests' retry policy is a hand-written `resilience.Policy`: `depguard` allows no import of
+  `go.vipengele.org/resilience`.
 
 - `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new
   import outside the allow list or a package-level variable fails lint.
