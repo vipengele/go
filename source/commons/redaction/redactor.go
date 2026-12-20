@@ -338,20 +338,65 @@ func (r *Redactor) KeyMarker(key string) (string, bool) {
 
 // KeyText returns what replaces value, the whole text of a value of key, and reports whether key
 // is a key r redacts: the marker of key, or value with its runes masked as the Strategy of key's
-// Rule says. A mask or partial Strategy rewrites its own output to itself.
+// Rule says, checked by [Redactor.keyText]. A mask or partial Strategy rewrites its own output to
+// itself.
 func (r *Redactor) KeyText(key, value string) (string, bool) {
 	st, ok := r.keys[normaliseKey(key)]
+	return r.keyText(st, value), ok
+}
+
+// keyText returns value rewritten by st, or the marker of st when redacting the rewritten text
+// again, as a line is, changes it. The runes a mask or partial Strategy keeps may be what a content
+// Rule claims, such as the prefix and first runes of a token, and a Rule that claims them in the
+// rewritten text means it held a secret: written as rewritten, the kept runes would leak part of it,
+// so the value fails closed as [Redactor] describes for a line.
+func (r *Redactor) keyText(st Strategy, value string) string {
 	out, _ := st.apply(value)
-	return out, ok
+	if st.rewritesText() && r.line(out) != out {
+		return st.marker()
+	}
+	return out
 }
 
 // KeyJSON returns the JSON text that replaces raw, a whole JSON value of key, and reports whether
 // key is a key r redacts: the marker of key as a JSON string, or, for a mask or partial Strategy, a
 // string or a number with its runes masked as a JSON string, an array with each element replaced
-// so, and the marker as a JSON string in place of an object, a boolean or null.
+// so, and the marker as a JSON string in place of an object, a boolean or null. Each string a mask
+// or partial Strategy writes is checked as [Redactor.keyText] checks it, and becomes the marker
+// when a content Rule claims part of it.
 func (r *Redactor) KeyJSON(key, raw string) (string, bool) {
 	st, ok := r.keys[normaliseKey(key)]
-	return st.applyJSON(raw), ok
+	out := st.applyJSON(raw)
+	if !st.rewritesText() {
+		return out, ok
+	}
+	// applyJSON writes a JSON string or an array of strings and arrays, which decodes and encodes.
+	var v any
+	_ = json.Unmarshal([]byte(out), &v)
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(r.checkedJSON(st, v))
+	return strings.TrimSuffix(b.String(), "\n"), ok
+}
+
+// checkedJSON returns v, a value decoded from what a mask or partial st writes, with every string
+// in it that a content Rule claims part of replaced by the marker of st.
+func (r *Redactor) checkedJSON(st Strategy, v any) any {
+	switch v := v.(type) {
+	case string:
+		if r.line(v) != v {
+			return st.marker()
+		}
+		return v
+	case []any:
+		for i, e := range v {
+			v[i] = r.checkedJSON(st, e)
+		}
+		return v
+	default:
+		return v
+	}
 }
 
 // rewriteContent returns what st puts in place of the content of a JSON string, between its quotes

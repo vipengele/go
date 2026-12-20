@@ -460,6 +460,26 @@ func TestKeyTextAndKeyJSONApplyTheKeyStrategy(t *testing.T) {
 	}
 }
 
+func TestKeyValueWhoseKeptRunesAContentRuleClaimsTakesTheMarker(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Name("authorization"), Partial("secret"))).
+		Add(NewRule(Prefix("ghp_"), Marker("gh"))))
+	token := "ghp_" + strings.Repeat("a1B2c3", 6)
+	if got, ok := r.KeyText("authorization", token); !ok || got != "[REDACTED:secret]" {
+		t.Errorf("KeyText(token) = %q, %v, want [REDACTED:secret], true", got, ok)
+	}
+	if got, _ := r.KeyText("authorization", "abcdefghij"); got != "ab*******j" {
+		t.Errorf("KeyText(abcdefghij) = %q, want ab*******j", got)
+	}
+	if got, _ := r.KeyJSON("authorization", `"`+token+`"`); got != `"[REDACTED:secret]"` {
+		t.Errorf("KeyJSON(token) = %s, want \"[REDACTED:secret]\"", got)
+	}
+	const want = `["ab*******j",["[REDACTED:secret]"]]`
+	if got, _ := r.KeyJSON("authorization", `["abcdefghij",["`+token+`"]]`); got != want {
+		t.Errorf("KeyJSON(array) = %s, want %s", got, want)
+	}
+}
+
 func TestPartialHeaderValueSpanningMoreThanTheSecretTakesTheMarker(t *testing.T) {
 	r := New(NewRedaction().Add(NewRule(Name("password"), Partial("pw"))))
 	line := "password: hunter2 user=alice path=/api/v1/things status=200 duration=12ms"

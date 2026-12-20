@@ -489,6 +489,19 @@ func TestDiscardWritesNothingButFeedsDownstreamRedactingNothing(t *testing.T) {
 	}
 }
 
+func TestHandlerWritesTheKeyMarkerWhenAContentRuleClaimsTheKeptRunes(t *testing.T) {
+	red := redaction.NewRedaction().
+		Add(redaction.NewRule(redaction.Name("authorization"), redaction.Partial("secret"))).
+		Add(redaction.NewRule(redaction.Prefix("ghp_"), redaction.Marker("gh")))
+	var out bytes.Buffer
+	h := slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: noTime})
+	logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red}).InfoContext(t.Context(), "m",
+		"authorization", "ghp_"+strings.Repeat("a1B2c3", 6))
+	if want := `"authorization":"[REDACTED:secret]"`; !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %s:\n%s", want, out.String())
+	}
+}
+
 func TestPartialRuleOverAJSONLineIsTheSameAfterTheHandlerAndTheWriter(t *testing.T) {
 	red := redaction.NewRedaction().
 		Add(redaction.NewRule(redaction.Name("password", "authorization", "pin"), redaction.Partial("secret"))).
