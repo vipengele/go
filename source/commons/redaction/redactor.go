@@ -675,28 +675,41 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 			break
 		}
 	}
-	spans = slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
+	// An unchanged rewritten span still holds bytes another Rule's match needed, so it takes its
+	// marker before the unchanged spans are dropped.
 	if md == modeRewrite {
 		markOverlapped(spans, extents)
 	}
+	spans = slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
 	return spans, extents
 }
 
 // markOverlapped gives every span of spans that a Rule rewrote whole its marker instead when an
-// extent of another Rule overlaps it. A mask or partial Strategy keeps some runes of what it
-// rewrites, and where another Rule's match lies inside or across the rewritten text, the kept runes
-// may be that match's, such as the end of a token in a URL a partial Rule claims: the earlier Rule
-// claims those bytes, so the later Rule's match adds no span, and the rewritten text, starred, is
-// not found again. A rewritten span therefore never keeps a byte another Rule matches.
+// extent of another Rule overlaps it, whether or not the rewrite changed its bytes. A mask or
+// partial Strategy keeps some runes of what it rewrites, and where another Rule's match lies inside
+// or across the rewritten text, the kept runes may be that match's, such as the end of a token in a
+// URL a partial Rule claims: the earlier Rule claims those bytes, so the later Rule's match adds no
+// span, and the rewritten text, starred, is not found again. A rewritten span therefore never keeps
+// a byte another Rule matches.
+//
+// spans and each Rule's extents are in order of start, so one cursor per Rule only moves forward: it
+// passes an extent that ends at or before a span's start, which no later span overlaps either. The
+// extent it stops at is the one that starts first of those ending after the span's start, so the
+// span overlaps an extent of that Rule exactly when that one starts before the span ends. A line
+// costs one pass over spans and over every Rule's extents.
 func markOverlapped(spans []valueMatch, extents [][]valueMatch) {
+	cursors := make([]int, len(extents))
 	for k, sp := range spans {
 		if sp.marker == "" || sp.repl == sp.marker {
 			continue
 		}
 		for j, ext := range extents {
-			if j != sp.rule && slices.ContainsFunc(ext, func(e valueMatch) bool {
-				return e.start < sp.end && sp.start < e.end
-			}) {
+			c := cursors[j]
+			for c < len(ext) && ext[c].end <= sp.start {
+				c++
+			}
+			cursors[j] = c
+			if j != sp.rule && c < len(ext) && ext[c].start < sp.end {
 				spans[k].repl = sp.marker
 				break
 			}

@@ -343,7 +343,7 @@ func TestRedactorDecodeBytes(t *testing.T) {
 }
 
 // BenchmarkContentSpans redacts a 64 KiB line of back-to-back matches of one Rule, or of a Rule
-// beside every match of the Rule before it; the time grows linearly with the line.
+// beside every match of the Rule before it, rewritten or not; the time grows linearly with the line.
 func BenchmarkContentSpans(b *testing.B) {
 	for name, tc := range map[string]struct {
 		red  Redaction
@@ -353,6 +353,8 @@ func BenchmarkContentSpans(b *testing.B) {
 		"prefix":  {NewRedaction().Prefixes("tok_"), "tok_abcd "},
 		"pattern after a pattern": {NewRedaction().Pattern("a", regexp.MustCompile(`x`), nil).
 			Pattern("n", regexp.MustCompile(`\d{4}`), nil), "x1234 "},
+		"rewrite beside another Rule": {NewRedaction().Add(NewRule(Prefix("ghp_"), Mask("gh"))).
+			Add(NewRule(Prefix("tok_"), Marker("tok"))), "ghp_abcd tok_abcd "},
 	} {
 		for _, size := range []int{64 << 10, 128 << 10} {
 			line := strings.Repeat(tc.unit, size/len(tc.unit))
@@ -621,5 +623,63 @@ func TestPartialHeaderValueOfOneTokenIsRewritten(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A rewritten match whose text is already in its Strategy's output shape is unchanged, and it still
+// holds the bytes a later Rule's match needed: it takes its marker, so none of those bytes is
+// written.
+func TestUnchangedRewriteAnotherRuleOverlapsTakesTheMarker(t *testing.T) {
+	gh := NewRule(Prefix("ghp_"), Partial("gh"))
+	tests := []struct {
+		name, in, want string
+		red            Redaction
+	}{
+		{
+			"suffix the later Rule matches",
+			"x ghp_public" + strings.Repeat("*", 28) + "secret y", "x ghp_[REDACTED:gh] y",
+			NewRedaction().Add(gh).Add(NewRule(Pattern(regexp.MustCompile(`secret\b`), nil), Marker("s"))),
+		},
+		{
+			"starred suffix the later Rule matches",
+			"x ghp_AB*******Z y", "x ghp_[REDACTED:gh] y",
+			NewRedaction().Add(gh).Add(NewRule(Pattern(regexp.MustCompile(`AB\*{7}Z`), nil), Marker("s"))),
+		},
+		{
+			"no other Rule's match",
+			"x ghp_AB*******Z y", "x ghp_AB*******Z y",
+			NewRedaction().Add(gh).Add(NewRule(Pattern(regexp.MustCompile(`secret\b`), nil), Marker("s"))),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New(tt.red)
+			once := r.Text(tt.in)
+			if once != tt.want {
+				t.Fatalf("Text(%q) = %q, want %q", tt.in, once, tt.want)
+			}
+			if twice := r.Text(once); twice != once {
+				t.Errorf("Text(%q) = %q, want it unchanged", once, twice)
+			}
+		})
+	}
+}
+
+// A line of many matches of several Rules, some overlapping, redacts each as it is redacted alone.
+func TestManyRewrittenMatchesBesideOtherRulesMatches(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Pattern(regexp.MustCompile(`https?://\S+`), nil), Partial("url"))).
+		Add(NewRule(Prefix("ghp_"), Mask("gh"))).
+		Add(NewRule(Pattern(regexp.MustCompile(`token=\S+`), nil), Marker("tok"))))
+	units := []string{"https://a.example.com/x?token=0123456789", "ghp_abcdefghij", "token=abcdef",
+		"https://b.example.com/y", "ghp_ab*******j"}
+	var in, want []string
+	for i := range 10000 {
+		u := units[i%len(units)]
+		in = append(in, u)
+		want = append(want, r.Text(u))
+	}
+	if got := r.Text(strings.Join(in, " ")); got != strings.Join(want, " ") {
+		t.Errorf("Text of %d matches differs from each match redacted alone", len(in))
 	}
 }
