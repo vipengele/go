@@ -11,6 +11,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -47,7 +48,8 @@ func recordingTracer(t *testing.T) (*tracer, *tracetest.SpanRecorder, context.Co
 }
 
 // stdoutTelemetry returns an enabled Telemetry whose traces and metrics the stdout exporter writes
-// to the returned buffer, which holds them all once the Telemetry is shut down.
+// to the returned buffer. Metrics are collected only when the Telemetry shuts down, so the buffer
+// holds them all once it has.
 func stdoutTelemetry(t *testing.T) (*telemetry.Telemetry, *bytes.Buffer) {
 	t.Helper()
 
@@ -56,6 +58,7 @@ func stdoutTelemetry(t *testing.T) (*telemetry.Telemetry, *bytes.Buffer) {
 	cfg.ServiceName = "postgres-telemetry-test"
 	cfg.Exporter = telemetry.ExporterStdout
 	cfg.Logs = false
+	cfg.MetricsInterval = time.Hour
 
 	var buf bytes.Buffer
 

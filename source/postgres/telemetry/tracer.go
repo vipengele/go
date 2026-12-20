@@ -22,14 +22,17 @@ import (
 // built over t's tracer and meter providers, set with postgres.WithQueryTracer. A disabled or nil t
 // returns none, so the pool is built untraced and nothing is started.
 //
-// The tracer records the db.client.operation metrics of every statement, and a span per query,
-// batch, copy, prepare, connect and acquire whose context holds a recording span, such as one
-// telemetry.Span started; a statement run under no span is not traced. A span is named by the
+// The tracer records the db.client.operation duration and error metrics for each query, prepare,
+// copy, connect and acquire, and for each batch as a whole, which carries no operation name; a
+// batch statement only increments the error count, under its operation name. It records a span per
+// query, batch, copy, prepare, connect and acquire whose context holds a recording span, such as
+// one telemetry.Span started; a statement run under no span records no span. A span is named by the
 // statement's command keyword when it is one the tracer recognises (SELECT), and UNKNOWN otherwise,
 // so a statement run by its prepared statement name is UNKNOWN unless the name is itself a
-// recognised keyword, which then names it. The name is read from the text passed to the query, before a
-// pgx QueryRewriter runs; a COPY span is named COPY and
-// carries no table or column name. No span carries statement text, an argument, a prepared
+// recognised keyword, which then names it. A query's name is read from the text passed to it, before a
+// pgx QueryRewriter runs; a batch statement's name is read from the text the rewriter returns, since
+// pgx rewrites queued statements before tracing them. A COPY span is named COPY and carries no table
+// or column name. No span carries statement text, an argument, a prepared
 // statement name (pgx derives it from the statement text) or error text: an error is recorded as
 // the Error status, its SQLSTATE and its type. A Postgres error quotes the value it rejects and pgx's encoding errors quote the argument,
 // so error text would carry the arguments into the span. This holds only for the spans the tracer
@@ -45,11 +48,13 @@ func Options(t *telemetry.Telemetry) []postgres.Option {
 
 // RecordStats exports the statistics of pool through t's meter provider, read at each collection
 // of t's metrics until t shuts down. Every data point carries db.client.connection.pool.name, the
-// String of role. Two pools of the same role recorded through one t collide in one series that
-// describes neither: a gauge such as pgxpool.max_connections keeps one pool's observation. It
-// returns the error of registering the instruments. A disabled or nil t records nothing and returns
-// nil. The statistics callbacks keep pool reachable until t shuts down and cannot be unregistered,
-// so call it once per long-lived pool.
+// pool's host:port/database, the same server address, port and database its spans carry, with no
+// user or password, and postgres.role, the String of role. Only pools of the same role to the same
+// host, port and database share a series, and then they collide in one series that describes
+// neither: a gauge such as pgxpool.max_connections keeps one observation. It returns the error of
+// registering the instruments. A disabled or nil t records nothing and returns nil. The statistics
+// callbacks keep pool reachable until t shuts down and cannot be unregistered, so call it once per
+// long-lived pool.
 func RecordStats(t *telemetry.Telemetry, pool *pgxpool.Pool, role postgres.Role) error {
 	if !t.Enabled() {
 		return nil
@@ -57,7 +62,7 @@ func RecordStats(t *telemetry.Telemetry, pool *pgxpool.Pool, role postgres.Role)
 
 	err := otelpgx.RecordStats(pool,
 		otelpgx.WithStatsMeterProvider(t.MeterProvider()),
-		otelpgx.WithStatsAttributes(attribute.String("db.client.connection.pool.name", role.String())),
+		otelpgx.WithStatsAttributes(attribute.String("postgres.role", role.String())),
 	)
 	if err != nil {
 		return fmt.Errorf("telemetry: pool statistics: %w", err)
@@ -74,9 +79,10 @@ type tracer struct {
 
 // newTracer returns the tracer over tp and mp, with the statement text left out of every span.
 // Leaving the statement out also leaves out the arguments, which otelpgx records only alongside it.
-// The operation metrics of a query, a prepare and each statement of a batch carry its operation name
-// as db.operation.name, and the aggregate of a batch carries none, so a failed batch statement and
-// the failed batch it ends are counted in different series.
+// The duration and error metrics of a query and a prepare carry its operation name as
+// db.operation.name; those of a copy, a connect, an acquire and a batch as a whole carry none. A
+// batch statement only increments the error count, under its operation name, so a failed batch
+// statement and the failed batch it ends are counted in different series.
 func newTracer(tp trace.TracerProvider, mp metric.MeterProvider) *tracer {
 	return &tracer{otelpgx.NewTracer(
 		otelpgx.WithTracerProvider(tp),

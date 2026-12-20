@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -330,42 +331,63 @@ func TestDBRecordStatsExportsPoolMetrics(t *testing.T) {
 	tel, buf := stdoutTelemetry(t)
 
 	direct, pooled := databaseURLs(t)
+	cfg := postgres.Config{Direct: direct, Pooled: pooled}
 
-	pool, err := postgres.Connect(t.Context(), postgres.Config{Direct: direct, Pooled: pooled}, postgres.Pooled)
-	if err != nil {
-		t.Fatalf("Connect: %v", err)
+	roles := []postgres.Role{postgres.Pooled, postgres.Direct}
+	names := make(map[postgres.Role]string, len(roles))
+
+	for _, role := range roles {
+		pool, err := postgres.Connect(t.Context(), cfg, role)
+		if err != nil {
+			t.Fatalf("Connect(%s): %v", role, err)
+		}
+
+		defer pool.Close()
+
+		cc := pool.Config().ConnConfig
+		names[role] = fmt.Sprintf("%s:%d/%s", cc.Host, cc.Port, cc.Database)
+
+		if err := RecordStats(tel, pool, role); err != nil {
+			t.Fatalf("RecordStats(%s): %v", role, err)
+		}
+
+		if err := pool.Ping(t.Context()); err != nil {
+			t.Fatalf("Ping(%s): %v", role, err)
+		}
 	}
 
-	defer pool.Close()
-
-	name := postgres.Pooled.String()
-
-	if err := RecordStats(tel, pool, postgres.Pooled); err != nil {
-		t.Fatalf("RecordStats: %v", err)
-	}
-
-	if err := pool.Ping(t.Context()); err != nil {
-		t.Fatalf("Ping: %v", err)
-	}
-
-	// The shutdown's final collection reads the pool's statistics while the pool is open.
+	// The shutdown's final collection reads the pools' statistics while the pools are open.
 	if err := tel.Shutdown(t.Context()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
 
 	points := exportedPoints(t, buf.Bytes(), "pgxpool.acquires")
 
-	var acquires float64
+	for _, role := range roles {
+		var seen int
 
-	for _, p := range points {
-		if p.Attributes["db.client.connection.pool.name"] != name {
-			t.Errorf("pgxpool.acquires data point %+v, want pool name %q", p, name)
+		var acquires float64
+
+		for _, p := range points {
+			if p.Attributes["postgres.role"] != role.String() {
+				continue
+			}
+
+			seen++
+
+			if p.Attributes["db.client.connection.pool.name"] != names[role] {
+				t.Errorf("pgxpool.acquires data point %+v, want pool name %q", p, names[role])
+			}
+
+			acquires = max(acquires, p.Value)
 		}
 
-		acquires = max(acquires, p.Value)
-	}
+		if seen == 0 {
+			t.Errorf("no pgxpool.acquires data point has postgres.role %q; data points: %+v", role, points)
+		}
 
-	if acquires < 1 {
-		t.Errorf("pgxpool.acquires = %v after a Ping, want at least 1; data points: %+v", acquires, points)
+		if acquires < 1 {
+			t.Errorf("pgxpool.acquires of role %s = %v after a Ping, want at least 1", role, acquires)
+		}
 	}
 }
