@@ -20,10 +20,14 @@ Run from `source/telemetry/core`: `go build ./...`, `go vet ./...`, `go test -ra
 - `spanredact.go` — the span wrapper through which `WithSpanErrorText` rewrites, at export, the
   description of an Error status and the `exception.message` of every `exception` event, copying the
   events so the SDK snapshot other processors share is never written. Without the option, spans are
-  exported unchanged and nothing is allocated. Core holds no redaction rules and never imports
-  `go.vipengele.org/commons`; the caller passes the function, such as one from `commons/redaction`.
-- `span.go` — `Span` and `Go` run a function in a span and record its error; `NewContext` and
-  `FromContext` carry a `Telemetry` in a context.
+  exported unchanged and nothing is allocated. Core holds no redaction rules and imports from
+  `go.vipengele.org/commons` only `commons/execctx`; the caller passes the redaction function, such
+  as one from `commons/redaction`.
+- `span.go` — `Span` and `Go` run a function in a span and record its error, and `Start` returns the
+  context and an end function for the same span; all three copy the execution context node onto it
+  as `execution_context.id`, `.chain` and `.entry_point` and one attribute per string, bool, int64 or
+  float64 property, re-read at span end. `NewContext` and `FromContext` carry a `Telemetry` in a
+  context.
 - `logbridge.go` — `NewLogHandler`, an `slog.Handler` that emits to the logger provider.
 
 ## Gotchas

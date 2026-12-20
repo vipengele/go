@@ -24,8 +24,10 @@ telemetry on.
   `httpserver/telemetry`, `httpclient/telemetry`, `postgres/telemetry` and `daemon/telemetry`. An
   adapter requires the core, and the sibling it adapts when it uses that sibling's API.
 - **The core builds a Telemetry.** `telemetry/core` requires the OpenTelemetry SDK and exporters and no
-  sibling. It exports a plain `Config` struct with `config` and `doc` tags and a `Validate`, and does
-  not require `config`; a tool embeds it as a section of its configuration. `enabled` is false by
+  sibling but `commons`, the foundation every library may require (the core uses
+  `commons/execctx`). It exports a plain `Config` struct with `config` and `doc` tags and a
+  `Validate`, and does not
+  require `config`; a tool embeds it as a section of its configuration. `enabled` is false by
   default. The **Exporter** is `otlp_grpc`, `otlp_http`, `stdout` or `none`, one for all three signals,
   with the endpoint, `insecure`, a sampling ratio, a metrics interval and a per-signal switch.
   Credentials for a collector come from the environment provider or an option and are never written to

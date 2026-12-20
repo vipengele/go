@@ -3,7 +3,15 @@
 // A Config is a plain value naming the service and the exporter. New builds a Telemetry from it:
 // the tracer, meter and logger providers, each over the configured exporter. Shutdown flushes
 // every provider before the process exits. A span helper runs a function inside a span and records
-// its error, and a slog handler bridges log records to the logger provider.
+// its error: Span and Go take the function, and Start returns the context and an end function for a
+// span that does not fit one. A slog handler bridges log records to the logger provider.
+//
+// Span, Go and Start copy the execution context node of the context
+// (go.vipengele.org/commons/execctx) onto the span as the attributes execution_context.id,
+// execution_context.chain and execution_context.entry_point, and each property under its key's
+// name. Only string, bool, int64 and float64 properties are carried; every other kind is dropped.
+// The properties are read again when the span ends, so one set during the span is carried. Values
+// are copied unredacted, since a property never holds a secret.
 //
 // WithSpanErrorText passes the error text of every span the tracer provider exports, child spans
 // Span starts included, through a function the caller supplies: the description of an Error status
