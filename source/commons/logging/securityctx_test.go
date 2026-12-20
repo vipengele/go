@@ -5,9 +5,11 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"time"
 
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/logging/logtest"
 	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/commons/securityctx"
 )
@@ -136,5 +138,22 @@ func TestSecurityContextGroupIsTheNameExecctxRefuses(t *testing.T) {
 	attrs := securityctx.Attrs(ctx)
 	if len(attrs) != 1 || attrs[0].Key != name || attrs[0].Value.Kind() != slog.KindGroup {
 		t.Errorf("securityctx.Attrs = %v, want one group %q", attrs, name)
+	}
+}
+
+func TestRecordHandedANilContextIsWrittenOnceWithoutEitherContext(t *testing.T) {
+	rec := logtest.New()
+	h := logging.Wrap(rec, logging.HandlerOptions{}).Handler()
+	r := slog.NewRecord(time.Time{}, slog.LevelInfo, "m", 0)
+	r.AddAttrs(slog.String("k", "v"))
+	if err := h.Handle(nil, r); err != nil { //nolint:staticcheck // a nil context is the case under test
+		t.Fatalf("Handle: %v", err)
+	}
+	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"k": "v"})
+	if n := len(rec.Records()); n != 1 {
+		t.Errorf("records = %d, want 1", n)
+	}
+	if got := rec.Records()[0].Attrs; len(got) != 1 {
+		t.Errorf("attributes = %v, want k alone", got)
 	}
 }
