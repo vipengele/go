@@ -3,12 +3,17 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"sync"
 	"testing"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+
+	"go.vipengele.org/commons/execctx"
 )
 
 // recording returns a Telemetry whose tracer provider records every span it ends.
@@ -248,4 +253,310 @@ func hasException(span sdktrace.ReadOnlySpan) bool {
 	}
 
 	return false
+}
+
+// attrMap returns the attributes of span by key.
+func attrMap(span sdktrace.ReadOnlySpan) map[string]attribute.Value {
+	m := make(map[string]attribute.Value)
+	for _, kv := range span.Attributes() {
+		m[string(kv.Key)] = kv.Value
+	}
+
+	return m
+}
+
+// startAttrs records the attributes a span carries when its start is observed.
+type startAttrs struct {
+	mu    sync.Mutex
+	attrs map[string]attribute.Value
+}
+
+func (s *startAttrs) OnStart(_ context.Context, span sdktrace.ReadWriteSpan) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.attrs = attrMap(span)
+}
+
+func (*startAttrs) OnEnd(sdktrace.ReadOnlySpan)      {}
+func (*startAttrs) Shutdown(context.Context) error   { return nil }
+func (*startAttrs) ForceFlush(context.Context) error { return nil }
+
+func TestStartCarriesExecutionContext(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	defer endNode()
+
+	propCtx, end := Start(ctx, "op")
+	if !trace.SpanFromContext(propCtx).IsRecording() {
+		t.Fatal("returned context holds no recording span")
+	}
+
+	end(nil)
+
+	got := attrMap(onlySpan(t, rec))
+	if got["execution_context.id"].AsString() != execctx.ID(ctx) {
+		t.Errorf("execution_context.id = %v, want %q", got["execution_context.id"], execctx.ID(ctx))
+	}
+
+	if got["execution_context.chain"].AsString() == "" || got["execution_context.entry_point"].AsString() == "" {
+		t.Errorf("chain or entry_point missing: %v", got)
+	}
+}
+
+func TestStartIsChildOfContextSpan(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+	ctx, parent := parentContext(t, tel)
+
+	inner, end := Start(ctx, "child")
+	end(nil)
+
+	span := onlySpan(t, rec)
+	if span.Parent().SpanID() != parent.SpanContext().SpanID() {
+		t.Errorf("parent span ID = %s, want %s", span.Parent().SpanID(), parent.SpanContext().SpanID())
+	}
+
+	if trace.SpanContextFromContext(inner).SpanID() != span.SpanContext().SpanID() {
+		t.Error("returned context does not hold the new span")
+	}
+}
+
+func TestStartCarriesProperties(t *testing.T) {
+	t.Parallel()
+
+	type named string
+
+	tel, rec := recording(t)
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	defer endNode()
+
+	before := execctx.NewKey[string]("before")
+	live := execctx.NewKey[int64]("live")
+	flag := execctx.NewKey[bool]("flag")
+	ratio := execctx.NewKey[float64]("ratio")
+	unsigned := execctx.NewKey[uint64]("unsigned")
+	typed := execctx.NewKey[named]("typed")
+	before.Set(ctx, "b")
+	flag.Set(ctx, true)
+	ratio.Set(ctx, 1.5)
+	unsigned.Set(ctx, 3)
+	typed.Set(ctx, "x")
+
+	_, end := Start(ctx, "op")
+
+	live.Set(ctx, 7)
+	end(nil)
+
+	got := attrMap(onlySpan(t, rec))
+	if got["before"].AsString() != "b" || got["live"].AsInt64() != 7 || !got["flag"].AsBool() || got["ratio"].AsFloat64() != 1.5 {
+		t.Errorf("attributes = %v", got)
+	}
+
+	for _, k := range []string{"unsigned", "typed"} {
+		if _, ok := got[k]; ok {
+			t.Errorf("unsupported property %q is an attribute", k)
+		}
+	}
+}
+
+func TestStartWithoutExecutionContextAddsNothing(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+
+	_, end := Start(NewContext(context.Background(), tel), "op")
+	end(nil)
+
+	if got := attrMap(onlySpan(t, rec)); len(got) != 0 {
+		t.Errorf("attributes = %v, want none", got)
+	}
+}
+
+func TestStartCallerAttributeWinsAtStart(t *testing.T) {
+	t.Parallel()
+
+	obs := &startAttrs{}
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(obs))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), &Telemetry{tracerProvider: tp}))
+	defer endNode()
+
+	execctx.NewKey[string]("k").Set(ctx, "property")
+
+	_, end := Start(ctx, "op", trace.WithAttributes(attribute.String("k", "caller")))
+	defer end(nil)
+
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+
+	if got := obs.attrs["k"].AsString(); got != "caller" {
+		t.Errorf("k at start = %q, want caller", got)
+	}
+
+	if obs.attrs["execution_context.id"].AsString() == "" {
+		t.Error("execution context is not visible at start")
+	}
+}
+
+func TestStartLaterAttributeOfSharedNameWins(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	defer endNode()
+
+	execctx.NewKey[string]("shared").Set(ctx, "s")
+	execctx.NewKey[int64]("shared").Set(ctx, 4)
+
+	_, end := Start(ctx, "op")
+	end(nil)
+
+	if got := attrMap(onlySpan(t, rec))["shared"]; got.Type() != attribute.STRING || got.AsString() != "s" {
+		t.Errorf("shared = %v, want the string, which sorts after the int64", got)
+	}
+}
+
+func TestStartEndActsOnce(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+
+	_, end := Start(NewContext(context.Background(), tel), "op")
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			end(errors.New("boom"))
+		}()
+	}
+
+	wg.Wait()
+	end(nil)
+
+	span := onlySpan(t, rec)
+	if span.Status().Code != codes.Error || span.Status().Description != "boom" {
+		t.Errorf("status = %v", span.Status())
+	}
+
+	events := 0
+
+	for _, e := range span.Events() {
+		if e.Name == "exception" {
+			events++
+		}
+	}
+
+	if events != 1 {
+		t.Errorf("exception events = %d, want 1", events)
+	}
+}
+
+func TestStartEndStatus(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+
+	_, end := Start(NewContext(context.Background(), tel), "ok")
+	end(nil)
+
+	if span := onlySpan(t, rec); span.Status().Code != codes.Unset || hasException(span) {
+		t.Errorf("end(nil): status = %v, exception = %v", span.Status(), hasException(span))
+	}
+}
+
+func TestStartMatchesSpanAttributes(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	defer endNode()
+
+	execctx.NewKey[string]("p").Set(ctx, "v")
+
+	_, end := Start(ctx, "start")
+	end(nil)
+
+	if err := Span(ctx, "span", func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	ended := rec.Ended()
+	if len(ended) != 2 {
+		t.Fatalf("ended spans = %d, want 2", len(ended))
+	}
+
+	a, b := attrMap(ended[0]), attrMap(ended[1])
+	if len(a) != len(b) || len(a) == 0 {
+		t.Fatalf("attributes differ: %v vs %v", a, b)
+	}
+
+	for k, v := range a {
+		if b[k] != v {
+			t.Errorf("attribute %q = %v vs %v", k, v, b[k])
+		}
+	}
+}
+
+func TestGoSpanCarriesExecutionContext(t *testing.T) {
+	t.Parallel()
+
+	tel, rec := recording(t)
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	defer endNode()
+
+	if err := <-Go(ctx, "go", func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := attrMap(onlySpan(t, rec)); got["execution_context.id"].AsString() != execctx.ID(ctx) {
+		t.Errorf("attributes = %v", got)
+	}
+}
+
+func TestStartWithDisabledTelemetryIsNoop(t *testing.T) {
+	t.Parallel()
+
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), disabled()))
+	defer endNode()
+
+	got, end := Start(ctx, "op")
+	if trace.SpanFromContext(got).IsRecording() {
+		t.Error("span is recording, want a no-op span")
+	}
+
+	end(errors.New("boom"))
+	end(nil)
+}
+
+func TestStartUnsampledSpanIsNotRecorded(t *testing.T) {
+	t.Parallel()
+
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.NeverSample()), sdktrace.WithSpanProcessor(rec))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+
+	ctx, endNode := execctx.Entry(NewContext(context.Background(), &Telemetry{tracerProvider: tp}))
+	defer endNode()
+
+	execctx.NewKey[string]("k").Set(ctx, slog.LevelInfo.String())
+
+	got, end := Start(ctx, "op")
+	if trace.SpanFromContext(got).IsRecording() {
+		t.Error("unsampled span is recording")
+	}
+
+	end(errors.New("boom"))
+
+	if n := len(rec.Ended()); n != 0 {
+		t.Errorf("ended spans = %d, want 0", n)
+	}
 }
