@@ -7,7 +7,7 @@ import (
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 	"go.vipengele.org/httpclient"
 )
 

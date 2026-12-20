@@ -11,7 +11,7 @@ import (
 	"time"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 )
 
 // classify maps an error of the SDK, the transport or the stream to a *conversational.Error. The provider's

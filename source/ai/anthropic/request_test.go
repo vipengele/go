@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 )
 
 // testSettings are the settings Build yields for model m with 4096 max tokens.
