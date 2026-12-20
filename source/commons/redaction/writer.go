@@ -26,7 +26,8 @@ type continuation int
 const (
 	// continueNone drops nothing.
 	continueNone continuation = iota
-	// continueToken drops the token characters that follow a flushed prefixed token.
+	// continueToken drops the token characters that follow a flushed prefixed token, and the
+	// marker-shaped text it continues across with the token characters after that.
 	continueToken
 	// continueText drops a text key value up to the end of the line.
 	continueText
@@ -57,8 +58,15 @@ const (
 // redacted secret and the rest of it is dropped as it arrives, a JSON key value that is not a
 // string up to the bracket that closes it or the delimiter after a scalar, following the strings
 // and nesting inside it, and a prefixed token or a value pattern match up to the first byte that
-// is not a token character. A JSON key is recognised in a piece only when its value has started
-// there: a [Writer.Flush] that ends between the key and its value writes both unredacted.
+// is not a token character. As line redaction follows a token, the drop follows it across
+// marker-shaped text, "[REDACTED]" or "[REDACTED:<tag>]", that comes right after it, and over the
+// token characters after that text. Bytes that start like a marker there are held until they
+// settle: a whole marker is dropped, and bytes that cannot become one are the start of the next
+// piece, as they are when the held bytes end inside them; [Writer.Flush] holds them back and
+// [Writer.Close] writes them. Marker-shaped text longer than 64 KiB is written as the text it is,
+// so the token characters after it are not dropped. A JSON key is recognised in a piece only when
+// its value has started there: a [Writer.Flush] that ends between the key and its value writes
+// both unredacted.
 // A key at the start of a piece is recognised whatever byte ends the piece before it, so a longer
 // name split just before a key it ends in, such as X-Cookie split before Cookie, has its value
 // redacted. In a JSON line, whether a value pattern match is inside a string follows the whole
@@ -84,7 +92,8 @@ type Writer struct {
 	// buf holds the bytes after the last newline written.
 	buf []byte
 	// cont is what of a flushed secret is still dropped. It is continueNone whenever buf holds
-	// anything.
+	// anything, except continueToken with buf holding the proper prefix of a marker, at most
+	// [maxBuffered] bytes, that follows the dropped token and is not settled yet.
 	cont continuation
 	// skip is the state of the skip over the value continueJSONValue drops.
 	skip jsonSkip
@@ -110,7 +119,8 @@ func (w *Writer) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	w.buf = append(w.buf, w.skipContinuation(p)...)
+	rest := w.skipContinuation(p)
+	w.buf = append(w.buf, rest...)
 	var out []byte
 	if i := bytes.LastIndexByte(w.buf, '\n'); i >= 0 {
 		for line := range bytes.Lines(w.buf[:i+1]) {
@@ -137,19 +147,32 @@ func (w *Writer) Write(p []byte) (int, error) {
 // by the shape of the line: the shape its earlier pieces were read as, or, for its first piece,
 // the shape of the held bytes as [Writer] describes. What it writes is redacted as it
 // stands: a prefix, key or value pattern match the held bytes end inside is not recognised once
-// the rest of it arrives.
+// the rest of it arrives. It holds back the start of a marker that a token runs up to, as
+// [Writer] describes.
 func (w *Writer) Flush() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if len(w.buf) == 0 {
+	return w.flush()
+}
+
+// Close flushes the held bytes, as [Writer.Flush] does, including the start of a marker Flush
+// holds back. It does not close the destination, which stays the caller's to close.
+func (w *Writer) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.buf) > 0 {
+		w.cont = continueNone
+	}
+	return w.flush()
+}
+
+// flush writes the held bytes as [Writer.Flush] describes, with mu held.
+func (w *Writer) flush() error {
+	if len(w.buf) == 0 || w.cont != continueNone {
 		return nil
 	}
 	return w.emit(w.appendPiece(nil, len(w.buf)))
 }
-
-// Close flushes the held bytes, as [Writer.Flush] does. It does not close the
-// destination, which stays the caller's to close.
-func (w *Writer) Close() error { return w.Flush() }
 
 // redactLineEnd returns line, the bytes of the current line up to its newline, redacted: by the
 // shape its pieces were read as when a piece of it has been written, and by its own shape
@@ -201,7 +224,10 @@ func (w *Writer) appendPiece(out []byte, cut int) []byte {
 // token or value pattern match, in buf that starts before it and does not end before it, read as
 // the shape of the line, and what to drop of one that runs to the end of buf. A JSON key value
 // that is not a string and runs to the end of buf takes precedence over a string inside it, and
-// its skip state is kept in skip.
+// its skip state is kept in skip. When the last such extent is followed by the proper prefix of a
+// marker up to the end of buf, at most [maxBuffered] bytes, it ends the piece there instead, and
+// the prefix stays in buf for [Writer.dropContinuation] to settle: the extent may go on across the
+// marker.
 func (w *Writer) pieceEnd(cut int) (int, continuation) {
 	header, headerCont := w.r.textHeader, continueText
 	if w.shape == shapeJSON {
@@ -253,6 +279,12 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 			}
 		}
 		if end == cut {
+			if n := len(matches); n > 0 && cont == continueNone {
+				m := matches[n-1]
+				if m.start < end && m.end <= end && len(w.buf)-m.end <= maxBuffered && openMarker(w.buf[m.end:]) {
+					return m.end, continueToken
+				}
+			}
 			return end, cont
 		}
 		cut = end
@@ -305,7 +337,8 @@ func (w *Writer) contentMatches() []valueMatch {
 
 // skipContinuation returns p without the leading bytes that continue a flushed secret, and
 // clears the continuation once p holds the byte that ends the secret. The string state moves
-// over the bytes it drops, which are part of the line.
+// over the bytes it drops, which are part of the line, and over the start of a marker it holds in
+// buf, which holds no quote or backslash and so leaves the state as it was.
 func (w *Writer) skipContinuation(p []byte) []byte {
 	rest := w.dropContinuation(p)
 	w.at = w.at.advance(string(p[:len(p)-len(rest)]))
@@ -313,14 +346,29 @@ func (w *Writer) skipContinuation(p []byte) []byte {
 }
 
 // dropContinuation returns p without the leading bytes that continue a flushed secret, and
-// clears the continuation once p holds the byte that ends the secret.
+// clears the continuation once p holds the byte that ends the secret. A token continues across
+// a marker: the bytes that may start one are held in buf until they are a whole marker, dropped
+// with the rest of the token, or a byte cannot extend them, or they would exceed [maxBuffered];
+// the held bytes then stay in buf, ahead of the rest of p, as the start of the next piece.
 func (w *Writer) dropContinuation(p []byte) []byte {
 	for i, c := range p {
 		switch w.cont {
 		case continueNone:
 			return p[i:]
 		case continueToken:
-			if !isTokenChar(c) {
+			if len(w.buf) == 0 && c != '[' {
+				if !isTokenChar(c) {
+					w.cont = continueNone
+					return p[i:]
+				}
+				continue
+			}
+			switch whole, open := extendMarker(w.buf, c); {
+			case whole:
+				w.buf = w.buf[:0]
+			case open && len(w.buf) < maxBuffered:
+				w.buf = append(w.buf, c)
+			default:
 				w.cont = continueNone
 				return p[i:]
 			}
@@ -364,6 +412,30 @@ func (w *Writer) dropContinuation(p []byte) []byte {
 		return p
 	}
 	return nil
+}
+
+// extendMarker reports whether held, empty or a proper prefix of a match of [markerAtStart], is
+// a whole marker with c after it, or still a proper prefix of one. Whether a byte extends a marker
+// depends only on the bytes before it up to the first of its tag, so held is read only up to there.
+func extendMarker(held []byte, c byte) (whole, open bool) {
+	const head = "[REDACTED:"
+	probe := append(slices.Clip(held[:min(len(held), len(head)+1)]), c)
+	if loc := markerAtStart.FindIndex(probe); loc != nil && loc[1] == len(probe) {
+		return true, false
+	}
+	closed := append(probe, ']')
+	loc := markerAtStart.FindIndex(closed)
+	return false, loc != nil && loc[1] == len(closed) || strings.HasPrefix(head, string(probe))
+}
+
+// openMarker reports whether b is a proper prefix of a match of [markerAtStart], not empty.
+func openMarker(b []byte) bool {
+	for i := range b {
+		if _, open := extendMarker(b[:i], b[i]); !open {
+			return false
+		}
+	}
+	return len(b) > 0
 }
 
 // isTokenChar reports whether c is in [suffixChars], the characters of a prefixed token.

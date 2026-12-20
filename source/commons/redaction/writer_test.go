@@ -1203,3 +1203,132 @@ func TestRedactingWriterEscapedJSONKeyName(t *testing.T) {
 		})
 	}
 }
+
+// markerChainRedactor redacts two prefixes, one of which extends the other, as a prefixed token
+// that runs across marker-shaped text is redacted through it.
+func markerChainRedactor() *Redactor {
+	return New(NewRedaction().Prefixes("gh").Prefixes("ghp_"))
+}
+
+// tokenStart is how every head writePieced is given starts.
+const tokenStart = "x ghp_"
+
+// writePieced writes head, which starts with tokenStart, to a new writer that redacts with r, makes
+// it write head as a piece of its line, by an overflow or by a Flush, then writes rest, and returns
+// the line and what reaches the destination. For an overflow the line starts with filler and the
+// token is lengthened, so that it crosses the overflow cut.
+func writePieced(t *testing.T, r *Redactor, overflow bool, head, rest string) (line, got string) {
+	t.Helper()
+	if overflow {
+		head = filler(maxBuffered) + tokenStart + strings.Repeat("a", overflowWindow+40) + head[len(tokenStart):]
+	}
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, head)
+	if overflow {
+		if out.Len() == 0 {
+			t.Fatal("overflow flushed nothing")
+		}
+	} else if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	writeAll(t, w, rest)
+	return head + rest, out.String()
+}
+
+// TestRedactingWriterTokenContinuesAcrossMarker pins that the rest of a prefixed token written as
+// the end of a piece follows the token across marker-shaped text and the token characters after
+// it, as line redaction does, whether the piece ends at the token, inside the marker or after it,
+// and that text which turns out not to be a marker is kept as line redaction keeps it.
+func TestRedactingWriterTokenContinuesAcrossMarker(t *testing.T) {
+	r := markerChainRedactor()
+	tests := []struct{ name, head, rest string }{
+		{"before marker", "x ghp_abc", "[REDACTED:n]secret end\n"},
+		{"inside marker", "x ghp_abc[RED", "ACTED:n]secret end\n"},
+		{"inside tag", "x ghp_abc[REDACTED:", "n]secret end\n"},
+		{"after marker", "x ghp_abc[REDACTED:n]", "secret end\n"},
+		{"inside next marker", "x ghp_abc[REDACTED:n]sec[REDACTED", ":m]ret end\n"},
+		{"not a marker", "x ghp_abc[x", "y]z end\n"},
+		{"newline inside marker", "x ghp_abc[RED", "\nsecret end\n"},
+		{"empty tag", "x ghp_abc[REDACTED:", "]secret end\n"},
+	}
+	for _, tt := range tests {
+		for _, overflow := range []bool{false, true} {
+			t.Run(fmt.Sprint(tt.name, "/overflow=", overflow), func(t *testing.T) {
+				line, got := writePieced(t, r, overflow, tt.head, tt.rest)
+				var want strings.Builder
+				for l := range strings.Lines(line) {
+					want.WriteString(r.Text(strings.TrimSuffix(l, "\n")) + "\n")
+				}
+				if got != want.String() {
+					t.Errorf("got %q, want %q", got[max(0, len(got)-80):], want.String()[max(0, want.Len()-80):])
+				}
+				if strings.Contains(got, "secret") != strings.Contains(want.String(), "secret") {
+					t.Errorf("secret leaked: %q", got[max(0, len(got)-80):])
+				}
+			})
+		}
+	}
+}
+
+// TestRedactingWriterTokenAcrossMarkerSplitAtEveryOffset pins that a line holding a prefixed token
+// that runs across a marker is redacted as line redaction redacts it, wherever a Flush or an
+// overflow cut that ends inside the token chain falls.
+func TestRedactingWriterTokenAcrossMarkerSplitAtEveryOffset(t *testing.T) {
+	r := markerChainRedactor()
+	in := "x ghp_abc[REDACTED:n]se[x[REDACTED]cr[REDACTED:a]et [y\n"
+	// A Flush that ends before the first token character leaves a prefix the rest cannot complete.
+	for i := len(tokenStart) - 1; i < len(in); i++ {
+		for _, overflow := range []bool{false, true} {
+			if overflow && i < len(tokenStart) {
+				continue
+			}
+			line, got := writePieced(t, r, overflow, in[:i], in[i:])
+			if want := r.Text(strings.TrimSuffix(line, "\n")) + "\n"; got != want {
+				t.Fatalf("split at %d, overflow=%v: got %q, want %q",
+					i, overflow, got[max(0, len(got)-80):], want[max(0, len(want)-80):])
+			}
+		}
+	}
+}
+
+// TestRedactingWriterCloseWritesHeldMarkerStart pins that the start of a marker held after a
+// flushed token is written by Close, as line redaction keeps text that never becomes a marker.
+func TestRedactingWriterCloseWritesHeldMarkerStart(t *testing.T) {
+	r := markerChainRedactor()
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, "x ghp_abc[RED")
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got, want := out.String(), r.Text("x ghp_abc[RED"); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestRedactingWriterUnendingMarkerAfterToken pins that marker-shaped text after a flushed token
+// that never ends is held no longer than the buffer cap, then written as the text it is.
+func TestRedactingWriterUnendingMarkerAfterToken(t *testing.T) {
+	r := markerChainRedactor()
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, "x ghp_abc")
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	tag := "[REDACTED:" + strings.Repeat("a", 2*maxBuffered)
+	for i := 0; i < len(tag); i += 4096 {
+		writeAll(t, w, tag[i:min(i+4096, len(tag))])
+		if len(w.buf) > maxBuffered+4096 {
+			t.Fatalf("holds %d bytes", len(w.buf))
+		}
+	}
+	writeAll(t, w, " end\n")
+	if got, want := out.String(), r.Text("x ghp_abc"+tag+" end")+"\n"; got != want {
+		t.Errorf("got %d bytes ending %q, want %d ending %q", len(got), got[len(got)-40:], len(want), want[len(want)-40:])
+	}
+}
