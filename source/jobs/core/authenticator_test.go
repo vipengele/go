@@ -82,6 +82,7 @@ func TestBearerAuthenticatorRefusesTokenWithTrailingWhitespaceOrControlByte(t *t
 		{"s3cret\n", control},
 		{"s3c\nret", control},
 		{"s3c\x00ret", control},
+		{"s3c\x1fret", control},
 		{"s3c\x7fret", control},
 	} {
 		a, err := NewBearerAuthenticator(tc.token, securityctx.System("jobs"))
@@ -92,6 +93,22 @@ func TestBearerAuthenticatorRefusesTokenWithTrailingWhitespaceOrControlByte(t *t
 		if err.Error() != tc.want {
 			t.Errorf("NewBearerAuthenticator(%q) error = %q, want %q", tc.token, err.Error(), tc.want)
 		}
+	}
+}
+
+func TestBearerAuthenticatorAcceptsInteriorSpace(t *testing.T) {
+	want := securityctx.System("jobs")
+	a, err := NewBearerAuthenticator("s3c ret", want)
+	if err != nil || a == nil {
+		t.Fatalf("NewBearerAuthenticator = %v, %v; want an authenticator and nil", a, err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
+	if err := a.Sign(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.Verify(t.Context(), r)
+	if err != nil || p != want {
+		t.Errorf("Verify of the signed request = %+v, %v; want %+v", p, err, want)
 	}
 }
 
