@@ -2,15 +2,10 @@ package telemetry
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
 	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/httpclient"
 	telemetry "go.vipengele.org/telemetry/core"
@@ -19,21 +14,14 @@ import (
 // FilterName is the name of the Filter that Filter returns, under which a chain holds it.
 const FilterName = "telemetry"
 
-// Attribute keys and the event name of a recorded error.
-const (
-	eventException    = "exception"
-	attrExcType       = "exception.type"
-	attrExcMessage    = "exception.message"
-	attrExcStacktrace = "exception.stacktrace"
-)
-
 // Option configures Filter.
 type Option func(*options)
 
 // options is what the Options given to Filter set.
 type options struct {
-	redactor *redaction.Redactor
-	baggage  bool
+	// redact rewrites the client span's error text; nil drops it.
+	redact  func(string) string
+	baggage bool
 }
 
 // WithBaggage makes the Filter propagate with t's propagator, so each request carries the context's
@@ -70,7 +58,7 @@ func WithBaggage() Option {
 //	f, ok := telemetry.Filter(tel, telemetry.WithRedaction(red))
 func WithRedaction(red redaction.Redaction) Option {
 	return func(o *options) {
-		o.redactor = redaction.New(red)
+		o.redact = redaction.New(red).Text
 	}
 }
 
@@ -108,7 +96,7 @@ func Filter(t *telemetry.Telemetry, opts ...Option) (httpclient.Filter, bool) {
 		opt(&o)
 	}
 
-	tracerProvider := redactingTracerProvider{TracerProvider: t.TracerProvider(), redactor: o.redactor}
+	tracerProvider := telemetry.RedactingTracerProvider(t.TracerProvider(), o.redact)
 	meterProvider := t.MeterProvider()
 	var propagator propagation.TextMapPropagator = propagation.TraceContext{}
 	if o.baggage {
@@ -166,126 +154,4 @@ func sendOriginal(req *http.Request, next httpclient.Transport) (*http.Response,
 	}
 
 	return next.RoundTrip(req)
-}
-
-// redactingTracerProvider hands otelhttp tracers whose spans redact error text with redactor.
-type redactingTracerProvider struct {
-	trace.TracerProvider
-	redactor *redaction.Redactor
-}
-
-// Tracer returns the named tracer of the provider, its spans redacting error text.
-func (p redactingTracerProvider) Tracer(name string, opts ...trace.TracerOption) trace.Tracer {
-	return redactingTracer{Tracer: p.TracerProvider.Tracer(name, opts...), redactor: p.redactor}
-}
-
-// redactingTracer starts spans that redact error text with redactor.
-type redactingTracer struct {
-	trace.Tracer
-	redactor *redaction.Redactor
-}
-
-// Start starts a span and returns it as a redactingSpan, in the returned context too, so a Filter
-// inside the chain finds the redacting span.
-func (t redactingTracer) Start(ctx context.Context, name string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
-	ctx, span := t.Tracer.Start(ctx, name, opts...)
-	redacting := redactingSpan{Span: span, redactor: t.redactor}
-
-	return trace.ContextWithSpan(ctx, redacting), redacting
-}
-
-// redactingSpan is the client span. The Error status description and the exception.message of a
-// recorded error or of an exception event are redacted by redactor, and dropped when it is nil; a
-// recorded error keeps its type as exception.type.
-type redactingSpan struct {
-	trace.Span
-	redactor *redaction.Redactor
-}
-
-// SetStatus sets the status, with an Error description redacted.
-func (s redactingSpan) SetStatus(code codes.Code, description string) {
-	if code == codes.Error {
-		description = s.text(description)
-	}
-	s.Span.SetStatus(code, description)
-}
-
-// RecordError records err as an exception event carrying errType(err) and its redacted text.
-func (s redactingSpan) RecordError(err error, opts ...trace.EventOption) {
-	if err == nil {
-		return
-	}
-	attrs := []attribute.KeyValue{attribute.String(attrExcType, errType(err))}
-	if s.redactor != nil {
-		attrs = append(attrs, attribute.String(attrExcMessage, s.redactor.Text(err.Error())))
-	}
-	s.Span.AddEvent(eventException, s.eventOptions(opts, attrs)...)
-}
-
-// AddEvent adds the event, with the exception.message of an exception event redacted.
-func (s redactingSpan) AddEvent(name string, opts ...trace.EventOption) {
-	if name != eventException {
-		s.Span.AddEvent(name, opts...)
-		return
-	}
-	s.Span.AddEvent(name, s.eventOptions(opts, nil)...)
-}
-
-// eventOptions returns opts as one timestamp and the attributes of opts followed by extra, with
-// every exception.message redacted and the exception.stacktrace AddEvent never writes dropped.
-func (s redactingSpan) eventOptions(opts []trace.EventOption, extra []attribute.KeyValue) []trace.EventOption {
-	cfg := trace.NewEventConfig(opts...)
-	attrs := make([]attribute.KeyValue, 0, len(cfg.Attributes())+len(extra))
-	for _, kv := range append(cfg.Attributes(), extra...) {
-		switch kv.Key {
-		case attrExcStacktrace:
-		case attrExcMessage:
-			if s.redactor != nil {
-				attrs = append(attrs, attribute.String(attrExcMessage, s.redactor.Text(kv.Value.String())))
-			}
-		default:
-			attrs = append(attrs, kv)
-		}
-	}
-	return []trace.EventOption{trace.WithTimestamp(cfg.Timestamp()), trace.WithAttributes(attrs...)}
-}
-
-// text returns str redacted by the span's redactor, or "" when it has none.
-func (s redactingSpan) text(str string) string {
-	if s.redactor == nil {
-		return ""
-	}
-	return s.redactor.Text(str)
-}
-
-// errType names err without its text: context.DeadlineExceeded or context.Canceled when err wraps
-// one, else the type of the first error in the chain that is not a generic wrapper (errors.New,
-// fmt.Errorf and errors.Join results), following a joined or multiply wrapped error through its
-// first error only. A chain of generic errors only is named by the type of err itself.
-func errType(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "context.DeadlineExceeded"
-	}
-	if errors.Is(err, context.Canceled) {
-		return "context.Canceled"
-	}
-	for e := err; e != nil; {
-		switch name := fmt.Sprintf("%T", e); name {
-		case "*errors.errorString", "*fmt.wrapError", "*fmt.wrapErrors", "*errors.joinError":
-		default:
-			return name
-		}
-		switch u := e.(type) {
-		case interface{ Unwrap() error }:
-			e = u.Unwrap()
-		case interface{ Unwrap() []error }:
-			e = nil
-			if errs := u.Unwrap(); len(errs) > 0 {
-				e = errs[0]
-			}
-		default:
-			e = nil
-		}
-	}
-	return fmt.Sprintf("%T", err)
 }

@@ -23,6 +23,13 @@ Run from `source/telemetry/core`: `go build ./...`, `go vet ./...`, `go test -ra
   exported unchanged and nothing is allocated. Core holds no redaction rules and imports from
   `go.vipengele.org/commons` only `commons/execctx`; the caller passes the redaction function, such
   as one from `commons/redaction`.
+- `spanerrortext.go` — `RedactingSpan` and `RedactingTracerProvider`, through which the HTTP
+  adapters (`httpserver/telemetry`, `httpclient/telemetry`) redact the error text of their spans as it
+  is written: the Error status description and the `exception.message` of `RecordError` and of an
+  `exception` event go through the `func(string) string` given, and a nil one drops the text while
+  `RecordError` keeps `exception.type` (`errType`, the type of the first non-generic error of the
+  chain). A tracer's `Start` puts the redacting span in the returned context. Like `spanredact.go`,
+  it takes the function rather than importing `commons/redaction`.
 - `span.go` — `Span` and `Go` run a function in a span and record its error, and `Start` returns the
   context and an end function for the same span; all three copy the execution context node onto it
   as `execution_context.id`, `.chain` and `.entry_point` and one attribute per string, bool, int64 or
