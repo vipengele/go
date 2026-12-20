@@ -842,18 +842,33 @@ func (r *Redactor) headerValues(s string) []headerValue {
 	// still follow.
 	esc := escaped{start: -1}
 	searchEsc := strings.IndexByte(s, '\\') >= 0
+	// m holds the indices in s of the first match of jsonKey in s[mFrom:], and is nil when there is
+	// none, so each search reads the text up to its match once. It is the first match in s[from:]
+	// as well while from has not passed m[0]. No match starts between mFrom and m[0], and the one
+	// match s[from:] adds, through jsonKey's ^ at from, is a key whose quote follows an even run of
+	// backslashes from from on: when the b backslashes just before from are even in number and
+	// s[from-b-1] lies at or after mFrom, jsonKey matches that key from s[from-b-1] through [^\\],
+	// before from, so m[0] would already be behind from. Every from after mFrom is such a place or
+	// one where no key starts: the start of a value, after its ':' or white space; the end of a
+	// bracketed value, after its bracket; the delimiter that ends a scalar; the end of s; or where
+	// [stringEnd] ends a string, at its closing quote after an even run inside the string, or at a
+	// backslash before a line break or the end of s.
+	var m []int
+	mFrom := -1
 	for from := 0; ; {
-		m := r.jsonKey.FindStringSubmatchIndex(s[from:])
+		if mFrom < 0 || (m != nil && from > m[0]) {
+			m, mFrom = offset(r.jsonKey.FindStringSubmatchIndex(s[from:]), from), from
+		}
 		if searchEsc && esc.start < from {
 			esc, searchEsc = escapedKey(s, from)
 		}
-		if m != nil && (!searchEsc || from+m[2] < esc.start) {
-			start, value := from+m[2], from+m[3]
+		if m != nil && (!searchEsc || m[2] < esc.start) {
+			start, value := m[2], m[3]
 			if value == len(s) || s[value] == '"' {
 				from = value
 				continue
 			}
-			mk, _ := r.KeyMarker(s[from+m[4] : from+m[5]])
+			mk, _ := r.KeyMarker(s[m[4]:m[5]])
 			end, open := skipJSONValue(s, value)
 			out = append(out, headerValue{start: start, value: value, end: end, marker: mk, open: open})
 			from = end
@@ -883,6 +898,15 @@ func (r *Redactor) headerValues(s string) []headerValue {
 		from = end
 	}
 	return out
+}
+
+// offset returns the submatch indices m of a match in s[from:] as indices in s, and nil for nil.
+// Every group of jsonKey takes part in a match, so no index is -1.
+func offset(m []int, from int) []int {
+	for i := range m {
+		m[i] += from
+	}
+	return m
 }
 
 // escaped is a JSON object key whose name holds an escape, such as "Coo\u006bie": its quoted name

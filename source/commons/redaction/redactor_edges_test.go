@@ -421,3 +421,47 @@ func TestRedactorEscapedJSONKeyName(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactorEscapedJSONKeyNextToPlainKey pins the keys found when a key whose name holds an
+// escape and a key written plainly follow each other in either order, including a plain key whose
+// opening quote closes the string before it or follows a run of backslashes, which opens it only
+// when the run is even.
+func TestRedactorEscapedJSONKeyNextToPlainKey(t *testing.T) {
+	r := New(NewRedaction().HTTP())
+	tests := []struct{ in, want string }{
+		{`{"\u0061":1,"Cookie":12}`, `{"\u0061":1,"Cookie":"[REDACTED:credential]"}`},
+		{`{"Cookie":12,"\u0061":1}`, `{"Cookie":"[REDACTED:credential]","\u0061":1}`},
+		{`{"Coo\u006bie":1,"Authorization":[2]}`,
+			`{"Coo\u006bie":"[REDACTED:credential]","Authorization":"[REDACTED:credential]"}`},
+		{`{"Authorization":[2],"Coo\u006bie":1}`,
+			`{"Authorization":"[REDACTED:credential]","Coo\u006bie":"[REDACTED:credential]"}`},
+		{`{"Cookie":"v","\u0061":1,"Authorization":"Bearer t"}`,
+			`{"Cookie":"[REDACTED:credential]","\u0061":1,"Authorization":"[REDACTED:credential]"}`},
+		{`{"\u0061":"Cookie":12}`, `{"\u0061":"Cookie":"[REDACTED:credential]"}`},
+		{`{"\u0061":"x\\"Cookie":12}`, `{"\u0061":"x\\"Cookie":"[REDACTED:credential]"}`},
+		{`{"\u0061":"x\\\"Cookie":12}`, `{"\u0061":"x\\\"Cookie":12}`},
+		{`{"\u0061":\\"Cookie":12}`, `{"\u0061":\\"Cookie":"[REDACTED:credential]"}`},
+		{`{"\u0061":\"Cookie":12}`, `{"\u0061":\"Cookie":12}`},
+		{`{"\u0061":[1]\\"Cookie":12}`, `{"\u0061":[1]\\"Cookie":"[REDACTED:credential]"}`},
+		{`{"Cookie":12,\\"\u0061":1}`, `{"Cookie":"[REDACTED:credential]",\\"\u0061":1}`},
+	}
+	for _, tt := range tests {
+		if got := r.JSON(tt.in); got != tt.want {
+			t.Errorf("JSON(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+// BenchmarkEscapedJSONKeys measures a line of many keys whose names hold an escape and no key r
+// redacts, whose cost grows linearly with the length of the line.
+func BenchmarkEscapedJSONKeys(b *testing.B) {
+	r := New(NewRedaction().HTTP())
+	for _, size := range []int{64 << 10, 128 << 10} {
+		line := "{" + strings.Repeat(`"\u0061":1,`, size/11) + `"n":1}`
+		b.Run(fmt.Sprintf("%dKiB", size>>10), func(b *testing.B) {
+			for range b.N {
+				r.JSON(line)
+			}
+		})
+	}
+}
