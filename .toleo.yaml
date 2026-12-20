@@ -40,3 +40,5 @@ modules:
     language: go
   - path: source/daemon/telemetry
     language: go
+  - path: source/httpserver/telemetry
+    language: go

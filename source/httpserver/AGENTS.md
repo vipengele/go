@@ -70,3 +70,9 @@ go mod tidy
   is a change to what every rejected request looks like.
 - `go.mod` requires `commons` at a tag, with no `replace`; the root `go.work` builds it against
   `source/commons` in the checkout (ADR-0053).
+
+- `telemetry/` — not a package of this module: the nested project `go.vipengele.org/httpserver/telemetry`
+  (ADR-0060), with its own `go.mod`, tags `source/httpserver/telemetry/vX.Y.Z` and `AGENTS.md`. It
+  adapts the server `Build` returns to `telemetry/core` through `otelhttp` and requires this module;
+  this module never imports it, so it stays free of the OpenTelemetry SDK. `./...` run here leaves it
+  out: build, test and lint it from `source/httpserver/telemetry`.
