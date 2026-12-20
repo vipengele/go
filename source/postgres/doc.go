@@ -12,7 +12,9 @@
 // Direct URL. The fallback runs one way: when Pooled is empty the Direct URL serves the pooled
 // role too, and a Pooled URL alone never serves the direct role, which fails with a *ConfigError.
 // Connect returns the pool of one role, sized by that role's PoolConfig, and Config.ConnConfig
-// returns the connection configuration the role's pool dials with.
+// returns the connection configuration the role's pool dials with. Connect takes Options after
+// the role: WithQueryTracer sets a pgx.QueryTracer on every connection of the pool, and without it
+// the pool is untraced.
 //
 // # Scale to zero
 //
