@@ -8,7 +8,7 @@ type ModelDescription struct {
 	// ID is the provider's model id.
 	ID string `json:"id"`
 	// Settings is the model's options as key=value pairs sorted by key and joined by ";". The same options
-	// give the same string, and an unset option is left out.
+	// give the same string, and an option the model has no value for is left out.
 	Settings string `json:"settings"`
 }
 
