@@ -62,7 +62,7 @@ const (
 // redacted secret and the rest of it is dropped as it arrives, a JSON key value that is not a
 // string up to the bracket that closes it or the delimiter after a scalar, following the strings
 // and nesting inside it, and a prefixed token or a value pattern match up to the first byte that
-// is not a token character, "*" being one of a prefixed token's when a prefix Rule rewrites text.
+// is not a token character, "*" being one of a prefixed token's when the token's Rule rewrites text.
 // As line redaction follows a prefixed token, and only a prefixed token,
 // the drop follows it across marker-shaped text, "[REDACTED]" or "[REDACTED:<tag>]", that comes right after it, and over the
 // token characters after that text. Bytes that start like a marker there are held until they
@@ -104,6 +104,9 @@ type Writer struct {
 	// anything, except continueToken with buf holding the proper prefix of a marker, at most
 	// [maxBuffered] bytes, that follows the dropped token and is not settled yet.
 	cont continuation
+	// starred reports, while cont is continueToken, that the dropped token's Rule reads "*" as a
+	// token character, as [valueMatch] marks it.
+	starred bool
 	// skip is the state of the skip over the value continueJSONValue drops.
 	skip jsonSkip
 	// pieced reports that a piece of the current line has been written, and shape is then the
@@ -257,6 +260,7 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 		end, cont = w.matchExtents(matches, cut, end, cont)
 		if end == cut {
 			if n := len(matches); n > 0 && cont == continueNone && w.endsBeforeMarker(matches[n-1], end) {
+				w.starred = matches[n-1].starred
 				return matches[n-1].end, continueToken
 			}
 			return end, cont
@@ -317,7 +321,7 @@ func (w *Writer) valueExtents(cut, end int, cont continuation) (int, continuatio
 
 // matchExtents returns end extended to the end of every one of matches that starts before cut and
 // does not end before it, and cont, when it drops nothing yet, set to what to drop of one that runs
-// to the end of buf.
+// to the end of buf, with starred set from a prefixed token's.
 func (w *Writer) matchExtents(matches []valueMatch, cut, end int, cont continuation) (int, continuation) {
 	for _, m := range matches {
 		if m.start < cut && m.end >= cut {
@@ -325,7 +329,7 @@ func (w *Writer) matchExtents(matches []valueMatch, cut, end int, cont continuat
 			if m.end == len(w.buf) && cont == continueNone {
 				cont = continueTokenChars
 				if m.token {
-					cont = continueToken
+					cont, w.starred = continueToken, m.starred
 				}
 			}
 		}
@@ -345,7 +349,7 @@ func (w *Writer) endsBeforeMarker(m valueMatch, end int) bool {
 // into one: the extents [Redactor.contentSpans] returns, read as the shape of the line from the
 // string state at, in buf with its key values replaced as [Redactor.lineFrom] replaces them, each
 // mapped back to buf. A joined extent is a prefixed token's, marked token, when the extent that
-// sets its end is, or either of two that end together is. A piece cut outside them splits no match line redaction replaces, whether
+// sets its end is, or either of two that end together is, and marked starred the same way. A piece cut outside them splits no match line redaction replaces, whether
 // the match is claimed whole, in parts shared with earlier Rules' matches, or with bytes it keeps,
 // such as the scheme before a Bearer token; bytes of a match retained past a cut that splits it no
 // longer match on their own. An extent that reaches into a replaced key value, such as a prefixed
@@ -377,9 +381,9 @@ func (w *Writer) contentMatches() []valueMatch {
 		if n := len(joined); n > 0 && e.start < joined[n-1].end {
 			switch j := &joined[n-1]; {
 			case e.end > j.end:
-				j.end, j.token = e.end, e.token
+				j.end, j.token, j.starred = e.end, e.token, e.starred
 			case e.end == j.end:
-				j.token = j.token || e.token
+				j.token, j.starred = j.token || e.token, j.starred || e.starred
 			}
 			continue
 		}
@@ -499,11 +503,9 @@ func openMarker(b []byte) bool {
 }
 
 // tokenChar reports whether c continues a flushed prefixed token: a character of [suffixChars], or
-// "*" when a prefix Rule of w's Redactor rewrites text, whose tokens line redaction reads with it.
-// The token's own Rule is not known here, so "*" continues a token of any prefix Rule then, which
-// drops more than line redaction redacts and fails closed.
+// "*" when the token's Rule rewrites text, as line redaction reads that Rule's tokens.
 func (w *Writer) tokenChar(c byte) bool {
-	return isTokenChar(c) || c == '*' && w.r.starredTokens
+	return isTokenChar(c) || c == '*' && w.starred
 }
 
 // isTokenChar reports whether c is in [suffixChars], the characters of a prefixed token.

@@ -1618,6 +1618,32 @@ func TestRedactingWriterRewritesWholeLinesAndMarksCutValues(t *testing.T) {
 	}
 }
 
+// TestRedactingWriterContinuesAFlushedTokenByItsOwnRulesCharacters pins that a token cut by a flush
+// goes on over "*" only when its own Rule rewrites text: a Marker token ends at the star, as line
+// redaction ends it, even beside a Mask prefix Rule.
+func TestRedactingWriterContinuesAFlushedTokenByItsOwnRulesCharacters(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Prefix("mk_"), Marker("mk"))).
+		Add(NewRule(Prefix("ghp_"), Mask("gh"))))
+	for _, tt := range []struct{ name, token, want string }{
+		{"marker token", "t mk_ab", "t mk_[REDACTED:mk]*completed ok\n"},
+		{"mask token", "t ghp_ab", "t ghp_[REDACTED:gh] ok\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, tt.token)
+			if err := w.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			writeAll(t, w, "*completed ok\n")
+			if got := out.String(); got != tt.want {
+				t.Errorf("output = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRedactingWriterMarksAValueCutByAnOverflow(t *testing.T) {
 	var out bytes.Buffer
 	w := NewWriter(&out, New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh")))))

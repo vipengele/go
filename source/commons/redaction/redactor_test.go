@@ -138,6 +138,31 @@ func TestReadsMarkers(t *testing.T) {
 	}
 }
 
+func TestFollowerOnlyForPatternsReadingAWordBoundary(t *testing.T) {
+	for _, tt := range []struct {
+		pattern string
+		want    bool
+	}{
+		{`\b[xyz]`, true},
+		{`\d{4}\B`, true},
+		{`\d{4}`, false},
+		{`^\bx`, false},
+		{`\bx$`, false},
+		{`\b.`, false},
+		{`\b[a\[]`, false},
+		{`\bx\]`, false},
+		{`\b[^a]`, false},
+		{`\bx"`, false},
+	} {
+		if got := follower(valueRule{re: regexp.MustCompile(tt.pattern)}) != nil; got != tt.want {
+			t.Errorf("follower(%q) != nil = %v, want %v", tt.pattern, got, tt.want)
+		}
+	}
+	if follower(valueRule{re: regexp.MustCompile(`\bx`), find: func(string, int, int) ([][2]int, int) { return nil, 0 }}) != nil {
+		t.Error("follower of a pattern with a finder != nil, want nil")
+	}
+}
+
 func TestNonEmptyDropsEmptyAndDuplicates(t *testing.T) {
 	got := nonEmpty([]string{"b", "", "a", "b", "", "a"})
 	if len(got) != 2 || !slices.Contains(got, "a") || !slices.Contains(got, "b") {

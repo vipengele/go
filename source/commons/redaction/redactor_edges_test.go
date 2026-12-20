@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -113,12 +114,13 @@ func TestRedactingWriterOverflowValueMatchStartingAtTheCut(t *testing.T) {
 }
 
 // TestRedactionRewritingRuleChainLongerThanTheSweepsIsMarkedWhole pins that a run of matches,
-// each needing the marker of the one before, longer than the sweeps follow is marked whole for a
-// Strategy that rewrites text: the marked line is stable, by Text, JSON and a Writer's whole line.
+// each needing the marker of the one before, longer than the sweeps follow is marked whole, for a
+// Strategy that rewrites text and for Marker: the marked line is stable, by Text, JSON, a Writer's
+// whole line, a piece a Flush writes and the last piece of a line written in pieces.
 func TestRedactionRewritingRuleChainLongerThanTheSweepsIsMarkedWhole(t *testing.T) {
 	chain := Pattern(regexp.MustCompile(`\b[xyz]`), nil)
 	const mk = "[REDACTED:n]"
-	for name, st := range map[string]Strategy{"mask": Mask("n"), "partial": Partial("n")} {
+	for name, st := range map[string]Strategy{"mask": Mask("n"), "partial": Partial("n"), "marker": Marker("n")} {
 		t.Run(name, func(t *testing.T) {
 			r := New(NewRedaction().Add(NewRule(chain, st)))
 			for _, tt := range []struct{ in, want string }{
@@ -141,9 +143,64 @@ func TestRedactionRewritingRuleChainLongerThanTheSweepsIsMarkedWhole(t *testing.
 				if got := out.String(); got != tt.want+"\n" {
 					t.Errorf("Writer wrote %q, want %q", got, tt.want+"\n")
 				}
+				out.Reset()
+				w := NewWriter(&out, r)
+				writeAll(t, w, tt.in)
+				if err := w.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				writeAll(t, w, "\n")
+				if got := out.String(); got != tt.want+"\n" {
+					t.Errorf("Writer wrote %q flushed, want %q", got, tt.want+"\n")
+				}
+				out.Reset()
+				w = NewWriter(&out, r)
+				writeAll(t, w, "> ")
+				if err := w.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				writeAll(t, w, tt.in+"\n")
+				if got := out.String(); got != "> "+tt.want+"\n" {
+					t.Errorf("Writer wrote %q as the last piece, want %q", got, "> "+tt.want+"\n")
+				}
 			}
 		})
 	}
+}
+
+// TestRedactionMarkingPassFollowsALongChain pins that one pass in modeMark or modePiece marks a run
+// of matches far longer than the sweeps follow, each needing the marker of the one before, so a
+// line costs that pass and the one that checks it.
+func TestRedactionMarkingPassFollowsALongChain(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\b[xyz]`), nil), Mask("n"))))
+	in := "a " + strings.Repeat("xyz", 100) + " b"
+	want := "a " + strings.Repeat("[REDACTED:n]", 300) + " b"
+	for _, md := range []mode{modeMark, modePiece} {
+		if got := r.redact(in, shapeText, jsonString{}, md); got != want {
+			t.Errorf("redact in mode %d = %.80q, want %.80q", md, got, want)
+		}
+	}
+}
+
+// BenchmarkRedactionLongChain measures a 64 KiB run of matches, each needing the marker of the one
+// before, as one complete line through Text and through a Writer's Write.
+func BenchmarkRedactionLongChain(b *testing.B) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\b[xyz]`), nil), Mask("n"))))
+	line := strings.Repeat("xyz", (64<<10)/3)
+	b.Run("Text", func(b *testing.B) {
+		for b.Loop() {
+			r.Text(line)
+		}
+	})
+	b.Run("Writer", func(b *testing.B) {
+		w := NewWriter(io.Discard, r)
+		p := []byte(line + "\n")
+		for b.Loop() {
+			if _, err := w.Write(p); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
 func TestRedactionCardRunEdges(t *testing.T) {

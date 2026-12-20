@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // redacted is the marker of a rule with no tag.
@@ -139,9 +140,8 @@ type Redactor struct {
 	// rules is set when r holds any key, prefix or value pattern. A Redactor with no rule changes
 	// nothing, which [Redactor.HasRules] reports.
 	rules bool
-	// rewrites is set when a Rule of r has a Strategy that rewrites the text it replaces, and
-	// starredTokens when a prefix Rule among them does, so "*" is a character of its tokens.
-	rewrites, starredTokens bool
+	// rewrites is set when a Rule of r has a Strategy that rewrites the text it replaces.
+	rewrites bool
 }
 
 // nameStart matches what precedes a key in textHeader and jsonHeader, so a key matches only
@@ -174,12 +174,13 @@ func headerSpan(m []int) (key, keyEnd, value int) {
 // the same with the token of the characters the Rule's own output may hold, [starredChars] for a
 // Strategy that rewrites text; value is the pattern Rule otherwise. strategy replaces what the Rule
 // finds. rereads reports a pattern Rule whose own markers can change what it matches beside them,
-// as [readsMarkers] decides.
+// as [readsMarkers] decides, and follow, set by [follower], is the pattern anchored at the start of
+// the text, which [Redactor.followChains] matches at the end of a span.
 type contentRule struct {
-	prefix, starred *regexp.Regexp
-	strategy        Strategy
-	value           valueRule
-	rereads         bool
+	prefix, starred, follow *regexp.Regexp
+	strategy                Strategy
+	value                   valueRule
+	rereads                 bool
 }
 
 // tokenChar reports whether b is a character of c's token: in [suffixChars], or "*" when c's
@@ -249,6 +250,43 @@ func readsBeside(re *syntax.Regexp) bool {
 	return slices.ContainsFunc(re.Sub, readsBeside)
 }
 
+// follower returns the pattern v anchored at the start of the text, or nil unless what v matches
+// at the end of a span depends only on the span's last byte and the text from there to the next
+// span: v reads the byte beside a match only through a word boundary, \b or \B, has no finder,
+// and matches none of "[", "]" and the quote, the bytes a marker, quoted or not, starts and ends
+// with. A match of such a v never runs across a marker, and the byte before a span's end, "]" or a
+// quote, is no word character, as the start of the text is not.
+func follower(v valueRule) *regexp.Regexp {
+	// v.re was compiled from this source, so it parses.
+	re, _ := syntax.Parse(v.re.String(), syntax.Perl)
+	if v.find != nil || !readsBeside(re) || readsFurther(re) {
+		return nil
+	}
+	return regexp.MustCompile(`^(?:` + v.re.String() + `)`)
+}
+
+// readsFurther reports whether re or any expression inside it is an assertion other than a word
+// boundary, or can match "[", "]" or a quote.
+func readsFurther(re *syntax.Regexp) bool {
+	const edges = `[]"`
+	switch re.Op {
+	case syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText,
+		syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return true
+	case syntax.OpLiteral:
+		return strings.ContainsAny(string(re.Rune), edges)
+	case syntax.OpCharClass:
+		for i := 0; i < len(re.Rune); i += 2 {
+			for _, c := range edges {
+				if re.Rune[i] <= c && c <= re.Rune[i+1] {
+					return true
+				}
+			}
+		}
+	}
+	return slices.ContainsFunc(re.Sub, readsFurther)
+}
+
 // New returns a Redactor for the rules of red.
 func New(red Redaction) *Redactor {
 	r := &Redactor{keys: map[string]Strategy{}, tags: map[string]bool{"": true}}
@@ -282,13 +320,13 @@ func New(red Redaction) *Redactor {
 			c.starred = c.prefix
 			if rule.strategy.rewritesText() {
 				c.starred = regexp.MustCompile(prefix + starredChars + `+`)
-				r.starredTokens = true
 			}
 			r.content = append(r.content, c)
 		case findPattern:
 			v := valueRule{tag: rule.strategy.tag, re: f.re, validate: f.validate, find: f.find}
 			r.values = append(r.values, v)
-			r.content = append(r.content, contentRule{value: v, strategy: rule.strategy, rereads: readsMarkers(v)})
+			r.content = append(r.content, contentRule{value: v, strategy: rule.strategy, rereads: readsMarkers(v),
+				follow: follower(v)})
 		case findNothing:
 		}
 	}
@@ -478,31 +516,41 @@ func (r *Redactor) lineAs(s string, shape lineShape) string {
 
 // lineFrom returns s redacted as [Redactor.lineAs] does, with s the rest of a line whose earlier
 // bytes leave a JSON line in the string state at: a value pattern match in s is inside a string as
-// the whole line has it, not as s alone would. s is redacted in modeRewrite when that output is
-// redacted again to itself, and in modeMark otherwise, as [Redactor] describes. The modeMark
-// output is redacted again in modeMark until a pass changes nothing, so a run of matches longer
-// than the sweeps of [Redactor.contentSpans] follow is marked whole. A pass that changes the line
-// puts a marker over bytes no marker held, so len(s) passes reach that fixed point.
+// the whole line has it, not as s alone would. s is redacted in modeRewrite when a Rule rewrites
+// text and that output is redacted again to itself, and by [Redactor.settled] in modeMark
+// otherwise, as [Redactor] describes; with no Rule rewriting text, both write every Rule's marker.
 func (r *Redactor) lineFrom(s string, shape lineShape, at jsonString) string {
-	out := r.redact(s, shape, at, modeRewrite)
-	if !r.rewrites || out == s || r.redact(out, shape, at, modeRewrite) == out {
-		return out
-	}
-	out = r.redact(s, shape, at, modeMark)
-	for range len(s) {
-		next := r.redact(out, shape, at, modeMark)
-		if next == out {
-			break
+	if r.rewrites {
+		out := r.redact(s, shape, at, modeRewrite)
+		if out == s || r.redact(out, shape, at, modeRewrite) == out {
+			return out
 		}
-		out = next
 	}
-	return out
+	return r.settled(s, shape, at, modeMark)
 }
 
-// pieceFrom returns s redacted as [Redactor.lineFrom] reads it, in modePiece: s is a piece of a
-// line a [Writer] cut, which may end inside a value, so every secret becomes its marker.
+// pieceFrom returns s redacted as [Redactor.lineFrom] reads it, by [Redactor.settled] in
+// modePiece: s is a piece of a line a [Writer] cut, which may end inside a value, so every secret
+// becomes its marker.
 func (r *Redactor) pieceFrom(s string, shape lineShape, at jsonString) string {
-	return r.redact(s, shape, at, modePiece)
+	return r.settled(s, shape, at, modePiece)
+}
+
+// settled returns s redacted in md, modeMark or modePiece, and that output redacted again in md
+// until a pass changes nothing, so a run of matches one pass of [Redactor.contentSpans] leaves
+// unfollowed is marked whole, and redacting the output again changes nothing. A marker in the text
+// is a span no Rule matches into, so a pass that changes the text puts a marker over bytes no
+// marker held, and len(s) passes reach that point; a pass that follows every run, as one usually
+// does, makes the second pass the last.
+func (r *Redactor) settled(s string, shape lineShape, at jsonString, md mode) string {
+	prev, out := s, r.redact(s, shape, at, md)
+	for range len(s) {
+		if out == prev {
+			break
+		}
+		prev, out = out, r.redact(out, shape, at, md)
+	}
+	return out
 }
 
 // redact returns s, read as shape from the string state at, with its key values and then the spans
@@ -616,11 +664,13 @@ func (r *Redactor) replaceKeysChecked(s string, shape lineShape, md mode, hit fu
 // still has its other bytes redacted. A pattern Rule matches s again with every span replaced
 // whenever a span claimed since its last read can change what it matches, a later Rule's, or its
 // own when [readsMarkers] reports it reads the bytes beside a match, so a match that needs one of
-// those markers beside it is found. Redacting the output again changes nothing unless a run of
-// matches, each needing the marker of the one before, is longer than the sweeps can follow, as
-// "xyz" under \b[xyz] alone is: the rest of the run is left as it is. [Redactor.lineFrom] marks
-// such a run whole when a Rule rewrites text, by redacting the line again in modeMark until it
-// is stable; with every Rule writing its marker, the next call marks the rest.
+// those markers beside it is found. A run of matches, each needing the marker of the one before,
+// can be longer than the sweeps follow, as "xyz" under \b[xyz] alone is. In modeRewrite the rest
+// of such a run is left as it is, and [Redactor.lineFrom] redacts the line in modeMark instead, as
+// the output is not redacted again to itself. In modeMark and modePiece, when the last sweep still
+// claimed spans, [Redactor.followChains] follows every run that goes on from the end of a span
+// in one forward pass. A run a Rule matches leftwards from a span, such as "zyx" under [xyz]\b,
+// is followed only by the sweeps, and [Redactor.settled] redacts the output again to mark its rest.
 //
 // A marker in s is one r writes, as [Redactor.markers] finds it; any other marker-shaped text is
 // ordinary text the Rules match.
@@ -709,7 +759,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 					vm = c.rewritten(s, vm, i)
 				}
 				found = append(found, vm)
-				recognised = append(recognised, valueMatch{start: m[0], end: end, token: true})
+				recognised = append(recognised, valueMatch{start: m[0], end: end, token: true, starred: c.starred != c.prefix})
 			}
 		}
 		n := len(spans)
@@ -730,6 +780,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 	// sweep in Rule order, until a sweep claims nothing or len(r.content) sweeps have run, so a line
 	// costs at most len(r.content)+1 reads of each Rule. A sweep claims only unclaimed bytes, so the
 	// Rule that claimed bytes first keeps them.
+	converged := false
 	for range r.content {
 		start := version
 		for i, c := range r.content {
@@ -755,8 +806,12 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 			seen[i] = v
 		}
 		if version == start {
+			converged = true
 			break
 		}
+	}
+	if md != modeRewrite && !converged {
+		spans = r.followChains(s, shape, at, spans, extents)
 	}
 	// An unchanged rewritten span still holds bytes another Rule's match needed, so it takes its
 	// marker before the unchanged spans are dropped.
@@ -765,6 +820,73 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 	}
 	spans = slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
 	return spans, extents
+}
+
+// followChains returns spans, those of s read as shape from the string state at, with the run of
+// matches that goes on from the end of each span added, each match a span of the first pattern Rule
+// in order whose [follower] matches there, and adds the matches to that Rule's extents. Every span
+// is a marker, so a Rule's match at the end of one, up to the next span, is the match the Rule finds
+// there in s with the spans replaced: the text between two spans is the same in both, and the bytes
+// around it are no word characters. Each end costs a match of the anchored followers there, which
+// reads no further than the match, so a line costs one pass.
+func (r *Redactor) followChains(s string, shape lineShape, at jsonString, spans []valueMatch, extents [][]valueMatch) []valueMatch {
+	var rules []int
+	for i, c := range r.content {
+		if c.follow != nil {
+			rules = append(rules, i)
+		}
+	}
+	if len(rules) == 0 {
+		return spans
+	}
+	out := make([]valueMatch, 0, len(spans))
+	added := make([][]valueMatch, len(r.content))
+	pos := 0
+	for j, sp := range spans {
+		out = append(out, sp)
+		next := len(s)
+		if j+1 < len(spans) {
+			next = spans[j+1].start
+		}
+		for end := sp.end; end < next; {
+			// A span holds no quote it does not close, so the state at its end in s is the state there
+			// with the spans replaced.
+			at, pos = at.advance(s[pos:end]), end
+			m, i, ok := r.followAt(rules, s[end:next], shape, at)
+			if !ok {
+				break
+			}
+			m.start, m.end = m.start+end, m.end+end
+			out = append(out, m)
+			added[i] = append(added[i], m)
+			end = m.end
+		}
+	}
+	for i, ms := range added {
+		extents[i] = unionMatches(extents[i], ms)
+	}
+	return out
+}
+
+// followAt returns the match at the start of g, the text from the end of a span to the next span,
+// of the first of rules whose follower matches there and whose pattern finds the same match in g as
+// [Redactor.matchValues] reads it from the string state at, with the index of that Rule. A whole
+// number outside a JSON string is never one: a span's marker before it is not a JSON separator. The
+// follower is read through a reader, which stops once the anchored match is decided, and the
+// pattern only up to the rune after that match, the furthest its assertions read.
+func (r *Redactor) followAt(rules []int, g string, shape lineShape, at jsonString) (valueMatch, int, bool) {
+	for _, i := range rules {
+		c := r.content[i]
+		loc := c.follow.FindReaderIndex(strings.NewReader(g))
+		if loc == nil || loc[1] == 0 {
+			continue
+		}
+		ms := r.matchValues([]valueRule{c.value}, g[:min(len(g), loc[1]+utf8.UTFMax)], shape, at)
+		if len(ms) > 0 && ms[0].start == 0 && ms[0].end == loc[1] && !ms[0].quoted {
+			return ms[0], i, true
+		}
+	}
+	return valueMatch{}, 0, false
 }
 
 // markOverlapped gives every span of spans that a Rule rewrote whole its marker instead when an
@@ -947,7 +1069,8 @@ func mapSpans(ms []valueMatch, edits []keyEdit) {
 // valueMatch is a match of a value pattern that is redacted: s[start:end] becomes repl. found
 // reports a span a rule's finder returned, which may lie inside a longer number. token reports an
 // extent [Redactor.contentSpans] returns for a prefixed token, which continues across marker-shaped
-// text after it; a pattern's extent does not. quoted reports a whole number outside a JSON string,
+// text after it; a pattern's extent does not. starred reports such a token of a Rule whose Strategy
+// rewrites text, which reads "*" as a token character, as [contentRule.tokenChar] does. quoted reports a whole number outside a JSON string,
 // whose repl is a JSON string, and name a match inside a JSON property name. marker, when set, is
 // what a part of the match becomes, as repl is its whole text rewritten, and rule is the index in
 // [Redactor.content] of the Rule that rewrote it.
@@ -958,6 +1081,7 @@ type valueMatch struct {
 	rule       int
 	found      bool
 	token      bool
+	starred    bool
 	quoted     bool
 	name       bool
 }
