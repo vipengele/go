@@ -467,6 +467,39 @@ func BenchmarkEscapedJSONKeys(b *testing.B) {
 	}
 }
 
+// TestRedactorEscapedJSONKeyNameEveryValueType pins that a member whose name holds a backslash
+// has its value redacted whatever its type, as one whose name holds none does: when the name
+// decodes to a key, and when it matches a key as written, a name both the escaped-key search and
+// jsonKey find at the same quote.
+func TestRedactorEscapedJSONKeyNameEveryValueType(t *testing.T) {
+	keys := New(NewRedaction().Keys(`a\b`, "password"))
+	http := New(NewRedaction().HTTP())
+	names := []struct {
+		r    *Redactor
+		name string
+		repl string
+	}{
+		{keys, `password`, `"[REDACTED]"`},
+		{keys, `a\b`, `"[REDACTED]"`},
+		{keys, `a\\b`, `"[REDACTED]"`},
+		{keys, `\u0070assword`, `"[REDACTED]"`},
+		{keys, `\u0070a\u0073sword`, `"[REDACTED]"`},
+		{http, `Cookie`, `"[REDACTED:credential]"`},
+		{http, `Coo\u006bie`, `"[REDACTED:credential]"`},
+		{http, `\u0041uthorization`, `"[REDACTED:credential]"`},
+	}
+	values := []string{`"v"`, `"v\"w"`, `""`, `1`, `-1.5e3`, `true`, `false`, `null`, `{"x":[1,"y"]}`, `[1,"y"]`, `[]`, `{}`}
+	for _, n := range names {
+		for _, v := range values {
+			in := `{"` + n.name + `":` + v + `,"n":1}`
+			want := `{"` + n.name + `":` + n.repl + `,"n":1}`
+			if got := n.r.Text(in); got != want {
+				t.Errorf("Text(%s) = %s, want %s", in, got, want)
+			}
+		}
+	}
+}
+
 // TestRedactorEscapedJSONKeyNameAtTheEdgesOfTheText pins where the opening quote of a key whose
 // name holds an escape is found in JSON text that need not start with "{", such as a piece of a
 // line: at the start of the text, after an even run of backslashes that starts the text, and after

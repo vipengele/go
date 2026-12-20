@@ -1145,6 +1145,24 @@ func TestRedactingWriterReleasesOversizedBufferAfterLargeBatch(t *testing.T) {
 	}
 }
 
+// TestRedactingWriterBackslashKeyNameSplitAtEveryOffset pins that a member whose name holds a
+// backslash and matches a key as written has its value redacted through the writer, whatever its
+// type, when the line is split anywhere.
+func TestRedactingWriterBackslashKeyNameSplitAtEveryOffset(t *testing.T) {
+	r := New(NewRedaction().Keys(`a\b`))
+	in := `{"a\b":"s1","a\b":12,"a\b":true,"a\b":null,"a\b":{"x":"s2"},"a\b":["s3"],"n":1}` + "\n"
+	want := `{"a\b":"[REDACTED]","a\b":"[REDACTED]","a\b":"[REDACTED]","a\b":"[REDACTED]",` +
+		`"a\b":"[REDACTED]","a\b":"[REDACTED]","n":1}` + "\n"
+	for i := range len(in) + 1 {
+		var out bytes.Buffer
+		w := NewWriter(&out, r)
+		writeAll(t, w, in[:i], in[i:])
+		if got := out.String(); got != want {
+			t.Fatalf("split at %d: got %q, want %q", i, got, want)
+		}
+	}
+}
+
 // TestRedactingWriterEscapedJSONKeyName pins that the value of a JSON key whose name holds an
 // escape is redacted through the writer as line redaction redacts it, whole, when the line is
 // split anywhere and when an overflow cut falls inside the value.

@@ -882,7 +882,9 @@ func (r *Redactor) headerValues(s string) []headerValue {
 		if searchEsc && esc.start < from {
 			esc, searchEsc = escapedKey(s, from)
 		}
-		if m != nil && (!searchEsc || m[2] < esc.start) {
+		// A key both find at one quote is a name that holds a backslash and matches a key as written,
+		// as jsonHeader matches a string value's, so jsonKey takes it whatever its name decodes to.
+		if m != nil && (!searchEsc || m[2] <= esc.start) {
 			start, value := m[2], m[3]
 			if value == len(s) || s[value] == '"' {
 				from = value
