@@ -8,6 +8,7 @@ package clocktest
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -20,10 +21,13 @@ type Manual struct {
 	sleepers []*sleeper
 }
 
-// sleeper is a pending Sleep, woken by closing wake once the clock reaches at.
+// sleeper is a pending Sleep, woken by closing wake once the clock reaches at. err is the Sleep's
+// result, set under the clock's mutex before wake is closed.
 type sleeper struct {
+	ctx  context.Context
 	at   time.Time
 	wake chan struct{}
+	err  error
 }
 
 // NewManual returns a Manual clock reading start.
@@ -50,24 +54,29 @@ func (m *Manual) Sleep(ctx context.Context, d time.Duration) error {
 	}
 
 	m.mu.Lock()
-	s := &sleeper{at: m.now.Add(d), wake: make(chan struct{})}
+	s := &sleeper{ctx: ctx, at: m.now.Add(d), wake: make(chan struct{})}
 	m.sleepers = append(m.sleepers, s)
 	m.mu.Unlock()
+	return m.wait(s)
+}
 
+// wait blocks until s is woken or its context ends, and returns the Sleep's result.
+func (m *Manual) wait(s *sleeper) error {
 	select {
 	case <-s.wake:
-		return nil
-	case <-ctx.Done():
+		return s.err
+	case <-s.ctx.Done():
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		for i, x := range m.sleepers {
 			if x == s {
-				m.sleepers = append(m.sleepers[:i], m.sleepers[i+1:]...)
-				return ctx.Err()
+				m.sleepers = slices.Delete(m.sleepers, i, i+1)
+				return s.ctx.Err()
 			}
 		}
-		// Advance woke s while ctx ended; the clock reached the deadline, so the sleep elapsed.
-		return nil
+		// Advance woke s and decided its result under the mutex: ctx's error when ctx had ended by
+		// then, nil when the deadline came first.
+		return s.err
 	}
 }
 
@@ -86,6 +95,7 @@ func (m *Manual) Advance(d time.Duration) {
 			waiting = append(waiting, s)
 			continue
 		}
+		s.err = s.ctx.Err()
 		close(s.wake)
 	}
 	clear(m.sleepers[len(waiting):])

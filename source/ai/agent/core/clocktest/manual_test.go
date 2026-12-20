@@ -126,6 +126,25 @@ func TestSleepReturnsTheContextErrorWhenItEnds(t *testing.T) {
 	}
 }
 
+// TestSleepEndedByItsContextBeforeAnAdvanceReturnsTheContextError checks that a Sleep whose context
+// ends before an Advance reaches its deadline returns the context's error, whichever of the two the
+// sleeping goroutine sees first. It repeats the race so that both orders occur.
+func TestSleepEndedByItsContextBeforeAnAdvanceReturnsTheContextError(t *testing.T) {
+	t.Parallel()
+	for range 200 {
+		c := clocktest.NewManual(start())
+		ctx, cancel := context.WithCancel(t.Context())
+		done := sleepResult(ctx, c, time.Minute)
+		awaitPending(t, c, 1)
+
+		cancel()
+		c.Advance(time.Minute)
+		if err := await(t, done); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Sleep = %v, want context.Canceled", err)
+		}
+	}
+}
+
 func TestSleepWithAnEndedContextReturnsAtOnce(t *testing.T) {
 	t.Parallel()
 	c := clocktest.NewManual(start())
