@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/securityctx"
 	"go.vipengele.org/httpserver"
 )
 
@@ -307,8 +308,10 @@ func TestBindingErrorHandlerNilFailsBuild(t *testing.T) {
 
 type allowAll struct{}
 
-func (allowAll) Authenticate(*http.Request) error { return nil }
-func (allowAll) Challenge() string                { return "" }
+func (allowAll) Authenticate(*http.Request) (securityctx.Principal, error) {
+	return securityctx.User("alice"), nil
+}
+func (allowAll) Challenge() string { return "" }
 
 func TestABindingHandlerIsInTheChainAfterTheServicesOnATie(t *testing.T) {
 	factory := func(b *httpserver.Binding) httpserver.Authenticator {

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/securityctx"
 )
 
 func builderHandler() http.Handler {
@@ -62,15 +63,18 @@ func bufferLogger() (*logging.Logger, *bytes.Buffer) {
 }
 
 func tokenAuth() Authenticator {
-	return BearerToken(func() string { return "secret" })
+	return BearerToken(func() string { return "secret" }, securityctx.User("alice"))
 }
 
 func TestBuilderRejectsInvalidValues(t *testing.T) {
 	for name, configure := range map[string]func(*Builder) *Builder{
-		"nil logger":                 func(b *Builder) *Builder { return b.Logger(nil) },
-		"nil tls config":             func(b *Builder) *Builder { return b.TLS(nil) },
-		"nil authenticator":          func(b *Builder) *Builder { return b.Authenticator(nil) },
-		"nil token func":             func(b *Builder) *Builder { return b.BearerTokenFunc(nil) },
+		"nil logger":        func(b *Builder) *Builder { return b.Logger(nil) },
+		"nil tls config":    func(b *Builder) *Builder { return b.TLS(nil) },
+		"nil authenticator": func(b *Builder) *Builder { return b.Authenticator(nil) },
+		"nil token func":    func(b *Builder) *Builder { return b.BearerTokenFunc(nil, securityctx.User("alice")) },
+		"invalid token principal": func(b *Builder) *Builder {
+			return b.BearerTokenFunc(func() string { return "secret" }, securityctx.Principal{})
+		},
 		"negative read header":       func(b *Builder) *Builder { return b.Timeouts(Timeouts{ReadHeader: -time.Second}) },
 		"negative read":              func(b *Builder) *Builder { return b.Timeouts(Timeouts{Read: -time.Second}) },
 		"negative write":             func(b *Builder) *Builder { return b.Timeouts(Timeouts{Write: -time.Second}) },
@@ -142,8 +146,8 @@ func TestBuilderIgnoresEverySetterAfterAnError(t *testing.T) {
 
 	b.AllowedHosts("a.example").
 		AllowedOrigins("https://a.example").
-		Authenticator(Static(BearerToken(func() string { return "secret" }))).
-		BearerTokenFunc(func() string { return "secret" }).
+		Authenticator(Static(BearerToken(func() string { return "secret" }, securityctx.User("alice")))).
+		BearerTokenFunc(func() string { return "secret" }, securityctx.User("alice")).
 		UnauthenticatedPaths("/livez").
 		Timeouts(Timeouts{Read: time.Second})
 
@@ -166,7 +170,7 @@ func TestBuilderIgnoresEverySetterAfterAnError(t *testing.T) {
 
 func TestBuildRoutesOptionsStarThroughTheMiddleware(t *testing.T) {
 	srv := mustBuild(t, New(builderHandler()).
-		BearerTokenFunc(func() string { return "secret" }))
+		BearerTokenFunc(func() string { return "secret" }, securityctx.User("alice")))
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
@@ -473,7 +477,7 @@ func TestBuilderCopiesTheListsItIsGiven(t *testing.T) {
 		AllowedHosts(hosts...).
 		AllowedOrigins(origins...).
 		UnauthenticatedPaths(paths...).
-		BearerTokenFunc(func() string { return "secret" })
+		BearerTokenFunc(func() string { return "secret" }, securityctx.User("alice"))
 	mustBuild(t, b)
 	hosts[0], origins[0], paths[0] = "evil.example", "https://evil.example", "/jobs"
 
@@ -495,7 +499,7 @@ func TestBuilderListsAddUp(t *testing.T) {
 	srv := mustBuild(t, New(builderHandler()).
 		AllowedOrigins("https://a.example").
 		AllowedOrigins("https://b.example").
-		BearerTokenFunc(func() string { return "secret" }).
+		BearerTokenFunc(func() string { return "secret" }, securityctx.User("alice")).
 		UnauthenticatedPaths("/livez").
 		UnauthenticatedPaths("/readyz"))
 
@@ -595,7 +599,7 @@ func TestBuilderCacheControl(t *testing.T) {
 
 func TestBuilderAuthenticatesAllButTheUnauthenticatedPaths(t *testing.T) {
 	srv := mustBuild(t, New(builderHandler()).
-		BearerTokenFunc(func() string { return "secret" }).
+		BearerTokenFunc(func() string { return "secret" }, securityctx.User("alice")).
 		UnauthenticatedPaths("/livez"))
 
 	if got := serveStatus(srv, "/livez", ""); got != http.StatusOK {
@@ -718,7 +722,7 @@ func TestBuilderUsesTheLastAuthenticator(t *testing.T) {
 
 	srv := mustBuild(t, New(builderHandler()).
 		Authenticator(replaced).
-		BearerTokenFunc(func() string { return "other" }))
+		BearerTokenFunc(func() string { return "other" }, securityctx.User("alice")))
 	if calls != 0 {
 		t.Errorf("replaced factory called %d times, want 0", calls)
 	}
@@ -730,7 +734,7 @@ func TestBuilderUsesTheLastAuthenticator(t *testing.T) {
 	}
 
 	srv = mustBuild(t, New(builderHandler()).
-		BearerTokenFunc(func() string { return "other" }).
+		BearerTokenFunc(func() string { return "other" }, securityctx.User("alice")).
 		Authenticator(replaced))
 	if calls != 1 {
 		t.Errorf("last factory called %d times, want 1", calls)
@@ -852,8 +856,10 @@ func TestBuilderFailsOnANilAuthenticatorResult(t *testing.T) {
 // typedNilAuth is an Authenticator whose methods panic on a nil receiver.
 type typedNilAuth struct{ challenge string }
 
-func (a *typedNilAuth) Authenticate(*http.Request) error { return nil }
-func (a *typedNilAuth) Challenge() string                { return a.challenge }
+func (a *typedNilAuth) Authenticate(*http.Request) (securityctx.Principal, error) {
+	return securityctx.User("alice"), nil
+}
+func (a *typedNilAuth) Challenge() string { return a.challenge }
 
 func TestBuilderFailsWhenTheFactoryRecordsAnErrorOnTheBuilder(t *testing.T) {
 	b := New(builderHandler())

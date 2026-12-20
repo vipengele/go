@@ -3,7 +3,8 @@
 //
 // A Principal is a user, which User returns, or a service acting on its own behalf, which System
 // returns. Establish returns a context holding a new security context running as a principal;
-// From reads it back, and a context that holds none reads as having none.
+// From reads it back, and a context that holds none reads as having none. Detach returns a context
+// that keeps every value of another but its security context.
 //
 // RunAs is the only guarded switch of principal: it runs a function as another principal and
 // refuses unless the current principal is a system principal. Establish is unrestricted: it

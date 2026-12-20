@@ -332,3 +332,46 @@ func TestAttrs(t *testing.T) {
 		})
 	}
 }
+
+// detachKey is the key of a value TestDetach expects Detach to keep.
+type detachKey struct{}
+
+func TestDetach(t *testing.T) {
+	parent, cancel := context.WithCancel(context.WithValue(root(t), detachKey{}, "kept"))
+	defer cancel()
+	ctx := establish(t, parent, securityctx.System("billing"))
+	detached := securityctx.Detach(ctx)
+
+	if s, ok := securityctx.From(detached); ok {
+		t.Errorf("From(Detach) = %v, true", s)
+	}
+	if attrs := securityctx.Attrs(detached); attrs != nil {
+		t.Errorf("Attrs(Detach) = %v, want nil", attrs)
+	}
+	if got := detached.Value(detachKey{}); got != "kept" {
+		t.Errorf("Value = %v, want kept", got)
+	}
+	if execctx.ID(detached) != execctx.ID(ctx) {
+		t.Error("Detach dropped the execution context")
+	}
+	if p, ok := principalOf(ctx); !ok || p != securityctx.System("billing") {
+		t.Errorf("principalOf(ctx) = %q %q %v, want system billing", p.Kind(), p.ID(), ok)
+	}
+	if err := securityctx.RunAs(detached, securityctx.User("alice"), func(context.Context) error { return nil }); !errors.Is(err, securityctx.ErrNotSystem) {
+		t.Errorf("RunAs over Detach = %v, want ErrNotSystem", err)
+	}
+
+	user := establish(t, context.WithoutCancel(detached), securityctx.User("alice"))
+	s, ok := securityctx.From(user)
+	if !ok || s.Principal() != securityctx.User("alice") {
+		t.Errorf("From(Establish over Detach) = %v %v, want user alice", s, ok)
+	}
+	if p, ok := s.Parent(); ok {
+		t.Errorf("Establish over Detach has parent %v", p)
+	}
+
+	cancel()
+	if detached.Err() == nil {
+		t.Error("Detach did not forward the cancellation of ctx")
+	}
+}
