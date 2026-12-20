@@ -197,6 +197,7 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 		header, headerCont = w.r.jsonHeader, continueJSON
 	}
 	cont := continueNone
+	matches := w.contentMatches()
 	for {
 		end := cut
 		for _, m := range header.FindAllSubmatchIndex(w.buf, -1) {
@@ -224,10 +225,10 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 				}
 			}
 		}
-		for _, m := range w.contentMatches() {
-			if m[0] < cut && m[1] >= cut {
-				end = max(end, m[1])
-				if m[1] == len(w.buf) && cont == continueNone {
+		for _, m := range matches {
+			if m.start < cut && m.end >= cut {
+				end = max(end, m.end)
+				if m.end == len(w.buf) && cont == continueNone {
 					cont = continueToken
 				}
 			}
@@ -239,27 +240,61 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 	}
 }
 
-// contentMatches returns the extent in buf of every match of each prefix and pattern Rule, each
-// Rule matched on buf as it stands, read as the shape of the line, and its matches resolved among
-// themselves only. Line redaction applies the Rules in order, each on what the Rules before it
-// left, so of two overlapping matches of different Rules the earlier Rule's is redacted, whichever
-// starts first. Keeping every Rule's matches covers the match of whichever Rule claims an
-// overlap, at the cost of extending a piece over a match line redaction leaves alone. A token a
-// later prefix Rule finds cut short by an earlier Rule's marker lies inside its extent here; a
-// later pattern whose match depends on the bytes beside it, such as one bounded by \b, can match
-// next to a marker where it matches nothing in buf, and a piece can split that match.
-func (w *Writer) contentMatches() [][]int {
-	var out [][]int
-	for _, c := range w.r.content {
-		if c.prefix != nil {
-			out = append(out, c.prefix.FindAllIndex(w.buf, -1)...)
-			continue
+// contentMatches returns the extent in buf of every span a prefix or pattern Rule replaces when
+// buf is redacted as a piece of its line: the spans [Redactor.contentSpans] finds, read as the
+// shape of the line from the string state at, in buf with its key values replaced as
+// [Redactor.lineFrom] replaces them, each mapped back to buf. A piece cut outside them splits no
+// span line redaction replaces. A span that reaches into a replaced key value, such as a prefixed
+// token that runs across its marker, extends over the whole of that value in buf.
+func (w *Writer) contentMatches() []valueMatch {
+	s, edits := string(w.buf), []keyEdit(nil)
+	header := w.r.textHeader
+	if w.shape == shapeJSON {
+		header = w.r.jsonHeader
+		for _, v := range w.r.headerValues(s) {
+			edits = append(edits, keyEdit{start: v.value, end: v.end, n: len(v.marker) + 2})
 		}
-		for _, m := range matchValues([]valueRule{c.value}, string(w.buf), w.shape, w.at) {
-			out = append(out, []int{m.start, m.end})
-		}
+		s = w.r.jsonValues(s)
 	}
-	return out
+	var keys []keyEdit
+	for _, m := range header.FindAllStringSubmatchIndex(s, -1) {
+		key, keyEnd, value := headerSpan(m)
+		mk, _ := w.r.KeyMarker(s[key:keyEnd])
+		keys = append(keys, keyEdit{start: value, end: m[1], n: len(mk)})
+	}
+	spans := w.r.contentSpans(w.r.replaceKeys(header, s), w.shape, w.at)
+	for i, sp := range spans {
+		start, end := sourceOffset(sp.start, keys, false), sourceOffset(sp.end, keys, true)
+		spans[i].start, spans[i].end = sourceOffset(start, edits, false), sourceOffset(end, edits, true)
+	}
+	return spans
+}
+
+// keyEdit is the replacement of a key value by its marker: the bytes [start, end) of the text
+// become n bytes.
+type keyEdit struct {
+	start, end, n int
+}
+
+// sourceOffset returns the offset in the text edits were applied to of pos, an offset in the text
+// they produced, with edits in order and not overlapping. A pos inside a replacement maps to the
+// start of the bytes it replaced, or, for the end of a span, to their end.
+func sourceOffset(pos int, edits []keyEdit, end bool) int {
+	shift := 0
+	for _, e := range edits {
+		at := e.start + shift
+		if pos <= at {
+			break
+		}
+		if pos < at+e.n {
+			if end {
+				return e.end
+			}
+			return e.start
+		}
+		shift += e.n - (e.end - e.start)
+	}
+	return pos - shift
 }
 
 // skipContinuation returns p without the leading bytes that continue a flushed secret, and

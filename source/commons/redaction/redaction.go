@@ -16,10 +16,11 @@ import (
 // The Rules are applied in the order they were added, and the first Rule that claims something
 // wins. A field is claimed whole by the first name Rule that names it, before any prefix or
 // pattern Rule reads the text, so a name that a Policy and [Redaction.Keys] both hold takes the
-// marker of the one added first. Inside one string, prefix and pattern Rules are applied in order,
-// each to what the Rules before it left, and a match that overlaps a marker is not found, so of
-// two overlapping matches the one of the earlier Rule is redacted. Of two overlapping matches of
-// one Rule the one that starts first is redacted, and of two that start together the longer.
+// marker of the one added first. Inside one string, prefix and pattern Rules are applied in order:
+// each Rule matches the string as it is and takes the bytes of its matches that no earlier Rule
+// took, so where two Rules' matches overlap the earlier Rule's marker covers the overlap and the
+// later Rule's marker the rest of its match. Of two overlapping matches of one Rule the one that
+// starts first is redacted, and of two that start together the longer.
 //
 // A name Rule matches a field name. The value of an attribute whose key is one, at any group
 // depth, the value after "Name:" in text, and the value of the key "Name" in JSON become a marker.

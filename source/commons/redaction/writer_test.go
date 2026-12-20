@@ -433,6 +433,80 @@ func TestRedactingWriterOverflowEarlierRuleMatchStraddlingCut(t *testing.T) {
 	}
 }
 
+// TestRedactingWriterOverflowCutsAtLineRedactionSpans pins that an overflow piece ends where the
+// spans line redaction replaces end, as the Rules claim them in order: a prefixed token that runs
+// across a marker continues past it, so a cut inside its tail is moved to the end of the token,
+// and a later pattern that does not match beside an earlier Rule's match in the line does not
+// match there in a piece either. The pieces concatenate to the line redacted whole.
+func TestRedactingWriterOverflowCutsAtLineRedactionSpans(t *testing.T) {
+	cut := maxBuffered + 1 - overflowWindow
+	tests := []struct {
+		name   string
+		red    Redaction
+		secret string
+		// at is where secret starts, before the cut.
+		at int
+		// leak is a run of secret that line redaction replaces and the output must not hold.
+		leak string
+	}{
+		{
+			name:   "prefixed token across a marker",
+			red:    NewRedaction().Prefixes("ghp_"),
+			secret: "ghp_abc[REDACTED]defghijklmnopqrstuvwxyz ",
+			at:     cut - 20,
+			leak:   "jklmn",
+		},
+		{
+			name:   "pattern beside an earlier Rule's match",
+			red:    NewRedaction().Pattern("a", regexp.MustCompile(`foo`), nil).Payment(),
+			secret: "foo4111111111111111 ",
+			at:     cut - 10,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New(tt.red)
+			head := filler(tt.at) + tt.secret
+			in := head + filler(maxBuffered+1-len(head))
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, in)
+			if out.Len() == 0 {
+				t.Fatal("overflow flushed nothing")
+			}
+			writeAll(t, w, "\n")
+			got := out.String()
+			if tt.leak != "" && strings.Contains(got, tt.leak) {
+				t.Fatalf("secret leaked: %q", got[max(0, len(got)-300):])
+			}
+			if want := r.line(in) + "\n"; got != want {
+				t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+			}
+		})
+	}
+}
+
+// TestSourceOffset pins how an offset in replaced text maps back: before, at and after each
+// replacement by its length change, and inside one to its start, or to its end for a span end.
+func TestSourceOffset(t *testing.T) {
+	// "ab[MK]cd[M]e" from "abXcdYYYYe": X at 2 becomes 4 bytes, YYYY at 5 becomes 3.
+	edits := []keyEdit{{start: 2, end: 3, n: 4}, {start: 5, end: 9, n: 3}}
+	tests := []struct {
+		pos  int
+		end  bool
+		want int
+	}{
+		{0, false, 0}, {2, false, 2}, {2, true, 2}, {3, false, 2}, {3, true, 3},
+		{6, false, 3}, {6, true, 3}, {7, false, 4}, {8, false, 5}, {9, true, 9},
+		{10, false, 5}, {11, true, 9}, {12, false, 10},
+	}
+	for _, tt := range tests {
+		if got := sourceOffset(tt.pos, edits, tt.end); got != tt.want {
+			t.Errorf("sourceOffset(%d, end=%v) = %d, want %d", tt.pos, tt.end, got, tt.want)
+		}
+	}
+}
+
 // TestRedactingWriterContinuationDropsEveryTokenChar pins that the rest of a flushed token is
 // dropped up to the first byte that is not a token character, including the bytes at each end of
 // every range of them.
