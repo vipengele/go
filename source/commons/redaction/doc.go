@@ -8,7 +8,9 @@
 //	redaction.NewRedaction().HTTP().Payment().Prefixes("ghp_")
 //
 // [Redaction.With] merges two Redactions into one holding the rules of both, so an application
-// can extend a base Redaction with the rules of a component, in either order. The zero
+// can extend a base Redaction with the rules of a component. The rules apply in the order they
+// were added and the first that claims a value wins, so where two rules claim the same key or
+// overlapping text, the order of the merge decides which marker is written. The zero
 // [Redaction] redacts nothing; every rule is opt-in.
 //
 // The value of a key of the Redaction, such as "Authorization" or "date_of_birth", is replaced
@@ -34,6 +36,10 @@
 // "deploy@host.example.com:file.txt", is redacted, and so is a first path segment 256 bytes or
 // longer, or holding "+", "%", "@" or a non-ASCII byte.
 //
-// Redacting redacted text changes nothing: a marker is neither a token nor a key, and a value
-// pattern match inside a marker is left alone.
+// Redacting redacted text changes nothing: a marker is neither a token nor a key, a value pattern
+// match inside a marker is left alone, and a match whose word boundary only a marker gives, such as
+// the "y" of "xy" under the pattern \b[xy] once the "x" is redacted, is redacted in the same pass.
+// A pass reads the line again for such matches at most as many times as there are Rules, so a run
+// of them each needing the marker of the one before, longer than the number of Rules plus one,
+// keeps its tail for a second redaction to find.
 package redaction

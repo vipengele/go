@@ -125,8 +125,10 @@ func (f loggingFlags) hook(verbose, quiet *spec.FlagOf[bool]) PreRunHook {
 	}
 }
 
-// flush writes the bytes the execution's redacting writer still holds after the last newline to
-// the env.Stderr it wraps, or does nothing when the hook installed none. The App calls it on the
+// flush ends the stream of the execution's redacting writer, which writes every byte it still holds
+// after the last newline, the start of a marker a dropped token runs up to included, to the
+// env.Stderr it wraps, or does nothing when the hook installed none. The run's end is the end of
+// that stream, so it closes the writer, which leaves env.Stderr open. The App calls it on the
 // goroutine of the run once the run function and every PostRun hook have returned, whatever the
 // outcome, and never when [App.ExecuteArgs] returns: a run abandoned on a second interrupt goes on
 // writing, and a flush in the middle of it would write held bytes that end inside a header name
@@ -138,7 +140,7 @@ func (f loggingFlags) flush() {
 	if f.writer == nil || f.writer.w == nil {
 		return
 	}
-	_ = f.writer.w.Flush()
+	_ = f.writer.w.Close()
 }
 
 // options returns the [clilogging.Options] the command line of inv selects, writing to the

@@ -6,7 +6,7 @@ saw:
 ---
 
 `findCards` (`source/commons/redaction/rules.go`) is called once per digit run, not once per regex
-match: `valueMatches` (`source/commons/redaction/redactor.go`) keeps the run end it returns and skips
+match: `matchValues` (`source/commons/redaction/redactor.go`, which `contentSpans` calls per pattern Rule) keeps the run end it returns and skips
 later matches that start inside it, because calling it per match would make the work quadratic on a
 long run of one-digit groups (`TestRedactionLongDigitRunTakesLinearTime` pins it).
 

@@ -3,6 +3,8 @@ package redaction
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -103,6 +105,39 @@ func TestRedactorLineJSON(t *testing.T) {
 	}
 }
 
+// TestReadsMarkers pins which patterns a sweep reads again after their own claims: those with an
+// assertion, those that can match the "]" that ends a marker, and those with a finder.
+func TestReadsMarkers(t *testing.T) {
+	for _, tt := range []struct {
+		pattern string
+		want    bool
+	}{
+		{`\d{4}`, false},
+		{`ab|c+`, false},
+		{`[a-z\[]`, false},
+		{`[^\]]`, false},
+		{`\bx`, true},
+		{`x\B`, true},
+		{`^x`, true},
+		{`(?m)x$`, true},
+		{`\Ax`, true},
+		{`x\z`, true},
+		{`x.`, true},
+		{`(?s)x.`, true},
+		{`a\]`, true},
+		{`(x|[\]y])`, true},
+		{`[\]-a]`, true},
+		{`[A-\]]`, true},
+	} {
+		if got := readsMarkers(valueRule{re: regexp.MustCompile(tt.pattern)}); got != tt.want {
+			t.Errorf("readsMarkers(%q) = %v, want %v", tt.pattern, got, tt.want)
+		}
+	}
+	if !readsMarkers(valueRule{re: regexp.MustCompile(`x`), find: func(string, int, int) ([][2]int, int) { return nil, 0 }}) {
+		t.Error("readsMarkers of a pattern with a finder = false, want true")
+	}
+}
+
 func TestNonEmptyDropsEmptyAndDuplicates(t *testing.T) {
 	got := nonEmpty([]string{"b", "", "a", "b", "", "a"})
 	if len(got) != 2 || !slices.Contains(got, "a") || !slices.Contains(got, "b") {
@@ -157,10 +192,15 @@ func TestRedactorAuthSchemeInAnyCase(t *testing.T) {
 	}
 }
 
-// TestRedactorToolPrefixExtendingAScheme pins that a tool prefix that extends an HTTP scheme
-// is tried first and matched as given, while the scheme alone still matches in any letter case.
+// TestRedactorToolPrefixExtendingAScheme pins that a tool prefix that extends an HTTP scheme and
+// is added before it matches as given, while the scheme alone still matches in any letter case,
+// and that the scheme added first claims the token of both.
 func TestRedactorToolPrefixExtendingAScheme(t *testing.T) {
-	r := New(NewRedaction().HTTP().Prefixes("Basic ab_"))
+	if got, want := New(NewRedaction().HTTP().Prefixes("Basic ab_")).lineAs("x Basic ab_XYZ y", shapeText),
+		"x Basic [REDACTED:credential] y"; got != want {
+		t.Errorf("HTTP first: line = %q, want %q", got, want)
+	}
+	r := New(NewRedaction().Prefixes("Basic ab_").HTTP())
 	for in, want := range map[string]string{
 		"x Basic ab_XYZ y": "x Basic ab_[REDACTED] y",
 		"x basic ab_XYZ y": "x basic [REDACTED:credential] y",
@@ -299,5 +339,29 @@ func TestRedactorDecodeBytes(t *testing.T) {
 				t.Errorf("decodeBytes(%q) = %q, not valid JSON", tt.in, got)
 			}
 		})
+	}
+}
+
+// BenchmarkContentSpans redacts a 64 KiB line of back-to-back matches of one Rule, or of a Rule
+// beside every match of the Rule before it; the time grows linearly with the line.
+func BenchmarkContentSpans(b *testing.B) {
+	for name, tc := range map[string]struct {
+		red  Redaction
+		unit string
+	}{
+		"pattern": {NewRedaction().Pattern("n", regexp.MustCompile(`\d{4}`), nil), "1234 "},
+		"prefix":  {NewRedaction().Prefixes("tok_"), "tok_abcd "},
+		"pattern after a pattern": {NewRedaction().Pattern("a", regexp.MustCompile(`x`), nil).
+			Pattern("n", regexp.MustCompile(`\d{4}`), nil), "x1234 "},
+	} {
+		for _, size := range []int{64 << 10, 128 << 10} {
+			line := strings.Repeat(tc.unit, size/len(tc.unit))
+			r := New(tc.red)
+			b.Run(fmt.Sprintf("%s/%dKiB", name, size>>10), func(b *testing.B) {
+				for range b.N {
+					r.Text(line)
+				}
+			})
+		}
 	}
 }
