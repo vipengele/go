@@ -1400,3 +1400,98 @@ func TestRedactingWriterUnendingMarkerAfterToken(t *testing.T) {
 		t.Errorf("got %d bytes ending %q, want %d ending %q", len(got), got[len(got)-40:], len(want), want[len(want)-40:])
 	}
 }
+
+// TestRedactingWriterFlushWritesTheTextAfterAToken pins that Flush writes every held byte when a
+// prefixed token is followed by text that cannot start a marker: only the start of a marker after
+// the token is held back.
+func TestRedactingWriterFlushWritesTheTextAfterAToken(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, testRedactor())
+	writeAll(t, w, "x ghp_abc yyy")
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if got, want := out.String(), "x ghp_[REDACTED] yyy"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestRedactingWriterKeepsABufferOfTwiceTheCap pins the capacity past which a batch of complete
+// lines releases the held backing array: one of exactly twice [maxBuffered] is kept for the next
+// line, and a larger one is dropped, to nothing when no partial line is held.
+func TestRedactingWriterKeepsABufferOfTwiceTheCap(t *testing.T) {
+	line := filler(1023) + "\n"
+	batch := strings.Repeat(line, 2*maxBuffered/len(line))
+	for _, tt := range []struct {
+		name string
+		in   string
+		want int
+	}{
+		{"at twice the cap", batch, 2 * maxBuffered},
+		{"past twice the cap", batch + line, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, testRedactor())
+			writeAll(t, w, tt.in)
+			if c := cap(w.buf); c != tt.want {
+				t.Errorf("cap(buf) = %d after a batch of %d bytes, want %d", c, len(tt.in), tt.want)
+			}
+			if out.String() != tt.in {
+				t.Error("the batch was not written as it is")
+			}
+		})
+	}
+}
+
+// TestRedactingWriterOverflowJSONTokenAfterKeyValues pins that an overflow cut inside a prefixed
+// token of a JSON line, after key values whose markers are shorter than the values, a string and
+// an array, moves to the end of the token, read where the token lies in the held bytes and not in
+// the bytes with the values replaced, so no byte of the token is written.
+func TestRedactingWriterOverflowJSONTokenAfterKeyValues(t *testing.T) {
+	r := testRedactor()
+	cut := maxBuffered + 1 - overflowWindow
+	start := `{"Cookie":"` + strings.Repeat("S", 100) + `","X-Api-Key":[` + strings.Repeat("1,", 50) + `1],"m":"`
+	head := start + filler(cut-20-len(start)) + "ghp_" + strings.Repeat("Q", 40)
+	in := head + filler(maxBuffered+1-len(head))
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, in)
+	if out.Len() == 0 {
+		t.Fatal("overflow flushed nothing")
+	}
+	writeAll(t, w, `"}`+"\n")
+	got := out.String()
+	for _, s := range []string{"Q", "SS", "1,1"} {
+		if strings.Contains(got, s) {
+			t.Fatalf("%q leaked: %q", s, got[max(0, len(got)-300):])
+		}
+	}
+	if want := r.line(in+`"}`) + "\n"; got != want {
+		t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+	}
+}
+
+// TestRedactingWriterOverflowCardASweepFinds pins that an overflow cut inside a card number whose
+// word boundary only the marker of a later Rule gives, which line redaction finds in a sweep after
+// that Rule claims, moves to the end of the card.
+func TestRedactingWriterOverflowCardASweepFinds(t *testing.T) {
+	r := New(NewRedaction().Payment().Pattern("a", regexp.MustCompile(`foo`), nil))
+	cut := maxBuffered + 1 - overflowWindow
+	head := filler(cut-10) + "foo4111111111111111 "
+	in := head + filler(maxBuffered+1-len(head))
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, in)
+	if out.Len() == 0 {
+		t.Fatal("overflow flushed nothing")
+	}
+	writeAll(t, w, "\n")
+	got := out.String()
+	if strings.Contains(got, "4111") {
+		t.Fatalf("card leaked: %q", got[max(0, len(got)-300):])
+	}
+	if want := r.line(in) + "\n"; got != want {
+		t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+	}
+}

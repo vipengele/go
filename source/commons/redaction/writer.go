@@ -241,69 +241,98 @@ func (w *Writer) appendPiece(out []byte, cut int) []byte {
 // [Writer.dropContinuation] to settle: the token may go on across the marker. A value pattern match
 // never goes on across a marker, so the bytes after it are cut as any others are.
 func (w *Writer) pieceEnd(cut int) (int, continuation) {
-	header, headerCont := w.r.textHeader, continueText
-	if w.shape == shapeJSON {
-		header, headerCont = w.r.jsonHeader, continueJSON
-	}
 	cont := continueNone
 	matches := w.contentMatches()
 	for {
 		end := cut
-		for _, m := range header.FindAllSubmatchIndex(w.buf, -1) {
-			// The secret starts at the key, not at the bytes before it the match holds.
-			start, _, _ := headerSpan(m)
-			stop, kind := m[1], headerCont
-			// The value pattern stops short of an escape whose escaped byte is not held yet.
-			if w.shape == shapeJSON && stop == len(w.buf)-1 && w.buf[stop] == '\\' {
-				stop, kind = len(w.buf), continueJSONEscape
-			}
-			if start < cut && stop >= cut {
-				end = max(end, stop)
-				if stop == len(w.buf) {
-					cont = kind
-				}
-			}
-		}
+		end, cont = w.headerExtents(cut, end, cont)
 		if w.shape == shapeJSON {
-			for _, v := range w.r.headerValues(string(w.buf)) {
-				stop, kind := v.end, continueJSON
-				// A string value stops short of an escape whose escaped byte is not held yet.
-				if v.str && stop == len(w.buf)-1 && w.buf[stop] == '\\' {
-					stop, kind = len(w.buf), continueJSONEscape
-				}
-				if v.start < cut && stop >= cut {
-					end = max(end, stop)
-					switch {
-					case v.open != nil:
-						cont, w.skip = continueJSONValue, *v.open
-					case v.str && stop == len(w.buf):
-						cont = kind
-					}
-				}
-			}
+			end, cont = w.valueExtents(cut, end, cont)
 		}
-		for _, m := range matches {
-			if m.start < cut && m.end >= cut {
-				end = max(end, m.end)
-				if m.end == len(w.buf) && cont == continueNone {
-					cont = continueTokenChars
-					if m.token {
-						cont = continueToken
-					}
-				}
-			}
-		}
+		end, cont = w.matchExtents(matches, cut, end, cont)
 		if end == cut {
-			if n := len(matches); n > 0 && cont == continueNone {
-				m := matches[n-1]
-				if m.token && m.start < end && m.end <= end && len(w.buf)-m.end <= maxBuffered && openMarker(w.buf[m.end:]) {
-					return m.end, continueToken
-				}
+			if n := len(matches); n > 0 && cont == continueNone && w.endsBeforeMarker(matches[n-1], end) {
+				return matches[n-1].end, continueToken
 			}
 			return end, cont
 		}
 		cut = end
 	}
+}
+
+// headerExtents returns end extended to the end of every key value in buf that a match of the
+// header of the line's shape holds, starts before cut and does not end before it, and cont set to
+// what to drop of one that runs to the end of buf.
+func (w *Writer) headerExtents(cut, end int, cont continuation) (int, continuation) {
+	header, headerCont := w.r.textHeader, continueText
+	if w.shape == shapeJSON {
+		header, headerCont = w.r.jsonHeader, continueJSON
+	}
+	for _, m := range header.FindAllSubmatchIndex(w.buf, -1) {
+		// The secret starts at the key, not at the bytes before it the match holds.
+		start, _, _ := headerSpan(m)
+		stop, kind := m[1], headerCont
+		// The value pattern stops short of an escape whose escaped byte is not held yet.
+		if w.shape == shapeJSON && stop == len(w.buf)-1 && w.buf[stop] == '\\' {
+			stop, kind = len(w.buf), continueJSONEscape
+		}
+		if start < cut && stop >= cut {
+			end = max(end, stop)
+			if stop == len(w.buf) {
+				cont = kind
+			}
+		}
+	}
+	return end, cont
+}
+
+// valueExtents returns end extended to the end of every value [Redactor.headerValues] finds in buf,
+// read as JSON, that starts before cut and does not end before it, and cont set to what to drop of
+// one that runs to the end of buf, with the skip state of a value that is not a string kept in
+// skip.
+func (w *Writer) valueExtents(cut, end int, cont continuation) (int, continuation) {
+	for _, v := range w.r.headerValues(string(w.buf)) {
+		stop, kind := v.end, continueJSON
+		// A string value stops short of an escape whose escaped byte is not held yet.
+		if v.str && stop == len(w.buf)-1 && w.buf[stop] == '\\' {
+			stop, kind = len(w.buf), continueJSONEscape
+		}
+		if v.start < cut && stop >= cut {
+			end = max(end, stop)
+			switch {
+			case v.open != nil:
+				cont, w.skip = continueJSONValue, *v.open
+			case v.str && stop == len(w.buf):
+				cont = kind
+			}
+		}
+	}
+	return end, cont
+}
+
+// matchExtents returns end extended to the end of every one of matches that starts before cut and
+// does not end before it, and cont, when it drops nothing yet, set to what to drop of one that runs
+// to the end of buf.
+func (w *Writer) matchExtents(matches []valueMatch, cut, end int, cont continuation) (int, continuation) {
+	for _, m := range matches {
+		if m.start < cut && m.end >= cut {
+			end = max(end, m.end)
+			if m.end == len(w.buf) && cont == continueNone {
+				cont = continueTokenChars
+				if m.token {
+					cont = continueToken
+				}
+			}
+		}
+	}
+	return end, cont
+}
+
+// endsBeforeMarker reports whether m, the last extent in buf, is a prefixed token's that lies in
+// the piece that ends at end and is followed by the proper prefix of a marker up to the end of buf,
+// at most [maxBuffered] bytes.
+func (w *Writer) endsBeforeMarker(m valueMatch, end int) bool {
+	return m.token && m.start < end && m.end <= end && len(w.buf)-m.end <= maxBuffered && openMarker(w.buf[m.end:])
 }
 
 // contentMatches returns, in order of start, the extent in buf of every match a prefix or pattern

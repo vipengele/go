@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValueMatchesOfTwoStartingTogetherGoToTheEarlierRule(t *testing.T) {
@@ -463,5 +464,56 @@ func BenchmarkEscapedJSONKeys(b *testing.B) {
 				r.JSON(line)
 			}
 		})
+	}
+}
+
+// TestRedactorEscapedJSONKeyNameAtTheEdgesOfTheText pins where the opening quote of a key whose
+// name holds an escape is found in JSON text that need not start with "{", such as a piece of a
+// line: at the start of the text, after an even run of backslashes that starts the text, and after
+// a string whose content a backslash before a line break ends; a quote after an odd run is escaped
+// and opens no key.
+func TestRedactorEscapedJSONKeyNameAtTheEdgesOfTheText(t *testing.T) {
+	r := New(NewRedaction().HTTP())
+	tests := []struct{ name, in, want string }{
+		{"quote at the start", `"Coo\u006bie":[1,2]`, `"Coo\u006bie":"[REDACTED:credential]"`},
+		{"even run of backslashes at the start", `\\"Coo\u006bie":[1,2]`, `\\"Coo\u006bie":"[REDACTED:credential]"`},
+		{"odd run of backslashes", `x\"Coo\u006bie":[1,2]`, `x\"Coo\u006bie":[1,2]`},
+		{"after an empty string a backslash ends", "\"\\\n\"Coo\\u006bie\":[1,2]",
+			"\"\\\n\"Coo\\u006bie\":\"[REDACTED:credential]\""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			done := make(chan string, 1)
+			go func() { done <- r.JSON(tt.in) }()
+			select {
+			case got := <-done:
+				if got != tt.want {
+					t.Errorf("JSON(%q) = %q, want %q", tt.in, got, tt.want)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatalf("JSON(%q) did not return", tt.in)
+			}
+		})
+	}
+}
+
+// TestValueMatchesOfSeveralPatterns pins how matchValues keeps the matches of several patterns at
+// once: of two that start together the longer, and in a JSON line a match inside a whole number
+// that a finder's span outside a string is widened to is dropped.
+func TestValueMatchesOfSeveralPatterns(t *testing.T) {
+	r := New(NewRedaction().Pattern("short", regexp.MustCompile(`foo`), nil).
+		Pattern("long", regexp.MustCompile(`foobar`), nil))
+	got := r.matchValues(r.values, "a foobar b", shapeText, jsonString{})
+	want := []valueMatch{{start: 2, end: 8, repl: "[REDACTED:long]"}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("matchValues = %v, want %v", got, want)
+	}
+
+	r = New(NewRedaction().Payment().Pattern("n", regexp.MustCompile(`123`), nil))
+	const number = "4111111111111111123"
+	got = r.matchValues(r.values, number, shapeJSON, jsonString{})
+	want = []valueMatch{{start: 0, end: len(number), repl: `"[REDACTED:card]"`, found: true}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("matchValues(%q) = %v, want %v", number, got, want)
 	}
 }

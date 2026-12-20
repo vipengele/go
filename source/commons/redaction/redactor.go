@@ -536,21 +536,17 @@ type keyEdit struct {
 }
 
 // offsetMap maps offsets in the text edits produced, with edits in order and not overlapping, to
-// offsets in the text they were applied to. Its cursor moves forward while the offsets it is asked
-// for do, so mapping offsets in order is one pass over edits.
+// offsets in the text they were applied to. Its cursor only moves forward, so the offsets it is
+// asked for are in order, and mapping them is one pass over edits.
 type offsetMap struct {
-	edits          []keyEdit
-	i, shift, last int
+	edits    []keyEdit
+	i, shift int
 }
 
-// source returns the offset in the text the edits were applied to of pos. A pos inside a
-// replacement maps to the start of the bytes it replaced, or, for the end of a span, to their end.
-// A pos before the one of the call before starts the cursor again from the first edit.
+// source returns the offset in the text the edits were applied to of pos, at or after every pos
+// asked for before. A pos inside a replacement maps to the start of the bytes it replaced, or, for
+// the end of a span, to their end.
 func (o *offsetMap) source(pos int, end bool) int {
-	if pos < o.last {
-		o.i, o.shift = 0, 0
-	}
-	o.last = pos
 	for ; o.i < len(o.edits); o.i++ {
 		e := o.edits[o.i]
 		at := e.start + o.shift
@@ -606,9 +602,6 @@ type valueMatch struct {
 // overlapping matches the one that starts first is kept, and of two that start together the
 // longer. at is the string state at the start of s, the zero [jsonString] when s starts a line.
 func (r *Redactor) matchValues(values []valueRule, s string, shape lineShape, at jsonString) []valueMatch {
-	if len(values) == 0 {
-		return nil
-	}
 	markers := r.markers(s)
 	var out []valueMatch
 	for _, v := range values {

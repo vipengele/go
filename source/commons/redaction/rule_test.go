@@ -198,3 +198,69 @@ func TestRedactionKeysAndPrefixesCopyTheirArguments(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// TestRedactionPatternMatchesUnionWithTheMatchesSpansReveal pins how a pattern Rule joins its
+// matches in the text with those it finds with earlier Rules' spans replaced: a match only the text
+// holds and one only the replaced text holds are both redacted, and two matches that touch keep a
+// marker each.
+func TestRedactionPatternMatchesUnionWithTheMatchesSpansReveal(t *testing.T) {
+	foo := regexp.MustCompile(`foo`)
+	tests := []struct {
+		name string
+		red  Redaction
+		in   string
+		want string
+	}{
+		{"match of the text before a match of the replaced text",
+			NewRedaction().Pattern("f", foo, nil).Pattern("n", regexp.MustCompile(`foobar|\b4111\b`), nil),
+			"foobar foo4111 ", "[REDACTED:f][REDACTED:n] [REDACTED:f][REDACTED:n] "},
+		{"touching matches",
+			NewRedaction().Pattern("f", foo, nil).Pattern("n", regexp.MustCompile(`bar|\d+\b`), nil),
+			"bar4111foo", "[REDACTED:n][REDACTED:n][REDACTED:f]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertLine(t, New(tt.red), tt.in, tt.want)
+		})
+	}
+}
+
+// TestRedactionPrefixKeepsAWholePrefixAfterASpanEndingAtItsToken pins that a prefixed token whose
+// match runs up to a marker after a whole prefix of r keeps that prefix, as it does with no span
+// before it, when an earlier Rule's span ends where the token starts.
+func TestRedactionPrefixKeepsAWholePrefixAfterASpanEndingAtItsToken(t *testing.T) {
+	r := New(NewRedaction().Pattern("x", regexp.MustCompile(`gh`), nil).Prefixes("gh").Prefixes("ghp_"))
+	assertLine(t, r, "ghp_[REDACTED]", "[REDACTED:x]p_[REDACTED]")
+}
+
+// TestRedactionNameOfAWordRuleThatIsNotAWord pins that a name of a Rule with ordinary words that
+// is not one of those words, such as "phone number", matches after another word, as any name does.
+func TestRedactionNameOfAWordRuleThatIsNotAWord(t *testing.T) {
+	r := New(NewRedaction().Identity())
+	assertLine(t, r, "call my phone number: 5551234", "call my phone number: [REDACTED:phone]")
+	assertLine(t, r, "call my phone: 5551234", "call my phone: 5551234")
+}
+
+func TestPrefixRuleOfEmptyPrefixesFindsNothing(t *testing.T) {
+	r := New(NewRedaction().Prefixes("", "").Add(NewRule(Prefix(""), Marker("x"))))
+	if r.HasRules() {
+		t.Error("HasRules() = true for prefix Rules of empty prefixes")
+	}
+	assertLine(t, r, "use ghp_abc", "use ghp_abc")
+}
+
+func TestRedactorHasValueRules(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		red  Redaction
+		want bool
+	}{
+		{"keys and prefixes", NewRedaction().HTTP().Keys("tenant").Prefixes("ghp_"), false},
+		{"pattern", NewRedaction().Pattern("n", regexp.MustCompile(`\d+`), nil), true},
+		{"policy pattern", NewRedaction().Payment(), true},
+	} {
+		if got := New(tt.red).HasValueRules(); got != tt.want {
+			t.Errorf("%s: HasValueRules() = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
