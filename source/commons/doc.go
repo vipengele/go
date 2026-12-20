@@ -2,5 +2,5 @@
 // library of the platform may require. It requires no sibling project and nothing beyond the
 // standard library.
 //
-// The packages are clock, envelope, envvar, execctx, logging and validate.
+// The packages are clock, envelope, envvar, execctx, logging, securityctx and validate.
 package commons

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 )
 
 // recorder is a testing.TB that records failures instead of failing the test.

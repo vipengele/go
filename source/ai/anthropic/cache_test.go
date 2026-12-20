@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 )
 
 // breakpointPaths lists the location of every cache_control in the serialized body, as "tools.1",

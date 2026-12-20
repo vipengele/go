@@ -9,7 +9,7 @@ import (
 	"strconv"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 )
 
 // redactedPrefix tags the Opaque of a Reasoning that carries a redacted_thinking block: the prefix followed

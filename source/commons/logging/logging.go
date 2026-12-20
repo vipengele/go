@@ -129,7 +129,8 @@ func Discard() *Logger {
 // build returns a Logger whose redacting handler redacts with r and writes through next in
 // format, or through the [slog] default in its own format when next is nil, and through every
 // handler of downstream. Above the redacting handler sits the handler that adds the execution
-// context attributes of each record's context, so they are redacted with the record. A next that
+// context and security context attributes of each record's context, so they are redacted with the
+// record. A next that
 // is the handler of another Logger is entered beneath its enrichment.
 func build(next slog.Handler, r *redactor, format Format, downstream []slog.Handler) *Logger {
 	down := &downstreams{}
@@ -146,8 +147,8 @@ func build(next slog.Handler, r *redactor, format Format, downstream []slog.Hand
 	return &Logger{logger: slog.New(newExecctxHandler(h)), down: down}
 }
 
-// Handler returns the handler of l, which adds the execution context attributes of each record's
-// context and redacts. A [slog.Logger] built over it does both as l does.
+// Handler returns the handler of l, which adds the execution context and security context
+// attributes of each record's context and redacts. A [slog.Logger] built over it does both as l does.
 func (l *Logger) Handler() slog.Handler { return l.logger.Handler() }
 
 // Writer returns the redacting writer beneath the handler of a Logger built by [New], for raw and

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 )
 
 func weatherTools(t testing.TB) conversational.ToolSet {

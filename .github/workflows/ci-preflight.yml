@@ -51,6 +51,11 @@ jobs:
           .github/scripts/set-go-version_test.sh
           .github/scripts/set-go-version.sh --check
 
+      # The selection rules (a nested project, the require edges, the shared
+      # files) checked against throwaway repositories before they select here.
+      - name: Test the selection of affected projects
+        run: .github/actions/changed-projects/detect_test.sh
+
       - name: Find the projects this change affects
         id: projects
         uses: ./.github/actions/changed-projects

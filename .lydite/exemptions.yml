@@ -20,8 +20,8 @@ exemptions:
     paths:
       - source/ai/anthropic/go.mod
       - source/ai/anthropic/go.sum
-      - source/ai/conversational/go.mod
-      - source/ai/conversational/go.sum
+      - source/ai/conversational/core/go.mod
+      - source/ai/conversational/core/go.sum
       - source/cli/core/go.mod
       - source/cli/core/go.sum
       - source/cli/spec/go.mod
@@ -34,6 +34,8 @@ exemptions:
       - source/config/go.sum
       - source/daemon/go.mod
       - source/daemon/go.sum
+      - source/daemon/telemetry/go.mod
+      - source/daemon/telemetry/go.sum
       - source/examples/greet/go.mod
       - source/examples/greet/go.sum
       - source/filelock/go.mod

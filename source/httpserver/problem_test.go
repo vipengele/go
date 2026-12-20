@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"go.vipengele.org/commons/securityctx"
 )
 
 func problemRecord(t *testing.T, rej *Rejection, requestID string) *httptest.ResponseRecorder {
@@ -63,7 +65,7 @@ func TestProblemDetailsOmitsRequestIDWhenAbsent(t *testing.T) {
 }
 
 func TestProblemDetailsAnswersABearer401WithItsChallenge(t *testing.T) {
-	srv := mustBuild(t, New(builderHandler()).BearerTokenFunc(func() string { return "s3cret" }).ErrorHandler(ProblemDetails()))
+	srv := mustBuild(t, New(builderHandler()).BearerTokenFunc(func() string { return "s3cret" }, securityctx.User("alice")).ErrorHandler(ProblemDetails()))
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
 	r.Host = "127.0.0.1"
 	rec := httptest.NewRecorder()

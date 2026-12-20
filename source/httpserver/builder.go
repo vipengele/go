@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/securityctx"
 )
 
 // Timeouts are the timeouts of the server Build builds, each set on the http.Server field of the
@@ -243,15 +244,19 @@ func (b *Builder) Authenticator(fn func(*Binding) Authenticator) *Builder {
 	return b
 }
 
-// BearerTokenFunc is Authenticator(Static(BearerToken(token))). A nil token is an error.
-func (b *Builder) BearerTokenFunc(token func() string) *Builder {
+// BearerTokenFunc is Authenticator(Static(BearerToken(token, principal))). A nil token is an
+// error, and so is a principal that fails Validate, whose error the one Build returns wraps.
+func (b *Builder) BearerTokenFunc(token func() string, principal securityctx.Principal) *Builder {
 	if b.err != nil {
 		return b
 	}
 	if token == nil {
 		return b.fail(errors.New("httpserver: nil bearer token func"))
 	}
-	b.authFactory = Static(BearerToken(token))
+	if err := principal.Validate(); err != nil {
+		return b.fail(fmt.Errorf("httpserver: bearer token principal: %w", err))
+	}
+	b.authFactory = Static(BearerToken(token, principal))
 	return b
 }
 

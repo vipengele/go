@@ -37,6 +37,19 @@
 // attributes are added after every attribute of the record and every bound attribute at their
 // level, so a reader that keeps the last of repeated keys reads them.
 //
+// # Security context
+//
+// A record written under a context that holds a security context of
+// go.vipengele.org/commons/securityctx carries the attributes securityctx.Attrs returns for it: the
+// group "security_context" with the security context's "id", "principal_kind" and "principal_id",
+// and nothing else of the principal, so no name, claim or credential reaches a record. The group is
+// added by the same handler as the execution context's attributes, after them and on its own
+// condition, so a record carries it whether or not its context holds an execution context node. It
+// is added before redaction, reaches the Logger's handler and every downstream handler, is written
+// once by nested Loggers, and is absent from a record written under a context with no security
+// context, each as for the execution context's attributes. Its name is one
+// go.vipengele.org/commons/execctx refuses as a property name, so no property collides with it.
+//
 // # Field names
 //
 // Attribute keys are lower-case, short and stable across calls, so a log query written against one

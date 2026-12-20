@@ -74,14 +74,9 @@ type Backoff struct {
 type Namespace struct {
 	Name string
 	// Address is an absolute http or https URL with a host and no userinfo. Validate checks
-	// the URL's shape only: which hosts are reachable, and which Principal may replace an
+	// the URL's shape only: which hosts are reachable, and which principal may replace an
 	// existing Namespace's address, are decisions for the service and the Waker adapter.
 	Address string
-}
-
-// Principal is the authenticated caller of a request.
-type Principal struct {
-	Subject string
 }
 
 // Validate checks the spec's bounds. It returns an error wrapping ErrInvalid.

@@ -2,7 +2,7 @@
 
 `go.vipengele.org/commons`: generic building blocks every library of the platform may require. It
 requires no sibling project and nothing beyond the standard library. Read `doc.go` first, then the
-`doc.go` of each package (`clock`, `envelope`, `envvar`, `execctx`, `logging`, `validate`).
+`doc.go` of each package (`clock`, `envelope`, `envvar`, `execctx`, `logging`, `securityctx`, `validate`).
 
 ## Commands (run from `source/commons`)
 
@@ -42,6 +42,18 @@ checked by `ValidID` and `ValidServiceName`; nothing else does. `WithServiceName
 and the other constructors ignore the option. A key is returned by a function, not held in a
 package-level variable, because `gochecknoglobals` forbids a global in a consumer.
 
+## Security context
+
+`securityctx` keeps the principal a unit of work runs as in the `context.Context` it is handed. A
+`Principal` is a `User` or a `System`; `Establish` returns a context holding a new security context
+running as one, `From` reads it back, and `RunAs` switches principal only from a system principal.
+A context holding none grants nothing, and nothing but `Establish` builds one: only this package
+builds a security context, through `Establish` and `RunAs`. `RunAs` is the only guarded switch and
+refuses unless the current principal is a system principal. `Establish` is unrestricted: it
+establishes any principal over any security context, and belongs only where the identity becomes
+known, so its caller is a trust boundary. `Attrs` writes the group `security_context` (`id`,
+`principal_kind`, `principal_id`) for a log record.
+
 ## Redaction
 
 `redaction` is the one definition of the platform's redaction rules (ADR-0054): `Redaction` (the
@@ -73,8 +85,8 @@ Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, 
 `With`/`WithGroup` logger of one built `Logger`) receive each record after redaction and decide their
 own level. A `Logger` has only context-taking methods (`DebugContext`, `InfoContext`, `WarnContext`,
 `ErrorContext`, `Log`, `LogAttrs`); an outermost handler (`execctx.go`) adds `execctx.Attrs(ctx)`
-(id, chain, entry point, properties) to each record before redaction, so they are redacted like the
-record's own attributes, and a context mark keeps nested Loggers from adding them twice. Redacting a
+(id, chain, entry point, properties) and then `securityctx.Attrs(ctx)` to each record before
+redaction, so they are redacted like the record's own attributes, and a context mark keeps nested Loggers from adding them twice. Redacting a
 redacted record changes nothing. `redaction`'s tests pin the redaction rules and `logging`'s `redact_test.go` the
 handler; `logtest` is the non-redacting test recorder. A test
 that sets `slog.Default` does not run in parallel and restores it in `t.Cleanup`.
