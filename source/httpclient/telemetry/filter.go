@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/httpclient"
@@ -32,6 +33,18 @@ type Option func(*options)
 // options is what the Options given to Filter set.
 type options struct {
 	redactor *redaction.Redactor
+	baggage  bool
+}
+
+// WithBaggage makes the Filter propagate with t's propagator, so each request carries the context's
+// W3C baggage beside its traceparent. Baggage holds whatever the service and the requests it serves
+// put there: internal identifiers, and values an inbound caller chose, which the core's propagator
+// extracts from the inbound request. Every host the client calls receives them, so a client takes
+// WithBaggage only when every host it calls is inside the trust boundary.
+func WithBaggage() Option {
+	return func(o *options) {
+		o.baggage = true
+	}
 }
 
 // WithRedaction gives the client span red, the Redaction the service builds its logger with, so
@@ -62,10 +75,13 @@ func WithRedaction(red redaction.Redaction) Option {
 }
 
 // Filter returns the httpclient Filter that sends each request through otelhttp, using t's tracer
-// and meter providers and propagator, so each request is a client span and a set of HTTP client
-// metrics, and the request carries the span's traceparent and the context's baggage. The Filter is
-// named FilterName and placed at httpclient.OrderObservability, outside the retry Filter, so a
-// request sent more than once is one span and every attempt carries the same traceparent.
+// and meter providers, so each request is a client span and a set of HTTP client metrics, and the
+// request carries the span's W3C traceparent. The request carries no baggage: baggage can hold
+// internal identifiers and values an inbound caller chose, and the Filter sends every request to
+// whatever host it names. WithBaggage propagates it, for a client whose hosts are all inside the
+// trust boundary. The Filter is named FilterName and placed at httpclient.OrderObservability,
+// outside the retry Filter, so a request sent more than once is one span and every attempt carries
+// the same traceparent.
 //
 // A disabled or nil t returns a nil Filter and false. httpclient refuses a nil Filter, so a caller
 // adds the Filter only when Filter reports true, and the chain of a client whose telemetry is off is
@@ -94,7 +110,10 @@ func Filter(t *telemetry.Telemetry, opts ...Option) (httpclient.Filter, bool) {
 
 	tracerProvider := redactingTracerProvider{TracerProvider: t.TracerProvider(), redactor: o.redactor}
 	meterProvider := t.MeterProvider()
-	propagator := t.Propagator()
+	var propagator propagation.TextMapPropagator = propagation.TraceContext{}
+	if o.baggage {
+		propagator = t.Propagator()
+	}
 
 	return httpclient.NewFilter(FilterName, httpclient.OrderObservability, func(next httpclient.Transport) httpclient.Transport {
 		instrumented := otelhttp.NewTransport(

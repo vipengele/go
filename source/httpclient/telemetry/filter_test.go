@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"go.opentelemetry.io/otel/baggage"
 	"go.vipengele.org/httpclient"
 	telemetry "go.vipengele.org/telemetry/core"
 )
@@ -136,7 +137,13 @@ func chain(t *testing.T, filters ...httpclient.Filter) httpclient.Transport {
 // send sends a GET of rawURL through tr, closing the response body, and returns the error.
 func send(t *testing.T, tr httpclient.Transport, rawURL string) error {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rawURL, nil)
+	return sendContext(t.Context(), t, tr, rawURL)
+}
+
+// sendContext is send with the request context ctx.
+func sendContext(ctx context.Context, t *testing.T, tr httpclient.Transport, rawURL string) error {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		t.Fatalf("NewRequest: %v", err)
 	}
@@ -150,11 +157,12 @@ func send(t *testing.T, tr httpclient.Transport, rawURL string) error {
 }
 
 // headerServer is a test server answering each request with the next of statuses, the last one
-// repeated, and keeping the traceparent each request carries.
+// repeated, and keeping the traceparent and the baggage header each request carries.
 type headerServer struct {
 	*httptest.Server
 	mu           sync.Mutex
 	traceparents []string
+	baggage      []string
 	urls         []string
 }
 
@@ -165,6 +173,7 @@ func newHeaderServer(t *testing.T, statuses ...int) *headerServer {
 		s.mu.Lock()
 		n := len(s.traceparents)
 		s.traceparents = append(s.traceparents, r.Header.Get("Traceparent"))
+		s.baggage = append(s.baggage, r.Header.Get("Baggage"))
 		s.urls = append(s.urls, r.URL.String())
 		s.mu.Unlock()
 		w.WriteHeader(statuses[min(n, len(statuses)-1)])
@@ -224,6 +233,52 @@ func (p retryUntilNil) Do(ctx context.Context, op func(context.Context) error) e
 		}
 	}
 	return err
+}
+
+// baggageContext returns the test's context carrying the baggage member tenant=t1.
+func baggageContext(t *testing.T) context.Context {
+	t.Helper()
+	m, err := baggage.NewMember("tenant", "t1")
+	if err != nil {
+		t.Fatalf("baggage.NewMember: %v", err)
+	}
+	b, err := baggage.New(m)
+	if err != nil {
+		t.Fatalf("baggage.New: %v", err)
+	}
+	return baggage.ContextWithBaggage(t.Context(), b)
+}
+
+func TestFilterPropagatesBaggageOnlyWithWithBaggage(t *testing.T) {
+	for name, tc := range map[string]struct {
+		opts        []Option
+		wantBaggage string
+	}{
+		"default":      {wantBaggage: ""},
+		"with baggage": {opts: []Option{WithBaggage()}, wantBaggage: "tenant=t1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := newRecorder(t)
+			srv := newHeaderServer(t, http.StatusOK)
+
+			if err := sendContext(baggageContext(t), t, chain(t, rec.filter(tc.opts...)), srv.URL+"/"); err != nil {
+				t.Fatalf("RoundTrip: %v", err)
+			}
+
+			_, s := rec.onlySpan()
+			traceparents, _ := srv.received()
+			want := "00-" + s.SpanContext.TraceID + "-" + s.SpanContext.SpanID + "-01"
+			if len(traceparents) != 1 || traceparents[0] != want {
+				t.Errorf("server received traceparent %q, want %q", traceparents, want)
+			}
+			srv.mu.Lock()
+			got := append([]string(nil), srv.baggage...)
+			srv.mu.Unlock()
+			if len(got) != 1 || got[0] != tc.wantBaggage {
+				t.Errorf("server received baggage %q, want %q", got, tc.wantBaggage)
+			}
+		})
+	}
 }
 
 func TestFilterRecordsOneSpanForARetriedRequest(t *testing.T) {
