@@ -36,6 +36,8 @@ use ./source/httpserver/telemetry
 
 use ./source/postgres/telemetry
 
+use ./source/ai/agent/core
+
 use ./source/ai/conversational/core
 
 use ./source/ai/anthropic
