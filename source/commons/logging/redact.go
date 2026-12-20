@@ -508,7 +508,8 @@ type redactingHandler struct {
 	follow bool
 	ds     []derivation
 	// groupMarker is the marker of the outermost group this handler opened whose name, as
-	// written, is a key of the redactor. Every attribute under that group, given to WithAttrs or
+	// written, is a key of the redactor or is rewritten by [redaction.Redactor.Name], as
+	// [redactor.groupMarker] returns it. Every attribute under that group, given to WithAttrs or
 	// held by a record, has its value replaced by the marker, as a [slog.Group] attribute under
 	// such a key is replaced whole: the name is rewritten by [redaction.Redactor.Name] and no
 	// longer tells a handler or writer downstream that the group holds a secret. The key of each
@@ -579,7 +580,11 @@ func (h *redactingHandler) Handle(ctx context.Context, rec slog.Record) error {
 }
 
 // groupMarker returns mk, the marker of an enclosing group, when it is set, and otherwise the
-// marker of the group name as written when it is a key of the redactor, or "" when it is not.
+// marker of the group name as written when it is a key of the redactor, the marker "[REDACTED]"
+// when [redaction.Redactor.Name] rewrites the name, or "" when it does neither. A rewritten name
+// scopes its members like a key: a handler beneath this one sees only the rewritten name and
+// cannot apply a key Rule of its own to the name as written, so members it would withhold under
+// that name reach it unscoped otherwise.
 func (r *redactor) groupMarker(mk, name string) string {
 	if mk != "" || !r.HasRules() {
 		return mk
@@ -587,15 +592,19 @@ func (r *redactor) groupMarker(mk, name string) string {
 	if mk, ok := r.KeyMarker(name); ok {
 		return mk
 	}
+	if r.Name(name) != name {
+		return "[REDACTED]"
+	}
 	return ""
 }
 
 // scoped returns as redacted by [redactor.attr], or, when mk is set, as attributes of a group
 // whose name is a key of the redactor: each with its key redacted by [redaction.Redactor.Name]
 // and its value replaced by mk. Only the values take mk: a key no Rule recognises is kept as
-// written, as a key is a name and never a carrier of a credential. A zero attribute, which a
-// [slog] handler ignores, is dropped, and the members of an inline group, a group with an empty
-// key, take its place, as a [slog] handler writes them, each scoped in turn.
+// written, as a key is a name and never a carrier of a credential. An attribute a [slog] handler
+// ignores once its value is resolved, a zero attribute or an empty group, is dropped, and the
+// members of an inline group, a group with an empty key, take its place, as a [slog] handler
+// writes them, each scoped in turn.
 func (r *redactor) scoped(as []slog.Attr, mk string, format Format) []slog.Attr {
 	if mk == "" {
 		return r.attrs(as, format)
@@ -603,7 +612,8 @@ func (r *redactor) scoped(as []slog.Attr, mk string, format Format) []slog.Attr 
 	out := make([]slog.Attr, 0, len(as))
 	for _, a := range as {
 		switch v := a.Value.Resolve(); {
-		case a.Equal(slog.Attr{}):
+		case slog.Attr{Key: a.Key, Value: v}.Equal(slog.Attr{}):
+		case v.Kind() == slog.KindGroup && len(v.Group()) == 0:
 		case a.Key == "" && v.Kind() == slog.KindGroup:
 			out = append(out, r.scoped(v.Group(), mk, format)...)
 		default:
@@ -627,7 +637,8 @@ func (h *redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 
 // WithGroup returns a handler whose next opens the group name, redacted by
 // [redaction.Redactor.Name]. When name, as written, is a key of the redactor, every attribute
-// under the group has its value replaced by that key's marker; its key is redacted by
+// under the group has its value replaced by that key's marker, and by the marker "[REDACTED]"
+// when name is no key but [redaction.Redactor.Name] rewrites it; its key is redacted by
 // [redaction.Redactor.Name] like any attribute name, so a key no Rule recognises is kept.
 func (h *redactingHandler) WithGroup(name string) slog.Handler {
 	if h.follow {

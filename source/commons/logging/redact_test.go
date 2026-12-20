@@ -937,9 +937,55 @@ func TestFollowingHandlerReplacesEveryValueUnderAGroupWhoseNameIsAKey(t *testing
 			t.Errorf("output holds %q:\n%s", secret, out)
 		}
 	}
-	for _, field := range []string{`"before":"kept"`, `"value":"[REDACTED:`, `"scheme":"[REDACTED:`} {
+	for _, field := range []string{`"before":"kept"`, `"value":"[REDACTED:credential]"`, `"scheme":"[REDACTED:credential]"`} {
 		if !strings.Contains(out, field) {
 			t.Errorf("output lacks %s:\n%s", field, out)
 		}
 	}
 }
+
+// A group whose name a redactor rewrites, though no key of it, has the value of every attribute
+// under it replaced by the marker "[REDACTED]": a handler beneath sees only the rewritten name, so a
+// key Rule it holds for the name as written cannot scope the members itself.
+func TestOuterHandlerScopesAGroupWhoseNameItRewrites(t *testing.T) {
+	var out, down bytes.Buffer
+	inner, err := New(Options{Format: FormatJSON, Writer: &out, Redaction: redaction.NewRedaction().HTTP(),
+		Downstream: []slog.Handler{slog.NewJSONHandler(&down, nil)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer := Wrap(inner.Handler(), HandlerOptions{Format: FormatJSON,
+		Redaction: redaction.NewRedaction().Pattern("auth", regexp.MustCompile(`^Authorization$`), nil)})
+	outer.WithGroup("Authorization").InfoContext(t.Context(), "m", "value", "opaque-cred")
+	for name, got := range map[string]string{"output": out.String(), "downstream": down.String()} {
+		if strings.Contains(got, "opaque-cred") {
+			t.Errorf("%s holds the credential:\n%s", name, got)
+		}
+		if want := `"value":"[REDACTED]"`; !strings.Contains(got, want) {
+			t.Errorf("%s lacks %s:\n%s", name, want, got)
+		}
+	}
+}
+
+// An attribute under a group whose name is a key is dropped, as a slog handler drops it, when its
+// value resolves to nil under an empty key or to an empty group.
+func TestHandlerDropsAttributesThatResolveToNothingUnderAGroupWhoseNameIsAKey(t *testing.T) {
+	var buf bytes.Buffer
+	h := newRedactingHandler(slog.NewJSONHandler(&buf, nil), newRedactor(redaction.NewRedaction().HTTP()), FormatJSON)
+	slog.New(h).WithGroup("Authorization").Info("m", "kept", "opaque",
+		slog.Any("", valuerOf(slog.AnyValue(nil))), slog.Any("empty", valuerOf(slog.GroupValue())))
+	out := buf.String()
+	if want := `"kept":"[REDACTED:credential]"}`; !strings.Contains(out, want) {
+		t.Errorf("output lacks %s:\n%s", want, out)
+	}
+	for _, key := range []string{`"":`, `"empty"`} {
+		if strings.Contains(out, key) {
+			t.Errorf("output holds %s:\n%s", key, out)
+		}
+	}
+}
+
+// valuerOf is a slog.LogValuer resolving to its value.
+type valuerOf slog.Value
+
+func (v valuerOf) LogValue() slog.Value { return slog.Value(v) }

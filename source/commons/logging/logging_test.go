@@ -585,7 +585,9 @@ func TestHandlerWritesTheMarkerOfAMarkerKeyWithoutMarshalingTheValue(t *testing.
 
 // An attribute name or a group name holding a secret reaches the handler and a downstream handler
 // with the secret replaced by its Rule's marker, as a property name inside a JSON value does, while
-// a name holding none is written as it is. The Strategy of a key is looked up by the key as written.
+// a name holding none is written as it is. A group opened by WithGroup whose name is rewritten has
+// the value of every attribute under it replaced by the marker "[REDACTED]", its keys redacted as
+// names.
 func TestHandlerRedactsSecretsInAttributeAndGroupNames(t *testing.T) {
 	red := redaction.NewRedaction().
 		Add(redaction.NewRule(redaction.Prefix("ghp_"), redaction.Partial("gh"))).
@@ -599,8 +601,8 @@ func TestHandlerRedactsSecretsInAttributeAndGroupNames(t *testing.T) {
 		slog.Group("ghp_inner012345", "status", 200),
 		"password", "hunter2",
 		"status", 201)
-	want := `{"level":"INFO","msg":"m","ghp_[REDACTED:gh]":{"ghp_[REDACTED:gh]":"plain",` +
-		`"ghp_[REDACTED:gh]":{"status":200},"password":"[REDACTED:pw]","status":201}}` + "\n"
+	want := `{"level":"INFO","msg":"m","ghp_[REDACTED:gh]":{"ghp_[REDACTED:gh]":"[REDACTED]",` +
+		`"ghp_[REDACTED:gh]":"[REDACTED]","password":"[REDACTED]","status":"[REDACTED]"}}` + "\n"
 	if got := out.String(); got != want {
 		t.Errorf("handler wrote\n%s\nwant\n%s", got, want)
 	}
@@ -612,10 +614,9 @@ func TestHandlerRedactsSecretsInAttributeAndGroupNames(t *testing.T) {
 		t.Fatalf("downstream records = %+v, want 1", got)
 	}
 	wantDown := map[string]any{
-		"ghp_[REDACTED:gh].ghp_[REDACTED:gh]":        "plain",
-		"ghp_[REDACTED:gh].ghp_[REDACTED:gh].status": int64(200),
-		"ghp_[REDACTED:gh].password":                 "[REDACTED:pw]",
-		"ghp_[REDACTED:gh].status":                   int64(201),
+		"ghp_[REDACTED:gh].ghp_[REDACTED:gh]": "[REDACTED]",
+		"ghp_[REDACTED:gh].password":          "[REDACTED]",
+		"ghp_[REDACTED:gh].status":            "[REDACTED]",
 	}
 	if !reflect.DeepEqual(got[0].Attrs, wantDown) {
 		t.Errorf("downstream attributes = %#v, want %#v", got[0].Attrs, wantDown)
