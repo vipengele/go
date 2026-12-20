@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"go.vipengele.org/ai/anthropic"
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 	"go.vipengele.org/httpclient"
 )
 
@@ -42,7 +42,7 @@ func Example() {
 			Content: []conversational.Content{conversational.Text{Text: "Say hello."}},
 		}},
 	}
-	// The loop that runs tools between turns is the one of go.vipengele.org/ai/conversational's example.
+	// The loop that runs tools between turns is the one of go.vipengele.org/ai/conversational/core's example.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	resp, err := conversational.Complete(ctx, model, req)

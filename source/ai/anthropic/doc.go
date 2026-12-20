@@ -1,4 +1,4 @@
-// Package anthropic is the Anthropic adapter of [go.vipengele.org/ai/conversational]: it implements
+// Package anthropic is the Anthropic adapter of [go.vipengele.org/ai/conversational/core]: it implements
 // conversational.Model over the Anthropic Messages API.
 //
 // A model is built from options, or from a settings string of the same options:
