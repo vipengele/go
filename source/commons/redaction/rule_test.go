@@ -154,3 +154,19 @@ func TestFinderAndStrategyConstructorsRefuseInvalidInput(t *testing.T) {
 		t.Errorf(`Marker("") = %q, want [REDACTED]`, got)
 	}
 }
+
+// TestRedactionKeysAndPrefixesCopyTheirArguments pins that a Redaction does not see a change to
+// the slice its Keys or Prefixes was given.
+func TestRedactionKeysAndPrefixesCopyTheirArguments(t *testing.T) {
+	names := []string{"secretfield"}
+	prefixes := []string{"tok_"}
+	red := NewRedaction().Keys(names...).Prefixes(prefixes...)
+	names[0] = "other"
+	prefixes[0] = "zzz_"
+
+	got := New(red).Text("secretfield: x\ntok_abc")
+	want := "secretfield: [REDACTED]\ntok_[REDACTED]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

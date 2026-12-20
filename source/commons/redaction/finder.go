@@ -1,6 +1,9 @@
 package redaction
 
-import "regexp"
+import (
+	"regexp"
+	"slices"
+)
 
 // finderKind is what a [Finder] locates.
 type finderKind uint8
@@ -41,7 +44,7 @@ type Finder struct {
 // name, as [Redaction] describes. It reads the value after "Name:" in text and the value of the
 // key "Name" in JSON. An empty name is ignored.
 func Name(names ...string) Finder {
-	return Finder{kind: findName, names: names}
+	return Finder{kind: findName, names: slices.Clone(names)}
 }
 
 // Prefix returns the Finder of the token after each of prefixes, matched in the letter case it is
@@ -49,7 +52,7 @@ func Name(names ...string) Finder {
 // none of those characters after it is not found, and an empty prefix is ignored. The prefix stays
 // in place and the token is replaced.
 func Prefix(prefixes ...string) Finder {
-	return Finder{kind: findPrefix, prefixes: prefixes}
+	return Finder{kind: findPrefix, prefixes: slices.Clone(prefixes)}
 }
 
 // Pattern returns the Finder of the matches of re that validate reports true for, or of every
