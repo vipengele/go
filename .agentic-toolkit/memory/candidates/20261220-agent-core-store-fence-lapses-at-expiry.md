@@ -1,16 +1,18 @@
 ---
-about: "agent/core's memstore treats a Claim whose expiry has passed as already stale for Commit, Renew and Abort, before any takeover, and storetest.Run leaves that boundary and the abandoned-Turn Admit open"
+about: "agent/core's Store contract makes a fence stale from its Claim's expiry, whether or not another Admit took the Turn over, and an Admit of an abandoned Turn's message id is Replayed with no outgoing; storetest.Run pins both"
 saw:
   - source/ai/agent/core/memstore/memstore.go
   - source/ai/agent/core/storetest/storetest.go
+  - source/ai/agent/core/store.go
 ---
 
-`memstore` tests a Claim with `now.Before(expires)` (`claimed`, `fenced`), so a fence is stale from
-the expiry instant on, not from the moment another Admit takes the Turn over. A caller that renews
-late re-Admits and gets `Resumed`. `storetest.Run` does not pin this: `testCommitRacesTakeover`
-accepts both behaviours, and the suite avoids a clock set exactly on an expiry, so a Store on
-database time may choose otherwise without failing it.
+`memstore` tests a Claim with `now.Before(expires)` (`claimed`, `fenced`), so Commit, Renew and
+Abort refuse a fence from the expiry instant on, not from the moment another Admit takes the Turn
+over; a caller that renews late repeats Admit and gets `Resumed`. The contract says so
+(`ErrStaleFence`, `Store.Renew`) and `storetest.Run` holds every Store to it
+(`testLapsedFenceRefused`, `testCommitRacesTakeover`). The suite never sets the clock exactly on an
+expiry, so a Store on database time may decide that boundary either way.
 
 An Admit of the message id of an abandoned Turn is `Replayed` with no outgoing messages and appends
-nothing in `memstore`; the contract has no admission for it, and starting a Turn would break "never
-a second Turn for a message id".
+nothing: the contract has no admission for it, and starting a Turn would break "never a second Turn
+for a message id" (`testAbandonedTurnReplaysEmpty`).

@@ -1,6 +1,8 @@
 // Package memstore is an agent.Store held in memory, for tests and for a single process that needs
 // no durability. Every operation runs under one mutex, so it is atomic and isolated, and nothing
-// survives the process.
+// survives the process. It keeps every session, with its whole log, for the life of the process
+// and has no way to drop one, so memory grows with the number of sessions: it suits tests and
+// short-lived processes.
 package memstore
 
 import (
