@@ -8,7 +8,7 @@ saw:
 
 `memstore` tests a Claim with `now.Before(expires)` (`claimed`, `fenced`), so Commit, Renew and
 Abort refuse a fence from the expiry instant on, not from the moment another Admit takes the Turn
-over; a caller that renews late repeats Admit and gets `Resumed`. The contract says so
+over; a caller that renews late repeats Admit to learn the Turn's state (`Resumed` returns a new fence for a Turn still running; `Replayed` or `InProgress` means nothing is left to write). The contract says so
 (`ErrStaleFence`, `Store.Renew`) and `storetest.Run` holds every Store to it
 (`testLapsedFenceRefused`, `testCommitRacesTakeover`). `testLapsedFenceRefused` sets the clock
 exactly on the Claim's expiry, so the suite holds every Store, one on database time included, to a

@@ -24,8 +24,9 @@ var _ agent.Store = (*Store)(nil)
 //
 // A Claim lapses at its expiry: from that instant its fence is stale for Commit, Renew and Abort,
 // whether or not another Admit has taken the Turn over yet, so no write lands under a Claim the
-// session no longer reserves for it. The caller recovers by repeating Admit, which resumes the
-// Turn under a new fence. A delivery lease likewise ends at its expiry.
+// session no longer reserves for it. The caller repeats Admit to learn the Turn's state:
+// Resumed returns a new fence for a Turn still running, and Replayed or InProgress means nothing
+// is left to write under the old one. A delivery lease likewise ends at its expiry.
 type Store struct {
 	mu       sync.Mutex
 	clock    agent.Clock
