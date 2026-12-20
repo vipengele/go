@@ -47,9 +47,12 @@ package-level variable, because `gochecknoglobals` forbids a global in a consume
 `securityctx` keeps the principal a unit of work runs as in the `context.Context` it is handed. A
 `Principal` is a `User` or a `System`; `Establish` returns a context holding a new security context
 running as one, `From` reads it back, and `RunAs` switches principal only from a system principal.
-A context holding none grants nothing, and nothing but `Establish` builds one, so a caller cannot
-forge a security context. `Attrs` writes the group `security_context` (`id`, `principal_kind`,
-`principal_id`) for a log record.
+A context holding none grants nothing, and nothing but `Establish` builds one: only this package
+builds a security context, through `Establish` and `RunAs`. `RunAs` is the only guarded switch and
+refuses unless the current principal is a system principal. `Establish` is unrestricted: it
+establishes any principal over any security context, and belongs only where the identity becomes
+known, so its caller is a trust boundary. `Attrs` writes the group `security_context` (`id`,
+`principal_kind`, `principal_id`) for a log record.
 
 ## Redaction
 
