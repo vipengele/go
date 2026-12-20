@@ -252,7 +252,7 @@ func TestFinderAndStrategyConstructorsRefuseInvalidInput(t *testing.T) {
 			f()
 		}()
 	}
-	if got := Marker("").replacement(); got != "[REDACTED]" {
+	if got := Marker("").marker(); got != "[REDACTED]" {
 		t.Errorf(`Marker("") = %q, want [REDACTED]`, got)
 	}
 }

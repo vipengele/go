@@ -205,7 +205,7 @@ func New(red Redaction) *Redactor {
 			r.prefixes = append(r.prefixes, lits...)
 			r.content = append(r.content, contentRule{
 				prefix: regexp.MustCompile(`(` + alternation(lits, pattern) + `)` + suffixChars + `+`),
-				repl:   rule.strategy.replacement(),
+				repl:   rule.strategy.marker(),
 			})
 		case findPattern:
 			v := valueRule{tag: rule.strategy.tag, re: f.re, validate: f.validate, find: f.find}
