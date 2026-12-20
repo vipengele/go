@@ -806,6 +806,36 @@ retry limit applies. Every claim carries the attempt number, and a report from a
 refused.
 _Avoid_: lock (a **Lock** is held on a file), timeout (the length of a Lease, not the Lease itself)
 
+## File store vocabulary
+
+These name what the `filestore` projects build: named files that a service reads from a store and keeps
+current while it runs (ADR-0061).
+
+**Store**:
+The seam through which named files are read: a name gives its bytes and a **File version**, a conditional
+read says whether it changed, and a prefix lists names. It knows nothing of what a file holds.
+_Avoid_: bucket (one kind of Store), backend, repository
+
+**File version**:
+The token a **Store** gives with a file's bytes, such as an ETag, that changes when the content does and is
+what a conditional read compares.
+_Avoid_: revision, hash, etag (one kind of File version)
+
+**File cache**:
+What serves the files of a **Store** from memory, refreshing each on an interval and keeping its last good
+copy when a refresh fails. It serves only content the **Change hook** accepted.
+_Avoid_: mirror, replica, snapshot
+
+**Change hook**:
+The function a consumer registers for a file or a prefix, run on each new **File version** before the **File
+cache** serves it; an error refuses that version and the previous copy stays in force.
+_Avoid_: listener, callback, watcher (it can refuse), validator
+
+**Good copy**:
+The last content of a file the **Change hook** accepted, held in memory and, when asked, on local disk. A
+**File cache** with none for a file it was asked to serve fails to load.
+_Avoid_: cached copy, last known value
+
 ## Redaction vocabulary
 
 These name what `commons/redaction` builds: one place that decides what in a piece of content is
