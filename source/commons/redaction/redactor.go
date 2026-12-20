@@ -186,10 +186,10 @@ func (c contentRule) token(md mode) *regexp.Regexp {
 }
 
 // rewritten returns m, a match of c in s, with repl what c's Strategy puts in place of its whole
-// text, and marker c's marker, which a part of m takes when [claim] splits it. A whole number
-// outside a JSON string, quoted, is rewritten as [Strategy.applyJSON] writes it.
-func (c contentRule) rewritten(s string, m valueMatch) valueMatch {
-	m.marker = c.strategy.marker()
+// text, marker c's marker, which a part of m takes when [claim] splits it, and rule the index of c.
+// A whole number outside a JSON string, quoted, is rewritten as [Strategy.applyJSON] writes it.
+func (c contentRule) rewritten(s string, m valueMatch, rule int) valueMatch {
+	m.marker, m.rule = c.strategy.marker(), rule
 	if m.quoted {
 		m.repl, m.marker = c.strategy.applyJSON(s[m.start:m.end]), `"`+m.marker+`"`
 		return m
@@ -533,7 +533,8 @@ func (r *Redactor) replaceKeys(s string, shape lineShape, md mode) string {
 //
 // In modeRewrite a match of a Rule whose Strategy rewrites text, claimed whole, is replaced as the
 // Strategy rewrites it, and a part of one, or a prefixed token continued across marker-shaped text,
-// takes the Rule's marker. md also chooses the token of a prefix Rule, by [contentRule.token].
+// takes the Rule's marker, as does a match rewritten whole that an extent of another Rule overlaps,
+// by [markOverlapped]. md also chooses the token of a prefix Rule, by [contentRule.token].
 func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mode) ([]valueMatch, [][]valueMatch) {
 	if len(r.content) == 0 {
 		return nil, nil
@@ -556,7 +557,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 			recognised = found
 			if md == modeRewrite && c.strategy.rewritesText() {
 				for j := range found {
-					found[j] = c.rewritten(s, found[j])
+					found[j] = c.rewritten(s, found[j], i)
 				}
 			}
 		} else {
@@ -592,7 +593,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 				}
 				vm := valueMatch{start: start, end: end, repl: c.strategy.marker()}
 				if md == modeRewrite && c.strategy.rewritesText() && start == m[3] && end == m[1] {
-					vm = c.rewritten(s, vm)
+					vm = c.rewritten(s, vm, i)
 				}
 				found = append(found, vm)
 				recognised = append(recognised, valueMatch{start: m[0], end: end, token: true})
@@ -626,7 +627,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 			found := r.replacedMatches(c.value, s, spans, shape, at)
 			if md == modeRewrite && c.strategy.rewritesText() {
 				for j := range found {
-					found[j] = c.rewritten(s, found[j])
+					found[j] = c.rewritten(s, found[j], i)
 				}
 			}
 			n := len(spans)
@@ -645,7 +646,32 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 		}
 	}
 	spans = slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
+	if md == modeRewrite {
+		markOverlapped(spans, extents)
+	}
 	return spans, extents
+}
+
+// markOverlapped gives every span of spans that a Rule rewrote whole its marker instead when an
+// extent of another Rule overlaps it. A mask or partial Strategy keeps some runes of what it
+// rewrites, and where another Rule's match lies inside or across the rewritten text, the kept runes
+// may be that match's, such as the end of a token in a URL a partial Rule claims: the earlier Rule
+// claims those bytes, so the later Rule's match adds no span, and the rewritten text, starred, is
+// not found again. A rewritten span therefore never keeps a byte another Rule matches.
+func markOverlapped(spans []valueMatch, extents [][]valueMatch) {
+	for k, sp := range spans {
+		if sp.marker == "" || sp.repl == sp.marker {
+			continue
+		}
+		for j, ext := range extents {
+			if j != sp.rule && slices.ContainsFunc(ext, func(e valueMatch) bool {
+				return e.start < sp.end && sp.start < e.end
+			}) {
+				spans[k].repl = sp.marker
+				break
+			}
+		}
+	}
 }
 
 // replacedMatches returns, in order and not overlapping, the matches of the pattern Rule v in s
@@ -717,7 +743,7 @@ func claim(spans, matches []valueMatch) []valueMatch {
 				if m.marker != "" && (start != m.start || next != m.end) {
 					repl = m.marker
 				}
-				gaps = append(gaps, valueMatch{start: start, end: next, repl: repl})
+				gaps = append(gaps, valueMatch{start: start, end: next, repl: repl, marker: m.marker, rule: m.rule})
 			}
 			if k == len(spans) {
 				break
@@ -797,11 +823,12 @@ func mapSpans(ms []valueMatch, edits []keyEdit) {
 // extent [Redactor.contentSpans] returns for a prefixed token, which continues across marker-shaped
 // text after it; a pattern's extent does not. quoted reports a whole number outside a JSON string,
 // whose repl is a JSON string. marker, when set, is what a part of the match becomes, as repl is
-// its whole text rewritten.
+// its whole text rewritten, and rule is the index in [Redactor.content] of the Rule that rewrote it.
 type valueMatch struct {
 	start, end int
 	repl       string
 	marker     string
+	rule       int
 	found      bool
 	token      bool
 	quoted     bool

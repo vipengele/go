@@ -444,6 +444,53 @@ func TestPrefixTokenRewrittenKeepsItsRunesUnderASecondPass(t *testing.T) {
 	}
 }
 
+// A partial Rule keeps runes at the ends of its match, and a secret another Rule matches inside or
+// across that match ends where the match does: none of its runes is written, whichever Rule comes
+// first and whatever the inner Rule's Strategy.
+func TestRewrittenMatchKeepsNoRuneOfAnotherRulesMatch(t *testing.T) {
+	const token = "0123456789abcdef"
+	const line = "GET https://api.example.com/x?token=" + token
+	url := NewRule(Pattern(regexp.MustCompile(`https?://\S+`), nil), Partial("url"))
+	for _, inner := range []struct {
+		name string
+		st   Strategy
+	}{{"marker", Marker("tok")}, {"mask", Mask("tok")}, {"partial", Partial("tok")}} {
+		tok := NewRule(Pattern(regexp.MustCompile(`token=\S+`), nil), inner.st)
+		for name, red := range map[string]Redaction{
+			"url first":   NewRedaction().Add(url).Add(tok),
+			"token first": NewRedaction().Add(tok).Add(url),
+		} {
+			t.Run(inner.name+"/"+name, func(t *testing.T) {
+				r := New(red)
+				var out strings.Builder
+				w := NewWriter(&out, r)
+				if _, err := w.Write([]byte(line + "\n")); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+				for path, got := range map[string]string{"Text": r.Text(line), "Writer": out.String()} {
+					for i := 0; i+3 <= len(token); i++ {
+						if sub := token[i : i+3]; strings.Contains(got, sub) {
+							t.Errorf("%s = %q, holds %q of the token", path, got, sub)
+							break
+						}
+					}
+				}
+			})
+		}
+	}
+	r := New(NewRedaction().Add(url).Add(NewRule(Pattern(regexp.MustCompile(`token=\S+`), nil), Marker("tok"))))
+	if got, want := r.Text(line), "GET [REDACTED:url]"; got != want {
+		t.Errorf("Text(%q) = %q, want %q", line, got, want)
+	}
+	const apart = "GET https://api.example.com/x token=" + token
+	if got, want := r.Text(apart), "GET http******************m/x [REDACTED:tok]"; got != want {
+		t.Errorf("Text(%q) = %q, want %q", apart, got, want)
+	}
+}
+
 func TestKeyTextAndKeyJSONApplyTheKeyStrategy(t *testing.T) {
 	r := New(NewRedaction().Add(NewRule(Name("password"), Mask("pw"))).Keys("token"))
 	if got, ok := r.KeyText("Password", "secret"); !ok || got != "******" {
