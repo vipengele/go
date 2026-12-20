@@ -1592,6 +1592,8 @@ func TestRedactingWriterRewritesWholeLinesAndMarksCutValues(t *testing.T) {
 		{"split line", []string{`{"password":"abcde`, `fghij","t":"ghp_ab`, `cd"}` + "\n"}, `{"password":"ab*******j","t":"ghp_****"}` + "\n"},
 		{"json value cut by a flush", []string{`{"password":"abcde`, "", `fghij"}` + "\n"}, `{"password":"[REDACTED:pw]"}` + "\n"},
 		{"token cut by a flush", []string{"t ghp_ab", "", "cd end\n"}, "t ghp_[REDACTED:gh] end\n"},
+		{"token cut by a flush before a star", []string{"t ghp_ab", "", "*rest end\n"}, "t ghp_[REDACTED:gh] end\n"},
+		{"starred token cut by a flush", []string{"t ghp_a*b", "", "c end\n"}, "t ghp_[REDACTED:gh] end\n"},
 		{"text value cut by a flush", []string{"password: abc", "", "defghij\n"}, "password: [REDACTED:pw]\n"},
 	}
 	for _, tt := range tests {

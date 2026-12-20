@@ -446,6 +446,29 @@ func TestPrefixTokenRewrittenKeepsItsRunesUnderASecondPass(t *testing.T) {
 	}
 }
 
+// A rewriting prefix Rule reads its token across "*", so two tokens joined by one are one match of
+// it; rewritten whole, the runes kept at its end would be the whole second token. Such a match takes
+// the marker, while the Rule's own output, which holds no prefix after its stars, is rewritten.
+func TestStarredPrefixMatchHoldingASecondTokenTakesTheMarker(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	for _, in := range []string{
+		"x ghp_" + strings.Repeat("a", 80) + "*ghp_abcdef y",
+		"x ghp_*****ghp_abcdef y",
+	} {
+		const want = "x ghp_[REDACTED:gh] y"
+		if got := r.Text(in); got != want {
+			t.Errorf("Text(%.40q) = %q, want %q", in, got, want)
+		}
+		if got := r.Text(want); got != want {
+			t.Errorf("Text(%q) = %q, want it unchanged", want, got)
+		}
+	}
+	const once = "x ghp_ab*******j y"
+	if got := r.Text(once); got != once {
+		t.Errorf("Text(%q) = %q, want it unchanged", once, got)
+	}
+}
+
 // A partial Rule keeps runes at the ends of its match, and a secret another Rule matches inside or
 // across that match ends where the match does: none of its runes is written, whichever Rule comes
 // first and whatever the inner Rule's Strategy.

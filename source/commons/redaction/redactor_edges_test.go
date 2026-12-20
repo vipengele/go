@@ -553,3 +553,16 @@ func TestValueMatchesOfSeveralPatterns(t *testing.T) {
 		t.Errorf("matchValues(%q) = %v, want %v", number, got, want)
 	}
 }
+
+// A rewriting prefix Rule's token continues across marker-shaped text over the characters its own
+// output holds, "*" among them, so no byte of the token after the marker is written.
+func TestStarredTokenContinuesAcrossAMarker(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	const in, want = "x ghp_abc[REDACTED]*rest y", "x ghp_[REDACTED:gh][REDACTED][REDACTED:gh] y"
+	if got := r.Text(in); got != want {
+		t.Errorf("Text(%q) = %q, want %q", in, got, want)
+	}
+	if got := r.Text(want); got != want {
+		t.Errorf("Text(%q) = %q, want it unchanged", want, got)
+	}
+}

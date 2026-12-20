@@ -26,8 +26,9 @@ type continuation int
 const (
 	// continueNone drops nothing.
 	continueNone continuation = iota
-	// continueToken drops the token characters that follow a flushed prefixed token, and the
-	// marker-shaped text it continues across with the token characters after that.
+	// continueToken drops the token characters that follow a flushed prefixed token, by
+	// [Writer.tokenChar], and the marker-shaped text it continues across with the token characters
+	// after that.
 	continueToken
 	// continueTokenChars drops the token characters that follow a flushed value pattern match, up
 	// to the first byte that is not one; a marker's "[" ends it like any other such byte.
@@ -61,7 +62,8 @@ const (
 // redacted secret and the rest of it is dropped as it arrives, a JSON key value that is not a
 // string up to the bracket that closes it or the delimiter after a scalar, following the strings
 // and nesting inside it, and a prefixed token or a value pattern match up to the first byte that
-// is not a token character. As line redaction follows a prefixed token, and only a prefixed token,
+// is not a token character, "*" being one of a prefixed token's when a prefix Rule rewrites text.
+// As line redaction follows a prefixed token, and only a prefixed token,
 // the drop follows it across marker-shaped text, "[REDACTED]" or "[REDACTED:<tag>]", that comes right after it, and over the
 // token characters after that text. Bytes that start like a marker there are held until they
 // settle: a whole marker is dropped, and bytes that cannot become one are the start of the next
@@ -410,7 +412,7 @@ func (w *Writer) dropContinuation(p []byte) []byte {
 			return p[i:]
 		case continueToken:
 			if len(w.buf) == 0 && c != '[' {
-				if !isTokenChar(c) {
+				if !w.tokenChar(c) {
 					w.cont = continueNone
 					return p[i:]
 				}
@@ -494,6 +496,14 @@ func openMarker(b []byte) bool {
 		}
 	}
 	return len(b) > 0
+}
+
+// tokenChar reports whether c continues a flushed prefixed token: a character of [suffixChars], or
+// "*" when a prefix Rule of w's Redactor rewrites text, whose tokens line redaction reads with it.
+// The token's own Rule is not known here, so "*" continues a token of any prefix Rule then, which
+// drops more than line redaction redacts and fails closed.
+func (w *Writer) tokenChar(c byte) bool {
+	return isTokenChar(c) || c == '*' && w.r.starredTokens
 }
 
 // isTokenChar reports whether c is in [suffixChars], the characters of a prefixed token.

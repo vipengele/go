@@ -93,8 +93,8 @@ const (
 	// modeMark writes every Rule's marker, with the Rules finding what they find in modeRewrite, so a
 	// line redacted in modeMark is redacted again in modeRewrite to itself.
 	modeMark
-	// modePiece writes every Rule's marker, with a prefix Rule's token the run of [suffixChars] a
-	// [Writer] drops when a piece ends inside it.
+	// modePiece writes every Rule's marker, with a prefix Rule's token read as in modeRewrite, the
+	// run a [Writer] drops when a piece ends inside it.
 	modePiece
 )
 
@@ -139,8 +139,9 @@ type Redactor struct {
 	// rules is set when r holds any key, prefix or value pattern. A Redactor with no rule changes
 	// nothing, which [Redactor.HasRules] reports.
 	rules bool
-	// rewrites is set when a Rule of r has a Strategy that rewrites the text it replaces.
-	rewrites bool
+	// rewrites is set when a Rule of r has a Strategy that rewrites the text it replaces, and
+	// starredTokens when a prefix Rule among them does, so "*" is a character of its tokens.
+	rewrites, starredTokens bool
 }
 
 // nameStart matches what precedes a key in textHeader and jsonHeader, so a key matches only
@@ -181,12 +182,20 @@ type contentRule struct {
 	rereads         bool
 }
 
-// token returns the pattern of c's prefix and token that md reads with.
-func (c contentRule) token(md mode) *regexp.Regexp {
-	if md == modePiece {
-		return c.prefix
-	}
-	return c.starred
+// tokenChar reports whether b is a character of c's token: in [suffixChars], or "*" when c's
+// Strategy rewrites text, so a token runs on across marker-shaped text as far as starred reads it.
+func (c contentRule) tokenChar(b byte) bool {
+	return isTokenChar(b) || b == '*' && c.starred != c.prefix
+}
+
+// oneToken reports whether token, a match of c.starred, is one token as c.prefix reads it: no
+// match of c.prefix starts after its first byte. starred reads past a "*", so two tokens joined by
+// one, such as "ghp_<suffix>*ghp_abcdef", are one match of it, and the runes a mask or partial
+// Strategy keeps at its end may be the whole second token, which reads as itself again once
+// rewritten. A Strategy's own output holds no prefix after its stars, so it stays one token.
+func (c contentRule) oneToken(token string) bool {
+	locs := c.prefix.FindAllStringIndex(token, 2)
+	return len(locs) == 0 || len(locs) == 1 && locs[0][0] == 0
 }
 
 // rewritten returns m, a match of c in s, with repl what c's Strategy puts in place of its whole
@@ -265,6 +274,7 @@ func New(red Redaction) *Redactor {
 			c.starred = c.prefix
 			if rule.strategy.rewritesText() {
 				c.starred = regexp.MustCompile(prefix + starredChars + `+`)
+				r.starredTokens = true
 			}
 			r.content = append(r.content, c)
 		case findPattern:
@@ -564,7 +574,8 @@ func (r *Redactor) replaceKeys(s string, shape lineShape, md mode) string {
 // In modeRewrite a match of a Rule whose Strategy rewrites text, claimed whole, is replaced as the
 // Strategy rewrites it, and a part of one, or a prefixed token continued across marker-shaped text,
 // takes the Rule's marker, as does a match rewritten whole that an extent of another Rule overlaps,
-// by [markOverlapped]. md also chooses the token of a prefix Rule, by [contentRule.token].
+// by [markOverlapped], as does a prefixed match that holds a second token of its Rule, by
+// [contentRule.oneToken].
 func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mode) ([]valueMatch, [][]valueMatch) {
 	if len(r.content) == 0 {
 		return nil, nil
@@ -599,7 +610,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 			// the chain walks on from chainEnd, which stops at once, and a run of adjacent fragments is
 			// not walked once per match.
 			chainEnd := 0
-			ms := c.token(md).FindAllStringSubmatchIndex(s, -1)
+			ms := c.starred.FindAllStringSubmatchIndex(s, -1)
 			found, recognised = make([]valueMatch, 0, len(ms)), make([]valueMatch, 0, len(ms))
 			for _, m := range ms {
 				start, end := m[3], max(m[1], chainEnd)
@@ -609,7 +620,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 						break
 					}
 					end += loc[1]
-					for end < len(s) && isTokenChar(s[end]) {
+					for end < len(s) && c.tokenChar(s[end]) {
 						end++
 					}
 				}
@@ -622,7 +633,8 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 					start = max(start, spans[cursor].start)
 				}
 				vm := valueMatch{start: start, end: end, repl: c.strategy.marker()}
-				if md == modeRewrite && c.strategy.rewritesText() && start == m[3] && end == m[1] {
+				if md == modeRewrite && c.strategy.rewritesText() && start == m[3] && end == m[1] &&
+					c.oneToken(s[m[0]:m[1]]) {
 					vm = c.rewritten(s, vm, i)
 				}
 				found = append(found, vm)
