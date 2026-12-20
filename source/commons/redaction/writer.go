@@ -159,13 +159,20 @@ func (w *Writer) Flush() error {
 }
 
 // Close flushes the held bytes, as [Writer.Flush] does, including the start of a marker Flush
-// holds back. It does not close the destination, which stays the caller's to close.
+// holds back: the stream ends there, so no token goes on across it, and it is written as the text
+// it is. It does not close the destination, which stays the caller's to close.
 func (w *Writer) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if len(w.buf) > 0 {
-		w.cont = continueNone
+	if err := w.flush(); err != nil {
+		return err
 	}
+	if len(w.buf) == 0 {
+		return nil
+	}
+	// buf holds the start of a marker after a dropped token, held for a continuation that ends
+	// with the stream.
+	w.cont = continueNone
 	return w.flush()
 }
 

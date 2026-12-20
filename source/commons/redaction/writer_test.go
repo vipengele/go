@@ -1337,6 +1337,47 @@ func TestRedactingWriterCloseWritesHeldMarkerStart(t *testing.T) {
 	}
 }
 
+// TestRedactingWriterCloseEndsStream pins that Close writes everything the writer holds, the
+// start of a marker after a prefixed token included, as line redaction keeps it, whether or not a
+// Flush came first, and that a second Close writes nothing.
+func TestRedactingWriterCloseEndsStream(t *testing.T) {
+	cases := []struct {
+		name, line string
+		flush      bool
+	}{
+		{"marker tag after token", "x ghp_abc[REDACTED:foo", false},
+		{"marker head after token", "ghp_abc[RE", false},
+		{"after a flush", "x ghp_abc[REDACTED:foo", true},
+		{"empty", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := markerChainRedactor()
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, tc.line)
+			if tc.flush {
+				if err := w.Flush(); err != nil {
+					t.Fatalf("Flush: %v", err)
+				}
+			}
+			if err := w.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			want := r.Text(tc.line)
+			if got := out.String(); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatalf("second Close: %v", err)
+			}
+			if got := out.String(); got != want {
+				t.Errorf("second Close wrote %q", got[len(want):])
+			}
+		})
+	}
+}
+
 // TestRedactingWriterUnendingMarkerAfterToken pins that marker-shaped text after a flushed token
 // that never ends is held no longer than the buffer cap, then written as the text it is.
 func TestRedactingWriterUnendingMarkerAfterToken(t *testing.T) {

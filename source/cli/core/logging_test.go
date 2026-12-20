@@ -393,6 +393,23 @@ func TestWithRedactionRedactsToolPrefixes(t *testing.T) {
 	}
 }
 
+// TestWithLoggingWritesHeldMarkerStartAtEnd pins that the end of the run writes the start of a
+// marker held after a dropped token, which a flush that keeps it back would never write.
+func TestWithLoggingWritesHeldMarkerStartAtEnd(t *testing.T) {
+	restoreDefaultLogger(t)
+	app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging(),
+		cli.WithRedaction(redaction.NewRedaction().Prefixes("ghp_")))
+	app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
+		w, _ := cli.LogWriterFrom(ctx)
+		_, _ = w.Write([]byte("x ghp_abc[REDACTED:foo"))
+		return nil
+	}})
+	got := runApp(t, app, "run")
+	if got.code != cli.ExitOK || !strings.HasSuffix(got.stderr, "ghp_[REDACTED][REDACTED:foo") {
+		t.Errorf("result %+v, want 0 and stderr ending in the redacted token and [REDACTED:foo", got)
+	}
+}
+
 // TestWithRedactionAccumulates pins that the rules of every WithRedaction are redacted, on top of
 // the default of WithLogging.
 func TestWithRedactionAccumulates(t *testing.T) {
