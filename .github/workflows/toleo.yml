@@ -1807,8 +1807,8 @@ jobs:
           MODULE: source/httpserver
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-httpserver-telemetry:
-    needs: [plan]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
+    needs: [plan, build-source-commons, build-source-httpserver, build-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.build-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
@@ -1818,8 +1818,8 @@ jobs:
       unfinished: ${{ needs.plan.outputs.unfinished-source-httpserver-telemetry }}
       artifact: toleo-assets-source-httpserver-telemetry
   tag-source-httpserver-telemetry:
-    needs: [plan, build-source-httpserver-telemetry]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-httpserver-telemetry.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
+    needs: [plan, build-source-httpserver-telemetry, tag-source-commons, tag-source-httpserver, tag-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-httpserver-telemetry.result == 'success' && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.tag-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1885,8 +1885,8 @@ jobs:
           MODULE: source/httpserver/telemetry
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-source-httpserver-telemetry:
-    needs: [plan, tag-source-httpserver-telemetry]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-httpserver-telemetry.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
+    needs: [plan, tag-source-httpserver-telemetry, ship-source-commons, ship-source-httpserver, ship-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-httpserver-telemetry.result == 'success' && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.ship-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: read
@@ -1901,8 +1901,8 @@ jobs:
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
   announce-source-httpserver-telemetry:
-    needs: [plan, ship-source-httpserver-telemetry]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-httpserver-telemetry.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
+    needs: [plan, ship-source-httpserver-telemetry, announce-source-commons, announce-source-httpserver, announce-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-httpserver-telemetry.result == 'success' && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.announce-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
