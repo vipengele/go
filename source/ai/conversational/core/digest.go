@@ -12,7 +12,6 @@ import (
 // marks are not part of the digest.
 func PromptDigest(p Prompt) string {
 	h := sha256.New()
-	writeLen(h, len(p))
 	for _, t := range p {
 		writeString(h, t.Text)
 	}
@@ -23,7 +22,6 @@ func PromptDigest(p Prompt) string {
 // the set's order. Every field is length-prefixed. The Uncached marks are not part of the digest.
 func ToolSetDigest(s ToolSet) string {
 	h := sha256.New()
-	writeLen(h, len(s.tools))
 	for _, t := range s.tools {
 		writeString(h, t.spec.Name)
 		writeString(h, t.spec.Description)
@@ -32,12 +30,8 @@ func ToolSetDigest(s ToolSet) string {
 	return digestOf(h)
 }
 
-func writeLen(h hash.Hash, n int) {
-	h.Write(binary.BigEndian.AppendUint64(nil, uint64(n)))
-}
-
 func writeString(h hash.Hash, s string) {
-	writeLen(h, len(s))
+	h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(s))))
 	h.Write([]byte(s))
 }
 

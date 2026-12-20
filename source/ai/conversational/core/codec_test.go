@@ -187,3 +187,53 @@ func TestUsageJSONTags(t *testing.T) {
 		t.Errorf("got %s, want %s", data, want)
 	}
 }
+
+func TestDecodeMalformed(t *testing.T) {
+	msg := func(content string) string { return `{"v":1,"role":"user","content":[` + content + `]}` }
+	for name, in := range map[string]string{
+		"not json":            `{`,
+		"content not object":  msg(`1`),
+		"text":                msg(`{"type":"text","text":1}`),
+		"tool_use":            msg(`{"type":"tool_use","id":1}`),
+		"tool_result":         msg(`{"type":"tool_result","content":1}`),
+		"image":               msg(`{"type":"image","data":"***"}`),
+		"reasoning":           msg(`{"type":"reasoning","opaque":"***"}`),
+		"nested unknown type": msg(`{"type":"tool_result","content":[{"type":"video"}]}`),
+	} {
+		if _, err := DecodeMessage([]byte(in)); err == nil {
+			t.Errorf("DecodeMessage(%s) succeeded", name)
+		}
+		resp := in
+		if name != "not json" {
+			resp = `{"v":1,"message":{"role":"user","content":` + strings.TrimSuffix(strings.SplitN(in, `"content":`, 2)[1], `}`) + `}}`
+		}
+		if _, err := DecodeResponse([]byte(resp)); err == nil {
+			t.Errorf("DecodeResponse(%s) succeeded", name)
+		}
+	}
+	var cerr *UnknownContentError
+	_, err := DecodeMessage([]byte(msg(`{"type":"tool_result","content":[{"type":"video"}]}`)))
+	if !errors.As(err, &cerr) || cerr.Type != "video" {
+		t.Errorf("nested err = %v, want UnknownContentError video", err)
+	}
+}
+
+func TestEncodeRejectsForeignAndNestedContent(t *testing.T) {
+	var cerr *UnknownContentError
+	if _, err := EncodeResponse(Response{Message: Message{Content: []Content{&Text{}}}}); !errors.As(err, &cerr) {
+		t.Errorf("EncodeResponse err = %v, want UnknownContentError", err)
+	}
+	nested := Message{Content: []Content{ToolResult{Content: []Content{&Text{}}}}}
+	if _, err := EncodeMessage(nested); !errors.As(err, &cerr) || cerr.Type != "*conversational.Text" {
+		t.Errorf("nested err = %v, want UnknownContentError *conversational.Text", err)
+	}
+}
+
+func TestCodecErrorMessages(t *testing.T) {
+	if got, want := (&UnsupportedVersionError{Version: 3}).Error(), "conversational: unsupported encoding version 3"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got, want := (&UnknownContentError{Type: "video"}).Error(), `conversational: unknown content type "video"`; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

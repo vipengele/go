@@ -219,3 +219,26 @@ func TestNewCopiesItsScripts(t *testing.T) {
 		t.Errorf("text = %q, want %q", got, "one")
 	}
 }
+
+func TestToolUseReplyAsksForTheTool(t *testing.T) {
+	m := New(t, ToolUseReply("t1", "lookup", `{"q":"x"}`))
+	resp, err := conversational.Complete(context.Background(), m, userRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	use, ok := resp.Message.Content[0].(conversational.ToolUse)
+	if !ok || use.ID != "t1" || use.Name != "lookup" || string(use.Input) != `{"q":"x"}` || resp.Stop != conversational.StopToolUse {
+		t.Errorf("response = %#v", resp)
+	}
+}
+
+func TestDescribing(t *testing.T) {
+	m := New(t)
+	want := conversational.ModelDescription{Provider: "p", ID: "i", Settings: "a=1"}
+	if got := m.Describing(want).Describe(); got != want {
+		t.Errorf("Describe() = %+v, want %+v", got, want)
+	}
+	if got, ok := conversational.Describe(m); !ok || got != want {
+		t.Errorf("conversational.Describe(m) = %+v, %v", got, ok)
+	}
+}
