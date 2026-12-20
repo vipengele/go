@@ -34,6 +34,8 @@ exemptions:
       - source/config/go.sum
       - source/daemon/go.mod
       - source/daemon/go.sum
+      - source/daemon/telemetry/go.mod
+      - source/daemon/telemetry/go.sum
       - source/examples/greet/go.mod
       - source/examples/greet/go.sum
       - source/filelock/go.mod
@@ -52,8 +54,6 @@ exemptions:
       - source/resilience/go.sum
       - source/telemetry/core/go.mod
       - source/telemetry/core/go.sum
-      - source/telemetry/daemon/go.mod
-      - source/telemetry/daemon/go.sum
       - source/update/go.mod
       - source/update/go.sum
     versions: patch-and-minor

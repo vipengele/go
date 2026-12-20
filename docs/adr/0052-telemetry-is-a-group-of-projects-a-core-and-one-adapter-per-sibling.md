@@ -1,6 +1,11 @@
 # Telemetry is a group of projects: a core and one adapter per sibling
 
-Status: accepted. It applies ADR-0001, ADR-0004 and the reasoning of
+Status: accepted, partly superseded by ADR-0060
+(`0060-an-adapter-lives-with-the-project-it-adapts-as-a-nested-module.md`), which places each
+adapter with the project it adapts, as the nested project `<project>/telemetry`, and leaves
+`source/telemetry` holding only `telemetry/core`. Superseded: the rule "A grouping directory" as it
+lists the adapters, and the `telemetry/<sibling>` names of the adapters throughout. The rest stands.
+It applies ADR-0001, ADR-0004 and the reasoning of
 `0048-httpclient-is-a-project-of-its-own.md` and
 `0050-postgres-is-a-project-of-its-own-on-pgx-with-pooled-and-direct-endpoints-and-a-forward-migration-runner.md`:
 a dependency that only some consumers want belongs in a project of its own.
@@ -13,10 +18,11 @@ telemetry on.
 
 ## The rule
 
-- **A grouping directory.** `source/telemetry/` holds projects and no `go.mod` (ADR-0004), each with
-  the module path `go.vipengele.org/telemetry/<name>` and the tag `source/telemetry/<name>/vX.Y.Z`:
-  `core`, `httpserver`, `httpclient`, `postgres` and `daemon`. An adapter requires the core, and the
-  sibling it adapts when it uses that sibling's API.
+- **A grouping directory.** `source/telemetry/` holds projects and no `go.mod` (ADR-0004): `core`,
+  the module `go.vipengele.org/telemetry/core`, tagged `source/telemetry/core/vX.Y.Z`. Each adapter
+  is the nested project `<sibling>/telemetry` of the sibling it adapts (ADR-0060):
+  `httpserver/telemetry`, `httpclient/telemetry`, `postgres/telemetry` and `daemon/telemetry`. An
+  adapter requires the core, and the sibling it adapts when it uses that sibling's API.
 - **The core builds a Telemetry.** `telemetry/core` requires the OpenTelemetry SDK and exporters and no
   sibling. It exports a plain `Config` struct with `config` and `doc` tags and a `Validate`, and does
   not require `config`; a tool embeds it as a section of its configuration. `enabled` is false by
@@ -44,13 +50,13 @@ telemetry on.
   downstream handler of a Redacting logger (ADR-0051), so the exporter receives only redacted records.
   The core has no redaction rules.
 - **Use the OpenTelemetry instrumentation.** The adapters call `otelhttp` for the server and the client
-  and a pgx tracer for `postgres`, and write no instrumentation of their own. `telemetry/httpclient`
-  is an `httpclient` Filter in the observability slot; `telemetry/httpserver` wraps the handler of the
-  built server so Recover and the request log sit inside the span; `telemetry/postgres` sets the tracer
+  and a pgx tracer for `postgres`, and write no instrumentation of their own. `httpclient/telemetry`
+  is an `httpclient` Filter in the observability slot; `httpserver/telemetry` wraps the handler of the
+  built server so Recover and the request log sit inside the span; `postgres/telemetry` sets the tracer
   on the pgx configuration.
 - **The daemon.** `daemon` gains a standard-library-only `WithObserver`, an interface that receives a
   Runner's start, stop and failure, a reload and an update event, in the manner of `resilience`'s
-  listeners; it imports no OpenTelemetry module. `telemetry/daemon` exports a `Settings` section that
+  listeners; it imports no OpenTelemetry module. `daemon/telemetry` exports a `Settings` section that
   holds the core `Config`, whose `enabled` switches telemetry on, and a tool embeds it beside its other
   settings. When it is
   enabled the adapter builds the Telemetry, sets the globals, and returns a Runner and the observer. The
@@ -75,7 +81,8 @@ telemetry on.
 
 ## Consequences
 
-- Each adapter item waits for the Feature that builds its sibling: `httpserver` (#331), `httpclient`
+- Each adapter item waits for the Feature that builds its sibling, and places the adapter under that
+  sibling (ADR-0060): `httpserver` (#331), `httpclient`
   (#235) and `postgres` (#332).
 - Each new project needs the entries every project needs (ADR-0047), and its first release waits for its
   vanity registry entry.

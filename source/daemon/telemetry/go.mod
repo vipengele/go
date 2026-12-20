@@ -1,4 +1,4 @@
-module go.vipengele.org/telemetry/daemon
+module go.vipengele.org/daemon/telemetry
 
 go 1.27.5
 

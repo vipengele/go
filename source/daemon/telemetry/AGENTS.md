@@ -1,14 +1,19 @@
-# telemetry/daemon
+# daemon/telemetry
 
-Module `go.vipengele.org/telemetry/daemon`, directory `source/telemetry/daemon`. The package is
-named `daemon`, not `telemetry/daemon`: importers alias it, `telemetrydaemon
-"go.vipengele.org/telemetry/daemon"`, beside `go.vipengele.org/daemon`. It adapts a vipengele daemon
-to `go.vipengele.org/telemetry/core`: spans for the Supervisor's events, runtime and host metrics,
-and log export.
+Module `go.vipengele.org/daemon/telemetry`, directory `source/daemon/telemetry`, tag
+`source/daemon/telemetry/vX.Y.Z`: a project nested inside `daemon` (ADR-0060), whose module leaves
+this directory out. The package is named `telemetry`, like the core it adapts to; it imports
+`go.vipengele.org/telemetry/core` under that same name, and an importer that needs both aliases the
+core. It adapts a vipengele daemon to `go.vipengele.org/telemetry/core`: spans for the Supervisor's
+events, runtime and host metrics, and log export.
+
+It requires `go.vipengele.org/daemon` and `go.vipengele.org/telemetry/core` at their tags, built
+against their directories through `go.work`; neither requires it, so `daemon` stays free of the
+OpenTelemetry SDK.
 
 ## Commands
 
-Run from `source/telemetry/daemon`: `go build ./...`, `go vet ./...`, `go test -race -shuffle=on ./...`,
+Run from `source/daemon/telemetry`: `go build ./...`, `go vet ./...`, `go test -race -shuffle=on ./...`,
 `golangci-lint run`.
 
 ## Layout

@@ -1,4 +1,4 @@
-package daemon
+package telemetry
 
 import (
 	"context"

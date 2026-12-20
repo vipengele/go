@@ -42,5 +42,8 @@ yet. That is expected: the release builds `b` with `GOWORK=off` against `a`'s pl
   raise the `require` by hand.
 - A new project: its `use` line in `go.work` is part of adding it, and its `v0.0.0` tag is pushed on
   `main` once its `go.mod` has merged, before another project requires it.
+- A nested project (ADR-0060): `source/daemon/telemetry` requires its enclosing `daemon` at one of
+  `daemon`'s tags like any other sibling, and `go.work` lists both directories. The enclosing project
+  never requires its nested one.
 - An example under `source/examples`: it requires the projects it demonstrates at their tags and
   builds with `GOWORK=off`, as a consumer of those tags does; toleo never releases it.

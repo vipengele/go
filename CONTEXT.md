@@ -9,8 +9,8 @@ command-line tools, each versioned and released on its own.
 A self-contained Go module in a directory at any depth under `source/`, with the **Vanity path**
 `go.vipengele.org/<path>` as its module path. Its identifier is its `<path>`, its directory
 relative to `source/` (`update`, `cli/core`). A library project is released alone, by the tag
-`source/<path>/vX.Y.Z` (ADR-0001, ADR-0004); an **Example** is never tagged. A project's directory
-contains no other `go.mod`.
+`source/<path>/vX.Y.Z` (ADR-0001, ADR-0004); an **Example** is never tagged. A project may contain
+a **Nested project**; its directory contains no `go.mod` that is not a project.
 _Avoid_: module in prose about the repo's layout (the Go toolchain's word, used when talking about
 `go.mod` itself), repo, package
 
@@ -19,6 +19,14 @@ A directory under `source/` that holds projects and has no `go.mod` of its own (
 not a project: it is never built, tested or released, and a change inside it but outside every
 project selects nothing.
 _Avoid_: parent project, namespace
+
+**Nested project**:
+A project whose directory sits inside another project's directory (`source/daemon/telemetry`, the
+project `daemon/telemetry` inside `daemon`). It has its own `go.mod`, **Vanity path** and tags
+(`source/daemon/telemetry/vX.Y.Z`); the enclosing module leaves it out of its packages, its module zip
+and its releases. The adapter wiring a project to telemetry is its nested project
+`<project>/telemetry`, which requires the enclosing project and is never required by it (ADR-0060).
+_Avoid_: subproject, submodule (git's word), child module
 
 **Example**:
 A project that is never tagged and demonstrates released projects, requiring them at their tags and
@@ -80,6 +88,7 @@ project's `go.mod` also replaces the sibling with the sibling's own directory. F
 notes to its tag it may keep the `replace` and require the sibling at the sibling's pending or
 tagged version; the **Release commit** drops it, so no tagged `go.mod` carries one (ADR-0006,
 ADR-0038).
+A **Nested project** and the project enclosing it are siblings like any other two projects.
 _Avoid_: local dependency
 
 ## Library vocabulary
