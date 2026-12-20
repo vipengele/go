@@ -73,6 +73,12 @@ func TestRedactionFirstRuleClaimsAndOverlapsGoToTheEarlierRule(t *testing.T) {
 		{"pattern, then a card that needs a boundary after its marker", NewRedaction().
 			Pattern("a", regexp.MustCompile(`foo`), nil).Payment(),
 			"foo4111111111111111 ", "[REDACTED:a][REDACTED:card] "},
+		{"card that needs a boundary, then the pattern whose marker gives it", NewRedaction().Payment().
+			Pattern("a", regexp.MustCompile(`foo`), nil),
+			"foo4111111111111111 ", "[REDACTED:a][REDACTED:card] "},
+		{"chain of boundaries, each given by the marker of a later rule", NewRedaction().Payment().
+			Pattern("f", regexp.MustCompile(`\bfoo`), nil).Pattern("x", regexp.MustCompile(`x`), nil),
+			"xfoo4111111111111111 ", "[REDACTED:x][REDACTED:f][REDACTED:card] "},
 		{"prefix that another prefix extends, before a marker in the text", NewRedaction().Prefixes("gh").Prefixes("ghp_"),
 			"ghp_[REDACTED:n]secret", "ghp_[REDACTED:n][REDACTED]"},
 	}
@@ -80,6 +86,26 @@ func TestRedactionFirstRuleClaimsAndOverlapsGoToTheEarlierRule(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assertLine(t, New(tt.red), tt.in, tt.want)
 		})
+	}
+}
+
+// TestRedactionBoundaryFromAMarkerIsIdempotentInEitherOrder pins that a card whose word boundary
+// only the marker of another Rule gives is redacted in one pass, whichever Rule comes first, so
+// redacting the output again changes nothing.
+func TestRedactionBoundaryFromAMarkerIsIdempotentInEitherOrder(t *testing.T) {
+	foo := regexp.MustCompile(`foo`)
+	for name, red := range map[string]Redaction{
+		"pattern first": NewRedaction().Pattern("a", foo, nil).Payment(),
+		"card first":    NewRedaction().Payment().Pattern("a", foo, nil),
+	} {
+		r := New(red)
+		once := r.Text("foo4111111111111111 ")
+		if want := "[REDACTED:a][REDACTED:card] "; once != want {
+			t.Errorf("%s: Text = %q, want %q", name, once, want)
+		}
+		if again := r.Text(once); again != once {
+			t.Errorf("%s: Text(%q) = %q, want it unchanged", name, once, again)
+		}
 	}
 }
 

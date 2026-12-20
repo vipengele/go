@@ -295,7 +295,8 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 // a marker in s is not found for a pattern Rule. A pattern Rule also matches s with the spans
 // claimed before it replaced, as [replacedMatches] does, and claims the union of both, so a match
 // that needs a marker beside it is found, and a match of s that overlaps an earlier Rule's span
-// still has its other bytes redacted.
+// still has its other bytes redacted. A pattern Rule after which another Rule claims spans matches
+// s with them replaced as well, so a match that needs a later Rule's marker beside it is found.
 //
 // A prefixed token that runs up to a marker in s continues across it and the token characters
 // after it, as it may be a secret whose middle was redacted before. The bytes of a match that run
@@ -317,7 +318,8 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 	for _, m := range markerPattern.FindAllStringIndex(s, -1) {
 		spans = append(spans, valueMatch{start: m[0], end: m[1], repl: s[m[0]:m[1]]})
 	}
-	for _, c := range r.content {
+	claims := claimLog{last: -1, lastRule: -1, other: -1}
+	for i, c := range r.content {
 		var found, recognised []valueMatch
 		if c.prefix == nil {
 			found = unionMatches(matchValues([]valueRule{c.value}, s, shape, at),
@@ -361,11 +363,65 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 				recognised = append(recognised, valueMatch{start: m[0], end: end})
 			}
 		}
+		n := len(spans)
 		spans = claim(spans, found)
+		if len(spans) > n {
+			claims.add(i, i)
+		}
 		extents = append(extents, recognised)
+	}
+	// A later Rule's span can give a pattern Rule before it the boundary its match needs, as the
+	// marker of "foo" does for the card in "foo4111111111111111", which a second redaction then
+	// finds. Every pattern Rule that another Rule claimed spans after matches s with every span
+	// replaced again, sweep after sweep in Rule order, until no Rule claims a byte no span holds, so
+	// redacting the output again changes nothing. A sweep claims only unclaimed bytes, so the Rule
+	// that claimed bytes first keeps them. Sweep p reads Rule i at the position p*len(r.content)+i.
+	stale := func(p int) bool {
+		for i, c := range r.content {
+			if c.prefix == nil && claims.since(p*len(r.content)+i, i) {
+				return true
+			}
+		}
+		return false
+	}
+	for p := 1; p <= len(r.content) && stale(p-1); p++ {
+		for i, c := range r.content {
+			if c.prefix != nil || !claims.since((p-1)*len(r.content)+i, i) {
+				continue
+			}
+			found := replacedMatches(c.value, s, spans, shape, at)
+			n := len(spans)
+			spans = claim(spans, found)
+			if len(spans) > n {
+				claims.add(p*len(r.content)+i, i)
+				extents[i] = unionMatches(extents[i], found)
+			}
+		}
 	}
 	spans = slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
 	return spans, extents
+}
+
+// claimLog records, by position in the sweeps of [Redactor.contentSpans], the last time a Rule
+// claimed new spans and the last time a Rule other than that one did.
+type claimLog struct {
+	last, lastRule, other int
+}
+
+// add records that Rule rule claimed new spans at position at.
+func (l *claimLog) add(at, rule int) {
+	if rule != l.lastRule {
+		l.other = l.last
+	}
+	l.last, l.lastRule = at, rule
+}
+
+// since reports whether a Rule other than rule claimed new spans after position at.
+func (l claimLog) since(at, rule int) bool {
+	if rule != l.lastRule {
+		return l.last > at
+	}
+	return l.other > at
 }
 
 // replacedMatches returns, in order and not overlapping, the matches of the pattern Rule v in s
