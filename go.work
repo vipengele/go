@@ -18,6 +18,8 @@ use ./source/filelock
 
 use ./source/resilience
 
+use ./source/filestore
+
 use ./source/httpclient
 
 use ./source/httpserver

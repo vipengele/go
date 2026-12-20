@@ -36,6 +36,8 @@ dependabot:
   - ecosystem: gomod
     directory: /source/filelock
   - ecosystem: gomod
+    directory: /source/filestore
+  - ecosystem: gomod
     directory: /source/resilience
   - ecosystem: gomod
     directory: /source/httpclient

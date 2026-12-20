@@ -19,6 +19,7 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/config`](source/config) | `go.vipengele.org/config` |
 | [`source/cli/state`](source/cli/state) | `go.vipengele.org/cli/state` |
 | [`source/filelock`](source/filelock) | `go.vipengele.org/filelock` |
+| [`source/filestore`](source/filestore) | `go.vipengele.org/filestore` |
 | [`source/jsonschema`](source/jsonschema) | `go.vipengele.org/jsonschema` |
 | [`source/httpclient`](source/httpclient) | `go.vipengele.org/httpclient` |
 | [`source/httpserver`](source/httpserver) | `go.vipengele.org/httpserver` |

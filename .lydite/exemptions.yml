@@ -40,6 +40,8 @@ exemptions:
       - source/examples/greet/go.sum
       - source/filelock/go.mod
       - source/filelock/go.sum
+      - source/filestore/go.mod
+      - source/filestore/go.sum
       - source/httpclient/go.mod
       - source/httpclient/go.sum
       - source/httpserver/go.mod
