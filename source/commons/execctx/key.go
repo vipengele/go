@@ -29,9 +29,8 @@ type Key[T any] struct {
 // same attribute name, so a name should not be reused across types when records are decoded as
 // JSON.
 func NewKey[T any](name string) Key[T] {
-	lower := strings.ToLower(name)
-	if name == "" || lower == groupKey || strings.HasPrefix(lower, groupKey+".") ||
-		lower == securityContextKey || strings.HasPrefix(lower, securityContextKey+".") ||
+	first, _, _ := strings.Cut(name, ".")
+	if name == "" || strings.EqualFold(first, groupKey) || strings.EqualFold(first, securityContextKey) ||
 		isRecordField(name) {
 		panic("execctx: invalid key name " + strconv.Quote(name))
 	}
