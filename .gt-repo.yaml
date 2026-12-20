@@ -52,6 +52,8 @@ dependabot:
   - ecosystem: gomod
     directory: /source/daemon/telemetry
   - ecosystem: gomod
+    directory: /source/httpclient/telemetry
+  - ecosystem: gomod
     directory: /source/httpserver/telemetry
   - ecosystem: gomod
     directory: /source/postgres/telemetry
