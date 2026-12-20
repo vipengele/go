@@ -27,7 +27,9 @@ import (
 // carries no statement text, no argument, no prepared statement name (pgx derives it from the
 // statement text) and no error text: an error is recorded as the Error status, its SQLSTATE and its
 // type. A Postgres error quotes the value it rejects and pgx's encoding errors quote the argument,
-// so error text would carry the arguments into the span.
+// so error text would carry the arguments into the span. This holds only for the spans the tracer
+// records: the span a caller runs the query under is the caller's own, and telemetry.Span records
+// the text of any error its fn returns.
 func Options(t *telemetry.Telemetry) []postgres.Option {
 	if !t.Enabled() {
 		return nil

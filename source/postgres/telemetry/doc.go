@@ -6,6 +6,9 @@
 // RecordStats exports the pool's statistics through its meter provider. A disabled Telemetry
 // returns no option, so the pool runs untraced.
 //
-// A span carries the operation and no statement text: the SQL, its arguments and the text of its
-// error stay out of every span, so a literal in a query never reaches the collector.
+// A span this package records carries the operation and no statement text, no arguments and no
+// error text. The span a caller runs the query under is the caller's own: telemetry.Span records
+// the text of any error its fn returns, and a database error quotes the value it rejects, so a
+// caller that must keep arguments out of the collector does not return the raw database error from
+// a telemetry.Span.
 package telemetry
