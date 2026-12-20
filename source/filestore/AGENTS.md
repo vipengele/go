@@ -22,5 +22,8 @@ go mod tidy
   module, nothing else. Every dependent inherits what is added here.
 - `commons` is required at its last tag and developed through the root `go.work`
   (`.agentic-toolkit/definitions/rules/a-sibling-is-required-at-a-tag-and-developed-through-go-work.md`).
+- A missing file keeps its last good copy only when it is registered by name. A file under a
+  prefix that a successful listing omits is revoked: `Get` stops serving it and its disk copy is
+  deleted, and a listing that comes back empty revokes everything under the prefix (ADR-0061).
 - The test kit package `storetest` is exempt from `forbidigo`, since a kit may start its own
   context.

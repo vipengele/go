@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"hash/crc32"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -117,6 +119,18 @@ func readDisk(dir, name string) (content []byte, version string, ok bool) {
 		return nil, "", false
 	}
 	return content, version, true
+}
+
+// removeDisk deletes the copy of name in dir. A copy that is already absent is not an error.
+func removeDisk(dir, name string) error {
+	err := os.Remove(diskPath(dir, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return syncDir(dir)
 }
 
 // diskNames lists, sorted, the stored names in dir that begin with prefix. Entries whose file name

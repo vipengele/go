@@ -6,8 +6,11 @@
 // A Cache holds the files a service registers by name or by prefix. Load reads each one and Run
 // polls the store every Config.Interval for new versions. A Hook validates each new version
 // before the Cache serves it; a version the hook refuses, a failed read or a missing file leaves
-// the last accepted copy in force. With Config.Dir set, each accepted file is also kept on disk,
-// and Load falls back to that copy when the store cannot be read. Load fails for a prefix the
+// the last accepted copy in force. A file served through a prefix, and not registered by name, is
+// revoked once the store lists every registered prefix covering it and none of those listings
+// holds it: it stops being served and its disk copy is deleted. A listing that fails revokes
+// nothing. With Config.Dir set, each accepted file is also kept on disk, and Load falls back to
+// that copy when the store cannot be read. Load fails for a prefix the
 // store cannot list and no disk copy is under, and not for one the store lists as empty. Get
 // returns the served copy and is safe to call from any goroutine.
 //

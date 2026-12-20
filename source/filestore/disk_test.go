@@ -159,6 +159,25 @@ func TestDiskLongName(t *testing.T) {
 	}
 }
 
+func TestDiskRemove(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeDisk(dir, "n", []byte("x"), "v"); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeDisk(dir, "n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := readDisk(dir, "n"); ok {
+		t.Fatal("removed name read as present")
+	}
+	if err := removeDisk(dir, "n"); err != nil {
+		t.Fatalf("removing a missing copy: %v", err)
+	}
+	if err := removeDisk(filepath.Join(dir, "absent"), "n"); err != nil {
+		t.Fatalf("removing from a missing dir: %v", err)
+	}
+}
+
 func TestDiskStoredNameMismatchReadsAbsent(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(diskPath(dir, "n"), encodeDisk("other", []byte("x"), "v"), 0o600); err != nil {

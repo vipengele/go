@@ -27,11 +27,13 @@ type read struct {
 	downloaded      bool
 }
 
-// countingStore records every Read and fails reads or lists while told to.
+// countingStore records every Read and fails reads or lists while told to. failListOf fails the
+// List of one prefix only.
 type countingStore struct {
 	*memstore.Store
-	failRead atomic.Bool
-	failList atomic.Bool
+	failRead   atomic.Bool
+	failList   atomic.Bool
+	failListOf atomic.Pointer[string]
 
 	mu    sync.Mutex
 	reads []read
@@ -54,6 +56,9 @@ func (s *countingStore) Read(ctx context.Context, name, ifVersion string) (files
 
 func (s *countingStore) List(ctx context.Context, prefix string) ([]string, error) {
 	if s.failList.Load() {
+		return nil, errUnreachable
+	}
+	if p := s.failListOf.Load(); p != nil && *p == prefix {
 		return nil, errUnreachable
 	}
 	return s.Store.List(ctx, prefix)
@@ -446,6 +451,146 @@ func TestPrefixPicksUpNewFile(t *testing.T) {
 	if got := ownHook.calls.Load(); got != 1 {
 		t.Fatalf("own hook calls = %d, want 1", got)
 	}
+}
+
+// requireNotServed fails t when c serves name.
+func requireNotServed(t *testing.T, c *filestore.Cache, name string) {
+	t.Helper()
+	if f, ok := c.Get(name); ok {
+		t.Fatalf("Get(%q) = %q, want nothing served", name, f.Content)
+	}
+}
+
+// loadDuringOutage loads a Cache over dir whose store can neither list nor read, registering
+// prefix, and returns it.
+func loadDuringOutage(t *testing.T, store *countingStore, dir, prefix string) *harness {
+	t.Helper()
+	store.failList.Store(true)
+	store.failRead.Store(true)
+	t.Cleanup(func() {
+		store.failList.Store(false)
+		store.failRead.Store(false)
+	})
+	h := newHarness(store, dir)
+	h.cache.RegisterPrefix(prefix, (&hook{}).run)
+	h.mustLoad(t)
+	return h
+}
+
+func TestLoadPrunesDiskCopiesItsPrefixNoLongerLists(t *testing.T) {
+	dir := t.TempDir()
+	store := newCountingStore()
+	store.Put("callers/billing", []byte("billing"))
+	store.Put("callers/web", []byte("web"))
+	seedDisk(t, store, dir, func(c *filestore.Cache) { c.RegisterPrefix("callers/", (&hook{}).run) })
+	store.Delete("callers/billing")
+
+	h := newHarness(store, dir)
+	h.cache.RegisterPrefix("callers/", (&hook{}).run)
+	h.mustLoad(t)
+	requireNotServed(t, h.cache, "callers/billing")
+	h.rec.RequireRecord(t, slog.LevelInfo, "filestore dropping a file its prefix no longer lists",
+		map[string]any{"name": "callers/billing"})
+
+	outage := loadDuringOutage(t, store, dir, "callers/")
+	requireNotServed(t, outage.cache, "callers/billing")
+	requireContent(t, outage.cache, "callers/web", "web")
+}
+
+func TestPrefixFileTheListingOmitsIsRevoked(t *testing.T) {
+	dir := t.TempDir()
+	store := newCountingStore()
+	store.Put("callers/billing", []byte("billing"))
+	store.Put("callers/web", []byte("web"))
+	h := newHarness(store, dir)
+	h.cache.RegisterPrefix("callers/", (&hook{}).run)
+	h.mustLoad(t)
+	h.run(t)
+
+	store.Delete("callers/billing")
+	h.tick()
+
+	requireNotServed(t, h.cache, "callers/billing")
+	requireContent(t, h.cache, "callers/web", "web")
+	h.rec.RequireRecord(t, slog.LevelInfo, "filestore dropping a file its prefix no longer lists",
+		map[string]any{"name": "callers/billing"})
+
+	// Returning, the file is picked up again like any new one.
+	store.Put("callers/billing", []byte("again"))
+	h.tick()
+	requireContent(t, h.cache, "callers/billing", "again")
+	store.Delete("callers/billing")
+	h.tick()
+
+	outage := loadDuringOutage(t, store, dir, "callers/")
+	requireNotServed(t, outage.cache, "callers/billing")
+	requireContent(t, outage.cache, "callers/web", "web")
+}
+
+func TestEmptyListingRevokesEveryFileUnderThePrefix(t *testing.T) {
+	store := memstore.New()
+	store.Put("p/1", []byte("one"))
+	store.Put("p/2", []byte("two"))
+	h := newHarness(store, "")
+	h.cache.RegisterPrefix("p/", (&hook{}).run)
+	h.mustLoad(t)
+	h.run(t)
+
+	store.Delete("p/1")
+	store.Delete("p/2")
+	h.tick()
+
+	requireNotServed(t, h.cache, "p/1")
+	requireNotServed(t, h.cache, "p/2")
+}
+
+func TestRegisteredNameUnderPrefixKeepsItsCopyWhenUnlisted(t *testing.T) {
+	dir := t.TempDir()
+	store := newCountingStore()
+	store.Put("p/own", []byte("own"))
+	h := newHarness(store, dir)
+	h.cache.Register("p/own", (&hook{}).run)
+	h.cache.RegisterPrefix("p/", (&hook{}).run)
+	h.mustLoad(t)
+	h.run(t)
+
+	store.Delete("p/own")
+	h.tick()
+	requireContent(t, h.cache, "p/own", "own")
+
+	fresh := newHarness(store, dir)
+	fresh.cache.Register("p/own", (&hook{}).run)
+	fresh.cache.RegisterPrefix("p/", (&hook{}).run)
+	fresh.mustLoad(t)
+	requireContent(t, fresh.cache, "p/own", "own")
+}
+
+func TestNameUnderTwoPrefixesStaysWhileOneCannotList(t *testing.T) {
+	dir := t.TempDir()
+	store := newCountingStore()
+	store.Put("p/x/1", []byte("one"))
+	h := newHarness(store, dir)
+	h.cache.RegisterPrefix("p/", (&hook{}).run)
+	h.cache.RegisterPrefix("p/x/", (&hook{}).run)
+	h.mustLoad(t)
+	h.run(t)
+
+	failing := "p/x/"
+	store.failListOf.Store(&failing)
+	store.Delete("p/x/1")
+	h.tick()
+	requireContent(t, h.cache, "p/x/1", "one")
+
+	// At Load too, the disk copy stays and is served while one covering prefix cannot list.
+	fresh := newHarness(store, dir)
+	fresh.cache.RegisterPrefix("p/", (&hook{}).run)
+	fresh.cache.RegisterPrefix("p/x/", (&hook{}).run)
+	fresh.mustLoad(t)
+	requireContent(t, fresh.cache, "p/x/1", "one")
+
+	store.failListOf.Store(nil)
+	h.tick()
+	requireNotServed(t, h.cache, "p/x/1")
 }
 
 func TestDiskCopyFollowsAcceptedVersions(t *testing.T) {

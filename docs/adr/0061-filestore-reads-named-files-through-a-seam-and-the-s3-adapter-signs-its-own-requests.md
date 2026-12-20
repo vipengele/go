@@ -27,8 +27,14 @@ S3-compatible object store, which includes Cloudflare R2.
 - **A rejected version is remembered.** The cache keeps the version it last saw apart from the version it
   serves, and reads conditionally against the first, so a version the hook refused costs one request per
   interval, runs the hook once and logs once.
-- **A missing file keeps its last good copy.** Not found is a failed refresh like any other, so a deleted
-  file or a wrong bucket never empties what a service runs on.
+- **A missing file registered by name keeps its last good copy.** Not found is a failed refresh like any
+  other, so deleting a file a service names never empties what it runs on.
+- **A file under a prefix that the listing omits is revoked.** A name tracked through a prefix, and not
+  registered by name, that a successful listing of every registered prefix covering it omits stops being
+  served and its disk copy is deleted, at `Load` and in every round of `Run`. A revoked document is then
+  never served again from disk after a restart during a store outage, and the directory holds only what
+  the store still lists. A listing that fails revokes nothing under its prefix; a listing that comes back
+  empty, from a wrong or emptied bucket, revokes everything under it.
 - **The disk copy is the cache's own.** A temp file in the target directory, synced and renamed over it, in a
   directory the caller names, one file per name, named by the hex SHA-256 of the name with the name stored
   in the file, so a name from a bucket cannot name a path and any name length fits a path component. A missing or corrupt file is skipped.
@@ -47,6 +53,9 @@ S3-compatible object store, which includes Cloudflare R2.
 - **The cache as a daemon Runner.** Every user would resolve `daemon`, with `update` and `httpserver`.
 - **The disk copy through `cli/state`.** It would bring a YAML library into every consumer.
 - **Serving the disk copy before the store.** A restart could serve a revoked document for up to one interval.
+- **Keeping the last copy of every missing file, prefix or not.** A deleted file under a prefix would keep its
+  disk copy forever, be served again after a restart during a store outage, and the directory would grow
+  without bound.
 
 ## Consequences
 

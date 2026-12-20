@@ -34,7 +34,9 @@ func WithLogger(l *logging.Logger) Option {
 
 // Cache serves the files of a Store from memory and refreshes them on an interval. It serves only
 // content a Hook accepted, and keeps the last such copy of a file when a refresh fails, finds the
-// file missing or brings a version the hook refuses.
+// file missing or brings a version the hook refuses. A file served through a prefix and not
+// registered by name is revoked once the store lists every registered prefix covering it and none
+// of those listings holds it: Get stops serving it and its disk copy is deleted.
 //
 // Register and RegisterPrefix are called before Load, and Run after Load returns; Load and Run
 // are never called concurrently. Get is safe to call from any goroutine at any time.
@@ -118,9 +120,10 @@ func (c *Cache) Get(name string) (File, bool) {
 // Load reads each registered file, and each file the store lists under a registered prefix, runs
 // it through its hook and serves it. When the store cannot be read, or the hook rejects the store's
 // version, the disk copy takes its place once the hook accepts it. When the store cannot list a
-// prefix, the names under it come from the disk copies. Load returns an error naming every prefix
-// the store cannot list with no disk copy under it, and every file left with no good copy; a prefix
-// the store lists as empty is not an error.
+// prefix, the names under it come from the disk copies. A disk copy under a prefix the store lists
+// that the listing omits is revoked and deleted, as Cache describes. Load returns an error naming
+// every prefix the store cannot list with no disk copy under it, and every file left with no good
+// copy; a prefix the store lists as empty is not an error.
 func (c *Cache) Load(ctx context.Context) error {
 	if err := c.cfg.Validate(); err != nil {
 		return err
@@ -135,8 +138,8 @@ func (c *Cache) Load(ctx context.Context) error {
 }
 
 // Run refreshes the files every Interval until ctx ends, and returns ctx's error. Each round lists
-// the registered prefixes, picking up files new under them, and reads every file conditionally on
-// the version last seen. A file changes in Get only once its hook accepts the new version; files
+// the registered prefixes, picking up files new under them and revoking the files their listings
+// omit, as Cache describes, and reads every file conditionally on the version last seen. A file changes in Get only once its hook accepts the new version; files
 // under one prefix change one at a time, not together.
 func (c *Cache) Run(ctx context.Context) error {
 	if err := c.cfg.Validate(); err != nil {
@@ -156,17 +159,21 @@ func (c *Cache) Run(ctx context.Context) error {
 	}
 }
 
-// discover tracks every registered name and every name listed under a registered prefix. A prefix
-// the store cannot list takes its names from the disk copies when fromDisk is set, and is returned
-// as an error when none is under it; otherwise the names already tracked under it stay as they are.
+// discover tracks every registered name and every name listed under a registered prefix, then
+// revokes the names the listings omit. A prefix the store cannot list takes its names from the disk
+// copies when fromDisk is set, and is returned as an error when none is under it; otherwise the
+// names already tracked under it stay as they are. fromDisk also extends revocation to the disk
+// copies no entry is tracked for.
 func (c *Cache) discover(ctx context.Context, fromDisk bool) []error {
 	var errs []error
 	for name := range c.names {
 		c.track(name)
 	}
+	listed, failed := map[string]bool{}, map[string]bool{}
 	for _, p := range c.prefixes {
 		names, err := c.store.List(ctx, p.prefix)
 		if err != nil {
+			failed[p.prefix] = true
 			c.logger.WarnContext(ctx, "filestore list failed", "prefix", p.prefix, "err", err)
 			if !fromDisk {
 				continue
@@ -183,10 +190,66 @@ func (c *Cache) discover(ctx context.Context, fromDisk bool) []error {
 			// An empty name cannot be stored on disk, and no prefix is registered for one.
 			if name != "" && strings.HasPrefix(name, p.prefix) {
 				c.track(name)
+				if err == nil {
+					listed[name] = true
+				}
 			}
 		}
 	}
+	c.revoke(ctx, listed, failed, fromDisk)
 	return errs
+}
+
+// revoke drops every tracked name, and with withDisk every name with a disk copy, that revoked
+// reports, deleting its disk copy when Dir is set. A failed removal is logged and the next name is
+// still revoked. Load and Run, the only callers, never run a refresh concurrently with it, so no
+// read of a dropped entry can serve or write it again; a Get that found the entry just before it
+// was dropped returns that copy once.
+func (c *Cache) revoke(ctx context.Context, listed, failed map[string]bool, withDisk bool) {
+	var names []string
+	for _, e := range c.entries() {
+		names = append(names, e.name)
+	}
+	if withDisk && c.cfg.Dir != "" {
+		names = append(names, diskNames(c.cfg.Dir, "")...)
+		slices.Sort(names)
+		names = slices.Compact(names)
+	}
+	for _, name := range names {
+		if !c.revoked(name, listed, failed) {
+			continue
+		}
+		c.mu.Lock()
+		delete(c.files, name)
+		c.mu.Unlock()
+		c.logger.InfoContext(ctx, "filestore dropping a file its prefix no longer lists", "name", name)
+		if c.cfg.Dir == "" {
+			continue
+		}
+		if err := removeDisk(c.cfg.Dir, name); err != nil {
+			c.logger.WarnContext(ctx, "filestore could not remove the disk copy", "name", name, "err", err)
+		}
+	}
+}
+
+// revoked reports whether name is served only through prefixes that the store listed this round
+// and that all omit it: it is not registered by name, at least one registered prefix covers it,
+// none of those failed to list, and no listing held it.
+func (c *Cache) revoked(name string, listed, failed map[string]bool) bool {
+	if _, ok := c.names[name]; ok || listed[name] {
+		return false
+	}
+	covered := false
+	for _, p := range c.prefixes {
+		if !strings.HasPrefix(name, p.prefix) {
+			continue
+		}
+		if failed[p.prefix] {
+			return false
+		}
+		covered = true
+	}
+	return covered
 }
 
 // track adds an entry for name, with the hook that applies to it, unless one exists.
