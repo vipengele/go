@@ -392,6 +392,11 @@ func TestOperationNameIsARecognisedKeyword(t *testing.T) {
 		"/* x":                                           "UNKNOWN",
 		"-- x":                                           "UNKNOWN",
 		"checkpoint":                                     "CHECKPOINT",
+		"analyse t":                                      "ANALYSE",
+		"REASSIGN OWNED BY a TO b":                       "REASSIGN",
+		"import foreign schema s from server x into s":   "IMPORT",
+		"LOAD 'auto_explain'":                            "LOAD",
+		"SECURITY LABEL ON TABLE t IS 'x'":               "SECURITY",
 		"customeralias":                                  "UNKNOWN",
 		"select_customer":                                "UNKNOWN",
 		"SELECT1":                                        "UNKNOWN",
@@ -426,7 +431,7 @@ func TestSpanErrorKeepsOnlyWhatCarriesNoData(t *testing.T) {
 		want error
 	}{
 		"no rows":     {fmt.Errorf("get %s: %w", paramSentinel, pgx.ErrNoRows), pgx.ErrNoRows},
-		"sql no rows": {fmt.Errorf("get %s: %w", paramSentinel, sql.ErrNoRows), pgx.ErrNoRows},
+		"sql no rows": {fmt.Errorf("get %s: %w", paramSentinel, sql.ErrNoRows), typeError{"*fmt.wrapError"}},
 		"canceled":    {fmt.Errorf("%s: %w", paramSentinel, context.Canceled), context.Canceled},
 		"deadline":    {fmt.Errorf("%s: %w", paramSentinel, context.DeadlineExceeded), context.DeadlineExceeded},
 	} {
@@ -462,6 +467,8 @@ func TestSpanErrorRejectsAPostgresErrorOfAnotherForm(t *testing.T) {
 		"long code":        {SeverityUnlocalized: "ERROR", Code: "235050"},
 		"lower-case code":  {SeverityUnlocalized: "ERROR", Code: "22p02"},
 		"data in code":     {SeverityUnlocalized: "ERROR", Code: paramSentinel},
+		"unknown class":    {SeverityUnlocalized: "ERROR", Code: "ZZ001"},
+		"unassigned class": {SeverityUnlocalized: "ERROR", Code: "99000"},
 		"unknown severity": {SeverityUnlocalized: paramSentinel, Code: "23505"},
 		"no unlocalized":   {Severity: "ERROR", Code: "23505"},
 	} {
@@ -486,6 +493,26 @@ func TestTracerNamesAStatementRunByNameUnknown(t *testing.T) {
 	}
 
 	assertNoneContains(t, spans, "customerlookup")
+}
+
+// pgx returns from a COPY whose describe prepare fails without calling TraceCopyFromEnd, so the
+// failed prepare ends the COPY span, once.
+func TestTracerEndsACopyWhoseDescribeFails(t *testing.T) {
+	tr, rec, ctx := recordingTracer(t)
+
+	cctx := tr.TraceCopyFromStart(ctx, nil, pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"t"}})
+	pctx := tr.TracePrepareStart(cctx, nil, pgx.TracePrepareStartData{SQL: "select from t"})
+	tr.TracePrepareEnd(pctx, nil, pgx.TracePrepareEndData{Err: &pgconn.PgError{SeverityUnlocalized: "ERROR", Code: "42P01"}})
+	tr.TraceCopyFromEnd(cctx, nil, pgx.TraceCopyFromEndData{})
+
+	spans := rec.Ended()
+	if len(spans) != 2 || spans[1].Name() != "COPY" || spans[1].Status().Code != codes.Error {
+		t.Fatalf("spans %v, want the prepare and then one COPY with the Error status", spans)
+	}
+
+	if got, ok := attr(spans[1], "pgx.sql_state"); !ok || got != "42P01" {
+		t.Errorf("COPY span pgx.sql_state = %q, %t; want 42P01", got, ok)
+	}
 }
 
 func TestTracerCopySpanCarriesNoTableOrColumnName(t *testing.T) {

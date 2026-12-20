@@ -34,6 +34,9 @@ they need.
 - A disabled `Telemetry` returns no option and no tracer; the pool is built as if this package were
   not imported.
 - `RecordStats` reads the pool's statistics through the `Telemetry`'s meter provider, and its
-  metrics' `db.client.connection.pool.name` is the name the caller passes, such as the pool's role.
+  metrics' `db.client.connection.pool.name` is the name the caller passes. The name is unique among
+  the pools recorded through the same `Telemetry`, such as the pool's role and its database: pools
+  sharing a name are summed into one series. It reaches every reader of the metrics, so it never
+  holds a connection string, a URL or a credential.
 - `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new
   import outside the allow list or a package-level variable fails lint.

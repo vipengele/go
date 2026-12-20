@@ -11,8 +11,9 @@
 // carries no statement text, no arguments and no error text. otelpgx's connection details stay on:
 // a span carries server.address, server.port, the user name and the database name; no password is
 // included. The pool metrics' db.client.connection.pool.name is the name the caller passes to
-// RecordStats, such as the pool's role. The span a caller runs the query under is the caller's own:
-// telemetry.Span records the text of any error its fn returns, and a database error quotes the
-// value it rejects, so a caller that must keep arguments out of the collector does not return the
-// raw database error from a telemetry.Span.
+// RecordStats, unique among the pools of one Telemetry, such as the pool's role and its database,
+// and never a connection string, a URL or a credential. The span a caller runs the query under is
+// the caller's own: telemetry.Span records the text of any error its fn returns, and a database
+// error quotes the value it rejects, so a caller that must keep arguments out of the collector does
+// not return the raw database error from a telemetry.Span.
 package telemetry
