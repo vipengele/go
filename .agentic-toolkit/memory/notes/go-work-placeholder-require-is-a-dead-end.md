@@ -1,17 +1,15 @@
 ---
 name: go-work-placeholder-require-is-a-dead-end
 kind: dead-end
-description: A placeholder require for an unreleased sibling builds only in workspace mode; tidy and GOWORK=off fail, so siblings use a require plus a version-less directory replace.
+description: "The ADR-0006 directory replace between siblings is abandoned (ADR-0053): toleo refuses a replace, so a sibling is required at a real tag (v0.0.0 hand-pushed while it has none) and developed through go.work; keep the require because changed-projects reads edges from it."
 anchors:
-  - path: go.work
-    blob: 0d3ab1b758a9
-  - path: .github/workflows/ci-build.yml
-    blob: b060dab2fe5a
+  - path: docs/adr/0053-projects-are-released-by-toleo.md
+    blob: 841b94cc551d
   - path: .github/actions/changed-projects/action.yml
-    blob: fb9311452520
-confidence: suspect
+    blob: c0bb389dcfb8
+confidence: verified
 ---
 
-Scratch experiment (not re-run by the curator): with `go.work` active, a dependent builds with a `require` at an unreleased version, or with no require at all, but `go mod tidy` ignores `go.work` and fails with a 404 from go.vipengele.org, and `GOWORK=off go build` fails on a missing go.sum entry. A `v9.9.9` placeholder is a parse error. Only `replace go.vipengele.org/x => ../x` satisfies both modes with tidy unchanged, which is why ADR-0006 chose it; CI sets `GOWORK: "off"` (`ci-build.yml:39`). A replace left in a published go.mod is ignored by consumers.
+ADR-0006 once had dependents carry `replace go.vipengele.org/x => ../x` because a placeholder require of an untagged sibling could not be fetched. ADR-0053 supersedes it (`docs/adr/0053-projects-are-released-by-toleo.md:3-4`): no `replace` between siblings, a sibling is required at one of its tags, `v0.0.0` hand-pushed on `main` while it has none (`:28-33`), and toleo's `release-guardrails` refuse a `replace` in a releasing project (`:41-43`). Keeping the replace and dropping it on a release commit was considered and rejected (`:72-75`). Don't reintroduce a sibling `replace` to get past a fetch error — push the tag instead; details in [[untagged-sibling-require-fails-even-in-workspace-mode]].
 
-Keep the `require` line even though workspace mode tolerates dropping it: `changed-projects` builds dependency edges from go.mod requires only (`action.yml:124`), so without the line the dependent is not selected when the library changes. Related: [[tidy-drops-sibling-require-until-first-import]].
+Keep the `require` line even where workspace mode would tolerate dropping it: `changed-projects` selects dependents only through go.mod require edges (`.github/actions/changed-projects/action.yml:13-22`), so without the line the dependent is not selected when the sibling changes.
