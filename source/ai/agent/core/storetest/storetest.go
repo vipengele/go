@@ -170,7 +170,12 @@ func (e *env) commit(fence agent.Fence, round agent.Round) {
 
 func (e *env) acknowledge(turn agent.TurnID) {
 	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
-	if err := e.s.Acknowledge(e.ctx, turn, ack(turn)); err != nil {
+	e.acknowledgeWith(turn, ack(turn))
+}
+
+func (e *env) acknowledgeWith(turn agent.TurnID, a agent.Acknowledgement) {
+	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
+	if err := e.s.Acknowledge(e.ctx, turn, a); err != nil {
 		e.t.Fatalf("Acknowledge(%+v): %v", turn, err)
 	}
 }
@@ -190,7 +195,8 @@ func (e *env) load(session string) []agent.Entry {
 	return entries
 }
 
-// wantLog checks that the log of session is entries of these kinds and payloads, in order.
+// wantLog checks that the log of session is entries of these kinds, payloads, message ids and
+// outcomes, in order.
 func (e *env) wantLog(session string, want ...agent.Entry) {
 	e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
 	got := e.load(session)
@@ -214,11 +220,13 @@ func (e *env) wantErr(what string, err, target error) {
 	}
 }
 
-// sameEntries reports whether a and b hold the same kinds and payloads in order, whatever their
-// sequences. The payload of an abandoned entry is the Store's own and is not compared.
+// sameEntries reports whether a and b hold the same kinds, payloads, message ids and outcomes in
+// order, whatever their sequences. The payload of an abandoned entry is the Store's own and is not
+// compared.
 func sameEntries(a, b []agent.Entry) bool {
 	return slices.EqualFunc(a, b, func(x, y agent.Entry) bool {
-		return x.Kind == y.Kind && (x.Kind == agent.KindAbandoned || bytes.Equal(x.Payload, y.Payload))
+		return x.Kind == y.Kind && x.Message == y.Message && x.Outcome == y.Outcome &&
+			(x.Kind == agent.KindAbandoned || bytes.Equal(x.Payload, y.Payload))
 	})
 }
 
@@ -230,6 +238,9 @@ func describe(entries []agent.Entry) string {
 	parts := make([]string, len(entries))
 	for i, en := range entries {
 		parts[i] = fmt.Sprintf("%s(%q)", en.Kind, en.Payload)
+		if en.Message != "" || en.Outcome != "" {
+			parts[i] = fmt.Sprintf("%s(%q, %q, %q)", en.Kind, en.Payload, en.Message, en.Outcome)
+		}
 	}
 	return "[" + strings.Join(parts, " ") + "]"
 }
@@ -275,8 +286,9 @@ func ack(turn agent.TurnID) agent.Acknowledgement {
 	return agent.Acknowledgement{Outcome: agent.Delivered, Payload: []byte("ack " + turn.Message)}
 }
 
+// ackEntry is the entry acknowledge appends for the Turn of message.
 func ackEntry(message string) agent.Entry {
-	return entry(agent.KindAcknowledgement, "ack "+message)
+	return agent.Entry{Kind: agent.KindAcknowledgement, Payload: []byte("ack " + message), Message: message, Outcome: agent.Delivered}
 }
 
 // joined joins entries and groups of entries into one expected log.
@@ -567,12 +579,18 @@ func testStaleFenceRefused(e *env) {
 func testRoundCommitsAtomically(e *env) {
 	s := e.session()
 	f := e.claim(s, "m1")
+	// The Store assigns Sequence, and sets Message and Outcome on an acknowledgement alone, so it
+	// ignores the ones a caller passes.
 	r := agent.Round{Entries: []agent.Entry{
-		{Sequence: 99, Kind: agent.KindRound, Payload: []byte("tool use")},
-		{Sequence: 99, Kind: agent.KindRound, Payload: []byte("tool result 1")},
-		{Sequence: 99, Kind: agent.KindRound, Payload: []byte("tool result 2")},
-		{Sequence: 99, Kind: agent.KindRound, Payload: []byte("tool result 3")},
+		{Sequence: 99, Kind: agent.KindRound, Payload: []byte("tool use"), Message: "m1", Outcome: agent.Failed},
+		{Sequence: 99, Kind: agent.KindRound, Payload: []byte("tool result 1"), Message: "m1", Outcome: agent.Failed},
+		{Sequence: 99, Kind: agent.KindRound, Payload: []byte("tool result 2"), Message: "m1", Outcome: agent.Failed},
+		{Sequence: 99, Kind: agent.KindRound, Payload: []byte("tool result 3"), Message: "m1", Outcome: agent.Failed},
 	}}
+	written := []agent.Entry{
+		entry(agent.KindRound, "tool use"), entry(agent.KindRound, "tool result 1"),
+		entry(agent.KindRound, "tool result 2"), entry(agent.KindRound, "tool result 3"),
+	}
 
 	// Readers loading while the Round commits see none of its entries or all of them. Each reader
 	// sends what it read wrong once it has loaded after the Commit returned.
@@ -612,7 +630,7 @@ func testRoundCommitsAtomically(e *env) {
 	}
 
 	entries := e.load(s)
-	e.wantLog(s, joined(inputEntry("m1"), r.Entries)...)
+	e.wantLog(s, joined(inputEntry("m1"), written)...)
 	for i := 1; i < len(entries); i++ {
 		if entries[i].Sequence == 99 {
 			e.t.Errorf("entry %d kept the Sequence the caller passed", i)
@@ -671,16 +689,18 @@ func testLateAcknowledge(e *env) {
 	e.acknowledge(f.Turn)
 	e.wantLog(s, joined(inputEntry("m1"), finalEntries("a"), ackEntry("m1"))...)
 
-	// After another Turn claimed the session, which keeps its Claim.
+	// After another Turn claimed the session, which keeps its Claim. The entry names the Turn and
+	// the outcome, so a failure with no payload is told apart and tied to m1, not to m2.
 	s2 := e.session()
 	f = e.claim(s2, "m1")
 	e.commit(f, finalRound("a"))
 	e.clk.Advance(deliveryLease + past)
 	f2 := e.claim(s2, "m2")
-	e.acknowledge(f.Turn)
+	e.acknowledgeWith(f.Turn, agent.Acknowledgement{Outcome: agent.Failed})
 	e.commit(f2, round("b"))
 	e.wantBusy(s2, "m3", "m2")
-	e.wantLog(s2, joined(inputEntry("m1"), finalEntries("a"), inputEntry("m2"), ackEntry("m1"), entry(agent.KindRound, "round b"))...)
+	failed := agent.Entry{Kind: agent.KindAcknowledgement, Message: "m1", Outcome: agent.Failed}
+	e.wantLog(s2, joined(inputEntry("m1"), finalEntries("a"), inputEntry("m2"), failed, entry(agent.KindRound, "round b"))...)
 
 	// A repeated Acknowledge returns nil and appends nothing.
 	before := e.load(s2)
@@ -772,7 +792,7 @@ func testPayloadBytes(e *env) {
 		{Kind: agent.KindRound},
 		{Kind: agent.KindRound, Payload: raw(3)},
 		{Kind: agent.KindTurn, Payload: raw(4)},
-		{Kind: agent.KindAcknowledgement, Payload: raw(5)},
+		{Kind: agent.KindAcknowledgement, Payload: raw(5), Message: "m1", Outcome: agent.Partial},
 	}
 
 	// Mutating what the caller wrote does not reach the Store.

@@ -232,6 +232,9 @@ func TestDefectsAreCaught(t *testing.T) {
 				slices.Repeat([]string{"kept the Sequence the caller passed"}, 4),
 				slices.Repeat([]string{"sequence 99 follows 99"}, 6)),
 		}},
+		{flawedWith(keepsCallerOutcome), "", map[string][]string{
+			"RoundCommitsAtomically": {`round("tool use", "m1", "failed")`},
+		}},
 		{flawedWith(finalDropsOutgoing), "", map[string][]string{
 			"FinalCommitAwaitsAcknowledgement": {"log of", "log of", "log of"},
 		}},
@@ -271,6 +274,20 @@ func TestDefectsAreCaught(t *testing.T) {
 		}},
 		{flawedWith(ackRefused), "", map[string][]string{
 			"AcknowledgeUnknown": {"Acknowledge("},
+		}},
+		{flawedWith(ackDropsMessage), "", map[string][]string{
+			"AdmitReplaysCompletedTurn":        {`log of "AdmitReplaysCompletedTurn.session1"`},
+			"FinalCommitAwaitsAcknowledgement": {"log of", "log of"},
+			"LateAcknowledge":                  {`log of "LateAcknowledge.session1"`, `acknowledgement("", "", "failed")`},
+			"Load":                             {"log = "},
+			"PayloadBytes":                     {"log of", "log of", "log of"},
+		}},
+		{flawedWith(ackDropsOutcome), "", map[string][]string{
+			"AdmitReplaysCompletedTurn":        {`log of "AdmitReplaysCompletedTurn.session1"`},
+			"FinalCommitAwaitsAcknowledgement": {"log of", "log of"},
+			"LateAcknowledge":                  {`log of "LateAcknowledge.session1"`, `acknowledgement("", "m1", "")`},
+			"Load":                             {"log = "},
+			"PayloadBytes":                     {"log of", "log of", "log of"},
 		}},
 
 		// Load and payloads.
@@ -359,6 +376,7 @@ const (
 	tornCommit               defect = "Commit writes a Round's entries one at a time"
 	loadFailsMidCommit       defect = "Load fails while a Commit is half written"
 	keepsCallerSequence      defect = "Commit keeps the Sequence the caller passes"
+	keepsCallerOutcome       defect = "Commit keeps the Message and Outcome the caller passes"
 	finalDropsOutgoing       defect = "a final Commit logs no outgoing message"
 	deliveryLeaseEarly       defect = "a delivery lease ends before its expiry"
 	finalReleases            defect = "a final Commit releases the session at once"
@@ -369,6 +387,8 @@ const (
 	ackAcceptsCommitted      defect = "Acknowledge accepts a running Turn that has committed"
 	ackCreatesSession        defect = "Acknowledge in an unknown session creates it"
 	ackRefused               defect = "Acknowledge refuses every Turn"
+	ackDropsMessage          defect = "Acknowledge logs no message id"
+	ackDropsOutcome          defect = "Acknowledge logs no outcome"
 	sequenceFromZero         defect = "sequences start at 0"
 	aliasesInput             defect = "the Store keeps the caller's payloads"
 	aliasesLoad              defect = "Load returns the Store's payloads"
@@ -662,6 +682,10 @@ func (f *flawed) Commit(_ context.Context, fence agent.Fence, round agent.Round)
 		if f.defect == keepsCallerSequence {
 			sess.entries[len(sess.entries)-1].Sequence = e.Sequence
 		}
+		if f.defect == keepsCallerOutcome {
+			sess.entries[len(sess.entries)-1].Message = e.Message
+			sess.entries[len(sess.entries)-1].Outcome = e.Outcome
+		}
 	}
 	if round.Final == nil {
 		t.committed = true
@@ -721,6 +745,13 @@ func (f *flawed) Acknowledge(_ context.Context, id agent.TurnID, ack agent.Ackno
 	}
 	if !late || f.defect != lateAckUnlogged {
 		f.append(sess, agent.KindAcknowledgement, ack.Payload)
+		last := &sess.entries[len(sess.entries)-1]
+		if f.defect != ackDropsMessage {
+			last.Message = id.Message
+		}
+		if f.defect != ackDropsOutcome {
+			last.Outcome = ack.Outcome
+		}
 	}
 	t.state = acknowledged
 	return nil

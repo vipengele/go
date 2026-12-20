@@ -209,6 +209,8 @@ func (s *Store) Acknowledge(_ context.Context, id agent.TurnID, ack agent.Acknow
 		return fmt.Errorf("%w: turn %q of session %q has made no final commit", agent.ErrUnknown, id.Message, id.Session)
 	}
 	sess.append(agent.KindAcknowledgement, ack.Payload)
+	last := &sess.entries[len(sess.entries)-1]
+	last.Message, last.Outcome = id.Message, ack.Outcome
 	t.state = acknowledged
 	return nil
 }

@@ -28,6 +28,12 @@ type Entry struct {
 	Kind     Kind
 	// Payload is the encoded content. A Store keeps and returns it byte for byte.
 	Payload []byte
+	// Message is the message id of the acknowledged Turn, and Outcome the [Acknowledgement]'s
+	// outcome, so a late Acknowledgement is tied to its Turn and its outcome is read without
+	// decoding the payload. The Store sets both on a [KindAcknowledgement] entry alone, and they
+	// are ignored on an Entry passed to a write.
+	Message string
+	Outcome Outcome
 }
 
 // TurnID names a Turn: the session and the provider's message id of its Input.

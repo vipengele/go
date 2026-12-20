@@ -81,10 +81,12 @@ type Store interface {
 	// or the end of that lease.
 	Commit(ctx context.Context, fence Fence, round Round) error
 	// Acknowledge appends the Acknowledgement of a Turn and ends its delivery, completing it.
-	// It needs no Claim and is accepted late, after the delivery lease ended and even after
-	// another Turn claimed the session. A repeated Acknowledge of an acknowledged Turn returns
-	// nil and appends nothing. A session or Turn that does not exist, and a Turn that has not
-	// made its final Commit, return ErrUnknown.
+	// The [KindAcknowledgement] entry carries the Turn's message id and the Acknowledgement's
+	// Outcome in its typed fields, and its payload as given, empty or not. It needs no Claim and
+	// is accepted late, after the delivery lease ended and even after another Turn claimed the
+	// session. A repeated Acknowledge of an acknowledged Turn returns nil and appends nothing. A
+	// session or Turn that does not exist, and a Turn that has not made its final Commit, return
+	// ErrUnknown.
 	Acknowledge(ctx context.Context, turn TurnID, ack Acknowledgement) error
 	// Abort releases the Claim without committing, so the same message id resumes the Turn and
 	// another one finds the session free. A stale fence returns ErrStaleFence, and a fence whose
