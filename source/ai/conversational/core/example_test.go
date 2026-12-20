@@ -11,9 +11,10 @@ import (
 )
 
 // Example runs a conversation in which the model calls a tool twice: the caller streams, runs the tools the
-// assistant message asks for, appends both messages and streams again. A tool that fails is returned to the
-// model like any other result. Content of earlier turns is marked cacheable as the conversation grows, since
-// the Accumulator and Execute produce unmarked content.
+// assistant message asks for, appends both messages and streams again. The first call's input does not
+// decode, and the failure is returned to the model as a result with IsError set, like any other result.
+// Content of earlier turns is marked cacheable as the conversation grows, since the Accumulator and Execute
+// produce unmarked content.
 func Example() {
 	type lookup struct {
 		City string `json:"city" description:"the city to look up"`
@@ -36,9 +37,9 @@ func Example() {
 	// supplies the testing.TB the model needs; in a test, pass t.
 	tb := &exampleTB{}
 	model := conversationaltest.New(tb,
-		conversationaltest.ToolUseReply("call-1", "weather", `{"city":"Lisbon"}`),
+		conversationaltest.ToolUseReply("call-1", "weather", `{"city":1}`),
 		conversationaltest.ToolUseReply("call-2", "weather", `{"city":"Porto"}`),
-		conversationaltest.TextReply("It is sunny in Lisbon and Porto."),
+		conversationaltest.TextReply("The first lookup failed; it is sunny in Porto."),
 	)
 
 	ctx := context.Background()
@@ -48,6 +49,7 @@ func Example() {
 		Messages: []conversational.Message{
 			{Role: conversational.RoleUser, Content: []conversational.Content{
 				conversational.Text{Text: "What is the weather in Lisbon?"},
+				conversational.Image{MediaType: "image/png", Data: []byte{0}},
 			}},
 		},
 	}
@@ -67,7 +69,7 @@ func Example() {
 		}
 		for _, c := range results.Content {
 			r, ok := c.(conversational.ToolResult)
-			if !ok {
+			if !ok || r.IsError {
 				continue
 			}
 			fmt.Println(r.Content[0].(conversational.Text).Text)
@@ -78,53 +80,74 @@ func Example() {
 		}
 	}
 
-	// The last request carries the first exchange marked cacheable and the second after it unmarked, with
-	// the second tool's answer in its last message.
+	// Every request carries the content of the earlier turns marked cacheable and the newest turn
+	// unmarked. The second request's last message answers the failed call, and the third's answers the
+	// second.
 	reqs := model.Requests()
 	if len(reqs) != 3 {
 		log.Fatalf("got %d requests, want 3", len(reqs))
 	}
-	msgs := reqs[2].Messages
-	answered := false
-	for _, c := range msgs[len(msgs)-1].Content {
-		if r, ok := c.(conversational.ToolResult); ok && r.ToolUseID == "call-2" && !r.IsError {
-			fmt.Println("answered: " + r.Content[0].(conversational.Text).Text)
-			answered = true
+	for i, r := range reqs {
+		fmt.Printf("request %d\n", i+1)
+		for _, m := range r.Messages {
+			var cached []bool
+			for _, c := range m.Content {
+				switch c := c.(type) {
+				case conversational.Text:
+					cached = append(cached, c.Cache)
+				case conversational.ToolUse:
+					cached = append(cached, c.Cache)
+				case conversational.ToolResult:
+					cached = append(cached, c.Cache)
+				case conversational.Image:
+					cached = append(cached, c.Cache)
+				}
+			}
+			fmt.Printf("%s cached=%v\n", m.Role, cached)
 		}
 	}
-	if !answered {
-		log.Fatal("the last request carries no result for call-2")
-	}
-	for _, m := range msgs {
-		var cached []bool
-		for _, c := range m.Content {
-			switch c := c.(type) {
-			case conversational.Text:
-				cached = append(cached, c.Cache)
-			case conversational.ToolUse:
-				cached = append(cached, c.Cache)
-			case conversational.ToolResult:
-				cached = append(cached, c.Cache)
-			case conversational.Image:
-				cached = append(cached, c.Cache)
+	for _, w := range []struct {
+		req  int
+		want string
+	}{{1, "call-1"}, {2, "call-2"}} {
+		i, want := w.req, w.want
+		msgs := reqs[i].Messages
+		found := false
+		for _, c := range msgs[len(msgs)-1].Content {
+			if r, ok := c.(conversational.ToolResult); ok && r.ToolUseID == want {
+				status := "ok"
+				if r.IsError {
+					status = "error"
+				}
+				fmt.Printf("request %d carries %s: %s\n", i+1, want, status)
+				found = true
 			}
 		}
-		fmt.Printf("%s cached=%v\n", m.Role, cached)
+		if !found {
+			log.Fatalf("request %d carries no result for %s", i+1, want)
+		}
 	}
 
 	for i := len(tb.cleanups) - 1; i >= 0; i-- {
 		tb.cleanups[i]()
 	}
 	// Output:
-	// sunny in Lisbon
 	// sunny in Porto
-	// It is sunny in Lisbon and Porto.
-	// answered: sunny in Porto
-	// user cached=[true]
+	// The first lookup failed; it is sunny in Porto.
+	// request 1
+	// user cached=[false false]
+	// request 2
+	// user cached=[true true]
+	// assistant cached=[false]
+	// user cached=[false]
+	// request 3
+	// user cached=[true true]
 	// assistant cached=[true]
 	// user cached=[true]
 	// assistant cached=[false]
 	// user cached=[false]
+	// request 2 carries call-1: error
+	// request 3 carries call-2: ok
 }
 
 // exampleTB is the testing.TB of an example: a failure ends the example, and the cleanups it records run
