@@ -500,7 +500,7 @@ func unionMatches(a, b []valueMatch) []valueMatch {
 	out := make([]valueMatch, 0, len(a)+len(b))
 	for len(a) > 0 || len(b) > 0 {
 		var m valueMatch
-		if len(b) == 0 || len(a) > 0 && a[0].start <= b[0].start {
+		if len(b) == 0 || len(a) > 0 && a[0].start <= b[0].start { // [lydite:exclude_from_mutation][two matches of one rule starting together merge to the same union in either order]
 			m, a = a[0], a[1:]
 		} else {
 			m, b = b[0], b[1:]
@@ -524,10 +524,10 @@ func claim(spans, matches []valueMatch) []valueMatch {
 	for _, m := range matches {
 		start := max(m.start, claimed)
 		claimed = max(claimed, m.end)
-		for j < len(spans) && spans[j].end <= start {
+		for j < len(spans) && spans[j].end <= start { // [lydite:exclude_from_mutation][a span ending at start leaves no gap and does not move start, so skipping it only keeps the pass linear]
 			j++
 		}
-		for k := j; start < m.end; k++ {
+		for k := j; start < m.end; k++ { // [lydite:exclude_from_mutation][at start == m.end the extra pass adds no gap]
 			// next is where the bytes of m after start that no span holds end.
 			next := m.end
 			if k < len(spans) {
@@ -876,10 +876,10 @@ func (r *Redactor) headerValues(s string) []headerValue {
 	// backslash before a line break or the end of s.
 	m := r.jsonKey.FindStringSubmatchIndex(s)
 	for from := 0; ; {
-		if m != nil && from > m[0] {
+		if m != nil && from > m[0] { // [lydite:exclude_from_mutation][searching again from m[0] finds the same match]
 			m = offset(r.jsonKey.FindStringSubmatchIndex(s[from:]), from)
 		}
-		if searchEsc && esc.start < from {
+		if searchEsc && esc.start < from { // [lydite:exclude_from_mutation][escapedKey from esc.start returns the same key]
 			esc, searchEsc = escapedKey(s, from)
 		}
 		// A key both find at one quote is a name that holds a backslash and matches a key as written,
