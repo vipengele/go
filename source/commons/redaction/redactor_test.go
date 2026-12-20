@@ -706,3 +706,45 @@ func TestManyRewrittenMatchesBesideOtherRulesMatches(t *testing.T) {
 		t.Errorf("Text of %d matches differs from each match redacted alone", len(in))
 	}
 }
+
+// A content Rule that needs the text around a key value, such as the key before it, reads the line
+// before the value is rewritten: a value its match overlaps takes the key's marker, so none of the
+// runes a partial Strategy keeps is written, through Text and through a Writer.
+func TestRewrittenKeyValueAContentRuleOverlapsTakesTheMarker(t *testing.T) {
+	keyed := func(pattern string) *Redactor {
+		return New(NewRedaction().
+			Add(NewRule(Name("password"), Partial("pw"))).
+			Add(NewRule(Pattern(regexp.MustCompile(pattern), nil), Marker("line"))))
+	}
+	tests := []struct {
+		name, in, want string
+		r              *Redactor
+	}{
+		{"text header", "password: abcdefghij", "password: [REDACTED:pw]", keyed(`^password: [A-Za-z]{10}$`)},
+		{"json bare header", `{"msg":"x password: abcdefghij"}`, `{"msg":"x password: [REDACTED:pw]"}`, keyed(`password: [a-z]{10}`)},
+		{"no overlapping match", "password: abcdefghij", "password: ab*******j", keyed(`^user: [A-Za-z]{10}$`)},
+		{"match beside the value", "x=1 password: abcdefghij", "[REDACTED:line] password: ab*******j", keyed(`x=1`)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			once := tt.r.Text(tt.in)
+			if once != tt.want {
+				t.Fatalf("Text(%q) = %q, want %q", tt.in, once, tt.want)
+			}
+			if twice := tt.r.Text(once); twice != once {
+				t.Errorf("Text(%q) = %q, want it unchanged", once, twice)
+			}
+			var out strings.Builder
+			w := NewWriter(&out, tt.r)
+			if _, err := w.Write([]byte(tt.in + "\n")); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if got := out.String(); got != tt.want+"\n" {
+				t.Errorf("Writer(%q) = %q, want %q", tt.in, got, tt.want+"\n")
+			}
+		})
+	}
+}

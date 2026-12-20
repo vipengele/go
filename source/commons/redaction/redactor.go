@@ -487,14 +487,51 @@ func (r *Redactor) pieceFrom(s string, shape lineShape, at jsonString) string {
 }
 
 // redact returns s, read as shape from the string state at, with its key values and then the spans
-// [Redactor.contentSpans] finds in what the keys left replaced as md says.
+// [Redactor.contentSpans] finds in what the keys left replaced as md says. In modeRewrite each key
+// stage reads the content Rules' extents in the text it receives, as [Redactor.contentHit] does.
 func (r *Redactor) redact(s string, shape lineShape, at jsonString, md mode) string {
 	if shape == shapeJSON {
-		s = r.jsonValues(s, md)
+		s = r.jsonValuesChecked(s, md, r.contentHit(s, shape, at, md))
 	}
-	s = r.replaceKeys(s, shape, md)
+	s = r.replaceKeysChecked(s, shape, md, r.contentHit(s, shape, at, md))
 	spans, _ := r.contentSpans(s, shape, at, md)
 	return replaceSpans(s, spans)
+}
+
+// contentHit returns a function that reports whether an extent of a content Rule, as
+// [Redactor.contentSpans] finds it in s, overlaps the bytes [start, end) of s, or nil outside
+// modeRewrite or when r rewrites nothing. A key value is rewritten before the content Rules read the
+// line, and a content Rule may need the text around the value, such as the key before it: once the
+// value is rewritten that Rule no longer matches, and the runes a mask or partial Strategy keeps
+// would be written though the Rule covers them. A rewritten key value that such an extent overlaps
+// takes its key's marker instead, as [markOverlapped] gives a rewritten content match. The extents
+// are read once, on the first call, so a line with no rewritten key value costs no extra read.
+func (r *Redactor) contentHit(s string, shape lineShape, at jsonString, md mode) func(start, end int) bool {
+	if md != modeRewrite || !r.rewrites || len(r.content) == 0 {
+		return nil
+	}
+	var extents [][]valueMatch
+	read := false
+	return func(start, end int) bool {
+		if !read {
+			_, extents = r.contentSpans(s, shape, at, md)
+			read = true
+		}
+		return overlapsExtent(extents, start, end)
+	}
+}
+
+// overlapsExtent reports whether an extent of extents overlaps the bytes [start, end). Each Rule's
+// extents are in order of start, with their ends in order too, so the first extent ending after
+// start is found by binary search, and it overlaps the bytes exactly when it starts before end.
+func overlapsExtent(extents [][]valueMatch, start, end int) bool {
+	for _, ext := range extents {
+		i := sort.Search(len(ext), func(i int) bool { return ext[i].end > start })
+		if i < len(ext) && ext[i].start < end {
+			return true
+		}
+	}
+	return false
 }
 
 // replaceKeys returns s with the value of every match of the header of shape, textHeader or
@@ -508,6 +545,13 @@ func (r *Redactor) redact(s string, shape lineShape, at jsonString, md mode) str
 // rewriting Strategy writes, so its output is read again as the same one token and rewritten to
 // itself.
 func (r *Redactor) replaceKeys(s string, shape lineShape, md mode) string {
+	return r.replaceKeysChecked(s, shape, md, nil)
+}
+
+// replaceKeysChecked returns s with its key values replaced as [Redactor.replaceKeys] does, and a
+// value it would rewrite replaced by the marker of its key when hit, set by [Redactor.contentHit],
+// reports a content Rule's extent over the value.
+func (r *Redactor) replaceKeysChecked(s string, shape lineShape, md mode, hit func(start, end int) bool) string {
 	header := r.textHeader
 	if shape == shapeJSON {
 		header = r.jsonHeader
@@ -526,10 +570,12 @@ func (r *Redactor) replaceKeys(s string, shape lineShape, md mode) string {
 		switch {
 		case md != modeRewrite || !st.rewritesText():
 		case shape == shapeJSON && strings.HasPrefix(s[keyEnd:value], `"`):
-			repl = r.rewriteContent(st, s[value:m[1]])
+			if hit == nil || !hit(value, m[1]) {
+				repl = r.rewriteContent(st, s[value:m[1]])
+			}
 		default:
 			token := strings.TrimRight(s[value:m[1]], " \t")
-			if starredToken.MatchString(token) {
+			if starredToken.MatchString(token) && (hit == nil || !hit(value, value+len(token))) {
 				repl = r.keyText(st, token) + s[value+len(token):m[1]]
 			}
 		}
@@ -1299,6 +1345,13 @@ func (v headerValue) rewritten(r *Redactor, s string) string {
 // the marker of its key, as a JSON string unless the value is the content of one, or, in
 // modeRewrite, by [headerValue.rewritten].
 func (r *Redactor) jsonValues(s string, md mode) string {
+	return r.jsonValuesChecked(s, md, nil)
+}
+
+// jsonValuesChecked returns s with its values replaced as [Redactor.jsonValues] does, and a value it
+// would rewrite replaced by [headerValue.repl], the marker, when hit, set by [Redactor.contentHit],
+// reports a content Rule's extent over the value.
+func (r *Redactor) jsonValuesChecked(s string, md mode, hit func(start, end int) bool) string {
 	values := r.headerValues(s)
 	if len(values) == 0 {
 		return s
@@ -1307,7 +1360,7 @@ func (r *Redactor) jsonValues(s string, md mode) string {
 	last := 0
 	for _, v := range values {
 		b.WriteString(s[last:v.value])
-		if md == modeRewrite {
+		if md == modeRewrite && (hit == nil || !hit(v.value, v.end)) {
 			b.WriteString(v.rewritten(r, s))
 		} else {
 			b.WriteString(v.repl())
