@@ -134,7 +134,7 @@ func startSpan(ctx context.Context, name string, opts []trace.SpanStartOption) (
 	var started startedAttributes
 
 	if _, isNoop := tp.(tracenoop.TracerProvider); !isNoop {
-		if attrs := executionAttributes(ctx); len(attrs) > 0 {
+		if attrs := executionAttributes(ctx); len(attrs) != 0 {
 			started.applied = make(map[attribute.Key]attribute.Value, len(attrs))
 			for _, a := range attrs {
 				started.applied[a.Key] = a.Value
