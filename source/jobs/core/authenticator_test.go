@@ -58,16 +58,20 @@ func TestBearerAuthenticatorRefusesEmptyToken(t *testing.T) {
 	}
 }
 
-func TestBearerAuthenticatorWithInvalidPrincipalAuthenticatesNothing(t *testing.T) {
+func TestNewBearerAuthenticatorRejectsInvalidPrincipal(t *testing.T) {
 	a, err := NewBearerAuthenticator("s3cret", securityctx.Principal{})
-	if err != nil {
-		t.Fatal(err)
+	if a != nil || !errors.Is(err, ErrInvalid) {
+		t.Fatalf("NewBearerAuthenticator = %v, %v, want nil and ErrInvalid", a, err)
 	}
+}
+
+func TestBearerAuthenticatorWithInvalidPrincipalAuthenticatesNothing(t *testing.T) {
+	a := &BearerAuthenticator{token: "s3cret"}
 	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
 	if err := a.Sign(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
-	_, err = a.Verify(t.Context(), r)
+	_, err := a.Verify(t.Context(), r)
 	if !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("Verify = %v, want ErrUnauthenticated", err)
 	}

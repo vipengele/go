@@ -33,10 +33,14 @@ type BearerAuthenticator struct {
 
 // NewBearerAuthenticator returns a BearerAuthenticator for token that authenticates as principal.
 // An empty token returns an error wrapping ErrInvalid, since it would verify a request that carries
-// no credential.
+// no credential, and a principal that fails Validate returns one too, since it could authenticate
+// no request.
 func NewBearerAuthenticator(token string, principal securityctx.Principal) (*BearerAuthenticator, error) {
 	if token == "" {
 		return nil, invalidf("bearer token is empty")
+	}
+	if principal.Validate() != nil {
+		return nil, invalidf("principal is not valid")
 	}
 	return &BearerAuthenticator{token: token, principal: principal}, nil
 }
