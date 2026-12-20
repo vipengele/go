@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -143,17 +145,22 @@ func TestRunAsInheritsTheClock(t *testing.T) {
 }
 
 func TestPlaceIsTheCallerOfEstablish(t *testing.T) {
-	ctx := establish(t, root(t), securityctx.User("alice"))
+	_, _, line, _ := runtime.Caller(0)
+	ctx, err := securityctx.Establish(root(t), securityctx.User("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	s, _ := securityctx.From(ctx)
-	// establish is this file's helper, which calls Establish.
-	if !strings.HasPrefix(s.Place(), "go.vipengele.org/commons/securityctx_test.establish securityctx_test.go:") {
-		t.Errorf("Place() = %q, want the test helper that called Establish", s.Place())
+	want := "go.vipengele.org/commons/securityctx_test.TestPlaceIsTheCallerOfEstablish securityctx_test.go:" + strconv.Itoa(line+1)
+	if s.Place() != want {
+		t.Errorf("Place() = %q, want %q", s.Place(), want)
 	}
 }
 
 func TestPlaceIsTheCallerOfRunAs(t *testing.T) {
 	ctx := establish(t, root(t), securityctx.System("billing"))
 	var place string
+	_, _, line, _ := runtime.Caller(0)
 	err := securityctx.RunAs(ctx, securityctx.User("alice"), func(ctx context.Context) error {
 		s, _ := securityctx.From(ctx)
 		place = s.Place()
@@ -162,9 +169,9 @@ func TestPlaceIsTheCallerOfRunAs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "go.vipengele.org/commons/securityctx_test.TestPlaceIsTheCallerOfRunAs securityctx_test.go:"
-	if !strings.HasPrefix(place, want) {
-		t.Errorf("Place() = %q, want prefix %q", place, want)
+	want := "go.vipengele.org/commons/securityctx_test.TestPlaceIsTheCallerOfRunAs securityctx_test.go:" + strconv.Itoa(line+1)
+	if place != want {
+		t.Errorf("Place() = %q, want %q", place, want)
 	}
 }
 
