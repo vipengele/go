@@ -78,12 +78,49 @@ func Example() {
 			log.Fatal(err)
 		}
 	}
+
+	// The second request carries the first turn marked cacheable and the tool exchange after it unmarked,
+	// with the tool's answer in its last message.
+	reqs := model.Requests()
+	if len(reqs) != 2 {
+		log.Fatalf("got %d requests, want 2", len(reqs))
+	}
+	msgs := reqs[1].Messages
+	answered := false
+	for _, c := range msgs[len(msgs)-1].Content {
+		if r, ok := c.(conversational.ToolResult); ok && r.ToolUseID == "call-1" {
+			fmt.Println("answered: " + r.Content[0].(conversational.Text).Text)
+			answered = true
+		}
+	}
+	if !answered {
+		log.Fatal("the second request carries no result for call-1")
+	}
+	for _, m := range msgs {
+		var cached []bool
+		for _, c := range m.Content {
+			switch c := c.(type) {
+			case conversational.Text:
+				cached = append(cached, c.Cache)
+			case conversational.ToolUse:
+				cached = append(cached, c.Cache)
+			case conversational.ToolResult:
+				cached = append(cached, c.Cache)
+			}
+		}
+		fmt.Printf("%s cached=%v\n", m.Role, cached)
+	}
+
 	for i := len(tb.cleanups) - 1; i >= 0; i-- {
 		tb.cleanups[i]()
 	}
 	// Output:
 	// sunny in Lisbon
 	// It is sunny in Lisbon.
+	// answered: sunny in Lisbon
+	// user cached=[true]
+	// assistant cached=[false]
+	// user cached=[false]
 }
 
 // exampleTB is the testing.TB of an example: a failure ends the example, and the cleanups it records run
