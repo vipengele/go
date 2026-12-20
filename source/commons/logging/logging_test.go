@@ -582,3 +582,38 @@ func TestHandlerWritesTheMarkerOfAMarkerKeyWithoutMarshalingTheValue(t *testing.
 		t.Errorf("output lacks %s:\n%s", want, out.String())
 	}
 }
+
+// An attribute name or a group name holding a secret reaches the handler and a downstream handler
+// with the secret replaced by its Rule's marker, as a property name inside a JSON value does, while
+// a name holding none is written as it is. The Strategy of a key is looked up by the key as written.
+func TestHandlerRedactsSecretsInAttributeAndGroupNames(t *testing.T) {
+	red := redaction.NewRedaction().
+		Add(redaction.NewRule(redaction.Prefix("ghp_"), redaction.Partial("gh"))).
+		Add(redaction.NewRule(redaction.Name("password"), redaction.Marker("pw")))
+	var out bytes.Buffer
+	down := logtest.New()
+	h := slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: noTime})
+	l := logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red, Downstream: []slog.Handler{down}})
+	l.WithGroup("ghp_grp0123456").InfoContext(t.Context(), "m",
+		"ghp_key0123456", "plain",
+		slog.Group("ghp_inner012345", "status", 200),
+		"password", "hunter2",
+		"status", 201)
+	want := `{"level":"INFO","msg":"m","ghp_[REDACTED:gh]":{"ghp_[REDACTED:gh]":"plain",` +
+		`"ghp_[REDACTED:gh]":{"status":200},"password":"[REDACTED:pw]","status":201}}` + "\n"
+	if got := out.String(); got != want {
+		t.Errorf("handler wrote\n%s\nwant\n%s", got, want)
+	}
+	if strings.Contains(out.String(), "0123456") {
+		t.Errorf("output holds a name's secret:\n%s", out.String())
+	}
+	got := down.Records()
+	if len(got) != 1 {
+		t.Fatalf("downstream records = %+v, want 1", got)
+	}
+	for k := range got[0].Attrs {
+		if strings.Contains(k, "0123456") {
+			t.Errorf("downstream attribute %q holds a name's secret", k)
+		}
+	}
+}

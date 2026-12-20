@@ -18,7 +18,9 @@
 // that names the rule, such as "[REDACTED:credential]", by "*" for every rune ([Mask]), or by a
 // share of the runes kept and the rest masked ([Partial]). Mask and Partial write the marker where
 // the value is cut, runs past its secret, overlaps another Rule's match, lies inside a JSON property
-// name, or a content rule claims what is kept. The configured token prefixes and value patterns are replaced in free text. A secret under any other key, with no known prefix and matching no pattern, is left as it
+// name, or a content rule claims what is kept. A match inside a property name takes its Rule's
+// marker under every Strategy, which keeps JSON valid and never collides with a rewritten name or a
+// real key; two distinct names one Rule claims share that marker. The configured token prefixes and value patterns are replaced in free text. A secret under any other key, with no known prefix and matching no pattern, is left as it
 // is.
 //
 // [Redaction.Identity] narrows two of its rules in free text, so ordinary diagnostics survive it.

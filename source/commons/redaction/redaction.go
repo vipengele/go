@@ -67,8 +67,10 @@ import (
 // redacted only when it is a whole number, which becomes the marker as a JSON string under Marker
 // and its digits rewritten as a JSON string under Mask and Partial. A prefix or pattern match
 // inside a JSON property name, a string followed by a colon, takes the Rule's marker under every
-// Strategy: rewritten, two distinct names could become one, or the name of another property, and a
-// parser would keep only one of them. Any other line is read as plain text: the value after
+// Strategy, which keeps the line valid JSON and never collides with a rewritten name or a real key:
+// rewritten, a name could become the name of another property, and a parser would keep only one of
+// them. Two distinct names one Rule claims share that marker, as they do under Marker.
+// [Redactor.Name] redacts an attribute or group name the same way. Any other line is read as plain text: the value after
 // "Name:", and after the quoted key form `"Name":` of a JSON fragment, runs to the end of the line.
 //
 // A Redaction is safe for concurrent use.

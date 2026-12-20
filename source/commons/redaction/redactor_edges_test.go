@@ -603,8 +603,8 @@ func TestStarredTokenContinuesAcrossAMarker(t *testing.T) {
 }
 
 // A rewriting Strategy is never applied to a JSON property name: a match inside one takes the
-// Rule's marker, so two distinct names never become one, while a match inside a string value is
-// still rewritten.
+// Rule's marker, so it never becomes a real key the object holds, while a match inside a string
+// value is still rewritten.
 func TestRewritingRuleMatchInAJSONPropertyNameTakesTheMarker(t *testing.T) {
 	pattern := Pattern(regexp.MustCompile(`abcdefghij`), nil)
 	for _, st := range []Strategy{Mask("field"), Partial("field")} {

@@ -786,3 +786,73 @@ func TestRewrittenKeyValueAContentRuleOverlapsTakesTheMarker(t *testing.T) {
 		})
 	}
 }
+
+// Name replaces a secret in an attribute or group name as a JSON property name has it replaced: by
+// its Rule's marker under every Strategy, so the name never becomes another rewritten name.
+func TestRedactorNameRedactsAsAJSONPropertyName(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Prefix("ghp_"), Partial("gh"))).
+		Add(NewRule(Pattern(regexp.MustCompile(`abcdefghij`), nil), Mask("field"))).
+		Add(NewRule(Name("password"), Partial("pw"))))
+	tests := []struct{ in, want string }{
+		{"ghp_abcdefghij", "ghp_[REDACTED:gh]"},
+		{"x.abcdefghij", "x.[REDACTED:field]"},
+		{"password", "password"},
+		{"status", "status"},
+		{`odd "name"` + "\n", `odd "name"` + "\n"},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := r.Name(tt.in); got != tt.want {
+			t.Errorf("Name(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+	if got := New(NewRedaction()).Name("ghp_abcdefghij"); got != "ghp_abcdefghij" {
+		t.Errorf("Name with no rule = %q, want it unchanged", got)
+	}
+}
+
+// Two distinct property names one Rule claims share its marker, under a rewriting Strategy as under
+// Marker, and the line stays valid JSON.
+func TestTwoNamesOneRuleClaimsShareItsMarker(t *testing.T) {
+	pattern := Pattern(regexp.MustCompile(`abcdefghij|klmnopqrst`), nil)
+	for _, st := range []Strategy{Marker("field"), Mask("field"), Partial("field")} {
+		r := New(NewRedaction().Add(NewRule(pattern, st)))
+		got := r.Text(`{"abcdefghij":1,"klmnopqrst":2}`)
+		if want := `{"[REDACTED:field]":1,"[REDACTED:field]":2}`; got != want {
+			t.Errorf("Text = %q, want %q", got, want)
+		}
+		if !json.Valid([]byte(got)) {
+			t.Errorf("Text = %q, not valid JSON", got)
+		}
+	}
+}
+
+// A key whose Strategy writes its marker, here for a boolean and an object, takes the marker
+// whatever another Rule rewrites, and no content scan is run to decide it.
+func TestMarkerKeyValueIsTheMarkerBesideARewritingRule(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Name("secret"), Marker("s"))).
+		Add(NewRule(Prefix("ghp_"), Mask("gh"))))
+	in := `{"secret":true,"o":{"secret":{"a":1}}}`
+	values := r.headerValues(in)
+	if len(values) != 2 {
+		t.Fatalf("headerValues = %+v, want 2", values)
+	}
+	for _, v := range values {
+		if v.rewrites(in) {
+			t.Errorf("value at %d is rewritten, want the marker", v.value)
+		}
+	}
+	calls := 0
+	got := r.jsonValuesChecked(in, modeRewrite, func(int, int) bool { calls++; return false })
+	if want := `{"secret":"[REDACTED:s]","o":{"secret":"[REDACTED:s]"}}`; got != want {
+		t.Errorf("jsonValuesChecked = %q, want %q", got, want)
+	}
+	if calls != 0 {
+		t.Errorf("hit was asked %d times, want 0", calls)
+	}
+	if got, want := r.JSON(in), `{"secret":"[REDACTED:s]","o":{"secret":"[REDACTED:s]"}}`; got != want {
+		t.Errorf("JSON = %q, want %q", got, want)
+	}
+}

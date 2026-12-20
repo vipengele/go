@@ -201,8 +201,10 @@ func (c contentRule) oneToken(token string) bool {
 // rewritten returns m, a match of c in s, with repl what c's Strategy puts in place of its whole
 // text, marker c's marker, which a part of m takes when [claim] splits it, and rule the index of c.
 // A whole number outside a JSON string, quoted, is rewritten as [Strategy.applyJSON] writes it. A
-// match inside a JSON property name takes the marker: rewritten, two distinct names could become
-// one, or the name of another property, and a parser keeps only one of them.
+// match inside a JSON property name takes the marker, which keeps the text valid JSON and never
+// collides with a rewritten name or a real key: rewritten, a name could become another name the
+// object holds, and a parser keeps only one of them. Two distinct names one Rule claims share its
+// marker, as they do under a Marker Rule.
 func (c contentRule) rewritten(s string, m valueMatch, rule int) valueMatch {
 	m.marker, m.rule = c.strategy.marker(), rule
 	if m.name {
@@ -1389,13 +1391,20 @@ func (v headerValue) repl() string {
 // of s, takes [headerValue.repl], the marker.
 func (v headerValue) rewritten(r *Redactor, s string) string {
 	switch {
-	case !v.strategy.rewritesText() || v.open != nil || v.str && (v.end == len(s) || s[v.end] != '"'):
+	case !v.rewrites(s):
 		return v.repl()
 	case v.str:
 		return r.rewriteContent(v.strategy, s[v.value:v.end])
 	default:
 		return r.keyJSON(v.strategy, s[v.value:v.end])
 	}
+}
+
+// rewrites reports whether [headerValue.rewritten] rewrites v in s, the text it was found in, rather
+// than writing [headerValue.repl]: its key's Strategy rewrites text and v is whole, neither cut by
+// the end of s nor a string with no closing quote.
+func (v headerValue) rewrites(s string) bool {
+	return v.strategy.rewritesText() && v.open == nil && (!v.str || v.end < len(s) && s[v.end] == '"')
 }
 
 // jsonValues returns the JSON text s with every value [Redactor.headerValues] finds replaced by
@@ -1407,7 +1416,8 @@ func (r *Redactor) jsonValues(s string, md mode) string {
 
 // jsonValuesChecked returns s with its values replaced as [Redactor.jsonValues] does, and a value it
 // would rewrite replaced by [headerValue.repl], the marker, when hit, set by [Redactor.contentHit],
-// reports a content Rule's extent over the value.
+// reports a content Rule's extent over the value. hit is asked only about a value
+// [headerValue.rewrites] says is rewritten, as the marker of any other value does not depend on it.
 func (r *Redactor) jsonValuesChecked(s string, md mode, hit func(start, end int) bool) string {
 	values := r.headerValues(s)
 	if len(values) == 0 {
@@ -1417,7 +1427,7 @@ func (r *Redactor) jsonValuesChecked(s string, md mode, hit func(start, end int)
 	last := 0
 	for _, v := range values {
 		b.WriteString(s[last:v.value])
-		if md == modeRewrite && (hit == nil || !hit(v.value, v.end)) {
+		if md == modeRewrite && v.rewrites(s) && (hit == nil || !hit(v.value, v.end)) {
 			b.WriteString(v.rewritten(r, s))
 		} else {
 			b.WriteString(v.repl())
@@ -1506,6 +1516,33 @@ func (r *Redactor) Text(s string) string { return r.line(s) }
 // JSON returns s, JSON text, with every secret replaced, read as JSON whatever its shape: the
 // value of a key r redacts that is not a string becomes the key's marker as a JSON string.
 func (r *Redactor) JSON(s string) string { return r.lineAs(s, shapeJSON) }
+
+// Name returns s, an attribute or group name written as a JSON property name or as the key of a
+// text line, with every secret replaced as it is inside a JSON property name: a prefix or pattern
+// match takes its Rule's marker under every Strategy, as [contentRule.rewritten] gives it, and
+// "Name:" text inside s has its value replaced. A name holding no secret is returned as it is. A
+// redacted name that does not read back as a JSON property name fails closed to the marker
+// "[REDACTED]".
+func (r *Redactor) Name(s string) string {
+	if !r.rules {
+		return s
+	}
+	in := "{" + quoteJSON(s) + ":0}"
+	out := r.JSON(in)
+	if out == in {
+		return s
+	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	if _, err := dec.Token(); err != nil {
+		return marker("")
+	}
+	tok, err := dec.Token()
+	name, ok := tok.(string)
+	if err != nil || !ok {
+		return marker("")
+	}
+	return name
+}
 
 // HasRules reports whether r holds any key, prefix or value pattern. A Redactor with no rule
 // returns every text as it is.

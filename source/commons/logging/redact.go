@@ -27,6 +27,9 @@ func newRedactor(red redaction.Redaction) *redactor { return &redactor{redaction
 // attr returns a with its value resolved and every secret in it replaced, at any group depth,
 // for a handler of format. The whole value of an attribute whose key is a key of the redactor
 // is replaced as that key's Strategy says, by [redactor.keyValue]. A value of kind [slog.KindAny] is redacted by [redactor.anyValue].
+// The key itself is redacted by [redaction.Redactor.Name], after the key's Strategy is looked up
+// by the key as written, so a secret in an attribute name takes its Rule's marker, as it does in a
+// property name inside a JSON value.
 // A redactor with no rule returns a with its value resolved and otherwise as it is, so a value of
 // kind [slog.KindAny], an error included, keeps its type.
 func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
@@ -34,8 +37,10 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 	if !r.HasRules() {
 		return a
 	}
-	if mk, ok := r.KeyMarker(a.Key); ok {
-		a.Value = r.keyValue(a.Key, a.Value, mk, format)
+	key := a.Key
+	a.Key = r.Name(key)
+	if mk, ok := r.KeyMarker(key); ok {
+		a.Value = r.keyValue(key, a.Value, mk, format)
 		return a
 	}
 	switch a.Value.Kind() {
@@ -543,7 +548,7 @@ func (h *redactingHandler) Handle(ctx context.Context, rec slog.Record) error {
 		format = defaultFormat()
 		for _, d := range h.ds {
 			if d.group != "" {
-				next = next.WithGroup(d.group)
+				next = next.WithGroup(h.r.Name(d.group))
 			} else {
 				next = next.WithAttrs(h.r.attrs(d.attrs, format))
 			}
@@ -568,7 +573,8 @@ func (h *redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return &redactingHandler{next: h.next.WithAttrs(h.r.attrs(attrs, h.format)), r: h.r, format: h.format}
 }
 
-// WithGroup returns a handler whose next opens the group name.
+// WithGroup returns a handler whose next opens the group name, redacted by
+// [redaction.Redactor.Name].
 func (h *redactingHandler) WithGroup(name string) slog.Handler {
 	if h.follow {
 		if name == "" {
@@ -576,7 +582,7 @@ func (h *redactingHandler) WithGroup(name string) slog.Handler {
 		}
 		return h.derive(derivation{group: name})
 	}
-	return &redactingHandler{next: h.next.WithGroup(name), r: h.r, format: h.format}
+	return &redactingHandler{next: h.next.WithGroup(h.r.Name(name)), r: h.r, format: h.format}
 }
 
 // derive returns a following handler with d recorded after h's derivations.

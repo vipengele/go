@@ -85,7 +85,10 @@ or `Pattern` rule writes the typed marker `[REDACTED:<tag>]`, a `Keys` or `Prefi
 when 2 or fewer, else split front and end) and masks the rest. Both are stable on a second pass and fail
 closed to the typed marker where only part of the text is at hand or the result cannot be trusted: a cut
 value, a header value running past its secret, overlapping rules, a content-rule hit on a kept rune, a match
-inside a JSON property name (so two names never become one), a JSON object, boolean or null. `Redactor.KeyText` and `KeyJSON` rewrite the value of a key under its Strategy;
+inside a JSON property name (the line stays valid JSON and a name never collides with a rewritten name or a
+real key, though two distinct names one Rule claims share its marker, as under `Marker`), a JSON object,
+boolean or null. `Redactor.Name` redacts an attribute or group name the same way, and `logging`'s handler
+applies it to every attribute key, at any group depth, and to every `WithGroup` name. `Redactor.KeyText` and `KeyJSON` rewrite the value of a key under its Strategy;
 `logging`'s handler uses them (`keyValue` in `logging/redact.go`) and writes the marker for a group,
 boolean, time, duration or structured value it cannot rewrite.
 Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every
