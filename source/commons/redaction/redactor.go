@@ -306,59 +306,78 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) []valu
 		spans = append(spans, valueMatch{start: m[0], end: m[1], repl: s[m[0]:m[1]]})
 	}
 	for _, c := range r.content {
+		var found []valueMatch
 		if c.prefix == nil {
 			for _, m := range matchValues([]valueRule{c.value}, s, shape, at) {
-				spans = claim(spans, m.start, m.end, m.repl)
+				found = append(found, valueMatch{start: m.start, end: m.end, repl: m.repl})
 			}
-			continue
-		}
-		for _, m := range c.prefix.FindAllStringSubmatchIndex(s, -1) {
-			start, end := m[3], m[1]
-			for {
-				loc := markerAtStart.FindStringIndex(s[end:])
-				if loc == nil {
-					break
+		} else {
+			// The spans are the earlier Rules' and the markers', unchanged while this Rule's matches are
+			// read, and a match starts after the one before it: cursor only moves forward.
+			cursor := 0
+			for _, m := range c.prefix.FindAllStringSubmatchIndex(s, -1) {
+				start, end := m[3], m[1]
+				for {
+					loc := markerAtStart.FindStringIndex(s[end:])
+					if loc == nil {
+						break
+					}
+					end += loc[1]
+					for end < len(s) && isTokenChar(s[end]) {
+						end++
+					}
 				}
-				end += loc[1]
-				for end < len(s) && isTokenChar(s[end]) {
-					end++
+				for cursor < len(spans) && spans[cursor].end <= start {
+					cursor++
 				}
+				if cursor < len(spans) && spans[cursor].start <= m[1] &&
+					r.isPrefix(s[m[0]:max(start, spans[cursor].start)]) {
+					start = max(start, spans[cursor].start)
+				}
+				found = append(found, valueMatch{start: start, end: end, repl: c.repl})
 			}
-			if i := slices.IndexFunc(spans, func(sp valueMatch) bool { return sp.end > start }); i >= 0 &&
-				spans[i].start <= m[1] && r.isPrefix(s[m[0]:max(start, spans[i].start)]) {
-				start = max(start, spans[i].start)
-			}
-			spans = claim(spans, start, end, c.repl)
 		}
+		spans = claim(spans, found)
 	}
 	return slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
 }
 
-// claim returns spans, in order and not overlapping, with every part of s[start:end] that none of
-// them holds added as a span replaced by repl.
-func claim(spans []valueMatch, start, end int, repl string) []valueMatch {
+// claim returns spans, in order and not overlapping, with every part of the matches that none of
+// the spans holds added as a span replaced by its match's repl. The matches are in order of start
+// and may overlap one another, in which case the earlier match keeps the shared bytes. It makes one
+// pass over both lists.
+func claim(spans, matches []valueMatch) []valueMatch {
 	var gaps []valueMatch
-	for _, sp := range spans {
-		if sp.start >= end {
-			break
+	j, claimed := 0, 0
+	for _, m := range matches {
+		start := max(m.start, claimed)
+		claimed = max(claimed, m.end)
+		for j < len(spans) && spans[j].end <= start {
+			j++
 		}
-		if sp.end <= start {
-			continue
+		for k := j; start < m.end; k++ {
+			if k >= len(spans) || spans[k].start >= m.end {
+				gaps = append(gaps, valueMatch{start: start, end: m.end, repl: m.repl})
+				break
+			}
+			if spans[k].start > start {
+				gaps = append(gaps, valueMatch{start: start, end: spans[k].start, repl: m.repl})
+			}
+			start = max(start, spans[k].end)
 		}
-		if sp.start > start {
-			gaps = append(gaps, valueMatch{start: start, end: sp.start, repl: repl})
-		}
-		start = sp.end
-	}
-	if start < end {
-		gaps = append(gaps, valueMatch{start: start, end: end, repl: repl})
 	}
 	if len(gaps) == 0 {
 		return spans
 	}
-	spans = append(spans, gaps...)
-	slices.SortFunc(spans, func(a, b valueMatch) int { return a.start - b.start })
-	return spans
+	out := make([]valueMatch, 0, len(spans)+len(gaps))
+	for len(spans) > 0 && len(gaps) > 0 {
+		if spans[0].start < gaps[0].start {
+			out, spans = append(out, spans[0]), spans[1:]
+		} else {
+			out, gaps = append(out, gaps[0]), gaps[1:]
+		}
+	}
+	return append(append(out, spans...), gaps...)
 }
 
 // valueMatch is a match of a value pattern that is redacted: s[start:end] becomes repl. found

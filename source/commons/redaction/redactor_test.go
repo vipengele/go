@@ -3,6 +3,8 @@ package redaction
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -304,5 +306,27 @@ func TestRedactorDecodeBytes(t *testing.T) {
 				t.Errorf("decodeBytes(%q) = %q, not valid JSON", tt.in, got)
 			}
 		})
+	}
+}
+
+// BenchmarkContentSpans redacts a 64 KiB line of back-to-back matches of one Rule; the time grows
+// linearly with the line.
+func BenchmarkContentSpans(b *testing.B) {
+	for name, tc := range map[string]struct {
+		red  Redaction
+		unit string
+	}{
+		"pattern": {NewRedaction().Pattern("n", regexp.MustCompile(`\d{4}`), nil), "1234 "},
+		"prefix":  {NewRedaction().Prefixes("tok_"), "tok_abcd "},
+	} {
+		for _, size := range []int{64 << 10, 128 << 10} {
+			line := strings.Repeat(tc.unit, size/len(tc.unit))
+			r := New(tc.red)
+			b.Run(fmt.Sprintf("%s/%dKiB", name, size>>10), func(b *testing.B) {
+				for range b.N {
+					r.Text(line)
+				}
+			})
+		}
 	}
 }
