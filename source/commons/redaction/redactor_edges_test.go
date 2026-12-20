@@ -111,6 +111,40 @@ func TestRedactingWriterOverflowValueMatchStartingAtTheCut(t *testing.T) {
 	}
 }
 
+// TestRedactionRewritingRuleChainLongerThanTheSweepsIsMarkedWhole pins that a run of matches,
+// each needing the marker of the one before, longer than the sweeps follow is marked whole for a
+// Strategy that rewrites text: the marked line is stable, by Text, JSON and a Writer's whole line.
+func TestRedactionRewritingRuleChainLongerThanTheSweepsIsMarkedWhole(t *testing.T) {
+	chain := Pattern(regexp.MustCompile(`\b[xyz]`), nil)
+	const mk = "[REDACTED:n]"
+	for name, st := range map[string]Strategy{"mask": Mask("n"), "partial": Partial("n")} {
+		t.Run(name, func(t *testing.T) {
+			r := New(NewRedaction().Add(NewRule(chain, st)))
+			for _, tt := range []struct{ in, want string }{
+				{"xyz", mk + mk + mk},
+				{"a xyz b", "a " + mk + mk + mk + " b"},
+				{`{"m":"xyz"}`, `{"m":"` + mk + mk + mk + `"}`},
+			} {
+				once := r.Text(tt.in)
+				if once != tt.want {
+					t.Errorf("Text(%q) = %q, want %q", tt.in, once, tt.want)
+				}
+				if again := r.Text(once); again != once {
+					t.Errorf("Text(%q) = %q, want it unchanged", once, again)
+				}
+				if strings.ContainsAny(strings.ReplaceAll(once, mk, ""), "xyz") {
+					t.Errorf("Text(%q) = %q, leaves a match unredacted", tt.in, once)
+				}
+				var out bytes.Buffer
+				writeAll(t, NewWriter(&out, r), tt.in+"\n")
+				if got := out.String(); got != tt.want+"\n" {
+					t.Errorf("Writer wrote %q, want %q", got, tt.want+"\n")
+				}
+			}
+		})
+	}
+}
+
 func TestRedactionCardRunEdges(t *testing.T) {
 	r := New(NewRedaction().Payment().Identity())
 	tests := []struct{ name, in, want string }{

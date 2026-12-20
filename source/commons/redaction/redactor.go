@@ -471,11 +471,22 @@ func (r *Redactor) lineAs(s string, shape lineShape) string {
 // lineFrom returns s redacted as [Redactor.lineAs] does, with s the rest of a line whose earlier
 // bytes leave a JSON line in the string state at: a value pattern match in s is inside a string as
 // the whole line has it, not as s alone would. s is redacted in modeRewrite when that output is
-// redacted again to itself, and in modeMark otherwise, as [Redactor] describes.
+// redacted again to itself, and in modeMark otherwise, as [Redactor] describes. The modeMark
+// output is redacted again in modeMark until a pass changes nothing, so a run of matches longer
+// than the sweeps of [Redactor.contentSpans] follow is marked whole. A pass that changes the line
+// puts a marker over bytes no marker held, so len(s) passes reach that fixed point.
 func (r *Redactor) lineFrom(s string, shape lineShape, at jsonString) string {
 	out := r.redact(s, shape, at, modeRewrite)
-	if r.rewrites && out != s && r.redact(out, shape, at, modeRewrite) != out {
-		return r.redact(s, shape, at, modeMark)
+	if !r.rewrites || out == s || r.redact(out, shape, at, modeRewrite) == out {
+		return out
+	}
+	out = r.redact(s, shape, at, modeMark)
+	for range len(s) {
+		next := r.redact(out, shape, at, modeMark)
+		if next == out {
+			break
+		}
+		out = next
 	}
 	return out
 }
@@ -599,7 +610,9 @@ func (r *Redactor) replaceKeysChecked(s string, shape lineShape, md mode, hit fu
 // own when [readsMarkers] reports it reads the bytes beside a match, so a match that needs one of
 // those markers beside it is found. Redacting the output again changes nothing unless a run of
 // matches, each needing the marker of the one before, is longer than the sweeps can follow, as
-// "xyz" under \b[xyz] alone is.
+// "xyz" under \b[xyz] alone is: the rest of the run is left as it is. [Redactor.lineFrom] marks
+// such a run whole when a Rule rewrites text, by redacting the line again in modeMark until it
+// is stable; with every Rule writing its marker, the next call marks the rest.
 //
 // A marker in s is one r writes, as [Redactor.markers] finds it; any other marker-shaped text is
 // ordinary text the Rules match.
