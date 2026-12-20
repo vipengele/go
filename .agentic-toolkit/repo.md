@@ -108,12 +108,14 @@ From the repository root, `toleo status -v` shows what each project would releas
   podman. It fails unless the log shows `--- PASS: TestSupervisor`, since a skipped test exits 0, and
   an `always()` step removes the containers labelled `servicetest`. It gates merges through the test
   stage.
-- `ci-test.yml`'s `test-postgres` job runs when `changed-projects` selects `postgres`: it starts
+- `ci-test.yml`'s `test-postgres` job runs when `changed-projects` selects `postgres` or `postgres/telemetry`: it starts
   Postgres and PgBouncer (transaction mode, `max_prepared_statements = 0`,
   `source/postgres/testdata/pgbouncer/pgbouncer.ini`) with docker on `ubuntu-latest`, both pinned by
   digest, and runs `go test -race -shuffle=on -v ./...` in `source/postgres` with
   `POSTGRES_TEST_DIRECT_URL` and `POSTGRES_TEST_POOLED_URL` set. It fails when the log shows any
-  `--- SKIP` or no `--- PASS` for one of the five database-gated tests, and an `always()` step removes the containers and network labelled
+  `--- SKIP` or no `--- PASS` for one of the five database-gated tests. It then runs the same command in
+  `source/postgres/telemetry` against the same containers, with the same check for its three `TestDB*`
+  tests, and an `always()` step removes the containers and network labelled
   `pgtest`. `source/postgres/testdata/compose.yaml` is the local recipe for the same containers, at
   the same digests. It gates merges through the test stage.
 - `ci-orchestration.yml` is rendered by `gt` from `.gt-repo.yaml`, which accepts only the
