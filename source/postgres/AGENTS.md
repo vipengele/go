@@ -25,6 +25,9 @@ go mod tidy
   serves work that needs a real session, such as a session advisory lock, so it never runs through a
   pooler. A `Direct`
   URL alone serves both roles; a `Pooled` URL alone serves only the pooled role.
+- `Connect` takes variadic `Option`s applied to the pool config after the role's settings;
+  `WithQueryTracer(pgx.QueryTracer)` sets `ConnConfig.Tracer`. Pool settings stay owned by `Config`,
+  and the `migrate` runner opens its own connection and is not traced.
 - Errors name the role and never the URL, which can hold a password.
 - The pool floor `MinConns` is 0 by default and 0 is valid, so an idle pool holds no connection and a
   scale-to-zero database can sleep. The library starts no background work that touches the database.
