@@ -1,22 +1,20 @@
-package logging
+package redaction
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"math/rand/v2"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
 
 // assertLine checks that r redacts in to want, read by its shape, that redacting want again
 // changes nothing, and that a JSON line stays JSON.
-func assertLine(t *testing.T, r *redactor, in, want string) {
+func assertLine(t *testing.T, r *Redactor, in, want string) {
 	t.Helper()
 	got := r.line(in)
 	if got != want {
@@ -35,17 +33,17 @@ func TestRedactionMethodsDoNotChangeTheReceiver(t *testing.T) {
 	withHTTP := base.HTTP().Keys("x-api-key")
 	withIdentity := base.Identity().Prefixes("sk-")
 
-	plain := newRedactor(base)
+	plain := New(base)
 	for _, in := range []string{"Authorization: x", "x-api-key: k", "ssn: 1", "use sk-abc"} {
 		if got := plain.line(in); got != in {
 			t.Errorf("base: line(%q) = %q, want it unchanged", in, got)
 		}
 	}
 	assertLine(t, plain, "tenant: acme", "tenant: [REDACTED]")
-	assertLine(t, newRedactor(withHTTP), "use sk-abc", "use sk-abc")
-	assertLine(t, newRedactor(withHTTP), "x-api-key: k", "x-api-key: [REDACTED]")
-	assertLine(t, newRedactor(withIdentity), "x-api-key: k", "x-api-key: k")
-	assertLine(t, newRedactor(withIdentity), "use sk-abc", "use sk-[REDACTED]")
+	assertLine(t, New(withHTTP), "use sk-abc", "use sk-abc")
+	assertLine(t, New(withHTTP), "x-api-key: k", "x-api-key: [REDACTED]")
+	assertLine(t, New(withIdentity), "x-api-key: k", "x-api-key: k")
+	assertLine(t, New(withIdentity), "use sk-abc", "use sk-[REDACTED]")
 }
 
 func TestRedactionMethodsShareNoBackingArray(t *testing.T) {
@@ -53,10 +51,10 @@ func TestRedactionMethodsShareNoBackingArray(t *testing.T) {
 	// Two extensions of one base write past its length; neither sees the other's key.
 	one := base.Keys("one")
 	two := base.Keys("two")
-	if got := newRedactor(one).line("two: x"); got != "two: x" {
+	if got := New(one).line("two: x"); got != "two: x" {
 		t.Errorf("one redacts the key of two: %q", got)
 	}
-	if got := newRedactor(two).line("one: x"); got != "one: x" {
+	if got := New(two).line("one: x"); got != "one: x" {
 		t.Errorf("two redacts the key of one: %q", got)
 	}
 }
@@ -66,7 +64,7 @@ func TestRedactionIsOrderIndependentAndIdempotent(t *testing.T) {
 	a := NewRedaction().HTTP().Payment().Keys("tenant").Prefixes("ghp_").Pattern("employee", ssn, nil)
 	b := NewRedaction().Pattern("employee", ssn, nil).Prefixes("ghp_").Keys("tenant").Payment().HTTP().
 		HTTP().Payment().Keys("tenant").Prefixes("ghp_")
-	ra, rb := newRedactor(a), newRedactor(b)
+	ra, rb := New(a), New(b)
 	for _, in := range []string{
 		"Authorization: x",
 		"tenant: acme",
@@ -93,8 +91,8 @@ func TestRedactionWithMergesEveryRule(t *testing.T) {
 		"ssn 123-45-6789 stays":  "ssn 123-45-6789 stays",
 		`{"cvv":123,"tenant":1}`: `{"cvv":"[REDACTED:cvv]","tenant":"[REDACTED]"}`,
 	}
-	ab, ba := newRedactor(a.With(b)), newRedactor(b.With(a))
-	twice := newRedactor(a.With(b).With(b).With(a).With(a.With(b)))
+	ab, ba := New(a.With(b)), New(b.With(a))
+	twice := New(a.With(b).With(b).With(a).With(a.With(b)))
 	for in, want := range lines {
 		assertLine(t, ab, in, want)
 		assertLine(t, ba, in, want)
@@ -107,7 +105,7 @@ func TestRedactionWithDoesNotChangeEitherSide(t *testing.T) {
 	b := NewRedaction().Keys("b1", "b2").Identity()
 	_ = a.With(b).Keys("extra")
 	_ = b.With(a).Keys("other")
-	ra, rb := newRedactor(a), newRedactor(b)
+	ra, rb := New(a), New(b)
 	for _, in := range []string{"b1: x", "extra: x", "ssn: 1", "other: x"} {
 		if got := ra.line(in); got != in {
 			t.Errorf("a: line(%q) = %q, want it unchanged", in, got)
@@ -121,10 +119,10 @@ func TestRedactionWithDoesNotChangeEitherSide(t *testing.T) {
 	// Two merges onto one base write past its length; neither sees the other's key.
 	one := a.With(NewRedaction().Keys("one"))
 	two := a.With(NewRedaction().Keys("two"))
-	if got := newRedactor(one).line("two: x"); got != "two: x" {
+	if got := New(one).line("two: x"); got != "two: x" {
 		t.Errorf("one redacts the key of two: %q", got)
 	}
-	if got := newRedactor(two).line("one: x"); got != "one: x" {
+	if got := New(two).line("one: x"); got != "one: x" {
 		t.Errorf("two redacts the key of one: %q", got)
 	}
 }
@@ -162,19 +160,19 @@ func TestRedactionKeysMatchNormalised(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := newRedactor(tt.red)
+			r := New(tt.red)
 			want := marker(tt.tag)
 			for _, key := range tt.keys {
-				if mk, ok := r.keyMarker(key); !ok || mk != want {
-					t.Errorf("keyMarker(%q) = %q, %v, want %q, true", key, mk, ok, want)
+				if mk, ok := r.KeyMarker(key); !ok || mk != want {
+					t.Errorf("KeyMarker(%q) = %q, %v, want %q, true", key, mk, ok, want)
 				}
 				assertLine(t, r, key+": secret value", key+": "+want)
 				assertLine(t, r, `{"`+key+`":"secret","n":1}`, `{"`+key+`":"`+want+`","n":1}`)
 				assertLine(t, r, `{"`+key+`":[1,2],"n":1}`, `{"`+key+`":"`+want+`","n":1}`)
 			}
 			for _, key := range tt.other {
-				if _, ok := r.keyMarker(key); ok {
-					t.Errorf("keyMarker(%q) reports a key, want none", key)
+				if _, ok := r.KeyMarker(key); ok {
+					t.Errorf("KeyMarker(%q) reports a key, want none", key)
 				}
 				assertLine(t, r, key+": v", key+": v")
 			}
@@ -184,19 +182,19 @@ func TestRedactionKeysMatchNormalised(t *testing.T) {
 
 func TestRedactionKeyOfASetAndOfKeysTakesTheSetMarker(t *testing.T) {
 	for _, red := range []Redaction{NewRedaction().Keys("cookie").HTTP(), NewRedaction().HTTP().Keys("cookie")} {
-		assertLine(t, newRedactor(red), "cookie: x", "cookie: [REDACTED:credential]")
+		assertLine(t, New(red), "cookie: x", "cookie: [REDACTED:credential]")
 	}
 }
 
 func TestRedactionLongerKeyIsTriedFirst(t *testing.T) {
-	r := newRedactor(NewRedaction().Identity().Health())
+	r := New(NewRedaction().Identity().Health())
 	assertLine(t, r, "email address: a b", "email address: [REDACTED:email]")
 	assertLine(t, r, "patient name: Ann Lee", "patient name: [REDACTED:patient]")
 	assertLine(t, r, "phone number: 555 0100", "phone number: [REDACTED:phone]")
 }
 
 func TestRedactionIdentityLeavesDiagnosticsInFreeText(t *testing.T) {
-	r := newRedactor(NewRedaction().HTTP().Identity())
+	r := New(NewRedaction().HTTP().Identity())
 	tests := []struct{ name, in, want string }{
 		{"ssh refusal", "git@github.com: Permission denied (publickey).", "git@github.com: Permission denied (publickey)."},
 		{"scp remote", "fetch git@github.com:org/repo.git failed", "fetch git@github.com:org/repo.git failed"},
@@ -243,17 +241,8 @@ func TestRedactionIdentityLeavesDiagnosticsInFreeText(t *testing.T) {
 	}
 }
 
-func TestRedactionIdentityRedactsAWordKeyAfterALineBreakInAStringAttribute(t *testing.T) {
-	_, rec := logJSON(t, NewRedaction().Identity(), func(l *slog.Logger) {
-		l.Info("m", "v", "shipping details\naddress: 1 Main St", "w", "ok\nIP address: 10.0.0.1")
-	})
-	if rec["v"] != "shipping details\naddress: [REDACTED:address]" || rec["w"] != "ok\nIP address: 10.0.0.1" {
-		t.Errorf("v = %q, w = %q", rec["v"], rec["w"])
-	}
-}
-
 func TestRedactionValuePatterns(t *testing.T) {
-	r := newRedactor(NewRedaction().Identity().Payment())
+	r := New(NewRedaction().Identity().Payment())
 	tests := []struct{ name, in, want string }{
 		{"ssn", "id 123-45-6789 ok", "id [REDACTED:ssn] ok"},
 		{"ssn area 000", "id 000-45-6789", "id 000-45-6789"},
@@ -309,7 +298,7 @@ func TestRedactionValuePatterns(t *testing.T) {
 }
 
 func TestRedactionCardOverlappedByAValidWindow(t *testing.T) {
-	r := newRedactor(NewRedaction().Payment())
+	r := New(NewRedaction().Payment())
 	card := "4111 1111 1111 1111"
 	if !validCard("48 4111 1111 1111") {
 		t.Fatal("the window 48 4111 1111 1111 is not a valid card number")
@@ -332,7 +321,7 @@ func TestRedactionCardOverlappedByAValidWindow(t *testing.T) {
 }
 
 func TestRedactionCardAtTheStartOfAGroupWhoseRestCompletesACard(t *testing.T) {
-	r := newRedactor(NewRedaction().Payment())
+	r := New(NewRedaction().Payment())
 	card := "4111111111111111"
 	// tail is three groups that, after the digit 4 left over beside the card, form a valid card
 	// number of 13 digits, while no window of the run's own groups holds them.
@@ -411,7 +400,7 @@ func randomCardLine(rng *rand.Rand) string {
 
 func TestRedactionRandomCardRunsAreIdempotentAndLeaveNoCard(t *testing.T) {
 	red := NewRedaction().Payment()
-	r := newRedactor(red)
+	r := New(red)
 	rng := rand.New(rand.NewPCG(397, 1))
 	for range 2000 {
 		in := randomCardLine(rng)
@@ -438,15 +427,9 @@ func TestRedactionRandomCardRunsAreIdempotentAndLeaveNoCard(t *testing.T) {
 			t.Errorf("line(%q) = %q, and again %q", in, once, again)
 		}
 
-		_, rec := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", in) })
-		v, _ := rec["v"].(string)
-		if _, rec := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", v) }); rec["v"] != v {
-			t.Errorf("handler: %q redacts to %q, and again to %q", in, v, rec["v"])
-		}
-
 		var first, second bytes.Buffer
-		writeAll(t, newRedactingWriter(&first, r), in+"\n")
-		writeAll(t, newRedactingWriter(&second, r), first.String())
+		writeAll(t, NewWriter(&first, r), in+"\n")
+		writeAll(t, NewWriter(&second, r), first.String())
 		if second.String() != first.String() {
 			t.Errorf("writer: %q redacts to %q, and again to %q", in, first.String(), second.String())
 		}
@@ -484,23 +467,15 @@ func TestRedactionLongDigitRunTakesLinearTime(t *testing.T) {
 	red := NewRedaction().Payment()
 	run := longDigitRun(32000)
 
-	out, _ := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", run) })
-	if !strings.Contains(out, run) {
-		t.Error("the handler changed a run that holds no card number")
-	}
 	var buf bytes.Buffer
-	writeAll(t, newRedactingWriter(&buf, newRedactor(red)), run+"\n")
+	writeAll(t, NewWriter(&buf, New(red)), run+"\n")
 	if buf.String() != run+"\n" {
 		t.Error("the writer changed a run that holds no card number")
 	}
 
-	requireLinear(t, "the handler over a long digit run", 8000, func(n int) {
-		v := longDigitRun(n)
-		logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", v) })
-	})
 	requireLinear(t, "the writer over a long digit run", 8000, func(n int) {
 		var b bytes.Buffer
-		writeAll(t, newRedactingWriter(&b, newRedactor(red)), longDigitRun(n)+"\n")
+		writeAll(t, NewWriter(&b, New(red)), longDigitRun(n)+"\n")
 	})
 }
 
@@ -516,7 +491,7 @@ func TestRedactionRepeatedAddressBeforeColonTakesLinearTime(t *testing.T) {
 }
 
 func BenchmarkRedactionLongDigitRun(b *testing.B) {
-	r, run := newRedactor(NewRedaction().Payment()), longDigitRun(32000)
+	r, run := New(NewRedaction().Payment()), longDigitRun(32000)
 	for b.Loop() {
 		r.line(run)
 	}
@@ -524,7 +499,7 @@ func BenchmarkRedactionLongDigitRun(b *testing.B) {
 
 func TestRedactionMarkerIsNotRedactedAgain(t *testing.T) {
 	anything := regexp.MustCompile(`[A-Za-z:]+`)
-	r := newRedactor(NewRedaction().HTTP().Identity().Payment().Pattern("word", anything, nil))
+	r := New(NewRedaction().HTTP().Identity().Payment().Pattern("word", anything, nil))
 	for _, in := range []string{"[REDACTED:ssn]", "[REDACTED]", "[REDACTED:card][REDACTED:credential]"} {
 		if got := r.line(in); got != in {
 			t.Errorf("line(%q) = %q, want it unchanged", in, got)
@@ -536,14 +511,14 @@ func TestRedactionCustomPattern(t *testing.T) {
 	employee := regexp.MustCompile(`\bEMP-\d{4}\b`)
 	even := func(m string) bool { return (m[len(m)-1]-'0')%2 == 0 }
 
-	always := newRedactor(NewRedaction().Pattern("employee", employee, nil))
+	always := New(NewRedaction().Pattern("employee", employee, nil))
 	assertLine(t, always, "by EMP-1234 and EMP-1235", "by [REDACTED:employee] and [REDACTED:employee]")
 	assertLine(t, always, `{"by":"EMP-1235"}`, `{"by":"[REDACTED:employee]"}`)
 
-	validated := newRedactor(NewRedaction().Pattern("employee", employee, even))
+	validated := New(NewRedaction().Pattern("employee", employee, even))
 	assertLine(t, validated, "by EMP-1234 and EMP-1235", "by [REDACTED:employee] and EMP-1235")
 
-	quoted := newRedactor(NewRedaction().Pattern("q", regexp.MustCompile(`x".*?"`), nil))
+	quoted := New(NewRedaction().Pattern("q", regexp.MustCompile(`x".*?"`), nil))
 	assertLine(t, quoted, `{"a":"x","b":"y"}`, `{"a":"x","b":"y"}`)
 	assertLine(t, quoted, `text x"y" end`, `text [REDACTED:q] end`)
 }
@@ -567,62 +542,6 @@ func TestRedactionPatternRefusesAnInvalidName(t *testing.T) {
 	NewRedaction().Pattern("ok", nil, nil)
 }
 
-func TestRedactionAttributes(t *testing.T) {
-	red := NewRedaction().Identity().Payment().Health()
-	out, rec := logJSON(t, red, func(l *slog.Logger) {
-		l.Info("mail alice@example.com",
-			"dateOfBirth", "1990-01-01",
-			slog.Group("patient", "Patient_Name", "Ann Lee", "note", "card 4111 1111 1111 1111"),
-			"balance", 12.5,
-			"msg2", "iban GB82WEST12345698765432",
-			"order", "1234567812345678",
-		)
-	})
-	if rec["msg"] != "mail [REDACTED:email]" {
-		t.Errorf("msg = %v", rec["msg"])
-	}
-	if rec["dateOfBirth"] != "[REDACTED:dob]" || rec["balance"] != "[REDACTED:balance]" {
-		t.Errorf("record = %v", rec)
-	}
-	if rec["patient"] != "[REDACTED:patient]" {
-		t.Errorf("patient = %v, want the group redacted under its key", rec["patient"])
-	}
-	if rec["msg2"] != "iban [REDACTED:iban]" || rec["order"] != "1234567812345678" {
-		t.Errorf("record = %v", rec)
-	}
-	for _, secret := range []string{"alice", "1990", "Ann", "4111", "GB82"} {
-		if strings.Contains(out, secret) {
-			t.Errorf("output %q leaks %q", out, secret)
-		}
-	}
-}
-
-func TestRedactionAttributeGroupKeys(t *testing.T) {
-	_, rec := logJSON(t, NewRedaction().Payment(), func(l *slog.Logger) {
-		l.Info("m", slog.Group("pay", "CVV", 123, "note", "4111111111111111"), "v", struct{ IBAN string }{"x"})
-	})
-	pay, _ := rec["pay"].(map[string]any)
-	if pay["CVV"] != "[REDACTED:cvv]" || pay["note"] != "[REDACTED:card]" {
-		t.Errorf("pay = %v", pay)
-	}
-	v, _ := rec["v"].(map[string]any)
-	if v["IBAN"] != "[REDACTED:iban]" {
-		t.Errorf("v = %v", v)
-	}
-}
-
-func TestRedactionTextHandler(t *testing.T) {
-	var buf bytes.Buffer
-	h := newRedactingHandler(slog.NewTextHandler(&buf, nil), newRedactor(NewRedaction().Identity()), FormatText)
-	slog.New(h).Info("ssn 123-45-6789", "email_address", "a@b.co", "v", struct{ Mail string }{"bob@example.org"})
-	out := buf.String()
-	for _, want := range []string{`msg="ssn [REDACTED:ssn]"`, `email_address=[REDACTED:email]`, `v={Mail:[REDACTED:email]}`} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output %q lacks %q", out, want)
-		}
-	}
-}
-
 func TestRedactingWriterValuePatterns(t *testing.T) {
 	red := NewRedaction().Identity().Payment()
 	in := "card 4111 1111 1111 1111 for alice@example.com\n" +
@@ -631,7 +550,7 @@ func TestRedactingWriterValuePatterns(t *testing.T) {
 		`{"msg":"ssn [REDACTED:ssn]","pan":"[REDACTED:card]","n":"[REDACTED:card]"}` + "\n"
 	for i := range len(in) + 1 {
 		var out bytes.Buffer
-		w := newRedactingWriter(&out, newRedactor(red))
+		w := NewWriter(&out, New(red))
 		writeAll(t, w, in[:i], in[i:])
 		if out.String() != want {
 			t.Fatalf("split at %d: got %q, want %q", i, out.String(), want)
@@ -645,7 +564,7 @@ func TestRedactingWriterOverflowCardStraddlingCut(t *testing.T) {
 	// The card starts just before where the overflow cut falls.
 	line := filler(maxBuffered+1-overflowWindow-5) + " " + card + " " + filler(overflowWindow) + "\n"
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, newRedactor(red))
+	w := NewWriter(&out, New(red))
 	writeAll(t, w, line)
 	if strings.Contains(out.String(), "1111") {
 		t.Errorf("output leaks the card around the cut")
@@ -656,7 +575,7 @@ func TestRedactingWriterOverflowCardStraddlingCut(t *testing.T) {
 }
 
 func TestRedactingWriterCardBesideDigitsSplitAtEveryOffset(t *testing.T) {
-	r := newRedactor(NewRedaction().Payment())
+	r := New(NewRedaction().Payment())
 	for _, line := range []string{
 		"charge card 4111 1111 1111 1111 123",
 		"charge 4111111111111111 123",
@@ -675,7 +594,7 @@ func TestRedactingWriterCardBesideDigitsSplitAtEveryOffset(t *testing.T) {
 			for i := range len(in) + 1 {
 				for j := i; j <= len(in); j++ {
 					var out bytes.Buffer
-					w := newRedactingWriter(&out, r)
+					w := NewWriter(&out, r)
 					writeAll(t, w, in[:i], in[i:j], in[j:])
 					if got := out.String(); got != want {
 						t.Fatalf("split at %d,%d: got %q, want %q", i, j, got, want)
@@ -687,7 +606,7 @@ func TestRedactingWriterCardBesideDigitsSplitAtEveryOffset(t *testing.T) {
 }
 
 func TestRedactingWriterOverflowCardBesideDigitsAtTheCut(t *testing.T) {
-	r := newRedactor(NewRedaction().Payment())
+	r := New(NewRedaction().Payment())
 	// Each cut is a count of the run's bytes before the overflow cut: the run's ends, the bytes
 	// around each separator and the end of the card inside an unbroken run.
 	tests := []struct {
@@ -706,7 +625,7 @@ func TestRedactingWriterOverflowCardBesideDigitsAtTheCut(t *testing.T) {
 				// the last overflowWindow bytes held, starts k bytes into it.
 				head := filler(maxBuffered) + " " + tt.run + " " + filler(overflowWindow+k-1-len(tt.run))
 				var out bytes.Buffer
-				w := newRedactingWriter(&out, r)
+				w := NewWriter(&out, r)
 				writeAll(t, w, head)
 				if out.Len() == 0 {
 					t.Fatalf("cut %d into the run: no overflow", k)
@@ -726,7 +645,7 @@ func TestRedactingWriterOverflowCardBesideDigitsAtTheCut(t *testing.T) {
 
 func TestRedactingWriterFlushInsideCard(t *testing.T) {
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, newRedactor(NewRedaction().Payment()))
+	w := NewWriter(&out, New(NewRedaction().Payment()))
 	writeAll(t, w, "card 4111111111111111")
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
@@ -735,50 +654,6 @@ func TestRedactingWriterFlushInsideCard(t *testing.T) {
 	if got, want := out.String(), "card [REDACTED:card] tail\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-}
-
-func TestRedactionConcurrentUse(t *testing.T) {
-	base := NewRedaction().HTTP().Identity()
-	var wg sync.WaitGroup
-	for i := range 16 {
-		wg.Go(func() {
-			red := base.Keys(fmt.Sprintf("k%d", i)).Payment()
-			var out syncBuf
-			l, err := New(Options{Writer: &out, Format: FormatJSON, Redaction: red})
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			for range 20 {
-				l.InfoContext(t.Context(), "ssn 123-45-6789", fmt.Sprintf("k%d", i), "v", "Authorization", "x")
-			}
-			if strings.Contains(out.String(), "123-45-6789") || strings.Contains(out.String(), `"v"`) {
-				t.Errorf("output leaks: %s", out.String())
-			}
-		})
-	}
-	wg.Wait()
-	if got := newRedactor(base).line("k3: v"); got != "k3: v" {
-		t.Errorf("base gained a key: %q", got)
-	}
-}
-
-// syncBuf is a bytes.Buffer safe for concurrent use.
-type syncBuf struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuf) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuf) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }
 
 func TestValidators(t *testing.T) {

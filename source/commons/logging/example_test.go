@@ -10,6 +10,7 @@ import (
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/logging/logtest"
+	"go.vipengele.org/commons/redaction"
 )
 
 func ExampleNew() {
@@ -17,7 +18,7 @@ func ExampleNew() {
 	logger, err := logging.New(logging.Options{
 		Format:    logging.FormatJSON,
 		Writer:    &out,
-		Redaction: logging.NewRedaction().HTTP().Prefixes("ghp_"),
+		Redaction: redaction.NewRedaction().HTTP().Prefixes("ghp_"),
 	})
 	if err != nil {
 		fmt.Println(err)
@@ -46,7 +47,7 @@ func ExampleNew() {
 }
 
 func ExampleLogger_AddDownstream() {
-	logger := logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()})
+	logger := logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()})
 
 	// A handler added after the logger is built, such as a log exporter, receives each record
 	// redacted.
@@ -63,7 +64,7 @@ func ExampleLogger_AddDownstream() {
 
 func ExampleWrap() {
 	exporter := logtest.New()
-	logger := logging.Wrap(exporter, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()})
+	logger := logging.Wrap(exporter, logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()})
 	logger.WarnContext(context.Background(), "retrying", slog.Group("http", "Cookie", "session=abc"))
 
 	fmt.Println(exporter.Records()[0].Attrs["http.Cookie"])
@@ -73,7 +74,7 @@ func ExampleWrap() {
 
 func ExampleLogger_InfoContext() {
 	exporter := logtest.New()
-	logger := logging.Wrap(exporter, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()})
+	logger := logging.Wrap(exporter, logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()})
 
 	// A record written under an execution context carries its ID, chain, entry point and
 	// properties, redacted by the same rules as the record's own attributes.

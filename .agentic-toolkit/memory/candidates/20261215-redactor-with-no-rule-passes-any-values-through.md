@@ -5,9 +5,9 @@ saw:
   - source/commons/logging/doc.go
 ---
 
-`redactor.attr` (`source/commons/logging/redact.go`) renders `slog.KindAny` values into a string or
+`redactor.attr` (`source/commons/logging/redact.go`, over `redaction.Redactor`) renders `slog.KindAny` values into a string or
 `json.RawMessage` so it can redact inside them, but only when the redactor has a rule
-(`rules`). `Wrap(h, HandlerOptions{})` and `Default()` therefore hand a typed error to the next
+(`Redactor.HasRules`). `Wrap(h, HandlerOptions{})` and `Default()` therefore hand a typed error to the next
 handler, and `errors.Is`/`errors.As` in a user handler keep working
 (`TestWrapWithNoRuleKeepsTheTypeOfAnError`); with `HTTP()` or any other rule the same error
 arrives as text (`TestWrapWithARuleDeliversAnErrorAsText`). Daemon and selfupdate tests that
