@@ -90,7 +90,7 @@ func EncodeMessage(m Message) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return marshal(wireMessageEnvelope{V: codecVersion, wireMessage: w})
+	return marshal(wireMessageEnvelope{V: codecVersion, wireMessage: w}), nil
 }
 
 // DecodeMessage decodes the output of [EncodeMessage]. It returns an [*UnsupportedVersionError] for an
@@ -114,7 +114,7 @@ func EncodeResponse(r Response) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return marshal(wireResponseEnvelope{V: codecVersion, Message: w, Stop: r.Stop, Usage: r.Usage})
+	return marshal(wireResponseEnvelope{V: codecVersion, Message: w, Stop: r.Stop, Usage: r.Usage}), nil
 }
 
 // DecodeResponse decodes the output of [EncodeResponse], with the errors of [DecodeMessage]. A StopReason
@@ -135,15 +135,14 @@ func DecodeResponse(data []byte) (Response, error) {
 }
 
 // marshal encodes v without escaping <, > and &, which would otherwise change the bytes of a stored
-// document.
-func marshal(v any) ([]byte, error) {
+// document. The wire types hold only strings, numbers, booleans, byte slices and raw JSON that marshal
+// produced, which always encode to a buffer, so the Encode error is discarded.
+func marshal(v any) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil, fmt.Errorf("conversational: encode: %w", err)
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+	_ = enc.Encode(v)
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
 func toWireMessage(m Message) (wireMessage, error) {
@@ -186,11 +185,7 @@ func toWireContent(cs []Content) ([]json.RawMessage, error) {
 		default:
 			return nil, &UnknownContentError{Type: fmt.Sprintf("%T", c)}
 		}
-		b, err := marshal(w)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = b
+		out[i] = marshal(w)
 	}
 	return out, nil
 }
