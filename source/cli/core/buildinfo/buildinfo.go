@@ -27,7 +27,7 @@ type Info struct {
 	Commit string
 	// Date is the time of the build or of the commit, as it was supplied. It is never parsed.
 	Date string
-	// GoVersion is the version of the Go toolchain that built the binary, such as "go1.27.2".
+	// GoVersion is the version of the Go toolchain that built the binary, such as "go1.27.5".
 	GoVersion string
 	// OS is the operating system the binary was built for, as [runtime.GOOS] names it.
 	OS string

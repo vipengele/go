@@ -187,7 +187,7 @@ func TestInfoString(t *testing.T) {
 			"v0.0.0-20260102030405-0123abcdef01 build 0123abcdef01",
 		},
 		{"dirty", Info{Version: "v1.2.3+dirty"}, "v1.2.3+dirty"},
-		{"date and runtime are not printed", Info{Version: "v1.0.0", Date: testTime, GoVersion: "go1.27.2", OS: "linux", Arch: "amd64"}, "v1.0.0"},
+		{"date and runtime are not printed", Info{Version: "v1.0.0", Date: testTime, GoVersion: "go1.27.5", OS: "linux", Arch: "amd64"}, "v1.0.0"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -206,9 +206,9 @@ func TestInfoMarshalJSON(t *testing.T) {
 	}{
 		{
 			"release",
-			Info{Version: "v1.0.0", Commit: testSHA, Date: testTime, GoVersion: "go1.27.2", OS: "linux", Arch: "amd64"},
+			Info{Version: "v1.0.0", Commit: testSHA, Date: testTime, GoVersion: "go1.27.5", OS: "linux", Arch: "amd64"},
 			`{"version":"v1.0.0","commit":"` + testSHA + `","date":"` + testTime +
-				`","go":"go1.27.2","os":"linux","arch":"amd64","dev":false}`,
+				`","go":"go1.27.5","os":"linux","arch":"amd64","dev":false}`,
 		},
 		{
 			"zero value keeps every key",
@@ -256,7 +256,7 @@ func TestInfoMarshalJSONThroughPointer(t *testing.T) {
 // schema (ADR-0007).
 func TestVersionJSONKeys(t *testing.T) {
 	var out bytes.Buffer
-	info := Info{Version: "v1.0.0", Commit: testSHA, Date: testTime, GoVersion: "go1.27.2", OS: "linux", Arch: "amd64"}
+	info := Info{Version: "v1.0.0", Commit: testSHA, Date: testTime, GoVersion: "go1.27.5", OS: "linux", Arch: "amd64"}
 	if err := envelope.Write(&out, 1, info); err != nil {
 		t.Fatalf("envelope.Write() error = %v", err)
 	}

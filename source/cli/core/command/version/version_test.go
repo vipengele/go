@@ -69,7 +69,7 @@ func TestJSON(t *testing.T) {
 		version string
 		dev     bool
 	}{
-		{"release", buildinfo.Info{Version: "v1.0.0", Commit: "0123abcdef0123abcdef", Date: "2026-01-02T03:04:05Z", GoVersion: "go1.27.2", OS: "linux", Arch: "amd64"}, "v1.0.0", false},
+		{"release", buildinfo.Info{Version: "v1.0.0", Commit: "0123abcdef0123abcdef", Date: "2026-01-02T03:04:05Z", GoVersion: "go1.27.5", OS: "linux", Arch: "amd64"}, "v1.0.0", false},
 		{"unknown version", buildinfo.Info{}, "", true},
 	}
 	for _, tt := range tests {
