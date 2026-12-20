@@ -80,7 +80,7 @@ func TestRedactionFirstRuleClaimsAndOverlapsGoToTheEarlierRule(t *testing.T) {
 			Pattern("f", regexp.MustCompile(`\bfoo`), nil).Pattern("x", regexp.MustCompile(`x`), nil),
 			"xfoo4111111111111111 ", "[REDACTED:x][REDACTED:f][REDACTED:card] "},
 		{"prefix that another prefix extends, before a marker in the text", NewRedaction().Prefixes("gh").Prefixes("ghp_"),
-			"ghp_[REDACTED:n]secret", "ghp_[REDACTED:n][REDACTED]"},
+			"ghp_[REDACTED]secret", "ghp_[REDACTED][REDACTED]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

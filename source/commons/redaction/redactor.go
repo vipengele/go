@@ -100,6 +100,10 @@ type Redactor struct {
 	// content holds the prefix and pattern Rules, in order, and values the pattern Rules among them.
 	content []contentRule
 	values  []valueRule
+	// tags holds the tag of every Rule's Strategy and the empty tag of "[REDACTED]": the markers
+	// r writes. A marker-shaped text with any other tag is not r's output, so it is redacted as
+	// ordinary text, and a credential written as its tag does not pass as a marker.
+	tags map[string]bool
 	// rules is set when r holds any key, prefix or value pattern. A Redactor with no rule changes
 	// nothing, which [Redactor.HasRules] reports.
 	rules bool
@@ -141,9 +145,10 @@ type contentRule struct {
 
 // New returns a Redactor for the rules of red.
 func New(red Redaction) *Redactor {
-	r := &Redactor{keys: map[string]string{}}
+	r := &Redactor{keys: map[string]string{}, tags: map[string]bool{"": true}}
 	words := map[string]bool{}
 	for _, rule := range red.rules {
+		r.tags[rule.strategy.tag] = true
 		f := rule.finder
 		switch f.kind {
 		case findName:
@@ -242,6 +247,19 @@ func (r *Redactor) KeyMarker(key string) (string, bool) {
 	return marker(tag), ok
 }
 
+// markers returns, in order, the markers in s that r writes, a match of markerPattern whose tag
+// is in r.tags.
+func (r *Redactor) markers(s string) [][]int {
+	return slices.DeleteFunc(markerPattern.FindAllStringIndex(s, -1), func(m []int) bool {
+		return !r.isMarker(s[m[0]:m[1]])
+	})
+}
+
+// isMarker reports whether mk, a match of markerPattern, is a marker r writes.
+func (r *Redactor) isMarker(mk string) bool {
+	return r.tags[strings.TrimPrefix(mk[len("[REDACTED"):len(mk)-1], ":")]
+}
+
 // line returns the whole line s with every secret replaced, reading s by its [shapeOf].
 func (r *Redactor) line(s string) string { return r.lineAs(s, shapeOf([]byte(s))) }
 
@@ -293,10 +311,13 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 // no marker in s holds, so where matches overlap the earlier Rule keeps its marker, and every
 // other byte of a later Rule's match becomes a span of the later Rule's own. A match that overlaps
 // a marker in s is not found for a pattern Rule. A pattern Rule also matches s with the spans
-// claimed before it replaced, as [replacedMatches] does, and claims the union of both, so a match
+// claimed before it replaced, as [Redactor.replacedMatches] does, and claims the union of both, so a match
 // that needs a marker beside it is found, and a match of s that overlaps an earlier Rule's span
 // still has its other bytes redacted. A pattern Rule after which another Rule claims spans matches
 // s with them replaced as well, so a match that needs a later Rule's marker beside it is found.
+//
+// A marker in s is one r writes, as [Redactor.markers] finds it; any other marker-shaped text is
+// ordinary text the Rules match.
 //
 // A prefixed token that runs up to a marker in s continues across it and the token characters
 // after it, as it may be a secret whose middle was redacted before. The bytes of a match that run
@@ -315,15 +336,15 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 	}
 	var spans []valueMatch
 	extents := make([][]valueMatch, 0, len(r.content))
-	for _, m := range markerPattern.FindAllStringIndex(s, -1) {
+	for _, m := range r.markers(s) {
 		spans = append(spans, valueMatch{start: m[0], end: m[1], repl: s[m[0]:m[1]]})
 	}
 	claims := claimLog{last: -1, lastRule: -1, other: -1}
 	for i, c := range r.content {
 		var found, recognised []valueMatch
 		if c.prefix == nil {
-			found = unionMatches(matchValues([]valueRule{c.value}, s, shape, at),
-				replacedMatches(c.value, s, spans, shape, at))
+			found = unionMatches(r.matchValues([]valueRule{c.value}, s, shape, at),
+				r.replacedMatches(c.value, s, spans, shape, at))
 			recognised = found
 		} else {
 			// The spans are the earlier Rules' and the markers', unchanged while this Rule's matches are
@@ -342,7 +363,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 				} else {
 					for {
 						loc := markerAtStart.FindStringIndex(s[end:])
-						if loc == nil {
+						if loc == nil || !r.isMarker(s[end:end+loc[1]]) {
 							break
 						}
 						end += loc[1]
@@ -389,7 +410,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 			if c.prefix != nil || !claims.since((p-1)*len(r.content)+i, i) {
 				continue
 			}
-			found := replacedMatches(c.value, s, spans, shape, at)
+			found := r.replacedMatches(c.value, s, spans, shape, at)
 			n := len(spans)
 			spans = claim(spans, found)
 			if len(spans) > n {
@@ -430,7 +451,7 @@ func (l claimLog) since(at, rule int) bool {
 // number, sees the marker there as line redaction writes it: the "o" of "foo4111111111111111" is a
 // word character, and the "]" of "[REDACTED:a]4111111111111111" is not. A match there overlaps no
 // replacement, which holds a marker, so it maps to the same bytes of s.
-func replacedMatches(v valueRule, s string, spans []valueMatch, shape lineShape, at jsonString) []valueMatch {
+func (r *Redactor) replacedMatches(v valueRule, s string, spans []valueMatch, shape lineShape, at jsonString) []valueMatch {
 	var edits []keyEdit
 	for _, sp := range spans {
 		if s[sp.start:sp.end] != sp.repl {
@@ -440,7 +461,7 @@ func replacedMatches(v valueRule, s string, spans []valueMatch, shape lineShape,
 	if len(edits) == 0 {
 		return nil
 	}
-	ms := matchValues([]valueRule{v}, replaceSpans(s, spans), shape, at)
+	ms := r.matchValues([]valueRule{v}, replaceSpans(s, spans), shape, at)
 	mapSpans(ms, edits)
 	return ms
 }
@@ -574,17 +595,17 @@ type valueMatch struct {
 
 // matchValues returns, in order and not overlapping, the matches of the value patterns values in
 // s, read as shape, that are redacted: those a pattern's validator accepts, or the spans its finder
-// returns for a match, that overlap no marker and, in a JSON line, that hold no quote or backslash
+// returns for a match, that overlap no marker r writes and, in a JSON line, that hold no quote or backslash
 // and are inside a string or a whole number outside one. A whole number outside a string is
 // replaced by the marker as a JSON string. In a JSON line a match that starts inside an escape,
 // such as the "n" of "\nname@example.com", is matched again from the end of that escape. Of two
 // overlapping matches the one that starts first is kept, and of two that start together the
 // longer. at is the string state at the start of s, the zero [jsonString] when s starts a line.
-func matchValues(values []valueRule, s string, shape lineShape, at jsonString) []valueMatch {
+func (r *Redactor) matchValues(values []valueRule, s string, shape lineShape, at jsonString) []valueMatch {
 	if len(values) == 0 {
 		return nil
 	}
-	markers := markerPattern.FindAllStringIndex(s, -1)
+	markers := r.markers(s)
 	var out []valueMatch
 	for _, v := range values {
 		covered := 0
