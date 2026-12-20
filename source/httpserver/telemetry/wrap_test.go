@@ -38,9 +38,12 @@ type stdoutSpan struct {
 	Name        string
 	SpanContext struct{ TraceID string }
 	Parent      struct{ TraceID, SpanID string }
-	Status      struct{ Code, Description string }
-	Attributes  []stdoutAttr
-	Events      []struct {
+	Links       []struct {
+		SpanContext struct{ TraceID, SpanID string }
+	}
+	Status     struct{ Code, Description string }
+	Attributes []stdoutAttr
+	Events     []struct {
 		Name       string
 		Attributes []stdoutAttr
 	}
@@ -205,6 +208,30 @@ func TestWrapContinuesTheIncomingTraceContext(t *testing.T) {
 	if s.SpanContext.TraceID != traceID || s.Parent.SpanID != spanID {
 		t.Errorf("span trace %s parent %s, want trace %s parent %s",
 			s.SpanContext.TraceID, s.Parent.SpanID, traceID, spanID)
+	}
+}
+
+func TestWrapStartsANewRootLinkedToTheIncomingContextOfAPublicEndpoint(t *testing.T) {
+	const (
+		traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+		spanID  = "00f067aa0ba902b7"
+	)
+	rec := newRecorder(t)
+	srv := build(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	Wrap(rec.tel, srv, WithPublicEndpoint())
+
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/", nil)
+	req.Header.Set("Traceparent", "00-"+traceID+"-"+spanID+"-01")
+	serve(srv, req)
+
+	_, s := rec.onlySpan()
+	if s.SpanContext.TraceID == traceID || s.Parent.SpanID == spanID {
+		t.Errorf("span trace %s parent %s continues the incoming context", s.SpanContext.TraceID, s.Parent.SpanID)
+	}
+	if len(s.Links) != 1 || s.Links[0].SpanContext.TraceID != traceID || s.Links[0].SpanContext.SpanID != spanID {
+		t.Errorf("links = %+v, want one to trace %s span %s", s.Links, traceID, spanID)
 	}
 }
 

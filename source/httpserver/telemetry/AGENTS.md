@@ -22,13 +22,13 @@ Run from `source/httpserver/telemetry`: `go build ./...`, `go vet ./...`,
 - `doc.go` — the package documentation, the contract of the adapter.
 - `wrap.go` — `Wrap` instruments the `Handler` of the `*http.Server` that `httpserver.Build`
   returns with `otelhttp`, using the `Telemetry`'s providers and propagator, and leaves it unchanged
-  when telemetry is disabled. `Option`s: `WithRedaction`. `serveStripped` and `serveOriginal` are
+  when telemetry is disabled. `Option`s: `WithRedaction`, `WithPublicEndpoint`, `WithPublicEndpointFn`. `serveStripped` and `serveOriginal` are
   the URL-stripping shim pair: the first hands `otelhttp` a request whose URL has no query values or
   userinfo and keeps the original in the request context, the second restores the original request
   for the wrapped handler. `redactingSpan` wraps the server span so the error text of
   `SetStatus`, `RecordError` and `AddEvent` is redacted by the `Redaction` it is given, and is
   reduced to the error type without one.
-- `wrap_test.go` — the server span, its route name, trace context continuation, a `recover` 500,
+- `wrap_test.go` — the server span, its route name, trace context continuation and its link on a public endpoint, a `recover` 500,
   the disabled case and the request the handler receives, against a recorder that exports spans as
   JSON.
 - `redaction_test.go` — guards that no span carries a query value or userinfo, and that error text
@@ -39,6 +39,11 @@ Run from `source/httpserver/telemetry`: `go build ./...`, `go vet ./...`,
 - A disabled `Telemetry` leaves the server's `Handler` unchanged.
 - A span carries error text only with `WithRedaction`, redacted by the `Redaction` it is given.
   Without it a span carries the error's type alone, so no text is exported unredacted by default.
+- An incoming `traceparent` and baggage are trusted by default: a client's sampled flag decides
+  sampling under the core's `ParentBased` sampler and it chooses the trace ID, as any client may claim
+  an `X-Correlation-Id`. `WithPublicEndpoint` and `WithPublicEndpointFn` make a request's trace
+  context a link on a new root span instead; baggage stays in the request context even then, so a
+  service that propagates outbound carries it on.
 - A URL in a span attribute never carries a query value or userinfo.
 - `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new
   import outside the allow list or a package-level variable fails lint.

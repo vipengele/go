@@ -29,6 +29,8 @@ type Option func(*options)
 // options is what the Options given to Wrap set.
 type options struct {
 	redactor *redaction.Redactor
+	// publicEndpoint reports whether a request arrives from an untrusted caller; nil trusts every one.
+	publicEndpoint func(*http.Request) bool
 }
 
 // WithRedaction gives the server span red, the Redaction the service builds its logger with, so
@@ -43,9 +45,29 @@ func WithRedaction(red redaction.Redaction) Option {
 	}
 }
 
+// WithPublicEndpointFn makes the request fn reports true for a public endpoint: its span is a new
+// root linked to the incoming span context instead of a continuation of it, so the caller's sampled
+// flag and trace ID decide neither the sampling nor the trace ID. Baggage stays in the request
+// context, so a service that propagates outbound carries it on.
+func WithPublicEndpointFn(fn func(*http.Request) bool) Option {
+	return func(o *options) {
+		o.publicEndpoint = fn
+	}
+}
+
+// WithPublicEndpoint makes every request a public endpoint, as WithPublicEndpointFn describes.
+func WithPublicEndpoint() Option {
+	return WithPublicEndpointFn(func(*http.Request) bool { return true })
+}
+
 // Wrap sets srv's Handler to the handler it holds wrapped with otelhttp, using t's tracer and meter
-// providers and propagator, so each request is a server span and a set of HTTP server metrics, and
-// the trace context of an incoming request continues in its span. The wrap sits outside every
+// providers and propagator, so each request is a server span and a set of HTTP server metrics. By
+// default the incoming traceparent and baggage are trusted: the span continues the incoming trace,
+// and a client's sampled flag decides sampling under the core's ParentBased sampler, so any client
+// can force a request to be sampled or unsampled. For a request WithPublicEndpoint or
+// WithPublicEndpointFn selects, the incoming trace context is a link on a new root span, which the
+// core's sampler decides and which has its own trace ID; the request's baggage stays in its context
+// even then, so a service that propagates outbound carries it on. The wrap sits outside every
 // middleware httpserver.Build installs, so Recover and the request log run inside the span, and a
 // panic Recover answers with a 500 ends the span with the Error status. A disabled or nil t leaves
 // srv's Handler unchanged.
@@ -73,12 +95,18 @@ func Wrap(t *telemetry.Telemetry, srv *http.Server, opts ...Option) {
 	}
 
 	next := srv.Handler
-	instrumented := otelhttp.NewHandler(
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveOriginal(w, r, next, o.redactor) }),
-		"",
+	handlerOpts := []otelhttp.Option{
 		otelhttp.WithTracerProvider(t.TracerProvider()),
 		otelhttp.WithMeterProvider(t.MeterProvider()),
 		otelhttp.WithPropagators(t.Propagator()),
+	}
+	if o.publicEndpoint != nil {
+		handlerOpts = append(handlerOpts, otelhttp.WithPublicEndpointFn(o.publicEndpoint))
+	}
+	instrumented := otelhttp.NewHandler(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveOriginal(w, r, next, o.redactor) }),
+		"",
+		handlerOpts...,
 	)
 
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
