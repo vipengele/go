@@ -18,7 +18,8 @@ go mod tidy
 
 ## Gotchas
 
-- `depguard` in `.golangci.yml` allows the standard library and this module, nothing else, and
+- `depguard` in `.golangci.yml` allows the standard library, this module and `go.vipengele.org/commons` (the
+  `securityctx.Principal` every `Authenticator` returns), nothing else, and
   `gochecknoglobals` is on: defaults are built by functions, never package variables.
 - A sibling is required at its tag in `go.mod` and resolved through `go.work`, never with a
   `replace`; require one only when a package imports it.
