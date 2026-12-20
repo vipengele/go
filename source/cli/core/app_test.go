@@ -342,7 +342,7 @@ func versionInfo() buildinfo.Info {
 		Version:   "v1.2.3",
 		Commit:    "0123abcdef0123abcdef",
 		Date:      "2026-01-02T03:04:05Z",
-		GoVersion: "go1.27.2",
+		GoVersion: "go1.27.5",
 		OS:        "linux",
 		Arch:      "amd64",
 	}
@@ -355,7 +355,7 @@ func TestAppVersion(t *testing.T) {
   "version": "v1.2.3",
   "commit": "0123abcdef0123abcdef",
   "date": "2026-01-02T03:04:05Z",
-  "go": "go1.27.2",
+  "go": "go1.27.5",
   "os": "linux",
   "arch": "amd64",
   "dev": false
