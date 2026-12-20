@@ -937,7 +937,9 @@ func TestFollowingHandlerReplacesEveryValueUnderAGroupWhoseNameIsAKey(t *testing
 			t.Errorf("output holds %q:\n%s", secret, out)
 		}
 	}
-	if !strings.Contains(out, `"before":"kept"`) || !strings.Contains(out, `"value":"[REDACTED:`) {
-		t.Errorf("output lacks the attribute before the group or the marker of the value:\n%s", out)
+	for _, field := range []string{`"before":"kept"`, `"value":"[REDACTED:`, `"scheme":"[REDACTED:`} {
+		if !strings.Contains(out, field) {
+			t.Errorf("output lacks %s:\n%s", field, out)
+		}
 	}
 }

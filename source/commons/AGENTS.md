@@ -92,6 +92,11 @@ boolean or null. `Redactor.Name` redacts an attribute or group name the same way
 applies it to every attribute key, at any group depth, and to every `WithGroup` name. `Redactor.KeyText` and `KeyJSON` rewrite the value of a key under its Strategy;
 `logging`'s handler uses them (`keyValue` in `logging/redact.go`) and writes the marker for a group,
 boolean, time, duration or structured value it cannot rewrite.
+Under a `WithGroup` whose name, as written, is a key of the redactor, every member value, of `With` and
+of the record, takes that key's marker, and an inline group's members are scoped in its place. Member keys
+are redacted as names by `Redactor.Name`, not replaced: an attribute key is never a credential carrier, so
+a key no Rule recognises is kept as written, while a `slog.Group` attribute under the same key is replaced
+whole.
 Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every
 `With`/`WithGroup` logger of one built `Logger`) receive each record after redaction and decide their
 own level. A `Logger` has only context-taking methods (`DebugContext`, `InfoContext`, `WarnContext`,

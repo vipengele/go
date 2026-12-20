@@ -164,7 +164,8 @@ func (r Redaction) Prefixes(prefixes ...string) Redaction {
 
 // Pattern returns r with a pattern Rule of re added, its marker "[REDACTED:<name>]". A match of re
 // is redacted when validate reports true for it, or always when validate is nil; validate may be
-// called from several goroutines at once. A match that holds a quote or a backslash is not
+// called from several goroutines at once, and gives the same answer for the same match on every
+// call, as a [Redactor] caches the names it redacts. A match that holds a quote or a backslash is not
 // redacted in a JSON line, as it would cross the bounds of a string. Pattern panics when re is nil
 // or name is not a lower-case letter or digit followed by lower-case letters, digits, ".", "_" or
 // "-".

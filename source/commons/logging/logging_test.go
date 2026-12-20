@@ -626,7 +626,8 @@ func TestHandlerRedactsSecretsInAttributeAndGroupNames(t *testing.T) {
 // every attribute under it replaced by that key's marker, as a slog.Group attribute under the key
 // is replaced whole, though a content Rule rewrites the name itself and no writer or downstream
 // handler can tell the group from its name. Attributes added by With under the group are replaced
-// too, and the group's name stays redacted.
+// too, the members of an inline group take its place, scoped in turn, and the group's name stays
+// redacted.
 func TestHandlerReplacesEveryValueUnderAGroupWhoseNameIsAKey(t *testing.T) {
 	red := redaction.NewRedaction().HTTP().Pattern("auth", regexp.MustCompile(`Authorization`), nil)
 	logs := map[string]func(t *testing.T, down slog.Handler) (*logging.Logger, *bytes.Buffer){
@@ -651,23 +652,56 @@ func TestHandlerReplacesEveryValueUnderAGroupWhoseNameIsAKey(t *testing.T) {
 			down := logtest.New()
 			l, out := build(t, down)
 			g := l.WithGroup("Authorization")
-			g.InfoContext(t.Context(), "m", "value", "opaque-cred", slog.Group("inner", "token", "opaque-inner"))
-			g.With("scheme", "opaque-with").InfoContext(t.Context(), "m")
-			for _, secret := range []string{"opaque-cred", "opaque-inner", "opaque-with"} {
+			g.InfoContext(t.Context(), "m", "value", "opaque-cred", slog.Group("inner", "token", "opaque-inner"),
+				slog.Group("", "flat", "opaque-flat"))
+			g.With("scheme", "opaque-with").With(slog.Group("", "inline", "opaque-inline")).InfoContext(t.Context(), "m")
+			const mk = "[REDACTED:credential]"
+			for _, field := range []string{
+				`"[REDACTED:auth]":{"value":"` + mk + `","inner":"` + mk + `","flat":"` + mk + `"}`,
+				`"[REDACTED:auth]":{"scheme":"` + mk + `","inline":"` + mk + `"}`,
+			} {
+				if !strings.Contains(out.String(), field) {
+					t.Errorf("output lacks %s:\n%s", field, out.String())
+				}
+			}
+			for _, secret := range []string{"opaque-cred", "opaque-inner", "opaque-flat", "opaque-with", "opaque-inline"} {
 				if strings.Contains(out.String(), secret) {
 					t.Errorf("output holds %q:\n%s", secret, out.String())
 				}
-				for _, rec := range down.Records() {
-					for k, v := range rec.Attrs {
-						if strings.Contains(fmt.Sprint(v), secret) {
-							t.Errorf("downstream attribute %q = %v holds %q", k, v, secret)
-						}
-					}
-				}
 			}
-			if !strings.Contains(out.String(), "[REDACTED:") {
-				t.Errorf("output holds no marker:\n%s", out.String())
+			want := []map[string]any{
+				{"[REDACTED:auth].value": mk, "[REDACTED:auth].inner": mk, "[REDACTED:auth].flat": mk},
+				{"[REDACTED:auth].scheme": mk, "[REDACTED:auth].inline": mk},
+			}
+			got := down.Records()
+			if len(got) != len(want) {
+				t.Fatalf("downstream holds %d records, want %d", len(got), len(want))
+			}
+			for i, rec := range got {
+				if !reflect.DeepEqual(rec.Attrs, want[i]) {
+					t.Errorf("downstream record %d attributes = %#v, want %#v", i, rec.Attrs, want[i])
+				}
 			}
 		})
 	}
+}
+
+// A member of a group whose name is a key of the redactor keeps its key, redacted as a name: a
+// token a Rule recognises takes its marker in the key, while the value takes the group's marker. A
+// content Rule renames the group, so the writer cannot replace it by its name and writes each key.
+func TestHandlerRedactsAMemberKeyUnderAGroupWhoseNameIsAKeyAsAName(t *testing.T) {
+	red := redaction.NewRedaction().HTTP().Prefixes("ghp_").Pattern("auth", regexp.MustCompile(`Authorization`), nil)
+	var out bytes.Buffer
+	down := logtest.New()
+	l, err := logging.New(logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: red,
+		Downstream: []slog.Handler{down}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.WithGroup("Authorization").InfoContext(t.Context(), "m", "ghp_abcdefghij", "status")
+	const field = `"[REDACTED:auth]":{"ghp_[REDACTED]":"[REDACTED:credential]"}`
+	if !strings.Contains(out.String(), field) || strings.Contains(out.String(), "abcdefghij") {
+		t.Errorf("output lacks %s or holds the token:\n%s", field, out.String())
+	}
+	down.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"[REDACTED:auth].ghp_[REDACTED]": "[REDACTED:credential]"})
 }

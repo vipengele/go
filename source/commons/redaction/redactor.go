@@ -145,7 +145,9 @@ type Redactor struct {
 	// rewrites is set when a Rule of r has a Strategy that rewrites the text it replaces.
 	rewrites bool
 	// names holds what [Redactor.Name] returned for a name, by the name, and named how many entries
-	// it holds. A name depends only on r's Rules, so its result never changes. At most
+	// it holds. A name depends only on r's Rules and on the answers of their validators, which
+	// [Pattern] requires to be the same for the same match on every call, so its result never
+	// changes. At most
 	// [nameCacheSize] names of at most [nameCacheKeyLen] bytes are held; once full, a new name is
 	// redacted every time and never stored, so a stream of distinct names cannot grow it.
 	names sync.Map
@@ -1666,9 +1668,9 @@ func (r *Redactor) JSON(s string) string { return r.lineAs(s, shapeJSON) }
 // match takes its Rule's marker under every Strategy, as [contentRule.rewritten] gives it, and
 // "Name:" text inside s has its value replaced. A name holding no secret is returned as it is.
 // Quoting can hide a secret from a Rule, a tab or line break becoming a JSON escape a prefix or a
-// \b no longer matches, so the result is also read as text; a result [Redactor.Text] still
-// changes, or a redacted name that does not read back as a JSON property name, fails closed to the
-// marker "[REDACTED]". Results are cached per Redactor, within the bound [nameCacheSize] sets.
+// \b no longer matches, so a name quoting changes that [Redactor.Text] changes, a result
+// [Redactor.Text] still changes, or a redacted name that does not read back as a JSON property name,
+// fails closed to the marker "[REDACTED]". Results are cached per Redactor, within the bound [nameCacheSize] sets.
 func (r *Redactor) Name(s string) string {
 	if !r.rules {
 		return s
@@ -1677,9 +1679,13 @@ func (r *Redactor) Name(s string) string {
 		return v.(string)
 	}
 	name := r.name(s)
+	// A slot is reserved before the insert and released when it is not used, so goroutines racing
+	// past the cheap check cannot hold more than nameCacheSize entries between them.
 	if len(s) <= nameCacheKeyLen && r.named.Load() < nameCacheSize {
-		if _, loaded := r.names.LoadOrStore(s, name); !loaded {
-			r.named.Add(1)
+		if r.named.Add(1) > nameCacheSize {
+			r.named.Add(-1)
+		} else if _, loaded := r.names.LoadOrStore(s, name); loaded {
+			r.named.Add(-1)
 		}
 	}
 	return name
@@ -1688,7 +1694,13 @@ func (r *Redactor) Name(s string) string {
 // name is [Redactor.Name] without its cache.
 func (r *Redactor) name(s string) string {
 	name := s
-	in := "{" + quoteJSON(s) + ":0}"
+	quoted := quoteJSON(s)
+	// A name quoting escapes can hold a match only its raw form shows, and the JSON pass can
+	// rewrite part of that match first, so the text read of its result no longer sees the match.
+	if quoted != `"`+s+`"` && r.Text(s) != s {
+		return marker("")
+	}
+	in := "{" + quoted + ":0}"
 	if out := r.JSON(in); out != in {
 		dec := json.NewDecoder(strings.NewReader(out))
 		if _, err := dec.Token(); err != nil {

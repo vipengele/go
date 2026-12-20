@@ -707,3 +707,18 @@ func TestPatternEndingInsideAQuoteBuildsARedactor(t *testing.T) {
 		t.Errorf("Text = %q, want %q", got, want)
 	}
 }
+
+// A name holding a match only its raw form shows, a pattern needing a tab that quoting escapes,
+// fails closed to the marker even when another Rule rewrites part of that match in the JSON pass,
+// so no part of the match, the label included, is returned.
+func TestNameMatchQuotingHidesAndAnotherRuleRewritesFailsClosed(t *testing.T) {
+	r := New(NewRedaction().Prefixes("ghp_").Pattern("pair", regexp.MustCompile(`label\tghp_[a-z]+`), nil))
+	const in = "label\tghp_abcdefghij"
+	got := r.Name(in)
+	if got != marker("") {
+		t.Errorf("Name(%q) = %q, want %q", in, got, marker(""))
+	}
+	if strings.Contains(got, "label") {
+		t.Errorf("Name(%q) = %q, holds the label", in, got)
+	}
+}

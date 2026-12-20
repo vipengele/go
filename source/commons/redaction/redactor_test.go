@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -949,5 +950,31 @@ func TestRedactorNameCacheIsBounded(t *testing.T) {
 	})
 	if held != nameCacheSize || r.named.Load() != nameCacheSize {
 		t.Errorf("cache holds %d names, counts %d, want %d", held, r.named.Load(), nameCacheSize)
+	}
+}
+
+// Goroutines filling the cache at once never leave it holding more than nameCacheSize names.
+func TestRedactorNameCacheIsBoundedUnderConcurrentFill(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	const workers = 16
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Go(func() {
+			for i := range nameCacheSize {
+				r.Name(fmt.Sprintf("status%d_%d", w, i))
+			}
+		})
+	}
+	wg.Wait()
+	held := 0
+	r.names.Range(func(_, _ any) bool {
+		held++
+		return true
+	})
+	if held > nameCacheSize || r.named.Load() > nameCacheSize {
+		t.Errorf("cache holds %d names, counts %d, want at most %d", held, r.named.Load(), nameCacheSize)
+	}
+	if int64(held) != r.named.Load() {
+		t.Errorf("cache holds %d names, counts %d, want them equal", held, r.named.Load())
 	}
 }
