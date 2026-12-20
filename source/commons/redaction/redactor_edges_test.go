@@ -18,7 +18,7 @@ func TestValueMatchesOfTwoStartingTogetherGoToTheEarlierRule(t *testing.T) {
 		jsonLine string
 	}{
 		{"short first", NewRedaction().Pattern("short", short, nil).Pattern("long", long, nil),
-			"a [REDACTED:short]bar b", `{"m":"a [REDACTED:short]bar b"}`},
+			"a [REDACTED:short][REDACTED:long] b", `{"m":"a [REDACTED:short][REDACTED:long] b"}`},
 		{"long first", NewRedaction().Pattern("long", long, nil).Pattern("short", short, nil),
 			"a [REDACTED:long] b", `{"m":"a [REDACTED:long] b"}`},
 	}

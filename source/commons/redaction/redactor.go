@@ -244,10 +244,10 @@ func (r *Redactor) KeyMarker(key string) (string, bool) {
 // line returns the whole line s with every secret replaced, reading s by its [shapeOf].
 func (r *Redactor) line(s string) string { return r.lineAs(s, shapeOf([]byte(s))) }
 
-// lineAs returns s with every secret replaced, reading s as shape: key values first, then each
-// prefix and pattern Rule in order, on what the Rules before it left. Redacting its own output
-// again changes nothing, as a marker is neither a token nor a key, and a value pattern match
-// inside a marker is left alone.
+// lineAs returns s with every secret replaced, reading s as shape: key values first, then the
+// spans [Redactor.contentSpans] finds in what the keys left. Redacting its own output again
+// changes nothing, as a marker is neither a token nor a key, and a value pattern match inside a
+// marker is left alone.
 func (r *Redactor) lineAs(s string, shape lineShape) string {
 	return r.lineFrom(s, shape, jsonString{})
 }
@@ -262,14 +262,7 @@ func (r *Redactor) lineFrom(s string, shape lineShape, at jsonString) string {
 		s = r.jsonValues(s)
 	}
 	s = r.replaceKeys(header, s)
-	for _, c := range r.content {
-		if c.prefix != nil {
-			s = r.replacePrefixes(c.prefix, c.repl, s)
-		} else {
-			s = replaceValues([]valueRule{c.value}, s, shape, at)
-		}
-	}
-	return s
+	return replaceSpans(s, r.contentSpans(s, shape, at))
 }
 
 // replaceKeys returns s with the value of every match of header, textHeader or jsonHeader,
@@ -292,29 +285,80 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 	return b.String()
 }
 
-// replacePrefixes returns s with the token after every match of prefix replaced by repl. A match
-// that is a whole prefix of r followed by a marker, such as "ghp_" in "ghp_[REDACTED]" for the
-// prefix "gh", is a prefix whose token is redacted already and is left as it is; without that, a
-// prefix that another prefix extends redacts the other's output again. Any other token that runs
-// up to a marker is redacted, as it may be the start of a secret whose end a Rule before this one
-// redacted.
-func (r *Redactor) replacePrefixes(prefix *regexp.Regexp, repl, s string) string {
-	ms := prefix.FindAllStringSubmatchIndex(s, -1)
-	if ms == nil {
-		return s
+// contentSpans returns, in order and not overlapping, the spans of s, read as shape from the
+// string state at, that the prefix and pattern Rules replace, each with its replacement. Every
+// Rule matches s as it is and claims the bytes of its matches that no Rule before it claimed and
+// no marker in s holds, so where matches overlap the earlier Rule keeps its marker, and every
+// other byte of a later Rule's match becomes a span of the later Rule's own. A match that overlaps
+// a marker in s is not found for a pattern Rule.
+//
+// A prefixed token that runs up to a marker in s continues across it and the token characters
+// after it, as it may be a secret whose middle was redacted before. The bytes of a match that run
+// from its start to the first byte already claimed are kept when they are a whole prefix of r,
+// such as "ghp_" in "ghp_[REDACTED]" for the prefix "gh": that prefix's token is redacted already,
+// and without that a prefix that another prefix extends redacts the other's output again.
+func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) []valueMatch {
+	if len(r.content) == 0 {
+		return nil
 	}
-	var b strings.Builder
-	last := 0
-	for _, m := range ms {
-		if r.isPrefix(s[m[0]:m[1]]) && markerAtStart.MatchString(s[m[1]:]) {
+	var spans []valueMatch
+	for _, m := range markerPattern.FindAllStringIndex(s, -1) {
+		spans = append(spans, valueMatch{start: m[0], end: m[1], repl: s[m[0]:m[1]]})
+	}
+	for _, c := range r.content {
+		if c.prefix == nil {
+			for _, m := range matchValues([]valueRule{c.value}, s, shape, at) {
+				spans = claim(spans, m.start, m.end, m.repl)
+			}
 			continue
 		}
-		b.WriteString(s[last:m[3]])
-		b.WriteString(repl)
-		last = m[1]
+		for _, m := range c.prefix.FindAllStringSubmatchIndex(s, -1) {
+			start, end := m[3], m[1]
+			for {
+				loc := markerAtStart.FindStringIndex(s[end:])
+				if loc == nil {
+					break
+				}
+				end += loc[1]
+				for end < len(s) && isTokenChar(s[end]) {
+					end++
+				}
+			}
+			if i := slices.IndexFunc(spans, func(sp valueMatch) bool { return sp.end > start }); i >= 0 &&
+				spans[i].start <= m[1] && r.isPrefix(s[m[0]:max(start, spans[i].start)]) {
+				start = max(start, spans[i].start)
+			}
+			spans = claim(spans, start, end, c.repl)
+		}
 	}
-	b.WriteString(s[last:])
-	return b.String()
+	return slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
+}
+
+// claim returns spans, in order and not overlapping, with every part of s[start:end] that none of
+// them holds added as a span replaced by repl.
+func claim(spans []valueMatch, start, end int, repl string) []valueMatch {
+	var gaps []valueMatch
+	for _, sp := range spans {
+		if sp.start >= end {
+			break
+		}
+		if sp.end <= start {
+			continue
+		}
+		if sp.start > start {
+			gaps = append(gaps, valueMatch{start: start, end: sp.start, repl: repl})
+		}
+		start = sp.end
+	}
+	if start < end {
+		gaps = append(gaps, valueMatch{start: start, end: end, repl: repl})
+	}
+	if len(gaps) == 0 {
+		return spans
+	}
+	spans = append(spans, gaps...)
+	slices.SortFunc(spans, func(a, b valueMatch) int { return a.start - b.start })
+	return spans
 }
 
 // valueMatch is a match of a value pattern that is redacted: s[start:end] becomes repl. found
@@ -528,10 +572,8 @@ func escapeEnd(s string, i int, at jsonString) (int, bool) {
 	return 0, false
 }
 
-// replaceValues returns s, read as shape, with every match of values [matchValues] finds replaced.
-// at is the string state at the start of s, as [matchValues] reads it.
-func replaceValues(values []valueRule, s string, shape lineShape, at jsonString) string {
-	ms := matchValues(values, s, shape, at)
+// replaceSpans returns s with each of ms, in order and not overlapping, replaced.
+func replaceSpans(s string, ms []valueMatch) string {
 	if len(ms) == 0 {
 		return s
 	}

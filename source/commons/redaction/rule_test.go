@@ -35,13 +35,43 @@ func TestRedactionFirstRuleClaimsAndOverlapsGoToTheEarlierRule(t *testing.T) {
 		{"prefixes of one rule, longest first", NewRedaction().Prefixes("gh", "ghp_"),
 			"use ghp_abc", "use ghp_[REDACTED]"},
 		{"card before email", NewRedaction().Payment().Identity(),
-			"to 4111111111111111@example.com", "to [REDACTED:card]@example.com"},
+			"to 4111111111111111@example.com", "to [REDACTED:card][REDACTED:email]"},
 		{"email before card", NewRedaction().Identity().Payment(),
 			"to 4111111111111111@example.com", "to [REDACTED:email]"},
 		{"later-starting match of the earlier rule", NewRedaction().
 			Add(NewRule(Pattern(regexp.MustCompile(`bc`), nil), Marker("late"))).
 			Add(NewRule(Pattern(regexp.MustCompile(`abc`), nil), Marker("early"))),
-			"x abc y", "x a[REDACTED:late] y"},
+			"x abc y", "x [REDACTED:early][REDACTED:late] y"},
+		{"later-starting match of the earlier rule inside a longer match", NewRedaction().
+			Add(NewRule(Pattern(regexp.MustCompile(`bc`), nil), Marker("late"))).
+			Add(NewRule(Pattern(regexp.MustCompile(`abc\w*`), nil), Marker("early"))),
+			"x abcdef y", "x [REDACTED:early][REDACTED:late][REDACTED:early] y"},
+		{"longer match of the earlier rule", NewRedaction().
+			Add(NewRule(Pattern(regexp.MustCompile(`abc\w*`), nil), Marker("early"))).
+			Add(NewRule(Pattern(regexp.MustCompile(`bc`), nil), Marker("late"))),
+			"x abcdef y", "x [REDACTED:early] y"},
+		{"prefix, then a pattern inside a token that continues", NewRedaction().Prefixes("tok_").Pattern("n", digits, nil),
+			"use tok_ab12.zz", "use tok_[REDACTED]"},
+		{"pattern, then a prefix over a token that continues", NewRedaction().Pattern("n", digits, nil).Prefixes("tok_"),
+			"use tok_ab12.zz", "use tok_[REDACTED][REDACTED:n][REDACTED]"},
+		{"identity, then a prefix over a token holding an SSN", NewRedaction().HTTP().Identity().Prefixes("ghp_"),
+			"tok ghp_abc.123-45-6789.SECRETTAIL", "tok ghp_[REDACTED][REDACTED:ssn][REDACTED]"},
+		{"prefix, then identity inside its token", NewRedaction().HTTP().Prefixes("ghp_").Identity(),
+			"tok ghp_abc.123-45-6789.SECRETTAIL", "tok ghp_[REDACTED]"},
+		{"identity, then a pattern over a match holding an SSN", NewRedaction().Identity().
+			Pattern("tkn", regexp.MustCompile(`tkn_[A-Za-z0-9-]{20,}`), nil),
+			"tkn_AAAA-123-45-6789-SECRETTAILXYZ", "[REDACTED:tkn][REDACTED:ssn][REDACTED:tkn]"},
+		{"identity, then a scheme over a token holding an SSN", NewRedaction().Identity().HTTP(),
+			"Bearer abc-123-45-6789-rest", "Bearer [REDACTED:credential][REDACTED:ssn][REDACTED:credential]"},
+		{"scheme, then identity inside its token", NewRedaction().HTTP().Identity(),
+			"Bearer abc-123-45-6789-rest", "Bearer [REDACTED:credential]"},
+		{"pattern, then a prefix up to it that another prefix extends", NewRedaction().Pattern("n", digits, nil).
+			Prefixes("gh").Prefixes("ghp_"),
+			"ghp_123secret", "ghp_[REDACTED:n][REDACTED]"},
+		{"prefix running up to a marker in the text", NewRedaction().Prefixes("tok_"),
+			"use tok_ab[REDACTED]zz.y", "use tok_[REDACTED][REDACTED][REDACTED]"},
+		{"prefix that another prefix extends, before a marker in the text", NewRedaction().Prefixes("gh").Prefixes("ghp_"),
+			"ghp_[REDACTED:n]secret", "ghp_[REDACTED:n][REDACTED]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
