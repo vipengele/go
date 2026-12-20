@@ -2,13 +2,30 @@ package filestore
 
 import (
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// diskPath is the path of the file holding name in dir.
+func diskPath(dir, name string) string {
+	return filepath.Join(dir, diskFile(name))
+}
+
+// mustEncode is encodeDisk for a name and version that fit their length fields.
+func mustEncode(t *testing.T, name string, content []byte, version string) []byte {
+	t.Helper()
+	data, err := encodeDisk(name, content, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
 
 func dirEntries(t *testing.T, dir string) []string {
 	t.Helper()
@@ -182,7 +199,7 @@ func TestDiskRemove(t *testing.T) {
 
 func TestDiskStoredNameMismatchReadsAbsent(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(diskPath(dir, "n"), encodeDisk("other", []byte("x"), "v"), 0o600); err != nil {
+	if err := os.WriteFile(diskPath(dir, "n"), mustEncode(t, "other", []byte("x"), "v"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ok := readDisk(dir, "n"); ok {
@@ -196,7 +213,11 @@ func withChecksum(body []byte) []byte {
 }
 
 func TestDiskDecodeEmptyFields(t *testing.T) {
-	name, content, version, ok := decodeDisk(encodeDisk("", nil, ""))
+	data := mustEncode(t, "", nil, "")
+	if len(data) != minDiskSize {
+		t.Fatalf("empty file is %d bytes, want %d", len(data), minDiskSize)
+	}
+	name, content, version, ok := decodeDisk(data)
 	if !ok || name != "" || len(content) != 0 || version != "" {
 		t.Fatalf("got %q, %q, %q, %v", name, content, version, ok)
 	}
@@ -205,11 +226,11 @@ func TestDiskDecodeEmptyFields(t *testing.T) {
 func TestDiskDecodeLongVersionAndContent(t *testing.T) {
 	version := strings.Repeat("v", 100)
 	content := []byte(strings.Repeat("c", 100))
-	name, gotContent, gotVersion, ok := decodeDisk(encodeDisk("n", nil, version))
+	name, gotContent, gotVersion, ok := decodeDisk(mustEncode(t, "n", nil, version))
 	if !ok || name != "n" || len(gotContent) != 0 || gotVersion != version {
 		t.Fatalf("got %q, %q, %q, %v", name, gotContent, gotVersion, ok)
 	}
-	name, gotContent, gotVersion, ok = decodeDisk(encodeDisk("n", content, "v"))
+	name, gotContent, gotVersion, ok = decodeDisk(mustEncode(t, "n", content, "v"))
 	if !ok || name != "n" || string(gotContent) != string(content) || gotVersion != "v" {
 		t.Fatalf("got %q, %q, %q, %v", name, gotContent, gotVersion, ok)
 	}
@@ -217,20 +238,20 @@ func TestDiskDecodeLongVersionAndContent(t *testing.T) {
 
 func TestDiskEncodeAllocatesOnce(t *testing.T) {
 	content := []byte("content")
-	if n := testing.AllocsPerRun(10, func() { encodeDisk("name", content, "version") }); n != 1 {
+	if n := testing.AllocsPerRun(10, func() { _, _ = encodeDisk("name", content, "version") }); n != 1 {
 		t.Fatalf("encodeDisk allocates %v times, want 1", n)
 	}
 }
 
 func TestDiskDecodeFailureReturnsZeroValues(t *testing.T) {
-	valid := encodeDisk("n", []byte("c"), "v")
+	valid := mustEncode(t, "n", []byte("c"), "v")
 	corrupt := slices.Clone(valid)
 	corrupt[len(corrupt)-1] ^= 0xff
 	nameTooLong := withChecksum([]byte{0, 0, 0, 9, 'n'})
 	versionTooLong := withChecksum([]byte{0, 0, 0, 1, 'n', 0, 0, 0, 9, 'v'})
 	for label, data := range map[string][]byte{
 		"empty":            nil,
-		"shorter than min": valid[:2*lengthSize+checksumSize-1],
+		"shorter than min": valid[:minDiskSize-1],
 		"bad checksum":     corrupt,
 		"name too long":    nameTooLong,
 		"version too long": versionTooLong,
@@ -244,7 +265,7 @@ func TestDiskDecodeFailureReturnsZeroValues(t *testing.T) {
 
 func TestDiskReadFailureReturnsZeroValues(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(diskPath(dir, "other"), encodeDisk("n", []byte("x"), "v"), 0o600); err != nil {
+	if err := os.WriteFile(diskPath(dir, "other"), mustEncode(t, "n", []byte("x"), "v"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(diskPath(dir, "corrupt"), []byte("not a disk file"), 0o600); err != nil {
@@ -275,10 +296,27 @@ func TestDiskNamesSkipsAValidFileWithAShortHexName(t *testing.T) {
 	if err := writeDisk(dir, "cfg/a", []byte("x"), "v"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "abcd"), encodeDisk("cfg/b", []byte("x"), "v"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "abcd"), mustEncode(t, "cfg/b", []byte("x"), "v"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got := diskNames(dir, ""); !slices.Equal(got, []string{"cfg/a"}) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestDiskLengthFieldBounds(t *testing.T) {
+	for _, n := range []int{0, math.MaxUint32} {
+		buf, err := appendLength([]byte{1}, n)
+		if err != nil {
+			t.Fatalf("appendLength(%d): %v", n, err)
+		}
+		if want := binary.BigEndian.AppendUint32([]byte{1}, uint32(n)); !slices.Equal(buf, want) {
+			t.Fatalf("appendLength(%d) = %x, want %x", n, buf, want)
+		}
+	}
+	for _, n := range []int{-1, math.MaxUint32 + 1} {
+		if buf, err := appendLength([]byte{1}, n); !errors.Is(err, errFieldTooLong) || buf != nil {
+			t.Fatalf("appendLength(%d) = %x, %v", n, buf, err)
+		}
 	}
 }

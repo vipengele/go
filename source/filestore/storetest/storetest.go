@@ -17,8 +17,6 @@ type Writer interface {
 
 // Run runs the conformance cases against a fresh store from newStore for each case.
 func Run(t *testing.T, newStore func(t *testing.T) (filestore.Store, Writer)) {
-	t.Helper()
-
 	t.Run("not found", func(t *testing.T) {
 		s, _ := newStore(t)
 		if _, err := s.Read(t.Context(), "missing", ""); !errors.Is(err, filestore.ErrNotFound) {

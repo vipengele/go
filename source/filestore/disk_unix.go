@@ -2,17 +2,16 @@
 
 package filestore
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
-// syncDir flushes dir's entries, so a rename in it survives a crash.
-func syncDir(dir string) error {
-	d, err := os.Open(dir) //nolint:gosec // dir is the store's configured directory
+// syncDir flushes the entries of root's directory, so a rename in it survives a crash.
+func syncDir(root *os.Root) error {
+	d, err := root.Open(".")
 	if err != nil {
 		return err
 	}
-	if err := d.Sync(); err != nil {
-		_ = d.Close()
-		return err
-	}
-	return d.Close()
+	return errors.Join(d.Sync(), d.Close())
 }
