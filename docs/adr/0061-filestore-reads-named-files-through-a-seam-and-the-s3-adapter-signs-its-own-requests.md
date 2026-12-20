@@ -30,8 +30,8 @@ S3-compatible object store, which includes Cloudflare R2.
 - **A missing file keeps its last good copy.** Not found is a failed refresh like any other, so a deleted
   file or a wrong bucket never empties what a service runs on.
 - **The disk copy is the cache's own.** A temp file in the target directory, synced and renamed over it, in a
-  directory the caller names, one file per name with the hex of the name as its file name, so a name from
-  a bucket cannot name a path. A missing or corrupt file is skipped.
+  directory the caller names, one file per name, named by the hex SHA-256 of the name with the name stored
+  in the file, so a name from a bucket cannot name a path and any name length fits a path component. A missing or corrupt file is skipped.
 - **The S3 adapter signs its own requests.** It sends GET and ListObjectsV2 through an
   `*httpclient.Client`, signed with Signature Version 4, and requires nothing outside `filestore`,
   `httpclient`, `commons` and the standard library. Endpoint, region, bucket and addressing style are a `Config`;

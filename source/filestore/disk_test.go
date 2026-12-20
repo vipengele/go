@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -128,7 +129,7 @@ func TestDiskNamesByPrefix(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, junk := range []string{"tmp-123", "not-hex", "abc"} {
+	for _, junk := range []string{"tmp-123", "not-hex", "abc", strings.Repeat("ab", 32)} {
 		if err := os.WriteFile(filepath.Join(dir, junk), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -141,5 +142,29 @@ func TestDiskNamesByPrefix(t *testing.T) {
 	}
 	if got := diskNames(filepath.Join(dir, "absent"), ""); len(got) != 0 {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestDiskLongName(t *testing.T) {
+	dir := t.TempDir()
+	name := "cfg/" + strings.Repeat("n", 296)
+	if err := writeDisk(dir, name, []byte("x"), "v"); err != nil {
+		t.Fatal(err)
+	}
+	if content, version, ok := readDisk(dir, name); !ok || string(content) != "x" || version != "v" {
+		t.Fatalf("got %q, %q, %v", content, version, ok)
+	}
+	if got := diskNames(dir, "cfg/"); !slices.Equal(got, []string{name}) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestDiskStoredNameMismatchReadsAbsent(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(diskPath(dir, "n"), encodeDisk("other", []byte("x"), "v"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := readDisk(dir, "n"); ok {
+		t.Fatal("file storing another name read as present")
 	}
 }
