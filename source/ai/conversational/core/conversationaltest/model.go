@@ -26,6 +26,7 @@ type Model struct {
 	mu       sync.Mutex
 	scripts  []Script
 	requests []conversational.Request
+	desc     conversational.ModelDescription
 }
 
 // New returns a Model that answers its n-th Stream call with scripts[n]. The test fails when Stream is
@@ -54,7 +55,7 @@ func New(t testing.TB, scripts ...Script) *Model {
 			break
 		}
 	}
-	m := &Model{t: t, scripts: scripts}
+	m := &Model{t: t, scripts: scripts, desc: conversational.ModelDescription{Provider: "scripted", ID: "scripted"}}
 	t.Cleanup(func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -96,6 +97,22 @@ func (m *Model) Stream(_ context.Context, req conversational.Request) iter.Seq2[
 			yield(nil, s.Err)
 		}
 	}
+}
+
+// Describing sets the description Describe returns and returns m. The default is provider and id
+// "scripted" with no settings.
+func (m *Model) Describing(d conversational.ModelDescription) *Model {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.desc = d
+	return m
+}
+
+// Describe returns the description set by Describing.
+func (m *Model) Describe() conversational.ModelDescription {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.desc
 }
 
 // Requests returns the requests received so far, invalid ones included.

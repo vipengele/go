@@ -39,6 +39,19 @@
 // cumulative total and replaces that of the MessageStart. A [StopReason] says why the model stopped;
 // its constants are prefixed Stop, since StopToolUse would otherwise collide with the ToolUse type.
 //
+// # Encoding
+//
+// [EncodeMessage] and [EncodeResponse] write a [Message] and a [Response] as JSON in a {"v":1,…} envelope,
+// and [DecodeMessage] and [DecodeResponse] read them back. Content is a tagged object whose type is
+// text, tool_use, tool_result, image or reasoning. A ToolUse input is a JSON string of its exact text
+// (nil is null, empty is ""), and image data and reasoning opaque data are base64, exact bytes (nil is
+// null). Strings are JSON strings, so invalid UTF-8 bytes in a string field are replaced with U+FFFD, as
+// in any JSON request to a provider; a decoded Message equals the original apart from the marks when
+// its strings are valid UTF-8. The output is not HTML-escaped. The Cache marks are not encoded and decode false. Decoding builds values,
+// never pointers; an unknown version is an [*UnsupportedVersionError], an unknown content type an
+// [*UnknownContentError], and a [StopReason] it does not know decodes as written. [Usage] has json tags
+// (input, output, cache_read, cache_write), so a record embedding it uses encoding/json directly.
+//
 // # Errors
 //
 // Every error a Model returns is an [*Error] whose [Kind] is one of RateLimited, Overloaded,
