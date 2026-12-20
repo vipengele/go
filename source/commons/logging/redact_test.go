@@ -918,3 +918,26 @@ func (b *syncBuf) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+// A following handler replays its derivations at each record, and a group among them whose name, as
+// written, is a key of the redactor has the value of every attribute under it replaced by that
+// key's marker: those of a later WithAttrs and those of the record.
+func TestFollowingHandlerReplacesEveryValueUnderAGroupWhoseNameIsAKey(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	red := redaction.NewRedaction().HTTP().Pattern("auth", regexp.MustCompile(`Authorization`), nil)
+	h := newFollowingHandler(newFanout(nil, &downstreams{}), newRedactor(red))
+	slog.New(h).With("before", "kept").WithGroup("Authorization").With("scheme", "opaque-with").
+		Info("m", "value", "opaque-cred")
+	out := buf.String()
+	for _, secret := range []string{"opaque-with", "opaque-cred", "Authorization"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("output holds %q:\n%s", secret, out)
+		}
+	}
+	if !strings.Contains(out, `"before":"kept"`) || !strings.Contains(out, `"value":"[REDACTED:`) {
+		t.Errorf("output lacks the attribute before the group or the marker of the value:\n%s", out)
+	}
+}

@@ -611,9 +611,63 @@ func TestHandlerRedactsSecretsInAttributeAndGroupNames(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("downstream records = %+v, want 1", got)
 	}
-	for k := range got[0].Attrs {
-		if strings.Contains(k, "0123456") {
-			t.Errorf("downstream attribute %q holds a name's secret", k)
-		}
+	wantDown := map[string]any{
+		"ghp_[REDACTED:gh].ghp_[REDACTED:gh]":        "plain",
+		"ghp_[REDACTED:gh].ghp_[REDACTED:gh].status": int64(200),
+		"ghp_[REDACTED:gh].password":                 "[REDACTED:pw]",
+		"ghp_[REDACTED:gh].status":                   int64(201),
+	}
+	if !reflect.DeepEqual(got[0].Attrs, wantDown) {
+		t.Errorf("downstream attributes = %#v, want %#v", got[0].Attrs, wantDown)
+	}
+}
+
+// A group opened by WithGroup whose name, as written, is a key of the redactor has the value of
+// every attribute under it replaced by that key's marker, as a slog.Group attribute under the key
+// is replaced whole, though a content Rule rewrites the name itself and no writer or downstream
+// handler can tell the group from its name. Attributes added by With under the group are replaced
+// too, and the group's name stays redacted.
+func TestHandlerReplacesEveryValueUnderAGroupWhoseNameIsAKey(t *testing.T) {
+	red := redaction.NewRedaction().HTTP().Pattern("auth", regexp.MustCompile(`Authorization`), nil)
+	logs := map[string]func(t *testing.T, down slog.Handler) (*logging.Logger, *bytes.Buffer){
+		"New": func(t *testing.T, down slog.Handler) (*logging.Logger, *bytes.Buffer) {
+			var out bytes.Buffer
+			l, err := logging.New(logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: red,
+				Downstream: []slog.Handler{down}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return l, &out
+		},
+		"Wrap": func(_ *testing.T, down slog.Handler) (*logging.Logger, *bytes.Buffer) {
+			var out bytes.Buffer
+			h := slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: noTime})
+			return logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red,
+				Downstream: []slog.Handler{down}}), &out
+		},
+	}
+	for name, build := range logs {
+		t.Run(name, func(t *testing.T) {
+			down := logtest.New()
+			l, out := build(t, down)
+			g := l.WithGroup("Authorization")
+			g.InfoContext(t.Context(), "m", "value", "opaque-cred", slog.Group("inner", "token", "opaque-inner"))
+			g.With("scheme", "opaque-with").InfoContext(t.Context(), "m")
+			for _, secret := range []string{"opaque-cred", "opaque-inner", "opaque-with"} {
+				if strings.Contains(out.String(), secret) {
+					t.Errorf("output holds %q:\n%s", secret, out.String())
+				}
+				for _, rec := range down.Records() {
+					for k, v := range rec.Attrs {
+						if strings.Contains(fmt.Sprint(v), secret) {
+							t.Errorf("downstream attribute %q = %v holds %q", k, v, secret)
+						}
+					}
+				}
+			}
+			if !strings.Contains(out.String(), "[REDACTED:") {
+				t.Errorf("output holds no marker:\n%s", out.String())
+			}
+		})
 	}
 }
