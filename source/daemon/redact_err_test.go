@@ -52,6 +52,11 @@ func TestRedactURLsStripsURLCredentialsFromTheText(t *testing.T) {
 			want: `Get "https://[::1/p": ` + dial.Error(),
 		},
 		{
+			name: "unparseable URL with an empty userinfo drops the at sign",
+			err:  urlErr("https://@[::1/p?access_token=s3cret"),
+			want: `Get "https://[::1/p": ` + dial.Error(),
+		},
+		{
 			name: "unparseable URL without a scheme drops its query",
 			err:  urlErr("%zz/p?access_token=s3cret#f"),
 			want: `Get "%zz/p": ` + dial.Error(),
