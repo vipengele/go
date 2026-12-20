@@ -2491,8 +2491,8 @@ jobs:
           MODULE: source/postgres
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-postgres-telemetry:
-    needs: [plan, build-source-postgres, build-source-telemetry-core]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.build-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
+    needs: [plan, build-source-commons, build-source-postgres, build-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.build-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
@@ -2502,8 +2502,8 @@ jobs:
       unfinished: ${{ needs.plan.outputs.unfinished-source-postgres-telemetry }}
       artifact: toleo-assets-source-postgres-telemetry
   tag-source-postgres-telemetry:
-    needs: [plan, build-source-postgres-telemetry, tag-source-postgres, tag-source-telemetry-core]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-postgres-telemetry.result == 'success' && (needs.tag-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.tag-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
+    needs: [plan, build-source-postgres-telemetry, tag-source-commons, tag-source-postgres, tag-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-postgres-telemetry.result == 'success' && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.tag-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -2569,8 +2569,8 @@ jobs:
           MODULE: source/postgres/telemetry
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-source-postgres-telemetry:
-    needs: [plan, tag-source-postgres-telemetry, ship-source-postgres, ship-source-telemetry-core]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-postgres-telemetry.result == 'success' && (needs.ship-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.ship-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
+    needs: [plan, tag-source-postgres-telemetry, ship-source-commons, ship-source-postgres, ship-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-postgres-telemetry.result == 'success' && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.ship-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: read
@@ -2585,8 +2585,8 @@ jobs:
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
   announce-source-postgres-telemetry:
-    needs: [plan, ship-source-postgres-telemetry, announce-source-postgres, announce-source-telemetry-core]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-postgres-telemetry.result == 'success' && (needs.announce-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.announce-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
+    needs: [plan, ship-source-postgres-telemetry, announce-source-commons, announce-source-postgres, announce-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-postgres-telemetry.result == 'success' && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.announce-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -2763,8 +2763,8 @@ jobs:
           MODULE: source/resilience
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-telemetry-core:
-    needs: [plan]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
+    needs: [plan, build-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
@@ -2774,8 +2774,8 @@ jobs:
       unfinished: ${{ needs.plan.outputs.unfinished-source-telemetry-core }}
       artifact: toleo-assets-source-telemetry-core
   tag-source-telemetry-core:
-    needs: [plan, build-source-telemetry-core]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-telemetry-core.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
+    needs: [plan, build-source-telemetry-core, tag-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-telemetry-core.result == 'success' && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -2841,8 +2841,8 @@ jobs:
           MODULE: source/telemetry/core
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-source-telemetry-core:
-    needs: [plan, tag-source-telemetry-core]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-telemetry-core.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
+    needs: [plan, tag-source-telemetry-core, ship-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-telemetry-core.result == 'success' && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: read
@@ -2857,8 +2857,8 @@ jobs:
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
   announce-source-telemetry-core:
-    needs: [plan, ship-source-telemetry-core]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-telemetry-core.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
+    needs: [plan, ship-source-telemetry-core, announce-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-telemetry-core.result == 'success' && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
