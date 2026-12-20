@@ -15,7 +15,7 @@ Run from `source/telemetry/core`: `go build ./...`, `go vet ./...`, `go test -ra
   `Validate`. `Config` holds no credential; collector headers go through `WithHeaders`.
 - `exporter.go` — `Option`s (`WithHeaders`, `WithWriter`) and the per-signal exporter builders for
   `otlp_grpc`, `otlp_http`, `stdout` and `none`.
-- `telemetry.go` — `New`, `Telemetry` (the three providers), `Shutdown`, `SetGlobal`,
+- `telemetry.go` — `New`, `Telemetry` (the three providers and the propagator), `Shutdown`, `SetGlobal`,
   `WithErrorHandler`. A disabled `Config` yields a `Telemetry` with no SDK.
 - `span.go` — `Span` and `Go` run a function in a span and record its error; `NewContext` and
   `FromContext` carry a `Telemetry` in a context.

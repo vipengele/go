@@ -218,6 +218,12 @@ func (t *Telemetry) LoggerProvider() log.LoggerProvider {
 	return t.loggerProvider
 }
 
+// Propagator returns the W3C trace context and baggage propagator that SetGlobal installs. It is
+// valid on a nil or disabled Telemetry, whose spans carry no recording context to propagate.
+func (t *Telemetry) Propagator() propagation.TextMapPropagator {
+	return propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
+}
+
 // Shutdown flushes and shuts down the providers: traces, then metrics, then logs. It returns, joined,
 // the error of each provider's step and the error of every export that fails between the start of
 // the shutdown and the end of its last step, except an export whose context was cancelled, whose
@@ -319,8 +325,7 @@ func (t *Telemetry) SetGlobal() {
 	otel.SetTracerProvider(t.TracerProvider())
 	otel.SetMeterProvider(t.MeterProvider())
 	otel.SetLoggerProvider(t.LoggerProvider())
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
-		propagation.TraceContext{}, propagation.Baggage{}))
+	otel.SetTextMapPropagator(t.Propagator())
 
 	if t != nil && t.errorHandler != nil {
 		otel.SetErrorHandler(otel.ErrorHandlerFunc(t.errorHandler))

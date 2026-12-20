@@ -445,6 +445,24 @@ func TestNewSetsNoGlobal(t *testing.T) {
 	}
 }
 
+func TestPropagatorValidWhenNilOrDisabled(t *testing.T) {
+	t.Parallel()
+
+	var nilTel *Telemetry
+
+	disabled, err := New(t.Context(), DefaultConfig())
+	if err != nil {
+		t.Fatalf("New() = %v, want nil", err)
+	}
+
+	for name, tel := range map[string]*Telemetry{"nil": nilTel, "disabled": disabled} {
+		fields := tel.Propagator().Fields()
+		if !slices.Contains(fields, "traceparent") || !slices.Contains(fields, "baggage") {
+			t.Errorf("%s Propagator() fields = %v, want traceparent and baggage", name, fields)
+		}
+	}
+}
+
 // TestSetGlobal sets the OpenTelemetry globals, so it does not run in parallel; it restores them.
 func TestSetGlobal(t *testing.T) {
 	tp, mp, lp := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetLoggerProvider()
@@ -481,6 +499,10 @@ func TestSetGlobal(t *testing.T) {
 	if fields := otel.GetTextMapPropagator().Fields(); !slices.Contains(fields, "traceparent") ||
 		!slices.Contains(fields, "baggage") {
 		t.Errorf("global propagator fields = %v, want traceparent and baggage", fields)
+	}
+
+	if got, want := otel.GetTextMapPropagator().Fields(), tel.Propagator().Fields(); !slices.Equal(got, want) {
+		t.Errorf("global propagator fields = %v, want Propagator() fields %v", got, want)
 	}
 
 	errSDK := errors.New("sdk error")
