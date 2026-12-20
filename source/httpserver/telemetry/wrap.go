@@ -108,6 +108,10 @@ func Wrap(t *telemetry.Telemetry, srv *http.Server, opts ...Option) {
 	}
 
 	next := srv.Handler
+	// net/http serves a nil Handler with http.DefaultServeMux.
+	if next == nil {
+		next = http.DefaultServeMux
+	}
 	handlerOpts := []otelhttp.Option{
 		otelhttp.WithTracerProvider(t.TracerProvider()),
 		otelhttp.WithMeterProvider(t.MeterProvider()),

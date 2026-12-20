@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.vipengele.org/httpserver"
 	telemetry "go.vipengele.org/telemetry/core"
@@ -188,6 +190,26 @@ func TestWrapNamesTheSpanByTheRouteTheWrappedMuxSets(t *testing.T) {
 	if s.Name != "GET /items/{id}" {
 		t.Errorf("span name = %q, want %q", s.Name, "GET /items/{id}")
 	}
+}
+
+func TestWrapServesANilHandlerWithTheDefaultServeMux(t *testing.T) {
+	rec := newRecorder(t)
+	reached := false
+	// DefaultServeMux is global and rejects a pattern registered twice, so each run takes its own.
+	path := fmt.Sprintf("/wrap-test-nil-handler-%d", time.Now().UnixNano())
+	http.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := &http.Server{}
+	Wrap(rec.tel, srv)
+
+	resp := serve(srv, httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil))
+
+	if !reached || resp.Code != http.StatusNoContent {
+		t.Errorf("reached = %v, status = %d, want the DefaultServeMux handler and 204", reached, resp.Code)
+	}
+	rec.onlySpan()
 }
 
 func TestWrapContinuesTheIncomingTraceContext(t *testing.T) {
