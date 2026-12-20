@@ -887,13 +887,11 @@ func testCommitRacesTakeover(e *env) {
 
 		var commitErr, admitErr error
 		var a agent.Admitted
-		race(2, func(i int) {
-			if i == 0 {
-				commitErr = e.s.Commit(e.ctx, old, finalRound("old"))
-				return
-			}
-			a, admitErr = e.admit(s, "m1")
-		})
+		calls := [2]func(){
+			func() { commitErr = e.s.Commit(e.ctx, old, finalRound("old")) },
+			func() { a, admitErr = e.admit(s, "m1") },
+		}
+		race(len(calls), func(i int) { calls[i]() })
 		if admitErr != nil {
 			e.t.Fatalf("round %d: Admit: %v", n, admitErr)
 		}
