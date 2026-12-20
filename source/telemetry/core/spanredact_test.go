@@ -118,21 +118,34 @@ func TestSpanErrorTextRedactsRecordErrorAndAnExceptionEvent(t *testing.T) {
 	}
 }
 
-func TestSpanErrorTextLeavesOKAndUnsetDescriptions(t *testing.T) {
+func TestSpanErrorTextRedactsOnlyAnErrorStatus(t *testing.T) {
 	t.Parallel()
 
-	for _, code := range []codes.Code{codes.Ok, codes.Unset} {
-		tel, exp, _ := redactingTelemetry(t, dropAll)
+	tests := []struct {
+		name string
+		code codes.Code
+		want string
+	}{
+		{"ok keeps the description", codes.Ok, "secret"},
+		{"unset keeps the description", codes.Unset, "secret"},
+		{"error redacts the description", codes.Error, ""},
+	}
 
-		_, span := tel.TracerProvider().Tracer("test").Start(context.Background(), "s")
-		span.SetStatus(code, "secret")
-		span.End()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		// The SDK keeps no description on these codes; the exported status matches the recorded one.
-		got := onlyExported(t, exp).Status
-		if got.Code != code || got.Description != "" {
-			t.Errorf("status = %+v, want %v with no description", got, code)
-		}
+			snap := tracetest.SpanStub{
+				Name:   "s",
+				Status: sdktrace.Status{Code: tt.code, Description: "secret"},
+			}.Snapshot()
+			span := redactSpans([]sdktrace.ReadOnlySpan{snap}, dropAll)[0]
+
+			got := span.Status()
+			if got.Code != tt.code || got.Description != tt.want {
+				t.Errorf("status = %+v, want %v with description %q", got, tt.code, tt.want)
+			}
+		})
 	}
 }
 
