@@ -11,6 +11,7 @@ import (
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/logging/logtest"
+	"go.vipengele.org/commons/redaction"
 )
 
 // nodeContext returns a context holding a child node under a root, with the property "tenant" set
@@ -42,7 +43,7 @@ func TestRecordCarriesTheExecutionContextRedactedToWriterAndDownstream(t *testin
 	down := logtest.New()
 	l := newLogger(t, logging.Options{
 		Format: logging.FormatJSON, Writer: &out, Downstream: []slog.Handler{down},
-		Redaction: logging.NewRedaction().HTTP(),
+		Redaction: redaction.NewRedaction().HTTP(),
 	})
 	l.InfoContext(ctx, "m", "k", "v")
 
@@ -87,7 +88,7 @@ func TestContextWithoutNodeAddsNothing(t *testing.T) {
 func TestRecordUnderAGroupCarriesTheExecutionContextInsideIt(t *testing.T) {
 	ctx, _, childID := nodeContext(t)
 	rec := logtest.New()
-	l := logging.Wrap(rec, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()})
+	l := logging.Wrap(rec, logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()})
 	l.With("a", 1).WithGroup("g").InfoContext(ctx, "m")
 	got := rec.Records()[0].Attrs
 	if got["g.execution_context.id"] != childID || got["g.tenant"] != "acme" ||
@@ -102,7 +103,7 @@ func TestRecordUnderAGroupCarriesTheExecutionContextInsideIt(t *testing.T) {
 func TestSlogLoggerOverTheHandlerCarriesTheExecutionContext(t *testing.T) {
 	ctx, _, childID := nodeContext(t)
 	rec := logtest.New()
-	l := logging.Wrap(rec, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()})
+	l := logging.Wrap(rec, logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()})
 	slog.New(l.Handler()).InfoContext(ctx, "m")
 	got := rec.Records()[0].Attrs
 	if got["execution_context.id"] != childID || got["Authorization"] != "[REDACTED:credential]" {
@@ -128,22 +129,22 @@ func assertEnrichedOnce(t *testing.T, out *bytes.Buffer) {
 
 func TestNestedLoggerAsDownstreamCarriesTheExecutionContextOnceUnderOuterKeyRules(t *testing.T) {
 	redactions := map[string]struct {
-		rule   logging.Redaction
+		rule   redaction.Redaction
 		marker string
 	}{
-		"id":                {logging.NewRedaction().HTTP().Keys("id"), "[REDACTED]"},
-		"execution_context": {logging.NewRedaction().HTTP().Keys("execution_context"), "[REDACTED]"},
+		"id":                {redaction.NewRedaction().HTTP().Keys("id"), "[REDACTED]"},
+		"execution_context": {redaction.NewRedaction().HTTP().Keys("execution_context"), "[REDACTED]"},
 	}
-	attach := map[string]func(inner *logging.Logger, r logging.Redaction) *logging.Logger{
-		"Options.Downstream": func(inner *logging.Logger, r logging.Redaction) *logging.Logger {
+	attach := map[string]func(inner *logging.Logger, r redaction.Redaction) *logging.Logger{
+		"Options.Downstream": func(inner *logging.Logger, r redaction.Redaction) *logging.Logger {
 			return logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Redaction: r, Downstream: []slog.Handler{inner.Handler()}})
 		},
-		"AddDownstream": func(inner *logging.Logger, r logging.Redaction) *logging.Logger {
+		"AddDownstream": func(inner *logging.Logger, r redaction.Redaction) *logging.Logger {
 			outer := logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Redaction: r})
 			outer.AddDownstream(inner.Handler())
 			return outer
 		},
-		"Wrap": func(inner *logging.Logger, r logging.Redaction) *logging.Logger {
+		"Wrap": func(inner *logging.Logger, r redaction.Redaction) *logging.Logger {
 			return logging.Wrap(inner.Handler(), logging.HandlerOptions{Redaction: r})
 		},
 	}
@@ -178,7 +179,7 @@ func TestDefaultOverALoggerDefaultCarriesTheExecutionContextOnce(t *testing.T) {
 			restoreDefault(t)
 			ctx, _, childID := nodeContext(t)
 			var out bytes.Buffer
-			installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: logging.NewRedaction().HTTP()})
+			installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: redaction.NewRedaction().HTTP()})
 			slog.SetDefault(slog.New(installed.Handler()))
 
 			derive(logging.Default()).InfoContext(ctx, "m", "list", []string{"x", "y"})
@@ -199,7 +200,7 @@ func TestDefaultOverALoggerDefaultCarriesTheExecutionContextOnceInsideItsGroup(t
 	restoreDefault(t)
 	ctx, _, childID := nodeContext(t)
 	var out bytes.Buffer
-	installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: logging.NewRedaction().HTTP()})
+	installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: redaction.NewRedaction().HTTP()})
 	slog.SetDefault(slog.New(installed.Handler()))
 
 	logging.Default().With("a", 1).WithGroup("g").InfoContext(ctx, "m")
@@ -227,7 +228,7 @@ func (h freshHandler) Handle(ctx context.Context, _ slog.Record) error {
 func TestFreshRecordWrittenThroughANestedLoggerCarriesTheExecutionContext(t *testing.T) {
 	ctx, _, childID := nodeContext(t)
 	var out bytes.Buffer
-	inner := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: logging.NewRedaction().HTTP()})
+	inner := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: redaction.NewRedaction().HTTP()})
 	logging.Wrap(slog.DiscardHandler, logging.HandlerOptions{Downstream: []slog.Handler{freshHandler{fresh: inner}}}).InfoContext(ctx, "m")
 
 	assertEnrichedOnce(t, &out)
@@ -260,7 +261,7 @@ func TestCallerAttributeKeyedExecutionContextIsRedactedByItsOwnKey(t *testing.T)
 	l := newLogger(t, logging.Options{
 		Format:    logging.FormatJSON,
 		Writer:    &out,
-		Redaction: logging.NewRedaction().Keys("execution_context"),
+		Redaction: redaction.NewRedaction().Keys("execution_context"),
 	})
 	l.LogAttrs(ctx, slog.LevelInfo, "m", slog.String("execution_context", "forged-secret"))
 

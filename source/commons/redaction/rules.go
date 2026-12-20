@@ -1,4 +1,4 @@
-package logging
+package redaction
 
 import (
 	"fmt"
@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Redaction names what a [Logger] redacts. It is an immutable value: every method returns a new
+// Redaction names what a [Redactor] redacts. It is an immutable value: every method returns a new
 // Redaction and leaves its receiver as it was, so a base shared by several loggers can be
 // extended for one of them without reaching the others. The zero Redaction, which [NewRedaction]
 // returns, is valid and redacts nothing; every rule is opt-in. The methods add to each other in
@@ -29,7 +29,7 @@ import (
 // characters after it is left alone.
 //
 // A value pattern matches a secret in free text: in messages, in string attribute values and in
-// the lines a [RedactingWriter] writes. A match becomes a marker. A match inside a marker, or one
+// the lines a [Writer] writes. A match becomes a marker. A match inside a marker, or one
 // that a validator refuses, is left alone.
 //
 // The marker of a rule of [Redaction.HTTP], [Redaction.Identity], [Redaction.Health],

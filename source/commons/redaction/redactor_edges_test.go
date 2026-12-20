@@ -1,10 +1,10 @@
-package logging
+package redaction
 
 import (
 	"bytes"
 	"fmt"
-	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,14 +16,14 @@ func TestValueMatchesTheLongerOfTwoStartingTogetherWins(t *testing.T) {
 		"long first":  NewRedaction().Pattern("long", long, nil).Pattern("short", short, nil),
 	} {
 		t.Run(name, func(t *testing.T) {
-			assertLine(t, newRedactor(red), "a foobar b", "a [REDACTED:long] b")
-			assertLine(t, newRedactor(red), `{"m":"a foobar b"}`, `{"m":"a [REDACTED:long] b"}`)
+			assertLine(t, New(red), "a foobar b", "a [REDACTED:long] b")
+			assertLine(t, New(red), `{"m":"a foobar b"}`, `{"m":"a [REDACTED:long] b"}`)
 		})
 	}
 }
 
 func TestValueMatchesAdjacentMatchesAreBothRedacted(t *testing.T) {
-	r := newRedactor(NewRedaction().
+	r := New(NewRedaction().
 		Pattern("a", regexp.MustCompile(`aa`), nil).
 		Pattern("b", regexp.MustCompile(`bb`), nil))
 	assertLine(t, r, "x aabb y", "x [REDACTED:a][REDACTED:b] y")
@@ -31,7 +31,7 @@ func TestValueMatchesAdjacentMatchesAreBothRedacted(t *testing.T) {
 }
 
 func TestValueMatchesNumberOutsideAStringRunningToTheEdgesOfTheText(t *testing.T) {
-	r := newRedactor(NewRedaction().Payment())
+	r := New(NewRedaction().Payment())
 	// A piece of a JSON line may start and end inside a number, with no byte before or after it.
 	const number = "4111111111111111123"
 	got := r.valueMatches(number, shapeJSON, jsonString{})
@@ -42,7 +42,7 @@ func TestValueMatchesNumberOutsideAStringRunningToTheEdgesOfTheText(t *testing.T
 }
 
 func TestValueMatchesTouchingAMarkerAreNotOverlappingIt(t *testing.T) {
-	r := newRedactor(NewRedaction().Identity())
+	r := New(NewRedaction().Identity())
 	assertLine(t, r, "[REDACTED]alice@example.com", "[REDACTED][REDACTED:email]")
 	assertLine(t, r, "alice@example.com[REDACTED]", "[REDACTED:email][REDACTED]")
 }
@@ -85,36 +85,13 @@ func TestEscapeEnd(t *testing.T) {
 	}
 }
 
-func TestHandlerRedactsAFloatHoldingAnInteger(t *testing.T) {
-	zero := regexp.MustCompile(`^0$`)
-	huge := regexp.MustCompile(`^\d{20}$`)
-	red := NewRedaction().Pattern("zero", zero, nil).Pattern("huge", huge, nil)
-	tests := []struct {
-		name string
-		in   float64
-		want any
-	}{
-		{"zero", 0, "[REDACTED:zero]"},
-		{"1e19", 1e19, 1e19},
-		{"negative", -1, -1.0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, rec := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", tt.in) })
-			if rec["v"] != tt.want {
-				t.Errorf("v = %v, want %v", rec["v"], tt.want)
-			}
-		})
-	}
-}
-
 func TestRedactingWriterOverflowValueMatchStartingAtTheCut(t *testing.T) {
-	r := newRedactor(NewRedaction().Identity())
+	r := New(NewRedaction().Identity())
 	cut := maxBuffered + 1 - overflowWindow
 	const email = "alice@example.com"
 	in := filler(cut) + email + filler(maxBuffered+1-cut-len(email))
 	var out bytes.Buffer
-	w := newRedactingWriter(&out, r)
+	w := NewWriter(&out, r)
 	writeAll(t, w, in)
 	if got := out.Len(); got != cut {
 		t.Fatalf("overflow flushed %d bytes, want %d", got, cut)
@@ -126,7 +103,7 @@ func TestRedactingWriterOverflowValueMatchStartingAtTheCut(t *testing.T) {
 }
 
 func TestRedactionCardRunEdges(t *testing.T) {
-	r := newRedactor(NewRedaction().Payment().Identity())
+	r := New(NewRedaction().Payment().Identity())
 	tests := []struct{ name, in, want string }{
 		{"19 digits", "ref 2222222222242222222", "ref [REDACTED:card]"},
 		{"cards around a dash and a bracket",
@@ -308,5 +285,58 @@ func TestDigitRun(t *testing.T) {
 				t.Errorf("digitRun(%q, %d, %d) = %d, %d, want %d, %d", tt.s, tt.start, tt.end, a, b, tt.wantStart, tt.wantEnd)
 			}
 		})
+	}
+}
+
+func TestRedactionJSONNumberAndEscapeEdges(t *testing.T) {
+	card := New(NewRedaction().Payment())
+	assertLine(t, card, `{"n":1234111111111111111}`, `{"n":"[REDACTED:card]"}`)
+	assertLine(t, card, "card 4111 1111 1111 1111 123a", "card [REDACTED:card] 123a")
+	assertLine(t, card, "ref 48940155153274458 41111 6820134331579023065-7434355134934539 pay",
+		"ref [REDACTED:card]-7434355134934539 pay")
+
+	// A match inside a number that the card match widened over is dropped.
+	overlap := New(NewRedaction().Payment().Pattern("x", regexp.MustCompile(`123`), nil))
+	assertLine(t, overlap, `{"n":4111111111111111123}`, `{"n":"[REDACTED:card]"}`)
+
+	// A match that starts at the byte an escape names, and holds that byte, is dropped when the
+	// text after the escape does not match alone.
+	tag := New(NewRedaction().Pattern("tag", regexp.MustCompile(`n\d{3}`), nil))
+	if got, in := tag.lineAs(`{"msg":"a\n123"}`, shapeJSON), `{"msg":"a\n123"}`; got != in {
+		t.Errorf("lineAs(%q) = %q, want it unchanged", in, got)
+	}
+}
+
+func TestWholeNumber(t *testing.T) {
+	tests := []struct {
+		s          string
+		start, end int
+		want       bool
+	}{
+		{"[1 2]", 1, 4, false},
+		{"[12]", 1, 3, true},
+		{"[12 x]", 1, 3, false},
+		{"a12", 1, 3, false},
+	}
+	for _, tt := range tests {
+		if got := wholeNumber(tt.s, tt.start, tt.end); got != tt.want {
+			t.Errorf("wholeNumber(%q, %d, %d) = %v, want %v", tt.s, tt.start, tt.end, got, tt.want)
+		}
+	}
+}
+
+func TestEscapeEndStopsAtTheEscape(t *testing.T) {
+	if end, ok := escapeEnd(`\nab`, 1, jsonString{}); !ok || end != 2 {
+		t.Errorf("escapeEnd inside the escape = %d, %v, want 2, true", end, ok)
+	}
+	if end, ok := escapeEnd(`\nab`, 3, jsonString{}); ok {
+		t.Errorf("escapeEnd past the escape = %d, true, want false", end)
+	}
+}
+
+func TestCloseSpansMergesASpanWidenedLeftIntoThePreviousOne(t *testing.T) {
+	got := closeSpans("49734233509401973 6116382984149825561", 0, 37, [][2]int{{0, 4}, {35, 36}})
+	if want := [][2]int{{0, 36}}; !slices.Equal(got, want) {
+		t.Errorf("closeSpans = %v, want %v", got, want)
 	}
 }

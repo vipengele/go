@@ -3,223 +3,19 @@ package logging
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"slices"
+	"math/rand/v2"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"go.vipengele.org/commons/redaction"
 )
-
-func TestRedactorLineText(t *testing.T) {
-	r := newRedactor(NewRedaction().HTTP().Prefixes("ghp_", "sk-").Keys("X-Api-Key"))
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"tool prefix", "token ghp_abc123/+=.~-_ end", "token ghp_[REDACTED] end"},
-		{"second tool prefix", "key=sk-XYZ", "key=sk-[REDACTED]"},
-		{"bare prefix untouched", "the ghp_ prefix", "the ghp_ prefix"},
-		{"prefix at end untouched", "ends with ghp_", "ends with ghp_"},
-		{"bearer", "sent Bearer abc.def-ghi now", "sent Bearer [REDACTED:credential] now"},
-		{"basic", "sent Basic dXNlcjpwYXNz= now", "sent Basic [REDACTED:credential] now"},
-		{"bare bearer untouched", "a Bearer  token", "a Bearer  token"},
-		{"http header", "Authorization: Bearer abc", "Authorization: [REDACTED:credential]"},
-		{"header case-insensitive", "authorization: secret value", "authorization: [REDACTED:credential]"},
-		{"proxy header", "Proxy-Authorization: Basic xyz", "Proxy-Authorization: [REDACTED:credential]"},
-		{"cookie", "Cookie: a=b; c=d", "Cookie: [REDACTED:credential]"},
-		{"set-cookie", "SET-COOKIE: sid=1; Path=/", "SET-COOKIE: [REDACTED:credential]"},
-		{"tool header", "x-api-key: 12345", "x-api-key: [REDACTED]"},
-		{"header value ends at line end", "Cookie: a=b\nnext line", "Cookie: [REDACTED:credential]\nnext line"},
-		{"nothing to redact", "plain text", "plain text"},
-		{"name after a space", "sent Cookie: a=b", "sent Cookie: [REDACTED:credential]"},
-		{"name after a tab", "\tCookie: a=b", "\tCookie: [REDACTED:credential]"},
-		{"name after a quote", `"Authorization: x"`, `"Authorization: [REDACTED:credential]`},
-		{"name after a brace", "{Cookie: a=b}", "{Cookie: [REDACTED:credential]"},
-		{"name after a comma", "a,Cookie: a=b", "a,Cookie: [REDACTED:credential]"},
-		{"name after an equals sign", "h=Authorization: x", "h=Authorization: [REDACTED:credential]"},
-		{"name after an escaped newline", `a\nCookie: x`, `a\nCookie: [REDACTED:credential]`},
-		{"longer name ending in a name", "X-Authorization: v", "X-Authorization: v"},
-		{"longer cookie name", "X-Cookie: v", "X-Cookie: v"},
-		{"name after an underscore", "my_cookie: v", "my_cookie: v"},
-		{"name after a letter", "xAuthorization: v", "xAuthorization: v"},
-		{"name after a digit", "2Cookie: v", "2Cookie: v"},
-		{"name after an upper-case escape letter", `a\NCookie: v`, `a\NCookie: v`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := r.lineAs(tt.in, shapeText); got != tt.want {
-				t.Errorf("line(%q) = %q, want %q", tt.in, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestRedactorLineJSON(t *testing.T) {
-	r := newRedactor(NewRedaction().HTTP().Prefixes("ghp_"))
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{
-			"header in a string ends at the closing quote",
-			`{"msg":"Authorization: Bearer abc","n":1}`,
-			`{"msg":"Authorization: [REDACTED:credential]","n":1}`,
-		},
-		{
-			"escaped quote does not end the value",
-			`{"msg":"Cookie: a=\"b\" c","n":1}`,
-			`{"msg":"Cookie: [REDACTED:credential]","n":1}`,
-		},
-		{
-			"header key",
-			`{"AUTHORIZATION":"secret","n":1}`,
-			`{"AUTHORIZATION":"[REDACTED:credential]","n":1}`,
-		},
-		{
-			"prefix",
-			`{"msg":"use ghp_abc","n":1}`,
-			`{"msg":"use ghp_[REDACTED]","n":1}`,
-		},
-		{"longer key ending in a name", `{"X-Cookie":"v","n":1}`, `{"X-Cookie":"v","n":1}`},
-		{"longer authorization key", `{"X-Authorization":"v"}`, `{"X-Authorization":"v"}`},
-		{"longer name in a string", `{"msg":"X-Authorization: v"}`, `{"msg":"X-Authorization: v"}`},
-		{"name after a letter in a string", `{"msg":"aCookie: v"}`, `{"msg":"aCookie: v"}`},
-		{"name after a space in a string", `{"msg":"sent Cookie: v","n":1}`, `{"msg":"sent Cookie: [REDACTED:credential]","n":1}`},
-		{"name after an escaped newline", `{"msg":"a\nCookie: v","n":1}`, `{"msg":"a\nCookie: [REDACTED:credential]","n":1}`},
-		{"name after an escaped return", `{"msg":"a\rCookie: v"}`, `{"msg":"a\rCookie: [REDACTED:credential]"}`},
-		{"name after an escaped tab", `{"msg":"a\tCookie: v"}`, `{"msg":"a\tCookie: [REDACTED:credential]"}`},
-		{"name after another escape", `{"msg":"a\bCookie: v"}`, `{"msg":"a\bCookie: v"}`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := r.lineAs(tt.in, shapeJSON)
-			if got != tt.want {
-				t.Errorf("line(%q) = %q, want %q", tt.in, got, tt.want)
-			}
-			if !json.Valid([]byte(got)) {
-				t.Errorf("line(%q) = %q, not valid JSON", tt.in, got)
-			}
-		})
-	}
-}
-
-func TestNonEmptyDropsEmptyAndDuplicates(t *testing.T) {
-	got := nonEmpty([]string{"b", "", "a", "b", "", "a"})
-	if len(got) != 2 || !slices.Contains(got, "a") || !slices.Contains(got, "b") {
-		t.Errorf("nonEmpty = %q, want a and b once each", got)
-	}
-}
-
-// TestRedactorPrefixExtendingAnother pins that a prefix that extends another is matched whole,
-// whatever order the prefixes are given in: the run after the shorter prefix would otherwise keep
-// the rest of the longer one in front of "[REDACTED]".
-func TestRedactorPrefixExtendingAnother(t *testing.T) {
-	for _, prefixes := range [][]string{{"ab_", "ab_long_"}, {"ab_long_", "ab_"}} {
-		r := newRedactor(NewRedaction().HTTP().Prefixes(prefixes...))
-		for in, want := range map[string]string{
-			"x ab_long_XYZ y": "x ab_long_[REDACTED] y",
-			"x ab_XYZ y":      "x ab_[REDACTED] y",
-		} {
-			if got := r.lineAs(in, shapeText); got != want {
-				t.Errorf("prefixes %q: line(%q) = %q, want %q", prefixes, in, got, want)
-			}
-		}
-	}
-}
-
-// TestRedactorAuthSchemeInAnyCase pins that the prefixes of HTTP, its authentication schemes,
-// match in any letter case and keep the scheme as written, while a tool prefix matches only as
-// given.
-func TestRedactorAuthSchemeInAnyCase(t *testing.T) {
-	r := newRedactor(NewRedaction().HTTP().Prefixes("ghp_"))
-	for in, want := range map[string]string{
-		"Bearer x":                 "Bearer [REDACTED:credential]",
-		"bearer x":                 "bearer [REDACTED:credential]",
-		"BEARER x":                 "BEARER [REDACTED:credential]",
-		"bEaReR tok":               "bEaReR [REDACTED:credential]",
-		"Basic x":                  "Basic [REDACTED:credential]",
-		"basic x":                  "basic [REDACTED:credential]",
-		"BASIC x":                  "BASIC [REDACTED:credential]",
-		`{"auth":"bearer abc123"}`: `{"auth":"bearer [REDACTED:credential]"}`,
-		"ghp_x":                    "ghp_[REDACTED]",
-		"GHP_x":                    "GHP_x",
-		"Ghp_x":                    "Ghp_x",
-		"bearer":                   "bearer",
-		"bearer  x":                "bearer  x",
-	} {
-		got := r.line(in)
-		if got != want {
-			t.Errorf("line(%q) = %q, want %q", in, got, want)
-		}
-		if again := r.line(got); again != got {
-			t.Errorf("line(%q) = %q, not idempotent on %q", got, again, in)
-		}
-	}
-}
-
-// TestRedactorToolPrefixExtendingAScheme pins that a tool prefix that extends an HTTP scheme
-// is tried first and matched as given, while the scheme alone still matches in any letter case.
-func TestRedactorToolPrefixExtendingAScheme(t *testing.T) {
-	r := newRedactor(NewRedaction().HTTP().Prefixes("Basic ab_"))
-	for in, want := range map[string]string{
-		"x Basic ab_XYZ y": "x Basic ab_[REDACTED] y",
-		"x basic ab_XYZ y": "x basic [REDACTED:credential] y",
-		"x BASIC XYZ y":    "x BASIC [REDACTED:credential] y",
-	} {
-		if got := r.lineAs(in, shapeText); got != want {
-			t.Errorf("line(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-func TestRedactorZeroRedactionRedactsNothing(t *testing.T) {
-	r := newRedactor(NewRedaction())
-	for _, in := range []string{
-		"Authorization: x",
-		"Cookie: x",
-		"Bearer abc",
-		"Basic abc",
-		"ssn: 123-45-6789",
-		"card 4111 1111 1111 1111",
-		"mail alice@example.com",
-		`{"Authorization":"x","n":1}`,
-		`{"Cookie":[1,2]}`,
-		"any: value",
-		"plain text",
-	} {
-		if got := r.line(in); got != in {
-			t.Errorf("line(%q) = %q, want it unchanged", in, got)
-		}
-	}
-	if _, ok := r.keyMarker("Authorization"); ok {
-		t.Error("keyMarker(Authorization) reports a key, want none")
-	}
-}
-
-func TestRedactorHTTPRedactsTheCredentials(t *testing.T) {
-	r := newRedactor(NewRedaction().HTTP())
-	for in, want := range map[string]string{
-		"Authorization: x":       "Authorization: [REDACTED:credential]",
-		"Proxy-Authorization: x": "Proxy-Authorization: [REDACTED:credential]",
-		"Cookie: x":              "Cookie: [REDACTED:credential]",
-		"Set-Cookie: x":          "Set-Cookie: [REDACTED:credential]",
-		"Bearer abc":             "Bearer [REDACTED:credential]",
-		"Basic abc":              "Basic [REDACTED:credential]",
-	} {
-		if got := r.lineAs(in, shapeText); got != want {
-			t.Errorf("line(%q) = %q, want %q", in, got, want)
-		}
-	}
-	for _, key := range []string{"authorization", "Proxy-Authorization", "COOKIE", "set-cookie", "set_cookie", "setCookie"} {
-		if mk, ok := r.keyMarker(key); !ok || mk != "[REDACTED:credential]" {
-			t.Errorf("keyMarker(%q) = %q, %v, want [REDACTED:credential], true", key, mk, ok)
-		}
-	}
-}
 
 // stringer formats as a token-bearing string.
 type stringer struct{}
@@ -237,7 +33,7 @@ func (valuer) LogValue() slog.Value {
 type plain struct{ Token string }
 
 // logJSON logs through a redacting handler over a JSON handler and returns the decoded record.
-func logJSON(t *testing.T, red Redaction, use func(*slog.Logger)) (string, map[string]any) {
+func logJSON(t *testing.T, red redaction.Redaction, use func(*slog.Logger)) (string, map[string]any) {
 	t.Helper()
 	var buf bytes.Buffer
 	h := newRedactingHandler(slog.NewJSONHandler(&buf, nil), newRedactor(red), FormatJSON)
@@ -260,7 +56,7 @@ func assertNoSecret(t *testing.T, out string) {
 }
 
 func TestHandlerRedactsMessage(t *testing.T) {
-	out, rec := logJSON(t, NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
+	out, rec := logJSON(t, redaction.NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
 		l.Info("calling with Bearer abc and ghp_abc")
 	})
 	assertNoSecret(t, out)
@@ -270,7 +66,7 @@ func TestHandlerRedactsMessage(t *testing.T) {
 }
 
 func TestHandlerRedactsAttributes(t *testing.T) {
-	out, rec := logJSON(t, NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
+	out, rec := logJSON(t, redaction.NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
 		l.Info("m",
 			slog.String("token", "ghp_abc"),
 			slog.String("AUTHORIZATION", "s3cret"),
@@ -294,7 +90,7 @@ func TestHandlerRedactsAttributes(t *testing.T) {
 }
 
 func TestHandlerIdentityRedactsWordKeyAttributes(t *testing.T) {
-	out, rec := logJSON(t, NewRedaction().HTTP().Identity(), func(l *slog.Logger) {
+	out, rec := logJSON(t, redaction.NewRedaction().HTTP().Identity(), func(l *slog.Logger) {
 		l.Info("bound to IP address: 10.0.0.1 by git@github.com: ok",
 			slog.String("address", ":8080"),
 			slog.String("phone", "555 0100"),
@@ -317,7 +113,7 @@ func TestHandlerIdentityRedactsWordKeyAttributes(t *testing.T) {
 }
 
 func TestHandlerRedactsFormattedValues(t *testing.T) {
-	out, rec := logJSON(t, NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
+	out, rec := logJSON(t, redaction.NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
 		l.Info("m",
 			slog.Any("err", errors.New("failed with ghp_err")),
 			slog.Any("str", stringer{}),
@@ -355,7 +151,7 @@ func TestHandlerRedactsFormattedValues(t *testing.T) {
 }
 
 func TestHandlerRedactsGroupedAttributes(t *testing.T) {
-	out, rec := logJSON(t, NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
+	out, rec := logJSON(t, redaction.NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
 		l.Info("m", slog.Group("req",
 			slog.Group("headers", slog.String("Set-Cookie", "abc"), slog.String("Accept", "*/*")),
 			slog.String("url", "https://x/?t=ghp_abc"),
@@ -376,7 +172,7 @@ func TestHandlerRedactsGroupedAttributes(t *testing.T) {
 }
 
 func TestHandlerWithAttrsAndWithGroup(t *testing.T) {
-	out, rec := logJSON(t, NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
+	out, rec := logJSON(t, redaction.NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
 		l.With(slog.String("early", "ghp_abc"), slog.String("cookie", "abc")).
 			WithGroup("g").
 			With(slog.String("mid", "Bearer abc")).
@@ -403,7 +199,7 @@ func TestHandlerWithAttrsAndWithGroup(t *testing.T) {
 
 func TestHandlerEnabledDelegates(t *testing.T) {
 	next := slog.NewTextHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: slog.LevelWarn})
-	h := newRedactingHandler(next, newRedactor(NewRedaction().HTTP()), FormatText)
+	h := newRedactingHandler(next, newRedactor(redaction.NewRedaction().HTTP()), FormatText)
 	if h.Enabled(context.Background(), slog.LevelInfo) {
 		t.Error("Enabled(info) = true under a warn handler, want false")
 	}
@@ -414,7 +210,7 @@ func TestHandlerEnabledDelegates(t *testing.T) {
 
 func TestHandlerTextOutput(t *testing.T) {
 	var buf bytes.Buffer
-	h := newRedactingHandler(slog.NewTextHandler(&buf, nil), newRedactor(NewRedaction().HTTP()), FormatText)
+	h := newRedactingHandler(slog.NewTextHandler(&buf, nil), newRedactor(redaction.NewRedaction().HTTP()), FormatText)
 	slog.New(h).Info("m", slog.String("Cookie", "abc"), slog.String("auth", "Basic abc"))
 	out := buf.String()
 	assertNoSecret(t, out)
@@ -424,7 +220,7 @@ func TestHandlerTextOutput(t *testing.T) {
 }
 
 func TestHandlerRedactsACardBesideOtherDigits(t *testing.T) {
-	out, rec := logJSON(t, NewRedaction().Payment(), func(l *slog.Logger) {
+	out, rec := logJSON(t, redaction.NewRedaction().Payment(), func(l *slog.Logger) {
 		l.Info("charge card 4111 1111 1111 1111 123", "ref", "ref 12 4111111111111111", "n", "4111111111111111 123")
 	})
 	if strings.Contains(out, "4111") {
@@ -439,42 +235,11 @@ func TestHandlerRedactsACardBesideOtherDigits(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	h := newRedactingHandler(slog.NewTextHandler(&buf, nil), newRedactor(NewRedaction().Payment()), FormatText)
+	h := newRedactingHandler(slog.NewTextHandler(&buf, nil), newRedactor(redaction.NewRedaction().Payment()), FormatText)
 	slog.New(h).Info("charge card 4111 1111 1111 1111 123", "ref", "ref 12 4111111111111111")
 	if text := buf.String(); strings.Contains(text, "4111") ||
 		!strings.Contains(text, `msg="charge card [REDACTED:card] 123"`) || !strings.Contains(text, `ref="ref 12 [REDACTED:card]"`) {
 		t.Errorf("text output %q does not carry the redacted card", text)
-	}
-}
-
-func TestRedactorLineByShape(t *testing.T) {
-	r := newRedactor(NewRedaction().HTTP().Prefixes("ghp_").Keys("X-Api-Key"))
-	tests := []struct {
-		name, in, want string
-	}{
-		{"plain quoted cookie", `Set-Cookie: sid="abc123"; Path=/`, "Set-Cookie: [REDACTED:credential]"},
-		{"json cookie key", `{"Cookie":"sid=abc"}`, `{"Cookie":"[REDACTED:credential]"}`},
-		{"json tool header key", `{"X-Api-Key":"k1","n":1}`, `{"X-Api-Key":"[REDACTED]","n":1}`},
-		{"json with spaces", `  {"x-api-key" : "k1"} `, `  {"x-api-key" : "[REDACTED]"} `},
-		{"json header in a string", `{"msg":"Cookie: a=\"b\" c","n":1}`, `{"msg":"Cookie: [REDACTED:credential]","n":1}`},
-		{"invalid json is text", `{"Cookie":"cut`, `{"Cookie":[REDACTED:credential]`},
-		{"quoted key in text", `plain "X-Api-Key":"k2" tail`, `plain "X-Api-Key":[REDACTED]`},
-		{"json array", `[{"Cookie":"a"}]`, `[{"Cookie":"[REDACTED:credential]"}]`},
-		{"bracketed text", `[INFO] Cookie: a="b" c`, `[INFO] Cookie: [REDACTED:credential]`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := r.line(tt.in)
-			if got != tt.want {
-				t.Errorf("line(%q) = %q, want %q", tt.in, got, tt.want)
-			}
-			if again := r.line(got); again != got {
-				t.Errorf("line(%q) = %q, want it unchanged", got, again)
-			}
-			if json.Valid([]byte(tt.in)) && !json.Valid([]byte(got)) {
-				t.Errorf("line(%q) = %q, not valid JSON", tt.in, got)
-			}
-		})
 	}
 }
 
@@ -520,7 +285,7 @@ type nilErr struct{ msg string }
 func (e *nilErr) Error() string { return e.msg }
 
 func TestHandlerJSONRedactsTheEncodedForm(t *testing.T) {
-	out, rec := logJSON(t, NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
+	out, rec := logJSON(t, redaction.NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
 		l.Info("m",
 			slog.Any("req", headers{In: &struct{ H map[string][]string }{H: map[string][]string{"Cookie": {"abc"}}}}),
 			slog.Any("text", textToken{}),
@@ -555,7 +320,7 @@ func (e marshalingError) MarshalJSON() ([]byte, error) { return []byte(e.body), 
 // TestHandlerJSONRedactsTheMarshalingOfAnError pins that an error that is a json.Marshaler keeps
 // the JSON object its MarshalJSON writes, redacted, and is not replaced by its Error text.
 func TestHandlerJSONRedactsTheMarshalingOfAnError(t *testing.T) {
-	out, rec := logJSON(t, NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
+	out, rec := logJSON(t, redaction.NewRedaction().HTTP().Prefixes("ghp_"), func(l *slog.Logger) {
 		l.Info("m", slog.Any("err", marshalingError{body: `{"code":7,"token":"ghp_abc","Cookie":"abc"}`}))
 	})
 	assertNoSecret(t, out)
@@ -583,7 +348,7 @@ type namedBytes []byte
 
 func TestHandlerTextRedactsTheWrittenForm(t *testing.T) {
 	var buf bytes.Buffer
-	h := newRedactingHandler(slog.NewTextHandler(&buf, nil), newRedactor(NewRedaction().HTTP().Prefixes("ghp_")), FormatText)
+	h := newRedactingHandler(slog.NewTextHandler(&buf, nil), newRedactor(redaction.NewRedaction().HTTP().Prefixes("ghp_")), FormatText)
 	slog.New(h).Info("m",
 		slog.Any("text", textToken{}),
 		slog.Any("bytes", []byte("Bearer abc")),
@@ -613,7 +378,7 @@ func TestHandlerTextRedactsTheWrittenForm(t *testing.T) {
 // not valid JSON, here a prefix matched inside a number, is written as a string, so the record
 // stays valid JSON and carries the redacted text.
 func TestHandlerJSONHandsOnAnInvalidRedactionAsAString(t *testing.T) {
-	_, rec := logJSON(t, NewRedaction().HTTP().Prefixes("1."), func(l *slog.Logger) {
+	_, rec := logJSON(t, redaction.NewRedaction().HTTP().Prefixes("1."), func(l *slog.Logger) {
 		l.Info("m", slog.Any("v", map[string]float64{"n": 1.5}))
 	})
 	if got, want := rec["v"], `{"n":1.[REDACTED]}`; got != want {
@@ -654,20 +419,20 @@ func TestHandlerKeepsCleanValuesAsWritten(t *testing.T) {
 		slog.Any("cleanfail", cleanFailingText{}),
 		slog.Any("panics", panickingText{}),
 	}
-	assertWrittenAsAlone(t, NewRedaction().HTTP().Prefixes("zzz_"), attrs...)
+	assertWrittenAsAlone(t, redaction.NewRedaction().HTTP().Prefixes("zzz_"), attrs...)
 }
 
 // TestHandlerHandsOnAPanickingValue pins that a value whose rendering panics is handed on
 // unchanged, so the handler beneath writes its own panic text, even when a prefix of the
 // redactor matches the text of the failure.
 func TestHandlerHandsOnAPanickingValue(t *testing.T) {
-	assertWrittenAsAlone(t, NewRedaction().HTTP().Prefixes("render"),
+	assertWrittenAsAlone(t, redaction.NewRedaction().HTTP().Prefixes("render"),
 		slog.Any("panics", panickingText{}))
 }
 
 // assertWrittenAsAlone fails t unless a record of attrs is written by a redacting handler with the
 // redactor of red exactly as the handler beneath it writes it alone, under each format.
-func assertWrittenAsAlone(t *testing.T, red Redaction, attrs ...any) {
+func assertWrittenAsAlone(t *testing.T, red redaction.Redaction, attrs ...any) {
 	t.Helper()
 	noTime := &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 		if a.Key == slog.TimeKey && len(groups) == 0 {
@@ -688,40 +453,6 @@ func assertWrittenAsAlone(t *testing.T, red Redaction, attrs ...any) {
 			slog.New(newRedactingHandler(tt.next(&redactedOut), newRedactor(red), tt.format)).Info("m", attrs...)
 			if got, want := redactedOut.String(), plainOut.String(); got != want {
 				t.Errorf("redacting handler wrote\n%s\nwant\n%s", got, want)
-			}
-		})
-	}
-}
-
-// TestRedactorDecodeBytes pins that a JSON string that is the base64 form of bytes holding a
-// secret becomes those bytes, redacted, as a JSON string, wherever it sits, while every other
-// string, including base64 of clean bytes and base64 that follows an escaped quote inside a
-// string, is left as it is.
-func TestRedactorDecodeBytes(t *testing.T) {
-	r := newRedactor(NewRedaction().HTTP())
-	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
-	secret := b64("Authorization: Bearer tok")
-	tests := []struct {
-		name, in, want string
-	}{
-		{"whole value", `"` + secret + `"`, `"Authorization: [REDACTED:credential]"`},
-		{"among clean strings", `["` + b64("safe") + `","` + secret + `","` + b64("x") + `"]`,
-			`["` + b64("safe") + `","Authorization: [REDACTED:credential]","` + b64("x") + `"]`},
-		{"in an object", `{"Body":"` + secret + `","n":1}`, `{"Body":"Authorization: [REDACTED:credential]","n":1}`},
-		{"padding cut", `"` + strings.TrimSuffix(secret, "=") + `"`, `"Authorization: [REDACTED:credential]"`},
-		{"quote in the bytes", `"` + b64("say \"hi\" <&> Bearer tok") + `"`, `"say \"hi\" <&> Bearer [REDACTED:credential]"`},
-		{"clean bytes", `"` + b64("raw bytes") + `"`, `"` + b64("raw bytes") + `"`},
-		{"after an escaped quote", `{"m":"x \"` + secret + `"}`, `{"m":"x \"` + secret + `"}`},
-		{"after an escaped backslash", `{"a":"\\","b":"` + secret + `"}`, `{"a":"\\","b":"Authorization: [REDACTED:credential]"}`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := r.decodeBytes(tt.in)
-			if got != tt.want {
-				t.Errorf("decodeBytes(%q) = %q, want %q", tt.in, got, tt.want)
-			}
-			if !json.Valid([]byte(got)) {
-				t.Errorf("decodeBytes(%q) = %q, not valid JSON", tt.in, got)
 			}
 		})
 	}
@@ -805,7 +536,7 @@ type holdsFirst struct {
 // pointers and interfaces it reads, and none it writes through a method, in base64 or not at all.
 // The encoded value holds the decimal form exactly when the walk finds it.
 func TestRedactorJSONBytes(t *testing.T) {
-	r := newRedactor(NewRedaction().HTTP())
+	r := newRedactor(redaction.NewRedaction().HTTP())
 	secret := [10]byte([]byte("Bearer tok"))
 	codes := "[66,101,97,114,101,114,32,116,111,107]"
 	var octets arrayCodes
@@ -951,7 +682,7 @@ func (h captureHandler) WithGroup(string) slog.Handler      { return h }
 func TestRedactorIntegerValuesHoldingACardNumber(t *testing.T) {
 	var got []slog.Attr
 	l := Wrap(slog.DiscardHandler, HandlerOptions{
-		Redaction:  NewRedaction().Payment(),
+		Redaction:  redaction.NewRedaction().Payment(),
 		Downstream: []slog.Handler{captureHandler{&got}},
 	})
 	l.InfoContext(t.Context(), "m", "card", int64(4111111111111111), "ucard", uint64(4111111111111111), "n", int64(42), "u", uint64(7),
@@ -971,4 +702,219 @@ func TestRedactorIntegerValuesHoldingACardNumber(t *testing.T) {
 			t.Errorf("%s: got %q, want [REDACTED:card]", a.Key, a.Value.String())
 		}
 	}
+}
+
+func TestRedactionIdentityRedactsAWordKeyAfterALineBreakInAStringAttribute(t *testing.T) {
+	_, rec := logJSON(t, redaction.NewRedaction().Identity(), func(l *slog.Logger) {
+		l.Info("m", "v", "shipping details\naddress: 1 Main St", "w", "ok\nIP address: 10.0.0.1")
+	})
+	if rec["v"] != "shipping details\naddress: [REDACTED:address]" || rec["w"] != "ok\nIP address: 10.0.0.1" {
+		t.Errorf("v = %q, w = %q", rec["v"], rec["w"])
+	}
+}
+
+func TestHandlerRedactsAFloatHoldingAnInteger(t *testing.T) {
+	zero := regexp.MustCompile(`^0$`)
+	huge := regexp.MustCompile(`^\d{20}$`)
+	red := redaction.NewRedaction().Pattern("zero", zero, nil).Pattern("huge", huge, nil)
+	tests := []struct {
+		name string
+		in   float64
+		want any
+	}{
+		{"zero", 0, "[REDACTED:zero]"},
+		{"1e19", 1e19, 1e19},
+		{"negative", -1, -1.0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, rec := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", tt.in) })
+			if rec["v"] != tt.want {
+				t.Errorf("v = %v, want %v", rec["v"], tt.want)
+			}
+		})
+	}
+}
+
+func TestRedactionAttributes(t *testing.T) {
+	red := redaction.NewRedaction().Identity().Payment().Health()
+	out, rec := logJSON(t, red, func(l *slog.Logger) {
+		l.Info("mail alice@example.com",
+			"dateOfBirth", "1990-01-01",
+			slog.Group("patient", "Patient_Name", "Ann Lee", "note", "card 4111 1111 1111 1111"),
+			"balance", 12.5,
+			"msg2", "iban GB82WEST12345698765432",
+			"order", "1234567812345678",
+		)
+	})
+	if rec["msg"] != "mail [REDACTED:email]" {
+		t.Errorf("msg = %v", rec["msg"])
+	}
+	if rec["dateOfBirth"] != "[REDACTED:dob]" || rec["balance"] != "[REDACTED:balance]" {
+		t.Errorf("record = %v", rec)
+	}
+	if rec["patient"] != "[REDACTED:patient]" {
+		t.Errorf("patient = %v, want the group redacted under its key", rec["patient"])
+	}
+	if rec["msg2"] != "iban [REDACTED:iban]" || rec["order"] != "1234567812345678" {
+		t.Errorf("record = %v", rec)
+	}
+	for _, secret := range []string{"alice", "1990", "Ann", "4111", "GB82"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("output %q leaks %q", out, secret)
+		}
+	}
+}
+
+func TestRedactionAttributeGroupKeys(t *testing.T) {
+	_, rec := logJSON(t, redaction.NewRedaction().Payment(), func(l *slog.Logger) {
+		l.Info("m", slog.Group("pay", "CVV", 123, "note", "4111111111111111"), "v", struct{ IBAN string }{"x"})
+	})
+	pay, _ := rec["pay"].(map[string]any)
+	if pay["CVV"] != "[REDACTED:cvv]" || pay["note"] != "[REDACTED:card]" {
+		t.Errorf("pay = %v", pay)
+	}
+	v, _ := rec["v"].(map[string]any)
+	if v["IBAN"] != "[REDACTED:iban]" {
+		t.Errorf("v = %v", v)
+	}
+}
+
+func TestRedactionTextHandler(t *testing.T) {
+	var buf bytes.Buffer
+	h := newRedactingHandler(slog.NewTextHandler(&buf, nil), newRedactor(redaction.NewRedaction().Identity()), FormatText)
+	slog.New(h).Info("ssn 123-45-6789", "email_address", "a@b.co", "v", struct{ Mail string }{"bob@example.org"})
+	out := buf.String()
+	for _, want := range []string{`msg="ssn [REDACTED:ssn]"`, `email_address=[REDACTED:email]`, `v={Mail:[REDACTED:email]}`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output %q lacks %q", out, want)
+		}
+	}
+}
+
+// randomCardLine returns a line of words and runs of 1 to 19 digit groups, joined by a space or a
+// dash, whose groups are often cut from valid card numbers so that runs hold valid windows.
+func randomCardLine(rng *rand.Rand) string {
+	cards := []string{"4111111111111111", "5555555555554444", "378282246310005", "4111111111111", "6011111111111117"}
+	var b strings.Builder
+	b.WriteString("ref")
+	for range 1 + rng.IntN(4) {
+		b.WriteString(" ")
+		for g := range 1 + rng.IntN(8) {
+			if g > 0 {
+				b.WriteString([]string{" ", "-"}[rng.IntN(2)])
+			}
+			n := 1 + rng.IntN(19)
+			if rng.IntN(2) == 0 {
+				stream := strings.Repeat(cards[rng.IntN(len(cards))], 2)
+				at := rng.IntN(len(stream) - n + 1)
+				b.WriteString(stream[at : at+n])
+				continue
+			}
+			for range n {
+				b.WriteByte(byte('0' + rng.IntN(10)))
+			}
+		}
+		b.WriteString([]string{" x", " pay", " end"}[rng.IntN(3)])
+	}
+	return b.String()
+}
+
+func TestRedactionRandomCardRunsAreIdempotentThroughTheHandler(t *testing.T) {
+	red := redaction.NewRedaction().Payment()
+	rng := rand.New(rand.NewPCG(397, 1))
+	for range 2000 {
+		in := randomCardLine(rng)
+		_, rec := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", in) })
+		v, _ := rec["v"].(string)
+		if _, rec := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", v) }); rec["v"] != v {
+			t.Errorf("handler: %q redacts to %q, and again to %q", in, v, rec["v"])
+		}
+	}
+}
+
+// longDigitRun returns a run of n one-digit groups, which holds no card number.
+func longDigitRun(n int) string { return "x " + strings.Repeat("1 ", n) }
+
+// bestOf3 returns the shortest of three timed runs of f, which damps scheduler noise.
+func bestOf3(f func()) time.Duration {
+	best := time.Duration(1<<63 - 1)
+	for range 3 {
+		begin := time.Now()
+		f()
+		best = min(best, time.Since(begin))
+	}
+	return best
+}
+
+// requireLinear fails when f over 4n units takes more than 10 times as long as over n: a linear
+// pass takes about 4 times as long and a quadratic one about 16. The smaller time is floored at
+// 5ms so timer resolution does not decide the ratio, and 30s is a ceiling against a hang. The
+// bound is a ratio, so it does not depend on how fast the machine is.
+func requireLinear(t *testing.T, what string, n int, f func(n int)) {
+	t.Helper()
+	small := max(bestOf3(func() { f(n) }), 5*time.Millisecond)
+	large := bestOf3(func() { f(4 * n) })
+	if large > 30*time.Second || large > 10*small {
+		t.Errorf("%s took %v over %d units and %v over %d: not linear", what, small, n, large, 4*n)
+	}
+}
+
+func TestRedactionLongDigitRunTakesLinearTimeThroughTheHandler(t *testing.T) {
+	red := redaction.NewRedaction().Payment()
+	run := longDigitRun(32000)
+
+	out, _ := logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", run) })
+	if !strings.Contains(out, run) {
+		t.Error("the handler changed a run that holds no card number")
+	}
+
+	requireLinear(t, "the handler over a long digit run", 8000, func(n int) {
+		v := longDigitRun(n)
+		logJSON(t, red, func(l *slog.Logger) { l.Info("m", "v", v) })
+	})
+}
+
+func TestRedactionConcurrentUse(t *testing.T) {
+	base := redaction.NewRedaction().HTTP().Identity()
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			red := base.Keys(fmt.Sprintf("k%d", i)).Payment()
+			var out syncBuf
+			l, err := New(Options{Writer: &out, Format: FormatJSON, Redaction: red})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			for range 20 {
+				l.InfoContext(t.Context(), "ssn 123-45-6789", fmt.Sprintf("k%d", i), "v", "Authorization", "x")
+			}
+			if strings.Contains(out.String(), "123-45-6789") || strings.Contains(out.String(), `"v"`) {
+				t.Errorf("output leaks: %s", out.String())
+			}
+		})
+	}
+	wg.Wait()
+	if got := redaction.New(base).Text("k3: v"); got != "k3: v" {
+		t.Errorf("base gained a key: %q", got)
+	}
+}
+
+// syncBuf is a bytes.Buffer safe for concurrent use.
+type syncBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
