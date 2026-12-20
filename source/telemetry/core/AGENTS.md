@@ -13,10 +13,15 @@ Run from `source/telemetry/core`: `go build ./...`, `go vet ./...`, `go test -ra
 
 - `config.go` — `Config` (the `config:`/`doc:`-tagged section a service embeds), `DefaultConfig`,
   `Validate`. `Config` holds no credential; collector headers go through `WithHeaders`.
-- `exporter.go` — `Option`s (`WithHeaders`, `WithWriter`) and the per-signal exporter builders for
-  `otlp_grpc`, `otlp_http`, `stdout` and `none`.
-- `telemetry.go` — `New`, `Telemetry` (the three providers), `Shutdown`, `SetGlobal`,
+- `exporter.go` — `Option`s (`WithHeaders`, `WithWriter`, `WithSpanErrorText`) and the per-signal
+  exporter builders for `otlp_grpc`, `otlp_http`, `stdout` and `none`.
+- `telemetry.go` — `New`, `Telemetry` (the three providers and the propagator), `Shutdown`, `SetGlobal`,
   `WithErrorHandler`. A disabled `Config` yields a `Telemetry` with no SDK.
+- `spanredact.go` — the span wrapper through which `WithSpanErrorText` rewrites, at export, the
+  description of an Error status and the `exception.message` of every `exception` event, copying the
+  events so the SDK snapshot other processors share is never written. Without the option, spans are
+  exported unchanged and nothing is allocated. Core holds no redaction rules and never imports
+  `go.vipengele.org/commons`; the caller passes the function, such as one from `commons/redaction`.
 - `span.go` — `Span` and `Go` run a function in a span and record its error; `NewContext` and
   `FromContext` carry a `Telemetry` in a context.
 - `logbridge.go` — `NewLogHandler`, an `slog.Handler` that emits to the logger provider.

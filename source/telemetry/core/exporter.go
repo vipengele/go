@@ -40,6 +40,9 @@ type options struct {
 	writer       io.Writer
 	errorHandler func(error)
 
+	// spanErrorText rewrites the error text of every span before export; nil leaves it unchanged.
+	spanErrorText func(string) string
+
 	// httpClients builds the clients of the OTLP/HTTP exporters; buildExporters sets it for
 	// ExporterOTLPHTTP.
 	httpClients *httpClients
@@ -69,6 +72,23 @@ func WithWriter(w io.Writer) Option {
 		if w != nil {
 			o.writer = w
 		}
+	}
+}
+
+// WithSpanErrorText sets the function every span's error text goes through before export, whichever
+// tracer started the span: the description of a span whose status is Error, and the
+// exception.message attribute of every event named exception, the event RecordError adds. A function
+// returning "" drops the text: the description is empty and exception.message is removed, while
+// exception.type is kept. exception.stacktrace is not rewritten. A nil function, or omitting the
+// option, exports spans unchanged.
+//
+// The function is called from the goroutines that export, so it must be safe for concurrent use. It
+// acts at export, so a span processor or reader inside the process still sees the raw text. This
+// package holds no redaction rules; the caller supplies them, such as those of
+// go.vipengele.org/commons/redaction.
+func WithSpanErrorText(redact func(string) string) Option {
+	return func(o *options) {
+		o.spanErrorText = redact
 	}
 }
 

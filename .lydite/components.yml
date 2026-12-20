@@ -107,6 +107,10 @@ components:
     dir: source/daemon/telemetry
     runner: go-test
     args: ["-race", "./..."]
+  - name: httpserver-telemetry
+    dir: source/httpserver/telemetry
+    runner: go-test
+    args: ["-race", "./..."]
   - name: postgres-telemetry
     dir: source/postgres/telemetry
     runner: go-test

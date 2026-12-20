@@ -32,6 +32,8 @@ use ./source/telemetry/core
 
 use ./source/daemon/telemetry
 
+use ./source/httpserver/telemetry
+
 use ./source/postgres/telemetry
 
 use ./source/ai/conversational/core

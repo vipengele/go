@@ -403,7 +403,7 @@ func TestExportErrorsGoToTheSink(t *testing.T) {
 	sink := &exportErrors{handler: func(err error) { got = append(got, err) }}
 
 	results := []error{
-		spanExporter{failingSpanExporter{}, sink, 0}.ExportSpans(t.Context(), nil),
+		spanExporter{failingSpanExporter{}, sink, 0, nil}.ExportSpans(t.Context(), nil),
 		metricExporter{failingMetricExporter{}, sink, 0}.Export(t.Context(), &metricdata.ResourceMetrics{}),
 		logExporter{failingLogExporter{}, sink, 0}.Export(t.Context(), nil),
 	}
@@ -445,6 +445,24 @@ func TestNewSetsNoGlobal(t *testing.T) {
 	}
 }
 
+func TestPropagatorValidWhenNilOrDisabled(t *testing.T) {
+	t.Parallel()
+
+	var nilTel *Telemetry
+
+	disabled, err := New(t.Context(), DefaultConfig())
+	if err != nil {
+		t.Fatalf("New() = %v, want nil", err)
+	}
+
+	for name, tel := range map[string]*Telemetry{"nil": nilTel, "disabled": disabled} {
+		fields := tel.Propagator().Fields()
+		if !slices.Contains(fields, "traceparent") || !slices.Contains(fields, "baggage") {
+			t.Errorf("%s Propagator() fields = %v, want traceparent and baggage", name, fields)
+		}
+	}
+}
+
 // TestSetGlobal sets the OpenTelemetry globals, so it does not run in parallel; it restores them.
 func TestSetGlobal(t *testing.T) {
 	tp, mp, lp := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetLoggerProvider()
@@ -481,6 +499,13 @@ func TestSetGlobal(t *testing.T) {
 	if fields := otel.GetTextMapPropagator().Fields(); !slices.Contains(fields, "traceparent") ||
 		!slices.Contains(fields, "baggage") {
 		t.Errorf("global propagator fields = %v, want traceparent and baggage", fields)
+	}
+
+	// A composite propagator's Fields order is not deterministic.
+	got := slices.Sorted(slices.Values(otel.GetTextMapPropagator().Fields()))
+	want := slices.Sorted(slices.Values(tel.Propagator().Fields()))
+	if !slices.Equal(got, want) {
+		t.Errorf("global propagator fields = %v, want Propagator() fields %v", got, want)
 	}
 
 	errSDK := errors.New("sdk error")
