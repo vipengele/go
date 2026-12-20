@@ -3,9 +3,13 @@
 //
 // A Principal is a user, which User returns, or a service acting on its own behalf, which System
 // returns. Establish returns a context holding a new security context running as a principal;
-// From reads it back, and a context that holds none reads as having none. RunAs runs a function
-// as another principal, and only from a system principal: work running as a user never switches
-// identity.
+// From reads it back, and a context that holds none reads as having none.
+//
+// RunAs is the only guarded switch of principal: it runs a function as another principal and
+// refuses unless the current principal is a system principal. Establish is unrestricted: it
+// establishes any principal over any security context, including over a user's. It belongs where
+// the identity of the work becomes known, such as an authenticated request or a daemon's start,
+// and whoever calls it is a trust boundary.
 //
 // A security context fixes at creation its ID (32 lowercase hex digits from crypto/rand), the ID
 // of the execution context it was established in, which must exist, the time, read from a
