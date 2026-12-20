@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.vipengele.org/commons/securityctx"
@@ -72,7 +73,7 @@ func TestNewBearerAuthenticatorRejectsInvalidPrincipal(t *testing.T) {
 }
 
 func TestBearerAuthenticatorWithInvalidPrincipalAuthenticatesNothing(t *testing.T) {
-	a := &BearerAuthenticator{token: "s3cret"}
+	a := &BearerAuthenticator{token: "s3cret", principal: securityctx.System("bad name!")}
 	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
 	if err := a.Sign(t.Context(), r); err != nil {
 		t.Fatal(err)
@@ -81,8 +82,14 @@ func TestBearerAuthenticatorWithInvalidPrincipalAuthenticatesNothing(t *testing.
 	if !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("Verify = %v, want ErrUnauthenticated", err)
 	}
+	if !errors.Is(err, securityctx.ErrInvalidPrincipal) {
+		t.Errorf("Verify = %v, want securityctx.ErrInvalidPrincipal", err)
+	}
 	if err.Error() == ErrUnauthenticated.Error() {
-		t.Errorf("Verify error %q does not name the invalid Principal", err)
+		t.Errorf("Verify error %q does not differ from the wrong-token error", err)
+	}
+	if strings.Contains(err.Error(), "bad name!") {
+		t.Errorf("Verify error %q carries the configured service name", err)
 	}
 	r.Header.Set("Authorization", "Bearer wrong")
 	if _, err := a.Verify(t.Context(), r); err != ErrUnauthenticated {
@@ -109,7 +116,7 @@ func TestNoopAuthenticatorAuthenticatesNothingWithoutAValidPrincipal(t *testing.
 	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
 	for name, a := range map[string]Authenticator{
 		"zero":    NoopAuthenticator{},
-		"invalid": NewNoopAuthenticator(securityctx.User("")),
+		"invalid": NewNoopAuthenticator(securityctx.System("bad name!")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := a.Verify(t.Context(), r); !errors.Is(err, ErrUnauthenticated) {

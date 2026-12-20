@@ -52,9 +52,10 @@ func (a *BearerAuthenticator) Sign(_ context.Context, r *http.Request) error {
 }
 
 // Verify accepts a request whose Authorization header is "Bearer <token>", the scheme matched
-// without regard to case and spaces before the token ignored, and returns the Principal a holds. When that Principal fails Validate it
-// returns an error wrapping ErrUnauthenticated and the Validate error, so the error names the
-// invalid Principal and differs from the one a wrong token returns.
+// without regard to case and spaces before the token ignored, and returns the Principal a holds.
+// When that Principal fails Validate it returns an error wrapping ErrUnauthenticated and
+// securityctx.ErrInvalidPrincipal. That error differs from the one a wrong token returns and
+// carries no configured value, since the Validate text can quote the service name.
 func (a *BearerAuthenticator) Verify(_ context.Context, r *http.Request) (securityctx.Principal, error) {
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
@@ -69,8 +70,8 @@ func (a *BearerAuthenticator) Verify(_ context.Context, r *http.Request) (securi
 	if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
 		return securityctx.Principal{}, ErrUnauthenticated
 	}
-	if err := a.principal.Validate(); err != nil {
-		return securityctx.Principal{}, fmt.Errorf("%w: no valid principal is configured: %w", ErrUnauthenticated, err)
+	if a.principal.Validate() != nil {
+		return securityctx.Principal{}, fmt.Errorf("%w: no valid principal is configured: %w", ErrUnauthenticated, securityctx.ErrInvalidPrincipal)
 	}
 	return a.principal, nil
 }
@@ -91,10 +92,11 @@ func NewNoopAuthenticator(principal securityctx.Principal) NoopAuthenticator {
 func (NoopAuthenticator) Sign(context.Context, *http.Request) error { return nil }
 
 // Verify returns the Principal a holds. When it fails Validate, Verify returns an error wrapping
-// ErrUnauthenticated and the Validate error, so the error names the invalid Principal.
+// ErrUnauthenticated and securityctx.ErrInvalidPrincipal that carries no configured value, since
+// the Validate text can quote the service name.
 func (a NoopAuthenticator) Verify(context.Context, *http.Request) (securityctx.Principal, error) {
-	if err := a.principal.Validate(); err != nil {
-		return securityctx.Principal{}, fmt.Errorf("%w: no valid principal is configured: %w", ErrUnauthenticated, err)
+	if a.principal.Validate() != nil {
+		return securityctx.Principal{}, fmt.Errorf("%w: no valid principal is configured: %w", ErrUnauthenticated, securityctx.ErrInvalidPrincipal)
 	}
 	return a.principal, nil
 }
