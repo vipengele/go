@@ -31,7 +31,7 @@ func securityContext(t *testing.T) (context.Context, securityctx.SecurityContext
 type securityOnly struct{ context.Context }
 
 func (c securityOnly) Value(key any) any {
-	if v, ok := c.Context.Value(key).(*securityctx.SecurityContext); ok {
+	if v, ok := c.Context.Value(key).(securityctx.SecurityContext); ok {
 		return v
 	}
 	return nil

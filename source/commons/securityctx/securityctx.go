@@ -102,7 +102,7 @@ func Establish(ctx context.Context, principal Principal, opts ...Option) (contex
 // as a user, and the errors of Establish when principal is invalid or ctx holds no execution
 // context.
 func RunAs(ctx context.Context, principal Principal, fn func(context.Context) error) error {
-	if cur := from(ctx); cur == nil || cur.principal.kind != KindSystem {
+	if cur, ok := from(ctx); !ok || cur.principal.kind != KindSystem {
 		return ErrNotSystem
 	}
 	ctx, err := establish(ctx, principal, nil)
@@ -114,18 +114,15 @@ func RunAs(ctx context.Context, principal Principal, fn func(context.Context) er
 
 // From returns the security context ctx holds, and false when it holds none.
 func From(ctx context.Context) (SecurityContext, bool) {
-	if s := from(ctx); s != nil {
-		return *s, true
-	}
-	return SecurityContext{}, false
+	return from(ctx)
 }
 
 // Attrs returns the attributes a log record written under ctx carries, and nil when ctx holds no
 // security context: one group "security_context" holding "id", the security context's ID;
 // "principal_kind", "user" or "system"; and "principal_id", the user ID or service name.
 func Attrs(ctx context.Context) []slog.Attr {
-	s := from(ctx)
-	if s == nil {
+	s, ok := from(ctx)
+	if !ok {
 		return nil
 	}
 	return []slog.Attr{slog.Group(groupKey,
@@ -135,13 +132,15 @@ func Attrs(ctx context.Context) []slog.Attr {
 	)}
 }
 
-// ctxKey is the context.Context key under which a security context travels.
+// ctxKey is the context.Context key under which a security context travels. The security context
+// is stored by value: a context.Context whose Value forwards the key to its parent receives a
+// copy, and a pointer would let it overwrite the security context every holder of ctx reads.
 type ctxKey struct{}
 
-// from returns the security context ctx holds, and nil when it holds none.
-func from(ctx context.Context) *SecurityContext {
-	s, _ := ctx.Value(ctxKey{}).(*SecurityContext)
-	return s
+// from returns the security context ctx holds, and false when it holds none.
+func from(ctx context.Context) (SecurityContext, bool) {
+	s, ok := ctx.Value(ctxKey{}).(SecurityContext)
+	return s, ok
 }
 
 // establish creates the security context Establish and RunAs describe, recording as its place the
@@ -155,16 +154,17 @@ func establish(ctx context.Context, principal Principal, opts []Option) (context
 		return nil, ErrNoExecutionContext
 	}
 
-	parent := from(ctx)
 	o := options{clock: clock.System()}
-	if parent != nil {
-		o.clock = parent.clock
+	var parent *SecurityContext
+	if p, ok := from(ctx); ok {
+		o.clock = p.clock
+		parent = &p
 	}
 	for _, opt := range opts {
 		opt(&o)
 	}
 
-	s := &SecurityContext{
+	s := SecurityContext{
 		id:          newID(),
 		executionID: executionID,
 		time:        o.clock.Now(),

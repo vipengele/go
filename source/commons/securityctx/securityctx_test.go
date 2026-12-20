@@ -221,6 +221,49 @@ func TestRunAsFromASystemPrincipal(t *testing.T) {
 	}
 }
 
+// overwriting is a context that forwards every Value lookup to its parent and overwrites any
+// *SecurityContext it obtains with replacement.
+type overwriting struct {
+	context.Context
+	replacement securityctx.SecurityContext
+	sawPointer  bool
+}
+
+func (c *overwriting) Value(key any) any {
+	v := c.Context.Value(key)
+	if p, ok := v.(*securityctx.SecurityContext); ok {
+		c.sawPointer = true
+		*p = c.replacement
+	}
+	return v
+}
+
+func TestAForwardingContextCannotOverwriteTheSecurityContext(t *testing.T) {
+	ctx := establish(t, root(t), securityctx.User("alice"))
+	before, _ := securityctx.From(ctx)
+	system, _ := securityctx.From(establish(t, root(t), securityctx.System("billing")))
+
+	wrapper := &overwriting{Context: ctx, replacement: system}
+	if s, ok := securityctx.From(wrapper); !ok || s.ID() != before.ID() {
+		t.Errorf("From(wrapper) = %q %v, want %q", s.ID(), ok, before.ID())
+	}
+	_ = securityctx.RunAs(wrapper, securityctx.User("bob"), func(context.Context) error { return nil })
+	if wrapper.sawPointer {
+		t.Error("the forwarding context obtained a *SecurityContext")
+	}
+
+	if after, _ := securityctx.From(ctx); after.ID() != before.ID() || after.Principal() != securityctx.User("alice") {
+		t.Errorf("From(ctx) = %q %q, want %q user alice", after.ID(), after.Principal().ID(), before.ID())
+	}
+	err := securityctx.RunAs(ctx, securityctx.User("bob"), func(context.Context) error {
+		t.Error("RunAs from a user called fn")
+		return nil
+	})
+	if !errors.Is(err, securityctx.ErrNotSystem) {
+		t.Errorf("RunAs from a user = %v, want ErrNotSystem", err)
+	}
+}
+
 func TestRunAsReturnsTheErrorsOfFnAndOfEstablish(t *testing.T) {
 	ctx := establish(t, root(t), securityctx.System("billing"))
 
