@@ -6,8 +6,8 @@ import (
 	"log"
 	"testing"
 
-	"go.vipengele.org/ai/conversational"
-	"go.vipengele.org/ai/conversational/conversationaltest"
+	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/conversational/core/conversationaltest"
 )
 
 // Example runs a conversation in which the model calls a tool: the caller streams, runs the tools the

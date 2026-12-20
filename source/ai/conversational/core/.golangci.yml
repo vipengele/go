@@ -26,5 +26,5 @@ linters:
           list-mode: strict
           allow:
             - $gostd
-            - go.vipengele.org/ai/conversational
+            - go.vipengele.org/ai/conversational/core
             - go.vipengele.org/jsonschema
