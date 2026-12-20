@@ -10,9 +10,10 @@ import (
 	"go.vipengele.org/ai/conversational/core/conversationaltest"
 )
 
-// Example runs a conversation in which the model calls a tool: the caller streams, runs the tools the
-// assistant message asks for, appends both messages and streams again. Content of earlier turns is marked
-// cacheable as the conversation grows, since the Accumulator and Execute produce unmarked content.
+// Example runs a conversation in which the model calls a tool twice: the caller streams, runs the tools the
+// assistant message asks for, appends both messages and streams again. A tool that fails is returned to the
+// model like any other result. Content of earlier turns is marked cacheable as the conversation grows, since
+// the Accumulator and Execute produce unmarked content.
 func Example() {
 	type lookup struct {
 		City string `json:"city" description:"the city to look up"`
@@ -36,7 +37,8 @@ func Example() {
 	tb := &exampleTB{}
 	model := conversationaltest.New(tb,
 		conversationaltest.ToolUseReply("call-1", "weather", `{"city":"Lisbon"}`),
-		conversationaltest.TextReply("It is sunny in Lisbon."),
+		conversationaltest.ToolUseReply("call-2", "weather", `{"city":"Porto"}`),
+		conversationaltest.TextReply("It is sunny in Lisbon and Porto."),
 	)
 
 	ctx := context.Background()
@@ -68,9 +70,6 @@ func Example() {
 			if !ok {
 				continue
 			}
-			if r.IsError {
-				log.Fatal("a tool answered with an error")
-			}
 			fmt.Println(r.Content[0].(conversational.Text).Text)
 		}
 		req.Messages = append(markCached(req.Messages), resp.Message, results)
@@ -79,22 +78,22 @@ func Example() {
 		}
 	}
 
-	// The second request carries the first turn marked cacheable and the tool exchange after it unmarked,
-	// with the tool's answer in its last message.
+	// The last request carries the first exchange marked cacheable and the second after it unmarked, with
+	// the second tool's answer in its last message.
 	reqs := model.Requests()
-	if len(reqs) != 2 {
-		log.Fatalf("got %d requests, want 2", len(reqs))
+	if len(reqs) != 3 {
+		log.Fatalf("got %d requests, want 3", len(reqs))
 	}
-	msgs := reqs[1].Messages
+	msgs := reqs[2].Messages
 	answered := false
 	for _, c := range msgs[len(msgs)-1].Content {
-		if r, ok := c.(conversational.ToolResult); ok && r.ToolUseID == "call-1" {
+		if r, ok := c.(conversational.ToolResult); ok && r.ToolUseID == "call-2" && !r.IsError {
 			fmt.Println("answered: " + r.Content[0].(conversational.Text).Text)
 			answered = true
 		}
 	}
 	if !answered {
-		log.Fatal("the second request carries no result for call-1")
+		log.Fatal("the last request carries no result for call-2")
 	}
 	for _, m := range msgs {
 		var cached []bool
@@ -106,6 +105,8 @@ func Example() {
 				cached = append(cached, c.Cache)
 			case conversational.ToolResult:
 				cached = append(cached, c.Cache)
+			case conversational.Image:
+				cached = append(cached, c.Cache)
 			}
 		}
 		fmt.Printf("%s cached=%v\n", m.Role, cached)
@@ -116,8 +117,11 @@ func Example() {
 	}
 	// Output:
 	// sunny in Lisbon
-	// It is sunny in Lisbon.
-	// answered: sunny in Lisbon
+	// sunny in Porto
+	// It is sunny in Lisbon and Porto.
+	// answered: sunny in Porto
+	// user cached=[true]
+	// assistant cached=[true]
 	// user cached=[true]
 	// assistant cached=[false]
 	// user cached=[false]
@@ -149,6 +153,9 @@ func markCached(msgs []conversational.Message) []conversational.Message {
 				c.Cache = true
 				content[j] = c
 			case conversational.ToolResult:
+				c.Cache = true
+				content[j] = c
+			case conversational.Image:
 				c.Cache = true
 				content[j] = c
 			default:
