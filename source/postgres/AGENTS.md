@@ -26,8 +26,9 @@ go mod tidy
   pooler. A `Direct`
   URL alone serves both roles; a `Pooled` URL alone serves only the pooled role.
 - `Connect` takes variadic `Option`s applied to the pool config after the role's settings;
-  `WithQueryTracer(pgx.QueryTracer)` sets `ConnConfig.Tracer`. Pool settings stay owned by `Config`,
-  and the `migrate` runner opens its own connection and is not traced.
+  `WithQueryTracer(pgx.QueryTracer)` sets `ConnConfig.Tracer`. The options in this package set only the
+  tracer; an `Option` receives the pool config after validation, so one that changes pool settings
+  bypasses `Config`'s checks. The `migrate` runner opens its own connection and is not traced.
 - Errors name the role and never the URL, which can hold a password.
 - The pool floor `MinConns` is 0 by default and 0 is valid, so an idle pool holds no connection and a
   scale-to-zero database can sleep. The library starts no background work that touches the database.

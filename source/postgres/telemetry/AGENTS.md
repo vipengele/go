@@ -26,6 +26,9 @@ they need.
   query under is the caller's own, and `telemetry.Span` records the text of any error its fn
   returns, so a caller that must keep arguments out of the collector does not return the raw
   database error from it. otelpgx traces a statement only under a recording span in its context.
+- otelpgx's connection details stay on: spans carry `server.address`, `server.port`, the user name
+  and the database name, and the pool metrics' pool name is `host:port/database`; no password is
+  included.
 - A disabled `Telemetry` returns no option and no tracer; the pool is built as if this package were
   not imported.
 - `RecordStats` reads the pool's statistics through the `Telemetry`'s meter provider.

@@ -21,8 +21,9 @@ import (
 // fails with a *ConfigError when no URL serves role, the URL cannot be parsed or a setting is
 // refused.
 //
-// An Option adjusts the pool configuration after the role's settings are applied. The pool
-// settings stay the Config's; an Option sets only what the Config does not.
+// An Option receives the pool configuration after the role's settings are validated and applied.
+// The options in this package (WithQueryTracer) set only the tracer; an Option that changes pool
+// settings bypasses the Config's validation.
 func Connect(ctx context.Context, cfg Config, role Role, opts ...Option) (*pgxpool.Pool, error) {
 	pc, err := cfg.poolConfig(role)
 	if err != nil {
@@ -47,7 +48,8 @@ func Connect(ctx context.Context, cfg Config, role Role, opts ...Option) (*pgxpo
 	return pool, nil
 }
 
-// Option adjusts the pgxpool configuration Connect builds.
+// Option adjusts the pgxpool configuration Connect builds, after the role's settings are
+// validated. An Option that changes pool settings bypasses the Config's validation.
 type Option func(*pgxpool.Config)
 
 // WithQueryTracer sets t as the tracer of every connection of the pool, so it sees each query,

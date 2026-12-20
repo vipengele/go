@@ -7,7 +7,9 @@
 // returns no option, so the pool runs untraced.
 //
 // A span this package records carries the operation and no statement text, no arguments and no
-// error text. The span a caller runs the query under is the caller's own: telemetry.Span records
+// error text. otelpgx's connection details stay on: a span carries server.address, server.port,
+// the user name and the database name, and the pool metrics' pool name is host:port/database; no
+// password is included. The span a caller runs the query under is the caller's own: telemetry.Span records
 // the text of any error its fn returns, and a database error quotes the value it rejects, so a
 // caller that must keep arguments out of the collector does not return the raw database error from
 // a telemetry.Span.

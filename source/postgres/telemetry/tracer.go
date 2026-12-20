@@ -40,7 +40,8 @@ func Options(t *telemetry.Telemetry) []postgres.Option {
 
 // RecordStats exports the statistics of pool through t's meter provider, read at each collection
 // of t's metrics until t shuts down. It returns the error of registering the instruments. A
-// disabled or nil t records nothing and returns nil.
+// disabled or nil t records nothing and returns nil. The statistics callbacks keep pool reachable
+// until t shuts down and cannot be unregistered, so call it once per long-lived pool.
 func RecordStats(t *telemetry.Telemetry, pool *pgxpool.Pool) error {
 	if !t.Enabled() {
 		return nil
