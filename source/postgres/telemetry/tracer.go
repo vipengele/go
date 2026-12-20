@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -25,7 +26,9 @@ import (
 // batch, copy, prepare, connect and acquire whose context holds a recording span, such as one
 // telemetry.Span started; a statement run under no span is not traced. A span is named by the
 // statement's command keyword when it is one the tracer recognises (SELECT), and UNKNOWN otherwise,
-// so a statement run by its prepared statement name is UNKNOWN; a COPY span is named COPY and
+// so a statement run by its prepared statement name is UNKNOWN unless the name is itself a
+// recognised keyword, which then names it. The name is read from the text passed to the query, before a
+// pgx QueryRewriter runs; a COPY span is named COPY and
 // carries no table or column name. No span carries statement text, an argument, a prepared
 // statement name (pgx derives it from the statement text) or error text: an error is recorded as
 // the Error status, its SQLSTATE and its type. A Postgres error quotes the value it rejects and pgx's encoding errors quote the argument,
@@ -41,21 +44,20 @@ func Options(t *telemetry.Telemetry) []postgres.Option {
 }
 
 // RecordStats exports the statistics of pool through t's meter provider, read at each collection
-// of t's metrics until t shuts down. Every data point carries name, the caller's name for the pool,
-// as db.client.connection.pool.name. The name is unique among the pools recorded through the same t,
-// such as the pool's role and its database: the points of pools sharing a name fall into one series
-// and are summed. It reaches every reader of the metrics, so it never holds a connection string, a
-// URL or a credential. It returns the error of registering the instruments. A disabled or nil t
-// records nothing and returns nil. The statistics callbacks keep pool reachable
-// until t shuts down and cannot be unregistered, so call it once per long-lived pool.
-func RecordStats(t *telemetry.Telemetry, pool *pgxpool.Pool, name string) error {
+// of t's metrics until t shuts down. Every data point carries db.client.connection.pool.name, the
+// String of role. Two pools of the same role recorded through one t collide in one series that
+// describes neither: a gauge such as pgxpool.max_connections keeps one pool's observation. It
+// returns the error of registering the instruments. A disabled or nil t records nothing and returns
+// nil. The statistics callbacks keep pool reachable until t shuts down and cannot be unregistered,
+// so call it once per long-lived pool.
+func RecordStats(t *telemetry.Telemetry, pool *pgxpool.Pool, role postgres.Role) error {
 	if !t.Enabled() {
 		return nil
 	}
 
 	err := otelpgx.RecordStats(pool,
 		otelpgx.WithStatsMeterProvider(t.MeterProvider()),
-		otelpgx.WithStatsAttributes(attribute.String("db.client.connection.pool.name", name)),
+		otelpgx.WithStatsAttributes(attribute.String("db.client.connection.pool.name", role.String())),
 	)
 	if err != nil {
 		return fmt.Errorf("telemetry: pool statistics: %w", err)
@@ -90,9 +92,9 @@ func newTracer(tp trace.TracerProvider, mp metric.MeterProvider) *tracer {
 // they do in PostgreSQL; an unterminated comment is UNKNOWN. The keyword is the run of at most
 // keywordLimit ASCII letters that follows, and a run that goes on into an identifier is UNKNOWN, so
 // neither a literal written against the keyword nor a prepared statement name that is not a bare
-// keyword can become the name. A prepared statement name that is one, which pgx hands the tracer in
-// place of the statement it runs, never reaches operationName: TraceQueryStart and TraceBatchQuery
-// replace it with the empty statement.
+// keyword can become the name. A prepared statement name, which pgx hands the tracer in place of
+// the statement it runs, is read the same way, so a name that is a bare keyword names the span by
+// that keyword: always one of the fixed set, never the name.
 func operationName(_ context.Context, stmt string) string {
 	const keywordLimit = 16
 
@@ -282,43 +284,12 @@ func continuesIdentifier(b byte) bool {
 	return isLetter(b) || '0' <= b && b <= '9' || b == '_' || b == '$' || b >= 0x80
 }
 
-// preparedNamesKey is the key, in a connection's custom data, of the set of statement names prepared
-// on it that operationName would read as a keyword.
-const preparedNamesKey = "go.vipengele.org/postgres/telemetry.preparedNames"
-
-// isPreparedName reports whether sql is a name recorded by TracePrepareStart on conn. pgx hands the
-// tracer the name a statement is run by in place of its text, so a name such as update would
-// otherwise name the span and the metric operation UPDATE. A connection runs one statement at a
-// time, so its custom data needs no lock.
-func isPreparedName(conn *pgx.Conn, sql string) bool {
-	if conn == nil {
-		return false
-	}
-
-	names, _ := conn.PgConn().CustomData()[preparedNamesKey].(map[string]struct{})
-	_, ok := names[sql]
-
-	return ok
-}
-
-func (t *tracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if isPreparedName(conn, data.SQL) {
-		data.SQL = ""
-	}
-
-	return t.Tracer.TraceQueryStart(ctx, conn, data)
-}
-
 func (t *tracer) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryEndData) {
 	data.Err = spanError(data.Err)
 	t.Tracer.TraceQueryEnd(ctx, conn, data)
 }
 
 func (t *tracer) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pgx.TraceBatchQueryData) {
-	if isPreparedName(conn, data.SQL) {
-		data.SQL = ""
-	}
-
 	data.Err = spanError(data.Err)
 	t.Tracer.TraceBatchQuery(ctx, conn, data)
 }
@@ -363,21 +334,8 @@ func (t *tracer) TraceCopyFromEnd(ctx context.Context, conn *pgx.Conn, data pgx.
 	t.Tracer.TraceCopyFromEnd(ctx, conn, data)
 }
 
-// TracePrepareStart hands otelpgx no statement name, and records on conn a name that operationName
-// would read as a keyword, for isPreparedName.
+// TracePrepareStart hands otelpgx no statement name.
 func (t *tracer) TracePrepareStart(ctx context.Context, conn *pgx.Conn, data pgx.TracePrepareStartData) context.Context {
-	if conn != nil && data.Name != "" && data.Name != data.SQL && operationName(ctx, data.Name) != unknownOperation {
-		custom := conn.PgConn().CustomData()
-
-		names, ok := custom[preparedNamesKey].(map[string]struct{})
-		if !ok {
-			names = map[string]struct{}{}
-			custom[preparedNamesKey] = names
-		}
-
-		names[data.Name] = struct{}{}
-	}
-
 	data.Name = ""
 
 	return t.Tracer.TracePrepareStart(ctx, conn, data)
@@ -405,8 +363,8 @@ func (t *tracer) TraceAcquireEnd(ctx context.Context, pool *pgxpool.Pool, data p
 }
 
 // spanError is err without its text, for otelpgx to record. An error matching pgx.ErrNoRows, which
-// otelpgx records as no error, is pgx.ErrNoRows; an error matching only sql.ErrNoRows is not one pgx
-// returns and becomes its type. context.Canceled and context.DeadlineExceeded are themselves. A
+// otelpgx records as no error, is pgx.ErrNoRows. An error matching sql.ErrNoRows, which pgx.ErrNoRows
+// wraps and otelpgx records as no error, is pgx.ErrNoRows. context.Canceled and context.DeadlineExceeded are themselves. A
 // Postgres error whose SQLSTATE is five digits or upper-case letters in one of PostgreSQL's classes
 // and whose unlocalized severity is one PostgreSQL sends keeps those two and loses everything else:
 // its message, its detail, every field that can quote data, and its localized severity, which is
@@ -418,7 +376,7 @@ func spanError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, sql.ErrNoRows):
 		return pgx.ErrNoRows
 	case errors.Is(err, context.Canceled):
 		return context.Canceled

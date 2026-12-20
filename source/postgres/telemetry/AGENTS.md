@@ -24,7 +24,9 @@ they need.
 - The spans this package records carry no statement text, no arguments and no error text: a literal
   in a query is data, and a Postgres error quotes the value it rejects. A span is named by the
   statement's command keyword when it is in `operationName`'s fixed set, and `UNKNOWN` otherwise,
-  so a statement run by its prepared statement name is `UNKNOWN`; a COPY span is named `COPY` and
+  so a statement run by its prepared statement name is `UNKNOWN` unless the name is itself a
+  recognised keyword, which then names it (the name is read from the text passed to the query,
+  before a pgx `QueryRewriter` runs); a COPY span is named `COPY` and
   carries no table or column name. The span a caller runs the query under is the caller's own, and
   `telemetry.Span` records the text of any error its fn returns, so a caller that must keep
   arguments out of the collector does not return the raw database error from it. otelpgx traces a
@@ -34,9 +36,8 @@ they need.
 - A disabled `Telemetry` returns no option and no tracer; the pool is built as if this package were
   not imported.
 - `RecordStats` reads the pool's statistics through the `Telemetry`'s meter provider, and its
-  metrics' `db.client.connection.pool.name` is the name the caller passes. The name is unique among
-  the pools recorded through the same `Telemetry`, such as the pool's role and its database: pools
-  sharing a name are summed into one series. It reaches every reader of the metrics, so it never
-  holds a connection string, a URL or a credential.
+  metrics' `db.client.connection.pool.name` is the `postgres.Role` the caller passes, as its
+  `String()`. Two pools of the same role recorded through one `Telemetry` collide in one series that
+  describes neither.
 - `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new
   import outside the allow list or a package-level variable fails lint.

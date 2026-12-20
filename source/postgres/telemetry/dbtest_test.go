@@ -196,7 +196,7 @@ func TestDBErrorSpanCarriesNoErrorText(t *testing.T) {
 }
 
 // A statement run by its prepared statement name reaches the tracer as that name, which must not
-// name the span or the metric operation, even when the name is a keyword.
+// name the span or the metric operation.
 func TestDBStatementRunByNameIsUnknown(t *testing.T) {
 	tel, buf := stdoutTelemetry(t)
 
@@ -210,10 +210,7 @@ func TestDBStatementRunByNameIsUnknown(t *testing.T) {
 
 	defer pool.Close()
 
-	const (
-		name    = "customerlookup"
-		keyword = "update"
-	)
+	const name = "customerlookup"
 
 	err = traced(t, tel, func(ctx context.Context) error {
 		conn, err := pool.Acquire(ctx)
@@ -223,25 +220,19 @@ func TestDBStatementRunByNameIsUnknown(t *testing.T) {
 
 		defer conn.Release()
 
-		for _, n := range []string{name, keyword} {
-			if _, err := conn.Conn().Prepare(ctx, n, "SELECT 1"); err != nil {
-				return err
-			}
-
-			var one int
-			if err := conn.QueryRow(ctx, n).Scan(&one); err != nil {
-				return err
-			}
-
-			b := &pgx.Batch{}
-			b.Queue(n)
-
-			if err := conn.SendBatch(ctx, b).Close(); err != nil {
-				return err
-			}
+		if _, err := conn.Conn().Prepare(ctx, name, "SELECT 1"); err != nil {
+			return err
 		}
 
-		return nil
+		var one int
+		if err := conn.QueryRow(ctx, name).Scan(&one); err != nil {
+			return err
+		}
+
+		b := &pgx.Batch{}
+		b.Queue(name)
+
+		return conn.SendBatch(ctx, b).Close()
 	})
 	if err != nil {
 		t.Fatalf("query: %v", err)
@@ -251,7 +242,7 @@ func TestDBStatementRunByNameIsUnknown(t *testing.T) {
 		t.Fatalf("Shutdown: %v", err)
 	}
 
-	assertExportedNone(t, buf.Bytes(), name, strings.ToUpper(keyword))
+	assertExportedNone(t, buf.Bytes(), name)
 
 	var queries, batchQueries int
 
@@ -266,8 +257,8 @@ func TestDBStatementRunByNameIsUnknown(t *testing.T) {
 		}
 	}
 
-	if queries != 2 || batchQueries != 2 {
-		t.Errorf("%d query and %d batch statement spans named UNKNOWN, want 2 of each", queries, batchQueries)
+	if queries != 1 || batchQueries != 1 {
+		t.Errorf("%d query and %d batch statement spans named UNKNOWN, want 1 of each", queries, batchQueries)
 	}
 
 	points := exportedPoints(t, buf.Bytes(), "db.client.operation.duration")
@@ -347,9 +338,9 @@ func TestDBRecordStatsExportsPoolMetrics(t *testing.T) {
 
 	defer pool.Close()
 
-	const name = "poolnamesentinel"
+	name := postgres.Pooled.String()
 
-	if err := RecordStats(tel, pool, name); err != nil {
+	if err := RecordStats(tel, pool, postgres.Pooled); err != nil {
 		t.Fatalf("RecordStats: %v", err)
 	}
 

@@ -19,6 +19,7 @@ import (
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.vipengele.org/postgres"
 	telemetry "go.vipengele.org/telemetry/core"
 )
 
@@ -134,6 +135,7 @@ func exportedSpans(t *testing.T, out []byte) []exportedSpan {
 type exportedPoint struct {
 	Attributes map[string]any
 	Value      float64
+	Count      float64
 }
 
 // exportedPoints decodes the data points of the metric named name from every collection in the
@@ -244,7 +246,7 @@ func TestOptionsDisabledReturnsNone(t *testing.T) {
 			}
 
 			// A nil pool proves RecordStats reads nothing from it.
-			if err := RecordStats(tel, nil, "pooled"); err != nil {
+			if err := RecordStats(tel, nil, postgres.Pooled); err != nil {
 				t.Errorf("RecordStats = %v, want nil", err)
 			}
 		})
@@ -431,7 +433,7 @@ func TestSpanErrorKeepsOnlyWhatCarriesNoData(t *testing.T) {
 		want error
 	}{
 		"no rows":     {fmt.Errorf("get %s: %w", paramSentinel, pgx.ErrNoRows), pgx.ErrNoRows},
-		"sql no rows": {fmt.Errorf("get %s: %w", paramSentinel, sql.ErrNoRows), typeError{"*fmt.wrapError"}},
+		"sql no rows": {fmt.Errorf("get %s: %w", paramSentinel, sql.ErrNoRows), pgx.ErrNoRows},
 		"canceled":    {fmt.Errorf("%s: %w", paramSentinel, context.Canceled), context.Canceled},
 		"deadline":    {fmt.Errorf("%s: %w", paramSentinel, context.DeadlineExceeded), context.DeadlineExceeded},
 	} {
@@ -496,22 +498,54 @@ func TestTracerNamesAStatementRunByNameUnknown(t *testing.T) {
 }
 
 // pgx returns from a COPY whose describe prepare fails without calling TraceCopyFromEnd, so the
-// failed prepare ends the COPY span, once.
+// failed prepare ends the COPY span and records its metrics, once.
 func TestTracerEndsACopyWhoseDescribeFails(t *testing.T) {
-	tr, rec, ctx := recordingTracer(t)
+	tel, buf := stdoutTelemetry(t)
+
+	pc := &pgxpool.Config{ConnConfig: &pgx.ConnConfig{}}
+	Options(tel)[0](pc)
+	tr, ok := pc.ConnConfig.Tracer.(*tracer)
+	if !ok {
+		t.Fatalf("the tracer is %T, want *tracer", pc.ConnConfig.Tracer)
+	}
+
+	ctx, parent := tel.TracerProvider().Tracer("test").Start(t.Context(), "parent")
+	defer parent.End()
 
 	cctx := tr.TraceCopyFromStart(ctx, nil, pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"t"}})
 	pctx := tr.TracePrepareStart(cctx, nil, pgx.TracePrepareStartData{SQL: "select from t"})
 	tr.TracePrepareEnd(pctx, nil, pgx.TracePrepareEndData{Err: &pgconn.PgError{SeverityUnlocalized: "ERROR", Code: "42P01"}})
 	tr.TraceCopyFromEnd(cctx, nil, pgx.TraceCopyFromEndData{})
 
-	spans := rec.Ended()
-	if len(spans) != 2 || spans[1].Name() != "COPY" || spans[1].Status().Code != codes.Error {
-		t.Fatalf("spans %v, want the prepare and then one COPY with the Error status", spans)
+	if err := tel.Shutdown(t.Context()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
 	}
 
-	if got, ok := attr(spans[1], "pgx.sql_state"); !ok || got != "42P01" {
-		t.Errorf("COPY span pgx.sql_state = %q, %t; want 42P01", got, ok)
+	var durations, errorCount float64
+
+	for _, p := range exportedPoints(t, buf.Bytes(), "db.client.operation.duration") {
+		if p.Attributes["pgx.operation.type"] == "copy" {
+			durations += p.Count
+		}
+	}
+
+	for _, p := range exportedPoints(t, buf.Bytes(), "db.client.operation.errors") {
+		if p.Attributes["pgx.operation.type"] == "copy" {
+			errorCount += p.Value
+		}
+	}
+
+	if durations != 1 || errorCount != 1 {
+		t.Errorf("copy duration count %v and error count %v, want 1 each", durations, errorCount)
+	}
+
+	span := spanNamed(t, exportedSpans(t, buf.Bytes()), "COPY")
+	if span.Status.Code != "Error" {
+		t.Errorf("COPY span status %+v, want Error", span.Status)
+	}
+
+	if got := span.attr("pgx.sql_state"); got != "42P01" {
+		t.Errorf("COPY span pgx.sql_state = %v, want 42P01", got)
 	}
 }
 
@@ -532,7 +566,8 @@ func TestTracerCopySpanCarriesNoTableOrColumnName(t *testing.T) {
 }
 
 // A failed batch statement and the failed batch it ends are counted in different series of
-// db.client.operation.errors: the statement's carries its operation name, the batch's none.
+// db.client.operation.errors: the statement's carries its operation name, the batch's none. A
+// statement run by its prepared name is counted under UNKNOWN.
 func TestTracerCountsABatchStatementErrorApartFromTheBatch(t *testing.T) {
 	tel, buf := stdoutTelemetry(t)
 
@@ -545,6 +580,7 @@ func TestTracerCountsABatchStatementErrorApartFromTheBatch(t *testing.T) {
 
 	ctx := tr.TraceBatchStart(t.Context(), nil, pgx.TraceBatchStartData{Batch: &pgx.Batch{}})
 	tr.TraceBatchQuery(ctx, nil, pgx.TraceBatchQueryData{SQL: "INSERT INTO t VALUES (1)", Err: errors.New("statement")})
+	tr.TraceBatchQuery(ctx, nil, pgx.TraceBatchQueryData{SQL: "customerlookup", Err: errors.New("statement")})
 	tr.TraceBatchEnd(ctx, nil, pgx.TraceBatchEndData{Err: errors.New("batch")})
 
 	if err := tel.Shutdown(t.Context()); err != nil {
@@ -559,7 +595,7 @@ func TestTracerCountsABatchStatementErrorApartFromTheBatch(t *testing.T) {
 		}
 	}
 
-	if want := map[any]float64{"INSERT": 1, nil: 1}; !maps.Equal(got, want) {
+	if want := map[any]float64{"INSERT": 1, "UNKNOWN": 1, nil: 1}; !maps.Equal(got, want) {
 		t.Errorf("batch errors by db.operation.name = %v, want %v", got, want)
 	}
 }
