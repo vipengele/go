@@ -54,16 +54,17 @@ func (h *execctxHandler) Handle(ctx context.Context, rec slog.Record) error {
 	if ctx == nil {
 		return h.next.Handle(ctx, rec)
 	}
-	var attrs []slog.Attr
+	var e []slog.Attr
 	if execctx.ID(ctx) != "" {
-		attrs = execctx.Attrs(ctx)
+		e = execctx.Attrs(ctx)
 	}
-	attrs = append(attrs, securityctx.Attrs(ctx)...)
-	if len(attrs) == 0 {
+	s := securityctx.Attrs(ctx)
+	if len(e) == 0 && len(s) == 0 {
 		return h.next.Handle(ctx, rec)
 	}
 	rec = rec.Clone()
-	rec.AddAttrs(attrs...)
+	rec.AddAttrs(e...)
+	rec.AddAttrs(s...)
 	return h.next.Handle(ctx, rec)
 }
 
