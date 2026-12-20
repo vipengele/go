@@ -8,7 +8,9 @@
 //	redaction.NewRedaction().HTTP().Payment().Prefixes("ghp_")
 //
 // [Redaction.With] merges two Redactions into one holding the rules of both, so an application
-// can extend a base Redaction with the rules of a component, in either order. The zero
+// can extend a base Redaction with the rules of a component. The rules apply in the order they
+// were added and the first that claims a value wins, so where two rules claim the same key or
+// overlapping text, the order of the merge decides which marker is written. The zero
 // [Redaction] redacts nothing; every rule is opt-in.
 //
 // The value of a key of the Redaction, such as "Authorization" or "date_of_birth", is replaced

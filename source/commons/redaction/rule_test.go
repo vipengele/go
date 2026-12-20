@@ -66,6 +66,23 @@ func TestRedactionPolicyAddedTwiceAddsNothing(t *testing.T) {
 	}
 }
 
+func TestRedactionHTTPRepeatedThroughWithRedactsAsOnce(t *testing.T) {
+	once := NewRedaction().HTTP()
+	for name, red := range map[string]Redaction{
+		"with":          once.With(NewRedaction().HTTP()),
+		"with repeated": once.HTTP().With(once.HTTP()).With(once),
+	} {
+		if got, want := len(red.rules), len(once.rules); got != want {
+			t.Errorf("%s: %d rules, want %d", name, got, want)
+		}
+		for _, in := range []string{"Authorization: x", "use Bearer t", `{"Cookie":"c","m":"basic u"}`} {
+			if a, b := New(once).line(in), New(red).line(in); a != b {
+				t.Errorf("%s: line(%q) = %q, want %q", name, in, b, a)
+			}
+		}
+	}
+}
+
 func TestRedactionKeysAndPrefixesAddedTwiceRedactAsOnce(t *testing.T) {
 	once := New(NewRedaction().Keys("tenant").Prefixes("ghp_"))
 	twice := New(NewRedaction().Keys("tenant").Prefixes("ghp_").Keys("tenant").Prefixes("ghp_"))

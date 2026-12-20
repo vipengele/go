@@ -59,11 +59,16 @@ a writer with both layers, the redacting handler and the `redaction.Writer` bene
 through whatever `slog.Default()` is when a record is written, with the zero `redaction.Redaction`;
 `Discard()` writes nothing. A `redaction.Redaction` is an immutable value built fluently from
 `redaction.NewRedaction()`: every method (`HTTP`, `Identity`, `Health`, `Payment`, `Keys`, `Prefixes`,
-`Pattern`) returns a new value, and the zero value redacts nothing, so every rule is opt-in.
-`a.With(b)` merges two Redactions: additive, order-independent and idempotent. Keys
+`Pattern`, `Add`) returns a new value, and the zero value redacts nothing, so every rule is opt-in.
+A Redaction is an ordered list of Rules (a `Finder` from `Name`, `Prefix` or `Pattern` and a
+`Strategy` from `Marker`, joined by `NewRule`), and the first Rule that claims a value wins, so a
+key held by a Policy and by `Keys` takes the marker of the one added first. `a.With(b)` appends
+`b`'s Rules after `a`'s; adding a Policy a Redaction already holds adds nothing, so a repeated
+`HTTP()`, directly or through `With`, is idempotent. Keys
 match normalised (letter case, `_`, `-`, `'`, spaces and camelCase ignored) and whole; a rule-set
 or `Pattern` rule writes the typed marker `[REDACTED:<tag>]`, a `Keys` or `Prefixes` rule
-`[REDACTED]`. Rule definitions and validators (Luhn, mod-97, SSN) are in `redaction/rules.go`.
+`[REDACTED]`. The Policies' Rules and the validators (Luhn, mod-97, SSN) are in
+`redaction/rules.go`; `Finder`, `Strategy` and `Rule` in `finder.go`, `strategy.go` and `rule.go`.
 Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every
 `With`/`WithGroup` logger of one built `Logger`) receive each record after redaction and decide their
 own level. A `Logger` has only context-taking methods (`DebugContext`, `InfoContext`, `WarnContext`,
