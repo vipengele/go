@@ -989,3 +989,37 @@ func TestHandlerDropsAttributesThatResolveToNothingUnderAGroupWhoseNameIsAKey(t 
 type valuerOf slog.Value
 
 func (v valuerOf) LogValue() slog.Value { return slog.Value(v) }
+
+// A map value's property name or string value holding a match behind an escape, which the encoder
+// writes, is redacted, as the decoded line holds the match.
+func TestHandlerRedactsAMatchAnEscapeHidesInAMapValue(t *testing.T) {
+	var buf bytes.Buffer
+	h := newRedactingHandler(slog.NewJSONHandler(&buf, nil), newRedactor(redaction.NewRedaction().Identity()), FormatJSON)
+	slog.New(h).Info("m", "names", map[string]any{"\n123-45-6789": 1}, "values", map[string]any{"k": "\n123-45-6789"})
+	if out := buf.String(); strings.Contains(out, "6789") {
+		t.Errorf("output holds the number:\n%s", out)
+	}
+}
+
+// A slog.Group attribute whose name an outer handler rewrites is replaced whole, so an inner
+// handler that sees only the rewritten name does not write members it would withhold under the
+// name as written.
+func TestOuterHandlerReplacesAGroupAttributeWhoseNameItRewrites(t *testing.T) {
+	var out, down bytes.Buffer
+	inner, err := New(Options{Format: FormatJSON, Writer: &out, Redaction: redaction.NewRedaction().HTTP(),
+		Downstream: []slog.Handler{slog.NewJSONHandler(&down, nil)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer := Wrap(inner.Handler(), HandlerOptions{Format: FormatJSON,
+		Redaction: redaction.NewRedaction().Pattern("auth", regexp.MustCompile(`^Authorization$`), nil)})
+	outer.InfoContext(t.Context(), "m", slog.Group("Authorization", "value", "opaque-cred"))
+	for name, got := range map[string]string{"output": out.String(), "downstream": down.String()} {
+		if strings.Contains(got, "opaque-cred") {
+			t.Errorf("%s holds the credential:\n%s", name, got)
+		}
+		if want := `"[REDACTED]":"[REDACTED]"`; !strings.Contains(got, want) {
+			t.Errorf("%s lacks %s:\n%s", name, want, got)
+		}
+	}
+}

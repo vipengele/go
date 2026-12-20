@@ -17,6 +17,9 @@ import (
 	"go.vipengele.org/commons/redaction"
 )
 
+// redactedGroup is the marker of a group whose name, no key of the redactor, the redactor rewrites.
+const redactedGroup = "[REDACTED]"
+
 // redactor redacts [slog] attributes with the rules of a [redaction.Redactor]. It is immutable
 // and safe for concurrent use.
 type redactor struct{ *redaction.Redactor }
@@ -47,6 +50,13 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 	case slog.KindString:
 		a.Value = slog.StringValue(r.Text(a.Value.String()))
 	case slog.KindGroup:
+		// A group whose name the redactor rewrites is replaced whole, as [redactor.groupMarker]
+		// scopes a WithGroup of that name: a handler beneath this one sees only the rewritten name
+		// and cannot apply a key Rule of its own to the members.
+		if a.Key != key && len(a.Value.Group()) > 0 {
+			a.Value = slog.StringValue(redactedGroup)
+			return a
+		}
 		a.Value = slog.GroupValue(r.attrs(a.Value.Group(), format)...)
 	case slog.KindAny:
 		a.Value = r.anyValue(a.Value, format)
@@ -593,7 +603,7 @@ func (r *redactor) groupMarker(mk, name string) string {
 		return mk
 	}
 	if r.Name(name) != name {
-		return "[REDACTED]"
+		return redactedGroup
 	}
 	return ""
 }

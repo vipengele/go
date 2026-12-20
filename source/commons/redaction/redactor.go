@@ -584,7 +584,64 @@ func (r *Redactor) redact(s string, shape lineShape, at jsonString, md mode) str
 	}
 	s = r.replaceKeysChecked(s, shape, md, r.contentHit(s, shape, at, md))
 	spans, _ := r.contentSpans(s, shape, at, md)
-	return replaceSpans(s, spans)
+	s = replaceSpans(s, spans)
+	if shape == shapeJSON {
+		s = r.decodedValues(s, at)
+	}
+	return s
+}
+
+// decodedValues returns the JSON text s, read from the string state at, with every string, a
+// property name or a value, that holds an escape and whose decoded content a value pattern still
+// matches replaced whole by that pattern's marker as a JSON string. A decoder restores what an
+// escape writes, and an escape can hide a match from a pattern read over the escaped text: the "n"
+// of "\n123-45-6789" is a word character, so a \b before the digits does not match there. The
+// whole string takes the marker, so the line stays valid JSON. A string that opens before s or
+// does not close in it is left as it is, as its content does not decode on its own.
+func (r *Redactor) decodedValues(s string, at jsonString) string {
+	if len(r.values) == 0 || strings.IndexByte(s, '\\') < 0 {
+		return s
+	}
+	var b strings.Builder
+	last, open := 0, -1
+	k := at
+	for i := range len(s) {
+		was := k.in
+		k = k.advance(s[i : i+1])
+		switch {
+		case !was && k.in:
+			open = i
+		case was && !k.in && open >= 0:
+			if repl, ok := r.decodedMatch(s[open+1 : i]); ok {
+				b.WriteString(s[last:open])
+				b.WriteString(`"` + repl + `"`)
+				last = i + 1
+			}
+		}
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// decodedMatch returns the marker of the first value pattern that matches the decoded form of
+// content, the content of a JSON string between its quotes, outside the markers r writes, and
+// reports whether one does. Content with no escape reads the same decoded and is not checked.
+func (r *Redactor) decodedMatch(content string) (string, bool) {
+	if strings.IndexByte(content, '\\') < 0 {
+		return "", false
+	}
+	var v string
+	if json.Unmarshal([]byte(`"`+content+`"`), &v) != nil {
+		return "", false
+	}
+	ms := r.matchValues(r.values, v, shapeText, jsonString{})
+	if len(ms) == 0 {
+		return "", false
+	}
+	return ms[0].repl, true
 }
 
 // contentHit returns a function that reports whether an extent of a content Rule, as

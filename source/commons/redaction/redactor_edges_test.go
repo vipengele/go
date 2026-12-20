@@ -444,9 +444,14 @@ func TestCloseSpansMergesASpanWidenedLeftIntoThePreviousOne(t *testing.T) {
 
 func TestPatternMatchInsideUnicodeEscapeIsLeftAlone(t *testing.T) {
 	r := New(NewRedaction().Pattern("digit", regexp.MustCompile(`\d`), nil))
-	in := `{"m":"a\u0031b"}`
+	in := `{"m":"a\u0041b"}`
 	if got := r.line(in); got != in {
 		t.Errorf("line(%q) = %q, want it unchanged", in, got)
+	}
+	// The escape of a digit decodes to the digit, which the pattern matches.
+	in = `{"m":"a\u0031b"}`
+	if got, want := r.line(in), `{"m":"[REDACTED:digit]"}`; got != want {
+		t.Errorf("line(%q) = %q, want %q", in, got, want)
 	}
 }
 
@@ -757,5 +762,29 @@ func TestNameAnchoredWholeNamePatternFailsClosed(t *testing.T) {
 				t.Errorf("Name(%q) = %q, holds %q", tt.in, got, tt.kept)
 			}
 		})
+	}
+}
+
+// An escape before a match hides it from a pattern read over the escaped text, as the "n" of "\n"
+// is a word character a \b does not separate from the digits; the string a decoder restores holds
+// the match, so the whole string takes the marker, as a property name and as a value.
+func TestJSONRedactsAMatchAnEscapeHides(t *testing.T) {
+	r := New(NewRedaction().Identity())
+	for _, in := range []string{`{"\n123-45-6789":1}`, `{"k":"\n123-45-6789"}`, `{"k":"a\tb \u0031 \n123-45-6789"}`} {
+		got := r.JSON(in)
+		for _, part := range []string{"123", "45", "6789"} {
+			if strings.Contains(got, part) {
+				t.Errorf("JSON(%s) = %s, holds %q", in, got, part)
+			}
+		}
+		if !json.Valid([]byte(got)) {
+			t.Errorf("JSON(%s) = %s, not valid JSON", in, got)
+		}
+		if again := r.JSON(got); again != got {
+			t.Errorf("JSON(%s) = %s, redacted again = %s", in, got, again)
+		}
+	}
+	if in := `{"k":"\nplain"}`; r.JSON(in) != in {
+		t.Errorf("JSON(%s) = %s, want it unchanged", in, r.JSON(in))
 	}
 }
