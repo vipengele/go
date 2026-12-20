@@ -1539,8 +1539,8 @@ jobs:
           MODULE: source/filelock
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-filestore:
-    needs: [plan]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
+    needs: [plan, build-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
@@ -1550,8 +1550,8 @@ jobs:
       unfinished: ${{ needs.plan.outputs.unfinished-source-filestore }}
       artifact: toleo-assets-source-filestore
   tag-source-filestore:
-    needs: [plan, build-source-filestore]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-filestore.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
+    needs: [plan, build-source-filestore, tag-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-filestore.result == 'success' && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1617,8 +1617,8 @@ jobs:
           MODULE: source/filestore
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-source-filestore:
-    needs: [plan, tag-source-filestore]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-filestore.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
+    needs: [plan, tag-source-filestore, ship-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-filestore.result == 'success' && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: read
@@ -1633,8 +1633,8 @@ jobs:
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
   announce-source-filestore:
-    needs: [plan, ship-source-filestore]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-filestore.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
+    needs: [plan, ship-source-filestore, announce-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-filestore.result == 'success' && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
