@@ -119,8 +119,18 @@ func TestNoopAuthenticatorAuthenticatesNothingWithoutAValidPrincipal(t *testing.
 		"invalid": NewNoopAuthenticator(securityctx.System("bad name!")),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := a.Verify(t.Context(), r); !errors.Is(err, ErrUnauthenticated) {
-				t.Errorf("Verify = %v, want ErrUnauthenticated", err)
+			_, err := a.Verify(t.Context(), r)
+			if !errors.Is(err, ErrUnauthenticated) {
+				t.Fatalf("Verify = %v, want ErrUnauthenticated", err)
+			}
+			if !errors.Is(err, securityctx.ErrInvalidPrincipal) {
+				t.Errorf("Verify = %v, want securityctx.ErrInvalidPrincipal", err)
+			}
+			if err.Error() == ErrUnauthenticated.Error() {
+				t.Errorf("Verify error %q does not differ from the wrong-token error", err)
+			}
+			if strings.Contains(err.Error(), "bad name!") {
+				t.Errorf("Verify error %q carries the configured service name", err)
 			}
 		})
 	}
