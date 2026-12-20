@@ -33,12 +33,18 @@ func TestBearerAuthenticator(t *testing.T) {
 		t.Errorf("Verify with a lower-case scheme: %v", err)
 	}
 
+	r.Header.Set("Authorization", "Bearer  s3cret")
+	if _, err := a.Verify(ctx, r); err != nil {
+		t.Errorf("Verify with two spaces before the token: %v", err)
+	}
+
 	for name, header := range map[string]string{
 		"missing":      "",
 		"wrong token":  "Bearer other",
 		"prefix":       "Bearer s3cre",
 		"wrong scheme": "Basic s3cret",
 		"no token":     "Bearer",
+		"only spaces":  "Bearer   ",
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/jobs", nil)

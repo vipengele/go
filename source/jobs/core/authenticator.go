@@ -52,12 +52,16 @@ func (a *BearerAuthenticator) Sign(_ context.Context, r *http.Request) error {
 }
 
 // Verify accepts a request whose Authorization header is "Bearer <token>", the scheme matched
-// without regard to case, and returns the Principal a holds. When that Principal fails Validate it
+// without regard to case and spaces before the token ignored, and returns the Principal a holds. When that Principal fails Validate it
 // returns an error wrapping ErrUnauthenticated and the Validate error, so the error names the
 // invalid Principal and differs from the one a wrong token returns.
 func (a *BearerAuthenticator) Verify(_ context.Context, r *http.Request) (securityctx.Principal, error) {
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return securityctx.Principal{}, ErrUnauthenticated
+	}
+	token = strings.TrimLeft(token, " ")
+	if token == "" {
 		return securityctx.Principal{}, ErrUnauthenticated
 	}
 	// Comparing digests keeps the comparison constant-time in the length of the token as well.
