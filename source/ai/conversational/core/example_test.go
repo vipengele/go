@@ -33,7 +33,8 @@ func Example() {
 
 	// The scripted model stands in for a provider adapter. An example has no *testing.T, so exampleTB
 	// supplies the testing.TB the model needs; in a test, pass t.
-	model := conversationaltest.New(exampleTB{},
+	tb := &exampleTB{}
+	model := conversationaltest.New(tb,
 		conversationaltest.ToolUseReply("call-1", "weather", `{"city":"Lisbon"}`),
 		conversationaltest.TextReply("It is sunny in Lisbon."),
 	)
@@ -63,24 +64,38 @@ func Example() {
 			log.Fatal(err)
 		}
 		for _, c := range results.Content {
-			if r, ok := c.(conversational.ToolResult); ok && r.IsError {
+			r, ok := c.(conversational.ToolResult)
+			if !ok {
+				continue
+			}
+			if r.IsError {
 				log.Fatal("a tool answered with an error")
 			}
+			fmt.Println(r.Content[0].(conversational.Text).Text)
 		}
 		req.Messages = append(markCached(req.Messages), resp.Message, results)
 		if err := req.Validate(); err != nil {
 			log.Fatal(err)
 		}
 	}
-	// Output: It is sunny in Lisbon.
+	for i := len(tb.cleanups) - 1; i >= 0; i-- {
+		tb.cleanups[i]()
+	}
+	// Output:
+	// sunny in Lisbon
+	// It is sunny in Lisbon.
 }
 
-// exampleTB is the testing.TB of an example: a failure ends the example, and there is no cleanup to run.
-type exampleTB struct{ testing.TB }
+// exampleTB is the testing.TB of an example: a failure ends the example, and the cleanups it records run
+// when the example calls them, newest first, as a test runs them when it ends.
+type exampleTB struct {
+	testing.TB
+	cleanups []func()
+}
 
-func (exampleTB) Helper()                   {}
-func (exampleTB) Cleanup(func())            {}
-func (exampleTB) Errorf(f string, a ...any) { log.Fatalf(f, a...) }
+func (*exampleTB) Helper()                   {}
+func (b *exampleTB) Cleanup(f func())        { b.cleanups = append(b.cleanups, f) }
+func (*exampleTB) Errorf(f string, a ...any) { log.Fatalf(f, a...) }
 
 // markCached returns msgs with every block marked cacheable, so the next request caches the whole
 // conversation so far and its new turn follows the marked prefix.
