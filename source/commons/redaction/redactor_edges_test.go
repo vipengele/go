@@ -42,10 +42,10 @@ func TestValueMatchesNumberOutsideAStringRunningToTheEdgesOfTheText(t *testing.T
 	r := New(NewRedaction().Payment())
 	// A piece of a JSON line may start and end inside a number, with no byte before or after it.
 	const number = "4111111111111111123"
-	got := r.valueMatches(number, shapeJSON, jsonString{})
+	got := matchValues(r.values, number, shapeJSON, jsonString{})
 	want := []valueMatch{{start: 0, end: len(number), repl: `"[REDACTED:card]"`, found: true}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("valueMatches(%q) = %v, want %v", number, got, want)
+		t.Errorf("matchValues(%q) = %v, want %v", number, got, want)
 	}
 }
 

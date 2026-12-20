@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -399,6 +400,36 @@ func TestRedactingWriterOverflowSecretAtTheCut(t *testing.T) {
 				t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
 			}
 		})
+	}
+}
+
+// TestRedactingWriterOverflowEarlierRuleMatchStraddlingCut pins that a piece is extended over a
+// match of an earlier Rule that crosses the cut, even when a later Rule's match that overlaps it
+// starts first and ends before the cut: line redaction gives the overlap to the earlier Rule, so
+// a piece cut inside its match would split the secret.
+func TestRedactingWriterOverflowEarlierRuleMatchStraddlingCut(t *testing.T) {
+	r := New(NewRedaction().
+		Pattern("a", regexp.MustCompile(`S[0-9]{30}`), nil).
+		Pattern("b", regexp.MustCompile(`xS`), nil))
+	cut := maxBuffered + 1 - overflowWindow
+	const secret = "123456789012345678901234567890"
+	// The earlier Rule's match starts 9 bytes before the cut and ends 21 bytes past it; the later
+	// Rule's match "xS" ends before the cut.
+	head := filler(cut-10) + "xS" + secret
+	in := head + filler(maxBuffered+1-len(head))
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, in)
+	if out.Len() == 0 {
+		t.Fatal("overflow flushed nothing")
+	}
+	writeAll(t, w, "\n")
+	got := out.String()
+	if strings.Contains(got, "12345") || strings.Contains(got, "67890") {
+		t.Fatalf("secret leaked: %q", got[max(0, len(got)-300):])
+	}
+	if want := r.line(in) + "\n"; got != want {
+		t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
 	}
 }
 

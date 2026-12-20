@@ -224,18 +224,10 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 				}
 			}
 		}
-		for _, m := range w.r.prefix.FindAllIndex(w.buf, -1) {
+		for _, m := range w.contentMatches() {
 			if m[0] < cut && m[1] >= cut {
 				end = max(end, m[1])
 				if m[1] == len(w.buf) && cont == continueNone {
-					cont = continueToken
-				}
-			}
-		}
-		for _, m := range w.r.valueMatches(string(w.buf), w.shape, w.at) {
-			if m.start < cut && m.end >= cut {
-				end = max(end, m.end)
-				if m.end == len(w.buf) && cont == continueNone {
 					cont = continueToken
 				}
 			}
@@ -245,6 +237,29 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 		}
 		cut = end
 	}
+}
+
+// contentMatches returns the extent in buf of every match of each prefix and pattern Rule, each
+// Rule matched on buf as it stands, read as the shape of the line, and its matches resolved among
+// themselves only. Line redaction applies the Rules in order, each on what the Rules before it
+// left, so of two overlapping matches of different Rules the earlier Rule's is redacted, whichever
+// starts first. Keeping every Rule's matches covers the match of whichever Rule claims an
+// overlap, at the cost of extending a piece over a match line redaction leaves alone. A token a
+// later prefix Rule finds cut short by an earlier Rule's marker lies inside its extent here; a
+// later pattern whose match depends on the bytes beside it, such as one bounded by \b, can match
+// next to a marker where it matches nothing in buf, and a piece can split that match.
+func (w *Writer) contentMatches() [][]int {
+	var out [][]int
+	for _, c := range w.r.content {
+		if c.prefix != nil {
+			out = append(out, c.prefix.FindAllIndex(w.buf, -1)...)
+			continue
+		}
+		for _, m := range matchValues([]valueRule{c.value}, string(w.buf), w.shape, w.at) {
+			out = append(out, []int{m.start, m.end})
+		}
+	}
+	return out
 }
 
 // skipContinuation returns p without the leading bytes that continue a flushed secret, and

@@ -77,9 +77,6 @@ type Redactor struct {
 	// keys holds the tag of every name, by its [normaliseKey] form: the tag of the first name Rule
 	// that names it.
 	keys map[string]string
-	// prefix matches a prefix of any prefix Rule, in group 1, followed by its token. [Writer] reads
-	// the extent of a token from it; redaction applies each Rule's own pattern, in content.
-	prefix *regexp.Regexp
 	// prefixes holds the prefixes of every prefix Rule, and folded those that match in any letter
 	// case.
 	prefixes, folded []string
@@ -179,14 +176,8 @@ func New(red Redaction) *Redactor {
 		}
 	}
 
-	// The alternations try the longest literal first, so a prefix or key that extends another
-	// matches whole: Proxy-Authorization ahead of Authorization.
-	prefixAlt := alternation(nonEmpty(r.prefixes), func(s string) string {
-		if slices.Contains(r.folded, s) {
-			return foldedLiteral(s)
-		}
-		return literal(s)
-	})
+	// The alternations try the longest literal first, so a key that extends another matches whole:
+	// Proxy-Authorization ahead of Authorization.
 	names := slices.Sorted(maps.Keys(r.keys))
 	var keyNames, wordNames []string
 	for _, k := range names {
@@ -199,7 +190,6 @@ func New(red Redaction) *Redactor {
 	nameAlt := alternation(names, keyPattern)
 	keyAlt, wordAlt := alternation(keyNames, keyPattern), alternation(wordNames, keyPattern)
 	r.rules = len(r.keys) > 0 || len(r.content) > 0
-	r.prefix = regexp.MustCompile(`(` + prefixAlt + `)` + suffixChars + `+`)
 	header := func(sep, value string) *regexp.Regexp {
 		return regexp.MustCompile(`(?i)(?:(` + nameStart + `)((` + keyAlt + `)` + sep + `)|(` +
 			wordStart + `)((` + wordAlt + `)` + sep + `))` + value)
@@ -335,21 +325,14 @@ type valueMatch struct {
 	found      bool
 }
 
-// valueMatches returns, in order and not overlapping, the matches of the value patterns in s, read
-// as shape, that are redacted: those a pattern's validator accepts, or the spans its finder
-// returns for a match, that overlap no marker and, in
-// a JSON line, that hold no quote or backslash and are inside a string or a whole number outside
-// one. A whole number outside a string is replaced by the marker as a JSON string. In a JSON line
-// a match that starts inside an escape, such as the "n" of "\nname@example.com", is matched again
-// from the end of that escape. Of two overlapping matches the one that starts first is kept, and
-// of two that start together the longer. at is the string state at the start of s, the zero
-// [jsonString] when s starts a line. The matches are those of every pattern Rule of r at once,
-// the extent a [Writer] keeps a piece from cutting.
-func (r *Redactor) valueMatches(s string, shape lineShape, at jsonString) []valueMatch {
-	return matchValues(r.values, s, shape, at)
-}
-
-// matchValues returns the matches of values in s as [Redactor.valueMatches] describes.
+// matchValues returns, in order and not overlapping, the matches of the value patterns values in
+// s, read as shape, that are redacted: those a pattern's validator accepts, or the spans its finder
+// returns for a match, that overlap no marker and, in a JSON line, that hold no quote or backslash
+// and are inside a string or a whole number outside one. A whole number outside a string is
+// replaced by the marker as a JSON string. In a JSON line a match that starts inside an escape,
+// such as the "n" of "\nname@example.com", is matched again from the end of that escape. Of two
+// overlapping matches the one that starts first is kept, and of two that start together the
+// longer. at is the string state at the start of s, the zero [jsonString] when s starts a line.
 func matchValues(values []valueRule, s string, shape lineShape, at jsonString) []valueMatch {
 	if len(values) == 0 {
 		return nil
@@ -546,7 +529,7 @@ func escapeEnd(s string, i int, at jsonString) (int, bool) {
 }
 
 // replaceValues returns s, read as shape, with every match of values [matchValues] finds replaced.
-// at is the string state at the start of s, as [Redactor.valueMatches] reads it.
+// at is the string state at the start of s, as [matchValues] reads it.
 func replaceValues(values []valueRule, s string, shape lineShape, at jsonString) string {
 	ms := matchValues(values, s, shape, at)
 	if len(ms) == 0 {
