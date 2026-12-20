@@ -95,22 +95,20 @@ func newTracer(tp trace.TracerProvider, mp metric.MeterProvider) *tracer {
 
 // operationName is the command keyword stmt starts with, upper-cased, when it is one of a fixed set,
 // and UNKNOWN otherwise. It skips leading whitespace, -- comments and /* */ comments, which nest as
-// they do in PostgreSQL; an unterminated comment is UNKNOWN. The keyword is the run of at most
-// keywordLimit ASCII letters that follows, and a run that goes on into an identifier is UNKNOWN, so
-// neither a literal written against the keyword nor a prepared statement name that is not a bare
-// keyword can become the name. A prepared statement name, which pgx hands the tracer in place of
-// the statement it runs, is read the same way, so a name that is a bare keyword names the span by
-// that keyword: always one of the fixed set, never the name.
+// they do in PostgreSQL; an unterminated comment is UNKNOWN. The keyword is the run of ASCII letters
+// that follows, compared in place whatever its case and length, and a run that goes on into an
+// identifier is UNKNOWN, so neither a literal written against the keyword nor a prepared statement
+// name that is not a bare keyword can become the name. A prepared statement name, which pgx hands
+// the tracer in place of the statement it runs, is read the same way, so a name that is a bare
+// keyword names the span by that keyword: always one of the fixed set, never the name.
 func operationName(_ context.Context, stmt string) string {
-	const keywordLimit = 16
-
 	start := skipLeadingComments(stmt)
 	if start < 0 {
 		return unknownOperation
 	}
 
 	end := start
-	for end < len(stmt) && end-start < keywordLimit && isLetter(stmt[end]) {
+	for end < len(stmt) && isLetter(stmt[end]) {
 		end++
 	}
 
@@ -118,116 +116,20 @@ func operationName(_ context.Context, stmt string) string {
 		return unknownOperation
 	}
 
-	switch strings.ToUpper(stmt[start:end]) {
-	case "SELECT":
-		return "SELECT"
-	case "INSERT":
-		return "INSERT"
-	case "UPDATE":
-		return "UPDATE"
-	case "DELETE":
-		return "DELETE"
-	case "MERGE":
-		return "MERGE"
-	case "WITH":
-		return "WITH"
-	case "VALUES":
-		return "VALUES"
-	case "TABLE":
-		return "TABLE"
-	case "COPY":
-		return "COPY"
-	case "CALL":
-		return "CALL"
-	case "DO":
-		return "DO"
-	case "BEGIN":
-		return "BEGIN"
-	case "START":
-		return "START"
-	case "COMMIT":
-		return "COMMIT"
-	case "END":
-		return "END"
-	case "ROLLBACK":
-		return "ROLLBACK"
-	case "ABORT":
-		return "ABORT"
-	case "SAVEPOINT":
-		return "SAVEPOINT"
-	case "RELEASE":
-		return "RELEASE"
-	case "PREPARE":
-		return "PREPARE"
-	case "EXECUTE":
-		return "EXECUTE"
-	case "DEALLOCATE":
-		return "DEALLOCATE"
-	case "SET":
-		return "SET"
-	case "RESET":
-		return "RESET"
-	case "SHOW":
-		return "SHOW"
-	case "LOCK":
-		return "LOCK"
-	case "LISTEN":
-		return "LISTEN"
-	case "NOTIFY":
-		return "NOTIFY"
-	case "UNLISTEN":
-		return "UNLISTEN"
-	case "DECLARE":
-		return "DECLARE"
-	case "FETCH":
-		return "FETCH"
-	case "MOVE":
-		return "MOVE"
-	case "CLOSE":
-		return "CLOSE"
-	case "DISCARD":
-		return "DISCARD"
-	case "EXPLAIN":
-		return "EXPLAIN"
-	case "ANALYZE":
-		return "ANALYZE"
-	case "ANALYSE":
-		return "ANALYSE"
-	case "VACUUM":
-		return "VACUUM"
-	case "TRUNCATE":
-		return "TRUNCATE"
-	case "CREATE":
-		return "CREATE"
-	case "ALTER":
-		return "ALTER"
-	case "DROP":
-		return "DROP"
-	case "GRANT":
-		return "GRANT"
-	case "REVOKE":
-		return "REVOKE"
-	case "COMMENT":
-		return "COMMENT"
-	case "REFRESH":
-		return "REFRESH"
-	case "REINDEX":
-		return "REINDEX"
-	case "CLUSTER":
-		return "CLUSTER"
-	case "CHECKPOINT":
-		return "CHECKPOINT"
-	case "REASSIGN":
-		return "REASSIGN"
-	case "IMPORT":
-		return "IMPORT"
-	case "LOAD":
-		return "LOAD"
-	case "SECURITY":
-		return "SECURITY"
-	default:
-		return unknownOperation
+	for _, keyword := range [...]string{
+		"SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "WITH", "VALUES", "TABLE", "COPY", "CALL",
+		"DO", "BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE",
+		"PREPARE", "EXECUTE", "DEALLOCATE", "SET", "RESET", "SHOW", "LOCK", "LISTEN", "NOTIFY",
+		"UNLISTEN", "DECLARE", "FETCH", "MOVE", "CLOSE", "DISCARD", "EXPLAIN", "ANALYZE", "ANALYSE",
+		"VACUUM", "TRUNCATE", "CREATE", "ALTER", "DROP", "GRANT", "REVOKE", "COMMENT", "REFRESH",
+		"REINDEX", "CLUSTER", "CHECKPOINT", "REASSIGN", "IMPORT", "LOAD", "SECURITY",
+	} {
+		if strings.EqualFold(stmt[start:end], keyword) {
+			return keyword
+		}
 	}
+
+	return unknownOperation
 }
 
 // unknownOperation names a span whose statement starts with no recognised command keyword.
@@ -247,7 +149,7 @@ func skipLeadingComments(stmt string) int {
 		switch {
 		case strings.HasPrefix(stmt[i:], "--"):
 			n := strings.IndexAny(stmt[i:], "\n\r")
-			if n < 0 {
+			if n == -1 {
 				return -1
 			}
 

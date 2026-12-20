@@ -405,6 +405,22 @@ func TestOperationNameIsARecognisedKeyword(t *testing.T) {
 		"customeralias":                                  "UNKNOWN",
 		"select_customer":                                "UNKNOWN",
 		"SELECT1":                                        "UNKNOWN",
+		"SELECT0":                                        "UNKNOWN",
+		"SELECT9":                                        "UNKNOWN",
+		"SELECTa":                                        "UNKNOWN",
+		"SELECTz":                                        "UNKNOWN",
+		"SELECTA":                                        "UNKNOWN",
+		"SELECTZ":                                        "UNKNOWN",
+		"SELECT\x80":                                     "UNKNOWN",
+		"SELECT\x7f":                                     "SELECT",
+		"SELECT@":                                        "SELECT",
+		"SELECT[":                                        "SELECT",
+		"SELECT`":                                        "SELECT",
+		"SELECT{":                                        "SELECT",
+		"SELECT/":                                        "SELECT",
+		"SELECT:":                                        "SELECT",
+		"--\nSELECT 1":                                   "SELECT",
+		" \t\f\v":                                        "UNKNOWN",
 		strings.Repeat("a", 40):                          "UNKNOWN",
 		"(SELECT 1)":                                     "UNKNOWN",
 		"":                                               "UNKNOWN",
@@ -415,12 +431,17 @@ func TestOperationNameIsARecognisedKeyword(t *testing.T) {
 	}
 }
 
-// A literal written against the keyword is never copied, whatever its size.
+// Neither a literal written against the keyword nor the keyword itself is copied, whatever its size
+// or case.
 func TestOperationNameAllocatesNothing(t *testing.T) {
-	stmt := "SELECT'" + strings.Repeat("x", 1<<16) + "'"
-
-	if allocs := testing.AllocsPerRun(10, func() { operationName(t.Context(), stmt) }); allocs != 0 {
-		t.Errorf("operationName allocates %v times, want 0", allocs)
+	for _, stmt := range []string{
+		"SELECT'" + strings.Repeat("x", 1<<16) + "'",
+		"select 1",
+		strings.Repeat("x", 1<<16),
+	} {
+		if allocs := testing.AllocsPerRun(10, func() { operationName(t.Context(), stmt) }); allocs != 0 {
+			t.Errorf("operationName allocates %v times, want 0", allocs)
+		}
 	}
 }
 
@@ -455,6 +476,13 @@ func TestSpanErrorKeepsOnlyWhatCarriesNoData(t *testing.T) {
 	if got.Code != "23505" || got.Severity != "ERROR" || got.Message != "" || got.Detail != "" {
 		t.Errorf("spanError of a Postgres error = %+v, want only its severity and code", got)
 	}
+
+	for _, code := range []string{"39000", "0A000", "0Z000", "22P0Z"} {
+		var kept *pgconn.PgError
+		if err := spanError(&pgconn.PgError{SeverityUnlocalized: "ERROR", Code: code}); !errors.As(err, &kept) || kept.Code != code {
+			t.Errorf("spanError of a Postgres error with code %s = %#v, want the code kept", code, err)
+		}
+	}
 }
 
 // A Postgres error's code and severity reach the span only in the forms PostgreSQL sends them; the
@@ -471,6 +499,10 @@ func TestSpanErrorRejectsAPostgresErrorOfAnotherForm(t *testing.T) {
 		"short code":       {SeverityUnlocalized: "ERROR", Code: "2350"},
 		"long code":        {SeverityUnlocalized: "ERROR", Code: "235050"},
 		"lower-case code":  {SeverityUnlocalized: "ERROR", Code: "22p02"},
+		"slash in code":    {SeverityUnlocalized: "ERROR", Code: "22/00"},
+		"colon in code":    {SeverityUnlocalized: "ERROR", Code: "22:00"},
+		"at sign in code":  {SeverityUnlocalized: "ERROR", Code: "22@00"},
+		"bracket in code":  {SeverityUnlocalized: "ERROR", Code: "22[00"},
 		"data in code":     {SeverityUnlocalized: "ERROR", Code: paramSentinel},
 		"unknown class":    {SeverityUnlocalized: "ERROR", Code: "ZZ001"},
 		"unassigned class": {SeverityUnlocalized: "ERROR", Code: "99000"},
