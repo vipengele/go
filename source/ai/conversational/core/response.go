@@ -25,10 +25,10 @@ const (
 // Usage counts the tokens of one response. CacheRead and CacheWrite are the input tokens read from and
 // written to the provider's cache, for every provider that caches.
 type Usage struct {
-	Input      int
-	Output     int
-	CacheRead  int
-	CacheWrite int
+	Input      int `json:"input"`
+	Output     int `json:"output"`
+	CacheRead  int `json:"cache_read"`
+	CacheWrite int `json:"cache_write"`
 }
 
 // Response is one complete model turn: the assistant message, why it stopped and what it cost.
