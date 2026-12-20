@@ -15,7 +15,8 @@ type Config struct {
 	Interval time.Duration `config:"interval" doc:"Time between two refreshes of the files from the store; zero means 1m."`
 
 	// Dir is the directory holding the disk copy of each file. Empty keeps the files in memory
-	// only, so Load has no copy to fall back to when the store cannot be read.
+	// only, so Load has no copy to fall back to when the store cannot be read. A directory belongs
+	// to one Cache: Load deletes the copies under its prefixes that the store no longer lists.
 	Dir string `config:"dir" doc:"Directory holding the disk copy of each file; empty keeps them in memory only."`
 }
 
