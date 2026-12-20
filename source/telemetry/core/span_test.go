@@ -454,10 +454,12 @@ func TestSpanAttributeSetOnUnchangedNaNPropertyIsExported(t *testing.T) {
 	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
 	defer endNode()
 
-	execctx.NewKey[float64]("ratio").Set(ctx, math.NaN())
+	ratio := execctx.NewKey[float64]("ratio")
+	ratio.Set(ctx, math.NaN())
 
 	err := Span(ctx, "op", func(ctx context.Context) error {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.Float64("ratio", 0.5))
+		ratio.Set(ctx, math.Float64frombits(0xFFF8000000000000))
 
 		return nil
 	})
@@ -467,6 +469,31 @@ func TestSpanAttributeSetOnUnchangedNaNPropertyIsExported(t *testing.T) {
 
 	if got := attrMap(onlySpan(t, rec))["ratio"].AsFloat64(); got != 0.5 {
 		t.Errorf("ratio = %v, want 0.5", got)
+	}
+}
+
+func TestSameValue(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		a, b attribute.Value
+		want bool
+	}{
+		{"equal strings", attribute.StringValue("x"), attribute.StringValue("x"), true},
+		{"differing types", attribute.StringValue("1"), attribute.Int64Value(1), false},
+		{"NaNs of different payloads", attribute.Float64Value(math.NaN()), attribute.Float64Value(math.Float64frombits(0xFFF8000000000000)), true},
+		{"NaN and number", attribute.Float64Value(math.NaN()), attribute.Float64Value(1.0), false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := sameValue(tt.a, tt.b); got != tt.want {
+				t.Errorf("sameValue = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

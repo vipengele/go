@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -154,6 +155,13 @@ func startSpan(ctx context.Context, name string, opts []trace.SpanStartOption) (
 	return ctx, span, started
 }
 
+// sameValue reports whether a and b are the same attribute value without allocating. A NaN equals
+// any NaN regardless of bit pattern; every other value compares with ==.
+func sameValue(a, b attribute.Value) bool {
+	return a == b || (a.Type() == attribute.FLOAT64 && b.Type() == attribute.FLOAT64 &&
+		math.IsNaN(a.AsFloat64()) && math.IsNaN(b.AsFloat64()))
+}
+
 // finishSpan records err on span, when non-nil, with recordOpts and sets the status to Error, then
 // ends it. A recording span carries the execution context attributes ctx holds as they are at the
 // end, except those already applied at start with the same value, which leave an attribute the
@@ -170,7 +178,7 @@ func finishSpan(ctx context.Context, span trace.Span, started startedAttributes,
 				continue
 			}
 
-			if applied, ok := started.applied[k]; ok && applied.Type() == v.Type() && applied.String() == v.String() {
+			if applied, ok := started.applied[k]; ok && sameValue(applied, v) {
 				continue
 			}
 
