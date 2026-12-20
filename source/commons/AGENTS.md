@@ -44,25 +44,25 @@ package-level variable, because `gochecknoglobals` forbids a global in a consume
 
 ## Logging
 
-`logging` is the one implementation of log redaction in the platform, and its `*logging.Logger` is
-the logger every library takes (ADR-0051, ADR-0018). A `Logger` keeps its `*slog.Logger` unexported;
+`logging` adapts `commons/redaction` (the rules, the redactor and the writer: ADR-0054) to `slog`, and its
+`*logging.Logger` is the logger every library takes (ADR-0051, ADR-0018). A `Logger` keeps its `*slog.Logger` unexported;
 no method returns it, so nothing holding a `Logger` writes unredacted. `New(Options)` builds one over
-a writer with both layers, the redacting handler and the `RedactingWriter` beneath it (`Writer()`);
+a writer with both layers, the redacting handler and the `redaction.Writer` beneath it (`Writer()`);
 `Wrap(handler, HandlerOptions)` has the handler layer only and a nil `Writer()`. `Default()` writes
-through whatever `slog.Default()` is when a record is written, with the zero `Redaction`;
-`Discard()` writes nothing. A `Redaction` is an immutable value built fluently from
-`NewRedaction()`: every method (`HTTP`, `Identity`, `Health`, `Payment`, `Keys`, `Prefixes`,
+through whatever `slog.Default()` is when a record is written, with the zero `redaction.Redaction`;
+`Discard()` writes nothing. A `redaction.Redaction` is an immutable value built fluently from
+`redaction.NewRedaction()`: every method (`HTTP`, `Identity`, `Health`, `Payment`, `Keys`, `Prefixes`,
 `Pattern`) returns a new value, and the zero value redacts nothing, so every rule is opt-in.
 `a.With(b)` merges two Redactions: additive, order-independent and idempotent. Keys
 match normalised (letter case, `_`, `-`, `'`, spaces and camelCase ignored) and whole; a rule-set
 or `Pattern` rule writes the typed marker `[REDACTED:<tag>]`, a `Keys` or `Prefixes` rule
-`[REDACTED]`. Rule definitions and validators (Luhn, mod-97, SSN) are in `rules.go`.
+`[REDACTED]`. Rule definitions and validators (Luhn, mod-97, SSN) are in `redaction/rules.go`.
 Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every
 `With`/`WithGroup` logger of one built `Logger`) receive each record after redaction and decide their
 own level. A `Logger` has only context-taking methods (`DebugContext`, `InfoContext`, `WarnContext`,
 `ErrorContext`, `Log`, `LogAttrs`); an outermost handler (`execctx.go`) adds `execctx.Attrs(ctx)`
 (id, chain, entry point, properties) to each record before redaction, so they are redacted like the
 record's own attributes, and a context mark keeps nested Loggers from adding them twice. Redacting a
-redacted record changes nothing. `redact_test.go` and
-`redact_writer_test.go` pin the redaction rules; `logtest` is the non-redacting test recorder. A test
+redacted record changes nothing. `redaction`'s tests pin the redaction rules and `logging`'s `redact_test.go` the
+handler; `logtest` is the non-redacting test recorder. A test
 that sets `slog.Default` does not run in parallel and restores it in `t.Cleanup`.

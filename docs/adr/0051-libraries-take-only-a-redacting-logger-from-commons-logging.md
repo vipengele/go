@@ -2,6 +2,9 @@
 
 Status: accepted. It supersedes the placement of the redactor in
 `0018-logging-is-an-opt-in-app-option.md`, whose flags, levels, redaction rules and hook order stand.
+`0054-redaction-rules-live-in-commons-redaction-and-logging-is-an-adapter.md` supersedes the placement of
+the redactor, its rules and the redacting writer decided here, which now live in `commons/redaction`; the
+rule that libraries take only a Redacting logger stands.
 It amends the logger option of `0026-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md` and of `0049-httpserver-is-a-project-of-its-own-and-owns-the-serve-lifecycle-and-health.md`
 and supersedes the clause of `0048-httpclient-is-a-project-of-its-own.md` that `httpclient` reports
 through no logging project.
@@ -15,14 +18,14 @@ the gap a disclosure and not only a noisy terminal.
 
 ## The rule
 
-- **One home.** The redactor, its rules and the redacting writer move from `cli/core/logging` to the
-  package `commons/logging`. `commons` is standard-library only and requires no sibling, and every
-  project may require it. There is one implementation of redaction in the platform. The package
+- **One home.** The Redacting logger moves from `cli/core/logging` to the package `commons/logging`; the
+  redactor, its rules and the redacting writer live in `commons/redaction` (ADR-0054). `commons` is standard-library only and requires no sibling, and every
+  project may require it. There is one implementation of redaction in the platform. `commons/logging`
   declares its own text and JSON format type and imports nothing from `cli/spec`; `cli/core` maps the
   `spec.Format` it resolves from `--log-format` onto it. The test recorder `logtest` moves with it.
 - **A redacting logger type.** `commons/logging` builds a **Redacting logger** from a destination
-  writer, a format, a level and a `Redaction`. It keeps both layers of ADR-0018, the redacting handler and the
-  redacting writer beneath it, and exposes the writer for raw and subprocess output. Its `*slog.Logger`
+  writer, a format, a level and a `redaction.Redaction`. It keeps both layers of ADR-0018, the redacting handler and the
+  `redaction.Writer` beneath it, and exposes the writer for raw and subprocess output. Its `*slog.Logger`
   is not exported: nothing returns the plain logger, so nothing that holds a Redacting logger can write
   unredacted.
 - **A handler form has one layer.** A Redacting logger can also be built around an existing
@@ -36,7 +39,7 @@ the gap a disclosure and not only a noisy terminal.
 - **Libraries take the type.** `cli/core`, `httpserver`, `daemon` with its `selfupdate` package, and
   `resilience`'s `SlogListener` take a Redacting logger and no longer a `*slog.Logger`. `httpclient` takes one too, and logs through it (ADR-0048's clause that it
   reports through no logging project no longer holds). A library given no logger uses
-  `logging.Default()`, a Redacting logger with the zero `Redaction` over whatever `slog` default is
+  `logging.Default()`, a Redacting logger with the zero `redaction.Redaction` over whatever `slog` default is
   installed when it logs, so the behaviour of a library that logged through `slog.Default()` is kept;
   `httpserver`, which discards without a logger, keeps discarding.
 - **The application decides the rules, once.** What is redacted is the `Redaction` the application
