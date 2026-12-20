@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"go.vipengele.org/commons/securityctx"
 )
 
 func TestBearerAuthenticator(t *testing.T) {
 	ctx := t.Context()
-	a, err := NewBearerAuthenticator("s3cret")
+	a, err := NewBearerAuthenticator("s3cret", securityctx.System("jobs"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +24,7 @@ func TestBearerAuthenticator(t *testing.T) {
 		t.Errorf("Authorization = %q", got)
 	}
 	p, err := a.Verify(ctx, r)
-	if err != nil || p.Subject != BearerSubject {
+	if err != nil || p != securityctx.System("jobs") {
 		t.Errorf("Verify of a signed request = %+v, %v", p, err)
 	}
 
@@ -51,14 +53,28 @@ func TestBearerAuthenticator(t *testing.T) {
 }
 
 func TestBearerAuthenticatorRefusesEmptyToken(t *testing.T) {
-	if a, err := NewBearerAuthenticator(""); !errors.Is(err, ErrInvalid) || a != nil {
+	if a, err := NewBearerAuthenticator("", securityctx.System("jobs")); !errors.Is(err, ErrInvalid) || a != nil {
 		t.Errorf("NewBearerAuthenticator(\"\") = %v, %v; want nil, ErrInvalid", a, err)
+	}
+}
+
+func TestBearerAuthenticatorWithInvalidPrincipalAuthenticatesNothing(t *testing.T) {
+	a, err := NewBearerAuthenticator("s3cret", securityctx.Principal{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
+	if err := a.Sign(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Verify(t.Context(), r); !errors.Is(err, ErrUnauthenticated) {
+		t.Errorf("Verify = %v, want ErrUnauthenticated", err)
 	}
 }
 
 func TestNoopAuthenticator(t *testing.T) {
 	ctx := t.Context()
-	var a Authenticator = NoopAuthenticator{}
+	var a Authenticator = NewNoopAuthenticator(securityctx.User("u1"))
 	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
 	if err := a.Sign(ctx, r); err != nil {
 		t.Fatal(err)
@@ -66,9 +82,24 @@ func TestNoopAuthenticator(t *testing.T) {
 	if len(r.Header) != 0 {
 		t.Errorf("Sign set headers %v", r.Header)
 	}
-	if p, err := a.Verify(ctx, r); err != nil || p != (Principal{}) {
-		t.Errorf("Verify = %+v, %v; want the zero Principal", p, err)
+	if p, err := a.Verify(ctx, r); err != nil || p != securityctx.User("u1") {
+		t.Errorf("Verify = %+v, %v; want the Principal it holds", p, err)
+	}
+}
+
+func TestNoopAuthenticatorAuthenticatesNothingWithoutAValidPrincipal(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
+	for name, a := range map[string]Authenticator{
+		"zero":    NoopAuthenticator{},
+		"invalid": NewNoopAuthenticator(securityctx.User("")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := a.Verify(t.Context(), r); !errors.Is(err, ErrUnauthenticated) {
+				t.Errorf("Verify = %v, want ErrUnauthenticated", err)
+			}
+		})
 	}
 }
 
 var _ Authenticator = (*BearerAuthenticator)(nil)
+var _ Authenticator = NoopAuthenticator{}
