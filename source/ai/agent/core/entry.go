@@ -37,7 +37,7 @@ type TurnID struct {
 }
 
 // Fence is the proof that a caller holds the Claim of a Turn. Token changes each time the Claim
-// is granted, so the fence of a Claim that was taken over is stale.
+// is granted. A fence is stale once its Claim expires or is taken over.
 type Fence struct {
 	Turn  TurnID
 	Token int64

@@ -42,6 +42,7 @@ func Run(t *testing.T, newStore func(t *testing.T, clock agent.Clock) agent.Stor
 		{"AbortReleasesClaim", testAbortReleasesClaim},
 		{"RenewExtendsClaim", testRenewExtendsClaim},
 		{"StaleFenceRefused", testStaleFenceRefused},
+		{"LapsedFenceRefused", testLapsedFenceRefused},
 		{"RoundCommitsAtomically", testRoundCommitsAtomically},
 		{"FinalCommitAwaitsAcknowledgement", testFinalCommitAwaitsAcknowledgement},
 		{"DeliveryLeaseEnds", testDeliveryLeaseEnds},
@@ -466,6 +467,16 @@ func (e *env) fenceStaleOn(what string, fence agent.Fence) {
 	e.wantErr(what+": Renew", err, agent.ErrStaleFence)
 	e.wantErr(what+": Abort", e.s.Abort(e.ctx, fence), agent.ErrStaleFence)
 	e.unchanged(what, fence.Turn.Session, before)
+}
+
+// testLapsedFenceRefused checks that a fence is stale from its Claim's expiry on, with no other
+// Admit having taken the Turn over, and that repeating Admit resumes the Turn.
+func testLapsedFenceRefused(e *env) {
+	s := e.session()
+	f := e.claim(s, "m1")
+	e.clk.Advance(lease + past)
+	e.fenceStaleOn("lapsed", f)
+	e.admitAs(s, "m1", agent.Resumed)
 }
 
 func testStaleFenceRefused(e *env) {

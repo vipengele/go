@@ -9,8 +9,9 @@ import (
 var (
 	// ErrBusy means the session is held by another Turn. A [BusyError] matches it.
 	ErrBusy = errors.New("session is busy")
-	// ErrStaleFence means the fence is no longer the Claim of its Turn: the Claim expired and
-	// was taken over, the Turn was aborted, or the Turn already moved to awaiting acknowledgement.
+	// ErrStaleFence means the fence is not the current Claim of its Turn: the Claim's
+	// expiry has passed, whether or not another Admit took the Turn over, the Turn was aborted, or
+	// the Turn already moved to awaiting acknowledgement.
 	ErrStaleFence = errors.New("stale fence")
 	// ErrUnknown means the session, or the Turn of a message id, does not exist.
 	ErrUnknown = errors.New("unknown session or turn")

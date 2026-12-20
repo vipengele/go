@@ -69,11 +69,13 @@ type Store interface {
 	// awaiting acknowledgement after its final Commit. A session that does not exist is created.
 	Admit(ctx context.Context, session string, input Input, policy BusyPolicy, lease, deliveryLease time.Duration) (Admitted, error)
 	// Renew extends the Claim to lease from now. A fence that is not the current Claim, because
-	// it was taken over, aborted or committed final, returns ErrStaleFence.
+	// its Claim expired, whether or not it was taken over, or because it was aborted or committed
+	// final, returns ErrStaleFence; the caller recovers by repeating Admit, which resumes the Turn.
 	Renew(ctx context.Context, fence Fence, lease time.Duration) (Renewed, error)
 	// Commit appends the entries of one Round atomically, so a tool use and its results are
 	// kept or dropped together, and is refused with ErrStaleFence on a fence that is not the
-	// current Claim, whether it expired and was taken over or not. A Round with Final moves the
+	// current Claim: from its expiry on, whether or not it was taken over, a fence is stale and
+	// the caller recovers by repeating Admit, which resumes the Turn. A Round with Final moves the
 	// Turn to awaiting acknowledgement: it appends the outgoing messages and the turn record,
 	// ends the Claim and starts the delivery lease, which holds the session until Acknowledge
 	// or the end of that lease.
@@ -85,7 +87,9 @@ type Store interface {
 	// made its final Commit, return ErrUnknown.
 	Acknowledge(ctx context.Context, turn TurnID, ack Acknowledgement) error
 	// Abort releases the Claim without committing, so the same message id resumes the Turn and
-	// another one finds the session free. A stale fence returns ErrStaleFence.
+	// another one finds the session free. A stale fence returns ErrStaleFence, and a fence whose
+	// Claim has expired is stale whether or not it was taken over; the caller repeats Admit, which
+	// resumes the Turn.
 	Abort(ctx context.Context, fence Fence) error
 	// Load returns the entries of the session whose Sequence is greater than after, oldest
 	// first, with their payloads exactly as written; after 0 returns the whole log. A session
