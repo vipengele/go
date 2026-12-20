@@ -70,6 +70,9 @@ func TestRedactionFirstRuleClaimsAndOverlapsGoToTheEarlierRule(t *testing.T) {
 			"ghp_123secret", "ghp_[REDACTED:n][REDACTED]"},
 		{"prefix running up to a marker in the text", NewRedaction().Prefixes("tok_"),
 			"use tok_ab[REDACTED]zz.y", "use tok_[REDACTED][REDACTED][REDACTED]"},
+		{"pattern, then a card that needs a boundary after its marker", NewRedaction().
+			Pattern("a", regexp.MustCompile(`foo`), nil).Payment(),
+			"foo4111111111111111 ", "[REDACTED:a][REDACTED:card] "},
 		{"prefix that another prefix extends, before a marker in the text", NewRedaction().Prefixes("gh").Prefixes("ghp_"),
 			"ghp_[REDACTED:n]secret", "ghp_[REDACTED:n][REDACTED]"},
 	}

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -290,7 +291,10 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 // Rule matches s as it is and claims the bytes of its matches that no Rule before it claimed and
 // no marker in s holds, so where matches overlap the earlier Rule keeps its marker, and every
 // other byte of a later Rule's match becomes a span of the later Rule's own. A match that overlaps
-// a marker in s is not found for a pattern Rule.
+// a marker in s is not found for a pattern Rule. A pattern Rule also matches s with the spans
+// claimed before it replaced, as [replacedMatches] does, and claims the union of both, so a match
+// that needs a marker beside it is found, and a match of s that overlaps an earlier Rule's span
+// still has its other bytes redacted.
 //
 // A prefixed token that runs up to a marker in s continues across it and the token characters
 // after it, as it may be a secret whose middle was redacted before. The bytes of a match that run
@@ -308,9 +312,8 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) []valu
 	for _, c := range r.content {
 		var found []valueMatch
 		if c.prefix == nil {
-			for _, m := range matchValues([]valueRule{c.value}, s, shape, at) {
-				found = append(found, valueMatch{start: m.start, end: m.end, repl: m.repl})
-			}
+			found = unionMatches(matchValues([]valueRule{c.value}, s, shape, at),
+				replacedMatches(c.value, s, spans, shape, at))
 		} else {
 			// The spans are the earlier Rules' and the markers', unchanged while this Rule's matches are
 			// read, and a match starts after the one before it: cursor only moves forward.
@@ -340,6 +343,51 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) []valu
 		spans = claim(spans, found)
 	}
 	return slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
+}
+
+// replacedMatches returns, in order and not overlapping, the matches of the pattern Rule v in s
+// with spans, the spans claimed so far, replaced, each mapped back to s, and nil when the spans
+// change nothing. A pattern that reads the byte beside a match, such as the \b around a card
+// number, sees the marker there as line redaction writes it: the "o" of "foo4111111111111111" is a
+// word character, and the "]" of "[REDACTED:a]4111111111111111" is not. A match there overlaps no
+// replacement, which holds a marker, so it maps to the same bytes of s.
+func replacedMatches(v valueRule, s string, spans []valueMatch, shape lineShape, at jsonString) []valueMatch {
+	var edits []keyEdit
+	for _, sp := range spans {
+		if s[sp.start:sp.end] != sp.repl {
+			edits = append(edits, keyEdit{start: sp.start, end: sp.end, n: len(sp.repl)})
+		}
+	}
+	if len(edits) == 0 {
+		return nil
+	}
+	ms := matchValues([]valueRule{v}, replaceSpans(s, spans), shape, at)
+	mapSpans(ms, edits)
+	return ms
+}
+
+// unionMatches returns, in order of start, the matches of a and b, each in order and not
+// overlapping, with every two that overlap joined into one over both. Matches that only touch stay
+// apart, so two adjacent matches of one pattern keep a marker each.
+func unionMatches(a, b []valueMatch) []valueMatch {
+	if len(b) == 0 {
+		return a
+	}
+	out := make([]valueMatch, 0, len(a)+len(b))
+	for len(a) > 0 || len(b) > 0 {
+		var m valueMatch
+		if len(b) == 0 || len(a) > 0 && a[0].start <= b[0].start {
+			m, a = a[0], a[1:]
+		} else {
+			m, b = b[0], b[1:]
+		}
+		if n := len(out); n > 0 && m.start < out[n-1].end {
+			out[n-1].end = max(out[n-1].end, m.end)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // claim returns spans, in order and not overlapping, with every part of the matches that none of
@@ -378,6 +426,63 @@ func claim(spans, matches []valueMatch) []valueMatch {
 		}
 	}
 	return append(append(out, spans...), gaps...)
+}
+
+// keyEdit is the replacement of bytes of a text, such as a key value by its marker: the bytes
+// [start, end) of the text become n bytes.
+type keyEdit struct {
+	start, end, n int
+}
+
+// offsetMap maps offsets in the text edits produced, with edits in order and not overlapping, to
+// offsets in the text they were applied to. Its cursor moves forward while the offsets it is asked
+// for do, so mapping offsets in order is one pass over edits.
+type offsetMap struct {
+	edits          []keyEdit
+	i, shift, last int
+}
+
+// source returns the offset in the text the edits were applied to of pos. A pos inside a
+// replacement maps to the start of the bytes it replaced, or, for the end of a span, to their end.
+// A pos before the one of the call before starts the cursor again from the first edit.
+func (o *offsetMap) source(pos int, end bool) int {
+	if pos < o.last {
+		o.i, o.shift = 0, 0
+	}
+	o.last = pos
+	for ; o.i < len(o.edits); o.i++ {
+		e := o.edits[o.i]
+		at := e.start + o.shift
+		if pos <= at {
+			break
+		}
+		if pos < at+e.n {
+			if end {
+				return e.end
+			}
+			return e.start
+		}
+		o.shift += e.n - (e.end - e.start)
+	}
+	return pos - o.shift
+}
+
+// sourceOffset returns pos, an offset in the text edits produced, mapped as [offsetMap.source]
+// maps it.
+func sourceOffset(pos int, edits []keyEdit, end bool) int {
+	return (&offsetMap{edits: edits}).source(pos, end)
+}
+
+// mapSpans moves each of ms, in order and not overlapping, from offsets in the text edits produced
+// to offsets in the text they were applied to.
+func mapSpans(ms []valueMatch, edits []keyEdit) {
+	if len(edits) == 0 {
+		return
+	}
+	o := offsetMap{edits: edits}
+	for i := range ms {
+		ms[i].start, ms[i].end = o.source(ms[i].start, false), o.source(ms[i].end, true)
+	}
 }
 
 // valueMatch is a match of a value pattern that is redacted: s[start:end] becomes repl. found
@@ -535,14 +640,11 @@ func wholeNumber(s string, start, end int) bool {
 		(after == "" || strings.ContainsRune(",]}", rune(after[0])))
 }
 
-// overlaps reports whether s[start:end] overlaps any of the spans.
+// overlaps reports whether s[start:end] overlaps any of the spans, in order and not overlapping. It
+// searches them, so a line of many markers costs each match a logarithmic number of comparisons.
 func overlaps(spans [][]int, start, end int) bool {
-	for _, sp := range spans {
-		if start < sp[1] && sp[0] < end {
-			return true
-		}
-	}
-	return false
+	i := sort.Search(len(spans), func(i int) bool { return spans[i][1] > start })
+	return i < len(spans) && spans[i][0] < end
 }
 
 // escapeEnd returns the end of the JSON string escape that s[i] lies inside, after its backslash,

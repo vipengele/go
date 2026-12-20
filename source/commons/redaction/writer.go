@@ -263,38 +263,9 @@ func (w *Writer) contentMatches() []valueMatch {
 		keys = append(keys, keyEdit{start: value, end: m[1], n: len(mk)})
 	}
 	spans := w.r.contentSpans(w.r.replaceKeys(header, s), w.shape, w.at)
-	for i, sp := range spans {
-		start, end := sourceOffset(sp.start, keys, false), sourceOffset(sp.end, keys, true)
-		spans[i].start, spans[i].end = sourceOffset(start, edits, false), sourceOffset(end, edits, true)
-	}
+	mapSpans(spans, keys)
+	mapSpans(spans, edits)
 	return spans
-}
-
-// keyEdit is the replacement of a key value by its marker: the bytes [start, end) of the text
-// become n bytes.
-type keyEdit struct {
-	start, end, n int
-}
-
-// sourceOffset returns the offset in the text edits were applied to of pos, an offset in the text
-// they produced, with edits in order and not overlapping. A pos inside a replacement maps to the
-// start of the bytes it replaced, or, for the end of a span, to their end.
-func sourceOffset(pos int, edits []keyEdit, end bool) int {
-	shift := 0
-	for _, e := range edits {
-		at := e.start + shift
-		if pos <= at {
-			break
-		}
-		if pos < at+e.n {
-			if end {
-				return e.end
-			}
-			return e.start
-		}
-		shift += e.n - (e.end - e.start)
-	}
-	return pos - shift
 }
 
 // skipContinuation returns p without the leading bytes that continue a flushed secret, and

@@ -309,8 +309,8 @@ func TestRedactorDecodeBytes(t *testing.T) {
 	}
 }
 
-// BenchmarkContentSpans redacts a 64 KiB line of back-to-back matches of one Rule; the time grows
-// linearly with the line.
+// BenchmarkContentSpans redacts a 64 KiB line of back-to-back matches of one Rule, or of a Rule
+// beside every match of the Rule before it; the time grows linearly with the line.
 func BenchmarkContentSpans(b *testing.B) {
 	for name, tc := range map[string]struct {
 		red  Redaction
@@ -318,6 +318,8 @@ func BenchmarkContentSpans(b *testing.B) {
 	}{
 		"pattern": {NewRedaction().Pattern("n", regexp.MustCompile(`\d{4}`), nil), "1234 "},
 		"prefix":  {NewRedaction().Prefixes("tok_"), "tok_abcd "},
+		"pattern after a pattern": {NewRedaction().Pattern("a", regexp.MustCompile(`x`), nil).
+			Pattern("n", regexp.MustCompile(`\d{4}`), nil), "x1234 "},
 	} {
 		for _, size := range []int{64 << 10, 128 << 10} {
 			line := strings.Repeat(tc.unit, size/len(tc.unit))

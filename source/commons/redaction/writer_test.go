@@ -461,6 +461,7 @@ func TestRedactingWriterOverflowCutsAtLineRedactionSpans(t *testing.T) {
 			red:    NewRedaction().Pattern("a", regexp.MustCompile(`foo`), nil).Payment(),
 			secret: "foo4111111111111111 ",
 			at:     cut - 10,
+			leak:   "4111111111111111",
 		},
 	}
 	for _, tt := range tests {
