@@ -26,6 +26,10 @@ const (
 	starredChars = `[A-Za-z0-9_+/=.~*-]`
 )
 
+// starredToken matches a text that is one token of [starredChars], the only header value
+// [Redactor.replaceKeys] rewrites.
+var starredToken = regexp.MustCompile(`^` + starredChars + `+$`)
+
 // noMatch is a pattern that matches nothing, the alternation of no literals.
 const noMatch = `[^\x00-\x{10FFFF}]`
 
@@ -479,9 +483,13 @@ func (r *Redactor) redact(s string, shape lineShape, at jsonString, md mode) str
 // replaceKeys returns s with the value of every match of the header of shape, textHeader or
 // jsonHeader, replaced by the marker of its key, or, in modeRewrite, as the Strategy of its key
 // rewrites it when the match is exactly one value: the content of a JSON string the quoted
-// separator opens, decoded. A text header's value runs to the end of the line and a JSON header's
-// bare-colon value to the end of the string, so either holds more than the secret and takes the
-// marker.
+// separator opens, decoded, or a text header's value or a JSON header's bare-colon value that is
+// one token of [starredChars] before trailing whitespace. A text header's value runs to the end of
+// the line and a bare-colon value to the end of the string, so one that holds more than a token,
+// such as "Bearer <token>" or a secret followed by other fields, takes the marker: a partial
+// Strategy over it keeps runes of the secret at its front. The token class holds the "*" a
+// rewriting Strategy writes, so its output is read again as the same one token and rewritten to
+// itself.
 func (r *Redactor) replaceKeys(s string, shape lineShape, md mode) string {
 	header := r.textHeader
 	if shape == shapeJSON {
@@ -502,6 +510,11 @@ func (r *Redactor) replaceKeys(s string, shape lineShape, md mode) string {
 		case md != modeRewrite || !st.rewritesText():
 		case shape == shapeJSON && strings.HasPrefix(s[keyEnd:value], `"`):
 			repl = r.rewriteContent(st, s[value:m[1]])
+		default:
+			token := strings.TrimRight(s[value:m[1]], " \t")
+			if starredToken.MatchString(token) {
+				repl = r.keyText(st, token) + s[value+len(token):m[1]]
+			}
 		}
 		b.WriteString(repl)
 		last = m[1]

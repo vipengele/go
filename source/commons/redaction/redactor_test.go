@@ -372,7 +372,7 @@ func TestRewritingStrategiesRewriteWhatTheyClaim(t *testing.T) {
 		Add(NewRule(Prefix("ghp_"), Partial("gh"))).
 		Add(NewRule(Pattern(regexp.MustCompile(`\b[a-z]+@[a-z]+\.com\b`), nil), Mask("email"))))
 	tests := []struct{ name, in, want string }{
-		{"text key", "password: abcdefghij", "password: [REDACTED:pw]"},
+		{"text key", "password: abcdefghij", "password: ab*******j"},
 		{"prefix token", "token ghp_abcdefghij end", "token ghp_ab*******j end"},
 		{"pattern", "to alice@example.com now", "to ***************** now"},
 		{"json string key", `{"password":"abcdefghij"}`, `{"password":"ab*******j"}`},
@@ -578,5 +578,48 @@ func TestPartialHeaderValueSpanningMoreThanTheSecretTakesTheMarker(t *testing.T)
 	}
 	if got, want := r.Text(`{"password":"hunter2xyz","a":"b"}`), `{"password":"hu*******z","a":"b"}`; got != want {
 		t.Errorf("Text = %q, want %q", got, want)
+	}
+}
+
+// A text header's value and a JSON bare-colon value are rewritten only when the whole value is
+// one token, and the output is redacted again to itself, through Text and through a Writer.
+func TestPartialHeaderValueOfOneTokenIsRewritten(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Name("password"), Partial("pw"))).
+		Add(NewRule(Name("authorization"), Partial("auth"))).
+		Add(NewRule(Prefix("ghp_"), Marker("gh"))))
+	tests := []struct{ name, in, want string }{
+		{"text token", "password: abcdefghij", "password: ab*******j"},
+		{"text token and trailing space", "password: abcdefghij \t", "password: ab*******j \t"},
+		{"text token after a field", "user=alice password: abcdefghij", "user=alice password: ab*******j"},
+		{"json bare token", `{"msg":"x password: abcdefghij"}`, `{"msg":"x password: ab*******j"}`},
+		{"bearer", "Authorization: Bearer abc123def", "Authorization: [REDACTED:auth]"},
+		{"token and punctuation", "password: abc;rest-of-line", "password: [REDACTED:pw]"},
+		{"json bare bearer", `{"msg":"Authorization: Bearer abc123def"}`, `{"msg":"Authorization: [REDACTED:auth]"}`},
+		{"token ending in a prefix token", "password: abcdef.ghp_" + strings.Repeat("a1B2c3", 6), "password: [REDACTED:pw]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			once := r.Text(tt.in)
+			if once != tt.want {
+				t.Fatalf("Text(%q) = %q, want %q", tt.in, once, tt.want)
+			}
+			if twice := r.Text(once); twice != once {
+				t.Errorf("Text(%q) = %q, want it unchanged", once, twice)
+			}
+			for _, in := range []string{tt.in, once} {
+				var out strings.Builder
+				w := NewWriter(&out, r)
+				if _, err := w.Write([]byte(in + "\n")); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if got := out.String(); got != tt.want+"\n" {
+					t.Errorf("Writer(%q) = %q, want %q", in, got, tt.want+"\n")
+				}
+			}
+		})
 	}
 }
