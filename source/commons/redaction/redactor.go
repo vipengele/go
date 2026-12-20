@@ -393,29 +393,26 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]val
 			// The spans are the earlier Rules' and the markers', unchanged while this Rule's matches are
 			// read, and a match starts after the one before it: cursor only moves forward.
 			cursor := 0
-			// chainEnd is the end the last walk reached. The walk from a marker start is the same from
-			// any position inside the chain it crossed, so a match ending inside the chain takes
-			// chainEnd without walking, and a run of adjacent fragments is not walked once per match.
+			// chainEnd is the end the last walk reached, where no marker starts. The walk from a marker
+			// start is the same from any position inside the chain it crossed, so a match ending inside
+			// the chain walks on from chainEnd, which stops at once, and a run of adjacent fragments is
+			// not walked once per match.
 			chainEnd := 0
 			ms := c.prefix.FindAllStringSubmatchIndex(s, -1)
 			found, recognised = make([]valueMatch, 0, len(ms)), make([]valueMatch, 0, len(ms))
 			for _, m := range ms {
-				start, end := m[3], m[1]
-				if end <= chainEnd {
-					end = chainEnd
-				} else {
-					for {
-						loc := markerAtStart.FindStringIndex(s[end:])
-						if loc == nil {
-							break
-						}
-						end += loc[1]
-						for end < len(s) && isTokenChar(s[end]) {
-							end++
-						}
+				start, end := m[3], max(m[1], chainEnd)
+				for {
+					loc := markerAtStart.FindStringIndex(s[end:])
+					if loc == nil {
+						break
 					}
-					chainEnd = end
+					end += loc[1]
+					for end < len(s) && isTokenChar(s[end]) {
+						end++
+					}
 				}
+				chainEnd = end
 				for cursor < len(spans) && spans[cursor].end <= start {
 					cursor++
 				}
@@ -866,10 +863,10 @@ func (r *Redactor) headerValues(s string) []headerValue {
 	// still follow.
 	esc := escaped{start: -1}
 	searchEsc := strings.IndexByte(s, '\\') >= 0
-	// m holds the indices in s of the first match of jsonKey in s[mFrom:], and is nil when there is
-	// none, so each search reads the text up to its match once. It is the first match in s[from:]
-	// as well while from has not passed m[0]. No match starts between mFrom and m[0], and the one
-	// match s[from:] adds, through jsonKey's ^ at from, is a key whose quote follows an even run of
+	// m holds the indices in s of the first match of jsonKey in s[mFrom:], where mFrom is the from
+	// the search that found it started at, and is nil when there is none, so each search reads the
+	// text up to its match once. It is the first match in s[from:] as well while from has not passed
+	// m[0]. No match starts between mFrom and m[0], and the one match s[from:] adds, through jsonKey's ^ at from, is a key whose quote follows an even run of
 	// backslashes from from on: when the b backslashes just before from are even in number and
 	// s[from-b-1] lies at or after mFrom, jsonKey matches that key from s[from-b-1] through [^\\],
 	// before from, so m[0] would already be behind from. Every from after mFrom is such a place or
@@ -877,11 +874,10 @@ func (r *Redactor) headerValues(s string) []headerValue {
 	// bracketed value, after its bracket; the delimiter that ends a scalar; the end of s; or where
 	// [stringEnd] ends a string, at its closing quote after an even run inside the string, or at a
 	// backslash before a line break or the end of s.
-	var m []int
-	mFrom := -1
+	m := r.jsonKey.FindStringSubmatchIndex(s)
 	for from := 0; ; {
-		if mFrom < 0 || (m != nil && from > m[0]) {
-			m, mFrom = offset(r.jsonKey.FindStringSubmatchIndex(s[from:]), from), from
+		if m != nil && from > m[0] {
+			m = offset(r.jsonKey.FindStringSubmatchIndex(s[from:]), from)
 		}
 		if searchEsc && esc.start < from {
 			esc, searchEsc = escapedKey(s, from)

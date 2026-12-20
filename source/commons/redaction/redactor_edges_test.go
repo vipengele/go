@@ -471,7 +471,8 @@ func BenchmarkEscapedJSONKeys(b *testing.B) {
 // name holds an escape is found in JSON text that need not start with "{", such as a piece of a
 // line: at the start of the text, after an even run of backslashes that starts the text, and after
 // a string whose content a backslash before a line break ends; a quote after an odd run is escaped
-// and opens no key.
+// and opens no key. The value of such a key whose content a backslash before a line break ends is
+// redacted up to that backslash, and the bytes after the line break are left as they are.
 func TestRedactorEscapedJSONKeyNameAtTheEdgesOfTheText(t *testing.T) {
 	r := New(NewRedaction().HTTP())
 	tests := []struct{ name, in, want string }{
@@ -480,6 +481,8 @@ func TestRedactorEscapedJSONKeyNameAtTheEdgesOfTheText(t *testing.T) {
 		{"odd run of backslashes", `x\"Coo\u006bie":[1,2]`, `x\"Coo\u006bie":[1,2]`},
 		{"after an empty string a backslash ends", "\"\\\n\"Coo\\u006bie\":[1,2]",
 			"\"\\\n\"Coo\\u006bie\":\"[REDACTED:credential]\""},
+		{"value a backslash before a line break ends", "\"Coo\\u006bie\":\"abc\\\nx\"",
+			"\"Coo\\u006bie\":\"[REDACTED:credential]\\\nx\""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

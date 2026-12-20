@@ -332,7 +332,7 @@ func (w *Writer) matchExtents(matches []valueMatch, cut, end int, cont continuat
 // the piece that ends at end and is followed by the proper prefix of a marker up to the end of buf,
 // at most [maxBuffered] bytes.
 func (w *Writer) endsBeforeMarker(m valueMatch, end int) bool {
-	return m.token && m.start < end && m.end <= end && len(w.buf)-m.end <= maxBuffered && openMarker(w.buf[m.end:])
+	return m.token && m.end <= end && len(w.buf)-m.end <= maxBuffered && openMarker(w.buf[m.end:])
 }
 
 // contentMatches returns, in order of start, the extent in buf of every match a prefix or pattern

@@ -1401,6 +1401,33 @@ func TestRedactingWriterUnendingMarkerAfterToken(t *testing.T) {
 	}
 }
 
+// TestRedactingWriterOverflowHoldsAMarkerStartUpToTheCap pins how much of the start of a marker
+// after a prefixed token an overflow holds back: [maxBuffered] bytes, so the piece ends with the
+// token, and not one more, so the piece ends at the cut instead.
+func TestRedactingWriterOverflowHoldsAMarkerStartUpToTheCap(t *testing.T) {
+	r := testRedactor()
+	const token = "x ghp_abc"
+	for _, tt := range []struct {
+		name        string
+		held, piece int
+	}{
+		{"at the cap", maxBuffered, len(token)},
+		{"past the cap", maxBuffered + 1, len(token) + maxBuffered + 1 - overflowWindow},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			in := token + "[REDACTED:" + strings.Repeat("a", tt.held-len("[REDACTED:"))
+			want := r.line(in[:tt.piece])
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, in)
+			if got := out.String(); got != want {
+				t.Errorf("overflow wrote %d bytes ending %q, want %d ending %q",
+					len(got), got[max(0, len(got)-40):], len(want), want[max(0, len(want)-40):])
+			}
+		})
+	}
+}
+
 // TestRedactingWriterFlushWritesTheTextAfterAToken pins that Flush writes every held byte when a
 // prefixed token is followed by text that cannot start a marker: only the start of a marker after
 // the token is held back.
