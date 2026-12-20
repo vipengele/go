@@ -395,6 +395,25 @@ func TestListFailureAtLoadTakesNamesFromDisk(t *testing.T) {
 	}
 }
 
+func TestListFailureAtLoadWithNoDiskCopyFails(t *testing.T) {
+	for name, dir := range map[string]string{"no dir": "", "empty dir": t.TempDir()} {
+		t.Run(name, func(t *testing.T) {
+			store := newCountingStore()
+			store.failList.Store(true)
+			h := newHarness(store, dir)
+			h.cache.RegisterPrefix("callers/", (&hook{}).run)
+
+			err := h.cache.Load(t.Context())
+			if err == nil || !strings.Contains(err.Error(), `"callers/"`) {
+				t.Fatalf("Load error = %v, want one naming the prefix", err)
+			}
+			if !errors.Is(err, errUnreachable) {
+				t.Fatalf("Load error = %v, want it to wrap the List error", err)
+			}
+		})
+	}
+}
+
 func TestPrefixWithNoFilesLoads(t *testing.T) {
 	h := newHarness(memstore.New(), "")
 	h.cache.RegisterPrefix("p/", (&hook{}).run)

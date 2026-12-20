@@ -118,14 +118,14 @@ func (c *Cache) Get(name string) (File, bool) {
 // Load reads each registered file, and each file the store lists under a registered prefix, runs
 // it through its hook and serves it. When the store cannot be read, or the hook rejects the store's
 // version, the disk copy takes its place once the hook accepts it. When the store cannot list a
-// prefix, the names under it come from the disk copies. Load returns an error naming every file
-// left with no good copy; a prefix with no files is not an error.
+// prefix, the names under it come from the disk copies. Load returns an error naming every prefix
+// the store cannot list with no disk copy under it, and every file left with no good copy; a prefix
+// the store lists as empty is not an error.
 func (c *Cache) Load(ctx context.Context) error {
 	if err := c.cfg.Validate(); err != nil {
 		return err
 	}
-	c.discover(ctx, true)
-	var errs []error
+	errs := c.discover(ctx, true)
 	for _, e := range c.entries() {
 		if err := c.load(ctx, e); err != nil {
 			errs = append(errs, err)
@@ -157,9 +157,10 @@ func (c *Cache) Run(ctx context.Context) error {
 }
 
 // discover tracks every registered name and every name listed under a registered prefix. A prefix
-// the store cannot list takes its names from the disk copies when fromDisk is set; otherwise the
-// names already tracked under it stay as they are.
-func (c *Cache) discover(ctx context.Context, fromDisk bool) {
+// the store cannot list takes its names from the disk copies when fromDisk is set, and is returned
+// as an error when none is under it; otherwise the names already tracked under it stay as they are.
+func (c *Cache) discover(ctx context.Context, fromDisk bool) []error {
+	var errs []error
 	for name := range c.names {
 		c.track(name)
 	}
@@ -167,10 +168,16 @@ func (c *Cache) discover(ctx context.Context, fromDisk bool) {
 		names, err := c.store.List(ctx, p.prefix)
 		if err != nil {
 			c.logger.WarnContext(ctx, "filestore list failed", "prefix", p.prefix, "err", err)
-			if !fromDisk || c.cfg.Dir == "" {
+			if !fromDisk {
 				continue
 			}
-			names = diskNames(c.cfg.Dir, p.prefix)
+			if c.cfg.Dir != "" {
+				names = diskNames(c.cfg.Dir, p.prefix)
+			}
+			if len(names) == 0 {
+				errs = append(errs, fmt.Errorf("filestore: could not list %q and no disk copy is under it: %w", p.prefix, err))
+				continue
+			}
 		}
 		for _, name := range names {
 			// An empty name cannot be stored on disk, and no prefix is registered for one.
@@ -179,6 +186,7 @@ func (c *Cache) discover(ctx context.Context, fromDisk bool) {
 			}
 		}
 	}
+	return errs
 }
 
 // track adds an entry for name, with the hook that applies to it, unless one exists.
