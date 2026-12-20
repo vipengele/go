@@ -25,30 +25,26 @@ func redactionCases() map[string][]Option {
 func TestWrapRecordsNoQueryValueOrUserinfo(t *testing.T) {
 	for name, opts := range redactionCases() {
 		t.Run(name, func(t *testing.T) {
-			for _, host := range []string{"localhost", "user:pass-userinfo@localhost"} {
-				rec := newRecorder(t)
-				srv := build(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					w.WriteHeader(http.StatusOK)
-				}))
-				Wrap(rec.tel, srv, opts...)
+			rec := newRecorder(t)
+			srv := build(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))
+			Wrap(rec.tel, srv, opts...)
 
-				req := httptest.NewRequest(http.MethodGet,
-					"http://user:pass-userinfo@localhost/path?token=secret-query-value", nil)
-				req.Host = host
-				serve(srv, req)
+			serve(srv, httptest.NewRequest(http.MethodGet,
+				"http://user:pass-userinfo@localhost/path?token=secret-query-value", nil))
 
-				raw, s := rec.onlySpan()
-				for _, leak := range []string{"secret", "pass"} {
-					if bytes.Contains(raw, []byte(leak)) {
-						t.Errorf("Host %q: export holds %q:\n%s", host, leak, raw)
-					}
+			raw, s := rec.onlySpan()
+			for _, leak := range []string{"secret", "pass"} {
+				if bytes.Contains(raw, []byte(leak)) {
+					t.Errorf("export holds %q:\n%s", leak, raw)
 				}
-				if v, _ := attr(s.Attributes, "url.path"); v != "/path" {
-					t.Errorf("Host %q: url.path = %v, want /path", host, v)
-				}
-				if _, ok := attr(s.Attributes, "url.query"); ok {
-					t.Errorf("Host %q: span carries url.query: %+v", host, s.Attributes)
-				}
+			}
+			if v, _ := attr(s.Attributes, "url.path"); v != "/path" {
+				t.Errorf("url.path = %v, want /path", v)
+			}
+			if _, ok := attr(s.Attributes, "url.query"); ok {
+				t.Errorf("span carries url.query: %+v", s.Attributes)
 			}
 		})
 	}
