@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -399,6 +400,185 @@ func TestRedactingWriterOverflowSecretAtTheCut(t *testing.T) {
 				t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
 			}
 		})
+	}
+}
+
+// TestRedactingWriterOverflowEarlierRuleMatchStraddlingCut pins that a piece is extended over a
+// match of an earlier Rule that crosses the cut, even when a later Rule's match that overlaps it
+// starts first and ends before the cut: line redaction gives the overlap to the earlier Rule, so
+// a piece cut inside its match would split the secret.
+func TestRedactingWriterOverflowEarlierRuleMatchStraddlingCut(t *testing.T) {
+	r := New(NewRedaction().
+		Pattern("a", regexp.MustCompile(`S[0-9]{30}`), nil).
+		Pattern("b", regexp.MustCompile(`xS`), nil))
+	cut := maxBuffered + 1 - overflowWindow
+	const secret = "123456789012345678901234567890"
+	// The earlier Rule's match starts 9 bytes before the cut and ends 21 bytes past it; the later
+	// Rule's match "xS" ends before the cut.
+	head := filler(cut-10) + "xS" + secret
+	in := head + filler(maxBuffered+1-len(head))
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, in)
+	if out.Len() == 0 {
+		t.Fatal("overflow flushed nothing")
+	}
+	writeAll(t, w, "\n")
+	got := out.String()
+	if strings.Contains(got, "12345") || strings.Contains(got, "67890") {
+		t.Fatalf("secret leaked: %q", got[max(0, len(got)-300):])
+	}
+	if want := r.line(in) + "\n"; got != want {
+		t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+	}
+}
+
+// TestRedactingWriterOverflowCutsAtLineRedactionSpans pins that an overflow piece ends where the
+// spans line redaction replaces end, as the Rules claim them in order: a prefixed token that runs
+// across a marker continues past it, so a cut inside its tail is moved to the end of the token,
+// and a later pattern that matches beside an earlier Rule's match, such as a card number right
+// after a `foo` marker, is redacted in a piece the same way it is in the whole line. The pieces
+// concatenate to the line redacted whole.
+func TestRedactingWriterOverflowCutsAtLineRedactionSpans(t *testing.T) {
+	cut := maxBuffered + 1 - overflowWindow
+	tests := []struct {
+		name   string
+		red    Redaction
+		secret string
+		// at is where secret starts, before the cut.
+		at int
+		// leak is a run of secret that line redaction replaces and the output must not hold.
+		leak string
+	}{
+		{
+			name:   "prefixed token across a marker",
+			red:    NewRedaction().Prefixes("ghp_"),
+			secret: "ghp_abc[REDACTED]defghijklmnopqrstuvwxyz ",
+			at:     cut - 20,
+			leak:   "jklmn",
+		},
+		{
+			name:   "pattern beside an earlier Rule's match",
+			red:    NewRedaction().Pattern("a", regexp.MustCompile(`foo`), nil).Payment(),
+			secret: "foo4111111111111111 ",
+			at:     cut - 10,
+			leak:   "4111111111111111",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New(tt.red)
+			head := filler(tt.at) + tt.secret
+			in := head + filler(maxBuffered+1-len(head))
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, in)
+			if out.Len() == 0 {
+				t.Fatal("overflow flushed nothing")
+			}
+			writeAll(t, w, "\n")
+			got := out.String()
+			if tt.leak != "" && strings.Contains(got, tt.leak) {
+				t.Fatalf("secret leaked: %q", got[max(0, len(got)-300):])
+			}
+			if want := r.line(in) + "\n"; got != want {
+				t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+			}
+		})
+	}
+}
+
+// TestRedactingWriterOverflowCutsOutsideRecognisedMatches pins that an overflow piece is extended
+// over the whole of every match a Rule recognises, not only over the bytes it replaces: a match
+// whose bytes an earlier Rule's match shares, a prefixed token whose scheme is not replaced, and a
+// token holding a match of an earlier Rule are each split by a cut between their replaced bytes,
+// and the bytes retained past the cut no longer match on their own. The pieces concatenate to the
+// line redacted whole, and none of them holds a byte of the secret.
+func TestRedactingWriterOverflowCutsOutsideRecognisedMatches(t *testing.T) {
+	cut := maxBuffered + 1 - overflowWindow
+	short, long := regexp.MustCompile(`foo`), regexp.MustCompile(`foobar`)
+	tests := []struct {
+		name   string
+		red    Redaction
+		secret string
+		// before is how many bytes of secret come before the cut.
+		before int
+		// leak is a run of secret that line redaction replaces and the output must not hold.
+		leak string
+	}{
+		{
+			name:   "match claimed in two parts, cut where they meet",
+			red:    NewRedaction().Pattern("short", short, nil).Pattern("long", long, nil),
+			secret: "foobar ",
+			before: len("foo"),
+			leak:   "bar",
+		},
+		{
+			name:   "cut inside the scheme",
+			red:    NewRedaction().HTTP(),
+			secret: "Bearer SECRETTOKEN ",
+			before: len("Bea"),
+			leak:   "SECRET",
+		},
+		{
+			name:   "cut at the token's first byte",
+			red:    NewRedaction().HTTP(),
+			secret: "Bearer SECRETTOKEN ",
+			before: len("Bearer "),
+			leak:   "SECRET",
+		},
+		{
+			name:   "cut at the end of an earlier Rule's match inside a token",
+			red:    NewRedaction().Identity().HTTP(),
+			secret: "Bearer abc.123-45-6789.SECRETTAIL ",
+			before: len("Bearer abc.123-45-6789"),
+			leak:   "SECRET",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New(tt.red)
+			head := filler(cut-tt.before) + tt.secret
+			in := head + filler(maxBuffered+1-len(head))
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, in)
+			if out.Len() == 0 {
+				t.Fatal("overflow flushed nothing")
+			}
+			if first := out.String(); strings.Contains(first, tt.leak) {
+				t.Fatalf("first piece leaked: %q", first[max(0, len(first)-300):])
+			}
+			writeAll(t, w, "\n")
+			got := out.String()
+			if strings.Contains(got, tt.leak) {
+				t.Fatalf("secret leaked: %q", got[max(0, len(got)-300):])
+			}
+			if want := r.line(in) + "\n"; got != want {
+				t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+			}
+		})
+	}
+}
+
+// TestSourceOffset pins how an offset in replaced text maps back: before, at and after each
+// replacement by its length change, and inside one to its start, or to its end for a span end.
+func TestSourceOffset(t *testing.T) {
+	// "ab[MK]cd[M]e" from "abXcdYYYYe": X at 2 becomes 4 bytes, YYYY at 5 becomes 3.
+	edits := []keyEdit{{start: 2, end: 3, n: 4}, {start: 5, end: 9, n: 3}}
+	tests := []struct {
+		pos  int
+		end  bool
+		want int
+	}{
+		{0, false, 0}, {2, false, 2}, {2, true, 2}, {3, false, 2}, {3, true, 3},
+		{6, false, 3}, {6, true, 3}, {7, false, 4}, {8, false, 5}, {9, true, 9},
+		{10, false, 5}, {11, true, 9}, {12, false, 10},
+	}
+	for _, tt := range tests {
+		if got := sourceOffset(tt.pos, edits, tt.end); got != tt.want {
+			t.Errorf("sourceOffset(%d, end=%v) = %d, want %d", tt.pos, tt.end, got, tt.want)
+		}
 	}
 }
 
@@ -950,5 +1130,451 @@ func TestRedactingWriterPieceCutInsideUnicodeEscape(t *testing.T) {
 				t.Errorf("output line is not valid JSON: %q", got)
 			}
 		})
+	}
+}
+
+func TestRedactingWriterReleasesOversizedBufferAfterLargeBatch(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, testRedactor())
+	writeAll(t, w, strings.Repeat("short line\n", 1<<20/11)+"tail")
+	if c := cap(w.buf); c > 2*maxBuffered {
+		t.Errorf("cap(buf) = %d after the batch, want at most %d", c, 2*maxBuffered)
+	}
+	if got := string(w.buf); got != "tail" {
+		t.Errorf("held %q, want %q", got, "tail")
+	}
+}
+
+// TestRedactingWriterBackslashKeyNameSplitAtEveryOffset pins that a member whose name holds a
+// backslash and matches a key as written has its value redacted through the writer, whatever its
+// type, when the line is split anywhere.
+func TestRedactingWriterBackslashKeyNameSplitAtEveryOffset(t *testing.T) {
+	r := New(NewRedaction().Keys(`a\b`))
+	in := `{"a\b":"s1","a\b":12,"a\b":true,"a\b":null,"a\b":{"x":"s2"},"a\b":["s3"],"n":1}` + "\n"
+	want := `{"a\b":"[REDACTED]","a\b":"[REDACTED]","a\b":"[REDACTED]","a\b":"[REDACTED]",` +
+		`"a\b":"[REDACTED]","a\b":"[REDACTED]","n":1}` + "\n"
+	for i := range len(in) + 1 {
+		var out bytes.Buffer
+		w := NewWriter(&out, r)
+		writeAll(t, w, in[:i], in[i:])
+		if got := out.String(); got != want {
+			t.Fatalf("split at %d: got %q, want %q", i, got, want)
+		}
+	}
+}
+
+// TestRedactingWriterEscapedJSONKeyName pins that the value of a JSON key whose name holds an
+// escape is redacted through the writer as line redaction redacts it, whole, when the line is
+// split anywhere and when an overflow cut falls inside the value.
+func TestRedactingWriterEscapedJSONKeyName(t *testing.T) {
+	r := testRedactor()
+	in := `{"Coo\u006bie":"session\"value","\u0041uthorization":"Bearer abc","n":1}` + "\n" +
+		`{"X-Api-\u004bey":[1,"two"],"n":2}` + "\n"
+	var want strings.Builder
+	for line := range strings.Lines(in) {
+		want.WriteString(r.line(strings.TrimSuffix(line, "\n")) + "\n")
+	}
+	for _, s := range []string{"session", "value", "abc", "two"} {
+		if strings.Contains(want.String(), s) {
+			t.Fatalf("%q leaked from line redaction: %q", s, want.String())
+		}
+	}
+	for i := range len(in) + 1 {
+		for j := i; j <= len(in); j++ {
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, in[:i], in[i:j], in[j:])
+			if got := out.String(); got != want.String() {
+				t.Fatalf("split at %d,%d: got %q, want %q", i, j, got, want.String())
+			}
+		}
+	}
+
+	cut := maxBuffered + 1 - overflowWindow
+	head := `{"pad":"` + filler(cut-20) + `","Coo\u006bie":"SECRET`
+	tests := []struct{ name, body, more string }{
+		{"open", strings.Repeat("S", overflowWindow+20), `MORE\"MORE","n":1}`},
+		{"escape", strings.Repeat("S", overflowWindow+20) + `\`, `"MORE","n":1}`},
+		{"closed", strings.Repeat("S", overflowWindow) + `","n":1`, `,"m":2}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, head+tt.body)
+			if out.Len() == 0 {
+				t.Fatal("overflow flushed nothing")
+			}
+			writeAll(t, w, tt.more+"\n")
+			got := out.String()
+			for _, s := range []string{"SECRET", "MORE", "SS"} {
+				if strings.Contains(got, s) {
+					t.Fatalf("%q leaked: %q", s, got[max(0, len(got)-200):])
+				}
+			}
+			if want := r.line(head+tt.body+tt.more) + "\n"; got != want {
+				t.Errorf("got %q, want %q", got[max(0, len(got)-120):], want[max(0, len(want)-120):])
+			}
+			if !json.Valid(bytes.TrimSuffix(out.Bytes(), []byte("\n"))) {
+				t.Error("output line is not valid JSON")
+			}
+		})
+	}
+}
+
+// markerChainRedactor redacts two prefixes, one of which extends the other, as a prefixed token
+// that runs across marker-shaped text is redacted through it.
+func markerChainRedactor() *Redactor {
+	return New(NewRedaction().Prefixes("gh").Prefixes("ghp_"))
+}
+
+// tokenStart is how every head writePieced is given starts.
+const tokenStart = "x ghp_"
+
+// writePieced writes head, which starts with tokenStart, to a new writer that redacts with r, makes
+// it write head as a piece of its line, by an overflow or by a Flush, then writes rest, and returns
+// the line and what reaches the destination. For an overflow the line starts with filler and the
+// token is lengthened, so that it crosses the overflow cut.
+func writePieced(t *testing.T, r *Redactor, overflow bool, head, rest string) (line, got string) {
+	t.Helper()
+	if overflow {
+		head = filler(maxBuffered) + tokenStart + strings.Repeat("a", overflowWindow+40) + head[len(tokenStart):]
+	}
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, head)
+	if overflow {
+		if out.Len() == 0 {
+			t.Fatal("overflow flushed nothing")
+		}
+	} else if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	writeAll(t, w, rest)
+	return head + rest, out.String()
+}
+
+// TestRedactingWriterTokenContinuesAcrossMarker pins that the rest of a prefixed token written as
+// the end of a piece follows the token across marker-shaped text and the token characters after
+// it, as line redaction does, whether the piece ends at the token, inside the marker or after it,
+// and that text which turns out not to be a marker is kept as line redaction keeps it.
+func TestRedactingWriterTokenContinuesAcrossMarker(t *testing.T) {
+	r := markerChainRedactor()
+	tests := []struct{ name, head, rest string }{
+		{"before marker", "x ghp_abc", "[REDACTED:n]secret end\n"},
+		{"inside marker", "x ghp_abc[RED", "ACTED:n]secret end\n"},
+		{"inside tag", "x ghp_abc[REDACTED:", "n]secret end\n"},
+		{"after marker", "x ghp_abc[REDACTED:n]", "secret end\n"},
+		{"inside next marker", "x ghp_abc[REDACTED:n]sec[REDACTED", ":m]ret end\n"},
+		{"not a marker", "x ghp_abc[x", "y]z end\n"},
+		{"newline inside marker", "x ghp_abc[RED", "\nsecret end\n"},
+		{"empty tag", "x ghp_abc[REDACTED:", "]secret end\n"},
+	}
+	for _, tt := range tests {
+		for _, overflow := range []bool{false, true} {
+			t.Run(fmt.Sprint(tt.name, "/overflow=", overflow), func(t *testing.T) {
+				line, got := writePieced(t, r, overflow, tt.head, tt.rest)
+				var want strings.Builder
+				for l := range strings.Lines(line) {
+					want.WriteString(r.Text(strings.TrimSuffix(l, "\n")) + "\n")
+				}
+				if got != want.String() {
+					t.Errorf("got %q, want %q", got[max(0, len(got)-80):], want.String()[max(0, want.Len()-80):])
+				}
+				if strings.Contains(got, "secret") != strings.Contains(want.String(), "secret") {
+					t.Errorf("secret leaked: %q", got[max(0, len(got)-80):])
+				}
+			})
+		}
+	}
+}
+
+// TestRedactingWriterTokenAcrossMarkerSplitAtEveryOffset pins that a line holding a prefixed token
+// that runs across a marker is redacted as line redaction redacts it, wherever a Flush or an
+// overflow cut that ends inside the token chain falls.
+func TestRedactingWriterTokenAcrossMarkerSplitAtEveryOffset(t *testing.T) {
+	r := markerChainRedactor()
+	in := "x ghp_abc[REDACTED:n]se[x[REDACTED]cr[REDACTED:a]et [y\n"
+	// A Flush that ends before the first token character leaves a prefix the rest cannot complete.
+	for i := len(tokenStart) - 1; i < len(in); i++ {
+		for _, overflow := range []bool{false, true} {
+			if overflow && i < len(tokenStart) {
+				continue
+			}
+			line, got := writePieced(t, r, overflow, in[:i], in[i:])
+			if want := r.Text(strings.TrimSuffix(line, "\n")) + "\n"; got != want {
+				t.Fatalf("split at %d, overflow=%v: got %q, want %q",
+					i, overflow, got[max(0, len(got)-80):], want[max(0, len(want)-80):])
+			}
+		}
+	}
+}
+
+// TestRedactingWriterPatternMatchStopsAtMarker pins that the rest of a value pattern match written
+// as the end of a piece is dropped up to the first byte that is not a token character, and does not
+// follow the match across marker-shaped text after it, as line redaction does not: only a prefixed
+// token continues across a marker.
+func TestRedactingWriterPatternMatchStopsAtMarker(t *testing.T) {
+	r := New(NewRedaction().Payment())
+	tests := []struct{ name, head, rest string }{
+		{"inside marker", "card 4111111111111111[RE", "DACTED]note end\n"},
+		{"at match end", "card 4111111111111111", "[REDACTED]note end\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, tt.head)
+			if err := w.Flush(); err != nil {
+				t.Fatalf("Flush: %v", err)
+			}
+			writeAll(t, w, tt.rest)
+			line := strings.TrimSuffix(tt.head+tt.rest, "\n")
+			if got, want := out.String(), r.Text(line)+"\n"; got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestRedactingWriterCloseWritesHeldMarkerStart pins that the start of a marker held after a
+// flushed token is written by Close, as line redaction keeps text that never becomes a marker.
+func TestRedactingWriterCloseWritesHeldMarkerStart(t *testing.T) {
+	r := markerChainRedactor()
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, "x ghp_abc[RED")
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got, want := out.String(), r.Text("x ghp_abc[RED"); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestRedactingWriterCloseEndsStream pins that Close writes everything the writer holds, the
+// start of a marker after a prefixed token included, as line redaction keeps it, whether or not a
+// Flush came first, and that a second Close writes nothing.
+func TestRedactingWriterCloseEndsStream(t *testing.T) {
+	cases := []struct {
+		name, line string
+		flush      bool
+	}{
+		{"marker tag after token", "x ghp_abc[REDACTED:foo", false},
+		{"marker head after token", "ghp_abc[RE", false},
+		{"after a flush", "x ghp_abc[REDACTED:foo", true},
+		{"empty", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := markerChainRedactor()
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, tc.line)
+			if tc.flush {
+				if err := w.Flush(); err != nil {
+					t.Fatalf("Flush: %v", err)
+				}
+			}
+			if err := w.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			want := r.Text(tc.line)
+			if got := out.String(); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatalf("second Close: %v", err)
+			}
+			if got := out.String(); got != want {
+				t.Errorf("second Close wrote %q", got[len(want):])
+			}
+		})
+	}
+}
+
+// TestRedactingWriterUnendingMarkerAfterToken pins that marker-shaped text after a flushed token
+// that never ends is held no longer than the buffer cap, then written as the text it is.
+func TestRedactingWriterUnendingMarkerAfterToken(t *testing.T) {
+	r := markerChainRedactor()
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, "x ghp_abc")
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	tag := "[REDACTED:" + strings.Repeat("a", 2*maxBuffered)
+	for i := 0; i < len(tag); i += 4096 {
+		writeAll(t, w, tag[i:min(i+4096, len(tag))])
+		if len(w.buf) > maxBuffered+4096 {
+			t.Fatalf("holds %d bytes", len(w.buf))
+		}
+	}
+	writeAll(t, w, " end\n")
+	if got, want := out.String(), r.Text("x ghp_abc"+tag+" end")+"\n"; got != want {
+		t.Errorf("got %d bytes ending %q, want %d ending %q", len(got), got[len(got)-40:], len(want), want[len(want)-40:])
+	}
+}
+
+// TestRedactingWriterOverflowHoldsAMarkerStartUpToTheCap pins how much of the start of a marker
+// after a prefixed token an overflow holds back: [maxBuffered] bytes, so the piece ends with the
+// token, and not one more, so the piece ends at the cut instead.
+func TestRedactingWriterOverflowHoldsAMarkerStartUpToTheCap(t *testing.T) {
+	r := testRedactor()
+	const token = "x ghp_abc"
+	for _, tt := range []struct {
+		name        string
+		held, piece int
+	}{
+		{"at the cap", maxBuffered, len(token)},
+		{"past the cap", maxBuffered + 1, len(token) + maxBuffered + 1 - overflowWindow},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			in := token + "[REDACTED:" + strings.Repeat("a", tt.held-len("[REDACTED:"))
+			want := r.line(in[:tt.piece])
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, in)
+			if got := out.String(); got != want {
+				t.Errorf("overflow wrote %d bytes ending %q, want %d ending %q",
+					len(got), got[max(0, len(got)-40):], len(want), want[max(0, len(want)-40):])
+			}
+		})
+	}
+}
+
+// TestRedactingWriterFlushWritesTheTextAfterAToken pins that Flush writes every held byte when a
+// prefixed token is followed by text that cannot start a marker: only the start of a marker after
+// the token is held back.
+func TestRedactingWriterFlushWritesTheTextAfterAToken(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, testRedactor())
+	writeAll(t, w, "x ghp_abc yyy")
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if got, want := out.String(), "x ghp_[REDACTED] yyy"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestRedactingWriterKeepsABufferOfTwiceTheCap pins the capacity past which a batch of complete
+// lines releases the held backing array: one of exactly twice [maxBuffered] is kept for the next
+// line, and a larger one is dropped, to nothing when no partial line is held.
+func TestRedactingWriterKeepsABufferOfTwiceTheCap(t *testing.T) {
+	line := filler(1023) + "\n"
+	batch := strings.Repeat(line, 2*maxBuffered/len(line))
+	for _, tt := range []struct {
+		name string
+		in   string
+		want int
+	}{
+		{"at twice the cap", batch, 2 * maxBuffered},
+		{"past twice the cap", batch + line, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, testRedactor())
+			writeAll(t, w, tt.in)
+			if c := cap(w.buf); c != tt.want {
+				t.Errorf("cap(buf) = %d after a batch of %d bytes, want %d", c, len(tt.in), tt.want)
+			}
+			if out.String() != tt.in {
+				t.Error("the batch was not written as it is")
+			}
+		})
+	}
+}
+
+// TestRedactingWriterOverflowJSONTokenAfterKeyValues pins that an overflow cut inside a prefixed
+// token of a JSON line, after key values whose markers are shorter than the values, a string and
+// an array, moves to the end of the token, read where the token lies in the held bytes and not in
+// the bytes with the values replaced, so no byte of the token is written.
+func TestRedactingWriterOverflowJSONTokenAfterKeyValues(t *testing.T) {
+	r := testRedactor()
+	cut := maxBuffered + 1 - overflowWindow
+	start := `{"Cookie":"` + strings.Repeat("S", 100) + `","X-Api-Key":[` + strings.Repeat("1,", 50) + `1],"m":"`
+	head := start + filler(cut-20-len(start)) + "ghp_" + strings.Repeat("Q", 40)
+	in := head + filler(maxBuffered+1-len(head))
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, in)
+	if out.Len() == 0 {
+		t.Fatal("overflow flushed nothing")
+	}
+	writeAll(t, w, `"}`+"\n")
+	got := out.String()
+	for _, s := range []string{"Q", "SS", "1,1"} {
+		if strings.Contains(got, s) {
+			t.Fatalf("%q leaked: %q", s, got[max(0, len(got)-300):])
+		}
+	}
+	if want := r.line(in+`"}`) + "\n"; got != want {
+		t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+	}
+}
+
+// TestRedactingWriterOverflowCardASweepFinds pins that an overflow cut inside a card number whose
+// word boundary only the marker of a later Rule gives, which line redaction finds in a sweep after
+// that Rule claims, moves to the end of the card.
+func TestRedactingWriterOverflowCardASweepFinds(t *testing.T) {
+	r := New(NewRedaction().Payment().Pattern("a", regexp.MustCompile(`foo`), nil))
+	cut := maxBuffered + 1 - overflowWindow
+	head := filler(cut-10) + "foo4111111111111111 "
+	in := head + filler(maxBuffered+1-len(head))
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, in)
+	if out.Len() == 0 {
+		t.Fatal("overflow flushed nothing")
+	}
+	writeAll(t, w, "\n")
+	got := out.String()
+	if strings.Contains(got, "4111") {
+		t.Fatalf("card leaked: %q", got[max(0, len(got)-300):])
+	}
+	if want := r.line(in) + "\n"; got != want {
+		t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+	}
+}
+
+// TestRedactingWriterOverflowCutBetweenTouchingMatches pins that an overflow cut where one match
+// ends and the next, touching it, starts ends the piece there: matches that only touch are apart,
+// so the piece takes the first and leaves the second whole for the next piece.
+func TestRedactingWriterOverflowCutBetweenTouchingMatches(t *testing.T) {
+	r := New(NewRedaction().Pattern("n", regexp.MustCompile(`\d{4}`), nil))
+	cut := maxBuffered + 1 - overflowWindow
+	head := filler(cut-4) + "1234"
+	in := head + "5678" + filler(maxBuffered+1-len(head)-4)
+	var out bytes.Buffer
+	w := NewWriter(&out, r)
+	writeAll(t, w, in)
+	if got, want := out.String(), r.line(head); got != want {
+		t.Errorf("overflow wrote %q, want %q", got[max(0, len(got)-40):], want[max(0, len(want)-40):])
+	}
+	writeAll(t, w, "\n")
+	if got, want := out.String(), r.line(in)+"\n"; got != want {
+		t.Errorf("got suffix %q, want suffix %q", got[max(0, len(got)-300):], want[max(0, len(want)-300):])
+	}
+}
+
+// TestOpenMarker pins that a whole marker is not the proper prefix of one, nor is empty text, and
+// that the start of a marker is.
+func TestOpenMarker(t *testing.T) {
+	for in, want := range map[string]bool{
+		"":             false,
+		"[":            true,
+		"[REDACTED":    true,
+		"[REDACTED:a":  true,
+		"[REDACTED:a]": false,
+		"[REDACTED]":   false,
+		"[x":           false,
+	} {
+		if got := openMarker([]byte(in)); got != want {
+			t.Errorf("openMarker(%q) = %v, want %v", in, got, want)
+		}
 	}
 }

@@ -7,17 +7,26 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestValueMatchesTheLongerOfTwoStartingTogetherWins(t *testing.T) {
+func TestValueMatchesOfTwoStartingTogetherGoToTheEarlierRule(t *testing.T) {
 	short, long := regexp.MustCompile(`foo`), regexp.MustCompile(`foobar`)
-	for name, red := range map[string]Redaction{
-		"short first": NewRedaction().Pattern("short", short, nil).Pattern("long", long, nil),
-		"long first":  NewRedaction().Pattern("long", long, nil).Pattern("short", short, nil),
-	} {
-		t.Run(name, func(t *testing.T) {
-			assertLine(t, New(red), "a foobar b", "a [REDACTED:long] b")
-			assertLine(t, New(red), `{"m":"a foobar b"}`, `{"m":"a [REDACTED:long] b"}`)
+	tests := []struct {
+		name     string
+		red      Redaction
+		text     string
+		jsonLine string
+	}{
+		{"short first", NewRedaction().Pattern("short", short, nil).Pattern("long", long, nil),
+			"a [REDACTED:short][REDACTED:long] b", `{"m":"a [REDACTED:short][REDACTED:long] b"}`},
+		{"long first", NewRedaction().Pattern("long", long, nil).Pattern("short", short, nil),
+			"a [REDACTED:long] b", `{"m":"a [REDACTED:long] b"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertLine(t, New(tt.red), "a foobar b", tt.text)
+			assertLine(t, New(tt.red), `{"m":"a foobar b"}`, tt.jsonLine)
 		})
 	}
 }
@@ -34,10 +43,10 @@ func TestValueMatchesNumberOutsideAStringRunningToTheEdgesOfTheText(t *testing.T
 	r := New(NewRedaction().Payment())
 	// A piece of a JSON line may start and end inside a number, with no byte before or after it.
 	const number = "4111111111111111123"
-	got := r.valueMatches(number, shapeJSON, jsonString{})
+	got := r.matchValues(r.values, number, shapeJSON, jsonString{})
 	want := []valueMatch{{start: 0, end: len(number), repl: `"[REDACTED:card]"`, found: true}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("valueMatches(%q) = %v, want %v", number, got, want)
+		t.Errorf("matchValues(%q) = %v, want %v", number, got, want)
 	}
 }
 
@@ -338,5 +347,209 @@ func TestCloseSpansMergesASpanWidenedLeftIntoThePreviousOne(t *testing.T) {
 	got := closeSpans("49734233509401973 6116382984149825561", 0, 37, [][2]int{{0, 4}, {35, 36}})
 	if want := [][2]int{{0, 36}}; !slices.Equal(got, want) {
 		t.Errorf("closeSpans = %v, want %v", got, want)
+	}
+}
+
+func TestPatternMatchInsideUnicodeEscapeIsLeftAlone(t *testing.T) {
+	r := New(NewRedaction().Pattern("digit", regexp.MustCompile(`\d`), nil))
+	in := `{"m":"a\u0031b"}`
+	if got := r.line(in); got != in {
+		t.Errorf("line(%q) = %q, want it unchanged", in, got)
+	}
+}
+
+func fragmentChain(n int) string {
+	return "x " + strings.Repeat("tok_a[REDACTED]", n) + " y"
+}
+
+func TestPrefixChainOfAdjacentFragmentsRedactsEveryFragment(t *testing.T) {
+	r := New(NewRedaction().Prefixes("tok_"))
+	for _, n := range []int{1, 2, 50, 2000} {
+		want := "x tok_" + strings.Repeat("[REDACTED]", 2*n) + " y"
+		if got := r.line(fragmentChain(n)); got != want {
+			t.Errorf("line(chain of %d) = %.80q, want %.80q", n, got, want)
+		}
+	}
+}
+
+func BenchmarkPrefixChainOfAdjacentFragments(b *testing.B) {
+	r := New(NewRedaction().Prefixes("tok_"))
+	for _, n := range []int{1000, 4000} {
+		in := fragmentChain(n)
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			for range b.N {
+				r.line(in)
+			}
+		})
+	}
+}
+
+// TestRedactorEscapedJSONKeyName pins that a JSON key whose name a decoder reads as a key r
+// redacts, written with escapes, has its value redacted like the key written plainly, and that a
+// name whose escapes do not decode leaves the line as it is.
+func TestRedactorEscapedJSONKeyName(t *testing.T) {
+	r := New(NewRedaction().HTTP().Keys("X-Api-Key"))
+	tests := []struct{ in, want string }{
+		{`{"Coo\u006bie":"sessionvalue"}`, `{"Coo\u006bie":"[REDACTED:credential]"}`},
+		{`{"\u0041uthorization":"Bearer abc123"}`, `{"\u0041uthorization":"[REDACTED:credential]"}`},
+		{`{"a":"b\\","Coo\u006Bie" : "s\"v","n":1}`, `{"a":"b\\","Coo\u006Bie" : "[REDACTED:credential]","n":1}`},
+		{`{"X-Api-\u004bey":["k1",{"k":"k2"}],"n":1}`, `{"X-Api-\u004bey":"[REDACTED]","n":1}`},
+		{`{"h":{"Set\u002dCookie":12345}}`, `{"h":{"Set\u002dCookie":"[REDACTED:credential]"}}`},
+		{`{"Coo\u006bie":""}`, `{"Coo\u006bie":"[REDACTED:credential]"}`},
+	}
+	for _, tt := range tests {
+		assertLine(t, r, tt.in, tt.want)
+		if got := r.JSON(tt.in); got != tt.want {
+			t.Errorf("JSON(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+		if got := r.Text(tt.in); got != tt.want {
+			t.Errorf("Text(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+	for _, in := range []string{
+		`{"Coo\x6bie":"sessionvalue"}`,
+		`{"Coo\u006"`,
+		`{"Coo\u006bie`,
+		`{"Coo\u006bie":`,
+		`{"a\nCookie\\":"v"}`,
+		`{"x\u0041":"v","msg":"Coo\u006bie\": v"}`,
+	} {
+		if got := r.JSON(in); got != in {
+			t.Errorf("JSON(%q) = %q, want it unchanged", in, got)
+		}
+		if got := r.Text(in); got != in {
+			t.Errorf("Text(%q) = %q, want it unchanged", in, got)
+		}
+	}
+}
+
+// TestRedactorEscapedJSONKeyNextToPlainKey pins the keys found when a key whose name holds an
+// escape and a key written plainly follow each other in either order, including a plain key whose
+// opening quote closes the string before it or follows a run of backslashes, which opens it only
+// when the run is even.
+func TestRedactorEscapedJSONKeyNextToPlainKey(t *testing.T) {
+	r := New(NewRedaction().HTTP())
+	tests := []struct{ in, want string }{
+		{`{"\u0061":1,"Cookie":12}`, `{"\u0061":1,"Cookie":"[REDACTED:credential]"}`},
+		{`{"Cookie":12,"\u0061":1}`, `{"Cookie":"[REDACTED:credential]","\u0061":1}`},
+		{`{"Coo\u006bie":1,"Authorization":[2]}`,
+			`{"Coo\u006bie":"[REDACTED:credential]","Authorization":"[REDACTED:credential]"}`},
+		{`{"Authorization":[2],"Coo\u006bie":1}`,
+			`{"Authorization":"[REDACTED:credential]","Coo\u006bie":"[REDACTED:credential]"}`},
+		{`{"Cookie":"v","\u0061":1,"Authorization":"Bearer t"}`,
+			`{"Cookie":"[REDACTED:credential]","\u0061":1,"Authorization":"[REDACTED:credential]"}`},
+		{`{"\u0061":"Cookie":12}`, `{"\u0061":"Cookie":"[REDACTED:credential]"}`},
+		{`{"\u0061":"x\\"Cookie":12}`, `{"\u0061":"x\\"Cookie":"[REDACTED:credential]"}`},
+		{`{"\u0061":"x\\\"Cookie":12}`, `{"\u0061":"x\\\"Cookie":12}`},
+		{`{"\u0061":\\"Cookie":12}`, `{"\u0061":\\"Cookie":"[REDACTED:credential]"}`},
+		{`{"\u0061":\"Cookie":12}`, `{"\u0061":\"Cookie":12}`},
+		{`{"\u0061":[1]\\"Cookie":12}`, `{"\u0061":[1]\\"Cookie":"[REDACTED:credential]"}`},
+		{`{"Cookie":12,\\"\u0061":1}`, `{"Cookie":"[REDACTED:credential]",\\"\u0061":1}`},
+	}
+	for _, tt := range tests {
+		if got := r.JSON(tt.in); got != tt.want {
+			t.Errorf("JSON(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+// BenchmarkEscapedJSONKeys measures a line of many keys whose names hold an escape and no key r
+// redacts, whose cost grows linearly with the length of the line.
+func BenchmarkEscapedJSONKeys(b *testing.B) {
+	r := New(NewRedaction().HTTP())
+	for _, size := range []int{64 << 10, 128 << 10} {
+		line := "{" + strings.Repeat(`"\u0061":1,`, size/11) + `"n":1}`
+		b.Run(fmt.Sprintf("%dKiB", size>>10), func(b *testing.B) {
+			for range b.N {
+				r.JSON(line)
+			}
+		})
+	}
+}
+
+// TestRedactorEscapedJSONKeyNameEveryValueType pins that a member whose name holds a backslash
+// has its value redacted whatever its type, as one whose name holds none does: when the name
+// decodes to a key, and when it matches a key as written, a name both the escaped-key search and
+// jsonKey find at the same quote.
+func TestRedactorEscapedJSONKeyNameEveryValueType(t *testing.T) {
+	keys := New(NewRedaction().Keys(`a\b`, "password"))
+	http := New(NewRedaction().HTTP())
+	names := []struct {
+		r    *Redactor
+		name string
+		repl string
+	}{
+		{keys, `password`, `"[REDACTED]"`},
+		{keys, `a\b`, `"[REDACTED]"`},
+		{keys, `a\\b`, `"[REDACTED]"`},
+		{keys, `\u0070assword`, `"[REDACTED]"`},
+		{keys, `\u0070a\u0073sword`, `"[REDACTED]"`},
+		{http, `Cookie`, `"[REDACTED:credential]"`},
+		{http, `Coo\u006bie`, `"[REDACTED:credential]"`},
+		{http, `\u0041uthorization`, `"[REDACTED:credential]"`},
+	}
+	values := []string{`"v"`, `"v\"w"`, `""`, `1`, `-1.5e3`, `true`, `false`, `null`, `{"x":[1,"y"]}`, `[1,"y"]`, `[]`, `{}`}
+	for _, n := range names {
+		for _, v := range values {
+			in := `{"` + n.name + `":` + v + `,"n":1}`
+			want := `{"` + n.name + `":` + n.repl + `,"n":1}`
+			if got := n.r.Text(in); got != want {
+				t.Errorf("Text(%s) = %s, want %s", in, got, want)
+			}
+		}
+	}
+}
+
+// TestRedactorEscapedJSONKeyNameAtTheEdgesOfTheText pins where the opening quote of a key whose
+// name holds an escape is found in JSON text that need not start with "{", such as a piece of a
+// line: at the start of the text, after an even run of backslashes that starts the text, and after
+// a string whose content a backslash before a line break ends; a quote after an odd run is escaped
+// and opens no key. The value of such a key whose content a backslash before a line break ends is
+// redacted up to that backslash, and the bytes after the line break are left as they are.
+func TestRedactorEscapedJSONKeyNameAtTheEdgesOfTheText(t *testing.T) {
+	r := New(NewRedaction().HTTP())
+	tests := []struct{ name, in, want string }{
+		{"quote at the start", `"Coo\u006bie":[1,2]`, `"Coo\u006bie":"[REDACTED:credential]"`},
+		{"even run of backslashes at the start", `\\"Coo\u006bie":[1,2]`, `\\"Coo\u006bie":"[REDACTED:credential]"`},
+		{"odd run of backslashes", `x\"Coo\u006bie":[1,2]`, `x\"Coo\u006bie":[1,2]`},
+		{"after an empty string a backslash ends", "\"\\\n\"Coo\\u006bie\":[1,2]",
+			"\"\\\n\"Coo\\u006bie\":\"[REDACTED:credential]\""},
+		{"value a backslash before a line break ends", "\"Coo\\u006bie\":\"abc\\\nx\"",
+			"\"Coo\\u006bie\":\"[REDACTED:credential]\\\nx\""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			done := make(chan string, 1)
+			go func() { done <- r.JSON(tt.in) }()
+			select {
+			case got := <-done:
+				if got != tt.want {
+					t.Errorf("JSON(%q) = %q, want %q", tt.in, got, tt.want)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatalf("JSON(%q) did not return", tt.in)
+			}
+		})
+	}
+}
+
+// TestValueMatchesOfSeveralPatterns pins how matchValues keeps the matches of several patterns at
+// once: of two that start together the longer, and in a JSON line a match inside a whole number
+// that a finder's span outside a string is widened to is dropped.
+func TestValueMatchesOfSeveralPatterns(t *testing.T) {
+	r := New(NewRedaction().Pattern("short", regexp.MustCompile(`foo`), nil).
+		Pattern("long", regexp.MustCompile(`foobar`), nil))
+	got := r.matchValues(r.values, "a foobar b", shapeText, jsonString{})
+	want := []valueMatch{{start: 2, end: 8, repl: "[REDACTED:long]"}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("matchValues = %v, want %v", got, want)
+	}
+
+	r = New(NewRedaction().Payment().Pattern("n", regexp.MustCompile(`123`), nil))
+	const number = "4111111111111111123"
+	got = r.matchValues(r.values, number, shapeJSON, jsonString{})
+	want = []valueMatch{{start: 0, end: len(number), repl: `"[REDACTED:card]"`, found: true}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("matchValues(%q) = %v, want %v", number, got, want)
 	}
 }

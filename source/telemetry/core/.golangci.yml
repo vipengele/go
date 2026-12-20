@@ -27,5 +27,6 @@ linters:
           allow:
             - $gostd
             - go.opentelemetry.io/otel
+            - go.vipengele.org/commons/execctx
             - go.vipengele.org/telemetry/core
             - google.golang.org/grpc/credentials/insecure

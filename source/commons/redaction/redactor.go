@@ -8,7 +8,9 @@ import (
 	"io"
 	"maps"
 	"regexp"
+	"regexp/syntax"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -74,15 +76,12 @@ func shapeOfStart(s []byte) lineShape {
 // Redactor redacts the secrets of a [Redaction] from text. It is immutable after [New] and safe
 // for concurrent use.
 type Redactor struct {
-	// keys holds the tag of every key, by its [normaliseKey] form; the tag of a key of
-	// [Redaction.Keys] alone is empty.
+	// keys holds the tag of every name, by its [normaliseKey] form: the tag of the first name Rule
+	// that names it.
 	keys map[string]string
-	// foldPrefixes holds the prefixes of [Redaction.HTTP] when r holds it, which match in any
-	// letter case and carry [credentialTag]; every other prefix carries no tag.
-	foldPrefixes []string
-	// prefix matches a prefix, in group 1, followed by its token: a prefix of foldPrefixes in any
-	// letter case, so group 1 keeps the scheme as it is written, and any other prefix as given.
-	prefix *regexp.Regexp
+	// prefixes holds the prefixes of every prefix Rule, and folded those that match in any letter
+	// case.
+	prefixes, folded []string
 	// textHeader and jsonHeader match a key, its separator and the value the shape delimits after
 	// them: a key that is not a word after what [nameStart] admits, and a word key of a rule set
 	// after what [wordStart] admits. [headerSpan] reads the key and the value from a match.
@@ -99,8 +98,13 @@ type Redactor struct {
 	// quote follows what jsonKey's does, so it opens a string, and the content holds no backslash,
 	// so the closing quote ends that string.
 	base64String *regexp.Regexp
-	// values are the value patterns.
-	values []valueRule
+	// content holds the prefix and pattern Rules, in order, and values the pattern Rules among them.
+	content []contentRule
+	values  []valueRule
+	// tags holds the tag of every Rule's Strategy and the empty tag of "[REDACTED]": the markers
+	// r writes. A marker-shaped text with any other tag is not r's output, so it is redacted as
+	// ordinary text, and a credential written as its tag does not pass as a marker.
+	tags map[string]bool
 	// rules is set when r holds any key, prefix or value pattern. A Redactor with no rule changes
 	// nothing, which [Redactor.HasRules] reports.
 	rules bool
@@ -131,39 +135,88 @@ func headerSpan(m []int) (key, keyEnd, value int) {
 	return m[12], m[13], m[11]
 }
 
-// New returns a Redactor for the rules of red.
-func New(red Redaction) *Redactor {
-	r := &Redactor{keys: map[string]string{}}
-	words := map[string]bool{}
-	for _, name := range red.keys {
-		if k := normaliseKey(name); k != "" {
-			r.keys[k] = ""
-		}
-	}
-	for _, set := range builtins() {
-		if red.sets&set.set == 0 {
-			continue
-		}
-		for _, rule := range set.keys {
-			for _, name := range rule.names {
-				r.keys[normaliseKey(name)] = rule.tag
+// contentRule is a prefix or a pattern Rule as the [Redactor] applies it to text: prefix, set for
+// a prefix Rule, matches a prefix in group 1 followed by its token, which becomes repl; value is
+// the pattern Rule otherwise. rereads reports a pattern Rule whose own markers can change what it
+// matches beside them, as [readsMarkers] decides.
+type contentRule struct {
+	prefix  *regexp.Regexp
+	repl    string
+	value   valueRule
+	rereads bool
+}
+
+// readsMarkers reports whether replacing matches of the pattern v by markers can change what v
+// matches in the rest of the text: when its finder reads the text around a match, when re holds
+// an assertion that reads the byte beside a match, such as \b, or when re can match the "]" that
+// ends a marker, so a match that starts inside a marker and runs past it moves where the next match
+// is looked for. A pattern with none of these matches the bytes between two markers as it matched
+// them before.
+func readsMarkers(v valueRule) bool {
+	// v.re was compiled from this source, so it parses.
+	re, _ := syntax.Parse(v.re.String(), syntax.Perl)
+	return v.find != nil || readsBeside(re)
+}
+
+// readsBeside reports whether re or any expression inside it is an assertion or can match "]".
+func readsBeside(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText,
+		syntax.OpWordBoundary, syntax.OpNoWordBoundary, syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return true
+	case syntax.OpLiteral:
+		return slices.Contains(re.Rune, ']')
+	case syntax.OpCharClass:
+		for i := 0; i < len(re.Rune); i += 2 {
+			if re.Rune[i] <= ']' && ']' <= re.Rune[i+1] {
+				return true
 			}
 		}
-		for _, name := range set.words {
-			words[normaliseKey(name)] = true
-		}
-		r.values = append(r.values, set.values...)
 	}
-	r.values = append(r.values, red.patterns...)
-	prefixes := red.prefixes
-	if red.sets&setHTTP != 0 {
-		r.foldPrefixes = httpPrefixes()
-		prefixes = slices.Concat(r.foldPrefixes, prefixes)
+	return slices.ContainsFunc(re.Sub, readsBeside)
+}
+
+// New returns a Redactor for the rules of red.
+func New(red Redaction) *Redactor {
+	r := &Redactor{keys: map[string]string{}, tags: map[string]bool{"": true}}
+	words := map[string]bool{}
+	for _, rule := range red.rules {
+		r.tags[rule.strategy.tag] = true
+		f := rule.finder
+		switch f.kind {
+		case findName:
+			for _, name := range f.names {
+				k := normaliseKey(name)
+				if _, claimed := r.keys[k]; k == "" || claimed {
+					continue
+				}
+				r.keys[k] = rule.strategy.tag
+				words[k] = slices.ContainsFunc(f.words, func(w string) bool { return normaliseKey(w) == k })
+			}
+		case findPrefix:
+			lits := nonEmpty(f.prefixes)
+			if len(lits) == 0 {
+				continue
+			}
+			pattern := literal
+			if f.fold {
+				pattern, r.folded = foldedLiteral, append(r.folded, lits...)
+			}
+			r.prefixes = append(r.prefixes, lits...)
+			r.content = append(r.content, contentRule{
+				prefix: regexp.MustCompile(`(` + alternation(lits, pattern) + `)` + suffixChars + `+`),
+				repl:   rule.strategy.replacement(),
+			})
+		case findPattern:
+			v := valueRule{tag: rule.strategy.tag, re: f.re, validate: f.validate, find: f.find}
+			r.values = append(r.values, v)
+			r.content = append(r.content, contentRule{value: v, rereads: readsMarkers(v)})
+		case findNothing:
+		}
 	}
 
-	// The alternations try the longest literal first, so a prefix or key that extends another
-	// matches whole: Proxy-Authorization ahead of Authorization.
-	prefixAlt := alternation(nonEmpty(prefixes), r.prefixPattern)
+	// The alternations try the longest literal first, so a key that extends another matches whole:
+	// Proxy-Authorization ahead of Authorization.
 	names := slices.Sorted(maps.Keys(r.keys))
 	var keyNames, wordNames []string
 	for _, k := range names {
@@ -175,8 +228,7 @@ func New(red Redaction) *Redactor {
 	}
 	nameAlt := alternation(names, keyPattern)
 	keyAlt, wordAlt := alternation(keyNames, keyPattern), alternation(wordNames, keyPattern)
-	r.rules = len(r.keys) > 0 || len(r.values) > 0 || len(nonEmpty(prefixes)) > 0
-	r.prefix = regexp.MustCompile(`(` + prefixAlt + `)` + suffixChars + `+`)
+	r.rules = len(r.keys) > 0 || len(r.content) > 0
 	header := func(sep, value string) *regexp.Regexp {
 		return regexp.MustCompile(`(?i)(?:(` + nameStart + `)((` + keyAlt + `)` + sep + `)|(` +
 			wordStart + `)((` + wordAlt + `)` + sep + `))` + value)
@@ -210,23 +262,15 @@ func alternation(ss []string, pattern func(string) string) string {
 	return strings.Join(patterns, "|")
 }
 
-// prefixPattern returns the pattern of the prefix s: a prefix of foldPrefixes in any letter case,
-// and any other prefix as written.
-func (r *Redactor) prefixPattern(s string) string {
-	if slices.Contains(r.foldPrefixes, s) {
-		return `(?i:` + regexp.QuoteMeta(s) + `)`
-	}
-	return regexp.QuoteMeta(s)
-}
+// literal returns the pattern of the prefix s as written, and foldedLiteral that of s in any
+// letter case.
+func literal(s string) string       { return regexp.QuoteMeta(s) }
+func foldedLiteral(s string) string { return `(?i:` + regexp.QuoteMeta(s) + `)` }
 
-// prefixMarker returns the marker of the prefix p as it is written in the text.
-func (r *Redactor) prefixMarker(p string) string {
-	for _, f := range r.foldPrefixes {
-		if strings.EqualFold(p, f) {
-			return marker(credentialTag)
-		}
-	}
-	return redacted
+// isPrefix reports whether p is a prefix of a prefix Rule of r, as the Rule matches it.
+func (r *Redactor) isPrefix(p string) bool {
+	return slices.Contains(r.prefixes, p) ||
+		slices.ContainsFunc(r.folded, func(f string) bool { return strings.EqualFold(f, p) })
 }
 
 // KeyMarker returns the marker of key and reports whether key is a key r redacts, matched
@@ -236,12 +280,27 @@ func (r *Redactor) KeyMarker(key string) (string, bool) {
 	return marker(tag), ok
 }
 
+// markers returns, in order, the markers in s that r writes, a match of markerPattern whose tag
+// is in r.tags.
+func (r *Redactor) markers(s string) [][]int {
+	return slices.DeleteFunc(markerPattern.FindAllStringIndex(s, -1), func(m []int) bool {
+		return !r.isMarker(s[m[0]:m[1]])
+	})
+}
+
+// isMarker reports whether mk, a match of markerPattern, is a marker r writes.
+func (r *Redactor) isMarker(mk string) bool {
+	return r.tags[strings.TrimPrefix(mk[len("[REDACTED"):len(mk)-1], ":")]
+}
+
 // line returns the whole line s with every secret replaced, reading s by its [shapeOf].
 func (r *Redactor) line(s string) string { return r.lineAs(s, shapeOf([]byte(s))) }
 
-// lineAs returns s with every secret replaced, reading s as shape: key values first, then prefixed
-// tokens, then value patterns. Redacting its own output again changes nothing, as a marker is
-// neither a token nor a key, and a value pattern match inside a marker is left alone.
+// lineAs returns s with every secret replaced, reading s as shape: key values first, then the
+// spans [Redactor.contentSpans] finds in what the keys left. Redacting its own output again
+// changes nothing, as a marker is neither a token nor a key, a value pattern match inside a marker
+// is left alone, and a match a marker gives its boundary is found in the same pass, within the
+// bound [Redactor.contentSpans] names.
 func (r *Redactor) lineAs(s string, shape lineShape) string {
 	return r.lineFrom(s, shape, jsonString{})
 }
@@ -256,8 +315,8 @@ func (r *Redactor) lineFrom(s string, shape lineShape, at jsonString) string {
 		s = r.jsonValues(s)
 	}
 	s = r.replaceKeys(header, s)
-	s = r.replacePrefixes(s)
-	return r.replaceValues(s, shape, at)
+	spans, _ := r.contentSpans(s, shape, at)
+	return replaceSpans(s, spans)
 }
 
 // replaceKeys returns s with the value of every match of header, textHeader or jsonHeader,
@@ -280,53 +339,307 @@ func (r *Redactor) replaceKeys(header *regexp.Regexp, s string) string {
 	return b.String()
 }
 
-// replacePrefixes returns s with the token after every prefix replaced by the prefix's marker.
-func (r *Redactor) replacePrefixes(s string) string {
-	ms := r.prefix.FindAllStringSubmatchIndex(s, -1)
-	if ms == nil {
-		return s
+// contentSpans returns, in order and not overlapping, the spans of s, read as shape from the
+// string state at, that the prefix and pattern Rules replace, each with its replacement. Every
+// Rule matches s as it is and claims the bytes of its matches that no Rule before it claimed and
+// no marker in s holds, so where matches overlap the earlier Rule keeps its marker, and every
+// other byte of a later Rule's match becomes a span of the later Rule's own. A match that overlaps
+// a marker in s is not found for a pattern Rule. A pattern Rule also matches s with the spans
+// claimed before it replaced, as [Redactor.replacedMatches] does, and claims the union of both, so a match
+// that needs a marker beside it is found, and a match of s that overlaps an earlier Rule's span
+// still has its other bytes redacted. A pattern Rule matches s again with every span replaced
+// whenever a span claimed since its last read can change what it matches, a later Rule's, or its
+// own when [readsMarkers] reports it reads the bytes beside a match, so a match that needs one of
+// those markers beside it is found. Redacting the output again changes nothing unless a run of
+// matches, each needing the marker of the one before, is longer than the sweeps can follow, as
+// "xyz" under \b[xyz] alone is.
+//
+// A marker in s is one r writes, as [Redactor.markers] finds it; any other marker-shaped text is
+// ordinary text the Rules match.
+//
+// A prefixed token that runs up to marker-shaped text continues across it and the token characters
+// after it, as it may be a secret whose middle was redacted before; the text need not be a marker
+// r writes, since only a marker r writes is protected from matches. The bytes of a match that run
+// from its start to the first byte already claimed are kept when they are a whole prefix of r,
+// such as "ghp_" in "ghp_[REDACTED]" for the prefix "gh": that prefix's token is redacted already,
+// and without that a prefix that another prefix extends redacts the other's output again.
+//
+// It also returns, for each Rule, the extents of the matches it recognised, in order of start: a
+// prefixed token's from the start of its prefix to the end of the token and of the markers and
+// token characters it continues across, marked token, and a pattern's the union of the matches it
+// claims from. An extent holds every span its match was claimed as, and the bytes of the match that claim gives
+// to an earlier Rule or that a span keeps as they are.
+func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString) ([]valueMatch, [][]valueMatch) {
+	if len(r.content) == 0 {
+		return nil, nil
 	}
-	var b strings.Builder
-	last := 0
-	for _, m := range ms {
-		b.WriteString(s[last:m[3]])
-		b.WriteString(r.prefixMarker(s[m[2]:m[3]]))
-		last = m[1]
+	var spans []valueMatch
+	extents := make([][]valueMatch, 0, len(r.content))
+	for _, m := range r.markers(s) {
+		spans = append(spans, valueMatch{start: m[0], end: m[1], repl: s[m[0]:m[1]]})
 	}
-	b.WriteString(s[last:])
-	return b.String()
+	// version counts the Rule reads that claimed new spans, and seen holds, for each Rule, the
+	// version its last read reflects: the one it read at, or, for a Rule its own spans cannot
+	// change, the one after its own claims.
+	version, seen := 0, make([]int, len(r.content))
+	for i, c := range r.content {
+		v := version
+		var found, recognised []valueMatch
+		if c.prefix == nil {
+			found = unionMatches(r.matchValues([]valueRule{c.value}, s, shape, at),
+				r.replacedMatches(c.value, s, spans, shape, at))
+			recognised = found
+		} else {
+			// The spans are the earlier Rules' and the markers', unchanged while this Rule's matches are
+			// read, and a match starts after the one before it: cursor only moves forward.
+			cursor := 0
+			// chainEnd is the end the last walk reached, where no marker starts. The walk from a marker
+			// start is the same from any position inside the chain it crossed, so a match ending inside
+			// the chain walks on from chainEnd, which stops at once, and a run of adjacent fragments is
+			// not walked once per match.
+			chainEnd := 0
+			ms := c.prefix.FindAllStringSubmatchIndex(s, -1)
+			found, recognised = make([]valueMatch, 0, len(ms)), make([]valueMatch, 0, len(ms))
+			for _, m := range ms {
+				start, end := m[3], max(m[1], chainEnd)
+				for {
+					loc := markerAtStart.FindStringIndex(s[end:])
+					if loc == nil {
+						break
+					}
+					end += loc[1]
+					for end < len(s) && isTokenChar(s[end]) {
+						end++
+					}
+				}
+				chainEnd = end
+				for cursor < len(spans) && spans[cursor].end <= start {
+					cursor++
+				}
+				if cursor < len(spans) && spans[cursor].start <= m[1] &&
+					r.isPrefix(s[m[0]:max(start, spans[cursor].start)]) {
+					start = max(start, spans[cursor].start)
+				}
+				found = append(found, valueMatch{start: start, end: end, repl: c.repl})
+				recognised = append(recognised, valueMatch{start: m[0], end: end, token: true})
+			}
+		}
+		n := len(spans)
+		spans = claim(spans, found)
+		if len(spans) > n {
+			version++
+		}
+		if !c.rereads {
+			v = version
+		}
+		seen[i] = v
+		extents = append(extents, recognised)
+	}
+	// A span can give a pattern Rule the boundary its match needs: a later Rule's, as the marker of
+	// "foo" does for the card in "foo4111111111111111", and, for a Rule whose rereads is set, its
+	// own, as the marker of "x" does for the "y" of "xy" under \b[xy]. Every pattern Rule that a span
+	// claimed since its last read can change matches s with every span replaced again, sweep after
+	// sweep in Rule order, until a sweep claims nothing or len(r.content) sweeps have run, so a line
+	// costs at most len(r.content)+1 reads of each Rule. A sweep claims only unclaimed bytes, so the
+	// Rule that claimed bytes first keeps them.
+	for range r.content {
+		start := version
+		for i, c := range r.content {
+			if c.prefix != nil || seen[i] == version {
+				continue
+			}
+			v := version
+			found := r.replacedMatches(c.value, s, spans, shape, at)
+			n := len(spans)
+			spans = claim(spans, found)
+			if len(spans) > n {
+				version++
+				extents[i] = unionMatches(extents[i], found)
+			}
+			if !c.rereads {
+				v = version
+			}
+			seen[i] = v
+		}
+		if version == start {
+			break
+		}
+	}
+	spans = slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
+	return spans, extents
+}
+
+// replacedMatches returns, in order and not overlapping, the matches of the pattern Rule v in s
+// with spans, the spans claimed so far, replaced, each mapped back to s, and nil when the spans
+// change nothing. A pattern that reads the byte beside a match, such as the \b around a card
+// number, sees the marker there as line redaction writes it: the "o" of "foo4111111111111111" is a
+// word character, and the "]" of "[REDACTED:a]4111111111111111" is not. A match there overlaps no
+// replacement, which holds a marker, so it maps to the same bytes of s.
+func (r *Redactor) replacedMatches(v valueRule, s string, spans []valueMatch, shape lineShape, at jsonString) []valueMatch {
+	var edits []keyEdit
+	for _, sp := range spans {
+		if s[sp.start:sp.end] != sp.repl {
+			edits = append(edits, keyEdit{start: sp.start, end: sp.end, n: len(sp.repl)})
+		}
+	}
+	if len(edits) == 0 {
+		return nil
+	}
+	ms := r.matchValues([]valueRule{v}, replaceSpans(s, spans), shape, at)
+	mapSpans(ms, edits)
+	return ms
+}
+
+// unionMatches returns, in order of start, the matches of a and b, each in order and not
+// overlapping, with every two that overlap joined into one over both. Matches that only touch stay
+// apart, so two adjacent matches of one pattern keep a marker each.
+func unionMatches(a, b []valueMatch) []valueMatch {
+	if len(b) == 0 {
+		return a
+	}
+	out := make([]valueMatch, 0, len(a)+len(b))
+	for len(a) > 0 || len(b) > 0 {
+		var m valueMatch
+		if len(b) == 0 || len(a) > 0 && a[0].start <= b[0].start { // [lydite:exclude_from_mutation][two matches of one rule starting together merge to the same union in either order]
+			m, a = a[0], a[1:]
+		} else {
+			m, b = b[0], b[1:]
+		}
+		if n := len(out); n > 0 && m.start < out[n-1].end {
+			out[n-1].end = max(out[n-1].end, m.end)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// claim returns spans, in order and not overlapping, with every part of the matches that none of
+// the spans holds added as a span replaced by its match's repl. The matches are in order of start
+// and may overlap one another, in which case the earlier match keeps the shared bytes. It makes one
+// pass over both lists.
+func claim(spans, matches []valueMatch) []valueMatch {
+	var gaps []valueMatch
+	j, claimed := 0, 0
+	for _, m := range matches {
+		start := max(m.start, claimed)
+		claimed = max(claimed, m.end)
+		for j < len(spans) && spans[j].end <= start { // [lydite:exclude_from_mutation][a span ending at start leaves no gap and does not move start, so skipping it only keeps the pass linear]
+			j++
+		}
+		for k := j; start < m.end; k++ { // [lydite:exclude_from_mutation][at start == m.end the extra pass adds no gap]
+			// next is where the bytes of m after start that no span holds end.
+			next := m.end
+			if k < len(spans) {
+				next = min(next, spans[k].start)
+			}
+			if next > start {
+				gaps = append(gaps, valueMatch{start: start, end: next, repl: m.repl})
+			}
+			if k == len(spans) {
+				break
+			}
+			start = spans[k].end
+		}
+	}
+	if len(gaps) == 0 {
+		return spans
+	}
+	out := make([]valueMatch, 0, len(spans)+len(gaps))
+	for len(spans) > 0 && len(gaps) > 0 {
+		if spans[0].end <= gaps[0].start {
+			out, spans = append(out, spans[0]), spans[1:]
+		} else {
+			out, gaps = append(out, gaps[0]), gaps[1:]
+		}
+	}
+	return append(append(out, spans...), gaps...)
+}
+
+// keyEdit is the replacement of bytes of a text, such as a key value by its marker: the bytes
+// [start, end) of the text become n bytes.
+type keyEdit struct {
+	start, end, n int
+}
+
+// offsetMap maps offsets in the text edits produced, with edits in order and not overlapping, to
+// offsets in the text they were applied to. Its cursor only moves forward, so the offsets it is
+// asked for are in order, and mapping them is one pass over edits.
+type offsetMap struct {
+	edits    []keyEdit
+	i, shift int
+}
+
+// source returns the offset in the text the edits were applied to of pos, at or after every pos
+// asked for before. A pos inside a replacement maps to the start of the bytes it replaced, or, for
+// the end of a span, to their end.
+func (o *offsetMap) source(pos int, end bool) int {
+	for ; o.i < len(o.edits); o.i++ {
+		e := o.edits[o.i]
+		at := e.start + o.shift
+		if pos <= at {
+			break
+		}
+		if pos < at+e.n {
+			if end {
+				return e.end
+			}
+			return e.start
+		}
+		o.shift += e.n - (e.end - e.start)
+	}
+	return pos - o.shift
+}
+
+// sourceOffset returns pos, an offset in the text edits produced, mapped as [offsetMap.source]
+// maps it.
+func sourceOffset(pos int, edits []keyEdit, end bool) int {
+	return (&offsetMap{edits: edits}).source(pos, end)
+}
+
+// mapSpans moves each of ms, in order and not overlapping, from offsets in the text edits produced
+// to offsets in the text they were applied to.
+func mapSpans(ms []valueMatch, edits []keyEdit) {
+	if len(edits) == 0 {
+		return
+	}
+	o := offsetMap{edits: edits}
+	for i := range ms {
+		ms[i].start, ms[i].end = o.source(ms[i].start, false), o.source(ms[i].end, true)
+	}
 }
 
 // valueMatch is a match of a value pattern that is redacted: s[start:end] becomes repl. found
-// reports a span a rule's finder returned, which may lie inside a longer number.
+// reports a span a rule's finder returned, which may lie inside a longer number. token reports an
+// extent [Redactor.contentSpans] returns for a prefixed token, which continues across marker-shaped
+// text after it; a pattern's extent does not.
 type valueMatch struct {
 	start, end int
 	repl       string
 	found      bool
+	token      bool
 }
 
-// valueMatches returns, in order and not overlapping, the matches of the value patterns in s, read
-// as shape, that are redacted: those a pattern's validator accepts, or the spans its finder
-// returns for a match, that overlap no marker and, in
-// a JSON line, that hold no quote or backslash and are inside a string or a whole number outside
-// one. A whole number outside a string is replaced by the marker as a JSON string. In a JSON line
-// a match that starts inside an escape, such as the "n" of "\nname@example.com", is matched again
-// from the end of that escape. Of two overlapping matches the one that starts first is kept, and
-// of two that start together the longer. at is the string state at the start of s, the zero
-// [jsonString] when s starts a line.
-func (r *Redactor) valueMatches(s string, shape lineShape, at jsonString) []valueMatch {
-	if len(r.values) == 0 {
-		return nil
-	}
-	markers := markerPattern.FindAllStringIndex(s, -1)
+// matchValues returns, in order and not overlapping, the matches of the value patterns values in
+// s, read as shape, that are redacted: those a pattern's validator accepts, or the spans its finder
+// returns for a match, that overlap no marker r writes and, in a JSON line, that hold no quote or backslash
+// and are inside a string or a whole number outside one. A whole number outside a string is
+// replaced by the marker as a JSON string. In a JSON line a match that starts inside an escape,
+// such as the "n" of "\nname@example.com", is matched again from the end of that escape. Of two
+// overlapping matches the one that starts first is kept, and of two that start together the
+// longer. at is the string state at the start of s, the zero [jsonString] when s starts a line.
+func (r *Redactor) matchValues(values []valueRule, s string, shape lineShape, at jsonString) []valueMatch {
+	markers := r.markers(s)
 	var out []valueMatch
-	for _, v := range r.values {
+	for _, v := range values {
 		covered := 0
 		for _, m := range v.re.FindAllStringIndex(s, -1) {
 			start, end := m[0], m[1]
 			if shape == shapeJSON {
 				if esc, ok := escapeEnd(s, start, at); ok {
-					again := v.re.FindStringIndex(s[esc:end])
+					// A match that lies inside the escape, which is not text to redact, leaves nothing
+					// after it to match again, or only an empty match, which is skipped below.
+					again := v.re.FindStringIndex(s[min(esc, end):end])
 					if again == nil || again[0] != 0 {
 						continue
 					}
@@ -453,14 +766,11 @@ func wholeNumber(s string, start, end int) bool {
 		(after == "" || strings.ContainsRune(",]}", rune(after[0])))
 }
 
-// overlaps reports whether s[start:end] overlaps any of the spans.
+// overlaps reports whether s[start:end] overlaps any of the spans, in order and not overlapping. It
+// searches them, so a line of many markers costs each match a logarithmic number of comparisons.
 func overlaps(spans [][]int, start, end int) bool {
-	for _, sp := range spans {
-		if start < sp[1] && sp[0] < end {
-			return true
-		}
-	}
-	return false
+	i := sort.Search(len(spans), func(i int) bool { return spans[i][1] > start })
+	return i < len(spans) && spans[i][0] < end
 }
 
 // escapeEnd returns the end of the JSON string escape that s[i] lies inside, after its backslash,
@@ -509,10 +819,8 @@ func escapeEnd(s string, i int, at jsonString) (int, bool) {
 	return 0, false
 }
 
-// replaceValues returns s, read as shape, with every match [Redactor.valueMatches] finds replaced.
-// at is the string state at the start of s, as [Redactor.valueMatches] reads it.
-func (r *Redactor) replaceValues(s string, shape lineShape, at jsonString) string {
-	ms := r.valueMatches(s, shape, at)
+// replaceSpans returns s with each of ms, in order and not overlapping, replaced.
+func replaceSpans(s string, ms []valueMatch) string {
 	if len(ms) == 0 {
 		return s
 	}
@@ -527,12 +835,16 @@ func (r *Redactor) replaceValues(s string, shape lineShape, at jsonString) strin
 	return b.String()
 }
 
-// headerValue is the value of a key in JSON text that is not a string.
+// headerValue is the value of a key in JSON text that is not a string, or the content of a string
+// value of a key whose name holds an escape.
 type headerValue struct {
 	// start is where the key's match starts, value where the value starts and end where it ends.
 	start, value, end int
 	// marker is the marker of the key.
 	marker string
+	// str reports the content of a string, from after its opening quote to its closing unescaped
+	// quote, or to the end of the text, before a backslash that ends it.
+	str bool
 	// open holds the state of the skip over the value when it runs to the end of the text, and is
 	// nil when the value ends inside it.
 	open *jsonSkip
@@ -540,21 +852,69 @@ type headerValue struct {
 
 // headerValues returns, in order, the values of the keys in the JSON text s that are not strings:
 // an array, an object, a number, a boolean or null, including one that runs to the end of s. A key
-// whose value has not started before the end of s has none. A string value is left to the
-// jsonHeader pattern, which ends it at its closing unescaped quote.
+// whose value has not started before the end of s has none. The string value of a key written as
+// jsonKey matches it is left to the jsonHeader pattern, which ends it at its closing unescaped
+// quote; that of a key whose name holds an escape, which jsonHeader does not match, is returned as
+// its content, ended where jsonHeader would end it. A name whose escapes do not decode is no key.
+// Text with no backslash holds no such name and costs no search for one.
 func (r *Redactor) headerValues(s string) []headerValue {
 	var out []headerValue
+	// esc is the next key [escapedKey] finds at or after from, and searchEsc reports that one may
+	// still follow.
+	esc := escaped{start: -1}
+	searchEsc := strings.IndexByte(s, '\\') >= 0
+	// m holds the indices in s of the first match of jsonKey in s[mFrom:], where mFrom is the from
+	// the search that found it started at, and is nil when there is none, so each search reads the
+	// text up to its match once. It is the first match in s[from:] as well while from has not passed
+	// m[0]. No match starts between mFrom and m[0], and the one match s[from:] adds, through jsonKey's ^ at from, is a key whose quote follows an even run of
+	// backslashes from from on: when the b backslashes just before from are even in number and
+	// s[from-b-1] lies at or after mFrom, jsonKey matches that key from s[from-b-1] through [^\\],
+	// before from, so m[0] would already be behind from. Every from after mFrom is such a place or
+	// one where no key starts: the start of a value, after its ':' or white space; the end of a
+	// bracketed value, after its bracket; the delimiter that ends a scalar; the end of s; or where
+	// [stringEnd] ends a string, at its closing quote after an even run inside the string, or at a
+	// backslash before a line break or the end of s.
+	m := r.jsonKey.FindStringSubmatchIndex(s)
 	for from := 0; ; {
-		m := r.jsonKey.FindStringSubmatchIndex(s[from:])
-		if m == nil {
-			break
+		if m != nil && from > m[0] { // [lydite:exclude_from_mutation][searching again from m[0] finds the same match]
+			m = offset(r.jsonKey.FindStringSubmatchIndex(s[from:]), from)
 		}
-		start, value := from+m[2], from+m[3]
-		if value == len(s) || s[value] == '"' {
-			from = value
+		if searchEsc && esc.start < from { // [lydite:exclude_from_mutation][escapedKey from esc.start returns the same key]
+			esc, searchEsc = escapedKey(s, from)
+		}
+		// A key both find at one quote is a name that holds a backslash and matches a key as written,
+		// as jsonHeader matches a string value's, so jsonKey takes it whatever its name decodes to.
+		if m != nil && (!searchEsc || m[2] <= esc.start) {
+			start, value := m[2], m[3]
+			if value == len(s) || s[value] == '"' {
+				from = value
+				continue
+			}
+			mk, _ := r.KeyMarker(s[m[4]:m[5]])
+			end, open := skipJSONValue(s, value)
+			out = append(out, headerValue{start: start, value: value, end: end, marker: mk, open: open})
+			from = end
 			continue
 		}
-		mk, _ := r.KeyMarker(s[from+m[4] : from+m[5]])
+		if !searchEsc {
+			break
+		}
+		start, value := esc.start, esc.value
+		from = value
+		var name string
+		if json.Unmarshal([]byte(s[esc.start:esc.nameEnd]), &name) != nil || value == len(s) {
+			continue
+		}
+		mk, ok := r.KeyMarker(name)
+		if !ok {
+			continue
+		}
+		if s[value] == '"' {
+			end := stringEnd(s, value+1)
+			out = append(out, headerValue{start: start, value: value + 1, end: end, marker: mk, str: true})
+			from = end
+			continue
+		}
 		end, open := skipJSONValue(s, value)
 		out = append(out, headerValue{start: start, value: value, end: end, marker: mk, open: open})
 		from = end
@@ -562,8 +922,96 @@ func (r *Redactor) headerValues(s string) []headerValue {
 	return out
 }
 
+// offset returns the submatch indices m of a match in s[from:] as indices in s, and nil for nil.
+// Every group of jsonKey takes part in a match, so no index is -1.
+func offset(m []int, from int) []int {
+	for i := range m {
+		m[i] += from
+	}
+	return m
+}
+
+// escaped is a JSON object key whose name holds an escape, such as "Coo\u006bie": its quoted name
+// is s[start:nameEnd] and its value starts at value, after the colon and the white space around it.
+type escaped struct {
+	start, nameEnd, value int
+}
+
+// escapedKey returns the first key in s at or after from whose name holds an escape, and reports
+// whether there is one. A JSON decoder reads a name with its escapes decoded, and jsonKey and
+// jsonHeader match a name only as written, so [Redactor.headerValues] decodes the name and looks it
+// up by [Redactor.KeyMarker]. The opening quote follows what jsonKey's does: from, or a byte other
+// than a backslash and then an even run of backslashes. The quotes a string's content holds are
+// escaped, so the search moves from a quote to the end of the string it opens, and reads each byte
+// a bounded number of times.
+func escapedKey(s string, from int) (escaped, bool) {
+	for q := from; ; {
+		i := strings.IndexByte(s[q:], '"')
+		if i < 0 {
+			return escaped{}, false
+		}
+		q += i
+		run := 0
+		for q-run > from && s[q-run-1] == '\\' {
+			run++
+		}
+		if run%2 == 1 {
+			q++
+			continue
+		}
+		e := stringEnd(s, q+1)
+		if e == len(s) {
+			return escaped{}, false
+		}
+		if s[e] != '"' {
+			// A backslash before a line break ends the content without closing the string.
+			q = e + 1
+			continue
+		}
+		j := skipSpace(s, e+1)
+		if j == len(s) || s[j] != ':' || strings.IndexByte(s[q+1:e], '\\') < 0 {
+			q = e
+			continue
+		}
+		return escaped{start: q, nameEnd: e + 1, value: skipSpace(s, j+1)}, true
+	}
+}
+
+// skipSpace returns where the run of white space, as \s matches it, that starts at s[i] ends.
+func skipSpace(s string, i int) int {
+	for i < len(s) && strings.IndexByte(" \t\n\f\r", s[i]) >= 0 {
+		i++
+	}
+	return i
+}
+
+// stringEnd returns where the content of the JSON string that starts at s[i], after its opening
+// quote, ends, as jsonHeader's value pattern ends it: at its closing unescaped quote, at a backslash
+// that ends s or comes before a line break, or at the end of s.
+func stringEnd(s string, i int) int {
+	for i < len(s) && s[i] != '"' {
+		if s[i] == '\\' {
+			if i+1 == len(s) || s[i+1] == '\n' {
+				break
+			}
+			i++
+		}
+		i++
+	}
+	return i
+}
+
+// repl returns what replaces v: the marker of its key, as a JSON string unless v is the content of
+// one.
+func (v headerValue) repl() string {
+	if v.str {
+		return v.marker
+	}
+	return `"` + v.marker + `"`
+}
+
 // jsonValues returns the JSON text s with every value [Redactor.headerValues] finds replaced by
-// the marker of its key as a JSON string.
+// the marker of its key, as a JSON string unless the value is the content of one.
 func (r *Redactor) jsonValues(s string) string {
 	values := r.headerValues(s)
 	if len(values) == 0 {
@@ -573,7 +1021,7 @@ func (r *Redactor) jsonValues(s string) string {
 	last := 0
 	for _, v := range values {
 		b.WriteString(s[last:v.value])
-		b.WriteString(`"` + v.marker + `"`)
+		b.WriteString(v.repl())
 		last = v.end
 	}
 	b.WriteString(s[last:])

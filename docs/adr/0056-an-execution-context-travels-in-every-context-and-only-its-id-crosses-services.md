@@ -77,8 +77,8 @@ Request ID, `httpclient` sends nothing, and no log handler reads a `context.Cont
 - **The context carries request-scoped data and not configuration.** What a node holds is what the
   work learns about itself, such as the tenant and the Request ID. A dependency or a setting is a
   parameter or a field, so the inputs of a function stay visible in its signature.
-- **OpenTelemetry stays out.** Nothing here imports it. A telemetry adapter may copy the node's ID
-  and properties onto a span, from the context, in a later change.
+- **OpenTelemetry stays out.** Nothing here imports it. `telemetry/core` copies the node's ID,
+  chain, entry point and properties onto a span, from the context, for `Span`, `Go` and `Start`.
 
 ## Considered options
 

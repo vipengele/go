@@ -59,7 +59,7 @@ func TestRedactionMethodsShareNoBackingArray(t *testing.T) {
 	}
 }
 
-func TestRedactionIsOrderIndependentAndIdempotent(t *testing.T) {
+func TestRedactionRulesClaimingNothingInCommonRedactAlikeInAnyOrder(t *testing.T) {
 	ssn := regexp.MustCompile(`EMP-\d{4}`)
 	a := NewRedaction().HTTP().Payment().Keys("tenant").Prefixes("ghp_").Pattern("employee", ssn, nil)
 	b := NewRedaction().Pattern("employee", ssn, nil).Prefixes("ghp_").Keys("tenant").Payment().HTTP().
@@ -180,10 +180,9 @@ func TestRedactionKeysMatchNormalised(t *testing.T) {
 	}
 }
 
-func TestRedactionKeyOfASetAndOfKeysTakesTheSetMarker(t *testing.T) {
-	for _, red := range []Redaction{NewRedaction().Keys("cookie").HTTP(), NewRedaction().HTTP().Keys("cookie")} {
-		assertLine(t, New(red), "cookie: x", "cookie: [REDACTED:credential]")
-	}
+func TestRedactionKeyOfASetAndOfKeysTakesTheMarkerOfTheOneAddedFirst(t *testing.T) {
+	assertLine(t, New(NewRedaction().HTTP().Keys("cookie")), "cookie: x", "cookie: [REDACTED:credential]")
+	assertLine(t, New(NewRedaction().Keys("cookie").HTTP()), "cookie: x", "cookie: [REDACTED]")
 }
 
 func TestRedactionLongerKeyIsTriedFirst(t *testing.T) {
