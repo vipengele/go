@@ -22,9 +22,11 @@ const (
 )
 
 // Fault returns a Store that passes every call to store, and on the nth call of op, counting from
-// 1, returns err in place of store's answer, after store has applied the call. nth 0 faults every
-// call of op. It simulates a write whose effect lands while the caller loses the answer, so err
-// should wrap agent.ErrOutcomeUnknown; the faulted call returns the zero result with err.
+// 1, returns err in place of store's answer, after store has handled the call, whether it applied
+// or refused it. nth 0 faults every call of op. The fault models an answer lost after either
+// outcome, so err should wrap agent.ErrOutcomeUnknown; the faulted call returns the zero result
+// with err. A test that wants a lost answer for a landed write faults a call the Store accepts and
+// checks what happened with Load.
 func Fault(store agent.Store, op Op, nth int, err error) agent.Store {
 	return &fault{store: store, op: op, nth: nth, err: err}
 }
