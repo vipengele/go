@@ -146,8 +146,8 @@ func TestRedactionBoundaryFromARulesOwnMarkerIsIdempotent(t *testing.T) {
 // matches, another Rule's or, for a pattern that reads the bytes beside a match, its own, and the
 // sweeps stop once one claims nothing. Every Rule also matches the "w" at the end of the line,
 // which its validator rejects and counts, so the count is the number of times the Rule read the
-// line: once as it is, once more with the spans before it replaced when there are any, and once
-// per sweep.
+// line in one pass of the content Rules in modeRewrite: once as it is, once more with the spans
+// before it replaced when there are any, and once per sweep.
 func TestRedactionSweepReadsOnlyTheRulesASpanCanChange(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -177,9 +177,9 @@ func TestRedactionSweepReadsOnlyTheRulesASpanCanChange(t *testing.T) {
 					return m != "w"
 				})
 			}
-			New(red).Text(tt.in + " w")
+			New(red).contentSpans(tt.in+" w", shapeText, jsonString{}, modeRewrite)
 			if !slices.Equal(reads, tt.want) {
-				t.Errorf("Text(%q) read the line %v times, want %v", tt.in+" w", reads, tt.want)
+				t.Errorf("contentSpans(%q) read the line %v times, want %v", tt.in+" w", reads, tt.want)
 			}
 		})
 	}
@@ -252,7 +252,7 @@ func TestFinderAndStrategyConstructorsRefuseInvalidInput(t *testing.T) {
 			f()
 		}()
 	}
-	if got := Marker("").replacement(); got != "[REDACTED]" {
+	if got := Marker("").marker(); got != "[REDACTED]" {
 		t.Errorf(`Marker("") = %q, want [REDACTED]`, got)
 	}
 }

@@ -26,8 +26,9 @@ type continuation int
 const (
 	// continueNone drops nothing.
 	continueNone continuation = iota
-	// continueToken drops the token characters that follow a flushed prefixed token, and the
-	// marker-shaped text it continues across with the token characters after that.
+	// continueToken drops the token characters that follow a flushed prefixed token, by
+	// [Writer.tokenChar], and the marker-shaped text it continues across with the token characters
+	// after that.
 	continueToken
 	// continueTokenChars drops the token characters that follow a flushed value pattern match, up
 	// to the first byte that is not one; a marker's "[" ends it like any other such byte.
@@ -61,7 +62,8 @@ const (
 // redacted secret and the rest of it is dropped as it arrives, a JSON key value that is not a
 // string up to the bracket that closes it or the delimiter after a scalar, following the strings
 // and nesting inside it, and a prefixed token or a value pattern match up to the first byte that
-// is not a token character. As line redaction follows a prefixed token, and only a prefixed token,
+// is not a token character, "*" being one of a prefixed token's when the token's Rule rewrites text.
+// As line redaction follows a prefixed token, and only a prefixed token,
 // the drop follows it across marker-shaped text, "[REDACTED]" or "[REDACTED:<tag>]", that comes right after it, and over the
 // token characters after that text. Bytes that start like a marker there are held until they
 // settle: a whole marker is dropped, and bytes that cannot become one are the start of the next
@@ -75,7 +77,11 @@ const (
 // redacted. In a JSON line, whether a value pattern match is inside a string follows the whole
 // line: each piece is read from the string state its earlier pieces and dropped bytes leave. A
 // piece is therefore not a line on its own, and not a JSON document, but the destination's lines
-// are the redacted lines: the pieces of one line concatenate to that line redacted whole.
+// are the redacted lines: the pieces of one line concatenate to that line redacted whole with every
+// Rule's marker. A piece may end inside a value, which a mask or partial Strategy cannot rewrite
+// from a part, so every piece of a line written in pieces, its last included, writes the marker of
+// the Rule that claims a secret, whatever its Strategy, and fails closed; a line written whole is
+// redacted as [Redactor.Text] redacts a line, each Rule's Strategy applied.
 //
 // A line written in pieces, by an overflow or by [Writer.Flush], cannot be checked as a
 // JSON document before its end arrives, so its shape is decided by the bytes held when its first
@@ -98,6 +104,9 @@ type Writer struct {
 	// anything, except continueToken with buf holding the proper prefix of a marker, at most
 	// [maxBuffered] bytes, that follows the dropped token and is not settled yet.
 	cont continuation
+	// starred reports, while cont is continueToken, that the dropped token's Rule reads "*" as a
+	// token character, as [valueMatch] marks it.
+	starred bool
 	// skip is the state of the skip over the value continueJSONValue drops.
 	skip jsonSkip
 	// pieced reports that a piece of the current line has been written, and shape is then the
@@ -184,17 +193,16 @@ func (w *Writer) flush() error {
 	return w.emit(w.appendPiece(nil, len(w.buf)))
 }
 
-// redactLineEnd returns line, the bytes of the current line up to its newline, redacted: by the
-// shape its pieces were read as when a piece of it has been written, and by its own shape
-// otherwise. The next line starts unpieced, outside a string.
+// redactLineEnd returns line, the bytes of the current line up to its newline, redacted: as the
+// last piece of the line, by the shape its pieces were read as, when a piece of it has been
+// written, and whole, by its own shape, otherwise. The next line starts unpieced, outside a string.
 func (w *Writer) redactLineEnd(line []byte) string {
-	shape, at := w.shape, w.at
-	if w.pieced {
-		w.pieced, w.at = false, jsonString{}
-	} else {
-		shape = shapeOf(line)
+	if !w.pieced {
+		return w.r.lineFrom(string(line), shapeOf(line), w.at)
 	}
-	return w.r.lineFrom(string(line), shape, at)
+	shape, at := w.shape, w.at
+	w.pieced, w.at = false, jsonString{}
+	return w.r.pieceFrom(string(line), shape, at)
 }
 
 // windowStart returns where the window an overflow flush retains begins, moved back to the start
@@ -223,7 +231,7 @@ func (w *Writer) appendPiece(out []byte, cut int) []byte {
 		// escape the next byte of the output instead.
 		head = head[:len(head)-1]
 	}
-	out = append(out, w.r.lineFrom(string(head), w.shape, w.at)...)
+	out = append(out, w.r.pieceFrom(string(head), w.shape, w.at)...)
 	w.at = w.at.advance(string(w.buf[:end]))
 	w.buf = w.buf[:copy(w.buf, w.buf[end:])]
 	w.cont = cont
@@ -252,6 +260,7 @@ func (w *Writer) pieceEnd(cut int) (int, continuation) {
 		end, cont = w.matchExtents(matches, cut, end, cont)
 		if end == cut {
 			if n := len(matches); n > 0 && cont == continueNone && w.endsBeforeMarker(matches[n-1], end) {
+				w.starred = matches[n-1].starred
 				return matches[n-1].end, continueToken
 			}
 			return end, cont
@@ -312,7 +321,7 @@ func (w *Writer) valueExtents(cut, end int, cont continuation) (int, continuatio
 
 // matchExtents returns end extended to the end of every one of matches that starts before cut and
 // does not end before it, and cont, when it drops nothing yet, set to what to drop of one that runs
-// to the end of buf.
+// to the end of buf, with starred set from a prefixed token's.
 func (w *Writer) matchExtents(matches []valueMatch, cut, end int, cont continuation) (int, continuation) {
 	for _, m := range matches {
 		if m.start < cut && m.end >= cut {
@@ -320,7 +329,7 @@ func (w *Writer) matchExtents(matches []valueMatch, cut, end int, cont continuat
 			if m.end == len(w.buf) && cont == continueNone {
 				cont = continueTokenChars
 				if m.token {
-					cont = continueToken
+					cont, w.starred = continueToken, m.starred
 				}
 			}
 		}
@@ -340,7 +349,7 @@ func (w *Writer) endsBeforeMarker(m valueMatch, end int) bool {
 // into one: the extents [Redactor.contentSpans] returns, read as the shape of the line from the
 // string state at, in buf with its key values replaced as [Redactor.lineFrom] replaces them, each
 // mapped back to buf. A joined extent is a prefixed token's, marked token, when the extent that
-// sets its end is, or either of two that end together is. A piece cut outside them splits no match line redaction replaces, whether
+// sets its end is, or either of two that end together is, and marked starred the same way. A piece cut outside them splits no match line redaction replaces, whether
 // the match is claimed whole, in parts shared with earlier Rules' matches, or with bytes it keeps,
 // such as the scheme before a Bearer token; bytes of a match retained past a cut that splits it no
 // longer match on their own. An extent that reaches into a replaced key value, such as a prefixed
@@ -353,7 +362,7 @@ func (w *Writer) contentMatches() []valueMatch {
 		for _, v := range w.r.headerValues(s) {
 			edits = append(edits, keyEdit{start: v.value, end: v.end, n: len(v.repl())})
 		}
-		s = w.r.jsonValues(s)
+		s = w.r.jsonValues(s, modePiece)
 	}
 	var keys []keyEdit
 	for _, m := range header.FindAllStringSubmatchIndex(s, -1) {
@@ -361,7 +370,7 @@ func (w *Writer) contentMatches() []valueMatch {
 		mk, _ := w.r.KeyMarker(s[key:keyEnd])
 		keys = append(keys, keyEdit{start: value, end: m[1], n: len(mk)})
 	}
-	_, perRule := w.r.contentSpans(w.r.replaceKeys(header, s), w.shape, w.at)
+	_, perRule := w.r.contentSpans(w.r.replaceKeys(s, w.shape, modePiece), w.shape, w.at, modePiece)
 	var extents []valueMatch
 	for _, ms := range perRule {
 		extents = append(extents, ms...)
@@ -372,9 +381,9 @@ func (w *Writer) contentMatches() []valueMatch {
 		if n := len(joined); n > 0 && e.start < joined[n-1].end {
 			switch j := &joined[n-1]; {
 			case e.end > j.end:
-				j.end, j.token = e.end, e.token
+				j.end, j.token, j.starred = e.end, e.token, e.starred
 			case e.end == j.end:
-				j.token = j.token || e.token
+				j.token, j.starred = j.token || e.token, j.starred || e.starred
 			}
 			continue
 		}
@@ -407,7 +416,7 @@ func (w *Writer) dropContinuation(p []byte) []byte {
 			return p[i:]
 		case continueToken:
 			if len(w.buf) == 0 && c != '[' {
-				if !isTokenChar(c) {
+				if !w.tokenChar(c) {
 					w.cont = continueNone
 					return p[i:]
 				}
@@ -491,6 +500,12 @@ func openMarker(b []byte) bool {
 		}
 	}
 	return len(b) > 0
+}
+
+// tokenChar reports whether c continues a flushed prefixed token: a character of [suffixChars], or
+// "*" when the token's Rule rewrites text, as line redaction reads that Rule's tokens.
+func (w *Writer) tokenChar(c byte) bool {
+	return isTokenChar(c) || c == '*' && w.starred
 }
 
 // isTokenChar reports whether c is in [suffixChars], the characters of a prefixed token.

@@ -17,6 +17,9 @@ import (
 	"go.vipengele.org/commons/redaction"
 )
 
+// redactedGroup is the marker of a group whose name, no key of the redactor, the redactor rewrites.
+const redactedGroup = "[REDACTED]"
+
 // redactor redacts [slog] attributes with the rules of a [redaction.Redactor]. It is immutable
 // and safe for concurrent use.
 type redactor struct{ *redaction.Redactor }
@@ -26,7 +29,10 @@ func newRedactor(red redaction.Redaction) *redactor { return &redactor{redaction
 
 // attr returns a with its value resolved and every secret in it replaced, at any group depth,
 // for a handler of format. The whole value of an attribute whose key is a key of the redactor
-// becomes the marker of that key. A value of kind [slog.KindAny] is redacted by [redactor.anyValue].
+// is replaced as that key's Strategy says, by [redactor.keyValue]. A value of kind [slog.KindAny] is redacted by [redactor.anyValue].
+// The key itself is redacted by [redaction.Redactor.Name], after the key's Strategy is looked up
+// by the key as written, so a secret in an attribute name takes its Rule's marker, as it does in a
+// property name inside a JSON value.
 // A redactor with no rule returns a with its value resolved and otherwise as it is, so a value of
 // kind [slog.KindAny], an error included, keeps its type.
 func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
@@ -34,13 +40,23 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 	if !r.HasRules() {
 		return a
 	}
-	if mk, ok := r.KeyMarker(a.Key); ok {
-		return slog.String(a.Key, mk)
+	key := a.Key
+	a.Key = r.Name(key)
+	if mk, ok := r.KeyMarker(key); ok {
+		a.Value = r.keyValue(key, a.Value, mk, format)
+		return a
 	}
 	switch a.Value.Kind() {
 	case slog.KindString:
 		a.Value = slog.StringValue(r.Text(a.Value.String()))
 	case slog.KindGroup:
+		// A group whose name the redactor rewrites is replaced whole, as [redactor.groupMarker]
+		// scopes a WithGroup of that name: a handler beneath this one sees only the rewritten name
+		// and cannot apply a key Rule of its own to the members.
+		if a.Key != key && len(a.Value.Group()) > 0 {
+			a.Value = slog.StringValue(redactedGroup)
+			return a
+		}
 		a.Value = slog.GroupValue(r.attrs(a.Value.Group(), format)...)
 	case slog.KindAny:
 		a.Value = r.anyValue(a.Value, format)
@@ -55,6 +71,44 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 	default:
 	}
 	return a
+}
+
+// keyValue returns what replaces v, the resolved value of an attribute whose key is key, a key of
+// the redactor with the marker mk, as a string unless the key's Strategy rewrites an array: a string
+// and a number rewritten from their text by [redaction.Redactor.KeyText], so a number a mask or
+// partial Strategy claims becomes a masked string; for [FormatJSON], a value of kind
+// [slog.KindAny] rendered as JSON and rewritten by [redaction.Redactor.KeyJSON]; and mk in place
+// of a group, a boolean, a time, a duration, a value whose rendering fails and, for [FormatText], a
+// value of kind [slog.KindAny], so a structured value fails closed.
+//
+// A value of kind [slog.KindAny] under a key whose Strategy writes the marker is not rendered, so
+// its MarshalJSON is never called for a result that is discarded. A rendered value holding bytes
+// that hold a secret, found as [redactor.jsonAny] finds them, by [redaction.Redactor.DecodeBytes]
+// and [redactor.jsonBytes], is replaced by mk: the encoder writes those bytes in base64 or as
+// decimal values, where no content Rule sees the secret, and the runes a mask or partial Strategy
+// keeps would encode part of it.
+func (r *redactor) keyValue(key string, v slog.Value, mk string, format Format) slog.Value {
+	switch v.Kind() {
+	case slog.KindString, slog.KindInt64, slog.KindUint64, slog.KindFloat64:
+		out, _ := r.KeyText(key, v.String())
+		return slog.StringValue(out)
+	case slog.KindAny:
+		if format != FormatJSON || !r.KeyRewrites(key) {
+			break
+		}
+		raw, err := render(func() (string, error) { return encodeJSON(v.Any()) })
+		if err != nil || r.DecodeBytes(raw) != raw || len(r.jsonBytes(v.Any())) > 0 {
+			break
+		}
+		out, _ := r.KeyJSON(key, raw)
+		var s string
+		if json.Unmarshal([]byte(out), &s) == nil {
+			return slog.StringValue(s)
+		}
+		return slog.AnyValue(json.RawMessage(out))
+	default:
+	}
+	return slog.StringValue(mk)
 }
 
 // number returns v, an integer value or a float holding an integer, whose decimal form is s, as
@@ -463,6 +517,17 @@ type redactingHandler struct {
 	// format, so a value of kind [slog.KindAny] is rendered in the form the default writes.
 	follow bool
 	ds     []derivation
+	// groupMarker is the marker of the outermost group this handler opened whose name, as
+	// written, is a key of the redactor or is rewritten by [redaction.Redactor.Name], as
+	// [redactor.groupMarker] returns it. Every attribute under that group, given to WithAttrs or
+	// held by a record, has its value replaced by the marker, as a [slog.Group] attribute under
+	// such a key is replaced whole: the name is rewritten by [redaction.Redactor.Name] and no
+	// longer tells a handler or writer downstream that the group holds a secret. The key of each
+	// of those attributes is kept, redacted by [redaction.Redactor.Name] as any attribute name is,
+	// so a key no Rule recognises reaches downstream as written: an attribute key is a name, never
+	// a carrier of a credential. It is unset in follow mode, where Handle finds it while replaying
+	// ds.
+	groupMarker string
 }
 
 // newRedactingHandler returns a handler that redacts with r and writes through next, a [slog]
@@ -500,22 +565,72 @@ func (h *redactingHandler) Enabled(ctx context.Context, level slog.Level) bool {
 // Handle hands next a copy of rec with its message and attributes redacted.
 func (h *redactingHandler) Handle(ctx context.Context, rec slog.Record) error {
 	next, format := h.next, h.format
+	mk := h.groupMarker
 	if h.follow {
 		format = defaultFormat()
 		for _, d := range h.ds {
 			if d.group != "" {
-				next = next.WithGroup(d.group)
+				mk = h.r.groupMarker(mk, d.group)
+				next = next.WithGroup(h.r.Name(d.group))
 			} else {
-				next = next.WithAttrs(h.r.attrs(d.attrs, format))
+				next = next.WithAttrs(h.r.scoped(d.attrs, mk, format))
 			}
 		}
 	}
 	out := slog.NewRecord(rec.Time, rec.Level, h.r.Text(rec.Message), rec.PC)
 	rec.Attrs(func(a slog.Attr) bool {
-		out.AddAttrs(h.r.attr(a, format))
+		if mk == "" {
+			out.AddAttrs(h.r.attr(a, format))
+		} else {
+			out.AddAttrs(h.r.scoped([]slog.Attr{a}, mk, format)...)
+		}
 		return true
 	})
 	return next.Handle(ctx, out)
+}
+
+// groupMarker returns mk, the marker of an enclosing group, when it is set, and otherwise the
+// marker of the group name as written when it is a key of the redactor, the marker "[REDACTED]"
+// when [redaction.Redactor.Name] rewrites the name, or "" when it does neither. A rewritten name
+// scopes its members like a key: a handler beneath this one sees only the rewritten name and
+// cannot apply a key Rule of its own to the name as written, so members it would withhold under
+// that name reach it unscoped otherwise.
+func (r *redactor) groupMarker(mk, name string) string {
+	if mk != "" || !r.HasRules() {
+		return mk
+	}
+	if mk, ok := r.KeyMarker(name); ok {
+		return mk
+	}
+	if r.Name(name) != name {
+		return redactedGroup
+	}
+	return ""
+}
+
+// scoped returns as redacted by [redactor.attr], or, when mk is set, as attributes of a group
+// whose name is a key of the redactor: each with its key redacted by [redaction.Redactor.Name]
+// and its value replaced by mk. Only the values take mk: a key no Rule recognises is kept as
+// written, as a key is a name and never a carrier of a credential. An attribute a [slog] handler
+// ignores once its value is resolved, a zero attribute or an empty group, is dropped, and the
+// members of an inline group, a group with an empty key, take its place, as a [slog] handler
+// writes them, each scoped in turn.
+func (r *redactor) scoped(as []slog.Attr, mk string, format Format) []slog.Attr {
+	if mk == "" {
+		return r.attrs(as, format)
+	}
+	out := make([]slog.Attr, 0, len(as))
+	for _, a := range as {
+		switch v := a.Value.Resolve(); {
+		case slog.Attr{Key: a.Key, Value: v}.Equal(slog.Attr{}):
+		case v.Kind() == slog.KindGroup && len(v.Group()) == 0:
+		case a.Key == "" && v.Kind() == slog.KindGroup:
+			out = append(out, r.scoped(v.Group(), mk, format)...)
+		default:
+			out = append(out, slog.String(r.Name(a.Key), mk))
+		}
+	}
+	return out
 }
 
 // WithAttrs returns a handler whose next carries attrs, redacted.
@@ -526,10 +641,15 @@ func (h *redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 		}
 		return h.derive(derivation{attrs: slices.Clone(attrs)})
 	}
-	return &redactingHandler{next: h.next.WithAttrs(h.r.attrs(attrs, h.format)), r: h.r, format: h.format}
+	return &redactingHandler{next: h.next.WithAttrs(h.r.scoped(attrs, h.groupMarker, h.format)), r: h.r, format: h.format,
+		groupMarker: h.groupMarker}
 }
 
-// WithGroup returns a handler whose next opens the group name.
+// WithGroup returns a handler whose next opens the group name, redacted by
+// [redaction.Redactor.Name]. When name, as written, is a key of the redactor, every attribute
+// under the group has its value replaced by that key's marker, and by the marker "[REDACTED]"
+// when name is no key but [redaction.Redactor.Name] rewrites it; its key is redacted by
+// [redaction.Redactor.Name] like any attribute name, so a key no Rule recognises is kept.
 func (h *redactingHandler) WithGroup(name string) slog.Handler {
 	if h.follow {
 		if name == "" {
@@ -537,7 +657,8 @@ func (h *redactingHandler) WithGroup(name string) slog.Handler {
 		}
 		return h.derive(derivation{group: name})
 	}
-	return &redactingHandler{next: h.next.WithGroup(name), r: h.r, format: h.format}
+	return &redactingHandler{next: h.next.WithGroup(h.r.Name(name)), r: h.r, format: h.format,
+		groupMarker: h.r.groupMarker(h.groupMarker, name)}
 }
 
 // derive returns a following handler with d recorded after h's derivations.

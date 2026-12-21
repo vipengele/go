@@ -23,7 +23,8 @@ import (
 // starts first is redacted, and of two that start together the longer.
 //
 // A name Rule matches a field name. The value of an attribute whose key is one, at any group
-// depth, the value after "Name:" in text, and the value of the key "Name" in JSON become a marker.
+// depth, the value after "Name:" in text, and the value of the key "Name" in JSON are rewritten under
+// the Rule's Strategy.
 // Names match normalised: in any letter case and ignoring "_", "-", "'", spaces and camelCase
 // boundaries, so date_of_birth, dateOfBirth, Date-Of-Birth and "date of birth" are one name. A
 // name matches only whole: after the start of the line, a quote or another byte that is neither a
@@ -33,27 +34,45 @@ import (
 // it describes.
 //
 // A prefix Rule matches a token prefix, such as "ghp_". The prefix followed by a run of the
-// characters [A-Za-z0-9_+/=.~-] becomes the prefix followed by a marker; a prefix with none of
-// those characters after it is left alone.
+// characters [A-Za-z0-9_+/=.~-] becomes the prefix followed by the token rewritten under the
+// Rule's Strategy; a prefix with none of those characters after it is left alone. A rewriting
+// Strategy also takes "*" as a token character, so the output of a second pass is read as the
+// same token.
 //
 // A pattern Rule matches a secret in free text: in messages, in string attribute values and in
-// the lines a [Writer] writes. A match becomes a marker. A match inside a marker, or one
-// that a validator refuses, is left alone.
+// the lines a [Writer] writes. A match is rewritten under the Rule's Strategy. A match inside a
+// marker, or one that a validator refuses, is left alone.
+//
+// A Rule's Strategy is [Marker], [Mask] or [Partial]. Marker replaces the value with the Rule's
+// marker. Mask replaces every rune with "*". Partial keeps floor(0.3n) of the n runes, the front
+// ones only when n is 2 or less, else ceil of them at the front and floor at the end, and masks the
+// rest. Mask and Partial write the Rule's marker instead where the value is cut, runs past its
+// secret, overlaps another Rule's match, is not one a content Rule leaves alone in what is kept, or
+// lies inside a JSON property name.
 //
 // The marker of a rule of [Redaction.HTTP], [Redaction.Identity], [Redaction.Health],
 // [Redaction.Payment] and [Redaction.Pattern] is typed, "[REDACTED:<tag>]", with tag the short
 // name of the rule, such as "credential", "ssn" or "card"; that of [Redaction.Keys] and
-// [Redaction.Prefixes] is "[REDACTED]". Redacting text twice gives the text redacted once.
+// [Redaction.Prefixes] is "[REDACTED]". Redacting text twice gives the text redacted once, whatever the Strategy.
 //
 // A line of text is read by its shape, whatever the log format. A line that is a JSON object or
 // array, starting with "{" or "[" after any leading white space, is read as JSON: the value after
 // "Name:" inside a string, and the string value of the key "Name", end at the closing unescaped
-// quote, and a value of the key "Name" of any other type, an array, an object, a number, a boolean
-// or null, becomes the marker as a JSON string whole, so the line stays valid JSON. The key is
-// recognised when it is written as the plain string "Name", with no escape in it. A pattern match
-// outside a JSON string is redacted only when it is a whole number, which becomes the marker as a
-// JSON string. Any other line is read as plain text: the value after "Name:", and after the
-// quoted key form `"Name":` of a JSON fragment, runs to the end of the line.
+// quote. A value of the key "Name" of any other type is replaced whole, so the line stays valid
+// JSON: under Marker it becomes the marker as a JSON string; under Mask and Partial a number
+// becomes its digits rewritten as a JSON string, an array an array with each element replaced the
+// same way, each string and number rewritten and each object, boolean and null the marker, and an
+// object, a boolean or null the marker as a JSON string. The key is recognised when it is written
+// as the plain string "Name", with no escape in it. A pattern match outside a JSON string is
+// redacted only when it is a whole number, which becomes the marker as a JSON string under Marker
+// and its digits rewritten as a JSON string under Mask and Partial. A prefix or pattern match
+// inside a JSON property name, a string followed by a colon, takes the Rule's marker under every
+// Strategy, which keeps the line valid JSON and never collides with a rewritten name: rewritten, a
+// name could become the starred name of another property, and a parser would keep only one of
+// them. The marker is not unique: two distinct names one Rule claims share it, and so does a name
+// the line already holds that is that marker, as they do under Marker.
+// [Redactor.Name] redacts an attribute or group name the same way. Any other line is read as plain text: the value after
+// "Name:", and after the quoted key form `"Name":` of a JSON fragment, runs to the end of the line.
 //
 // A Redaction is safe for concurrent use.
 type Redaction struct {
@@ -81,7 +100,7 @@ func (r Redaction) add(rules ...Rule) Redaction {
 
 // HTTP returns r with the HTTP credentials added: the keys Authorization, Proxy-Authorization,
 // Cookie and Set-Cookie, and the prefixes "Bearer " and "Basic ", the scheme in any letter case, as
-// HTTP reads it. Their marker is "[REDACTED:credential]".
+// HTTP reads it. Their Strategy is Marker, with the marker "[REDACTED:credential]".
 func (r Redaction) HTTP() Redaction { return r.add(httpPolicy()...) }
 
 // Identity returns r with personal identity data added: the keys of a social security number
@@ -145,7 +164,8 @@ func (r Redaction) Prefixes(prefixes ...string) Redaction {
 
 // Pattern returns r with a pattern Rule of re added, its marker "[REDACTED:<name>]". A match of re
 // is redacted when validate reports true for it, or always when validate is nil; validate may be
-// called from several goroutines at once. A match that holds a quote or a backslash is not
+// called from several goroutines at once, and gives the same answer for the same match on every
+// call, as a [Redactor] caches the names it redacts. A match that holds a quote or a backslash is not
 // redacted in a JSON line, as it would cross the bounds of a string. Pattern panics when re is nil
 // or name is not a lower-case letter or digit followed by lower-case letters, digits, ".", "_" or
 // "-".

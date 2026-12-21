@@ -918,3 +918,165 @@ func (b *syncBuf) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+// A following handler replays its derivations at each record, and a group among them whose name, as
+// written, is a key of the redactor has the value of every attribute under it replaced by that
+// key's marker: those of a later WithAttrs and those of the record.
+func TestFollowingHandlerReplacesEveryValueUnderAGroupWhoseNameIsAKey(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	red := redaction.NewRedaction().HTTP().Pattern("auth", regexp.MustCompile(`Authorization`), nil)
+	h := newFollowingHandler(newFanout(nil, &downstreams{}), newRedactor(red))
+	slog.New(h).With("before", "kept").WithGroup("Authorization").With("scheme", "opaque-with").
+		Info("m", "value", "opaque-cred")
+	out := buf.String()
+	for _, secret := range []string{"opaque-with", "opaque-cred", "Authorization"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("output holds %q:\n%s", secret, out)
+		}
+	}
+	for _, field := range []string{`"before":"kept"`, `"value":"[REDACTED:credential]"`, `"scheme":"[REDACTED:credential]"`} {
+		if !strings.Contains(out, field) {
+			t.Errorf("output lacks %s:\n%s", field, out)
+		}
+	}
+}
+
+// A group whose name a redactor rewrites, though no key of it, has the value of every attribute
+// under it replaced by the marker "[REDACTED]": a handler beneath sees only the rewritten name, so a
+// key Rule it holds for the name as written cannot scope the members itself.
+func TestOuterHandlerScopesAGroupWhoseNameItRewrites(t *testing.T) {
+	var out, down bytes.Buffer
+	inner, err := New(Options{Format: FormatJSON, Writer: &out, Redaction: redaction.NewRedaction().HTTP(),
+		Downstream: []slog.Handler{slog.NewJSONHandler(&down, nil)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer := Wrap(inner.Handler(), HandlerOptions{Format: FormatJSON,
+		Redaction: redaction.NewRedaction().Pattern("auth", regexp.MustCompile(`^Authorization$`), nil)})
+	outer.WithGroup("Authorization").InfoContext(t.Context(), "m", "value", "opaque-cred")
+	for name, got := range map[string]string{"output": out.String(), "downstream": down.String()} {
+		if strings.Contains(got, "opaque-cred") {
+			t.Errorf("%s holds the credential:\n%s", name, got)
+		}
+		if want := `"value":"[REDACTED]"`; !strings.Contains(got, want) {
+			t.Errorf("%s lacks %s:\n%s", name, want, got)
+		}
+	}
+}
+
+// An attribute under a group whose name is a key is dropped, as a slog handler drops it, when its
+// value resolves to nil under an empty key or to an empty group.
+func TestHandlerDropsAttributesThatResolveToNothingUnderAGroupWhoseNameIsAKey(t *testing.T) {
+	var buf bytes.Buffer
+	h := newRedactingHandler(slog.NewJSONHandler(&buf, nil), newRedactor(redaction.NewRedaction().HTTP()), FormatJSON)
+	slog.New(h).WithGroup("Authorization").Info("m", "kept", "opaque",
+		slog.Any("", valuerOf(slog.AnyValue(nil))), slog.Any("empty", valuerOf(slog.GroupValue())))
+	out := buf.String()
+	if want := `"kept":"[REDACTED:credential]"}`; !strings.Contains(out, want) {
+		t.Errorf("output lacks %s:\n%s", want, out)
+	}
+	for _, key := range []string{`"":`, `"empty"`} {
+		if strings.Contains(out, key) {
+			t.Errorf("output holds %s:\n%s", key, out)
+		}
+	}
+}
+
+// valuerOf is a slog.LogValuer resolving to its value.
+type valuerOf slog.Value
+
+func (v valuerOf) LogValue() slog.Value { return slog.Value(v) }
+
+// A map value's property name or string value holding a match behind an escape, which the encoder
+// writes, is redacted, as the decoded line holds the match.
+func TestHandlerRedactsAMatchAnEscapeHidesInAMapValue(t *testing.T) {
+	var buf bytes.Buffer
+	h := newRedactingHandler(slog.NewJSONHandler(&buf, nil), newRedactor(redaction.NewRedaction().Identity()), FormatJSON)
+	slog.New(h).Info("m", "names", map[string]any{"\n123-45-6789": 1}, "values", map[string]any{"k": "\n123-45-6789"})
+	if out := buf.String(); strings.Contains(out, "6789") {
+		t.Errorf("output holds the number:\n%s", out)
+	}
+}
+
+// A slog.Group attribute whose name an outer handler rewrites is replaced whole, so an inner
+// handler that sees only the rewritten name does not write members it would withhold under the
+// name as written.
+func TestOuterHandlerReplacesAGroupAttributeWhoseNameItRewrites(t *testing.T) {
+	var out, down bytes.Buffer
+	inner, err := New(Options{Format: FormatJSON, Writer: &out, Redaction: redaction.NewRedaction().HTTP(),
+		Downstream: []slog.Handler{slog.NewJSONHandler(&down, nil)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer := Wrap(inner.Handler(), HandlerOptions{Format: FormatJSON,
+		Redaction: redaction.NewRedaction().Pattern("auth", regexp.MustCompile(`^Authorization$`), nil)})
+	outer.InfoContext(t.Context(), "m", slog.Group("Authorization", "value", "opaque-cred"))
+	for name, got := range map[string]string{"output": out.String(), "downstream": down.String()} {
+		if strings.Contains(got, "opaque-cred") {
+			t.Errorf("%s holds the credential:\n%s", name, got)
+		}
+		if want := `"[REDACTED]":"[REDACTED]"`; !strings.Contains(got, want) {
+			t.Errorf("%s lacks %s:\n%s", name, want, got)
+		}
+	}
+}
+
+// emptyGroup resolves to a group with no attributes, which slog.Group and slog.GroupValue would drop
+// before a handler sees it.
+type emptyGroup struct{}
+
+func (emptyGroup) LogValue() slog.Value { return slog.GroupValue() }
+
+// An attribute whose name the handler rewrites and whose value resolves to an empty group is left
+// empty, so it is dropped as slog drops every empty group, and its rewritten name is not written
+// with a marker.
+func TestHandlerDropsAnEmptyGroupAttributeWhoseNameItRewrites(t *testing.T) {
+	var out bytes.Buffer
+	l := Wrap(slog.NewJSONHandler(&out, nil), HandlerOptions{Format: FormatJSON,
+		Redaction: redaction.NewRedaction().Pattern("auth", regexp.MustCompile(`^Authorization$`), nil)})
+	l.InfoContext(t.Context(), "m", slog.Any("Authorization", emptyGroup{}))
+	if got := out.String(); strings.Contains(got, "REDACTED") {
+		t.Errorf("output writes the empty group:\n%s", got)
+	}
+}
+
+// plainText writes its text through MarshalText, so the JSON handler encodes it as a JSON string.
+type plainText string
+
+func (p plainText) MarshalText() ([]byte, error) { return []byte(p), nil }
+
+// A structured value under a key whose Strategy rewrites text is rewritten from its JSON form for
+// FormatJSON: one that encodes as a JSON string is handed on as a string, an array as JSON, and an
+// object as the key's marker. For FormatText it takes the key's marker.
+func TestRedactorRewritesAStructuredValueUnderARewritingKey(t *testing.T) {
+	r := newRedactor(redaction.NewRedaction().Add(redaction.NewRule(redaction.Name("authorization"), redaction.Partial("secret"))))
+	for _, tt := range []struct {
+		name   string
+		v      any
+		format Format
+		kind   slog.Kind
+		want   string
+	}{
+		{"string form", plainText("abcdefghij"), FormatJSON, slog.KindString, "ab*******j"},
+		{"array form", []string{"abcdefghij"}, FormatJSON, slog.KindAny, `["ab*******j"]`},
+		{"object form", map[string]string{"k": "abcdefghij"}, FormatJSON, slog.KindString, "[REDACTED:secret]"},
+		{"text format", []string{"abcdefghij"}, FormatText, slog.KindString, "[REDACTED:secret]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := r.attr(slog.Any("authorization", tt.v), tt.format).Value
+			if got.Kind() != tt.kind {
+				t.Errorf("kind = %v, want %v", got.Kind(), tt.kind)
+			}
+			s := got.String()
+			if raw, ok := got.Any().(json.RawMessage); ok {
+				s = string(raw)
+			}
+			if s != tt.want {
+				t.Errorf("value = %q, want %q", s, tt.want)
+			}
+		})
+	}
+}
