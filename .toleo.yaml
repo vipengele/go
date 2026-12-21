@@ -42,6 +42,8 @@ modules:
     language: go
   - path: source/daemon/telemetry
     language: go
+  - path: source/httpclient/telemetry
+    language: go
   - path: source/httpserver/telemetry
     language: go
   - path: source/postgres/telemetry

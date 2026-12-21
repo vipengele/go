@@ -25,9 +25,10 @@ Run from `source/httpserver/telemetry`: `go build ./...`, `go vet ./...`,
   when telemetry is disabled. `Option`s: `WithRedaction`, `WithPublicEndpoint`, `WithPublicEndpointFn`. `serveStripped` and `serveOriginal` are
   the URL-stripping shim pair: the first hands `otelhttp` a request whose URL has no query values or
   userinfo and keeps the original in the request context, the second restores the original request
-  for the wrapped handler. `redactingSpan` wraps the server span so the error text of
-  `SetStatus`, `RecordError` and `AddEvent` is redacted by the `Redaction` it is given, and is
-  reduced to the error type without one. It covers the server span only.
+  for the wrapped handler, the server span in its context wrapped by the core's
+  `telemetry.RedactingSpan`, so the error text of `SetStatus`, `RecordError` and `AddEvent` is
+  redacted by the `Redaction` it is given, and is reduced to the error type without one. It covers
+  the server span only.
 - `wrap_test.go` — the server span, its route name, trace context continuation and its link on a public endpoint, a `recover` 500,
   the disabled case and the request the handler receives, against a recorder that exports spans as
   JSON.
