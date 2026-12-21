@@ -1578,3 +1578,94 @@ func TestOpenMarker(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactingWriterRewritesWholeLinesAndMarksCutValues(t *testing.T) {
+	red := NewRedaction().
+		Add(NewRule(Name("password"), Partial("pw"))).
+		Add(NewRule(Prefix("ghp_"), Mask("gh")))
+	tests := []struct {
+		name   string
+		writes []string
+		want   string
+	}{
+		{"whole line", []string{`{"password":"abcdefghij","t":"ghp_abcd"}` + "\n"}, `{"password":"ab*******j","t":"ghp_****"}` + "\n"},
+		{"split line", []string{`{"password":"abcde`, `fghij","t":"ghp_ab`, `cd"}` + "\n"}, `{"password":"ab*******j","t":"ghp_****"}` + "\n"},
+		{"json value cut by a flush", []string{`{"password":"abcde`, "", `fghij"}` + "\n"}, `{"password":"[REDACTED:pw]"}` + "\n"},
+		{"token cut by a flush", []string{"t ghp_ab", "", "cd end\n"}, "t ghp_[REDACTED:gh] end\n"},
+		{"token cut by a flush before a star", []string{"t ghp_ab", "", "*rest end\n"}, "t ghp_[REDACTED:gh] end\n"},
+		{"starred token cut by a flush", []string{"t ghp_a*b", "", "c end\n"}, "t ghp_[REDACTED:gh] end\n"},
+		{"text value cut by a flush", []string{"password: abc", "", "defghij\n"}, "password: [REDACTED:pw]\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, New(red))
+			for _, p := range tt.writes {
+				if p == "" {
+					if err := w.Flush(); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if _, err := w.Write([]byte(p)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := out.String(); got != tt.want {
+				t.Errorf("output = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestRedactingWriterContinuesAFlushedTokenByItsOwnRulesCharacters pins that a token cut by a flush
+// goes on over "*" only when its own Rule rewrites text: a Marker token ends at the star, as line
+// redaction ends it, even beside a Mask prefix Rule.
+func TestRedactingWriterContinuesAFlushedTokenByItsOwnRulesCharacters(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Prefix("mk_"), Marker("mk"))).
+		Add(NewRule(Prefix("ghp_"), Mask("gh"))))
+	for _, tt := range []struct{ name, token, want string }{
+		{"marker token", "t mk_ab", "t mk_[REDACTED:mk]*completed ok\n"},
+		{"mask token", "t ghp_ab", "t ghp_[REDACTED:gh] ok\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, r)
+			writeAll(t, w, tt.token)
+			if err := w.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			writeAll(t, w, "*completed ok\n")
+			if got := out.String(); got != tt.want {
+				t.Errorf("output = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRedactingWriterMarksAValueCutByAnOverflow(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh")))))
+	// The token runs past what the writer holds, so a piece ends inside it.
+	line := "a ghp_" + strings.Repeat("b", maxBuffered+1000) + " end\n"
+	for i := 0; i < len(line); i += 1000 {
+		if _, err := w.Write([]byte(line[i:min(i+1000, len(line))])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := out.String(), "a ghp_[REDACTED:gh] end\n"; got != want {
+		t.Errorf("output = %.80q, want %q", got, want)
+	}
+}
+
+func TestRedactingWriterMarksAPartialTextHeaderValueRunningToTheEndOfTheLine(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, New(NewRedaction().Add(NewRule(Name("password"), Partial("pw")))))
+	if _, err := w.Write([]byte("password: hunter2 user=alice path=/api/v1/things\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "password: [REDACTED:pw]\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}

@@ -56,7 +56,9 @@ func Prefix(prefixes ...string) Finder {
 }
 
 // Pattern returns the Finder of the matches of re that validate reports true for, or of every
-// match when validate is nil; validate may be called from several goroutines at once. A match
+// match when validate is nil; validate may be called from several goroutines at once, and gives
+// the same answer for the same match on every call, as a [Redactor] caches the names it redacts. A
+// match
 // inside a marker is not found, nor, in a JSON line, one that holds a quote or a backslash, as it
 // would cross the bounds of a string. Pattern panics when re is nil.
 func Pattern(re *regexp.Regexp, validate func(match string) bool) Finder {

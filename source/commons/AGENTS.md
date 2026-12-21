@@ -73,7 +73,7 @@ through whatever `slog.Default()` is when a record is written, with the zero `re
 `redaction.NewRedaction()`: every method (`HTTP`, `Identity`, `Health`, `Payment`, `Keys`, `Prefixes`,
 `Pattern`, `Add`) returns a new value, and the zero value redacts nothing, so every rule is opt-in.
 A Redaction is an ordered list of Rules (a `Finder` from `Name`, `Prefix` or `Pattern` and a
-`Strategy` from `Marker`, joined by `NewRule`), and the first Rule that claims a value wins, so a
+`Strategy` from `Marker`, `Mask` or `Partial`, joined by `NewRule`), and the first Rule that claims a value wins, so a
 key held by a Policy and by `Keys` takes the marker of the one added first. `a.With(b)` appends
 `b`'s Rules after `a`'s; adding a Policy a Redaction already holds adds nothing, so a repeated
 `HTTP()`, directly or through `With`, is idempotent. Keys
@@ -81,6 +81,22 @@ match normalised (letter case, `_`, `-`, `'`, spaces and camelCase ignored) and 
 or `Pattern` rule writes the typed marker `[REDACTED:<tag>]`, a `Keys` or `Prefixes` rule
 `[REDACTED]`. The Policies' Rules and the validators (Luhn, mod-97, SSN) are in
 `redaction/rules.go`; `Finder`, `Strategy` and `Rule` in `finder.go`, `strategy.go` and `rule.go`.
+`Mask` replaces every rune of a match with `*`; `Partial` keeps floor(0.3n) of the n runes (first ones
+when 2 or fewer, else split front and end) and masks the rest. Both are stable on a second pass and fail
+closed to the typed marker where only part of the text is at hand or the result cannot be trusted: a cut
+value, a header value running past its secret, overlapping rules, a content-rule hit on a kept rune, a match
+inside a JSON property name (the line stays valid JSON and a name never collides with a rewritten name,
+though two distinct names one Rule claims, and a name already written as the marker, share it, as under
+`Marker`), a JSON object,
+boolean or null. `Redactor.Name` redacts an attribute or group name the same way, and `logging`'s handler
+applies it to every attribute key, at any group depth, and to every `WithGroup` name. `Redactor.KeyText` and `KeyJSON` rewrite the value of a key under its Strategy;
+`logging`'s handler uses them (`keyValue` in `logging/redact.go`) and writes the marker for a group,
+boolean, time, duration or structured value it cannot rewrite.
+Under a `WithGroup` whose name, as written, is a key of the redactor, every member value, of `With` and
+of the record, takes that key's marker, and an inline group's members are scoped in its place. Member keys
+are redacted as names by `Redactor.Name`, not replaced: an attribute key is never a credential carrier, so
+a key no Rule recognises is kept as written, while a `slog.Group` attribute under the same key is replaced
+whole.
 Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every
 `With`/`WithGroup` logger of one built `Logger`) receive each record after redaction and decide their
 own level. A `Logger` has only context-taking methods (`DebugContext`, `InfoContext`, `WarnContext`,

@@ -2,7 +2,9 @@ package redaction
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -44,7 +46,7 @@ func TestValueMatchesNumberOutsideAStringRunningToTheEdgesOfTheText(t *testing.T
 	// A piece of a JSON line may start and end inside a number, with no byte before or after it.
 	const number = "4111111111111111123"
 	got := r.matchValues(r.values, number, shapeJSON, jsonString{})
-	want := []valueMatch{{start: 0, end: len(number), repl: `"[REDACTED:card]"`, found: true}}
+	want := []valueMatch{{start: 0, end: len(number), repl: `"[REDACTED:card]"`, found: true, quoted: true}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("matchValues(%q) = %v, want %v", number, got, want)
 	}
@@ -109,6 +111,96 @@ func TestRedactingWriterOverflowValueMatchStartingAtTheCut(t *testing.T) {
 	if got, want := out.String(), r.line(in)+"\n"; got != want {
 		t.Errorf("got suffix %q, want suffix %q", got[len(got)-100:], want[len(want)-100:])
 	}
+}
+
+// TestRedactionRewritingRuleChainLongerThanTheSweepsIsMarkedWhole pins that a run of matches,
+// each needing the marker of the one before, longer than the sweeps follow is marked whole, for a
+// Strategy that rewrites text and for Marker: the marked line is stable, by Text, JSON, a Writer's
+// whole line, a piece a Flush writes and the last piece of a line written in pieces.
+func TestRedactionRewritingRuleChainLongerThanTheSweepsIsMarkedWhole(t *testing.T) {
+	chain := Pattern(regexp.MustCompile(`\b[xyz]`), nil)
+	const mk = "[REDACTED:n]"
+	for name, st := range map[string]Strategy{"mask": Mask("n"), "partial": Partial("n"), "marker": Marker("n")} {
+		t.Run(name, func(t *testing.T) {
+			r := New(NewRedaction().Add(NewRule(chain, st)))
+			for _, tt := range []struct{ in, want string }{
+				{"xyz", mk + mk + mk},
+				{"a xyz b", "a " + mk + mk + mk + " b"},
+				{`{"m":"xyz"}`, `{"m":"` + mk + mk + mk + `"}`},
+			} {
+				once := r.Text(tt.in)
+				if once != tt.want {
+					t.Errorf("Text(%q) = %q, want %q", tt.in, once, tt.want)
+				}
+				if again := r.Text(once); again != once {
+					t.Errorf("Text(%q) = %q, want it unchanged", once, again)
+				}
+				if strings.ContainsAny(strings.ReplaceAll(once, mk, ""), "xyz") {
+					t.Errorf("Text(%q) = %q, leaves a match unredacted", tt.in, once)
+				}
+				var out bytes.Buffer
+				writeAll(t, NewWriter(&out, r), tt.in+"\n")
+				if got := out.String(); got != tt.want+"\n" {
+					t.Errorf("Writer wrote %q, want %q", got, tt.want+"\n")
+				}
+				out.Reset()
+				w := NewWriter(&out, r)
+				writeAll(t, w, tt.in)
+				if err := w.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				writeAll(t, w, "\n")
+				if got := out.String(); got != tt.want+"\n" {
+					t.Errorf("Writer wrote %q flushed, want %q", got, tt.want+"\n")
+				}
+				out.Reset()
+				w = NewWriter(&out, r)
+				writeAll(t, w, "> ")
+				if err := w.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				writeAll(t, w, tt.in+"\n")
+				if got := out.String(); got != "> "+tt.want+"\n" {
+					t.Errorf("Writer wrote %q as the last piece, want %q", got, "> "+tt.want+"\n")
+				}
+			}
+		})
+	}
+}
+
+// TestRedactionMarkingPassFollowsALongChain pins that one pass in modeMark or modePiece marks a run
+// of matches far longer than the sweeps follow, each needing the marker of the one before, so a
+// line costs that pass and the one that checks it.
+func TestRedactionMarkingPassFollowsALongChain(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\b[xyz]`), nil), Mask("n"))))
+	in := "a " + strings.Repeat("xyz", 100) + " b"
+	want := "a " + strings.Repeat("[REDACTED:n]", 300) + " b"
+	for _, md := range []mode{modeMark, modePiece} {
+		if got := r.redact(in, shapeText, jsonString{}, md); got != want {
+			t.Errorf("redact in mode %d = %.80q, want %.80q", md, got, want)
+		}
+	}
+}
+
+// BenchmarkRedactionLongChain measures a 64 KiB run of matches, each needing the marker of the one
+// before, as one complete line through Text and through a Writer's Write.
+func BenchmarkRedactionLongChain(b *testing.B) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\b[xyz]`), nil), Mask("n"))))
+	line := strings.Repeat("xyz", (64<<10)/3)
+	b.Run("Text", func(b *testing.B) {
+		for b.Loop() {
+			r.Text(line)
+		}
+	})
+	b.Run("Writer", func(b *testing.B) {
+		w := NewWriter(io.Discard, r)
+		p := []byte(line + "\n")
+		for b.Loop() {
+			if _, err := w.Write(p); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
 func TestRedactionCardRunEdges(t *testing.T) {
@@ -352,9 +444,14 @@ func TestCloseSpansMergesASpanWidenedLeftIntoThePreviousOne(t *testing.T) {
 
 func TestPatternMatchInsideUnicodeEscapeIsLeftAlone(t *testing.T) {
 	r := New(NewRedaction().Pattern("digit", regexp.MustCompile(`\d`), nil))
-	in := `{"m":"a\u0031b"}`
+	in := `{"m":"a\u0041b"}`
 	if got := r.line(in); got != in {
 		t.Errorf("line(%q) = %q, want it unchanged", in, got)
+	}
+	// The escape of a digit decodes to the digit, which the pattern matches.
+	in = `{"m":"a\u0031b"}`
+	if got, want := r.line(in), `{"m":"[REDACTED:digit]"}`; got != want {
+		t.Errorf("line(%q) = %q, want %q", in, got, want)
 	}
 }
 
@@ -548,8 +645,275 @@ func TestValueMatchesOfSeveralPatterns(t *testing.T) {
 	r = New(NewRedaction().Payment().Pattern("n", regexp.MustCompile(`123`), nil))
 	const number = "4111111111111111123"
 	got = r.matchValues(r.values, number, shapeJSON, jsonString{})
-	want = []valueMatch{{start: 0, end: len(number), repl: `"[REDACTED:card]"`, found: true}}
+	want = []valueMatch{{start: 0, end: len(number), repl: `"[REDACTED:card]"`, found: true, quoted: true}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("matchValues(%q) = %v, want %v", number, got, want)
+	}
+}
+
+// A rewriting prefix Rule's token continues across marker-shaped text over the characters its own
+// output holds, "*" among them, so no byte of the token after the marker is written.
+func TestStarredTokenContinuesAcrossAMarker(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	const in, want = "x ghp_abc[REDACTED]*rest y", "x ghp_[REDACTED:gh][REDACTED][REDACTED:gh] y"
+	if got := r.Text(in); got != want {
+		t.Errorf("Text(%q) = %q, want %q", in, got, want)
+	}
+	if got := r.Text(want); got != want {
+		t.Errorf("Text(%q) = %q, want it unchanged", want, got)
+	}
+}
+
+// A rewriting Strategy is never applied to a JSON property name: a match inside one takes the
+// Rule's marker, so it never becomes a real key the object holds, while a match inside a string
+// value is still rewritten.
+func TestRewritingRuleMatchInAJSONPropertyNameTakesTheMarker(t *testing.T) {
+	pattern := Pattern(regexp.MustCompile(`abcdefghij`), nil)
+	for _, st := range []Strategy{Mask("field"), Partial("field")} {
+		r := New(NewRedaction().Add(NewRule(pattern, st)))
+		got := r.Text(`{"abcdefghij":1,"ab*******j":2}`)
+		var fields map[string]any
+		if err := json.Unmarshal([]byte(got), &fields); err != nil {
+			t.Fatalf("Text gave %q, not JSON: %v", got, err)
+		}
+		if len(fields) != 2 {
+			t.Errorf("Text gave %q, %d distinct property names, want 2", got, len(fields))
+		}
+		if want := `{"[REDACTED:field]":1,"ab*******j":2}`; got != want {
+			t.Errorf("Text = %q, want %q", got, want)
+		}
+		if twice := r.Text(got); twice != got {
+			t.Errorf("Text(%q) = %q, want it unchanged", got, twice)
+		}
+		value, _ := st.apply("abcdefghij")
+		if got, want := r.Text(`{"k":"abcdefghij"}`), `{"k":"`+value+`"}`; got != want {
+			t.Errorf("Text = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestRewritingPrefixRuleTokenInAJSONPropertyNameTakesTheMarker(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	const in = `{"ghp_abcdefghij" :1,"k":"ghp_abcdefghij"}`
+	const want = `{"ghp_[REDACTED:gh]" :1,"k":"ghp_ab*******j"}`
+	if got := r.Text(in); got != want {
+		t.Errorf("Text(%q) = %q, want %q", in, got, want)
+	}
+	if got := r.Text(want); got != want {
+		t.Errorf("Text(%q) = %q, want it unchanged", want, got)
+	}
+}
+
+// A pattern whose source ends inside a \Q quote builds a Redactor, its follower written from the
+// parsed pattern rather than from the source, and its match is still redacted.
+func TestPatternEndingInsideAQuoteBuildsARedactor(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\b\Qfoo`), nil), Marker("q"))))
+	if got, want := r.Text("a foo b"), "a [REDACTED:q] b"; got != want {
+		t.Errorf("Text = %q, want %q", got, want)
+	}
+}
+
+// A name holding a match only its raw form shows, a pattern needing a tab that quoting escapes,
+// fails closed to the marker even when another Rule rewrites part of that match in the JSON pass,
+// so no part of the match, the label included, is returned.
+func TestNameMatchQuotingHidesAndAnotherRuleRewritesFailsClosed(t *testing.T) {
+	r := New(NewRedaction().Prefixes("ghp_").Pattern("pair", regexp.MustCompile(`label\tghp_[a-z]+`), nil))
+	const in = "label\tghp_abcdefghij"
+	got := r.Name(in)
+	if got != marker("") {
+		t.Errorf("Name(%q) = %q, want %q", in, got, marker(""))
+	}
+	if strings.Contains(got, "label") {
+		t.Errorf("Name(%q) = %q, holds the label", in, got)
+	}
+}
+
+// A pattern anchored to the whole name cannot match inside the line the JSON pass reads, so when
+// another Rule rewrites part of the name there, the name fails closed to the marker rather than
+// keeping the rest of the anchored match.
+func TestNameAnchoredWholeNamePatternFailsClosed(t *testing.T) {
+	tests := []struct {
+		name string
+		red  Redaction
+		in   string
+		kept string
+	}{
+		{
+			name: "identity number inside an anchored pattern",
+			red:  NewRedaction().Identity().Pattern("acct", regexp.MustCompile(`^AB12CD34EF56-\d{3}-\d{2}-\d{4}$`), nil),
+			in:   "AB12CD34EF56-234-56-7890",
+			kept: "AB12CD34EF56",
+		},
+		{
+			name: "prefix token inside an anchored pattern",
+			red:  NewRedaction().Prefixes("ghp_").Pattern("pair", regexp.MustCompile(`^private-label ghp_[a-z]+$`), nil),
+			in:   "private-label ghp_abcdefghij",
+			kept: "private-label",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New(tt.red)
+			got := r.Name(tt.in)
+			if got != marker("") {
+				t.Errorf("Name(%q) = %q, want %q", tt.in, got, marker(""))
+			}
+			if strings.Contains(got, tt.kept) {
+				t.Errorf("Name(%q) = %q, holds %q", tt.in, got, tt.kept)
+			}
+		})
+	}
+}
+
+// An escape before a match hides it from a pattern read over the escaped text, as the "n" of "\n"
+// is a word character a \b does not separate from the digits; the string a decoder restores holds
+// the match, so the whole string takes the marker, as a property name, as a value and as the whole
+// text.
+func TestJSONRedactsAMatchAnEscapeHides(t *testing.T) {
+	r := New(NewRedaction().Identity())
+	for _, in := range []string{`"\n123-45-6789"`, `{"\n123-45-6789":1}`, `{"k":"\n123-45-6789"}`, `{"k":"a\tb \u0031 \n123-45-6789"}`} {
+		got := r.JSON(in)
+		for _, part := range []string{"123", "45", "6789"} {
+			if strings.Contains(got, part) {
+				t.Errorf("JSON(%s) = %s, holds %q", in, got, part)
+			}
+		}
+		if !json.Valid([]byte(got)) {
+			t.Errorf("JSON(%s) = %s, not valid JSON", in, got)
+		}
+		if again := r.JSON(got); again != got {
+			t.Errorf("JSON(%s) = %s, redacted again = %s", in, got, again)
+		}
+	}
+	if in := `{"k":"\nplain"}`; r.JSON(in) != in {
+		t.Errorf("JSON(%s) = %s, want it unchanged", in, r.JSON(in))
+	}
+}
+
+// A string whose escapes do not decode is left as it is, while a string beside it whose decoded
+// content a value pattern matches takes the marker, and a string with no escape, or with one but
+// no match, is written as it is.
+func TestJSONLeavesAStringWhoseEscapesDoNotDecode(t *testing.T) {
+	r := New(NewRedaction().Payment())
+	in := `{"a":"\q","b":"\n4111111111111111","c":"plain","d":"x\ny"}`
+	want := `{"a":"\q","b":"[REDACTED:card]","c":"plain","d":"x\ny"}`
+	if got := r.JSON(in); got != want {
+		t.Errorf("JSON(%s) = %s, want %s", in, got, want)
+	}
+}
+
+// The value of a key whose name holds an escape is rewritten by the key's Strategy when it is a whole
+// string, and takes the key's marker when the string runs to the end of the text or its escapes do
+// not decode.
+func TestRewritingKeyWithAnEscapedNameRewritesOnlyAWholeString(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Name("password"), Mask("pw"))))
+	for _, tt := range []struct{ in, want string }{
+		{`{"pass\u0077ord":"abcdefgh"}`, `{"pass\u0077ord":"********"}`},
+		{`{"pass\u0077ord":"abcdefgh`, `{"pass\u0077ord":"[REDACTED:pw]`},
+		{`{"pass\u0077ord":"ab\qcdefgh"}`, `{"pass\u0077ord":"[REDACTED:pw]"}`},
+	} {
+		if got := r.JSON(tt.in); got != tt.want {
+			t.Errorf("JSON(%s) = %s, want %s", tt.in, got, tt.want)
+		}
+	}
+}
+
+// A prefixed token outside every JSON string is not inside a property name, so a rewriting Strategy
+// rewrites it.
+func TestRewritingPrefixRuleTokenOutsideAJSONStringIsRewritten(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	if got, want := r.JSON(`[ghp_abcdefghij]`), `[ghp_ab*******j]`; got != want {
+		t.Errorf("JSON = %q, want %q", got, want)
+	}
+}
+
+// jsonNames reads a position outside every string as neither in a string nor in a name, and one in
+// a text that starts inside a string by the string it is in.
+func TestJSONNamesRead(t *testing.T) {
+	for _, tt := range []struct {
+		s        string
+		at       jsonString
+		in, name bool
+	}{
+		{`x "ab":1`, jsonString{}, false, false},
+		{`ab":1}`, jsonString{in: true}, true, true},
+		{`ab",1]`, jsonString{in: true}, true, false},
+	} {
+		n := jsonNames{s: tt.s, state: tt.at}
+		if in, name := n.read(0); in != tt.in || name != tt.name {
+			t.Errorf("read(0) of %q = %v, %v, want %v, %v", tt.s, in, name, tt.in, tt.name)
+		}
+	}
+}
+
+// A chain of matches longer than the sweeps follow, of a pattern with no follower, is marked whole
+// by the passes that redact the output again.
+func TestRedactionChainOfAPatternWithNoFollowerIsMarkedWhole(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\b[xyz"]`), nil), Marker("n"))))
+	if r.content[0].follow != nil {
+		t.Fatalf("pattern has a follower, want none")
+	}
+	const mk = "[REDACTED:n]"
+	if got, want := r.Text("a xyz b"), "a "+mk+mk+mk+" b"; got != want {
+		t.Errorf("Text = %q, want %q", got, want)
+	}
+}
+
+// followAt returns the match of the first Rule whose follower matches and whose pattern finds that
+// match, with the index of that Rule, and no match when the pattern's validator rejects what the
+// follower matched.
+func TestFollowAt(t *testing.T) {
+	reject := NewRule(Pattern(regexp.MustCompile(`\b\d`), func(string) bool { return false }), Marker("r"))
+	accept := NewRule(Pattern(regexp.MustCompile(`\b\d`), nil), Marker("a"))
+	r := New(NewRedaction().Add(reject).Add(accept))
+	if m, ok := r.followAt([]int{0}, "1 x", shapeText, jsonString{}); ok {
+		t.Errorf("followAt(rejecting) = %+v, true, want no match", m)
+	}
+	m, ok := r.followAt([]int{0, 1}, "1 x", shapeText, jsonString{})
+	if !ok || m.start != 0 || m.end != 1 || m.rule != 1 {
+		t.Errorf("followAt = %+v, %v, want [0, 1) of Rule 1", m, ok)
+	}
+}
+
+// An extent overlaps the bytes [start, end) when it shares a byte with them; one that ends at start
+// or starts at end only touches them.
+func TestOverlapsExtentCountsSharedBytesOnly(t *testing.T) {
+	extents := [][]valueMatch{nil, {{start: 2, end: 4}, {start: 10, end: 14}}}
+	for _, tt := range []struct {
+		start, end int
+		want       bool
+	}{
+		{4, 10, false},
+		{0, 2, false},
+		{14, 20, false},
+		{3, 5, true},
+		{9, 11, true},
+		{13, 14, true},
+		{11, 12, true},
+	} {
+		if got := overlapsExtent(extents, tt.start, tt.end); got != tt.want {
+			t.Errorf("overlapsExtent([%d, %d)) = %v, want %v", tt.start, tt.end, got, tt.want)
+		}
+	}
+}
+
+// sweepPatterns reports convergence when a sweep claims nothing, and not when the last sweep it
+// runs still claims spans: with the "x" of "xyz" claimed, the marker before "y" gives \b[xyz] a
+// match, and one Rule runs one sweep.
+func TestSweepPatternsReportsWhetherASweepClaimedNothing(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\b[xyz]`), nil), Marker("n"))))
+	const mk = "[REDACTED:n]"
+	for _, tt := range []struct {
+		s    string
+		want bool
+	}{
+		{"x b", true},
+		{"xyz b", false},
+	} {
+		spans := []valueMatch{{start: 0, end: 1, repl: mk, marker: mk}}
+		_, converged := r.sweepPatterns(tt.s, shapeText, jsonString{}, modeMark, spans, make([][]valueMatch, 1), make([]int, 1), 1)
+		if converged != tt.want {
+			t.Errorf("sweepPatterns(%q) converged = %v, want %v", tt.s, converged, tt.want)
+		}
 	}
 }
