@@ -21,6 +21,11 @@
 // and the exception.message of every exception event. Without it, spans are exported unchanged. The
 // package holds no redaction rules of its own.
 //
+// RedactingSpan and RedactingTracerProvider rewrite the same error text as a span is written, for
+// the spans an adapter hands to code it does not control, such as the server span of an HTTP
+// handler or the client span of an HTTP client: through a function the caller supplies, and dropped,
+// keeping the error's type, when the function is nil.
+//
 // The OTLP log exporters, otlploggrpc and otlploghttp, are pre-1.0 releases in OpenTelemetry's
 // experimental-logs module set, whose API may change between minor versions; the logs API, the
 // logs SDK and every other exporter used here are stable.

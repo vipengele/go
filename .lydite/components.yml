@@ -111,6 +111,10 @@ components:
     dir: source/daemon/telemetry
     runner: go-test
     args: ["-race", "./..."]
+  - name: httpclient-telemetry
+    dir: source/httpclient/telemetry
+    runner: go-test
+    args: ["-race", "./..."]
   - name: httpserver-telemetry
     dir: source/httpserver/telemetry
     runner: go-test

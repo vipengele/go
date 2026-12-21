@@ -212,3 +212,9 @@ go mod tidy
   calls `Advance`, and the Filter's mutex is never held across one.
 - The concurrency tests of the auth Filter use a hand-written `TokenSource` that blocks, since
   `httpclienttest` returns each scripted step at once and cannot hold a refresh open.
+
+- `telemetry/` — not a package of this module: the nested project `go.vipengele.org/httpclient/telemetry`
+  (ADR-0060), with its own `go.mod`, tags `source/httpclient/telemetry/vX.Y.Z` and `AGENTS.md`. It
+  adapts the client to `telemetry/core` through `otelhttp` and requires this module; this module
+  never imports it, so it stays free of the OpenTelemetry SDK. `./...` run here leaves it out:
+  build, test and lint it from `source/httpclient/telemetry`.
