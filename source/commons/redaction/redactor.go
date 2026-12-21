@@ -113,6 +113,11 @@ type Redactor struct {
 	// keys holds the Strategy of every name, by its [normaliseKey] form: the Strategy of the first
 	// name Rule that names it.
 	keys map[string]Strategy
+	// keyRule holds the index in the Redaction of the Rule each key of keys takes its Strategy from,
+	// and paths the path Rules in order, so [Redactor.claim] finds the first Rule that claims a JSON
+	// node whether it names the node's key or its key path.
+	keyRule map[string]int
+	paths   []pathRule
 	// prefixes holds the prefixes of every prefix Rule, and folded those that match in any letter
 	// case.
 	prefixes, folded []string
@@ -323,9 +328,9 @@ func readsFurther(re *syntax.Regexp) bool {
 
 // New returns a Redactor for the rules of red.
 func New(red Redaction) *Redactor {
-	r := &Redactor{keys: map[string]Strategy{}, tags: map[string]bool{"": true}}
+	r := &Redactor{keys: map[string]Strategy{}, keyRule: map[string]int{}, tags: map[string]bool{"": true}}
 	words := map[string]bool{}
-	for _, rule := range red.rules {
+	for i, rule := range red.rules {
 		r.tags[rule.strategy.tag] = true
 		r.rewrites = r.rewrites || rule.strategy.rewritesText()
 		f := rule.finder
@@ -336,7 +341,7 @@ func New(red Redaction) *Redactor {
 				if _, claimed := r.keys[k]; k == "" || claimed {
 					continue
 				}
-				r.keys[k] = rule.strategy
+				r.keys[k], r.keyRule[k] = rule.strategy, i
 				words[k] = slices.ContainsFunc(f.words, func(w string) bool { return normaliseKey(w) == k })
 			}
 		case findPrefix:
@@ -361,6 +366,8 @@ func New(red Redaction) *Redactor {
 			r.values = append(r.values, v)
 			r.content = append(r.content, contentRule{value: v, strategy: rule.strategy, rereads: readsMarkers(v),
 				follow: follower(v)})
+		case findPath:
+			r.paths = append(r.paths, pathRule{at: i, path: f.path, strategy: rule.strategy})
 		case findNothing:
 		}
 	}

@@ -1,0 +1,198 @@
+package redaction
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+)
+
+// TestJSONBytesRewritesOnlyClaimedValues pins the token rewriter: the output differs from the
+// input only in the values replaced, so key order, white space and number formatting survive, a
+// duplicated key is redacted at each occurrence, a path claims the nodes whose whole key path it
+// matches with arrays traversed, an array a Rule claims has each element claimed, an object takes
+// the typed marker whole, and the first Rule that claims a node wins.
+func TestJSONBytesRewritesOnlyClaimedValues(t *testing.T) {
+	tests := []struct {
+		name string
+		red  Redaction
+		in   string
+		want string
+	}{
+		{
+			name: "untouched bytes survive",
+			red:  NewRedaction().Keys("password"),
+			in:   "{ \"z\" : 1.0e10,\n\t\"a\":0.10, \"big\": 123456789012345678901234567890, \"e\": -0E-0, \"password\" :\"x\" , \"s\":\"\\u00e9\"}",
+			want: "{ \"z\" : 1.0e10,\n\t\"a\":0.10, \"big\": 123456789012345678901234567890, \"e\": -0E-0, \"password\" :\"[REDACTED]\" , \"s\":\"\\u00e9\"}",
+		},
+		{
+			name: "duplicate keys are each redacted",
+			red:  NewRedaction().Add(NewRule(Path("$.a.secret"), Marker("s"))),
+			in:   `{"a":{"secret":"one","secret":"two"},"a":{"secret":3}}`,
+			want: `{"a":{"secret":"[REDACTED:s]","secret":"[REDACTED:s]"},"a":{"secret":"[REDACTED:s]"}}`,
+		},
+		{
+			name: "wildcard matches the whole key path",
+			red:  NewRedaction().Add(NewRule(Path("$*.patient.*.name"), Marker("name"))),
+			in:   `{"patient":{"name":"A"},"visit":{"patient":{"address":{"name":"B"}}},"patients":{"name":"C"},"patient2":{"names":"D"}}`,
+			want: `{"patient":{"name":"[REDACTED:name]"},"visit":{"patient":{"address":{"name":"[REDACTED:name]"}}},"patients":{"name":"C"},"patient2":{"names":"D"}}`,
+		},
+		{
+			name: "an array adds no path segment",
+			red:  NewRedaction().Add(NewRule(Path("$.patients.name"), Mask("name"))),
+			in:   `{"patients":[{"name":"Ann","age":3},[{"name":"Bo"}]]}`,
+			want: `{"patients":[{"name":"***","age":3},[{"name":"**"}]]}`,
+		},
+		{
+			name: "a claimed array has each element claimed",
+			red:  NewRedaction().Add(NewRule(Path("$.tags"), Mask("tag"))),
+			in:   `{"tags":[ "abcdef" , 12345, {"a":1}, ["xyz", true, null]]}`,
+			want: `{"tags":[ "******" , "*****", "[REDACTED:tag]", ["***", "[REDACTED:tag]", "[REDACTED:tag]"]]}`,
+		},
+		{
+			name: "a marker Rule claiming an array marks each element",
+			red:  NewRedaction().Keys("password"),
+			in:   `{"password":[1, "two"]}`,
+			want: `{"password":["[REDACTED]", "[REDACTED]"]}`,
+		},
+		{
+			name: "a claimed object takes the typed marker whole",
+			red:  NewRedaction().Add(NewRule(Path("$.patient"), Partial("patient"))),
+			in:   `{"patient":{"name":"Ann","ids":[1,2]},"other":{}}`,
+			want: `{"patient":"[REDACTED:patient]","other":{}}`,
+		},
+		{
+			name: "the root is claimed by $",
+			red:  NewRedaction().Add(NewRule(Path("$"), Marker("all"))),
+			in:   ` {"a":1} `,
+			want: ` "[REDACTED:all]" `,
+		},
+		{
+			name: "a name Rule before a path Rule wins",
+			red:  NewRedaction().Keys("address").Add(NewRule(Path("$.a.address"), Partial("p"))),
+			in:   `{"a":{"address":"12 Main Street"}}`,
+			want: `{"a":{"address":"[REDACTED]"}}`,
+		},
+		{
+			name: "a path Rule before a name Rule wins",
+			red:  NewRedaction().Add(NewRule(Path("$.a.address"), Partial("p"))).Keys("address"),
+			in:   `{"a":{"address":"12 Main Street"},"address":"x"}`,
+			want: `{"a":{"address":"12**********et"},"address":"[REDACTED]"}`,
+		},
+		{
+			name: "content Rules apply to unclaimed strings, numbers and keys",
+			red:  NewRedaction().Payment().Prefixes("ghp_").Keys("password"),
+			in:   `{"note":"tok ghp_abcdef1234","ghp_secretkey":1,"password: hunter2":2,"card":[4111111111111111],"n":4111111111111111}`,
+			want: `{"note":"tok ghp_[REDACTED]","ghp_[REDACTED]":1,"password: [REDACTED]":2,"card":["[REDACTED:card]"],"n":"[REDACTED:card]"}`,
+		},
+		{
+			name: "a path names the key as written, not as redacted",
+			red:  NewRedaction().Prefixes("ghp_").Add(NewRule(Path("$.ghp_abcdef"), Marker("p"))),
+			in:   `{"ghp_abcdef":"v"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:p]"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New(tt.red)
+			out, redacted, err := r.JSONBytes([]byte(tt.in))
+			if err != nil {
+				t.Fatalf("JSONBytes(%s) error = %v", tt.in, err)
+			}
+			if string(out) != tt.want || !redacted {
+				t.Errorf("JSONBytes(%s) = %s, %v, want %s, true", tt.in, out, redacted, tt.want)
+			}
+			again, redacted, err := r.JSONBytes(out)
+			if err != nil || string(again) != string(out) || redacted {
+				t.Errorf("JSONBytes(%s) = %s, %v, %v, want it unchanged", out, again, redacted, err)
+			}
+		})
+	}
+}
+
+// TestJSONBytesReportsNothingReplaced pins that content no Rule claims, and content already
+// redacted, is returned as it is with nothing reported replaced.
+func TestJSONBytesReportsNothingReplaced(t *testing.T) {
+	r := New(NewRedaction().HTTP().Keys("password").Add(NewRule(Path("$.a"), Mask("a"))))
+	for _, in := range []string{
+		`{"b": [1, 2.50, "x", null, true, {}]}`,
+		`{"password":"[REDACTED]","a":"***"}`,
+		`"plain"`,
+		`0`,
+	} {
+		out, redacted, err := r.JSONBytes([]byte(in))
+		if err != nil || string(out) != in || redacted {
+			t.Errorf("JSONBytes(%s) = %s, %v, %v, want it unchanged and nothing replaced", in, out, redacted, err)
+		}
+	}
+}
+
+// TestJSONBytesRefusesInvalidJSON pins that bytes that are not exactly one JSON document are
+// refused with ErrCannotRedact and no content, so nothing partly redacted is handed back.
+func TestJSONBytesRefusesInvalidJSON(t *testing.T) {
+	r := New(NewRedaction().Keys("password"))
+	for _, in := range []string{
+		``,
+		`   `,
+		`{"password":"x"`,
+		`{"password":"x"}}`,
+		`{"password":"x"} trailing`,
+		`{"a":1} {"b":2}`,
+		`{"password":}`,
+		`{'a':1}`,
+		`[1,]`,
+		`{"a" 1}`,
+		"\"\x01\"",
+		`nul`,
+	} {
+		out, redacted, err := r.JSONBytes([]byte(in))
+		if !errors.Is(err, ErrCannotRedact) || out != nil || redacted {
+			t.Errorf("JSONBytes(%q) = %q, %v, %v, want nil, false, ErrCannotRedact", in, out, redacted, err)
+		}
+	}
+}
+
+// FuzzJSON checks that the token rewriter never panics, keeps valid JSON valid, redacts its own
+// output to itself and refuses every input that is not valid JSON with ErrCannotRedact.
+func FuzzJSON(f *testing.F) {
+	for _, seed := range []string{
+		`{"a":1}`,
+		`{"Authorization":"Bearer abc.def","cookie":["a","b"],"n":1.0e10}`,
+		`{"patient":{"name":"Ann","ssn":"123-45-6789"},"visit":{"patient":{"x":{"name":"Bo"}}}}`,
+		`[{"card":4111111111111111},"4111 1111 1111 1111",{"email":"a@b.com"}]`,
+		`{"tags":[["x",{"y":null}],true],"s":"\u0067hp_abc\n password: x"}`,
+		`{"ghp_abcdef":"ghp_abcdef","a":{"a":{"a":[]}}}`,
+		`"[REDACTED:card]"`,
+		` 123456789012345678901234567890 `,
+		`{"a":1}x`,
+		`{"a":`,
+		``,
+	} {
+		f.Add([]byte(seed))
+	}
+	r := New(NewRedaction().HTTP().Identity().Payment().Prefixes("ghp_").
+		Add(NewRule(Path("$*.patient.*.name"), Partial("name"))).
+		Add(NewRule(Path("$.tags"), Mask("tag"))).
+		Add(NewRule(Path("$.a.a"), Marker("a"))).
+		Add(NewRule(Name("s"), Mask("s"))))
+	f.Fuzz(func(t *testing.T, in []byte) {
+		out, redacted, err := r.JSONBytes(in)
+		if !json.Valid(in) {
+			if !errors.Is(err, ErrCannotRedact) || out != nil || redacted {
+				t.Fatalf("JSONBytes(%q) = %q, %v, %v, want nil, false, ErrCannotRedact", in, out, redacted, err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("JSONBytes(%q) error = %v", in, err)
+		}
+		if !json.Valid(out) {
+			t.Fatalf("JSONBytes(%q) = %q, not valid JSON", in, out)
+		}
+		if redacted == (string(out) == string(in)) {
+			t.Fatalf("JSONBytes(%q) = %q, redacted %v", in, out, redacted)
+		}
+		if again, redacted, err := r.JSONBytes(out); err != nil || string(again) != string(out) || redacted {
+			t.Fatalf("JSONBytes(%q) = %q, %v, %v, want it unchanged", out, again, redacted, err)
+		}
+	})
+}
