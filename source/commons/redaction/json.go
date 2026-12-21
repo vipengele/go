@@ -35,6 +35,9 @@ type pathRule struct {
 // pattern Rules as a whole number outside a string, and every key as [Redactor.Name] redacts it,
 // while its key path stays the key as written.
 //
+// A string value that holds JSON text is redacted as text and is not walked as a document: a key
+// named inside it is not found as a key.
+//
 // Redacting the output again changes nothing. b that is not exactly one JSON document, such as
 // empty input, a syntax error or text after the document, returns a nil output and an error that
 // wraps [ErrCannotRedact].
