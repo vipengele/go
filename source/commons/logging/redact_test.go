@@ -1024,6 +1024,25 @@ func TestOuterHandlerReplacesAGroupAttributeWhoseNameItRewrites(t *testing.T) {
 	}
 }
 
+// emptyGroup resolves to a group with no attributes, which slog.Group and slog.GroupValue would drop
+// before a handler sees it.
+type emptyGroup struct{}
+
+func (emptyGroup) LogValue() slog.Value { return slog.GroupValue() }
+
+// An attribute whose name the handler rewrites and whose value resolves to an empty group is left
+// empty, so it is dropped as slog drops every empty group, and its rewritten name is not written
+// with a marker.
+func TestHandlerDropsAnEmptyGroupAttributeWhoseNameItRewrites(t *testing.T) {
+	var out bytes.Buffer
+	l := Wrap(slog.NewJSONHandler(&out, nil), HandlerOptions{Format: FormatJSON,
+		Redaction: redaction.NewRedaction().Pattern("auth", regexp.MustCompile(`^Authorization$`), nil)})
+	l.InfoContext(t.Context(), "m", slog.Any("Authorization", emptyGroup{}))
+	if got := out.String(); strings.Contains(got, "REDACTED") {
+		t.Errorf("output writes the empty group:\n%s", got)
+	}
+}
+
 // plainText writes its text through MarshalText, so the JSON handler encodes it as a JSON string.
 type plainText string
 

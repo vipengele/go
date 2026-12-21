@@ -767,10 +767,11 @@ func TestNameAnchoredWholeNamePatternFailsClosed(t *testing.T) {
 
 // An escape before a match hides it from a pattern read over the escaped text, as the "n" of "\n"
 // is a word character a \b does not separate from the digits; the string a decoder restores holds
-// the match, so the whole string takes the marker, as a property name and as a value.
+// the match, so the whole string takes the marker, as a property name, as a value and as the whole
+// text.
 func TestJSONRedactsAMatchAnEscapeHides(t *testing.T) {
 	r := New(NewRedaction().Identity())
-	for _, in := range []string{`{"\n123-45-6789":1}`, `{"k":"\n123-45-6789"}`, `{"k":"a\tb \u0031 \n123-45-6789"}`} {
+	for _, in := range []string{`"\n123-45-6789"`, `{"\n123-45-6789":1}`, `{"k":"\n123-45-6789"}`, `{"k":"a\tb \u0031 \n123-45-6789"}`} {
 		got := r.JSON(in)
 		for _, part := range []string{"123", "45", "6789"} {
 			if strings.Contains(got, part) {
@@ -871,5 +872,48 @@ func TestFollowAt(t *testing.T) {
 	m, ok := r.followAt([]int{0, 1}, "1 x", shapeText, jsonString{})
 	if !ok || m.start != 0 || m.end != 1 || m.rule != 1 {
 		t.Errorf("followAt = %+v, %v, want [0, 1) of Rule 1", m, ok)
+	}
+}
+
+// An extent overlaps the bytes [start, end) when it shares a byte with them; one that ends at start
+// or starts at end only touches them.
+func TestOverlapsExtentCountsSharedBytesOnly(t *testing.T) {
+	extents := [][]valueMatch{nil, {{start: 2, end: 4}, {start: 10, end: 14}}}
+	for _, tt := range []struct {
+		start, end int
+		want       bool
+	}{
+		{4, 10, false},
+		{0, 2, false},
+		{14, 20, false},
+		{3, 5, true},
+		{9, 11, true},
+		{13, 14, true},
+		{11, 12, true},
+	} {
+		if got := overlapsExtent(extents, tt.start, tt.end); got != tt.want {
+			t.Errorf("overlapsExtent([%d, %d)) = %v, want %v", tt.start, tt.end, got, tt.want)
+		}
+	}
+}
+
+// sweepPatterns reports convergence when a sweep claims nothing, and not when the last sweep it
+// runs still claims spans: with the "x" of "xyz" claimed, the marker before "y" gives \b[xyz] a
+// match, and one Rule runs one sweep.
+func TestSweepPatternsReportsWhetherASweepClaimedNothing(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\b[xyz]`), nil), Marker("n"))))
+	const mk = "[REDACTED:n]"
+	for _, tt := range []struct {
+		s    string
+		want bool
+	}{
+		{"x b", true},
+		{"xyz b", false},
+	} {
+		spans := []valueMatch{{start: 0, end: 1, repl: mk, marker: mk}}
+		_, converged := r.sweepPatterns(tt.s, shapeText, jsonString{}, modeMark, spans, make([][]valueMatch, 1), make([]int, 1), 1)
+		if converged != tt.want {
+			t.Errorf("sweepPatterns(%q) converged = %v, want %v", tt.s, converged, tt.want)
+		}
 	}
 }

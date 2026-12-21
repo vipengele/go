@@ -611,7 +611,7 @@ func (r *Redactor) redact(s string, shape lineShape, at jsonString, md mode) str
 // whole string takes the marker, so the line stays valid JSON. A string that opens before s or
 // does not close in it is left as it is, as its content does not decode on its own.
 func (r *Redactor) decodedValues(s string, at jsonString) string {
-	if len(r.values) == 0 || strings.IndexByte(s, '\\') < 0 {
+	if len(r.values) == 0 || !strings.Contains(s, `\`) {
 		return s
 	}
 	var b strings.Builder
@@ -952,7 +952,8 @@ func (r *Redactor) followChains(s string, shape lineShape, at jsonString, spans 
 		if j+1 < len(spans) {
 			next = spans[j+1].start
 		}
-		for end := sp.end; end < next; {
+		// The run stops at next too: s[end:next] is empty there, and followAt finds no match in it.
+		for end := sp.end; ; {
 			// A span holds no quote it does not close, so the state at its end in s is the state there
 			// with the spans replaced.
 			at, pos = at.advance(s[pos:end]), end
