@@ -1023,3 +1023,41 @@ func TestOuterHandlerReplacesAGroupAttributeWhoseNameItRewrites(t *testing.T) {
 		}
 	}
 }
+
+// plainText writes its text through MarshalText, so the JSON handler encodes it as a JSON string.
+type plainText string
+
+func (p plainText) MarshalText() ([]byte, error) { return []byte(p), nil }
+
+// A structured value under a key whose Strategy rewrites text is rewritten from its JSON form for
+// FormatJSON: one that encodes as a JSON string is handed on as a string, an array as JSON, and an
+// object as the key's marker. For FormatText it takes the key's marker.
+func TestRedactorRewritesAStructuredValueUnderARewritingKey(t *testing.T) {
+	r := newRedactor(redaction.NewRedaction().Add(redaction.NewRule(redaction.Name("authorization"), redaction.Partial("secret"))))
+	for _, tt := range []struct {
+		name   string
+		v      any
+		format Format
+		kind   slog.Kind
+		want   string
+	}{
+		{"string form", plainText("abcdefghij"), FormatJSON, slog.KindString, "ab*******j"},
+		{"array form", []string{"abcdefghij"}, FormatJSON, slog.KindAny, `["ab*******j"]`},
+		{"object form", map[string]string{"k": "abcdefghij"}, FormatJSON, slog.KindString, "[REDACTED:secret]"},
+		{"text format", []string{"abcdefghij"}, FormatText, slog.KindString, "[REDACTED:secret]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := r.attr(slog.Any("authorization", tt.v), tt.format).Value
+			if got.Kind() != tt.kind {
+				t.Errorf("kind = %v, want %v", got.Kind(), tt.kind)
+			}
+			s := got.String()
+			if raw, ok := got.Any().(json.RawMessage); ok {
+				s = string(raw)
+			}
+			if s != tt.want {
+				t.Errorf("value = %q, want %q", s, tt.want)
+			}
+		})
+	}
+}

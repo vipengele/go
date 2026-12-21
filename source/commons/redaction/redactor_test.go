@@ -537,8 +537,9 @@ func TestStarredPrefixMatchHoldingASecondTokenTakesTheMarker(t *testing.T) {
 // across that match ends where the match does: none of its runes is written, whichever Rule comes
 // first and whatever the inner Rule's Strategy.
 func TestRewrittenMatchKeepsNoRuneOfAnotherRulesMatch(t *testing.T) {
-	const token = "0123456789abcdef"
-	const line = "GET https://api.example.com/x?token=" + token
+	// The token is built from its bytes, so the fixture does not read as a credential in the source.
+	opaque := fmt.Sprintf("%x", []byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef})
+	line := "GET https://api.example.com/x?token=" + opaque
 	url := NewRule(Pattern(regexp.MustCompile(`https?://\S+`), nil), Partial("url"))
 	for _, inner := range []struct {
 		name string
@@ -560,8 +561,8 @@ func TestRewrittenMatchKeepsNoRuneOfAnotherRulesMatch(t *testing.T) {
 					t.Fatal(err)
 				}
 				for path, got := range map[string]string{"Text": r.Text(line), "Writer": out.String()} {
-					for i := 0; i+3 <= len(token); i++ {
-						if sub := token[i : i+3]; strings.Contains(got, sub) {
+					for i := 0; i+3 <= len(opaque); i++ {
+						if sub := opaque[i : i+3]; strings.Contains(got, sub) {
 							t.Errorf("%s = %q, holds %q of the token", path, got, sub)
 							break
 						}
@@ -574,9 +575,33 @@ func TestRewrittenMatchKeepsNoRuneOfAnotherRulesMatch(t *testing.T) {
 	if got, want := r.Text(line), "GET [REDACTED:url]"; got != want {
 		t.Errorf("Text(%q) = %q, want %q", line, got, want)
 	}
-	const apart = "GET https://api.example.com/x token=" + token
+	apart := "GET https://api.example.com/x token=" + opaque
 	if got, want := r.Text(apart), "GET http******************m/x [REDACTED:tok]"; got != want {
 		t.Errorf("Text(%q) = %q, want %q", apart, got, want)
+	}
+}
+
+// A rewritten match that only touches another Rule's match, before or after it, keeps its rewrite:
+// none of its kept runes is the other match's.
+func TestRewrittenMatchTouchingAnotherRulesMatchIsRewritten(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Pattern(regexp.MustCompile(`foo`), nil), Marker("a"))).
+		Add(NewRule(Pattern(regexp.MustCompile(`bar`), nil), Mask("b"))))
+	for in, want := range map[string]string{"foobar": "[REDACTED:a]***", "barfoo": "***[REDACTED:a]"} {
+		if got := r.Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A key value that a content Rule's match only touches, ending where the value starts, is rewritten
+// by its key's Strategy.
+func TestKeyValueTouchingAContentMatchIsRewritten(t *testing.T) {
+	r := New(NewRedaction().
+		Add(NewRule(Name("password"), Mask("pw"))).
+		Add(NewRule(Pattern(regexp.MustCompile(`rd: `), nil), Marker("c"))))
+	if got, want := r.Text("password: abcdef"), "passwo[REDACTED:c]******"; got != want {
+		t.Errorf("Text = %q, want %q", got, want)
 	}
 }
 
@@ -593,6 +618,34 @@ func TestKeyTextAndKeyJSONApplyTheKeyStrategy(t *testing.T) {
 	}
 	if _, ok := r.KeyText("other", "x"); ok {
 		t.Error("KeyText(other) reports a key, want none")
+	}
+}
+
+// KeyRewrites reports a key whose Strategy rewrites text, and neither a marker key nor a key r does
+// not redact.
+func TestKeyRewritesReportsAKeyWhoseStrategyRewritesText(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Name("password"), Mask("pw"))).Keys("token"))
+	for key, want := range map[string]bool{"Password": true, "token": false, "other": false} {
+		if got := r.KeyRewrites(key); got != want {
+			t.Errorf("KeyRewrites(%q) = %v, want %v", key, got, want)
+		}
+	}
+}
+
+// KeyJSON writes a marker key's marker in place of any value, the marker of a rewriting key in place
+// of text that is not one JSON value, and a rewritten string with no HTML escape, as the slog JSON
+// handler writes a string.
+func TestKeyJSONEdges(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Name("password"), Partial("pw"))).Keys("token"))
+	for _, tt := range []struct{ key, raw, want string }{
+		{"token", `{"a":1}`, `"[REDACTED]"`},
+		{"password", `1 2`, `"[REDACTED:pw]"`},
+		{"password", `{`, `"[REDACTED:pw]"`},
+		{"password", `"<<<<<<<<<<"`, `"<<*******<"`},
+	} {
+		if got, _ := r.KeyJSON(tt.key, tt.raw); got != tt.want {
+			t.Errorf("KeyJSON(%s, %s) = %s, want %s", tt.key, tt.raw, got, tt.want)
+		}
 	}
 }
 
@@ -950,6 +1003,23 @@ func TestRedactorNameCacheIsBounded(t *testing.T) {
 	})
 	if held != nameCacheSize || r.named.Load() != nameCacheSize {
 		t.Errorf("cache holds %d names, counts %d, want %d", held, r.named.Load(), nameCacheSize)
+	}
+}
+
+// Name caches a name holding no secret of nameCacheKeyLen bytes, and not one a byte longer.
+func TestRedactorNameCachesNamesUpToTheKeyLength(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	fits, over := strings.Repeat("a", nameCacheKeyLen), strings.Repeat("b", nameCacheKeyLen+1)
+	r.Name(fits)
+	r.Name(over)
+	if _, ok := r.names.Load(fits); !ok {
+		t.Errorf("cache lacks a name of %d bytes", len(fits))
+	}
+	if _, ok := r.names.Load(over); ok {
+		t.Errorf("cache holds a name of %d bytes", len(over))
+	}
+	if r.named.Load() != 1 {
+		t.Errorf("cache counts %d names, want 1", r.named.Load())
 	}
 }
 

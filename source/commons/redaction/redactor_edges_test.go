@@ -788,3 +788,88 @@ func TestJSONRedactsAMatchAnEscapeHides(t *testing.T) {
 		t.Errorf("JSON(%s) = %s, want it unchanged", in, r.JSON(in))
 	}
 }
+
+// A string whose escapes do not decode is left as it is, while a string beside it whose decoded
+// content a value pattern matches takes the marker, and a string with no escape, or with one but
+// no match, is written as it is.
+func TestJSONLeavesAStringWhoseEscapesDoNotDecode(t *testing.T) {
+	r := New(NewRedaction().Payment())
+	in := `{"a":"\q","b":"\n4111111111111111","c":"plain","d":"x\ny"}`
+	want := `{"a":"\q","b":"[REDACTED:card]","c":"plain","d":"x\ny"}`
+	if got := r.JSON(in); got != want {
+		t.Errorf("JSON(%s) = %s, want %s", in, got, want)
+	}
+}
+
+// The value of a key whose name holds an escape is rewritten by the key's Strategy when it is a whole
+// string, and takes the key's marker when the string runs to the end of the text or its escapes do
+// not decode.
+func TestRewritingKeyWithAnEscapedNameRewritesOnlyAWholeString(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Name("password"), Mask("pw"))))
+	for _, tt := range []struct{ in, want string }{
+		{`{"pass\u0077ord":"abcdefgh"}`, `{"pass\u0077ord":"********"}`},
+		{`{"pass\u0077ord":"abcdefgh`, `{"pass\u0077ord":"[REDACTED:pw]`},
+		{`{"pass\u0077ord":"ab\qcdefgh"}`, `{"pass\u0077ord":"[REDACTED:pw]"}`},
+	} {
+		if got := r.JSON(tt.in); got != tt.want {
+			t.Errorf("JSON(%s) = %s, want %s", tt.in, got, tt.want)
+		}
+	}
+}
+
+// A prefixed token outside every JSON string is not inside a property name, so a rewriting Strategy
+// rewrites it.
+func TestRewritingPrefixRuleTokenOutsideAJSONStringIsRewritten(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Prefix("ghp_"), Partial("gh"))))
+	if got, want := r.JSON(`[ghp_abcdefghij]`), `[ghp_ab*******j]`; got != want {
+		t.Errorf("JSON = %q, want %q", got, want)
+	}
+}
+
+// jsonNames reads a position outside every string as neither in a string nor in a name, and one in
+// a text that starts inside a string by the string it is in.
+func TestJSONNamesRead(t *testing.T) {
+	for _, tt := range []struct {
+		s        string
+		at       jsonString
+		in, name bool
+	}{
+		{`x "ab":1`, jsonString{}, false, false},
+		{`ab":1}`, jsonString{in: true}, true, true},
+		{`ab",1]`, jsonString{in: true}, true, false},
+	} {
+		n := jsonNames{s: tt.s, state: tt.at}
+		if in, name := n.read(0); in != tt.in || name != tt.name {
+			t.Errorf("read(0) of %q = %v, %v, want %v, %v", tt.s, in, name, tt.in, tt.name)
+		}
+	}
+}
+
+// A chain of matches longer than the sweeps follow, of a pattern with no follower, is marked whole
+// by the passes that redact the output again.
+func TestRedactionChainOfAPatternWithNoFollowerIsMarkedWhole(t *testing.T) {
+	r := New(NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\b[xyz"]`), nil), Marker("n"))))
+	if r.content[0].follow != nil {
+		t.Fatalf("pattern has a follower, want none")
+	}
+	const mk = "[REDACTED:n]"
+	if got, want := r.Text("a xyz b"), "a "+mk+mk+mk+" b"; got != want {
+		t.Errorf("Text = %q, want %q", got, want)
+	}
+}
+
+// followAt returns the match of the first Rule whose follower matches and whose pattern finds that
+// match, with the index of that Rule, and no match when the pattern's validator rejects what the
+// follower matched.
+func TestFollowAt(t *testing.T) {
+	reject := NewRule(Pattern(regexp.MustCompile(`\b\d`), func(string) bool { return false }), Marker("r"))
+	accept := NewRule(Pattern(regexp.MustCompile(`\b\d`), nil), Marker("a"))
+	r := New(NewRedaction().Add(reject).Add(accept))
+	if m, ok := r.followAt([]int{0}, "1 x", shapeText, jsonString{}); ok {
+		t.Errorf("followAt(rejecting) = %+v, true, want no match", m)
+	}
+	m, ok := r.followAt([]int{0, 1}, "1 x", shapeText, jsonString{})
+	if !ok || m.start != 0 || m.end != 1 || m.rule != 1 {
+		t.Errorf("followAt = %+v, %v, want [0, 1) of Rule 1", m, ok)
+	}
+}

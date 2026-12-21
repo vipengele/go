@@ -238,6 +238,18 @@ func (c contentRule) rewritten(s string, m valueMatch, rule int) valueMatch {
 	return m
 }
 
+// rewrittenAll returns found, the matches of the pattern Rule c, the Rule at index rule, in s, each
+// replaced by [contentRule.rewritten] in modeRewrite when c's Strategy rewrites text, and as it is
+// otherwise.
+func (c contentRule) rewrittenAll(s string, found []valueMatch, rule int, md mode) []valueMatch {
+	if md == modeRewrite && c.strategy.rewritesText() {
+		for j := range found {
+			found[j] = c.rewritten(s, found[j], rule)
+		}
+	}
+	return found
+}
+
 // readsMarkers reports whether replacing matches of the pattern v by markers can change what v
 // matches in the rest of the text: when its finder reads the text around a match, when re holds
 // an assertion that reads the byte beside a match, such as \b, or when re can match the "]" that
@@ -612,7 +624,7 @@ func (r *Redactor) decodedValues(s string, at jsonString) string {
 		case !was && k.in:
 			open = i
 		case was && !k.in && open >= 0:
-			if repl, ok := r.decodedMatch(s[open+1 : i]); ok {
+			if repl := r.decodedMatch(s[open+1 : i]); repl != "" {
 				b.WriteString(s[last:open])
 				b.WriteString(`"` + repl + `"`)
 				last = i + 1
@@ -627,21 +639,21 @@ func (r *Redactor) decodedValues(s string, at jsonString) string {
 }
 
 // decodedMatch returns the marker of the first value pattern that matches the decoded form of
-// content, the content of a JSON string between its quotes, outside the markers r writes, and
-// reports whether one does. Content with no escape reads the same decoded and is not checked.
-func (r *Redactor) decodedMatch(content string) (string, bool) {
+// content, the content of a JSON string between its quotes, outside the markers r writes, or ""
+// when none does. Content with no escape reads the same decoded and is not checked.
+func (r *Redactor) decodedMatch(content string) string {
 	if strings.IndexByte(content, '\\') < 0 {
-		return "", false
+		return ""
 	}
 	var v string
 	if json.Unmarshal([]byte(`"`+content+`"`), &v) != nil {
-		return "", false
+		return ""
 	}
 	ms := r.matchValues(r.values, v, shapeText, jsonString{})
 	if len(ms) == 0 {
-		return "", false
+		return ""
 	}
-	return ms[0].repl, true
+	return ms[0].repl
 }
 
 // contentHit returns a function that reports whether an extent of a content Rule, as
@@ -792,54 +804,9 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 			found = unionMatches(r.matchValues([]valueRule{c.value}, s, shape, at),
 				r.replacedMatches(c.value, s, spans, shape, at))
 			recognised = found
-			if md == modeRewrite && c.strategy.rewritesText() {
-				for j := range found {
-					found[j] = c.rewritten(s, found[j], i)
-				}
-			}
+			found = c.rewrittenAll(s, found, i, md)
 		} else {
-			// The spans are the earlier Rules' and the markers', unchanged while this Rule's matches are
-			// read, and a match starts after the one before it: cursor only moves forward.
-			cursor := 0
-			// chainEnd is the end the last walk reached, where no marker starts. The walk from a marker
-			// start is the same from any position inside the chain it crossed, so a match ending inside
-			// the chain walks on from chainEnd, which stops at once, and a run of adjacent fragments is
-			// not walked once per match.
-			chainEnd := 0
-			ms := c.starred.FindAllStringSubmatchIndex(s, -1)
-			found, recognised = make([]valueMatch, 0, len(ms)), make([]valueMatch, 0, len(ms))
-			names := jsonNames{s: s, state: at}
-			for _, m := range ms {
-				start, end := m[3], max(m[1], chainEnd)
-				for {
-					loc := markerAtStart.FindStringIndex(s[end:])
-					if loc == nil {
-						break
-					}
-					end += loc[1]
-					for end < len(s) && c.tokenChar(s[end]) {
-						end++
-					}
-				}
-				chainEnd = end
-				for cursor < len(spans) && spans[cursor].end <= start {
-					cursor++
-				}
-				if cursor < len(spans) && spans[cursor].start <= m[1] &&
-					r.isPrefix(s[m[0]:max(start, spans[cursor].start)]) {
-					start = max(start, spans[cursor].start)
-				}
-				vm := valueMatch{start: start, end: end, repl: c.strategy.marker()}
-				if md == modeRewrite && c.strategy.rewritesText() && start == m[3] && end == m[1] &&
-					c.oneToken(s[m[0]:m[1]]) {
-					if shape == shapeJSON {
-						_, vm.name = names.read(m[0])
-					}
-					vm = c.rewritten(s, vm, i)
-				}
-				found = append(found, vm)
-				recognised = append(recognised, valueMatch{start: m[0], end: end, token: true, starred: c.starred != c.prefix})
-			}
+			found, recognised = r.prefixMatches(c, i, s, spans, shape, at, md)
 		}
 		n := len(spans)
 		spans = claim(spans, found)
@@ -852,14 +819,87 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 		seen[i] = v
 		extents = append(extents, recognised)
 	}
-	// A span can give a pattern Rule the boundary its match needs: a later Rule's, as the marker of
-	// "foo" does for the card in "foo4111111111111111", and, for a Rule whose rereads is set, its
-	// own, as the marker of "x" does for the "y" of "xy" under \b[xy]. Every pattern Rule that a span
-	// claimed since its last read can change matches s with every span replaced again, sweep after
-	// sweep in Rule order, until a sweep claims nothing or len(r.content) sweeps have run, so a line
-	// costs at most len(r.content)+1 reads of each Rule. A sweep claims only unclaimed bytes, so the
-	// Rule that claimed bytes first keeps them.
-	converged := false
+	spans, converged := r.sweepPatterns(s, shape, at, md, spans, extents, seen, version)
+	if md != modeRewrite && !converged {
+		spans = r.followChains(s, shape, at, spans, extents)
+	}
+	// An unchanged rewritten span still holds bytes another Rule's match needed, so it takes its
+	// marker before the unchanged spans are dropped.
+	if md == modeRewrite {
+		markOverlapped(spans, extents)
+	}
+	spans = slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
+	return spans, extents
+}
+
+// prefixMatches returns what the prefix Rule c, the Rule at index rule, claims in s read as shape
+// from the string state at, with spans the earlier Rules' and the markers', as
+// [Redactor.contentSpans] describes, and the extents of the tokens it recognised.
+func (r *Redactor) prefixMatches(c contentRule, rule int, s string, spans []valueMatch, shape lineShape, at jsonString, md mode) (found, recognised []valueMatch) {
+	// The spans are unchanged while this Rule's matches are read, and a match starts after the one
+	// before it: cursor only moves forward.
+	cursor := 0
+	// chainEnd is the end the last walk reached, where no marker starts. The walk from a marker
+	// start is the same from any position inside the chain it crossed, so a match ending inside
+	// the chain walks on from chainEnd, which stops at once, and a run of adjacent fragments is
+	// not walked once per match.
+	chainEnd := 0
+	ms := c.starred.FindAllStringSubmatchIndex(s, -1)
+	found, recognised = make([]valueMatch, 0, len(ms)), make([]valueMatch, 0, len(ms))
+	names := jsonNames{s: s, state: at}
+	for _, m := range ms {
+		start, end := m[3], c.continuedEnd(s, max(m[1], chainEnd))
+		chainEnd = end
+		for cursor < len(spans) && spans[cursor].end <= start {
+			cursor++
+		}
+		if cursor < len(spans) && spans[cursor].start <= m[1] &&
+			r.isPrefix(s[m[0]:max(start, spans[cursor].start)]) {
+			start = max(start, spans[cursor].start)
+		}
+		vm := valueMatch{start: start, end: end, repl: c.strategy.marker()}
+		if md == modeRewrite && c.strategy.rewritesText() && start == m[3] && end == m[1] &&
+			c.oneToken(s[m[0]:m[1]]) {
+			if shape == shapeJSON {
+				_, vm.name = names.read(m[0])
+			}
+			vm = c.rewritten(s, vm, rule)
+		}
+		found = append(found, vm)
+		recognised = append(recognised, valueMatch{start: m[0], end: end, token: true, starred: c.starred != c.prefix})
+	}
+	return found, recognised
+}
+
+// continuedEnd returns where the token of c that runs to end in s ends once it continues across
+// every marker-shaped text that starts there and the token characters after it.
+func (c contentRule) continuedEnd(s string, end int) int {
+	for {
+		loc := markerAtStart.FindStringIndex(s[end:])
+		if loc == nil {
+			return end
+		}
+		end += loc[1]
+		for end < len(s) && c.tokenChar(s[end]) {
+			end++
+		}
+	}
+}
+
+// sweepPatterns returns spans, those [Redactor.contentSpans] claimed in s read as shape from the
+// string state at, with what the pattern Rules claim once they read s again with every span
+// replaced, and reports whether a sweep claimed nothing. seen holds the version each Rule's last
+// read reflects and version the current one, and each Rule's new matches are added to its
+// extents.
+//
+// A span can give a pattern Rule the boundary its match needs: a later Rule's, as the marker of
+// "foo" does for the card in "foo4111111111111111", and, for a Rule whose rereads is set, its
+// own, as the marker of "x" does for the "y" of "xy" under \b[xy]. Every pattern Rule that a span
+// claimed since its last read can change matches s with every span replaced again, sweep after
+// sweep in Rule order, until a sweep claims nothing or len(r.content) sweeps have run, so a line
+// costs at most len(r.content)+1 reads of each Rule. A sweep claims only unclaimed bytes, so the
+// Rule that claimed bytes first keeps them.
+func (r *Redactor) sweepPatterns(s string, shape lineShape, at jsonString, md mode, spans []valueMatch, extents [][]valueMatch, seen []int, version int) ([]valueMatch, bool) {
 	for range r.content {
 		start := version
 		for i, c := range r.content {
@@ -867,12 +907,7 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 				continue
 			}
 			v := version
-			found := r.replacedMatches(c.value, s, spans, shape, at)
-			if md == modeRewrite && c.strategy.rewritesText() {
-				for j := range found {
-					found[j] = c.rewritten(s, found[j], i)
-				}
-			}
+			found := c.rewrittenAll(s, r.replacedMatches(c.value, s, spans, shape, at), i, md)
 			n := len(spans)
 			spans = claim(spans, found)
 			if len(spans) > n {
@@ -885,20 +920,10 @@ func (r *Redactor) contentSpans(s string, shape lineShape, at jsonString, md mod
 			seen[i] = v
 		}
 		if version == start {
-			converged = true
-			break
+			return spans, true
 		}
 	}
-	if md != modeRewrite && !converged {
-		spans = r.followChains(s, shape, at, spans, extents)
-	}
-	// An unchanged rewritten span still holds bytes another Rule's match needed, so it takes its
-	// marker before the unchanged spans are dropped.
-	if md == modeRewrite {
-		markOverlapped(spans, extents)
-	}
-	spans = slices.DeleteFunc(spans, func(sp valueMatch) bool { return s[sp.start:sp.end] == sp.repl })
-	return spans, extents
+	return spans, false
 }
 
 // followChains returns spans, those of s read as shape from the string state at, with the run of
@@ -931,13 +956,13 @@ func (r *Redactor) followChains(s string, shape lineShape, at jsonString, spans 
 			// A span holds no quote it does not close, so the state at its end in s is the state there
 			// with the spans replaced.
 			at, pos = at.advance(s[pos:end]), end
-			m, i, ok := r.followAt(rules, s[end:next], shape, at)
+			m, ok := r.followAt(rules, s[end:next], shape, at)
 			if !ok {
 				break
 			}
 			m.start, m.end = m.start+end, m.end+end
 			out = append(out, m)
-			added[i] = append(added[i], m)
+			added[m.rule] = append(added[m.rule], m)
 			end = m.end
 		}
 	}
@@ -949,11 +974,11 @@ func (r *Redactor) followChains(s string, shape lineShape, at jsonString, spans 
 
 // followAt returns the match at the start of g, the text from the end of a span to the next span,
 // of the first of rules whose follower matches there and whose pattern finds the same match in g as
-// [Redactor.matchValues] reads it from the string state at, with the index of that Rule. A whole
+// [Redactor.matchValues] reads it from the string state at, its rule the index of that Rule. A whole
 // number outside a JSON string is never one: a span's marker before it is not a JSON separator. The
 // follower is read through a reader, which stops once the anchored match is decided, and the
 // pattern only up to the rune after that match, the furthest its assertions read.
-func (r *Redactor) followAt(rules []int, g string, shape lineShape, at jsonString) (valueMatch, int, bool) {
+func (r *Redactor) followAt(rules []int, g string, shape lineShape, at jsonString) (valueMatch, bool) {
 	for _, i := range rules {
 		c := r.content[i]
 		loc := c.follow.FindReaderIndex(strings.NewReader(g))
@@ -962,10 +987,11 @@ func (r *Redactor) followAt(rules []int, g string, shape lineShape, at jsonStrin
 		}
 		ms := r.matchValues([]valueRule{c.value}, g[:min(len(g), loc[1]+utf8.UTFMax)], shape, at)
 		if len(ms) > 0 && ms[0].start == 0 && ms[0].end == loc[1] && !ms[0].quoted {
-			return ms[0], i, true
+			ms[0].rule = i
+			return ms[0], true
 		}
 	}
-	return valueMatch{}, 0, false
+	return valueMatch{}, false
 }
 
 // markOverlapped gives every span of spans that a Rule rewrote whole its marker instead when an
@@ -1152,7 +1178,8 @@ func mapSpans(ms []valueMatch, edits []keyEdit) {
 // rewrites text, which reads "*" as a token character, as [contentRule.tokenChar] does. quoted reports a whole number outside a JSON string,
 // whose repl is a JSON string, and name a match inside a JSON property name. marker, when set, is
 // what a part of the match becomes, as repl is its whole text rewritten, and rule is the index in
-// [Redactor.content] of the Rule that rewrote it.
+// [Redactor.content] of the Rule that rewrote it, or of the Rule whose match [Redactor.followAt]
+// returns.
 type valueMatch struct {
 	start, end int
 	repl       string
@@ -1588,19 +1615,14 @@ func (v headerValue) repl() string {
 }
 
 // rewritten returns what replaces v in s, the text it was found in, as the Strategy of its key
-// rewrites it: the content of a string decoded, rewritten and written back with JSON's escapes, and
-// any other value as [Redactor.keyJSON] writes it, each checked by r as [Redactor.keyText] checks
-// a value. A value cut by the end of s, a string with no closing quote or one that runs to the end
-// of s, takes [headerValue.repl], the marker.
+// rewrites it, for a v [headerValue.rewrites] reports rewritten: the content of a string decoded,
+// rewritten and written back with JSON's escapes, and any other value as [Redactor.keyJSON] writes
+// it, each checked by r as [Redactor.keyText] checks a value.
 func (v headerValue) rewritten(r *Redactor, s string) string {
-	switch {
-	case !v.rewrites(s):
-		return v.repl()
-	case v.str:
+	if v.str {
 		return r.rewriteContent(v.strategy, s[v.value:v.end])
-	default:
-		return r.keyJSON(v.strategy, s[v.value:v.end])
 	}
+	return r.keyJSON(v.strategy, s[v.value:v.end])
 }
 
 // rewrites reports whether [headerValue.rewritten] rewrites v in s, the text it was found in, rather
@@ -1737,53 +1759,45 @@ func (r *Redactor) Name(s string) string {
 		return v.(string)
 	}
 	name := r.name(s)
-	// A slot is reserved before the insert and released when it is not used, so goroutines racing
-	// past the cheap check cannot hold more than nameCacheSize entries between them.
 	// Only a name holding no secret is cached, so a credential in a name is never kept reachable
 	// from the Redactor; the key is a copy, so it pins no larger buffer s is a slice of.
-	if name == s && len(s) <= nameCacheKeyLen && r.named.Load() < nameCacheSize {
-		if r.named.Add(1) > nameCacheSize {
-			r.named.Add(-1)
-		} else {
-			c := strings.Clone(s)
-			if _, loaded := r.names.LoadOrStore(c, c); loaded {
-				r.named.Add(-1)
-			}
+	if name != s || len(s) > nameCacheKeyLen {
+		return name
+	}
+	// A slot is reserved before the insert and released when it is not used, so goroutines racing
+	// to insert cannot hold more than nameCacheSize entries between them.
+	if r.named.Add(1) <= nameCacheSize {
+		c := strings.Clone(s)
+		if _, loaded := r.names.LoadOrStore(c, c); !loaded {
+			return name
 		}
 	}
+	r.named.Add(-1)
 	return name
 }
 
 // name is [Redactor.Name] without its cache.
 func (r *Redactor) name(s string) string {
-	name := s
 	quoted := quoteJSON(s)
 	// A name quoting escapes can hold a match only its raw form shows, and the JSON pass can
 	// rewrite part of that match first, so the text read of its result no longer sees the match.
 	if quoted != `"`+s+`"` && r.Text(s) != s {
 		return marker("")
 	}
+	name, ok := s, true
 	in := "{" + quoted + ":0}"
 	if out := r.JSON(in); out != in {
-		dec := json.NewDecoder(strings.NewReader(out))
-		if _, err := dec.Token(); err != nil {
-			return marker("")
-		}
-		tok, err := dec.Token()
-		decoded, ok := tok.(string)
-		if err != nil || !ok {
-			return marker("")
-		}
-		name = decoded
+		// out keeps the "{" of in, as no Rule rewrites a byte outside a string or a key's value. A
+		// first token that is no string, or an error, fails closed below.
+		tok, _ := json.NewDecoder(strings.NewReader(out[1:])).Token()
+		name, ok = tok.(string)
 	}
 	// A Rule anchored to the whole name cannot match inside the synthetic line while another Rule
 	// rewrites part of the name there, which leaves the rest of the anchored match in the result; the
 	// raw name with every Rule writing its marker over it is what the JSON pass gives when no match
 	// is lost that way.
-	if name != s && r.Text(s) != s && name != r.settled(s, shapeText, jsonString{}, modeMark) {
-		return marker("")
-	}
-	if r.Text(name) != name {
+	if !ok || name != s && r.Text(s) != s && name != r.settled(s, shapeText, jsonString{}, modeMark) ||
+		r.Text(name) != name {
 		return marker("")
 	}
 	return name
