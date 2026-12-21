@@ -3,6 +3,7 @@ package redaction
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -147,6 +148,42 @@ func TestJSONBytesRefusesInvalidJSON(t *testing.T) {
 		out, redacted, err := r.JSONBytes([]byte(in))
 		if !errors.Is(err, ErrCannotRedact) || out != nil || redacted {
 			t.Errorf("JSONBytes(%q) = %q, %v, %v, want nil, false, ErrCannotRedact", in, out, redacted, err)
+		}
+	}
+}
+
+// TestJSONBytesBoundsNesting pins that nesting past maxJSONDepth is refused with ErrCannotRedact and
+// no content instead of exhausting the stack, and that nesting just under it is still redacted.
+func TestJSONBytesBoundsNesting(t *testing.T) {
+	r := New(NewRedaction().Keys("password"))
+	arrays := func(n int, inner string) string {
+		return strings.Repeat("[", n) + inner + strings.Repeat("]", n)
+	}
+	objects := func(n int, inner string) string {
+		return strings.Repeat(`{"a":`, n) + inner + strings.Repeat("}", n)
+	}
+	for _, in := range []string{
+		strings.Repeat("[", maxJSONDepth+1),
+		arrays(maxJSONDepth+1, "1"),
+		strings.Repeat(`{"a":`, maxJSONDepth+1),
+		objects(maxJSONDepth+1, "1"),
+		strings.Repeat("[", 5_000_000),
+	} {
+		out, redacted, err := r.JSONBytes([]byte(in))
+		if !errors.Is(err, ErrCannotRedact) || out != nil || redacted {
+			t.Errorf("JSONBytes(%d bytes) = %d bytes, %v, %v, want nil, false, ErrCannotRedact", len(in), len(out), redacted, err)
+		}
+	}
+	for name, in := range map[string]string{
+		"arrays":  arrays(maxJSONDepth-1, `"Bearer abc.def"`),
+		"objects": objects(maxJSONDepth-1, `{"password":"x"}`),
+	} {
+		out, _, err := r.JSONBytes([]byte(in))
+		if err != nil {
+			t.Errorf("%s: JSONBytes below the limit = %v, want nil", name, err)
+		}
+		if strings.Contains(string(out), `"x"`) {
+			t.Errorf("%s: password left in the output", name)
 		}
 	}
 }

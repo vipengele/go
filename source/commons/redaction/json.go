@@ -8,6 +8,11 @@ import (
 	"io"
 )
 
+// maxJSONDepth is the deepest nesting of arrays and objects JSONBytes reads, the limit
+// [encoding/json] applies to its own scanner. The token reader has none and the rewriter recurses
+// once per level, so without it a body of opening brackets exhausts the stack, which is fatal.
+const maxJSONDepth = 10000
+
 // pathRule is a path Rule as a [Redactor] applies it to JSON: at is the Rule's index in the
 // Redaction, which orders it against the name Rules.
 type pathRule struct {
@@ -64,6 +69,18 @@ type jsonRewriter struct {
 	out  []byte
 	last int64
 	keys []string
+	// depth is the number of arrays and objects being read.
+	depth int
+}
+
+// enter counts an array or object being read and refuses one nested past maxJSONDepth. It names
+// only the byte offset.
+func (w *jsonRewriter) enter() error {
+	if w.depth >= maxJSONDepth {
+		return fmt.Errorf("%w: nesting deeper than %d at byte %d", ErrCannotRedact, maxJSONDepth, w.dec.InputOffset())
+	}
+	w.depth++
+	return nil
 }
 
 // refusal returns err, met reading the document, as an error wrapping [ErrCannotRedact]. It names
@@ -119,8 +136,16 @@ func (w *jsonRewriter) value(keyed bool, key string) error {
 	start, end := w.start(prev), w.dec.InputOffset()
 	switch tok {
 	case json.Delim('{'):
+		if err := w.enter(); err != nil {
+			return err
+		}
+		defer func() { w.depth-- }()
 		return w.object()
 	case json.Delim('['):
+		if err := w.enter(); err != nil {
+			return err
+		}
+		defer func() { w.depth-- }()
 		for w.dec.More() {
 			if err := w.value(false, ""); err != nil {
 				return err
