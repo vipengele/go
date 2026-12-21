@@ -1812,7 +1812,9 @@ func (r *Redactor) name(s string) string {
 }
 
 // HasRules reports whether r holds any key, prefix or value pattern. A Redactor with no rule
-// returns every text as it is.
+// returns every text as it is. A path Rule is not counted: only [Redactor.JSONBytes] and
+// [Redactor.Value] read it, so a Redactor of path Rules alone reports false while those two
+// still redact.
 func (r *Redactor) HasRules() bool { return r.rules }
 
 // HasValueRules reports whether r holds any value pattern.
