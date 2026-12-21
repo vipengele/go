@@ -86,6 +86,18 @@ func TestJSONBytesRewritesOnlyClaimedValues(t *testing.T) {
 			want: `{"note":"tok ghp_[REDACTED]","ghp_[REDACTED]":1,"password: [REDACTED]":2,"card":["[REDACTED:card]"],"n":"[REDACTED:card]"}`,
 		},
 		{
+			name: "a prefix is found through a unicode escape",
+			red:  NewRedaction().Prefixes("ghp_"),
+			in:   `{"note":"\u0067hp_abcdef1234"}`,
+			want: `{"note":"ghp_[REDACTED]"}`,
+		},
+		{
+			name: "an escaped slash does not end a redacted secret",
+			red:  NewRedaction().Prefixes("ghp_"),
+			in:   `{"note":"ghp_abc\/def123"}`,
+			want: `{"note":"ghp_[REDACTED]"}`,
+		},
+		{
 			name: "a path names the key as written, not as redacted",
 			red:  NewRedaction().Prefixes("ghp_").Add(NewRule(Path("$.ghp_abcdef"), Marker("p"))),
 			in:   `{"ghp_abcdef":"v"}`,
@@ -124,6 +136,17 @@ func TestJSONBytesReportsNothingReplaced(t *testing.T) {
 		if err != nil || string(out) != in || redacted {
 			t.Errorf("JSONBytes(%s) = %s, %v, %v, want it unchanged and nothing replaced", in, out, redacted, err)
 		}
+	}
+}
+
+// TestJSONBytesKeepsEscapesNothingRedacts pins that a string with nothing to redact keeps its
+// escapes and bytes exactly.
+func TestJSONBytesKeepsEscapesNothingRedacts(t *testing.T) {
+	r := New(NewRedaction().Prefixes("ghp_"))
+	in := `{"a":"\u00e9 \/ \"q\" \u003cb\u003e","b":"\u0041"}`
+	out, redacted, err := r.JSONBytes([]byte(in))
+	if err != nil || string(out) != in || redacted {
+		t.Errorf("JSONBytes(%s) = %s, %v, %v, want it unchanged and nothing replaced", in, out, redacted, err)
 	}
 }
 

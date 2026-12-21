@@ -154,15 +154,25 @@ func (w *jsonRewriter) value(keyed bool, key string) error {
 		_, err := w.dec.Token()
 		return err
 	}
-	switch tok.(type) {
-	case string, json.Number:
-		raw := string(w.src[start:end])
-		out := w.r.JSON(raw)
-		if out != raw && !json.Valid([]byte(out)) {
-			return fmt.Errorf("%w: a redacted value at byte %d is not JSON", ErrCannotRedact, start)
-		}
-		w.replace(start, end, []byte(out))
+	var raw string
+	switch t := tok.(type) {
+	case string:
+		// A string is redacted decoded, as Value redacts it: a rule must see \u0067 as g and
+		// \/ as /, not the escape's source bytes.
+		raw = quoteJSON(t)
+	case json.Number:
+		raw = string(w.src[start:end])
+	default:
+		return nil
 	}
+	out := w.r.JSON(raw)
+	if out == raw {
+		return nil
+	}
+	if !json.Valid([]byte(out)) {
+		return fmt.Errorf("%w: a redacted value at byte %d is not JSON", ErrCannotRedact, start)
+	}
+	w.replace(start, end, []byte(out))
 	return nil
 }
 

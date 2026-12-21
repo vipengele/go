@@ -16,7 +16,7 @@ func valueRedactions() map[string]Redaction {
 		"name":     NewRedaction().Keys("password", "Authorization"),
 		"path":     NewRedaction().Add(NewRule(Path("$*.patient.*.name"), Marker("name"))),
 		"mask":     NewRedaction().Add(NewRule(Path("$.tags"), Mask("tag"))).Add(NewRule(Path("$.patient"), Partial("patient"))),
-		"patterns": NewRedaction().Pattern("token", token, nil).Prefixes("sk-"),
+		"patterns": NewRedaction().Pattern("token", token, nil).Prefixes("sk-", "ghp_"),
 		"first":    NewRedaction().Add(NewRule(Path("$.a"), Mask("a"))).Keys("a"),
 	}
 }
@@ -32,6 +32,7 @@ func TestValueAgreesWithJSONBytes(t *testing.T) {
 		`{"a":["secret",5,{"b":1}],"msg":"use tok_abc123 and sk-live-1 now","tok_abc123":1}`,
 		`{"Authorization":"Bearer x","h":{"Authorization":["a","b"]},"e":"\u00e9 \"q\" <b>","f":1e3}`,
 		`["tok_zz9",{"password":null},"plain",0,false]`,
+		`{"a":"\u0067hp_abcdef1234","b":"ghp_abc\/def123","c":"ok \/ \u00e9"}`,
 		`"sk-abc"`,
 		`17`,
 		`null`,
