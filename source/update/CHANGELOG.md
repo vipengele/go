@@ -4,6 +4,7 @@
 
 ### Other changes
 
+- **release:** release 18 modules (#577) (f74e53c)
 - name go1.27.5, the release go.work pins, in the build-info fixtures and examples (#559) (02b9167)
 - Require go.vipengele.org/cli/spec v0.4.3
 - Require go.vipengele.org/commons v0.6.0

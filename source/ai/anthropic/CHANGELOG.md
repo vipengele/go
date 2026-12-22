@@ -9,6 +9,7 @@
 
 ### Other changes
 
+- **release:** release 18 modules (#577) (f74e53c)
 - **ai/anthropic:** require conversational/core (#554) (1e43151)
 - Require go.vipengele.org/ai/conversational/core v0.1.0
 - Require go.vipengele.org/commons v0.6.0

@@ -8,6 +8,7 @@
 
 ### Other changes
 
+- **release:** release 18 modules (#577) (f74e53c)
 - Require go.vipengele.org/commons v0.6.0
 
 ## v0.0.3 - 2026-12-19

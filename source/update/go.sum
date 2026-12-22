@@ -1,8 +1,8 @@
-go.vipengele.org/cli/spec v0.4.3 h1:G5FmMwamMnJk2u3FO8sJZKZN27sxjHLGKxUUa2Y47Gc=
+go.vipengele.org/cli/spec v0.4.3 h1:wD3/HhR8xpeJM4h1YL+JZbu2cGOpxNYqn8U4KiVJNSI=
 go.vipengele.org/cli/spec v0.4.3/go.mod h1:QotlFQjqUs14mpxg+gawX5L1W96zVbxwcsVFBtRcRG4=
 go.vipengele.org/cli/state v0.1.2 h1:koJC6x2E3UDAv0fF1ltJU9sByEc4oIGap6AUoDk5qH0=
 go.vipengele.org/cli/state v0.1.2/go.mod h1:Q6EX8I7ij5Jvmc/hB3hYZg+9JUDWefiCaCe5BJXSK/4=
-go.vipengele.org/commons v0.6.0 h1:aIWABer8DCN/WcMico5vfFrO/mY18VCk4GtMzytJzOA=
+go.vipengele.org/commons v0.6.0 h1:HBWJFo2ZlxvXmhwFtCfuIdGVIA29/+vXqQxstjKp/wM=
 go.vipengele.org/commons v0.6.0/go.mod h1:67kfSOi2Ii6u/qGtwerv1/WdaOmZyo7NDxFmQr4Xyzs=
 go.vipengele.org/filelock v0.1.2 h1:zEMlbNEbjayd0hR5tOET2rI+L/cbectDh4XSLLmCmOk=
 go.vipengele.org/filelock v0.1.2/go.mod h1:qplUVl4HA2oUQAlnK6LZ4plvDzgEnoIFyU6WdksOjds=

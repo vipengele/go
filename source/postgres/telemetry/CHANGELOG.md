@@ -8,5 +8,7 @@
 
 ### Other changes
 
+- **release:** release 18 modules (#577) (f74e53c)
+- Require go.vipengele.org/commons v0.6.0
 - Require go.vipengele.org/postgres v0.2.0
 - Require go.vipengele.org/telemetry/core v0.1.0
