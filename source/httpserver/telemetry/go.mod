@@ -6,9 +6,9 @@ require (
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	go.vipengele.org/commons v0.5.0
-	go.vipengele.org/httpserver v0.2.0
-	go.vipengele.org/telemetry/core v0.0.2
+	go.vipengele.org/commons v0.6.0
+	go.vipengele.org/httpserver v0.3.0
+	go.vipengele.org/telemetry/core v0.1.0
 )
 
 require (

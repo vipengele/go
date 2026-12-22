@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.0 - 2026-12-22
+
+### Features
+
+- **telemetry:** wire Postgres to telemetry through a nested adapter module (#560) (ba650cc)
+
 ## v0.1.1 - 2026-12-19
 
 ### Other changes

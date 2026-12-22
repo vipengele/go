@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.5 - 2026-12-22
+
+### Other changes
+
+- name go1.27.5, the release go.work pins, in the build-info fixtures and examples (#559) (02b9167)
+- Require go.vipengele.org/cli/spec v0.4.3
+- Require go.vipengele.org/commons v0.6.0
+
 ## v0.2.4 - 2026-12-19
 
 ### Other changes

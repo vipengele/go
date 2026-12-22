@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.0 - 2026-12-22
+
+### Breaking changes
+
+- **jobs/core:** authenticators return the platform principal (#557) (204001c)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.6.0
+
 ## v0.0.3 - 2026-12-19
 
 ### Other changes

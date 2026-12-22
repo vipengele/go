@@ -9,8 +9,8 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	go.vipengele.org/postgres v0.1.1
-	go.vipengele.org/telemetry/core v0.0.2
+	go.vipengele.org/postgres v0.2.0
+	go.vipengele.org/telemetry/core v0.1.0
 )
 
 require (
@@ -39,6 +39,7 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.48.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
+	go.vipengele.org/commons v0.6.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
