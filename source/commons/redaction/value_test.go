@@ -206,6 +206,7 @@ func TestValueRefusesUnsupportedTypes(t *testing.T) {
 		"func":      func() {},
 		"int":       1,
 		"nested":    map[string]any{"a": []any{s{"x"}}},
+		"named map": bag{"a": s{"x"}},
 		"map key":   map[int]string{1: "x"},
 		"nan":       map[string]any{"a": nanValue()},
 		"number":    map[string]any{"n": json.Number("oops")},
@@ -226,6 +227,9 @@ func nanValue() float64 {
 
 // labels is a named slice of strings.
 type labels []string
+
+// bag is a named map of values of any type.
+type bag map[string]any
 
 // countingMarshaler counts the calls of its MarshalJSON.
 type countingMarshaler struct{ calls *int }
@@ -273,6 +277,7 @@ func TestValueKeepsTheTypeOfAClaimedSlice(t *testing.T) {
 		"named":       {root, labels{"secret"}, labels{"[REDACTED:root]"}},
 		"strings":     {root, []string{"secret"}, []string{"[REDACTED:root]"}},
 		"header":      {root, http.Header{"A": {"secret"}}, "[REDACTED:root]"},
+		"string map":  {root, map[string]string{"a": "secret"}, "[REDACTED:root]"},
 		"named value": {keys, map[string]any{"password": labels{"secret"}}, map[string]any{"password": labels{"[REDACTED]"}}},
 		"nil map":     {keys, map[string]any{"password": http.Header(nil)}, map[string]any{"password": "[REDACTED]"}},
 	} {
@@ -352,5 +357,46 @@ func TestValueBoundsNesting(t *testing.T) {
 		if _, err := r.Value(in); err != nil {
 			t.Errorf("%s: Value at the limit = %v, want nil", name, err)
 		}
+	}
+}
+
+// TestValueRefusesARedactionThatIsNotJSON pins that a string whose JSON escape a prefix Rule matches
+// is refused with no content, as [Redactor.JSONBytes] refuses it.
+func TestValueRefusesARedactionThatIsNotJSON(t *testing.T) {
+	r := New(NewRedaction().Prefixes("u0"))
+	got, err := r.Value(map[string]any{"a": "\x01x0001"})
+	if !errors.Is(err, ErrCannotRedact) || got.Value != nil || got.Redacted {
+		t.Errorf("Value = %v, %v, want nil, ErrCannotRedact", got, err)
+	}
+}
+
+// TestValueWalkRefusesACopyOfAnotherType pins that a copy that does not fit the map or slice holding
+// it is refused, not dropped for the zero value of the element type.
+func TestValueWalkRefusesACopyOfAnotherType(t *testing.T) {
+	w := &valueWalker{r: New(NewRedaction().Keys("password"))}
+	// The marker of a claimed header is a string, which a map of headers cannot hold.
+	m, err := walkMap(w, map[string]http.Header{"password": {"A": {"x"}}})
+	if !errors.Is(err, ErrCannotRedact) || m != nil {
+		t.Errorf("walkMap = %v, %v, want nil, ErrCannotRedact", m, err)
+	}
+	s, err := walkSlice(w, []string{"x"}, func(any) (any, error) { return true, nil })
+	if !errors.Is(err, ErrCannotRedact) || s != nil {
+		t.Errorf("walkSlice = %v, %v, want nil, ErrCannotRedact", s, err)
+	}
+}
+
+// TestMarshalJSONKeepsHTMLCharacters pins that <, > and & are written as they are, not as escapes.
+func TestMarshalJSONKeepsHTMLCharacters(t *testing.T) {
+	got, err := marshalJSON("<b>&")
+	if want := `"<b>&"`; err != nil || string(got) != want {
+		t.Errorf("marshalJSON = %s, %v, want %s", got, err, want)
+	}
+}
+
+// TestDecodeJSONRefusesInvalidJSON pins that text that is not JSON is refused with no value.
+func TestDecodeJSONRefusesInvalidJSON(t *testing.T) {
+	got, err := decodeJSON([]byte(`{"a":`))
+	if !errors.Is(err, ErrCannotRedact) || got != nil {
+		t.Errorf("decodeJSON = %v, %v, want nil, ErrCannotRedact", got, err)
 	}
 }

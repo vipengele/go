@@ -306,11 +306,65 @@ func TestJSONBytesBoundsNesting(t *testing.T) {
 			in:   `[` + strings.Repeat(`{"password":[[1],{"a":[2]}]},`, maxJSONDepth) + `0]`,
 			want: `[` + strings.Repeat(`{"password":[["[REDACTED]"],"[REDACTED]"]},`, maxJSONDepth) + `0]`,
 		},
+		"unclaimed siblings": {
+			in:   strings.Repeat(`[`, 2) + strings.Repeat(`["Bearer abc.def"],{"a":[1]},`, maxJSONDepth) + `0]]`,
+			want: strings.Repeat(`[`, 2) + strings.Repeat(`["Bearer [REDACTED:credential]"],{"a":[1]},`, maxJSONDepth) + `0]]`,
+		},
 	} {
 		out, redacted, err := r.JSONBytes([]byte(tt.in))
 		if err != nil || string(out) != tt.want || !redacted {
 			t.Errorf("%s: JSONBytes(%d bytes) = %d bytes, %v, %v, want %d bytes, true, nil", name, len(tt.in), len(out), redacted, err, len(tt.want))
 		}
+	}
+}
+
+// TestJSONRewriterCountsItsOwnNesting pins the rewriter's own bound, which holds whether or not the
+// decoder applies one: started one level under maxJSONDepth, it reads one more array or object and
+// refuses a second one inside it, claimed or not, naming the depth.
+func TestJSONRewriterCountsItsOwnNesting(t *testing.T) {
+	read := func(in string, claimed bool) error {
+		r := New(NewRedaction())
+		b := []byte(in)
+		w := &jsonRewriter{r: r, src: b, dec: newJSONDecoder(b), paths: newPathSets(r.paths), depth: maxJSONDepth - 1}
+		if claimed {
+			return w.claimed(Strategy{})
+		}
+		return w.value(false, "")
+	}
+	for _, claimed := range []bool{false, true} {
+		for _, in := range []string{`[1]`, `{"a":1}`} {
+			if err := read(in, claimed); err != nil {
+				t.Errorf("reading %s at the limit, claimed %v: error = %v, want nil", in, claimed, err)
+			}
+		}
+		for _, in := range []string{`[[1]]`, `[{"a":1}]`, `{"a":[1]}`, `{"a":{"b":1}}`} {
+			err := read(in, claimed)
+			if !errors.Is(err, ErrCannotRedact) || !strings.Contains(err.Error(), "nesting deeper than 10000") {
+				t.Errorf("reading %s past the limit, claimed %v: error = %v, want the nesting refused", in, claimed, err)
+			}
+		}
+	}
+}
+
+// TestJSONRewriterStartStopsAtTheEnd pins that the start of a token is searched for no further than
+// the end of the source.
+func TestJSONRewriterStartStopsAtTheEnd(t *testing.T) {
+	w := &jsonRewriter{src: []byte("1 ,\n")}
+	if got := w.start(1); got != 4 {
+		t.Errorf("start(1) = %d, want 4", got)
+	}
+}
+
+// TestJSONBytesRefusesARedactionThatIsNotJSON pins that a string whose JSON escape a prefix Rule
+// matches is refused with no content, as a marker inside the escape leaves no valid JSON.
+func TestJSONBytesRefusesARedactionThatIsNotJSON(t *testing.T) {
+	r := New(NewRedaction().Prefixes("u0"))
+	out, redacted, err := r.JSONBytes([]byte(`{"a":"\u0001x0001"}`))
+	if !errors.Is(err, ErrCannotRedact) || out != nil || redacted {
+		t.Fatalf("JSONBytes = %q, %v, %v, want nil, false, ErrCannotRedact", out, redacted, err)
+	}
+	if want := "a redacted value at byte 5 is not JSON"; !strings.Contains(err.Error(), want) {
+		t.Errorf("JSONBytes error = %v, want it to hold %q", err, want)
 	}
 }
 
