@@ -53,7 +53,9 @@ type Options struct {
 type HandlerOptions struct {
 	// Format is the format the wrapped handler writes, which decides the form a value of kind
 	// [slog.KindAny] is rendered and redacted in. Any value other than [FormatJSON] is read as
-	// [FormatText].
+	// [FormatText]. When Redaction holds a path Rule, a struct, a map or a slice is rendered as JSON
+	// in both formats, as its %+v form has no keys a path can name; an error, and in [FormatText] an
+	// [encoding.TextMarshaler] or a byte slice, keeps its own text.
 	Format Format
 	// Redaction names what is redacted. The zero value redacts nothing.
 	Redaction redaction.Redaction

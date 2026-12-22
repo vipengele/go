@@ -78,6 +78,27 @@
 // the next and every downstream handler as rendered text, a string or a [encoding/json.RawMessage],
 // so a handler that inspects the type of an error cannot rely on the typed value.
 //
+// # Path rules
+//
+// A [redaction.Path] Rule reads a record as the JSON object [slog.JSONHandler] writes for it: a group is
+// an object under its name, an inline group adds no key and the message is the member "msg", so
+// $.patient.name names the attribute "name" of the group "patient". The handler applies it to the
+// message and the attributes in both formats, for the Logger's handler and every downstream handler.
+//
+// The writer beneath a Logger built by [New] applies it again to each complete line that is a JSON
+// object or array, whatever wrote the line, as [redaction.Redactor.JSONBytes] redacts a JSON body.
+// These are what a path Rule does not reach:
+//
+//   - A line the writer writes in pieces, because more than 64 KiB of it is held before its newline
+//     arrives or because it is flushed part way. Its pieces are redacted by the name, prefix and
+//     pattern Rules only. A record is written with its newline in one call, so this concerns raw output
+//     written through [Logger.Writer].
+//   - A line that is not one whole JSON document, such as plain text, a cut-off document or a document
+//     with text after it.
+//   - The members "time" and "level" the handler beneath writes itself, except in a JSON line that
+//     passes through the writer: a path such as $.time finds nothing in the text format, through [Wrap]
+//     or in a downstream handler.
+//
 // # Levels
 //
 //   - debug is detail only a developer diagnosing a problem wants.

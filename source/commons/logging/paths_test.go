@@ -223,3 +223,74 @@ func TestFollowingHandlerAppliesPathRulesAcrossGroups(t *testing.T) {
 		t.Errorf("wrote %q", out)
 	}
 }
+
+// TestHandlerThenWriterRedactAsOnePass checks that a record both layers of a Logger redact is the
+// record redacted once, as a JSON body is.
+func TestHandlerThenWriterRedactAsOnePass(t *testing.T) {
+	use := func(l *Logger) {
+		l = l.With("cookie", []string{"a=1", "b=2"})
+		l.InfoContext(t.Context(), "Ada called", "auth", map[string]any{"cookie": "c=1"}, "n", 7)
+		l.WithGroup("patient").With("name", "Ada").InfoContext(t.Context(), "m", "home", person{Name: "Eve", Age: 7})
+	}
+	write := func(red redaction.Redaction, format Format) string {
+		var buf bytes.Buffer
+		l, err := New(Options{Format: format, Writer: &buf, Redaction: red})
+		if err != nil {
+			t.Fatal(err)
+		}
+		use(l)
+		return buf.String()
+	}
+	// The time of a record differs between runs.
+	fixed := pathRule("$.time", redaction.Marker("time"))
+	cookie := pathRule("$.auth.cookie", redaction.Mask("path"))
+	for name, red := range map[string]redaction.Redaction{
+		"node":             pathRule("$*.name", redaction.Partial("name")),
+		"claimed group":    pathRule("$.patient", redaction.Marker("")),
+		"masked group":     pathRule("$.patient", redaction.Mask("name")),
+		"message":          pathRule("$.msg", redaction.Mask("msg")),
+		"path before name": cookie.HTTP(),
+		"name before path": redaction.NewRedaction().HTTP().With(cookie),
+		"level and root":   pathRule("$.level", redaction.Marker("level")).With(pathRule("$", redaction.Marker("root"))),
+	} {
+		t.Run(name, func(t *testing.T) {
+			red := fixed.With(red)
+			r := redaction.New(red)
+			var want strings.Builder
+			for line := range strings.Lines(write(redaction.NewRedaction(), FormatJSON)) {
+				clean, _, err := r.JSONBytes([]byte(line))
+				if err != nil {
+					t.Fatal(err)
+				}
+				want.Write(clean)
+			}
+			if got := write(red, FormatJSON); got != want.String() {
+				t.Errorf("both layers wrote\n%s\none pass gives\n%s", got, want.String())
+			}
+			for _, format := range []Format{FormatText, FormatJSON} {
+				once := write(red, format)
+				var again bytes.Buffer
+				if _, err := redaction.NewWriter(&again, r).Write([]byte(once)); err != nil {
+					t.Fatal(err)
+				}
+				if again.String() != once {
+					t.Errorf("%s redacted again\n%s\nredacted once\n%s", format, again.String(), once)
+				}
+			}
+		})
+	}
+}
+
+func TestWriterAppliesPathRulesToRawLines(t *testing.T) {
+	var buf bytes.Buffer
+	l, err := New(Options{Writer: &buf, Redaction: pathRule("$.patient.name", redaction.Marker("name"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Writer().Write([]byte(`{"patient":{"name":"Ada"}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), `{"patient":{"name":"[REDACTED:name]"}}`+"\n"; got != want {
+		t.Errorf("wrote %q, want %q", got, want)
+	}
+}
