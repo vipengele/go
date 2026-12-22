@@ -57,7 +57,8 @@ const (
 // A [Path] Rule applies to a complete line that is a JSON document, an object or an array, however
 // long the line: with one in the Redaction, such a line is redacted as [Redactor.JSONBytes] redacts it,
 // so every Rule claims in it what it claims in a JSON body, and one JSONBytes refuses, such as one
-// nested too deep, is replaced whole by "[REDACTED]" as a JSON string. A path Rule finds nothing in any
+// nested too deep, is replaced whole by "[REDACTED]" as a JSON string, as is any line that opens an
+// object or an array nested too deep, whatever follows it. A path Rule finds nothing in any
 // other line, a cut-off JSON document or one with text after it included, nor in a line written in
 // pieces, where only the name, prefix and pattern Rules apply. Held bytes that are a whole JSON
 // document when [Writer.Flush] or [Writer.Close] writes them are redacted as a complete line is.
