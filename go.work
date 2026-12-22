@@ -115,6 +115,7 @@ replace (
 	go.vipengele.org/cli/core v0.6.0 => ./source/cli/core
 	go.vipengele.org/cli/core v0.7.0 => ./source/cli/core
 	go.vipengele.org/cli/core v0.7.1 => ./source/cli/core
+	go.vipengele.org/cli/core v0.8.0 => ./source/cli/core
 )
 
 replace (

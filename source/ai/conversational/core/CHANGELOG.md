@@ -6,6 +6,10 @@
 
 - **ai/conversational/core:** add a versioned json encoding, model descriptions and digests (#564) (773d4eb)
 
+### Other changes
+
+- **release:** release 18 modules (#577) (f74e53c)
+
 ## v0.0.2 - 2026-12-19
 
 ### Other changes

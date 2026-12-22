@@ -6,6 +6,10 @@
 
 - **telemetry:** wire Postgres to telemetry through a nested adapter module (#560) (ba650cc)
 
+### Other changes
+
+- **release:** release 18 modules (#577) (f74e53c)
+
 ## v0.1.1 - 2026-12-19
 
 ### Other changes

@@ -9,9 +9,14 @@
 
 ### Features
 
+- **commons:** redact JSON by path in bytes and in decoded values (#576) (afcfae9)
 - **commons:** add the mask and partial redaction strategies (#573) (bf2a867)
 - **commons:** build redactions from finders, strategies and ordered rules (#553) (90d9919)
 - **commons:** add securityctx and write it into every log record (#551) (c99273b)
+
+### Other changes
+
+- **release:** release 18 modules (#577) (f74e53c)
 
 ## v0.5.0 - 2026-12-19
 

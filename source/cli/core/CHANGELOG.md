@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.8.0 - 2026-12-22
+
+### Breaking changes
+
+- **commons:** move the redaction rules, redactor and writer into commons/redaction (#504) (2de118e)
+
+### Features
+
+- **commons:** build redactions from finders, strategies and ordered rules (#553) (90d9919)
+
+### Other changes
+
+- **release:** release 18 modules (#577) (f74e53c)
+- name go1.27.5, the release go.work pins, in the build-info fixtures and examples (#559) (02b9167)
+- Require go.vipengele.org/cli/spec v0.4.3
+- Require go.vipengele.org/commons v0.6.0
+
 ## v0.7.1 - 2026-12-22
 
 ### Breaking changes
