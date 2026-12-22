@@ -408,6 +408,11 @@ func TestValueBoundsNesting(t *testing.T) {
 		"claimed maps":   map[string]any{"password": maps(maxJSONDepth - 1)},
 		// Each value gives its levels back, so siblings do not add up to the limit.
 		"siblings": []any{slices(maxJSONDepth - 1), maps(maxJSONDepth - 1), map[string]any{"password": slices(maxJSONDepth - 2)}},
+		"claimed sibling maps": []any{
+			map[string]any{"password": map[string]any{"a": "x"}},
+			map[string]any{"password": map[string]string{"a": "x"}},
+			maps(maxJSONDepth - 1),
+		},
 	} {
 		if _, err := r.Value(in); err != nil {
 			t.Errorf("%s: Value at the limit = %v, want nil", name, err)

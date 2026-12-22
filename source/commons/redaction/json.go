@@ -321,9 +321,9 @@ func (r *Redactor) claimedText(st Strategy, text string) string {
 
 // firstClaim returns the Strategy, and the index in the Redaction, of the first Rule that is a name
 // Rule naming key, when keyed is set, or a path Rule whose set in sets, the sets of one node, is at
-// the end of its path, and reports whether there is one.
-func (r *Redactor) firstClaim(sets []bool, keyed bool, key string) (Strategy, int, bool) {
-	at, named := 0, false
+// the end of its path, and reports whether there is one. at means nothing when there is none.
+func (r *Redactor) firstClaim(sets []bool, keyed bool, key string) (st Strategy, at int, ok bool) {
+	named := false
 	if keyed {
 		at, named = r.keyRule[normaliseKey(key)]
 	}
@@ -340,5 +340,5 @@ func (r *Redactor) firstClaim(sets []bool, keyed bool, key string) (Strategy, in
 	if named {
 		return r.keys[normaliseKey(key)], at, true
 	}
-	return Strategy{}, 0, false
+	return st, at, false
 }

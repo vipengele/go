@@ -347,6 +347,26 @@ func spellingCases() map[string]spellingCase {
 	}
 }
 
+// TestFirstClaimOrdersAPathRuleAgainstAName pins that a matching path Rule claims a node unless it
+// comes after the Rule naming the key: only a greater index is after it.
+func TestFirstClaimOrdersAPathRuleAgainstAName(t *testing.T) {
+	path := Path("$").path
+	for _, tt := range []struct {
+		pathAt int
+		want   string
+	}{{0, "path"}, {1, "path"}, {2, "name"}} {
+		r := &Redactor{
+			keys:    map[string]Strategy{"token": Marker("name")},
+			keyRule: map[string]int{"token": 1},
+			paths:   []pathRule{{at: tt.pathAt, path: path, strategy: Marker("path")}},
+		}
+		st, at, ok := r.firstClaim(path.start(nil), true, "token")
+		if !ok || st.tag != tt.want {
+			t.Errorf("firstClaim with the path at %d and the name at 1 = %q, %d, %v, want %q", tt.pathAt, st.tag, at, ok, tt.want)
+		}
+	}
+}
+
 // TestMarkerClaimReadsNoContentRule pins that a value claimed under a marker Strategy, in JSONBytes and
 // in Value, takes the marker without a content Rule reading it, as no finding changes the marker.
 func TestMarkerClaimReadsNoContentRule(t *testing.T) {
