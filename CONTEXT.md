@@ -700,6 +700,38 @@ never leaves the process.
 _Avoid_: attribute (an `httpclient` Attribute belongs to one request of the client), baggage (a
 wire format), tag, label
 
+## Security context vocabulary
+
+These name what `commons/securityctx` builds: who a piece of work runs as, carried in its
+`context.Context` and written into its log records (ADR-0057).
+
+**Security context**:
+What a piece of work runs as: a **Principal**, its own ID, the ID of the **Execution context** it was
+established in, when and where it was established, and the Security context it was run from, when it
+was. It begins where the work is authenticated, which can be later than where the work began, and a
+unit of work can hold several, in sequence or nested. It says who and nothing about what that identity
+may do. A `context.Context` that holds none grants nothing: absence is never read as a system actor.
+_Avoid_: session (a user's sign-in, which is one way a user Principal is established), identity
+(the Principal alone), auth context, permission set
+
+**Principal**:
+Who a **Security context** names: a user, identified by an ID, or a system actor, identified by the
+service it belongs to. It carries no claim, role or permission: what an identity may do is decided by
+the code that serves the work.
+_Avoid_: subject, claims, account, anonymous principal (there is none: a context that holds no
+Security context is how unauthenticated work reads)
+
+**Establish**:
+To create a **Security context** for work that has been authenticated. The code that establishes one
+answers for having authenticated the **Principal**: an authenticator, or the code that runs a job or
+verifies a call from another service. Nothing but its constructors builds a **Security context**.
+_Avoid_: login, create, set
+
+**Run as**:
+To run a function under a new **Security context** whose **Principal** is another one, run from the
+current one. Only a system actor may do it: a user never changes who it runs as.
+_Avoid_: impersonate, switch user, sudo
+
 ## Telemetry vocabulary
 
 These name what the `telemetry` projects build: the setup of tracing, metrics and logs for one process,
