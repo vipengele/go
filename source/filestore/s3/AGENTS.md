@@ -36,9 +36,9 @@ go mod tidy
 - Credentials are options, never part of the `Config` and never in a log record.
 - An error from an S3 response carries its status and error code, never the rest of the body: a
   signature refusal quotes the access key ID and the request.
-- `List` fails on a 200 that is not a `ListBucketResult`, and `Read` does not report
-  `NoSuchBucket` as `filestore.ErrNotFound`: either would let a `Cache` treat a misconfiguration
-  as missing files.
+- `List` fails on a 200 that is not a `ListBucketResult`: read as empty, it would make a `Cache`
+  revoke every file under the prefix. `Read` does not report `NoSuchBucket` as
+  `filestore.ErrNotFound`, so a missing bucket names itself in the error.
 - The signer covers only headers that nothing changes after signing (`isSigned` in
   `internal/sigv4`). The signing Filter sits at `httpclient.OrderAttempt`, so each retry is signed
   anew, on a clone of the request.
