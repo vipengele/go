@@ -133,8 +133,9 @@ func (r *redactor) pathAttr(path []string, a slog.Attr, format Format) (slog.Att
 //
 // For [FormatText], the JSON form of a value [writesText] reports is never written, as it holds what
 // an Error, String or Format method leaves out. A claimed one becomes mk. Any other is encoded only to be
-// judged: one the path Rules and the checks of its JSON form leave as it is takes the form
-// [redactor.textAny] writes, and one they change becomes a marker, as its text has no keys.
+// judged: one the path Rules and the checks of its JSON form leave as it is, and that holds nothing
+// [hidesFromJSON] reports, takes the form [redactor.textAny] writes. Any other becomes a marker, as
+// its text has no keys and prints what no check of the JSON form reads.
 //
 // Bytes the encoder writes in base64 or as decimal values are checked as [redactor.jsonAny] checks
 // them; a claimed value holding a secret in such bytes becomes mk, as the runes a mask or partial
@@ -175,7 +176,7 @@ func (r *redactor) pathAny(path []string, v any, mk string, claimed bool, format
 		return slog.StringValue(mk)
 	}
 	if own {
-		if out != raw {
+		if out != raw || hidesFromJSON(reflect.ValueOf(v)) {
 			return slog.StringValue(mk)
 		}
 		return r.textAny(slog.AnyValue(v))

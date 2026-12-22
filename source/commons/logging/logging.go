@@ -58,7 +58,8 @@ type HandlerOptions struct {
 	// [encoding.TextAppender], an [encoding.TextMarshaler] or a byte slice, keeps its own text. In
 	// [FormatText], a value that is, or holds, a string or composite error, [fmt.Stringer] or
 	// [fmt.Formatter] keeps its %+v form, and is replaced by a marker when a path Rule claims it or
-	// names something in its JSON form.
+	// names something in its JSON form, or when it holds something that form leaves out, such as an
+	// unexported field or one tagged `json:"-"`.
 	Format Format
 	// Redaction names what is redacted. The zero value redacts nothing.
 	Redaction redaction.Redaction

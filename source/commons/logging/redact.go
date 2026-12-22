@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -325,6 +326,20 @@ func writesText(v any) bool {
 	return w.writesText(reflect.ValueOf(v))
 }
 
+// hidesFromJSON reports whether v holds, at any depth, something its JSON form leaves out and its
+// %+v form may print: a non-zero field that is unexported or tagged `json:"-"`, or one omitzero
+// drops by its IsZero method; a field whose JSON name another field of the same object shares; and
+// the internals of a value written by its own method. A value that is such a method's and an
+// error, a [fmt.Stringer] or a [fmt.Formatter], and an error that is not a [fmt.Formatter], hide
+// nothing, as %+v writes their own text.
+//
+// The walk is for a value [encodeJSON] accepts. The encoder rejects a cycle only in what it reads,
+// so the walk reads each pointer, map and slice once, and ends whatever the encoder leaves unread.
+func hidesFromJSON(v reflect.Value) bool {
+	var w jsonWalk
+	return w.hidesFromJSON(v)
+}
+
 // jsonWalk is the state of a walk of what a [json.Encoder] reads of a value.
 type jsonWalk struct {
 	r    *redactor
@@ -344,9 +359,8 @@ type jsonVisit struct {
 }
 
 // walk appends to w.subs a [bytesSub] for each byte array in v that a [json.Encoder] writes as its
-// decimal byte values, following the encoder's rules. A value whose type is a [json.Marshaler]
-// or a [encoding.TextMarshaler], or whose pointer type is one when v is addressable, is written by
-// its method and not read. A byte slice is written in base64, which [redaction.Redactor.DecodeBytes] reads,
+// decimal byte values, following the encoder's rules. A value the encoder writes by its own
+// method, as [marshals] reports, is not read. A byte slice is written in base64, which [redaction.Redactor.DecodeBytes] reads,
 // or element by element by the methods of its element type. A byte array is written as its
 // decimal byte values unless its element type has those methods, the pointer's when the array is
 // addressable. A struct is read through the fields the encoder writes, by [jsonField]; a map
@@ -396,9 +410,7 @@ func (w *jsonWalk) writesText(v reflect.Value) bool {
 	if t == reflect.TypeFor[json.RawMessage]() || t == reflect.TypeFor[*json.RawMessage]() {
 		return false
 	}
-	if v.Kind() != reflect.Interface &&
-		(t.Implements(reflect.TypeFor[error]()) || t.Implements(reflect.TypeFor[fmt.Stringer]()) ||
-			t.Implements(reflect.TypeFor[fmt.Formatter]())) {
+	if v.Kind() != reflect.Interface && formatsItself(t) {
 		return true
 	}
 	if marshals(t, v.CanAddr()) || w.seen(v) {
@@ -430,6 +442,127 @@ func (w *jsonWalk) writesText(v reflect.Value) bool {
 	return false
 }
 
+// hidesFromJSON is [hidesFromJSON] for v.
+func (w *jsonWalk) hidesFromJSON(v reflect.Value) bool {
+	if !v.IsValid() || v.IsZero() {
+		return false
+	}
+	if t := v.Type(); v.Kind() != reflect.Interface {
+		if v.CanInterface() && t.Implements(reflect.TypeFor[error]()) && !t.Implements(reflect.TypeFor[fmt.Formatter]()) {
+			return false
+		}
+		if marshals(t, v.CanAddr()) {
+			return !v.CanInterface() || !formatsItself(t)
+		}
+	}
+	if w.seen(v) {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if w.hidesFromJSON(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			if w.hidesFromJSON(it.Key()) || w.hidesFromJSON(it.Value()) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		return w.structHides(v)
+	case reflect.Pointer, reflect.Interface:
+		return w.hidesFromJSON(v.Elem())
+	default:
+	}
+	return false
+}
+
+// structHides is [hidesFromJSON] for v, a struct. Shared names are looked for first, so the walk
+// does not read a field the encoder drops for one.
+func (w *jsonWalk) structHides(v reflect.Value) bool {
+	t := v.Type()
+	if sharesName(t, map[string]bool{}, nil) {
+		return true
+	}
+	for i := range v.NumField() {
+		f, field := t.Field(i), v.Field(i)
+		switch {
+		case field.IsZero():
+		case !jsonField(f), omittedAsZero(f, field), w.hidesFromJSON(field):
+			return true
+		}
+	}
+	return false
+}
+
+// sharesName reports whether two of the fields a [json.Encoder] writes into the object of the
+// struct type t, its own and those of the structs it embeds, have one JSON name, of which the
+// encoder writes at most one. names holds the names read so far and outer the types that embed t:
+// a type that embeds itself shares its names with itself.
+func sharesName(t reflect.Type, names map[string]bool, outer []reflect.Type) bool {
+	if slices.Contains(outer, t) {
+		return true
+	}
+	outer = append(outer, t)
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !jsonField(f) {
+			continue
+		}
+		name, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		if name == "" && ft.Kind() == reflect.Struct && (f.Anonymous || slices.Contains(strings.Split(options, ","), "embed")) {
+			if sharesName(ft, names, outer) {
+				return true
+			}
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		if names[name] {
+			return true
+		}
+		names[name] = true
+	}
+	return false
+}
+
+// omittedAsZero reports whether a [json.Encoder] leaves out v, the non-zero value of the field f,
+// because f is tagged omitzero and the IsZero method of v reports true. The encoder calls a method
+// of the pointer type too.
+func omittedAsZero(f reflect.StructField, v reflect.Value) bool {
+	_, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+	if !v.CanInterface() || !slices.Contains(strings.Split(options, ","), "omitzero") {
+		return false
+	}
+	if v.Kind() == reflect.Interface {
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Pointer {
+		p := reflect.New(v.Type())
+		p.Elem().Set(v)
+		v = p
+	} else if v.IsNil() {
+		return false
+	}
+	z, ok := v.Interface().(interface{ IsZero() bool })
+	return ok && z.IsZero()
+}
+
+// formatsItself reports whether t is an error, a [fmt.Stringer] or a [fmt.Formatter], whose text
+// fmt writes by its own method.
+func formatsItself(t reflect.Type) bool {
+	return t.Implements(reflect.TypeFor[error]()) || t.Implements(reflect.TypeFor[fmt.Stringer]()) ||
+		t.Implements(reflect.TypeFor[fmt.Formatter]())
+}
+
 // seen reports whether v, a pointer, a map or a slice, was read before, and records it as read.
 // It reports false for a value of any other kind.
 func (w *jsonWalk) seen(v reflect.Value) bool {
@@ -453,17 +586,17 @@ func (w *jsonWalk) seen(v reflect.Value) bool {
 	return false
 }
 
-// marshals reports whether a [json.Encoder] writes a value of type t by its own MarshalJSON or
-// MarshalText: when t has the method, or when the value is addressable and t's pointer type has
-// it.
+// marshals reports whether a [json.Encoder] writes a value of type t by a method of its own,
+// MarshalJSONTo, MarshalJSON, AppendText or MarshalText: when t has one, or when the value is
+// addressable and t's pointer type has one.
 func marshals(t reflect.Type, addressable bool) bool {
-	jm := reflect.TypeFor[json.Marshaler]()
-	tm := reflect.TypeFor[encoding.TextMarshaler]()
-	if t.Implements(jm) || t.Implements(tm) {
-		return true
-	}
 	p := reflect.PointerTo(t)
-	return addressable && (p.Implements(jm) || p.Implements(tm))
+	return slices.ContainsFunc([]reflect.Type{
+		reflect.TypeFor[jsonv2.MarshalerTo](),
+		reflect.TypeFor[json.Marshaler](),
+		reflect.TypeFor[encoding.TextAppender](),
+		reflect.TypeFor[encoding.TextMarshaler](),
+	}, func(m reflect.Type) bool { return t.Implements(m) || addressable && p.Implements(m) })
 }
 
 // jsonField reports whether a [json.Encoder] reads the struct field f: an exported field, and an

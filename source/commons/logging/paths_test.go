@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,26 @@ type chart struct {
 }
 
 func (c chart) String() string { return "chart of " + c.Name }
+
+// hiddenStruct and hiddenString keep their secret out of their JSON form by MarshalJSON.
+type hiddenStruct struct{ Password string }
+
+func (hiddenStruct) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
+
+type hiddenString string
+
+func (hiddenString) MarshalJSON() ([]byte, error) { return []byte(`""`), nil }
+
+type appended struct{ Password string }
+
+func (appended) AppendText(b []byte) ([]byte, error) { return b, nil }
+
+// vacant reports itself zero whatever it holds.
+type vacant struct{ Password string }
+
+func (vacant) IsZero() bool { return true }
+
+type Account struct{ Password string }
 
 type panickingError struct{}
 
@@ -256,6 +277,101 @@ func TestHandlerAppliesPathRules(t *testing.T) {
 			attrs("v", []byte("Bearer abcdef")),
 			`msg=m v=[REDACTED:name]`,
 			`{"msg":"m","v":"[REDACTED:name]"}`,
+		},
+		{
+			"a field tagged out of JSON beside a Stringer", name,
+			attrs("v", struct {
+				Grade    secret
+				Password string `json:"-"`
+			}{"x", "hunter2"}),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":{"Grade":"x"}}`,
+		},
+		{
+			"an unexported field beside an error", name,
+			attrs("v", struct {
+				Err      error
+				password string
+			}{errors.New("failed"), "hunter2"}),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":{"Err":{}}}`,
+		},
+		{
+			"an unexported field beside a time", name,
+			attrs("v", struct {
+				At       time.Time
+				password string
+			}{time.Unix(0, 0).UTC(), "hunter2"}),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":{"At":"1970-01-01T00:00:00Z"}}`,
+		},
+		{
+			"a struct hiding itself beside a Stringer", name,
+			attrs("v", struct {
+				S secret
+				H hiddenStruct
+			}{"x", hiddenStruct{"hunter2"}}),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":{"S":"x","H":{}}}`,
+		},
+		{
+			"a string hiding itself beside a Stringer", name,
+			attrs("v", struct {
+				S secret
+				H hiddenString
+			}{"x", "hunter2"}),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":{"S":"x","H":""}}`,
+		},
+		{
+			"a value appending its own text beside a Stringer", name,
+			attrs("v", struct {
+				S secret
+				A appended
+			}{"x", appended{"hunter2"}}),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":{"S":"x","A":""}}`,
+		},
+		{
+			"a field dropped as zero beside a Stringer", name,
+			attrs("v", struct {
+				S secret
+				V vacant `json:",omitzero"`
+			}{"x", vacant{"hunter2"}}),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":{"S":"x"}}`,
+		},
+		{
+			"a shadowed embedded field", name,
+			attrs("v", struct {
+				Account
+				S        secret
+				Password string
+			}{Account{"hunter2"}, "x", ""}),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":{"S":"x","Password":""}}`,
+		},
+		{
+			"a URL with a password", name,
+			attrs("v", &url.URL{Scheme: "https", User: url.UserPassword("u", "hunter2"), Host: "h"},
+				"w", []any{url.URL{Scheme: "https", User: url.UserPassword("u", "hunter2"), Host: "h"}}),
+			`msg=m v=[REDACTED] w=[REDACTED]`,
+			`{"msg":"m","v":{"Scheme":"https","Opaque":"","User":{},"Host":"h","Path":"","Fragment":"","RawQuery":"","RawPath":"","RawFragment":"","ForceQuery":false,"OmitHost":false},"w":[{"Scheme":"https","Opaque":"","User":{},"Host":"h","Path":"","Fragment":"","RawQuery":"","RawPath":"","RawFragment":"","ForceQuery":false,"OmitHost":false}]}`,
+		},
+		{
+			"a URL without userinfo keeps its String", name,
+			attrs("v", &url.URL{Scheme: "https", Host: "h"}),
+			`msg=m v=https://h`,
+			`{"msg":"m","v":{"Scheme":"https","Opaque":"","User":null,"Host":"h","Path":"","Fragment":"","RawQuery":"","RawPath":"","RawFragment":"","ForceQuery":false,"OmitHost":false}}`,
+		},
+		{
+			"a struct hiding nothing keeps its form", name,
+			attrs("v", struct {
+				Err error
+				At  time.Time
+			}{errors.New("failed"), time.Unix(0, 0).UTC()}),
+			`msg=m v="{Err:failed At:1970-01-01 00:00:00 +0000 UTC}"`,
+			`{"msg":"m","v":{"Err":{},"At":"1970-01-01T00:00:00Z"}}`,
 		},
 	} {
 		for format, want := range map[Format]string{FormatText: tt.text, FormatJSON: tt.json} {
