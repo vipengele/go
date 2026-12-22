@@ -96,8 +96,6 @@ go.vipengele.org/httpserver v0.3.0 h1:BfwL+/tbzMT2pnZKwZuuX+DMkPlpLORRDL8SYt2cIZ
 go.vipengele.org/httpserver v0.3.0/go.mod h1:aKklI6D9UuR0I/SB1hyFRYsZcXOg1D5fv3X+NahBtr4=
 go.vipengele.org/telemetry/core v0.1.0 h1:8yKI8mkag5b4tPFJI5dv7KHfg4TWisbF+Cu5pVdfWHo=
 go.vipengele.org/telemetry/core v0.1.0/go.mod h1:3ijvfmCNDgwAJJbnmmMrmTAk1x0WWk0wqZsOWZ3RA/E=
-go.vipengele.org/update v0.2.5 h1:HizxrobWThufzYVl6I5Z2YyQMkMG9R+OqvMeldER79k=
-go.vipengele.org/update v0.2.5/go.mod h1:FYwbTdAjmY2rkb8GgoS+ZpI2ByOs5e8cMXXWQOgF5M8=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
