@@ -294,3 +294,19 @@ func TestWriterAppliesPathRulesToRawLines(t *testing.T) {
 		t.Errorf("wrote %q, want %q", got, want)
 	}
 }
+
+// TestUnclaimedScalarAttrBuildsNoDocument pins that judging an attribute no Rule claims costs only
+// the match of its key path. A JSON document built and decoded per attribute costs many times the
+// bound.
+func TestUnclaimedScalarAttrBuildsNoDocument(t *testing.T) {
+	r := newRedactor(pathRule("$*.patient.name", redaction.Marker("name")))
+	path, a := []string{"visit", "patient"}, slog.Int("age", 36)
+	allocs := testing.AllocsPerRun(100, func() {
+		if _, done := r.pathAttr(path, a, FormatJSON); done {
+			t.Fatal("pathAttr claimed an attribute no Rule names")
+		}
+	})
+	if allocs > 10 {
+		t.Errorf("pathAttr allocates %v times for an unclaimed scalar, want at most 10", allocs)
+	}
+}

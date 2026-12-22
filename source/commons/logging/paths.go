@@ -12,8 +12,9 @@ import (
 
 // The path Rules of a redactor read a record as the JSON object [slog.JSONHandler] writes for it: a
 // group is an object under its name, an inline group adds no key, and the message is the member
-// "msg" of the root. Each node is judged by [redaction.Redactor.JSONBytes], alone in the objects its
-// key path names, so a logger and a JSON body are redacted by the same Rules in the same order.
+// "msg" of the root. [redaction.Redactor.PathMarker] judges each node by its key path, and
+// [redaction.Redactor.JSONBytes] rewrites the value of a claimed node, alone in the objects that path
+// names, so a logger and a JSON body are redacted by the same Rules in the same order.
 
 // within returns the key path of the member name of the node at path. An empty name, that of an
 // inline group, adds no key.
@@ -53,11 +54,7 @@ func (r *redactor) at(path []string, raw string) (string, error) {
 // claimed returns the marker of the Rule, by name or by path, that claims the node at path or one
 // above it, and reports whether one does. A node that cannot be judged is claimed.
 func (r *redactor) claimed(path []string) (string, bool) {
-	out, err := r.at(path, "null")
-	if err != nil {
-		return untagged, true
-	}
-	return jsonString(out)
+	return r.PathMarker(path)
 }
 
 // jsonString returns the string the JSON value raw is, and reports whether it is one.

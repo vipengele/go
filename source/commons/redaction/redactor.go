@@ -1882,15 +1882,41 @@ func (r *Redactor) name(s string) string {
 }
 
 // HasRules reports whether r holds any key, prefix or value pattern. A Redactor with no rule
-// returns every text as it is. A path Rule is not counted: only [Redactor.JSONBytes] and
-// [Redactor.Value] read it, so a Redactor of path Rules alone reports false while those two
-// still redact.
+// returns every text as it is. A path Rule is not counted: only [Redactor.JSONBytes],
+// [Redactor.Value] and [Redactor.PathMarker] read it, so a Redactor of path Rules alone reports
+// false while those still redact.
 func (r *Redactor) HasRules() bool { return r.rules }
 
 // HasPathRules reports whether r holds any path Rule. A path Rule names a node by its key path, so a
-// caller holding structured data applies it through [Redactor.JSONBytes] or [Redactor.Value], as
-// [Redactor.Text] and [Redactor.JSON] do not read it.
+// caller holding structured data applies it through [Redactor.JSONBytes], [Redactor.Value] or
+// [Redactor.PathMarker], as [Redactor.Text] and [Redactor.JSON] do not read it.
 func (r *Redactor) HasPathRules() bool { return len(r.paths) > 0 }
+
+// PathMarker returns the marker of the Rule, by name or by path, that claims the node at path, the
+// object keys from the root of a JSON document, or one above it, and reports whether one does, as
+// [Redactor.JSONBytes] claims it. It reads no value and builds no document. An invalid UTF-8 byte in
+// a key reads as U+FFFD, as [encoding/json] writes it. A path nested past the depth JSONBytes reads
+// cannot be judged, so it is claimed, with the marker "[REDACTED]".
+func (r *Redactor) PathMarker(path []string) (string, bool) {
+	if len(path) > maxJSONDepth {
+		return redacted, true
+	}
+	sets := newPathSets(r.paths)
+	if st, ok := r.claim(&sets, false, "", ""); ok {
+		return st.marker(), true
+	}
+	for _, key := range path {
+		if !utf8.ValidString(key) {
+			key = string([]rune(key))
+		}
+		name := r.Name(key)
+		sets.push(key, name)
+		if st, ok := r.claim(&sets, true, key, name); ok {
+			return st.marker(), true
+		}
+	}
+	return "", false
+}
 
 // HasValueRules reports whether r holds any value pattern.
 func (r *Redactor) HasValueRules() bool { return len(r.values) > 0 }
