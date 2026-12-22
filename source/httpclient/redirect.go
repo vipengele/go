@@ -54,10 +54,10 @@ const defaultMaxRedirects = 10
 // redirect is addressed, and its jar cookies chosen, by its URL.
 //
 // A followed redirect to another authority loses the Authorization, Proxy-Authorization,
-// Www-Authenticate, Proxy-Authenticate, Cookie, Cookie2 and Referer headers, under any spelling
-// of their names. Another port on the same hostname, a subdomain, another scheme and an upgrade
-// from http://example.com to https://example.com are each another authority; only the same scheme
-// and hostname on the same effective port, with the same HTTP authority, keeps those headers, and
+// Www-Authenticate, Proxy-Authenticate, Cookie, Cookie2, Referer and X-Amz-Security-Token headers,
+// under any spelling of their names. Another port on the same hostname, a subdomain, another scheme
+// and an upgrade from http://example.com to https://example.com are each another authority; only
+// the same scheme and hostname on the same effective port, with the same HTTP authority, keeps those headers, and
 // only then is a body replayed without AllowOtherHosts. This applies
 // whether or not AllowOtherHosts is set. Every other header, a custom API-key header included, is
 // forwarded on every followed redirect. Cookies an *http.Client's Jar adds follow their own scope.
@@ -95,9 +95,9 @@ type RedirectPolicy struct {
 	// AllowOtherHosts lets a redirect reach a host other than that of the original request, and
 	// lets a redirect replay the request body to another authority. Such a redirect is to another
 	// authority, so it loses the Authorization, Proxy-Authorization, Www-Authenticate,
-	// Proxy-Authenticate, Cookie, Cookie2 and Referer headers; every other header the request
-	// carries, and the body it replays, is forwarded to the other authority. A redirect that
-	// replays a body declared with trailers is refused even so.
+	// Proxy-Authenticate, Cookie, Cookie2, Referer and X-Amz-Security-Token headers; every other
+	// header the request carries, and the body it replays, is forwarded to the other authority. A
+	// redirect that replays a body declared with trailers is refused even so.
 	AllowOtherHosts bool
 
 	// AllowInsecureDowngrade lets a redirect take an https hop to a URL that is not https,
@@ -228,7 +228,7 @@ func declaresTrailers(original *http.Request) bool {
 func credentialHeaders() []string {
 	return []string{
 		"Authorization", "Proxy-Authorization", "Www-Authenticate", "Proxy-Authenticate",
-		"Cookie", "Cookie2", "Referer",
+		"Cookie", "Cookie2", "Referer", "X-Amz-Security-Token",
 	}
 }
 

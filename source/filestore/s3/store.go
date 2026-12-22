@@ -60,6 +60,11 @@ var _ filestore.Store = (*Store)(nil)
 // signed anew; the Store retries nothing itself. A client with a base URL reaches only that URL's
 // scheme and authority, so it serves a Store whose requests go there.
 //
+// Temporary credentials put their session token in X-Amz-Security-Token on every request. An
+// httpclient.RedirectPolicy, which httpclient's default Engine applies, drops it from a redirect to
+// another authority. A client over a caller's own *http.Client needs that client's CheckRedirect
+// set to a RedirectPolicy's CheckRedirect method: net/http alone forwards the token to another host.
+//
 // It fails when cfg is invalid, when the credentials are missing, and when a Filter of client at
 // httpclient.OrderAttempt does not share its order.
 func New(client *httpclient.Client, cfg Config, opts ...Option) (*Store, error) {
