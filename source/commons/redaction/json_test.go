@@ -205,7 +205,8 @@ type spellingCase struct {
 
 // spellingCases are the documents whose Rules name a redacted key as written, as redacted or both: a
 // Rule claiming a node by its keys as redacted wins over one that needs a key as written, whatever
-// their order, and Rules claiming by the same spelling keep theirs.
+// their order, with its marker when it is the later of the two, and Rules claiming by the same
+// spelling keep theirs.
 func spellingCases() map[string]spellingCase {
 	const emitted = "ghp_[REDACTED]"
 	red := func(rules ...Rule) Redaction {
@@ -282,6 +283,53 @@ func spellingCases() map[string]spellingCase {
 			red:  red(path("$.ghp_abc", "path"), name("ghp_abc", "name")),
 			in:   `{"ghp_abc":"v"}`,
 			want: `{"ghp_[REDACTED]":"[REDACTED:path]"}`,
+		},
+		"a path as written before a partial one as redacted": {
+			red:  red(path("$.ghp_abc", "written"), NewRule(Path("$['ghp_[REDACTED]']"), Partial("redacted"))),
+			in:   `{"ghp_abc":["ABCDEFGHIJ",1234567890,true,null,{"a":1},["KLMNOPQRST"]]}`,
+			want: `{"ghp_[REDACTED]":["[REDACTED:redacted]","[REDACTED:redacted]","[REDACTED:redacted]","[REDACTED:redacted]","[REDACTED:redacted]",["[REDACTED:redacted]"]]}`,
+		},
+		"a masking path as written before a partial one as redacted": {
+			red:  red(NewRule(Path("$.ghp_abc"), Mask("written")), NewRule(Path("$['ghp_[REDACTED]']"), Partial("redacted"))),
+			in:   `{"ghp_abc":"ABCDEFGHIJ"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:redacted]"}`,
+		},
+		"a path as written before a partial name of a key below": {
+			red:  red(path("$.ghp_abc.token", "secret"), NewRule(Name("token"), Partial("display"))),
+			in:   `{"ghp_abc":{"token":"ABCDEFGHIJ"},"token":"ABCDEFGHIJ"}`,
+			want: `{"ghp_[REDACTED]":{"token":"[REDACTED:display]"},"token":"AB*******J"}`,
+		},
+		"a name as written before a masking path as redacted": {
+			red:  red(name("ghp_abc", "written"), NewRule(Path("$['ghp_[REDACTED]']"), Mask("redacted"))),
+			in:   `{"ghp_abc":"ABCDEFGHIJ"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:redacted]"}`,
+		},
+		"a partial path as redacted before one as written": {
+			red:  red(NewRule(Path("$['ghp_[REDACTED]']"), Partial("redacted")), path("$.ghp_abc", "written")),
+			in:   `{"ghp_abc":"ABCDEFGHIJ"}`,
+			want: `{"ghp_[REDACTED]":"AB*******J"}`,
+		},
+		"a partial name as redacted before a name and a path as written": {
+			red:  red(NewRule(Name(emitted), Partial("redacted")), name("ghp_abc", "name"), path("$.ghp_abc", "path")),
+			in:   `{"ghp_abc":"ABCDEFGHIJ"}`,
+			want: `{"ghp_[REDACTED]":"AB*******J"}`,
+		},
+		"a partial name as redacted alone": {
+			red:  red(NewRule(Name(emitted), Partial("redacted"))),
+			in:   `{"ghp_abc":"ABCDEFGHIJ"}`,
+			want: `{"ghp_[REDACTED]":"AB*******J"}`,
+		},
+		"a partial path as written keeping text a pattern finds only as JSON writes it": {
+			red: red(NewRule(Path("$.ghp_xyz"), Partial("p"))).
+				Pattern("abc", regexp.MustCompile(`\Babc`), nil),
+			in:   `{"ghp_xyz":"A\nabc` + strings.Repeat("x", 29) + `"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:p]"}`,
+		},
+		"a partial path as written keeping a line break no pattern finds": {
+			red: red(NewRule(Path("$.ghp_xyz"), Partial("p"))).
+				Pattern("abc", regexp.MustCompile(`\Babc`), nil),
+			in:   `{"ghp_xyz":"A\nxyz` + strings.Repeat("x", 29) + `"}`,
+			want: `{"ghp_[REDACTED]":"A\nxyz` + strings.Repeat("*", 24) + `xxxxx"}`,
 		},
 	}
 }

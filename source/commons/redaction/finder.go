@@ -51,8 +51,9 @@ type Finder struct {
 //   - $ is the root, and every expression starts with it; $ alone names the root.
 //   - .name is the key name, matched exactly and in letter case, against the key as the Redactor
 //     redacts it or as written. A Rule that claims a node by its keys as redacted wins over one that
-//     needs a key as written, whatever their order. A name runs to the next "." or "[" and holds none
-//     of *, $, ], ' or ".
+//     needs a key as written, whatever their order; when it comes after that Rule and its Strategy
+//     is [Mask] or [Partial], it writes its marker. A name runs to the next "." or "[" and holds
+//     none of *, $, ], ' or ".
 //   - ['name'] is the key name written in brackets, for a name holding a dot or a reserved
 //     character: $['a.b'] is the single key "a.b". Inside the quotes, \' is a quote and \\ a
 //     backslash.

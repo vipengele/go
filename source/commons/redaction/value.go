@@ -110,7 +110,7 @@ func (w *valueWalker) unclaimed(v any) (any, error) {
 func (w *valueWalker) element(e any) (any, error) { return w.value(false, "", "", e) }
 
 // claimed returns what st puts in place of v, a node a Rule claims, as [jsonRewriter.claimed] does:
-// each element of a slice claimed in turn, a string or number rewritten by [Redactor.keyText], and
+// each element of a slice claimed in turn, a string or number rewritten by [Redactor.claimedText], and
 // the marker of st in place of a map, a bool or nil.
 func (w *valueWalker) claimed(st Strategy, v any) (any, error) {
 	switch v := v.(type) {
@@ -144,7 +144,7 @@ func (w *valueWalker) claimed(st Strategy, v any) (any, error) {
 
 // claimedText returns text, a claimed string or the text of a claimed number, rewritten by st.
 func (w *valueWalker) claimedText(st Strategy, text string) string {
-	out := w.r.keyText(st, text)
+	out := w.r.claimedText(st, text)
 	if out != text {
 		w.redacted = true
 	}

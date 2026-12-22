@@ -30,18 +30,22 @@ type pathRule struct {
 //
 // A node is claimed by the first Rule, in the order of the Redaction, that names its key, matched
 // normalised, or whose [Path] matches its key path; every occurrence of a duplicated key is claimed.
-// A claimed string, number, boolean or null takes the Rule's Strategy as [Redactor.KeyJSON] writes
-// it, a claimed object the Strategy's marker as a JSON string, and a claimed array has each element
-// claimed so, at any depth of nested arrays. In what no Rule claims, every string value is redacted
-// by the prefix, pattern and "Name:" text Rules as [Redactor.JSON] redacts it, a number by the
-// prefix and pattern Rules, and every key as [Redactor.Name] redacts it. A pattern Rule reads a number
-// whole, outside a string; a number a prefix Rule matches takes that Rule's marker whole, as a JSON
+// A claimed string or number takes the Rule's Strategy, written as a JSON string, or the Strategy's
+// marker when a prefix, pattern or "Name:" text Rule finds something in its text, in the text a mask
+// or partial Strategy makes of it, or in that text as JSON writes it, with its escapes. A claimed
+// object, boolean or null takes the Strategy's marker as a JSON string, and a claimed array has each
+// element claimed so, at any depth of nested arrays. In what no Rule claims, every string value is
+// redacted by the prefix, pattern and "Name:" text Rules as [Redactor.JSON] redacts it, a number by
+// the prefix and pattern Rules, and every key as [Redactor.Name] redacts it. A pattern Rule reads a
+// number whole, outside a string; a number a prefix Rule matches takes that Rule's marker whole, as a JSON
 // string, under every Strategy. A string holding a token after a prefix that JSON writes with an
 // escape, such as one with a tab or a quote, takes the marker of the prefix's Rule whole.
 //
 // Where a key of the key path is itself redacted, the first Rule, by name or by path, that claims the
 // node by the keys as redacted wins, and only when none does, the first that claims it by a key as
-// written. The output holds the keys as redacted, so it is claimed by the same Rule or by none.
+// written. The output holds the keys as redacted, so it is claimed by the same Rule or by none. A
+// mask or partial Strategy that wins so writes its marker when a Rule before its own claims the node
+// by a key as written, as the text it keeps is text the earlier Rule covers.
 //
 // A string value that holds JSON text is redacted as text and is not walked as a document: a key
 // named inside it is not found as a key.
@@ -184,7 +188,8 @@ func (w *jsonRewriter) value(keyed bool, key, name string) error {
 
 // claimed reads the next value, which a Rule claims, and rewrites it by st: each element of an array
 // claimed in turn, with the bytes between the elements as they are, an object replaced whole by the
-// marker of st, and any other value as [Redactor.keyJSON] writes it.
+// marker of st, a string or number by what [Redactor.claimedText] makes of it, and a boolean or null
+// by the marker of st, each as a JSON string.
 func (w *jsonRewriter) claimed(st Strategy) error {
 	prev := w.dec.InputOffset()
 	tok, err := w.dec.Token()
@@ -212,7 +217,14 @@ func (w *jsonRewriter) claimed(st Strategy) error {
 		w.replace(start, w.dec.InputOffset(), []byte(quoteJSON(st.marker())))
 		return nil
 	}
-	w.replace(start, end, []byte(w.r.keyJSON(st, string(w.src[start:end]))))
+	repl := st.marker()
+	switch t := tok.(type) {
+	case string:
+		repl = w.r.claimedText(st, t)
+	case json.Number:
+		repl = w.r.claimedText(st, t.String())
+	}
+	w.replace(start, end, []byte(quoteJSON(repl)))
 	return nil
 }
 
@@ -270,19 +282,43 @@ func (w *jsonRewriter) object() error {
 // the value of the key written as key and emitted as name, and reports whether one does. The first
 // Rule that claims the node by its key path as emitted wins, and only when none does, the first that
 // claims it by a key as written: the output holds only the emitted keys, so reading it again finds the
-// same Rule, or none.
+// same Rule, or none. When a Rule before the winner claims the node by a key as written, the winner
+// writes its marker whatever its Strategy: a mask or partial Strategy would keep text the earlier Rule
+// covers, and the winner's own marker, not the earlier Rule's, is what it leaves as it is when it
+// claims the output.
 func (r *Redactor) claim(paths *pathSets, keyed bool, key, name string) (Strategy, bool) {
+	st, at, ok := r.firstClaim(paths.emittedNode(), keyed, name)
 	// With no redacted key on the key path, both spellings are the same.
-	if st, ok := r.firstClaim(paths.emittedNode(), keyed, name); ok || paths.split == 0 {
+	if paths.split == 0 {
 		return st, ok
 	}
-	return r.firstClaim(paths.node(), keyed, key)
+	written, writtenAt, found := r.firstClaim(paths.node(), keyed, key)
+	switch {
+	case !ok:
+		return written, found
+	case found && writtenAt < at:
+		return Strategy{kind: strategyMarker, tag: st.tag}, true
+	}
+	return st, true
 }
 
-// firstClaim returns the Strategy of the first Rule that is a name Rule naming key, when keyed is set,
-// or a path Rule whose set in sets, the sets of one node, is at the end of its path, and reports
-// whether there is one.
-func (r *Redactor) firstClaim(sets []bool, keyed bool, key string) (Strategy, bool) {
+// claimedText returns text, a string or the text of a number a Rule claims, rewritten by st as
+// [Redactor.keyText] rewrites it, or the marker of st when the result, read as an unclaimed string of
+// a JSON document, is redacted again. A Rule may name the value only by a key as written, which the
+// output does not hold, and quoting can show a content Rule a match the text does not: the n of a line
+// break written \n is a word character, so \B holds after it.
+func (r *Redactor) claimedText(st Strategy, text string) string {
+	out := r.keyText(st, text)
+	if st.rewritesText() && r.stringJSON(out) != quoteJSON(out) {
+		return st.marker()
+	}
+	return out
+}
+
+// firstClaim returns the Strategy, and the index in the Redaction, of the first Rule that is a name
+// Rule naming key, when keyed is set, or a path Rule whose set in sets, the sets of one node, is at
+// the end of its path, and reports whether there is one.
+func (r *Redactor) firstClaim(sets []bool, keyed bool, key string) (Strategy, int, bool) {
 	at, named := 0, false
 	if keyed {
 		at, named = r.keyRule[normaliseKey(key)]
@@ -293,12 +329,12 @@ func (r *Redactor) firstClaim(sets []bool, keyed bool, key string) (Strategy, bo
 		}
 		end := len(p.path)
 		if sets[end] {
-			return p.strategy, true
+			return p.strategy, p.at, true
 		}
 		sets = sets[end+1:]
 	}
 	if named {
-		return r.keys[normaliseKey(key)], true
+		return r.keys[normaliseKey(key)], at, true
 	}
-	return Strategy{}, false
+	return Strategy{}, 0, false
 }
