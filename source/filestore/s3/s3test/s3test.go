@@ -10,7 +10,8 @@
 package s3test
 
 import (
-	"crypto/md5" // #nosec G501 -- an ETag is the MD5 of the content, as S3 computes it
+	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
@@ -224,10 +225,10 @@ func (s *Server) target(r *http.Request) (bucket, key string) {
 
 // newObject returns an object holding a copy of content.
 func (s *Server) newObject(content []byte) object {
-	sum := md5.Sum(content) // #nosec G401 -- an ETag, not a security property
+	sum := sha256.Sum256(content)
 	return object{
 		content:  slices.Clone(content),
-		etag:     `"` + hex.EncodeToString(sum[:]) + `"`,
+		etag:     `"` + hex.EncodeToString(sum[:16]) + `"`,
 		modified: s.clock.Now().UTC(),
 	}
 }
@@ -248,7 +249,7 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, key string, objects
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(len(o.content)))
 	w.Header().Set("Last-Modified", o.modified.Format(http.TimeFormat))
-	_, _ = w.Write(o.content)
+	_, _ = io.Copy(w, bytes.NewReader(o.content))
 }
 
 type listResult struct {
@@ -367,9 +368,11 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func writeXML(w http.ResponseWriter, status int, v any) {
+	body := bytes.NewBufferString(xml.Header)
+	// Every v is a struct of this package that encodes.
+	_ = xml.NewEncoder(body).Encode(v)
 	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(status)
 	// A failed write means the client has gone, which its own side of the test reports.
-	_, _ = io.WriteString(w, xml.Header)
-	_ = xml.NewEncoder(w).Encode(v)
+	_, _ = io.Copy(w, body)
 }

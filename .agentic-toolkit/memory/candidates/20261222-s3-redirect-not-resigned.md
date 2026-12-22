@@ -5,5 +5,9 @@ saw:
 ---
 
 `source/filestore/s3/store.go` (`signingFilter`) signs at `httpclient.OrderAttempt`, above the
-redirect handling of `net/http`. A followed redirect carries the signature of the first URL, so a
-307 to another path, such as a wrong-region answer, ends in `SignatureDoesNotMatch`.
+redirect handling of `net/http`, so a followed redirect is not signed again. Only a redirect that
+keeps the same authority and changes the path carries the first URL's signature and ends in
+`SignatureDoesNotMatch`. A redirect to another host, such as a wrong-region answer naming another
+endpoint, is refused with `*httpclient.RedirectHostError` under the default `RedirectPolicy`, or
+arrives without `Authorization` under `AllowOtherHosts`. Another port or scheme on the same host is
+another authority too, so the followed redirect arrives without `Authorization`.

@@ -287,6 +287,9 @@ func TestSessionTokenIsDroppedOnARedirectToAnotherAuthority(t *testing.T) {
 		if got := header.Get("X-Amz-Security-Token"); got != "" {
 			t.Errorf("X-Amz-Security-Token to another authority = %q, want none", got)
 		}
+		if got := header.Get("Authorization"); got != "" {
+			t.Errorf("Authorization to another authority = %q, want none", got)
+		}
 	default:
 		t.Fatal("the redirect was not followed")
 	}
