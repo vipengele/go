@@ -176,7 +176,8 @@ func TestJSONBytesRefusesInvalidJSON(t *testing.T) {
 }
 
 // TestJSONBytesBoundsNesting pins that nesting past maxJSONDepth is refused with ErrCannotRedact and
-// no content instead of exhausting the stack, and that nesting just under it is still redacted.
+// no content instead of exhausting the stack, inside a claimed value as outside one, and that nesting
+// just under it is still redacted.
 func TestJSONBytesBoundsNesting(t *testing.T) {
 	r := New(NewRedaction().Keys("password"))
 	arrays := func(n int, inner string) string {
@@ -191,6 +192,10 @@ func TestJSONBytesBoundsNesting(t *testing.T) {
 		strings.Repeat(`{"a":`, maxJSONDepth+1),
 		objects(maxJSONDepth+1, "1"),
 		strings.Repeat("[", 5_000_000),
+		`{"password":` + arrays(maxJSONDepth, "1") + `}`,
+		objects(maxJSONDepth-1, `{"password":[1]}`),
+		`{"password":` + objects(maxJSONDepth, "1") + `}`,
+		`{"password":{"a":` + arrays(maxJSONDepth-1, "1") + `}}`,
 	} {
 		out, redacted, err := r.JSONBytes([]byte(in))
 		if !errors.Is(err, ErrCannotRedact) || out != nil || redacted {
@@ -208,6 +213,43 @@ func TestJSONBytesBoundsNesting(t *testing.T) {
 		if strings.Contains(string(out), `"x"`) {
 			t.Errorf("%s: password left in the output", name)
 		}
+	}
+	for name, tt := range map[string]struct{ in, want string }{
+		"claimed array": {
+			in:   `{"password":` + arrays(maxJSONDepth-1, `"x"`) + `}`,
+			want: `{"password":` + arrays(maxJSONDepth-1, `"[REDACTED]"`) + `}`,
+		},
+		"claimed object": {
+			in:   `{"password":` + objects(maxJSONDepth-1, `"x"`) + `,"b":1}`,
+			want: `{"password":"[REDACTED]","b":1}`,
+		},
+		// Each claimed value gives its levels back, so siblings do not add up to the limit.
+		"claimed siblings": {
+			in:   `[` + strings.Repeat(`{"password":[[1],{"a":[2]}]},`, maxJSONDepth) + `0]`,
+			want: `[` + strings.Repeat(`{"password":[["[REDACTED]"],"[REDACTED]"]},`, maxJSONDepth) + `0]`,
+		},
+	} {
+		out, redacted, err := r.JSONBytes([]byte(tt.in))
+		if err != nil || string(out) != tt.want || !redacted {
+			t.Errorf("%s: JSONBytes(%d bytes) = %d bytes, %v, %v, want %d bytes, true, nil", name, len(tt.in), len(out), redacted, err, len(tt.want))
+		}
+	}
+}
+
+// TestJSONBytesRedactsDeepClaimedArray pins that a long string deep inside a claimed array is
+// rewritten by the Rule's Strategy, with the brackets and white space around it as they are.
+func TestJSONBytesRedactsDeepClaimedArray(t *testing.T) {
+	const depth, runes = 9000, 100_000
+	r := New(NewRedaction().Add(NewRule(Path("$.tags"), Mask("tag"))))
+	doc := func(s string) string {
+		return `{"tags": ` + strings.Repeat("[ ", depth) + `"` + s + `"` + strings.Repeat(" ]", depth) + `}`
+	}
+	out, redacted, err := r.JSONBytes([]byte(doc(strings.Repeat("a", runes))))
+	if err != nil || !redacted {
+		t.Fatalf("JSONBytes = %v, %v, want true, nil", redacted, err)
+	}
+	if want := doc(strings.Repeat("*", runes)); string(out) != want {
+		t.Errorf("JSONBytes = %d bytes, want the string masked in %d bytes", len(out), len(want))
 	}
 }
 

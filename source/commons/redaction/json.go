@@ -8,9 +8,11 @@ import (
 	"io"
 )
 
-// maxJSONDepth is the deepest nesting of arrays and objects JSONBytes reads, the limit
-// [encoding/json] applies to its own scanner. The token reader has none and the rewriter recurses
-// once per level, so without it a body of opening brackets exhausts the stack, which is fatal.
+// maxJSONDepth is the deepest nesting of arrays and objects JSONBytes reads, claimed or not, the
+// limit [encoding/json] applies when it decodes a whole value. Its token reader applies one only in
+// a build where the package is backed by encoding/json/v2, and the rewriter recurses once per level,
+// so the rewriter bounds itself in every build: a body of opening brackets that exhausts the stack
+// is fatal.
 const maxJSONDepth = 10000
 
 // pathRule is a path Rule as a [Redactor] applies it to JSON: at is the Rule's index in the
@@ -123,13 +125,7 @@ func (w *jsonRewriter) start(prev int64) int64 {
 // rewriting it whole when a Rule claims it and walking into it otherwise.
 func (w *jsonRewriter) value(keyed bool, key string) error {
 	if st, ok := w.r.claim(w.keys, keyed, key); ok {
-		var raw json.RawMessage
-		if err := w.dec.Decode(&raw); err != nil {
-			return err
-		}
-		end := w.dec.InputOffset()
-		w.replace(end-int64(len(raw)), end, w.r.claimedJSON(st, raw))
-		return nil
+		return w.claimed(st)
 	}
 	prev := w.dec.InputOffset()
 	tok, err := w.dec.Token()
@@ -176,6 +172,64 @@ func (w *jsonRewriter) value(keyed bool, key string) error {
 		return fmt.Errorf("%w: a redacted value at byte %d is not JSON", ErrCannotRedact, start)
 	}
 	w.replace(start, end, []byte(out))
+	return nil
+}
+
+// claimed reads the next value, which a Rule claims, and rewrites it by st: each element of an array
+// claimed in turn, with the bytes between the elements as they are, an object replaced whole by the
+// marker of st, and any other value as [Redactor.keyJSON] writes it.
+func (w *jsonRewriter) claimed(st Strategy) error {
+	prev := w.dec.InputOffset()
+	tok, err := w.dec.Token()
+	if err != nil {
+		return err
+	}
+	start, end := w.start(prev), w.dec.InputOffset()
+	switch tok {
+	case json.Delim('['):
+		if err := w.enter(); err != nil {
+			return err
+		}
+		defer func() { w.depth-- }()
+		for w.dec.More() {
+			if err := w.claimed(st); err != nil {
+				return err
+			}
+		}
+		_, err := w.dec.Token()
+		return err
+	case json.Delim('{'):
+		if err := w.skipObject(); err != nil {
+			return err
+		}
+		w.replace(start, w.dec.InputOffset(), []byte(quoteJSON(st.marker())))
+		return nil
+	}
+	w.replace(start, end, []byte(w.r.keyJSON(st, string(w.src[start:end]))))
+	return nil
+}
+
+// skipObject reads the rest of an object whose "{" has been read, up to and including its closing
+// "}", and discards it.
+func (w *jsonRewriter) skipObject() error {
+	outer := w.depth
+	if err := w.enter(); err != nil {
+		return err
+	}
+	for w.depth > outer {
+		tok, err := w.dec.Token()
+		if err != nil {
+			return err
+		}
+		switch tok {
+		case json.Delim('{'), json.Delim('['):
+			if err := w.enter(); err != nil {
+				return err
+			}
+		case json.Delim('}'), json.Delim(']'):
+			w.depth--
+		}
+	}
 	return nil
 }
 
