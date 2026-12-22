@@ -4,5 +4,6 @@ saw:
   - source/commons/redaction/writer_test.go
 ---
 
-The suite in `source/commons/redaction` (its tests include `writer_test.go`) took 645s to 720s with
-`-race` on a macOS machine, on the base branch as well as on a branch with more tests.
+On a macOS developer machine, `go test -race ./redaction` run from `source/commons` takes about 11 to
+12 minutes (645s to 720s measured), over go test's default 10 minute timeout. Pass `-timeout 20m`.
+The suite includes `writer_test.go`.
