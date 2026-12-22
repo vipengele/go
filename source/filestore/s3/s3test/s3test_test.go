@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,14 +78,23 @@ func do(t *testing.T, client *http.Client, s *s3test.Server, r request) response
 	return response{status: res.StatusCode, header: res.Header, body: body}
 }
 
+// wantError checks that res is an error document and nothing else: a handler that goes on after a
+// refusal appends its own answer to it.
 func wantError(t *testing.T, res response, status int, code string) {
 	t.Helper()
 	var e struct {
 		XMLName xml.Name `xml:"Error"`
 		Code    string
 	}
-	if err := xml.Unmarshal(res.body, &e); err != nil {
+	document := xml.NewDecoder(bytes.NewReader(res.body))
+	if err := document.Decode(&e); err != nil {
 		t.Fatalf("status %d, body %q: %v", res.status, res.body, err)
+	}
+	if _, err := document.Token(); !errors.Is(err, io.EOF) {
+		t.Fatalf("body %q goes on after the error", res.body)
+	}
+	if got := res.header.Get("Content-Type"); got != "application/xml" {
+		t.Fatalf("Content-Type = %q, want application/xml", got)
 	}
 	if res.status != status || e.Code != code {
 		t.Fatalf("got %d %s, want %d %s", res.status, e.Code, status, code)
@@ -95,13 +106,17 @@ func TestObjects(t *testing.T) {
 	const key = "a b//./../é+&"
 	path := "/" + s3test.Bucket + "/" + key
 
-	if res := do(t, nil, s, request{method: http.MethodPut, path: path, body: []byte("one")}); res.status != http.StatusOK {
-		t.Fatalf("put: %d %s", res.status, res.body)
+	put := do(t, nil, s, request{method: http.MethodPut, path: path, body: []byte("one")})
+	if put.status != http.StatusOK {
+		t.Fatalf("put: %d %s", put.status, put.body)
 	}
 	got := do(t, nil, s, request{method: http.MethodGet, path: path})
 	etag := got.header.Get("ETag")
 	if got.status != http.StatusOK || string(got.body) != "one" || etag == "" {
 		t.Fatalf("get: %d %q etag %q", got.status, got.body, etag)
+	}
+	if put.header.Get("ETag") != etag {
+		t.Fatalf("put: etag %q, want %q", put.header.Get("ETag"), etag)
 	}
 	conditional := request{method: http.MethodGet, path: path, header: http.Header{"If-None-Match": {etag}}}
 	if res := do(t, nil, s, conditional); res.status != http.StatusNotModified {
@@ -118,6 +133,55 @@ func TestObjects(t *testing.T) {
 	s.Put("k", nil)
 	s.Delete("k")
 	wantError(t, do(t, nil, s, request{method: http.MethodGet, path: "/" + s3test.Bucket + "/k"}), http.StatusNotFound, "NoSuchKey")
+}
+
+func TestGetHeaders(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	s := s3test.Start(t, s3test.WithClock(clocktest.New(now)))
+	// Left to itself, net/http takes text for text/plain and sends a long body without its length.
+	s.Put("k", bytes.Repeat([]byte("a"), 64<<10))
+
+	res := do(t, nil, s, request{method: http.MethodGet, path: "/" + s3test.Bucket + "/k", at: now})
+	for name, want := range map[string]string{
+		"Content-Type":   "application/octet-stream",
+		"Content-Length": "65536",
+		"Last-Modified":  "Fri, 02 Jan 2026 03:04:05 GMT",
+	} {
+		if got := res.header.Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// recordingTB records what Start asks of the test it runs for.
+type recordingTB struct {
+	testing.TB
+	helper   bool
+	cleanups []func()
+}
+
+func (r *recordingTB) Helper() { r.helper = true }
+
+func (r *recordingTB) Cleanup(f func()) { r.cleanups = append(r.cleanups, f) }
+
+func TestStartRunsUntilTheCleanup(t *testing.T) {
+	tb := &recordingTB{TB: t}
+	s := s3test.Start(tb)
+	if !tb.helper {
+		t.Error("Start is not marked as a test helper")
+	}
+	if res := do(t, nil, s, request{method: http.MethodGet, path: "/" + s3test.Bucket + "/k"}); res.status != http.StatusNotFound {
+		t.Errorf("before the cleanup: status %d, want 404", res.status)
+	}
+
+	for _, cleanup := range tb.cleanups {
+		cleanup()
+	}
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", strings.TrimPrefix(s.URL(), "http://"))
+	if err == nil {
+		_ = conn.Close()
+		t.Error("the server still listens after the cleanup")
+	}
 }
 
 func TestBuckets(t *testing.T) {
@@ -198,6 +262,12 @@ func TestListPages(t *testing.T) {
 	if l := list(t, s, url.Values{"max-keys": {"0"}}); len(l.Contents) != 0 || l.IsTruncated {
 		t.Fatalf("max-keys=0: %+v", l)
 	}
+	// A page that holds the last of the names is not truncated, even when it is full.
+	s.Put("full/a", nil)
+	s.Put("full/b", nil)
+	if l := list(t, s, url.Values{"prefix": {"full/"}}); len(l.Contents) != 2 || l.IsTruncated || l.NextContinuationToken != "" {
+		t.Fatalf("a full last page: %+v", l)
+	}
 	encoded := list(t, s, url.Values{"prefix": {"p/c"}, "encoding-type": {"url"}})
 	if len(encoded.Contents) != 1 || encoded.Contents[0].Key != "p/c+d" {
 		t.Fatalf("encoding-type=url: %+v", encoded)
@@ -230,6 +300,13 @@ func TestAuthorisation(t *testing.T) {
 	valid := request{method: http.MethodGet, path: "/" + s3test.Bucket + "/k", token: "token", at: now}
 	if res := do(t, nil, s, valid); res.status != http.StatusOK {
 		t.Fatalf("valid: %d %s", res.status, res.body)
+	}
+	for _, skew := range []time.Duration{-15 * time.Minute, 15 * time.Minute} {
+		r := valid
+		r.at = now.Add(skew)
+		if res := do(t, nil, s, r); res.status != http.StatusOK {
+			t.Errorf("signed %v from the server's clock: %d %s", skew, res.status, res.body)
+		}
 	}
 
 	for name, c := range map[string]struct {

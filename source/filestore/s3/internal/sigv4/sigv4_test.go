@@ -302,6 +302,24 @@ func TestCanonicalQuery(t *testing.T) {
 	}
 }
 
+func TestCanonicalQueryOfAMalformedQueryIsEmpty(t *testing.T) {
+	if got, err := canonicalQuery("a=1&b=%zz"); err == nil || got != "" {
+		t.Errorf("canonicalQuery = %q, %v, want an error and no query", got, err)
+	}
+}
+
+// net/http sends no line for a header without values, so listing one as signed names a header the
+// server does not receive.
+func TestSignLeavesOutAHeaderWithoutValues(t *testing.T) {
+	req := newRequest(t, http.MethodGet, "https://s3.example.com/bucket/key", "")
+	req.Header["Content-Type"] = nil
+	mustSign(t, req, documented(), EmptyPayloadHash)
+
+	if got := req.Header.Get("Authorization"); !strings.Contains(got, "SignedHeaders=host;x-amz-content-sha256;x-amz-date,") {
+		t.Errorf("Authorization = %s", got)
+	}
+}
+
 func TestCanonicalValue(t *testing.T) {
 	if got := canonicalValue(" \ta   b  c d "); got != "a b c d" {
 		t.Errorf("canonicalValue = %q", got)

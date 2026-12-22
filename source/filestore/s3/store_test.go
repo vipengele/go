@@ -374,6 +374,47 @@ func TestRetriedRequestIsSignedAgain(t *testing.T) {
 	}
 }
 
+// A Filter of the client, such as a retry policy of the caller's own, reads the attribute to decide
+// whether a request may be sent again.
+func TestRequestsAreMarkedIdempotent(t *testing.T) {
+	server := s3test.Start(t)
+	server.Put("a", []byte("one"))
+	requests := 0
+	filter := httpclient.NewFilter("idempotent", httpclient.OrderRetry, func(next httpclient.Transport) httpclient.Transport {
+		return httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
+			requests++
+			if marked, _ := httpclient.Idempotent().Get(httpclient.AttributesFrom(req.Context())); !marked {
+				t.Errorf("%s %s is not marked idempotent", req.Method, req.URL)
+			}
+			return next.RoundTrip(req)
+		})
+	})
+	store := newStore(t, newClient(t, httpclient.WithFilter(filter)), config(server.URL()), credentials(""))
+
+	if _, err := store.Read(t.Context(), "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.List(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 {
+		t.Fatalf("requests = %d, want 2", requests)
+	}
+}
+
+func TestAnErrorResponseWithoutACodeIsReportedByItsStatus(t *testing.T) {
+	server, store := start(t)
+	server.Intercept(func(w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, "bad gateway")
+		return true
+	})
+	_, err := store.Read(t.Context(), "a", "")
+	if err == nil || !strings.HasSuffix(strings.TrimSpace(err.Error()), "status 502") {
+		t.Fatalf("Read err = %v, want one that ends with the status", err)
+	}
+}
+
 func TestNoCredentialInErrorsOrLogs(t *testing.T) {
 	const (
 		secret = "wrong-secret-access-key"
@@ -435,6 +476,14 @@ func TestNoCredentialInErrorsOrLogs(t *testing.T) {
 	}
 }
 
+func TestNewAcceptsHTTPAndHTTPS(t *testing.T) {
+	for _, endpoint := range []string{"http://s3.test", "https://s3.test"} {
+		if _, err := s3.New(newClient(t), config(endpoint), credentials("")); err != nil {
+			t.Errorf("New with the endpoint %q: %v", endpoint, err)
+		}
+	}
+}
+
 func TestNewRefuses(t *testing.T) {
 	valid := config("http://s3.test")
 	for name, test := range map[string]struct {
@@ -446,6 +495,7 @@ func TestNewRefuses(t *testing.T) {
 		"no access key":  {opts: []s3.Option{s3.WithCredentials("", "secret", "")}},
 		"no endpoint":    {change: func(c *s3.Config) { c.Endpoint = "" }},
 		"relative":       {change: func(c *s3.Config) { c.Endpoint = "s3.test" }},
+		"other scheme":   {change: func(c *s3.Config) { c.Endpoint = "ftp://s3.test" }},
 		"query":          {change: func(c *s3.Config) { c.Endpoint += "?a=1" }},
 		"userinfo":       {change: func(c *s3.Config) { c.Endpoint = "http://u:hunter2@s3.test" }},
 		"no region":      {change: func(c *s3.Config) { c.Region = "" }},
