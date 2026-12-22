@@ -1887,6 +1887,11 @@ func (r *Redactor) name(s string) string {
 // still redact.
 func (r *Redactor) HasRules() bool { return r.rules }
 
+// HasPathRules reports whether r holds any path Rule. A path Rule names a node by its key path, so a
+// caller holding structured data applies it through [Redactor.JSONBytes] or [Redactor.Value], as
+// [Redactor.Text] and [Redactor.JSON] do not read it.
+func (r *Redactor) HasPathRules() bool { return len(r.paths) > 0 }
+
 // HasValueRules reports whether r holds any value pattern.
 func (r *Redactor) HasValueRules() bool { return len(r.values) > 0 }
 

@@ -1058,3 +1058,21 @@ func TestRedactorNameCacheIsBoundedUnderConcurrentFill(t *testing.T) {
 		t.Errorf("cache holds %d names, counts %d, want them equal", held, r.named.Load())
 	}
 }
+
+func TestRedactorHasPathRules(t *testing.T) {
+	path := NewRedaction().Add(NewRule(Path("$.a"), Marker("")))
+	for _, tt := range []struct {
+		name string
+		red  Redaction
+		want bool
+	}{
+		{"no rule", NewRedaction(), false},
+		{"other rules only", NewRedaction().HTTP().Identity(), false},
+		{"a path rule", path, true},
+		{"a path rule after others", NewRedaction().HTTP().With(path), true},
+	} {
+		if got := New(tt.red).HasPathRules(); got != tt.want {
+			t.Errorf("%s: HasPathRules() = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

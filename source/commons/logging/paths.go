@@ -1,0 +1,208 @@
+package logging
+
+import (
+	"encoding"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+// The path Rules of a redactor read a record as the JSON object [slog.JSONHandler] writes for it: a
+// group is an object under its name, an inline group adds no key, and the message is the member
+// "msg" of the root. Each node is judged by [redaction.Redactor.JSONBytes], alone in the objects its
+// key path names, so a logger and a JSON body are redacted by the same Rules in the same order.
+
+// within returns the key path of the member name of the node at path. An empty name, that of an
+// inline group, adds no key.
+func within(path []string, name string) []string {
+	if name == "" {
+		return path
+	}
+	return append(slices.Clip(path), name)
+}
+
+// at returns raw, a JSON value, redacted as the node at path of a document. A Rule that claims a node
+// above it puts its marker in place of raw too.
+func (r *redactor) at(path []string, raw string) (string, error) {
+	var doc strings.Builder
+	for _, name := range path {
+		key, _ := encodeJSON(name) // a string always encodes
+		doc.WriteString("{" + key + ":")
+	}
+	doc.WriteString(raw)
+	doc.WriteString(strings.Repeat("}", len(path)))
+	clean, _, err := r.JSONBytes([]byte(doc.String()))
+	if err != nil {
+		return "", err
+	}
+	for range path {
+		var node map[string]json.RawMessage
+		if json.Unmarshal(clean, &node) != nil {
+			break // the marker of a claimed node above
+		}
+		for _, member := range node {
+			clean = member
+		}
+	}
+	return string(clean), nil
+}
+
+// claimed returns the marker of the Rule, by name or by path, that claims the node at path or one
+// above it, and reports whether one does. A node that cannot be judged is claimed.
+func (r *redactor) claimed(path []string) (string, bool) {
+	out, err := r.at(path, "null")
+	if err != nil {
+		return untagged, true
+	}
+	return jsonString(out)
+}
+
+// jsonString returns the string the JSON value raw is, and reports whether it is one.
+func jsonString(raw string) (string, bool) {
+	var s string
+	if !strings.HasPrefix(raw, `"`) || json.Unmarshal([]byte(raw), &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// claimedText returns what replaces v, a string or number at path, a node a Rule claims with the
+// marker mk.
+func (r *redactor) claimedText(path []string, v any, mk string) string {
+	raw, err := encodeJSON(v)
+	if err != nil {
+		return mk
+	}
+	out, err := r.at(path, raw)
+	if err != nil {
+		return mk
+	}
+	if s, ok := jsonString(out); ok {
+		return s
+	}
+	return mk
+}
+
+// message returns msg, the message of a record, redacted: as the Rule that claims the root member
+// "msg" says, and by [redaction.Redactor.Text] when none does.
+func (r *redactor) message(msg string) string {
+	if r.HasPathRules() {
+		path := []string{slog.MessageKey}
+		if mk, ok := r.claimed(path); ok {
+			return r.claimedText(path, msg, mk)
+		}
+	}
+	return r.Text(msg)
+}
+
+// pathAttr returns a, its value resolved, in the groups path names, redacted for a handler of format,
+// and reports whether it is done: when a Rule claims a, when its value is of kind [slog.KindAny], and
+// when a is the zero attribute, which a handler ignores. [redactor.attr] redacts any other.
+//
+// A claimed string or number takes the Rule's Strategy, and a claimed group, boolean, time or
+// duration its marker whole.
+func (r *redactor) pathAttr(path []string, a slog.Attr, format Format) (slog.Attr, bool) {
+	kind := a.Value.Kind()
+	if a.Equal(slog.Attr{}) {
+		return a, true
+	}
+	if a.Key == "" && kind == slog.KindGroup {
+		return a, false
+	}
+	path = append(slices.Clip(path), a.Key)
+	mk, claimed := r.claimed(path)
+	if !claimed && kind != slog.KindAny {
+		return a, false
+	}
+	a.Key = r.Name(a.Key)
+	switch kind {
+	case slog.KindAny:
+		a.Value = r.pathAny(path, a.Value.Any(), mk, claimed, format)
+	case slog.KindString, slog.KindInt64, slog.KindUint64, slog.KindFloat64:
+		a.Value = slog.StringValue(r.claimedText(path, a.Value.Any(), mk))
+	default:
+		a.Value = slog.StringValue(mk)
+	}
+	return a, true
+}
+
+// pathAny returns v, the node at path, redacted as the JSON value a [json.Encoder] writes for it, a
+// string when that value is one and a [json.RawMessage] otherwise, in both formats: the %+v form of
+// a struct or a map has no keys a path can name. A value [leafText] reads is redacted as its text.
+// claimed is set when a Rule claims the node, with the marker mk.
+//
+// Bytes the encoder writes in base64 or as decimal values are checked as [redactor.jsonAny] checks
+// them; a claimed value holding a secret in such bytes becomes mk, as the runes a mask or partial
+// Strategy keeps would encode part of it. A value that does not encode, or that the redactor cannot
+// judge, becomes a marker: a path Rule may name something in it.
+func (r *redactor) pathAny(path []string, v any, mk string, claimed bool, format Format) slog.Value {
+	if !claimed {
+		mk = untagged
+	}
+	if text := leafText(v, format); text != nil {
+		s, err := render(text)
+		switch {
+		case err != nil:
+			return slog.StringValue(mk)
+		case claimed:
+			return slog.StringValue(r.claimedText(path, s, mk))
+		}
+		return slog.StringValue(r.Text(s))
+	}
+	raw, err := render(func() (string, error) { return encodeJSON(v) })
+	if err != nil {
+		return slog.StringValue(mk)
+	}
+	decoded := raw
+	for _, sub := range r.jsonBytes(v) {
+		decoded = replaceOutsideStrings(decoded, sub.form, sub.clean)
+	}
+	decoded = r.DecodeBytes(decoded)
+	if claimed && decoded != raw {
+		return slog.StringValue(mk)
+	}
+	out, err := r.at(path, decoded)
+	if err != nil {
+		return slog.StringValue(mk)
+	}
+	s, ok := jsonString(out)
+	switch {
+	case !ok:
+		return slog.AnyValue(json.RawMessage(out))
+	case claimed:
+		return slog.StringValue(s)
+	}
+	return slog.StringValue(r.Text(s))
+}
+
+// leafText returns a function that renders v, a value written as text that holds no keys, and nil
+// when v is read as JSON. An error that is not a [json.Marshaler] is its error text in both
+// formats. For [FormatText], so are the text of a [encoding.TextMarshaler], a byte slice, and the
+// %+v form of nil, a boolean, a number and a string, which is the String of a [fmt.Stringer].
+func leafText(v any, format Format) func() (string, error) {
+	if _, ok := v.(json.Marshaler); ok {
+		return nil
+	}
+	if err, ok := v.(error); ok {
+		return func() (string, error) { return err.Error(), nil }
+	}
+	if format == FormatJSON {
+		return nil
+	}
+	if t, ok := v.(encoding.TextMarshaler); ok {
+		return func() (string, error) {
+			b, err := t.MarshalText()
+			return string(b), err
+		}
+	}
+	if b, ok := byteSlice(v); ok {
+		return func() (string, error) { return string(b), nil }
+	}
+	if k := reflect.ValueOf(v).Kind(); k <= reflect.Float64 || k == reflect.String {
+		return func() (string, error) { return fmt.Sprintf("%+v", v), nil }
+	}
+	return nil
+}

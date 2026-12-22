@@ -17,8 +17,9 @@ import (
 	"go.vipengele.org/commons/redaction"
 )
 
-// redactedGroup is the marker of a group whose name, no key of the redactor, the redactor rewrites.
-const redactedGroup = "[REDACTED]"
+// untagged is the marker of what no single Rule names: a group whose name, no key of the redactor,
+// the redactor rewrites, and a value a redactor holding path Rules cannot judge.
+const untagged = "[REDACTED]"
 
 // redactor redacts [slog] attributes with the rules of a [redaction.Redactor]. It is immutable
 // and safe for concurrent use.
@@ -28,16 +29,23 @@ type redactor struct{ *redaction.Redactor }
 func newRedactor(red redaction.Redaction) *redactor { return &redactor{redaction.New(red)} }
 
 // attr returns a with its value resolved and every secret in it replaced, at any group depth,
-// for a handler of format. The whole value of an attribute whose key is a key of the redactor
+// for a handler of format. path holds the names, as written, of the groups a sits in, the key path
+// the path Rules read it by. The whole value of an attribute whose key is a key of the redactor
 // is replaced as that key's Strategy says, by [redactor.keyValue]. A value of kind [slog.KindAny] is redacted by [redactor.anyValue].
 // The key itself is redacted by [redaction.Redactor.Name], after the key's Strategy is looked up
 // by the key as written, so a secret in an attribute name takes its Rule's marker, as it does in a
 // property name inside a JSON value.
+// With path Rules, [redactor.pathAttr] redacts what a Rule claims at the key path of a, and every
+// value of kind [slog.KindAny].
 // A redactor with no rule returns a with its value resolved and otherwise as it is, so a value of
 // kind [slog.KindAny], an error included, keeps its type.
-func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
+func (r *redactor) attr(path []string, a slog.Attr, format Format) slog.Attr {
 	a.Value = a.Value.Resolve()
-	if !r.HasRules() {
+	if r.HasPathRules() {
+		if out, ok := r.pathAttr(path, a, format); ok {
+			return out
+		}
+	} else if !r.HasRules() {
 		return a
 	}
 	key := a.Key
@@ -54,10 +62,10 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 		// scopes a WithGroup of that name: a handler beneath this one sees only the rewritten name
 		// and cannot apply a key Rule of its own to the members.
 		if a.Key != key && len(a.Value.Group()) > 0 {
-			a.Value = slog.StringValue(redactedGroup)
+			a.Value = slog.StringValue(untagged)
 			return a
 		}
-		a.Value = slog.GroupValue(r.attrs(a.Value.Group(), format)...)
+		a.Value = slog.GroupValue(r.attrs(within(path, key), a.Value.Group(), format)...)
 	case slog.KindAny:
 		a.Value = r.anyValue(a.Value, format)
 	case slog.KindInt64:
@@ -124,11 +132,11 @@ func (r *redactor) number(v slog.Value, s string) slog.Value {
 	return v
 }
 
-// attrs returns as with every attribute redacted by [redactor.attr].
-func (r *redactor) attrs(as []slog.Attr, format Format) []slog.Attr {
+// attrs returns as, attributes in the groups path names, each redacted by [redactor.attr].
+func (r *redactor) attrs(path []string, as []slog.Attr, format Format) []slog.Attr {
 	out := make([]slog.Attr, len(as))
 	for i, a := range as {
-		out[i] = r.attr(a, format)
+		out[i] = r.attr(path, a, format)
 	}
 	return out
 }
@@ -517,8 +525,11 @@ type redactingHandler struct {
 	// format, so a value of kind [slog.KindAny] is rendered in the form the default writes.
 	follow bool
 	ds     []derivation
-	// groupMarker is the marker of the outermost group this handler opened whose name, as
-	// written, is a key of the redactor or is rewritten by [redaction.Redactor.Name], as
+	// path holds the names, as written, of the groups this handler opened, outermost first. It is
+	// unset in follow mode, where Handle finds it while replaying ds.
+	path []string
+	// groupMarker is the marker of the outermost group this handler opened that a path Rule claims or
+	// whose name, as written, is a key of the redactor or is rewritten by [redaction.Redactor.Name], as
 	// [redactor.groupMarker] returns it. Every attribute under that group, given to WithAttrs or
 	// held by a record, has its value replaced by the marker, as a [slog.Group] attribute under
 	// such a key is replaced whole: the name is rewritten by [redaction.Redactor.Name] and no
@@ -565,24 +576,25 @@ func (h *redactingHandler) Enabled(ctx context.Context, level slog.Level) bool {
 // Handle hands next a copy of rec with its message and attributes redacted.
 func (h *redactingHandler) Handle(ctx context.Context, rec slog.Record) error {
 	next, format := h.next, h.format
-	mk := h.groupMarker
+	mk, path := h.groupMarker, h.path
 	if h.follow {
 		format = defaultFormat()
 		for _, d := range h.ds {
 			if d.group != "" {
-				mk = h.r.groupMarker(mk, d.group)
+				mk = h.r.groupMarker(mk, path, d.group)
+				path = within(path, d.group)
 				next = next.WithGroup(h.r.Name(d.group))
 			} else {
-				next = next.WithAttrs(h.r.scoped(d.attrs, mk, format))
+				next = next.WithAttrs(h.r.scoped(path, d.attrs, mk, format))
 			}
 		}
 	}
-	out := slog.NewRecord(rec.Time, rec.Level, h.r.Text(rec.Message), rec.PC)
+	out := slog.NewRecord(rec.Time, rec.Level, h.r.message(rec.Message), rec.PC)
 	rec.Attrs(func(a slog.Attr) bool {
 		if mk == "" {
-			out.AddAttrs(h.r.attr(a, format))
+			out.AddAttrs(h.r.attr(path, a, format))
 		} else {
-			out.AddAttrs(h.r.scoped([]slog.Attr{a}, mk, format)...)
+			out.AddAttrs(h.r.scoped(path, []slog.Attr{a}, mk, format)...)
 		}
 		return true
 	})
@@ -590,34 +602,40 @@ func (h *redactingHandler) Handle(ctx context.Context, rec slog.Record) error {
 }
 
 // groupMarker returns mk, the marker of an enclosing group, when it is set, and otherwise the
-// marker of the group name as written when it is a key of the redactor, the marker "[REDACTED]"
+// marker of the group name, opened in the groups path names, when a path Rule claims it or its name
+// as written is a key of the redactor, the marker "[REDACTED]"
 // when [redaction.Redactor.Name] rewrites the name, or "" when it does neither. A rewritten name
 // scopes its members like a key: a handler beneath this one sees only the rewritten name and
 // cannot apply a key Rule of its own to the name as written, so members it would withhold under
 // that name reach it unscoped otherwise.
-func (r *redactor) groupMarker(mk, name string) string {
-	if mk != "" || !r.HasRules() {
+func (r *redactor) groupMarker(mk string, path []string, name string) string {
+	if mk != "" || name == "" {
 		return mk
+	}
+	if r.HasPathRules() {
+		if mk, ok := r.claimed(within(path, name)); ok {
+			return mk
+		}
 	}
 	if mk, ok := r.KeyMarker(name); ok {
 		return mk
 	}
 	if r.Name(name) != name {
-		return redactedGroup
+		return untagged
 	}
 	return ""
 }
 
-// scoped returns as redacted by [redactor.attr], or, when mk is set, as attributes of a group
-// whose name is a key of the redactor: each with its key redacted by [redaction.Redactor.Name]
+// scoped returns as, attributes in the groups path names, redacted by [redactor.attr], or, when mk
+// is set, as attributes of a group a Rule claims by its name or its key path: each with its key redacted by [redaction.Redactor.Name]
 // and its value replaced by mk. Only the values take mk: a key no Rule recognises is kept as
 // written, as a key is a name and never a carrier of a credential. An attribute a [slog] handler
 // ignores once its value is resolved, a zero attribute or an empty group, is dropped, and the
 // members of an inline group, a group with an empty key, take its place, as a [slog] handler
 // writes them, each scoped in turn.
-func (r *redactor) scoped(as []slog.Attr, mk string, format Format) []slog.Attr {
+func (r *redactor) scoped(path []string, as []slog.Attr, mk string, format Format) []slog.Attr {
 	if mk == "" {
-		return r.attrs(as, format)
+		return r.attrs(path, as, format)
 	}
 	out := make([]slog.Attr, 0, len(as))
 	for _, a := range as {
@@ -625,7 +643,7 @@ func (r *redactor) scoped(as []slog.Attr, mk string, format Format) []slog.Attr 
 		case slog.Attr{Key: a.Key, Value: v}.Equal(slog.Attr{}):
 		case v.Kind() == slog.KindGroup && len(v.Group()) == 0:
 		case a.Key == "" && v.Kind() == slog.KindGroup:
-			out = append(out, r.scoped(v.Group(), mk, format)...)
+			out = append(out, r.scoped(path, v.Group(), mk, format)...)
 		default:
 			out = append(out, slog.String(r.Name(a.Key), mk))
 		}
@@ -641,13 +659,14 @@ func (h *redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 		}
 		return h.derive(derivation{attrs: slices.Clone(attrs)})
 	}
-	return &redactingHandler{next: h.next.WithAttrs(h.r.scoped(attrs, h.groupMarker, h.format)), r: h.r, format: h.format,
-		groupMarker: h.groupMarker}
+	return &redactingHandler{next: h.next.WithAttrs(h.r.scoped(h.path, attrs, h.groupMarker, h.format)), r: h.r, format: h.format,
+		path: h.path, groupMarker: h.groupMarker}
 }
 
 // WithGroup returns a handler whose next opens the group name, redacted by
-// [redaction.Redactor.Name]. When name, as written, is a key of the redactor, every attribute
-// under the group has its value replaced by that key's marker, and by the marker "[REDACTED]"
+// [redaction.Redactor.Name]. When a path Rule claims the group, or name, as written, is a key of
+// the redactor, every attribute
+// under the group has its value replaced by that Rule's marker, and by the marker "[REDACTED]"
 // when name is no key but [redaction.Redactor.Name] rewrites it; its key is redacted by
 // [redaction.Redactor.Name] like any attribute name, so a key no Rule recognises is kept.
 func (h *redactingHandler) WithGroup(name string) slog.Handler {
@@ -658,7 +677,7 @@ func (h *redactingHandler) WithGroup(name string) slog.Handler {
 		return h.derive(derivation{group: name})
 	}
 	return &redactingHandler{next: h.next.WithGroup(h.r.Name(name)), r: h.r, format: h.format,
-		groupMarker: h.r.groupMarker(h.groupMarker, name)}
+		path: within(h.path, name), groupMarker: h.r.groupMarker(h.groupMarker, h.path, name)}
 }
 
 // derive returns a following handler with d recorded after h's derivations.
