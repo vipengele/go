@@ -1,6 +1,7 @@
 package redaction
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -155,4 +156,135 @@ func TestValueRefusesUnsupportedTypes(t *testing.T) {
 func nanValue() float64 {
 	zero := 0.0
 	return zero / zero
+}
+
+// labels is a named slice of strings.
+type labels []string
+
+// countingMarshaler counts the calls of its MarshalJSON.
+type countingMarshaler struct{ calls *int }
+
+func (m countingMarshaler) MarshalJSON() ([]byte, error) {
+	*m.calls++
+	return []byte(`"x"`), nil
+}
+
+// TestValueRefusesClaimedUnsupportedTypes pins that a claim does not make a type judgeable: a value
+// of an unsupported type is refused at any depth under a claimed key, and its marshaler is not called.
+func TestValueRefusesClaimedUnsupportedTypes(t *testing.T) {
+	type s struct{ A string }
+	calls := 0
+	m := countingMarshaler{&calls}
+	for name, red := range map[string]Redaction{
+		"marker": NewRedaction().Keys("password"),
+		"mask":   NewRedaction().Add(NewRule(Name("password"), Mask("p"))),
+	} {
+		r := New(red)
+		for _, v := range []any{
+			s{"x"}, map[string]any{"a": s{"x"}}, map[string]any{"a": []any{s{"x"}}}, []any{s{"x"}},
+			m, &m, map[string]any{"a": m}, []any{"x", m}, nanValue(), json.Number("x"),
+		} {
+			got, err := r.Value(map[string]any{"password": v})
+			if !errors.Is(err, ErrCannotRedact) || got.Value != nil || got.Redacted {
+				t.Errorf("%s: Value(%T) = %v, %v, want nil, ErrCannotRedact", name, v, got, err)
+			}
+		}
+	}
+	if calls != 0 {
+		t.Errorf("MarshalJSON called %d times, want 0", calls)
+	}
+}
+
+// TestValueKeepsTheTypeOfAClaimedSlice pins that a claimed slice comes back as the type it is, and
+// a claimed named map as the marker.
+func TestValueKeepsTheTypeOfAClaimedSlice(t *testing.T) {
+	root := New(NewRedaction().Add(NewRule(Path("$"), Marker("root"))))
+	keys := New(NewRedaction().Keys("password"))
+	for name, tt := range map[string]struct {
+		r        *Redactor
+		in, want any
+	}{
+		"named":       {root, labels{"secret"}, labels{"[REDACTED:root]"}},
+		"strings":     {root, []string{"secret"}, []string{"[REDACTED:root]"}},
+		"header":      {root, http.Header{"A": {"secret"}}, "[REDACTED:root]"},
+		"named value": {keys, map[string]any{"password": labels{"secret"}}, map[string]any{"password": labels{"[REDACTED]"}}},
+		"nil map":     {keys, map[string]any{"password": http.Header(nil)}, map[string]any{"password": "[REDACTED]"}},
+	} {
+		got, err := tt.r.Value(tt.in)
+		if err != nil || !got.Redacted || !reflect.DeepEqual(got.Value, tt.want) {
+			t.Errorf("%s: Value = %#v, %v, want %#v replaced", name, got, err, tt.want)
+		}
+	}
+}
+
+// TestValueKeepsNil pins that a nil slice, claimed or not, and an unclaimed nil map come back as the
+// nil they are with nothing reported replaced.
+func TestValueKeepsNil(t *testing.T) {
+	for name, r := range map[string]*Redactor{
+		"unclaimed": New(NewRedaction().Keys("password")),
+		"claimed":   New(NewRedaction().Keys("Authorization")),
+	} {
+		for _, in := range []any{
+			http.Header{"Authorization": nil},
+			map[string]any{"Authorization": labels(nil)},
+			map[string]any{"Authorization": []any(nil)},
+			map[string]any{"a": map[string]any(nil)},
+			http.Header(nil),
+			[]string(nil),
+		} {
+			got, err := r.Value(in)
+			if err != nil || got.Redacted || !reflect.DeepEqual(got.Value, in) {
+				t.Errorf("%s: Value(%#v) = %#v, %v, want it equal", name, in, got, err)
+			}
+		}
+	}
+}
+
+// TestValueBoundsNesting pins that a value nested past maxJSONDepth, such as one that holds itself,
+// is refused instead of exhausting the stack, claimed or not, and that one at the limit is redacted.
+func TestValueBoundsNesting(t *testing.T) {
+	r := New(NewRedaction().Keys("password"))
+	selfMap := map[string]any{}
+	selfMap["a"] = selfMap
+	selfSlice := make([]any, 1)
+	selfSlice[0] = selfSlice
+	slices := func(n int) any {
+		var v any = "x"
+		for range n {
+			v = []any{v}
+		}
+		return v
+	}
+	maps := func(n int) any {
+		var v any = "x"
+		for range n {
+			v = map[string]any{"a": v}
+		}
+		return v
+	}
+	for name, v := range map[string]any{
+		"map holding itself":   selfMap,
+		"slice holding itself": selfSlice,
+		"slices":               slices(maxJSONDepth + 1),
+		"maps":                 maps(maxJSONDepth + 1),
+	} {
+		for _, in := range []any{v, map[string]any{"password": v}} {
+			got, err := r.Value(in)
+			if !errors.Is(err, ErrCannotRedact) || got.Value != nil || got.Redacted {
+				t.Errorf("%s: Value error = %v, want nil, ErrCannotRedact", name, err)
+			}
+		}
+	}
+	for name, in := range map[string]any{
+		"slices":         slices(maxJSONDepth),
+		"maps":           maps(maxJSONDepth),
+		"claimed slices": map[string]any{"password": slices(maxJSONDepth - 1)},
+		"claimed maps":   map[string]any{"password": maps(maxJSONDepth - 1)},
+		// Each value gives its levels back, so siblings do not add up to the limit.
+		"siblings": []any{slices(maxJSONDepth - 1), maps(maxJSONDepth - 1), map[string]any{"password": slices(maxJSONDepth - 2)}},
+	} {
+		if _, err := r.Value(in); err != nil {
+			t.Errorf("%s: Value at the limit = %v, want nil", name, err)
+		}
+	}
 }

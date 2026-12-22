@@ -279,26 +279,3 @@ func (r *Redactor) claim(keys []string, keyed bool, key string) (Strategy, bool)
 	}
 	return Strategy{}, false
 }
-
-// claimedJSON returns what st puts in place of raw, one JSON value a Rule claims: each element of
-// an array claimed in turn, with the bytes between the elements as they are, and any other value
-// as [Redactor.keyJSON] writes it.
-func (r *Redactor) claimedJSON(st Strategy, raw []byte) []byte {
-	if raw[0] != '[' {
-		return []byte(r.keyJSON(st, string(raw)))
-	}
-	// raw is one array the decoder has read whole, so every read of it succeeds.
-	dec := newJSONDecoder(raw)
-	_, _ = dec.Token()
-	var out []byte
-	last := 0
-	for dec.More() {
-		var e json.RawMessage
-		_ = dec.Decode(&e)
-		end := int(dec.InputOffset())
-		out = append(out, raw[last:end-len(e)]...)
-		out = append(out, r.claimedJSON(st, e)...)
-		last = end
-	}
-	return append(out, raw[last:]...)
-}

@@ -65,7 +65,8 @@ A `Path` Finder (a JSONPath of `$`, `.name`, `['name']` and `.*`, matched on the
 panics on any other syntax) names a node by structure, so it finds nothing in text. Only
 `Redactor.JSONBytes` (byte-exact token rewriter, nesting bounded at 10000 levels, strings redacted on
 their decoded text) and `Redactor.Value` (walker over a decoded value, returning `Result[any]`) apply
-it; both refuse input they cannot judge with an error wrapping `ErrCannotRedact`. The text `Writer`,
+it; both refuse input they cannot judge with an error wrapping `ErrCannotRedact`. `Value` bounds nesting
+at 10000 levels too, so a map or slice that holds itself is refused. The text `Writer`,
 line redaction and `logging` ignore path Rules, so a Redaction of path Rules alone leaves slog
 attributes unredacted.
 

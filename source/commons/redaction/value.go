@@ -26,11 +26,15 @@ func plainTypes() []reflect.Type {
 // [net/http.Header] and [net/url.Values] are named types; a named type is returned as the type it
 // is. A key of a map is a JSON property name, an element of a slice adds no key path segment, and
 // a claimed value takes the Strategy as [Redactor.JSONBytes] gives it, a claimed map the typed
-// marker as a string. Keys that redact to the same name collapse into one entry.
+// marker as a string. Keys that redact to the same name collapse into one entry. A nil slice,
+// claimed or not, and a nil map no Rule claims hold no content and come back as the nil they are,
+// with nothing reported replaced; a claimed nil map takes the marker.
 //
-// A v that holds any other type, such as a struct, a pointer, a channel or a number that is not
-// finite, returns a nil Value and an error that wraps [ErrCannotRedact]: a redactor does not hand
-// back content it cannot judge.
+// A v that holds any other type, claimed or not, such as a struct, a pointer, a channel or a number
+// that is not finite, returns a nil Value and an error that wraps [ErrCannotRedact]: a redactor does
+// not hand back content it cannot judge, and no method of such a type is called. So does a v whose
+// maps and slices nest deeper than 10000 levels, the bound of [Redactor.JSONBytes], as one that
+// holds itself does.
 func (r *Redactor) Value(v any) (Result[any], error) {
 	w := &valueWalker{r: r}
 	out, err := w.value(false, "", v)
@@ -45,6 +49,18 @@ type valueWalker struct {
 	r        *Redactor
 	keys     []string
 	redacted bool
+	// depth is the number of maps and slices being read.
+	depth int
+}
+
+// enter counts a map or slice being read and refuses one nested past maxJSONDepth, as a value that
+// holds itself is: the walker recurses once per level, and exhausting the stack is fatal.
+func (w *valueWalker) enter() error {
+	if w.depth >= maxJSONDepth {
+		return fmt.Errorf("%w: nesting deeper than %d", ErrCannotRedact, maxJSONDepth)
+	}
+	w.depth++
+	return nil
 }
 
 // refuse returns the refusal of v, a value of a type it cannot judge.
@@ -55,16 +71,13 @@ func refuse(v any) error {
 // value returns the copy of v, the node at w.keys, which is the value of key when keyed is set.
 func (w *valueWalker) value(keyed bool, key string, v any) (any, error) {
 	if st, ok := w.r.claim(w.keys, keyed, key); ok {
-		raw, err := marshalJSON(v)
-		if err != nil {
-			return nil, refuse(v)
-		}
-		repl := w.r.claimedJSON(st, raw)
-		if !bytes.Equal(raw, repl) {
-			w.redacted = true
-		}
-		return decodeJSON(repl)
+		return w.claimed(st, v)
 	}
+	return w.unclaimed(v)
+}
+
+// unclaimed returns the copy of v, a node no Rule claims, with what the Rules find in it replaced.
+func (w *valueWalker) unclaimed(v any) (any, error) {
 	switch v := v.(type) {
 	case nil, bool:
 		return v, nil
@@ -79,64 +92,123 @@ func (w *valueWalker) value(keyed bool, key string, v any) (any, error) {
 		}
 		return w.scalar(string(raw), v)
 	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, e := range v {
-			name, c, err := w.entry(k, e)
-			if err != nil {
-				return nil, err
-			}
-			out[name] = c
-		}
-		return out, nil
-	case []any:
-		out := make([]any, len(v))
-		for i, e := range v {
-			c, err := w.value(false, "", e)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = c
-		}
-		return out, nil
+		return walkMap(w, v)
 	case map[string]string:
-		out := make(map[string]string, len(v))
-		for k, e := range v {
-			name, c, err := w.entry(k, e)
-			if err != nil {
-				return nil, err
-			}
-			if out[name], err = asString(c); err != nil {
-				return nil, err
-			}
-		}
-		return out, nil
+		return walkMap(w, v)
 	case map[string][]string:
-		out := make(map[string][]string, len(v))
-		for k, e := range v {
-			name, c, err := w.entry(k, e)
-			if err != nil {
-				return nil, err
-			}
-			if out[name], err = asStrings(c); err != nil {
-				return nil, err
-			}
-		}
-		return out, nil
+		return walkMap(w, v)
+	case []any:
+		return walkSlice(w, v, w.element)
 	case []string:
-		out := make([]string, len(v))
-		for i, e := range v {
-			c, err := w.value(false, "", e)
-			if err != nil {
-				return nil, err
-			}
-			out[i], err = asString(c)
-			if err != nil {
-				return nil, err
-			}
-		}
-		return out, nil
+		return walkSlice(w, v, w.element)
 	}
-	return w.named(v)
+	return named(v, w.unclaimed)
+}
+
+// element returns the copy of e, an element of a slice no Rule claims, at the key path of the slice.
+func (w *valueWalker) element(e any) (any, error) { return w.value(false, "", e) }
+
+// claimed returns what st puts in place of v, a node a Rule claims, as [jsonRewriter.claimed] does:
+// each element of a slice claimed in turn, a string or number rewritten by [Redactor.keyText], and
+// the marker of st in place of a map, a bool or nil.
+func (w *valueWalker) claimed(st Strategy, v any) (any, error) {
+	switch v := v.(type) {
+	case nil, bool:
+		w.redacted = true
+		return st.marker(), nil
+	case string:
+		return w.claimedText(st, v), nil
+	case json.Number, float64:
+		raw, err := marshalJSON(v)
+		if err != nil {
+			return nil, refuse(v)
+		}
+		return w.claimedText(st, string(raw)), nil
+	case map[string]any:
+		return claimedMap(w, st, v)
+	case map[string]string:
+		return claimedMap(w, st, v)
+	case map[string][]string:
+		return claimedMap(w, st, v)
+	}
+	each := func(e any) (any, error) { return w.claimed(st, e) }
+	switch v := v.(type) {
+	case []any:
+		return walkSlice(w, v, each)
+	case []string:
+		return walkSlice(w, v, each)
+	}
+	return named(v, each)
+}
+
+// claimedText returns text, a claimed string or the text of a claimed number, rewritten by st.
+func (w *valueWalker) claimedText(st Strategy, text string) string {
+	out := w.r.keyText(st, text)
+	if out != text {
+		w.redacted = true
+	}
+	return out
+}
+
+// claimedMap returns the marker of st, which replaces the claimed map m, once every value m holds is
+// known to be of a type the walker judges.
+func claimedMap[T any](w *valueWalker, st Strategy, m map[string]T) (any, error) {
+	if err := w.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { w.depth-- }()
+	for _, e := range m {
+		if _, err := w.claimed(Strategy{}, e); err != nil {
+			return nil, err
+		}
+	}
+	w.redacted = true
+	return st.marker(), nil
+}
+
+// walkMap returns the copy of m, a map no Rule claims, with each member as [valueWalker.entry]
+// returns it.
+func walkMap[T any](w *valueWalker, m map[string]T) (any, error) {
+	if m == nil {
+		return m, nil
+	}
+	if err := w.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { w.depth-- }()
+	out := make(map[string]T, len(m))
+	for k, e := range m {
+		name, c, err := w.entry(k, e)
+		if err != nil {
+			return nil, err
+		}
+		if out[name], err = as[T](c); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// walkSlice returns the copy of s with each element as walk returns it.
+func walkSlice[T any](w *valueWalker, s []T, walk func(any) (any, error)) (any, error) {
+	if s == nil {
+		return s, nil
+	}
+	if err := w.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { w.depth-- }()
+	out := make([]T, len(s))
+	for i, e := range s {
+		c, err := walk(e)
+		if err != nil {
+			return nil, err
+		}
+		if out[i], err = as[T](c); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // scalar returns same, a string or number whose JSON text is raw, or its copy rewritten by the
@@ -153,17 +225,20 @@ func (w *valueWalker) scalar(raw string, same any) (any, error) {
 	return decodeJSON([]byte(out))
 }
 
-// named walks v as the plain map or slice its type is made of, and returns the copy as the type v
-// has, or refuses a v that is none.
-func (w *valueWalker) named(v any) (any, error) {
+// named returns what walk returns for v as the plain map or slice its type is made of, as the type v
+// has unless a marker replaces it, or refuses a v that is none.
+func named(v any, walk func(any) (any, error)) (any, error) {
 	rv := reflect.ValueOf(v)
 	for _, t := range plainTypes() {
-		if rv.IsValid() && rv.Type() != t && rv.CanConvert(t) {
-			out, err := w.value(false, "", rv.Convert(t).Interface())
+		if rv.Type() != t && rv.CanConvert(t) {
+			out, err := walk(rv.Convert(t).Interface())
 			if err != nil {
 				return nil, err
 			}
-			return reflect.ValueOf(out).Convert(rv.Type()).Interface(), nil
+			if ov := reflect.ValueOf(out); ov.Type() == t {
+				return ov.Convert(rv.Type()).Interface(), nil
+			}
+			return out, nil
 		}
 	}
 	return nil, refuse(v)
@@ -182,33 +257,13 @@ func (w *valueWalker) entry(k string, e any) (string, any, error) {
 	return name, c, err
 }
 
-// asStrings returns v, a copy of a []string, as one: a claimed list comes back as a []any of strings.
-func asStrings(v any) ([]string, error) {
-	if l, ok := v.([]string); ok {
-		return l, nil
+// as returns v, the copy of a member or element of type T, as a T. A nil v is the nil an any holds.
+func as[T any](v any) (T, error) {
+	t, ok := v.(T)
+	if !ok && v != nil {
+		return t, fmt.Errorf("%w: a redacted value is a %T", ErrCannotRedact, v)
 	}
-	es, ok := v.([]any)
-	if !ok {
-		return nil, fmt.Errorf("%w: a redacted list is not strings", ErrCannotRedact)
-	}
-	out := make([]string, len(es))
-	for i, e := range es {
-		s, err := asString(e)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = s
-	}
-	return out, nil
-}
-
-// asString returns v, which a Strategy leaves a string when it replaces a string.
-func asString(v any) (string, error) {
-	s, ok := v.(string)
-	if !ok {
-		return "", fmt.Errorf("%w: a redacted value is not a string", ErrCannotRedact)
-	}
-	return s, nil
+	return t, nil
 }
 
 // marshalJSON returns v as JSON text without escaping HTML.
