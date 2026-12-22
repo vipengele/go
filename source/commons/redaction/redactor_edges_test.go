@@ -426,6 +426,52 @@ func TestWholeNumber(t *testing.T) {
 	}
 }
 
+// escapeEnd returns what an [escapeCursor] that has examined nothing returns for s[i].
+func escapeEnd(s string, i int, at jsonString) (int, bool) {
+	return new(escapeCursor).end(s, i, at)
+}
+
+// TestEscapeCursorAgreesWithAFreshOne pins that what a cursor remembers of the offsets before changes
+// no result, whether it is asked for every offset or skips some.
+func TestEscapeCursorAgreesWithAFreshOne(t *testing.T) {
+	odd, even := strings.Repeat(`\`, 41), strings.Repeat(`\`, 40)
+	for _, s := range []string{
+		odd, even, odd + "nab", even + "nab", odd + "u0041b", even + "u0041b",
+		"a" + odd + "n" + even + "u0041" + odd + "u0041" + even + "b" + `\\` + "c",
+		"u0041" + odd + "nabcdefgh" + even + "x",
+	} {
+		for _, at := range []jsonString{{}, {in: true}, {in: true, escaped: true}, {in: true, hex: 3}} {
+			for step := 1; step <= 7; step++ {
+				var c escapeCursor
+				for i := 0; i < len(s); i += step {
+					end, ok := c.end(s, i, at)
+					if wantEnd, want := escapeEnd(s, i, at); end != wantEnd || ok != want {
+						t.Fatalf("end(%q, %d, %+v) in steps of %d = %d, %v, want %d, %v", s, i, at, step, end, ok, wantEnd, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestMatchValuesOfEachBackslashOfALongRun pins that a pattern matching every backslash of a long run
+// in JSON text matches none of them, and matches the text after the run from the end of its last
+// escape.
+func TestMatchValuesOfEachBackslashOfALongRun(t *testing.T) {
+	r := New(NewRedaction())
+	rules := []valueRule{{re: regexp.MustCompile(`\\|n?\d{4}`), tag: "p"}}
+	for _, tt := range []struct{ run, start int }{
+		{20000, 20000}, // n1234 follows a run of whole escapes
+		{20001, 20002}, // the last backslash escapes the n
+	} {
+		s := strings.Repeat(`\`, tt.run) + "n1234"
+		got := r.matchValues(rules, s, shapeJSON, jsonString{in: true})
+		if len(got) != 1 || got[0].start != tt.start || got[0].end != len(s) {
+			t.Errorf("run of %d: matches = %+v, want one of [%d, %d)", tt.run, got, tt.start, len(s))
+		}
+	}
+}
+
 func TestEscapeEndStopsAtTheEscape(t *testing.T) {
 	if end, ok := escapeEnd(`\nab`, 1, jsonString{}); !ok || end != 2 {
 		t.Errorf("escapeEnd inside the escape = %d, %v, want 2, true", end, ok)

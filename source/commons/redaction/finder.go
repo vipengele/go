@@ -17,13 +17,15 @@ const (
 	findPrefix
 	// findPattern locates a match of a pattern that its validator accepts.
 	findPattern
+	// findPath locates the node a JSONPath names.
+	findPath
 )
 
-// Finder is the part of a [Rule] that locates what is sensitive: a field by its normalised name
-// ([Name]), the token after a prefix ([Prefix]) or a match of a pattern with a validator
-// ([Pattern]). Its contract is sealed: a Finder is built only by those functions and the
-// Policies of a [Redaction], since idempotence, never matching a marker and failing closed cannot
-// be trusted to an arbitrary implementation. A validator passed to [Pattern] is the extension
+// Finder is the part of a [Rule] that locates what is sensitive: the node a JSONPath names
+// ([Path]), a field by its normalised name ([Name]), the token after a prefix ([Prefix]) or a
+// match of a pattern with a validator ([Pattern]). Its contract is sealed: a Finder is built only by those
+// functions and the Policies of a [Redaction], since idempotence, never matching a marker and failing
+// closed cannot be trusted to an arbitrary implementation. A validator passed to [Pattern] is the extension
 // point. The zero Finder locates nothing.
 type Finder struct {
 	kind finderKind
@@ -37,6 +39,37 @@ type Finder struct {
 	re       *regexp.Regexp
 	validate func(string) bool
 	find     func(s string, start, end int) (spans [][2]int, covered int)
+	// path is the parsed expression of a path Finder.
+	path jsonPath
+}
+
+// Path returns the Finder of the nodes the JSONPath expr names. A path reads structure, so it
+// finds nothing in plain text. Only [Redactor.JSONBytes] and [Redactor.Value] apply a path Rule;
+// the text Writer, line redaction and commons/logging do not, so a Redaction of path Rules alone
+// leaves slog attributes unredacted. Its dialect is:
+//
+//   - $ is the root, and every expression starts with it; $ alone names the root.
+//   - .name is the key name, matched exactly and in letter case, against the key as the Redactor
+//     redacts it or as written. A Rule that claims a node by its keys as redacted wins over one that
+//     needs a key as written, whatever their order; when it comes after that Rule and its Strategy
+//     is [Mask] or [Partial], it writes its marker. A name runs to the next "." or "[" and holds
+//     none of *, $, ], ' or ".
+//   - ['name'] is the key name written in brackets, for a name holding a dot or a reserved
+//     character: $['a.b'] is the single key "a.b". Inside the quotes, \' is a quote and \\ a
+//     backslash.
+//   - .* is zero or more keys of any name, at any depth. Directly after the root it may be
+//     written without the dot: $*.name is $.*.name.
+//
+// An array adds no step: a path sees object keys only and traverses an array, so $.patients.name
+// is the name of every element of patients. A path matches the whole key path of a node, from
+// the root to the node: $*.patient.*.name finds patient.name and visit.patient.address.name, but
+// not patients.name or patient.names.
+//
+// Path panics when expr is not in the dialect, naming what it does not support: an empty
+// expression, one without the root $, an empty name, an unterminated bracket, recursive descent
+// (..), filters ([?(...)]), array indices ([0]) and [*].
+func Path(expr string) Finder {
+	return Finder{kind: findPath, path: parsePath(expr)}
 }
 
 // Name returns the Finder of the fields named names, matched normalised at any depth: in any

@@ -113,6 +113,11 @@ type Redactor struct {
 	// keys holds the Strategy of every name, by its [normaliseKey] form: the Strategy of the first
 	// name Rule that names it.
 	keys map[string]Strategy
+	// keyRule holds the index in the Redaction of the Rule each key of keys takes its Strategy from,
+	// and paths the path Rules in order, so [Redactor.claim] finds the first Rule that claims a JSON
+	// node whether it names the node's key or its key path.
+	keyRule map[string]int
+	paths   []pathRule
 	// prefixes holds the prefixes of every prefix Rule, and folded those that match in any letter
 	// case.
 	prefixes, folded []string
@@ -323,9 +328,9 @@ func readsFurther(re *syntax.Regexp) bool {
 
 // New returns a Redactor for the rules of red.
 func New(red Redaction) *Redactor {
-	r := &Redactor{keys: map[string]Strategy{}, tags: map[string]bool{"": true}}
+	r := &Redactor{keys: map[string]Strategy{}, keyRule: map[string]int{}, tags: map[string]bool{"": true}}
 	words := map[string]bool{}
-	for _, rule := range red.rules {
+	for i, rule := range red.rules {
 		r.tags[rule.strategy.tag] = true
 		r.rewrites = r.rewrites || rule.strategy.rewritesText()
 		f := rule.finder
@@ -336,7 +341,7 @@ func New(red Redaction) *Redactor {
 				if _, claimed := r.keys[k]; k == "" || claimed {
 					continue
 				}
-				r.keys[k] = rule.strategy
+				r.keys[k], r.keyRule[k] = rule.strategy, i
 				words[k] = slices.ContainsFunc(f.words, func(w string) bool { return normaliseKey(w) == k })
 			}
 		case findPrefix:
@@ -361,6 +366,8 @@ func New(red Redaction) *Redactor {
 			r.values = append(r.values, v)
 			r.content = append(r.content, contentRule{value: v, strategy: rule.strategy, rereads: readsMarkers(v),
 				follow: follower(v)})
+		case findPath:
+			r.paths = append(r.paths, pathRule{at: i, path: f.path, strategy: rule.strategy})
 		case findNothing:
 		}
 	}
@@ -1207,10 +1214,11 @@ func (r *Redactor) matchValues(values []valueRule, s string, shape lineShape, at
 	var out []valueMatch
 	for _, v := range values {
 		covered := 0
+		var escapes escapeCursor
 		for _, m := range v.re.FindAllStringIndex(s, -1) {
 			start, end := m[0], m[1]
 			if shape == shapeJSON {
-				if esc, ok := escapeEnd(s, start, at); ok {
+				if esc, ok := escapes.end(s, start, at); ok {
 					// A match that lies inside the escape, which is not text to redact, leaves nothing
 					// after it to match again, or only an empty match, which is skipped below.
 					again := v.re.FindStringIndex(s[min(esc, end):end])
@@ -1378,11 +1386,20 @@ func overlaps(spans [][]int, start, end int) bool {
 	return i < len(spans) && spans[i][0] < end
 }
 
-// escapeEnd returns the end of the JSON string escape that s[i] lies inside, after its backslash,
-// and reports whether there is one: s[i] is the byte a backslash escapes, or one of the four hex
-// digits of a "\u" escape. at is the string state at the start of s; when it is escaped, s[0] is
-// the byte a backslash before s escapes, and when it has hex digits pending, s starts with them.
-func escapeEnd(s string, i int, at jsonString) (int, bool) {
+// escapeCursor finds the JSON string escapes that offsets of one text lie inside. It remembers the
+// last backslash it examined and where the run of backslashes holding it starts, so the offsets it is
+// asked for are in order, and a run is walked once however many of them follow its backslashes. The
+// zero value is ready to use.
+type escapeCursor struct {
+	last, start int
+}
+
+// end returns the end of the JSON string escape that s[i] lies inside, after its backslash, and
+// reports whether there is one: s[i] is the byte a backslash escapes, or one of the four hex digits
+// of a "\u" escape. s is the text of every call, and i is at or after every i asked for before. at is
+// the string state at the start of s; when it is escaped, s[0] is the byte a backslash before s
+// escapes, and when it has hex digits pending, s starts with them.
+func (c *escapeCursor) end(s string, i int, at jsonString) (int, bool) {
 	if i < int(at.hex) {
 		return min(int(at.hex), len(s)), true
 	}
@@ -1403,9 +1420,13 @@ func escapeEnd(s string, i int, at jsonString) (int, bool) {
 	}
 	j += from
 	k := j
-	for k > 0 && s[k-1] == '\\' {
+	for k > c.last && s[k-1] == '\\' {
 		k--
 	}
+	if k == c.last {
+		k = c.start
+	}
+	c.last, c.start = j, k
 	run := j - k // [lydite:exclude_from_mutation][j+k and j-k have the same parity, the only thing read of run]
 	if k == 0 && at.escaped {
 		// s[0] is the byte the backslash before s escapes.
@@ -1743,6 +1764,62 @@ func (r *Redactor) Text(s string) string { return r.line(s) }
 // value of a key r redacts that is not a string becomes the key's marker as a JSON string.
 func (r *Redactor) JSON(s string) string { return r.lineAs(s, shapeJSON) }
 
+// stringJSON returns the JSON text of s, a decoded string value no Rule claims, redacted as
+// [Redactor.JSON] redacts it. Quoting can hide a prefix, a tab or a quote in it becoming a JSON
+// escape the prefix Rule does not match, so a string that holds a token after such a prefix fails
+// closed to the marker of the first Rule that finds one.
+func (r *Redactor) stringJSON(s string) string {
+	for _, c := range r.content {
+		if c.prefix == nil {
+			continue
+		}
+		for _, m := range c.prefix.FindAllStringSubmatchIndex(s, -1) {
+			if p := s[m[2]:m[3]]; quoteJSON(p) != `"`+p+`"` {
+				return quoteJSON(c.strategy.marker())
+			}
+		}
+	}
+	return r.JSON(quoteJSON(s))
+}
+
+// numberJSON returns raw, the text of a JSON number no content Rule matches, or what the first Rule
+// that matches it puts in its place, a JSON string. A prefix Rule matches a number that holds a token
+// after one of its prefixes, and replaces the number whole with its Strategy's marker under every
+// Strategy, as a prefix that keeps its digits and marks the rest leaves no valid JSON. A pattern Rule
+// matches the whole number and applies its Strategy. A number a mask or partial Strategy rewrites
+// takes the Strategy's marker when another Rule matches it too or a Rule finds something in the
+// rewritten text, as the kept digits would leak part of what that Rule covers.
+func (r *Redactor) numberJSON(raw string) string {
+	var first *Strategy
+	for i, c := range r.content {
+		if c.prefix != nil {
+			if !c.prefix.MatchString(raw) {
+				continue
+			}
+		} else if len(r.matchValues([]valueRule{c.value}, raw, shapeJSON, jsonString{})) == 0 {
+			continue
+		}
+		if first != nil {
+			return quoteJSON(first.marker())
+		}
+		if c.prefix != nil {
+			return quoteJSON(c.strategy.marker())
+		}
+		first = &r.content[i].strategy
+		if !first.rewritesText() {
+			break
+		}
+	}
+	if first == nil {
+		return raw
+	}
+	out := first.applyJSON(raw)
+	if first.rewritesText() && r.JSON(out) != out {
+		return quoteJSON(first.marker())
+	}
+	return out
+}
+
 // Name returns s, an attribute or group name written as a JSON property name or as the key of a
 // text line, with every secret replaced as it is inside a JSON property name: a prefix or pattern
 // match takes its Rule's marker under every Strategy, as [contentRule.rewritten] gives it, and
@@ -1805,7 +1882,9 @@ func (r *Redactor) name(s string) string {
 }
 
 // HasRules reports whether r holds any key, prefix or value pattern. A Redactor with no rule
-// returns every text as it is.
+// returns every text as it is. A path Rule is not counted: only [Redactor.JSONBytes] and
+// [Redactor.Value] read it, so a Redactor of path Rules alone reports false while those two
+// still redact.
 func (r *Redactor) HasRules() bool { return r.rules }
 
 // HasValueRules reports whether r holds any value pattern.
