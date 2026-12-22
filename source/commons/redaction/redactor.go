@@ -1214,10 +1214,11 @@ func (r *Redactor) matchValues(values []valueRule, s string, shape lineShape, at
 	var out []valueMatch
 	for _, v := range values {
 		covered := 0
+		var escapes escapeCursor
 		for _, m := range v.re.FindAllStringIndex(s, -1) {
 			start, end := m[0], m[1]
 			if shape == shapeJSON {
-				if esc, ok := escapeEnd(s, start, at); ok {
+				if esc, ok := escapes.end(s, start, at); ok {
 					// A match that lies inside the escape, which is not text to redact, leaves nothing
 					// after it to match again, or only an empty match, which is skipped below.
 					again := v.re.FindStringIndex(s[min(esc, end):end])
@@ -1385,11 +1386,20 @@ func overlaps(spans [][]int, start, end int) bool {
 	return i < len(spans) && spans[i][0] < end
 }
 
-// escapeEnd returns the end of the JSON string escape that s[i] lies inside, after its backslash,
-// and reports whether there is one: s[i] is the byte a backslash escapes, or one of the four hex
-// digits of a "\u" escape. at is the string state at the start of s; when it is escaped, s[0] is
-// the byte a backslash before s escapes, and when it has hex digits pending, s starts with them.
-func escapeEnd(s string, i int, at jsonString) (int, bool) {
+// escapeCursor finds the JSON string escapes that offsets of one text lie inside. It remembers the
+// last backslash it examined and where the run of backslashes holding it starts, so the offsets it is
+// asked for are in order, and a run is walked once however many of them follow its backslashes. The
+// zero value is ready to use.
+type escapeCursor struct {
+	last, start int
+}
+
+// end returns the end of the JSON string escape that s[i] lies inside, after its backslash, and
+// reports whether there is one: s[i] is the byte a backslash escapes, or one of the four hex digits
+// of a "\u" escape. s is the text of every call, and i is at or after every i asked for before. at is
+// the string state at the start of s; when it is escaped, s[0] is the byte a backslash before s
+// escapes, and when it has hex digits pending, s starts with them.
+func (c *escapeCursor) end(s string, i int, at jsonString) (int, bool) {
 	if i < int(at.hex) {
 		return min(int(at.hex), len(s)), true
 	}
@@ -1410,9 +1420,13 @@ func escapeEnd(s string, i int, at jsonString) (int, bool) {
 	}
 	j += from
 	k := j
-	for k > 0 && s[k-1] == '\\' {
+	for k > c.last && s[k-1] == '\\' {
 		k--
 	}
+	if k == c.last {
+		k = c.start
+	}
+	c.last, c.start = j, k
 	run := j - k // [lydite:exclude_from_mutation][j+k and j-k have the same parity, the only thing read of run]
 	if k == 0 && at.escaped {
 		// s[0] is the byte the backslash before s escapes.

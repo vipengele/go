@@ -120,6 +120,11 @@ func TestValueRedactsHeaderAndValuesShapes(t *testing.T) {
 		t.Errorf("Value(values) = %v, %v", got, err)
 	}
 
+	got, err = r.Value(bag{"Authorization": "x", "q": "fine"})
+	if m, ok := got.Value.(bag); err != nil || !ok || !got.Redacted || m["Authorization"] != "[REDACTED]" || m["q"] != "fine" {
+		t.Errorf("Value(bag) = %v, %v", got, err)
+	}
+
 	got, err = r.Value(map[string]string{"Authorization": "x", "q": "fine"})
 	if m, ok := got.Value.(map[string]string); err != nil || !ok || m["Authorization"] == "x" || m["q"] != "fine" {
 		t.Errorf("Value(map[string]string) = %v, %v", got, err)
