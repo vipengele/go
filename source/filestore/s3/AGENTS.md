@@ -30,4 +30,15 @@ go mod tidy
 - The `TestServer*` tests run the store against a real server and skip unless the four
   `S3_TEST_*` variables are set; the header of `testdata/compose.yaml` has the commands. The
   `test-s3` job of `ci-test.yml` names each of them.
+- The server image digest is written in both `testdata/compose.yaml` and the `test-s3` job of
+  `ci-test.yml`; no updater reads either, so change them together by hand. The `filestore-s3`
+  component of `.lydite/components.yml` starts the same compose service.
 - Credentials are options, never part of the `Config` and never in a log record.
+- An error from an S3 response carries its status and error code, never the rest of the body: a
+  signature refusal quotes the access key ID and the request.
+- `List` fails on a 200 that is not a `ListBucketResult`, and `Read` does not report
+  `NoSuchBucket` as `filestore.ErrNotFound`: either would let a `Cache` treat a misconfiguration
+  as missing files.
+- The signer covers only headers that nothing changes after signing (`isSigned` in
+  `internal/sigv4`). The signing Filter sits at `httpclient.OrderAttempt`, so each retry is signed
+  anew, on a clone of the request.
