@@ -25,4 +25,6 @@ go mod tidy
 - Requests are signed by this module's own Signature Version 4 code: no cloud SDK and no other
   third-party module (ADR-0061). `depguard` in `.golangci.yml` allows the standard library,
   `filestore`, `httpclient` and `commons`, nothing else.
+- `s3test` is an in-process S3-compatible server that verifies signatures; the tests run the store
+  against it.
 - Credentials are options, never part of the `Config` and never in a log record.
