@@ -45,7 +45,8 @@ type Options struct {
 	Writer io.Writer
 	// Redaction names what is redacted. The zero value redacts nothing.
 	Redaction redaction.Redaction
-	// Downstream are handlers each record is handed to as well, once redacted.
+	// Downstream are handlers each record is handed to as well, once redacted. A path Rule is matched
+	// from the Logger's root and does not see groups a handler already has open.
 	Downstream []slog.Handler
 }
 
@@ -63,7 +64,8 @@ type HandlerOptions struct {
 	Format Format
 	// Redaction names what is redacted. The zero value redacts nothing.
 	Redaction redaction.Redaction
-	// Downstream are handlers each record is handed to as well, once redacted.
+	// Downstream are handlers each record is handed to as well, once redacted. A path Rule is matched
+	// from the Logger's root and does not see groups a handler already has open.
 	Downstream []slog.Handler
 }
 
@@ -107,7 +109,8 @@ func New(opts Options) (*Logger, error) {
 
 // Wrap builds a Logger that writes through h. It has the handler layer of redaction only: h
 // receives each record redacted, but bytes h writes on its own are not, as the writer beneath an
-// arbitrary handler is not known. [Logger.Writer] of the Logger is nil.
+// arbitrary handler is not known. [Logger.Writer] of the Logger is nil. A path Rule is matched from
+// the Logger's root and does not see groups h already has open.
 func Wrap(h slog.Handler, opts HandlerOptions) *Logger {
 	return build(h, newRedactor(opts.Redaction), opts.Format, opts.Downstream)
 }

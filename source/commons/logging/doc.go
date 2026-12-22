@@ -98,6 +98,10 @@
 //   - The members "time" and "level" the handler beneath writes itself, except in a JSON line that
 //     passes through the writer: a path such as $.time finds nothing in the text format, through [Wrap]
 //     or in a downstream handler.
+//   - A group already opened on a handler given to [Wrap] or as a downstream handler. A path starts at
+//     the root of the Logger, and a [slog.Handler] does not tell which groups it has open, so over
+//     h.WithGroup("visit") the path $.patient.name names the attribute "name" of the Logger's group
+//     "patient", and $.visit.patient.name finds nothing.
 //
 // # Levels
 //

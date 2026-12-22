@@ -429,6 +429,18 @@ func TestFollowingHandlerAppliesPathRulesAcrossGroups(t *testing.T) {
 	}
 }
 
+func TestPathRulesStartAtTheLoggerRoot(t *testing.T) {
+	for expr, redacted := range map[string]bool{"$.patient.name": true, "$.visit.patient.name": false} {
+		var buf bytes.Buffer
+		next := slog.NewJSONHandler(&buf, nil).WithGroup("visit")
+		Wrap(next, HandlerOptions{Format: FormatJSON, Redaction: pathRule(expr, redaction.Marker("name"))}).
+			WithGroup("patient").InfoContext(t.Context(), "m", "name", "Ada")
+		if out := buf.String(); strings.Contains(out, "Ada") == redacted {
+			t.Errorf("%s wrote %q", expr, out)
+		}
+	}
+}
+
 // TestHandlerThenWriterRedactAsOnePass checks that a record both layers of a Logger redact is the
 // record redacted once, as a JSON body is.
 func TestHandlerThenWriterRedactAsOnePass(t *testing.T) {
