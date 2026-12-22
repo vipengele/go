@@ -120,31 +120,88 @@ func parseBracket(expr string, i int, fail func(string)) (string, int) {
 	return b.String(), j + 2
 }
 
+// The match of a path p against the keys read so far is the set of the steps the next key may be
+// read by, held as len(p)+1 bools indexed by step. Position len(p), past the last step, is set when
+// the keys read are the whole of a path p names. Keeping every such step makes reading one more key
+// cost len(p), whatever the number of keys before it.
+
+// start appends to dst the set of p before any key is read.
+func (p jsonPath) start(dst []bool) []bool {
+	n := len(dst)
+	dst = append(dst, make([]bool, len(p)+1)...)
+	p.reach(dst[n:], 0)
+	return dst
+}
+
+// advance appends to dst the set that follows set once key is read: a wildcard step stays, as it
+// takes any key, and a name step equal to key, in letter case, gives way to the next step.
+func (p jsonPath) advance(dst, set []bool, key string) []bool {
+	n := len(dst)
+	dst = append(dst, make([]bool, len(p)+1)...)
+	next := dst[n:]
+	for i, step := range p {
+		switch {
+		case !set[i]:
+		case step.wildcard:
+			p.reach(next, i)
+		case step.name == key:
+			p.reach(next, i+1)
+		}
+	}
+	return dst
+}
+
+// reach adds position i to set, and the position after it when step i is a wildcard, which matches
+// no key as well. One position further is enough, as p holds no two adjacent wildcards.
+func (p jsonPath) reach(set []bool, i int) {
+	set[i] = true
+	if i < len(p) && p[i].wildcard {
+		set[i+1] = true
+	}
+}
+
 // matches reports whether keys, the object keys from the root to a node with arrays left out,
 // is the whole of a path p names: every name step matches one key exactly and in letter case,
 // and a wildcard step matches zero or more keys.
 func (p jsonPath) matches(keys []string) bool {
-	// The last wildcard seen and the key it is next tried to end before: on a mismatch the
-	// wildcard takes one more key and matching resumes after it.
-	star, resume := -1, 0
-	s, k := 0, 0
-	for k < len(keys) {
-		switch {
-		case s < len(p) && p[s].wildcard:
-			star, resume = s, k
-			s++
-		case s < len(p) && p[s].name == keys[k]:
-			s++
-			k++
-		case star >= 0:
-			resume++
-			s, k = star+1, resume
-		default:
-			return false
-		}
+	set := p.start(nil)
+	for _, key := range keys {
+		set = p.advance(nil, set, key)
 	}
-	for s < len(p) && p[s].wildcard {
-		s++
-	}
-	return s == len(p)
+	return set[len(p)]
 }
+
+// pathSets holds the sets of every path Rule, in Rule order, for the node being read and for each
+// node its key path passes through. The sets of one node lie end to end in width bools, and those
+// of the node being read come last, so one buffer serves a whole document.
+type pathSets struct {
+	rules []pathRule
+	sets  []bool
+	width int
+}
+
+// newPathSets returns the sets of rules at the root of a document.
+func newPathSets(rules []pathRule) pathSets {
+	s := pathSets{rules: rules}
+	for _, p := range rules {
+		s.sets = p.path.start(s.sets)
+	}
+	s.width = len(s.sets)
+	return s
+}
+
+// node returns the sets of the node being read.
+func (s *pathSets) node() []bool { return s.sets[len(s.sets)-s.width:] }
+
+// push moves to the member key of the node being read.
+func (s *pathSets) push(key string) {
+	parent := s.node()
+	for _, p := range s.rules {
+		n := len(p.path) + 1
+		s.sets = p.path.advance(s.sets, parent[:n], key)
+		parent = parent[n:]
+	}
+}
+
+// pop moves back to the node the last push moved from.
+func (s *pathSets) pop() { s.sets = s.sets[:len(s.sets)-s.width] }

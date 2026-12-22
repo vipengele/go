@@ -233,7 +233,7 @@ func TestJSONBytesRefusesInvalidJSON(t *testing.T) {
 // no content instead of exhausting the stack, inside a claimed value as outside one, and that nesting
 // just under it is still redacted.
 func TestJSONBytesBoundsNesting(t *testing.T) {
-	r := New(NewRedaction().Keys("password"))
+	r := New(NewRedaction().HTTP().Keys("password"))
 	arrays := func(n int, inner string) string {
 		return strings.Repeat("[", n) + inner + strings.Repeat("]", n)
 	}
@@ -256,19 +256,15 @@ func TestJSONBytesBoundsNesting(t *testing.T) {
 			t.Errorf("JSONBytes(%d bytes) = %d bytes, %v, %v, want nil, false, ErrCannotRedact", len(in), len(out), redacted, err)
 		}
 	}
-	for name, in := range map[string]string{
-		"arrays":  arrays(maxJSONDepth-1, `"Bearer abc.def"`),
-		"objects": objects(maxJSONDepth-1, `{"password":"x"}`),
-	} {
-		out, _, err := r.JSONBytes([]byte(in))
-		if err != nil {
-			t.Errorf("%s: JSONBytes below the limit = %v, want nil", name, err)
-		}
-		if strings.Contains(string(out), `"x"`) {
-			t.Errorf("%s: password left in the output", name)
-		}
-	}
 	for name, tt := range map[string]struct{ in, want string }{
+		"arrays": {
+			in:   arrays(maxJSONDepth-1, `"Bearer abc.def"`),
+			want: arrays(maxJSONDepth-1, `"Bearer [REDACTED:credential]"`),
+		},
+		"objects": {
+			in:   objects(maxJSONDepth-1, `{"password":"x"}`),
+			want: objects(maxJSONDepth-1, `{"password":"[REDACTED]"}`),
+		},
 		"claimed array": {
 			in:   `{"password":` + arrays(maxJSONDepth-1, `"x"`) + `}`,
 			want: `{"password":` + arrays(maxJSONDepth-1, `"[REDACTED]"`) + `}`,
@@ -304,6 +300,21 @@ func TestJSONBytesRedactsDeepClaimedArray(t *testing.T) {
 	}
 	if want := doc(strings.Repeat("*", runes)); string(out) != want {
 		t.Errorf("JSONBytes = %d bytes, want the string masked in %d bytes", len(out), len(want))
+	}
+}
+
+// BenchmarkJSONBytesDeepWildcard measures a Rule with a wildcard over a chain of nested objects,
+// whose cost per object does not grow with the depth of the object.
+func BenchmarkJSONBytesDeepWildcard(b *testing.B) {
+	const depth = 5000
+	r := New(NewRedaction().Add(NewRule(Path("$*.password"), Mask("password"))))
+	doc := []byte(strings.Repeat(`{"a":`, depth) + `{"password":"x"}` + strings.Repeat("}", depth))
+	b.SetBytes(int64(len(doc)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, redacted, err := r.JSONBytes(doc); err != nil || !redacted {
+			b.Fatalf("JSONBytes = %v, %v, want true, nil", redacted, err)
+		}
 	}
 }
 

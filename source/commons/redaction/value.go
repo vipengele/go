@@ -38,7 +38,7 @@ func plainTypes() []reflect.Type {
 // method of such a type is called. So does a v whose maps and slices nest deeper than 10000 levels,
 // the bound of [Redactor.JSONBytes], as one that holds itself does.
 func (r *Redactor) Value(v any) (Result[any], error) {
-	w := &valueWalker{r: r}
+	w := &valueWalker{r: r, paths: newPathSets(r.paths)}
 	out, err := w.value(false, "", v)
 	if err != nil {
 		return Result[any]{}, err
@@ -46,10 +46,10 @@ func (r *Redactor) Value(v any) (Result[any], error) {
 	return Result[any]{Value: out, Redacted: w.redacted}, nil
 }
 
-// valueWalker rewrites a decoded value; keys is the key path of the node being read.
+// valueWalker rewrites a decoded value; paths is the match of the path Rules at the node being read.
 type valueWalker struct {
 	r        *Redactor
-	keys     []string
+	paths    pathSets
 	redacted bool
 	// depth is the number of maps and slices being read.
 	depth int
@@ -70,9 +70,9 @@ func refuse(v any) error {
 	return fmt.Errorf("%w: a value of type %T", ErrCannotRedact, v)
 }
 
-// value returns the copy of v, the node at w.keys, which is the value of key when keyed is set.
+// value returns the copy of v, the node w.paths is at, which is the value of key when keyed is set.
 func (w *valueWalker) value(keyed bool, key string, v any) (any, error) {
-	if st, ok := w.r.claim(w.keys, keyed, key); ok {
+	if st, ok := w.r.claim(w.paths.node(), keyed, key); ok {
 		return w.claimed(st, v)
 	}
 	return w.unclaimed(v)
@@ -250,9 +250,9 @@ func (w *valueWalker) entry(k string, e any) (string, any, error) {
 	if name != k {
 		w.redacted = true
 	}
-	w.keys = append(w.keys, k)
+	w.paths.push(k)
 	c, err := w.value(true, k, e)
-	w.keys = w.keys[:len(w.keys)-1]
+	w.paths.pop()
 	return name, c, err
 }
 

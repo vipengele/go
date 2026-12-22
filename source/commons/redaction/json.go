@@ -46,7 +46,7 @@ type pathRule struct {
 // empty input, a syntax error or text after the document, returns a nil output and an error that
 // wraps [ErrCannotRedact].
 func (r *Redactor) JSONBytes(b []byte) ([]byte, bool, error) {
-	w := &jsonRewriter{r: r, src: b, dec: newJSONDecoder(b)}
+	w := &jsonRewriter{r: r, src: b, dec: newJSONDecoder(b), paths: newPathSets(r.paths)}
 	if err := w.value(false, ""); err != nil {
 		return nil, false, w.refusal(err)
 	}
@@ -68,14 +68,14 @@ func newJSONDecoder(b []byte) *json.Decoder {
 }
 
 // jsonRewriter walks the JSON document src with dec and collects in out the bytes of src up to
-// last, each replaced value rewritten; keys is the key path of the node being read.
+// last, each replaced value rewritten; paths is the match of the path Rules at the node being read.
 type jsonRewriter struct {
-	r    *Redactor
-	src  []byte
-	dec  *json.Decoder
-	out  []byte
-	last int64
-	keys []string
+	r     *Redactor
+	src   []byte
+	dec   *json.Decoder
+	out   []byte
+	last  int64
+	paths pathSets
 	// depth is the number of arrays and objects being read.
 	depth int
 }
@@ -123,10 +123,10 @@ func (w *jsonRewriter) start(prev int64) int64 {
 	return prev
 }
 
-// value reads the next value, the node at w.keys, which is the value of key when keyed is set,
+// value reads the next value, the node w.paths is at, which is the value of key when keyed is set,
 // rewriting it whole when a Rule claims it and walking into it otherwise.
 func (w *jsonRewriter) value(keyed bool, key string) error {
-	if st, ok := w.r.claim(w.keys, keyed, key); ok {
+	if st, ok := w.r.claim(w.paths.node(), keyed, key); ok {
 		return w.claimed(st)
 	}
 	prev := w.dec.InputOffset()
@@ -250,20 +250,20 @@ func (w *jsonRewriter) object() error {
 		if name := w.r.Name(key); name != key {
 			w.replace(w.start(prev), w.dec.InputOffset(), []byte(quoteJSON(name)))
 		}
-		w.keys = append(w.keys, key)
+		w.paths.push(key)
 		if err := w.value(true, key); err != nil {
 			return err
 		}
-		w.keys = w.keys[:len(w.keys)-1]
+		w.paths.pop()
 	}
 	_, err := w.dec.Token()
 	return err
 }
 
-// claim returns the Strategy of the first Rule that claims the node at the key path keys, the value
-// of key when keyed is set, and reports whether one does: a name Rule naming key, or a path Rule
-// matching keys.
-func (r *Redactor) claim(keys []string, keyed bool, key string) (Strategy, bool) {
+// claim returns the Strategy of the first Rule that claims a node, the value of key when keyed is
+// set, and reports whether one does: a name Rule naming key, or a path Rule matching the key path of
+// the node. sets holds the node's [pathSets.node].
+func (r *Redactor) claim(sets []bool, keyed bool, key string) (Strategy, bool) {
 	at, named := 0, false
 	if keyed {
 		at, named = r.keyRule[normaliseKey(key)]
@@ -272,9 +272,11 @@ func (r *Redactor) claim(keys []string, keyed bool, key string) (Strategy, bool)
 		if named && p.at > at {
 			break
 		}
-		if p.path.matches(keys) {
+		end := len(p.path)
+		if sets[end] {
 			return p.strategy, true
 		}
+		sets = sets[end+1:]
 	}
 	if named {
 		return r.keys[normaliseKey(key)], true

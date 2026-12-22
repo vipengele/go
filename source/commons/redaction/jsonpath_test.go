@@ -51,6 +51,13 @@ func TestPathMatchesTheWholeKeyPath(t *testing.T) {
 		{"$", []string{"a"}, false},
 		{"$.*.a.*.a", []string{"a", "a", "b", "a"}, true},
 		{"$.*.a.*.a", []string{"a", "b"}, false},
+		{"$.*.a.*.b", []string{"a", "b", "a", "c", "b"}, true},
+		{"$.*.a.*.b", []string{"a", "b", "a", "c"}, false},
+		{"$.*.a.*.b", []string{"b", "b", "a"}, false},
+		{"$.*.a.b.*.c", []string{"a", "a", "b", "c", "c"}, true},
+		{"$.*.a.b.*.c", []string{"a", "c", "b", "c"}, false},
+		{"$*.a", []string{"a", "a"}, true},
+		{"$*.a", []string{"a", "b"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%s/%s", tt.expr, strings.Join(tt.keys, ".")), func(t *testing.T) {
