@@ -31,8 +31,8 @@ type pathRule struct {
 // A node is claimed by the first Rule, in the order of the Redaction, that names its key, matched
 // normalised, or whose [Path] matches its key path; every occurrence of a duplicated key is claimed.
 // A claimed string or number takes the Rule's Strategy, written as a JSON string, or the Strategy's
-// marker when a prefix, pattern or "Name:" text Rule finds something in its text, in the text a mask
-// or partial Strategy makes of it, or in that text as JSON writes it, with its escapes. A claimed
+// marker when a prefix, pattern or "Name:" text Rule finds something in its text or in the text a mask
+// or partial Strategy makes of it, each read also as JSON writes it, with its escapes. A claimed
 // object, boolean or null takes the Strategy's marker as a JSON string, and a claimed array has each
 // element claimed so, at any depth of nested arrays. In what no Rule claims, every string value is
 // redacted by the prefix, pattern and "Name:" text Rules as [Redactor.JSON] redacts it, a number by
@@ -303,14 +303,17 @@ func (r *Redactor) claim(paths *pathSets, keyed bool, key, name string) (Strateg
 }
 
 // claimedText returns text, a string or the text of a number a Rule claims, rewritten by st as
-// [Redactor.keyText] rewrites it, or the marker of st when the result, read as an unclaimed string of
-// a JSON document, is redacted again. A Rule may name the value only by a key as written, which the
+// [Redactor.keyText] rewrites it, or the marker of st when text or the result, read as an unclaimed
+// string of a JSON document, is redacted. A Rule may name the value only by a key as written, which the
 // output does not hold, and quoting can show a content Rule a match the text does not: the n of a line
-// break written \n is a word character, so \B holds after it. A marker Strategy yields its marker
-// whatever the check finds.
+// break written \n is a word character, so \B holds after it. The result can keep part of a match only
+// text holds, and a mask can make a match text does not hold, so both are read.
 func (r *Redactor) claimedText(st Strategy, text string) string {
+	if !st.rewritesText() {
+		return st.marker()
+	}
 	out := r.keyText(st, text)
-	if r.stringJSON(out) != quoteJSON(out) {
+	if r.stringJSON(text) != quoteJSON(text) || r.stringJSON(out) != quoteJSON(out) {
 		return st.marker()
 	}
 	return out

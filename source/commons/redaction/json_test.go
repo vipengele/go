@@ -3,6 +3,7 @@ package redaction
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -325,12 +326,49 @@ func spellingCases() map[string]spellingCase {
 			in:   `{"ghp_xyz":"A\nabc` + strings.Repeat("x", 29) + `"}`,
 			want: `{"ghp_[REDACTED]":"[REDACTED:p]"}`,
 		},
+		"a partial path as written keeping part of a match only the original holds as JSON writes it": {
+			red: red(NewRule(Path("$.ghp_xyz"), Partial("p"))).
+				Pattern("abc", regexp.MustCompile(`\Babcx{5}`), nil),
+			in:   `{"ghp_xyz":"A\nabc` + strings.Repeat("x", 29) + `"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:p]"}`,
+		},
+		"a partial path as written making a match only the masked text holds as JSON writes it": {
+			red: red(NewRule(Path("$.ghp_xyz"), Partial("p"))).
+				Pattern("abc", regexp.MustCompile(`\Babc\*`), nil),
+			in:   `{"ghp_xyz":"A\nabc` + strings.Repeat("x", 29) + `"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:p]"}`,
+		},
 		"a partial path as written keeping a line break no pattern finds": {
 			red: red(NewRule(Path("$.ghp_xyz"), Partial("p"))).
 				Pattern("abc", regexp.MustCompile(`\Babc`), nil),
 			in:   `{"ghp_xyz":"A\nxyz` + strings.Repeat("x", 29) + `"}`,
 			want: `{"ghp_[REDACTED]":"A\nxyz` + strings.Repeat("*", 24) + `xxxxx"}`,
 		},
+	}
+}
+
+// TestMarkerClaimReadsNoContentRule pins that a value claimed under a marker Strategy, in JSONBytes and
+// in Value, takes the marker without a content Rule reading it, as no finding changes the marker.
+func TestMarkerClaimReadsNoContentRule(t *testing.T) {
+	calls := 0
+	// Redacting the key reads it beside a one-digit value, which four digits do not match.
+	count := func(string) bool {
+		calls++
+		return true
+	}
+	r := New(NewRedaction().Add(NewRule(Path("$.n"), Marker("n"))).
+		Pattern("digits", regexp.MustCompile(`\d{4}`), count))
+	in, want := `{"n":"1234"}`, `{"n":"[REDACTED:n]"}`
+	out, redacted, err := r.JSONBytes([]byte(in))
+	if err != nil || string(out) != want || !redacted {
+		t.Errorf("JSONBytes(%s) = %s, %v, %v, want %s, true", in, out, redacted, err, want)
+	}
+	res, err := r.Value(map[string]any{"n": "1234"})
+	if err != nil || !reflect.DeepEqual(res.Value, map[string]any{"n": "[REDACTED:n]"}) || !res.Redacted {
+		t.Errorf("Value = %v, %v, %v, want the marker of n, true", res.Value, res.Redacted, err)
+	}
+	if calls != 0 {
+		t.Errorf("a pattern Rule read the claimed value %d times, want 0", calls)
 	}
 }
 
