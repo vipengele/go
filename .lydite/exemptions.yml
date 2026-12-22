@@ -44,6 +44,8 @@ exemptions:
       - source/filelock/go.sum
       - source/filestore/go.mod
       - source/filestore/go.sum
+      - source/filestore/s3/go.mod
+      - source/filestore/s3/go.sum
       - source/httpclient/go.mod
       - source/httpclient/go.sum
       - source/httpclient/telemetry/go.mod

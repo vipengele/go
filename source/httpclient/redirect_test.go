@@ -477,6 +477,7 @@ func TestRedirectPolicyStripsCredentialsAcrossAnAuthority(t *testing.T) {
 		req.Header.Set("Cookie", "session=secret")
 		req.Header.Set("Cookie2", "legacy=secret")
 		req.Header.Set("Referer", "https://example.com/")
+		req.Header.Set("X-Amz-Security-Token", "session-token")
 		req.Header.Set("X-Api-Key", "forwarded")
 
 		return req
@@ -484,7 +485,7 @@ func TestRedirectPolicyStripsCredentialsAcrossAnAuthority(t *testing.T) {
 
 	credentials := []string{
 		"Authorization", "Proxy-Authorization", "Www-Authenticate", "Proxy-Authenticate",
-		"Cookie", "Cookie2", "Referer",
+		"Cookie", "Cookie2", "Referer", "X-Amz-Security-Token",
 	}
 
 	tests := []struct {

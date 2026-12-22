@@ -51,7 +51,8 @@ go mod tidy
   `localhost` is another authority from any other spelling (`LOCALHOST`), though the same host:
   `ProxyFromEnvironment` bypasses the proxy for the exact literal `"localhost"` only. A followed
   redirect to another authority has Authorization, Proxy-Authorization, Www-Authenticate,
-  Proxy-Authenticate, Cookie, Cookie2 and Referer deleted under every stored key that
+  Proxy-Authenticate, Cookie, Cookie2, Referer and X-Amz-Security-Token (the AWS session token,
+  which net/http forwards to any host) deleted under every stored key that
   canonicalises to one of them (net/http copies headers under their stored keys, so `Header.Del`
   misses a lowercase key); net/http keeps them for the same hostname on another port, for a
   subdomain and across a scheme change; the scheme is part of the authority, so a downgrade allowed

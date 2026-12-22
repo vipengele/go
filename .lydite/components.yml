@@ -24,6 +24,10 @@
 # source/postgres/testdata/compose.yaml and set POSTGRES_TEST_DIRECT_URL and
 # POSTGRES_TEST_POOLED_URL to them, so their database-gated tests run instead of skipping.
 #
+# The filestore-s3 component brings up the S3-compatible server of
+# source/filestore/s3/testdata/compose.yaml and sets the S3_TEST_* variables to it, so its server
+# tests run instead of skipping.
+#
 # .github/scripts/set-go-version.sh sets or checks every project's go directive, and
 # set-go-version_test.sh is its self-test. lydite has no runner for a bash suite, so both are
 # excluded, and .github/workflows/ci-preflight.yml runs the self-test and the check on every change.
@@ -72,6 +76,19 @@ components:
     dir: source/filestore
     runner: go-test
     args: ["-race", "./..."]
+  - name: filestore-s3
+    dir: source/filestore/s3
+    runner: go-test
+    args: ["-race", "./..."]
+    compose:
+      file: testdata/compose.yaml
+      up: [s3]
+      wait: healthy
+    env:
+      S3_TEST_ENDPOINT: "http://127.0.0.1:17070"
+      S3_TEST_BUCKET: "s3test"
+      S3_TEST_ACCESS_KEY: "s3test"
+      S3_TEST_SECRET_KEY: "s3test-secret"
   - name: resilience
     dir: source/resilience
     runner: go-test

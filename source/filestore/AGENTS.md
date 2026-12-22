@@ -18,6 +18,8 @@ go mod tidy
 
 ## Gotchas
 
+- `s3/` is a nested project, the S3-compatible `Store` (`s3/AGENTS.md`): a module of its own that
+  the commands above do not cover.
 - `depguard` in `.golangci.yml` allows the standard library, `go.vipengele.org/commons` and this
   module, nothing else. Every dependent inherits what is added here.
 - `commons` is required at its last tag and developed through the root `go.work`
