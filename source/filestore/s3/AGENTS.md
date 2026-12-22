@@ -27,4 +27,7 @@ go mod tidy
   `filestore`, `httpclient` and `commons`, nothing else.
 - `s3test` is an in-process S3-compatible server that verifies signatures; the tests run the store
   against it.
+- The `TestServer*` tests run the store against a real server and skip unless the four
+  `S3_TEST_*` variables are set; the header of `testdata/compose.yaml` has the commands. The
+  `test-s3` job of `ci-test.yml` names each of them.
 - Credentials are options, never part of the `Config` and never in a log record.

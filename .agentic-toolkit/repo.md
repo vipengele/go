@@ -45,9 +45,10 @@ The path rules (module path, `go` directive, siblings, nothing at the repo root,
 - `ci-build.yml` runs no `go mod tidy` and checks no `go.mod` shape, on purpose: a dependent may use
   a sibling change no tag carries yet. The release proves tidiness and the guardrails (ADR-0053).
 - `ci-test.yml` has container-backed jobs (`test-supervisor` for `daemon`, `test-postgres` for
-  `postgres` and `postgres/telemetry`). They fail on a skipped test, since a skipped test exits 0.
-  `source/postgres/testdata/compose.yaml` is the local recipe for the same containers. Coverage is
-  gated separately by `lydite`.
+  `postgres` and `postgres/telemetry`, `test-s3` for `filestore/s3`). They fail on a skipped test,
+  since a skipped test exits 0. `source/postgres/testdata/compose.yaml` and
+  `source/filestore/s3/testdata/compose.yaml` are the local recipes for the same containers.
+  Coverage is gated separately by `lydite`.
 - `.github/workflows/release-tool.yml` is the reusable workflow tools built on
   `go.vipengele.org/update` release through. A tool pins it by the commit SHA of the tag
   `source/update/vX.Y.Z`, written `@<sha> # source/update/vX.Y.Z`, so a change to it reaches tools

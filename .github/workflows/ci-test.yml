@@ -28,6 +28,10 @@
 # against them, through the two URLs their database tests are gated on. It fails
 # when any test skips.
 #
+# When filestore/s3 is affected, test-s3 starts an S3-compatible server with docker and runs that
+# project's suite against it, through the S3_TEST_* variables its server tests are gated on. It
+# fails when any test skips.
+#
 # A failed job fails this workflow, and with it the test stage ci-gate checks.
 name: ci-test
 
@@ -302,3 +306,79 @@ jobs:
           set -uo pipefail
           docker ps -aq --filter label=pgtest | xargs -r docker rm -f
           docker network ls -q --filter label=pgtest | xargs -r docker network rm
+
+  test-s3:
+    name: test-s3
+    needs: detect
+    # contains() on an array matches whole elements, so the filestore project does not select
+    # this job.
+    if: contains(fromJSON(needs.detect.outputs.projects), 'filestore/s3')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: source/filestore/s3
+    # The same digest as source/filestore/s3/testdata/compose.yaml, the local recipe for this
+    # container; it changes in both files together, by hand. versitygw v1.12.0.
+    env:
+      S3_IMAGE: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+      S3_TEST_ENDPOINT: http://127.0.0.1:17070
+      S3_TEST_BUCKET: s3test
+      S3_TEST_ACCESS_KEY: s3test
+      S3_TEST_SECRET_KEY: s3test-secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: source/filestore/s3/go.mod
+          cache-dependency-path: source/filestore/s3/go.sum
+      # The posix backend stores a bucket as a directory under /tmp. The tests create their own
+      # buckets.
+      - name: start versitygw
+        run: |
+          set -euo pipefail
+          docker run -d --name s3test --label s3test \
+            -e ROOT_ACCESS_KEY="$S3_TEST_ACCESS_KEY" -e ROOT_SECRET_KEY="$S3_TEST_SECRET_KEY" \
+            -p 127.0.0.1:17070:7070 "$S3_IMAGE" --health /health posix /tmp
+          for _ in $(seq 60); do
+            if curl -fsS -o /dev/null "$S3_TEST_ENDPOINT/health"; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs s3test
+          echo "::error::versitygw did not become ready"
+          exit 1
+      # go test exits 0 when a test is skipped or nothing matched, so the log
+      # has to show a pass for each gated test and no skip: a test that skips
+      # here has lost the server it is gated on. The list names the tests of
+      # store_integration_test.go and changes when one is added.
+      - name: test filestore/s3
+        run: |
+          set -euo pipefail
+          go test -race -shuffle=on -v ./... 2>&1 | tee s3.log
+          if grep -q -- '--- SKIP' s3.log; then
+            grep -- '--- SKIP' s3.log
+            echo "::error::a filestore/s3 test skipped"
+            exit 1
+          fi
+          missing=0
+          for name in \
+            TestServerConformance \
+            TestServerCache \
+            TestServerRefusesAWrongSecret; do
+            if ! grep -q -- "--- PASS: ${name} " s3.log; then
+              echo "::error::filestore/s3 test ${name} did not pass"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+      - name: remove s3 containers
+        if: always()
+        run: |
+          set -uo pipefail
+          docker ps -aq --filter label=s3test | xargs -r docker rm -f

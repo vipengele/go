@@ -1,0 +1,34 @@
+# The S3-compatible server the TestServer* tests of this project run against: versitygw
+# (Apache-2.0) over a directory of its own, the container the test-s3 job of
+# .github/workflows/ci-test.yml starts. Both name the same image digest, so it is changed in both
+# files together, by hand: no updater reads either.
+#
+# From source/filestore/s3:
+#
+#   docker compose -f testdata/compose.yaml up -d --wait
+#   export S3_TEST_ENDPOINT='http://127.0.0.1:17070' S3_TEST_BUCKET='s3test'
+#   export S3_TEST_ACCESS_KEY='s3test' S3_TEST_SECRET_KEY='s3test-secret'
+#   go test -race -v ./...
+#   docker compose -f testdata/compose.yaml down
+#
+# The port is published on 127.0.0.1 only, and the credentials are fixed test values.
+name: filestore-s3test
+
+services:
+  s3:
+    # versitygw v1.12.0, the multi-platform index digest.
+    image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+    # The posix backend stores a bucket as a directory under /tmp.
+    command: ["--health", "/health", "posix", "/tmp"]
+    labels:
+      - s3test
+    environment:
+      ROOT_ACCESS_KEY: s3test
+      ROOT_SECRET_KEY: s3test-secret
+    ports:
+      - "127.0.0.1:17070:7070"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7070/health"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
