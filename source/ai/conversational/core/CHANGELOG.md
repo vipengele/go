@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.0 - 2026-12-22
+
+### Features
+
+- **ai/conversational/core:** add a versioned json encoding, model descriptions and digests (#564) (773d4eb)
+
 ## v0.0.2 - 2026-12-19
 
 ### Other changes

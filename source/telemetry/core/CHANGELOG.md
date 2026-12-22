@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.0 - 2026-12-22
+
+### Features
+
+- **telemetry:** wire the HTTP client to telemetry through a nested adapter module (#572) (f2fda0c)
+- **telemetry/core:** add a span start/end form that carries the execution context (#571) (2399fb6)
+- **telemetry:** wire the HTTP server to telemetry through a nested adapter module (#565) (e62ae6e)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.6.0
+
 ## v0.0.2 - 2026-12-19
 
 ### Other changes

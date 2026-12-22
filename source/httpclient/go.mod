@@ -3,6 +3,6 @@ module go.vipengele.org/httpclient
 go 1.27.5
 
 require (
-	go.vipengele.org/commons v0.5.0
-	go.vipengele.org/resilience v0.3.1
+	go.vipengele.org/commons v0.6.0
+	go.vipengele.org/resilience v0.3.2
 )

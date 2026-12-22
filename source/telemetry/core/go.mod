@@ -19,7 +19,7 @@ require (
 	go.opentelemetry.io/otel/sdk/log v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	go.vipengele.org/commons v0.5.0
+	go.vipengele.org/commons v0.6.0
 	google.golang.org/grpc v1.86.0
 )
 

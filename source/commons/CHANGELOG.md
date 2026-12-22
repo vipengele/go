@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.6.0 - 2026-12-22
+
+### Breaking changes
+
+- **httpserver:** authenticators return the principal they authenticated (#555) (8566f0c)
+- **commons:** move the redaction rules, redactor and writer into commons/redaction (#504) (2de118e)
+
+### Features
+
+- **commons:** add the mask and partial redaction strategies (#573) (bf2a867)
+- **commons:** build redactions from finders, strategies and ordered rules (#553) (90d9919)
+- **commons:** add securityctx and write it into every log record (#551) (c99273b)
+
 ## v0.5.0 - 2026-12-19
 
 ### Breaking changes

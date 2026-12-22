@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.6.0 - 2026-12-22
+
+### Breaking changes
+
+- **telemetry:** move the daemon adapter to daemon/telemetry as a nested module (#552) (6ff94b7)
+
+### Features
+
+- **telemetry:** wire the daemon to telemetry through an observer and the daemon adapter (#501) (1feac66)
+
+### Other changes
+
+- Require go.vipengele.org/cli/spec v0.4.3
+- Require go.vipengele.org/commons v0.6.0
+- Require go.vipengele.org/httpserver v0.3.0
+- Require go.vipengele.org/update v0.2.5
+
 ## v0.5.0 - 2026-12-19
 
 ### Breaking changes

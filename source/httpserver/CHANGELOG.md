@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.3.0 - 2026-12-22
+
+### Breaking changes
+
+- **httpserver:** authenticators return the principal they authenticated (#555) (8566f0c)
+
+### Features
+
+- **telemetry:** wire the HTTP server to telemetry through a nested adapter module (#565) (e62ae6e)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.6.0
+
 ## v0.2.0 - 2026-12-19
 
 ### Breaking changes

@@ -5,9 +5,9 @@ go 1.27.5
 require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
-	go.vipengele.org/cli/spec v0.4.2
+	go.vipengele.org/cli/spec v0.4.3
 	go.vipengele.org/cli/state v0.1.2
-	go.vipengele.org/commons v0.5.0
+	go.vipengele.org/commons v0.6.0
 	go.vipengele.org/config v0.2.2
 )
 
