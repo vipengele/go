@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -255,6 +256,39 @@ func TestSessionToken(t *testing.T) {
 	without := newStore(t, newClient(t), config(server.URL()), credentials(""))
 	if _, err := without.Read(t.Context(), "a", ""); err == nil {
 		t.Fatal("Read without the session token succeeded")
+	}
+}
+
+// A session token is a credential of the endpoint alone, so a redirect to another authority is
+// followed without it.
+func TestSessionTokenIsDroppedOnARedirectToAnotherAuthority(t *testing.T) {
+	const token = "the-session-token"
+	reached := make(chan http.Header, 1)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- r.Header.Clone()
+		_, _ = io.WriteString(w, "one")
+	}))
+	t.Cleanup(other.Close)
+	server := s3test.Start(t, s3test.WithSessionToken(token))
+	server.Intercept(func(w http.ResponseWriter, r *http.Request) bool {
+		if got := r.Header.Get("X-Amz-Security-Token"); got != token {
+			t.Errorf("X-Amz-Security-Token to the endpoint = %q, want %q", got, token)
+		}
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+		return true
+	})
+	store := newStore(t, newClient(t), config(server.URL()), credentials(token))
+
+	if _, err := store.Read(t.Context(), "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case header := <-reached:
+		if got := header.Get("X-Amz-Security-Token"); got != "" {
+			t.Errorf("X-Amz-Security-Token to another authority = %q, want none", got)
+		}
+	default:
+		t.Fatal("the redirect was not followed")
 	}
 }
 
