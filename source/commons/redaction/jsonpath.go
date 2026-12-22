@@ -1,6 +1,7 @@
 package redaction
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -172,13 +173,35 @@ func (p jsonPath) matches(keys []string) bool {
 	return set[len(p)]
 }
 
+// setStack holds one row of sets, those of every path Rule end to end, for each node of a key path,
+// the node being read last. A row that sets no position is followed only by rows that set none, so it
+// stands for every level below it, and dead counts those levels instead of holding a row for each. A
+// path whose steps before a wildcard are matched keeps the wildcard's position set at every level
+// below, so it never exhausts and each level costs one row.
+type setStack struct {
+	rows []bool
+	dead int
+}
+
+// top returns the row of the node being read, the last width bools.
+func (t *setStack) top(width int) []bool { return t.rows[len(t.rows)-width:] }
+
+// pop moves back to the node one level up.
+func (t *setStack) pop(width int) {
+	if t.dead > 0 {
+		t.dead--
+		return
+	}
+	t.rows = t.rows[:len(t.rows)-width]
+}
+
 // pathSets holds the sets of every path Rule, in Rule order, for the node being read and for each
-// node its key path passes through. The sets of one node lie end to end in width bools, and those
-// of the node being read come last, so one buffer serves a whole document.
+// node its key path passes through. The sets of one node lie end to end in width bools, a row of a
+// [setStack], so one buffer serves a whole document.
 type pathSets struct {
 	rules []pathRule
 	// sets match each key of the key path as written or as emitted, and emitted as emitted only.
-	sets, emitted []bool
+	sets, emitted setStack
 	width         int
 	// split is the number of nodes emitted holds: those of the key path from its first key emitted
 	// other than as written. Above them both matches are the same, and sets holds them alone.
@@ -189,32 +212,48 @@ type pathSets struct {
 func newPathSets(rules []pathRule) pathSets {
 	s := pathSets{rules: rules}
 	for _, p := range rules {
-		s.sets = p.path.start(s.sets)
+		s.sets.rows = p.path.start(s.sets.rows)
 	}
-	s.width = len(s.sets)
+	s.width = len(s.sets.rows)
 	return s
 }
 
 // node returns the sets of the node being read, its keys matched as written or as emitted.
-func (s *pathSets) node() []bool { return s.sets[len(s.sets)-s.width:] }
+func (s *pathSets) node() []bool { return s.sets.top(s.width) }
 
 // emittedNode returns the sets of the node being read, its keys matched only as emitted.
 func (s *pathSets) emittedNode() []bool {
 	if s.split == 0 {
 		return s.node()
 	}
-	return s.emitted[len(s.emitted)-s.width:]
+	return s.emitted.top(s.width)
 }
 
 // push moves to the member of the node being read whose key is written as key and emitted as name. A
 // path names the member by either, and a match by the emitted keys alone, which is all the output
 // holds, takes precedence in [Redactor.claim], so it is kept apart once the two spellings differ.
 func (s *pathSets) push(key, name string) {
-	if s.split > 0 || key != name {
-		s.emitted = s.advance(s.emitted, s.emittedNode(), name, name)
+	switch {
+	case s.split > 0:
+		s.descend(&s.emitted, name, name)
+		s.split++
+	case key != name:
+		// The first row of emitted follows a row of sets, and is held even when it sets nothing, so
+		// emitted has a top row whenever split is not 0.
+		s.emitted.rows = s.advance(s.emitted.rows, s.node(), name, name)
 		s.split++
 	}
-	s.sets = s.advance(s.sets, s.node(), key, name)
+	s.descend(&s.sets, key, name)
+}
+
+// descend moves t one level down, by a key written as key and emitted as name.
+func (s *pathSets) descend(t *setStack, key, name string) {
+	// A level already below an exhausted row needs no scan of that row.
+	if t.dead > 0 || !slices.Contains(t.top(s.width), true) {
+		t.dead++
+		return
+	}
+	t.rows = s.advance(t.rows, t.top(s.width), key, name)
 }
 
 // advance appends to dst the sets that follow parent, the sets of one node, once a key written as key
@@ -230,9 +269,9 @@ func (s *pathSets) advance(dst, parent []bool, key, name string) []bool {
 
 // pop moves back to the node the last push moved from.
 func (s *pathSets) pop() {
-	s.sets = s.sets[:len(s.sets)-s.width]
+	s.sets.pop(s.width)
 	if s.split > 0 {
-		s.emitted = s.emitted[:len(s.emitted)-s.width]
+		s.emitted.pop(s.width)
 		s.split--
 	}
 }

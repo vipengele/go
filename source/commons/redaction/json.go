@@ -306,10 +306,11 @@ func (r *Redactor) claim(paths *pathSets, keyed bool, key, name string) (Strateg
 // [Redactor.keyText] rewrites it, or the marker of st when the result, read as an unclaimed string of
 // a JSON document, is redacted again. A Rule may name the value only by a key as written, which the
 // output does not hold, and quoting can show a content Rule a match the text does not: the n of a line
-// break written \n is a word character, so \B holds after it.
+// break written \n is a word character, so \B holds after it. A marker Strategy yields its marker
+// whatever the check finds.
 func (r *Redactor) claimedText(st Strategy, text string) string {
 	out := r.keyText(st, text)
-	if st.rewritesText() && r.stringJSON(out) != quoteJSON(out) {
+	if r.stringJSON(out) != quoteJSON(out) {
 		return st.marker()
 	}
 	return out

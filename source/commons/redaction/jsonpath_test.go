@@ -132,3 +132,103 @@ func TestPathPanicsOnUnsupportedSyntax(t *testing.T) {
 		})
 	}
 }
+
+// TestPathSetsHoldNoRowBelowAnExhaustedLevel pins that levels no path can match below cost no row,
+// under a key emitted as written or not, and that popping them returns to the sets of each level
+// above, where a sibling still matches.
+func TestPathSetsHoldNoRowBelowAnExhaustedLevel(t *testing.T) {
+	const levels = 100
+	tests := []struct {
+		name      string
+		key, emit string
+		emitted   int // rows of emitted while below the key
+	}{
+		{"key emitted as written", "other", "other", 0},
+		{"renamed key", "secret-other", "[REDACTED]", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newPathSets([]pathRule{{path: Path("$.a.b").path}, {path: Path("$.a.c.d").path}})
+			// matched reports whether each path ends at the node being read, in both matches.
+			matched := func() [2][2]bool {
+				n, e := s.node(), s.emittedNode()
+				return [2][2]bool{{n[2], n[6]}, {e[2], e[6]}}
+			}
+			check := func(when string, sets, emitted int) {
+				t.Helper()
+				if len(s.sets.rows) != sets*s.width || len(s.emitted.rows) != emitted*s.width {
+					t.Fatalf("%s: %d and %d bools held, want %d and %d rows of %d", when,
+						len(s.sets.rows), len(s.emitted.rows), sets, emitted, s.width)
+				}
+			}
+			s.push("a", "a")
+			check("at $.a", 2, 0)
+			s.push(tt.key, tt.emit)
+			check("at the key", 3, tt.emitted)
+			for range levels {
+				s.push("b", "b")
+				check("below the key", 3, tt.emitted)
+				if got := matched(); got != [2][2]bool{} {
+					t.Fatalf("a node below the key matches: %v", got)
+				}
+			}
+			for range levels {
+				s.pop()
+				check("back up to the key", 3, tt.emitted)
+			}
+			s.pop()
+			check("back at $.a", 2, 0)
+			s.push("b", "b")
+			if got, want := matched(), [2][2]bool{{true, false}, {true, false}}; got != want {
+				t.Errorf("at $.a.b: matched %v, want %v", got, want)
+			}
+			s.pop()
+			s.push("c", "c")
+			s.push("d", "d")
+			if got, want := matched(), [2][2]bool{{false, true}, {false, true}}; got != want {
+				t.Errorf("at $.a.c.d: matched %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestPathSetsExhaustEachMatchAlone pins that the emitted match exhausts and recovers while the match
+// by written keys stays live, and that a renamed key below an exhausted level still has emitted sets.
+func TestPathSetsExhaustEachMatchAlone(t *testing.T) {
+	s := newPathSets([]pathRule{{path: Path("$.a.b.c").path}})
+	s.push("a", "x")
+	s.push("b", "b")
+	s.push("c", "c")
+	if !s.node()[3] || s.emittedNode()[3] {
+		t.Errorf("at a.b.c: matched %v as written and %v as emitted, want only as written",
+			s.node()[3], s.emittedNode()[3])
+	}
+	if len(s.sets.rows) != 4*s.width || len(s.emitted.rows) != s.width {
+		t.Errorf("%d and %d bools held, want 4 rows and 1 row of %d",
+			len(s.sets.rows), len(s.emitted.rows), s.width)
+	}
+	for range 3 {
+		s.pop()
+	}
+	s.push("z", "z")
+	s.push("y", "y")
+	s.push("a", "x")
+	s.push("b", "b")
+	if slices.Contains(s.node(), true) || slices.Contains(s.emittedNode(), true) {
+		t.Error("a node below an exhausted level has a position set")
+	}
+	for range 4 {
+		s.pop()
+	}
+	s.push("w", "a")
+	s.push("b", "b")
+	s.push("q", "q")
+	s.push("q", "q")
+	s.pop()
+	s.pop()
+	s.push("c", "c")
+	if !s.node()[3] || !s.emittedNode()[3] {
+		t.Errorf("at the node emitted as a.b.c: matched %v and %v, want both",
+			s.node()[3], s.emittedNode()[3])
+	}
+}
