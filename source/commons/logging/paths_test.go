@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net/netip"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -84,10 +86,43 @@ type appended struct{ Password string }
 
 func (appended) AppendText(b []byte) ([]byte, error) { return b, nil }
 
-// vacant reports itself zero whatever it holds.
+// vacant reports itself zero when it holds a Password.
 type vacant struct{ Password string }
 
-func (vacant) IsZero() bool { return true }
+func (v vacant) IsZero() bool { return v.Password != "" }
+
+// ratio is a float that formats as a name.
+type ratio float64
+
+func (ratio) String() string { return "half" }
+
+// codedError has a JSON form beside its Error.
+type codedError struct{}
+
+func (codedError) Error() string { return "denied" }
+
+func (codedError) MarshalJSON() ([]byte, error) { return []byte(`{"code":7}`), nil }
+
+// noteText marshals as its Text and prints as another.
+type noteText struct{ Text string }
+
+func (noteText) String() string { return "a note" }
+
+func (n noteText) MarshalText() ([]byte, error) { return []byte(n.Text), nil }
+
+// sealed keeps a Stringer out of its JSON form by MarshalJSON.
+type sealed struct{ Secret secret }
+
+func (sealed) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
+
+// Loop embeds its own type.
+type Loop struct {
+	*Loop
+	S secret
+}
+
+// ring holds itself through a pointer.
+type ring struct{ Next *ring }
 
 type Account struct{ Password string }
 
@@ -117,6 +152,12 @@ func TestHandlerAppliesPathRules(t *testing.T) {
 	marker := redaction.Marker("name")
 	ada := person{Name: "Ada", Age: 36}
 	name := pathRule("$*.patient.name", marker)
+	type zeroable struct {
+		S secret
+		V interface{ IsZero() bool } `json:",omitzero"`
+	}
+	cycle := &ring{}
+	cycle.Next = cycle
 	attrs := func(as ...any) func(*slog.Logger) {
 		return func(l *slog.Logger) { l.Info("m", as...) }
 	}
@@ -373,6 +414,66 @@ func TestHandlerAppliesPathRules(t *testing.T) {
 			`msg=m v="{Err:failed At:1970-01-01 00:00:00 +0000 UTC}"`,
 			`{"msg":"m","v":{"Err":{},"At":"1970-01-01T00:00:00Z"}}`,
 		},
+		{
+			"an error with a JSON form", name, attrs("v", codedError{}),
+			`msg=m v=denied`,
+			`{"msg":"m","v":{"code":7}}`,
+		},
+		{
+			"claimed values with a text form take the Strategy", pathRule("$.v", redaction.Mask("name")),
+			attrs("v", netip.MustParseAddr("::1"), "v", noteText{"Ada!"}),
+			`msg=m v=*** v=****`,
+			`{"msg":"m","v":"***","v":"****"}`,
+		},
+		{
+			"a value with only a JSON form is written in it", name,
+			attrs("v", hiddenString("hunter2"), "w", sealed{"hunter2"}, "n", nil),
+			`msg=m v="" w="{}" n=<nil>`,
+			`{"msg":"m","v":"","w":{},"n":null}`,
+		},
+		{
+			"a float that formats itself", name, attrs("v", ratio(0.5), "w", struct{ R ratio }{0.5}),
+			`msg=m v=half w="{\"R\":0.5}"`,
+			`{"msg":"m","v":0.5,"w":{"R":0.5}}`,
+		},
+		{
+			"a byte array holding a secret", name.HTTP(), attrs("v", struct{ B [10]byte }{[10]byte([]byte("Bearer abc"))}),
+			`msg=m v="{\"B\":\"Bearer [REDACTED:credential]\"}"`,
+			`{"msg":"m","v":{"B":"Bearer [REDACTED:credential]"}}`,
+		},
+		{
+			"a value nested too deep to judge", name,
+			attrs("v", json.RawMessage(strings.Repeat("[", 10000)+strings.Repeat("]", 10000))),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":"[REDACTED]"}`,
+		},
+		{
+			"a value holding itself", name, attrs("v", cycle),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":"[REDACTED]"}`,
+		},
+		{
+			"a nil beside a Stringer keeps its form", name, attrs("v", []any{secret("x"), nil}),
+			`msg=m v="[*** <nil>]"`,
+			`{"msg":"m","v":["x",null]}`,
+		},
+		{
+			"a map value hiding itself beside a Stringer", name,
+			attrs("v", map[string]any{"h": hiddenStruct{"hunter2"}, "s": secret("x")}),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":{"h":{},"s":"x"}}`,
+		},
+		{
+			"a type embedding itself beside a Stringer", name, attrs("v", Loop{S: "x"}),
+			`msg=m v=[REDACTED]`,
+			`{"msg":"m","v":{"S":"x"}}`,
+		},
+		{
+			"an interface field dropped as zero beside a Stringer", name,
+			attrs("v", zeroable{"x", vacant{"hunter2"}}, "w", zeroable{"x", (*vacant)(nil)}),
+			`msg=m v=[REDACTED] w="{S:*** V:<nil>}"`,
+			`{"msg":"m","v":{"S":"x"},"w":{"S":"x"}}`,
+		},
 	} {
 		for format, want := range map[Format]string{FormatText: tt.text, FormatJSON: tt.json} {
 			t.Run(tt.name+"/"+format.String(), func(t *testing.T) {
@@ -388,6 +489,14 @@ func TestHandlerAppliesPathRules(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestHidesFromJSONEndsOnAValueHoldingItself(t *testing.T) {
+	v := &ring{}
+	v.Next = v
+	if hidesFromJSON(reflect.ValueOf(v)) {
+		t.Error("hidesFromJSON() = true for a value whose every field is in its JSON form")
 	}
 }
 

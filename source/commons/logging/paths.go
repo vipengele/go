@@ -36,19 +36,16 @@ func (r *redactor) at(path []string, raw string) (string, error) {
 	doc.WriteString(raw)
 	doc.WriteString(strings.Repeat("}", len(path)))
 	clean, _, err := r.JSONBytes([]byte(doc.String()))
-	if err != nil {
-		return "", err
-	}
 	for range path {
 		var node map[string]json.RawMessage
 		if json.Unmarshal(clean, &node) != nil {
-			break // the marker of a claimed node above
+			break // the marker of a claimed node above, or nothing beside an error
 		}
 		for _, member := range node {
 			clean = member
 		}
 	}
-	return string(clean), nil
+	return string(clean), err
 }
 
 // claimed returns the marker of the Rule, by name or by path, that claims the node at path or one
@@ -58,25 +55,16 @@ func (r *redactor) claimed(path []string) (string, bool) {
 }
 
 // jsonString returns the string the JSON value raw is, and reports whether it is one.
-func jsonString(raw string) (string, bool) {
-	var s string
-	if !strings.HasPrefix(raw, `"`) || json.Unmarshal([]byte(raw), &s) != nil {
-		return "", false
-	}
-	return s, true
+func jsonString(raw string) (s string, ok bool) {
+	ok = strings.HasPrefix(raw, `"`) && json.Unmarshal([]byte(raw), &s) == nil
+	return s, ok
 }
 
 // claimedText returns what replaces v, a string or number at path, a node a Rule claims with the
-// marker mk.
+// marker mk: mk itself when v does not encode, as an infinity does not, or cannot be judged.
 func (r *redactor) claimedText(path []string, v any, mk string) string {
-	raw, err := encodeJSON(v)
-	if err != nil {
-		return mk
-	}
-	out, err := r.at(path, raw)
-	if err != nil {
-		return mk
-	}
+	raw, _ := encodeJSON(v)   // empty on an error, which no document holds
+	out, _ := r.at(path, raw) // empty on an error, which is no JSON string
 	if s, ok := jsonString(out); ok {
 		return s
 	}

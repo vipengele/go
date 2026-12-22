@@ -400,10 +400,10 @@ func (w *jsonWalk) walk(v reflect.Value) {
 }
 
 // writesText is [writesText] for v. A boolean or a number is left out, so a [time.Duration] or a
-// named enumeration does not count. Map keys are read too: the encoder writes a string key as its
-// underlying string, not by its Error or String.
+// named enumeration does not count, and neither does what a nil holds. Map keys are read too: the
+// encoder writes a string key as its underlying string, not by its Error or String.
 func (w *jsonWalk) writesText(v reflect.Value) bool {
-	if !v.IsValid() || v.Kind() >= reflect.Bool && v.Kind() <= reflect.Complex128 {
+	if v.Kind() <= reflect.Float64 {
 		return false
 	}
 	t := v.Type()
@@ -444,7 +444,7 @@ func (w *jsonWalk) writesText(v reflect.Value) bool {
 
 // hidesFromJSON is [hidesFromJSON] for v.
 func (w *jsonWalk) hidesFromJSON(v reflect.Value) bool {
-	if !v.IsValid() || v.IsZero() {
+	if v.IsZero() {
 		return false
 	}
 	if t := v.Type(); v.Kind() != reflect.Interface {
