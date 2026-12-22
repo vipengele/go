@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/securityctx"
 	"go.vipengele.org/httpserver"
 )
 
@@ -85,7 +86,9 @@ func TestBuildRejectsInvalidSettings(t *testing.T) {
 		"nil logger":        func(b *httpserver.Builder) *httpserver.Builder { return b.Logger(nil) },
 		"nil tls config":    func(b *httpserver.Builder) *httpserver.Builder { return b.TLS(nil) },
 		"nil authenticator": func(b *httpserver.Builder) *httpserver.Builder { return b.Authenticator(nil) },
-		"nil token func":    func(b *httpserver.Builder) *httpserver.Builder { return b.BearerTokenFunc(nil) },
+		"nil token func": func(b *httpserver.Builder) *httpserver.Builder {
+			return b.BearerTokenFunc(nil, securityctx.User("alice"))
+		},
 		"negative read header": func(b *httpserver.Builder) *httpserver.Builder {
 			return b.Timeouts(httpserver.Timeouts{ReadHeader: -time.Second})
 		},
@@ -392,7 +395,7 @@ func TestNewRecoversAHandlerPanic(t *testing.T) {
 
 func TestNewAuthenticatesAllButTheUnauthenticatedPaths(t *testing.T) {
 	srv := mustBuild(t, httpserver.New(okHandler()).
-		BearerTokenFunc(func() string { return "secret" }).
+		BearerTokenFunc(func() string { return "secret" }, securityctx.User("alice")).
 		UnauthenticatedPaths("/livez"),
 	)
 	serve := func(path, authorization string) *httptest.ResponseRecorder {
@@ -420,7 +423,7 @@ func TestNewAuthenticatesAllButTheUnauthenticatedPaths(t *testing.T) {
 }
 
 func TestNewAuthenticatorUsesIt(t *testing.T) {
-	srv := mustBuild(t, httpserver.New(okHandler()).Authenticator(httpserver.Static(httpserver.BearerToken(func() string { return "t" }))))
+	srv := mustBuild(t, httpserver.New(okHandler()).Authenticator(httpserver.Static(httpserver.BearerToken(func() string { return "t" }, securityctx.User("alice")))))
 	rec := httptest.NewRecorder()
 	srv.Handler.ServeHTTP(rec, localRequest(http.MethodGet, "/", nil))
 	assertEnvelope(t, rec, http.StatusUnauthorized, "unauthorized")
@@ -449,12 +452,12 @@ func TestCheckListenerGivenANilLoggerWarnsOnTheDefaultLogger(t *testing.T) {
 // chainAuth accepts a request carrying "Authorization: ok" and counts every call.
 type chainAuth struct{ calls int }
 
-func (a *chainAuth) Authenticate(r *http.Request) error {
+func (a *chainAuth) Authenticate(r *http.Request) (securityctx.Principal, error) {
 	a.calls++
 	if r.Header.Get("Authorization") != "ok" {
-		return errors.New("no credentials")
+		return securityctx.Principal{}, errors.New("no credentials")
 	}
-	return nil
+	return securityctx.User("alice"), nil
 }
 
 func (a *chainAuth) Challenge() string { return "Bearer" }

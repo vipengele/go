@@ -10,7 +10,7 @@ import (
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/packages/param"
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 )
 
 // params maps req and the model's settings to the SDK's message parameters, with the cache breakpoints of

@@ -12,10 +12,14 @@ import (
 	"strings"
 
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/securityctx"
 )
 
-// Authenticator decides whether a request carries valid credentials. Authenticate returns nil for
-// an authenticated request and an error otherwise; the error never contains a credential.
+// Authenticator decides whether a request carries valid credentials and whom they authenticate.
+// Authenticate returns the Principal an authenticated request runs as and a nil error, and an error
+// otherwise, its Principal ignored; the error never contains a credential. RequireAuth establishes
+// the returned Principal as the request's security context, and a Principal that fails Validate is
+// answered as a server error, never as a pass.
 // Challenge is the value of the WWW-Authenticate header sent with a rejection, or empty for a
 // scheme that has none, which sends no such header.
 //
@@ -28,7 +32,7 @@ import (
 // Authenticate runs before the body limit applies, so an authenticator that reads the body must
 // bound the read itself, for example with http.MaxBytesReader.
 type Authenticator interface {
-	Authenticate(r *http.Request) error
+	Authenticate(r *http.Request) (securityctx.Principal, error)
 	Challenge() string
 }
 
@@ -68,50 +72,54 @@ func Static(a Authenticator) func(*Binding) Authenticator {
 }
 
 // BearerToken authenticates a request whose Authorization header is "Bearer <token>", the scheme
-// matched case-insensitively (RFC 7235), against the token the func returns. The func is called
-// on every request, so a rotated token takes effect at once. The comparison is of SHA-256 digests
-// in constant time, which reveals the content of neither token. Hashing each token takes time that
-// follows its length, so the comparison does not hide the length of either: the length of the
-// expected token is configuration, not a secret. An empty expected token, or a nil func, rejects
-// every request.
-func BearerToken(token func() string) Authenticator {
-	return bearerToken{token: token}
+// matched case-insensitively (RFC 7235), against the token the func returns, as principal. The
+// func is called on every request, so a rotated token takes effect at once. The comparison is of
+// SHA-256 digests in constant time, which reveals the content of neither token. Hashing each token
+// takes time that follows its length, so the comparison does not hide the length of either: the
+// length of the expected token is configuration, not a secret. An empty expected token, a nil
+// func, or a principal that fails Validate rejects every request.
+func BearerToken(token func() string, principal securityctx.Principal) Authenticator {
+	return bearerToken{token: token, principal: principal}
 }
 
 type bearerToken struct {
-	token func() string
+	token     func() string
+	principal securityctx.Principal
 }
 
 func (b bearerToken) Challenge() string { return "Bearer" }
 
-func (b bearerToken) Authenticate(r *http.Request) error {
+func (b bearerToken) Authenticate(r *http.Request) (securityctx.Principal, error) {
+	if b.principal.Validate() != nil {
+		return securityctx.Principal{}, errors.New("no valid principal is configured")
+	}
 	if b.token == nil {
-		return errors.New("no token is configured")
+		return securityctx.Principal{}, errors.New("no token is configured")
 	}
 	expected := b.token()
 	if expected == "" {
-		return errors.New("no token is configured")
+		return securityctx.Principal{}, errors.New("no token is configured")
 	}
 
 	header := r.Header.Get("Authorization")
 	if header == "" {
-		return errors.New("missing Authorization header")
+		return securityctx.Principal{}, errors.New("missing Authorization header")
 	}
 	scheme, presented, ok := strings.Cut(header, " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		return errors.New("authorization scheme is not Bearer")
+		return securityctx.Principal{}, errors.New("authorization scheme is not Bearer")
 	}
 	presented = strings.TrimLeft(presented, " ")
 	if presented == "" {
-		return errors.New("missing bearer token")
+		return securityctx.Principal{}, errors.New("missing bearer token")
 	}
 
 	want := sha256.Sum256([]byte(expected))
 	got := sha256.Sum256([]byte(presented))
 	if subtle.ConstantTimeCompare(want[:], got[:]) != 1 {
-		return errors.New("invalid bearer token")
+		return securityctx.Principal{}, errors.New("invalid bearer token")
 	}
-	return nil
+	return b.principal, nil
 }
 
 // RequireAuth returns middleware that rejects every request a rejects with a 401
@@ -128,6 +136,14 @@ func (b bearerToken) Authenticate(r *http.Request) error {
 // runs before next, so an http.ServeMux behind it never gets to redirect a non-canonical path:
 // a client that sends no credentials has to request the canonical path itself.
 //
+// A request a authenticates reaches next with its context holding a security context, established
+// by securityctx.Establish, running as the Principal a returned; an open path reaches next with the
+// request unchanged, and a rejected one never reaches it. When Establish fails, because the
+// request's context holds no execution context (a handler chain without the request-ID middleware
+// of a server built by the Builder) or the Principal fails Validate, the failure is logged at Error
+// level and the request is answered with a 500 CodeInternal Rejection, whose Err is Establish's
+// error, through Reject; next is not called.
+//
 // When a implements UnauthenticatedResponder, a rejected request is first offered to its
 // RespondUnauthenticated, and the 401 is raised only when it returns false. Whichever answers, the
 // error of a is logged at Debug level, with the method and the cleaned path, to the logger of the
@@ -143,7 +159,8 @@ func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Hand
 				next.ServeHTTP(w, r)
 				return
 			}
-			if err := a.Authenticate(r); err != nil {
+			principal, err := a.Authenticate(r)
+			if err != nil {
 				logger := errorChainFrom(r.Context()).logger
 				logger.DebugContext(r.Context(), "http request unauthenticated",
 					slog.String("method", r.Method),
@@ -165,7 +182,22 @@ func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Hand
 				Reject(w, r, rej)
 				return
 			}
-			next.ServeHTTP(w, r)
+			ctx, err := securityctx.Establish(r.Context(), principal)
+			if err != nil {
+				errorChainFrom(r.Context()).logger.ErrorContext(r.Context(), "http request security context not established",
+					slog.String("method", r.Method),
+					slog.String("path", cleanPath(r.URL.Path)),
+					slog.String("error", err.Error()),
+				)
+				Reject(w, r, &Rejection{
+					Status:  http.StatusInternalServerError,
+					Code:    CodeInternal,
+					Message: "internal server error",
+					Err:     err,
+				})
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }

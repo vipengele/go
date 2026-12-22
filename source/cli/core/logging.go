@@ -11,6 +11,7 @@ import (
 	clilogging "go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/redaction"
 )
 
 // WithLogging gives the App the flags --log-level and --log-format, which configure the
@@ -22,7 +23,7 @@ import (
 // command line does not set it.
 //
 // The logger redacts the HTTP credentials and the personal identity data of
-// logging.NewRedaction().HTTP().Identity() (see [logging.Redaction]), and what [WithRedaction]
+// redaction.NewRedaction().HTTP().Identity() (see [redaction.Redaction]), and what [WithRedaction]
 // adds. The records and the text written to the writer [LogWriterFrom] returns pass through the
 // same redactor; env.Stderr itself is not redacted.
 //
@@ -48,16 +49,16 @@ func WithLogging() Option {
 }
 
 // WithRedaction adds the rules of r to the ones the logger of [WithLogging] redacts, such as a
-// tool's token prefixes, its field names or another rule set, as [logging.Redaction] describes.
-// The rules of logging.NewRedaction().HTTP().Identity() apply whether or not the option is given,
+// tool's token prefixes, its field names or another rule set, as [redaction.Redaction] describes.
+// The rules of redaction.NewRedaction().HTTP().Identity() apply whether or not the option is given,
 // and a tool adds to them and cannot remove from them. The option can be given more than once; the
-// rules of every call apply, merged with [logging.Redaction.With].
+// rules of every call apply, merged with [redaction.Redaction.With].
 //
 // The option needs [WithLogging]: without it, every execution returns [ExitError] after writing
 // "<name>: invalid command tree" to env.Stderr, followed by a row naming the option it lacks, and
 // calls no run function. The redaction covers the records of the logger and whatever a run function
 // writes to the writer [LogWriterFrom] returns.
-func WithRedaction(r logging.Redaction) Option {
+func WithRedaction(r redaction.Redaction) Option {
 	return func(s *settings) {
 		s.redaction = s.redaction.With(r)
 		s.redactionSet = true
@@ -68,7 +69,7 @@ func WithRedaction(r logging.Redaction) Option {
 // handles are nil when the App does not take the option.
 type loggingFlags struct {
 	// redaction is what the logger redacts: the default rules and the App's additions.
-	redaction logging.Redaction
+	redaction redaction.Redaction
 	// writer holds the redacting writer the hook installs, for flush to find when the run ends.
 	// It is nil when the App does not take the option.
 	writer *writerSlot
@@ -80,10 +81,10 @@ type loggingFlags struct {
 	format *spec.FlagOf[string]
 }
 
-// writerSlot holds the [*logging.RedactingWriter] of one execution. The hook stores it and flush
+// writerSlot holds the [*redaction.Writer] of one execution. The hook stores it and flush
 // reads it, both on the goroutine that runs the command.
 type writerSlot struct {
-	w *logging.RedactingWriter
+	w *redaction.Writer
 }
 
 // newLoggingFlags returns the handles of the flags [WithLogging] declares, or none when s does
@@ -93,7 +94,7 @@ func newLoggingFlags(s settings) loggingFlags {
 		return loggingFlags{}
 	}
 	return loggingFlags{
-		redaction: logging.NewRedaction().HTTP().Identity().With(s.redaction),
+		redaction: redaction.NewRedaction().HTTP().Identity().With(s.redaction),
 		writer:    &writerSlot{},
 		level: spec.StringFlag("log-level", "write log records at or above debug, info, warn or error",
 			spec.Inherited()),
@@ -124,8 +125,10 @@ func (f loggingFlags) hook(verbose, quiet *spec.FlagOf[bool]) PreRunHook {
 	}
 }
 
-// flush writes the bytes the execution's redacting writer still holds after the last newline to
-// the env.Stderr it wraps, or does nothing when the hook installed none. The App calls it on the
+// flush ends the stream of the execution's redacting writer, which writes every byte it still holds
+// after the last newline, the start of a marker a dropped token runs up to included, to the
+// env.Stderr it wraps, or does nothing when the hook installed none. The run's end is the end of
+// that stream, so it closes the writer, which leaves env.Stderr open. The App calls it on the
 // goroutine of the run once the run function and every PostRun hook have returned, whatever the
 // outcome, and never when [App.ExecuteArgs] returns: a run abandoned on a second interrupt goes on
 // writing, and a flush in the middle of it would write held bytes that end inside a header name
@@ -137,7 +140,7 @@ func (f loggingFlags) flush() {
 	if f.writer == nil || f.writer.w == nil {
 		return
 	}
-	_ = f.writer.w.Flush()
+	_ = f.writer.w.Close()
 }
 
 // options returns the [clilogging.Options] the command line of inv selects, writing to the
@@ -196,7 +199,7 @@ func LoggerFrom(ctx context.Context) (*logging.Logger, bool) {
 // its own shape whatever --log-format, and reaches the env.Stderr of the execution line by line; the
 // App flushes what it still holds, a line without its newline, when the run ends, which for a run
 // abandoned on a second interrupt is after the execution returns.
-func LogWriterFrom(ctx context.Context) (*logging.RedactingWriter, bool) {
+func LogWriterFrom(ctx context.Context) (*redaction.Writer, bool) {
 	logger, ok := LoggerFrom(ctx)
 	if !ok {
 		return nil, false

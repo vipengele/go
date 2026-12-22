@@ -9,14 +9,13 @@ description: >-
 
 # Cut a release
 
-Every project under `source/` except `source/examples` is released by toleo (ADR-0053). The tag is
-`source/<path>/vX.Y.Z`, and toleo's pipeline creates it; nobody pushes a release tag by hand. A
-release is always its own pull request, opened by `toleo release` and carrying nothing else.
+Every project under `source/` except `source/examples` is released by toleo (ADR-0053). Its pipeline
+creates the tag `source/<path>/vX.Y.Z`; nobody pushes a release tag by hand. A release is its own
+pull request, opened by `toleo release` and carrying nothing else.
 
 ## 1 — Start from an up-to-date `main`
 
-`toleo release` resets its release branch from the base branch, which must be checked out, clean and
-up to date with `origin`. toleo reads tags and history, so a shallow clone gets them first.
+`toleo release` needs `main` checked out, clean and level with `origin`, with tags and full history.
 
 ```bash
 git switch main && git pull --ff-only origin main
@@ -28,50 +27,32 @@ toleo status -v          # what each project would release, and why
 
 ## 2 — Dry run
 
-```bash
-toleo release --dry-run
-```
-
-It prints the plan, every file diff, the commit and the pull request, and changes nothing. Check the
-versions: with `defaults.bump_on: all` a sibling's release patches every project that requires it. A
-`guard` failure names the `go.mod` and the guardrail (`replace-directive`, `pseudo-version`,
-`unreleased-dependency`, `stale-dependency`, `major-path-mismatch`, ...); fix it in an ordinary pull
-request first. A major version of 2 or above moves the module path
-(`agentic/rules/module-path-matches-the-vanity-map.md`): stop and confirm with the user.
+`toleo release --dry-run` prints the plan, diffs, commit and pull request and changes nothing. Check
+the versions: with `bump_on: all` a sibling's release patches every dependent. A guardrail failure
+names the `go.mod` and the guardrail; fix it in an ordinary pull request first. A new major version
+moves the module path (see the `module-path-matches-the-vanity-map` rule): stop and confirm with the user.
 
 ## 3 — Open the release pull request
 
-On a terminal `toleo release` asks for each selection, version and notes text. Without one (an agent
-session), pass the answers: `--yes` accepts every suggestion, `--bump` sets versions and `--skip`
-leaves projects out.
-
-```bash
-toleo release --yes
-toleo release --yes --bump source/commons=minor,source/cli/core=v0.5.0 --skip source/jsonschema
-```
-
-`--bump` and `--skip` name a project by its directory, as `.toleo.yaml` lists it.
+On a terminal `toleo release` asks for selections, versions and notes. In an agent session pass the
+answers: `--yes` accepts every suggestion, `--bump source/commons=minor,source/cli/core=v0.5.0` sets
+versions and `--skip source/jsonschema` leaves projects out (projects are named by directory, as in
+`.toleo.yaml`).
 
 ## 4 — Review and merge
 
-The pull request holds each planned project's `CHANGELOG.md` section, the dependents' `require`s
-moved to the planned versions with their `go.sum` lines, and `.toleo/release.yaml`. `toleo.yml`
-runs `toleo check --release` on it and `toleo-validate.yml` runs `go mod tidy -diff` and `go build`
-with `GOWORK=off` for each planned project. Merging is the release and a tag is permanent, so
-merge only on the user's say-so, and only onto an up-to-date base: a plan merged onto a stale base
-fails with `drift`.
+Review the `CHANGELOG.md` sections, the dependents' `require`/`go.sum` moves and
+`.toleo/release.yaml`; `toleo.yml` and `toleo-validate.yml` check the plan on the pull request.
+Merging is the release and a tag is permanent, so merge only on the user's say-so, onto an up-to-date base (a
+plan merged onto a stale base fails with `drift`).
 
 ## 5 — Follow the pipeline
 
-The merge starts `toleo.yml` on `main`: `plan` lists the pending versions, then for each project, a
-sibling before its dependents, `build` (`toleo-build.yml`: tidy, lint, vet, build and test with
-`GOWORK=off`), `tag`, `ship` and `announce`, which publishes the GitHub Release and verifies the
-version resolves through `go.vipengele.org`.
+The merge starts `toleo.yml` on `main` (plan, then per project: build, tag, ship, announce).
 
-- **A build fails.** That project is not tagged. Fix it forward on `main`, then run this skill again;
-  the new plan replaces the merged one.
-- **A run stops after `tag`** (a draft Release, or an announce that timed out because go-vanity has
-  no deployed registry entry for the project). Once the cause is fixed, run `toleo.yml` from `main`
-  with `workflow_dispatch` (`gh workflow run toleo.yml --ref main`); it finishes every unfinished
-  version.
-- Do not merge a second release pull request until the pipeline of the first has finished.
+- A build fails: that project is untagged. Fix forward on `main`, then run this skill again; the new
+  plan replaces the merged one.
+- A run stops after `tag` (a draft Release, or an announce that timed out because go-vanity has no
+  deployed entry): once the cause is fixed, `gh workflow run toleo.yml --ref main` finishes every
+  unfinished version.
+- Do not merge a second release pull request until the first one's pipeline has finished.

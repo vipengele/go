@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 	"go.vipengele.org/httpclient"
 )
 

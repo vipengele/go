@@ -6,10 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"go.vipengele.org/commons/redaction"
 )
 
 type ctxKey struct{}
@@ -123,7 +124,7 @@ func TestNewWritesToStderrWithNoWriter(t *testing.T) {
 }
 
 func TestEmptyDerivationsReturnTheHandler(t *testing.T) {
-	r := newRedactor(NewRedaction())
+	r := newRedactor(redaction.NewRedaction())
 	f := newFanout(slog.DiscardHandler, &downstreams{})
 	for name, h := range map[string]slog.Handler{
 		"fanout":    f,
@@ -141,7 +142,7 @@ func TestEmptyDerivationsReturnTheHandler(t *testing.T) {
 func TestHandlerPassesAttributesOfOtherKindsAsTheyAre(t *testing.T) {
 	var got []slog.Attr
 	l := Wrap(slog.DiscardHandler, HandlerOptions{
-		Redaction:  NewRedaction().Payment(),
+		Redaction:  redaction.NewRedaction().Payment(),
 		Downstream: []slog.Handler{captureHandler{&got}},
 	})
 	l.InfoContext(t.Context(), "m", "ok", true, "d", slog.DurationValue(3))
@@ -153,61 +154,8 @@ func TestHandlerPassesAttributesOfOtherKindsAsTheyAre(t *testing.T) {
 
 func TestHandlerJSONRedactsAByteArrayWrittenAsNumbers(t *testing.T) {
 	secret := [10]byte([]byte("Bearer tok"))
-	out, rec := logJSON(t, NewRedaction().HTTP(), func(l *slog.Logger) { l.Info("m", "v", secret) })
+	out, rec := logJSON(t, redaction.NewRedaction().HTTP(), func(l *slog.Logger) { l.Info("m", "v", secret) })
 	if got, want := rec["v"], "Bearer [REDACTED:credential]"; got != want {
 		t.Errorf("v = %v, want %v; output %s", got, want, out)
-	}
-}
-
-func TestRedactionJSONNumberAndEscapeEdges(t *testing.T) {
-	card := newRedactor(NewRedaction().Payment())
-	assertLine(t, card, `{"n":1234111111111111111}`, `{"n":"[REDACTED:card]"}`)
-	assertLine(t, card, "card 4111 1111 1111 1111 123a", "card [REDACTED:card] 123a")
-	assertLine(t, card, "ref 48940155153274458 41111 6820134331579023065-7434355134934539 pay",
-		"ref [REDACTED:card]-7434355134934539 pay")
-
-	// A match inside a number that the card match widened over is dropped.
-	overlap := newRedactor(NewRedaction().Payment().Pattern("x", regexp.MustCompile(`123`), nil))
-	assertLine(t, overlap, `{"n":4111111111111111123}`, `{"n":"[REDACTED:card]"}`)
-
-	// A match that starts at the byte an escape names, and holds that byte, is dropped when the
-	// text after the escape does not match alone.
-	tag := newRedactor(NewRedaction().Pattern("tag", regexp.MustCompile(`n\d{3}`), nil))
-	if got, in := tag.lineAs(`{"msg":"a\n123"}`, shapeJSON), `{"msg":"a\n123"}`; got != in {
-		t.Errorf("lineAs(%q) = %q, want it unchanged", in, got)
-	}
-}
-
-func TestWholeNumber(t *testing.T) {
-	tests := []struct {
-		s          string
-		start, end int
-		want       bool
-	}{
-		{"[1 2]", 1, 4, false},
-		{"[12]", 1, 3, true},
-		{"[12 x]", 1, 3, false},
-		{"a12", 1, 3, false},
-	}
-	for _, tt := range tests {
-		if got := wholeNumber(tt.s, tt.start, tt.end); got != tt.want {
-			t.Errorf("wholeNumber(%q, %d, %d) = %v, want %v", tt.s, tt.start, tt.end, got, tt.want)
-		}
-	}
-}
-
-func TestEscapeEndStopsAtTheEscape(t *testing.T) {
-	if end, ok := escapeEnd(`\nab`, 1, jsonString{}); !ok || end != 2 {
-		t.Errorf("escapeEnd inside the escape = %d, %v, want 2, true", end, ok)
-	}
-	if end, ok := escapeEnd(`\nab`, 3, jsonString{}); ok {
-		t.Errorf("escapeEnd past the escape = %d, true, want false", end)
-	}
-}
-
-func TestCloseSpansMergesASpanWidenedLeftIntoThePreviousOne(t *testing.T) {
-	got := closeSpans("49734233509401973 6116382984149825561", 0, 37, [][2]int{{0, 4}, {35, 36}})
-	if want := [][2]int{{0, 36}}; !slices.Equal(got, want) {
-		t.Errorf("closeSpans = %v, want %v", got, want)
 	}
 }

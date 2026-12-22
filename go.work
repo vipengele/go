@@ -18,6 +18,8 @@ use ./source/filelock
 
 use ./source/resilience
 
+use ./source/filestore
+
 use ./source/httpclient
 
 use ./source/httpserver
@@ -30,7 +32,17 @@ use ./source/jsonschema
 
 use ./source/telemetry/core
 
-use ./source/ai/conversational
+use ./source/daemon/telemetry
+
+use ./source/httpclient/telemetry
+
+use ./source/httpserver/telemetry
+
+use ./source/postgres/telemetry
+
+use ./source/ai/agent/core
+
+use ./source/ai/conversational/core
 
 use ./source/ai/anthropic
 
@@ -114,12 +126,6 @@ replace (
 	go.vipengele.org/daemon v0.3.0 => ./source/daemon
 	go.vipengele.org/daemon v0.4.0 => ./source/daemon
 	go.vipengele.org/daemon v0.5.0 => ./source/daemon
-)
-
-replace (
-	go.vipengele.org/ai/conversational v0.0.0 => ./source/ai/conversational
-	go.vipengele.org/ai/conversational v0.0.1 => ./source/ai/conversational
-	go.vipengele.org/ai/conversational v0.0.2 => ./source/ai/conversational
 )
 
 replace (

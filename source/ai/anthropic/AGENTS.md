@@ -1,6 +1,6 @@
 # anthropic
 
-`go.vipengele.org/ai/anthropic`: the Anthropic adapter of `go.vipengele.org/ai/conversational`. It
+`go.vipengele.org/ai/anthropic`: the Anthropic adapter of `go.vipengele.org/ai/conversational/core`. It
 implements `conversational.Model` over the Messages API, streaming, through the official SDK, which sends
 through a caller-supplied `httpclient.Client`. Read `doc.go` first. The package is named `anthropic`; the
 SDK is imported as `sdk`.
@@ -20,7 +20,7 @@ ANTHROPIC_TEST_API_KEY=... go test -run Live -v ./...   # the live test, by hand
 ## Gotchas
 
 - `depguard` in `.golangci.yml` allows the standard library, this module,
-  `go.vipengele.org/ai/conversational`, `go.vipengele.org/httpclient` and the Anthropic SDK, nothing else.
+  `go.vipengele.org/ai/conversational/core`, `go.vipengele.org/httpclient` and the Anthropic SDK, nothing else.
 - `gochecknoglobals` rejects any package-level `var`, test files included: tables and fixtures are
   functions or constants.
 - The SDK client is built with `WithoutEnvironmentDefaults` and `WithMaxRetries(0)`: no `ANTHROPIC_*`
@@ -53,3 +53,6 @@ ANTHROPIC_TEST_API_KEY=... go test -run Live -v ./...   # the live test, by hand
   mapping and not that the API still behaves so; `live_test.go` is that check. It is skipped without
   `ANTHROPIC_TEST_API_KEY` and has no CI job. Run it by hand after a change to the request mapping, the
   stream mapping or the error mapping, and attach its output to the pull request.
+- `Describe` builds the `ModelDescription` from the settings alone, with effective values for `cache_ttl`
+  and `max_tokens`; a new setting that changes what the provider is asked must appear in it, or two
+  differently configured models describe as one.

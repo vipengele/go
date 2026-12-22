@@ -18,6 +18,8 @@ modules:
     language: go
   - path: source/filelock
     language: go
+  - path: source/filestore
+    language: go
   - path: source/httpclient
     language: go
   - path: source/httpserver
@@ -32,9 +34,19 @@ modules:
     language: go
   - path: source/jobs/core
     language: go
-  - path: source/ai/conversational
+  - path: source/ai/agent/core
+    language: go
+  - path: source/ai/conversational/core
     language: go
   - path: source/ai/anthropic
     language: go
   - path: source/telemetry/core
+    language: go
+  - path: source/daemon/telemetry
+    language: go
+  - path: source/httpclient/telemetry
+    language: go
+  - path: source/httpserver/telemetry
+    language: go
+  - path: source/postgres/telemetry
     language: go

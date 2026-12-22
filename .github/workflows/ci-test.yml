@@ -23,9 +23,10 @@
 # When daemon is affected, test-supervisor also runs its servicetest suite with
 # SERVICETEST=1, which boots podman containers with systemd as PID 1.
 #
-# When postgres is affected, test-postgres starts Postgres and PgBouncer in
-# transaction mode with docker and runs the postgres suite against them, through
-# the two URLs its database tests are gated on. It fails when any test skips.
+# When postgres or postgres/telemetry is affected, test-postgres starts Postgres
+# and PgBouncer in transaction mode with docker and runs the suites of both
+# against them, through the two URLs their database tests are gated on. It fails
+# when any test skips.
 #
 # A failed job fails this workflow, and with it the test stage ci-gate checks.
 name: ci-test
@@ -52,8 +53,9 @@ jobs:
       - id: projects
         uses: ./.github/actions/changed-projects
       # The affected projects with a `*_windows.go` or `*_windows_test.go` file
-      # in any of their packages, as a JSON array. A project directory holds no
-      # other go.mod (ADR-0004), so every file found belongs to that project.
+      # in any of their packages, as a JSON array. The search also reaches a
+      # project nested inside it (ADR-0060), so a Windows file of the nested
+      # project selects the enclosing one too: an extra run, never a missed one.
       - id: windows
         name: detect projects with Windows files
         env:
@@ -187,8 +189,10 @@ jobs:
     name: test-postgres
     needs: detect
     # contains() on an array matches whole elements, so only the postgres
-    # project selects this job.
-    if: contains(fromJSON(needs.detect.outputs.projects), 'postgres')
+    # project and its nested adapter select this job.
+    if: >-
+      contains(fromJSON(needs.detect.outputs.projects), 'postgres')
+      || contains(fromJSON(needs.detect.outputs.projects), 'postgres/telemetry')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -261,6 +265,31 @@ jobs:
             TestIdlePooledPoolDrainsToZeroConnections; do
             if ! grep -q -- "--- PASS: ${name} " postgres.log; then
               echo "::error::postgres test ${name} did not pass"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+      # The adapter's database-gated tests, the TestDB* ones: the same rules
+      # as above. The list names each of them and changes when one is added.
+      - name: test postgres/telemetry
+        working-directory: source/postgres/telemetry
+        run: |
+          set -euo pipefail
+          go test -race -shuffle=on -v ./... 2>&1 | tee telemetry.log
+          if grep -q -- '--- SKIP' telemetry.log; then
+            grep -- '--- SKIP' telemetry.log
+            echo "::error::a postgres/telemetry test skipped"
+            exit 1
+          fi
+          missing=0
+          for name in \
+            TestDBQuerySpanCarriesNoStatementOrArgument \
+            TestDBErrorSpanCarriesNoErrorText \
+            TestDBRecordStatsExportsPoolMetrics; do
+            if ! grep -q -- "--- PASS: ${name} " telemetry.log; then
+              echo "::error::postgres/telemetry test ${name} did not pass"
               missing=1
             fi
           done

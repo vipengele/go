@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/securityctx"
 	"go.vipengele.org/httpserver"
 	"go.vipengele.org/httpserver/health"
 )
@@ -47,7 +48,7 @@ func serve(ctx context.Context) error {
 	})
 
 	srv, err := httpserver.New(mux).
-		BearerTokenFunc(func() string { return "s3cret" }).
+		BearerTokenFunc(func() string { return "s3cret" }, securityctx.System("scheduler")).
 		UnauthenticatedPaths("/livez").
 		Build(context.Background())
 	if err != nil {
@@ -126,24 +127,31 @@ func ExampleBuilder_ErrorHandler() {
 	// /boom: 500 application/problem+json
 }
 
-// SessionStore reports whether a session id is valid.
+// SessionStore returns the ID of the user a session id belongs to, and an error for an id that
+// names no valid session.
 type SessionStore interface {
-	Valid(ctx context.Context, id string) error
+	User(ctx context.Context, id string) (string, error)
 }
 
 type noSessions struct{}
 
-func (noSessions) Valid(context.Context, string) error { return errors.New("no such session") }
+func (noSessions) User(context.Context, string) (string, error) {
+	return "", errors.New("no such session")
+}
 
 // sessions authenticates by cookie. It knows its scheme and holds no reference to the server.
 type sessions struct{ store SessionStore }
 
-func (s *sessions) Authenticate(r *http.Request) error {
+func (s *sessions) Authenticate(r *http.Request) (securityctx.Principal, error) {
 	c, err := r.Cookie("sid")
 	if err != nil {
-		return err
+		return securityctx.Principal{}, err
 	}
-	return s.store.Valid(r.Context(), c.Value)
+	user, err := s.store.User(r.Context(), c.Value)
+	if err != nil {
+		return securityctx.Principal{}, err
+	}
+	return securityctx.User(user), nil
 }
 
 // Challenge is empty: a browser session has no WWW-Authenticate challenge.

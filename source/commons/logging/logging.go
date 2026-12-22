@@ -8,6 +8,8 @@ import (
 	"os"
 	"runtime"
 	"time"
+
+	"go.vipengele.org/commons/redaction"
 )
 
 // Format is the form a [Logger]'s handler writes records in. The zero value is [FormatText].
@@ -42,7 +44,7 @@ type Options struct {
 	// Writer receives the records. A nil Writer means [os.Stderr].
 	Writer io.Writer
 	// Redaction names what is redacted. The zero value redacts nothing.
-	Redaction Redaction
+	Redaction redaction.Redaction
 	// Downstream are handlers each record is handed to as well, once redacted.
 	Downstream []slog.Handler
 }
@@ -54,7 +56,7 @@ type HandlerOptions struct {
 	// [FormatText].
 	Format Format
 	// Redaction names what is redacted. The zero value redacts nothing.
-	Redaction Redaction
+	Redaction redaction.Redaction
 	// Downstream are handlers each record is handed to as well, once redacted.
 	Downstream []slog.Handler
 }
@@ -66,7 +68,7 @@ type HandlerOptions struct {
 type Logger struct {
 	logger *slog.Logger
 	// writer is the redacting writer beneath the handler, nil for a Logger built around a handler.
-	writer *RedactingWriter
+	writer *redaction.Writer
 	down   *downstreams
 }
 
@@ -84,7 +86,7 @@ func New(opts Options) (*Logger, error) {
 		dst = os.Stderr
 	}
 	r := newRedactor(opts.Redaction)
-	w := newRedactingWriter(dst, r)
+	w := redaction.NewWriter(dst, r.Redactor)
 	handlerOpts := &slog.HandlerOptions{Level: opts.Level}
 	var h slog.Handler
 	if opts.Format == FormatJSON {
@@ -105,9 +107,9 @@ func Wrap(h slog.Handler, opts HandlerOptions) *Logger {
 }
 
 // Default returns a Logger that writes through the handler of [slog.Default] as it is when each
-// record is written, with the zero [Redaction], which redacts nothing: a library given no logger
+// record is written, with the zero [redaction.Redaction], which redacts nothing: a library given no logger
 // writes its records as they are, unless the [slog] default redacts, as the handler of a Logger
-// built with a [Redaction] does. A value of kind [slog.KindAny], in a
+// built with a [redaction.Redaction] does. A value of kind [slog.KindAny], in a
 // record or given to [Logger.With], is rendered when the record is written, in the form that
 // handler writes: the format of a handler of a Logger of this package, [FormatJSON] for a
 // [slog.JSONHandler] and [FormatText] for any other handler, so a slice, a map or a struct reaches
@@ -115,10 +117,10 @@ func Wrap(h slog.Handler, opts HandlerOptions) *Logger {
 // [Logger.Writer] is nil. A [slog] default that writes through this Logger's handler recurses
 // without end.
 func Default() *Logger {
-	return build(nil, newRedactor(NewRedaction()), FormatText, nil)
+	return build(nil, newRedactor(redaction.NewRedaction()), FormatText, nil)
 }
 
-// Discard returns a Logger that writes nothing, with the zero [Redaction], which redacts nothing.
+// Discard returns a Logger that writes nothing, with the zero [redaction.Redaction], which redacts nothing.
 // A downstream handler added to it still receives each record. Its [Logger.Writer] is nil.
 func Discard() *Logger {
 	return Wrap(slog.DiscardHandler, HandlerOptions{})
@@ -127,7 +129,8 @@ func Discard() *Logger {
 // build returns a Logger whose redacting handler redacts with r and writes through next in
 // format, or through the [slog] default in its own format when next is nil, and through every
 // handler of downstream. Above the redacting handler sits the handler that adds the execution
-// context attributes of each record's context, so they are redacted with the record. A next that
+// context and security context attributes of each record's context, so they are redacted with the
+// record. A next that
 // is the handler of another Logger is entered beneath its enrichment.
 func build(next slog.Handler, r *redactor, format Format, downstream []slog.Handler) *Logger {
 	down := &downstreams{}
@@ -144,14 +147,14 @@ func build(next slog.Handler, r *redactor, format Format, downstream []slog.Hand
 	return &Logger{logger: slog.New(newExecctxHandler(h)), down: down}
 }
 
-// Handler returns the handler of l, which adds the execution context attributes of each record's
-// context and redacts. A [slog.Logger] built over it does both as l does.
+// Handler returns the handler of l, which adds the execution context and security context
+// attributes of each record's context and redacts. A [slog.Logger] built over it does both as l does.
 func (l *Logger) Handler() slog.Handler { return l.logger.Handler() }
 
 // Writer returns the redacting writer beneath the handler of a Logger built by [New], for raw and
 // subprocess output written beside the records, and nil for any other Logger. It holds the bytes
-// after the last newline until a later write completes the line or until [RedactingWriter.Flush].
-func (l *Logger) Writer() *RedactingWriter { return l.writer }
+// after the last newline until a later write completes the line or until [redaction.Writer.Flush].
+func (l *Logger) Writer() *redaction.Writer { return l.writer }
 
 // AddDownstream hands every record l and every Logger derived from the same built Logger write
 // from now on to h as well, once redacted, with the attributes and groups of the Logger that

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/logging/logtest"
+	"go.vipengele.org/commons/redaction"
 )
 
 // restoreDefault puts back the slog default when t ends.
@@ -112,7 +115,7 @@ func TestNewWithTheZeroRedactionRedactsNothing(t *testing.T) {
 
 func TestNewRedactsRecordsAndWriter(t *testing.T) {
 	var out bytes.Buffer
-	l := newLogger(t, logging.Options{Writer: &out, Redaction: logging.NewRedaction().HTTP().Prefixes("ghp_")})
+	l := newLogger(t, logging.Options{Writer: &out, Redaction: redaction.NewRedaction().HTTP().Prefixes("ghp_")})
 	l.InfoContext(t.Context(), "token ghp_abc123", "Authorization", "Bearer abc123")
 	l.With("Cookie", "session=abc").WithGroup("g").WarnContext(t.Context(), "m", "t", "ghp_abc123")
 	l.LogAttrs(context.Background(), slog.LevelError, "m", slog.String("authorization", "abc123"))
@@ -178,7 +181,7 @@ func (h *sourceHandler) WithGroup(string) slog.Handler      { return h }
 
 func TestWrapRedactsBeforeTheHandler(t *testing.T) {
 	rec := logtest.New()
-	l := logging.Wrap(rec, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: logging.NewRedaction().HTTP()})
+	l := logging.Wrap(rec, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: redaction.NewRedaction().HTTP()})
 	if l.Writer() != nil {
 		t.Error("Writer() of a wrapped handler is not nil")
 	}
@@ -203,20 +206,20 @@ func TestWrapWithNoRuleKeepsTheTypeOfAnError(t *testing.T) {
 
 func TestWrapWithARuleDeliversAnErrorAsText(t *testing.T) {
 	rec := logtest.New()
-	logging.Wrap(rec, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()}).InfoContext(t.Context(), "m", slog.Any("err", &typedError{code: 7}))
+	logging.Wrap(rec, logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()}).InfoContext(t.Context(), "m", slog.Any("err", &typedError{code: 7}))
 	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"err": "typed failure 7"})
 }
 
 func TestHandlerRedactsUnderAPlainSlogLogger(t *testing.T) {
 	rec := logtest.New()
-	slog.New(logging.Wrap(rec, logging.HandlerOptions{Redaction: logging.NewRedaction().HTTP()}).Handler()).Info("m", "Cookie", "session=abc")
+	slog.New(logging.Wrap(rec, logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()}).Handler()).Info("m", "Cookie", "session=abc")
 	rec.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"Cookie": "[REDACTED:credential]"})
 }
 
 func TestDownstreamReceivesRedactedRecords(t *testing.T) {
 	var out bytes.Buffer
 	given := logtest.New()
-	l := newLogger(t, logging.Options{Writer: &out, Downstream: []slog.Handler{given}, Redaction: logging.NewRedaction().HTTP()})
+	l := newLogger(t, logging.Options{Writer: &out, Downstream: []slog.Handler{given}, Redaction: redaction.NewRedaction().HTTP()})
 	child := l.With("Cookie", "session=abc").WithGroup("http")
 
 	added := logtest.New()
@@ -251,7 +254,7 @@ func TestDownstreamDecidesItsOwnLevel(t *testing.T) {
 
 func TestAddDownstreamWhileLogging(t *testing.T) {
 	var out syncBuffer
-	l := newLogger(t, logging.Options{Writer: &out, Redaction: logging.NewRedaction().HTTP()})
+	l := newLogger(t, logging.Options{Writer: &out, Redaction: redaction.NewRedaction().HTTP()})
 	child := l.With("k", "v")
 	const n = 8
 	recs := make([]*logtest.Recorder, n)
@@ -304,7 +307,7 @@ type errValue struct {
 }
 
 func TestRedactingTwiceEqualsOnce(t *testing.T) {
-	red := logging.NewRedaction().HTTP().Prefixes("ghp_").Keys("X-Api-Key")
+	red := redaction.NewRedaction().HTTP().Prefixes("ghp_").Keys("X-Api-Key")
 	value := errValue{
 		Header: map[string][]string{"Authorization": {"Bearer abc123"}, "Accept": {"*/*"}},
 		Body:   []byte("token ghp_abc123"),
@@ -361,7 +364,7 @@ func TestDefaultWritesThroughTheCurrentSlogDefaultRedactingNothing(t *testing.T)
 func TestDefaultOverARedactingDefault(t *testing.T) {
 	restoreDefault(t)
 	var out bytes.Buffer
-	installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: logging.NewRedaction().HTTP()})
+	installed := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: redaction.NewRedaction().HTTP()})
 	slog.SetDefault(slog.New(installed.Handler()))
 
 	logging.Default().InfoContext(t.Context(), "m", "v", errValue{Header: map[string][]string{"Cookie": {"session=abc"}}}, "Authorization", "abc123")
@@ -394,7 +397,7 @@ func TestDefaultWritesASliceAndAStructAsJSONOverAJSONDefault(t *testing.T) {
 			return slog.NewJSONHandler(out, nil)
 		}},
 		{"a redacting JSON logger", "[REDACTED:credential]", []any{"Bearer [REDACTED:credential]"}, func(t *testing.T, out *bytes.Buffer) slog.Handler {
-			return newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: out, Redaction: logging.NewRedaction().HTTP()}).Handler()
+			return newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: out, Redaction: redaction.NewRedaction().HTTP()}).Handler()
 		}},
 	}
 	for _, tt := range tests {
@@ -484,4 +487,222 @@ func TestDiscardWritesNothingButFeedsDownstreamRedactingNothing(t *testing.T) {
 	if out.Len() != 0 {
 		t.Errorf("Discard wrote to the slog default:\n%s", out.String())
 	}
+}
+
+func TestHandlerWritesTheKeyMarkerWhenAContentRuleClaimsTheKeptRunes(t *testing.T) {
+	red := redaction.NewRedaction().
+		Add(redaction.NewRule(redaction.Name("authorization"), redaction.Partial("secret"))).
+		Add(redaction.NewRule(redaction.Prefix("ghp_"), redaction.Marker("gh")))
+	var out bytes.Buffer
+	h := slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: noTime})
+	logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red}).InfoContext(t.Context(), "m",
+		"authorization", "ghp_"+strings.Repeat("a1B2c3", 6))
+	if want := `"authorization":"[REDACTED:secret]"`; !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %s:\n%s", want, out.String())
+	}
+}
+
+func TestPartialRuleOverAJSONLineIsTheSameAfterTheHandlerAndTheWriter(t *testing.T) {
+	red := redaction.NewRedaction().
+		Add(redaction.NewRule(redaction.Name("password", "authorization", "pin"), redaction.Partial("secret"))).
+		Add(redaction.NewRule(redaction.Prefix("ghp_"), redaction.Partial("token"))).
+		Add(redaction.NewRule(redaction.Pattern(regexp.MustCompile(`[a-z]+@[a-z]+\.com`), nil), redaction.Partial("email")))
+	write := func(w io.Writer) {
+		h := slog.NewJSONHandler(w, &slog.HandlerOptions{ReplaceAttr: noTime})
+		logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red}).InfoContext(t.Context(),
+			"Authorization: s3cr\"et\\value\tend",
+			"detail", "token ghp_abcdefghijkl to bob@example.com",
+			"password", "p\"ss\\wo\trd-<secret>\u00e9",
+			"pin", 123456789,
+			"authorization", []string{"abcdefghij", `x"yz\w`},
+			slog.Group("g", "password", "abcdefghij"),
+			"note", `{"password":"abcdefghij"}`,
+		)
+	}
+	var once, twice bytes.Buffer
+	write(&once)
+	write(redaction.NewWriter(&twice, redaction.New(red)))
+	if once.String() != twice.String() {
+		t.Errorf("handler then writer =\n%s\nhandler alone =\n%s", twice.String(), once.String())
+	}
+	for _, secret := range []string{"et\\\\value", "ghp_abcdefghijkl", "bob@example.com", "wo\\trd", "123456789", "abcdefghij"} {
+		if strings.Contains(once.String(), secret) {
+			t.Errorf("output holds %q:\n%s", secret, once.String())
+		}
+	}
+	for _, want := range []string{`"detail":"token ghp_ab*********l to bo***********om"`, `"pin":"12*******"`, `"g":{"password":"ab*******j"}`} {
+		if !strings.Contains(once.String(), want) {
+			t.Errorf("output lacks %s:\n%s", want, once.String())
+		}
+	}
+	if !json.Valid(bytes.TrimSpace(once.Bytes())) {
+		t.Errorf("output is not JSON:\n%s", once.String())
+	}
+}
+
+func TestHandlerWritesTheKeyMarkerForBytesHoldingACredentialUnderAPartialKey(t *testing.T) {
+	red := redaction.NewRedaction().
+		Add(redaction.NewRule(redaction.Name("authorization"), redaction.Partial("secret"))).
+		Add(redaction.NewRule(redaction.Prefix("tok_"), redaction.Marker("tok")))
+	text := strings.Repeat("ordinary request text ", 6)[:120]
+	var long [130]byte
+	copy(long[:], text+"tok_ABCDEF")
+	for name, v := range map[string]any{
+		"long credential":  []byte(text + "tok_" + strings.Repeat("a1B2c3", 6)),
+		"short credential": []byte(text + "tok_ABCDEF"),
+		"byte array":       long,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			h := slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: noTime})
+			logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red}).InfoContext(t.Context(), "m",
+				"authorization", v)
+			if want := `"authorization":"[REDACTED:secret]"`; !strings.Contains(out.String(), want) {
+				t.Errorf("output lacks %s:\n%s", want, out.String())
+			}
+		})
+	}
+}
+
+// failingMarshaler fails the test when its MarshalJSON is called.
+type failingMarshaler struct{ t *testing.T }
+
+func (m failingMarshaler) MarshalJSON() ([]byte, error) {
+	m.t.Error("MarshalJSON called for a value under a marker key")
+	return []byte(`"value"`), nil
+}
+
+func TestHandlerWritesTheMarkerOfAMarkerKeyWithoutMarshalingTheValue(t *testing.T) {
+	red := redaction.NewRedaction().Add(redaction.NewRule(redaction.Name("authorization"), redaction.Marker("secret")))
+	var out bytes.Buffer
+	h := slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: noTime})
+	logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red}).InfoContext(t.Context(), "m",
+		"authorization", failingMarshaler{t})
+	if want := `"authorization":"[REDACTED:secret]"`; !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %s:\n%s", want, out.String())
+	}
+}
+
+// An attribute name or a group name holding a secret reaches the handler and a downstream handler
+// with the secret replaced by its Rule's marker, as a property name inside a JSON value does, while
+// a name holding none is written as it is. A group opened by WithGroup whose name is rewritten has
+// the value of every attribute under it replaced by the marker "[REDACTED]", its keys redacted as
+// names.
+func TestHandlerRedactsSecretsInAttributeAndGroupNames(t *testing.T) {
+	red := redaction.NewRedaction().
+		Add(redaction.NewRule(redaction.Prefix("ghp_"), redaction.Partial("gh"))).
+		Add(redaction.NewRule(redaction.Name("password"), redaction.Marker("pw")))
+	var out bytes.Buffer
+	down := logtest.New()
+	h := slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: noTime})
+	l := logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red, Downstream: []slog.Handler{down}})
+	l.WithGroup("ghp_grp0123456").InfoContext(t.Context(), "m",
+		"ghp_key0123456", "plain",
+		slog.Group("ghp_inner012345", "status", 200),
+		"password", "hunter2",
+		"status", 201)
+	want := `{"level":"INFO","msg":"m","ghp_[REDACTED:gh]":{"ghp_[REDACTED:gh]":"[REDACTED]",` +
+		`"ghp_[REDACTED:gh]":"[REDACTED]","password":"[REDACTED]","status":"[REDACTED]"}}` + "\n"
+	if got := out.String(); got != want {
+		t.Errorf("handler wrote\n%s\nwant\n%s", got, want)
+	}
+	if strings.Contains(out.String(), "0123456") {
+		t.Errorf("output holds a name's secret:\n%s", out.String())
+	}
+	got := down.Records()
+	if len(got) != 1 {
+		t.Fatalf("downstream records = %+v, want 1", got)
+	}
+	wantDown := map[string]any{
+		"ghp_[REDACTED:gh].ghp_[REDACTED:gh]": "[REDACTED]",
+		"ghp_[REDACTED:gh].password":          "[REDACTED]",
+		"ghp_[REDACTED:gh].status":            "[REDACTED]",
+	}
+	if !reflect.DeepEqual(got[0].Attrs, wantDown) {
+		t.Errorf("downstream attributes = %#v, want %#v", got[0].Attrs, wantDown)
+	}
+}
+
+// A group opened by WithGroup whose name, as written, is a key of the redactor has the value of
+// every attribute under it replaced by that key's marker, as a slog.Group attribute under the key
+// is replaced whole, though a content Rule rewrites the name itself and no writer or downstream
+// handler can tell the group from its name. Attributes added by With under the group are replaced
+// too, the members of an inline group take its place, scoped in turn, and the group's name stays
+// redacted.
+func TestHandlerReplacesEveryValueUnderAGroupWhoseNameIsAKey(t *testing.T) {
+	red := redaction.NewRedaction().HTTP().Pattern("auth", regexp.MustCompile(`Authorization`), nil)
+	logs := map[string]func(t *testing.T, down slog.Handler) (*logging.Logger, *bytes.Buffer){
+		"New": func(t *testing.T, down slog.Handler) (*logging.Logger, *bytes.Buffer) {
+			var out bytes.Buffer
+			l, err := logging.New(logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: red,
+				Downstream: []slog.Handler{down}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return l, &out
+		},
+		"Wrap": func(_ *testing.T, down slog.Handler) (*logging.Logger, *bytes.Buffer) {
+			var out bytes.Buffer
+			h := slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: noTime})
+			return logging.Wrap(h, logging.HandlerOptions{Format: logging.FormatJSON, Redaction: red,
+				Downstream: []slog.Handler{down}}), &out
+		},
+	}
+	for name, build := range logs {
+		t.Run(name, func(t *testing.T) {
+			down := logtest.New()
+			l, out := build(t, down)
+			g := l.WithGroup("Authorization")
+			g.InfoContext(t.Context(), "m", "value", "opaque-cred", slog.Group("inner", "token", "opaque-inner"),
+				slog.Group("", "flat", "opaque-flat"))
+			g.With("scheme", "opaque-with").With(slog.Group("", "inline", "opaque-inline")).InfoContext(t.Context(), "m")
+			const mk = "[REDACTED:credential]"
+			for _, field := range []string{
+				`"[REDACTED:auth]":{"value":"` + mk + `","inner":"` + mk + `","flat":"` + mk + `"}`,
+				`"[REDACTED:auth]":{"scheme":"` + mk + `","inline":"` + mk + `"}`,
+			} {
+				if !strings.Contains(out.String(), field) {
+					t.Errorf("output lacks %s:\n%s", field, out.String())
+				}
+			}
+			for _, secret := range []string{"opaque-cred", "opaque-inner", "opaque-flat", "opaque-with", "opaque-inline"} {
+				if strings.Contains(out.String(), secret) {
+					t.Errorf("output holds %q:\n%s", secret, out.String())
+				}
+			}
+			want := []map[string]any{
+				{"[REDACTED:auth].value": mk, "[REDACTED:auth].inner": mk, "[REDACTED:auth].flat": mk},
+				{"[REDACTED:auth].scheme": mk, "[REDACTED:auth].inline": mk},
+			}
+			got := down.Records()
+			if len(got) != len(want) {
+				t.Fatalf("downstream holds %d records, want %d", len(got), len(want))
+			}
+			for i, rec := range got {
+				if !reflect.DeepEqual(rec.Attrs, want[i]) {
+					t.Errorf("downstream record %d attributes = %#v, want %#v", i, rec.Attrs, want[i])
+				}
+			}
+		})
+	}
+}
+
+// A member of a group whose name is a key of the redactor keeps its key, redacted as a name: a
+// token a Rule recognises takes its marker in the key, while the value takes the group's marker. A
+// content Rule renames the group, so the writer cannot replace it by its name and writes each key.
+func TestHandlerRedactsAMemberKeyUnderAGroupWhoseNameIsAKeyAsAName(t *testing.T) {
+	red := redaction.NewRedaction().HTTP().Prefixes("ghp_").Pattern("auth", regexp.MustCompile(`Authorization`), nil)
+	var out bytes.Buffer
+	down := logtest.New()
+	l, err := logging.New(logging.Options{Format: logging.FormatJSON, Writer: &out, Redaction: red,
+		Downstream: []slog.Handler{down}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.WithGroup("Authorization").InfoContext(t.Context(), "m", "ghp_abcdefghij", "status")
+	const field = `"[REDACTED:auth]":{"ghp_[REDACTED]":"[REDACTED:credential]"}`
+	if !strings.Contains(out.String(), field) || strings.Contains(out.String(), "abcdefghij") {
+		t.Errorf("output lacks %s or holds the token:\n%s", field, out.String())
+	}
+	down.RequireRecord(t, slog.LevelInfo, "m", map[string]any{"[REDACTED:auth].ghp_[REDACTED]": "[REDACTED:credential]"})
 }

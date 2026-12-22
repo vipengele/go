@@ -15,7 +15,7 @@ import (
 
 	"go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
-	commonslog "go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/redaction"
 )
 
 func restoreDefault(t *testing.T) {
@@ -166,13 +166,13 @@ func TestSetupNilWriterUsesStderr(t *testing.T) {
 
 // httpRedaction returns the Redaction of the HTTP credentials, which the redaction tests pass to
 // Setup.
-func httpRedaction() commonslog.Redaction { return commonslog.NewRedaction().HTTP() }
+func httpRedaction() redaction.Redaction { return redaction.NewRedaction().HTTP() }
 
-// httpSecret is a secret of [commonslog.Redaction.HTTP], with the header name or prefix that stays
+// httpSecret is a secret of [redaction.Redaction.HTTP], with the header name or prefix that stays
 // in the output.
 type httpSecret struct{ key, value, kept string }
 
-// httpSecrets returns a secret of each kind [commonslog.Redaction.HTTP] redacts.
+// httpSecrets returns a secret of each kind [redaction.Redaction.HTTP] redacts.
 func httpSecrets() []httpSecret {
 	return []httpSecret{
 		{"Authorization", "s3cret-authorization", ""},

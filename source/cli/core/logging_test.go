@@ -13,6 +13,7 @@ import (
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/redaction"
 )
 
 // loggingApp returns an App with opts and a "run" command that records that it ran in ran.
@@ -375,7 +376,7 @@ func TestWithRedactionRedactsToolPrefixes(t *testing.T) {
 	for _, format := range []string{"text", "json"} {
 		t.Run(format, func(t *testing.T) {
 			restoreDefaultLogger(t)
-			app := secretApp("", cli.WithRedaction(logging.NewRedaction().Prefixes("tkn_")))
+			app := secretApp("", cli.WithRedaction(redaction.NewRedaction().Prefixes("tkn_")))
 			got := runApp(t, app, "run", "--log-format", format)
 			if got.code != cli.ExitOK {
 				t.Fatalf("result %+v, want 0", got)
@@ -392,14 +393,31 @@ func TestWithRedactionRedactsToolPrefixes(t *testing.T) {
 	}
 }
 
+// TestWithLoggingWritesHeldMarkerStartAtEnd pins that the end of the run writes the start of a
+// marker held after a dropped token, which a flush that keeps it back would never write.
+func TestWithLoggingWritesHeldMarkerStartAtEnd(t *testing.T) {
+	restoreDefaultLogger(t)
+	app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging(),
+		cli.WithRedaction(redaction.NewRedaction().Prefixes("ghp_")))
+	app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
+		w, _ := cli.LogWriterFrom(ctx)
+		_, _ = w.Write([]byte("x ghp_abc[REDACTED:foo"))
+		return nil
+	}})
+	got := runApp(t, app, "run")
+	if got.code != cli.ExitOK || !strings.HasSuffix(got.stderr, "ghp_[REDACTED][REDACTED:foo") {
+		t.Errorf("result %+v, want 0 and stderr ending in the redacted token and [REDACTED:foo", got)
+	}
+}
+
 // TestWithRedactionAccumulates pins that the rules of every WithRedaction are redacted, on top of
 // the default of WithLogging.
 func TestWithRedactionAccumulates(t *testing.T) {
 	restoreDefaultLogger(t)
 	app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging(),
-		cli.WithRedaction(logging.NewRedaction().Prefixes("tkn_")),
-		cli.WithRedaction(logging.NewRedaction().Keys("tenant")),
-		cli.WithRedaction(logging.NewRedaction().Payment()))
+		cli.WithRedaction(redaction.NewRedaction().Prefixes("tkn_")),
+		cli.WithRedaction(redaction.NewRedaction().Keys("tenant")),
+		cli.WithRedaction(redaction.NewRedaction().Payment()))
 	app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
 		slog.InfoContext(ctx, "token tkn_"+toolTokenRun+" auth Bearer basesecret99",
 			"tenant", "acme-corp", "card", "4111 1111 1111 1111", "ssn", "123-45-6789")
@@ -449,7 +467,7 @@ func TestDefaultRedactionWithoutWithRedaction(t *testing.T) {
 
 func TestWithRedactionRequiresWithLogging(t *testing.T) {
 	var ran bool
-	app := loggingApp(&ran, cli.WithVerbose(), cli.WithQuiet(), cli.WithRedaction(logging.NewRedaction()))
+	app := loggingApp(&ran, cli.WithVerbose(), cli.WithQuiet(), cli.WithRedaction(redaction.NewRedaction()))
 	got := runApp(t, app, "run")
 	want := "tool: invalid command tree\n  → WithRedaction requires WithLogging\n"
 	if got.code != cli.ExitError || got.stdout != "" || got.stderr != want {
@@ -466,7 +484,7 @@ func TestLogWriterFrom(t *testing.T) {
 	}
 	restoreDefaultLogger(t)
 	var (
-		with, without     *logging.RedactingWriter
+		with, without     *redaction.Writer
 		okWith, okWithout bool
 	)
 	app := loggingApp(new(bool), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging())
@@ -496,7 +514,7 @@ func TestLogWriterFrom(t *testing.T) {
 func TestExecuteFlushesTheLogWriter(t *testing.T) {
 	restoreDefaultLogger(t)
 	app := secretApp("partial Bearer basesecret99",
-		cli.WithRedaction(logging.NewRedaction().Prefixes("tkn_")))
+		cli.WithRedaction(redaction.NewRedaction().Prefixes("tkn_")))
 	got := runApp(t, app, "run")
 	if got.code != cli.ExitOK {
 		t.Fatalf("result %+v, want 0", got)
@@ -526,7 +544,7 @@ func TestExecuteFlushesTheLogWriterWhenTheRunPanics(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			restoreDefaultLogger(t)
 			app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging(),
-				cli.WithRedaction(logging.NewRedaction().Prefixes("tkn_")))
+				cli.WithRedaction(redaction.NewRedaction().Prefixes("tkn_")))
 			app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
 				w, _ := cli.LogWriterFrom(ctx)
 				_, _ = w.Write([]byte("partial tkn_" + toolTokenRun))

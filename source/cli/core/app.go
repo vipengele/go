@@ -11,7 +11,7 @@ import (
 	"go.vipengele.org/cli/core/internal/errrender"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
-	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/redaction"
 )
 
 // App is the shell of one tool: its [spec.Identity] and the commands it runs. A tool builds one
@@ -54,7 +54,7 @@ type settings struct {
 	// redaction holds the rules every [WithRedaction] adds to the default of [WithLogging], and
 	// redactionSet reports that the option was given at all, which needs
 	// logging. Nothing changes them after [New], so concurrent executions share them.
-	redaction    logging.Redaction
+	redaction    redaction.Redaction
 	redactionSet bool
 	// preRun and postRun are the hooks [WithPreRun] and [WithPostRun] add, in the order they
 	// were added. Nothing changes them after [New], so concurrent executions share them.

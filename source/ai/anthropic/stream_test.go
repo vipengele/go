@@ -16,7 +16,7 @@ import (
 	"time"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 	"go.vipengele.org/httpclient"
 	"go.vipengele.org/httpclient/httpclienttest"
 )

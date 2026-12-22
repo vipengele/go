@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.vipengele.org/commons/securityctx"
 )
 
 const corsOrigin = "https://app.example.com"
@@ -16,9 +18,9 @@ const corsOrigin = "https://app.example.com"
 // countingAuth refuses every request and counts the calls.
 type countingAuth struct{ calls int }
 
-func (a *countingAuth) Authenticate(*http.Request) error {
+func (a *countingAuth) Authenticate(*http.Request) (securityctx.Principal, error) {
 	a.calls++
-	return errors.New("no credentials")
+	return securityctx.Principal{}, errors.New("no credentials")
 }
 
 func (a *countingAuth) Challenge() string { return "Bearer" }

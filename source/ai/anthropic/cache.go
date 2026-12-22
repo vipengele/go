@@ -4,7 +4,7 @@ import (
 	"slices"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 )
 
 // breakpoints are the positions of the cache breakpoints of a request, at most one in each of the three

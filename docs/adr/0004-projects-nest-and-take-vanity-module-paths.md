@@ -8,6 +8,10 @@ the consequence "A new project needs a Worker deploy before its first tag". The 
 Under `0053-projects-are-released-by-toleo.md`, toleo creates the tag, in the same form, no `replace`
 links siblings, and the major version is checked by toleo's `major-path-mismatch` guardrail rather
 than read from release notes.
+Also partly superseded by ADR-0060
+(`0060-an-adapter-lives-with-the-project-it-adapts-as-a-nested-module.md`), which lets a project
+contain nested projects. Superseded: the sentence that a project directory contains no other
+`go.mod`. The rest stands.
 
 A project's module path is a vanity path on the host `go.vipengele.org`, built from its directory
 under `source/`:
@@ -27,8 +31,9 @@ pull request that adds the first `vN` notes. The vanity host needs no entry of i
 suffixed path: `go.vipengele.org/<path>` is its `go-import` prefix.
 
 Projects may nest. A directory under `source/` is either a project, holding a `go.mod`, or a
-grouping directory, holding projects and no `go.mod`. A project directory contains no other
-`go.mod`, so a project never encloses another. The projects are:
+grouping directory, holding projects and no `go.mod`. A project directory contains no `go.mod` that
+is not a project of the repository; a project may enclose a nested project, a module of its own
+that the enclosing module leaves out (ADR-0060). The projects are:
 
 | Directory | Module path | Holds |
 |-----------|-------------|-------|

@@ -81,10 +81,12 @@ jobs:
       contents: read
     outputs:
       modules: ${{ steps.plan.outputs.modules }}
+      pending-source-ai-agent-core: ${{ steps.plan.outputs.pending-source-ai-agent-core }}
+      unfinished-source-ai-agent-core: ${{ steps.plan.outputs.unfinished-source-ai-agent-core }}
       pending-source-ai-anthropic: ${{ steps.plan.outputs.pending-source-ai-anthropic }}
       unfinished-source-ai-anthropic: ${{ steps.plan.outputs.unfinished-source-ai-anthropic }}
-      pending-source-ai-conversational: ${{ steps.plan.outputs.pending-source-ai-conversational }}
-      unfinished-source-ai-conversational: ${{ steps.plan.outputs.unfinished-source-ai-conversational }}
+      pending-source-ai-conversational-core: ${{ steps.plan.outputs.pending-source-ai-conversational-core }}
+      unfinished-source-ai-conversational-core: ${{ steps.plan.outputs.unfinished-source-ai-conversational-core }}
       pending-source-cli-core: ${{ steps.plan.outputs.pending-source-cli-core }}
       unfinished-source-cli-core: ${{ steps.plan.outputs.unfinished-source-cli-core }}
       pending-source-cli-spec: ${{ steps.plan.outputs.pending-source-cli-spec }}
@@ -97,18 +99,28 @@ jobs:
       unfinished-source-config: ${{ steps.plan.outputs.unfinished-source-config }}
       pending-source-daemon: ${{ steps.plan.outputs.pending-source-daemon }}
       unfinished-source-daemon: ${{ steps.plan.outputs.unfinished-source-daemon }}
+      pending-source-daemon-telemetry: ${{ steps.plan.outputs.pending-source-daemon-telemetry }}
+      unfinished-source-daemon-telemetry: ${{ steps.plan.outputs.unfinished-source-daemon-telemetry }}
       pending-source-filelock: ${{ steps.plan.outputs.pending-source-filelock }}
       unfinished-source-filelock: ${{ steps.plan.outputs.unfinished-source-filelock }}
+      pending-source-filestore: ${{ steps.plan.outputs.pending-source-filestore }}
+      unfinished-source-filestore: ${{ steps.plan.outputs.unfinished-source-filestore }}
       pending-source-httpclient: ${{ steps.plan.outputs.pending-source-httpclient }}
       unfinished-source-httpclient: ${{ steps.plan.outputs.unfinished-source-httpclient }}
+      pending-source-httpclient-telemetry: ${{ steps.plan.outputs.pending-source-httpclient-telemetry }}
+      unfinished-source-httpclient-telemetry: ${{ steps.plan.outputs.unfinished-source-httpclient-telemetry }}
       pending-source-httpserver: ${{ steps.plan.outputs.pending-source-httpserver }}
       unfinished-source-httpserver: ${{ steps.plan.outputs.unfinished-source-httpserver }}
+      pending-source-httpserver-telemetry: ${{ steps.plan.outputs.pending-source-httpserver-telemetry }}
+      unfinished-source-httpserver-telemetry: ${{ steps.plan.outputs.unfinished-source-httpserver-telemetry }}
       pending-source-jobs-core: ${{ steps.plan.outputs.pending-source-jobs-core }}
       unfinished-source-jobs-core: ${{ steps.plan.outputs.unfinished-source-jobs-core }}
       pending-source-jsonschema: ${{ steps.plan.outputs.pending-source-jsonschema }}
       unfinished-source-jsonschema: ${{ steps.plan.outputs.unfinished-source-jsonschema }}
       pending-source-postgres: ${{ steps.plan.outputs.pending-source-postgres }}
       unfinished-source-postgres: ${{ steps.plan.outputs.unfinished-source-postgres }}
+      pending-source-postgres-telemetry: ${{ steps.plan.outputs.pending-source-postgres-telemetry }}
+      unfinished-source-postgres-telemetry: ${{ steps.plan.outputs.unfinished-source-postgres-telemetry }}
       pending-source-resilience: ${{ steps.plan.outputs.pending-source-resilience }}
       unfinished-source-resilience: ${{ steps.plan.outputs.unfinished-source-resilience }}
       pending-source-telemetry-core: ${{ steps.plan.outputs.pending-source-telemetry-core }}
@@ -150,7 +162,7 @@ jobs:
         name: Split the plan per module
         env:
           PLAN_FILE: ${{ steps.publish.outputs.file }}
-          CHAINS: '[{"id":"source-ai-anthropic","path":"source/ai/anthropic"},{"id":"source-ai-conversational","path":"source/ai/conversational"},{"id":"source-cli-core","path":"source/cli/core"},{"id":"source-cli-spec","path":"source/cli/spec"},{"id":"source-cli-state","path":"source/cli/state"},{"id":"source-commons","path":"source/commons"},{"id":"source-config","path":"source/config"},{"id":"source-daemon","path":"source/daemon"},{"id":"source-filelock","path":"source/filelock"},{"id":"source-httpclient","path":"source/httpclient"},{"id":"source-httpserver","path":"source/httpserver"},{"id":"source-jobs-core","path":"source/jobs/core"},{"id":"source-jsonschema","path":"source/jsonschema"},{"id":"source-postgres","path":"source/postgres"},{"id":"source-resilience","path":"source/resilience"},{"id":"source-telemetry-core","path":"source/telemetry/core"},{"id":"source-update","path":"source/update"}]'
+          CHAINS: '[{"id":"source-ai-agent-core","path":"source/ai/agent/core"},{"id":"source-ai-anthropic","path":"source/ai/anthropic"},{"id":"source-ai-conversational-core","path":"source/ai/conversational/core"},{"id":"source-cli-core","path":"source/cli/core"},{"id":"source-cli-spec","path":"source/cli/spec"},{"id":"source-cli-state","path":"source/cli/state"},{"id":"source-commons","path":"source/commons"},{"id":"source-config","path":"source/config"},{"id":"source-daemon","path":"source/daemon"},{"id":"source-daemon-telemetry","path":"source/daemon/telemetry"},{"id":"source-filelock","path":"source/filelock"},{"id":"source-filestore","path":"source/filestore"},{"id":"source-httpclient","path":"source/httpclient"},{"id":"source-httpclient-telemetry","path":"source/httpclient/telemetry"},{"id":"source-httpserver","path":"source/httpserver"},{"id":"source-httpserver-telemetry","path":"source/httpserver/telemetry"},{"id":"source-jobs-core","path":"source/jobs/core"},{"id":"source-jsonschema","path":"source/jsonschema"},{"id":"source-postgres","path":"source/postgres"},{"id":"source-postgres-telemetry","path":"source/postgres/telemetry"},{"id":"source-resilience","path":"source/resilience"},{"id":"source-telemetry-core","path":"source/telemetry/core"},{"id":"source-update","path":"source/update"}]'
         run: |
           # The $names inside the single quotes are jq variables.
           # shellcheck disable=SC2016
@@ -170,9 +182,145 @@ jobs:
               | "pending-\($c.id)=\([$pending[] | select(.path == $c.path)] | tojson)",
                 "unfinished-\($c.id)=\([$unfinished[] | select(.path == $c.path)] | tojson)"' "$PLAN_FILE"
           } >> "$GITHUB_OUTPUT"
+  build-source-ai-agent-core:
+    needs: [plan]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/agent/core') }}
+    uses: ./.github/workflows/toleo-build.yml
+    permissions:
+      contents: read
+    with:
+      module: source/ai/agent/core
+      pending: ${{ needs.plan.outputs.pending-source-ai-agent-core }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-ai-agent-core }}
+      artifact: toleo-assets-source-ai-agent-core
+  tag-source-ai-agent-core:
+    needs: [plan, build-source-ai-agent-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-ai-agent-core.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/agent/core') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - id: assets
+        name: Create the assets directory
+        run: |
+          dir="${RUNNER_TEMP}/toleo-assets"
+          mkdir -p "$dir"
+          echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: toleo-assets-source-ai-agent-core
+          merge-multiple: true
+          path: ${{ steps.assets.outputs.dir }}
+      # A module whose build uploads nothing has no artifact, and a pattern that matches none
+      # downloads nothing without failing. The next step checks the build's result and its
+      # `assets` output, which lists the files it built, and nothing is tagged unless exactly
+      # those files arrived, so an artifact the build did not report fails it too.
+      - name: Check the built files arrived
+        env:
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          BUILD_RESULT: ${{ needs.build-source-ai-agent-core.result }}
+          BUILT_ASSETS: ${{ needs.build-source-ai-agent-core.outputs.assets }}
+          MODULE: source/ai/agent/core
+        run: |
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::the build of ${MODULE} did not succeed (result: ${BUILD_RESULT:-none}), so nothing is tagged."
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(type == "string")' <<< "$BUILT_ASSETS" > /dev/null 2>&1; then
+            echo "::error::the build of ${MODULE} reports no valid assets output: toleo-build.yml must declare the output assets, a JSON array of the files it uploads, [] for none."
+            exit 1
+          fi
+          expected="$(jq -r '.[]' <<< "$BUILT_ASSETS" | LC_ALL=C sort)"
+          actual="$(cd "$ASSETS_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::the files that arrived for ${MODULE} differ from the files its build reported, so nothing is tagged."
+            echo "reported by the build:"
+            echo "${expected:-(none)}"
+            echo "downloaded:"
+            echo "${actual:-(none)}"
+            exit 1
+          fi
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      - name: Tag and attach the built files
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          DEFAULT_BRANCH: main
+          MODULE: source/ai/agent/core
+        run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  ship-source-ai-agent-core:
+    needs: [plan, tag-source-ai-agent-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-ai-agent-core.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/agent/core') }}
+    uses: ./.github/workflows/toleo-ship.yml
+    permissions:
+      contents: read
+    with:
+      module: source/ai/agent/core
+      pending: ${{ needs.plan.outputs.pending-source-ai-agent-core }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-ai-agent-core }}
+    # `inherit` rather than an enumerated `secrets:` block: toleo-ship.yml is the repository's own
+    # extension point, which publishes with whatever credentials the repository holds (a registry
+    # token, say), and toleo cannot know their names. The callee is this repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
+    secrets: inherit
+  announce-source-ai-agent-core:
+    needs: [plan, ship-source-ai-agent-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-ai-agent-core.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/agent/core') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      # publish moves floating major tags, which are annotated and need a tagger, and force-pushes
+      # them with git. The checkout keeps no credentials, so git asks gh for them, and gh answers
+      # with the GH_TOKEN of the step that publishes.
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      # --verify runs the Go command, so the job sets up the toolchain the module asks for. The
+      # version is the one the module's manifest declares at this commit, read when the job runs.
+      - id: toolchain
+        name: Read the Go version of the module
+        env:
+          MODULE: source/ai/agent/core
+        run: |
+          version="$(toleo graph --json | jq -r --arg path "$MODULE" '.data.modules[] | select(.path == $path) | .toolchain.version // empty')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache: false
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          DEFAULT_BRANCH: main
+          MODULE: source/ai/agent/core
+        run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-ai-anthropic:
-    needs: [plan, build-source-ai-conversational, build-source-commons, build-source-httpclient, build-source-jsonschema, build-source-resilience]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-ai-conversational.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational')) && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.build-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.build-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
+    needs: [plan, build-source-ai-conversational-core, build-source-commons, build-source-httpclient, build-source-jsonschema, build-source-resilience]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.build-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.build-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
@@ -182,8 +330,8 @@ jobs:
       unfinished: ${{ needs.plan.outputs.unfinished-source-ai-anthropic }}
       artifact: toleo-assets-source-ai-anthropic
   tag-source-ai-anthropic:
-    needs: [plan, build-source-ai-anthropic, tag-source-ai-conversational, tag-source-commons, tag-source-httpclient, tag-source-jsonschema, tag-source-resilience]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-ai-anthropic.result == 'success' && (needs.tag-source-ai-conversational.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational')) && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.tag-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.tag-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
+    needs: [plan, build-source-ai-anthropic, tag-source-ai-conversational-core, tag-source-commons, tag-source-httpclient, tag-source-jsonschema, tag-source-resilience]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-ai-anthropic.result == 'success' && (needs.tag-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.tag-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.tag-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -249,8 +397,8 @@ jobs:
           MODULE: source/ai/anthropic
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-source-ai-anthropic:
-    needs: [plan, tag-source-ai-anthropic, ship-source-ai-conversational, ship-source-commons, ship-source-httpclient, ship-source-jsonschema, ship-source-resilience]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-ai-anthropic.result == 'success' && (needs.ship-source-ai-conversational.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational')) && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.ship-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.ship-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
+    needs: [plan, tag-source-ai-anthropic, ship-source-ai-conversational-core, ship-source-commons, ship-source-httpclient, ship-source-jsonschema, ship-source-resilience]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-ai-anthropic.result == 'success' && (needs.ship-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.ship-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.ship-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: read
@@ -265,8 +413,8 @@ jobs:
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
   announce-source-ai-anthropic:
-    needs: [plan, ship-source-ai-anthropic, announce-source-ai-conversational, announce-source-commons, announce-source-httpclient, announce-source-jsonschema, announce-source-resilience]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-ai-anthropic.result == 'success' && (needs.announce-source-ai-conversational.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational')) && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.announce-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.announce-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
+    needs: [plan, ship-source-ai-anthropic, announce-source-ai-conversational-core, announce-source-commons, announce-source-httpclient, announce-source-jsonschema, announce-source-resilience]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-ai-anthropic.result == 'success' && (needs.announce-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.announce-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.announce-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -306,20 +454,20 @@ jobs:
           DEFAULT_BRANCH: main
           MODULE: source/ai/anthropic
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
-  build-source-ai-conversational:
+  build-source-ai-conversational-core:
     needs: [plan, build-source-jsonschema]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
     with:
-      module: source/ai/conversational
-      pending: ${{ needs.plan.outputs.pending-source-ai-conversational }}
-      unfinished: ${{ needs.plan.outputs.unfinished-source-ai-conversational }}
-      artifact: toleo-assets-source-ai-conversational
-  tag-source-ai-conversational:
-    needs: [plan, build-source-ai-conversational, tag-source-jsonschema]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-ai-conversational.result == 'success' && (needs.tag-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational') }}
+      module: source/ai/conversational/core
+      pending: ${{ needs.plan.outputs.pending-source-ai-conversational-core }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-ai-conversational-core }}
+      artifact: toleo-assets-source-ai-conversational-core
+  tag-source-ai-conversational-core:
+    needs: [plan, build-source-ai-conversational-core, tag-source-jsonschema]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-ai-conversational-core.result == 'success' && (needs.tag-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -340,7 +488,7 @@ jobs:
       - name: Download the built files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: toleo-assets-source-ai-conversational
+          pattern: toleo-assets-source-ai-conversational-core
           merge-multiple: true
           path: ${{ steps.assets.outputs.dir }}
       # A module whose build uploads nothing has no artifact, and a pattern that matches none
@@ -350,9 +498,9 @@ jobs:
       - name: Check the built files arrived
         env:
           ASSETS_DIR: ${{ steps.assets.outputs.dir }}
-          BUILD_RESULT: ${{ needs.build-source-ai-conversational.result }}
-          BUILT_ASSETS: ${{ needs.build-source-ai-conversational.outputs.assets }}
-          MODULE: source/ai/conversational
+          BUILD_RESULT: ${{ needs.build-source-ai-conversational-core.result }}
+          BUILT_ASSETS: ${{ needs.build-source-ai-conversational-core.outputs.assets }}
+          MODULE: source/ai/conversational/core
         run: |
           if [[ "$BUILD_RESULT" != "success" ]]; then
             echo "::error::the build of ${MODULE} did not succeed (result: ${BUILD_RESULT:-none}), so nothing is tagged."
@@ -382,27 +530,27 @@ jobs:
           GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
           ASSETS_DIR: ${{ steps.assets.outputs.dir }}
           DEFAULT_BRANCH: main
-          MODULE: source/ai/conversational
+          MODULE: source/ai/conversational/core
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
-  ship-source-ai-conversational:
-    needs: [plan, tag-source-ai-conversational, ship-source-jsonschema]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-ai-conversational.result == 'success' && (needs.ship-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational') }}
+  ship-source-ai-conversational-core:
+    needs: [plan, tag-source-ai-conversational-core, ship-source-jsonschema]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-ai-conversational-core.result == 'success' && (needs.ship-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: read
     with:
-      module: source/ai/conversational
-      pending: ${{ needs.plan.outputs.pending-source-ai-conversational }}
-      unfinished: ${{ needs.plan.outputs.unfinished-source-ai-conversational }}
+      module: source/ai/conversational/core
+      pending: ${{ needs.plan.outputs.pending-source-ai-conversational-core }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-ai-conversational-core }}
     # `inherit` rather than an enumerated `secrets:` block: toleo-ship.yml is the repository's own
     # extension point, which publishes with whatever credentials the repository holds (a registry
     # token, say), and toleo cannot know their names. The callee is this repository's own
     # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
-  announce-source-ai-conversational:
-    needs: [plan, ship-source-ai-conversational, announce-source-jsonschema]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-ai-conversational.result == 'success' && (needs.announce-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational') }}
+  announce-source-ai-conversational-core:
+    needs: [plan, ship-source-ai-conversational-core, announce-source-jsonschema]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-ai-conversational-core.result == 'success' && (needs.announce-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -427,7 +575,7 @@ jobs:
       - id: toolchain
         name: Read the Go version of the module
         env:
-          MODULE: source/ai/conversational
+          MODULE: source/ai/conversational/core
         run: |
           version="$(toleo graph --json | jq -r --arg path "$MODULE" '.data.modules[] | select(.path == $path) | .toolchain.version // empty')"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
@@ -440,7 +588,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
           DEFAULT_BRANCH: main
-          MODULE: source/ai/conversational
+          MODULE: source/ai/conversational/core
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-cli-core:
     needs: [plan, build-source-cli-spec, build-source-cli-state, build-source-commons, build-source-config]
@@ -1258,6 +1406,142 @@ jobs:
           DEFAULT_BRANCH: main
           MODULE: source/daemon
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  build-source-daemon-telemetry:
+    needs: [plan, build-source-cli-spec, build-source-cli-state, build-source-commons, build-source-daemon, build-source-filelock, build-source-httpserver, build-source-telemetry-core, build-source-update]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.build-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-daemon.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/daemon')) && (needs.build-source-filelock.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/filelock')) && (needs.build-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.build-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && (needs.build-source-update.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/update')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/daemon/telemetry') }}
+    uses: ./.github/workflows/toleo-build.yml
+    permissions:
+      contents: read
+    with:
+      module: source/daemon/telemetry
+      pending: ${{ needs.plan.outputs.pending-source-daemon-telemetry }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-daemon-telemetry }}
+      artifact: toleo-assets-source-daemon-telemetry
+  tag-source-daemon-telemetry:
+    needs: [plan, build-source-daemon-telemetry, tag-source-cli-spec, tag-source-cli-state, tag-source-commons, tag-source-daemon, tag-source-filelock, tag-source-httpserver, tag-source-telemetry-core, tag-source-update]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-daemon-telemetry.result == 'success' && (needs.tag-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.tag-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-daemon.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/daemon')) && (needs.tag-source-filelock.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/filelock')) && (needs.tag-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.tag-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && (needs.tag-source-update.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/update')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/daemon/telemetry') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - id: assets
+        name: Create the assets directory
+        run: |
+          dir="${RUNNER_TEMP}/toleo-assets"
+          mkdir -p "$dir"
+          echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: toleo-assets-source-daemon-telemetry
+          merge-multiple: true
+          path: ${{ steps.assets.outputs.dir }}
+      # A module whose build uploads nothing has no artifact, and a pattern that matches none
+      # downloads nothing without failing. The next step checks the build's result and its
+      # `assets` output, which lists the files it built, and nothing is tagged unless exactly
+      # those files arrived, so an artifact the build did not report fails it too.
+      - name: Check the built files arrived
+        env:
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          BUILD_RESULT: ${{ needs.build-source-daemon-telemetry.result }}
+          BUILT_ASSETS: ${{ needs.build-source-daemon-telemetry.outputs.assets }}
+          MODULE: source/daemon/telemetry
+        run: |
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::the build of ${MODULE} did not succeed (result: ${BUILD_RESULT:-none}), so nothing is tagged."
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(type == "string")' <<< "$BUILT_ASSETS" > /dev/null 2>&1; then
+            echo "::error::the build of ${MODULE} reports no valid assets output: toleo-build.yml must declare the output assets, a JSON array of the files it uploads, [] for none."
+            exit 1
+          fi
+          expected="$(jq -r '.[]' <<< "$BUILT_ASSETS" | LC_ALL=C sort)"
+          actual="$(cd "$ASSETS_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::the files that arrived for ${MODULE} differ from the files its build reported, so nothing is tagged."
+            echo "reported by the build:"
+            echo "${expected:-(none)}"
+            echo "downloaded:"
+            echo "${actual:-(none)}"
+            exit 1
+          fi
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      - name: Tag and attach the built files
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          DEFAULT_BRANCH: main
+          MODULE: source/daemon/telemetry
+        run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  ship-source-daemon-telemetry:
+    needs: [plan, tag-source-daemon-telemetry, ship-source-cli-spec, ship-source-cli-state, ship-source-commons, ship-source-daemon, ship-source-filelock, ship-source-httpserver, ship-source-telemetry-core, ship-source-update]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-daemon-telemetry.result == 'success' && (needs.ship-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.ship-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-daemon.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/daemon')) && (needs.ship-source-filelock.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/filelock')) && (needs.ship-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.ship-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && (needs.ship-source-update.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/update')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/daemon/telemetry') }}
+    uses: ./.github/workflows/toleo-ship.yml
+    permissions:
+      contents: read
+    with:
+      module: source/daemon/telemetry
+      pending: ${{ needs.plan.outputs.pending-source-daemon-telemetry }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-daemon-telemetry }}
+    # `inherit` rather than an enumerated `secrets:` block: toleo-ship.yml is the repository's own
+    # extension point, which publishes with whatever credentials the repository holds (a registry
+    # token, say), and toleo cannot know their names. The callee is this repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
+    secrets: inherit
+  announce-source-daemon-telemetry:
+    needs: [plan, ship-source-daemon-telemetry, announce-source-cli-spec, announce-source-cli-state, announce-source-commons, announce-source-daemon, announce-source-filelock, announce-source-httpserver, announce-source-telemetry-core, announce-source-update]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-daemon-telemetry.result == 'success' && (needs.announce-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.announce-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-daemon.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/daemon')) && (needs.announce-source-filelock.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/filelock')) && (needs.announce-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.announce-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && (needs.announce-source-update.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/update')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/daemon/telemetry') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      # publish moves floating major tags, which are annotated and need a tagger, and force-pushes
+      # them with git. The checkout keeps no credentials, so git asks gh for them, and gh answers
+      # with the GH_TOKEN of the step that publishes.
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      # --verify runs the Go command, so the job sets up the toolchain the module asks for. The
+      # version is the one the module's manifest declares at this commit, read when the job runs.
+      - id: toolchain
+        name: Read the Go version of the module
+        env:
+          MODULE: source/daemon/telemetry
+        run: |
+          version="$(toleo graph --json | jq -r --arg path "$MODULE" '.data.modules[] | select(.path == $path) | .toolchain.version // empty')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache: false
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          DEFAULT_BRANCH: main
+          MODULE: source/daemon/telemetry
+        run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-filelock:
     needs: [plan]
     if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filelock') }}
@@ -1393,6 +1677,142 @@ jobs:
           GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
           DEFAULT_BRANCH: main
           MODULE: source/filelock
+        run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  build-source-filestore:
+    needs: [plan, build-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
+    uses: ./.github/workflows/toleo-build.yml
+    permissions:
+      contents: read
+    with:
+      module: source/filestore
+      pending: ${{ needs.plan.outputs.pending-source-filestore }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-filestore }}
+      artifact: toleo-assets-source-filestore
+  tag-source-filestore:
+    needs: [plan, build-source-filestore, tag-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-filestore.result == 'success' && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - id: assets
+        name: Create the assets directory
+        run: |
+          dir="${RUNNER_TEMP}/toleo-assets"
+          mkdir -p "$dir"
+          echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: toleo-assets-source-filestore
+          merge-multiple: true
+          path: ${{ steps.assets.outputs.dir }}
+      # A module whose build uploads nothing has no artifact, and a pattern that matches none
+      # downloads nothing without failing. The next step checks the build's result and its
+      # `assets` output, which lists the files it built, and nothing is tagged unless exactly
+      # those files arrived, so an artifact the build did not report fails it too.
+      - name: Check the built files arrived
+        env:
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          BUILD_RESULT: ${{ needs.build-source-filestore.result }}
+          BUILT_ASSETS: ${{ needs.build-source-filestore.outputs.assets }}
+          MODULE: source/filestore
+        run: |
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::the build of ${MODULE} did not succeed (result: ${BUILD_RESULT:-none}), so nothing is tagged."
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(type == "string")' <<< "$BUILT_ASSETS" > /dev/null 2>&1; then
+            echo "::error::the build of ${MODULE} reports no valid assets output: toleo-build.yml must declare the output assets, a JSON array of the files it uploads, [] for none."
+            exit 1
+          fi
+          expected="$(jq -r '.[]' <<< "$BUILT_ASSETS" | LC_ALL=C sort)"
+          actual="$(cd "$ASSETS_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::the files that arrived for ${MODULE} differ from the files its build reported, so nothing is tagged."
+            echo "reported by the build:"
+            echo "${expected:-(none)}"
+            echo "downloaded:"
+            echo "${actual:-(none)}"
+            exit 1
+          fi
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      - name: Tag and attach the built files
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          DEFAULT_BRANCH: main
+          MODULE: source/filestore
+        run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  ship-source-filestore:
+    needs: [plan, tag-source-filestore, ship-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-filestore.result == 'success' && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
+    uses: ./.github/workflows/toleo-ship.yml
+    permissions:
+      contents: read
+    with:
+      module: source/filestore
+      pending: ${{ needs.plan.outputs.pending-source-filestore }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-filestore }}
+    # `inherit` rather than an enumerated `secrets:` block: toleo-ship.yml is the repository's own
+    # extension point, which publishes with whatever credentials the repository holds (a registry
+    # token, say), and toleo cannot know their names. The callee is this repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
+    secrets: inherit
+  announce-source-filestore:
+    needs: [plan, ship-source-filestore, announce-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-filestore.result == 'success' && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/filestore') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      # publish moves floating major tags, which are annotated and need a tagger, and force-pushes
+      # them with git. The checkout keeps no credentials, so git asks gh for them, and gh answers
+      # with the GH_TOKEN of the step that publishes.
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      # --verify runs the Go command, so the job sets up the toolchain the module asks for. The
+      # version is the one the module's manifest declares at this commit, read when the job runs.
+      - id: toolchain
+        name: Read the Go version of the module
+        env:
+          MODULE: source/filestore
+        run: |
+          version="$(toleo graph --json | jq -r --arg path "$MODULE" '.data.modules[] | select(.path == $path) | .toolchain.version // empty')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache: false
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          DEFAULT_BRANCH: main
+          MODULE: source/filestore
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-httpclient:
     needs: [plan, build-source-commons, build-source-resilience]
@@ -1530,6 +1950,142 @@ jobs:
           DEFAULT_BRANCH: main
           MODULE: source/httpclient
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  build-source-httpclient-telemetry:
+    needs: [plan, build-source-commons, build-source-httpclient, build-source-resilience, build-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.build-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && (needs.build-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient/telemetry') }}
+    uses: ./.github/workflows/toleo-build.yml
+    permissions:
+      contents: read
+    with:
+      module: source/httpclient/telemetry
+      pending: ${{ needs.plan.outputs.pending-source-httpclient-telemetry }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-httpclient-telemetry }}
+      artifact: toleo-assets-source-httpclient-telemetry
+  tag-source-httpclient-telemetry:
+    needs: [plan, build-source-httpclient-telemetry, tag-source-commons, tag-source-httpclient, tag-source-resilience, tag-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-httpclient-telemetry.result == 'success' && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.tag-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && (needs.tag-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient/telemetry') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - id: assets
+        name: Create the assets directory
+        run: |
+          dir="${RUNNER_TEMP}/toleo-assets"
+          mkdir -p "$dir"
+          echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: toleo-assets-source-httpclient-telemetry
+          merge-multiple: true
+          path: ${{ steps.assets.outputs.dir }}
+      # A module whose build uploads nothing has no artifact, and a pattern that matches none
+      # downloads nothing without failing. The next step checks the build's result and its
+      # `assets` output, which lists the files it built, and nothing is tagged unless exactly
+      # those files arrived, so an artifact the build did not report fails it too.
+      - name: Check the built files arrived
+        env:
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          BUILD_RESULT: ${{ needs.build-source-httpclient-telemetry.result }}
+          BUILT_ASSETS: ${{ needs.build-source-httpclient-telemetry.outputs.assets }}
+          MODULE: source/httpclient/telemetry
+        run: |
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::the build of ${MODULE} did not succeed (result: ${BUILD_RESULT:-none}), so nothing is tagged."
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(type == "string")' <<< "$BUILT_ASSETS" > /dev/null 2>&1; then
+            echo "::error::the build of ${MODULE} reports no valid assets output: toleo-build.yml must declare the output assets, a JSON array of the files it uploads, [] for none."
+            exit 1
+          fi
+          expected="$(jq -r '.[]' <<< "$BUILT_ASSETS" | LC_ALL=C sort)"
+          actual="$(cd "$ASSETS_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::the files that arrived for ${MODULE} differ from the files its build reported, so nothing is tagged."
+            echo "reported by the build:"
+            echo "${expected:-(none)}"
+            echo "downloaded:"
+            echo "${actual:-(none)}"
+            exit 1
+          fi
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      - name: Tag and attach the built files
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          DEFAULT_BRANCH: main
+          MODULE: source/httpclient/telemetry
+        run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  ship-source-httpclient-telemetry:
+    needs: [plan, tag-source-httpclient-telemetry, ship-source-commons, ship-source-httpclient, ship-source-resilience, ship-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-httpclient-telemetry.result == 'success' && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.ship-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && (needs.ship-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient/telemetry') }}
+    uses: ./.github/workflows/toleo-ship.yml
+    permissions:
+      contents: read
+    with:
+      module: source/httpclient/telemetry
+      pending: ${{ needs.plan.outputs.pending-source-httpclient-telemetry }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-httpclient-telemetry }}
+    # `inherit` rather than an enumerated `secrets:` block: toleo-ship.yml is the repository's own
+    # extension point, which publishes with whatever credentials the repository holds (a registry
+    # token, say), and toleo cannot know their names. The callee is this repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
+    secrets: inherit
+  announce-source-httpclient-telemetry:
+    needs: [plan, ship-source-httpclient-telemetry, announce-source-commons, announce-source-httpclient, announce-source-resilience, announce-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-httpclient-telemetry.result == 'success' && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.announce-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && (needs.announce-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient/telemetry') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      # publish moves floating major tags, which are annotated and need a tagger, and force-pushes
+      # them with git. The checkout keeps no credentials, so git asks gh for them, and gh answers
+      # with the GH_TOKEN of the step that publishes.
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      # --verify runs the Go command, so the job sets up the toolchain the module asks for. The
+      # version is the one the module's manifest declares at this commit, read when the job runs.
+      - id: toolchain
+        name: Read the Go version of the module
+        env:
+          MODULE: source/httpclient/telemetry
+        run: |
+          version="$(toleo graph --json | jq -r --arg path "$MODULE" '.data.modules[] | select(.path == $path) | .toolchain.version // empty')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache: false
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          DEFAULT_BRANCH: main
+          MODULE: source/httpclient/telemetry
+        run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-httpserver:
     needs: [plan, build-source-commons]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver') }}
@@ -1665,6 +2221,142 @@ jobs:
           GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
           DEFAULT_BRANCH: main
           MODULE: source/httpserver
+        run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  build-source-httpserver-telemetry:
+    needs: [plan, build-source-commons, build-source-httpserver, build-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.build-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
+    uses: ./.github/workflows/toleo-build.yml
+    permissions:
+      contents: read
+    with:
+      module: source/httpserver/telemetry
+      pending: ${{ needs.plan.outputs.pending-source-httpserver-telemetry }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-httpserver-telemetry }}
+      artifact: toleo-assets-source-httpserver-telemetry
+  tag-source-httpserver-telemetry:
+    needs: [plan, build-source-httpserver-telemetry, tag-source-commons, tag-source-httpserver, tag-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-httpserver-telemetry.result == 'success' && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.tag-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - id: assets
+        name: Create the assets directory
+        run: |
+          dir="${RUNNER_TEMP}/toleo-assets"
+          mkdir -p "$dir"
+          echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: toleo-assets-source-httpserver-telemetry
+          merge-multiple: true
+          path: ${{ steps.assets.outputs.dir }}
+      # A module whose build uploads nothing has no artifact, and a pattern that matches none
+      # downloads nothing without failing. The next step checks the build's result and its
+      # `assets` output, which lists the files it built, and nothing is tagged unless exactly
+      # those files arrived, so an artifact the build did not report fails it too.
+      - name: Check the built files arrived
+        env:
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          BUILD_RESULT: ${{ needs.build-source-httpserver-telemetry.result }}
+          BUILT_ASSETS: ${{ needs.build-source-httpserver-telemetry.outputs.assets }}
+          MODULE: source/httpserver/telemetry
+        run: |
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::the build of ${MODULE} did not succeed (result: ${BUILD_RESULT:-none}), so nothing is tagged."
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(type == "string")' <<< "$BUILT_ASSETS" > /dev/null 2>&1; then
+            echo "::error::the build of ${MODULE} reports no valid assets output: toleo-build.yml must declare the output assets, a JSON array of the files it uploads, [] for none."
+            exit 1
+          fi
+          expected="$(jq -r '.[]' <<< "$BUILT_ASSETS" | LC_ALL=C sort)"
+          actual="$(cd "$ASSETS_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::the files that arrived for ${MODULE} differ from the files its build reported, so nothing is tagged."
+            echo "reported by the build:"
+            echo "${expected:-(none)}"
+            echo "downloaded:"
+            echo "${actual:-(none)}"
+            exit 1
+          fi
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      - name: Tag and attach the built files
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          DEFAULT_BRANCH: main
+          MODULE: source/httpserver/telemetry
+        run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  ship-source-httpserver-telemetry:
+    needs: [plan, tag-source-httpserver-telemetry, ship-source-commons, ship-source-httpserver, ship-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-httpserver-telemetry.result == 'success' && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.ship-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
+    uses: ./.github/workflows/toleo-ship.yml
+    permissions:
+      contents: read
+    with:
+      module: source/httpserver/telemetry
+      pending: ${{ needs.plan.outputs.pending-source-httpserver-telemetry }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-httpserver-telemetry }}
+    # `inherit` rather than an enumerated `secrets:` block: toleo-ship.yml is the repository's own
+    # extension point, which publishes with whatever credentials the repository holds (a registry
+    # token, say), and toleo cannot know their names. The callee is this repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
+    secrets: inherit
+  announce-source-httpserver-telemetry:
+    needs: [plan, ship-source-httpserver-telemetry, announce-source-commons, announce-source-httpserver, announce-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-httpserver-telemetry.result == 'success' && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && (needs.announce-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/telemetry') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      # publish moves floating major tags, which are annotated and need a tagger, and force-pushes
+      # them with git. The checkout keeps no credentials, so git asks gh for them, and gh answers
+      # with the GH_TOKEN of the step that publishes.
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      # --verify runs the Go command, so the job sets up the toolchain the module asks for. The
+      # version is the one the module's manifest declares at this commit, read when the job runs.
+      - id: toolchain
+        name: Read the Go version of the module
+        env:
+          MODULE: source/httpserver/telemetry
+        run: |
+          version="$(toleo graph --json | jq -r --arg path "$MODULE" '.data.modules[] | select(.path == $path) | .toolchain.version // empty')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache: false
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          DEFAULT_BRANCH: main
+          MODULE: source/httpserver/telemetry
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-jobs-core:
     needs: [plan, build-source-commons]
@@ -2074,6 +2766,142 @@ jobs:
           DEFAULT_BRANCH: main
           MODULE: source/postgres
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  build-source-postgres-telemetry:
+    needs: [plan, build-source-commons, build-source-postgres, build-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.build-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
+    uses: ./.github/workflows/toleo-build.yml
+    permissions:
+      contents: read
+    with:
+      module: source/postgres/telemetry
+      pending: ${{ needs.plan.outputs.pending-source-postgres-telemetry }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-postgres-telemetry }}
+      artifact: toleo-assets-source-postgres-telemetry
+  tag-source-postgres-telemetry:
+    needs: [plan, build-source-postgres-telemetry, tag-source-commons, tag-source-postgres, tag-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-postgres-telemetry.result == 'success' && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.tag-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - id: assets
+        name: Create the assets directory
+        run: |
+          dir="${RUNNER_TEMP}/toleo-assets"
+          mkdir -p "$dir"
+          echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: toleo-assets-source-postgres-telemetry
+          merge-multiple: true
+          path: ${{ steps.assets.outputs.dir }}
+      # A module whose build uploads nothing has no artifact, and a pattern that matches none
+      # downloads nothing without failing. The next step checks the build's result and its
+      # `assets` output, which lists the files it built, and nothing is tagged unless exactly
+      # those files arrived, so an artifact the build did not report fails it too.
+      - name: Check the built files arrived
+        env:
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          BUILD_RESULT: ${{ needs.build-source-postgres-telemetry.result }}
+          BUILT_ASSETS: ${{ needs.build-source-postgres-telemetry.outputs.assets }}
+          MODULE: source/postgres/telemetry
+        run: |
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::the build of ${MODULE} did not succeed (result: ${BUILD_RESULT:-none}), so nothing is tagged."
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(type == "string")' <<< "$BUILT_ASSETS" > /dev/null 2>&1; then
+            echo "::error::the build of ${MODULE} reports no valid assets output: toleo-build.yml must declare the output assets, a JSON array of the files it uploads, [] for none."
+            exit 1
+          fi
+          expected="$(jq -r '.[]' <<< "$BUILT_ASSETS" | LC_ALL=C sort)"
+          actual="$(cd "$ASSETS_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::the files that arrived for ${MODULE} differ from the files its build reported, so nothing is tagged."
+            echo "reported by the build:"
+            echo "${expected:-(none)}"
+            echo "downloaded:"
+            echo "${actual:-(none)}"
+            exit 1
+          fi
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      - name: Tag and attach the built files
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          DEFAULT_BRANCH: main
+          MODULE: source/postgres/telemetry
+        run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  ship-source-postgres-telemetry:
+    needs: [plan, tag-source-postgres-telemetry, ship-source-commons, ship-source-postgres, ship-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-postgres-telemetry.result == 'success' && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.ship-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
+    uses: ./.github/workflows/toleo-ship.yml
+    permissions:
+      contents: read
+    with:
+      module: source/postgres/telemetry
+      pending: ${{ needs.plan.outputs.pending-source-postgres-telemetry }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-postgres-telemetry }}
+    # `inherit` rather than an enumerated `secrets:` block: toleo-ship.yml is the repository's own
+    # extension point, which publishes with whatever credentials the repository holds (a registry
+    # token, say), and toleo cannot know their names. The callee is this repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
+    secrets: inherit
+  announce-source-postgres-telemetry:
+    needs: [plan, ship-source-postgres-telemetry, announce-source-commons, announce-source-postgres, announce-source-telemetry-core]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-postgres-telemetry.result == 'success' && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-postgres.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/postgres')) && (needs.announce-source-telemetry-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/postgres/telemetry') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      # publish moves floating major tags, which are annotated and need a tagger, and force-pushes
+      # them with git. The checkout keeps no credentials, so git asks gh for them, and gh answers
+      # with the GH_TOKEN of the step that publishes.
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      # --verify runs the Go command, so the job sets up the toolchain the module asks for. The
+      # version is the one the module's manifest declares at this commit, read when the job runs.
+      - id: toolchain
+        name: Read the Go version of the module
+        env:
+          MODULE: source/postgres/telemetry
+        run: |
+          version="$(toleo graph --json | jq -r --arg path "$MODULE" '.data.modules[] | select(.path == $path) | .toolchain.version // empty')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache: false
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          DEFAULT_BRANCH: main
+          MODULE: source/postgres/telemetry
+        run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-resilience:
     needs: [plan, build-source-commons]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/resilience') }}
@@ -2211,8 +3039,8 @@ jobs:
           MODULE: source/resilience
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-telemetry-core:
-    needs: [plan]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
+    needs: [plan, build-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
@@ -2222,8 +3050,8 @@ jobs:
       unfinished: ${{ needs.plan.outputs.unfinished-source-telemetry-core }}
       artifact: toleo-assets-source-telemetry-core
   tag-source-telemetry-core:
-    needs: [plan, build-source-telemetry-core]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-telemetry-core.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
+    needs: [plan, build-source-telemetry-core, tag-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-telemetry-core.result == 'success' && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -2289,8 +3117,8 @@ jobs:
           MODULE: source/telemetry/core
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-source-telemetry-core:
-    needs: [plan, tag-source-telemetry-core]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-telemetry-core.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
+    needs: [plan, tag-source-telemetry-core, ship-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-telemetry-core.result == 'success' && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: read
@@ -2305,8 +3133,8 @@ jobs:
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
   announce-source-telemetry-core:
-    needs: [plan, ship-source-telemetry-core]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-telemetry-core.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
+    needs: [plan, ship-source-telemetry-core, announce-source-commons]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-telemetry-core.result == 'success' && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/telemetry/core') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

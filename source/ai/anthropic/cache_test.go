@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"go.vipengele.org/ai/conversational"
+	"go.vipengele.org/ai/conversational/core"
 )
 
 // breakpointPaths lists the location of every cache_control in the serialized body, as "tools.1",
@@ -255,6 +255,38 @@ func TestBreakpointSkipsEmptyText(t *testing.T) {
 	}
 	got := breakpointPaths(t, decoded(t, testSettings(), req), "5m")
 	want := []string{"system.0", "messages.0.content.0"}
+	if !slices.Equal(got, want) {
+		t.Errorf("breakpoints = %v, want %v", got, want)
+	}
+}
+
+func TestFullyMarkedRequestValidatesAndGetsEveryPrefixBreakpoint(t *testing.T) {
+	req := conversational.Request{
+		Tools: toolSet(t, newTool(t, "first"), newTool(t, "second")),
+		System: conversational.Prompt{
+			{Text: "stable 1", Cache: true}, {Text: "stable 2", Cache: true},
+		},
+		Messages: []conversational.Message{
+			{Role: conversational.RoleUser, Content: []conversational.Content{
+				conversational.Text{Text: "q1", Cache: true},
+				conversational.Image{MediaType: "image/png", Data: []byte{1}, Cache: true},
+			}},
+			{Role: conversational.RoleAssistant, Content: []conversational.Content{
+				conversational.Reasoning{Text: "hmm", Opaque: []byte("sig")},
+				conversational.Text{Text: "a1", Cache: true},
+				conversational.ToolUse{ID: "u", Name: "first", Input: json.RawMessage(`{}`), Cache: true},
+			}},
+			{Role: conversational.RoleUser, Content: []conversational.Content{
+				conversational.ToolResult{ToolUseID: "u", Content: []conversational.Content{conversational.Text{Text: "r"}}, Cache: true},
+				conversational.Text{Text: "q2", Cache: true},
+			}},
+		},
+	}
+	if err := req.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got := breakpointPaths(t, decoded(t, testSettings(), req), "5m")
+	want := []string{"tools.1", "system.1", "messages.2.content.1"}
 	if !slices.Equal(got, want) {
 		t.Errorf("breakpoints = %v, want %v", got, want)
 	}

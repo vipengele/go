@@ -53,7 +53,7 @@ func versionJSON(version, goos, goarch string) string {
   "version": "` + version + `",
   "commit": "0123abcdef0123abcdef0123abcdef0123abcdef",
   "date": "2026-01-02T03:04:05Z",
-  "go": "go1.27.2",
+  "go": "go1.27.5",
   "os": "` + goos + `",
   "arch": "` + goarch + `",
   "dev": false

@@ -2,7 +2,7 @@
 
 `go.vipengele.org/commons`: generic building blocks every library of the platform may require. It
 requires no sibling project and nothing beyond the standard library. Read `doc.go` first, then the
-`doc.go` of each package (`clock`, `envelope`, `envvar`, `execctx`, `logging`, `validate`).
+`doc.go` of each package (`clock`, `envelope`, `envvar`, `execctx`, `logging`, `securityctx`, `validate`).
 
 ## Commands (run from `source/commons`)
 
@@ -42,27 +42,67 @@ checked by `ValidID` and `ValidServiceName`; nothing else does. `WithServiceName
 and the other constructors ignore the option. A key is returned by a function, not held in a
 package-level variable, because `gochecknoglobals` forbids a global in a consumer.
 
+## Security context
+
+`securityctx` keeps the principal a unit of work runs as in the `context.Context` it is handed. A
+`Principal` is a `User` or a `System`; `Establish` returns a context holding a new security context
+running as one, `From` reads it back, and `RunAs` switches principal only from a system principal.
+A context holding none grants nothing, and nothing but `Establish` builds one: only this package
+builds a security context, through `Establish` and `RunAs`. `RunAs` is the only guarded switch and
+refuses unless the current principal is a system principal. `Establish` is unrestricted: it
+establishes any principal over any security context, and belongs only where the identity becomes
+known, so its caller is a trust boundary. `Attrs` writes the group `security_context` (`id`,
+`principal_kind`, `principal_id`) for a log record.
+
+## Redaction
+
+`redaction` is the one definition of the platform's redaction rules (ADR-0054): `Redaction` (the
+immutable rule set), the redactor that applies it to keys and values, and `Writer`, an `io.Writer`
+that redacts what is written through it. It imports no logging package, so a consumer that is not
+`slog` (`cli/core`) takes its rules from here, and `logging` adapts it.
+
 ## Logging
 
-`logging` is the one implementation of log redaction in the platform, and its `*logging.Logger` is
-the logger every library takes (ADR-0051, ADR-0018). A `Logger` keeps its `*slog.Logger` unexported;
+`logging` adapts `commons/redaction` (the rules, the redactor and the writer: ADR-0054) to `slog`, and its
+`*logging.Logger` is the logger every library takes (ADR-0051, ADR-0018). A `Logger` keeps its `*slog.Logger` unexported;
 no method returns it, so nothing holding a `Logger` writes unredacted. `New(Options)` builds one over
-a writer with both layers, the redacting handler and the `RedactingWriter` beneath it (`Writer()`);
+a writer with both layers, the redacting handler and the `redaction.Writer` beneath it (`Writer()`);
 `Wrap(handler, HandlerOptions)` has the handler layer only and a nil `Writer()`. `Default()` writes
-through whatever `slog.Default()` is when a record is written, with the zero `Redaction`;
-`Discard()` writes nothing. A `Redaction` is an immutable value built fluently from
-`NewRedaction()`: every method (`HTTP`, `Identity`, `Health`, `Payment`, `Keys`, `Prefixes`,
-`Pattern`) returns a new value, and the zero value redacts nothing, so every rule is opt-in.
-`a.With(b)` merges two Redactions: additive, order-independent and idempotent. Keys
+through whatever `slog.Default()` is when a record is written, with the zero `redaction.Redaction`;
+`Discard()` writes nothing. A `redaction.Redaction` is an immutable value built fluently from
+`redaction.NewRedaction()`: every method (`HTTP`, `Identity`, `Health`, `Payment`, `Keys`, `Prefixes`,
+`Pattern`, `Add`) returns a new value, and the zero value redacts nothing, so every rule is opt-in.
+A Redaction is an ordered list of Rules (a `Finder` from `Name`, `Prefix` or `Pattern` and a
+`Strategy` from `Marker`, `Mask` or `Partial`, joined by `NewRule`), and the first Rule that claims a value wins, so a
+key held by a Policy and by `Keys` takes the marker of the one added first. `a.With(b)` appends
+`b`'s Rules after `a`'s; adding a Policy a Redaction already holds adds nothing, so a repeated
+`HTTP()`, directly or through `With`, is idempotent. Keys
 match normalised (letter case, `_`, `-`, `'`, spaces and camelCase ignored) and whole; a rule-set
 or `Pattern` rule writes the typed marker `[REDACTED:<tag>]`, a `Keys` or `Prefixes` rule
-`[REDACTED]`. Rule definitions and validators (Luhn, mod-97, SSN) are in `rules.go`.
+`[REDACTED]`. The Policies' Rules and the validators (Luhn, mod-97, SSN) are in
+`redaction/rules.go`; `Finder`, `Strategy` and `Rule` in `finder.go`, `strategy.go` and `rule.go`.
+`Mask` replaces every rune of a match with `*`; `Partial` keeps floor(0.3n) of the n runes (first ones
+when 2 or fewer, else split front and end) and masks the rest. Both are stable on a second pass and fail
+closed to the typed marker where only part of the text is at hand or the result cannot be trusted: a cut
+value, a header value running past its secret, overlapping rules, a content-rule hit on a kept rune, a match
+inside a JSON property name (the line stays valid JSON and a name never collides with a rewritten name,
+though two distinct names one Rule claims, and a name already written as the marker, share it, as under
+`Marker`), a JSON object,
+boolean or null. `Redactor.Name` redacts an attribute or group name the same way, and `logging`'s handler
+applies it to every attribute key, at any group depth, and to every `WithGroup` name. `Redactor.KeyText` and `KeyJSON` rewrite the value of a key under its Strategy;
+`logging`'s handler uses them (`keyValue` in `logging/redact.go`) and writes the marker for a group,
+boolean, time, duration or structured value it cannot rewrite.
+Under a `WithGroup` whose name, as written, is a key of the redactor, every member value, of `With` and
+of the record, takes that key's marker, and an inline group's members are scoped in its place. Member keys
+are redacted as names by `Redactor.Name`, not replaced: an attribute key is never a credential carrier, so
+a key no Rule recognises is kept as written, while a `slog.Group` attribute under the same key is replaced
+whole.
 Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every
 `With`/`WithGroup` logger of one built `Logger`) receive each record after redaction and decide their
 own level. A `Logger` has only context-taking methods (`DebugContext`, `InfoContext`, `WarnContext`,
 `ErrorContext`, `Log`, `LogAttrs`); an outermost handler (`execctx.go`) adds `execctx.Attrs(ctx)`
-(id, chain, entry point, properties) to each record before redaction, so they are redacted like the
-record's own attributes, and a context mark keeps nested Loggers from adding them twice. Redacting a
-redacted record changes nothing. `redact_test.go` and
-`redact_writer_test.go` pin the redaction rules; `logtest` is the non-redacting test recorder. A test
+(id, chain, entry point, properties) and then `securityctx.Attrs(ctx)` to each record before
+redaction, so they are redacted like the record's own attributes, and a context mark keeps nested Loggers from adding them twice. Redacting a
+redacted record changes nothing. `redaction`'s tests pin the redaction rules and `logging`'s `redact_test.go` the
+handler; `logtest` is the non-redacting test recorder. A test
 that sets `slog.Default` does not run in parallel and restores it in `t.Cleanup`.

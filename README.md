@@ -19,12 +19,14 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/config`](source/config) | `go.vipengele.org/config` |
 | [`source/cli/state`](source/cli/state) | `go.vipengele.org/cli/state` |
 | [`source/filelock`](source/filelock) | `go.vipengele.org/filelock` |
+| [`source/filestore`](source/filestore) | `go.vipengele.org/filestore` |
 | [`source/jsonschema`](source/jsonschema) | `go.vipengele.org/jsonschema` |
 | [`source/httpclient`](source/httpclient) | `go.vipengele.org/httpclient` |
 | [`source/httpserver`](source/httpserver) | `go.vipengele.org/httpserver` |
 | [`source/postgres`](source/postgres) | `go.vipengele.org/postgres` |
 | [`source/jobs/core`](source/jobs/core) | `go.vipengele.org/jobs/core` |
-| [`source/ai/conversational`](source/ai/conversational) | `go.vipengele.org/ai/conversational` |
+| [`source/ai/agent/core`](source/ai/agent/core) | `go.vipengele.org/ai/agent/core` |
+| [`source/ai/conversational/core`](source/ai/conversational/core) | `go.vipengele.org/ai/conversational/core` |
 | [`source/ai/anthropic`](source/ai/anthropic) | `go.vipengele.org/ai/anthropic` |
 | [`source/examples/greet`](source/examples/greet) | `go.vipengele.org/examples/greet`, an example tool the [consumer guide](docs/guide/consumer.md) quotes; never tagged, not for `go get` |
 

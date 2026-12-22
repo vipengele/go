@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // dialWindow is how long a test waits after Connect for a background dial to reach the listener.
@@ -147,5 +149,33 @@ func TestConnectLogsTheRoleAndNotTheURL(t *testing.T) {
 
 	if strings.Contains(out, "listenersecret") {
 		t.Fatalf("log %q holds the password", out)
+	}
+}
+
+type nopTracer struct{}
+
+func (nopTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (nopTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestWithQueryTracerSetsTheConnectionTracer(t *testing.T) {
+	t.Parallel()
+
+	pc, err := Config{Direct: "postgres://app:secret@localhost/app"}.poolConfig(Direct)
+	if err != nil {
+		t.Fatalf("poolConfig: %v", err)
+	}
+
+	if pc.ConnConfig.Tracer != nil {
+		t.Fatalf("tracer without an option = %v, want nil", pc.ConnConfig.Tracer)
+	}
+
+	tracer := nopTracer{}
+	WithQueryTracer(tracer)(pc)
+
+	if pc.ConnConfig.Tracer != tracer {
+		t.Errorf("tracer = %v, want %v", pc.ConnConfig.Tracer, tracer)
 	}
 }
