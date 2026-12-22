@@ -244,13 +244,13 @@ func named(v any, walk func(any) (any, error)) (any, error) {
 }
 
 // entry returns the copy of the member k of a map, named as [Redactor.Name] names it, and walks
-// its value e at the key path holding k as written.
+// its value e at the key path holding k both as written and as redacted.
 func (w *valueWalker) entry(k string, e any) (string, any, error) {
 	name := w.r.Name(k)
 	if name != k {
 		w.redacted = true
 	}
-	w.paths.push(k)
+	w.paths.push(k, name)
 	c, err := w.value(true, k, e)
 	w.paths.pop()
 	return name, c, err

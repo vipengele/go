@@ -142,10 +142,33 @@ func TestJSONBytesRewritesOnlyClaimedValues(t *testing.T) {
 			want: `{"n":"[REDACTED:id]"}`,
 		},
 		{
-			name: "a path names the key as written, not as redacted",
+			name: "a path names the key as written",
 			red:  NewRedaction().Prefixes("ghp_").Add(NewRule(Path("$.ghp_abcdef"), Marker("p"))),
 			in:   `{"ghp_abcdef":"v"}`,
 			want: `{"ghp_[REDACTED]":"[REDACTED:p]"}`,
+		},
+		{
+			name: "a path names the key as redacted",
+			red:  NewRedaction().Prefixes("ghp_").Add(NewRule(Path("$['ghp_[REDACTED]']"), Marker("p"))),
+			in:   `{"ghp_abc":"visible"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:p]"}`,
+		},
+		{
+			name: "a nested path names each key as written or as redacted",
+			red: NewRedaction().Prefixes("ghp_").
+				Add(NewRule(Path("$['ghp_[REDACTED]'].a"), Marker("a"))).
+				Add(NewRule(Path("$.ghp_abc.b"), Marker("b"))).
+				Add(NewRule(Path("$*['ghp_[REDACTED]'].ghp_def"), Marker("c"))),
+			in:   `{"ghp_abc":{"a":1,"b":2,"ghp_def":3,"d":4}}`,
+			want: `{"ghp_[REDACTED]":{"a":"[REDACTED:a]","b":"[REDACTED:b]","ghp_[REDACTED]":"[REDACTED:c]","d":4}}`,
+		},
+		{
+			name: "the first Rule wins whichever spelling of the key its path names",
+			red: NewRedaction().Prefixes("ghp_").
+				Add(NewRule(Path("$['ghp_[REDACTED]']"), Marker("redacted"))).
+				Add(NewRule(Path("$.ghp_abc"), Marker("written"))),
+			in:   `{"ghp_abc":"v"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:redacted]"}`,
 		},
 	}
 	for _, tt := range tests {

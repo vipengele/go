@@ -21,7 +21,9 @@ func valueRedactions() map[string]Redaction {
 		"escaped":  NewRedaction().Prefixes("Token\t", `api_key="`),
 		"numbers":  NewRedaction().Prefixes("12", "41").Payment(),
 		"partial":  NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\d{10}`), nil), Partial("id"))),
-		"first":    NewRedaction().Add(NewRule(Path("$.a"), Mask("a"))).Keys("a"),
+		"emitted": NewRedaction().Prefixes("ghp_").Add(NewRule(Path("$['ghp_[REDACTED]']"), Marker("p"))).
+			Add(NewRule(Path("$.n['ghp_[REDACTED]'].a"), Marker("a"))).Add(NewRule(Path("$.n.ghp_abc.b"), Marker("b"))),
+		"first": NewRedaction().Add(NewRule(Path("$.a"), Mask("a"))).Keys("a"),
 	}
 }
 
@@ -39,6 +41,7 @@ func TestValueAgreesWithJSONBytes(t *testing.T) {
 		`{"a":"\u0067hp_abcdef1234","b":"ghp_abc\/def123","c":"ok \/ \u00e9"}`,
 		`{"note":"use Token\tabc123 now","b":"api_key=\"abc123\"","c":"Token\t","d":"a\tb"}`,
 		`{"count":1234,"card":4111111111111111,"id":1234567890,"m":4100,"s":"1234"}`,
+		`{"ghp_abc":"visible","n":{"ghp_abc":{"a":1,"b":[2],"c":3}}}`,
 		`"sk-abc"`,
 		`17`,
 		`null`,
@@ -162,6 +165,31 @@ func TestValueRedactsUnclaimedScalars(t *testing.T) {
 		again, err := r.Value(got.Value)
 		if err != nil || !reflect.DeepEqual(again.Value, want) || again.Redacted {
 			t.Errorf("%s: second Value = %v, %v, want it unchanged", name, again, err)
+		}
+	}
+}
+
+// TestValuePathNamesAKeyAsWrittenOrAsRedacted pins that a path claims the value of a key a Rule
+// redacts by either spelling of the key, at any level, so redacting the result again changes nothing.
+func TestValuePathNamesAKeyAsWrittenOrAsRedacted(t *testing.T) {
+	for _, tt := range []struct {
+		path     string
+		in, want any
+	}{
+		{"$['ghp_[REDACTED]']", "visible", "[REDACTED:p]"},
+		{"$.ghp_abc", "visible", "[REDACTED:p]"},
+		{"$['ghp_[REDACTED]'].a", map[string]any{"a": "visible", "b": "kept"}, map[string]any{"a": "[REDACTED:p]", "b": "kept"}},
+		{"$.ghp_abc.a", map[string]any{"a": "visible", "b": "kept"}, map[string]any{"a": "[REDACTED:p]", "b": "kept"}},
+	} {
+		r := New(NewRedaction().Prefixes("ghp_").Add(NewRule(Path(tt.path), Marker("p"))))
+		want := map[string]any{"ghp_[REDACTED]": tt.want}
+		got, err := r.Value(map[string]any{"ghp_abc": tt.in})
+		if err != nil || !reflect.DeepEqual(got.Value, want) || !got.Redacted {
+			t.Errorf("%s: Value = %v, %v, want %v", tt.path, got, err, want)
+		}
+		again, err := r.Value(got.Value)
+		if err != nil || !reflect.DeepEqual(again.Value, want) || again.Redacted {
+			t.Errorf("%s: second Value = %v, %v, want it unchanged", tt.path, again, err)
 		}
 	}
 }

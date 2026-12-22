@@ -133,9 +133,10 @@ func (p jsonPath) start(dst []bool) []bool {
 	return dst
 }
 
-// advance appends to dst the set that follows set once key is read: a wildcard step stays, as it
-// takes any key, and a name step equal to key, in letter case, gives way to the next step.
-func (p jsonPath) advance(dst, set []bool, key string) []bool {
+// advance appends to dst the set that follows set once a key written as key and emitted as name is
+// read: a wildcard step stays, as it takes any key, and a name step equal to key or name, in letter
+// case, gives way to the next step.
+func (p jsonPath) advance(dst, set []bool, key, name string) []bool {
 	n := len(dst)
 	dst = append(dst, make([]bool, len(p)+1)...)
 	next := dst[n:]
@@ -144,7 +145,7 @@ func (p jsonPath) advance(dst, set []bool, key string) []bool {
 		case !set[i]:
 		case step.wildcard:
 			p.reach(next, i)
-		case step.name == key:
+		case step.name == key || step.name == name:
 			p.reach(next, i+1)
 		}
 	}
@@ -166,7 +167,7 @@ func (p jsonPath) reach(set []bool, i int) {
 func (p jsonPath) matches(keys []string) bool {
 	set := p.start(nil)
 	for _, key := range keys {
-		set = p.advance(nil, set, key)
+		set = p.advance(nil, set, key, key)
 	}
 	return set[len(p)]
 }
@@ -193,12 +194,14 @@ func newPathSets(rules []pathRule) pathSets {
 // node returns the sets of the node being read.
 func (s *pathSets) node() []bool { return s.sets[len(s.sets)-s.width:] }
 
-// push moves to the member key of the node being read.
-func (s *pathSets) push(key string) {
+// push moves to the member of the node being read whose key is written as key and emitted as name. A
+// path names the member by either: one naming only the emitted key would otherwise claim nothing until
+// the output is redacted again.
+func (s *pathSets) push(key, name string) {
 	parent := s.node()
 	for _, p := range s.rules {
 		n := len(p.path) + 1
-		s.sets = p.path.advance(s.sets, parent[:n], key)
+		s.sets = p.path.advance(s.sets, parent[:n], key, name)
 		parent = parent[n:]
 	}
 }
