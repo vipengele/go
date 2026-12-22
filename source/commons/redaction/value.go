@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 )
 
 // plainTypes returns the types a named map or slice converts to, so http.Header, url.Values and the
@@ -28,8 +30,9 @@ func plainTypes() []reflect.Type {
 // claimed value takes the Strategy as [Redactor.JSONBytes] gives it, a claimed map the typed marker
 // as a string. An unclaimed string holding a token after a prefix that JSON writes with an escape
 // takes the marker whole, and a number a prefix Rule matches takes that Rule's marker whole, as a
-// string, as there. Keys that redact to the same name collapse into one entry. A nil slice, claimed
-// or not, and a nil map no Rule claims hold no content and come back as the nil they are, with
+// string, as there. Keys that redact to the same name collapse into one entry, that of the last of
+// them in sorted order, the one a decoder keeps of the duplicates [Redactor.JSONBytes] writes for the
+// map as [encoding/json] marshals it. A nil slice, claimed or not, and a nil map no Rule claims hold no content and come back as the nil they are, with
 // nothing reported replaced; a claimed nil map takes the marker.
 //
 // A v that holds any other type, claimed or not, such as a struct, a pointer, a channel, a number
@@ -178,8 +181,8 @@ func walkMap[T any](w *valueWalker, m map[string]T) (any, error) {
 	}
 	defer func() { w.depth-- }()
 	out := make(map[string]T, len(m))
-	for k, e := range m {
-		name, c, err := w.entry(k, e)
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		name, c, err := w.entry(k, m[k])
 		if err != nil {
 			return nil, err
 		}

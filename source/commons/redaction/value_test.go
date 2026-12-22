@@ -225,6 +225,30 @@ func TestValuePrefersARuleNamingKeysAsRedacted(t *testing.T) {
 	}
 }
 
+// TestValueKeepsTheLastOfCollidingKeys pins that of the keys redacting to one name Value keeps the
+// last in sorted order, whichever order the map is ranged in.
+func TestValueKeepsTheLastOfCollidingKeys(t *testing.T) {
+	marker := Marker("p").marker()
+	for _, tt := range []struct {
+		path string
+		want any
+	}{
+		{"$.ghp_one", "second"},
+		{"$.ghp_two", marker},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			r := New(NewRedaction().Prefixes("ghp_").Add(NewRule(Path(tt.path), Marker("p"))))
+			for range 100 {
+				got, err := r.Value(map[string]any{"ghp_one": "first", "ghp_two": "second"})
+				want := map[string]any{"ghp_[REDACTED]": tt.want}
+				if err != nil || !got.Redacted || !reflect.DeepEqual(got.Value, want) {
+					t.Fatalf("Value = %v, %v, want %v", got, err, want)
+				}
+			}
+		})
+	}
+}
+
 // TestValueRefusesUnsupportedTypes pins that a value of a type Value cannot judge returns no
 // content and ErrCannotRedact, at any depth.
 func TestValueRefusesUnsupportedTypes(t *testing.T) {
