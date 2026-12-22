@@ -72,6 +72,10 @@ components:
     dir: source/filestore
     runner: go-test
     args: ["-race", "./..."]
+  - name: filestore-s3
+    dir: source/filestore/s3
+    runner: go-test
+    args: ["-race", "./..."]
   - name: resilience
     dir: source/resilience
     runner: go-test

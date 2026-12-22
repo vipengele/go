@@ -1,0 +1,28 @@
+# filestore/s3
+
+Module `go.vipengele.org/filestore/s3`, directory `source/filestore/s3`, tag
+`source/filestore/s3/vX.Y.Z`: a project nested inside `filestore` (ADR-0060), whose module leaves
+this directory out. It adapts an S3-compatible object store, Cloudflare R2 included, to
+`filestore.Store` (ADR-0061). Read `doc.go` first.
+
+It requires `go.vipengele.org/filestore`, `go.vipengele.org/httpclient` and
+`go.vipengele.org/commons` at their tags, built against their directories through `go.work`;
+`filestore` never requires it.
+
+## Commands (run from `source/filestore/s3`)
+
+```bash
+go build ./...
+go vet ./...
+go test -race -shuffle=on ./...
+gofmt -l .
+golangci-lint run
+go mod tidy
+```
+
+## Gotchas
+
+- Requests are signed by this module's own Signature Version 4 code: no cloud SDK and no other
+  third-party module (ADR-0061). `depguard` in `.golangci.yml` allows the standard library,
+  `filestore`, `httpclient` and `commons`, nothing else.
+- Credentials are options, never part of the `Config` and never in a log record.

@@ -20,6 +20,8 @@ use ./source/resilience
 
 use ./source/filestore
 
+use ./source/filestore/s3
+
 use ./source/httpclient
 
 use ./source/httpserver

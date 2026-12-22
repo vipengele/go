@@ -20,6 +20,8 @@ modules:
     language: go
   - path: source/filestore
     language: go
+  - path: source/filestore/s3
+    language: go
   - path: source/httpclient
     language: go
   - path: source/httpserver
