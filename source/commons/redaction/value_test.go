@@ -18,6 +18,9 @@ func valueRedactions() map[string]Redaction {
 		"path":     NewRedaction().Add(NewRule(Path("$*.patient.*.name"), Marker("name"))),
 		"mask":     NewRedaction().Add(NewRule(Path("$.tags"), Mask("tag"))).Add(NewRule(Path("$.patient"), Partial("patient"))),
 		"patterns": NewRedaction().Pattern("token", token, nil).Prefixes("sk-", "ghp_"),
+		"escaped":  NewRedaction().Prefixes("Token\t", `api_key="`),
+		"numbers":  NewRedaction().Prefixes("12", "41").Payment(),
+		"partial":  NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\d{10}`), nil), Partial("id"))),
 		"first":    NewRedaction().Add(NewRule(Path("$.a"), Mask("a"))).Keys("a"),
 	}
 }
@@ -34,6 +37,8 @@ func TestValueAgreesWithJSONBytes(t *testing.T) {
 		`{"Authorization":"Bearer x","h":{"Authorization":["a","b"]},"e":"\u00e9 \"q\" <b>","f":1e3}`,
 		`["tok_zz9",{"password":null},"plain",0,false]`,
 		`{"a":"\u0067hp_abcdef1234","b":"ghp_abc\/def123","c":"ok \/ \u00e9"}`,
+		`{"note":"use Token\tabc123 now","b":"api_key=\"abc123\"","c":"Token\t","d":"a\tb"}`,
+		`{"count":1234,"card":4111111111111111,"id":1234567890,"m":4100,"s":"1234"}`,
 		`"sk-abc"`,
 		`17`,
 		`null`,
@@ -129,6 +134,36 @@ func TestValueReportsNothingReplaced(t *testing.T) {
 	}
 }
 
+// TestValueRedactsUnclaimedScalars pins what the content Rules make of an unclaimed string or number,
+// and that redacting the result again changes nothing: a token after a prefix JSON writes with an
+// escape marks the whole string, and only pattern Rules read a number.
+func TestValueRedactsUnclaimedScalars(t *testing.T) {
+	partial := NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\d{10}`), nil), Partial("id")))
+	for name, tt := range map[string]struct {
+		red      Redaction
+		in, want any
+	}{
+		"tab prefix":        {NewRedaction().Prefixes("Token\t"), "use Token\tabc123 now", "[REDACTED]"},
+		"quote prefix":      {NewRedaction().Prefixes(`api_key="`), `api_key="abc123"`, "[REDACTED]"},
+		"number and prefix": {NewRedaction().Prefixes("12"), json.Number("1234"), json.Number("1234")},
+		"float and prefix":  {NewRedaction().Prefixes("12"), 1234.0, 1234.0},
+		"card and prefix":   {NewRedaction().Prefixes("41").Payment(), json.Number("4111111111111111"), "[REDACTED:card]"},
+		"partial number":    {partial, json.Number("1234567890"), "12*******0"},
+		"partial float":     {partial, 1234567890.0, "12*******0"},
+	} {
+		r := New(tt.red)
+		got, err := r.Value(map[string]any{"n": tt.in})
+		want := map[string]any{"n": tt.want}
+		if err != nil || !reflect.DeepEqual(got.Value, want) || got.Redacted != (tt.in != tt.want) {
+			t.Errorf("%s: Value = %v, %v, want %v", name, got, err, want)
+		}
+		again, err := r.Value(got.Value)
+		if err != nil || !reflect.DeepEqual(again.Value, want) || again.Redacted {
+			t.Errorf("%s: second Value = %v, %v, want it unchanged", name, again, err)
+		}
+	}
+}
+
 // TestValueRefusesUnsupportedTypes pins that a value of a type Value cannot judge returns no
 // content and ErrCannotRedact, at any depth.
 func TestValueRefusesUnsupportedTypes(t *testing.T) {
@@ -143,6 +178,7 @@ func TestValueRefusesUnsupportedTypes(t *testing.T) {
 		"nested":    map[string]any{"a": []any{s{"x"}}},
 		"map key":   map[int]string{1: "x"},
 		"nan":       map[string]any{"a": nanValue()},
+		"number":    map[string]any{"n": json.Number("oops")},
 		"claimed":   map[string]any{"password": make(chan int)},
 		"nonstring": []any{map[string]any{"a": struct{}{}}},
 	} {

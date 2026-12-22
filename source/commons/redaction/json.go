@@ -34,8 +34,10 @@ type pathRule struct {
 // it, a claimed object the Strategy's marker as a JSON string, and a claimed array has each element
 // claimed so, at any depth of nested arrays. In what no Rule claims, every string value is redacted
 // by the prefix, pattern and "Name:" text Rules as [Redactor.JSON] redacts it, a number by the
-// pattern Rules as a whole number outside a string, and every key as [Redactor.Name] redacts it,
-// while its key path stays the key as written.
+// pattern Rules alone, as a whole number outside a string, and every key as [Redactor.Name] redacts
+// it, while its key path stays the key as written. A string holding a token after a prefix that JSON
+// writes with an escape, such as one with a tab or a quote, takes the marker of the prefix's Rule
+// whole.
 //
 // A string value that holds JSON text is redacted as text and is not walked as a document: a key
 // named inside it is not found as a key.
@@ -153,18 +155,18 @@ func (w *jsonRewriter) value(keyed bool, key string) error {
 		_, err := w.dec.Token()
 		return err
 	}
-	var raw string
+	var raw, out string
 	switch t := tok.(type) {
 	case string:
 		// A string is redacted decoded, as Value redacts it: a rule must see \u0067 as g and
 		// \/ as /, not the escape's source bytes.
-		raw = quoteJSON(t)
+		raw, out = quoteJSON(t), w.r.stringJSON(t)
 	case json.Number:
 		raw = string(w.src[start:end])
+		out = w.r.numberJSON(raw)
 	default:
 		return nil
 	}
-	out := w.r.JSON(raw)
 	if out == raw {
 		return nil
 	}

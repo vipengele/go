@@ -1750,6 +1750,54 @@ func (r *Redactor) Text(s string) string { return r.line(s) }
 // value of a key r redacts that is not a string becomes the key's marker as a JSON string.
 func (r *Redactor) JSON(s string) string { return r.lineAs(s, shapeJSON) }
 
+// stringJSON returns the JSON text of s, a decoded string value no Rule claims, redacted as
+// [Redactor.JSON] redacts it. Quoting can hide a prefix, a tab or a quote in it becoming a JSON
+// escape the prefix Rule does not match, so a string that holds a token after such a prefix fails
+// closed to the marker of the first Rule that finds one.
+func (r *Redactor) stringJSON(s string) string {
+	for _, c := range r.content {
+		if c.prefix == nil {
+			continue
+		}
+		for _, m := range c.prefix.FindAllStringSubmatchIndex(s, -1) {
+			if p := s[m[2]:m[3]]; quoteJSON(p) != `"`+p+`"` {
+				return quoteJSON(c.strategy.marker())
+			}
+		}
+	}
+	return r.JSON(quoteJSON(s))
+}
+
+// numberJSON returns raw, the text of a JSON number no Rule claims, or, when a pattern Rule matches
+// the whole number, what the Strategy of the first such Rule puts in its place, a JSON string.
+// Prefix Rules are not read, as a prefix that keeps its digits and marks the rest leaves no valid
+// JSON. A number a mask or partial Strategy rewrites takes the Strategy's marker when another pattern
+// Rule matches it too or a Rule finds something in the rewritten text, as the kept digits would leak
+// part of what that Rule covers.
+func (r *Redactor) numberJSON(raw string) string {
+	var first *Strategy
+	for i, c := range r.content {
+		if c.prefix != nil || len(r.matchValues([]valueRule{c.value}, raw, shapeJSON, jsonString{})) == 0 {
+			continue
+		}
+		if first != nil {
+			return quoteJSON(first.marker())
+		}
+		first = &r.content[i].strategy
+		if !first.rewritesText() {
+			break
+		}
+	}
+	if first == nil {
+		return raw
+	}
+	out := first.applyJSON(raw)
+	if first.rewritesText() && r.JSON(out) != out {
+		return quoteJSON(first.marker())
+	}
+	return out
+}
+
 // Name returns s, an attribute or group name written as a JSON property name or as the key of a
 // text line, with every secret replaced as it is inside a JSON property name: a prefix or pattern
 // match takes its Rule's marker under every Strategy, as [contentRule.rewritten] gives it, and

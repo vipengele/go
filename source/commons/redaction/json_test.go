@@ -3,6 +3,7 @@ package redaction
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -98,6 +99,49 @@ func TestJSONBytesRewritesOnlyClaimedValues(t *testing.T) {
 			want: `{"note":"ghp_[REDACTED]"}`,
 		},
 		{
+			name: "a prefix holding a tab marks the whole string",
+			red:  NewRedaction().Prefixes("Token\t"),
+			in:   `{"note":"use Token\tabc123 now","b":"Token\t"}`,
+			want: `{"note":"[REDACTED]","b":"Token\t"}`,
+		},
+		{
+			name: "a prefix holding a quote marks the whole string",
+			red:  NewRedaction().Prefixes(`api_key="`),
+			in:   `{"note":"api_key=\"abc123\""}`,
+			want: `{"note":"[REDACTED]"}`,
+		},
+		{
+			name: "a prefix Rule before a pattern Rule does not read a number",
+			red:  NewRedaction().Prefixes("41").Payment(),
+			in:   `{"n":4111111111111111,"m":4100}`,
+			want: `{"n":"[REDACTED:card]","m":4100}`,
+		},
+		{
+			name: "a prefix Rule after a pattern Rule does not read a number",
+			red:  NewRedaction().Payment().Prefixes("41"),
+			in:   `{"n":4111111111111111,"m":4100}`,
+			want: `{"n":"[REDACTED:card]","m":4100}`,
+		},
+		{
+			name: "a partial pattern Rule rewrites a number",
+			red:  NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\d{10}`), nil), Partial("id"))),
+			in:   `{"n":1234567890}`,
+			want: `{"n":"12*******0"}`,
+		},
+		{
+			name: "a number two pattern Rules match takes the first one's marker",
+			red: NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\d{10}`), nil), Partial("id"))).
+				Pattern("any", regexp.MustCompile(`\d{4,}`), nil),
+			in:   `{"n":1234567890}`,
+			want: `{"n":"[REDACTED:id]"}`,
+		},
+		{
+			name: "a number whose kept digits a Rule finds takes the marker",
+			red:  NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\d+`), nil), Partial("id"))),
+			in:   `{"n":1234567890}`,
+			want: `{"n":"[REDACTED:id]"}`,
+		},
+		{
 			name: "a path names the key as written, not as redacted",
 			red:  NewRedaction().Prefixes("ghp_").Add(NewRule(Path("$.ghp_abcdef"), Marker("p"))),
 			in:   `{"ghp_abcdef":"v"}`,
@@ -136,6 +180,16 @@ func TestJSONBytesReportsNothingReplaced(t *testing.T) {
 		if err != nil || string(out) != in || redacted {
 			t.Errorf("JSONBytes(%s) = %s, %v, %v, want it unchanged and nothing replaced", in, out, redacted, err)
 		}
+	}
+}
+
+// TestJSONBytesPrefixDoesNotReadANumber pins that a number starting with a prefix is kept, as a
+// marker after its first digits is not JSON.
+func TestJSONBytesPrefixDoesNotReadANumber(t *testing.T) {
+	in := `{"count":1234}`
+	out, redacted, err := New(NewRedaction().Prefixes("12")).JSONBytes([]byte(in))
+	if err != nil || string(out) != in || redacted {
+		t.Errorf("JSONBytes(%s) = %s, %v, %v, want it unchanged and nothing replaced", in, out, redacted, err)
 	}
 }
 

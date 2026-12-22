@@ -24,17 +24,19 @@ func plainTypes() []reflect.Type {
 // the same document: v is a map[string]any, []any, string, [json.Number], float64, bool or nil as a
 // [json.Decoder] yields them, or a map[string]string, map[string][]string or []string, of which
 // [net/http.Header] and [net/url.Values] are named types; a named type is returned as the type it
-// is. A key of a map is a JSON property name, an element of a slice adds no key path segment, and
-// a claimed value takes the Strategy as [Redactor.JSONBytes] gives it, a claimed map the typed
-// marker as a string. Keys that redact to the same name collapse into one entry. A nil slice,
-// claimed or not, and a nil map no Rule claims hold no content and come back as the nil they are,
-// with nothing reported replaced; a claimed nil map takes the marker.
+// is. A key of a map is a JSON property name, an element of a slice adds no key path segment, and a
+// claimed value takes the Strategy as [Redactor.JSONBytes] gives it, a claimed map the typed marker
+// as a string. An unclaimed string holding a token after a prefix that JSON writes with an escape
+// takes the marker whole, and prefix Rules do not read a number, as there. Keys that redact to the
+// same name collapse into one entry. A nil slice, claimed or not, and a nil map no Rule claims hold
+// no content and come back as the nil they are, with nothing reported replaced; a claimed nil map
+// takes the marker.
 //
-// A v that holds any other type, claimed or not, such as a struct, a pointer, a channel or a number
-// that is not finite, returns a nil Value and an error that wraps [ErrCannotRedact]: a redactor does
-// not hand back content it cannot judge, and no method of such a type is called. So does a v whose
-// maps and slices nest deeper than 10000 levels, the bound of [Redactor.JSONBytes], as one that
-// holds itself does.
+// A v that holds any other type, claimed or not, such as a struct, a pointer, a channel, a number
+// that is not finite or a [json.Number] that is not a JSON number, returns a nil Value and an error
+// that wraps [ErrCannotRedact]: a redactor does not hand back content it cannot judge, and no
+// method of such a type is called. So does a v whose maps and slices nest deeper than 10000 levels,
+// the bound of [Redactor.JSONBytes], as one that holds itself does.
 func (r *Redactor) Value(v any) (Result[any], error) {
 	w := &valueWalker{r: r}
 	out, err := w.value(false, "", v)
@@ -82,15 +84,13 @@ func (w *valueWalker) unclaimed(v any) (any, error) {
 	case nil, bool:
 		return v, nil
 	case string:
-		return w.scalar(quoteJSON(v), v)
-	case json.Number:
-		return w.scalar(v.String(), v)
-	case float64:
+		return w.scalar(quoteJSON(v), w.r.stringJSON(v), v)
+	case json.Number, float64:
 		raw, err := marshalJSON(v)
 		if err != nil {
 			return nil, refuse(v)
 		}
-		return w.scalar(string(raw), v)
+		return w.scalar(string(raw), w.r.numberJSON(string(raw)), v)
 	case map[string]any:
 		return walkMap(w, v)
 	case map[string]string:
@@ -211,10 +211,9 @@ func walkSlice[T any](w *valueWalker, s []T, walk func(any) (any, error)) (any, 
 	return out, nil
 }
 
-// scalar returns same, a string or number whose JSON text is raw, or its copy rewritten by the
-// content Rules as [Redactor.JSON] rewrites it.
-func (w *valueWalker) scalar(raw string, same any) (any, error) {
-	out := w.r.JSON(raw)
+// scalar returns same, a string or number whose JSON text is raw, or the value of out, the JSON text
+// the content Rules make of raw, when they change it.
+func (w *valueWalker) scalar(raw, out string, same any) (any, error) {
 	if out == raw {
 		return same, nil
 	}
