@@ -1,6 +1,7 @@
 ---
 about: "the versitygw posix backend cannot exercise keys such as a//b, so only s3test covers them"
-saw: "adding the test-s3 job"
+saw:
+  - "adding the test-s3 job"
 ---
 
 `source/filestore/s3/testdata/compose.yaml` runs versitygw with its posix backend, which maps

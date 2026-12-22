@@ -1,6 +1,7 @@
 ---
 about: "filestore/s3 does not re-sign a followed redirect, so a real server refuses it"
-saw: "reviewing the S3 store"
+saw:
+  - "reviewing the S3 store"
 ---
 
 `source/filestore/s3/store.go` (`signingFilter`) signs at `httpclient.OrderAttempt`, above the

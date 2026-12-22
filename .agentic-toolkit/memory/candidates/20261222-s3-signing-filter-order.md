@@ -1,6 +1,7 @@
 ---
 about: "filestore/s3 signs at httpclient.OrderAttempt on a clone, and signs only headers nothing changes afterwards"
-saw: "implementing the S3 store"
+saw:
+  - "implementing the S3 store"
 ---
 
 `source/filestore/s3/store.go` (`signingFilter`) runs at `httpclient.OrderAttempt`, not `OrderAuth`:
