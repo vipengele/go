@@ -1058,3 +1058,102 @@ func TestRedactorNameCacheIsBoundedUnderConcurrentFill(t *testing.T) {
 		t.Errorf("cache holds %d names, counts %d, want them equal", held, r.named.Load())
 	}
 }
+
+func TestRedactorHasPathRules(t *testing.T) {
+	path := NewRedaction().Add(NewRule(Path("$.a"), Marker("")))
+	for _, tt := range []struct {
+		name string
+		red  Redaction
+		want bool
+	}{
+		{"no rule", NewRedaction(), false},
+		{"other rules only", NewRedaction().HTTP().Identity(), false},
+		{"a path rule", path, true},
+		{"a path rule after others", NewRedaction().HTTP().With(path), true},
+	} {
+		if got := New(tt.red).HasPathRules(); got != tt.want {
+			t.Errorf("%s: HasPathRules() = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestPathMarkerAgreesWithJSONBytes pins that PathMarker claims a key path exactly as JSONBytes
+// claims a null held at that path, with the same marker.
+func TestPathMarkerAgreesWithJSONBytes(t *testing.T) {
+	path := func(expr, tag string) Redaction {
+		return NewRedaction().Add(NewRule(Path(expr), Marker(tag)))
+	}
+	name := func(key, tag string) Redaction {
+		return NewRedaction().Add(NewRule(Name(key), Marker(tag)))
+	}
+	deep := slices.Repeat([]string{"a"}, maxJSONDepth)
+	for _, tt := range []struct {
+		name string
+		red  Redaction
+		path []string
+	}{
+		{"root", path("$", "root"), nil},
+		{"above a member", path("$", "root"), []string{"a", "b"}},
+		{"nested", path("$.patient.name", "p"), []string{"patient", "name"}},
+		{"other branch", path("$.patient.name", "p"), []string{"visit", "name"}},
+		{"above a claim", path("$.patient.name", "p"), []string{"patient"}},
+		{"below a claim", path("$.patient", "p"), []string{"patient", "name"}},
+		{"wildcard", path("$*.name", "p"), []string{"a", "b", "name"}},
+		{"inner wildcard", path("$.a.*.c", "p"), []string{"a", "c"}},
+		{"name before path", name("secret", "n").With(path("$.a.secret", "p")), []string{"a", "secret"}},
+		{"path before name", path("$.a.secret", "p").With(name("secret", "n")), []string{"a", "secret"}},
+		{"name above path", name("a", "n").With(path("$.a.b", "p")), []string{"a", "b"}},
+		{"mask", NewRedaction().Add(NewRule(Path("$.a"), Mask("m"))), []string{"a"}},
+		{"rewritten key by name", path("$.*.id", "p").Prefixes("ghp_"), []string{"ghp_abcdef", "id"}},
+		{"path names key as written", path("$.ghp_abcdef", "p").Prefixes("ghp_"), []string{"ghp_abcdef"}},
+		{"path names key as emitted", path("$['ghp_[REDACTED]']", "p").Prefixes("ghp_"), []string{"ghp_abcdef"}},
+		{"written before emitted", path("$.ghp_abcdef", "w").With(path("$['ghp_[REDACTED]']", "e")).Prefixes("ghp_"),
+			[]string{"ghp_abcdef"}},
+		{"invalid UTF-8", path("$['a\ufffd\ufffdb']", "p"), []string{"a\xff\xfeb"}},
+		{"invalid UTF-8 unclaimed", path("$['a\ufffdb']", "p"), []string{"a\xff\xfeb"}},
+		{"deepest", path("$.b", "p"), deep},
+		{"too deep", path("$.b", "p"), append(slices.Clone(deep), "a")},
+		{"too deep below a claim", path("$.a", "p"), append(slices.Clone(deep), "a")},
+	} {
+		r := New(tt.red)
+		wantMarker, want := probePath(t, r, tt.path)
+		if marker, ok := r.PathMarker(tt.path); marker != wantMarker || ok != want {
+			t.Errorf("%s: PathMarker() = %q, %v, want %q, %v", tt.name, marker, ok, wantMarker, want)
+		}
+	}
+}
+
+// probePath returns what JSONBytes makes of a null at path: the marker that replaces it or a node
+// above it, and whether one does. A document JSONBytes refuses counts as claimed.
+func probePath(t *testing.T, r *Redactor, path []string) (string, bool) {
+	t.Helper()
+	var doc strings.Builder
+	for _, key := range path {
+		doc.WriteString("{" + quoteJSON(key) + ":")
+	}
+	doc.WriteString("null" + strings.Repeat("}", len(path)))
+	clean, _, err := r.JSONBytes([]byte(doc.String()))
+	if err != nil {
+		return redacted, true
+	}
+	// The members of the document are read token by token, as decoding it once per level is
+	// quadratic in its depth.
+	dec := json.NewDecoder(strings.NewReader(string(clean)))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatalf("read %q: %v", clean, err)
+		}
+		switch v := tok.(type) {
+		case nil:
+			return "", false
+		case json.Delim:
+			// The key of the one member.
+			if _, err := dec.Token(); err != nil {
+				t.Fatalf("read %q: %v", clean, err)
+			}
+		case string:
+			return v, true
+		}
+	}
+}

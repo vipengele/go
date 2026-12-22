@@ -1066,7 +1066,7 @@ func TestRedactorRewritesAStructuredValueUnderARewritingKey(t *testing.T) {
 		{"text format", []string{"abcdefghij"}, FormatText, slog.KindString, "[REDACTED:secret]"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := r.attr(slog.Any("authorization", tt.v), tt.format).Value
+			got := r.attr(nil, slog.Any("authorization", tt.v), tt.format).Value
 			if got.Kind() != tt.kind {
 				t.Errorf("kind = %v, want %v", got.Kind(), tt.kind)
 			}

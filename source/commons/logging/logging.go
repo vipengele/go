@@ -45,7 +45,8 @@ type Options struct {
 	Writer io.Writer
 	// Redaction names what is redacted. The zero value redacts nothing.
 	Redaction redaction.Redaction
-	// Downstream are handlers each record is handed to as well, once redacted.
+	// Downstream are handlers each record is handed to as well, once redacted. A path Rule is matched
+	// from the Logger's root and does not see groups a handler already has open.
 	Downstream []slog.Handler
 }
 
@@ -53,11 +54,18 @@ type Options struct {
 type HandlerOptions struct {
 	// Format is the format the wrapped handler writes, which decides the form a value of kind
 	// [slog.KindAny] is rendered and redacted in. Any value other than [FormatJSON] is read as
-	// [FormatText].
+	// [FormatText]. When Redaction holds a path Rule, a struct, a map or a slice is rendered as JSON
+	// in both formats, as its %+v form has no keys a path can name; an error, and in [FormatText] an
+	// [encoding.TextAppender], an [encoding.TextMarshaler] or a byte slice, keeps its own text. In
+	// [FormatText], a value that is, or holds, a string or composite error, [fmt.Stringer] or
+	// [fmt.Formatter] keeps its %+v form, and is replaced by a marker when a path Rule claims it or
+	// names something in its JSON form, or when it holds something that form leaves out, such as an
+	// unexported field or one tagged `json:"-"`.
 	Format Format
 	// Redaction names what is redacted. The zero value redacts nothing.
 	Redaction redaction.Redaction
-	// Downstream are handlers each record is handed to as well, once redacted.
+	// Downstream are handlers each record is handed to as well, once redacted. A path Rule is matched
+	// from the Logger's root and does not see groups a handler already has open.
 	Downstream []slog.Handler
 }
 
@@ -101,7 +109,8 @@ func New(opts Options) (*Logger, error) {
 
 // Wrap builds a Logger that writes through h. It has the handler layer of redaction only: h
 // receives each record redacted, but bytes h writes on its own are not, as the writer beneath an
-// arbitrary handler is not known. [Logger.Writer] of the Logger is nil.
+// arbitrary handler is not known. [Logger.Writer] of the Logger is nil. A path Rule is matched from
+// the Logger's root and does not see groups h already has open.
 func Wrap(h slog.Handler, opts HandlerOptions) *Logger {
 	return build(h, newRedactor(opts.Redaction), opts.Format, opts.Downstream)
 }

@@ -54,6 +54,15 @@ const (
 // object, a number, a boolean or null replaced whole by the key's marker as a JSON string, so it
 // stays valid JSON; any other line has a key value run to the end of the line.
 //
+// A [Path] Rule applies to a complete line that is a JSON document, an object or an array, however
+// long the line: with one in the Redaction, such a line is redacted as [Redactor.JSONBytes] redacts it,
+// so every Rule claims in it what it claims in a JSON body, and one JSONBytes refuses, such as one
+// nested too deep, is replaced whole by "[REDACTED]" as a JSON string, as is any line that opens an
+// object or an array nested too deep, whatever follows it. A path Rule finds nothing in any
+// other line, a cut-off JSON document or one with text after it included, nor in a line written in
+// pieces, where only the name, prefix and pattern Rules apply. Held bytes that are a whole JSON
+// document when [Writer.Flush] or [Writer.Close] writes them are redacted as a complete line is.
+//
 // It is line-buffered: a complete line is redacted whole and written with the Write that
 // completes it, and the bytes after the last newline are held. A line longer than 64 KiB is
 // written in pieces: once more than that is held, the writer redacts and writes everything but
@@ -80,8 +89,8 @@ const (
 // are the redacted lines: the pieces of one line concatenate to that line redacted whole with every
 // Rule's marker. A piece may end inside a value, which a mask or partial Strategy cannot rewrite
 // from a part, so every piece of a line written in pieces, its last included, writes the marker of
-// the Rule that claims a secret, whatever its Strategy, and fails closed; a line written whole is
-// redacted as [Redactor.Text] redacts a line, each Rule's Strategy applied.
+// the Rule that claims a secret, whatever its Strategy, and fails closed; a line written whole has
+// each Rule's Strategy applied, as [Redactor.Text] redacts a line when no path Rule applies to it.
 //
 // A line written in pieces, by an overflow or by [Writer.Flush], cannot be checked as a
 // JSON document before its end arrives, so its shape is decided by the bytes held when its first
@@ -190,6 +199,12 @@ func (w *Writer) flush() error {
 	if len(w.buf) == 0 || w.cont != continueNone {
 		return nil
 	}
+	if !w.pieced && w.r.HasPathRules() && shapeOf(w.buf) == shapeJSON {
+		// A whole document cuts no secret and leaves the line outside a string, as at is already.
+		out := w.r.jsonLine(w.buf)
+		w.pieced, w.shape, w.buf = true, shapeJSON, w.buf[:0]
+		return w.emit(out)
+	}
 	return w.emit(w.appendPiece(nil, len(w.buf)))
 }
 
@@ -198,11 +213,45 @@ func (w *Writer) flush() error {
 // written, and whole, by its own shape, otherwise. The next line starts unpieced, outside a string.
 func (w *Writer) redactLineEnd(line []byte) string {
 	if !w.pieced {
-		return w.r.lineFrom(string(line), shapeOf(line), w.at)
+		shape := shapeOf(line)
+		if w.r.HasPathRules() && (shape == shapeJSON || tooDeep(line)) {
+			return string(w.r.jsonLine(line))
+		}
+		return w.r.lineFrom(string(line), shape, w.at)
 	}
 	shape, at := w.shape, w.at
 	w.pieced, w.at = false, jsonString{}
 	return w.r.pieceFrom(string(line), shape, at)
+}
+
+// jsonLine returns line, a JSON document, redacted by [Redactor.JSONBytes], which applies the path
+// Rules, or the marker "[REDACTED]" as a JSON string when it refuses line: a path Rule may name
+// something in it.
+func (r *Redactor) jsonLine(line []byte) []byte {
+	out, _, err := r.JSONBytes(line)
+	if err != nil {
+		return []byte(quoteJSON(redacted))
+	}
+	return out
+}
+
+// tooDeep reports whether line starts with an object or an array nested past [maxJSONDepth], which
+// [shapeOf] reads as text because [encoding/json.Valid] refuses it, valid or not.
+func tooDeep(line []byte) bool {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 || line[0] != '{' && line[0] != '[' {
+		return false
+	}
+	var k jsonSkip
+	for _, c := range line {
+		if k.next(c) == skipLast {
+			return false
+		}
+		if k.depth > maxJSONDepth {
+			return true
+		}
+	}
+	return false
 }
 
 // windowStart returns where the window an overflow flush retains begins, moved back to the start

@@ -23,9 +23,11 @@
 // distinct names one Rule claims share that marker, and so does a name already written as it. The configured token prefixes and value patterns are replaced in free text. A secret under any other key, with no known prefix and matching no pattern, is left as it
 // is.
 //
-// A [Path] Rule names a JSON node by its key path, which text has none of, so only
-// [Redactor.JSONBytes] and [Redactor.Value] apply it; both return an error wrapping
-// [ErrCannotRedact] for input they cannot judge.
+// A [Path] Rule names a JSON node by its key path, which text has none of, so
+// [Redactor.JSONBytes] and [Redactor.Value] apply it, and a [Writer] applies it to each complete line
+// that is a JSON document; [Redactor.Text] and [Redactor.JSON] do not. JSONBytes and Value return an
+// error wrapping [ErrCannotRedact] for input they cannot judge, and a Writer replaces such a line whole
+// by a marker.
 //
 // [Redaction.Identity] narrows two of its rules in free text, so ordinary diagnostics survive it.
 // Its keys that are ordinary words, address, zip, phone, mobile and telephone, match as "Name:" only

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,8 +18,9 @@ import (
 	"go.vipengele.org/commons/redaction"
 )
 
-// redactedGroup is the marker of a group whose name, no key of the redactor, the redactor rewrites.
-const redactedGroup = "[REDACTED]"
+// untagged is the marker of what no single Rule names: a group whose name, no key of the redactor,
+// the redactor rewrites, and a value a redactor holding path Rules cannot judge.
+const untagged = "[REDACTED]"
 
 // redactor redacts [slog] attributes with the rules of a [redaction.Redactor]. It is immutable
 // and safe for concurrent use.
@@ -28,16 +30,23 @@ type redactor struct{ *redaction.Redactor }
 func newRedactor(red redaction.Redaction) *redactor { return &redactor{redaction.New(red)} }
 
 // attr returns a with its value resolved and every secret in it replaced, at any group depth,
-// for a handler of format. The whole value of an attribute whose key is a key of the redactor
+// for a handler of format. path holds the names, as written, of the groups a sits in, the key path
+// the path Rules read it by. The whole value of an attribute whose key is a key of the redactor
 // is replaced as that key's Strategy says, by [redactor.keyValue]. A value of kind [slog.KindAny] is redacted by [redactor.anyValue].
 // The key itself is redacted by [redaction.Redactor.Name], after the key's Strategy is looked up
 // by the key as written, so a secret in an attribute name takes its Rule's marker, as it does in a
 // property name inside a JSON value.
+// With path Rules, [redactor.pathAttr] redacts what a Rule claims at the key path of a, and every
+// value of kind [slog.KindAny].
 // A redactor with no rule returns a with its value resolved and otherwise as it is, so a value of
 // kind [slog.KindAny], an error included, keeps its type.
-func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
+func (r *redactor) attr(path []string, a slog.Attr, format Format) slog.Attr {
 	a.Value = a.Value.Resolve()
-	if !r.HasRules() {
+	if r.HasPathRules() {
+		if out, ok := r.pathAttr(path, a, format); ok {
+			return out
+		}
+	} else if !r.HasRules() {
 		return a
 	}
 	key := a.Key
@@ -54,10 +63,10 @@ func (r *redactor) attr(a slog.Attr, format Format) slog.Attr {
 		// scopes a WithGroup of that name: a handler beneath this one sees only the rewritten name
 		// and cannot apply a key Rule of its own to the members.
 		if a.Key != key && len(a.Value.Group()) > 0 {
-			a.Value = slog.StringValue(redactedGroup)
+			a.Value = slog.StringValue(untagged)
 			return a
 		}
-		a.Value = slog.GroupValue(r.attrs(a.Value.Group(), format)...)
+		a.Value = slog.GroupValue(r.attrs(within(path, key), a.Value.Group(), format)...)
 	case slog.KindAny:
 		a.Value = r.anyValue(a.Value, format)
 	case slog.KindInt64:
@@ -124,11 +133,11 @@ func (r *redactor) number(v slog.Value, s string) slog.Value {
 	return v
 }
 
-// attrs returns as with every attribute redacted by [redactor.attr].
-func (r *redactor) attrs(as []slog.Attr, format Format) []slog.Attr {
+// attrs returns as, attributes in the groups path names, each redacted by [redactor.attr].
+func (r *redactor) attrs(path []string, as []slog.Attr, format Format) []slog.Attr {
 	out := make([]slog.Attr, len(as))
 	for i, a := range as {
-		out[i] = r.attr(a, format)
+		out[i] = r.attr(path, a, format)
 	}
 	return out
 }
@@ -309,7 +318,29 @@ func (r *redactor) jsonBytes(a any) []bytesSub {
 	return w.subs
 }
 
-// jsonWalk is the state of [redactor.jsonBytes]'s walk.
+// writesText reports whether v is, or holds at any depth the encoder reads, a string or composite
+// value that is an error, a [fmt.Stringer] or a [fmt.Formatter], whose %+v form is then its own and may leave
+// out what its JSON form holds. A [json.RawMessage] does not count: its String is its JSON text.
+func writesText(v any) bool {
+	var w jsonWalk
+	return w.writesText(reflect.ValueOf(v))
+}
+
+// hidesFromJSON reports whether v holds, at any depth, something its JSON form leaves out and its
+// %+v form may print: a non-zero field that is unexported or tagged `json:"-"`, or one omitzero
+// drops by its IsZero method; a field whose JSON name another field of the same object shares; and
+// the internals of a value written by its own method. A value that is such a method's and an
+// error, a [fmt.Stringer] or a [fmt.Formatter], and an error that is not a [fmt.Formatter], hide
+// nothing, as %+v writes their own text.
+//
+// The walk is for a value [encodeJSON] accepts. The encoder rejects a cycle only in what it reads,
+// so the walk reads each pointer, map and slice once, and ends whatever the encoder leaves unread.
+func hidesFromJSON(v reflect.Value) bool {
+	var w jsonWalk
+	return w.hidesFromJSON(v)
+}
+
+// jsonWalk is the state of a walk of what a [json.Encoder] reads of a value.
 type jsonWalk struct {
 	r    *redactor
 	subs []bytesSub
@@ -328,9 +359,8 @@ type jsonVisit struct {
 }
 
 // walk appends to w.subs a [bytesSub] for each byte array in v that a [json.Encoder] writes as its
-// decimal byte values, following the encoder's rules. A value whose type is a [json.Marshaler]
-// or a [encoding.TextMarshaler], or whose pointer type is one when v is addressable, is written by
-// its method and not read. A byte slice is written in base64, which [redaction.Redactor.DecodeBytes] reads,
+// decimal byte values, following the encoder's rules. A value the encoder writes by its own
+// method, as [marshals] reports, is not read. A byte slice is written in base64, which [redaction.Redactor.DecodeBytes] reads,
 // or element by element by the methods of its element type. A byte array is written as its
 // decimal byte values unless its element type has those methods, the pointer's when the array is
 // addressable. A struct is read through the fields the encoder writes, by [jsonField]; a map
@@ -369,6 +399,170 @@ func (w *jsonWalk) walk(v reflect.Value) {
 	}
 }
 
+// writesText is [writesText] for v. A boolean or a number is left out, so a [time.Duration] or a
+// named enumeration does not count, and neither does what a nil holds. Map keys are read too: the
+// encoder writes a string key as its underlying string, not by its Error or String.
+func (w *jsonWalk) writesText(v reflect.Value) bool {
+	if v.Kind() <= reflect.Float64 {
+		return false
+	}
+	t := v.Type()
+	if t == reflect.TypeFor[json.RawMessage]() || t == reflect.TypeFor[*json.RawMessage]() {
+		return false
+	}
+	if v.Kind() != reflect.Interface && formatsItself(t) {
+		return true
+	}
+	if marshals(t, v.CanAddr()) || w.seen(v) {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if w.writesText(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			if w.writesText(it.Key()) || w.writesText(it.Value()) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if jsonField(t.Field(i)) && w.writesText(v.Field(i)) {
+				return true
+			}
+		}
+	case reflect.Pointer, reflect.Interface:
+		return w.writesText(v.Elem())
+	default:
+	}
+	return false
+}
+
+// hidesFromJSON is [hidesFromJSON] for v.
+func (w *jsonWalk) hidesFromJSON(v reflect.Value) bool {
+	if v.IsZero() {
+		return false
+	}
+	if t := v.Type(); v.Kind() != reflect.Interface {
+		if v.CanInterface() && t.Implements(reflect.TypeFor[error]()) && !t.Implements(reflect.TypeFor[fmt.Formatter]()) {
+			return false
+		}
+		if marshals(t, v.CanAddr()) {
+			return !v.CanInterface() || !formatsItself(t)
+		}
+	}
+	if w.seen(v) {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if w.hidesFromJSON(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			if w.hidesFromJSON(it.Key()) || w.hidesFromJSON(it.Value()) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		return w.structHides(v)
+	case reflect.Pointer, reflect.Interface:
+		return w.hidesFromJSON(v.Elem())
+	default:
+	}
+	return false
+}
+
+// structHides is [hidesFromJSON] for v, a struct. Shared names are looked for first, so the walk
+// does not read a field the encoder drops for one.
+func (w *jsonWalk) structHides(v reflect.Value) bool {
+	t := v.Type()
+	if sharesName(t, map[string]bool{}, nil) {
+		return true
+	}
+	for i := range v.NumField() {
+		f, field := t.Field(i), v.Field(i)
+		switch {
+		case field.IsZero():
+		case !jsonField(f), omittedAsZero(f, field), w.hidesFromJSON(field):
+			return true
+		}
+	}
+	return false
+}
+
+// sharesName reports whether two of the fields a [json.Encoder] writes into the object of the
+// struct type t, its own and those of the structs it embeds, have one JSON name, of which the
+// encoder writes at most one. names holds the names read so far and outer the types that embed t:
+// a type that embeds itself shares its names with itself.
+func sharesName(t reflect.Type, names map[string]bool, outer []reflect.Type) bool {
+	if slices.Contains(outer, t) {
+		return true
+	}
+	outer = append(outer, t)
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !jsonField(f) {
+			continue
+		}
+		name, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		if name == "" && ft.Kind() == reflect.Struct && (f.Anonymous || slices.Contains(strings.Split(options, ","), "embed")) {
+			if sharesName(ft, names, outer) {
+				return true
+			}
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		if names[name] {
+			return true
+		}
+		names[name] = true
+	}
+	return false
+}
+
+// omittedAsZero reports whether a [json.Encoder] leaves out v, the non-zero value of the field f,
+// because f is tagged omitzero and the IsZero method of v reports true. The encoder calls a method
+// of the pointer type too.
+func omittedAsZero(f reflect.StructField, v reflect.Value) bool {
+	_, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+	if !v.CanInterface() || !slices.Contains(strings.Split(options, ","), "omitzero") {
+		return false
+	}
+	if v.Kind() == reflect.Interface {
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Pointer {
+		p := reflect.New(v.Type())
+		p.Elem().Set(v)
+		v = p
+	} else if v.IsNil() {
+		return false
+	}
+	z, ok := v.Interface().(interface{ IsZero() bool })
+	return ok && z.IsZero()
+}
+
+// formatsItself reports whether t is an error, a [fmt.Stringer] or a [fmt.Formatter], whose text
+// fmt writes by its own method.
+func formatsItself(t reflect.Type) bool {
+	return t.Implements(reflect.TypeFor[error]()) || t.Implements(reflect.TypeFor[fmt.Stringer]()) ||
+		t.Implements(reflect.TypeFor[fmt.Formatter]())
+}
+
 // seen reports whether v, a pointer, a map or a slice, was read before, and records it as read.
 // It reports false for a value of any other kind.
 func (w *jsonWalk) seen(v reflect.Value) bool {
@@ -392,17 +586,17 @@ func (w *jsonWalk) seen(v reflect.Value) bool {
 	return false
 }
 
-// marshals reports whether a [json.Encoder] writes a value of type t by its own MarshalJSON or
-// MarshalText: when t has the method, or when the value is addressable and t's pointer type has
-// it.
+// marshals reports whether a [json.Encoder] writes a value of type t by a method of its own,
+// MarshalJSONTo, MarshalJSON, AppendText or MarshalText: when t has one, or when the value is
+// addressable and t's pointer type has one.
 func marshals(t reflect.Type, addressable bool) bool {
-	jm := reflect.TypeFor[json.Marshaler]()
-	tm := reflect.TypeFor[encoding.TextMarshaler]()
-	if t.Implements(jm) || t.Implements(tm) {
-		return true
-	}
 	p := reflect.PointerTo(t)
-	return addressable && (p.Implements(jm) || p.Implements(tm))
+	return slices.ContainsFunc([]reflect.Type{
+		reflect.TypeFor[jsonv2.MarshalerTo](),
+		reflect.TypeFor[json.Marshaler](),
+		reflect.TypeFor[encoding.TextAppender](),
+		reflect.TypeFor[encoding.TextMarshaler](),
+	}, func(m reflect.Type) bool { return t.Implements(m) || addressable && p.Implements(m) })
 }
 
 // jsonField reports whether a [json.Encoder] reads the struct field f: an exported field, and an
@@ -517,8 +711,11 @@ type redactingHandler struct {
 	// format, so a value of kind [slog.KindAny] is rendered in the form the default writes.
 	follow bool
 	ds     []derivation
-	// groupMarker is the marker of the outermost group this handler opened whose name, as
-	// written, is a key of the redactor or is rewritten by [redaction.Redactor.Name], as
+	// path holds the names, as written, of the groups this handler opened, outermost first. It is
+	// unset in follow mode, where Handle finds it while replaying ds.
+	path []string
+	// groupMarker is the marker of the outermost group this handler opened that a path Rule claims or
+	// whose name, as written, is a key of the redactor or is rewritten by [redaction.Redactor.Name], as
 	// [redactor.groupMarker] returns it. Every attribute under that group, given to WithAttrs or
 	// held by a record, has its value replaced by the marker, as a [slog.Group] attribute under
 	// such a key is replaced whole: the name is rewritten by [redaction.Redactor.Name] and no
@@ -565,24 +762,25 @@ func (h *redactingHandler) Enabled(ctx context.Context, level slog.Level) bool {
 // Handle hands next a copy of rec with its message and attributes redacted.
 func (h *redactingHandler) Handle(ctx context.Context, rec slog.Record) error {
 	next, format := h.next, h.format
-	mk := h.groupMarker
+	mk, path := h.groupMarker, h.path
 	if h.follow {
 		format = defaultFormat()
 		for _, d := range h.ds {
 			if d.group != "" {
-				mk = h.r.groupMarker(mk, d.group)
+				mk = h.r.groupMarker(mk, path, d.group)
+				path = within(path, d.group)
 				next = next.WithGroup(h.r.Name(d.group))
 			} else {
-				next = next.WithAttrs(h.r.scoped(d.attrs, mk, format))
+				next = next.WithAttrs(h.r.scoped(path, d.attrs, mk, format))
 			}
 		}
 	}
-	out := slog.NewRecord(rec.Time, rec.Level, h.r.Text(rec.Message), rec.PC)
+	out := slog.NewRecord(rec.Time, rec.Level, h.r.message(rec.Message), rec.PC)
 	rec.Attrs(func(a slog.Attr) bool {
 		if mk == "" {
-			out.AddAttrs(h.r.attr(a, format))
+			out.AddAttrs(h.r.attr(path, a, format))
 		} else {
-			out.AddAttrs(h.r.scoped([]slog.Attr{a}, mk, format)...)
+			out.AddAttrs(h.r.scoped(path, []slog.Attr{a}, mk, format)...)
 		}
 		return true
 	})
@@ -590,34 +788,40 @@ func (h *redactingHandler) Handle(ctx context.Context, rec slog.Record) error {
 }
 
 // groupMarker returns mk, the marker of an enclosing group, when it is set, and otherwise the
-// marker of the group name as written when it is a key of the redactor, the marker "[REDACTED]"
+// marker of the group name, opened in the groups path names, when a path Rule claims it or its name
+// as written is a key of the redactor, the marker "[REDACTED]"
 // when [redaction.Redactor.Name] rewrites the name, or "" when it does neither. A rewritten name
 // scopes its members like a key: a handler beneath this one sees only the rewritten name and
 // cannot apply a key Rule of its own to the name as written, so members it would withhold under
 // that name reach it unscoped otherwise.
-func (r *redactor) groupMarker(mk, name string) string {
-	if mk != "" || !r.HasRules() {
+func (r *redactor) groupMarker(mk string, path []string, name string) string {
+	if mk != "" || name == "" {
 		return mk
+	}
+	if r.HasPathRules() {
+		if mk, ok := r.claimed(within(path, name)); ok {
+			return mk
+		}
 	}
 	if mk, ok := r.KeyMarker(name); ok {
 		return mk
 	}
 	if r.Name(name) != name {
-		return redactedGroup
+		return untagged
 	}
 	return ""
 }
 
-// scoped returns as redacted by [redactor.attr], or, when mk is set, as attributes of a group
-// whose name is a key of the redactor: each with its key redacted by [redaction.Redactor.Name]
+// scoped returns as, attributes in the groups path names, redacted by [redactor.attr], or, when mk
+// is set, as attributes of a group a Rule claims by its name or its key path: each with its key redacted by [redaction.Redactor.Name]
 // and its value replaced by mk. Only the values take mk: a key no Rule recognises is kept as
 // written, as a key is a name and never a carrier of a credential. An attribute a [slog] handler
 // ignores once its value is resolved, a zero attribute or an empty group, is dropped, and the
 // members of an inline group, a group with an empty key, take its place, as a [slog] handler
 // writes them, each scoped in turn.
-func (r *redactor) scoped(as []slog.Attr, mk string, format Format) []slog.Attr {
+func (r *redactor) scoped(path []string, as []slog.Attr, mk string, format Format) []slog.Attr {
 	if mk == "" {
-		return r.attrs(as, format)
+		return r.attrs(path, as, format)
 	}
 	out := make([]slog.Attr, 0, len(as))
 	for _, a := range as {
@@ -625,7 +829,7 @@ func (r *redactor) scoped(as []slog.Attr, mk string, format Format) []slog.Attr 
 		case slog.Attr{Key: a.Key, Value: v}.Equal(slog.Attr{}):
 		case v.Kind() == slog.KindGroup && len(v.Group()) == 0:
 		case a.Key == "" && v.Kind() == slog.KindGroup:
-			out = append(out, r.scoped(v.Group(), mk, format)...)
+			out = append(out, r.scoped(path, v.Group(), mk, format)...)
 		default:
 			out = append(out, slog.String(r.Name(a.Key), mk))
 		}
@@ -641,13 +845,14 @@ func (h *redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 		}
 		return h.derive(derivation{attrs: slices.Clone(attrs)})
 	}
-	return &redactingHandler{next: h.next.WithAttrs(h.r.scoped(attrs, h.groupMarker, h.format)), r: h.r, format: h.format,
-		groupMarker: h.groupMarker}
+	return &redactingHandler{next: h.next.WithAttrs(h.r.scoped(h.path, attrs, h.groupMarker, h.format)), r: h.r, format: h.format,
+		path: h.path, groupMarker: h.groupMarker}
 }
 
 // WithGroup returns a handler whose next opens the group name, redacted by
-// [redaction.Redactor.Name]. When name, as written, is a key of the redactor, every attribute
-// under the group has its value replaced by that key's marker, and by the marker "[REDACTED]"
+// [redaction.Redactor.Name]. When a path Rule claims the group, or name, as written, is a key of
+// the redactor, every attribute
+// under the group has its value replaced by that Rule's marker, and by the marker "[REDACTED]"
 // when name is no key but [redaction.Redactor.Name] rewrites it; its key is redacted by
 // [redaction.Redactor.Name] like any attribute name, so a key no Rule recognises is kept.
 func (h *redactingHandler) WithGroup(name string) slog.Handler {
@@ -658,7 +863,7 @@ func (h *redactingHandler) WithGroup(name string) slog.Handler {
 		return h.derive(derivation{group: name})
 	}
 	return &redactingHandler{next: h.next.WithGroup(h.r.Name(name)), r: h.r, format: h.format,
-		groupMarker: h.r.groupMarker(h.groupMarker, name)}
+		path: within(h.path, name), groupMarker: h.r.groupMarker(h.groupMarker, h.path, name)}
 }
 
 // derive returns a following handler with d recorded after h's derivations.

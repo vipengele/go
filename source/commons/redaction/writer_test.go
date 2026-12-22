@@ -1669,3 +1669,80 @@ func TestRedactingWriterMarksAPartialTextHeaderValueRunningToTheEndOfTheLine(t *
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }
+
+// patientRules are a path Rule and the Rules of every kind that reads text.
+func patientRules() Redaction {
+	return NewRedaction().Add(NewRule(Path("$*.patient.name"), Marker("name"))).
+		Keys("password").Prefixes("ghp_").Pattern("ssn", regexp.MustCompile(`\d{3}-\d{2}-\d{4}`), nil)
+}
+
+func TestRedactingWriterAppliesPathRules(t *testing.T) {
+	path := func(expr string, st Strategy) Redaction { return NewRedaction().Add(NewRule(Path(expr), st)) }
+	mask := path("$.auth.cookie", Mask("m"))
+	deep := func(n int) string {
+		return `{"patient":{"name":"Ada"},"d":` + strings.Repeat("[", n-1) + strings.Repeat("]", n-1) + `}`
+	}
+	for _, tt := range []struct {
+		name     string
+		red      Redaction
+		in, want string
+	}{
+		{"node", path("$.patient.name", Marker("name")), `{"patient": {"name":"Ada","age":36}}`, `{"patient": {"name":"[REDACTED:name]","age":36}}`},
+		{"array line", path("$.name", Marker("name")), `[{"name":"Ada"},{"name":"Eve"}]`, `[{"name":"[REDACTED:name]"},{"name":"[REDACTED:name]"}]`},
+		{"members only a handler's own output holds", path("$.time", Marker("t")), `{"time":"noon","level":"INFO"}`, `{"time":"[REDACTED:t]","level":"INFO"}`},
+		{"redacted group collapses", path("$.patient", Marker("")), `{"patient":{"name":"[REDACTED]"}}`, `{"patient":"[REDACTED]"}`},
+		{"root", path("$", Marker("all")), `{"a":1}`, `"[REDACTED:all]"`},
+		{"path before name", mask.HTTP(), `{"auth":{"cookie":"c=1"},"cookie":["a",1]}`, `{"auth":{"cookie":"***"},"cookie":["[REDACTED:credential]","[REDACTED:credential]"]}`},
+		{"name before path", NewRedaction().HTTP().With(mask), `{"auth":{"cookie":"c=1"}}`, `{"auth":{"cookie":"[REDACTED:credential]"}}`},
+		{"other rules", patientRules(), `{"patient":{"name":"Ada"},"password":"p","n":"ghp_abc 123-45-6789"}`, `{"patient":{"name":"[REDACTED:name]"},"password":"[REDACTED]","n":"ghp_[REDACTED] [REDACTED:ssn]"}`},
+		{"longer than the buffer in one write", path("$.patient.name", Marker("name")), `{"f":"` + filler(maxBuffered) + `","patient":{"name":"Ada"}}`, `{"f":"` + filler(maxBuffered) + `","patient":{"name":"[REDACTED:name]"}}`},
+		{"deepest read", path("$.patient.name", Marker("name")), deep(maxJSONDepth), strings.Replace(deep(maxJSONDepth), "Ada", "[REDACTED:name]", 1)},
+		{"too deep to judge", path("$.patient.name", Marker("name")), deep(maxJSONDepth + 1), `"[REDACTED]"`},
+		{"array too deep to judge", path("$.name", Marker("name")), strings.Repeat("[", maxJSONDepth+1), `"[REDACTED]"`},
+		{"text after the deepest document", path("$.name", Marker("name")), deep(maxJSONDepth) + " x", deep(maxJSONDepth) + " x"},
+		{"cut-off document", patientRules(), `{"n":"ghp_abc"`, `{"n":"ghp_[REDACTED]"`},
+		{"text", patientRules(), `patient.name=Ada ghp_abc`, `patient.name=Ada ghp_[REDACTED]`},
+		{"text after a document", patientRules(), `{"patient":{}} ghp_abc`, `{"patient":{}} ghp_[REDACTED]`},
+		{"blank", patientRules(), ` `, ` `},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			once := writeChunks(t, tt.red, tt.in+"\n")
+			if once != tt.want+"\n" {
+				t.Errorf("wrote %.300q, want %.300q", once, tt.want)
+			}
+			if twice := writeChunks(t, tt.red, once); twice != once {
+				t.Errorf("redacted twice %.300q, once %.300q", twice, once)
+			}
+		})
+	}
+}
+
+func TestRedactingWriterPathRulesOnAnOverBufferLine(t *testing.T) {
+	const secrets = `"patient":{"name":"Ada"},"password":"hunter2","n":"ghp_abc 123-45-6789"`
+	const redacted = `"patient":{"name":"Ada"},"password":"[REDACTED]","n":"ghp_[REDACTED] [REDACTED:ssn]"`
+	head := `{` + secrets + `,"f":"` + filler(maxBuffered)
+	got := writeChunks(t, patientRules(), head, `",`+secrets+"}\n", `{"patient":{"name":"Ada"}}`+"\n")
+	want := `{` + redacted + `,"f":"` + filler(maxBuffered) + `",` + redacted + "}\n" +
+		`{"patient":{"name":"[REDACTED:name]"}}` + "\n"
+	if got != want {
+		t.Errorf("wrote %q", strings.ReplaceAll(got, filler(maxBuffered), "..."))
+	}
+}
+
+func TestRedactingWriterFlushAppliesPathRulesToAWholeDocument(t *testing.T) {
+	const doc, want = `{"patient":{"name":"Ada"}}`, `{"patient":{"name":"[REDACTED:name]"}}`
+	for name, end := range map[string]func(*Writer) error{"Flush": (*Writer).Flush, "Close": (*Writer).Close} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := NewWriter(&out, New(patientRules()))
+			writeAll(t, w, doc)
+			if err := end(w); err != nil {
+				t.Fatal(err)
+			}
+			writeAll(t, w, " ghp_abc\n", doc+"\n")
+			if got := out.String(); got != want+" ghp_[REDACTED]\n"+want+"\n" {
+				t.Errorf("wrote %q", got)
+			}
+		})
+	}
+}

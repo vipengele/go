@@ -66,9 +66,13 @@ panics on any other syntax) names a node by structure, so it finds nothing in te
 `Redactor.JSONBytes` (byte-exact token rewriter, nesting bounded at 10000 levels, strings redacted on
 their decoded text) and `Redactor.Value` (walker over a decoded value, returning `Result[any]`) apply
 it; both refuse input they cannot judge with an error wrapping `ErrCannotRedact`. `Value` bounds nesting
-at 10000 levels too, so a map or slice that holds itself is refused. The text `Writer`,
-line redaction and `logging` ignore path Rules, so a Redaction of path Rules alone leaves slog
-attributes unredacted.
+at 10000 levels too, so a map or slice that holds itself is refused. `Writer` applies path Rules to
+each complete line that is a JSON object or array, but not to other lines or to a line it writes in
+pieces (over 64 KiB held before its newline, or flushed part way). `Redactor.Text` and
+`Redactor.JSON` do not apply them. `logging`'s handler applies them to the message (path `$.msg`) and
+the attributes, reading a record as the JSON object `slog.JSONHandler` writes (`logging/paths.go`,
+through `Redactor.HasPathRules` and `PathMarker`; `logging/doc.go` lists what they miss).
+`HasRules` does not count path Rules.
 
 ## Logging
 
@@ -102,7 +106,8 @@ applies it to every attribute key, at any group depth, and to every `WithGroup` 
 `logging`'s handler uses them (`keyValue` in `logging/redact.go`) and writes the marker for a group,
 boolean, time, duration or structured value it cannot rewrite.
 Under a `WithGroup` whose name, as written, is a key of the redactor, every member value, of `With` and
-of the record, takes that key's marker, and an inline group's members are scoped in its place. Member keys
+of the record, takes that key's marker (likewise, with its Rule's marker, under a group a path Rule
+claims), and an inline group's members are scoped in its place. Member keys
 are redacted as names by `Redactor.Name`, not replaced: an attribute key is never a credential carrier, so
 a key no Rule recognises is kept as written, while a `slog.Group` attribute under the same key is replaced
 whole.

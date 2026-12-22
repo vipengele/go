@@ -44,9 +44,10 @@ type Finder struct {
 }
 
 // Path returns the Finder of the nodes the JSONPath expr names. A path reads structure, so it
-// finds nothing in plain text. Only [Redactor.JSONBytes] and [Redactor.Value] apply a path Rule;
-// the text Writer, line redaction and commons/logging do not, so a Redaction of path Rules alone
-// leaves slog attributes unredacted. Its dialect is:
+// finds nothing in plain text. [Redactor.JSONBytes] and [Redactor.Value] apply a path Rule, a
+// [Writer] applies it to each complete line that is a JSON document, but not to a line it writes in
+// pieces, and commons/logging applies it to the message and attributes of a record. [Redactor.Text]
+// and [Redactor.JSON] do not. Its dialect is:
 //
 //   - $ is the root, and every expression starts with it; $ alone names the root.
 //   - .name is the key name, matched exactly and in letter case, against the key as the Redactor
