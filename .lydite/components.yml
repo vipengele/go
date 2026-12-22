@@ -68,6 +68,10 @@ components:
     dir: source/filelock
     runner: go-test
     args: ["-race", "./..."]
+  - name: filestore
+    dir: source/filestore
+    runner: go-test
+    args: ["-race", "./..."]
   - name: resilience
     dir: source/resilience
     runner: go-test

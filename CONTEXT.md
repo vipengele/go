@@ -882,15 +882,20 @@ _Avoid_: placeholder, tombstone
 
 ## Conversational vocabulary
 
-These name what the `ai` projects build: a neutral way to hold a conversation with a language model, with
-tool use and prompt caching, over any provider an adapter exists for (ADR-0055).
+These name what the `ai` projects build: a neutral way to use a language model, in a conversation with tool use
+and prompt caching or in a one-shot **Query**, over any provider an adapter exists for (ADR-0055, ADR-0062).
 
 **Model**:
-One configured language model that a conversation is held with: a provider's client bound to a model id and
-the settings that shape how it generates (temperature, output limit, thinking, cache retention). An adapter
-builds it; everything model-related is set there, and a **Request** carries none of it.
+One configured language model: a provider's client bound to a model id and the settings that shape how it
+generates (temperature, output limit, thinking, cache retention). An adapter builds it, to converse or to
+answer a **Query**; everything model-related is set there, and a **Request** carries none of it.
 _Avoid_: provider (also a layer of **Configuration**), driver (a **Service** manager's adapter), engine
 (an `httpclient` term), backend
+
+**Model description**:
+The id and the settings of a **Model**, without its API key, which a **Model** gives when asked and a
+**Turn**'s record keeps. Two descriptions that are equal name the same way of generating (ADR-0060).
+_Avoid_: model info, model metadata
 
 **Model settings**:
 The `key=value;key=value` string, or the builder it is applied to, from which an adapter builds a **Model**.
@@ -914,7 +919,8 @@ reasoning can be marked cacheable.
 _Avoid_: part
 
 **Prompt**:
-The ordered text blocks of the system instructions, each marked cacheable or not.
+The ordered text blocks a caller writes for a **Model**, each marked cacheable or not: the system
+instructions of a **Request**, or what a **Query** asks.
 _Avoid_: system message, instructions
 
 **Cacheable**:
@@ -989,6 +995,12 @@ A **Turn**'s exclusive hold on a **Session**, with an expiry, kept from its firs
 **Acknowledgement**. A later **Turn** may take over an expired **Claim**, and the earlier **Turn** can no longer
 commit.
 _Avoid_: lease (a **Task**'s, in **Jobs**), lock (held on a file)
+
+**Abandoned Turn**:
+A **Turn** whose **Claim** expired before it finished and whose **Input** was not redelivered before another
+**Input** arrived. It is recorded as abandoned when that **Input** is admitted and never resumed; the
+**Model** is told its **Input** was not answered (ADR-0060).
+_Avoid_: failed Turn, orphaned Turn
 
 **Busy policy**:
 What an **Input** asks for when its **Session** already has a **Turn** that is not acknowledged: reject it,
