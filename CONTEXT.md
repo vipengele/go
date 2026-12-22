@@ -882,13 +882,13 @@ _Avoid_: placeholder, tombstone
 
 ## Conversational vocabulary
 
-These name what the `ai` projects build: a neutral way to hold a conversation with a language model, with
-tool use and prompt caching, over any provider an adapter exists for (ADR-0055).
+These name what the `ai` projects build: a neutral way to use a language model, in a conversation with tool use
+and prompt caching or in a one-shot **Query**, over any provider an adapter exists for (ADR-0055, ADR-0062).
 
 **Model**:
-One configured language model that a conversation is held with: a provider's client bound to a model id and
-the settings that shape how it generates (temperature, output limit, thinking, cache retention). An adapter
-builds it; everything model-related is set there, and a **Request** carries none of it.
+One configured language model: a provider's client bound to a model id and the settings that shape how it
+generates (temperature, output limit, thinking, cache retention). An adapter builds it, to converse or to
+answer a **Query**; everything model-related is set there, and a **Request** carries none of it.
 _Avoid_: provider (also a layer of **Configuration**), driver (a **Service** manager's adapter), engine
 (an `httpclient` term), backend
 
@@ -919,7 +919,8 @@ reasoning can be marked cacheable.
 _Avoid_: part
 
 **Prompt**:
-The ordered text blocks of the system instructions, each marked cacheable or not.
+The ordered text blocks a caller writes for a **Model**, each marked cacheable or not: the system
+instructions of a **Request**, or what a **Query** asks.
 _Avoid_: system message, instructions
 
 **Cacheable**:
