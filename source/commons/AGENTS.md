@@ -61,6 +61,14 @@ immutable rule set), the redactor that applies it to keys and values, and `Write
 that redacts what is written through it. It imports no logging package, so a consumer that is not
 `slog` (`cli/core`) takes its rules from here, and `logging` adapts it.
 
+A `Path` Finder (a JSONPath of `$`, `.name`, `['name']` and `.*`, matched on the whole key path; `Path`
+panics on any other syntax) names a node by structure, so it finds nothing in text. Only
+`Redactor.JSONBytes` (byte-exact token rewriter, nesting bounded at 10000 levels, strings redacted on
+their decoded text) and `Redactor.Value` (walker over a decoded value, returning `Result[any]`) apply
+it; both refuse input they cannot judge with an error wrapping `ErrCannotRedact`. The text `Writer`,
+line redaction and `logging` ignore path Rules, so a Redaction of path Rules alone leaves slog
+attributes unredacted.
+
 ## Logging
 
 `logging` adapts `commons/redaction` (the rules, the redactor and the writer: ADR-0054) to `slog`, and its
