@@ -1768,20 +1768,28 @@ func (r *Redactor) stringJSON(s string) string {
 	return r.JSON(quoteJSON(s))
 }
 
-// numberJSON returns raw, the text of a JSON number no Rule claims, or, when a pattern Rule matches
-// the whole number, what the Strategy of the first such Rule puts in its place, a JSON string.
-// Prefix Rules are not read, as a prefix that keeps its digits and marks the rest leaves no valid
-// JSON. A number a mask or partial Strategy rewrites takes the Strategy's marker when another pattern
-// Rule matches it too or a Rule finds something in the rewritten text, as the kept digits would leak
-// part of what that Rule covers.
+// numberJSON returns raw, the text of a JSON number no content Rule matches, or what the first Rule
+// that matches it puts in its place, a JSON string. A prefix Rule matches a number that holds a token
+// after one of its prefixes, and replaces the number whole with its Strategy's marker under every
+// Strategy, as a prefix that keeps its digits and marks the rest leaves no valid JSON. A pattern Rule
+// matches the whole number and applies its Strategy. A number a mask or partial Strategy rewrites
+// takes the Strategy's marker when another Rule matches it too or a Rule finds something in the
+// rewritten text, as the kept digits would leak part of what that Rule covers.
 func (r *Redactor) numberJSON(raw string) string {
 	var first *Strategy
 	for i, c := range r.content {
-		if c.prefix != nil || len(r.matchValues([]valueRule{c.value}, raw, shapeJSON, jsonString{})) == 0 {
+		if c.prefix != nil {
+			if !c.prefix.MatchString(raw) {
+				continue
+			}
+		} else if len(r.matchValues([]valueRule{c.value}, raw, shapeJSON, jsonString{})) == 0 {
 			continue
 		}
 		if first != nil {
 			return quoteJSON(first.marker())
+		}
+		if c.prefix != nil {
+			return quoteJSON(c.strategy.marker())
 		}
 		first = &r.content[i].strategy
 		if !first.rewritesText() {

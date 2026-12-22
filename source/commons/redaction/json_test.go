@@ -111,16 +111,16 @@ func TestJSONBytesRewritesOnlyClaimedValues(t *testing.T) {
 			want: `{"note":"[REDACTED]"}`,
 		},
 		{
-			name: "a prefix Rule before a pattern Rule does not read a number",
+			name: "a prefix Rule before a pattern Rule marks a number both match",
 			red:  NewRedaction().Prefixes("41").Payment(),
 			in:   `{"n":4111111111111111,"m":4100}`,
-			want: `{"n":"[REDACTED:card]","m":4100}`,
+			want: `{"n":"[REDACTED]","m":"[REDACTED]"}`,
 		},
 		{
-			name: "a prefix Rule after a pattern Rule does not read a number",
+			name: "a prefix Rule after a pattern Rule marks only a number the pattern leaves",
 			red:  NewRedaction().Payment().Prefixes("41"),
 			in:   `{"n":4111111111111111,"m":4100}`,
-			want: `{"n":"[REDACTED:card]","m":4100}`,
+			want: `{"n":"[REDACTED:card]","m":"[REDACTED]"}`,
 		},
 		{
 			name: "a partial pattern Rule rewrites a number",
@@ -183,13 +183,18 @@ func TestJSONBytesReportsNothingReplaced(t *testing.T) {
 	}
 }
 
-// TestJSONBytesPrefixDoesNotReadANumber pins that a number starting with a prefix is kept, as a
-// marker after its first digits is not JSON.
-func TestJSONBytesPrefixDoesNotReadANumber(t *testing.T) {
-	in := `{"count":1234}`
-	out, redacted, err := New(NewRedaction().Prefixes("12")).JSONBytes([]byte(in))
-	if err != nil || string(out) != in || redacted {
-		t.Errorf("JSONBytes(%s) = %s, %v, %v, want it unchanged and nothing replaced", in, out, redacted, err)
+// TestJSONBytesPrefixRuleReplacesAMatchedNumber pins that a number holding a token after a prefix is
+// replaced whole by the marker, a JSON string, as a marker after its first digits is not JSON.
+func TestJSONBytesPrefixRuleReplacesAMatchedNumber(t *testing.T) {
+	r := New(NewRedaction().Prefixes("12"))
+	in, want := `{"count":1234}`, `{"count":"[REDACTED]"}`
+	out, redacted, err := r.JSONBytes([]byte(in))
+	if err != nil || string(out) != want || !redacted || !json.Valid(out) {
+		t.Errorf("JSONBytes(%s) = %s, %v, %v, want %s, true", in, out, redacted, err, want)
+	}
+	again, redacted, err := r.JSONBytes(out)
+	if err != nil || string(again) != want || redacted {
+		t.Errorf("JSONBytes(%s) = %s, %v, %v, want it unchanged", out, again, redacted, err)
 	}
 }
 

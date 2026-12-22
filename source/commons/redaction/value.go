@@ -27,10 +27,10 @@ func plainTypes() []reflect.Type {
 // is. A key of a map is a JSON property name, an element of a slice adds no key path segment, and a
 // claimed value takes the Strategy as [Redactor.JSONBytes] gives it, a claimed map the typed marker
 // as a string. An unclaimed string holding a token after a prefix that JSON writes with an escape
-// takes the marker whole, and prefix Rules do not read a number, as there. Keys that redact to the
-// same name collapse into one entry. A nil slice, claimed or not, and a nil map no Rule claims hold
-// no content and come back as the nil they are, with nothing reported replaced; a claimed nil map
-// takes the marker.
+// takes the marker whole, and a number a prefix Rule matches takes that Rule's marker whole, as a
+// string, as there. Keys that redact to the same name collapse into one entry. A nil slice, claimed
+// or not, and a nil map no Rule claims hold no content and come back as the nil they are, with
+// nothing reported replaced; a claimed nil map takes the marker.
 //
 // A v that holds any other type, claimed or not, such as a struct, a pointer, a channel, a number
 // that is not finite or a [json.Number] that is not a JSON number, returns a nil Value and an error

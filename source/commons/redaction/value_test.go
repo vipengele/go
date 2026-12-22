@@ -136,7 +136,7 @@ func TestValueReportsNothingReplaced(t *testing.T) {
 
 // TestValueRedactsUnclaimedScalars pins what the content Rules make of an unclaimed string or number,
 // and that redacting the result again changes nothing: a token after a prefix JSON writes with an
-// escape marks the whole string, and only pattern Rules read a number.
+// escape marks the whole string, and a token after a prefix in a number marks the whole number.
 func TestValueRedactsUnclaimedScalars(t *testing.T) {
 	partial := NewRedaction().Add(NewRule(Pattern(regexp.MustCompile(`\d{10}`), nil), Partial("id")))
 	for name, tt := range map[string]struct {
@@ -145,9 +145,11 @@ func TestValueRedactsUnclaimedScalars(t *testing.T) {
 	}{
 		"tab prefix":        {NewRedaction().Prefixes("Token\t"), "use Token\tabc123 now", "[REDACTED]"},
 		"quote prefix":      {NewRedaction().Prefixes(`api_key="`), `api_key="abc123"`, "[REDACTED]"},
-		"number and prefix": {NewRedaction().Prefixes("12"), json.Number("1234"), json.Number("1234")},
-		"float and prefix":  {NewRedaction().Prefixes("12"), 1234.0, 1234.0},
-		"card and prefix":   {NewRedaction().Prefixes("41").Payment(), json.Number("4111111111111111"), "[REDACTED:card]"},
+		"number and prefix": {NewRedaction().Prefixes("12"), json.Number("1234"), "[REDACTED]"},
+		"float and prefix":  {NewRedaction().Prefixes("12"), 1234.0, "[REDACTED]"},
+		"card and prefix":   {NewRedaction().Prefixes("41").Payment(), json.Number("4111111111111111"), "[REDACTED]"},
+		"masked prefix":     {NewRedaction().Add(NewRule(Prefix("12"), Mask("id"))), json.Number("1234"), "[REDACTED:id]"},
+		"prefix alone":      {NewRedaction().Prefixes("12"), json.Number("12"), json.Number("12")},
 		"partial number":    {partial, json.Number("1234567890"), "12*******0"},
 		"partial float":     {partial, 1234567890.0, "12*******0"},
 	} {
