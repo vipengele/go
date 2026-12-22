@@ -49,8 +49,10 @@ type Finder struct {
 // leaves slog attributes unredacted. Its dialect is:
 //
 //   - $ is the root, and every expression starts with it; $ alone names the root.
-//   - .name is the key name, matched exactly and in letter case, against the key as written or as the Redactor redacts it. A name runs to the next "." or
-//     "[" and holds none of *, $, ], ' or ".
+//   - .name is the key name, matched exactly and in letter case, against the key as the Redactor
+//     redacts it or as written. A Rule that claims a node by its keys as redacted wins over one that
+//     needs a key as written, whatever their order. A name runs to the next "." or "[" and holds none
+//     of *, $, ], ' or ".
 //   - ['name'] is the key name written in brackets, for a name holding a dot or a reserved
 //     character: $['a.b'] is the single key "a.b". Inside the quotes, \' is a quote and \\ a
 //     backslash.

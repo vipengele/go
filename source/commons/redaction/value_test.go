@@ -194,6 +194,32 @@ func TestValuePathNamesAKeyAsWrittenOrAsRedacted(t *testing.T) {
 	}
 }
 
+// TestValuePrefersARuleNamingKeysAsRedacted pins that Value picks between Rules naming a redacted key
+// as written and as redacted as JSONBytes does, so redacting the result again changes nothing.
+func TestValuePrefersARuleNamingKeysAsRedacted(t *testing.T) {
+	for name, tt := range spellingCases() {
+		t.Run(name, func(t *testing.T) {
+			r := New(tt.red)
+			in, err := decodeJSON([]byte(tt.in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := decodeJSON([]byte(tt.want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := r.Value(in)
+			if err != nil || !reflect.DeepEqual(got.Value, want) || !got.Redacted {
+				t.Errorf("Value(%s) = %v, %v, want %v", tt.in, got, err, want)
+			}
+			again, err := r.Value(got.Value)
+			if err != nil || !reflect.DeepEqual(again.Value, want) || again.Redacted {
+				t.Errorf("second Value = %v, %v, want it unchanged", again, err)
+			}
+		})
+	}
+}
+
 // TestValueRefusesUnsupportedTypes pins that a value of a type Value cannot judge returns no
 // content and ErrCannotRedact, at any depth.
 func TestValueRefusesUnsupportedTypes(t *testing.T) {

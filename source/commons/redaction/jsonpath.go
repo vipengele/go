@@ -177,8 +177,12 @@ func (p jsonPath) matches(keys []string) bool {
 // of the node being read come last, so one buffer serves a whole document.
 type pathSets struct {
 	rules []pathRule
-	sets  []bool
-	width int
+	// sets match each key of the key path as written or as emitted, and emitted as emitted only.
+	sets, emitted []bool
+	width         int
+	// split is the number of nodes emitted holds: those of the key path from its first key emitted
+	// other than as written. Above them both matches are the same, and sets holds them alone.
+	split int
 }
 
 // newPathSets returns the sets of rules at the root of a document.
@@ -191,20 +195,44 @@ func newPathSets(rules []pathRule) pathSets {
 	return s
 }
 
-// node returns the sets of the node being read.
+// node returns the sets of the node being read, its keys matched as written or as emitted.
 func (s *pathSets) node() []bool { return s.sets[len(s.sets)-s.width:] }
 
+// emittedNode returns the sets of the node being read, its keys matched only as emitted.
+func (s *pathSets) emittedNode() []bool {
+	if s.split == 0 {
+		return s.node()
+	}
+	return s.emitted[len(s.emitted)-s.width:]
+}
+
 // push moves to the member of the node being read whose key is written as key and emitted as name. A
-// path names the member by either: one naming only the emitted key would otherwise claim nothing until
-// the output is redacted again.
+// path names the member by either, and a match by the emitted keys alone, which is all the output
+// holds, takes precedence in [Redactor.claim], so it is kept apart once the two spellings differ.
 func (s *pathSets) push(key, name string) {
-	parent := s.node()
+	if s.split > 0 || key != name {
+		s.emitted = s.advance(s.emitted, s.emittedNode(), name, name)
+		s.split++
+	}
+	s.sets = s.advance(s.sets, s.node(), key, name)
+}
+
+// advance appends to dst the sets that follow parent, the sets of one node, once a key written as key
+// and emitted as name is read.
+func (s *pathSets) advance(dst, parent []bool, key, name string) []bool {
 	for _, p := range s.rules {
 		n := len(p.path) + 1
-		s.sets = p.path.advance(s.sets, parent[:n], key, name)
+		dst = p.path.advance(dst, parent[:n], key, name)
 		parent = parent[n:]
 	}
+	return dst
 }
 
 // pop moves back to the node the last push moved from.
-func (s *pathSets) pop() { s.sets = s.sets[:len(s.sets)-s.width] }
+func (s *pathSets) pop() {
+	s.sets = s.sets[:len(s.sets)-s.width]
+	if s.split > 0 {
+		s.emitted = s.emitted[:len(s.emitted)-s.width]
+		s.split--
+	}
+}

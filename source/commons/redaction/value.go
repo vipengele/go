@@ -39,7 +39,7 @@ func plainTypes() []reflect.Type {
 // the bound of [Redactor.JSONBytes], as one that holds itself does.
 func (r *Redactor) Value(v any) (Result[any], error) {
 	w := &valueWalker{r: r, paths: newPathSets(r.paths)}
-	out, err := w.value(false, "", v)
+	out, err := w.value(false, "", "", v)
 	if err != nil {
 		return Result[any]{}, err
 	}
@@ -70,9 +70,10 @@ func refuse(v any) error {
 	return fmt.Errorf("%w: a value of type %T", ErrCannotRedact, v)
 }
 
-// value returns the copy of v, the node w.paths is at, which is the value of key when keyed is set.
-func (w *valueWalker) value(keyed bool, key string, v any) (any, error) {
-	if st, ok := w.r.claim(w.paths.node(), keyed, key); ok {
+// value returns the copy of v, the node w.paths is at, which when keyed is set is the value of
+// the key written as key and emitted as name.
+func (w *valueWalker) value(keyed bool, key, name string, v any) (any, error) {
+	if st, ok := w.r.claim(&w.paths, keyed, key, name); ok {
 		return w.claimed(st, v)
 	}
 	return w.unclaimed(v)
@@ -106,7 +107,7 @@ func (w *valueWalker) unclaimed(v any) (any, error) {
 }
 
 // element returns the copy of e, an element of a slice no Rule claims, at the key path of the slice.
-func (w *valueWalker) element(e any) (any, error) { return w.value(false, "", e) }
+func (w *valueWalker) element(e any) (any, error) { return w.value(false, "", "", e) }
 
 // claimed returns what st puts in place of v, a node a Rule claims, as [jsonRewriter.claimed] does:
 // each element of a slice claimed in turn, a string or number rewritten by [Redactor.keyText], and
@@ -251,7 +252,7 @@ func (w *valueWalker) entry(k string, e any) (string, any, error) {
 		w.redacted = true
 	}
 	w.paths.push(k, name)
-	c, err := w.value(true, k, e)
+	c, err := w.value(true, k, name, e)
 	w.paths.pop()
 	return name, c, err
 }

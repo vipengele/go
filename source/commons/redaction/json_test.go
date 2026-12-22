@@ -171,6 +171,14 @@ func TestJSONBytesRewritesOnlyClaimedValues(t *testing.T) {
 			want: `{"ghp_[REDACTED]":"[REDACTED:redacted]"}`,
 		},
 	}
+	for name, tt := range spellingCases() {
+		tests = append(tests, struct {
+			name string
+			red  Redaction
+			in   string
+			want string
+		}{name, tt.red, tt.in, tt.want})
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := New(tt.red)
@@ -186,6 +194,95 @@ func TestJSONBytesRewritesOnlyClaimedValues(t *testing.T) {
 				t.Errorf("JSONBytes(%s) = %s, %v, %v, want it unchanged", out, again, redacted, err)
 			}
 		})
+	}
+}
+
+// spellingCase is a document with a key a prefix Rule redacts, and what JSONBytes makes of it.
+type spellingCase struct {
+	red      Redaction
+	in, want string
+}
+
+// spellingCases are the documents whose Rules name a redacted key as written, as redacted or both: a
+// Rule claiming a node by its keys as redacted wins over one that needs a key as written, whatever
+// their order, and Rules claiming by the same spelling keep theirs.
+func spellingCases() map[string]spellingCase {
+	const emitted = "ghp_[REDACTED]"
+	red := func(rules ...Rule) Redaction {
+		out := NewRedaction().Prefixes("ghp_")
+		for _, rule := range rules {
+			out = out.Add(rule)
+		}
+		return out
+	}
+	path := func(expr, tag string) Rule { return NewRule(Path(expr), Marker(tag)) }
+	name := func(key, tag string) Rule { return NewRule(Name(key), Marker(tag)) }
+	return map[string]spellingCase{
+		"a path as written before one as redacted": {
+			red:  red(path("$.ghp_abc", "written"), path("$['ghp_[REDACTED]']", "redacted")),
+			in:   `{"ghp_abc":"v"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:redacted]"}`,
+		},
+		"a masking path as written before one as redacted": {
+			red:  red(NewRule(Path("$.ghp_abc"), Mask("written")), path("$['ghp_[REDACTED]']", "redacted")),
+			in:   `{"ghp_abc":"v"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:redacted]"}`,
+		},
+		"a nested path as written before one as redacted": {
+			red:  red(path("$.a.ghp_abc.b.c", "written"), path("$.a['ghp_[REDACTED]'].b.c", "redacted")),
+			in:   `{"a":{"ghp_abc":{"b":[{"c":"v","d":1}]},"b":{"c":2}},"b":{"c":3}}`,
+			want: `{"a":{"ghp_[REDACTED]":{"b":[{"c":"[REDACTED:redacted]","d":1}]},"b":{"c":2}},"b":{"c":3}}`,
+		},
+		"a path as written before one as redacted, after a deeper sibling": {
+			red:  red(path("$.ghp_abc.c", "written"), path("$['ghp_[REDACTED]'].c", "redacted")),
+			in:   `{"ghp_abc":{"a":{"b":1},"c":"v"}}`,
+			want: `{"ghp_[REDACTED]":{"a":{"b":1},"c":"[REDACTED:redacted]"}}`,
+		},
+		"a path naming one of two keys as written before one naming both as redacted": {
+			red:  red(path("$['ghp_[REDACTED]'].ghp_def", "mixed"), path("$['ghp_[REDACTED]']['ghp_[REDACTED]']", "redacted")),
+			in:   `{"ghp_abc":{"ghp_def":"v"}}`,
+			want: `{"ghp_[REDACTED]":{"ghp_[REDACTED]":"[REDACTED:redacted]"}}`,
+		},
+		"a path as written, and one to the sibling of the redacted key": {
+			red:  red(path("$.ghp_abc.a", "written"), path("$.b", "b")),
+			in:   `{"ghp_abc":{"a":1,"b":2},"b":3}`,
+			want: `{"ghp_[REDACTED]":{"a":"[REDACTED:written]","b":2},"b":"[REDACTED:b]"}`,
+		},
+		"a name as redacted": {
+			red:  red(name(emitted, "redacted")),
+			in:   `{"ghp_abc":"visible"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:redacted]"}`,
+		},
+		"a name as written": {
+			red:  red(name("ghp_abc", "written")),
+			in:   `{"ghp_abc":"visible"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:written]"}`,
+		},
+		"a name as written before one as redacted": {
+			red:  red(name("ghp_abc", "written"), name(emitted, "redacted")),
+			in:   `{"ghp_abc":"v"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:redacted]"}`,
+		},
+		"a name as written before a path as redacted": {
+			red:  red(name("ghp_abc", "written"), path("$['ghp_[REDACTED]']", "redacted")),
+			in:   `{"ghp_abc":"v"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:redacted]"}`,
+		},
+		"a path as written before a name as redacted": {
+			red:  red(path("$.ghp_abc", "written"), name(emitted, "redacted")),
+			in:   `{"ghp_abc":"v"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:redacted]"}`,
+		},
+		"a name before a path, both as redacted": {
+			red:  red(name(emitted, "name"), path("$['ghp_[REDACTED]']", "path")),
+			in:   `{"ghp_abc":"v"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:name]"}`,
+		},
+		"a path before a name, both as written": {
+			red:  red(path("$.ghp_abc", "path"), name("ghp_abc", "name")),
+			in:   `{"ghp_abc":"v"}`,
+			want: `{"ghp_[REDACTED]":"[REDACTED:path]"}`,
+		},
 	}
 }
 
@@ -329,7 +426,7 @@ func TestJSONRewriterCountsItsOwnNesting(t *testing.T) {
 		if claimed {
 			return w.claimed(Strategy{})
 		}
-		return w.value(false, "")
+		return w.value(false, "", "")
 	}
 	for _, claimed := range []bool{false, true} {
 		for _, in := range []string{`[1]`, `{"a":1}`} {
