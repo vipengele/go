@@ -55,7 +55,10 @@ type HandlerOptions struct {
 	// [slog.KindAny] is rendered and redacted in. Any value other than [FormatJSON] is read as
 	// [FormatText]. When Redaction holds a path Rule, a struct, a map or a slice is rendered as JSON
 	// in both formats, as its %+v form has no keys a path can name; an error, and in [FormatText] an
-	// [encoding.TextMarshaler] or a byte slice, keeps its own text.
+	// [encoding.TextAppender], an [encoding.TextMarshaler] or a byte slice, keeps its own text. In
+	// [FormatText], a value that is, or holds, a string or composite error, [fmt.Stringer] or
+	// [fmt.Formatter] keeps its %+v form, and is replaced by a marker when a path Rule claims it or
+	// names something in its JSON form.
 	Format Format
 	// Redaction names what is redacted. The zero value redacts nothing.
 	Redaction redaction.Redaction

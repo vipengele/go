@@ -317,7 +317,15 @@ func (r *redactor) jsonBytes(a any) []bytesSub {
 	return w.subs
 }
 
-// jsonWalk is the state of [redactor.jsonBytes]'s walk.
+// writesText reports whether v is, or holds at any depth the encoder reads, a string or composite
+// value that is an error, a [fmt.Stringer] or a [fmt.Formatter], whose %+v form is then its own and may leave
+// out what its JSON form holds. A [json.RawMessage] does not count: its String is its JSON text.
+func writesText(v any) bool {
+	var w jsonWalk
+	return w.writesText(reflect.ValueOf(v))
+}
+
+// jsonWalk is the state of a walk of what a [json.Encoder] reads of a value.
 type jsonWalk struct {
 	r    *redactor
 	subs []bytesSub
@@ -375,6 +383,51 @@ func (w *jsonWalk) walk(v reflect.Value) {
 		w.walk(v.Elem())
 	default:
 	}
+}
+
+// writesText is [writesText] for v. A boolean or a number is left out, so a [time.Duration] or a
+// named enumeration does not count. Map keys are read too: the encoder writes a string key as its
+// underlying string, not by its Error or String.
+func (w *jsonWalk) writesText(v reflect.Value) bool {
+	if !v.IsValid() || v.Kind() >= reflect.Bool && v.Kind() <= reflect.Complex128 {
+		return false
+	}
+	t := v.Type()
+	if t == reflect.TypeFor[json.RawMessage]() || t == reflect.TypeFor[*json.RawMessage]() {
+		return false
+	}
+	if v.Kind() != reflect.Interface &&
+		(t.Implements(reflect.TypeFor[error]()) || t.Implements(reflect.TypeFor[fmt.Stringer]()) ||
+			t.Implements(reflect.TypeFor[fmt.Formatter]())) {
+		return true
+	}
+	if marshals(t, v.CanAddr()) || w.seen(v) {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if w.writesText(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			if w.writesText(it.Key()) || w.writesText(it.Value()) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if jsonField(t.Field(i)) && w.writesText(v.Field(i)) {
+				return true
+			}
+		}
+	case reflect.Pointer, reflect.Interface:
+		return w.writesText(v.Elem())
+	default:
+	}
+	return false
 }
 
 // seen reports whether v, a pointer, a map or a slice, was read before, and records it as read.

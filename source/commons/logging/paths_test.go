@@ -2,7 +2,10 @@ package logging
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"strings"
@@ -31,6 +34,41 @@ type visit struct {
 type level int
 
 func (level) String() string { return "high" }
+
+// cred hides its exported Password in its String.
+type cred struct{ User, Password string }
+
+func (cred) String() string { return "Cred{***}" }
+
+// formattedCred hides its Password in its Format.
+type formattedCred struct{ Password string }
+
+func (formattedCred) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, "Cred{***}") }
+
+// marshaledCred hides its Password in its String, not in its MarshalJSON.
+type marshaledCred struct{ Password string }
+
+func (marshaledCred) String() string { return "Cred{***}" }
+
+func (c marshaledCred) MarshalJSON() ([]byte, error) {
+	return []byte(`{"password":"` + c.Password + `"}`), nil
+}
+
+type secret string
+
+func (secret) String() string { return "***" }
+
+// loginError hides its Password in its Error.
+type loginError struct{ Password string }
+
+func (loginError) Error() string { return "***" }
+
+// chart prints the field its JSON form names.
+type chart struct {
+	Name string `json:"name"`
+}
+
+func (c chart) String() string { return "chart of " + c.Name }
 
 type panickingError struct{}
 
@@ -155,6 +193,57 @@ func TestHandlerAppliesPathRules(t *testing.T) {
 			attrs("ch", map[string]any{"c": make(chan int)}, "err", panickingError{}),
 			`msg=m ch=[REDACTED] err=[REDACTED]`,
 			`{"msg":"m","ch":"[REDACTED]","err":"[REDACTED]"}`,
+		},
+		{
+			"String keeps a field out under an unrelated path Rule", name,
+			attrs("v", cred{"u", "hunter2"}, "p", &cred{"u", "hunter2"}),
+			`msg=m v=Cred{***} p=Cred{***}`,
+			`{"msg":"m","v":{"User":"u","Password":"hunter2"},"p":{"User":"u","Password":"hunter2"}}`,
+		},
+		{
+			"Format and String beside MarshalJSON keep a field out", name,
+			attrs("f", formattedCred{"hunter2"}, "j", marshaledCred{"hunter2"}),
+			`msg=m f=Cred{***} j=Cred{***}`,
+			`{"msg":"m","f":{"Password":"hunter2"},"j":{"password":"hunter2"}}`,
+		},
+		{
+			"a nested String keeps a value out", name,
+			attrs("v", struct{ Secret secret }{"hunter2"}, "k", map[secret]int{"hunter2": 1}),
+			`msg=m v={Secret:***} k=map[***:1]`,
+			`{"msg":"m","v":{"Secret":"hunter2"},"k":{"hunter2":1}}`,
+		},
+		{
+			"a nested Error keeps a value out", name,
+			attrs("v", struct{ Err error }{loginError{"hunter2"}}, "p", []error{&loginError{"hunter2"}}),
+			`msg=m v={Err:***} p=[***]`,
+			`{"msg":"m","v":{"Err":{"Password":"hunter2"}},"p":[{"Password":"hunter2"}]}`,
+		},
+		{
+			"a numeric String leaves a struct as JSON", name,
+			attrs("v", struct {
+				Wait  time.Duration
+				Grade level
+			}{time.Second, 1}),
+			`msg=m v="{\"Wait\":1000000000,\"Grade\":1}"`,
+			`{"msg":"m","v":{"Wait":1000000000,"Grade":1}}`,
+		},
+		{
+			"String printing a field a path Rule names", name, attrs("patient", chart{"Ada"}),
+			`msg=m patient=[REDACTED]`,
+			`{"msg":"m","patient":{"name":"[REDACTED:name]"}}`,
+		},
+		{
+			"a raw message is read as JSON", name,
+			attrs("patient", json.RawMessage(`{"name":"Ada"}`), "v", struct {
+				Patient json.RawMessage `json:"patient"`
+			}{json.RawMessage(`{"name":"Ada"}`)}),
+			`msg=m patient="{\"name\":\"[REDACTED:name]\"}" v="{\"patient\":{\"name\":\"[REDACTED:name]\"}}"`,
+			`{"msg":"m","patient":{"name":"[REDACTED:name]"},"v":{"patient":{"name":"[REDACTED:name]"}}}`,
+		},
+		{
+			"claimed Stringer", pathRule("$.v", redaction.Mask("name")), attrs("v", cred{"u", "hunter2"}),
+			`msg=m v=[REDACTED:name]`,
+			`{"msg":"m","v":"[REDACTED:name]"}`,
 		},
 		{
 			"the first Rule wins", pathRule("$.auth.cookie", redaction.Mask("name")).HTTP(),

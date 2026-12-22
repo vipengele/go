@@ -131,6 +131,11 @@ func (r *redactor) pathAttr(path []string, a slog.Attr, format Format) (slog.Att
 // a struct or a map has no keys a path can name. A value [leafText] reads is redacted as its text.
 // claimed is set when a Rule claims the node, with the marker mk.
 //
+// For [FormatText], the JSON form of a value [writesText] reports is never written, as it holds what
+// an Error, String or Format method leaves out. A claimed one becomes mk. Any other is encoded only to be
+// judged: one the path Rules and the checks of its JSON form leave as it is takes the form
+// [redactor.textAny] writes, and one they change becomes a marker, as its text has no keys.
+//
 // Bytes the encoder writes in base64 or as decimal values are checked as [redactor.jsonAny] checks
 // them; a claimed value holding a secret in such bytes becomes mk, as the runes a mask or partial
 // Strategy keeps would encode part of it. A value that does not encode, or that the redactor cannot
@@ -149,6 +154,10 @@ func (r *redactor) pathAny(path []string, v any, mk string, claimed bool, format
 		}
 		return slog.StringValue(r.Text(s))
 	}
+	own := format == FormatText && writesText(v)
+	if own && claimed {
+		return slog.StringValue(mk)
+	}
 	raw, err := render(func() (string, error) { return encodeJSON(v) })
 	if err != nil {
 		return slog.StringValue(mk)
@@ -165,6 +174,12 @@ func (r *redactor) pathAny(path []string, v any, mk string, claimed bool, format
 	if err != nil {
 		return slog.StringValue(mk)
 	}
+	if own {
+		if out != raw {
+			return slog.StringValue(mk)
+		}
+		return r.textAny(slog.AnyValue(v))
+	}
 	s, ok := jsonString(out)
 	switch {
 	case !ok:
@@ -176,24 +191,35 @@ func (r *redactor) pathAny(path []string, v any, mk string, claimed bool, format
 }
 
 // leafText returns a function that renders v, a value written as text that holds no keys, and nil
-// when v is read as JSON. An error that is not a [json.Marshaler] is its error text in both
-// formats. For [FormatText], so are the text of a [encoding.TextMarshaler], a byte slice, and the
-// %+v form of nil, a boolean, a number and a string, which is the String of a [fmt.Stringer].
+// otherwise. For [FormatJSON] that is an error that is not a [json.Marshaler], as its error text.
+// For [FormatText] it is an error, as its error text; the text of a [encoding.TextAppender] or a
+// [encoding.TextMarshaler]; and a byte slice and the %+v form of nil, a boolean, a number and a
+// string, which is the String of a [fmt.Stringer], unless v is a [json.Marshaler] that is neither a
+// [fmt.Stringer] nor a [fmt.Formatter].
 func leafText(v any, format Format) func() (string, error) {
-	if _, ok := v.(json.Marshaler); ok {
-		return nil
-	}
-	if err, ok := v.(error); ok {
+	_, marshaler := v.(json.Marshaler)
+	if err, ok := v.(error); ok && (format == FormatText || !marshaler) {
 		return func() (string, error) { return err.Error(), nil }
 	}
 	if format == FormatJSON {
 		return nil
 	}
-	if t, ok := v.(encoding.TextMarshaler); ok {
+	switch t := v.(type) {
+	case json.RawMessage, *json.RawMessage:
+		return nil // its String is its JSON text, which has keys
+	case encoding.TextAppender:
+		return func() (string, error) {
+			b, err := t.AppendText(nil)
+			return string(b), err
+		}
+	case encoding.TextMarshaler:
 		return func() (string, error) {
 			b, err := t.MarshalText()
 			return string(b), err
 		}
+	case fmt.Stringer, fmt.Formatter:
+	case json.Marshaler:
+		return nil
 	}
 	if b, ok := byteSlice(v); ok {
 		return func() (string, error) { return string(b), nil }
