@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -176,66 +177,153 @@ func serveWith(t *testing.T, header http.Header, h http.HandlerFunc) *httptest.R
 	return rec
 }
 
-func TestRequestIDStartsTheNodeUnderAValidCorrelationID(t *testing.T) {
-	var chain, node string
-	serveWith(t, http.Header{"X-Correlation-Id": {"caller-1"}}, func(_ http.ResponseWriter, r *http.Request) {
-		chain, node = chainOf(r.Context()), execctx.ID(r.Context())
-	})
-	if node == "" || chain != "caller-1,"+node {
-		t.Errorf("chain = %q, node = %q, want caller-1 then the node", chain, node)
-	}
+// observed is what a handler reads of the request's execution context, "" for what it lacks.
+type observed struct{ correlationID, node, chain, upstreamID, upstreamService string }
+
+func observe(ctx context.Context) observed {
+	o := observed{correlationID: execctx.CorrelationID(ctx), node: execctx.ID(ctx), chain: chainOf(ctx)}
+	o.upstreamID, _ = upstreamIDKey().Get(ctx)
+	o.upstreamService, _ = UpstreamServiceKey().Get(ctx)
+	return o
 }
 
-func TestRequestIDIgnoresAnInvalidCorrelationID(t *testing.T) {
-	for name, values := range map[string][]string{
-		"absent":   nil,
-		"empty":    {""},
-		"space":    {"a b"},
-		"too long": {strings.Repeat("x", 300)},
-		"repeated": {"a", "b"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var chain, node string
-			rec := serveWith(t, http.Header{"X-Correlation-Id": values}, func(_ http.ResponseWriter, r *http.Request) {
-				chain, node = chainOf(r.Context()), execctx.ID(r.Context())
-			})
-			if node == "" || chain != node {
-				t.Errorf("chain = %q, node = %q, want a root node", chain, node)
-			}
-			if rec.Code != http.StatusOK || rec.Header().Get("X-Correlation-Id") != "" {
-				t.Errorf("status %d, X-Correlation-Id %q, want 200 and none", rec.Code, rec.Header().Get("X-Correlation-Id"))
-			}
-		})
-	}
-}
-
-func TestRequestIDHoldsTheUpstreamServiceIndependentlyOfTheCorrelationID(t *testing.T) {
+func TestRequestIDReadsEachExecutionContextHeaderIndependently(t *testing.T) {
 	for name, tc := range map[string]struct {
-		header http.Header
-		want   string
-		wantID string
+		header                             http.Header
+		correlationID, upstreamID, service string
 	}{
-		"name only":  {http.Header{"X-Service-Name": {"billing"}}, "billing", ""},
-		"both":       {http.Header{"X-Service-Name": {"billing"}, "X-Correlation-Id": {"c-1"}}, "billing", "c-1"},
-		"id only":    {http.Header{"X-Correlation-Id": {"c-1"}}, "", "c-1"},
-		"empty":      {http.Header{"X-Service-Name": {""}}, "", ""},
-		"invalid":    {http.Header{"X-Service-Name": {"bad name"}}, "", ""},
-		"repeated":   {http.Header{"X-Service-Name": {"a", "b"}}, "", ""},
-		"bad id too": {http.Header{"X-Service-Name": {"billing"}, "X-Correlation-Id": {"a b"}}, "billing", ""},
+		"none":             {},
+		"all":              {http.Header{"X-Correlation-Id": {"op-1"}, "X-Upstream-Id": {"node-1"}, "X-Upstream-Service": {"billing"}}, "op-1", "node-1", "billing"},
+		"correlation only": {http.Header{"X-Correlation-Id": {"op-1"}}, "op-1", "", ""},
+		"upstream only":    {http.Header{"X-Upstream-Id": {"node-1"}}, "", "node-1", ""},
+		"service only":     {http.Header{"X-Upstream-Service": {"billing"}}, "", "", "billing"},
+		"empty":            {http.Header{"X-Correlation-Id": {""}, "X-Upstream-Id": {""}, "X-Upstream-Service": {""}}, "", "", ""},
+		"malformed":        {http.Header{"X-Correlation-Id": {"a b"}, "X-Upstream-Id": {"a,b"}, "X-Upstream-Service": {"bad name"}}, "", "", ""},
+		"too long":         {http.Header{"X-Correlation-Id": {strings.Repeat("x", 129)}, "X-Upstream-Id": {strings.Repeat("x", 129)}, "X-Upstream-Service": {strings.Repeat("x", 65)}}, "", "", ""},
+		"repeated":         {http.Header{"X-Correlation-Id": {"a", "b"}, "X-Upstream-Id": {"a", "b"}, "X-Upstream-Service": {"a", "b"}}, "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var got, chain, node string
-			serveWith(t, tc.header, func(_ http.ResponseWriter, r *http.Request) {
-				got, _ = UpstreamServiceKey().Get(r.Context())
-				chain, node = chainOf(r.Context()), execctx.ID(r.Context())
-			})
-			if got != tc.want {
-				t.Errorf("upstream_service = %q, want %q", got, tc.want)
+			var got observed
+			rec := serveWith(t, tc.header, func(_ http.ResponseWriter, r *http.Request) { got = observe(r.Context()) })
+
+			if rec.Code != http.StatusOK {
+				t.Errorf("status = %d, want 200", rec.Code)
 			}
-			if tc.wantID == "" && chain != node || tc.wantID != "" && chain != tc.wantID+","+node {
-				t.Errorf("chain = %q, node = %q, want correlation ID %q", chain, node, tc.wantID)
+			if tc.correlationID != "" && got.correlationID != tc.correlationID {
+				t.Errorf("Correlation ID = %q, want %q", got.correlationID, tc.correlationID)
+			}
+			if tc.correlationID == "" && !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(got.correlationID) {
+				t.Errorf("Correlation ID = %q, want a new one", got.correlationID)
+			}
+			if got.upstreamID != tc.upstreamID || got.upstreamService != tc.service {
+				t.Errorf("upstream_id %q, upstream_service %q, want %q and %q", got.upstreamID, got.upstreamService, tc.upstreamID, tc.service)
+			}
+			chain := got.node
+			if tc.upstreamID != "" {
+				chain = tc.upstreamID + "," + got.node
+			}
+			if got.node == "" || got.chain != chain {
+				t.Errorf("chain = %q, want %q", got.chain, chain)
 			}
 		})
+	}
+}
+
+func TestRequestsUnderOneBaseContextEachStartACorrelationID(t *testing.T) {
+	base, done := execctx.NewUnitOfWork(t.Context())
+	defer done()
+	seen := make(chan observed, 2)
+	srv, err := New(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seen <- observe(r.Context())
+	})).Addr("127.0.0.1:0").Build(base)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	running, err := Start(base, srv)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = running.Stop(context.Background()) }()
+
+	ids := map[string]bool{execctx.CorrelationID(base): true}
+	for range 2 {
+		resp, err := http.Get("http://" + running.Addr().String())
+		if err != nil {
+			t.Fatalf("GET: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		got := <-seen
+		if got.correlationID == "" || ids[got.correlationID] {
+			t.Errorf("Correlation ID = %q, want one that neither the base context nor another request holds", got.correlationID)
+		}
+		ids[got.correlationID] = true
+		if want := execctx.ID(base) + "," + got.node; got.chain != want {
+			t.Errorf("chain = %q, want %q: the request is a child of the base context", got.chain, want)
+		}
+	}
+}
+
+// TestOneCorrelationIDFollowsARequestThroughThreeServices sets the headers a service sends with
+// net/http, as httpclient does from the context, since httpserver does not require httpclient.
+func TestOneCorrelationIDFollowsARequestThroughThreeServices(t *testing.T) {
+	var a, b, c observed
+	// service starts a server named name that records what it observes and then calls next, if any.
+	service := func(name string, got *observed, next string) string {
+		srv := httptest.NewUnstartedServer(requestID()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+			*got = observe(ctx)
+			if next == "" {
+				return
+			}
+			out, err := http.NewRequestWithContext(ctx, http.MethodGet, next, nil)
+			if err != nil {
+				t.Errorf("%s: NewRequest: %v", name, err)
+				return
+			}
+			out.Header.Set(execctx.CorrelationIDHeader, execctx.CorrelationID(ctx))
+			out.Header.Set(execctx.UpstreamIDHeader, execctx.ID(ctx))
+			out.Header.Set(execctx.UpstreamServiceHeader, execctx.ServiceName(ctx))
+			resp, err := http.DefaultClient.Do(out)
+			if err != nil {
+				t.Errorf("%s: call: %v", name, err)
+				return
+			}
+			_ = resp.Body.Close()
+		})))
+		base, done := execctx.Child(context.Background(), execctx.WithServiceName(name))
+		t.Cleanup(done)
+		srv.Config.BaseContext = func(net.Listener) context.Context { return base }
+		srv.Start()
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	urlC := service("c", &c, "")
+	urlB := service("b", &b, urlC)
+	urlA := service("a", &a, urlB)
+
+	resp, err := http.Get(urlA)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	if a.correlationID == "" || b.correlationID != a.correlationID || c.correlationID != a.correlationID {
+		t.Errorf("Correlation IDs = %q, %q, %q, want one shared by all", a.correlationID, b.correlationID, c.correlationID)
+	}
+	if a.upstreamID != "" || a.upstreamService != "" {
+		t.Errorf("a's upstream = %q %q, want none", a.upstreamID, a.upstreamService)
+	}
+	if b.upstreamID != a.node || b.upstreamService != "a" {
+		t.Errorf("b's upstream = %q %q, want %q a", b.upstreamID, b.upstreamService, a.node)
+	}
+	if c.upstreamID != b.node || c.upstreamService != "b" {
+		t.Errorf("c's upstream = %q %q, want %q b", c.upstreamID, c.upstreamService, b.node)
+	}
+	if want := "," + b.node + "," + c.node; !strings.HasSuffix(c.chain, want) {
+		t.Errorf("c's chain = %q, want it to end in %q", c.chain, want)
 	}
 }
 
