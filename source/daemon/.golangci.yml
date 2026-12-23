@@ -77,9 +77,10 @@ linters:
             - go.vipengele.org/daemon/servicetest/internal/wire$
             - go.vipengele.org/commons/clock/clocktest$
             - go.vipengele.org/commons/logging/logtest$
+            - go.vipengele.org/commons/execctx/execctxtest$
           deny:
             - pkg: go.vipengele.org/
-              desc: outside daemoncmd and selfupdate, daemon's tests import only what its non-test files may, commons/clock/clocktest, commons/logging and commons/logging/logtest
+              desc: outside daemoncmd and selfupdate, daemon's tests import only what its non-test files may, commons/clock/clocktest, commons/execctx/execctxtest, commons/logging and commons/logging/logtest
         selfupdate-imports-the-root-cli-state-update-and-version:
           files:
             - "**/selfupdate/**"
