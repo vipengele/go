@@ -335,6 +335,38 @@ func TestLoggedRequestBodyKeepsWhatWasSent(t *testing.T) {
 	}
 }
 
+func TestLoggedRequestBodyThatCannotBeReopened(t *testing.T) {
+	t.Parallel()
+
+	broken := errors.New("gone")
+
+	for name, tc := range map[string]struct {
+		body io.ReadCloser
+		err  error
+	}{
+		"error":  {nil, broken},
+		"NoBody": {http.NoBody, nil},
+		"nil":    {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, logBase, strings.NewReader("in"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			req.GetBody = func() (io.ReadCloser, error) { return tc.body, tc.err }
+
+			sent, _ := logRequestBody(req, unlimited)
+
+			if got, err := sent.GetBody(); got != tc.body || !errors.Is(err, tc.err) {
+				t.Errorf("GetBody = %v, %v, want %v, %v", got, err, tc.body, tc.err)
+			}
+		})
+	}
+}
+
 // A GetBody the request does not have would let net/http replay a body that can be read once.
 func TestLoggedRequestWithoutGetBody(t *testing.T) {
 	t.Parallel()
@@ -619,6 +651,45 @@ func TestLoggedUpgradeIsRecordedAtOnce(t *testing.T) {
 	if _, ok := resp.Body.(closeWriter); !ok {
 		t.Errorf("body = %T, want a CloseWrite method", resp.Body)
 	}
+}
+
+func TestLoggedEmptyBodyHasNoAttribute(t *testing.T) {
+	t.Parallel()
+
+	engine := TransportFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, ContentLength: -1, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	c, rec := loggedClient(t, engine)
+
+	if err := withLog(t, c, logAll()).Get("/").Do(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	requireContent(t, onlyRecord(t, rec), "http.response.body", nil)
+}
+
+// A Content-Length of 0 on a request with a body means the length is unknown, so a body that is not
+// read is not known to be empty, and the record holds the size of what was read.
+func TestLoggedUnreadBodyOfUnknownLength(t *testing.T) {
+	t.Parallel()
+
+	c, rec := loggedClient(t, TransportFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+	}))
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, logBase, io.NopCloser(strings.NewReader("in")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := withLog(t, c, logAll()).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	requireContent(t, onlyRecord(t, rec), "http.request.body", 0)
 }
 
 // neverEnding is a reader without an end.

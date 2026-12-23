@@ -359,6 +359,27 @@ func TestCallRecordSurroundsEveryFilter(t *testing.T) {
 	})
 }
 
+// The probe finds its call through the request's context, so a send on a context a Filter put in its
+// place reaches the Engine and is not counted.
+func TestCallRecordOfAReplacedContext(t *testing.T) {
+	t.Parallel()
+
+	replace := NewFilter("replace", 0, func(next Transport) Transport {
+		return TransportFunc(func(req *http.Request) (*http.Response, error) {
+			return next.RoundTrip(req.WithContext(t.Context()))
+		})
+	})
+	c, rec := loggedClient(t, okEngine(), replace)
+
+	if err := c.Get("/").Do(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	rec.RequireRecord(t, slog.LevelInfo, "http request not sent", map[string]any{
+		"http.sends": int64(0), "http.status": int64(http.StatusOK),
+	})
+}
+
 // A Client that is another's Engine writes its own record and counts its own sends.
 func TestCallRecordOfANestedClient(t *testing.T) {
 	t.Parallel()
