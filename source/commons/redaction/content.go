@@ -11,22 +11,20 @@ import (
 // replaced, and reports whether anything was replaced. mediaType is the value of a Content-Type
 // header, its parameters included. When nothing is replaced, b itself is returned.
 //
-// The type decides which Rules read b:
+// b is redacted when mediaType is application/json or has the suffix +json, with a charset of UTF-8
+// or none: as one JSON document, by [Redactor.JSONBytes], under every Rule. A type without a charset
+// is read as UTF-8.
 //
-//   - application/json and every type with the suffix +json are one JSON document, redacted by
-//     [Redactor.JSONBytes], under every Rule.
-//   - text/plain is text, redacted by [Redactor.Text], under the name, prefix and pattern Rules. A
-//     [Path] Rule finds nothing in it, even where the text is JSON.
+// Any other type, a mediaType that does not parse, any other charset and b that is not valid UTF-8
+// return a nil output and an error that wraps [ErrCannotRedact], as JSON that JSONBytes refuses does.
+// Every text type is refused, text/plain included: text declares neither a key syntax nor a
+// structure. A [Name] Rule finds a value in text only as "Name: value", so it misses the password in
+// "password=hunter2" and in "<password>hunter2</password>", and a [Path] Rule finds nothing, even
+// where the text is JSON. A caller that knows how its text is written redacts it with
+// [Redactor.String].
 //
-// Any other type, a mediaType that does not parse, a charset other than UTF-8 and b that is not valid
-// UTF-8 return a nil output and an error that wraps [ErrCannotRedact], as JSON that JSONBytes refuses
-// does. A type without a charset is read as UTF-8. The list is short on purpose: content of a type
-// wrongly read as supported passes with its secrets in it. Every other text type, such as text/xml,
-// text/html and text/csv, is refused for that reason: a [Name] Rule finds a value in text only as
-// "Name: value", so it misses the password in "<password>hunter2</password>".
-//
-// b is a buffer the caller captured and capped, never a live stream. A cap that cuts a JSON
-// document, or a rune of a text, leaves content that is refused.
+// b is a buffer the caller captured and capped, never a live stream. A cap that cuts the JSON
+// document leaves content that is refused.
 //
 // Redacting the output again under the same mediaType changes nothing and reports nothing replaced.
 func (r *Redactor) Content(mediaType string, b []byte) ([]byte, bool, error) {
@@ -34,8 +32,7 @@ func (r *Redactor) Content(mediaType string, b []byte) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: invalid media type", ErrCannotRedact)
 	}
-	isJSON := mt == "application/json" || strings.HasSuffix(mt, "+json")
-	if !isJSON && mt != "text/plain" {
+	if mt != "application/json" && !strings.HasSuffix(mt, "+json") {
 		return nil, false, fmt.Errorf("%w: unsupported media type %q", ErrCannotRedact, mt)
 	}
 	if charset, ok := params["charset"]; ok && !strings.EqualFold(charset, "utf-8") {
@@ -44,14 +41,7 @@ func (r *Redactor) Content(mediaType string, b []byte) ([]byte, bool, error) {
 	if !utf8.Valid(b) {
 		return nil, false, fmt.Errorf("%w: content is not valid UTF-8", ErrCannotRedact)
 	}
-	if isJSON {
-		return r.JSONBytes(b)
-	}
-	res := r.String(string(b))
-	if !res.Redacted {
-		return b, false, nil
-	}
-	return []byte(res.Value), true, nil
+	return r.JSONBytes(b)
 }
 
 // String returns s redacted as [Redactor.Text] redacts it, under the name, prefix and pattern Rules,

@@ -24,14 +24,14 @@
 // is.
 //
 // Captured content of a known media type, such as a request body, goes to [Redactor.Content], which
-// reads JSON as a document and text/plain as text and refuses every other type. A decoded value, such as
+// reads JSON as a document and refuses every other type, text included. A decoded value, such as
 // an [net/http.Header], goes to [Redactor.Value], and a string or a list of strings to
 // [Redactor.String] or [Redactor.Strings].
 //
 // A [Path] Rule names a JSON node by its key path, which text has none of, so
-// [Redactor.JSONBytes], [Redactor.Value] and [Redactor.Content], for JSON content, apply it, and a
+// [Redactor.JSONBytes], [Redactor.Value] and [Redactor.Content] apply it, and a
 // [Writer] applies it to each complete line that is a JSON document; [Redactor.Text], [Redactor.JSON],
-// [Redactor.String], [Redactor.Strings] and Content, for text content, do not. JSONBytes, Value and
+// [Redactor.String] and [Redactor.Strings] do not. JSONBytes, Value and
 // Content return an error wrapping [ErrCannotRedact] for input they cannot judge, and a Writer
 // replaces such a line whole by a marker.
 //

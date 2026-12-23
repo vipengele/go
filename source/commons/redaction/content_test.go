@@ -15,15 +15,13 @@ func contentRules() Redaction {
 		HTTP().Identity().Keys("password").Prefixes("ghp_")
 }
 
-// TestContentRedactsSupportedTypes pins which Rules read each supported media type, that parameters
-// and letter case do not change the reading, and that a second pass over the output reports nothing
-// replaced.
+// TestContentRedactsSupportedTypes pins that every Rule reads each supported media type, that
+// parameters and letter case do not change the reading, and that a second pass over the output reports
+// nothing replaced.
 func TestContentRedactsSupportedTypes(t *testing.T) {
 	const (
 		jsonIn  = `{ "patient":{"name":"Ada Lovelace"}, "password":"p", "n":1.50, "t":"ghp_abc" }`
 		jsonOut = `{ "patient":{"name":"Ad*********e"}, "password":"[REDACTED]", "n":1.50, "t":"ghp_[REDACTED]" }`
-		textIn  = "[INFO] hello\npassword: hunter two\ntoken ghp_abc, ssn 123-45-6789\n"
-		textOut = "[INFO] hello\npassword: [REDACTED]\ntoken ghp_[REDACTED], ssn [REDACTED:ssn]\n"
 	)
 	r := New(contentRules())
 	tests := []struct{ mediaType, in, want string }{
@@ -32,11 +30,6 @@ func TestContentRedactsSupportedTypes(t *testing.T) {
 		{`Application/JSON ; Charset="UTF-8"; profile=x`, jsonIn, jsonOut},
 		{"application/problem+json", jsonIn, jsonOut},
 		{"application/fhir+json; fhirVersion=4.0; charset=UTF-8", jsonIn, jsonOut},
-		{"text/plain", textIn, textOut},
-		{"text/plain; charset=utf-8", textIn, textOut},
-		{"TEXT/Plain; format=flowed; charset=UTF-8", textIn, textOut},
-		// A path Rule reads structure, which text has none of.
-		{"text/plain", `{"patient":{"name":"Ada"},"password":"p"}`, `{"patient":{"name":"Ada"},"password":"[REDACTED]"}`},
 	}
 	for _, tt := range tests {
 		in := []byte(tt.in)
@@ -61,8 +54,7 @@ func TestContentWithNothingToRedact(t *testing.T) {
 	r := New(contentRules())
 	for _, tt := range []struct{ mediaType, in string }{
 		{"application/json", `{"patients":{"name":"Ada"},"e":"\u00e9"}`},
-		{"text/plain", "all is well: ok é"},
-		{"text/plain", ""},
+		{"application/problem+json", `"all is well: ok é"`},
 	} {
 		out, redacted, err := r.Content(tt.mediaType, []byte(tt.in))
 		if err != nil || redacted || string(out) != tt.in {
@@ -80,11 +72,16 @@ func TestContentRefusesWhatItCannotJudge(t *testing.T) {
 		{"no type", "", secret},
 		{"no subtype", "text/", secret},
 		{"malformed parameter", "application/json; charset", secret},
-		{"repeated parameter", "text/plain; charset=utf-8; charset=utf-16", secret},
+		{"repeated parameter", "application/json; charset=utf-8; charset=utf-16", secret},
 		{"form", "application/x-www-form-urlencoded", "password=hunter2"},
 		{"multipart", "multipart/form-data; boundary=x", secret},
 		{"xml", "application/xml", "<password>hunter2</password>"},
 		{"xml suffix", "application/soap+xml", "<password>hunter2</password>"},
+		{"form as text", "text/plain", "password=hunter2\r\n"},
+		{"xml as text", "text/plain", "<password>hunter2</password>"},
+		{"JSON as text", "text/plain; charset=utf-8", secret},
+		{"named value in text", "TEXT/Plain; format=flowed", "password: hunter2\n"},
+		{"empty text", "text/plain", ""},
 		{"xml text", "text/xml", "<password>hunter2</password>"},
 		{"html", "text/html; charset=utf-8", "<dt>password</dt><dd>hunter2</dd>"},
 		{"csv", "text/csv", "user,password\nbob,hunter2\n"},
@@ -94,10 +91,8 @@ func TestContentRefusesWhatItCannotJudge(t *testing.T) {
 		{"JSON sequence suffix", "application/geo+json-seq", secret},
 		{"bare text", "text", secret},
 		{"JSON in another charset", "application/json; charset=utf-16", secret},
-		{"text in another charset", "text/plain; charset=ISO-8859-1", secret},
-		{"empty charset", `text/plain; charset=""`, secret},
-		{"invalid UTF-8 text", "text/plain", "hunter2 \xe9"},
-		{"UTF-16 text with no charset", "text/plain", "\xff\xfeh\x00u\x00"},
+		{"empty charset", `application/json; charset=""`, secret},
+		{"UTF-16 JSON with no charset", "application/json", "\xff\xfe{\x00}\x00"},
 		{"invalid UTF-8 in JSON", "application/json", "{\"a\":\"hunter2 \xe9\"}"},
 		{"cut-off JSON", "application/json", `{"a":"hunter2`},
 		{"JSON of two documents", "application/problem+json", secret + secret},
@@ -154,9 +149,9 @@ func TestContentAppliesPathsToObjectsAndMaps(t *testing.T) {
 	}
 }
 
-// TestContentPartial pins what [Partial] keeps of a value of each length, in JSON under a path and in
-// text under a name, and that at least 70% of the runes are replaced.
-func TestContentPartial(t *testing.T) {
+// TestPartialInContentAndString pins what [Partial] keeps of a value of each length, in JSON content
+// under a path and in a string under a name, and that at least 70% of the runes are replaced.
+func TestPartialInContentAndString(t *testing.T) {
 	r := New(NewRedaction().
 		Add(NewRule(Path("$*.patient.*.name"), Partial("name"))).
 		Add(NewRule(Name("password"), Partial("password"))))
@@ -167,16 +162,44 @@ func TestContentPartial(t *testing.T) {
 		if masked := strings.Count(tt.out, "*"); masked*10 < tt.n*7 {
 			t.Errorf("%q replaces %d of %d runes, want at least 70%%", tt.out, masked, tt.n)
 		}
-		for _, c := range []struct{ mediaType, in, want string }{
-			{"application/json", `{"patient":{"name":"` + tt.in + `"}}`, `{"patient":{"name":"` + tt.out + `"}}`},
-			{"text/plain", "password: " + tt.in, "password: " + tt.out},
-		} {
-			for _, in := range []string{c.in, c.want} {
-				out, redacted, err := r.Content(c.mediaType, []byte(in))
-				if err != nil || string(out) != c.want || redacted != (in != c.want) {
-					t.Errorf("Content(%q, %q) = %q, %v, %v, want %q", c.mediaType, in, out, redacted, err, c.want)
-				}
+		doc, wantDoc := `{"patient":{"name":"`+tt.in+`"}}`, `{"patient":{"name":"`+tt.out+`"}}`
+		for _, in := range []string{doc, wantDoc} {
+			out, redacted, err := r.Content("application/json", []byte(in))
+			if err != nil || string(out) != wantDoc || redacted != (in != wantDoc) {
+				t.Errorf("Content(%q) = %q, %v, %v, want %q", in, out, redacted, err, wantDoc)
 			}
+		}
+		text, wantText := "password: "+tt.in, "password: "+tt.out
+		for _, in := range []string{text, wantText} {
+			if got := r.String(in); got.Value != wantText || got.Redacted != (in != wantText) {
+				t.Errorf("String(%q) = %+v, want %q", in, got, wantText)
+			}
+		}
+	}
+}
+
+// TestStringReadsTextRules pins that the name, prefix and pattern Rules read a text of several
+// lines, that a path Rule finds nothing in a text that is JSON, and that a second pass reports nothing
+// replaced.
+func TestStringReadsTextRules(t *testing.T) {
+	r := New(contentRules())
+	for _, tt := range []struct{ in, want string }{
+		{
+			"[INFO] hello\npassword: hunter two\ntoken ghp_abc, ssn 123-45-6789\n",
+			"[INFO] hello\npassword: [REDACTED]\ntoken ghp_[REDACTED], ssn [REDACTED:ssn]\n",
+		},
+		{`{"patient":{"name":"Ada"},"password":"p"}`, `{"patient":{"name":"Ada"},"password":"[REDACTED]"}`},
+	} {
+		if got := r.String(tt.in); got.Value != tt.want || !got.Redacted {
+			t.Errorf("String(%q) = %+v, want %q", tt.in, got, tt.want)
+		}
+		if again := r.String(tt.want); again.Value != tt.want || again.Redacted {
+			t.Errorf("second String(%q) = %+v, want it unchanged", tt.want, again)
+		}
+	}
+	for _, in := range []string{"all is well: ok é", ""} {
+		if got := r.String(in); got.Value != in || got.Redacted {
+			t.Errorf("String(%q) = %+v, want it unchanged", in, got)
 		}
 	}
 }
