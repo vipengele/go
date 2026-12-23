@@ -23,6 +23,11 @@ const (
 // optional base URL and adding default headers. A Client is immutable: With returns a changed
 // copy and leaves the original as it was. It is as safe for concurrent use as its Filters and
 // Engine are.
+//
+// A Client writes one log record for each call that reaches its chain, whichever method sends it,
+// to the logger of WithLogger: "http request", or "http request not sent" when no request reached
+// the wire. The record is written once the response headers arrive or the call fails, with the
+// request's context, and counts in http.sends every request the Filters handed to the Engine.
 type Client struct {
 	cfg config
 
@@ -195,10 +200,6 @@ func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 
 	resp, err := c.transport.RoundTrip(req.WithContext(context.WithValue(ctx, requestBaseURLKey{}, bound)))
-	if err == nil && resp == nil {
-		return nil, errNilResponse()
-	}
-
 	if err == nil && resp.StatusCode == http.StatusSwitchingProtocols && resp.Body != nil {
 		resp.Body = closeWhenDone(ctx, resp.Body)
 	}
@@ -233,7 +234,13 @@ func build(cfg config, opts []Option) (*Client, error) {
 		chain.Add(executionContextFilter())
 	}
 
-	transport, err := chain.Build(cfg.engine)
+	// Build refuses a nil Engine, which the probe would hide.
+	engine := cfg.engine
+	if !isNilTransport(engine) {
+		engine = probeSends(engine)
+	}
+
+	transport, err := chain.Build(engine)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +257,7 @@ func build(cfg config, opts []Option) (*Client, error) {
 		cfg:                   cfg,
 		baseURL:               base,
 		header:                cfg.header,
-		transport:             transport,
+		transport:             logCalls(logger, transport),
 		maxResponseBytes:      cfg.maxResponseBytes,
 		maxResponseErrorBytes: cfg.maxResponseErrorBytes,
 		logger:                logger,
