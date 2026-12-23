@@ -21,8 +21,9 @@ go mod tidy
 ## Gotchas
 
 - `depguard` in `.golangci.yml` allows the standard library, this module,
-  `go.vipengele.org/resilience`, `go.vipengele.org/commons/clock` and
-  `go.vipengele.org/commons/execctx`, nothing else, and
+  `go.vipengele.org/resilience`, `go.vipengele.org/commons/clock`,
+  `go.vipengele.org/commons/execctx` and `go.vipengele.org/commons/logging`, nothing else (not
+  `commons/redaction`, tests included), and
   `gochecknoglobals` is on: defaults are built by functions (`defaultTransport()`), never package
   variables.
 - Every `Transport` meets three obligations (`transport.go`): honour the request context, leave
@@ -36,6 +37,18 @@ go mod tidy
   removing a caller-set header the context has no value for, outside retry so every attempt carries
   the same values. `CheckRedirect` never strips them: they follow every redirect, to another
   authority too, on purpose, so third parties can find the Correlation ID in their logs.
+- Every `Client` logs each call, to `logging.Default()` without `WithLogger` (`logging.go`).
+  `logCalls` wraps the whole chain and writes the record; `probeSends` wraps the Engine inside every
+  Filter, counting sends and capturing the request's headers and body, and finds its call through
+  the context, so a Filter that replaces the request's context leaves the send uncounted. A send the
+  Engine refuses with a `*ConfigError`, or whose context had already ended, is not counted. Bodies
+  are copied as they are read (`logbody.go`), never read ahead, so with `ResponseBody` the record
+  waits for `Close` and a body never closed gets none. Redaction is the logger's alone: headers and
+  bodies go through `logging.Headers` and `logging.Content`, and a logger with no rules writes them
+  as given. `loggedError` cuts the URL of a `*url.Error` before it is written. `send` refuses a bad
+  URL, a `Host` header or a request that fails to build before the chain, with no record. The
+  `ClientCredentials` token request goes through its own `Transport`, logged only when that is a
+  `Client` (`WithClientCredentialsTransport`).
 - `Engine` sends `req.Clone(...)` through an `*http.Client`, so the client's `CheckRedirect`, `Jar`
   and `Timeout` apply beneath every Filter. `NewEngine` builds its own `http.Transport` with
   `http.DefaultTransport`'s settings rather than cloning the global, which any package can replace.

@@ -92,7 +92,11 @@ no method returns it, so nothing holding a `Logger` writes unredacted. `New(Opti
 a writer with both layers, the redacting handler and the `redaction.Writer` beneath it (`Writer()`);
 `Wrap(handler, HandlerOptions)` has the handler layer only and a nil `Writer()`. `Default()` writes
 through whatever `slog.Default()` is when a record is written, with the zero `redaction.Redaction`;
-`Discard()` writes nothing. A `redaction.Redaction` is an immutable value built fluently from
+`Discard()` writes nothing. `Content(key, mediaType, body)` and `Headers(key, h)` (`content.go`)
+return attributes that carry a body and headers unredacted until a `Logger`'s redactor meets them,
+so only a `Logger` or a `slog.Logger` over `Logger.Handler` redacts them. With rules, content that
+`Redactor.Content` refuses becomes `<key>_size`, and a header that cannot be redacted reliably
+`******`; with no rules both are written as given. A `redaction.Redaction` is an immutable value built fluently from
 `redaction.NewRedaction()`: every method (`HTTP`, `Identity`, `Health`, `Payment`, `Keys`, `Prefixes`,
 `Pattern`, `Add`) returns a new value, and the zero value redacts nothing, so every rule is opt-in.
 A Redaction is an ordered list of Rules (a `Finder` from `Name`, `Prefix` or `Pattern` and a
