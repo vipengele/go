@@ -32,7 +32,8 @@ const maxServiceNameLength = 64
 // directly, so one depth serves all of them.
 const callerSkip = 2
 
-// Option configures a node that Entry, Isolated, Execute, ExecuteIsolated or EntryRemote starts.
+// Option configures a node that Start, ExecuteRoot, Entry, Isolated, Execute, ExecuteIsolated or
+// EntryRemote starts.
 type Option func(*options)
 
 type options struct {
@@ -42,7 +43,8 @@ type options struct {
 
 // WithClock makes the node read its start and end times from c. Without it a node uses the clock
 // of the node the given context holds, and clock.System() when that context holds none, so a
-// clock given to a root reaches every node started beneath it.
+// clock given to a root reaches every node started beneath it. ExecuteRoot uses the static root's
+// clock in place of the given context's.
 func WithClock(c clock.Clock) Option {
 	return func(o *options) { o.clock = c }
 }
@@ -52,6 +54,9 @@ func WithClock(c clock.Clock) Option {
 // ValidServiceName. Without it a node holds the service name of the node the given context holds,
 // and none when that context holds none, so a name given to a root reaches every node started
 // beneath it.
+//
+// Start and ExecuteRoot take it too: Start names the static root, and a node ExecuteRoot starts
+// holds the static root's name unless given a valid one of its own.
 func WithServiceName(name string) Option {
 	return func(o *options) {
 		if ValidServiceName(name) {
@@ -263,7 +268,7 @@ type propKey struct {
 }
 
 // node is an execution context. parent, id, entry, started, remote, name and clock are fixed at creation
-// and read without a lock; props, closed and ended are guarded by mu.
+// and read without a lock; props, frozen, closed and ended are guarded by mu.
 type node struct {
 	parent  *node
 	id      string
@@ -277,6 +282,7 @@ type node struct {
 
 	mu     sync.RWMutex
 	props  map[propKey]any
+	frozen bool
 	closed bool
 	ended  time.Time
 }
@@ -315,11 +321,18 @@ func (n *node) endedAt() (time.Time, bool) {
 	return n.ended, n.closed
 }
 
-// store sets k to v on n and reports whether it did; a closed node drops the value.
+// freeze makes n drop every later store. Unlike end it leaves n open, with no end time.
+func (n *node) freeze() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.frozen = true
+}
+
+// store sets k to v on n and reports whether it did; a closed or frozen node drops the value.
 func (n *node) store(k propKey, v any) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.closed {
+	if n.closed || n.frozen {
 		return false
 	}
 	if n.props == nil {
