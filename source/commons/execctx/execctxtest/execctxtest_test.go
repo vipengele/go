@@ -39,14 +39,15 @@ func TestStartResetsRootAtCleanup(t *testing.T) {
 	}
 }
 
-// failingTB records a Fatalf and the cleanups registered, in place of failing the real test.
+// failingTB records Helper, Fatalf and the cleanups registered, in place of failing the real test.
 type failingTB struct {
 	testing.TB
+	helper   bool
 	failed   bool
 	cleanups int
 }
 
-func (f *failingTB) Helper()        {}
+func (f *failingTB) Helper()        { f.helper = true }
 func (f *failingTB) Cleanup(func()) { f.cleanups++ }
 func (f *failingTB) Fatalf(string, ...any) {
 	f.failed = true
@@ -64,6 +65,9 @@ func TestStartLeavesAStartedRootAlone(t *testing.T) {
 	}()
 	<-done
 
+	if !tb.helper {
+		t.Error("Start did not mark itself a helper, so its failure is reported at its own line")
+	}
 	if !tb.failed || tb.cleanups != 0 {
 		t.Errorf("failed = %v, cleanups = %d, want true and 0", tb.failed, tb.cleanups)
 	}
