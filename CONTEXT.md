@@ -547,8 +547,7 @@ its context ends, shared by a standalone service and by the **Runner** of a daem
 The identifier of one HTTP request, taken from a well-formed inbound `X-Request-Id` or generated, and
 carried in the request's context as a **Context property**, on the response and in the log records of
 that request. It names one request at one server and does not cross to the services that server
-calls; a client records the one a called service answers with as `downstream_request_id`. What
-follows an operation across services is its **Correlation ID** (ADR-0064).
+calls. What follows an operation across services is its **Correlation ID** (ADR-0064).
 _Avoid_: correlation id (the header `X-Correlation-Id` carries the **Correlation ID**, not the
 Request ID), trace id (a trace belongs to telemetry and may carry the Request ID, not the other way
 round)
