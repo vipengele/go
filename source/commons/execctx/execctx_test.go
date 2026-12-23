@@ -46,7 +46,7 @@ func TestEndReadsClockOutsideNodeLock(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	c := &readingClock{key: NewKey[int]("execctx.test.reading"), at: at}
-	ctx, done := Entry(t.Context(), WithClock(c))
+	ctx, done := Child(t.Context(), WithClock(c))
 	c.ctx = ctx
 	n := nodeFrom(ctx)
 
@@ -72,7 +72,7 @@ func TestIDIs32HexDigitsAndUnique(t *testing.T) {
 	hex := regexp.MustCompile(`^[0-9a-f]{32}$`)
 	seen := make(map[string]bool)
 	for range 1000 {
-		ctx, done := Entry(t.Context())
+		ctx, done := Child(t.Context())
 		id := ID(ctx)
 		done()
 		if !hex.MatchString(id) {
@@ -95,13 +95,13 @@ func TestBareContextHoldsNoNode(t *testing.T) {
 	}
 }
 
-func TestEntryOnBareContextIsRoot(t *testing.T) {
+func TestChildOnBareContextHasNoParent(t *testing.T) {
 	t.Parallel()
-	ctx, done := Entry(t.Context())
+	ctx, done := Child(t.Context())
 	defer done()
 	n := nodeFrom(ctx)
 	if n == nil {
-		t.Fatal("Entry returned a context with no node")
+		t.Fatal("Child returned a context with no node")
 	}
 	if n.parent != nil {
 		t.Errorf("parent = %v, want nil", n.parent)
@@ -111,11 +111,11 @@ func TestEntryOnBareContextIsRoot(t *testing.T) {
 	}
 }
 
-func TestEntryIsChildOfContextNode(t *testing.T) {
+func TestChildIsChildOfContextNode(t *testing.T) {
 	t.Parallel()
-	parentCtx, parentDone := Entry(t.Context())
+	parentCtx, parentDone := Child(t.Context())
 	defer parentDone()
-	ctx, done := Entry(parentCtx)
+	ctx, done := Child(parentCtx)
 	defer done()
 
 	if got, want := nodeFrom(ctx).parent, nodeFrom(parentCtx); got != want {
@@ -126,22 +126,19 @@ func TestEntryIsChildOfContextNode(t *testing.T) {
 	}
 }
 
-func TestIsolatedIsRootKeepingCancellationDeadlineAndValues(t *testing.T) {
+func TestChildKeepsCancellationDeadlineAndValues(t *testing.T) {
 	t.Parallel()
 	type valueKey struct{}
 	deadline := time.Now().Add(time.Hour)
 	base, cancel := context.WithDeadline(context.WithValue(t.Context(), valueKey{}, "v"), deadline)
-	base, baseDone := Entry(base)
+	base, baseDone := Child(base)
 	defer baseDone()
 
-	ctx, done := Isolated(base)
+	ctx, done := Child(base)
 	defer done()
 
-	if n := nodeFrom(ctx); n == nil || n.parent != nil {
-		t.Fatalf("Isolated node = %v, want a root", n)
-	}
 	if ID(ctx) == ID(base) {
-		t.Error("Isolated kept the node of ctx")
+		t.Error("Child kept the node of ctx")
 	}
 	if got, ok := ctx.Deadline(); !ok || !got.Equal(deadline) {
 		t.Errorf("Deadline = %v, %v, want %v, true", got, ok, deadline)
@@ -159,7 +156,7 @@ func TestDoneRecordsEndTimeOnceFromClock(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	c := clocktest.New(start)
-	ctx, done := Entry(t.Context(), WithClock(c))
+	ctx, done := Child(t.Context(), WithClock(c))
 	n := nodeFrom(ctx)
 
 	if !n.started.Equal(start) {
@@ -183,7 +180,7 @@ func TestDoneRecordsEndTimeOnceFromClock(t *testing.T) {
 func TestDoneOnClosedNodeDoesNotReadClock(t *testing.T) {
 	t.Parallel()
 	c := &countingClock{Clock: clocktest.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))}
-	_, done := Entry(t.Context(), WithClock(c))
+	_, done := Child(t.Context(), WithClock(c))
 	before := c.reads.Load()
 
 	done()
@@ -200,17 +197,17 @@ func TestChildInheritsClockUnlessGivenOne(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	c := clocktest.New(start)
-	root, rootDone := Isolated(t.Context(), WithClock(c))
+	root, rootDone := Child(t.Context(), WithClock(c))
 	defer rootDone()
 
-	child, childDone := Entry(root)
+	child, childDone := Child(root)
 	defer childDone()
 	if got := nodeFrom(child).started; !got.Equal(start) {
 		t.Errorf("child started = %v, want the inherited clock's %v", got, start)
 	}
 
 	other := clocktest.New(start.Add(time.Hour))
-	own, ownDone := Entry(root, WithClock(other))
+	own, ownDone := Child(root, WithClock(other))
 	defer ownDone()
 	if got := nodeFrom(own).started; !got.Equal(start.Add(time.Hour)) {
 		t.Errorf("started = %v, want the given clock's %v", got, start.Add(time.Hour))
@@ -219,7 +216,7 @@ func TestChildInheritsClockUnlessGivenOne(t *testing.T) {
 
 func TestDoneDropsLaterStore(t *testing.T) {
 	t.Parallel()
-	ctx, done := Entry(t.Context())
+	ctx, done := Child(t.Context())
 	n := nodeFrom(ctx)
 	k := propKey{name: "k", typ: reflect.TypeFor[string]()}
 
@@ -240,11 +237,11 @@ func TestDoneDropsLaterStore(t *testing.T) {
 
 func TestLookupWalksToNearestAncestor(t *testing.T) {
 	t.Parallel()
-	rootCtx, rootDone := Entry(t.Context())
+	rootCtx, rootDone := Child(t.Context())
 	defer rootDone()
-	midCtx, midDone := Entry(rootCtx)
+	midCtx, midDone := Child(rootCtx)
 	defer midDone()
-	leafCtx, leafDone := Entry(midCtx)
+	leafCtx, leafDone := Child(midCtx)
 	defer leafDone()
 
 	k := propKey{name: "k", typ: reflect.TypeFor[string]()}
@@ -270,7 +267,7 @@ var errFn = errors.New("fn failed")
 
 func TestExecuteRunsUnderChildAndCloses(t *testing.T) {
 	t.Parallel()
-	parent, parentDone := Entry(t.Context())
+	parent, parentDone := Child(t.Context())
 	defer parentDone()
 
 	var n *node
@@ -292,31 +289,11 @@ func TestExecuteRunsUnderChildAndCloses(t *testing.T) {
 	}
 }
 
-func TestExecuteIsolatedRunsUnderRootAndCloses(t *testing.T) {
-	t.Parallel()
-	parent, parentDone := Entry(t.Context())
-	defer parentDone()
-
-	var n *node
-	if err := ExecuteIsolated(parent, func(ctx context.Context) error {
-		n = nodeFrom(ctx)
-		return nil
-	}); err != nil {
-		t.Fatalf("ExecuteIsolated = %v", err)
-	}
-	if n.parent != nil {
-		t.Error("ExecuteIsolated's node has a parent")
-	}
-	if !n.isClosed() {
-		t.Error("node open after ExecuteIsolated")
-	}
-}
-
 func TestExecuteClosesOnPanic(t *testing.T) {
 	t.Parallel()
 	for name, execute := range map[string]func(context.Context, func(context.Context) error, ...Option) error{
-		"Execute":         Execute,
-		"ExecuteIsolated": ExecuteIsolated,
+		"Execute":           Execute,
+		"ExecuteUnitOfWork": ExecuteUnitOfWork,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -339,15 +316,15 @@ func TestExecuteClosesOnPanic(t *testing.T) {
 	}
 }
 
-func TestEntryRemoteBuildsRootRemoteRequest(t *testing.T) {
+func TestContinueFromBuildsRemoteParent(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	c := clocktest.New(start)
-	root, rootDone := Isolated(t.Context(), WithClock(c))
+	root, rootDone := Child(t.Context(), WithClock(c))
 	defer rootDone()
 	c.Advance(time.Minute)
 
-	ctx, done := EntryRemote(root, "caller-id.1_A")
+	ctx, done := ContinueFrom(root, "caller-id.1_A", "")
 	n := nodeFrom(ctx)
 	remote := n.parent
 	if remote == nil || !remote.remote {
@@ -384,9 +361,9 @@ func TestEntryRemoteBuildsRootRemoteRequest(t *testing.T) {
 	}
 }
 
-func TestEntryRemoteOnBareContext(t *testing.T) {
+func TestContinueFromOnBareContext(t *testing.T) {
 	t.Parallel()
-	ctx, done := EntryRemote(t.Context(), "abc")
+	ctx, done := ContinueFrom(t.Context(), "abc", "")
 	defer done()
 	remote := nodeFrom(ctx).parent
 	if remote == nil || !remote.remote || remote.parent != nil {
@@ -394,20 +371,20 @@ func TestEntryRemoteOnBareContext(t *testing.T) {
 	}
 }
 
-func TestEntryRemoteIgnoresInvalidID(t *testing.T) {
+func TestContinueFromIgnoresInvalidUpstreamID(t *testing.T) {
 	t.Parallel()
-	root, rootDone := Isolated(t.Context())
+	root, rootDone := Child(t.Context())
 	defer rootDone()
 
 	for _, id := range []string{"", "has space", strings.Repeat("a", 129)} {
-		ctx, done := EntryRemote(root, id)
+		ctx, done := ContinueFrom(root, id, "")
 		n := nodeFrom(ctx)
 		if n.parent != nodeFrom(root) {
-			t.Errorf("EntryRemote(%q): parent is not ctx's node", id)
+			t.Errorf("ContinueFrom(%q): parent is not ctx's node", id)
 		}
 		done()
 		if !n.isClosed() {
-			t.Errorf("EntryRemote(%q): node open after done", id)
+			t.Errorf("ContinueFrom(%q): node open after done", id)
 		}
 	}
 }
@@ -454,24 +431,24 @@ func TestEntryPointNamesCaller(t *testing.T) {
 		}
 	}
 
-	ctx, done := Entry(t.Context())
+	ctx, done := Child(t.Context())
 	done()
-	check(t, "Entry", nodeFrom(ctx).entry)
+	check(t, "Child", nodeFrom(ctx).entry)
 
-	ctx, done = Isolated(t.Context())
+	ctx, done = NewUnitOfWork(t.Context())
 	done()
-	check(t, "Isolated", nodeFrom(ctx).entry)
+	check(t, "NewUnitOfWork", nodeFrom(ctx).entry)
 
-	ctx, done = EntryRemote(t.Context(), "abc")
+	ctx, done = ContinueFrom(t.Context(), "abc", "")
 	done()
-	check(t, "EntryRemote", nodeFrom(ctx).entry)
+	check(t, "ContinueFrom", nodeFrom(ctx).entry)
 	if got := nodeFrom(ctx).parent.entry; got != (entryPoint{}) {
 		t.Errorf("Remote parent entry point = %v, want empty", got)
 	}
 
-	ctx, done = EntryRemote(t.Context(), "")
+	ctx, done = ContinueFrom(t.Context(), "", "")
 	done()
-	check(t, "EntryRemote invalid", nodeFrom(ctx).entry)
+	check(t, "ContinueFrom without an upstream ID", nodeFrom(ctx).entry)
 
 	var e entryPoint
 	_ = Execute(t.Context(), func(ctx context.Context) error {
@@ -480,11 +457,11 @@ func TestEntryPointNamesCaller(t *testing.T) {
 	})
 	check(t, "Execute", e)
 
-	_ = ExecuteIsolated(t.Context(), func(ctx context.Context) error {
+	_ = ExecuteUnitOfWork(t.Context(), func(ctx context.Context) error {
 		e = nodeFrom(ctx).entry
 		return nil
 	})
-	check(t, "ExecuteIsolated", e)
+	check(t, "ExecuteUnitOfWork", e)
 
 	if got := (entryPoint{}).format(); got != "" {
 		t.Errorf("zero format = %q, want empty", got)
@@ -493,9 +470,9 @@ func TestEntryPointNamesCaller(t *testing.T) {
 
 func TestDoneRacesStoreAndLookup(t *testing.T) {
 	t.Parallel()
-	rootCtx, rootDone := Entry(t.Context())
-	midCtx, midDone := Entry(rootCtx)
-	leafCtx, leafDone := Entry(midCtx)
+	rootCtx, rootDone := Child(t.Context())
+	midCtx, midDone := Child(rootCtx)
+	leafCtx, leafDone := Child(midCtx)
 	k := propKey{name: "k", typ: reflect.TypeFor[int]()}
 
 	var wg sync.WaitGroup
@@ -523,11 +500,11 @@ func TestDoneRacesStoreAndLookup(t *testing.T) {
 
 func TestServiceNameReadByDescendants(t *testing.T) {
 	t.Parallel()
-	root, rootDone := Isolated(t.Context(), WithServiceName("billing"))
+	root, rootDone := Child(t.Context(), WithServiceName("billing"))
 	defer rootDone()
-	child, childDone := Entry(root)
+	child, childDone := Child(root)
 	defer childDone()
-	remote, remoteDone := EntryRemote(child, "abc")
+	remote, remoteDone := ContinueFrom(child, "abc", "")
 	defer remoteDone()
 
 	for name, ctx := range map[string]context.Context{"root": root, "child": child, "remote": remote} {
@@ -540,16 +517,16 @@ func TestServiceNameReadByDescendants(t *testing.T) {
 	}
 }
 
-func TestIsolatedWithoutNameKeepsContextNodeName(t *testing.T) {
+func TestUnitOfWorkWithoutNameKeepsContextNodeName(t *testing.T) {
 	t.Parallel()
-	root, rootDone := Isolated(t.Context(), WithServiceName("billing"))
+	root, rootDone := Child(t.Context(), WithServiceName("billing"))
 	defer rootDone()
-	isolated, done := Isolated(root)
+	unit, done := NewUnitOfWork(root)
 	defer done()
-	if got := ServiceName(isolated); got != "billing" {
+	if got := ServiceName(unit); got != "billing" {
 		t.Errorf("ServiceName = %q, want billing", got)
 	}
-	renamed, renamedDone := Isolated(root, WithServiceName("audit"))
+	renamed, renamedDone := NewUnitOfWork(root, WithServiceName("audit"))
 	defer renamedDone()
 	if got := ServiceName(renamed); got != "audit" {
 		t.Errorf("ServiceName = %q, want audit", got)
@@ -562,7 +539,7 @@ func TestInvalidServiceNameReadsAbsent(t *testing.T) {
 		t.Errorf("ServiceName(bare) = %q, want empty", got)
 	}
 	for _, name := range []string{"", "has space", strings.Repeat("a", 65)} {
-		ctx, done := Isolated(t.Context(), WithServiceName(name))
+		ctx, done := Child(t.Context(), WithServiceName(name))
 		if got := ServiceName(ctx); got != "" {
 			t.Errorf("WithServiceName(%q): ServiceName = %q, want empty", name, got)
 		}
@@ -572,7 +549,7 @@ func TestInvalidServiceNameReadsAbsent(t *testing.T) {
 
 func TestNearestServiceNameWins(t *testing.T) {
 	t.Parallel()
-	root, rootDone := Isolated(t.Context(), WithServiceName("billing"))
+	root, rootDone := Child(t.Context(), WithServiceName("billing"))
 	defer rootDone()
 
 	for name, start := range starters() {

@@ -75,9 +75,20 @@
 // [WithVerbose] and [WithQuiet]. Without [WithLogging] the App declares neither flag and installs
 // no logger.
 //
+// # Execution context
+//
+// [Execute] and [App.Execute] start the static root of the process with
+// [go.vipengele.org/commons/execctx.Start], so a tool's main calls one of them once and does not
+// call Start itself. [WithInitialiser] adds a function App.Execute runs under that root before its
+// properties are frozen, to set what every command reads. A root that cannot be started, because
+// it is already started or an initialiser fails, is written to the standard error, runs no command
+// and exits 1. Each execution runs its command in a unit of work of its own, with a new Correlation
+// ID, under the root.
+//
 // [App.ExecuteArgs] and [ExecuteArgs] run the same commands against a [spec.Env] and arguments
 // the caller gives, and touch nothing else of the process, so a test runs the tool's commands
-// against buffers, a fixed environment and a temporary working directory.
+// against buffers, a fixed environment and a temporary working directory. They start no root and
+// run no initialiser.
 //
 // Every execution checks the tree with [spec.Command.Validate] before running it and writes every
 // error to the standard error, unless the error carries a [spec.ReportedError], as a tree headed
@@ -112,9 +123,9 @@
 // status.
 //
 // The exit code of an error is, first match wins:
-//  1. 130, with nothing written, when the root context is cancelled and the error is
+//  1. 130, with nothing written, when the run's context is cancelled and the error is
 //     [context.Canceled]. A run function that cancels or times out a context it derived itself
-//     while the root context is live is not interrupted;
+//     while the run's context is live is not interrupted;
 //  2. the code of the first [spec.CodedError] the error carries, when it is 1 or 3 through 125,
 //     or 2 on a command annotated [spec.ExitsTwo]; any other code is ignored;
 //  3. the code of the first match among the [WithExitCode] and [WithExitCodeAs] registrations, in
@@ -122,7 +133,7 @@
 //  4. 2 for a usage error, the command line's or a [spec.UsageError] the error carries;
 //  5. 1 otherwise.
 //
-// The root context is cancelled by an interrupt. The first value [spec.Env.Interrupts] delivers
+// The run's context is cancelled by an interrupt. The first value [spec.Env.Interrupts] delivers
 // cancels the context every hook and run function receives, and does nothing else: the run goes
 // on, and the error it returns is mapped by the rules above, so [context.Canceled] exits 130 with
 // nothing written and any other error is written and keeps the code rules 2 to 5 give it. The

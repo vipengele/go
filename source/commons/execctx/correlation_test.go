@@ -28,7 +28,6 @@ func executed(execute func(context.Context, func(context.Context) error, ...Opti
 func starters() map[string]starter {
 	return map[string]starter{
 		"Child":             Child,
-		"Entry":             Entry,
 		"Execute":           executed(Execute),
 		"NewUnitOfWork":     NewUnitOfWork,
 		"ExecuteUnitOfWork": executed(ExecuteUnitOfWork),
@@ -55,7 +54,7 @@ func TestChildSharesTheCorrelationIDOfItsParent(t *testing.T) {
 	defer unitDone()
 	want := CorrelationID(unit)
 
-	for _, name := range []string{"Child", "Entry", "Execute"} {
+	for _, name := range []string{"Child", "Execute"} {
 		start := starters()[name]
 		child, done := start(unit)
 		defer done()
@@ -100,19 +99,6 @@ func TestUnitsOfWorkShareNoCorrelationID(t *testing.T) {
 			if nodeFrom(ctx).parent != nodeFrom(base) {
 				t.Errorf("%s: the node is not a child of ctx's node", name)
 			}
-		}
-	}
-}
-
-func TestIsolatedHasNoCorrelationID(t *testing.T) {
-	t.Parallel()
-	unit, unitDone := NewUnitOfWork(t.Context())
-	defer unitDone()
-	for name, start := range map[string]starter{"Isolated": Isolated, "ExecuteIsolated": executed(ExecuteIsolated)} {
-		ctx, done := start(unit)
-		defer done()
-		if got := CorrelationID(ctx); got != "" {
-			t.Errorf("%s: CorrelationID = %q, want empty", name, got)
 		}
 	}
 }

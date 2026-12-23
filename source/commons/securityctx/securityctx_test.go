@@ -17,10 +17,10 @@ import (
 	"go.vipengele.org/commons/securityctx"
 )
 
-// root returns a context holding a root execution context, closed when the test ends.
-func root(t *testing.T) context.Context {
+// executing returns a context holding an execution context, closed when the test ends.
+func executing(t *testing.T) context.Context {
 	t.Helper()
-	ctx, done := execctx.Isolated(context.Background())
+	ctx, done := execctx.Child(context.Background())
 	t.Cleanup(done)
 	return ctx
 }
@@ -43,7 +43,7 @@ func principalOf(ctx context.Context) (securityctx.Principal, bool) {
 }
 
 func TestFromReadsTheEstablishedPrincipal(t *testing.T) {
-	ctx := establish(t, root(t), securityctx.User("alice"))
+	ctx := establish(t, executing(t), securityctx.User("alice"))
 
 	p, ok := principalOf(ctx)
 	if !ok || p != securityctx.User("alice") {
@@ -72,7 +72,7 @@ func TestEstablishRequiresAnExecutionContext(t *testing.T) {
 }
 
 func TestEstablishRejectsAnInvalidPrincipal(t *testing.T) {
-	ctx := root(t)
+	ctx := executing(t)
 	for name, p := range map[string]securityctx.Principal{
 		"empty user":             securityctx.User(""),
 		"over-long user":         securityctx.User(strings.Repeat("a", 257)),
@@ -93,7 +93,7 @@ func TestEstablishRejectsAnInvalidPrincipal(t *testing.T) {
 }
 
 func TestEstablishOverAUserKeepsItAsParent(t *testing.T) {
-	userCtx := establish(t, root(t), securityctx.User("alice"))
+	userCtx := establish(t, executing(t), securityctx.User("alice"))
 	user, _ := securityctx.From(userCtx)
 
 	ctx := establish(t, userCtx, securityctx.User("bob"))
@@ -109,7 +109,7 @@ func TestEstablishOverAUserKeepsItAsParent(t *testing.T) {
 
 func TestEstablishRecordsIDTimeAndExecutionContext(t *testing.T) {
 	start := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	ctx := root(t)
+	ctx := executing(t)
 	ctx = establish(t, ctx, securityctx.User("alice"), securityctx.WithClock(clocktest.New(start)))
 
 	s, _ := securityctx.From(ctx)
@@ -132,7 +132,7 @@ func TestEstablishRecordsIDTimeAndExecutionContext(t *testing.T) {
 
 func TestRunAsInheritsTheClock(t *testing.T) {
 	start := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	ctx := establish(t, root(t), securityctx.System("billing"), securityctx.WithClock(clocktest.New(start)))
+	ctx := establish(t, executing(t), securityctx.System("billing"), securityctx.WithClock(clocktest.New(start)))
 
 	err := securityctx.RunAs(ctx, securityctx.User("alice"), func(ctx context.Context) error {
 		if s, _ := securityctx.From(ctx); !s.Time().Equal(start) {
@@ -147,7 +147,7 @@ func TestRunAsInheritsTheClock(t *testing.T) {
 
 func TestPlaceIsTheCallerOfEstablish(t *testing.T) {
 	_, _, line, _ := runtime.Caller(0)
-	ctx, err := securityctx.Establish(root(t), securityctx.User("alice"))
+	ctx, err := securityctx.Establish(executing(t), securityctx.User("alice"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestPlaceIsTheCallerOfEstablish(t *testing.T) {
 }
 
 func TestPlaceIsTheCallerOfRunAs(t *testing.T) {
-	ctx := establish(t, root(t), securityctx.System("billing"))
+	ctx := establish(t, executing(t), securityctx.System("billing"))
 	var place string
 	_, _, line, _ := runtime.Caller(0)
 	err := securityctx.RunAs(ctx, securityctx.User("alice"), func(ctx context.Context) error {
@@ -177,7 +177,7 @@ func TestPlaceIsTheCallerOfRunAs(t *testing.T) {
 }
 
 func TestRunAsFromAUserDoesNotCallFn(t *testing.T) {
-	ctx := establish(t, root(t), securityctx.User("alice"))
+	ctx := establish(t, executing(t), securityctx.User("alice"))
 	called := false
 	err := securityctx.RunAs(ctx, securityctx.System("billing"), func(context.Context) error {
 		called = true
@@ -192,7 +192,7 @@ func TestRunAsFromAUserDoesNotCallFn(t *testing.T) {
 }
 
 func TestRunAsWithoutASecurityContextDoesNotCallFn(t *testing.T) {
-	err := securityctx.RunAs(root(t), securityctx.User("alice"), func(context.Context) error {
+	err := securityctx.RunAs(executing(t), securityctx.User("alice"), func(context.Context) error {
 		t.Error("RunAs without a security context called fn")
 		return nil
 	})
@@ -202,7 +202,7 @@ func TestRunAsWithoutASecurityContextDoesNotCallFn(t *testing.T) {
 }
 
 func TestRunAsFromASystemPrincipal(t *testing.T) {
-	ctx := establish(t, root(t), securityctx.System("billing"))
+	ctx := establish(t, executing(t), securityctx.System("billing"))
 	prev, _ := securityctx.From(ctx)
 
 	called := false
@@ -247,9 +247,9 @@ func (c *overwriting) Value(key any) any {
 }
 
 func TestAForwardingContextCannotOverwriteTheSecurityContext(t *testing.T) {
-	ctx := establish(t, root(t), securityctx.User("alice"))
+	ctx := establish(t, executing(t), securityctx.User("alice"))
 	before, _ := securityctx.From(ctx)
-	system, _ := securityctx.From(establish(t, root(t), securityctx.System("billing")))
+	system, _ := securityctx.From(establish(t, executing(t), securityctx.System("billing")))
 
 	wrapper := &overwriting{Context: ctx, replacement: system}
 	if s, ok := securityctx.From(wrapper); !ok || s.ID() != before.ID() {
@@ -273,7 +273,7 @@ func TestAForwardingContextCannotOverwriteTheSecurityContext(t *testing.T) {
 }
 
 func TestRunAsReturnsTheErrorsOfFnAndOfEstablish(t *testing.T) {
-	ctx := establish(t, root(t), securityctx.System("billing"))
+	ctx := establish(t, executing(t), securityctx.System("billing"))
 
 	want := errors.New("boom")
 	if err := securityctx.RunAs(ctx, securityctx.User("alice"), func(context.Context) error { return want }); !errors.Is(err, want) {
@@ -289,24 +289,9 @@ func TestRunAsReturnsTheErrorsOfFnAndOfEstablish(t *testing.T) {
 	}
 }
 
-func TestSecurityContextSurvivesIsolated(t *testing.T) {
-	ctx := establish(t, root(t), securityctx.User("alice"))
-	before, _ := securityctx.From(ctx)
-
-	isolated, done := execctx.Isolated(ctx)
-	defer done()
-	after, ok := securityctx.From(isolated)
-	if !ok || after.ID() != before.ID() || after.Principal() != securityctx.User("alice") {
-		t.Errorf("From(Isolated) = %q %v, want %q", after.ID(), ok, before.ID())
-	}
-	if after.ExecutionContextID() != execctx.ID(ctx) || after.ExecutionContextID() == execctx.ID(isolated) {
-		t.Errorf("ExecutionContextID() = %q, want the establishing %q", after.ExecutionContextID(), execctx.ID(ctx))
-	}
-}
-
 func TestSecurityContextSurvivesNewUnitOfWorkAndExecuteRoot(t *testing.T) {
 	execctxtest.Start(t, nil)
-	ctx := establish(t, root(t), securityctx.User("alice"))
+	ctx := establish(t, executing(t), securityctx.User("alice"))
 	before, _ := securityctx.From(ctx)
 
 	check := func(name string, got context.Context) {
@@ -337,7 +322,7 @@ func TestAttrs(t *testing.T) {
 		"system": securityctx.System("billing"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := establish(t, root(t), p)
+			ctx := establish(t, executing(t), p)
 			s, _ := securityctx.From(ctx)
 
 			attrs := securityctx.Attrs(ctx)
@@ -365,7 +350,7 @@ func TestAttrs(t *testing.T) {
 type detachKey struct{}
 
 func TestDetach(t *testing.T) {
-	parent, cancel := context.WithCancel(context.WithValue(root(t), detachKey{}, "kept"))
+	parent, cancel := context.WithCancel(context.WithValue(executing(t), detachKey{}, "kept"))
 	defer cancel()
 	ctx := establish(t, parent, securityctx.System("billing"))
 	detached := securityctx.Detach(ctx)

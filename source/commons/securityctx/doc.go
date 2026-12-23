@@ -16,7 +16,7 @@
 // of the execution context it was established in, which must exist, the time, read from a
 // clock.Clock, the place (the function, file and line of the code that called Establish or RunAs),
 // its principal and its parent, the security context current when it was established. It travels
-// as a context value, so it survives a new execution context, execctx.Isolated included.
+// as a context value, so it survives a new execution context, execctx.ExecuteRoot's included.
 //
 //	func handle(ctx context.Context, user string) error {
 //		ctx, err := securityctx.Establish(ctx, securityctx.User(user))

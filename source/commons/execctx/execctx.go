@@ -26,13 +26,6 @@ const UpstreamIDHeader = "X-Upstream-Id"
 // it calls.
 const UpstreamServiceHeader = "X-Upstream-Service"
 
-// IDHeader is the HTTP header that carries the ID of the caller's node to the service it calls.
-const IDHeader = "X-Correlation-Id"
-
-// ServiceNameHeader is the HTTP header that carries the caller's service name to the service it
-// calls.
-const ServiceNameHeader = "X-Service-Name"
-
 // maxIDLength is the longest ID ValidID accepts.
 const maxIDLength = 128
 
@@ -126,20 +119,6 @@ func ContinueFrom(ctx context.Context, upstreamID, correlationID string, opts ..
 	}
 }
 
-// Entry is Child under another name.
-func Entry(ctx context.Context, opts ...Option) (context.Context, func()) {
-	n := start(nodeFrom(ctx), CorrelationID(ctx), resolve(ctx, opts))
-	return with(ctx, n), n.end
-}
-
-// Isolated returns a context derived from ctx holding a new root node, and a done that closes it
-// as Child's does. The returned context keeps every value, the cancellation and the deadline of
-// ctx; only the node has no parent and no Correlation ID.
-func Isolated(ctx context.Context, opts ...Option) (context.Context, func()) {
-	n := start(nil, "", resolve(ctx, opts))
-	return with(ctx, n), n.end
-}
-
 // Execute runs fn under a node Child would start and closes the node when fn returns or panics.
 // It returns what fn returns.
 func Execute(ctx context.Context, fn func(context.Context) error, opts ...Option) error {
@@ -154,38 +133,6 @@ func ExecuteUnitOfWork(ctx context.Context, fn func(context.Context) error, opts
 	n := start(nodeFrom(ctx), newID(), resolve(ctx, opts))
 	defer n.end()
 	return fn(with(ctx, n))
-}
-
-// ExecuteIsolated runs fn under a root node Isolated would start and closes the node when fn
-// returns or panics. It returns what fn returns.
-func ExecuteIsolated(ctx context.Context, fn func(context.Context) error, opts ...Option) error {
-	n := start(nil, "", resolve(ctx, opts))
-	defer n.end()
-	return fn(with(ctx, n))
-}
-
-// EntryRemote starts the node of work received from another service, which sent id as the ID of
-// its own node. It returns a context derived from ctx holding the new node and a done that closes
-// it. The new node's parent is a Remote parent whose ID is id, itself the child of the node ctx
-// holds or a root when ctx holds none, and done closes the Remote parent too. When id is not
-// ValidID it is ignored and EntryRemote behaves as Child. The new node holds the Correlation ID of
-// ctx's node, as Child's does.
-//
-// The Remote parent stands for code in the other service, so its entry point is empty and its
-// start time is the zero time, both unknown. The request node keeps the receiver's start.
-func EntryRemote(ctx context.Context, id string, opts ...Option) (context.Context, func()) {
-	o := resolve(ctx, opts)
-	if !ValidID(id) {
-		n := start(nodeFrom(ctx), CorrelationID(ctx), o)
-		return with(ctx, n), n.end
-	}
-
-	remote := newRemote(nodeFrom(ctx), id, o)
-	n := start(remote, CorrelationID(ctx), o)
-	return with(ctx, n), func() {
-		n.end()
-		remote.end()
-	}
 }
 
 // ID returns the ID of the node ctx holds, and "" when ctx holds none.

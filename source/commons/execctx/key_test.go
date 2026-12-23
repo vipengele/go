@@ -15,11 +15,11 @@ import (
 func TestGetReturnsNearestValue(t *testing.T) {
 	t.Parallel()
 	tenant := NewKey[string]("tenant")
-	root, rootDone := Entry(t.Context())
+	root, rootDone := Child(t.Context())
 	defer rootDone()
-	mid, midDone := Entry(root)
+	mid, midDone := Child(root)
 	defer midDone()
-	leaf, leafDone := Entry(mid)
+	leaf, leafDone := Child(mid)
 	defer leafDone()
 
 	tenant.Set(root, "root")
@@ -35,9 +35,9 @@ func TestGetReturnsNearestValue(t *testing.T) {
 func TestAncestorNeverSeesDescendantValue(t *testing.T) {
 	t.Parallel()
 	tenant := NewKey[string]("tenant")
-	parent, parentDone := Entry(t.Context())
+	parent, parentDone := Child(t.Context())
 	defer parentDone()
-	child, childDone := Entry(parent)
+	child, childDone := Child(parent)
 	defer childDone()
 
 	tenant.Set(child, "child")
@@ -49,9 +49,9 @@ func TestAncestorNeverSeesDescendantValue(t *testing.T) {
 func TestGetSeesLaterAncestorSet(t *testing.T) {
 	t.Parallel()
 	tenant := NewKey[string]("tenant")
-	parent, parentDone := Entry(t.Context())
+	parent, parentDone := Child(t.Context())
 	defer parentDone()
-	child, childDone := Entry(parent)
+	child, childDone := Child(parent)
 	defer childDone()
 
 	if _, ok := tenant.Get(child); ok {
@@ -66,7 +66,7 @@ func TestGetSeesLaterAncestorSet(t *testing.T) {
 func TestSetReplacesValue(t *testing.T) {
 	t.Parallel()
 	n := NewKey[int]("n")
-	ctx, done := Entry(t.Context())
+	ctx, done := Child(t.Context())
 	defer done()
 
 	n.Set(ctx, 1)
@@ -78,7 +78,7 @@ func TestSetReplacesValue(t *testing.T) {
 
 func TestKeysWithSameNameAndTypeShareValue(t *testing.T) {
 	t.Parallel()
-	ctx, done := Entry(t.Context())
+	ctx, done := Child(t.Context())
 	defer done()
 
 	NewKey[string]("k").Set(ctx, "v")
@@ -91,7 +91,7 @@ func TestKeysWithSameNameAndOtherTypeAreSeparate(t *testing.T) {
 	t.Parallel()
 	asString := NewKey[string]("k")
 	asInt := NewKey[int]("k")
-	ctx, done := Entry(t.Context())
+	ctx, done := Child(t.Context())
 	defer done()
 
 	asString.Set(ctx, "v")
@@ -120,7 +120,7 @@ func TestZeroKeyIsInert(t *testing.T) {
 	t.Parallel()
 	var zero Key[string]
 	other := NewKey[string]("other")
-	ctx, done := Entry(t.Context())
+	ctx, done := Child(t.Context())
 	defer done()
 
 	zero.Set(ctx, "v")
@@ -138,7 +138,7 @@ func TestZeroKeyIsInert(t *testing.T) {
 func TestSetAfterDoneIsDropped(t *testing.T) {
 	t.Parallel()
 	k := NewKey[string]("k")
-	ctx, done := Entry(t.Context())
+	ctx, done := Child(t.Context())
 	k.Set(ctx, "before")
 	done()
 	k.Set(ctx, "after")
@@ -150,7 +150,7 @@ func TestSetAfterDoneIsDropped(t *testing.T) {
 func TestGetOfNilInterfaceValue(t *testing.T) {
 	t.Parallel()
 	k := NewKey[error]("err")
-	ctx, done := Entry(t.Context())
+	ctx, done := Child(t.Context())
 	defer done()
 
 	k.Set(ctx, nil)
@@ -229,9 +229,9 @@ func TestConcurrentAttrsAndDoneOnSameNode(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseClock := func() { releaseOnce.Do(func() { close(c.release) }) }
 	t.Cleanup(releaseClock)
-	root, rootDone := Entry(t.Context())
+	root, rootDone := Child(t.Context())
 	defer rootDone()
-	ctx, done := Entry(root, WithClock(c))
+	ctx, done := Child(root, WithClock(c))
 	k.Set(ctx, 7)
 	c.armed.Store(true)
 
@@ -285,9 +285,9 @@ func TestConcurrentAttrsAndDoneOnSameNode(t *testing.T) {
 func TestConcurrentAttrsAndDoneRaceOnSameNode(t *testing.T) {
 	t.Parallel()
 	k := NewKey[int]("n")
-	root, rootDone := Entry(t.Context())
+	root, rootDone := Child(t.Context())
 	defer rootDone()
-	ctx, done := Entry(root)
+	ctx, done := Child(root)
 	k.Set(ctx, 7)
 
 	// Nothing gates the goroutines, so under -race Attrs reads the node while done's locked
@@ -317,7 +317,7 @@ func TestConcurrentSetGetDoneAttrs(t *testing.T) {
 	t.Parallel()
 	k := NewKey[int]("n")
 	other := NewKey[string]("s")
-	root, rootDone := Entry(t.Context())
+	root, rootDone := Child(t.Context())
 	defer rootDone()
 
 	// Each worker's node holds only its own i, and a Set after done is dropped, so the node
@@ -325,7 +325,7 @@ func TestConcurrentSetGetDoneAttrs(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 32 {
 		wg.Go(func() {
-			ctx, done := Entry(root)
+			ctx, done := Child(root)
 			for j := range 100 {
 				k.Set(root, j)
 				k.Set(ctx, i)

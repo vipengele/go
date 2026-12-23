@@ -287,7 +287,7 @@ func TestStartCarriesExecutionContext(t *testing.T) {
 	t.Parallel()
 
 	tel, rec := recording(t)
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), tel))
 	defer endNode()
 
 	propCtx, end := Start(ctx, "op")
@@ -332,7 +332,7 @@ func TestStartCarriesProperties(t *testing.T) {
 	type named string
 
 	tel, rec := recording(t)
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), tel))
 	defer endNode()
 
 	before := execctx.NewKey[string]("before")
@@ -384,7 +384,7 @@ func TestStartCallerAttributeWinsAtStart(t *testing.T) {
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(obs))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), &Telemetry{tracerProvider: tp}))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), &Telemetry{tracerProvider: tp}))
 	defer endNode()
 
 	execctx.NewKey[string]("k").Set(ctx, "property")
@@ -408,7 +408,7 @@ func TestStartCallerAttributeIsExported(t *testing.T) {
 	t.Parallel()
 
 	tel, rec := recording(t)
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), tel))
 	defer endNode()
 
 	key := execctx.NewKey[string]("k")
@@ -428,7 +428,7 @@ func TestSpanAttributeSetOnUnchangedPropertyIsExported(t *testing.T) {
 	t.Parallel()
 
 	tel, rec := recording(t)
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), tel))
 	defer endNode()
 
 	execctx.NewKey[string]("k").Set(ctx, "property")
@@ -451,7 +451,7 @@ func TestSpanAttributeSetOnUnchangedNaNPropertyIsExported(t *testing.T) {
 	t.Parallel()
 
 	tel, rec := recording(t)
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), tel))
 	defer endNode()
 
 	ratio := execctx.NewKey[float64]("ratio")
@@ -501,7 +501,7 @@ func TestStartLaterAttributeOfSharedNameWins(t *testing.T) {
 	t.Parallel()
 
 	tel, rec := recording(t)
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), tel))
 	defer endNode()
 
 	execctx.NewKey[string]("shared").Set(ctx, "s")
@@ -571,7 +571,7 @@ func TestStartMatchesSpanAttributes(t *testing.T) {
 	t.Parallel()
 
 	tel, rec := recording(t)
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), tel))
 	defer endNode()
 
 	execctx.NewKey[string]("p").Set(ctx, "v")
@@ -604,7 +604,7 @@ func TestGoSpanCarriesExecutionContext(t *testing.T) {
 	t.Parallel()
 
 	tel, rec := recording(t)
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), tel))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), tel))
 	defer endNode()
 
 	if err := <-Go(ctx, "go", func(context.Context) error { return nil }); err != nil {
@@ -619,7 +619,7 @@ func TestGoSpanCarriesExecutionContext(t *testing.T) {
 func TestStartWithDisabledTelemetryIsNoop(t *testing.T) {
 	t.Parallel()
 
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), disabled()))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), disabled()))
 	defer endNode()
 
 	got, end := Start(ctx, "op")
@@ -638,7 +638,7 @@ func TestStartUnsampledSpanIsNotRecorded(t *testing.T) {
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.NeverSample()), sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 
-	ctx, endNode := execctx.Entry(NewContext(context.Background(), &Telemetry{tracerProvider: tp}))
+	ctx, endNode := execctx.Child(NewContext(context.Background(), &Telemetry{tracerProvider: tp}))
 	defer endNode()
 
 	execctx.NewKey[string]("k").Set(ctx, slog.LevelInfo.String())

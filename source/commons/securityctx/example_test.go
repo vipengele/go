@@ -9,7 +9,7 @@ import (
 )
 
 func Example() {
-	_ = execctx.ExecuteIsolated(context.Background(), func(ctx context.Context) error {
+	_ = execctx.ExecuteUnitOfWork(context.Background(), func(ctx context.Context) error {
 		ctx, err := securityctx.Establish(ctx, securityctx.System("billing"))
 		if err != nil {
 			return err

@@ -27,9 +27,11 @@ golangci-lint run
   run context is done or a Runner exits, then calls `Stop` once on every Runner whose `Start` was
   called, in reverse start order within one grace period, and waits for its `Done`. `guard`
   recovers panics into `*PanicError`; `launched` tracks one Runner whose `Start` was called and
-  is touched only by Run's goroutine. `Run` executes under `execctx.ExecuteIsolated`
-  (`go.vipengele.org/commons/execctx`), so every Runner's `Start` context holds one Root
-  execution context, named by `WithServiceName` or else by the context `Run` is given. The health feed is separate, mutex-guarded state Run
+  is touched only by Run's goroutine. `Run` executes under `execctx.ExecuteRoot`
+  (`go.vipengele.org/commons/execctx`), so every Runner's `Start` context holds one execution
+  context, a child of the static root with no Correlation ID, named by `WithServiceName` or else by
+  the root; with no root started it is a child of the node the context `Run` is given holds
+  (ADR-0064). The health feed is separate, mutex-guarded state Run
   publishes at each transition (`feed`, `runPhase`, `runnerPhase`); `New` registers
   `supervisor.live`, `supervisor.ready` and each `HealthChecker` in the `WithHealth` registry, a
   `*health.Health` of `go.vipengele.org/httpserver/health`, as `health.NamedCheck`s through one

@@ -40,11 +40,11 @@ func TestAttrsWithoutNodeIsEmpty(t *testing.T) {
 
 func TestAttrsGroupHoldsIDChainAndEntryPoint(t *testing.T) {
 	t.Parallel()
-	root, rootDone := Isolated(t.Context())
+	root, rootDone := Child(t.Context())
 	defer rootDone()
-	req, reqDone := EntryRemote(root, "caller-1")
+	req, reqDone := ContinueFrom(root, "caller-1", "")
 	defer reqDone()
-	leaf, leafDone := Entry(req)
+	leaf, leafDone := Child(req)
 	defer leafDone()
 
 	g := groupOf(t, Attrs(leaf))
@@ -65,7 +65,7 @@ func TestAttrsGroupHoldsIDChainAndEntryPoint(t *testing.T) {
 
 func TestAttrsOmitsEmptyEntryPoint(t *testing.T) {
 	t.Parallel()
-	ctx, done := EntryRemote(t.Context(), "caller-1")
+	ctx, done := ContinueFrom(t.Context(), "caller-1", "")
 	defer done()
 	remote := with(t.Context(), nodeFrom(ctx).parent)
 
@@ -80,9 +80,9 @@ func TestAttrsOmitsEmptyEntryPoint(t *testing.T) {
 
 func TestAttrsFlattensPropertiesNearestWinsInStableOrder(t *testing.T) {
 	t.Parallel()
-	root, rootDone := Entry(t.Context())
+	root, rootDone := Child(t.Context())
 	defer rootDone()
-	child, childDone := Entry(root)
+	child, childDone := Child(root)
 	defer childDone()
 
 	NewKey[string]("zeta").Set(root, "root")
@@ -125,7 +125,7 @@ func TestAttrsWritesCorrelationIDOutsideTheGroup(t *testing.T) {
 
 func TestAttrsThroughJSONHandler(t *testing.T) {
 	t.Parallel()
-	ctx, done := Entry(t.Context())
+	ctx, done := Child(t.Context())
 	defer done()
 	NewKey[string]("tenant").Set(ctx, "acme")
 	NewKey[int]("attempt").Set(ctx, 3)
@@ -156,9 +156,9 @@ func TestAttrsThroughJSONHandler(t *testing.T) {
 
 func TestAttrsThroughTextHandler(t *testing.T) {
 	t.Parallel()
-	root, rootDone := Entry(t.Context())
+	root, rootDone := Child(t.Context())
 	defer rootDone()
-	ctx, done := Entry(root)
+	ctx, done := Child(root)
 	defer done()
 
 	var buf bytes.Buffer

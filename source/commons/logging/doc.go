@@ -22,7 +22,8 @@
 // [Logger.ErrorContext], and no method that writes without one. A record written under a context
 // that holds an execution context node of go.vipengele.org/commons/execctx carries the attributes
 // execctx.Attrs returns for it: the group "execution_context" with the node's "id", "chain" and
-// "entry_point", and each property set on the node or an ancestor. They are added before redaction,
+// "entry_point", the attribute "correlation_id" when the node has a Correlation ID, and each
+// property set on the node or an ancestor. They are added before redaction,
 // so a property whose name is a key of the [redaction.Redaction] is redacted as any attribute is,
 // and they reach the Logger's handler and every downstream handler. A record written under a group
 // carries them inside that group, and a record written under a context with no node carries none. A
