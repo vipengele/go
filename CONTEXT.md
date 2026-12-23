@@ -672,23 +672,40 @@ neither), request context (the `context.Context` of one HTTP request), context a
 (`context.Context`)
 
 **Root context**:
-An **Execution context** with no parent: the one a tool's or a daemon's entry point starts, or one
-started isolated from the work that is running.
+The one **Execution context** of a process with no parent, started once by the process's entry point
+and frozen from then on. It has no **Correlation ID**.
 _Avoid_: global context, background context (`context.Background()`)
 
 **Remote parent**:
 The parent of the **Execution context** a service starts for a request another service sent: it holds
-only the ID of the sender's Execution context (`X-Correlation-Id`), which joins the two services' log records. No
-**Context property** crosses with it, and its start and **Entry point** are unknown. It sits
+only the ID of the **Upstream service**'s Execution context (`X-Upstream-Id`, logged as `upstream_id`).
+No **Context property** crosses with it, and its start and **Entry point** are unknown. It sits
 between the Execution context of the server's base context and the one started for the request.
 _Avoid_: upstream context, caller context
 
+**Correlation ID**:
+The one identifier of an operation across every service that takes part in it. The first participant
+creates it and every service forwards it unchanged (`X-Correlation-Id`, logged as `correlation_id`),
+so one search returns the records of the whole operation. It is a label and carries no authority.
+_Avoid_: trace id (a trace belongs to telemetry), request id, the ID of an **Execution context**
+
+**Upstream service**:
+The service that sent the request being handled: the caller. A **Downstream service** is one this
+service calls: the callee. This is the direction of the call, not the reverse sense a proxy gives
+"upstream".
+_Avoid_: caller service, parent service, source service
+
 **Service name**:
-The name of the service a process runs as, fixed on the **Root context** when the process starts and
-read from any node below it. `httpclient` sends it, with the ID of the node, in `X-Service-Name` to
-every service it calls, and `httpserver` keeps the name it receives as the **Context property**
-`upstream_service`. It is a label for finding records and carries no authority (ADR-0056).
+The name of the service a process runs as, set on the **Root context** when the process starts and
+read from any node below it; a node below may name its own, which its descendants read. `httpclient` sends it in `X-Upstream-Service` to every service it
+calls, and `httpserver` keeps the name it receives as the **Context property** `upstream_service`.
+It is a label for finding records and carries no authority.
 _Avoid_: service id, application name
+
+**Unit of work**:
+The **Execution context** that starts an operation, with a **Correlation ID** of its own unless it
+continues one received. Its children inherit the ID.
+_Avoid_: isolated context, transaction
 
 **Entry point**:
 Where an **Execution context** was started: the function, file and line of the code that started it.
