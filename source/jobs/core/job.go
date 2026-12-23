@@ -23,9 +23,11 @@ type Job struct {
 	// ScheduleID is the Schedule that created the Job; empty for a one-off Job.
 	ScheduleID string
 	// Number is the occurrence ordinal within the Schedule; 0 for a one-off Job.
-	Number  int
-	Created time.Time
-	State   JobState
+	Number int
+	// CorrelationID is the Correlation ID of whatever queued the Job; empty when it had none.
+	CorrelationID string
+	Created       time.Time
+	State         JobState
 	// StartedAt is the first claim of any Task; zero before it.
 	StartedAt time.Time
 	// CompletedAt is when the Job succeeded or failed; zero before it.

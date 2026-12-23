@@ -18,6 +18,11 @@ go mod tidy
 
 ## Gotchas
 
+- A Job carries the Correlation ID of whatever queued it: the caller passes it in
+  `CreateJobRequest.correlationId`, a `Store` refuses one `execctx.ValidID` refuses
+  (`CreateJobInput.Validate`), and none stays none. A Job worker runs each claimed Task under
+  `execctx.ContinueFrom(ctx, "", job.CorrelationID)` (`Granted.CorrelationID`) and calls the
+  returned `done`; an empty ID starts a new one for that run.
 - `depguard` in `.golangci.yml` allows the standard library, this module and `go.vipengele.org/commons` (the
   `securityctx.Principal` every `Authenticator` returns), nothing else, and
   `gochecknoglobals` is on: defaults are built by functions, never package variables.

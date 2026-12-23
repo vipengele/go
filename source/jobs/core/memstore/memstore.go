@@ -225,7 +225,7 @@ func (s *Store) SaveNamespace(_ context.Context, ns core.Namespace) error {
 // CreateJob implements core.Store. A Spec without a Key is given a key no other Job holds, and one
 // without an ID is given one derived from JobID.
 func (s *Store) CreateJob(_ context.Context, in core.CreateJobInput) (core.Job, error) {
-	if err := in.Spec.Validate(); err != nil {
+	if err := in.Validate(); err != nil {
 		return core.Job{}, err
 	}
 	s.mu.Lock()
@@ -249,11 +249,12 @@ func (s *Store) CreateJob(_ context.Context, in core.CreateJobInput) (core.Job, 
 	}
 
 	j := core.Job{
-		ID:      in.JobID,
-		SpecID:  spec.ID,
-		Created: in.Now,
-		State:   core.JobPending,
-		Tasks:   core.NewTasks(spec, in.Due),
+		ID:            in.JobID,
+		SpecID:        spec.ID,
+		CorrelationID: in.CorrelationID,
+		Created:       in.Now,
+		State:         core.JobPending,
+		Tasks:         core.NewTasks(spec, in.Due),
 	}
 	setWakeup(&j.Tasks[0], in.WakeSeq, in.WakeHandle, in.WakeAt)
 	s.specs[spec.ID] = spec

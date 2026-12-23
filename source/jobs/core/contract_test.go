@@ -31,7 +31,7 @@ func TestContractRoundTrips(t *testing.T) {
 	hb := &HeartbeatView{At: at, Payload: json.RawMessage(`{"step":2}`)}
 
 	roundTrip(t, CreateJobRequest{
-		Name: "nightly", Key: "k1", Tags: []string{"env:prod"}, Due: at,
+		Name: "nightly", Key: "k1", Tags: []string{"env:prod"}, CorrelationID: "c1", Due: at,
 		Tasks: []TaskRequest{{
 			Name: "send", Namespace: "billing", Kind: "invoice.send", Payload: json.RawMessage(`{"id":1}`),
 			Timeout: Duration(90 * time.Second), MaxAttempts: 4,
@@ -40,7 +40,7 @@ func TestContractRoundTrips(t *testing.T) {
 	})
 	roundTrip(t, JobListResponse{NextCursor: "c2", Jobs: []JobView{{
 		ID: "j1", Name: "nightly #3", Key: "k1", Tags: []string{"env:prod"}, ScheduleID: "s1", Number: 3,
-		State: JobRunning, Created: at, StartedAt: at,
+		CorrelationID: "c1", State: JobRunning, Created: at, StartedAt: at,
 		Tasks: []TaskView{{
 			Index: 0, Name: "send", Namespace: "billing", Kind: "invoice.send", State: TaskTimedOut,
 			Due: at, StartedAt: at, Attempts: 2, LastError: "boom", LastHeartbeat: &HeartbeatTime{At: at},
@@ -51,7 +51,7 @@ func TestContractRoundTrips(t *testing.T) {
 	roundTrip(t, ClaimResponse{Outcome: ClaimLeased, NextWakeupRegistered: true})
 	roundTrip(t, ClaimResponse{Outcome: ClaimGranted, Granted: &Granted{
 		JobID: "j1", JobName: "nightly", Task: 1, Namespace: "billing", Kind: "invoice.send",
-		Payload: json.RawMessage(`{"id":1}`), Attempt: 2, LeaseUntil: at,
+		Payload: json.RawMessage(`{"id":1}`), Attempt: 2, CorrelationID: "c1", LeaseUntil: at,
 		ResultLimit: DefaultMaxResultBytes, HeartbeatLimit: DefaultMaxHeartbeatBytes,
 		Tasks:             []TaskSummary{{Index: 0, Namespace: "billing", Kind: "a", State: TaskSucceeded}},
 		PreviousHeartbeat: hb,

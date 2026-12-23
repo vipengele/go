@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/jobs/core"
 	"go.vipengele.org/jobs/core/memstore"
 	"go.vipengele.org/jobs/core/storetest"
@@ -199,6 +200,22 @@ func faults() []fault {
 				return j, hide(err, core.ErrConflict)
 			}}
 		}},
+		{"a job loses its correlation id", "CorrelationID", "read: correlation id", func(s core.Store) core.Store {
+			return &faulty{Store: s, getJob: func(id string) (core.Job, error) {
+				j, err := s.GetJob(ctx, id)
+				j.CorrelationID = ""
+				return j, err
+			}}
+		}},
+		{"an invalid correlation id is dropped", "CorrelationID", "CreateJob with an invalid correlation id: error", func(s core.Store) core.Store {
+			return &faulty{Store: s, createJob: func(in core.CreateJobInput) (core.Job, error) {
+				if !execctx.ValidID(in.CorrelationID) {
+					in.CorrelationID = ""
+				}
+				return s.CreateJob(ctx, in)
+			}}
+		}},
+		{"GetJob of a job refused for its correlation id hides ErrNotFound", "CorrelationID", "GetJob of the refused job: error", getJobHidesNotFound},
 		{"a repeated claim extends the lease", "ClaimRepeated", "repeated claim: job changed", func(s core.Store) core.Store {
 			return &faulty{Store: s, claimTask: func(in core.ClaimTaskInput) (core.ClaimResult, error) {
 				res, err := s.ClaimTask(ctx, in)
