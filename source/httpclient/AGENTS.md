@@ -45,7 +45,9 @@ go mod tidy
   are copied as they are read (`logbody.go`), never read ahead, so with `ResponseBody` the record
   waits for `Close` and a body never closed gets none. Redaction is the logger's alone: headers and
   bodies go through `logging.Headers` and `logging.Content`, and a logger with no rules writes them
-  as given. `loggedError` cuts the URL of a `*url.Error` before it is written. `send` refuses a bad
+  as given. Every record also holds the escaped path in `http.path`, and `err` can quote the URL
+  with it, so a credential in a path is logged by default; a path rule on `$.http.path` does not
+  cover the text of `err`. `loggedError` cuts the URL of a `*url.Error` before it is written. `send` refuses a bad
   URL, a `Host` header or a request that fails to build before the chain, with no record. The
   `ClientCredentials` token request goes through its own `Transport`, logged only when that is a
   `Client` (`WithClientCredentialsTransport`).

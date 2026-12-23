@@ -71,7 +71,8 @@ func (b *LogBuilder) MaxBodyBytes(n int64) *LogBuilder {
 }
 
 // WithLogger sets the Redacting logger a Client logs through, logging.Default() without it or for
-// a nil l.
+// a nil l. Each record holds the request's path, and its error can quote it, so a credential in a
+// path is logged unless l's rules find it in text; logging.Discard() writes no records.
 func WithLogger(l *logging.Logger) Option {
 	return func(c *config) {
 		c.logger = l

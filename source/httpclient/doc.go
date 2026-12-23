@@ -61,6 +61,15 @@
 // terminal refuses before the chain, for a bad URL, a Host header or a method or body that fails to
 // build a request, writes no record.
 //
+// Every record of a request holds its escaped path in http.path, and the err attribute of a failed
+// call can quote the URL with that path. Userinfo, query and fragment are left out; the path is not,
+// and a logger with no rules writes it as given, so a credential in a path, such as a bot token or
+// a webhook secret, is logged by default. To keep it out, give WithLogger a logger whose Redaction
+// has a rule that finds the credential in text, such as Redaction.Pattern, or Redaction.Prefixes
+// for a token after a fixed prefix, which ends at the first character other than a letter, a digit
+// or one of _+/=.~- and so leaves the rest of a token holding a ':'. A path rule on $.http.path
+// covers that attribute and not the text of err. WithLogger(logging.Discard()) writes no records.
+//
 // WithLogConfig, or WithLogging, adds the headers and bodies of the request and the response (see
 // LogConfig). The logger's rules alone decide what is redacted: a logger with no rules, as
 // logging.Default() is unless the slog default redacts, writes them as given, credentials and

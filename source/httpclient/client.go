@@ -29,6 +29,10 @@ const (
 // the wire. The record is written once the response headers arrive or the call fails, with the
 // request's context, and counts in http.sends every request the Filters handed to the Engine.
 //
+// The record holds the request's path, and its error can quote it, so a credential in a path is
+// logged unless the logger's rules find it in text, or WithLogger(logging.Discard()) turns the
+// records off.
+//
 // A Client that logs response bodies (LogConfig.ResponseBody) writes the record when the response
 // body is closed instead, with http.elapsed still ending at the response headers. A response whose
 // body is never closed then gets no record.
