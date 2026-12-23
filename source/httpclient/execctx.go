@@ -13,23 +13,23 @@ const executionContextFilterName = "execution-context"
 
 // executionContextHeaders returns the headers the execution-context Filter owns on every request.
 func executionContextHeaders() []string {
-	return []string{execctx.IDHeader, execctx.ServiceNameHeader}
+	return []string{execctx.CorrelationIDHeader, execctx.UpstreamIDHeader, execctx.UpstreamServiceHeader}
 }
 
-// executionContextFilter returns the Filter that sends the ID of the request context's execution
-// context node in the X-Correlation-Id header and its service name in X-Service-Name, each
-// replacing what the caller set under any key that canonicalises to it. A request whose context
-// holds no node, or a node with no service name, carries no header for what is missing, whatever
-// the caller set, an empty value included. The Filter sits outside the retry Filter, so every
-// attempt carries the same ID, and sends the request on as a clone unless it has nothing to set
-// and nothing to remove.
+// executionContextFilter returns the Filter that sends the request context's Correlation ID in the
+// X-Correlation-Id header, the ID of its execution context node in X-Upstream-Id and the node's
+// service name in X-Upstream-Service, each replacing what the caller set under any key that
+// canonicalises to it. A header the context has no value for is not sent, whatever the caller set,
+// an empty value included: a node with no Correlation ID or no service name still sends the other
+// headers. The Filter sits outside the retry Filter, so every attempt carries the same values, and
+// sends the request on as a clone unless it has nothing to set and nothing to remove.
 func executionContextFilter() Filter {
 	return NewFilter(executionContextFilterName, OrderExecutionContext, func(next Transport) Transport {
 		return TransportFunc(func(req *http.Request) (*http.Response, error) {
 			ctx := req.Context()
-			id, name := execctx.ID(ctx), execctx.ServiceName(ctx)
+			correlationID, id, name := execctx.CorrelationID(ctx), execctx.ID(ctx), execctx.ServiceName(ctx)
 
-			if id == "" && name == "" && !hasHeader(req.Header, executionContextHeaders()) {
+			if correlationID == "" && id == "" && name == "" && !hasHeader(req.Header, executionContextHeaders()) {
 				return next.RoundTrip(req)
 			}
 
@@ -44,12 +44,16 @@ func executionContextFilter() Filter {
 
 			deleteHeaders(out.Header, executionContextHeaders())
 
+			if correlationID != "" {
+				out.Header.Set(execctx.CorrelationIDHeader, correlationID)
+			}
+
 			if id != "" {
-				out.Header.Set(execctx.IDHeader, id)
+				out.Header.Set(execctx.UpstreamIDHeader, id)
 			}
 
 			if name != "" {
-				out.Header.Set(execctx.ServiceNameHeader, name)
+				out.Header.Set(execctx.UpstreamServiceHeader, name)
 			}
 
 			return next.RoundTrip(out)
