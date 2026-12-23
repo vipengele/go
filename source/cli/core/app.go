@@ -129,8 +129,9 @@ func WithBuildInfo(info buildinfo.Info) Option {
 // root, so a property it sets with [go.vipengele.org/commons/execctx.Key.Set] is read by every command and by every runner
 // of a daemon a command runs; the root's properties are frozen once the last initialiser returns.
 //
-// The initialisers run before the command line is parsed, so --help and a completion request run
-// them too, and SIGINT and SIGTERM end the process while they run. The first error stops them:
+// The initialisers run before the command line is parsed and before the App's configuration is
+// checked, so --help, a completion request and an App with an invalid command tree run them too,
+// and SIGINT and SIGTERM end the process while they run. The first error stops them:
 // App.Execute writes it with no [WithErrorRenderer] renderer, runs no command and returns
 // [ExitError], whatever code the error carries. [App.ExecuteArgs] starts no root and runs no
 // initialiser. A nil fn is ignored.
