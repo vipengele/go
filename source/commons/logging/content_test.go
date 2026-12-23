@@ -155,3 +155,74 @@ func TestContentThroughARedactingDefault(t *testing.T) {
 		}
 	}
 }
+
+// groupValuer is a slog.LogValuer that resolves to a group of its attributes.
+type groupValuer []slog.Attr
+
+func (g groupValuer) LogValue() slog.Value { return slog.GroupValue(g...) }
+
+// A Logger with no rules writes a body and headers as given at any group depth, and a redacting slog
+// default beneath one still applies its own rules to them.
+func TestContentInAGroupWithoutRules(t *testing.T) {
+	old := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(old) })
+	attrs := []slog.Attr{logging.Content("body", "application/json", []byte(`{"password":"hunter2"}`)),
+		logging.Headers("h", http.Header{"Cookie": {"hunter2"}})}
+	group := slog.GroupAttrs("g", attrs...)
+	forms := map[string]func(*logging.Logger){
+		"group": func(l *logging.Logger) { l.LogAttrs(t.Context(), slog.LevelInfo, "logged", slog.Group("o", group)) },
+		"With":  func(l *logging.Logger) { l.With(slog.Group("o", group)).InfoContext(t.Context(), "logged") },
+		"WithGroup": func(l *logging.Logger) {
+			l.WithGroup("o").With(group).InfoContext(t.Context(), "logged")
+		},
+		"LogValuer": func(l *logging.Logger) {
+			l.InfoContext(t.Context(), "logged", "o", groupValuer{slog.Any("g", groupValuer(attrs))})
+		},
+	}
+	for _, tc := range []struct {
+		format          logging.Format
+		given, redacted string
+	}{
+		{logging.FormatText, `o.g.body="{\"password\":\"hunter2\"}" o.g.h.Cookie=hunter2`,
+			`o.g.body="{\"password\":\"[REDACTED:password]\"}" o.g.h.Cookie=[REDACTED:credential]`},
+		{logging.FormatJSON, `o":{"g":{"body":{"password":"hunter2"},"h":{"Cookie":"hunter2"}}}}`,
+			`o":{"g":{"body":{"password":"[REDACTED:password]"},"h":{"Cookie":"[REDACTED:credential]"}}}}`},
+	} {
+		for name, write := range forms {
+			t.Run(tc.format.String()+"/"+name, func(t *testing.T) {
+				var out bytes.Buffer
+				l, err := logging.New(logging.Options{Writer: &out, Format: tc.format})
+				if err != nil {
+					t.Fatal(err)
+				}
+				write(l)
+				if got := afterMessage(out.String()); got != tc.given {
+					t.Errorf("no rules:\ngot  %s\nwant %s", got, tc.given)
+				}
+
+				out.Reset()
+				slog.SetDefault(slog.New(l.Handler()))
+				write(logging.Default())
+				if got := afterMessage(out.String()); got != tc.given {
+					t.Errorf("Default:\ngot  %s\nwant %s", got, tc.given)
+				}
+
+				out.Reset()
+				app := logging.Wrap(newHandler(&out, tc.format), logging.HandlerOptions{Format: tc.format, Redaction: exchangeRules()})
+				slog.SetDefault(slog.New(app.Handler()))
+				write(logging.Default())
+				if got := afterMessage(out.String()); got != tc.redacted {
+					t.Errorf("redacting default:\ngot  %s\nwant %s", got, tc.redacted)
+				}
+			})
+		}
+	}
+}
+
+// newHandler returns the slog handler of format over out.
+func newHandler(out *bytes.Buffer, format logging.Format) slog.Handler {
+	if format == logging.FormatJSON {
+		return slog.NewJSONHandler(out, nil)
+	}
+	return slog.NewTextHandler(out, nil)
+}

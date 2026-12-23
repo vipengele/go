@@ -8,12 +8,13 @@ const defaultMaxLogBodyBytes int64 = 64 << 10
 // carries no header and no body. What is redacted in either is decided by the rules of the
 // Client's logger; a logger with no rules writes them as given.
 //
-// The headers are http.request.headers, those of the last request handed to the Engine, and
-// http.response.headers. The bodies are http.request.body, as the last request sent it, and
-// http.response.body, as the caller read it. http.request.body_size or http.response.body_size, the
-// number of bytes read, takes the place of a body over MaxBodyBytes, one not read to its end when
-// the record is written, and one the logger's rules cannot redact. An empty body has neither, and
-// nor has the connection of a 101 Switching Protocols response, which is never read.
+// Each is an attribute of the record's http group. The headers are request.headers, those of the last
+// request handed to the Engine, and response.headers. The bodies are request.body, as the last
+// request sent it, and response.body, as the caller read it. request.body_size or
+// response.body_size, the number of bytes read, takes the place of a body over MaxBodyBytes, one not
+// read to its end when the record is written, and one the logger's rules cannot redact. An empty
+// body has neither, and nor has the connection of a 101 Switching Protocols response, which is never
+// read.
 //
 // With ResponseBody the record is written when the response body is closed, and a response whose
 // body is never closed gets no record. Request.JSON stops at the end of the value it decodes, which

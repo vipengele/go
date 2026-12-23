@@ -171,7 +171,8 @@ func TestLoggedContentIsRedacted(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		`"http.request.body":{"password":"[REDACTED]","user":"ann"}`, `"http.response.body_size":16`,
+		`"http":{"method":"POST",`, `"request.headers":{"Authorization":"[REDACTED:credential]"`,
+		`"request.body":{"password":"[REDACTED]","user":"ann"}`, `"response.body_size":16`,
 	} {
 		if !strings.Contains(line, want) {
 			t.Errorf("record = %s, want %s", line, want)

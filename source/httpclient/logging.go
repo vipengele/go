@@ -60,7 +60,7 @@ type loggedResponse struct {
 func (cfg LogConfig) loggedResponse(resp *http.Response) loggedResponse {
 	r := loggedResponse{status: resp.StatusCode, requestID: resp.Header.Get(requestIDHeader)}
 	if cfg.ResponseHeaders {
-		r.headers = []slog.Attr{logging.Headers("http.response.headers", resp.Header)}
+		r.headers = []slog.Attr{logging.Headers("response.headers", resp.Header)}
 	}
 
 	return r
@@ -120,7 +120,7 @@ func probeSends(engine Transport) Transport {
 		send := &loggedSend{}
 
 		if call.cfg.RequestHeaders {
-			send.headers = []slog.Attr{logging.Headers("http.request.headers", req.Header)}
+			send.headers = []slog.Attr{logging.Headers("request.headers", req.Header)}
 		}
 
 		if call.cfg.RequestBody && hasBody(req.Body) {
@@ -208,17 +208,15 @@ func (c *loggedCall) write(logger *logging.Logger, req *http.Request, outcome lo
 
 	fields = append(fields, slog.Duration("elapsed", elapsed), slog.Int("sends", c.sends))
 
-	attrs := []slog.Attr{slog.GroupAttrs("http", fields...)}
-
-	// The headers and bodies stand beside the group, under their whole names: a Logger with no rules
-	// renders logging.Headers and logging.Content only outside a group.
 	if c.last != nil {
-		attrs = append(attrs, c.last.headers...)
-		attrs = append(attrs, c.last.body.attrs("http.request.body")...)
+		fields = append(fields, c.last.headers...)
+		fields = append(fields, c.last.body.attrs("request.body")...)
 	}
 
-	attrs = append(attrs, outcome.headers...)
-	attrs = append(attrs, body.attrs("http.response.body")...)
+	fields = append(fields, outcome.headers...)
+	fields = append(fields, body.attrs("response.body")...)
+
+	attrs := []slog.Attr{slog.GroupAttrs("http", fields...)}
 
 	if outcome.requestID != "" {
 		attrs = append(attrs, slog.String("downstream_request_id", outcome.requestID))
