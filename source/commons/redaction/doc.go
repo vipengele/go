@@ -24,7 +24,7 @@
 // is.
 //
 // Captured content of a known media type, such as a request body, goes to [Redactor.Content], which
-// reads JSON as a document and text/* as text and refuses every other type. A decoded value, such as
+// reads JSON as a document and text/plain as text and refuses every other type. A decoded value, such as
 // an [net/http.Header], goes to [Redactor.Value], and a string or a list of strings to
 // [Redactor.String] or [Redactor.Strings].
 //

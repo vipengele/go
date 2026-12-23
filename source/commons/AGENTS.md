@@ -68,7 +68,8 @@ their decoded text), `Redactor.Value` (walker over a decoded value, returning `R
 `Redactor.Content` for JSON apply it; all three refuse input they cannot judge with an error wrapping
 `ErrCannotRedact`. `Value` bounds nesting at 10000 levels too, so a map or slice that holds itself is
 refused. `Content(mediaType, b)` is the entry point for captured content: `application/json` and
-`+json` go to `JSONBytes`, `text/*` is redacted as text, and any other type, a charset other than
+`+json` go to `JSONBytes`, `text/plain` is redacted as text, and any other type (`text/xml`,
+`text/html` and `text/csv` included, whose key syntax the Finders do not read), a charset other than
 UTF-8 and invalid UTF-8 are refused. `Redactor.String` and `Strings` redact a string, or each element
 of a list on its own, as text. `Writer` applies path Rules to
 each complete line that is a JSON object or array, but not to other lines or to a line it writes in

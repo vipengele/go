@@ -15,13 +15,15 @@ import (
 //
 //   - application/json and every type with the suffix +json are one JSON document, redacted by
 //     [Redactor.JSONBytes], under every Rule.
-//   - text/* is text, redacted by [Redactor.Text], under the name, prefix and pattern Rules. A
+//   - text/plain is text, redacted by [Redactor.Text], under the name, prefix and pattern Rules. A
 //     [Path] Rule finds nothing in it, even where the text is JSON.
 //
 // Any other type, a mediaType that does not parse, a charset other than UTF-8 and b that is not valid
 // UTF-8 return a nil output and an error that wraps [ErrCannotRedact], as JSON that JSONBytes refuses
 // does. A type without a charset is read as UTF-8. The list is short on purpose: content of a type
-// wrongly read as supported passes with its secrets in it.
+// wrongly read as supported passes with its secrets in it. Every other text type, such as text/xml,
+// text/html and text/csv, is refused for that reason: a [Name] Rule finds a value in text only as
+// "Name: value", so it misses the password in "<password>hunter2</password>".
 //
 // b is a buffer the caller captured and capped, never a live stream. A cap that cuts a JSON
 // document, or a rune of a text, leaves content that is refused.
@@ -33,7 +35,7 @@ func (r *Redactor) Content(mediaType string, b []byte) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("%w: invalid media type", ErrCannotRedact)
 	}
 	isJSON := mt == "application/json" || strings.HasSuffix(mt, "+json")
-	if !isJSON && !strings.HasPrefix(mt, "text/") {
+	if !isJSON && mt != "text/plain" {
 		return nil, false, fmt.Errorf("%w: unsupported media type %q", ErrCannotRedact, mt)
 	}
 	if charset, ok := params["charset"]; ok && !strings.EqualFold(charset, "utf-8") {

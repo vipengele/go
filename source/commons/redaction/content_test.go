@@ -35,8 +35,6 @@ func TestContentRedactsSupportedTypes(t *testing.T) {
 		{"text/plain", textIn, textOut},
 		{"text/plain; charset=utf-8", textIn, textOut},
 		{"TEXT/Plain; format=flowed; charset=UTF-8", textIn, textOut},
-		{"text/html", "<p>bob@example.org</p>", "<p>[REDACTED:email]</p>"},
-		{"text/csv", "id,ssn\n1,123-45-6789\n", "id,ssn\n1,[REDACTED:ssn]\n"},
 		// A path Rule reads structure, which text has none of.
 		{"text/plain", `{"patient":{"name":"Ada"},"password":"p"}`, `{"patient":{"name":"Ada"},"password":"[REDACTED]"}`},
 	}
@@ -87,6 +85,9 @@ func TestContentRefusesWhatItCannotJudge(t *testing.T) {
 		{"multipart", "multipart/form-data; boundary=x", secret},
 		{"xml", "application/xml", "<password>hunter2</password>"},
 		{"xml suffix", "application/soap+xml", "<password>hunter2</password>"},
+		{"xml text", "text/xml", "<password>hunter2</password>"},
+		{"html", "text/html; charset=utf-8", "<dt>password</dt><dd>hunter2</dd>"},
+		{"csv", "text/csv", "user,password\nbob,hunter2\n"},
 		{"binary", "application/octet-stream", secret},
 		{"JSON lines", "application/x-ndjson", secret},
 		{"JSON sequence", "application/json-seq", secret},
