@@ -538,6 +538,38 @@ The method a named string type implements to return its allowed values, which ev
 inherits into its **Contract schema**. It is the only place the values are declared (ADR-0044).
 _Avoid_: enum tag, value list
 
+## Host vocabulary
+
+These name what the `host` project builds: the one object of a process that sets up what its work
+shares and runs that work.
+
+**Host**:
+What sets up a process's configuration, logging and **Root context** and runs its **Hosted
+service**s and **Hosted task**s until the last one stops, stopping the others when one fails. It is
+passed to what needs it and never looked up.
+_Avoid_: application, container, server (an HTTP server is one **Hosted service**), manager
+
+**Hosted service**:
+Something a **Host** starts that runs until it is told to stop, such as an HTTP server. Stopping by
+itself is a failure.
+_Avoid_: service alone (a **Service** is a daemon's registration with the operating system), runner,
+component
+
+**Hosted task**:
+Something a **Host** starts that runs until its work is done, such as a command. Finishing is
+expected.
+_Avoid_: task alone (a **Task** is a step of a **Job**), one-shot, job
+
+**Companion**:
+A **Hosted service** that supports the others, such as signal handling or the registration with the
+operating system's service manager, and never keeps the **Host** running.
+_Avoid_: sidecar (a container), helper, plugin
+
+**Group**:
+Hosted services and tasks started in order, stopped in reverse and treated as one, itself a Hosted
+service or task. A daemon is a Group.
+_Avoid_: supervisor, module
+
 ## HTTP server vocabulary
 
 These name what the `httpserver` project builds: a hardened `*http.Server` that a service serves until
