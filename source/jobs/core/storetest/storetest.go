@@ -34,6 +34,7 @@ func Run(t *testing.T, newStore func(t *testing.T) core.Store) {
 		{"CreateJobDuplicateKeyAndSpecID", testCreateJobDuplicateKeyAndSpecID},
 		{"CreateJobDuplicateSpecID", testCreateJobDuplicateSpecID},
 		{"CreateJobGeneratedKey", testCreateJobGeneratedKey},
+		{"CorrelationID", testCorrelationID},
 		{"ListJobs", testListJobs},
 		{"ClaimExclusive", testClaimExclusive},
 		{"ClaimRepeated", testClaimRepeated},
@@ -326,6 +327,43 @@ func testCreateJobGeneratedKey(e *env) {
 		}
 		keys[got.Key] = true
 	}
+}
+
+func testCorrelationID(e *env) {
+	const id = "req-1.a_B"
+	for _, want := range []string{id, ""} {
+		spec := e.spec(1)
+		spec.Tags = []string{"run:" + e.newID("tag")}
+		j, err := e.s.CreateJob(e.ctx, core.CreateJobInput{
+			JobID: e.newID("job"), Spec: spec, CorrelationID: want, Due: e.now(),
+			WakeSeq: e.next(), WakeHandle: "h", WakeAt: e.now(), Now: e.now(),
+		})
+		if err != nil {
+			e.t.Fatalf("CreateJob with correlation id %q: %v", want, err)
+		}
+		check := func(step string, got core.Job) {
+			e.t.Helper() // [lydite:exclude_from_mutation][t.Helper only moves the line a failure is reported at]
+			if got.CorrelationID != want {
+				e.t.Errorf("%s: correlation id = %q, want %q", step, got.CorrelationID, want)
+			}
+		}
+		check("create", j)
+		check("read", e.get(j.ID))
+		page, err := e.s.ListJobs(e.ctx, core.JobFilter{Tags: spec.Tags})
+		if err != nil || len(page.Jobs) != 1 {
+			e.t.Fatalf("ListJobs = %+v, %v; want the job", page, err)
+		}
+		check("list", page.Jobs[0])
+		check("claim", e.claim(j.ID, 0).Transition.Job)
+		check("retry", e.retry(j.ID, 0, 1, 0).Job)
+		check("read after retry", e.get(j.ID))
+	}
+
+	refused := e.newID("job")
+	_, err := e.s.CreateJob(e.ctx, core.CreateJobInput{JobID: refused, Spec: e.spec(1), CorrelationID: "a b", Due: e.now(), WakeSeq: e.next(), Now: e.now()})
+	e.wantErr("CreateJob with an invalid correlation id", err, core.ErrInvalid)
+	_, err = e.s.GetJob(e.ctx, refused)
+	e.wantErr("GetJob of the refused job", err, core.ErrNotFound)
 }
 
 func testListJobs(e *env) {

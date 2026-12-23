@@ -27,9 +27,11 @@ golangci-lint run
   run context is done or a Runner exits, then calls `Stop` once on every Runner whose `Start` was
   called, in reverse start order within one grace period, and waits for its `Done`. `guard`
   recovers panics into `*PanicError`; `launched` tracks one Runner whose `Start` was called and
-  is touched only by Run's goroutine. `Run` executes under `execctx.ExecuteIsolated`
-  (`go.vipengele.org/commons/execctx`), so every Runner's `Start` context holds one Root
-  execution context, named by `WithServiceName` or else by the context `Run` is given. The health feed is separate, mutex-guarded state Run
+  is touched only by Run's goroutine. `Run` executes under `execctx.ExecuteRoot`
+  (`go.vipengele.org/commons/execctx`), so every Runner's `Start` context holds one execution
+  context, a child of the static root with no Correlation ID, named by `WithServiceName` or else by
+  the root; with no root started it is a child of the node the context `Run` is given holds
+  (ADR-0064). The health feed is separate, mutex-guarded state Run
   publishes at each transition (`feed`, `runPhase`, `runnerPhase`); `New` registers
   `supervisor.live`, `supervisor.ready` and each `HealthChecker` in the `WithHealth` registry, a
   `*health.Health` of `go.vipengele.org/httpserver/health`, as `health.NamedCheck`s through one
@@ -430,7 +432,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
   `daemon`, `daemon/service` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`,
-  `httpserver`, `httpserver/health`, `commons/clock`, `commons/envelope` and `commons/logging`; in the root package's tests also `commons/clock/clocktest` and `commons/logging/logtest` (rule
+  `httpserver`, `httpserver/health`, `commons/clock`, `commons/envelope` and `commons/logging`; in the root package's tests also `commons/clock/clocktest`, `commons/execctx/execctxtest` and `commons/logging/logtest` (rule
   `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
 - `selfupdate/` has its own depguard rule: the same list plus `go.vipengele.org/cli/spec/version`,
   `go.vipengele.org/cli/state`, which its file store writes through, and `go.vipengele.org/update`,

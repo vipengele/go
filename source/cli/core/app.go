@@ -32,7 +32,7 @@ import (
 //
 // Every execution assembles its own root command, named by the identity's Name and holding the
 // added commands as its subcommands, and leaves the added commands as they are, so a built App
-// may run any number of times, concurrently, with the process-wide logger of [WithLogging] shared
+// may run any number of times with [App.ExecuteArgs], concurrently, with the process-wide logger of [WithLogging] shared
 // as that option describes. Adding a command while the App runs is not safe.
 type App struct {
 	identity spec.Identity
@@ -60,6 +60,8 @@ type settings struct {
 	// were added. Nothing changes them after [New], so concurrent executions share them.
 	preRun  []PreRunHook
 	postRun []PostRunHook
+	// initialisers are the functions [WithInitialiser] adds, in the order they were added.
+	initialisers []func(context.Context) error
 	// buildInfo is what the "version" command prints: the Info [WithBuildInfo] gives, or
 	// [buildinfo.Read] when no option gives one.
 	buildInfo *buildinfo.Info
@@ -120,6 +122,25 @@ func New(identity spec.Identity, opts ...Option) *App {
 // [buildinfo.Read] reports for the running binary.
 func WithBuildInfo(info buildinfo.Info) Option {
 	return func(s *settings) { s.buildInfo = &info }
+}
+
+// WithInitialiser adds fn to the initialisers [App.Execute] runs, in the order they were added, as
+// it starts the static root of the process ([go.vipengele.org/commons/execctx.Start]). fn receives a context holding that
+// root, so a property it sets with [go.vipengele.org/commons/execctx.Key.Set] is read by every command and by every runner
+// of a daemon a command runs; the root's properties are frozen once the last initialiser returns.
+//
+// The initialisers run before the command line is parsed and before the App's configuration is
+// checked, so --help, a completion request and an App with an invalid command tree run them too,
+// and SIGINT and SIGTERM end the process while they run. The first error stops them:
+// App.Execute writes it with no [WithErrorRenderer] renderer, runs no command and returns
+// [ExitError], whatever code the error carries. [App.ExecuteArgs] starts no root and runs no
+// initialiser. A nil fn is ignored.
+func WithInitialiser(fn func(context.Context) error) Option {
+	return func(s *settings) {
+		if fn != nil {
+			s.initialisers = append(s.initialisers, fn)
+		}
+	}
 }
 
 // WithCompletion gives the App the "completion" command, which writes the completion script of
@@ -220,11 +241,15 @@ func (a *App) Add(cmd *spec.Command) {
 // of the process: its standard streams, working directory and environment variables. It
 // returns the exit code, which a tool's main passes to os.Exit. It behaves as [App.ExecuteArgs]
 // does, with SIGINT and SIGTERM as the values of [spec.Env.Interrupts]: the first cancels the
-// run's context and the second returns [ExitInterrupted]. It returns [ExitError] after writing
-// the error, as [ExecuteArgs] writes one and with no [WithErrorRenderer] renderer, to os.Stderr
-// when the working directory cannot be determined.
+// run's context and the second returns [ExitInterrupted].
+//
+// It starts the static root of the process as [Execute] does, named by the identity's Name, and
+// runs the initialisers of [WithInitialiser], so main calls it once and does not call
+// [go.vipengele.org/commons/execctx.Start]. It returns [ExitError] after writing the error, as [ExecuteArgs] writes one and
+// with no [WithErrorRenderer] renderer, to os.Stderr when the working directory cannot be
+// determined, the static root is already started or an initialiser fails.
 func (a *App) Execute() int {
-	return executeProcess(a.identity.Name, a.ExecuteArgs)
+	return executeProcess(a.identity.Name, a.settings.initialisers, a.executeArgs)
 }
 
 // ExecuteArgs runs the App with args against env, and returns the exit code, as the
@@ -268,6 +293,12 @@ func (a *App) Execute() int {
 // [WithExitCodeAs] that matches; [ExitUsage] for a command line the tree does not accept, and for
 // an error that carries a [spec.UsageError]; [ExitError] otherwise.
 func (a *App) ExecuteArgs(env *spec.Env, args []string) int {
+	//nolint:forbidigo // ExecuteArgs is an entry point: it starts the execution context
+	return a.executeArgs(context.Background(), env, args)
+}
+
+// executeArgs is [App.ExecuteArgs] with the run's context derived from ctx.
+func (a *App) executeArgs(ctx context.Context, env *spec.Env, args []string) int {
 	if err := errors.Join(loggingProblem(a.settings), configProblem(a.settings), pathsProblem(a.settings)); err != nil {
 		errrender.Render(env.Resolved().Stderr, a.identity.Name,
 			fmt.Errorf("invalid command tree: %w", err), a.settings.errorRenderers)
@@ -279,8 +310,7 @@ func (a *App) ExecuteArgs(env *spec.Env, args []string) int {
 	conf := a.configFor(env.Resolved().LookupEnv)
 	pre, post := a.settings.hookFuncs(chainHooks(a.settings.layoutHook(), conf.hook, logFlags.hook(flags.verbose, flags.quiet)))
 	cfg := cobra.Config{Output: resolver.resolve, PreRun: pre, PostRun: post, Completion: a.settings.completion}
-	//nolint:forbidigo // Run is the process entry point: it starts the execution context
-	return executeArgsEnded(context.Background(), env, a.root(flags, logFlags, conf.group), args, cfg,
+	return executeArgsEnded(ctx, env, a.root(flags, logFlags, conf.group), args, cfg,
 		logFlags.flush, a.settings.exitMatchers, a.settings.errorRenderers...)
 }
 

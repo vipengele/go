@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/jobs/core"
 	"go.vipengele.org/jobs/core/memstore"
 	"go.vipengele.org/jobs/core/storetest"
@@ -64,7 +66,8 @@ const faultEnv = "JOBS_MEMSTORE_STORETEST_FAULT"
 
 // TestStoreFaults runs a case of storetest against a Store with one fault, in a child process,
 // and expects the case to fail with the message of the check meant to catch the fault. It
-// exercises the suite's refusals, which a correct Store alone never trips.
+// exercises the suite's refusals, which a correct Store alone never trips. The child writes its
+// coverage counters to this process's coverage directory, so the refusals count as covered.
 func TestStoreFaults(t *testing.T) {
 	if name := os.Getenv(faultEnv); name != "" {
 		for _, f := range faults() {
@@ -79,6 +82,9 @@ func TestStoreFaults(t *testing.T) {
 		t.Run(f.name, func(t *testing.T) {
 			t.Parallel()
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStoreFaults$/^"+f.suiteCase+"$", "-test.count=1")
+			if dir := flag.Lookup("test.gocoverdir").Value.String(); dir != "" {
+				cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
+			}
 			cmd.Env = append(os.Environ(), faultEnv+"="+f.name)
 			out, err := cmd.CombinedOutput()
 			if err == nil {
@@ -197,6 +203,64 @@ func faults() []fault {
 			return &faulty{Store: s, createJob: func(in core.CreateJobInput) (core.Job, error) {
 				j, err := s.CreateJob(ctx, in)
 				return j, hide(err, core.ErrConflict)
+			}}
+		}},
+		{"a job loses its correlation id", "CorrelationID", "read: correlation id", func(s core.Store) core.Store {
+			return &faulty{Store: s, getJob: func(id string) (core.Job, error) {
+				j, err := s.GetJob(ctx, id)
+				j.CorrelationID = ""
+				return j, err
+			}}
+		}},
+		{"an invalid correlation id is dropped", "CorrelationID", "CreateJob with an invalid correlation id: error", func(s core.Store) core.Store {
+			return &faulty{Store: s, createJob: func(in core.CreateJobInput) (core.Job, error) {
+				if !execctx.ValidID(in.CorrelationID) {
+					in.CorrelationID = ""
+				}
+				return s.CreateJob(ctx, in)
+			}}
+		}},
+		{"GetJob of a job refused for its correlation id hides ErrNotFound", "CorrelationID", "GetJob of the refused job: error", getJobHidesNotFound},
+		{"CreateJob refuses a correlation id", "CorrelationID", "CreateJob with correlation id", func(s core.Store) core.Store {
+			return &faulty{Store: s, createJob: func(core.CreateJobInput) (core.Job, error) {
+				return core.Job{}, core.ErrInvalid
+			}}
+		}},
+		{"a created job is returned without its correlation id", "CorrelationID", ": create: correlation id", func(s core.Store) core.Store {
+			return &faulty{Store: s, createJob: func(in core.CreateJobInput) (core.Job, error) {
+				j, err := s.CreateJob(ctx, in)
+				j.CorrelationID = ""
+				return j, err
+			}}
+		}},
+		{"ListJobs fails", "CorrelationID", "ListJobs = ", func(s core.Store) core.Store {
+			return &faulty{Store: s, listJobs: func(core.JobFilter) (core.JobPage, error) {
+				return core.JobPage{}, core.ErrInvalid
+			}}
+		}},
+		{"a listed job loses its correlation id", "CorrelationID", ": list: correlation id", func(s core.Store) core.Store {
+			return &faulty{Store: s, listJobs: func(f core.JobFilter) (core.JobPage, error) {
+				page, err := s.ListJobs(ctx, f)
+				for i := range page.Jobs {
+					page.Jobs[i].CorrelationID = ""
+				}
+				return page, err
+			}}
+		}},
+		{"a retried job is returned without its correlation id", "CorrelationID", ": retry: correlation id", func(s core.Store) core.Store {
+			return &faulty{Store: s, retry: func(in core.RetryTaskInput) (core.Transition, error) {
+				tr, err := s.RetryTask(ctx, in)
+				tr.Job.CorrelationID = ""
+				return tr, err
+			}}
+		}},
+		{"a retried job reads without its correlation id", "CorrelationID", ": read after retry: correlation id", func(s core.Store) core.Store {
+			return &faulty{Store: s, getJob: func(id string) (core.Job, error) {
+				j, err := s.GetJob(ctx, id)
+				if a, ok := lastAttempt(ctx, s, id, 0); ok && !a.Open() {
+					j.CorrelationID = ""
+				}
+				return j, err
 			}}
 		}},
 		{"a repeated claim extends the lease", "ClaimRepeated", "repeated claim: job changed", func(s core.Store) core.Store {
@@ -481,6 +545,7 @@ type faulty struct {
 	core.Store
 	getJob        func(id string) (core.Job, error)
 	getJobSpec    func(id string) (core.JobSpec, error)
+	listJobs      func(core.JobFilter) (core.JobPage, error)
 	getTaskResult func(job string, index int) (json.RawMessage, error)
 	createJob     func(core.CreateJobInput) (core.Job, error)
 	claimTask     func(core.ClaimTaskInput) (core.ClaimResult, error)
@@ -504,6 +569,13 @@ func (f *faulty) GetJobSpec(ctx context.Context, id string) (core.JobSpec, error
 		return f.getJobSpec(id)
 	}
 	return f.Store.GetJobSpec(ctx, id)
+}
+
+func (f *faulty) ListJobs(ctx context.Context, filter core.JobFilter) (core.JobPage, error) {
+	if f.listJobs != nil {
+		return f.listJobs(filter)
+	}
+	return f.Store.ListJobs(ctx, filter)
 }
 
 func (f *faulty) GetTaskResult(ctx context.Context, job string, index int) (json.RawMessage, error) {

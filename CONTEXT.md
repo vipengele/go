@@ -546,11 +546,11 @@ its context ends, shared by a standalone service and by the **Runner** of a daem
 **Request ID**:
 The identifier of one HTTP request, taken from a well-formed inbound `X-Request-Id` or generated, and
 carried in the request's context as a **Context property**, on the response and in the log records of
-that request. It names one request; the ID of an **Execution context** names one node and is the one
-that crosses to another service, with the **Service name** (ADR-0056).
-_Avoid_: correlation id (the header `X-Correlation-Id` is the wire name of an **Execution context**'s
-ID, not of the Request ID), trace id (a trace belongs to telemetry and may carry the Request ID, not
-the other way round)
+that request. It names one request at one server and does not cross to the services that server
+calls. What follows an operation across services is its **Correlation ID** (ADR-0064).
+_Avoid_: correlation id (the header `X-Correlation-Id` carries the **Correlation ID**, not the
+Request ID), trace id (a trace belongs to telemetry and may carry the Request ID, not the other way
+round)
 
 **Rejection**:
 A refusal of an HTTP request by the server: a status, a stable code, a message safe to show, the

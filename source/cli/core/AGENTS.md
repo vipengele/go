@@ -103,11 +103,18 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   but the abandoning one. `ExecuteArgs` registers no OS signal handler; `Execute` and
   `App.Execute` register SIGINT and SIGTERM once, in `executeProcess`, forward them as `Interrupts`
   values and unregister on return. A test injects its own `chan struct{}`.
-  The root's service name is the root command's name (`execctx.WithServiceName`; execctx drops an
-  invalid one); there is no override.
-  Every execution runs `cobra.Run` under `execctx.ExecuteIsolated` (`go.vipengele.org/commons/execctx`)
-  inside `runThenEnd`, on whichever goroutine runs it: the hooks and the run function read the root's
-  ID with `execctx.ID(ctx)`, a new root even when the given context holds a node, unless a pre-run
+  `Execute` and `App.Execute` start the static root of the process (`execctx.Start`, ADR-0064) in
+  `executeProcess`, named by the root command's or the identity's name, so a tool's `main` calls
+  them once and never `execctx.Start`. `WithInitialiser(fn)` adds a function `App.Execute` runs
+  under the root before it freezes, in option order and before the command line is parsed. A root
+  that cannot be started (already started, or an initialiser failed) is written to stderr, runs no
+  command and exits 1, whatever code the error carries. `ExecuteArgs` neither starts nor reads the
+  root. The command's service name is the root command's name (`execctx.WithServiceName`; execctx
+  drops an invalid one); there is no override.
+  Every execution runs `cobra.Run` under `execctx.ExecuteUnitOfWork` (`go.vipengele.org/commons/execctx`)
+  inside `runThenEnd`, on whichever goroutine runs it: the hooks and the run function read the node's
+  ID with `execctx.ID(ctx)`, a new node with a new Correlation ID, the child of the node the given
+  context holds, unless a pre-run
   hook returns a context holding another node, which what follows then reads, while the run's
   cancellable context still carries interrupts. `report` reads that cancellable context for rule
   130. The node closes when `cobra.Run` returns or panics, before `ended`; an abandoned run closes

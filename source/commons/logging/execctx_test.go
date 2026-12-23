@@ -14,17 +14,17 @@ import (
 	"go.vipengele.org/commons/redaction"
 )
 
-// nodeContext returns a context holding a child node under a root, with the property "tenant" set
-// on the root and "Authorization" on the child, and the IDs of the root and the child.
-func nodeContext(t *testing.T) (ctx context.Context, rootID, childID string) {
+// nodeContext returns a context holding a child node under a parent node, with the property "tenant"
+// set on the parent and "Authorization" on the child, and the IDs of the parent and the child.
+func nodeContext(t *testing.T) (ctx context.Context, parentID, childID string) {
 	t.Helper()
-	root, endRoot := execctx.Isolated(t.Context())
-	t.Cleanup(endRoot)
-	execctx.NewKey[string]("tenant").Set(root, "acme")
-	child, endChild := execctx.Entry(root)
+	parent, endParent := execctx.Child(t.Context())
+	t.Cleanup(endParent)
+	execctx.NewKey[string]("tenant").Set(parent, "acme")
+	child, endChild := execctx.Child(parent)
 	t.Cleanup(endChild)
 	execctx.NewKey[string]("Authorization").Set(child, "Bearer abc123")
-	return child, execctx.ID(root), execctx.ID(child)
+	return child, execctx.ID(parent), execctx.ID(child)
 }
 
 // jsonLine decodes the one JSON record in out.
@@ -38,7 +38,7 @@ func jsonLine(t *testing.T, out *bytes.Buffer) map[string]any {
 }
 
 func TestRecordCarriesTheExecutionContextRedactedToWriterAndDownstream(t *testing.T) {
-	ctx, rootID, childID := nodeContext(t)
+	ctx, parentID, childID := nodeContext(t)
 	var out bytes.Buffer
 	down := logtest.New()
 	l := newLogger(t, logging.Options{
@@ -55,7 +55,7 @@ func TestRecordCarriesTheExecutionContextRedactedToWriterAndDownstream(t *testin
 	want := map[string]any{
 		"k":                       "v",
 		"execution_context.id":    childID,
-		"execution_context.chain": rootID + "," + childID,
+		"execution_context.chain": parentID + "," + childID,
 		"tenant":                  "acme",
 		"Authorization":           "[REDACTED:credential]",
 	}
@@ -240,7 +240,7 @@ func TestFreshRecordWrittenThroughANestedLoggerCarriesTheExecutionContext(t *tes
 }
 
 func TestCallerGroupKeyedExecutionContextHoldingTheCurrentIDIsWrittenBesideTheExecutionContext(t *testing.T) {
-	ctx, rootID, childID := nodeContext(t)
+	ctx, parentID, childID := nodeContext(t)
 	var out bytes.Buffer
 	l := newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out})
 	l.LogAttrs(ctx, slog.LevelInfo, "m", slog.Group("execution_context", slog.String("id", childID)))
@@ -250,7 +250,7 @@ func TestCallerGroupKeyedExecutionContextHoldingTheCurrentIDIsWrittenBesideTheEx
 	}
 	line := jsonLine(t, &out)
 	group, _ := line["execution_context"].(map[string]any)
-	if group["chain"] != rootID+","+childID || line["tenant"] != "acme" {
+	if group["chain"] != parentID+","+childID || line["tenant"] != "acme" {
 		t.Errorf("record = %v, want the execution context of %s last", line, childID)
 	}
 }

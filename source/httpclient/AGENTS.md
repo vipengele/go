@@ -31,11 +31,11 @@ go mod tidy
 - `New` installs the `execution-context` Filter (`execctx.go`, `OrderExecutionContext` 150) in the
   config's chain before the options run, so `With` keeps it and a `WithFilter` of that name is the
   one way to replace it; a consumer Filter on order 150 makes `New` fail with a
-  `*DuplicateOrderError`. It clones the request and sets `X-Correlation-Id` and `X-Service-Name`
-  from the context's node, removing a caller-set header the context has no value for, outside
-  retry so every attempt carries one ID. `CheckRedirect` never
-  strips them: they follow every redirect, to another authority too, on purpose, so third parties
-  can find the ID in their logs.
+  `*DuplicateOrderError`. It clones the request and sets `X-Correlation-Id` (the Correlation
+  ID), `X-Upstream-Id` (the node's ID) and `X-Upstream-Service` (its service name) from the context,
+  removing a caller-set header the context has no value for, outside retry so every attempt carries
+  the same values. `CheckRedirect` never strips them: they follow every redirect, to another
+  authority too, on purpose, so third parties can find the Correlation ID in their logs.
 - `Engine` sends `req.Clone(...)` through an `*http.Client`, so the client's `CheckRedirect`, `Jar`
   and `Timeout` apply beneath every Filter. `NewEngine` builds its own `http.Transport` with
   `http.DefaultTransport`'s settings rather than cloning the global, which any package can replace.

@@ -78,7 +78,7 @@ func ExampleLogger_InfoContext() {
 
 	// A record written under an execution context carries its ID, chain, entry point and
 	// properties, redacted by the same rules as the record's own attributes.
-	_ = execctx.ExecuteIsolated(context.Background(), func(ctx context.Context) error {
+	_ = execctx.ExecuteUnitOfWork(context.Background(), func(ctx context.Context) error {
 		execctx.NewKey[string]("tenant").Set(ctx, "acme")
 		execctx.NewKey[string]("Authorization").Set(ctx, "Bearer abc123")
 		logger.InfoContext(ctx, "request served")

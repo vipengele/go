@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -314,25 +313,9 @@ func TestAppInterruptCancelsTheContextOfHooksAndRun(t *testing.T) {
 }
 
 func TestAppExecuteUsesTheProcess(t *testing.T) {
-	out, err := os.CreateTemp(t.TempDir(), "stdout")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = out.Close() }()
-	args, stdout := os.Args, os.Stdout
-	defer func() { os.Args, os.Stdout = args, stdout }()
-	os.Args = []string{"tool", "greet", "ada"}
-	os.Stdout = out
-
-	code := newApp().Execute()
-
-	os.Args, os.Stdout = args, stdout
-	written, err := os.ReadFile(out.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "hello ada\n"; code != cli.ExitOK || string(written) != want {
-		t.Errorf("Execute = %d, stdout %q; want 0 and %q", code, written, want)
+	want := rootChildResult{stdout: "hello ada\n"}
+	if got := runRootChild(t, "process"); got != want {
+		t.Errorf("Execute\n got: %+v\nwant: %+v", got, want)
 	}
 }
 

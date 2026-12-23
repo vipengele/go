@@ -39,7 +39,7 @@ type Supervisor struct {
 	startTimeout time.Duration
 	policy       PanicPolicy
 
-	// serviceName is the service name of the root execution context, "" when WithServiceName was
+	// serviceName is the service name of the run's execution context, "" when WithServiceName was
 	// not given.
 	serviceName string
 
@@ -287,6 +287,11 @@ func (s *Supervisor) checks() []health.NamedCheck {
 // "daemon: windows service:", with no Runner started; so is an error of the manager's dispatcher,
 // joined after the run's error when the run took place; see WithWindowsService.
 //
+// The Runners run under a child of the process's static root, started by execctx.Start, and hold no
+// Correlation ID whatever ctx holds. Run does not start that root: a main that does not run its
+// commands through go.vipengele.org/cli/core calls execctx.Start before Run. With no root started,
+// they run under a child of the execution context ctx holds, and share its Correlation ID.
+//
 // Run may be called once; a second call returns ErrAlreadyRan, even when the first returned
 // without starting a Runner, and under WithWindowsService returns it without going to the service
 // control manager.
@@ -307,13 +312,29 @@ func (s *Supervisor) Run(ctx context.Context) error {
 }
 
 // run is the body of Run, served as the service under the Windows service control manager. It
-// runs under a Root execution context, so every Runner's Start context holds the same root.
+// runs under one execution context, which every Runner's Start context holds.
+//
+// That context is a child of the static root rather than of the node ctx holds: a Runner outlives
+// any operation, so under a command's node everything it does would share the command's
+// Correlation ID for the life of the process. The Supervisor never starts the root, which belongs
+// to the process's entry point; without one it runs under a child of ctx's node.
 func (s *Supervisor) run(ctx context.Context) error {
-	return execctx.ExecuteIsolated(ctx, s.runRooted, execctx.WithServiceName(s.serviceName))
+	name := execctx.WithServiceName(s.serviceName)
+	// rooted tells a root that is not started from a Runner's error that wraps ErrNotStarted,
+	// which must not run the Runners a second time.
+	rooted := false
+	err := execctx.ExecuteRoot(ctx, func(ctx context.Context) error {
+		rooted = true
+		return s.runNode(ctx)
+	}, name)
+	if !rooted {
+		return execctx.Execute(ctx, s.runNode, name)
+	}
+	return err
 }
 
-// runRooted runs the Supervisor with ctx, which holds the root execution context.
-func (s *Supervisor) runRooted(ctx context.Context) error {
+// runNode runs the Supervisor with ctx, which holds the run's execution context.
+func (s *Supervisor) runNode(ctx context.Context) error {
 	defer s.feed.setPhase(phaseStopped)
 
 	s.log = s.logger

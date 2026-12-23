@@ -76,6 +76,9 @@ type CreateJobRequest struct {
 	// Key is the idempotency key; the service generates one when it is empty.
 	Key  string   `json:"key,omitempty"`
 	Tags []string `json:"tags,omitempty"`
+	// CorrelationID is the Correlation ID of the work queuing the Job; empty when it has none. One
+	// execctx.ValidID refuses is a 400 Problem with CodeInvalid.
+	CorrelationID string `json:"correlationId,omitempty"`
 	// Due is when the first Task may first be claimed; zero means now.
 	Due   time.Time     `json:"due,omitzero"`
 	Tasks []TaskRequest `json:"tasks"`
@@ -104,16 +107,18 @@ type BackoffRequest struct {
 type JobView struct {
 	ID string `json:"id"`
 	// Name is the display name, Job.DisplayName of the spec's name.
-	Name        string     `json:"name"`
-	Key         string     `json:"key"`
-	Tags        []string   `json:"tags,omitempty"`
-	ScheduleID  string     `json:"scheduleId,omitempty"`
-	Number      int        `json:"number,omitempty"`
-	State       JobState   `json:"state"`
-	Created     time.Time  `json:"created"`
-	StartedAt   time.Time  `json:"startedAt,omitzero"`
-	CompletedAt time.Time  `json:"completedAt,omitzero"`
-	Tasks       []TaskView `json:"tasks"`
+	Name       string   `json:"name"`
+	Key        string   `json:"key"`
+	Tags       []string `json:"tags,omitempty"`
+	ScheduleID string   `json:"scheduleId,omitempty"`
+	Number     int      `json:"number,omitempty"`
+	// CorrelationID is Job.CorrelationID.
+	CorrelationID string     `json:"correlationId,omitempty"`
+	State         JobState   `json:"state"`
+	Created       time.Time  `json:"created"`
+	StartedAt     time.Time  `json:"startedAt,omitzero"`
+	CompletedAt   time.Time  `json:"completedAt,omitzero"`
+	Tasks         []TaskView `json:"tasks"`
 }
 
 // TaskView is a Task within a JobView. It carries no result and no heartbeat payload.
@@ -169,7 +174,9 @@ type ClaimResponse struct {
 	Granted *Granted `json:"granted,omitempty"`
 }
 
-// Granted is what a granted claim hands the Job worker.
+// Granted is what a granted claim hands the Job worker. The worker runs the Task under
+// execctx.ContinueFrom(ctx, "", CorrelationID), which starts a new Correlation ID when
+// CorrelationID is empty.
 type Granted struct {
 	JobID     string          `json:"jobId"`
 	JobName   string          `json:"jobName"`
@@ -178,8 +185,10 @@ type Granted struct {
 	Kind      string          `json:"kind"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	// Attempt is the number of the granted Attempt.
-	Attempt    int       `json:"attempt"`
-	LeaseUntil time.Time `json:"leaseUntil"`
+	Attempt int `json:"attempt"`
+	// CorrelationID is Job.CorrelationID.
+	CorrelationID string    `json:"correlationId,omitempty"`
+	LeaseUntil    time.Time `json:"leaseUntil"`
 	// ResultLimit is the largest result in bytes; a larger one fails the Task permanently.
 	ResultLimit int `json:"resultLimit"`
 	// HeartbeatLimit is the largest heartbeat payload in bytes.

@@ -12,10 +12,10 @@ import (
 func tenant() execctx.Key[string] { return execctx.NewKey[string]("tenant") }
 
 func Example() {
-	_ = execctx.ExecuteIsolated(context.Background(), func(root context.Context) error {
-		tenant().Set(root, "acme")
+	_ = execctx.ExecuteUnitOfWork(context.Background(), func(unit context.Context) error {
+		tenant().Set(unit, "acme")
 
-		return execctx.Execute(root, func(child context.Context) error {
+		return execctx.Execute(unit, func(child context.Context) error {
 			v, ok := tenant().Get(child)
 			fmt.Println(v, ok)
 

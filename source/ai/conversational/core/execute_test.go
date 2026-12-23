@@ -343,6 +343,45 @@ func TestExecuteCancelledAtTheLastAnswer(t *testing.T) {
 	}
 }
 
+// cancelAfterFirstErr is a context that is live for the first call of Err and cancelled from the second on,
+// which closes done. Execute's own check is the first call, so a worker taking a tool use makes the second.
+type cancelAfterFirstErr struct {
+	context.Context
+	calls *atomic.Int32
+	done  chan struct{}
+}
+
+func (c cancelAfterFirstErr) Done() <-chan struct{} { return c.done }
+
+func (c cancelAfterFirstErr) Err() error {
+	switch c.calls.Add(1) {
+	case 1:
+		return nil
+	case 2:
+		close(c.done)
+	}
+	return context.Canceled
+}
+
+func TestExecuteCancelledBeforeATakenUseStarts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var started atomic.Bool
+		s := toolSet(t, handler(t, "never", func(context.Context, sleepIn) (Result, error) {
+			started.Store(true)
+			return Result{}, nil
+		}))
+		ctx := cancelAfterFirstErr{Context: t.Context(), calls: new(atomic.Int32), done: make(chan struct{})}
+		got, err := s.Execute(ctx, Message{Role: RoleAssistant, Content: []Content{callOf("1", "never", `{}`)}})
+		if !errors.Is(err, context.Canceled) || got.Content != nil || got.Role != "" {
+			t.Fatalf("Execute() = %+v, %v; want no message and context.Canceled", got, err)
+		}
+		synctest.Wait()
+		if started.Load() {
+			t.Fatal("a handler started after the context was done")
+		}
+	})
+}
+
 func TestExecuteReleasesLateResults(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var lateRef weak.Pointer[byte]

@@ -1030,7 +1030,7 @@ func TestRunStartContextCarriesTheRunValuesAndEndsWithTheStartPhase(t *testing.T
 	h.finish()
 }
 
-func TestRunStartContextsHoldOneRootExecutionContext(t *testing.T) {
+func TestRunStartContextsHoldOneExecutionContext(t *testing.T) {
 	h := runScripted(t, newScripted("a"), newScripted("b"))
 	t.Cleanup(h.finish)
 	id := execctx.ID(h.startCtx[0])
@@ -1046,8 +1046,8 @@ func TestRunStartContextsHoldOneRootExecutionContext(t *testing.T) {
 	}
 }
 
-func TestRunStartContextsDoNotInheritTheCallersExecutionContext(t *testing.T) {
-	parentCtx, end := execctx.Entry(context.Background())
+func TestRunWithoutARootRunsUnderTheCallersExecutionContext(t *testing.T) {
+	parentCtx, end := execctx.NewUnitOfWork(context.Background())
 	defer end()
 	key := execctx.NewKey[string]("parent.property")
 	key.Set(parentCtx, "x")
@@ -1060,11 +1060,14 @@ func TestRunStartContextsDoNotInheritTheCallersExecutionContext(t *testing.T) {
 	}
 	<-h.waiting
 	for i, ctx := range h.startCtx {
-		if v, ok := key.Get(ctx); ok {
-			t.Errorf("Start context %d reads the caller's property %q", i, v)
+		if v, _ := key.Get(ctx); v != "x" {
+			t.Errorf("Start context %d reads the caller's property as %q, want %q", i, v, "x")
+		}
+		if got, want := execctx.CorrelationID(ctx), execctx.CorrelationID(parentCtx); got != want {
+			t.Errorf("Start context %d Correlation ID = %q, want the caller's %q", i, got, want)
 		}
 		if got := execctx.ID(ctx); got == "" || got == execctx.ID(parentCtx) {
-			t.Errorf("Start context %d ID = %q, want a root distinct from the caller's %q", i, got, execctx.ID(parentCtx))
+			t.Errorf("Start context %d ID = %q, want a node distinct from the caller's %q", i, got, execctx.ID(parentCtx))
 		}
 	}
 	h.cancelRun()
@@ -1629,7 +1632,7 @@ func TestRunStartContextsHoldTheServiceName(t *testing.T) {
 }
 
 func TestRunStartContextsInheritTheCallersServiceName(t *testing.T) {
-	parentCtx, end := execctx.Isolated(context.Background(), execctx.WithServiceName("caller"))
+	parentCtx, end := execctx.Child(context.Background(), execctx.WithServiceName("caller"))
 	defer end()
 	a := newScripted("a")
 	h := launchRunUnder(t, parentCtx, nil, a)

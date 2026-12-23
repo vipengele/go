@@ -154,7 +154,7 @@ func serveAuth(t *testing.T, urlPath, header string) *httptest.ResponseRecorder 
 // server built by the Builder gives it, which RequireAuth needs to establish a security context.
 func withExecutionContext(t *testing.T, r *http.Request) *http.Request {
 	t.Helper()
-	ctx, end := execctx.Entry(r.Context())
+	ctx, end := execctx.NewUnitOfWork(r.Context())
 	t.Cleanup(end)
 	return r.WithContext(ctx)
 }
@@ -944,7 +944,7 @@ func TestRequireAuthRunsTheHandlerAsTheAuthenticatedPrincipal(t *testing.T) {
 }
 
 func TestRequireAuthOpenPathPassesTheRequestUnchanged(t *testing.T) {
-	ctx, end := execctx.Entry(context.Background())
+	ctx, end := execctx.Child(context.Background())
 	defer end()
 	ctx, err := securityctx.Establish(ctx, securityctx.System("gateway"))
 	if err != nil {
@@ -1087,7 +1087,7 @@ func TestRequireAuthWithoutAnExecutionContextAnswersAServerError(t *testing.T) {
 }
 
 func TestStartedServerRequestsDoNotInheritTheStartContextsPrincipal(t *testing.T) {
-	root, end := execctx.Isolated(context.Background())
+	root, end := execctx.Child(context.Background())
 	defer end()
 	ctx, err := securityctx.Establish(root, securityctx.System("billing"))
 	if err != nil {

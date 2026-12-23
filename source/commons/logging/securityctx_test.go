@@ -18,7 +18,7 @@ import (
 // context running as the user "alice", and the security context.
 func securityContext(t *testing.T) (context.Context, securityctx.SecurityContext) {
 	t.Helper()
-	ctx, end := execctx.Isolated(t.Context())
+	ctx, end := execctx.Child(t.Context())
 	t.Cleanup(end)
 	ctx, err := securityctx.Establish(ctx, securityctx.User("alice"))
 	if err != nil {
@@ -84,7 +84,7 @@ func TestSecurityContextIsRedactedByTheLoggersRules(t *testing.T) {
 }
 
 func TestContextWithoutSecurityContextCarriesNoGroup(t *testing.T) {
-	ctx, end := execctx.Isolated(t.Context())
+	ctx, end := execctx.Child(t.Context())
 	t.Cleanup(end)
 	var out bytes.Buffer
 	newLogger(t, logging.Options{Format: logging.FormatJSON, Writer: &out}).InfoContext(ctx, "m")

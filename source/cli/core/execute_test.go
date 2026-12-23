@@ -778,10 +778,10 @@ func TestExecuteArgsPanicReachesTheCaller(t *testing.T) {
 	}
 }
 
-// TestExecuteArgsRunsUnderARootExecutionContext pins that the pre-run hook, the run function and
-// the post-run hook of one execution read the same non-empty execution context ID, a root even
-// when the given context holds a node, and that two executions read different IDs.
-func TestExecuteArgsRunsUnderARootExecutionContext(t *testing.T) {
+// TestExecuteArgsRunsInAUnitOfWork pins that the pre-run hook, the run function and the post-run
+// hook of one execution read the same non-empty execution context ID, that of a child of the given
+// context's node with a Correlation ID of its own, and that two executions read different IDs.
+func TestExecuteArgsRunsInAUnitOfWork(t *testing.T) {
 	tests := []struct {
 		name       string
 		interrupts chan struct{}
@@ -792,10 +792,7 @@ func TestExecuteArgsRunsUnderARootExecutionContext(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			key := execctx.NewKey[string]("sentinel")
-			var seen struct {
-				v  string
-				ok bool
-			}
+			var property, correlation string
 			execute := func(ctx context.Context) (pre, run, post string) {
 				c := cli.ExecuteConfig{
 					PreRun: []func(context.Context, *spec.Invocation, spec.CommandInfo) (context.Context, error){
@@ -813,7 +810,8 @@ func TestExecuteArgsRunsUnderARootExecutionContext(t *testing.T) {
 				}
 				root := returning(func(ctx context.Context) error {
 					run = execctx.ID(ctx)
-					seen.v, seen.ok = key.Get(ctx)
+					property, _ = key.Get(ctx)
+					correlation = execctx.CorrelationID(ctx)
 					return nil
 				})
 				env := &spec.Env{Interrupts: tt.interrupts}
@@ -823,7 +821,7 @@ func TestExecuteArgsRunsUnderARootExecutionContext(t *testing.T) {
 				return pre, run, post
 			}
 
-			outer, done := execctx.Entry(context.Background())
+			outer, done := execctx.NewUnitOfWork(context.Background())
 			defer done()
 			key.Set(outer, "outer")
 			pre, run, post := execute(outer)
@@ -831,13 +829,20 @@ func TestExecuteArgsRunsUnderARootExecutionContext(t *testing.T) {
 				t.Errorf("IDs pre %q, run %q, post %q, want one non-empty ID", pre, run, post)
 			}
 			if run == execctx.ID(outer) {
-				t.Errorf("run ID %q is the given context's, want a new root", run)
+				t.Errorf("run ID %q is the given context's, want a new node", run)
 			}
-			if v, ok := seen.v, seen.ok; ok {
-				t.Errorf("run context inherits the given context's node value %q, want a new root", v)
+			if property != "outer" {
+				t.Errorf("run context reads the given context's property as %q, want %q", property, "outer")
+			}
+			first := correlation
+			if first == "" || first == execctx.CorrelationID(outer) {
+				t.Errorf("Correlation ID %q, want a new one", first)
 			}
 			if _, again, _ := execute(context.Background()); again == "" || again == run {
 				t.Errorf("second execution ID %q, want non-empty and not %q", again, run)
+			}
+			if correlation == "" || correlation == first {
+				t.Errorf("second Correlation ID %q, want non-empty and not %q", correlation, first)
 			}
 		})
 	}
@@ -892,6 +897,8 @@ func TestMain(m *testing.M) {
 	case "signal":
 		os.Args = []string{os.Args[0], os.Getenv("CLI_CORE_EXECUTE_ARGS")}
 		os.Exit(cli.Execute(signalRoot()))
+	case "root":
+		os.Exit(rootChild(os.Getenv("CLI_CORE_EXECUTE_ARGS")))
 	case "raise":
 		os.Exit(raiseAfterStop(os.Getenv("CLI_CORE_EXECUTE_ARGS")))
 	}
@@ -2350,9 +2357,9 @@ func TestExecuteArgsExitsTwoAnnotationInterrupted(t *testing.T) {
 	}
 }
 
-// TestExecuteArgsRootExecutionContextHoldsTheRootCommandName pins that the run function reads the
+// TestExecuteArgsUnitOfWorkHoldsTheRootCommandName pins that the run function reads the
 // root command's name as the service name.
-func TestExecuteArgsRootExecutionContextHoldsTheRootCommandName(t *testing.T) {
+func TestExecuteArgsUnitOfWorkHoldsTheRootCommandName(t *testing.T) {
 	var got string
 	root := returning(func(ctx context.Context) error {
 		got = execctx.ServiceName(ctx)

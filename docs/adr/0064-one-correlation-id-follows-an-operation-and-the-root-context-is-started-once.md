@@ -46,5 +46,7 @@ TypeScript follows the same model, field names and log levels.
 - A process has one root. Its service name is the default, and a unit of work or a child may name
   its own, as a daemon's runners and a command do. Tests start a root through a test kit that resets
   it, and those tests do not run in parallel.
-- During a mixed-version rollout an older sender's ID is read as a Correlation ID and its service
-  name is lost.
+- During a mixed-version rollout an older sender's ID is read as a Correlation ID, an older
+  receiver reads a newer sender's Correlation ID as the ID of its Remote parent, and in both
+  directions the service name is lost. Chains and correlation hold only once every service in the
+  call path runs the new version.

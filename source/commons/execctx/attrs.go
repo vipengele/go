@@ -12,6 +12,9 @@ import (
 // groupKey is the name of the group Attrs writes a node's ID, chain and entry point in.
 const groupKey = "execution_context"
 
+// correlationIDKey is the name of the attribute Attrs writes the Correlation ID in.
+const correlationIDKey = "correlation_id"
+
 // Attrs returns the attributes a log record written under ctx carries, and nil when ctx holds no
 // node.
 //
@@ -19,9 +22,10 @@ const groupKey = "execution_context"
 // the IDs from the root to that node, a Remote parent's among them, joined by "," into one string,
 // which slog's JSON and text handlers each write as one value with no escaping, since no ID
 // holds a comma, a space, a quote or '='; and "entry_point", the
-// function, file and line that started the node, left out for a node with none. Each property
-// set on the node or an ancestor follows, named by its key's name and holding the nearest node's
-// value, in order of name and then of type, so the same chain yields the same order on every call.
+// function, file and line that started the node, left out for a node with none.
+// "correlation_id", the node's Correlation ID, follows as an attribute of its own, left out when it
+// has none. Each property set on the node or an ancestor comes last, named by its key's name and
+// holding the nearest node's value, in order of name and then of type, so the same chain yields the same order on every call.
 func Attrs(ctx context.Context) []slog.Attr {
 	n := nodeFrom(ctx)
 	if n == nil {
@@ -47,8 +51,11 @@ func Attrs(ctx context.Context) []slog.Attr {
 	keys := slices.SortedFunc(maps.Keys(props), func(a, b propKey) int {
 		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.typ.String(), b.typ.String()))
 	})
-	attrs := make([]slog.Attr, 0, 1+len(keys))
+	attrs := make([]slog.Attr, 0, 2+len(keys))
 	attrs = append(attrs, slog.Attr{Key: groupKey, Value: slog.GroupValue(group...)})
+	if n.correlationID != "" {
+		attrs = append(attrs, slog.String(correlationIDKey, n.correlationID))
+	}
 	for _, k := range keys {
 		attrs = append(attrs, slog.Any(k.name, props[k]))
 	}

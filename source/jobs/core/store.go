@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"go.vipengele.org/commons/execctx"
 )
 
 // Store holds the Jobs, their Job specs, Tasks and Attempts, and the Namespaces.
@@ -50,7 +52,9 @@ type Store interface {
 	// SaveNamespace creates the Namespace or replaces its address.
 	SaveNamespace(ctx context.Context, ns Namespace) error
 	// CreateJob saves the Job spec and a Job of it whose Tasks are NewTasks(Spec, Due), with the
-	// first Task's Wake-up. A Spec whose Key a Job already holds returns a *DuplicateKeyError
+	// first Task's Wake-up. The Job keeps CorrelationID, which every later read and write returns
+	// unchanged. An input CreateJobInput.Validate refuses returns its error, and writes nothing.
+	// A Spec whose Key a Job already holds returns a *DuplicateKeyError
 	// naming that Job, and writes nothing, even when its Spec ID is also taken; a Spec ID already taken returns an error wrapping
 	// ErrConflict, and writes nothing.
 	CreateJob(ctx context.Context, in CreateJobInput) (Job, error)
@@ -127,6 +131,9 @@ type CreateJobInput struct {
 	JobID string
 	// Spec carries its ID and Key, both assigned by the service when the caller gave none.
 	Spec JobSpec
+	// CorrelationID is Job.CorrelationID, as the caller that queues the Job gave it: empty, or an
+	// ID execctx.ValidID accepts.
+	CorrelationID string
 	// Due is when the first Task may first be claimed.
 	Due time.Time
 	// WakeSeq, WakeHandle and WakeAt are the first Task's Wake-up.
@@ -135,6 +142,14 @@ type CreateJobInput struct {
 	WakeAt     time.Time
 	// Now is Job.Created.
 	Now time.Time
+}
+
+// Validate checks the Job spec and the Correlation ID. It returns an error wrapping ErrInvalid.
+func (in CreateJobInput) Validate() error {
+	if in.CorrelationID != "" && !execctx.ValidID(in.CorrelationID) {
+		return invalidf("correlation id does not match [A-Za-z0-9._-]{1,128}")
+	}
+	return in.Spec.Validate()
 }
 
 // ClaimTaskInput is the input of Store.ClaimTask.

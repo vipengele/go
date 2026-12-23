@@ -15,9 +15,13 @@ const maxRequestIDLen = 128
 // requestIDKey returns the key of the Request ID property on the request's execution context node.
 func requestIDKey() execctx.Key[string] { return execctx.NewKey[string]("request_id") }
 
+// upstreamIDKey returns the key of the property holding the execution context ID the calling service
+// sent in X-Upstream-Id, on the request's execution context node.
+func upstreamIDKey() execctx.Key[string] { return execctx.NewKey[string]("upstream_id") }
+
 // UpstreamServiceKey returns the key of the property holding the name the calling service sent in
-// X-Service-Name, on the request's execution context node. The property is absent when the request
-// carried no such name, or one that is not valid. The value is what the client sent: it is
+// X-Upstream-Service, on the request's execution context node. The property is absent when the
+// request carried no such name, or one that is not valid. The value is what the client sent: it is
 // unauthenticated and any client, external ones included, can set it. It is a label for logs and
 // must never decide access or identify the caller.
 func UpstreamServiceKey() execctx.Key[string] { return execctx.NewKey[string]("upstream_service") }
@@ -36,14 +40,14 @@ func RequestID(ctx context.Context) string {
 // well-formed, and held as the request_id property of the request's execution context node, for
 // RequestID.
 //
-// The node is started with execctx.EntryRemote when the request carries exactly one
-// X-Correlation-Id that is a valid execctx ID, so the caller's node is the parent of the request's,
-// and with execctx.Entry otherwise. The upstream_service property holds the one X-Service-Name
-// value that is a valid service name, independently of the ID. A malformed, empty or repeated
-// correlation header is ignored, never rejected. X-Correlation-Id and X-Service-Name are accepted
-// from any client without authentication, so a received ID only threads the request under the ID
-// the caller claims. The node is closed when the handler returns or
-// panics. Nothing in it can panic: reading crypto/rand never returns an error.
+// The node is a unit of work: it continues the operation of a valid X-Correlation-Id and starts a
+// new one otherwise, never taking the Correlation ID of the server's base context, which every
+// request shares. A valid X-Upstream-Id becomes the node's Remote parent and its upstream_id
+// property, and a valid X-Upstream-Service its upstream_service property. Each header is read
+// independently of the others, and one that is malformed, empty or repeated is ignored, never
+// rejected. All three are accepted from any client without authentication, so they are labels that
+// never decide access. The node is closed when the handler returns or panics. Nothing in it can
+// panic: reading crypto/rand never returns an error.
 func requestID() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,26 +60,30 @@ func requestID() func(http.Handler) http.Handler {
 			r.Header.Set("X-Request-Id", id)
 			w.Header().Set("X-Request-Id", id)
 
-			remoteID := ""
-			if values := r.Header.Values(execctx.IDHeader); len(values) == 1 && execctx.ValidID(values[0]) {
-				remoteID = values[0]
-			}
-			var ctx context.Context
-			var done func()
-			if remoteID != "" {
-				ctx, done = execctx.EntryRemote(r.Context(), remoteID)
-			} else {
-				ctx, done = execctx.Entry(r.Context())
-			}
+			upstreamID := singleValue(r.Header, execctx.UpstreamIDHeader, execctx.ValidID)
+			correlationID := singleValue(r.Header, execctx.CorrelationIDHeader, execctx.ValidID)
+			ctx, done := execctx.ContinueFrom(r.Context(), upstreamID, correlationID)
 			defer done()
 
 			requestIDKey().Set(ctx, id)
-			if values := r.Header.Values(execctx.ServiceNameHeader); len(values) == 1 && execctx.ValidServiceName(values[0]) {
-				UpstreamServiceKey().Set(ctx, values[0])
+			if upstreamID != "" {
+				upstreamIDKey().Set(ctx, upstreamID)
+			}
+			if name := singleValue(r.Header, execctx.UpstreamServiceHeader, execctx.ValidServiceName); name != "" {
+				UpstreamServiceKey().Set(ctx, name)
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// singleValue returns the value of the header name when h holds exactly one and valid accepts it,
+// and "" otherwise.
+func singleValue(h http.Header, name string, valid func(string) bool) string {
+	if values := h.Values(name); len(values) == 1 && valid(values[0]) {
+		return values[0]
+	}
+	return ""
 }
 
 // wellFormedRequestID reports whether id is 1 to maxRequestIDLen characters from [A-Za-z0-9._-].

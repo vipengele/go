@@ -29,18 +29,23 @@ by two spaces and ends with a newline (ADR-0014). It is the one implementation o
 ## Execution context
 
 `execctx` keeps the execution context of a unit of work in the `context.Context` it is handed, as a
-node in a hierarchy (ADR-0056). `Entry` starts a child of the node the context holds, or a root when
-it holds none; `Isolated` starts a root; `Execute` and `ExecuteIsolated` run a function under a node
-and close it; `EntryRemote` starts a node under a Remote parent holding the ID another service sent.
-`done` closes a node, and a `Set` on it afterwards is dropped. A property is a typed `Key[T]`:
-`Set` writes on the node the context holds, `Get` walks up to the nearest ancestor, live. `Attrs`
-flattens a node into the group `execution_context` (`id`, `chain`, `entry_point`) and then one
-attribute per property, nearest value winning, sorted by name. The ID and the service name cross
-a service boundary, in `IDHeader` (`X-Correlation-Id`) and `ServiceNameHeader` (`X-Service-Name`),
-checked by `ValidID` and `ValidServiceName`; nothing else does. `WithServiceName` names the root
-`Isolated` or `ExecuteIsolated` starts, every node below it reads that name through `ServiceName`,
-and the other constructors ignore the option. A key is returned by a function, not held in a
-package-level variable, because `gochecknoglobals` forbids a global in a consumer.
+node in a hierarchy (ADR-0056, ADR-0064). `Start` creates the static root of the process once, runs
+the caller's initialiser and freezes the root's properties; `ExecuteRoot` runs a function under a
+child of it. `Child` starts a child of the node the context holds, or a node with no parent when it
+holds none, and keeps its Correlation ID; `NewUnitOfWork` does the same with a new Correlation ID;
+`ContinueFrom` starts a unit of work under a Remote parent from the two IDs another service sent;
+`Execute` and `ExecuteUnitOfWork` run a function under a node and close it. `done` closes a node,
+and a `Set` on it afterwards is dropped. A property is a typed `Key[T]`: `Set` writes on the node
+the context holds, `Get` walks up to the nearest ancestor, live. `Attrs` flattens a node into the
+group `execution_context` (`id`, `chain`, `entry_point`), then `correlation_id` when the node has
+one, then one attribute per property, nearest value winning, sorted by name. The Correlation ID,
+the node's ID and the service name cross a service boundary, in `CorrelationIDHeader`
+(`X-Correlation-Id`), `UpstreamIDHeader` (`X-Upstream-Id`) and `UpstreamServiceHeader`
+(`X-Upstream-Service`), checked by `ValidID` and `ValidServiceName`; nothing else does.
+`WithServiceName` names a node and those beneath it, read through `ServiceName`. A key is returned
+by a function, not held in a package-level variable, because `gochecknoglobals` forbids a global in
+a consumer. A test that needs the static root starts it with `execctxtest.Start`, which resets it,
+and does not run in parallel with another that does.
 
 ## Security context
 
@@ -120,7 +125,7 @@ Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, 
 `With`/`WithGroup` logger of one built `Logger`) receive each record after redaction and decide their
 own level. A `Logger` has only context-taking methods (`DebugContext`, `InfoContext`, `WarnContext`,
 `ErrorContext`, `Log`, `LogAttrs`); an outermost handler (`execctx.go`) adds `execctx.Attrs(ctx)`
-(id, chain, entry point, properties) and then `securityctx.Attrs(ctx)` to each record before
+(id, chain, entry point, Correlation ID, properties) and then `securityctx.Attrs(ctx)` to each record before
 redaction, so they are redacted like the record's own attributes, and a context mark keeps nested Loggers from adding them twice. Redacting a
 redacted record changes nothing. `redaction`'s tests pin the redaction rules and `logging`'s `redact_test.go` the
 handler; `logtest` is the non-redacting test recorder. A test

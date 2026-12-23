@@ -28,6 +28,25 @@
 // the phase ends it without a failure. In each case no further Start is called and shutdown
 // begins, stopping the Runners whose Start was called.
 //
+// # Execution context
+//
+// The Runners share one execution context, a child of the process's static root, which holds the
+// service name WithServiceName sets, or else the root's. It holds no Correlation ID, even when Run
+// is given the context of a command that has one: a Runner is no operation, and one ID would cover
+// everything the process does. A Runner starts one for each operation it performs, with
+// execctx.NewUnitOfWork.
+//
+// Run never starts the static root. The Execute functions of go.vipengele.org/cli/core do; any
+// other main calls execctx.Start once, before Run:
+//
+//	if err := execctx.Start(nil, execctx.WithServiceName("orders")); err != nil {
+//		// ...
+//	}
+//	err := sup.Run(ctx)
+//
+// With no root started, as in a test, the Runners run under a child of the execution context Run
+// is given and inherit its properties, service name and Correlation ID.
+//
 // # Ready
 //
 // WithReady registers a function Run calls once, after every Runner's Start has returned, as the
@@ -44,9 +63,6 @@
 // exactly once on each, including one whose Start failed, panicked or has not returned. After Stop
 // returns the Supervisor waits for Done to close, or, for a Runner whose Start has not returned,
 // for Start to return; the return of Stop alone is never taken as the Runner having exited.
-//
-// The root execution context Run starts holds the service name WithServiceName sets, or the
-// service name of the context Run is given.
 //
 // The Runners share one grace period for the whole shutdown, ten seconds unless WithGrace sets
 // another. It is shared, not a budget per Runner. A Runner whose Stop returns an error, or whose
