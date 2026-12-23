@@ -37,9 +37,14 @@ describe what is sensitive and have nothing to do with `slog`, so they move to t
   attributes, with groups and attribute names as the path, and to each complete JSON line. A line too
   long for the writer's buffer falls back to the name, prefix and pattern Finders, and the
   documentation says so. A Redaction means the same thing in a logger and in content redaction.
-- **Media types.** JSON and `+json`, and `text/*`, are redacted. Any other type, and any charset that is
-  not UTF-8, returns a refusal, and the caller drops the content. A redactor reports the redacted value
-  and whether anything was replaced, and never hands back content it could not judge.
+- **Media types.** JSON and `+json` are redacted. Every other type, text included, and any charset that
+  is not UTF-8 return a refusal, and the caller drops the content. Text declares no key syntax or
+  structure: the name Finder reads only `Name: value` in it, so `password=hunter2` or
+  `<password>hunter2</password>` would pass with its secret in it, and a path finds nothing in JSON
+  sent as text. A caller that knows its text redacts it as a string. Supporting another type is an
+  additive change. A
+  redactor reports the redacted value and whether anything was replaced, and never hands back content
+  it could not judge.
 - **Logging is an adapter.** `commons/logging` keeps the `Logger`, `New`, `Wrap`, `Default`, `Discard`,
   the fan-out, downstream handlers, the `slog.Handler` that walks attributes and `logtest`. The
   `Redaction` type is `redaction.Redaction`, with no alias in `logging`.

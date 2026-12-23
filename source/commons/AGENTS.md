@@ -62,14 +62,19 @@ that redacts what is written through it. It imports no logging package, so a con
 `slog` (`cli/core`) takes its rules from here, and `logging` adapts it.
 
 A `Path` Finder (a JSONPath of `$`, `.name`, `['name']` and `.*`, matched on the whole key path; `Path`
-panics on any other syntax) names a node by structure, so it finds nothing in text. Only
+panics on any other syntax) names a node by structure, so it finds nothing in text.
 `Redactor.JSONBytes` (byte-exact token rewriter, nesting bounded at 10000 levels, strings redacted on
-their decoded text) and `Redactor.Value` (walker over a decoded value, returning `Result[any]`) apply
-it; both refuse input they cannot judge with an error wrapping `ErrCannotRedact`. `Value` bounds nesting
-at 10000 levels too, so a map or slice that holds itself is refused. `Writer` applies path Rules to
+their decoded text), `Redactor.Value` (walker over a decoded value, returning `Result[any]`) and
+`Redactor.Content` apply it; all three refuse input they cannot judge with an error wrapping
+`ErrCannotRedact`. `Value` bounds nesting at 10000 levels too, so a map or slice that holds itself is
+refused. `Content(mediaType, b)` is the entry point for captured content: `application/json` and
+`+json` go to `JSONBytes`, and any other type (every `text/*` included, `text/plain` too, as text
+declares no key syntax or structure for the Finders to read), a charset other than UTF-8 and invalid
+UTF-8 are refused. `Redactor.String` and `Strings` redact a string, or each element
+of a list on its own, as text. `Writer` applies path Rules to
 each complete line that is a JSON object or array, but not to other lines or to a line it writes in
 pieces (over 64 KiB held before its newline, or flushed part way). `Redactor.Text` and
-`Redactor.JSON` do not apply them. `logging`'s handler applies them to the message (path `$.msg`) and
+`Redactor.JSON` do not apply them, nor do `String` and `Strings`. `logging`'s handler applies them to the message (path `$.msg`) and
 the attributes, reading a record as the JSON object `slog.JSONHandler` writes (`logging/paths.go`,
 through `Redactor.HasPathRules` and `PathMarker`; `logging/doc.go` lists what they miss).
 `HasRules` does not count path Rules.
