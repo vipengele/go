@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"go.vipengele.org/commons/logging"
 )
 
 const (
@@ -32,6 +34,10 @@ type Client struct {
 	// the part of an error response body that is kept; unlimited is no cap.
 	maxResponseBytes      int64
 	maxResponseErrorBytes int64
+
+	logger *logging.Logger
+	// logConfig holds the resolved MaxBodyBytes; unlimited is no cap.
+	logConfig LogConfig
 }
 
 var (
@@ -52,6 +58,8 @@ type config struct {
 	engineSet             bool
 	maxResponseBytes      int64
 	maxResponseErrorBytes int64
+	logger                *logging.Logger
+	logConfig             LogConfig
 
 	// errs holds the errors the options reported; build returns the first. A clone starts with
 	// none, so an option's error never outlives the build it failed.
@@ -230,6 +238,14 @@ func build(cfg config, opts []Option) (*Client, error) {
 		return nil, err
 	}
 
+	logger := cfg.logger
+	if logger == nil {
+		logger = logging.Default()
+	}
+
+	logConfig := cfg.logConfig
+	logConfig.MaxBodyBytes = resolveCap(logConfig.MaxBodyBytes, defaultMaxLogBodyBytes)
+
 	return &Client{
 		cfg:                   cfg,
 		baseURL:               base,
@@ -237,6 +253,8 @@ func build(cfg config, opts []Option) (*Client, error) {
 		transport:             transport,
 		maxResponseBytes:      cfg.maxResponseBytes,
 		maxResponseErrorBytes: cfg.maxResponseErrorBytes,
+		logger:                logger,
+		logConfig:             logConfig,
 	}, nil
 }
 

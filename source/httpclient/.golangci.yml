@@ -30,3 +30,4 @@ linters:
             - go.vipengele.org/resilience
             - go.vipengele.org/commons/clock
             - go.vipengele.org/commons/execctx
+            - go.vipengele.org/commons/logging
