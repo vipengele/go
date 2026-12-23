@@ -28,6 +28,10 @@ const (
 // to the logger of WithLogger: "http request", or "http request not sent" when no request reached
 // the wire. The record is written once the response headers arrive or the call fails, with the
 // request's context, and counts in http.sends every request the Filters handed to the Engine.
+//
+// A Client that logs response bodies (LogConfig.ResponseBody) writes the record when the response
+// body is closed instead, with http.elapsed still ending at the response headers. A response whose
+// body is never closed then gets no record.
 type Client struct {
 	cfg config
 
@@ -257,7 +261,7 @@ func build(cfg config, opts []Option) (*Client, error) {
 		cfg:                   cfg,
 		baseURL:               base,
 		header:                cfg.header,
-		transport:             logCalls(logger, transport),
+		transport:             logCalls(logger, logConfig, transport),
 		maxResponseBytes:      cfg.maxResponseBytes,
 		maxResponseErrorBytes: cfg.maxResponseErrorBytes,
 		logger:                logger,

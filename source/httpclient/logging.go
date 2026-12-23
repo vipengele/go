@@ -28,26 +28,56 @@ type loggedCallKey struct{}
 // A loggedCall is what the probe saw of one call. An attempt a policy abandoned can still be
 // running when the record is written, so its fields are guarded by mu.
 type loggedCall struct {
+	cfg LogConfig
+
 	mu    sync.Mutex
 	sends int
 	// last is the send that started last, nil before the first.
 	last *loggedSend
 }
 
-// A loggedSend is one request handed to the Engine. The status is 0 until a response arrives.
+// A loggedSend is one request handed to the Engine.
 type loggedSend struct {
+	// headers holds the attribute of the request headers when they are logged.
+	headers []slog.Attr
+	// body is nil when the request body is not logged or there is none.
+	body     *loggedBody
+	response loggedResponse
+	// prev is the send before this one, kept until this one has ended.
+	prev *loggedSend
+}
+
+// A loggedResponse is what a record carries of a response beside its body. The status is 0 when no
+// response arrived.
+type loggedResponse struct {
 	status    int
 	requestID string
+	// headers holds the attribute of the response headers when they are logged.
+	headers []slog.Attr
+}
+
+// loggedResponse returns what a record carries of resp.
+func (cfg LogConfig) loggedResponse(resp *http.Response) loggedResponse {
+	r := loggedResponse{status: resp.StatusCode, requestID: resp.Header.Get(requestIDHeader)}
+	if cfg.ResponseHeaders {
+		r.headers = []slog.Attr{logging.Headers("http.response.headers", resp.Header)}
+	}
+
+	return r
 }
 
 // logCalls returns the Transport that sends each request through next, a chain that ends in a
 // probe, and writes one record of the call to logger once next returns. It sits outside every
 // Filter, so the record holds the outcome the caller gets, after retries, refusals and the replay
 // of an auth Filter.
-func logCalls(logger *logging.Logger, next Transport) Transport {
+//
+// When cfg logs response bodies the record waits for the caller to close the body, and holds what
+// the caller read of it. A 101 Switching Protocols response is recorded at once and its body left as
+// it is: the body is the upgraded connection, which has no end to wait for.
+func logCalls(logger *logging.Logger, cfg LogConfig, next Transport) Transport {
 	return TransportFunc(func(req *http.Request) (*http.Response, error) {
 		ctx := req.Context()
-		call := &loggedCall{}
+		call := &loggedCall{cfg: cfg}
 		start := time.Now()
 
 		resp, err := next.RoundTrip(req.WithContext(context.WithValue(ctx, loggedCallKey{}, call)))
@@ -55,9 +85,21 @@ func logCalls(logger *logging.Logger, next Transport) Transport {
 			err = errNilResponse()
 		}
 
-		call.write(logger, req, resp, err, time.Since(start))
+		elapsed := time.Since(start)
+		outcome := call.outcome(resp, err)
 
-		return resp, err
+		if !cfg.ResponseBody || err != nil || resp.StatusCode == http.StatusSwitchingProtocols || !hasBody(resp.Body) {
+			call.write(logger, req, outcome, nil, err, elapsed)
+
+			return resp, err
+		}
+
+		body := newLoggedBody(resp.Header, resp.ContentLength, cfg.MaxBodyBytes)
+		resp.Body = withWriteSide(onClose(body.copy(resp.Body), func() {
+			call.write(logger, req, outcome, body, nil, elapsed)
+		}), resp.Body)
+
+		return resp, nil
 	})
 }
 
@@ -75,7 +117,17 @@ func probeSends(engine Transport) Transport {
 		}
 
 		ended := ctx.Err() != nil
-		send := call.begin()
+		send := &loggedSend{}
+
+		if call.cfg.RequestHeaders {
+			send.headers = []slog.Attr{logging.Headers("http.request.headers", req.Header)}
+		}
+
+		if call.cfg.RequestBody && hasBody(req.Body) {
+			req, send.body = logRequestBody(req, call.cfg.MaxBodyBytes)
+		}
+
+		call.begin(send)
 
 		resp, err := engine.RoundTrip(req)
 
@@ -86,47 +138,58 @@ func probeSends(engine Transport) Transport {
 	})
 }
 
-// begin counts a send and makes it the last.
-func (c *loggedCall) begin() *loggedSend {
+// begin counts send and makes it the last.
+func (c *loggedCall) begin(send *loggedSend) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.sends++
-	c.last = &loggedSend{}
-
-	return c.last
+	send.prev, c.last = c.last, send
 }
 
 // end records the response of send. An unsent one, which the Engine refused or whose context had
-// ended before it reached the Engine, is not counted.
+// ended before it reached the Engine, is not counted, and the send before it is the last again.
 func (c *loggedCall) end(send *loggedSend, resp *http.Response, unsent bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if unsent {
 		c.sends--
+
+		if c.last == send {
+			c.last = send.prev
+		}
 	}
 
+	send.prev = nil
+
 	if resp != nil {
-		send.status, send.requestID = resp.StatusCode, resp.Header.Get(requestIDHeader)
+		send.response = c.cfg.loggedResponse(resp)
 	}
 }
 
-// write writes the record of the call that sent req and returned resp or err. It uses req's own
-// context, so the record carries the execution context of the caller.
-func (c *loggedCall) write(logger *logging.Logger, req *http.Request, resp *http.Response, err error, elapsed time.Duration) {
+// outcome returns the response the record of a call that returned resp or err carries.
+func (c *loggedCall) outcome(resp *http.Response, err error) loggedResponse {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	var outcome loggedSend
-
 	switch {
 	case err == nil:
-		outcome = loggedSend{status: resp.StatusCode, requestID: resp.Header.Get(requestIDHeader)}
-	case c.last != nil && c.last.status >= http.StatusInternalServerError && refusedByPolicy(err):
+		return c.cfg.loggedResponse(resp)
+	case c.last != nil && c.last.response.status >= http.StatusInternalServerError && refusedByPolicy(err):
 		// The refusal hides the 5xx that led to it, so the record carries that response's status.
-		outcome = *c.last
+		return c.last.response
+	default:
+		return loggedResponse{}
 	}
+}
+
+// write writes the record of the call that sent req and ended in outcome or err. body is the copy
+// of the response body, nil for none. It uses req's own context, so the record carries the
+// execution context of the caller.
+func (c *loggedCall) write(logger *logging.Logger, req *http.Request, outcome loggedResponse, body *loggedBody, err error, elapsed time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
 	message := callMessage
 	if c.sends == 0 {
@@ -146,6 +209,17 @@ func (c *loggedCall) write(logger *logging.Logger, req *http.Request, resp *http
 	fields = append(fields, slog.Duration("elapsed", elapsed), slog.Int("sends", c.sends))
 
 	attrs := []slog.Attr{slog.GroupAttrs("http", fields...)}
+
+	// The headers and bodies stand beside the group, under their whole names: a Logger with no rules
+	// renders logging.Headers and logging.Content only outside a group.
+	if c.last != nil {
+		attrs = append(attrs, c.last.headers...)
+		attrs = append(attrs, c.last.body.attrs("http.request.body")...)
+	}
+
+	attrs = append(attrs, outcome.headers...)
+	attrs = append(attrs, body.attrs("http.response.body")...)
+
 	if outcome.requestID != "" {
 		attrs = append(attrs, slog.String("downstream_request_id", outcome.requestID))
 	}
