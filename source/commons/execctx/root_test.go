@@ -46,6 +46,9 @@ func TestStartFreezesRoot(t *testing.T) {
 	}
 
 	n := nodeFrom(rootCtx)
+	if got := CorrelationID(rootCtx); got != "" {
+		t.Errorf("CorrelationID(root) = %q, want empty", got)
+	}
 	if n.parent != nil || n.name != "svc" || !n.started.Equal(at) || n.isClosed() {
 		t.Errorf("root parent = %v, name = %q, started = %v, closed = %v", n.parent, n.name, n.started, n.isClosed())
 	}
@@ -99,7 +102,7 @@ func TestExecuteRootKeepsContextWithoutItsNode(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), valueKey{}, "kept"))
 	defer cancel()
-	ctx, done := Isolated(ctx, WithServiceName("other"))
+	ctx, done := NewUnitOfWork(ctx, WithServiceName("other"))
 	defer done()
 	key.Set(ctx, "caller")
 	caller.Set(ctx, "caller")
@@ -113,6 +116,9 @@ func TestExecuteRootKeepsContextWithoutItsNode(t *testing.T) {
 		}
 		if child.clock != rootClock || child.name != "svc" {
 			t.Errorf("clock = %v, name = %q, want the root's", child.clock, child.name)
+		}
+		if got := CorrelationID(ctx); got != "" {
+			t.Errorf("CorrelationID = %q, want none of the caller's", got)
 		}
 		if got, _ := key.Get(ctx); got != "root" {
 			t.Errorf("property = %q, want root", got)

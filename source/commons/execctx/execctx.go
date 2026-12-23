@@ -14,6 +14,18 @@ import (
 	"go.vipengele.org/commons/clock"
 )
 
+// CorrelationIDHeader is the HTTP header that carries the Correlation ID of an operation, unchanged,
+// to every service that takes part in it.
+const CorrelationIDHeader = "X-Correlation-Id"
+
+// UpstreamIDHeader is the HTTP header that carries the ID of the caller's node to the service it
+// calls.
+const UpstreamIDHeader = "X-Upstream-Id"
+
+// UpstreamServiceHeader is the HTTP header that carries the caller's service name to the service
+// it calls.
+const UpstreamServiceHeader = "X-Upstream-Service"
+
 // IDHeader is the HTTP header that carries the ID of the caller's node to the service it calls.
 const IDHeader = "X-Correlation-Id"
 
@@ -32,8 +44,7 @@ const maxServiceNameLength = 64
 // directly, so one depth serves all of them.
 const callerSkip = 2
 
-// Option configures a node that Start, ExecuteRoot, Entry, Isolated, Execute, ExecuteIsolated or
-// EntryRemote starts.
+// Option configures the node a function of this package starts.
 type Option func(*options)
 
 type options struct {
@@ -49,14 +60,11 @@ func WithClock(c clock.Clock) Option {
 	return func(o *options) { o.clock = c }
 }
 
-// WithServiceName makes the root node that Isolated or ExecuteIsolated starts hold name as its
-// service name. Entry, Execute and EntryRemote ignore it, and so do both when name is not
+// WithServiceName makes the node hold name as its service name. It is ignored when name is not
 // ValidServiceName. Without it a node holds the service name of the node the given context holds,
-// and none when that context holds none, so a name given to a root reaches every node started
-// beneath it.
-//
-// Start and ExecuteRoot take it too: Start names the static root, and a node ExecuteRoot starts
-// holds the static root's name unless given a valid one of its own.
+// and none when that context holds none, so a name reaches every node started beneath the one it is
+// given to, down to a node given its own. ExecuteRoot uses the static root's name in place of the
+// given context's.
 func WithServiceName(name string) Option {
 	return func(o *options) {
 		if ValidServiceName(name) {
@@ -65,29 +73,85 @@ func WithServiceName(name string) Option {
 	}
 }
 
-// Entry returns a context derived from ctx holding a new node, the child of the node ctx holds or
-// a root when ctx holds none, and a done that closes the node. The returned context keeps every
-// value, the cancellation and the deadline of ctx; ctx itself still holds its own node.
+// Child returns a context derived from ctx holding a new node, the child of the node ctx holds or
+// a node with no parent when ctx holds none, and a done that closes the node. The returned context
+// keeps every value, the cancellation and the deadline of ctx; ctx itself still holds its own node.
+//
+// The new node belongs to the operation of ctx's node: it holds the same Correlation ID, and none
+// when ctx's node holds none.
 //
 // done records the time the node ended, and a property set on the node afterwards is dropped.
 // Calling done again does nothing.
+func Child(ctx context.Context, opts ...Option) (context.Context, func()) {
+	n := start(nodeFrom(ctx), CorrelationID(ctx), resolve(ctx, opts))
+	return with(ctx, n), n.end
+}
+
+// NewUnitOfWork returns what Child does, except that the new node starts an operation: it holds a
+// new Correlation ID, whatever the node ctx holds has. The new node is still the child of ctx's
+// node and reads its properties and service name.
+func NewUnitOfWork(ctx context.Context, opts ...Option) (context.Context, func()) {
+	n := start(nodeFrom(ctx), newID(), resolve(ctx, opts))
+	return with(ctx, n), n.end
+}
+
+// ContinueFrom starts the unit of work of something received from another service, which sent
+// upstreamID as the ID of its own node and correlationID as the Correlation ID of the operation.
+// It returns a context derived from ctx holding the new node and a done that closes it.
+//
+// The new node's parent is a Remote parent whose ID is upstreamID, itself the child of the node ctx
+// holds, if any, and done closes the Remote parent too. When upstreamID is not ValidID it is ignored
+// and the new node is the child of ctx's node. The new node holds correlationID, or a new
+// Correlation ID when correlationID is not ValidID. It never holds that of ctx's node, which many
+// received units of work can share. Each of the two IDs is used or ignored independently of the
+// other.
+//
+// The Remote parent stands for code in the other service, so its entry point is empty and its
+// start time is the zero time, both unknown.
+func ContinueFrom(ctx context.Context, upstreamID, correlationID string, opts ...Option) (context.Context, func()) {
+	o := resolve(ctx, opts)
+	if !ValidID(correlationID) {
+		correlationID = newID()
+	}
+	if !ValidID(upstreamID) {
+		n := start(nodeFrom(ctx), correlationID, o)
+		return with(ctx, n), n.end
+	}
+
+	remote := newRemote(nodeFrom(ctx), upstreamID, o)
+	n := start(remote, correlationID, o)
+	return with(ctx, n), func() {
+		n.end()
+		remote.end()
+	}
+}
+
+// Entry is Child under another name.
 func Entry(ctx context.Context, opts ...Option) (context.Context, func()) {
-	n := start(nodeFrom(ctx), resolve(ctx, opts, false))
+	n := start(nodeFrom(ctx), CorrelationID(ctx), resolve(ctx, opts))
 	return with(ctx, n), n.end
 }
 
 // Isolated returns a context derived from ctx holding a new root node, and a done that closes it
-// as Entry's does. The returned context keeps every value, the cancellation and the deadline of
-// ctx; only the node has no parent.
+// as Child's does. The returned context keeps every value, the cancellation and the deadline of
+// ctx; only the node has no parent and no Correlation ID.
 func Isolated(ctx context.Context, opts ...Option) (context.Context, func()) {
-	n := start(nil, resolve(ctx, opts, true))
+	n := start(nil, "", resolve(ctx, opts))
 	return with(ctx, n), n.end
 }
 
-// Execute runs fn under a node Entry would start and closes the node when fn returns or panics.
+// Execute runs fn under a node Child would start and closes the node when fn returns or panics.
 // It returns what fn returns.
 func Execute(ctx context.Context, fn func(context.Context) error, opts ...Option) error {
-	n := start(nodeFrom(ctx), resolve(ctx, opts, false))
+	n := start(nodeFrom(ctx), CorrelationID(ctx), resolve(ctx, opts))
+	defer n.end()
+	return fn(with(ctx, n))
+}
+
+// ExecuteUnitOfWork runs fn under a node NewUnitOfWork would start and closes the node when fn
+// returns or panics. It returns what fn returns.
+func ExecuteUnitOfWork(ctx context.Context, fn func(context.Context) error, opts ...Option) error {
+	n := start(nodeFrom(ctx), newID(), resolve(ctx, opts))
 	defer n.end()
 	return fn(with(ctx, n))
 }
@@ -95,7 +159,7 @@ func Execute(ctx context.Context, fn func(context.Context) error, opts ...Option
 // ExecuteIsolated runs fn under a root node Isolated would start and closes the node when fn
 // returns or panics. It returns what fn returns.
 func ExecuteIsolated(ctx context.Context, fn func(context.Context) error, opts ...Option) error {
-	n := start(nil, resolve(ctx, opts, true))
+	n := start(nil, "", resolve(ctx, opts))
 	defer n.end()
 	return fn(with(ctx, n))
 }
@@ -104,25 +168,20 @@ func ExecuteIsolated(ctx context.Context, fn func(context.Context) error, opts .
 // its own node. It returns a context derived from ctx holding the new node and a done that closes
 // it. The new node's parent is a Remote parent whose ID is id, itself the child of the node ctx
 // holds or a root when ctx holds none, and done closes the Remote parent too. When id is not
-// ValidID it is ignored and EntryRemote behaves as Entry.
+// ValidID it is ignored and EntryRemote behaves as Child. The new node holds the Correlation ID of
+// ctx's node, as Child's does.
 //
 // The Remote parent stands for code in the other service, so its entry point is empty and its
 // start time is the zero time, both unknown. The request node keeps the receiver's start.
 func EntryRemote(ctx context.Context, id string, opts ...Option) (context.Context, func()) {
-	o := resolve(ctx, opts, false)
+	o := resolve(ctx, opts)
 	if !ValidID(id) {
-		n := start(nodeFrom(ctx), o)
+		n := start(nodeFrom(ctx), CorrelationID(ctx), o)
 		return with(ctx, n), n.end
 	}
 
-	remote := &node{
-		parent: nodeFrom(ctx),
-		id:     id,
-		remote: true,
-		name:   o.name,
-		clock:  o.clock,
-	}
-	n := start(remote, o)
+	remote := newRemote(nodeFrom(ctx), id, o)
+	n := start(remote, CorrelationID(ctx), o)
 	return with(ctx, n), func() {
 		n.end()
 		remote.end()
@@ -133,6 +192,15 @@ func EntryRemote(ctx context.Context, id string, opts ...Option) (context.Contex
 func ID(ctx context.Context) string {
 	if n := nodeFrom(ctx); n != nil {
 		return n.id
+	}
+	return ""
+}
+
+// CorrelationID returns the Correlation ID of the node ctx holds, and "" when ctx holds none or the
+// node has none, as the static root and a node Child starts beneath it have none.
+func CorrelationID(ctx context.Context) string {
+	if n := nodeFrom(ctx); n != nil {
+		return n.correlationID
 	}
 	return ""
 }
@@ -153,7 +221,7 @@ func ValidServiceName(name string) bool {
 }
 
 // ValidID reports whether id is 1 to 128 characters, each an ASCII letter or digit, '.', '_' or
-// '-'. Only a valid ID received from another service becomes a Remote parent.
+// '-'. Only a valid ID received from another service becomes a Remote parent or a Correlation ID.
 func ValidID(id string) bool {
 	return validToken(id, maxIDLength)
 }
@@ -190,36 +258,38 @@ func with(ctx context.Context, n *node) context.Context {
 	return context.WithValue(ctx, ctxKey{}, n)
 }
 
-// resolve applies opts over the defaults for a node started from ctx. The service name is the
-// option's only when named is true, and otherwise the name of the node ctx holds.
-func resolve(ctx context.Context, opts []Option, named bool) options {
+// resolve applies opts over the defaults for a node started from ctx: the clock and the service
+// name of the node ctx holds.
+func resolve(ctx context.Context, opts []Option) options {
 	o := options{clock: clock.System()}
-	inherited := ""
 	if n := nodeFrom(ctx); n != nil {
 		o.clock = n.clock
-		inherited = n.name
+		o.name = n.name
 	}
-	o.name = inherited
 	for _, opt := range opts {
 		opt(&o)
-	}
-	if !named {
-		o.name = inherited
 	}
 	return o
 }
 
 // start creates a node under parent, recording as its entry point the caller of the exported
-// function that called start.
-func start(parent *node, o options) *node {
+// function that called start. The caller states the Correlation ID, "" for none: start never takes
+// it from parent, because which work shares an operation does not follow from the tree.
+func start(parent *node, correlationID string, o options) *node {
 	return &node{
-		parent:  parent,
-		id:      newID(),
-		entry:   callerAt(callerSkip + 1),
-		started: o.clock.Now(),
-		name:    o.name,
-		clock:   o.clock,
+		parent:        parent,
+		id:            newID(),
+		correlationID: correlationID,
+		entry:         callerAt(callerSkip + 1),
+		started:       o.clock.Now(),
+		name:          o.name,
+		clock:         o.clock,
 	}
+}
+
+// newRemote creates the Remote parent whose ID is id, a child of parent.
+func newRemote(parent *node, id string, o options) *node {
+	return &node{parent: parent, id: id, remote: true, name: o.name, clock: o.clock}
 }
 
 // newID returns 32 lowercase hex digits from 16 random bytes. crypto/rand.Read never returns an
@@ -267,11 +337,14 @@ type propKey struct {
 	typ  reflect.Type
 }
 
-// node is an execution context. parent, id, entry, started, remote, name and clock are fixed at creation
-// and read without a lock; props, frozen, closed and ended are guarded by mu.
+// node is an execution context. parent, id, correlationID, entry, started, remote, name and clock
+// are fixed at creation and read without a lock; props, frozen, closed and ended are guarded by mu.
 type node struct {
-	parent  *node
-	id      string
+	parent *node
+	id     string
+	// correlationID names the operation the node belongs to, "" when it belongs to none.
+	correlationID string
+
 	entry   entryPoint
 	started time.Time
 	// remote marks a Remote parent: the node of a caller in another service, holding its ID.

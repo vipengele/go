@@ -102,6 +102,27 @@ func TestAttrsFlattensPropertiesNearestWinsInStableOrder(t *testing.T) {
 	}
 }
 
+func TestAttrsWritesCorrelationIDOutsideTheGroup(t *testing.T) {
+	t.Parallel()
+	ctx, done := ContinueFrom(t.Context(), "", "op1")
+	defer done()
+	NewKey[string]("alpha").Set(ctx, "a")
+
+	attrs := Attrs(ctx)
+	if got, want := props(attrs), []string{"correlation_id=op1", "alpha=a"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("attributes after the group = %v, want %v", got, want)
+	}
+	if g := groupOf(t, attrs); len(g) != 3 {
+		t.Errorf("group = %v, want id, chain and entry_point only", g)
+	}
+
+	none, noneDone := Child(t.Context())
+	defer noneDone()
+	if got := props(Attrs(none)); len(got) != 0 {
+		t.Errorf("attributes of a node with no Correlation ID = %v, want none", got)
+	}
+}
+
 func TestAttrsThroughJSONHandler(t *testing.T) {
 	t.Parallel()
 	ctx, done := Entry(t.Context())

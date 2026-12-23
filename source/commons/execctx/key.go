@@ -19,8 +19,8 @@ type Key[T any] struct {
 // which Attrs writes the property, so it names no secret and no personal data. NewKey panics when
 // name is empty, is the name of the group Attrs writes the ID and chain in, starts with that name
 // and a dot, is security_context (the group securityctx writes the principal in) or starts with
-// that name and a dot, or is one of the record fields slog.TimeKey, slog.LevelKey, slog.MessageKey
-// and slog.SourceKey, each compared without regard to case, since encoding/json matches struct
+// that name and a dot, is correlation_id, or is one of the record fields
+// slog.TimeKey, slog.LevelKey, slog.MessageKey and slog.SourceKey, each compared without regard to case, since encoding/json matches struct
 // fields case-insensitively. Attrs writes each property as a top-level attribute, so such a name
 // would make a JSON record carry the field twice, or render in a text record exactly as the
 // group's own field.
@@ -31,7 +31,7 @@ type Key[T any] struct {
 func NewKey[T any](name string) Key[T] {
 	first, _, _ := strings.Cut(name, ".")
 	if name == "" || strings.EqualFold(first, groupKey) || strings.EqualFold(first, securityContextKey) ||
-		isRecordField(name) {
+		strings.EqualFold(name, correlationIDKey) || isRecordField(name) {
 		panic("execctx: invalid key name " + strconv.Quote(name))
 	}
 	return Key[T]{k: propKey{name: name, typ: reflect.TypeFor[T]()}}

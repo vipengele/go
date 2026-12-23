@@ -363,7 +363,7 @@ func TestConcurrentSetGetDoneAttrs(t *testing.T) {
 
 func TestNewKeyPanicsOnReservedName(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"", "execution_context", "execution_context.id", "time", "level", "msg", "source", "EXECUTION_CONTEXT", "Msg", "Execution_Context.id", "security_context", "security_context.id", "Security_Context", "SECURITY_CONTEXT.id", "ſecurity_context", "ſecurity_context.id"} {
+	for _, name := range []string{"", "execution_context", "execution_context.id", "time", "level", "msg", "source", "EXECUTION_CONTEXT", "Msg", "Execution_Context.id", "security_context", "security_context.id", "Security_Context", "SECURITY_CONTEXT.id", "ſecurity_context", "ſecurity_context.id", "correlation_id", "Correlation_ID"} {
 		func() {
 			defer func() {
 				if recover() == nil {

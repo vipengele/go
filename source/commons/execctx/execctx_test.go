@@ -570,35 +570,27 @@ func TestInvalidServiceNameReadsAbsent(t *testing.T) {
 	}
 }
 
-func TestEntryAndEntryRemoteIgnoreServiceName(t *testing.T) {
+func TestNearestServiceNameWins(t *testing.T) {
 	t.Parallel()
 	root, rootDone := Isolated(t.Context(), WithServiceName("billing"))
 	defer rootDone()
 
-	entry, entryDone := Entry(root, WithServiceName("other"))
-	defer entryDone()
-	remote, remoteDone := EntryRemote(root, "abc", WithServiceName("other"))
-	defer remoteDone()
-	invalid, invalidDone := EntryRemote(root, "", WithServiceName("other"))
-	defer invalidDone()
-	if err := Execute(root, func(ctx context.Context) error {
-		if got := ServiceName(ctx); got != "billing" {
-			t.Errorf("Execute: ServiceName = %q, want billing", got)
-		}
-		return nil
-	}, WithServiceName("other")); err != nil {
-		t.Fatal(err)
-	}
-
-	for name, ctx := range map[string]context.Context{"Entry": entry, "EntryRemote": remote, "EntryRemote invalid": invalid} {
-		if got := ServiceName(ctx); got != "billing" {
-			t.Errorf("%s: ServiceName = %q, want billing", name, got)
-		}
-	}
-	bare, bareDone := Entry(t.Context(), WithServiceName("other"))
-	defer bareDone()
-	if got := ServiceName(bare); got != "" {
-		t.Errorf("Entry on bare context: ServiceName = %q, want empty", got)
+	for name, start := range starters() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			named, done := start(root, WithServiceName("other"))
+			defer done()
+			beneath, beneathDone := start(named, WithServiceName("not valid"))
+			defer beneathDone()
+			for _, ctx := range []context.Context{named, beneath} {
+				if got := ServiceName(ctx); got != "other" {
+					t.Errorf("ServiceName = %q, want other", got)
+				}
+			}
+			if got := ServiceName(root); got != "billing" {
+				t.Errorf("ServiceName(root) = %q, want billing", got)
+			}
+		})
 	}
 }
 

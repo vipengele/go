@@ -13,6 +13,7 @@ import (
 
 	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/commons/execctx"
+	"go.vipengele.org/commons/execctx/execctxtest"
 	"go.vipengele.org/commons/securityctx"
 )
 
@@ -300,6 +301,33 @@ func TestSecurityContextSurvivesIsolated(t *testing.T) {
 	}
 	if after.ExecutionContextID() != execctx.ID(ctx) || after.ExecutionContextID() == execctx.ID(isolated) {
 		t.Errorf("ExecutionContextID() = %q, want the establishing %q", after.ExecutionContextID(), execctx.ID(ctx))
+	}
+}
+
+func TestSecurityContextSurvivesNewUnitOfWorkAndExecuteRoot(t *testing.T) {
+	execctxtest.Start(t, nil)
+	ctx := establish(t, root(t), securityctx.User("alice"))
+	before, _ := securityctx.From(ctx)
+
+	check := func(name string, got context.Context) {
+		t.Helper()
+		if execctx.ID(got) == execctx.ID(ctx) {
+			t.Errorf("%s kept the execution context of ctx", name)
+		}
+		after, ok := securityctx.From(got)
+		if !ok || after.ID() != before.ID() || after.Principal() != securityctx.User("alice") {
+			t.Errorf("From(%s) = %q %v, want %q", name, after.ID(), ok, before.ID())
+		}
+	}
+
+	unit, done := execctx.NewUnitOfWork(ctx)
+	defer done()
+	check("NewUnitOfWork", unit)
+	if err := execctx.ExecuteRoot(ctx, func(ctx context.Context) error {
+		check("ExecuteRoot", ctx)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

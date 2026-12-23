@@ -54,7 +54,7 @@ func Start(initialise func(context.Context) error, opts ...Option) error {
 	}()
 
 	ctx := context.Background() //nolint:forbidigo // the static root belongs to the process and has no caller's context
-	n := start(nil, resolve(ctx, opts, true))
+	n := start(nil, "", resolve(ctx, opts))
 	if initialise != nil {
 		if err := initialise(with(ctx, n)); err != nil {
 			return err
@@ -70,14 +70,14 @@ func Start(initialise func(context.Context) error, opts ...Option) error {
 // started.
 //
 // The context fn receives keeps every value, a security context included, the cancellation and
-// the deadline of ctx. Only the node differs: fn reads no property, service name or clock of the
-// node ctx holds.
+// the deadline of ctx. Only the node differs: fn reads no property, service name, clock or
+// Correlation ID of the node ctx holds. The child has no Correlation ID, as the root has none.
 func ExecuteRoot(ctx context.Context, fn func(context.Context) error, opts ...Option) error {
 	r := root.node.Load()
 	if r == nil {
 		return ErrNotStarted
 	}
-	n := start(r, resolve(with(ctx, r), opts, true))
+	n := start(r, "", resolve(with(ctx, r), opts))
 	defer n.end()
 	return fn(with(ctx, n))
 }
