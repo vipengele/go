@@ -49,9 +49,9 @@ func WithGrace(grace time.Duration) Option {
 	}
 }
 
-// WithServiceName sets the service name of the root execution context Run starts, which every
-// Runner's Start context reads with execctx.ServiceName. Without it the root takes the service name
-// of the context Run is given, and has none when that context holds none. A name that is not
+// WithServiceName sets the service name of the execution context the Runners run under, which every
+// Runner's Start context reads with execctx.ServiceName. Without it they have the service name of
+// the static root, or that of the context Run is given when no root is started. A name that is not
 // execctx.ValidServiceName is rejected by New.
 func WithServiceName(name string) Option {
 	return func(s *Supervisor) error {

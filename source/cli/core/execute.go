@@ -43,23 +43,39 @@ const (
 //
 // It behaves as [ExecuteArgs] does, with SIGINT and SIGTERM as the values of
 // [spec.Env.Interrupts]: the first cancels the run's context and the second returns
-// [ExitInterrupted]. It returns [ExitError] after writing the error, as [ExecuteArgs] writes one,
-// to os.Stderr when the working directory cannot be determined.
+// [ExitInterrupted].
+//
+// It starts the static root of the process with [execctx.Start], named by root's Name, and the
+// command's unit of work is a child of it, so main calls neither [execctx.Start] nor Execute a
+// second time. It returns [ExitError] after writing the error, as [ExecuteArgs] writes one, to
+// os.Stderr when the working directory cannot be determined or the static root cannot be started.
 func Execute(root *spec.Command) int {
-	return executeProcess(name(root), func(env *spec.Env, args []string) int {
-		return ExecuteArgs(env, root, args)
+	return executeProcess(name(root), nil, func(ctx context.Context, env *spec.Env, args []string) int {
+		return executeArgs(ctx, env, root, args, cobra.Config{Output: outputResolver{}.resolve})
 	})
 }
 
-// executeProcess calls run with the environment and the arguments of the process, and returns
-// its exit code. It returns [ExitError] without calling run after writing the error, with tool
-// as its prefix and no renderers, to os.Stderr when the working directory cannot be determined:
-// the failure precedes the run, so no option's renderer applies to it.
+// executeProcess starts the static root of the process, named tool, with initialisers, calls run
+// with a context holding that root and the environment and the arguments of the process, and
+// returns its exit code. It returns [ExitError] without calling run after writing the error, with
+// tool as its prefix and no renderers, to os.Stderr when the working directory cannot be
+// determined or the root cannot be started: the failure precedes the run, so no option's renderer
+// or exit code applies to it.
 //
+// The root holds no Correlation ID, so run starts a unit of work under it for the command.
+//
+// A signal received while the initialisers run ends the process, as nothing could cancel them.
 // While run runs, SIGINT and SIGTERM reach it as values of env.Interrupts instead of ending the
 // process; once executeProcess returns, they have their default effect again.
-func executeProcess(tool string, run func(env *spec.Env, args []string) int) int {
+func executeProcess(tool string, initialisers []func(context.Context) error,
+	run func(ctx context.Context, env *spec.Env, args []string) int,
+) int {
 	env, err := processEnv()
+	if err != nil {
+		errrender.Render(os.Stderr, tool, err, nil)
+		return ExitError
+	}
+	ctx, err := startRoot(tool, initialisers)
 	if err != nil {
 		errrender.Render(os.Stderr, tool, err, nil)
 		return ExitError
@@ -67,7 +83,23 @@ func executeProcess(tool string, run func(env *spec.Env, args []string) int) int
 	interrupts, stop := notifyInterrupts()
 	defer stop()
 	env.Interrupts = interrupts
-	return run(env, os.Args[1:])
+	return run(ctx, env, os.Args[1:])
+}
+
+// startRoot starts the static root of the process with service as its service name, running
+// initialisers in order until one fails, and returns a context holding it.
+func startRoot(service string, initialisers []func(context.Context) error) (context.Context, error) {
+	var root context.Context
+	err := execctx.Start(func(ctx context.Context) error {
+		root = ctx
+		for _, initialise := range initialisers {
+			if err := initialise(ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, execctx.WithServiceName(service))
+	return root, err
 }
 
 // notifyInterrupts registers for SIGINT and SIGTERM and starts the goroutine that forwards each
@@ -125,10 +157,11 @@ func processEnv() (*spec.Env, error) {
 // handler of its own.
 //
 // Every run function and hook receives a context cancelled when ExecuteArgs returns, holding
-// the root node of the execution's [execctx] hierarchy, whose ID [execctx.ID] reads, unless a
-// pre-run hook returns a context holding another node, which what follows then reads. The
-// first value env.Interrupts delivers cancels it and does nothing else: the run goes on, and what
-// it returns decides the exit code as it does without an interrupt, except that
+// the node of the execution's own unit of work, with a new Correlation ID and root's Name as its
+// service name, unless a pre-run hook returns a context holding another node, which what follows
+// then reads. ExecuteArgs neither starts nor reads the static root of [execctx], so that node has
+// no parent. The first value env.Interrupts delivers cancels the context and does nothing else: the
+// run goes on, and what it returns decides the exit code as it does without an interrupt, except that
 // [context.Canceled] then returns [ExitInterrupted] and is written nowhere. A run that returns nil
 // returns [ExitOK], and any other error is written and keeps its code. The second value returns
 // [ExitInterrupted] at once, without waiting for the run: the abandoned run goes on in the
@@ -185,13 +218,14 @@ func processEnv() (*spec.Env, error) {
 //
 // One tree may be run any number of times, concurrently: each call parses its own flag values.
 func ExecuteArgs(env *spec.Env, root *spec.Command, args []string) int {
-	return executeArgs(env, root, args, cobra.Config{Output: outputResolver{}.resolve})
+	//nolint:forbidigo // ExecuteArgs is an entry point: it starts the execution context
+	return executeArgs(context.Background(), env, root, args, cobra.Config{Output: outputResolver{}.resolve})
 }
 
-// executeArgs is [ExecuteArgs] with the adapter configured by cfg.
-func executeArgs(env *spec.Env, root *spec.Command, args []string, cfg cobra.Config) int {
-	//nolint:forbidigo // executeArgs is the entry point of ExecuteArgs: it starts the execution context
-	return executeArgsCtx(context.Background(), env, root, args, cfg, nil)
+// executeArgs is [ExecuteArgs] with the run's context derived from ctx and the adapter configured
+// by cfg.
+func executeArgs(ctx context.Context, env *spec.Env, root *spec.Command, args []string, cfg cobra.Config) int {
+	return executeArgsCtx(ctx, env, root, args, cfg, nil)
 }
 
 // executeArgsCtx is [ExecuteArgs] with the adapter configured by cfg, every run function
@@ -281,20 +315,19 @@ func executeArgsEnded(ctx context.Context, env *spec.Env, root *spec.Command, ar
 }
 
 // runThenEnd returns what cobra.Run returns, calling ended, when it is not nil, once cobra.Run
-// has returned or panicked. cobra.Run runs under a root execution context node derived from ctx
-// ([execctx.ExecuteIsolated]), so every hook and the run function read the root's ID with
-// [execctx.ID] and the root command's name with [execctx.ServiceName] (when it is not a valid
-// service name, the service name of the node ctx holds) while ctx's cancellation still reaches them, unless a pre-run hook returns a context
-// holding another node (one from [execctx.Entry], say), which what follows then reads. The node
-// closes when cobra.Run returns or panics, before ended is called; a run abandoned on a second
-// interrupt closes it when that run ends.
+// has returned or panicked. cobra.Run runs in a unit of work of its own
+// ([execctx.ExecuteUnitOfWork]): a child of the node ctx holds, if any, with a new Correlation ID
+// and the root command's name as its service name (when it is not a valid service name, the one of
+// the node ctx holds). The static root holds no Correlation ID, so a plain child of it would leave
+// the command's records and calls without one. The node closes when cobra.Run returns or panics,
+// before ended is called; a run abandoned on a second interrupt closes it when that run ends.
 func runThenEnd(ctx context.Context, env *spec.Env, root *spec.Command, args []string,
 	cfg cobra.Config, ended func(),
 ) error {
 	if ended != nil {
 		defer ended()
 	}
-	return execctx.ExecuteIsolated(ctx, func(ctx context.Context) error {
+	return execctx.ExecuteUnitOfWork(ctx, func(ctx context.Context) error {
 		return cobra.Run(ctx, env, root, args, cfg)
 	}, execctx.WithServiceName(name(root)))
 }
