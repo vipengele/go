@@ -11,7 +11,7 @@ import (
 	"go.vipengele.org/commons/logging"
 )
 
-// EventKind says what an Event reports.
+// EventKind says what an Event reports. This package emits none of the reload and update kinds.
 type EventKind string
 
 const (
