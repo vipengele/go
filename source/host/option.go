@@ -155,8 +155,10 @@ func WithSignalSource(source <-chan os.Signal) Option {
 // WithLogger sets the logger of the Host until the logging step returns one, and for good without a
 // logging step. The default is logging.Default(). A nil logger is rejected.
 //
-// A default Host makes its logger slog's default, unless the logger follows that default, as
-// logging.Default() and the loggers derived from it do (see logging.Logger.FollowsDefault).
+// A default Host makes its logger slog's default, unless the logger writes through that default, as
+// logging.Default(), the loggers derived from it and a logger wrapping slog's initial handler do
+// (see logging.Logger.FollowsDefault). Such a logger is not installed, so direct slog calls do not
+// pass through its Redaction.
 func WithLogger(l *logging.Logger) Option {
 	return func(s *settings) error {
 		if l == nil {

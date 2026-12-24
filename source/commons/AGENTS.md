@@ -92,8 +92,8 @@ through `Redactor.HasPathRules` and `PathMarker`; `logging/doc.go` lists what th
 no method returns it, so nothing holding a `Logger` writes unredacted. `New(Options)` builds one over
 a writer with both layers, the redacting handler and the `redaction.Writer` beneath it (`Writer()`);
 `Wrap(handler, HandlerOptions)` has the handler layer only and a nil `Writer()`. `Default()` writes
-through whatever `slog.Default()` is when a record is written, with the zero `redaction.Redaction`; `Logger.FollowsDefault` tells such a Logger, and those derived from it, which
-must not be made that default;
+through whatever `slog.Default()` is when a record is written, with the zero `redaction.Redaction`; `Logger.FollowsDefault` tells such a Logger, those derived from it and one
+wrapping slog's initial handler, which must not be made that default;
 `Discard()` writes nothing. `Content(key, mediaType, body)` and `Headers(key, h)` (`content.go`)
 return attributes that carry a body and headers unredacted until a `Logger`'s redactor meets them,
 so only a `Logger` or a `slog.Logger` over `Logger.Handler` redacts them. With rules, content that

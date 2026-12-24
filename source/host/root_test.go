@@ -1,8 +1,10 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"strings"
 	"testing"
@@ -118,6 +120,29 @@ func TestADefaultHostGivenADefaultLoggerLeavesTheDefault(t *testing.T) {
 	}
 	if slog.Default() != before {
 		t.Error("slog.Default was replaced by a logger that writes through it")
+	}
+}
+
+func TestADefaultHostGivenALoggerOverSlogsInitialHandlerLeavesTheDefault(t *testing.T) {
+	before := slog.Default()
+	// slog's initial handler writes through the log package.
+	var out bytes.Buffer
+	writer := log.Writer()
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(writer) })
+	l := logging.Wrap(before.Handler(), logging.HandlerOptions{})
+	h := newDefaultHost(t, []Option{WithLogger(l)}, NewTask("logs", func(ctx context.Context) error {
+		l.InfoContext(ctx, "running")
+		return nil
+	}))
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if slog.Default() != before {
+		t.Error("slog.Default was replaced by a logger that writes through it")
+	}
+	if !strings.Contains(out.String(), "running") {
+		t.Errorf("log output = %q, want the record of the task", out.String())
 	}
 }
 

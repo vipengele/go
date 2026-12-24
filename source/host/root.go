@@ -11,9 +11,9 @@ import (
 // thing under it, makes the logger of h slog's default. A Secondary Host does neither.
 //
 // The default is set by the initialiser, which only the Start that wins the root calls, so a Host
-// that finds the root started leaves the process its logger. A logger that follows slog's default,
-// as logging.Default() does, is not installed: as that default, it would write to itself without
-// end.
+// that finds the root started leaves the process its logger. A logger that writes through slog's
+// default, as logging.Default() and a logger wrapping slog's initial handler do, is not installed:
+// as that default, it would write to itself, without end or into a deadlock.
 func (h *Host) startRoot() error {
 	if h.tree.secondary {
 		return nil

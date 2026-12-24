@@ -170,17 +170,21 @@ func (l *Logger) Writer() *redaction.Writer { return l.writer }
 // writes it. It is safe to call while records are written.
 func (l *Logger) AddDownstream(h slog.Handler) { l.down.add(h) }
 
-// FollowsDefault reports whether l writes through the handler of [slog.Default] as it is when each
-// record is written: a Logger of [Default], one derived from it with [Logger.With] or
-// [Logger.WithGroup], or one [Wrap] built over the handler of such a Logger. Making the handler of
-// such a Logger that of the [slog] default recurses without end. It does not see through a handler
-// of another package, nor into downstream handlers.
+// FollowsDefault reports whether l writes through the [slog] default: through the handler of
+// [slog.Default] as it is when each record is written, as a Logger of [Default] does, or one derived
+// from it with [Logger.With] or [Logger.WithGroup], or one [Wrap] built over the handler of such a
+// Logger; or through slog's initial handler, as one [Wrap] built over the handler of [slog.Default]
+// before any [slog.SetDefault] does. Making the handler of such a Logger that of the [slog] default
+// recurses without end or deadlocks, as slog's initial handler writes through the log package, which
+// [slog.SetDefault] redirects to the new default. It does not see through a handler of another
+// package, nor into downstream handlers.
 func (l *Logger) FollowsDefault() bool {
 	h := l.logger.Handler()
 	for {
 		r, ok := unwrapExecctx(h).(*redactingHandler)
 		if !ok {
-			return false
+			// slog does not export the type of its initial handler, so only its name tells it.
+			return fmt.Sprintf("%T", h) == "*slog.defaultHandler"
 		}
 		if r.follow {
 			return true

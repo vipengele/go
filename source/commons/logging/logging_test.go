@@ -363,6 +363,8 @@ func TestDefaultWritesThroughTheCurrentSlogDefaultRedactingNothing(t *testing.T)
 
 func TestFollowsDefaultOfALoggerThatWritesThroughTheSlogDefault(t *testing.T) {
 	d := logging.Default()
+	// The tests that set the slog default put it back, so this is slog's initial handler.
+	initial := logging.Wrap(slog.Default().Handler(), logging.HandlerOptions{})
 	for name, c := range map[string]struct {
 		logger *logging.Logger
 		want   bool
@@ -370,6 +372,9 @@ func TestFollowsDefaultOfALoggerThatWritesThroughTheSlogDefault(t *testing.T) {
 		"default":                  {d, true},
 		"derived":                  {d.With("k", "v").WithGroup("g"), true},
 		"wrapping a default":       {logging.Wrap(d.With("k", "v").Handler(), logging.HandlerOptions{}).With("a", 1), true},
+		"wrapping slog's initial":  {initial, true},
+		"derived from the initial": {initial.With("k", "v").WithGroup("g"), true},
+		"initial derived, wrapped": {logging.Wrap(slog.Default().Handler().WithAttrs([]slog.Attr{slog.Int("a", 1)}).WithGroup("g"), logging.HandlerOptions{}), true},
 		"built":                    {newLogger(t, logging.Options{}).With("k", "v"), false},
 		"wrapping another handler": {logging.Wrap(logtest.New(), logging.HandlerOptions{}), false},
 		"discard":                  {logging.Discard(), false},
