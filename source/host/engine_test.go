@@ -1,0 +1,570 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestMembersStartInOrderAndStopInReverse(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		b.run(nil,
+			fakeOrdered{b.fake("last"), OrderLast}, b.fake("a"), fakeOrdered{b.fake("five"), 5},
+			b.fake("b"), fakeOrdered{b.fake("first"), OrderFirst},
+		)
+		equal(t, "starts", b.of("start"), []string{"first", "a", "b", "five", "last"})
+		b.cancel()
+		if err := b.returned(); err != nil {
+			t.Errorf("run = %v, want nil", err)
+		}
+		equal(t, "stops", b.of("stop"), []string{"last", "five", "b", "a", "first"})
+	})
+}
+
+func TestAMemberStopsOnlyOnceTheOneAfterItHasExited(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		a, c := b.fake("a"), b.fake("c")
+		c.onStop = func(context.Context) error { return nil }
+		b.run(nil, a, c)
+		b.cancel()
+		b.stillRunning()
+		equal(t, "stops while c runs", b.of("stop"), []string{"c"})
+		c.exit(nil)
+		if err := b.returned(); err != nil {
+			t.Errorf("run = %v, want nil", err)
+		}
+		b.stoppedOnce()
+	})
+}
+
+func TestAStartFailureStopsWhatWasStarted(t *testing.T) {
+	tests := []struct {
+		name  string
+		start func(context.Context) error
+		want  string
+	}{
+		{"error", func(context.Context) error { return errBoom }, `host: "bad": boom`},
+		{"panic", func(context.Context) error { panic(errBoom) }, `host: "bad" panicked: boom`},
+		{"context error of its own", func(context.Context) error { return context.Canceled }, `host: "bad": context canceled`},
+	}
+	for _, tt := range tests {
+		for _, policy := range []PanicPolicy{PanicFail, PanicIsolate} {
+			t.Run(fmt.Sprintf("%s policy %d", tt.name, policy), func(t *testing.T) {
+				inBubble(t, func(t *testing.T, b *bench) {
+					bad := b.fake("bad")
+					bad.onStart = tt.start
+					b.run([]Option{WithPanicPolicy(policy)}, b.fake("a"), bad, b.fake("never"))
+					wantMessage(t, b.returned(), tt.want)
+					equal(t, "starts", b.of("start"), []string{"a", "bad"})
+					b.stoppedOnce()
+				})
+			})
+		}
+	}
+}
+
+func TestInvalidMembersStartNothing(t *testing.T) {
+	j := &journal{}
+	named := func(name string) *fake { return &fake{name: name, journal: j, done: make(chan struct{})} }
+	tests := []struct {
+		name    string
+		members []Service
+		want    string
+	}{
+		{"nil", []Service{named("a"), nil}, "host: member 1 is nil"},
+		{"blank name", []Service{named("a"), named(" \t")}, "host: member 1 has a blank name"},
+		{"shared name", []Service{named("a"), named("a")}, `host: two members share the name "a"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, b *bench) {
+				b.run(nil, tt.members...)
+				wantMessage(t, b.returned(), tt.want)
+				equal(t, "calls", j.all(), nil)
+			})
+		})
+	}
+}
+
+func TestStartTimeoutNamesTheMemberStillStarting(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		hung := b.fake("hung")
+		hung.onStart = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		b.run([]Option{WithStartTimeout(time.Second)}, b.fake("a"), hung, b.fake("never"))
+		b.clock.Advance(time.Second - 1)
+		b.stillRunning()
+		b.clock.Advance(1)
+		err := b.returned()
+		wantErrors(t, err, ErrStartTimeout)
+		wantMessage(t, err, `host: "hung": host: start timed out`)
+		b.stoppedOnce()
+	})
+}
+
+func TestAStartThatIgnoresItsContextIsAbandonedWithTheGrace(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		release := make(chan struct{})
+		hung := b.fake("hung")
+		hung.onStart = func(context.Context) error { <-release; return nil }
+		b.run(nil, b.fake("a"), hung)
+		b.clock.Advance(defaultStartTimeout)
+		b.stillRunning()
+		b.clock.Advance(defaultGrace)
+		wantErrors(t, b.returned(), ErrStartTimeout, ErrStopTimeout, ErrStopTimeout)
+		b.stoppedOnce()
+		close(release)
+	})
+}
+
+func TestAStartThatReturnsWhileStoppingIsWaitedFor(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		release := make(chan struct{})
+		late := b.fake("late")
+		late.onStart = func(context.Context) error { <-release; return nil }
+		late.onStop = func(context.Context) error { return nil }
+		b.run(nil, b.fake("a"), late)
+		b.cancel()
+		close(release)
+		b.stillRunning()
+		equal(t, "stops", b.of("stop"), []string{"late"})
+		late.exit(errBoom)
+		wantErrors(t, b.returned(), errBoom)
+		b.stoppedOnce()
+	})
+}
+
+func TestCancellingDuringStartIsNoFailure(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		slow := b.fake("slow")
+		slow.onStart = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		b.run(nil, b.fake("a"), NewGroup("g", b.fake("b"), slow), b.fake("never"))
+		b.cancel()
+		if err := b.returned(); err != nil {
+			t.Errorf("run = %v, want nil", err)
+		}
+		equal(t, "starts", b.of("start"), []string{"a", "b", "slow"})
+		b.stoppedOnce()
+	})
+}
+
+func TestAnExitDuringStartIsHandledAtOnce(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		a, slow := b.fake("a"), b.fake("slow")
+		slow.onStart = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		b.run(nil, a, slow, b.fake("never"))
+		a.exit(nil)
+		wantErrors(t, b.returned(), ErrServiceExited)
+		equal(t, "starts", b.of("start"), []string{"a", "slow"})
+		b.stoppedOnce()
+	})
+}
+
+func TestAnExitBeforeTheNextStartKeepsItFromBeingCalled(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		a, c := b.fake("a"), b.fake("c")
+		c.onStart = func(context.Context) error { a.exit(errBoom); return nil }
+		b.run(nil, a, c, b.fake("never"))
+		wantErrors(t, b.returned(), errBoom)
+		equal(t, "starts", b.of("start"), []string{"a", "c"})
+		b.stoppedOnce()
+	})
+}
+
+func TestATaskThatCompletesDuringStartDoesNotEndTheStart(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		task, next := b.fake("task"), b.fake("next")
+		next.onStart = func(context.Context) error { task.exit(nil); return nil }
+		b.run(nil, fakeTask{task}, next, b.fake("last"))
+		b.stillRunning()
+		equal(t, "starts", b.of("start"), []string{"task", "next", "last"})
+		b.cancel()
+		if err := b.returned(); err != nil {
+			t.Errorf("run = %v, want nil", err)
+		}
+		b.stoppedOnce()
+	})
+}
+
+func TestExitsOfAServiceAndATask(t *testing.T) {
+	service := func(f *fake) Service { return f }
+	task := func(f *fake) Service { return fakeTask{f} }
+	companion := func(f *fake) Service { return fakeCompanion{f} }
+	tests := []struct {
+		name string
+		role func(*fake) Service
+		exit error
+		want error // nil when the exit is success
+	}{
+		{"service returning nil", service, nil, ErrServiceExited},
+		{"service returning an error", service, errBoom, errBoom},
+		{"service returning a cancellation unasked", service, context.Canceled, context.Canceled},
+		{"companion returning nil", companion, nil, ErrServiceExited},
+		{"task returning nil", task, nil, nil},
+		{"task returning an error", task, errBoom, errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, b *bench) {
+				f := b.fake("it")
+				b.run(nil, b.fake("a"), tt.role(f), b.fake("z"))
+				f.exit(tt.exit)
+				if tt.want == nil {
+					b.stillRunning()
+					b.cancel()
+					if err := b.returned(); err != nil {
+						t.Errorf("run = %v, want nil", err)
+					}
+				} else {
+					wantErrors(t, b.returned(), tt.want)
+				}
+				b.stoppedOnce()
+			})
+		})
+	}
+}
+
+func TestTheLastTaskToCompleteStopsTheCompanions(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		one, two := b.fake("one"), b.fake("two")
+		b.run(nil, fakeCompanion{b.fake("c")}, fakeTask{one}, fakeTask{two})
+		one.exit(nil)
+		b.stillRunning()
+		equal(t, "stops", b.of("stop"), nil)
+		two.exit(nil)
+		if err := b.returned(); err != nil {
+			t.Errorf("run = %v, want nil", err)
+		}
+		b.stoppedOnce()
+	})
+}
+
+func TestTwoTasksCompletingTogetherEndTheRun(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		one, two := b.fake("one"), b.fake("two")
+		b.run(nil, fakeTask{one}, fakeTask{two})
+		go one.exit(nil)
+		go two.exit(nil)
+		if err := b.returned(); err != nil {
+			t.Errorf("run = %v, want nil", err)
+		}
+		b.stoppedOnce()
+	})
+}
+
+func TestErrStopStopsEverythingWithoutAnError(t *testing.T) {
+	asked := fmt.Errorf("updated: %w", ErrStop)
+	t.Run("exit", func(t *testing.T) {
+		inBubble(t, func(t *testing.T, b *bench) {
+			f := b.fake("f")
+			b.run(nil, b.fake("a"), NewGroup("outer", NewGroup("inner", f)), b.fake("z"))
+			f.exit(asked)
+			if err := b.returned(); err != nil {
+				t.Errorf("run = %v, want nil", err)
+			}
+			b.stoppedOnce()
+		})
+	})
+	t.Run("start", func(t *testing.T) {
+		inBubble(t, func(t *testing.T, b *bench) {
+			f := b.fake("f")
+			f.onStart = func(context.Context) error { return asked }
+			b.run(nil, b.fake("a"), NewGroup("g", f))
+			if err := b.returned(); err != nil {
+				t.Errorf("run = %v, want nil", err)
+			}
+			b.stoppedOnce()
+		})
+	})
+	t.Run("stop problems are kept", func(t *testing.T) {
+		inBubble(t, func(t *testing.T, b *bench) {
+			a, f := b.fake("a"), b.fake("f")
+			a.onStop = func(context.Context) error { a.exit(nil); return errBoom }
+			b.run(nil, a, f)
+			f.exit(asked)
+			wantErrors(t, b.returned(), errBoom)
+		})
+	})
+	t.Run("a panic is a panic", func(t *testing.T) {
+		inBubble(t, func(t *testing.T, b *bench) {
+			b.run(nil, NewService("f", func(context.Context) error { panic(ErrStop) }))
+			var pe *PanicError
+			if err := b.returned(); !errors.As(err, &pe) {
+				t.Errorf("run = %v, want a *PanicError", err)
+			}
+		})
+	})
+}
+
+func TestStopProblemsAreReportedAndTheRestIsStillStopped(t *testing.T) {
+	tests := []struct {
+		name string
+		stop func(*fake) error
+		want string
+	}{
+		{"stop error", func(f *fake) error { f.exit(nil); return errBoom }, `host: stop "bad": boom`},
+		{"stop panic", func(f *fake) error { f.exit(nil); panic("oh no") }, `host: "bad" panicked: oh no`},
+		{"exit error", func(f *fake) error { f.exit(errBoom); return nil }, `host: "bad": boom`},
+		{"exit panic", func(f *fake) error { f.exit(&PanicError{Member: "bad", Value: 1}); return nil }, `host: "bad" panicked: 1`},
+		{"both", func(f *fake) error { f.exit(errBoom); return errBoom }, "host: stop \"bad\": boom\nhost: \"bad\": boom"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, b *bench) {
+				bad := b.fake("bad")
+				bad.onStop = func(context.Context) error { return tt.stop(bad) }
+				b.run([]Option{WithPanicPolicy(PanicIsolate)}, b.fake("a"), bad, b.fake("z"))
+				b.cancel()
+				wantMessage(t, b.returned(), tt.want)
+				b.stoppedOnce()
+			})
+		})
+	}
+}
+
+func TestStopTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		stop func(ctx context.Context, release <-chan struct{}) error
+	}{
+		{"stop hangs", func(_ context.Context, release <-chan struct{}) error { <-release; return nil }},
+		{"stop returns the end of its context", func(ctx context.Context, _ <-chan struct{}) error { <-ctx.Done(); return ctx.Err() }},
+		{"stop returns but the member runs on", func(context.Context, <-chan struct{}) error { return nil }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, b *bench) {
+				release := make(chan struct{})
+				hung := b.fake("hung")
+				hung.onStop = func(ctx context.Context) error { return tt.stop(ctx, release) }
+				b.run([]Option{WithGrace(time.Minute)}, b.fake("a"), hung, b.fake("z"))
+				b.cancel()
+				b.clock.Advance(time.Minute - 1)
+				b.stillRunning()
+				equal(t, "stops within the grace", b.of("stop"), []string{"z", "hung"})
+				b.clock.Advance(1)
+				err := b.returned()
+				wantErrors(t, err, ErrStopTimeout, ErrStopTimeout)
+				if first := parts(err)[0].Error(); !strings.HasPrefix(first, `host: "hung": `) {
+					t.Errorf("first error = %v, want it to name the member that hung", first)
+				}
+				b.stoppedOnce()
+				close(release)
+			})
+		})
+	}
+}
+
+func TestTheFailureComesBeforeIsolatedPanicsAndStopProblems(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		errStop, isolated := errors.New("stop"), errors.New("isolated")
+		a, p, f := b.fake("a"), b.fake("p"), b.fake("f")
+		a.onStop = func(context.Context) error { a.exit(nil); return errStop }
+		b.run([]Option{WithPanicPolicy(PanicIsolate)}, a, p, f)
+		p.exit(&PanicError{Member: "p", Value: isolated})
+		b.stillRunning()
+		f.exit(errBoom)
+		wantErrors(t, b.returned(), errBoom, isolated, errStop)
+		b.stoppedOnce()
+	})
+}
+
+func TestPanicPolicies(t *testing.T) {
+	// The panicking member is in a Group or not; the policy reaches both alike.
+	for _, grouped := range []bool{false, true} {
+		scene := func(b *bench, policy PanicPolicy) chan struct{} {
+			fire := make(chan struct{})
+			p := NewService("p", func(context.Context) error { <-fire; panic(errBoom) })
+			if grouped {
+				p = NewGroup("g", p, b.fake("sibling"))
+			}
+			b.run([]Option{WithPanicPolicy(policy)}, b.fake("a"), p)
+			return fire
+		}
+		check := func(t *testing.T, err error) {
+			t.Helper()
+			wantErrors(t, err, errBoom)
+			var pe *PanicError
+			if !errors.As(err, &pe) || pe.Member != "p" || !strings.Contains(string(pe.Stack), "TestPanicPolicies") {
+				t.Errorf("run = %v, want the *PanicError of p with its stack", err)
+			}
+		}
+		t.Run(fmt.Sprintf("fail grouped=%v", grouped), func(t *testing.T) {
+			inBubble(t, func(t *testing.T, b *bench) {
+				close(scene(b, PanicFail))
+				check(t, b.returned())
+				b.stoppedOnce()
+			})
+		})
+		t.Run(fmt.Sprintf("isolate grouped=%v", grouped), func(t *testing.T) {
+			inBubble(t, func(t *testing.T, b *bench) {
+				close(scene(b, PanicIsolate))
+				b.stillRunning()
+				equal(t, "stops", b.of("stop"), nil)
+				b.cancel()
+				check(t, b.returned())
+				b.stoppedOnce()
+			})
+		})
+	}
+}
+
+func TestAnIsolatedPanicOfTheLastMemberEndsTheRun(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		b.run([]Option{WithPanicPolicy(PanicIsolate)},
+			fakeCompanion{b.fake("c")},
+			NewGroup("g", NewService("p", func(context.Context) error { panic(errBoom) })))
+		wantErrors(t, b.returned(), errBoom)
+		b.stoppedOnce()
+	})
+}
+
+type ctxKey struct{}
+
+func TestTheContextsOfStartRunAndStop(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		ctx, cancel := context.WithCancel(context.WithValue(t.Context(), ctxKey{}, "v"))
+		defer cancel()
+		var startCtx, runCtx, stopCtx context.Context
+		f := b.fake("f")
+		f.onStart = func(ctx context.Context) error { startCtx = ctx; return nil }
+		f.onStop = func(ctx context.Context) error {
+			stopCtx = ctx
+			if err := ctx.Err(); err != nil {
+				t.Errorf("stop context is done: %v", err)
+			}
+			f.exit(nil)
+			return nil
+		}
+		work := NewService("work", func(ctx context.Context) error { runCtx = ctx; <-ctx.Done(); return ctx.Err() })
+
+		s, err := newSettings(WithClock(b.clock))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { b.result <- newEngine(&tree{settings: s}).run(ctx, []Service{f, work}) }()
+		synctest.Wait()
+		if startCtx.Err() == nil {
+			t.Error("start context is live after the start phase")
+		}
+		if d, _ := startCtx.Deadline(); !d.Equal(b.begun.Add(defaultStartTimeout)) {
+			t.Errorf("start deadline = %v", d)
+		}
+		if err := runCtx.Err(); err != nil {
+			t.Errorf("run context is done with the start phase: %v", err)
+		}
+		cancel()
+		if err := b.returned(); err != nil {
+			t.Errorf("run = %v, want nil", err)
+		}
+		if d, _ := stopCtx.Deadline(); !d.Equal(b.begun.Add(defaultGrace)) {
+			t.Errorf("stop deadline = %v", d)
+		}
+		for _, ctx := range []context.Context{startCtx, runCtx, stopCtx} {
+			if ctx.Value(ctxKey{}) != "v" {
+				t.Errorf("%v lacks the values of the run's context", ctx)
+			}
+		}
+	})
+}
+
+func TestTheSystemClockBoundsStartAndStop(t *testing.T) {
+	// The bubble's own time stands in for the system clock's and moves when everything is blocked.
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		hung := &fake{name: "hung", journal: &journal{}, done: make(chan struct{})}
+		hung.onStart = func(context.Context) error { <-release; return nil }
+		s, err := newSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		begun := time.Now()
+		wantErrors(t, newEngine(&tree{settings: s}).run(t.Context(), []Service{hung}), ErrStartTimeout, ErrStopTimeout)
+		if took := time.Since(begun); took != defaultStartTimeout+defaultGrace {
+			t.Errorf("took %v, want the start timeout and the grace", took)
+		}
+		close(release)
+	})
+}
+
+func TestAStartThatOutlastsTheDeadlineIsATimeoutEvenWhenItSucceeds(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		slow := b.fake("slow")
+		slow.onStart = func(context.Context) error { b.clock.Advance(defaultStartTimeout); return nil }
+		b.run(nil, b.fake("a"), slow)
+		wantErrors(t, b.returned(), ErrStartTimeout)
+		b.stoppedOnce()
+	})
+}
+
+func TestAStartThatFailsWhileStoppingIsReported(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		late := b.fake("late")
+		late.onStart = func(ctx context.Context) error { <-ctx.Done(); return errBoom }
+		late.onStop = func(context.Context) error { return nil }
+		b.run(nil, b.fake("a"), late)
+		b.cancel()
+		wantErrors(t, b.returned(), errBoom)
+		b.stoppedOnce()
+	})
+}
+
+// TestExitsRacingTheCancellation lets the scheduler interleave exits, a failure and the
+// cancellation: whatever comes first, each member started is stopped once and the failure is
+// reported.
+func TestExitsRacingTheCancellation(t *testing.T) {
+	for range 200 {
+		begin := make(chan struct{})
+		var failed atomic.Bool
+		finish := func(context.Context) error { <-begin; return nil }
+		fail := func(context.Context) error { <-begin; failed.Store(true); return errBoom }
+		idle := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		counted := []*counting{
+			{Task: NewTask("idle", idle)}, {Task: NewTask("bad", fail)}, {Task: NewTask("in", idle)},
+			{Task: NewTask("one", finish)}, {Task: NewTask("two", finish)},
+		}
+
+		s, err := newSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			result <- newEngine(&tree{settings: s}).run(ctx, []Service{
+				counted[0], NewGroup("g", counted[1], counted[2]), counted[3], counted[4],
+			})
+		}()
+		go cancel()
+		close(begin)
+		err = <-result
+		for _, c := range counted {
+			if starts, stops := c.starts.Load(), c.stops.Load(); starts != stops || stops > 1 {
+				t.Fatalf("%s was started %d times and stopped %d times", c.Name(), starts, stops)
+			}
+		}
+		if errors.Is(err, errBoom) != failed.Load() || (err != nil && !failed.Load()) {
+			t.Fatalf("run = %v, with a failure: %v", err, failed.Load())
+		}
+	}
+}
+
+// counting counts the Starts and Stops of a Task.
+type counting struct {
+	Task
+	starts, stops atomic.Int32
+}
+
+func (c *counting) Start(ctx context.Context) error {
+	c.starts.Add(1)
+	return c.Task.Start(ctx)
+}
+
+func (c *counting) Stop(ctx context.Context) error {
+	c.stops.Add(1)
+	return c.Task.Stop(ctx)
+}
