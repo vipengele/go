@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+
+	"go.vipengele.org/commons/logging"
 )
 
 // Host runs the services, tasks, companions and Groups of a program until the last service or task
@@ -21,6 +23,17 @@ type Host struct {
 	steps   []func(*Host) error
 	ran     bool
 	signals bool
+
+	// configuration loads the configuration and logSetup builds the logger, each nil until
+	// registered. Run takes each once, which sets the matching taken field.
+	configuration      func(*Host) (any, error)
+	configurationTaken bool
+	logSetup           func(*Host) (*logging.Logger, error)
+	logSetupTaken      bool
+
+	// loaded is the config.Result the configuration step came to, nil without one.
+	loaded any
+	logger *logging.Logger
 }
 
 var (
@@ -38,6 +51,7 @@ func New(opts ...Option) (*Host, error) {
 	return &Host{
 		tree:   &tree{settings: s, wake: make(chan struct{}, 1)},
 		forced: make(chan struct{}),
+		logger: s.logger,
 	}, nil
 }
 
@@ -67,6 +81,22 @@ func (h *Host) Configure(step func(*Host) error) {
 	h.tree.lateStep()
 }
 
+// rejectStep has Run fail with err in place of the next Configure step, for a configuration or
+// logging step registered once its turn has passed. Once the steps have run it stops the Host as a
+// late Configure step does. The caller holds mu.
+func (h *Host) rejectStep(err error) {
+	h.steps = slices.Insert(h.steps, 0, func(*Host) error { return err })
+	h.tree.lateStep()
+}
+
+// Args returns the command-line arguments of the program, without its name: those of WithArgs, or
+// else those of the process. The slice is a copy.
+func (h *Host) Args() []string { return slices.Clone(h.tree.args) }
+
+// LookupEnv returns the value of the environment variable name and whether it is set, through the
+// function of WithLookupEnv, or else from the environment of the process.
+func (h *Host) LookupEnv(name string) (string, bool) { return h.tree.lookupEnv(name) }
+
 // Members returns the members in the order added, each Group followed by its own. Those held to be
 // started are left out until their batch starts, and those that have exited are kept.
 func (h *Host) Members() []Service { return walk(h.tree.list()) }
@@ -83,8 +113,9 @@ func walk(members []Service) []Service {
 	return all
 }
 
-// Run calls the Configure steps, starts the members in Order and returns once everything has
-// stopped. The members are stopped, in the reverse of the start order and within one grace period,
+// Run calls the configuration step, the logging step and the Configure steps, in that order, starts
+// the members in Order and returns once everything has stopped. An error of any step is returned
+// with no later step called and nothing started. The members are stopped, in the reverse of the start order and within one grace period,
 // when one fails or asks for it with ErrStop, when ctx is cancelled, and when none but companions
 // is left and no batch is held.
 //
@@ -102,6 +133,13 @@ func (h *Host) Run(ctx context.Context) error {
 	h.mu.Unlock()
 	if ran {
 		return fmt.Errorf("host: run: %w", errStarted)
+	}
+
+	if err := h.loadConfiguration(ctx); err != nil {
+		return fmt.Errorf("host: configuration: %w", err)
+	}
+	if err := h.setUpLogging(); err != nil {
+		return fmt.Errorf("host: logging: %w", err)
 	}
 
 	step, live, members := h.nextStep(ctx)

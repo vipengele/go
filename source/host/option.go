@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/logging"
 )
 
 // defaultGrace is the grace period when WithGrace is not given.
@@ -29,7 +31,7 @@ const (
 	PanicIsolate
 )
 
-// settings is what the Options set. It covers the whole tree of members.
+// settings is what the Options set. It does not change once New returns.
 type settings struct {
 	grace        time.Duration
 	startTimeout time.Duration
@@ -37,6 +39,9 @@ type settings struct {
 	clock        clock.Clock
 	observers    []Observer
 	signals      <-chan os.Signal
+	logger       *logging.Logger
+	args         []string
+	lookupEnv    func(string) (string, bool)
 }
 
 // Option configures how members are run. An Option that rejects its argument returns an error.
@@ -44,7 +49,16 @@ type Option func(*settings) error
 
 // newSettings returns the defaults with opts applied.
 func newSettings(opts ...Option) (settings, error) {
-	s := settings{grace: defaultGrace, startTimeout: defaultStartTimeout, clock: clock.System()}
+	s := settings{
+		grace:        defaultGrace,
+		startTimeout: defaultStartTimeout,
+		clock:        clock.System(),
+		logger:       logging.Default(),
+		lookupEnv:    os.LookupEnv,
+	}
+	if len(os.Args) > 0 {
+		s.args = os.Args[1:]
+	}
 	for _, opt := range opts {
 		if opt == nil {
 			return settings{}, errors.New("host: nil option")
@@ -125,6 +139,39 @@ func WithSignalSource(source <-chan os.Signal) Option {
 			return errors.New("host: nil signal source")
 		}
 		s.signals = source
+		return nil
+	}
+}
+
+// WithLogger sets the logger of the Host until the logging step returns one, and for good without a
+// logging step. The default is logging.Default(). A nil logger is rejected.
+func WithLogger(l *logging.Logger) Option {
+	return func(s *settings) error {
+		if l == nil {
+			return errors.New("host: nil logger")
+		}
+		s.logger = l
+		return nil
+	}
+}
+
+// WithArgs sets what Args returns, the arguments without the program name, in place of those of the
+// process. None at all is a program run without arguments.
+func WithArgs(args []string) Option {
+	return func(s *settings) error {
+		s.args = slices.Clone(args)
+		return nil
+	}
+}
+
+// WithLookupEnv sets the function LookupEnv reads the environment through, in place of
+// os.LookupEnv. A nil function is rejected.
+func WithLookupEnv(lookup func(string) (string, bool)) Option {
+	return func(s *settings) error {
+		if lookup == nil {
+			return errors.New("host: nil environment lookup")
+		}
+		s.lookupEnv = lookup
 		return nil
 	}
 }

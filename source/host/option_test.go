@@ -1,6 +1,8 @@
 package host
 
 import (
+	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -27,11 +29,34 @@ func TestOptionsReject(t *testing.T) {
 		"nil observer":           WithObserver(nil),
 		"nil clock":              WithClock(nil),
 		"nil signal source":      WithSignalSource(nil),
+		"nil logger":             WithLogger(nil),
+		"nil environment lookup": WithLookupEnv(nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := newSettings(opt); err == nil {
 				t.Error("newSettings succeeded, want an error")
 			}
 		})
+	}
+}
+
+func TestArgsAndLookupEnvAreThoseOfTheProcessUnlessGiven(t *testing.T) {
+	t.Setenv("HOST_TEST_VARIABLE", "set")
+	h := newHost(t, nil)
+	equal(t, "Args", h.Args(), os.Args[1:])
+	if v, ok := h.LookupEnv("HOST_TEST_VARIABLE"); !ok || v != "set" {
+		t.Errorf("LookupEnv = %q, %v, want the process environment", v, ok)
+	}
+
+	given := []string{"serve", "-v"}
+	h = newHost(t, []Option{WithArgs(given), env(nil)})
+	given[0] = "changed"
+	h.Args()[1] = "changed"
+	equal(t, "Args", h.Args(), []string{"serve", "-v"})
+	if _, ok := h.LookupEnv("HOST_TEST_VARIABLE"); ok {
+		t.Error("LookupEnv = true, want the function given")
+	}
+	if got := newHost(t, []Option{WithArgs(nil)}).Args(); !slices.Equal(got, nil) {
+		t.Errorf("Args = %v, want none", got)
 	}
 }
