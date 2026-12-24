@@ -11,14 +11,32 @@
 //
 // New makes a Host, Add and Configure say what it runs, and Run, called once, runs it:
 //
-//  1. The Configure steps run in the order added. An error returns from Run with nothing started.
-//  2. The members start in Order, each once the one before it is ready, within the start timeout.
-//  3. The Host runs until a member fails, one asks for everything to stop with ErrStop, the context
+//  1. The configuration step of ConfigureConfiguration loads the configuration, which Config reads.
+//  2. The logging step of ConfigureLogging builds the logger, which Logger returns.
+//  3. A default Host makes that logger slog's default and starts the root Execution context.
+//  4. The Configure steps run in the order added.
+//  5. The members start in Order, each once the one before it is ready, within the start timeout.
+//  6. The Host runs until a member fails, one asks for everything to stop with ErrStop, the context
 //     is cancelled, or none but companions is left.
-//  4. The members stop in the reverse of the start order, all within one grace period, and Run
+//  7. The members stop in the reverse of the start order, all within one grace period, and Run
 //     returns the errors joined, what stopped the Host first.
 //
-// Members run with the values of the context given to Run.
+// An error of the first four returns from Run with nothing started.
+//
+// Members run with the values of the context given to Run, under the root and with no Correlation
+// ID: a member that serves many operations starts a unit of work for each. The members of a Group
+// have its name as their service name.
+//
+// # Default and secondary Hosts
+//
+// A default Host, the one of main, sets up what a process has one of: slog's default logger and the
+// root, which WithServiceName names and WithInitialiser gives its properties. Both stay after Run
+// returns, so a process runs one default Host, and Run of another returns execctx.ErrStarted.
+//
+// A Host made with Secondary has a logger and a configuration of its own and touches neither. Its
+// members run under the root when one is started, and otherwise under the Execution context of the
+// context given to Run. A test runs a Secondary Host, unless what it tests is the set-up itself: it
+// then calls execctxtest.Reset, restores slog's default and does not run in parallel.
 //
 // # Adding members while running
 //

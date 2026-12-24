@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 )
 
@@ -42,6 +44,10 @@ type settings struct {
 	logger       *logging.Logger
 	args         []string
 	lookupEnv    func(string) (string, bool)
+
+	secondary   bool
+	serviceName string
+	initialiser func(context.Context) error
 }
 
 // Option configures how members are run. An Option that rejects its argument returns an error.
@@ -66,6 +72,9 @@ func newSettings(opts ...Option) (settings, error) {
 		if err := opt(&s); err != nil {
 			return settings{}, err
 		}
+	}
+	if s.secondary && s.initialiser != nil {
+		return settings{}, errors.New("host: a secondary host starts no root and takes no initialiser")
 	}
 	return s, nil
 }
@@ -145,6 +154,9 @@ func WithSignalSource(source <-chan os.Signal) Option {
 
 // WithLogger sets the logger of the Host until the logging step returns one, and for good without a
 // logging step. The default is logging.Default(). A nil logger is rejected.
+//
+// A default Host makes its logger slog's default, unless the logger follows that default, as
+// logging.Default() and the loggers derived from it do (see logging.Logger.FollowsDefault).
 func WithLogger(l *logging.Logger) Option {
 	return func(s *settings) error {
 		if l == nil {
@@ -172,6 +184,43 @@ func WithLookupEnv(lookup func(string) (string, bool)) Option {
 			return errors.New("host: nil environment lookup")
 		}
 		s.lookupEnv = lookup
+		return nil
+	}
+}
+
+// Secondary makes the Host leave alone what the process has one of: it sets no slog default and
+// starts no root Execution context. Its logger and configuration are its own, and its members run
+// under the root when one is started. It is for a Host beside a default one and for one in a test.
+func Secondary() Option {
+	return func(s *settings) error {
+		s.secondary = true
+		return nil
+	}
+}
+
+// WithServiceName sets the service name members read with execctx.ServiceName, but those of a Group
+// whose own name is a valid one. A default Host gives it to the root too. Without it members have the
+// service name of the root, or that of the context Run is given when no root is started. A name that
+// is not execctx.ValidServiceName is rejected.
+func WithServiceName(name string) Option {
+	return func(s *settings) error {
+		if !execctx.ValidServiceName(name) {
+			return fmt.Errorf("host: invalid service name %q", name)
+		}
+		s.serviceName = name
+		return nil
+	}
+}
+
+// WithInitialiser sets the function a default Host has execctx.Start call, to set the properties of
+// the root. It runs once the Host's logger is slog's default, and its error is returned by Run with
+// nothing started. A nil function is rejected, and so is any for a Secondary Host.
+func WithInitialiser(initialise func(context.Context) error) Option {
+	return func(s *settings) error {
+		if initialise == nil {
+			return errors.New("host: nil initialiser")
+		}
+		s.initialiser = initialise
 		return nil
 	}
 }

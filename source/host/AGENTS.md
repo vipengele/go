@@ -3,13 +3,15 @@
 `go.vipengele.org/host`: the lifecycle engine that runs a program's services, tasks, companions and
 groups with one stop order and one grace period. Read `doc.go` first, then
 `docs/adr/0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md` at the repo
-root. It depends on nothing but `commons` (`depguard` in `.golangci.yml`): `httpserver`, `daemon` and
+root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci.yml`): `httpserver`, `daemon` and
 `cli/core` are to depend on it (ADR-0065), never it on them.
 
 ## Where things are
 
 - `host.go`: `Host`, and the methods of `tree` that decide what becomes of members added while it
   runs. `signals.go`: `UseSignals`.
+- `configuration.go`, `logging.go`: the two steps `Run` calls first. `root.go`: what a default Host
+  sets up for the process, and the Execution context members run under.
 - `engine.go`: starts, watches and stops one level of members. A `Group` (`group.go`) has an engine
   and so does the `Host`; all of them share one `tree` (`observer.go`).
 
@@ -22,6 +24,13 @@ root. It depends on nothing but `commons` (`depguard` in `.golangci.yml`): `http
   counted out, which is what keeps a held batch from starting while its failure travels up.
 - Stopping everything is ending `tree.live`, never cancelling it with a failure as the cause: every
   Group would report that failure again.
+- Members run under a child of the static root (`execute`), never of the node `Run`'s context holds,
+  so they share no operation's Correlation ID (ADR-0064). A Group opens one node in `Start`, puts it
+  in every context it gives its engine and closes it in `Stop`.
+- The package holds no process-wide state. A default Host sets `slog`'s default inside the root's
+  initialiser, so a second one fails before it touches the first one's logger.
+- A test uses `Secondary()`, which `newHost` adds. One that runs a default Host goes through
+  `newDefaultHost`, which resets the root and `slog`'s default, and is not parallel.
 - Tests of the engine, `Group` and `Host` run in a `testing/synctest` bubble (`inBubble`) on a manual clock, with signals from
   `WithSignalSource`; they wait with `synctest.Wait`, never by sleeping.
 

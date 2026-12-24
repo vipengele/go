@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"os"
 	"slices"
 	"testing"
@@ -31,12 +32,20 @@ func TestOptionsReject(t *testing.T) {
 		"nil signal source":      WithSignalSource(nil),
 		"nil logger":             WithLogger(nil),
 		"nil environment lookup": WithLookupEnv(nil),
+		"invalid service name":   WithServiceName("two words"),
+		"nil initialiser":        WithInitialiser(nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := newSettings(opt); err == nil {
 				t.Error("newSettings succeeded, want an error")
 			}
 		})
+	}
+}
+
+func TestASecondaryHostTakesNoInitialiser(t *testing.T) {
+	if _, err := New(WithInitialiser(func(context.Context) error { return nil }), Secondary()); err == nil {
+		t.Error("New succeeded, want an error")
 	}
 }
 

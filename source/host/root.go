@@ -1,0 +1,78 @@
+package host
+
+import (
+	"context"
+	"log/slog"
+
+	"go.vipengele.org/commons/execctx"
+)
+
+// startRoot does what a default Host does for the process: it starts the static root and, first
+// thing under it, makes the logger of h slog's default. A Secondary Host does neither.
+//
+// The default is set by the initialiser, which only the Start that wins the root calls, so a Host
+// that finds the root started leaves the process its logger. A logger that follows slog's default,
+// as logging.Default() does, is not installed: as that default, it would write to itself without
+// end.
+func (h *Host) startRoot() error {
+	if h.tree.secondary {
+		return nil
+	}
+	return execctx.Start(func(ctx context.Context) error {
+		if l := h.Logger(); !l.FollowsDefault() {
+			slog.SetDefault(slog.New(l.Handler()))
+		}
+		if h.tree.initialiser == nil {
+			return nil
+		}
+		return h.tree.initialiser(ctx)
+	}, execctx.WithServiceName(h.tree.serviceName))
+}
+
+// execute runs fn under a new child of the static root, or of the node ctx holds when no root is
+// started. Members outlive the operation that ran them, so under the root they have no Correlation
+// ID, whatever ctx holds.
+func execute(ctx context.Context, fn func(context.Context) error, opts ...execctx.Option) error {
+	// rooted tells a root that is not started from an error of fn that wraps ErrNotStarted, which
+	// must not run fn a second time.
+	rooted := false
+	err := execctx.ExecuteRoot(ctx, func(ctx context.Context) error {
+		rooted = true
+		return fn(ctx)
+	}, opts...)
+	if !rooted {
+		return execctx.Execute(ctx, fn, opts...)
+	}
+	return err
+}
+
+// openNode returns a context that carries the values of ctx, but not its cancellation, and holds the
+// node execute runs a function under. The node stays open, taking properties, until closeNode is
+// called, once.
+func openNode(ctx context.Context, opts ...execctx.Option) (node context.Context, closeNode func()) {
+	entered, left := make(chan context.Context), make(chan struct{})
+	go func() {
+		_ = execute(context.WithoutCancel(ctx), func(ctx context.Context) error {
+			entered <- ctx
+			<-left
+			return nil
+		}, opts...)
+	}()
+	return <-entered, func() { close(left) }
+}
+
+// nodeContext is a context that ends as Context does and carries the values of node before its own,
+// so that one node reaches the start, the watch and the stop of a Group. node has no cancellation,
+// so context.Cause finds that of Context.
+type nodeContext struct {
+	context.Context
+	node context.Context
+}
+
+// Value returns the value of key in node, or else in the Context.
+func (c nodeContext) Value(key any) any {
+	if v := c.node.Value(key); v != nil {
+		return v
+	}
+	return c.Context.Value(key)
+}

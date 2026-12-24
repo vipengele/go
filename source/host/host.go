@@ -7,11 +7,15 @@ import (
 	"slices"
 	"sync"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 )
 
 // Host runs the services, tasks, companions and Groups of a program until the last service or task
 // has stopped. Build one with New. Its methods are safe for concurrent use.
+//
+// A default Host also sets slog's default logger and starts the root Execution context, which stays
+// started after Run returns, so a process runs one. Any other is made with Secondary.
 type Host struct {
 	tree *tree
 
@@ -113,11 +117,16 @@ func walk(members []Service) []Service {
 	return all
 }
 
-// Run calls the configuration step, the logging step and the Configure steps, in that order, starts
-// the members in Order and returns once everything has stopped. An error of any step is returned
-// with no later step called and nothing started. The members are stopped, in the reverse of the start order and within one grace period,
-// when one fails or asks for it with ErrStop, when ctx is cancelled, and when none but companions
-// is left and no batch is held.
+// Run calls the configuration step and the logging step, sets up the process unless the Host is
+// Secondary, calls the Configure steps, starts the members in Order and returns once everything has
+// stopped. An error of any of these is returned with no later one called and nothing started. The
+// members are stopped, in the reverse of the start order and within one grace period, when one fails
+// or asks for it with ErrStop, when ctx is cancelled, and when none but companions is left and no
+// batch is held.
+//
+// To set up the process is to make the Host's logger slog's default, unless the Host was given none,
+// and to start the root Execution context. When the root is already started, Run returns an error
+// wrapping execctx.ErrStarted and leaves slog's default as it is.
 //
 // It returns nil when nothing failed, a cancelled ctx included. Otherwise it returns the errors
 // joined: what stopped the Host, the panics isolated under PanicIsolate, then the stop problems.
@@ -125,7 +134,11 @@ func walk(members []Service) []Service {
 // waited for: what any other returns is not among the errors. After a second signal (see
 // UseSignals) it returns ErrInterrupted at once and leaves the members to stop on their own.
 //
-// Members get the values of ctx. A second call returns an error and runs nothing.
+// Members get the values of ctx, but run under an Execution context of their own: a child of the
+// root, with no Correlation ID whatever ctx holds. With no root started it is a child of the one ctx
+// holds and shares its Correlation ID. The members of a Group have one for the Group.
+//
+// A second call returns an error and runs nothing.
 func (h *Host) Run(ctx context.Context) error {
 	h.mu.Lock()
 	ran := h.ran
@@ -141,6 +154,9 @@ func (h *Host) Run(ctx context.Context) error {
 	if err := h.setUpLogging(); err != nil {
 		return fmt.Errorf("host: logging: %w", err)
 	}
+	if err := h.startRoot(); err != nil {
+		return fmt.Errorf("host: root execution context: %w", err)
+	}
 
 	step, live, members := h.nextStep(ctx)
 	for live == nil {
@@ -151,7 +167,10 @@ func (h *Host) Run(ctx context.Context) error {
 	}
 
 	result := make(chan error, 1)
-	go func() { result <- h.run(live, members) }()
+	go func() {
+		result <- execute(live, func(ctx context.Context) error { return h.run(ctx, members) },
+			execctx.WithServiceName(h.tree.serviceName))
+	}()
 	err, ok := receive(result, h.forced)
 	if !ok {
 		return ErrInterrupted
@@ -174,7 +193,7 @@ func (h *Host) nextStep(ctx context.Context) (step func(*Host) error, live conte
 }
 
 // run runs members and the batches that follow until one fails, none but companions is left or ctx,
-// the live context begin made, is done, then stops them all. It returns the errors as shutdown joins
+// which ends with the live context begin made, is done, then stops them all. It returns the errors as shutdown joins
 // them.
 func (h *Host) run(ctx context.Context, members []Service) error {
 	e := newEngine(h.tree)

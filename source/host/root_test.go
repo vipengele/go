@@ -1,0 +1,262 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"go.vipengele.org/commons/execctx"
+	"go.vipengele.org/commons/execctx/execctxtest"
+	"go.vipengele.org/commons/logging"
+)
+
+// newDefaultHost is newHost for a default Host. The root and slog's default are as they were once t
+// has completed, so t must not be parallel.
+func newDefaultHost(t *testing.T, opts []Option, members ...Service) *Host {
+	t.Helper()
+	execctxtest.Reset(t)
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	h, err := New(opts...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	h.Add(members...)
+	return h
+}
+
+// identity is what a context says of the execution context it holds.
+type identity struct{ id, name, correlation string }
+
+func identityOf(ctx context.Context) identity {
+	return identity{execctx.ID(ctx), execctx.ServiceName(ctx), execctx.CorrelationID(ctx)}
+}
+
+// sees returns a member that writes to got the identity of its Start and of its Stop.
+func sees(name string, got map[string]identity) *fake {
+	f := &fake{name: name, journal: &journal{}, done: make(chan struct{})}
+	f.onStart = func(ctx context.Context) error {
+		got[name+" start"] = identityOf(ctx)
+		return nil
+	}
+	f.onStop = func(ctx context.Context) error {
+		got[name+" stop"] = identityOf(ctx)
+		f.exit(nil)
+		return nil
+	}
+	return f
+}
+
+func finishes(context.Context) error { return nil }
+
+func TestADefaultHostSetsUpTheProcessBetweenLoggingAndTheConfigureSteps(t *testing.T) {
+	log, records := recorder(t)
+	key := execctx.NewKey[string]("region")
+	var calls []string
+	h := newDefaultHost(t, []Option{
+		WithServiceName("billing"),
+		WithInitialiser(func(ctx context.Context) error {
+			calls = append(calls, "initialiser")
+			slog.InfoContext(ctx, "initialising")
+			key.Set(ctx, "eu")
+			return nil
+		}),
+	})
+	ConfigureConfiguration(h, settingsUnderTest{}, fromEnv)
+	h.ConfigureLogging(func(h *Host) (*logging.Logger, error) {
+		if _, ok := Config[settingsUnderTest](h); ok {
+			calls = append(calls, "logging")
+		}
+		return log, nil
+	})
+	h.Configure(func(h *Host) error {
+		calls = append(calls, "configure")
+		h.Add(NewTask("task", func(ctx context.Context) error {
+			region, _ := key.Get(ctx)
+			calls = append(calls, "task of "+execctx.ServiceName(ctx)+" in "+region)
+			return nil
+		}))
+		return nil
+	})
+
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	equal(t, "calls", calls, []string{"logging", "initialiser", "configure", "task of billing in eu"})
+	if !strings.Contains(records(), "initialising") {
+		t.Errorf("records = %q, want that of the initialiser through slog", records())
+	}
+	if err := execctx.Start(nil); !errors.Is(err, execctx.ErrStarted) {
+		t.Errorf("Start after Run = %v, want the root still started", err)
+	}
+}
+
+func TestADefaultHostGivenNoLoggerLeavesTheDefault(t *testing.T) {
+	h := newDefaultHost(t, nil)
+	before := slog.Default()
+	h.ConfigureLogging(func(h *Host) (*logging.Logger, error) { return h.Logger(), nil })
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if slog.Default() != before {
+		t.Error("slog.Default was replaced by a logger that writes through it")
+	}
+}
+
+func TestADefaultHostGivenADefaultLoggerLeavesTheDefault(t *testing.T) {
+	h := newDefaultHost(t, []Option{WithLogger(logging.Default().With("app", "billing"))})
+	before := slog.Default()
+	h.ConfigureLogging(func(h *Host) (*logging.Logger, error) { return h.Logger().WithGroup("g"), nil })
+	h.Add(NewTask("logs", func(ctx context.Context) error {
+		h.Logger().InfoContext(ctx, "running")
+		return nil
+	}))
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if slog.Default() != before {
+		t.Error("slog.Default was replaced by a logger that writes through it")
+	}
+}
+
+func TestASecondDefaultHostFailsAndLeavesTheLoggerOfTheFirst(t *testing.T) {
+	firstLog, _ := recorder(t)
+	secondLog, _ := recorder(t)
+	if err := newDefaultHost(t, []Option{WithLogger(firstLog)}).Run(t.Context()); err != nil {
+		t.Fatalf("first Run = %v, want nil", err)
+	}
+
+	h, err := New(WithLogger(secondLog))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	h.Configure(func(*Host) error { t.Error("Configure step called"); return nil })
+	if err := h.Run(t.Context()); !errors.Is(err, execctx.ErrStarted) {
+		t.Errorf("second Run = %v, want %v", err, execctx.ErrStarted)
+	}
+	if slog.Default().Handler() != firstLog.Handler() {
+		t.Error("the second Host replaced the logger of the first")
+	}
+}
+
+func TestAFailedInitialiserStartsNothing(t *testing.T) {
+	h := newDefaultHost(t, []Option{WithInitialiser(func(context.Context) error { return errBoom })},
+		NewTask("task", func(context.Context) error { t.Error("task called"); return nil }))
+	h.Configure(func(*Host) error { t.Error("Configure step called"); return nil })
+	wantMessage(t, h.Run(t.Context()), "host: root execution context: boom")
+}
+
+func TestASecondaryHostLeavesTheProcessAlone(t *testing.T) {
+	log, _ := recorder(t)
+	before := slog.Default()
+	if err := newHost(t, []Option{WithLogger(log)}).Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if slog.Default() != before {
+		t.Error("slog.Default was replaced")
+	}
+	err := execctx.ExecuteRoot(t.Context(), finishes)
+	if !errors.Is(err, execctx.ErrNotStarted) {
+		t.Errorf("ExecuteRoot = %v, want %v", err, execctx.ErrNotStarted)
+	}
+}
+
+func TestMembersRunUnderTheRootWithNoCorrelationID(t *testing.T) {
+	execctxtest.Start(t, nil, execctx.WithServiceName("app"))
+	ctx, done := execctx.NewUnitOfWork(t.Context(), execctx.WithServiceName("command"))
+	defer done()
+
+	got := map[string]identity{}
+	h := newHost(t, []Option{WithServiceName("side")},
+		sees("plain", got),
+		NewGroup("worker", sees("named", got), NewGroup("not a name", sees("nested", got))),
+		NewTask("last", finishes))
+	h.Add(NewTask("adds", func(context.Context) error {
+		h.Add(sees("late", got), NewTask("ends", func(context.Context) error { return ErrStop }))
+		return nil
+	}))
+	if err := h.Run(ctx); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+
+	for member, name := range map[string]string{"plain": "side", "late": "side", "named": "worker", "nested": "worker"} {
+		start, stop := got[member+" start"], got[member+" stop"]
+		if start.id == "" || start.name != name || start.correlation != "" {
+			t.Errorf("%s runs under %+v, want service %s and no Correlation ID", member, start, name)
+		}
+		if stop != start {
+			t.Errorf("%s stops under %+v, want that of its Start, %+v", member, stop, start)
+		}
+	}
+	if got["named start"].id == got["plain start"].id || got["late start"].id != got["plain start"].id {
+		t.Errorf("identities = %+v, want one for the Host and one for each Group", got)
+	}
+}
+
+func TestWithNoRootMembersRunUnderTheContextOfRun(t *testing.T) {
+	ctx, done := execctx.NewUnitOfWork(t.Context(), execctx.WithServiceName("command"))
+	defer done()
+
+	got := map[string]identity{}
+	h := newHost(t, nil, sees("plain", got), NewGroup("worker", sees("named", got)),
+		NewTask("ends", func(context.Context) error { return ErrStop }))
+	if err := h.Run(ctx); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	for member, name := range map[string]string{"plain": "command", "named": "worker"} {
+		start := got[member+" start"]
+		if start.id == execctx.ID(ctx) || start.name != name || start.correlation != execctx.CorrelationID(ctx) {
+			t.Errorf("%s runs under %+v, want a child of the context of Run named %s", member, start, name)
+		}
+	}
+}
+
+func TestAGroupStartedByItselfInAnOperationTakesNoCorrelationID(t *testing.T) {
+	execctxtest.Start(t, nil)
+	ctx, done := execctx.NewUnitOfWork(t.Context())
+	defer done()
+
+	got := map[string]identity{}
+	g := NewGroup("worker", sees("a", got))
+	if err := g.Start(ctx); err != nil {
+		t.Fatalf("Start = %v", err)
+	}
+	if err := g.Stop(ctx); err != nil {
+		t.Errorf("Stop = %v, want nil", err)
+	}
+	for _, phase := range []string{"a start", "a stop"} {
+		if got[phase].name != "worker" || got[phase].correlation != "" {
+			t.Errorf("%s under %+v, want service worker and no Correlation ID", phase, got[phase])
+		}
+	}
+}
+
+func TestTheExecutionContextOfAGroupStaysOpenWhileItsMembersRun(t *testing.T) {
+	key := execctx.NewKey[string]("state")
+	inBubble(t, func(t *testing.T, b *bench) {
+		var ctx context.Context
+		f := b.fake("f")
+		f.onStart = func(c context.Context) error { ctx = c; return nil }
+		b.run(nil, NewGroup("g", f))
+		key.Set(ctx, "running")
+		b.cancel()
+		if err := b.returned(); err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
+		key.Set(ctx, "stopped")
+		if got, _ := key.Get(ctx); got != "running" {
+			t.Errorf("property = %q, want the one set while the member ran", got)
+		}
+	})
+}
+
+func TestAnErrorOfAMemberThatWrapsErrNotStartedRunsNothingTwice(t *testing.T) {
+	execctxtest.Start(t, nil)
+	runs := 0
+	h := newHost(t, nil, NewTask("task", func(context.Context) error { runs++; return execctx.ErrNotStarted }))
+	if err := h.Run(t.Context()); !errors.Is(err, execctx.ErrNotStarted) || runs != 1 {
+		t.Errorf("Run = %v after %d runs, want %v after one", err, runs, execctx.ErrNotStarted)
+	}
+}

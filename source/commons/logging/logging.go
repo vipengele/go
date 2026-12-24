@@ -124,7 +124,7 @@ func Wrap(h slog.Handler, opts HandlerOptions) *Logger {
 // [slog.JSONHandler] and [FormatText] for any other handler, so a slice, a map or a struct reaches
 // a JSON default as JSON. Each call returns a Logger with no downstream handler, and its
 // [Logger.Writer] is nil. A [slog] default that writes through this Logger's handler recurses
-// without end.
+// without end; [Logger.FollowsDefault] tells whether a Logger is one that would.
 func Default() *Logger {
 	return build(nil, newRedactor(redaction.NewRedaction()), FormatText, nil)
 }
@@ -169,6 +169,29 @@ func (l *Logger) Writer() *redaction.Writer { return l.writer }
 // from now on to h as well, once redacted, with the attributes and groups of the Logger that
 // writes it. It is safe to call while records are written.
 func (l *Logger) AddDownstream(h slog.Handler) { l.down.add(h) }
+
+// FollowsDefault reports whether l writes through the handler of [slog.Default] as it is when each
+// record is written: a Logger of [Default], one derived from it with [Logger.With] or
+// [Logger.WithGroup], or one [Wrap] built over the handler of such a Logger. Making the handler of
+// such a Logger that of the [slog] default recurses without end. It does not see through a handler
+// of another package, nor into downstream handlers.
+func (l *Logger) FollowsDefault() bool {
+	h := l.logger.Handler()
+	for {
+		r, ok := unwrapExecctx(h).(*redactingHandler)
+		if !ok {
+			return false
+		}
+		if r.follow {
+			return true
+		}
+		f, ok := r.next.(*fanout)
+		if !ok {
+			return false
+		}
+		h = f.next
+	}
+}
 
 // With returns a Logger that adds args, redacted, to every record, as [slog.Logger.With] does.
 func (l *Logger) With(args ...any) *Logger {

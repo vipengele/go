@@ -1,4 +1,5 @@
-// Package execctxtest starts the static root of [go.vipengele.org/commons/execctx] for one test.
+// Package execctxtest starts the static root of [go.vipengele.org/commons/execctx] for one test, or
+// resets it after one.
 package execctxtest
 
 import (
@@ -20,5 +21,15 @@ func Start(t testing.TB, initialise func(context.Context) error, opts ...execctx
 	if err := execctx.Start(initialise, opts...); err != nil {
 		t.Fatalf("execctxtest: start the root: %v", err)
 	}
+	t.Cleanup(roothook.Reset)
+}
+
+// Reset returns the static root to unstarted when t and its subtests complete, for a test of code
+// that calls [execctx.Start] itself. Call it before that code runs.
+//
+// It resets the root whatever started it, so a test that calls Reset must not run in parallel with
+// another that starts the root, nor beneath one that called [Start].
+func Reset(t testing.TB) {
+	t.Helper()
 	t.Cleanup(roothook.Reset)
 }

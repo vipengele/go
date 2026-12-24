@@ -361,6 +361,25 @@ func TestDefaultWritesThroughTheCurrentSlogDefaultRedactingNothing(t *testing.T)
 	}
 }
 
+func TestFollowsDefaultOfALoggerThatWritesThroughTheSlogDefault(t *testing.T) {
+	d := logging.Default()
+	for name, c := range map[string]struct {
+		logger *logging.Logger
+		want   bool
+	}{
+		"default":                  {d, true},
+		"derived":                  {d.With("k", "v").WithGroup("g"), true},
+		"wrapping a default":       {logging.Wrap(d.With("k", "v").Handler(), logging.HandlerOptions{}).With("a", 1), true},
+		"built":                    {newLogger(t, logging.Options{}).With("k", "v"), false},
+		"wrapping another handler": {logging.Wrap(logtest.New(), logging.HandlerOptions{}), false},
+		"discard":                  {logging.Discard(), false},
+	} {
+		if got := c.logger.FollowsDefault(); got != c.want {
+			t.Errorf("%s: FollowsDefault = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 func TestDefaultOverARedactingDefault(t *testing.T) {
 	restoreDefault(t)
 	var out bytes.Buffer
