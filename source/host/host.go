@@ -104,14 +104,16 @@ func (h *Host) Run(ctx context.Context) error {
 		return fmt.Errorf("host: run: %w", errStarted)
 	}
 
-	for step, ok := h.nextStep(); ok; step, ok = h.nextStep() {
+	step, live, members := h.nextStep(ctx)
+	for live == nil {
 		if err := step(h); err != nil {
 			return fmt.Errorf("host: configure: %w", err)
 		}
+		step, live, members = h.nextStep(ctx)
 	}
 
 	result := make(chan error, 1)
-	go func() { result <- h.run(ctx) }()
+	go func() { result <- h.run(live, members) }()
 	err, ok := receive(result, h.forced)
 	if !ok {
 		return ErrInterrupted
@@ -119,21 +121,24 @@ func (h *Host) Run(ctx context.Context) error {
 	return err
 }
 
-// nextStep takes the first Configure step not yet called, or returns false when there is none.
-func (h *Host) nextStep() (step func(*Host) error, ok bool) {
+// nextStep takes the first Configure step not yet called. When there is none it begins the tree and
+// returns what begin does, with live nil until then. Both happen under mu, so that a concurrent
+// Configure either has its step called or finds the tree live and fails it.
+func (h *Host) nextStep(ctx context.Context) (step func(*Host) error, live context.Context, members []Service) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.steps) == 0 {
-		return nil, false
+		live, members = h.tree.begin(ctx)
+		return nil, live, members
 	}
 	step, h.steps = h.steps[0], h.steps[1:]
-	return step, true
+	return step, nil, nil
 }
 
-// run runs the members added and the batches that follow until one fails, none but companions is
-// left or ctx is done, then stops them all. It returns the errors as shutdown joins them.
-func (h *Host) run(ctx context.Context) error {
-	ctx, members := h.tree.begin(ctx)
+// run runs members and the batches that follow until one fails, none but companions is left or ctx,
+// the live context begin made, is done, then stops them all. It returns the errors as shutdown joins
+// them.
+func (h *Host) run(ctx context.Context, members []Service) error {
 	e := newEngine(h.tree)
 	e.wake = h.tree.wake
 
@@ -155,7 +160,7 @@ func (h *Host) run(ctx context.Context) error {
 }
 
 // begin makes live, a child of ctx, and returns it with the members to start with. It is called
-// once, before any member starts.
+// once, when no Configure step is left and before any member starts, with the Host's mu held.
 func (t *tree) begin(ctx context.Context) (context.Context, []Service) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

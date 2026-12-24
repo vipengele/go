@@ -85,6 +85,24 @@ func TestAConfigureStepAddedOnceTheyHaveRunStopsTheHost(t *testing.T) {
 	})
 }
 
+func TestAConfigureStepRacingRunIsCalledOrStopsTheHost(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		h := b.build()
+		go h.Configure(func(*Host) error { b.add("step"); return nil })
+		b.start(b.fake("a"))
+		if slices.Contains(b.all(), "step") {
+			b.stillRunning()
+			b.cancel()
+			if err := b.returned(); err != nil {
+				t.Errorf("Run = %v, want nil", err)
+			}
+		} else {
+			wantMessage(t, b.returned(), "host: configure step added after the steps have run")
+		}
+		b.stoppedOnce()
+	})
+}
+
 func TestRunIsCalledOnce(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		b.run(nil, b.fake("a"))
