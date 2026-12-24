@@ -169,6 +169,16 @@ func TestAHostWithNothingToRunReturns(t *testing.T) {
 	})
 }
 
+func TestAHostWithNothingToRunReturnsUnderACancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	obs := &observed{}
+	if err := newHost(t, []Option{WithObserver(obs)}).Run(ctx); err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+	equal(t, "events", obs.kinds(), []string{"stopping"})
+}
+
 func TestMembersWalksTheGroupsAndLeavesOutWhatIsHeld(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		task := b.fake("task")

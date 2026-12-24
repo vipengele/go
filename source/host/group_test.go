@@ -323,7 +323,7 @@ func TestAddingToAStartedGroupFailsIt(t *testing.T) {
 	t.Run("as its last task exits", func(t *testing.T) {
 		inBubble(t, func(t *testing.T, b *bench) {
 			g := NewGroup("g")
-			last := &addsInErr{fakeTask: fakeTask{b.fake("last")}, add: func() { g.Add(b.fake("late")) }}
+			last := &hooksErr{fakeTask: fakeTask{b.fake("last")}, hook: func() { g.Add(b.fake("late")) }}
 			g.Add(last)
 			b.run(nil, b.fake("a"), g)
 			last.exit(nil)
@@ -370,16 +370,16 @@ func TestAddingToAStartedGroupFailsIt(t *testing.T) {
 	})
 }
 
-// addsInErr is a Task whose Err calls add, which lands once the Group has taken the exit and before
+// hooksErr is a Task whose Err calls hook, which lands once the Group has taken the exit and before
 // its Done closes.
-type addsInErr struct {
+type hooksErr struct {
 	fakeTask
-	add func()
+	hook func()
 }
 
-func (a *addsInErr) Err() error {
-	a.add()
-	return a.fakeTask.Err()
+func (h *hooksErr) Err() error {
+	h.hook()
+	return h.fakeTask.Err()
 }
 
 // wrapped hides the *Group from the engine, as a type that holds one does.
@@ -419,6 +419,44 @@ func TestAGroupStartedByItself(t *testing.T) {
 			if err := g.Stop(t.Context()); err != nil {
 				t.Errorf("Stop = %v, want nil", err)
 			}
+		}
+		b.stoppedOnce()
+	})
+}
+
+func TestStopEndsARunningGroupStartedByItself(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		g := NewGroup("g", b.fake("a"), b.fake("z"))
+		if err := g.Start(t.Context()); err != nil {
+			t.Fatalf("Start = %v", err)
+		}
+		if err := g.Stop(t.Context()); err != nil {
+			t.Errorf("Stop = %v, want nil", err)
+		}
+		<-g.Done()
+		if err := g.Err(); err != nil {
+			t.Errorf("Err = %v, want nil", err)
+		}
+		b.stoppedOnce()
+	})
+}
+
+func TestStopWaitsForAnExitTheGroupIsHandling(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		release := make(chan struct{})
+		slow := &hooksErr{fakeTask: fakeTask{b.fake("slow")}, hook: func() { <-release }}
+		g := NewGroup("g", b.fake("a"), slow)
+		if err := g.Start(t.Context()); err != nil {
+			t.Fatalf("Start = %v", err)
+		}
+		slow.exit(nil)
+		synctest.Wait()
+		go func() { b.result <- g.Stop(t.Context()) }()
+		b.stillRunning()
+		equal(t, "stops while the exit is handled", b.of("stop"), nil)
+		close(release)
+		if err := b.returned(); err != nil {
+			t.Errorf("Stop = %v, want nil", err)
 		}
 		b.stoppedOnce()
 	})

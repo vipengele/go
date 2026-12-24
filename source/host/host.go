@@ -146,10 +146,10 @@ func (h *Host) run(ctx context.Context, members []Service) error {
 	for up {
 		batch, ready := h.tree.release()
 		switch {
-		case len(batch) > 0:
-			up, failure = e.startWithin(ctx, batch)
 		case ready:
 			h.tree.observe(context.WithoutCancel(ctx), Event{Kind: EventReady})
+		case len(batch) > 0:
+			up, failure = e.startWithin(ctx, batch)
 		case !e.working():
 			up = false
 		default:
@@ -220,7 +220,7 @@ func (t *tree) release() (batch []Service, ready bool) {
 		return nil, false
 	}
 	batch, t.held = t.held, nil
-	if t.spoiled && len(batch) > 0 {
+	if t.spoiled {
 		batch, t.dropped = nil, true
 	}
 	t.spoiled = false

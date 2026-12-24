@@ -128,26 +128,13 @@ func (g *Group) list() []Service {
 // the failure of the first that fails, or that exits when it should not, and starts no other; Stop
 // then stops those it started.
 func (g *Group) Start(ctx context.Context) error {
-	g.mu.Lock()
-	if g.started {
-		g.mu.Unlock()
-		return fmt.Errorf("host: group %q: %w", g.name, errStarted)
-	}
-	g.started = true
-	if g.stopped {
-		g.mu.Unlock()
-		return stoppedBeforeStart(g.name)
-	}
 	startCtx, cancelStart := context.WithCancelCause(ctx)
 	defer cancelStart(nil)
 	t := treeOf(ctx)
-	watchCtx, cancelWatch := context.WithCancelCause(t.live)
-	g.cancel = func(cause error) {
-		cancelStart(cause)
-		cancelWatch(cause)
+	watchCtx, members, err := g.begin(t.live, cancelStart)
+	if err != nil {
+		return err
 	}
-	members := slices.Clone(g.members)
-	g.mu.Unlock()
 
 	g.engine = newEngine(t)
 	complete, failure := g.engine.start(startCtx, members)
@@ -156,12 +143,32 @@ func (g *Group) Start(ctx context.Context) error {
 			failure = fmt.Errorf("host: group %q: start interrupted: %w", g.name, startCtx.Err())
 		}
 		g.failure = failure
-		cancelWatch(nil)
 		close(g.settled)
 		return failure
 	}
 	go g.watch(watchCtx, g.Companion())
 	return nil
+}
+
+// begin marks the Group started and returns the context of watch, a child of live, and the members to
+// start. From then on cancel ends that context and, through cancelStart, Start's wait. It returns an
+// error when the Group was already started or stopped.
+func (g *Group) begin(live context.Context, cancelStart context.CancelCauseFunc) (context.Context, []Service, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.started {
+		return nil, nil, fmt.Errorf("host: group %q: %w", g.name, errStarted)
+	}
+	g.started = true
+	if g.stopped {
+		return nil, nil, stoppedBeforeStart(g.name)
+	}
+	watchCtx, cancelWatch := context.WithCancelCause(live)
+	g.cancel = func(cause error) {
+		cancelStart(cause)
+		cancelWatch(cause)
+	}
+	return watchCtx, slices.Clone(g.members), nil
 }
 
 // watch handles the exits of the members until one fails, no work is left or ctx is done, because
@@ -239,14 +246,7 @@ func (g *Group) Err() error {
 // ctx is done it still calls each Stop, but waits only for that of a member that is a Group, and what
 // any other returns is not reported.
 func (g *Group) Stop(ctx context.Context) error {
-	g.mu.Lock()
-	if g.stopped {
-		g.mu.Unlock()
-		return nil
-	}
-	g.stopped = true
-	cancel, late := g.cancel, g.late
-	g.mu.Unlock()
+	cancel, late := g.markStopped()
 	if cancel == nil {
 		return nil
 	}
@@ -267,4 +267,16 @@ func (g *Group) Stop(ctx context.Context) error {
 		close(g.done)
 	}
 	return errors.Join(errs...)
+}
+
+// markStopped marks the Group stopped and returns its cancel and late. cancel is nil when Stop has
+// nothing to do: Start was never called, or the Group was stopped before.
+func (g *Group) markStopped() (cancel context.CancelCauseFunc, late error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stopped {
+		return nil, nil
+	}
+	g.stopped = true
+	return g.cancel, g.late
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,14 +16,14 @@ func TestMembersStartInOrderAndStopInReverse(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		b.run(nil,
 			fakeOrdered{b.fake("last"), OrderLast}, b.fake("a"), fakeOrdered{b.fake("five"), 5},
-			b.fake("b"), fakeOrdered{b.fake("first"), OrderFirst},
+			b.fake("b"), fakeOrdered{b.fake("zero"), 0}, fakeOrdered{b.fake("first"), OrderFirst},
 		)
-		equal(t, "starts", b.of("start"), []string{"first", "a", "b", "five", "last"})
+		equal(t, "starts", b.of("start"), []string{"first", "a", "b", "zero", "five", "last"})
 		b.cancel()
 		if err := b.returned(); err != nil {
 			t.Errorf("run = %v, want nil", err)
 		}
-		equal(t, "stops", b.of("stop"), []string{"last", "five", "b", "a", "first"})
+		equal(t, "stops", b.of("stop"), []string{"last", "five", "zero", "b", "a", "first"})
 	})
 }
 
@@ -123,17 +124,23 @@ func TestAStartThatIgnoresItsContextIsAbandonedWithTheGrace(t *testing.T) {
 
 func TestAStartThatReturnsWhileStoppingIsWaitedFor(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
-		release := make(chan struct{})
+		obs, release := &observed{}, make(chan struct{})
 		late := b.fake("late")
 		late.onStart = func(context.Context) error { <-release; return nil }
 		late.onStop = func(context.Context) error { return nil }
-		b.run(nil, b.fake("a"), late)
+		b.run([]Option{WithObserver(obs)}, b.fake("a"), late)
 		b.cancel()
 		close(release)
 		b.stillRunning()
 		equal(t, "stops", b.of("stop"), []string{"late"})
 		late.exit(errBoom)
 		wantErrors(t, b.returned(), errBoom)
+		equal(t, "events", obs.kinds(), []string{
+			"member starting a", "member started a", "member starting late",
+			"stopping",
+			"member stopping late", "member started late", "member failed late",
+			"member stopping a", "member stopped a",
+		})
 		b.stoppedOnce()
 	})
 }
@@ -467,8 +474,8 @@ func TestTheContextsOfStartRunAndStop(t *testing.T) {
 		if startCtx.Err() == nil {
 			t.Error("start context is live after the start phase")
 		}
-		if d, _ := startCtx.Deadline(); !d.Equal(b.begun.Add(defaultStartTimeout)) {
-			t.Errorf("start deadline = %v", d)
+		if d, ok := startCtx.Deadline(); !ok || !d.Equal(b.begun.Add(defaultStartTimeout)) {
+			t.Errorf("start deadline = %v, %v", d, ok)
 		}
 		if err := runCtx.Err(); err != nil {
 			t.Errorf("run context is done with the start phase: %v", err)
@@ -477,8 +484,11 @@ func TestTheContextsOfStartRunAndStop(t *testing.T) {
 		if err := b.returned(); err != nil {
 			t.Errorf("run = %v, want nil", err)
 		}
-		if d, _ := stopCtx.Deadline(); !d.Equal(b.begun.Add(defaultGrace)) {
-			t.Errorf("stop deadline = %v", d)
+		if d, ok := stopCtx.Deadline(); !ok || !d.Equal(b.begun.Add(defaultGrace)) {
+			t.Errorf("stop deadline = %v, %v", d, ok)
+		}
+		if err := stopCtx.Err(); err != context.Canceled {
+			t.Errorf("stop context once Run returned = %v, want %v", err, context.Canceled)
 		}
 		for _, ctx := range []context.Context{startCtx, runCtx, stopCtx} {
 			if ctx.Value(ctxKey{}) != "v" {
@@ -511,6 +521,113 @@ func TestAStartThatOutlastsTheDeadlineIsATimeoutEvenWhenItSucceeds(t *testing.T)
 		b.run(nil, b.fake("a"), slow)
 		wantErrors(t, b.returned(), ErrStartTimeout)
 		b.stoppedOnce()
+	})
+}
+
+// on is an Observer that calls do at each event of kind that concerns member.
+type on struct {
+	kind   EventKind
+	member string
+	do     func()
+}
+
+func (o on) Observe(_ context.Context, e Event) {
+	if e.Kind == o.kind && e.Member == o.member {
+		o.do()
+	}
+}
+
+func TestADeadlineThatPassesOnceAMemberHasStartedIsATimeout(t *testing.T) {
+	tests := []struct {
+		name, slow string // slow is the member whose EventMemberStarted outlasts the deadline
+		want       string
+		starts     []string
+	}{
+		{"between two members", "a", `host: "z": host: start timed out`, []string{"a"}},
+		{"after the last", "z", `host: "z": host: start timed out`, []string{"a", "z"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, b *bench) {
+				obs := &observed{}
+				outlast := on{EventMemberStarted, tt.slow, func() { b.clock.Advance(defaultStartTimeout) }}
+				b.run([]Option{WithObserver(obs), WithObserver(outlast)}, b.fake("a"), b.fake("z"))
+				wantMessage(t, b.returned(), tt.want)
+				equal(t, "starts", b.of("start"), tt.starts)
+				failures := slices.DeleteFunc(obs.kinds(), func(k string) bool { return !strings.HasPrefix(k, "member failed") })
+				equal(t, "failures", failures, []string{"member failed z"})
+				if n := obs.count(EventReady); n != 0 {
+					t.Errorf("%d ready events, want none", n)
+				}
+				b.stoppedOnce()
+			})
+		})
+	}
+}
+
+// A Start that returns the end of a context once the deadline has passed is the timeout of that
+// member, not of the one after it. The Group is stopped beforehand to have its Start return one.
+func TestAStartEndedByTheDeadlineIsTheTimeoutOfThatMember(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		g := NewGroup("g", b.fake("b"))
+		if err := g.Stop(t.Context()); err != nil {
+			t.Fatalf("Stop = %v", err)
+		}
+		outlast := on{EventMemberStarting, "g", func() { b.clock.Advance(defaultStartTimeout) }}
+		b.run([]Option{WithObserver(outlast)}, b.fake("a"), g, b.fake("never"))
+		wantMessage(t, b.returned(), `host: "g": host: start timed out`)
+		equal(t, "starts", b.of("start"), []string{"a"})
+		b.stoppedOnce()
+	})
+}
+
+func TestAnEarlierDeadlineOfTheRunIsTheOneMembersSee(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		// The bubble's time is years behind the clock's.
+		want := time.Now().Add(time.Hour)
+		ctx, cancel := context.WithDeadline(t.Context(), want)
+		defer cancel()
+		var got time.Time
+		var ok bool
+		f := b.fake("f")
+		f.onStart = func(ctx context.Context) error { got, ok = ctx.Deadline(); return ErrStop }
+		if err := newHost(t, []Option{WithClock(b.clock)}, f).Run(ctx); err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
+		if !ok || !got.Equal(want) {
+			t.Errorf("start deadline = %v, %v, want %v", got, ok, want)
+		}
+	})
+}
+
+func TestTheErrorOfAContextWithADeadlineOnAnotherClock(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		tests := []struct {
+			name      string
+			end       func(cancelParent, cancel func())
+			err, want error // want is the cause
+		}{
+			{"elapsed", func(_, _ func()) { b.clock.Advance(time.Second) }, context.DeadlineExceeded, errBoom},
+			{"cancelled", func(_, cancel func()) { cancel() }, context.Canceled, context.Canceled},
+			{"parent cancelled", func(cancelParent, _ func()) { cancelParent() }, context.Canceled, context.Canceled},
+		}
+		for _, tt := range tests {
+			parent, cancelParent := context.WithCancel(t.Context())
+			ctx, cancel := withDeadline(b.clock, parent, time.Second, errBoom)
+			if err := ctx.Err(); err != nil {
+				t.Errorf("%s: Err before = %v, want nil", tt.name, err)
+			}
+			tt.end(cancelParent, cancel)
+			<-ctx.Done()
+			if err := ctx.Err(); err != tt.err {
+				t.Errorf("%s: Err = %v, want %v", tt.name, err, tt.err)
+			}
+			if err := context.Cause(ctx); err != tt.want {
+				t.Errorf("%s: Cause = %v, want %v", tt.name, err, tt.want)
+			}
+			cancel()
+			cancelParent()
+		}
 	})
 }
 

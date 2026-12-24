@@ -21,6 +21,7 @@ func TestOptionsReject(t *testing.T) {
 	for name, opt := range map[string]Option{
 		"nil option":             nil,
 		"zero grace":             WithGrace(0),
+		"zero start timeout":     WithStartTimeout(0),
 		"negative start timeout": WithStartTimeout(-1),
 		"unknown policy":         WithPanicPolicy(PanicPolicy(99)),
 		"nil observer":           WithObserver(nil),

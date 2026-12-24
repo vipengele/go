@@ -151,7 +151,7 @@ func (e *engine) shutdown(ctx context.Context, failure error) error {
 // admit checks members and returns them in start order. It rejects a nil member, a blank name and
 // a name the engine already runs.
 func (e *engine) admit(members []Service) ([]*launched, error) {
-	seen := make(map[string]bool, len(e.runs)+len(members))
+	seen := make(map[string]bool)
 	for _, l := range e.runs {
 		seen[l.name] = true
 	}

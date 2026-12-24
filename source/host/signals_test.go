@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"os"
+	"os/signal"
 	"runtime"
 	"syscall"
 	"testing"
@@ -94,17 +95,9 @@ func (r readied) Observe(_ context.Context, e Event) {
 	}
 }
 
-func TestASignalOfTheProcessStopsTheHost(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a process cannot send itself a signal on Windows")
-	}
-	ready := make(readied)
-	h := newHost(t, []Option{WithObserver(ready)}, &fake{name: "a", journal: &journal{}, done: make(chan struct{})})
-	UseSignals(h)
-	result := make(chan error, 1)
-	go func() { result <- h.Run(t.Context()) }()
-	<-ready
-
+// terminateSelf sends SIGTERM to the process of the test, which must handle it.
+func terminateSelf(t *testing.T) {
+	t.Helper()
 	self, err := os.FindProcess(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +105,25 @@ func TestASignalOfTheProcessStopsTheHost(t *testing.T) {
 	if err := self.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func skipWithoutSignals(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a process cannot send itself a signal on Windows")
+	}
+}
+
+func TestASignalOfTheProcessStopsTheHost(t *testing.T) {
+	skipWithoutSignals(t)
+	ready := make(readied)
+	h := newHost(t, []Option{WithObserver(ready)}, &fake{name: "a", journal: &journal{}, done: make(chan struct{})})
+	UseSignals(h)
+	result := make(chan error, 1)
+	go func() { result <- h.Run(t.Context()) }()
+	<-ready
+
+	terminateSelf(t)
 	select {
 	case err := <-result:
 		if err != nil {
@@ -119,5 +131,31 @@ func TestASignalOfTheProcessStopsTheHost(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("still running after a signal")
+	}
+}
+
+func TestTheCompanionTakesNoSignalOnceStopped(t *testing.T) {
+	skipWithoutSignals(t)
+	// Without a channel of the test's own, a signal nothing else takes ends the process.
+	own := make(chan os.Signal, 1)
+	signal.Notify(own, syscall.SIGTERM)
+	defer signal.Stop(own)
+
+	s := newSignals(newHost(t, nil))
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatalf("Start = %v", err)
+	}
+	if err := s.Stop(t.Context()); err != nil {
+		t.Fatalf("Stop = %v", err)
+	}
+	terminateSelf(t)
+	select {
+	case <-own:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the signal never arrived")
+	}
+	signal.Stop(own) // returns once the signal has been given to every channel registered for it
+	if n := len(s.notified); n != 0 {
+		t.Errorf("the stopped companion received %d signals, want none", n)
 	}
 }
