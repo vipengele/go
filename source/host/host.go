@@ -90,8 +90,9 @@ func walk(members []Service) []Service {
 //
 // It returns nil when nothing failed, a cancelled ctx included. Otherwise it returns the errors
 // joined: what stopped the Host, the panics isolated under PanicIsolate, then the stop problems.
-// After a second signal (see UseSignals) it returns ErrInterrupted at once and leaves the members
-// to stop on their own.
+// Once the grace period is spent the remaining Stops are still called but not waited for, and what
+// they return is not among the errors. After a second signal (see UseSignals) it returns
+// ErrInterrupted at once and leaves the members to stop on their own.
 //
 // Members get the values of ctx. A second call returns an error and runs nothing.
 func (h *Host) Run(ctx context.Context) error {

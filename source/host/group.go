@@ -205,7 +205,8 @@ func (g *Group) Err() error {
 
 // Stop stops every member whose Start was called, in the reverse of the order they started in and
 // all within ctx, and returns their problems joined: the panics isolated and not reported by Err,
-// then each stop problem in stop order. Once ctx is done it still calls each Stop, without waiting.
+// then each stop problem in stop order. Once ctx is done it still calls each Stop, without waiting,
+// and the outcome of those Stops is not reported.
 func (g *Group) Stop(ctx context.Context) error {
 	g.mu.Lock()
 	if g.stopped {

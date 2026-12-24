@@ -363,6 +363,7 @@ func TestAMemberThatHadFinishedIsNoStopTimeoutOnceTheGraceIsSpent(t *testing.T) 
 	inBubble(t, func(t *testing.T, b *bench) {
 		release := make(chan struct{})
 		task, hung := b.fake("task"), b.fake("hung")
+		task.onStop = func(context.Context) error { return errBoom }
 		hung.onStop = func(context.Context) error { <-release; return nil }
 		b.run(nil, fakeTask{task}, hung)
 		task.exit(nil)
