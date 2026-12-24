@@ -32,11 +32,20 @@ func (valuer) LogValue() slog.Value {
 // plain is a struct whose %+v form carries a token.
 type plain struct{ Token string }
 
+// noTime drops the time of a record. Its digits can hold any short number, so a search of the output
+// for a secret would find one there.
+func noTime(groups []string, a slog.Attr) slog.Attr {
+	if a.Key == slog.TimeKey && len(groups) == 0 {
+		return slog.Attr{}
+	}
+	return a
+}
+
 // logJSON logs through a redacting handler over a JSON handler and returns the decoded record.
 func logJSON(t *testing.T, red redaction.Redaction, use func(*slog.Logger)) (string, map[string]any) {
 	t.Helper()
 	var buf bytes.Buffer
-	h := newRedactingHandler(slog.NewJSONHandler(&buf, nil), newRedactor(red), FormatJSON)
+	h := newRedactingHandler(slog.NewJSONHandler(&buf, &slog.HandlerOptions{ReplaceAttr: noTime}), newRedactor(red), FormatJSON)
 	use(slog.New(h))
 	out := buf.String()
 	var rec map[string]any
@@ -434,18 +443,16 @@ func TestHandlerHandsOnAPanickingValue(t *testing.T) {
 // redactor of red exactly as the handler beneath it writes it alone, under each format.
 func assertWrittenAsAlone(t *testing.T, red redaction.Redaction, attrs ...any) {
 	t.Helper()
-	noTime := &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
-		if a.Key == slog.TimeKey && len(groups) == 0 {
-			return slog.Attr{}
-		}
-		return a
-	}}
 	for _, tt := range []struct {
 		format Format
 		next   func(*bytes.Buffer) slog.Handler
 	}{
-		{FormatJSON, func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, noTime) }},
-		{FormatText, func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, noTime) }},
+		{FormatJSON, func(b *bytes.Buffer) slog.Handler {
+			return slog.NewJSONHandler(b, &slog.HandlerOptions{ReplaceAttr: noTime})
+		}},
+		{FormatText, func(b *bytes.Buffer) slog.Handler {
+			return slog.NewTextHandler(b, &slog.HandlerOptions{ReplaceAttr: noTime})
+		}},
 	} {
 		t.Run(tt.format.String(), func(t *testing.T) {
 			var plainOut, redactedOut bytes.Buffer
@@ -994,7 +1001,7 @@ func (v valuerOf) LogValue() slog.Value { return slog.Value(v) }
 // writes, is redacted, as the decoded line holds the match.
 func TestHandlerRedactsAMatchAnEscapeHidesInAMapValue(t *testing.T) {
 	var buf bytes.Buffer
-	h := newRedactingHandler(slog.NewJSONHandler(&buf, nil), newRedactor(redaction.NewRedaction().Identity()), FormatJSON)
+	h := newRedactingHandler(slog.NewJSONHandler(&buf, &slog.HandlerOptions{ReplaceAttr: noTime}), newRedactor(redaction.NewRedaction().Identity()), FormatJSON)
 	slog.New(h).Info("m", "names", map[string]any{"\n123-45-6789": 1}, "values", map[string]any{"k": "\n123-45-6789"})
 	if out := buf.String(); strings.Contains(out, "6789") {
 		t.Errorf("output holds the number:\n%s", out)
