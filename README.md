@@ -29,6 +29,7 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/ai/agent/core`](source/ai/agent/core) | `go.vipengele.org/ai/agent/core` |
 | [`source/ai/conversational/core`](source/ai/conversational/core) | `go.vipengele.org/ai/conversational/core` |
 | [`source/ai/anthropic`](source/ai/anthropic) | `go.vipengele.org/ai/anthropic` |
+| [`source/host`](source/host) | `go.vipengele.org/host` |
 | [`source/examples/greet`](source/examples/greet) | `go.vipengele.org/examples/greet`, an example tool the [consumer guide](docs/guide/consumer.md) quotes; never tagged, not for `go get` |
 
 A project's module path is `go.vipengele.org/<project>`, which needs Go 1.27 or later:

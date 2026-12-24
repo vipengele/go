@@ -68,6 +68,8 @@ dependabot:
   - ecosystem: gomod
     directory: /source/ai/anthropic
   - ecosystem: gomod
+    directory: /source/host
+  - ecosystem: gomod
     directory: /source/examples/greet
 dependabot_auto_merge:
   enabled: true

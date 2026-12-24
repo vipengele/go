@@ -48,6 +48,8 @@ use ./source/ai/conversational/core
 
 use ./source/ai/anthropic
 
+use ./source/host
+
 use ./source/examples/greet
 
 replace (
