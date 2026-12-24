@@ -28,7 +28,9 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
   so they share no operation's Correlation ID (ADR-0064). A Group opens one node in `Start`, puts it
   in every context it gives its engine and closes it in `Stop`.
 - The package holds no process-wide state. A default Host sets `slog`'s default inside the root's
-  initialiser, so a second one fails before it touches the first one's logger.
+  initialiser, so a second one fails before it touches the first one's logger. When the user's
+  initialiser fails, it restores that default and the `log` package's output and flags there too,
+  before the root is given up.
 - A test uses `Secondary()`, which `newHost` adds. One that runs a default Host goes through
   `newDefaultHost`, which resets the root and `slog`'s default, and is not parallel.
 - Tests of the engine, `Group` and `Host` run in a `testing/synctest` bubble (`inBubble`) on a manual clock, with signals from

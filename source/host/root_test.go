@@ -14,13 +14,12 @@ import (
 	"go.vipengele.org/commons/logging"
 )
 
-// newDefaultHost is newHost for a default Host. The root and slog's default are as they were once t
-// has completed, so t must not be parallel.
+// newDefaultHost is newHost for a default Host. The root, slog's default and the log package are as
+// they were once t has completed, so t must not be parallel.
 func newDefaultHost(t *testing.T, opts []Option, members ...Service) *Host {
 	t.Helper()
 	execctxtest.Reset(t)
-	before := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(before) })
+	t.Cleanup(saveDefaultLogger())
 	h, err := New(opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -167,10 +166,58 @@ func TestASecondDefaultHostFailsAndLeavesTheLoggerOfTheFirst(t *testing.T) {
 }
 
 func TestAFailedInitialiserStartsNothing(t *testing.T) {
-	h := newDefaultHost(t, []Option{WithInitialiser(func(context.Context) error { return errBoom })},
-		NewTask("task", func(context.Context) error { t.Error("task called"); return nil }))
-	h.Configure(func(*Host) error { t.Error("Configure step called"); return nil })
-	wantMessage(t, h.Run(t.Context()), "host: root execution context: boom")
+	initial := slog.Default()
+	custom, _ := recorder(t)
+	initialisers := map[string]func(context.Context) error{
+		"error": func(context.Context) error { return errBoom },
+		"panic": func(context.Context) error { panic(errBoom) },
+	}
+	defaults := map[string]*slog.Logger{"initial": initial, "custom": slog.New(custom.Handler())}
+	for failure, initialiser := range initialisers {
+		for kind, before := range defaults {
+			t.Run(failure+" with the "+kind+" default", func(t *testing.T) {
+				t.Cleanup(saveDefaultLogger())
+				var out bytes.Buffer
+				slog.SetDefault(before)
+				log.SetOutput(&out)
+				log.SetFlags(log.Lmsgprefix)
+
+				own, records := recorder(t)
+				h := newDefaultHost(t, []Option{WithLogger(own), WithInitialiser(func(ctx context.Context) error {
+					slog.InfoContext(ctx, "initialising")
+					return initialiser(ctx)
+				})}, NewTask("task", func(context.Context) error { t.Error("task called"); return nil }))
+				h.Configure(func(*Host) error { t.Error("Configure step called"); return nil })
+
+				if failure == "panic" {
+					func() {
+						defer func() {
+							if got := recover(); got != errBoom {
+								t.Errorf("Run panicked with %v, want %v", got, errBoom)
+							}
+						}()
+						_ = h.Run(t.Context())
+					}()
+				} else {
+					wantMessage(t, h.Run(t.Context()), "host: root execution context: boom")
+				}
+
+				if !strings.Contains(records(), "initialising") {
+					t.Errorf("records = %q, want that of the initialiser", records())
+				}
+				if slog.Default() != before {
+					t.Error("slog.Default is not the one from before Run")
+				}
+				log.Print("after")
+				if got := out.String(); got != "after\n" || log.Flags() != log.Lmsgprefix {
+					t.Errorf("log wrote %q with flags %d, want the output and flags from before Run", got, log.Flags())
+				}
+				if err := execctx.ExecuteRoot(t.Context(), finishes); !errors.Is(err, execctx.ErrNotStarted) {
+					t.Errorf("ExecuteRoot = %v, want %v", err, execctx.ErrNotStarted)
+				}
+			})
+		}
+	}
 }
 
 func TestASecondaryHostLeavesTheProcessAlone(t *testing.T) {

@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"log"
 	"log/slog"
 
 	"go.vipengele.org/commons/execctx"
@@ -14,19 +15,45 @@ import (
 // that finds the root started leaves the process its logger. A logger that writes through slog's
 // default, as logging.Default() and a logger wrapping slog's initial handler do, is not installed:
 // as that default, it would write to itself, without end or into a deadlock.
+//
+// When the user's initialiser fails or panics, the logger is taken out again before Start gives up
+// the root, so that this never undoes what another Host, starting the root next, installed.
 func (h *Host) startRoot() error {
 	if h.tree.secondary {
 		return nil
 	}
 	return execctx.Start(func(ctx context.Context) error {
+		started := false
 		if l := h.Logger(); !l.FollowsDefault() {
+			restore := saveDefaultLogger()
+			defer func() {
+				if !started {
+					restore()
+				}
+			}()
 			slog.SetDefault(slog.New(l.Handler()))
 		}
-		if h.tree.initialiser == nil {
-			return nil
+		if h.tree.initialiser != nil {
+			if err := h.tree.initialiser(ctx); err != nil {
+				return err
+			}
 		}
-		return h.tree.initialiser(ctx)
+		started = true
+		return nil
 	}, execctx.WithServiceName(h.tree.serviceName))
+}
+
+// saveDefaultLogger returns a function that sets slog's default, and the output and flags of the log
+// package, to what they are now. slog.SetDefault points the log package at the handler it is given
+// and clears its flags, except for slog's initial handler, which leaves both alone. So the log
+// package is restored too, and last.
+func saveDefaultLogger() (restore func()) {
+	logger, writer, flags := slog.Default(), log.Writer(), log.Flags()
+	return func() {
+		slog.SetDefault(logger)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	}
 }
 
 // execute runs fn under a new child of the static root, or of the node ctx holds when no root is

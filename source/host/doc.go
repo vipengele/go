@@ -13,7 +13,8 @@
 //
 //  1. The configuration step of ConfigureConfiguration loads the configuration, which Config reads.
 //  2. The logging step of ConfigureLogging builds the logger, which Logger returns.
-//  3. A default Host makes that logger slog's default and starts the root Execution context.
+//  3. A default Host makes that logger slog's default, unless it writes through that default, and
+//     starts the root Execution context.
 //  4. The Configure steps run in the order added.
 //  5. The members start in Order, each once the one before it is ready, within the start timeout.
 //  6. The Host runs until a member fails, one asks for everything to stop with ErrStop, the context
