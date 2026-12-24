@@ -366,6 +366,56 @@ func TestStopTimeout(t *testing.T) {
 	}
 }
 
+// spent is a context whose Err reports the deadline once expired is set, and whose Done never
+// closes, so a wait under it takes what the member returns.
+type spent struct {
+	context.Context
+	expired atomic.Bool
+}
+
+func (s *spent) Err() error {
+	if s.expired.Load() {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestAStopThatReturnsTheEndOfItsContextIsAStopTimeout(t *testing.T) {
+	ctx := &spent{Context: t.Context()}
+	hung := &fake{name: "hung", journal: &journal{}, done: make(chan struct{})}
+	hung.onStop = func(context.Context) error {
+		ctx.expired.Store(true)
+		hung.exit(context.Canceled)
+		return context.DeadlineExceeded
+	}
+	e := newEngine(newHost(t, nil).tree)
+	batch, err := e.admit([]Service{hung})
+	if err != nil {
+		t.Fatalf("admit = %v", err)
+	}
+	batch[0].run()
+
+	problems := e.stopMember(ctx, batch[0])
+	wantErrors(t, errors.Join(problems...), ErrStopTimeout)
+	wantMessage(t, errors.Join(problems...), `host: "hung": host: stop timed out: context deadline exceeded`)
+}
+
+func TestReceiveTakesAValueThatIsReadyWhenTheWaitExpires(t *testing.T) {
+	expired := make(chan struct{})
+	close(expired)
+	ch := make(chan int, 1)
+	// The select picks between two ready channels at random, so both picks come up in 200 rounds.
+	for range 200 {
+		ch <- 1
+		if v, ok := receive(ch, expired); !ok || v != 1 {
+			t.Fatalf("receive = %d, %t, want 1, true", v, ok)
+		}
+	}
+	if v, ok := receive(ch, expired); ok {
+		t.Errorf("receive = %d, true from an empty channel, want false", v)
+	}
+}
+
 func TestAMemberThatHadFinishedIsNoStopTimeoutOnceTheGraceIsSpent(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		release := make(chan struct{})
