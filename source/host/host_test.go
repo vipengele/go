@@ -364,6 +364,25 @@ func TestAnIsolatedPanicWithNothingHeldLeavesTheHostReady(t *testing.T) {
 	})
 }
 
+func TestAnIsolatedPanicWithNothingHeldKeepsLaterBatches(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		obs, bad, good := &observed{}, b.fake("bad"), b.fake("good")
+		b.run([]Option{WithObserver(obs), WithPanicPolicy(PanicIsolate)}, b.fake("a"), fakeTask{bad}, fakeTask{good})
+		bad.exit(&PanicError{Member: "bad", Value: errBoom})
+		b.stillRunning()
+		b.host.Add(b.fake("x"))
+		good.exit(nil)
+		b.stillRunning()
+		equal(t, "starts", b.of("start"), []string{"a", "bad", "good", "x"})
+		if n := obs.count(EventReady); n != 1 {
+			t.Errorf("%d ready events, want 1", n)
+		}
+		b.cancel()
+		wantErrors(t, b.returned(), errBoom)
+		b.stoppedOnce()
+	})
+}
+
 func TestAddingWithNoTaskRunningStopsTheHost(t *testing.T) {
 	t.Run("running", func(t *testing.T) {
 		inBubble(t, func(t *testing.T, b *bench) {

@@ -256,7 +256,7 @@ func (t *tree) taskExited(panicked bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.tasks--
-	t.spoiled = t.spoiled || panicked
+	t.spoiled = t.spoiled || (panicked && len(t.held) > 0)
 	if t.tasks == 0 {
 		select {
 		case t.wake <- struct{}{}:

@@ -138,8 +138,8 @@ type tree struct {
 	starting int
 	unsure   bool
 
-	// spoiled is set by a Task that panicked under PanicIsolate, until the next release, which
-	// drops what is held; dropped is set once one did.
+	// spoiled is set by a Task that panicked under PanicIsolate while members were held, until the
+	// next release, which drops what is held; dropped is set once one did.
 	spoiled bool
 	dropped bool
 
