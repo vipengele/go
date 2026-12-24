@@ -64,8 +64,9 @@ func (refusedToken) Validate() error {
 }
 
 // failedLoad runs a Host whose configuration step rejects the value of variable, and checks that
-// the failure is logged without the value, that Run names the variable and that no later step runs.
-func failedLoad[T any](t *testing.T, defaults T, variable string) {
+// the failure is logged with attrs and without the value, that Run names the variable and that no
+// later step runs.
+func failedLoad[T any](t *testing.T, defaults T, variable string, attrs ...string) {
 	t.Helper()
 	const rejected = "rejected-s3cr3t"
 	log, records := recorder(t)
@@ -86,6 +87,11 @@ func failedLoad[T any](t *testing.T, defaults T, variable string) {
 	if !strings.Contains(got, `level=ERROR msg="configuration failed to load"`) {
 		t.Errorf("records = %q, want the failure", got)
 	}
+	for _, attr := range attrs {
+		if !strings.Contains(got, attr) {
+			t.Errorf("records = %q, want %s", got, attr)
+		}
+	}
 	if strings.Contains(got, rejected) {
 		t.Errorf("records = %q, want no configuration value", got)
 	}
@@ -96,7 +102,7 @@ func TestAFailedConfigurationIsLoggedAndCallsNoLaterStep(t *testing.T) {
 		failedLoad(t, settingsUnderTest{}, "APP_PORT")
 	})
 	t.Run("a value a validator refuses", func(t *testing.T) {
-		failedLoad(t, refusedToken{}, "APP_TOKEN")
+		failedLoad(t, refusedToken{}, "APP_TOKEN", "key=token", `origin="env APP_TOKEN"`)
 	})
 }
 
