@@ -159,6 +159,10 @@ components:
     dir: source/ai/anthropic
     runner: go-test
     args: ["-race", "./..."]
+  - name: host
+    dir: source/host
+    runner: go-test
+    args: ["-race", "./..."]
   - name: examples-greet
     dir: source/examples/greet
     runner: go-test
