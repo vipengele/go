@@ -62,7 +62,8 @@ func NewGroup(name string, members ...Service) *Group {
 }
 
 // Add adds members to a Group that has not started. Adding to a started Group fails it with
-// ErrGroupStarted and starts none of members; adding to a stopped one does nothing.
+// ErrGroupStarted and starts none of members. When the Group has already ended, everything is
+// stopped and Stop returns that error. Adding to a stopped Group does nothing.
 func (g *Group) Add(members ...Service) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -73,6 +74,21 @@ func (g *Group) Add(members ...Service) {
 	case g.late == nil:
 		g.late = fmt.Errorf("host: group %q: %w", g.name, ErrGroupStarted)
 		g.cancel(&halt{g.late})
+		select {
+		case <-g.done:
+			g.stopAll()
+		default:
+		}
+	}
+}
+
+// stopAll ends the tree's live context, for a late that no exit of the Group reports: watch has
+// ended without it, so it stops nothing by itself and is left for Stop to return. A Group started
+// by itself has nothing around it to stop. It is called once done is closed, which is what makes
+// engine safe to read from Add.
+func (g *Group) stopAll() {
+	if end := g.engine.tree.end; end != nil {
+		end()
 	}
 }
 
@@ -161,10 +177,16 @@ func (g *Group) watch(ctx context.Context, companions bool) {
 	g.end(errors.Join(g.engine.takeIsolated()...))
 }
 
-// end closes Done with err.
+// end closes Done with err. An Add that came too late for watch to see is in late but not in err. It
+// holds mu so that every Add either is seen here or finds Done closed.
 func (g *Group) end(err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.err, g.failure = err, err
 	close(g.done)
+	if g.late != nil && !errors.Is(err, g.late) {
+		g.stopAll()
+	}
 }
 
 // Done is closed once the Group has completed, failed or been stopped.

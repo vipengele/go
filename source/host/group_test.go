@@ -250,11 +250,48 @@ func TestAddingToAStartedGroupFailsIt(t *testing.T) {
 		inBubble(t, func(t *testing.T, b *bench) {
 			g := NewGroup("g")
 			b.run(nil, b.fake("a"), g)
-			g.Add(b.fake("late"))
 			b.stillRunning()
-			b.cancel()
+			g.Add(b.fake("late"))
+			g.Add(b.fake("later"))
 			wantErrors(t, b.returned(), ErrGroupStarted)
+			equal(t, "starts", b.of("start"), []string{"a"})
 			b.stoppedOnce()
+		})
+	})
+	t.Run("as its last task exits", func(t *testing.T) {
+		inBubble(t, func(t *testing.T, b *bench) {
+			g := NewGroup("g")
+			last := &addsInErr{fakeTask: fakeTask{b.fake("last")}, add: func() { g.Add(b.fake("late")) }}
+			g.Add(last)
+			b.run(nil, b.fake("a"), g)
+			last.exit(nil)
+			wantErrors(t, b.returned(), ErrGroupStarted)
+			equal(t, "starts", b.of("start"), []string{"a", "last"})
+			b.stoppedOnce()
+		})
+	})
+	t.Run("racing the exit of its last task", func(t *testing.T) {
+		inBubble(t, func(t *testing.T, b *bench) {
+			last := b.fake("last")
+			g := NewGroup("g", fakeTask{last})
+			b.run(nil, b.fake("a"), g)
+			go last.exit(nil)
+			go g.Add(b.fake("late"))
+			wantErrors(t, b.returned(), ErrGroupStarted)
+			equal(t, "starts", b.of("start"), []string{"a", "last"})
+			b.stoppedOnce()
+		})
+	})
+	t.Run("completed and started by itself", func(t *testing.T) {
+		inBubble(t, func(t *testing.T, b *bench) {
+			g := NewGroup("g")
+			if err := g.Start(t.Context()); err != nil {
+				t.Fatalf("Start = %v", err)
+			}
+			<-g.Done()
+			g.Add(b.fake("late"))
+			wantErrors(t, g.Stop(t.Context()), ErrGroupStarted)
+			equal(t, "calls", b.all(), nil)
 		})
 	})
 	t.Run("stopped", func(t *testing.T) {
@@ -269,6 +306,18 @@ func TestAddingToAStartedGroupFailsIt(t *testing.T) {
 			equal(t, "starts", b.of("start"), []string{"b"})
 		})
 	})
+}
+
+// addsInErr is a Task whose Err calls add, which lands once the Group has taken the exit and before
+// its Done closes.
+type addsInErr struct {
+	fakeTask
+	add func()
+}
+
+func (a *addsInErr) Err() error {
+	a.add()
+	return a.fakeTask.Err()
 }
 
 // wrapped hides the *Group from the engine, as a type that holds one does.
