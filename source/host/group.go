@@ -23,7 +23,8 @@ type Adder interface {
 // A member that fails ends the Group with that error: Done closes while the other members keep
 // running until Stop, which stops them in the Group's turn and within the parent's grace period.
 // Likewise a Group whose last service or task has completed closes Done, and its companions run on
-// until Stop.
+// until Stop. A companion that fails after the work has completed stops everything, and Stop returns
+// its failure.
 type Group struct {
 	name string
 
@@ -38,6 +39,10 @@ type Group struct {
 	// failure is what Start returned or Err reports. It is written before settled closes and read
 	// only after.
 	failure error
+
+	// companionFailure is the failure of a companion after the work has completed, which Err does not
+	// report. It is written before settled closes and read only after.
+	companionFailure error
 
 	// mu guards the fields below.
 	mu      sync.Mutex
@@ -82,10 +87,10 @@ func (g *Group) Add(members ...Service) {
 	}
 }
 
-// stopAll ends the tree's live context, for a late that no exit of the Group reports: watch has
-// ended without it, so it stops nothing by itself and is left for Stop to return. A Group started
-// by itself has nothing around it to stop. It is called once done is closed, which is what makes
-// engine safe to read from Add.
+// stopAll ends the tree's live context, for a problem that no exit of the Group reports, as Done has
+// closed without it: a late, or a companion that ended after the work. The problem stops nothing by
+// itself and is left for Stop to return. A Group started by itself has nothing around it to stop. It
+// is called once done is closed, which is what makes engine safe to read from Add.
 func (g *Group) stopAll() {
 	if end := g.engine.tree.end; end != nil {
 		end()
@@ -161,7 +166,8 @@ func (g *Group) Start(ctx context.Context) error {
 
 // watch handles the exits of the members until one fails, no work is left or ctx is done, because
 // everything is stopping or Stop was called; the exits after that are Stop's to report. A Group of
-// companions has no work to run out of and stays until then.
+// companions has no work to run out of and stays until then. In any other, once no work is left, it
+// closes Done and handles the exits of the companions until one fails or ctx is done.
 func (g *Group) watch(ctx context.Context, companions bool) {
 	defer close(g.settled)
 	for companions || g.engine.working() {
@@ -175,6 +181,30 @@ func (g *Group) watch(ctx context.Context, companions bool) {
 		return
 	}
 	g.end(errors.Join(g.engine.takeIsolated()...))
+
+	up, failure := true, error(nil)
+	for up {
+		up, failure = g.engine.next(ctx)
+	}
+	if failure != nil {
+		g.companionFailed(failure)
+	}
+}
+
+// companionFailed stops everything because of failure, which next returned once the work had
+// completed, and keeps it for Stop unless it is a request to stop. A late is Add's and end's to
+// handle.
+func (g *Group) companionFailed(failure error) {
+	g.mu.Lock()
+	late := g.late
+	g.mu.Unlock()
+	if late != nil && errors.Is(failure, late) {
+		return
+	}
+	if !(outcome{err: failure}).isStop() {
+		g.companionFailure = failure
+	}
+	g.stopAll()
 }
 
 // end closes Done with err. An Add that came too late for watch to see is in late but not in err. It
@@ -204,9 +234,10 @@ func (g *Group) Err() error {
 }
 
 // Stop stops every member whose Start was called, in the reverse of the order they started in and
-// all within ctx, and returns their problems joined: the panics isolated and not reported by Err,
-// then each stop problem in stop order. Once ctx is done it still calls each Stop, but waits only
-// for that of a member that is a Group, and what any other returns is not reported.
+// all within ctx, and returns their problems joined: the failure of a companion after the work had
+// completed, the panics isolated and not reported by Err, then each stop problem in stop order. Once
+// ctx is done it still calls each Stop, but waits only for that of a member that is a Group, and what
+// any other returns is not reported.
 func (g *Group) Stop(ctx context.Context) error {
 	g.mu.Lock()
 	if g.stopped {
@@ -225,6 +256,9 @@ func (g *Group) Stop(ctx context.Context) error {
 	var errs []error
 	if late != nil && !errors.Is(g.failure, late) {
 		errs = append(errs, late)
+	}
+	if g.companionFailure != nil {
+		errs = append(errs, g.companionFailure)
 	}
 	errs = append(errs, g.engine.stop(ctx)...)
 	select {

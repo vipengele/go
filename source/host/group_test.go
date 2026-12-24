@@ -200,6 +200,38 @@ func TestAGroupOfTasksCompletesAndItsCompanionsStopWithTheRest(t *testing.T) {
 	})
 }
 
+func TestACompanionThatEndsAfterTheWorkOfItsGroupStopsEverything(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		exit error
+		want []error
+	}{
+		{"failed", errBoom, []error{errBoom}},
+		{"asked to stop", ErrStop, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, b *bench) {
+				companion, task := b.fake("c"), b.fake("task")
+				g := NewGroup("g", fakeCompanion{companion}, fakeTask{task})
+				b.run(nil, b.fake("a"), g)
+				task.exit(nil)
+				b.stillRunning()
+				<-g.Done()
+				companion.exit(tt.exit)
+				err := b.returned()
+				if tt.want == nil && err != nil {
+					t.Errorf("run = %v, want nil", err)
+				}
+				wantErrors(t, err, tt.want...)
+				if err := g.Err(); err != nil {
+					t.Errorf("Err = %v, want nil", err)
+				}
+				b.stoppedOnce()
+			})
+		})
+	}
+}
+
 func TestAGroupOfCompanionsStaysAndKeepsNothingRunning(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		task := b.fake("task")
