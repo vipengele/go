@@ -10,7 +10,8 @@ import (
 
 // ConfigureConfiguration sets the configuration step of h, the first thing Run does: it loads a T
 // with config.Load from defaults and the providers sources returns, which may read h.Args and
-// h.LookupEnv. Config reads what was loaded. The load and its failure are logged by h.Logger.
+// h.LookupEnv. Config reads what was loaded. h.Logger logs the load and its failure, the failure
+// without the text of the error, which may hold a configuration value; Run returns the error.
 //
 // A Host has one configuration: a second call replaces the step. A call once Run has passed the
 // step, from a Configure step for instance, is a failure of Run.
@@ -48,7 +49,7 @@ func (h *Host) loadConfiguration(ctx context.Context) error {
 
 	loaded, err := step(h)
 	if err != nil {
-		h.Logger().LogAttrs(ctx, slog.LevelError, "configuration failed to load", slog.Any("error", err))
+		h.Logger().LogAttrs(ctx, slog.LevelError, "configuration failed to load")
 		return err
 	}
 	h.mu.Lock()

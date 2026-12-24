@@ -54,24 +54,50 @@ func TestConfigurationIsLoadedBeforeTheLaterSteps(t *testing.T) {
 	}
 }
 
-func TestAFailedConfigurationIsLoggedAndCallsNoLaterStep(t *testing.T) {
+// refusedToken is a configuration whose validator refuses its token.
+type refusedToken struct {
+	Token string
+}
+
+func (refusedToken) Validate() error {
+	return &config.FieldError{Key: "token", Err: errors.New("refused")}
+}
+
+// failedLoad runs a Host whose configuration step rejects the value of variable, and checks that
+// the failure is logged without the value, that Run names the variable and that no later step runs.
+func failedLoad[T any](t *testing.T, defaults T, variable string) {
+	t.Helper()
+	const rejected = "rejected-s3cr3t"
 	log, records := recorder(t)
-	h := newHost(t, []Option{WithLogger(log), env(map[string]string{"APP_PORT": "x"})})
-	ConfigureConfiguration(h, settingsUnderTest{}, fromEnv)
+	h := newHost(t, []Option{WithLogger(log), env(map[string]string{variable: rejected})})
+	ConfigureConfiguration(h, defaults, fromEnv)
 	h.ConfigureLogging(failingLogging(errors.New("logging step called")))
 	h.Configure(func(*Host) error { t.Error("Configure step called"); return nil })
 
 	err := h.Run(t.Context())
-	if err == nil || !strings.HasPrefix(err.Error(), "host: configuration: ") {
-		t.Errorf("Run = %v, want the configuration error", err)
+	if err == nil || !strings.HasPrefix(err.Error(), "host: configuration: ") ||
+		!strings.Contains(err.Error(), variable) {
+		t.Errorf("Run = %v, want the configuration error naming %s", err, variable)
 	}
-	if _, ok := Config[settingsUnderTest](h); ok {
+	if _, ok := Config[T](h); ok {
 		t.Error("Config = true, want false")
 	}
-	if got := records(); !strings.Contains(got, `level=ERROR msg="configuration failed to load"`) ||
-		!strings.Contains(got, "APP_PORT") {
+	got := records()
+	if !strings.Contains(got, `level=ERROR msg="configuration failed to load"`) {
 		t.Errorf("records = %q, want the failure", got)
 	}
+	if strings.Contains(got, rejected) {
+		t.Errorf("records = %q, want no configuration value", got)
+	}
+}
+
+func TestAFailedConfigurationIsLoggedAndCallsNoLaterStep(t *testing.T) {
+	t.Run("a value that does not convert", func(t *testing.T) {
+		failedLoad(t, settingsUnderTest{}, "APP_PORT")
+	})
+	t.Run("a value a validator refuses", func(t *testing.T) {
+		failedLoad(t, refusedToken{}, "APP_TOKEN")
+	})
 }
 
 func TestAConfigurationStepAddedAfterItsTurnFailsRun(t *testing.T) {
