@@ -126,8 +126,9 @@ func walk(members []Service) []Service {
 //
 // To set up the process is to make the Host's logger slog's default, unless it writes through that
 // default (see logging.Logger.FollowsDefault), and to start the root Execution context. Calls of the
-// log package go through a logger of logging.New as well. With one of logging.Wrap they keep the
-// output and flags they had, and each line is redacted by the rules of the logger on its way there.
+// log package go through a logger of logging.New with no downstream handler as well. With one of
+// logging.Wrap, or one with a downstream handler, they keep the output and flags they had, and each
+// line is redacted by the rules of the logger on its way there.
 // When the root is already started, Run returns an error wrapping execctx.ErrStarted and leaves
 // slog's default as it is. When the function of WithInitialiser fails or panics, a logger that was
 // made the default is taken out again, and slog's default and the output and flags of the log

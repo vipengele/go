@@ -34,9 +34,10 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
 - A `config.Load` error may quote a configuration value, a secret included, so the Host never logs its
   text: the record carries only the key and origin of a `*config.FieldError`. `Run` returns the error
   with its text intact.
-- `slog.SetDefault` points the `log` package at the logger, which only a `logging.New` logger keeps. A
-  handler under a `logging.Wrap` logger may itself write through `log` and deadlock, so `log` then
-  keeps its output, behind `Logger.RedactingWriter`, which redacts without entering the handler.
+- `slog.SetDefault` points the `log` package at the logger, which only a `logging.New` logger with no
+  downstream handler keeps. A handler under a `logging.Wrap` logger, or a downstream one, may itself
+  write through `log` and deadlock, so `log` then keeps its output, behind `Logger.RedactingWriter`,
+  which redacts without entering the handler.
 - A test uses `Secondary()`, which `newHost` adds. One that runs a default Host goes through
   `newDefaultHost`, which resets the root and `slog`'s default, and is not parallel.
 - Tests of the engine, `Group` and `Host` run in a `testing/synctest` bubble (`inBubble`) on a manual clock, with signals from

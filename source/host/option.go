@@ -160,9 +160,10 @@ func WithSignalSource(source <-chan os.Signal) Option {
 // (see logging.Logger.FollowsDefault). Such a logger is not installed, so direct slog calls do not
 // pass through its Redaction.
 //
-// With a logger of logging.New as slog's default, log.Print calls go through it too. With one of
-// logging.Wrap only slog calls do: log.Print calls keep the output and flags they had, and each line
-// is redacted by the rules of the logger on its way there (see logging.Logger.RedactingWriter).
+// With a logger of logging.New with no downstream handler as slog's default, log.Print calls go
+// through it too. With one of logging.Wrap, or one with a downstream handler, only slog calls do:
+// log.Print calls keep the output and flags they had, and each line is redacted by the rules of the
+// logger on its way there (see logging.Logger.RedactingWriter).
 func WithLogger(l *logging.Logger) Option {
 	return func(s *settings) error {
 		if l == nil {

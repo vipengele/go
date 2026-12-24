@@ -181,6 +181,36 @@ func TestADefaultHostGivenAForeignHandlerOverSlogsInitialHandlerLeavesTheLogPack
 	}
 }
 
+func TestADefaultHostGivenADownstreamOfSlogsInitialHandlerLeavesTheLogPackage(t *testing.T) {
+	// A deadlocked record holds the lock of the log package, which the cleanups need, so only a panic
+	// outside the test's goroutine ends the test.
+	watchdog := time.AfterFunc(10*time.Second, func() { panic("Run did not return: a record deadlocked") })
+	defer watchdog.Stop()
+
+	t.Cleanup(saveLogPackage())
+	var out, records bytes.Buffer
+	log.SetOutput(&out)
+	log.SetFlags(log.Lmsgprefix)
+	l, err := logging.New(logging.Options{Writer: &records, Downstream: []slog.Handler{slog.Default().Handler()}})
+	if err != nil {
+		t.Fatalf("logging.New: %v", err)
+	}
+	h := newDefaultHost(t, []Option{WithLogger(l)}, NewTask("logs", func(ctx context.Context) error {
+		slog.InfoContext(ctx, "through slog")
+		log.Print("through log")
+		return nil
+	}))
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if got := out.String(); !strings.Contains(got, "INFO through slog") || !strings.HasSuffix(got, "\nthrough log\n") {
+		t.Errorf("log output = %q, want the record and the line of the task", got)
+	}
+	if !strings.Contains(records.String(), "through slog") {
+		t.Errorf("records = %q, want that of the task", records.String())
+	}
+}
+
 func TestADefaultHostGivenAWrappingLoggerRedactsTheLogPackage(t *testing.T) {
 	t.Cleanup(saveLogPackage())
 	var out, records bytes.Buffer

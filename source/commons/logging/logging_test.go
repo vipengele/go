@@ -234,6 +234,22 @@ func TestDownstreamReceivesRedactedRecords(t *testing.T) {
 	}
 }
 
+func TestHasDownstream(t *testing.T) {
+	given := newLogger(t, logging.Options{Writer: &bytes.Buffer{}, Downstream: []slog.Handler{logtest.New()}})
+	if !given.HasDownstream() {
+		t.Error("HasDownstream is false for a Logger built with a downstream handler")
+	}
+	l := newLogger(t, logging.Options{Writer: &bytes.Buffer{}})
+	child := l.With("k", "v")
+	if l.HasDownstream() || child.HasDownstream() {
+		t.Error("HasDownstream is true with no downstream handler")
+	}
+	child.AddDownstream(logtest.New())
+	if !l.HasDownstream() || !child.HasDownstream() {
+		t.Error("HasDownstream is false after a derived Logger added a downstream handler")
+	}
+}
+
 func TestDownstreamDecidesItsOwnLevel(t *testing.T) {
 	var out bytes.Buffer
 	l := newLogger(t, logging.Options{Writer: &out, Level: slog.LevelError})

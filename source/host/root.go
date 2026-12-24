@@ -17,10 +17,10 @@ import (
 // as that default, it would write to itself, without end or into a deadlock.
 //
 // slog.SetDefault also points the log package at the logger. Only a logger of logging.New, which has
-// a Writer, keeps that: beneath any other may sit a handler that writes through the log package, as
-// slog's initial handler does, and its first record would deadlock. For such a logger the log
-// package keeps its flags and its output, which it writes to through a writer that redacts by the
-// rules of the logger and never enters its handler.
+// a Writer, with no downstream handler keeps that: beneath or beside the handler of any other may sit
+// one that writes through the log package, as slog's initial handler does, and its first record would
+// deadlock. For such a logger the log package keeps its flags and its output, which it writes to
+// through a writer that redacts by the rules of the logger and never enters its handler.
 //
 // When the user's initialiser fails or panics, the logger is taken out again before Start gives up
 // the root, so that this never undoes what another Host, starting the root next, installed.
@@ -39,7 +39,7 @@ func (h *Host) startRoot() error {
 			}()
 			restoreLog := saveLogPackage()
 			slog.SetDefault(slog.New(l.Handler()))
-			if l.Writer() == nil {
+			if l.Writer() == nil || l.HasDownstream() {
 				restoreLog()
 				log.SetOutput(l.RedactingWriter(log.Writer()))
 			}
