@@ -69,6 +69,18 @@ func (f *failingTB) Fatalf(string, ...any) {
 	runtime.Goexit()
 }
 
+func TestResetMarksItselfAHelper(t *testing.T) {
+	tb := &failingTB{TB: t}
+	execctxtest.Reset(tb)
+
+	if !tb.helper {
+		t.Error("Reset did not mark itself a helper")
+	}
+	if tb.cleanups != 1 {
+		t.Errorf("cleanups = %d, want 1", tb.cleanups)
+	}
+}
+
 func TestStartLeavesAStartedRootAlone(t *testing.T) {
 	execctxtest.Start(t, nil)
 

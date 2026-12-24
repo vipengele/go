@@ -20,6 +20,22 @@ func TestSettingsDefaults(t *testing.T) {
 	}
 }
 
+// A process can be executed with no arguments at all, not even the program name. It replaces
+// os.Args, so it must not run in parallel.
+func TestSettingsWithoutAProgramName(t *testing.T) {
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	os.Args = nil
+
+	s, err := newSettings()
+	if err != nil {
+		t.Fatalf("newSettings: %v", err)
+	}
+	if len(s.args) != 0 {
+		t.Errorf("args = %v, want none", s.args)
+	}
+}
+
 func TestOptionsReject(t *testing.T) {
 	for name, opt := range map[string]Option{
 		"nil option":             nil,
