@@ -184,11 +184,8 @@ func (l *Logger) RedactingWriter(dst io.Writer) *redaction.Writer {
 		if r.r.HasRules() {
 			rs = append(rs, r.r.Redactor)
 		}
-		f, ok := r.next.(*fanout)
-		if !ok {
-			break
-		}
-		h = f.next
+		// The redacting handler of a Logger always writes through a fanout.
+		h = r.next.(*fanout).next
 	}
 	if len(rs) == 0 {
 		return redaction.NewWriter(dst, redaction.New(redaction.NewRedaction()))
@@ -230,11 +227,7 @@ func (l *Logger) FollowsDefault() bool {
 		if r.follow {
 			return true
 		}
-		f, ok := r.next.(*fanout)
-		if !ok {
-			return false
-		}
-		h = f.next
+		h = r.next.(*fanout).next
 	}
 }
 
