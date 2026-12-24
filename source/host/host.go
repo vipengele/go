@@ -125,11 +125,12 @@ func walk(members []Service) []Service {
 // batch is held.
 //
 // To set up the process is to make the Host's logger slog's default, unless it writes through that
-// default (see logging.Logger.FollowsDefault), and to start the root Execution context. When the
-// root is already started, Run returns an error wrapping execctx.ErrStarted and leaves slog's
-// default as it is. When the function of WithInitialiser fails or panics, a logger that was made the
-// default is taken out again, and slog's default and the output and flags of the log package are
-// what they were.
+// default (see logging.Logger.FollowsDefault), and to start the root Execution context. Calls of the
+// log package go through a logger of logging.New as well, but not through one of logging.Wrap: they
+// keep the output they had and are not redacted by it. When the root is already started, Run returns
+// an error wrapping execctx.ErrStarted and leaves slog's default as it is. When the function of
+// WithInitialiser fails or panics, a logger that was made the default is taken out again, and slog's
+// default and the output and flags of the log package are what they were.
 //
 // It returns nil when nothing failed, a cancelled ctx included. Otherwise it returns the errors
 // joined: what stopped the Host, the panics isolated under PanicIsolate, then the stop problems.

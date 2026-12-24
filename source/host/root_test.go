@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/execctx/execctxtest"
@@ -142,6 +143,54 @@ func TestADefaultHostGivenALoggerOverSlogsInitialHandlerLeavesTheDefault(t *test
 	}
 	if !strings.Contains(out.String(), "running") {
 		t.Errorf("log output = %q, want the record of the task", out.String())
+	}
+}
+
+// foreignHandler is a handler of a type logging does not know, so what it writes through is hidden
+// from logging.Logger.FollowsDefault.
+type foreignHandler struct{ slog.Handler }
+
+func TestADefaultHostGivenAForeignHandlerOverSlogsInitialHandlerLeavesTheLogPackage(t *testing.T) {
+	// A deadlocked record holds the lock of the log package, which the cleanups need, so only a panic
+	// outside the test's goroutine ends the test.
+	watchdog := time.AfterFunc(10*time.Second, func() { panic("Run did not return: a record deadlocked") })
+	defer watchdog.Stop()
+
+	t.Cleanup(saveLogPackage())
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	log.SetFlags(log.Lmsgprefix)
+	l := logging.Wrap(foreignHandler{slog.Default().Handler()}, logging.HandlerOptions{})
+	h := newDefaultHost(t, []Option{WithLogger(l)}, NewTask("logs", func(ctx context.Context) error {
+		slog.InfoContext(ctx, "through slog")
+		log.Print("through log")
+		return nil
+	}))
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if slog.Default().Handler() != l.Handler() {
+		t.Error("slog.Default is not the logger of the Host")
+	}
+	if got := out.String(); !strings.Contains(got, "INFO through slog") || !strings.HasSuffix(got, "\nthrough log\n") {
+		t.Errorf("log output = %q, want the record and the line of the task", got)
+	}
+	if log.Flags() != log.Lmsgprefix {
+		t.Errorf("log flags = %d, want those from before Run", log.Flags())
+	}
+}
+
+func TestADefaultHostSendsTheLogPackageThroughABuiltLogger(t *testing.T) {
+	own, records := recorder(t)
+	h := newDefaultHost(t, []Option{WithLogger(own.With("app", "billing"))}, NewTask("logs", func(context.Context) error {
+		log.Print("through log")
+		return nil
+	}))
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if !strings.Contains(records(), "through log") {
+		t.Errorf("records = %q, want the line written through the log package", records())
 	}
 }
 

@@ -16,6 +16,11 @@ import (
 // default, as logging.Default() and a logger wrapping slog's initial handler do, is not installed:
 // as that default, it would write to itself, without end or into a deadlock.
 //
+// slog.SetDefault also points the log package at the logger. Only a logger of logging.New, which has
+// a Writer, keeps that: beneath any other may sit a handler that writes through the log package, as
+// slog's initial handler does, and its first record would deadlock. For such a logger the log
+// package keeps its output and flags.
+//
 // When the user's initialiser fails or panics, the logger is taken out again before Start gives up
 // the root, so that this never undoes what another Host, starting the root next, installed.
 func (h *Host) startRoot() error {
@@ -31,7 +36,11 @@ func (h *Host) startRoot() error {
 					restore()
 				}
 			}()
+			restoreLog := saveLogPackage()
 			slog.SetDefault(slog.New(l.Handler()))
+			if l.Writer() == nil {
+				restoreLog()
+			}
 		}
 		if h.tree.initialiser != nil {
 			if err := h.tree.initialiser(ctx); err != nil {
@@ -48,9 +57,18 @@ func (h *Host) startRoot() error {
 // and clears its flags, except for slog's initial handler, which leaves both alone. So the log
 // package is restored too, and last.
 func saveDefaultLogger() (restore func()) {
-	logger, writer, flags := slog.Default(), log.Writer(), log.Flags()
+	logger, restoreLog := slog.Default(), saveLogPackage()
 	return func() {
 		slog.SetDefault(logger)
+		restoreLog()
+	}
+}
+
+// saveLogPackage returns a function that sets the output and flags of the log package to what they
+// are now.
+func saveLogPackage() (restore func()) {
+	writer, flags := log.Writer(), log.Flags()
+	return func() {
 		log.SetOutput(writer)
 		log.SetFlags(flags)
 	}
