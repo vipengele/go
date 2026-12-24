@@ -31,6 +31,9 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
   initialiser, so a second one fails before it touches the first one's logger. When the user's
   initialiser fails, it restores that default and the `log` package's output and flags there too,
   before the root is given up.
+- `slog.SetDefault` points the `log` package at the logger, which only a `logging.New` logger keeps. A
+  handler under a `logging.Wrap` logger may itself write through `log` and deadlock, so `log` then
+  keeps its output, behind `Logger.RedactingWriter`, which redacts without entering the handler.
 - A test uses `Secondary()`, which `newHost` adds. One that runs a default Host goes through
   `newDefaultHost`, which resets the root and `slog`'s default, and is not parallel.
 - Tests of the engine, `Group` and `Host` run in a `testing/synctest` bubble (`inBubble`) on a manual clock, with signals from

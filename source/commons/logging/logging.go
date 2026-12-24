@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"slices"
 	"time"
 
 	"go.vipengele.org/commons/redaction"
@@ -164,6 +165,39 @@ func (l *Logger) Handler() slog.Handler { return l.logger.Handler() }
 // subprocess output written beside the records, and nil for any other Logger. It holds the bytes
 // after the last newline until a later write completes the line or until [redaction.Writer.Flush].
 func (l *Logger) Writer() *redaction.Writer { return l.writer }
+
+// RedactingWriter returns a writer over dst that redacts each line as l redacts records, for output
+// that must not pass through the handler of l. A Logger that [Wrap] built over the handler of another
+// Logger has the rules of both applied, its own first. It does not see the rules of the [slog]
+// default, of a handler of another package or of downstream handlers, and with no rules it writes
+// each line as given. It holds the bytes after the last newline until a later write completes the
+// line. [redaction.Writer.Flush] writes them, except when the rules of more than one Logger apply:
+// they are then held until the line is complete.
+func (l *Logger) RedactingWriter(dst io.Writer) *redaction.Writer {
+	var rs []*redaction.Redactor
+	h := l.logger.Handler()
+	for {
+		r, ok := unwrapExecctx(h).(*redactingHandler)
+		if !ok {
+			break
+		}
+		if r.r.HasRules() {
+			rs = append(rs, r.r.Redactor)
+		}
+		f, ok := r.next.(*fanout)
+		if !ok {
+			break
+		}
+		h = f.next
+	}
+	if len(rs) == 0 {
+		return redaction.NewWriter(dst, redaction.New(redaction.NewRedaction()))
+	}
+	for _, r := range slices.Backward(rs[1:]) {
+		dst = redaction.NewWriter(dst, r)
+	}
+	return redaction.NewWriter(dst, rs[0])
+}
 
 // AddDownstream hands every record l and every Logger derived from the same built Logger write
 // from now on to h as well, once redacted, with the attributes and groups of the Logger that

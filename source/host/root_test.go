@@ -13,6 +13,7 @@ import (
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/execctx/execctxtest"
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/redaction"
 )
 
 // newDefaultHost is newHost for a default Host. The root, slog's default and the log package are as
@@ -174,6 +175,32 @@ func TestADefaultHostGivenAForeignHandlerOverSlogsInitialHandlerLeavesTheLogPack
 	}
 	if got := out.String(); !strings.Contains(got, "INFO through slog") || !strings.HasSuffix(got, "\nthrough log\n") {
 		t.Errorf("log output = %q, want the record and the line of the task", got)
+	}
+	if log.Flags() != log.Lmsgprefix {
+		t.Errorf("log flags = %d, want those from before Run", log.Flags())
+	}
+}
+
+func TestADefaultHostGivenAWrappingLoggerRedactsTheLogPackage(t *testing.T) {
+	t.Cleanup(saveLogPackage())
+	var out, records bytes.Buffer
+	log.SetOutput(&out)
+	log.SetFlags(log.Lmsgprefix)
+	l := logging.Wrap(slog.NewTextHandler(&records, nil), logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()})
+	h := newDefaultHost(t, []Option{WithLogger(l)}, NewTask("logs", func(context.Context) error {
+		log.Printf("Authorization: Bearer %s", "abc123")
+		log.Print("plain")
+		return nil
+	}))
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	got := out.String()
+	if strings.Contains(got, "abc123") || !strings.HasPrefix(got, "Authorization: ") || !strings.HasSuffix(got, "\nplain\n") {
+		t.Errorf("log output = %q, want both lines, the token redacted", got)
+	}
+	if strings.Contains(records.String(), "plain") {
+		t.Errorf("records = %q, want none of the log package", records.String())
 	}
 	if log.Flags() != log.Lmsgprefix {
 		t.Errorf("log flags = %d, want those from before Run", log.Flags())

@@ -161,8 +161,8 @@ func WithSignalSource(source <-chan os.Signal) Option {
 // pass through its Redaction.
 //
 // With a logger of logging.New as slog's default, log.Print calls go through it too. With one of
-// logging.Wrap only slog calls do: log.Print calls keep the output they had and are not redacted by
-// the logger.
+// logging.Wrap only slog calls do: log.Print calls keep the output and flags they had, and each line
+// is redacted by the rules of the logger on its way there (see logging.Logger.RedactingWriter).
 func WithLogger(l *logging.Logger) Option {
 	return func(s *settings) error {
 		if l == nil {

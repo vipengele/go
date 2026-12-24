@@ -91,7 +91,9 @@ through `Redactor.HasPathRules` and `PathMarker`; `logging/doc.go` lists what th
 `*logging.Logger` is the logger every library takes (ADR-0051, ADR-0018). A `Logger` keeps its `*slog.Logger` unexported;
 no method returns it, so nothing holding a `Logger` writes unredacted. `New(Options)` builds one over
 a writer with both layers, the redacting handler and the `redaction.Writer` beneath it (`Writer()`);
-`Wrap(handler, HandlerOptions)` has the handler layer only and a nil `Writer()`. `Default()` writes
+`Wrap(handler, HandlerOptions)` has the handler layer only and a nil `Writer()`. `Logger.RedactingWriter(dst)` returns a line-buffered
+writer over any `dst` with the rules of the Logger, and of a Logger it wraps, for output that must not
+enter the handler, such as that of the `log` package. `Default()` writes
 through whatever `slog.Default()` is when a record is written, with the zero `redaction.Redaction`; `Logger.FollowsDefault` tells such a Logger, those derived from it and one
 wrapping slog's initial handler, which must not be made that default;
 `Discard()` writes nothing. `Content(key, mediaType, body)` and `Headers(key, h)` (`content.go`)
