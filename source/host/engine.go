@@ -379,8 +379,9 @@ func (e *engine) stop(ctx context.Context) []error {
 // stopMember calls l's Stop and waits, under ctx, for it to return and then for the member to
 // finish: the return of Stop alone is never taken as the member having exited. It returns at most
 // one problem of the Stop, a timeout included, and one of the exit. Once ctx is done it still calls
-// Stop, but waits for nothing, so the Stops called from then on may overlap, and their errors and
-// panics are not reported. It reports a timeout only for a member that had not already finished.
+// Stop, but for a member other than a Group waits for nothing, so such Stops may overlap those
+// called after them, and their errors and panics are not reported. It reports a timeout only for a
+// member that had not already finished.
 func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 	e.tree.observe(ctx, Event{Kind: EventMemberStopping, Member: l.name})
 

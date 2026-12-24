@@ -27,9 +27,9 @@ const (
 
 	// EventMemberStopped reports that the member has stopped with nothing left to wait for. It
 	// follows the EventMemberFailed of a Stop that returned an error or panicked when the member
-	// has exited all the same. Once the grace period is spent it also reports a member that had
-	// exited before its Stop was called: that Stop is not waited for, so its error or panic is not
-	// reported.
+	// has exited all the same. Once the grace period is spent it also reports a member other than a
+	// Group that had exited before its Stop was called: that Stop is not waited for, so its error
+	// or panic is not reported.
 	EventMemberStopped EventKind = "member stopped"
 
 	// EventMemberFailed reports a problem of the member as Err: a start failure or timeout, an exit

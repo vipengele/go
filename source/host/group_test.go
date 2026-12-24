@@ -146,6 +146,36 @@ func TestAGroupSharesTheGracePeriod(t *testing.T) {
 	})
 }
 
+func TestAGroupStoppedAfterTheGraceStillReportsItsProblems(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		release := make(chan struct{})
+		defer close(release)
+		hung := b.fake("hung")
+		hung.onStop = func(context.Context) error { <-release; return nil }
+		p := b.fake("p")
+		b.run([]Option{WithPanicPolicy(PanicIsolate), WithGrace(10 * time.Second)},
+			NewGroup("g", p, b.fake("b")), hung)
+		p.exit(&PanicError{Member: "p", Value: errBoom})
+		b.stillRunning()
+		b.cancel()
+		b.clock.Advance(10 * time.Second)
+
+		err := b.returned()
+		var pe *PanicError
+		if !errors.Is(err, ErrStopTimeout) || !errors.As(err, &pe) {
+			t.Errorf("error = %v, want %v and a %T", err, ErrStopTimeout, pe)
+		}
+		wantMessage(t, err, `host: "hung": host: stop timed out`+"\n"+
+			`host: stop "g": host: "p" panicked: boom`+"\n"+
+			`host: "b": host: stop timed out`)
+		// The Stops called once the grace has ended are not waited for, so they come in any order.
+		synctest.Wait()
+		stops := b.of("stop")
+		slices.Sort(stops[1:])
+		equal(t, "stops", stops, []string{"hung", "b", "p"})
+	})
+}
+
 func TestAGroupOfTasksCompletesAndItsCompanionsStopWithTheRest(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		one, two := b.fake("one"), b.fake("two")
