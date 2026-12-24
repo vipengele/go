@@ -164,6 +164,11 @@ func WithSignalSource(source <-chan os.Signal) Option {
 // through it too. With one of logging.Wrap, or one with a downstream handler, only slog calls do:
 // log.Print calls keep the output and flags they had, and each line is redacted by the rules of the
 // logger on its way there (see logging.Logger.RedactingWriter).
+//
+// With a logger that has a handler writing through the log package, as slog's initial handler or one
+// built over it does, no other goroutine may log through log or slog while Run sets up the process,
+// or both can deadlock. Start such goroutines from a member or a Configure step, which run after the
+// setup.
 func WithLogger(l *logging.Logger) Option {
 	return func(s *settings) error {
 		if l == nil {

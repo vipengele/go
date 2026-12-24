@@ -25,8 +25,10 @@ import (
 // When the user's initialiser fails or panics, the logger is taken out again before Start gives up
 // the root, so that this never undoes what another Host, starting the root next, installed.
 //
-// SetDefault redirects the log package before it can be given its output back, so a log call from
-// another goroutine in that instant still reaches the logger's handler.
+// SetDefault redirects the log package before it can be given its output back, so a log or slog call
+// from another goroutine in that instant enters the logger's handler. When a handler beneath or
+// beside it writes through the log package, that call deadlocks holding the log package's lock, and
+// startRoot with it.
 func (h *Host) startRoot() error {
 	if h.tree.secondary {
 		return nil
