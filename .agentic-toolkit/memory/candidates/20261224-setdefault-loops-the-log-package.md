@@ -1,6 +1,6 @@
 ---
 about: "slog.SetDefault redirects the log package, so installing a logger can deadlock or drop redaction"
-saw: "source/host/root.go startRoot, source/commons/logging/logging.go FollowsDefault and RedactingWriter"
+saw: ["source/host/root.go startRoot, source/commons/logging/logging.go FollowsDefault and RedactingWriter"]
 ---
 
 `slog.SetDefault` points the `log` package at the new handler unless it is slog's initial handler. A

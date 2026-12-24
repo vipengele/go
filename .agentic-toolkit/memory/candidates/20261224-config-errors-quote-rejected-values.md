@@ -1,6 +1,6 @@
 ---
 about: "config.Load error text quotes the rejected value, which may be a secret"
-saw: "source/config/validate.go FieldError.Error, source/config/bind.go conversionError, source/host/configuration.go"
+saw: ["source/config/validate.go FieldError.Error, source/config/bind.go conversionError, source/host/configuration.go"]
 ---
 
 `FieldError.Error()` (`source/config/validate.go`) appends the bound value, and conversion errors
