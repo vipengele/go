@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -101,6 +102,42 @@ func TestAConfigureStepRacingRunIsCalledOrStopsTheHost(t *testing.T) {
 		}
 		b.stoppedOnce()
 	})
+}
+
+// doneHook is a context that calls hook on the first call of Done, which context.WithCancel makes on
+// its parent.
+type doneHook struct {
+	context.Context
+	once sync.Once
+	hook func()
+}
+
+func (c *doneHook) Done() <-chan struct{} {
+	c.once.Do(c.hook)
+	return c.Context.Done()
+}
+
+// The Host goes live with mu held, as it is when nextStep finds no step left. Were mu free in
+// between, a step added there would neither be called nor stop the Host.
+func TestTheHostGoesLiveInTheSameLockThatFindsNoStepLeft(t *testing.T) {
+	h := newHost(t, nil)
+	var called, free bool
+	ctx := &doneHook{Context: t.Context(), hook: func() {
+		called = true
+		if h.mu.TryLock() {
+			h.mu.Unlock()
+			free = true
+		}
+	}}
+	if err := h.Run(ctx); err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+	if !called {
+		t.Error("Run never called Done of its context")
+	}
+	if free {
+		t.Error("mu was free as the Host went live, want it held")
+	}
 }
 
 func TestRunIsCalledOnce(t *testing.T) {
