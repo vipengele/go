@@ -105,6 +105,7 @@ type bench struct {
 	*journal
 	t      *testing.T
 	clock  *clocktest.Manual
+	host   *Host  // set by build
 	cancel func() // cancels run's context and returns once every goroutine is blocked
 	result chan error
 	begun  time.Time
@@ -123,22 +124,43 @@ func (b *bench) fake(name string) *fake {
 	return &fake{name: name, journal: b.journal, done: make(chan struct{})}
 }
 
-// run runs members in the background, up to where they all wait.
+// newHost returns a Host with members, failing the test when an Option is rejected.
+func newHost(t *testing.T, opts []Option, members ...Service) *Host {
+	t.Helper()
+	h, err := New(opts...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	h.Add(members...)
+	return h
+}
+
+// build makes the Host that members may add to before run starts it.
+func (b *bench) build(opts ...Option) *Host {
+	b.t.Helper()
+	b.host = newHost(b.t, append([]Option{WithClock(b.clock)}, opts...))
+	return b.host
+}
+
+// run builds a Host of members and starts it.
 func (b *bench) run(opts []Option, members ...Service) {
 	b.t.Helper()
-	s, err := newSettings(append([]Option{WithClock(b.clock)}, opts...)...)
-	if err != nil {
-		b.t.Fatalf("newSettings: %v", err)
-	}
+	b.build(opts...)
+	b.start(members...)
+}
+
+// start adds members to the Host built and runs it in the background, up to where they all wait.
+func (b *bench) start(members ...Service) {
+	b.t.Helper()
+	b.host.Add(members...)
 	ctx, cancel := context.WithCancel(b.t.Context())
 	b.cancel = func() {
 		cancel()
 		synctest.Wait()
 	}
-	e := newEngine(&tree{settings: s})
 	go func() {
 		defer cancel()
-		b.result <- e.run(ctx, members)
+		b.result <- b.host.Run(ctx)
 	}()
 	synctest.Wait()
 }

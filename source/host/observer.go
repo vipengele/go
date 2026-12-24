@@ -36,7 +36,8 @@ const (
 	EventMemberFailed EventKind = "member failed"
 
 	// EventReady reports, once, that every member added has started, that none is held to be
-	// started and that no Task that could add one is running.
+	// started and that no Task that could add one is running. It never comes once a held batch was
+	// dropped.
 	EventReady EventKind = "ready"
 
 	// EventStopping reports that the stop phase begins, before any EventMemberStopping.
@@ -106,19 +107,47 @@ type Observer interface {
 // msgObserverPanicked is the message of the record logged, at Error, for a panic in an Observer.
 const msgObserverPanicked = "observer panicked"
 
-// tree is what every engine of one tree of members shares: the settings and the Observers.
+// tree is what every engine of one tree of members shares: the settings, the Observers and, under a
+// Host, what was added to it and the Tasks that decide what becomes of that.
 type tree struct {
 	settings
 
 	// live is done from the moment everything is to stop: the run's context was cancelled or end was
 	// called. Every engine of the tree judges exits by it, so one that follows from the stop is no
-	// failure in a Group either, whose own turn to stop may come later. Both are set by begin.
+	// failure in a Group either, whose own turn to stop may come later. Both are set by begin, and
+	// live is nil until then.
 	live context.Context
 	end  context.CancelFunc
 
-	// mu guards members, the members that are Observers.
+	// wake receives a value when the last running Task has exited, for the Host's engine.
+	wake chan struct{}
+
+	// mu guards the fields below, live and end. members is the members that are Observers.
 	mu      sync.Mutex
 	members []Observer
+
+	// added is the members the Host starts with and those of the batches released since; held is
+	// the batch to come.
+	added []Service
+	held  []Service
+
+	// tasks counts the Tasks running at any depth, companions left out, and starting the members
+	// that may be one and whose Start has not returned. unsure is set when held was added to while
+	// only starting showed that a Task was running.
+	tasks    int
+	starting int
+	unsure   bool
+
+	// spoiled is set by a Task that panicked under PanicIsolate, until the next release, which
+	// drops what is held; dropped is set once one did.
+	spoiled bool
+	dropped bool
+
+	// announced is set once EventReady is due.
+	announced bool
+
+	// late is the failure that fail recorded.
+	late error
 }
 
 // treeKey is the context key under which an engine gives its tree to the Groups it starts, however
@@ -132,12 +161,6 @@ func treeOf(ctx context.Context) *tree {
 	}
 	s, _ := newSettings() // the defaults alone are never rejected
 	return &tree{settings: s, live: context.WithoutCancel(ctx)}
-}
-
-// begin makes live, a child of ctx, and returns it. It is called once, before any member starts.
-func (t *tree) begin(ctx context.Context) context.Context {
-	t.live, t.end = context.WithCancel(ctx)
-	return t.live
 }
 
 // join has the members that are Observers receive the events that follow.

@@ -19,6 +19,12 @@ var ErrStopTimeout = errors.New("host: stop timed out")
 // ErrGroupStarted reports that a member was added to a Group that had already started.
 var ErrGroupStarted = errors.New("host: member added to a started group")
 
+// ErrLateAdd reports that a member was added to a running Host while no Task was running.
+var ErrLateAdd = errors.New("host: member added while no task was running")
+
+// ErrInterrupted reports that a second signal ended Run before everything had stopped.
+var ErrInterrupted = errors.New("host: interrupted by a second signal")
+
 // ErrStop is what a member returns, itself or wrapped, to ask for everything to stop. The stop it
 // begins is not a failure: the error is not reported. A panic with ErrStop is a panic.
 var ErrStop = errors.New("host: stop requested")

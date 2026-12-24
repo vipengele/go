@@ -144,7 +144,8 @@ func (g *Group) Start(ctx context.Context) error {
 }
 
 // watch handles the exits of the members until one fails, no work is left or ctx is done, because
-// everything is stopping or Stop was called; the exits after that are Stop's to report. A Group of companions has no work to run out of and stays until then.
+// everything is stopping or Stop was called; the exits after that are Stop's to report. A Group of
+// companions has no work to run out of and stays until then.
 func (g *Group) watch(ctx context.Context, companions bool) {
 	defer close(g.settled)
 	for companions || g.engine.working() {

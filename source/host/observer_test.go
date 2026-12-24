@@ -47,6 +47,7 @@ func TestObserverSeesTheLifeOfEachMember(t *testing.T) {
 		equal(t, "events", obs.kinds(), []string{
 			"member starting a", "member started a",
 			"member starting g", "member starting bad", "member started bad", "member started g",
+			"ready",
 			"member failed bad", "member failed g",
 			"stopping",
 			"member stopping g", "member stopping bad", "member stopped bad", "member stopped g",
@@ -94,7 +95,7 @@ func TestAMemberThatIsAnObserverReceivesTheEvents(t *testing.T) {
 			t.Errorf("run = %v, want nil", err)
 		}
 		all := top.kinds()
-		if len(all) != 17 || all[0] != "member starting a" || all[len(all)-1] != "member stopped a" {
+		if len(all) != 18 || all[0] != "member starting a" || all[len(all)-1] != "member stopped a" {
 			t.Errorf("top received %v, want every event", all)
 		}
 		// All but the first five, which come before its Group starts its members.
@@ -119,8 +120,8 @@ func TestAPanickingObserverIsLoggedAndChangesNothing(t *testing.T) {
 		if err := b.returned(); err != nil {
 			t.Errorf("run = %v, want nil", err)
 		}
-		if got := len(obs.kinds()); got != 5 || len(rec.Records()) != got {
-			t.Errorf("%d events and %d records, want 5 of each", got, len(rec.Records()))
+		if got := len(obs.kinds()); got != 6 || len(rec.Records()) != got {
+			t.Errorf("%d events and %d records, want 6 of each", got, len(rec.Records()))
 		}
 		rec.RequireRecord(t, slog.LevelError, msgObserverPanicked, map[string]any{
 			"event": string(EventMemberStarting), "panic": "observer boom",

@@ -442,11 +442,8 @@ func TestTheContextsOfStartRunAndStop(t *testing.T) {
 		}
 		work := NewService("work", func(ctx context.Context) error { runCtx = ctx; <-ctx.Done(); return ctx.Err() })
 
-		s, err := newSettings(WithClock(b.clock))
-		if err != nil {
-			t.Fatal(err)
-		}
-		go func() { b.result <- newEngine(&tree{settings: s}).run(ctx, []Service{f, work}) }()
+		h := newHost(t, []Option{WithClock(b.clock)}, f, work)
+		go func() { b.result <- h.Run(ctx) }()
 		synctest.Wait()
 		if startCtx.Err() == nil {
 			t.Error("start context is live after the start phase")
@@ -478,12 +475,9 @@ func TestTheSystemClockBoundsStartAndStop(t *testing.T) {
 		release := make(chan struct{})
 		hung := &fake{name: "hung", journal: &journal{}, done: make(chan struct{})}
 		hung.onStart = func(context.Context) error { <-release; return nil }
-		s, err := newSettings()
-		if err != nil {
-			t.Fatal(err)
-		}
+		h := newHost(t, nil, hung)
 		begun := time.Now()
-		wantErrors(t, newEngine(&tree{settings: s}).run(t.Context(), []Service{hung}), ErrStartTimeout, ErrStopTimeout)
+		wantErrors(t, h.Run(t.Context()), ErrStartTimeout, ErrStopTimeout)
 		if took := time.Since(begun); took != defaultStartTimeout+defaultGrace {
 			t.Errorf("took %v, want the start timeout and the grace", took)
 		}
@@ -528,20 +522,13 @@ func TestExitsRacingTheCancellation(t *testing.T) {
 			{Task: NewTask("one", finish)}, {Task: NewTask("two", finish)},
 		}
 
-		s, err := newSettings()
-		if err != nil {
-			t.Fatal(err)
-		}
+		h := newHost(t, nil, counted[0], NewGroup("g", counted[1], counted[2]), counted[3], counted[4])
 		ctx, cancel := context.WithCancel(t.Context())
 		result := make(chan error, 1)
-		go func() {
-			result <- newEngine(&tree{settings: s}).run(ctx, []Service{
-				counted[0], NewGroup("g", counted[1], counted[2]), counted[3], counted[4],
-			})
-		}()
+		go func() { result <- h.Run(ctx) }()
 		go cancel()
 		close(begin)
-		err = <-result
+		err := <-result
 		for _, c := range counted {
 			if starts, stops := c.starts.Load(), c.stops.Load(); starts != stops || stops > 1 {
 				t.Fatalf("%s was started %d times and stopped %d times", c.Name(), starts, stops)

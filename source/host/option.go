@@ -3,6 +3,7 @@ package host
 import (
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"go.vipengele.org/commons/clock"
@@ -35,6 +36,7 @@ type settings struct {
 	policy       PanicPolicy
 	clock        clock.Clock
 	observers    []Observer
+	signals      <-chan os.Signal
 }
 
 // Option configures how members are run. An Option that rejects its argument returns an error.
@@ -110,6 +112,19 @@ func WithClock(clk clock.Clock) Option {
 			return errors.New("host: nil clock")
 		}
 		s.clock = clk
+		return nil
+	}
+}
+
+// WithSignalSource has UseSignals take each value of source as a signal, instead of registering for
+// those of the process, as a test does to send its own. A closed source reads as signals without
+// end. A nil source is rejected.
+func WithSignalSource(source <-chan os.Signal) Option {
+	return func(s *settings) error {
+		if source == nil {
+			return errors.New("host: nil signal source")
+		}
+		s.signals = source
 		return nil
 	}
 }

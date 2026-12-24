@@ -25,6 +25,7 @@ func TestOptionsReject(t *testing.T) {
 		"unknown policy":         WithPanicPolicy(PanicPolicy(99)),
 		"nil observer":           WithObserver(nil),
 		"nil clock":              WithClock(nil),
+		"nil signal source":      WithSignalSource(nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := newSettings(opt); err == nil {

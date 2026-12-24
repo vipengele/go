@@ -13,10 +13,11 @@ import (
 )
 
 // engine starts members, handles their exits and stops them. A Group has one, and so does the
-// whole tree. One goroutine at a time uses it; only exits and quit are shared with others.
+// whole tree. One goroutine at a time uses it; only exits, quit and wake are shared with others.
 //
-// Its owner, having called begin on the tree when it is the outermost, calls start, once for each batch of members, then next for as long as it wants the
-// members to run, and at last stop, whatever start and next returned.
+// Its owner calls start, once for each batch of members, then next for as long as it wants the
+// members to run, and at last stop, whatever start and next returned. A Host, which owns the
+// outermost engine, calls begin on the tree first.
 type engine struct {
 	tree *tree
 
@@ -27,6 +28,10 @@ type engine struct {
 	// once, and stays in the running state until exit has dealt with it.
 	exits chan *launched
 	quit  chan struct{}
+
+	// wake makes next return for its owner to look again at what the whole tree has left to do. It
+	// is nil, and never does, in a Group.
+	wake <-chan struct{}
 }
 
 func newEngine(t *tree) *engine {
@@ -65,6 +70,11 @@ type launched struct {
 	completes bool
 	companion bool
 
+	// mayBeTask is set for a member that is a Task as far as its type tells, and task, once it is
+	// running, for one that is and is no companion. A Group is neither: its members are.
+	mayBeTask bool
+	task      bool
+
 	// exited is set once exit has dealt with the member's exit.
 	exited bool
 
@@ -78,6 +88,7 @@ func (l *launched) run() {
 	l.state = running
 	l.done = l.service.Done()
 	l.completes, l.companion = completes(l.service), isCompanion(l.service)
+	l.task = l.mayBeTask && l.completes && !l.companion
 }
 
 // expiry returns the channel that ends a wait for the member under ctx: nil, which never does, for
@@ -114,17 +125,6 @@ func receive[T any](ch <-chan T, expired <-chan struct{}) (T, bool) {
 	}
 }
 
-// run runs members under ctx until one fails, none but companions is left or ctx is done, then
-// stops them all. It returns the errors as shutdown joins them.
-func (e *engine) run(ctx context.Context, members []Service) error {
-	ctx = e.tree.begin(ctx)
-	up, failure := e.startWithin(ctx, members)
-	for up && e.working() {
-		up, failure = e.next(ctx)
-	}
-	return e.shutdown(ctx, failure)
-}
-
 // startWithin is start bounded by the start timeout.
 func (e *engine) startWithin(ctx context.Context, members []Service) (complete bool, failure error) {
 	ctx, cancel := withDeadline(e.tree.clock, ctx, e.tree.startTimeout, &halt{ErrStartTimeout})
@@ -132,18 +132,20 @@ func (e *engine) startWithin(ctx context.Context, members []Service) (complete b
 	return e.start(ctx, members)
 }
 
-// shutdown ends the tree's live context, then stops every member within one grace period, which the cancellation of ctx does not
-// shorten, and returns, joined, failure first, then the panics isolated in start order, then the
-// stop problems in stop order. A failure that is a request to stop is dropped.
+// shutdown ends the tree's live context, then stops every member within one grace period, which the
+// cancellation of ctx does not shorten. It returns, joined, the failure the tree recorded, failure,
+// the panics isolated in start order, then the stop problems in stop order. A failure that is a
+// request to stop is dropped.
 func (e *engine) shutdown(ctx context.Context, failure error) error {
 	e.tree.end()
+	late := e.tree.lateFailure()
 	ctx, cancel := withDeadline(e.tree.clock, context.WithoutCancel(ctx), e.tree.grace, context.DeadlineExceeded)
 	defer cancel()
 	e.tree.observe(ctx, Event{Kind: EventStopping})
 	if (outcome{err: failure}).isStop() {
 		failure = nil
 	}
-	return errors.Join(append([]error{failure}, e.stop(ctx)...)...)
+	return errors.Join(append([]error{late, failure}, e.stop(ctx)...)...)
 }
 
 // admit checks members and returns them in start order. It rejects a nil member, a blank name and
@@ -167,7 +169,10 @@ func (e *engine) admit(members []Service) ([]*launched, error) {
 		}
 		seen[name] = true
 		_, group := s.(*Group)
-		batch = append(batch, &launched{service: s, name: name, group: group, result: make(chan outcome, 1)})
+		_, task := s.(Task)
+		batch = append(batch, &launched{
+			service: s, name: name, group: group, mayBeTask: task && !group, result: make(chan outcome, 1),
+		})
 	}
 	slices.SortStableFunc(batch, func(a, b *launched) int { return cmp.Compare(orderOf(a.service), orderOf(b.service)) })
 	return batch, nil
@@ -210,6 +215,9 @@ func (e *engine) start(ctx context.Context, members []Service) (complete bool, f
 func (e *engine) launch(ctx context.Context, l *launched) (ok bool, failure error) {
 	e.runs = append(e.runs, l)
 	e.tree.observe(context.WithoutCancel(ctx), Event{Kind: EventMemberStarting, Member: l.name})
+	if l.mayBeTask {
+		e.tree.taskStarting()
+	}
 	go func() { l.result <- guard(l.name, func() error { return l.service.Start(ctx) }) }()
 
 	for {
@@ -217,6 +225,9 @@ func (e *engine) launch(ctx context.Context, l *launched) (ok bool, failure erro
 		case o := <-l.result:
 			if o.err == nil {
 				l.run()
+				if l.mayBeTask {
+					e.tree.taskStarted(l.task)
+				}
 				go e.forward(l)
 				e.tree.observe(context.WithoutCancel(ctx), Event{Kind: EventMemberStarted, Member: l.name})
 				return true, nil
@@ -288,11 +299,13 @@ func (e *engine) working() bool {
 	return slices.ContainsFunc(e.runs, func(l *launched) bool { return !l.companion && !l.exited })
 }
 
-// next waits for one member to exit and reports whether the members should keep running. When not,
-// failure is why: an exit that is not a success, or nil when ctx was cancelled.
+// next waits for one member to exit, or for wake, and reports whether the members should keep
+// running. When not, failure is why: an exit that is not a success, or nil when ctx was cancelled.
 func (e *engine) next(ctx context.Context) (up bool, failure error) {
 	select {
 	case <-ctx.Done():
+	case <-e.wake:
+		return true, nil
 	case l := <-e.exits:
 		if ctx.Err() == nil {
 			failure = e.exit(ctx, l)
@@ -317,10 +330,16 @@ func (e *engine) exit(ctx context.Context, l *launched) error {
 		return l.wrap(o)
 	case o.isPanic() && e.tree.policy == PanicIsolate:
 		l.isolated = e.failed(ctx, l, o.err)
+		if l.task {
+			e.tree.taskExited(true)
+		}
 		return nil
 	case o.err != nil:
 		return e.failed(ctx, l, l.wrap(o))
 	case l.completes:
+		if l.task {
+			e.tree.taskExited(false)
+		}
 		return nil
 	default:
 		return e.failed(ctx, l, fmt.Errorf("host: %q: %w", l.name, ErrServiceExited))
