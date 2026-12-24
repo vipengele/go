@@ -1,6 +1,7 @@
 package httpclient_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/httpclient"
 	"go.vipengele.org/resilience"
 )
@@ -47,6 +49,71 @@ func Example() {
 
 	fmt.Println(out.Method, out.Path)
 	// Output: POST /api/widgets
+}
+
+// WithLogging adds headers and bodies to the record a Client writes for each call. The logger here
+// has no redaction rules, so it writes the bodies as given; give it rules that name what is
+// sensitive before logging headers or bodies.
+func ExampleWithLogging() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":7}`)
+	}))
+	defer server.Close()
+
+	var records bytes.Buffer
+
+	logger, err := logging.New(logging.Options{Writer: &records, Format: logging.FormatJSON})
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	client, err := httpclient.New(
+		httpclient.WithBaseURL(server.URL),
+		httpclient.WithLogger(logger),
+		httpclient.WithLogging(func(b *httpclient.LogBuilder) { b.RequestBody().ResponseBody() }),
+	)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Text closes the response body, which writes the record.
+	_, err = client.Post("/widgets").BodyJSON(map[string]string{"name": "sprocket"}).Text(ctx)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	var record struct {
+		Message string `json:"msg"`
+		HTTP    struct {
+			Status   int             `json:"status"`
+			Request  json.RawMessage `json:"request.body"`
+			Response json.RawMessage `json:"response.body"`
+		} `json:"http"`
+	}
+
+	if err := json.Unmarshal(records.Bytes(), &record); err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println(record.Message, record.HTTP.Status)
+	fmt.Println(string(record.HTTP.Request))
+	fmt.Println(string(record.HTTP.Response))
+	// Output:
+	// http request 200
+	// {"name":"sprocket"}
+	// {"id":7}
 }
 
 // WithPolicySet adds a Filter for each policy kind a resilience.PolicySet holds under one name, here

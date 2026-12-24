@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"go.vipengele.org/commons/logging"
 )
 
 const (
@@ -21,6 +23,19 @@ const (
 // optional base URL and adding default headers. A Client is immutable: With returns a changed
 // copy and leaves the original as it was. It is as safe for concurrent use as its Filters and
 // Engine are.
+//
+// A Client writes one log record for each call that reaches its chain, whichever method sends it,
+// to the logger of WithLogger: "http request", or "http request not sent" when no request reached
+// the wire. The record is written once the response headers arrive or the call fails, with the
+// request's context, and counts in http.sends every request the Filters handed to the Engine.
+//
+// The record holds the request's path, and its error can quote it, so a credential in a path is
+// logged unless the logger's rules find it in text, or WithLogger(logging.Discard()) turns the
+// records off.
+//
+// A Client that logs response bodies (LogConfig.ResponseBody) writes the record when the response
+// body is closed instead, with http.elapsed still ending at the response headers. A response whose
+// body is never closed then gets no record.
 type Client struct {
 	cfg config
 
@@ -32,6 +47,10 @@ type Client struct {
 	// the part of an error response body that is kept; unlimited is no cap.
 	maxResponseBytes      int64
 	maxResponseErrorBytes int64
+
+	logger *logging.Logger
+	// logConfig holds the resolved MaxBodyBytes; unlimited is no cap.
+	logConfig LogConfig
 }
 
 var (
@@ -52,6 +71,8 @@ type config struct {
 	engineSet             bool
 	maxResponseBytes      int64
 	maxResponseErrorBytes int64
+	logger                *logging.Logger
+	logConfig             LogConfig
 
 	// errs holds the errors the options reported; build returns the first. A clone starts with
 	// none, so an option's error never outlives the build it failed.
@@ -187,10 +208,6 @@ func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 
 	resp, err := c.transport.RoundTrip(req.WithContext(context.WithValue(ctx, requestBaseURLKey{}, bound)))
-	if err == nil && resp == nil {
-		return nil, errNilResponse()
-	}
-
 	if err == nil && resp.StatusCode == http.StatusSwitchingProtocols && resp.Body != nil {
 		resp.Body = closeWhenDone(ctx, resp.Body)
 	}
@@ -225,18 +242,34 @@ func build(cfg config, opts []Option) (*Client, error) {
 		chain.Add(executionContextFilter())
 	}
 
-	transport, err := chain.Build(cfg.engine)
+	// Build refuses a nil Engine, which the probe would hide.
+	engine := cfg.engine
+	if !isNilTransport(engine) {
+		engine = probeSends(engine)
+	}
+
+	transport, err := chain.Build(engine)
 	if err != nil {
 		return nil, err
 	}
+
+	logger := cfg.logger
+	if logger == nil {
+		logger = logging.Default()
+	}
+
+	logConfig := cfg.logConfig
+	logConfig.MaxBodyBytes = resolveCap(logConfig.MaxBodyBytes, defaultMaxLogBodyBytes)
 
 	return &Client{
 		cfg:                   cfg,
 		baseURL:               base,
 		header:                cfg.header,
-		transport:             transport,
+		transport:             logCalls(logger, logConfig, transport),
 		maxResponseBytes:      cfg.maxResponseBytes,
 		maxResponseErrorBytes: cfg.maxResponseErrorBytes,
+		logger:                logger,
+		logConfig:             logConfig,
 	}, nil
 }
 

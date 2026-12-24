@@ -9,8 +9,8 @@
 // # Client
 //
 // New builds a Client from options: a base URL (WithBaseURL), default headers (WithHeader), Filters
-// (WithFilter), an Engine (WithEngine) and the two size caps (WithMaxResponseBytes,
-// WithMaxResponseErrorBytes). With returns a changed copy that shares the Engine and leaves the
+// (WithFilter), an Engine (WithEngine), the two size caps (WithMaxResponseBytes,
+// WithMaxResponseErrorBytes), a logger (WithLogger) and what it logs (WithLogConfig, WithLogging). With returns a changed copy that shares the Engine and leaves the
 // original unchanged.
 //
 // # Request
@@ -48,6 +48,40 @@
 // peer. The body keeps the connection's write side, Write and CloseWrite included, so a caller can
 // half-close it, when the Engine's body has them: a client with a nonzero Timeout wraps every body in
 // a timer body exposing only Read and Close, so a caller who upgrades uses a client without Timeout.
+//
+// # Logging
+//
+// Every Client writes one record for each call that reaches its chain, to the logger of WithLogger,
+// logging.Default() without it. The message is "http request", or "http request not sent" when no
+// request reached the Engine. The http group holds method, host, path, status when there is one,
+// elapsed and sends, the number of requests the Filters handed to the Engine;
+// downstream_request_id holds the response's X-Request-Id and err the error. The level is Error for
+// a status of 500 or above, a configuration error, a refused token request or a token endpoint's
+// 5xx; Info for any other response and for a cancelled call; Warn for any other failure. A call a
+// terminal refuses before the chain, for a bad URL, a Host header or a method or body that fails to
+// build a request, writes no record.
+//
+// Every record of a request holds its escaped path in http.path, and the err attribute of a failed
+// call can quote the URL with that path. Userinfo, query and fragment are left out; the path is not,
+// and a logger with no rules writes it as given, so a credential in a path, such as a bot token or
+// a webhook secret, is logged by default. To keep it out, give WithLogger a logger whose Redaction
+// has a rule that finds the credential in text, such as Redaction.Pattern, or Redaction.Prefixes
+// for a token after a fixed prefix, which ends at the first character other than a letter, a digit
+// or one of _+/=.~- and so leaves the rest of a token holding a ':'. A path rule on $.http.path
+// covers that attribute and not the text of err. WithLogger(logging.Discard()) writes no records.
+//
+// WithLogConfig, or WithLogging, adds the headers and bodies of the request and the response (see
+// LogConfig). The logger's rules alone decide what is redacted: a logger with no rules, as
+// logging.Default() is unless the slog default redacts, writes them as given, credentials and
+// personal data included.
+//
+// With response bodies logged the record is written when the response body is closed, so a response
+// whose body is never closed gets no record. An error, a 101 Switching Protocols response and a
+// response without a body are recorded at once.
+//
+// The token request of ClientCredentials goes through the source's own Transport, not the Client's
+// chain, and is not logged unless that Transport is a Client, given to
+// WithClientCredentialsTransport. The client secret is in its headers or its body.
 //
 // # Deadlines
 //

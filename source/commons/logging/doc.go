@@ -104,6 +104,24 @@
 //     h.WithGroup("visit") the path $.patient.name names the attribute "name" of the Logger's group
 //     "patient", and $.visit.patient.name finds nothing.
 //
+// # Content and headers
+//
+// [Content] and [Headers] log the body and the headers of a request, a response or a message under
+// the rules of the Logger that writes them, so the code that holds a body needs no rules of its own:
+//
+//	log.DebugContext(ctx, "response received",
+//		logging.Headers("headers", resp.Header),
+//		logging.Content("body", resp.Header.Get("Content-Type"), body))
+//
+// A path Rule is matched from the root of the body. A body the rules cannot judge is left out, with its
+// length written under "body_size", and a header they cannot redact reliably is written as "******".
+// The Logger's handler and every downstream handler receive only what is left.
+//
+// Which rules a Logger has is the developer's choice, and a Logger with none, that of [Default] and
+// [Discard] included, writes bodies and headers as given, credentials and personal data with them.
+// Give the Logger a [redaction.Redaction] that names what is sensitive before logging either. Under
+// [Default], a [slog] default that is the handler of a Logger applies its own rules to them.
+//
 // # Levels
 //
 //   - debug is detail only a developer diagnosing a problem wants.

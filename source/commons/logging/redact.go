@@ -38,15 +38,29 @@ func newRedactor(red redaction.Redaction) *redactor { return &redactor{redaction
 // property name inside a JSON value.
 // With path Rules, [redactor.pathAttr] redacts what a Rule claims at the key path of a, and every
 // value of kind [slog.KindAny].
-// A redactor with no rule returns a with its value resolved and otherwise as it is, so a value of
-// kind [slog.KindAny], an error included, keeps its type.
+// A redactor with no rule returns a with its value resolved, at any group depth, and otherwise as it
+// is, so a value of kind [slog.KindAny], an error included, keeps its type.
+// A value of [Content] or [Headers] is redacted by [redactor.exchangeAttr].
 func (r *redactor) attr(path []string, a slog.Attr, format Format) slog.Attr {
+	if a.Value.Kind() == slog.KindLogValuer {
+		if g, ok := a.Value.Any().(asGiven); ok {
+			return r.exchangeAttr(path, a, g.exchange, format)
+		}
+	}
 	a.Value = a.Value.Resolve()
+	if a.Value.Kind() == slog.KindAny {
+		if x, ok := a.Value.Any().(exchange); ok {
+			return r.exchangeAttr(path, a, x, format)
+		}
+	}
 	if r.HasPathRules() {
 		if out, ok := r.pathAttr(path, a, format); ok {
 			return out
 		}
 	} else if !r.HasRules() {
+		if a.Value.Kind() == slog.KindGroup {
+			a.Value = slog.GroupValue(r.attrs(path, a.Value.Group(), format)...)
+		}
 		return a
 	}
 	key := a.Key
