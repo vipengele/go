@@ -379,33 +379,42 @@ func (e *engine) stop(ctx context.Context) []error {
 // stopMember calls l's Stop and waits, under ctx, for it to return and then for the member to
 // finish: the return of Stop alone is never taken as the member having exited. It returns at most
 // one problem of the Stop, a timeout included, and one of the exit. Once ctx is done it still calls
-// Stop, but reports a timeout without waiting, so the Stops called from then on may overlap.
+// Stop, but waits for nothing, so the Stops called from then on may overlap, and reports a timeout
+// only for a member that had not already finished.
 func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 	e.tree.observe(ctx, Event{Kind: EventMemberStopping, Member: l.name})
+
+	// With ctx done finish does not wait. It looks before Stop is called, so that a member Stop ends
+	// at once does not pass for one that had finished.
+	abandoned := !l.group && ctx.Err() != nil
+	var finished bool
+	var problem error
+	if abandoned {
+		finished, problem = e.finish(ctx, l)
+	}
+
 	stopped := make(chan outcome, 1)
 	go func() { stopped <- guard(l.name, func() error { return l.service.Stop(ctx) }) }()
 
 	timeout := fmt.Errorf("host: %q: %w", l.name, ErrStopTimeout)
-	if !l.group && ctx.Err() != nil {
-		return []error{e.failed(ctx, l, timeout)}
-	}
-	o, ok := receive(stopped, l.expiry(ctx))
-	if !ok {
-		return []error{e.failed(ctx, l, timeout)}
-	}
-
 	var problems []error
-	switch {
-	case o.err == nil || o.isStop():
-	case o.panicked:
-		problems = append(problems, e.failed(ctx, l, o.err))
-	case !l.group && ctx.Err() != nil && o.isContextEnd():
-		problems = append(problems, e.failed(ctx, l, fmt.Errorf("%w: %w", timeout, o.err)))
-	default:
-		problems = append(problems, e.failed(ctx, l, fmt.Errorf("host: stop %q: %w", l.name, o.err)))
+	if !abandoned {
+		o, ok := receive(stopped, l.expiry(ctx))
+		if !ok {
+			return []error{e.failed(ctx, l, timeout)}
+		}
+		switch {
+		case o.err == nil || o.isStop():
+		case o.panicked:
+			problems = append(problems, e.failed(ctx, l, o.err))
+		case !l.group && ctx.Err() != nil && o.isContextEnd():
+			problems = append(problems, e.failed(ctx, l, fmt.Errorf("%w: %w", timeout, o.err)))
+		default:
+			problems = append(problems, e.failed(ctx, l, fmt.Errorf("host: stop %q: %w", l.name, o.err)))
+		}
+		finished, problem = e.finish(ctx, l)
 	}
 
-	finished, problem := e.finish(ctx, l)
 	switch {
 	case !finished && problems == nil:
 		problems = append(problems, e.failed(ctx, l, timeout))

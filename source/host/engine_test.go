@@ -359,6 +359,24 @@ func TestStopTimeout(t *testing.T) {
 	}
 }
 
+func TestAMemberThatHadFinishedIsNoStopTimeoutOnceTheGraceIsSpent(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		release := make(chan struct{})
+		task, hung := b.fake("task"), b.fake("hung")
+		hung.onStop = func(context.Context) error { <-release; return nil }
+		b.run(nil, fakeTask{task}, hung)
+		task.exit(nil)
+		b.stillRunning()
+		b.cancel()
+		b.clock.Advance(defaultGrace)
+		err := b.returned()
+		wantErrors(t, err, ErrStopTimeout)
+		wantMessage(t, err, `host: "hung": host: stop timed out`)
+		b.stoppedOnce()
+		close(release)
+	})
+}
+
 func TestTheFailureComesBeforeIsolatedPanicsAndStopProblems(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		errStop, isolated := errors.New("stop"), errors.New("isolated")
