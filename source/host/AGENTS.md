@@ -31,6 +31,9 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
   initialiser, so a second one fails before it touches the first one's logger. When the user's
   initialiser fails, it restores that default and the `log` package's output and flags there too,
   before the root is given up.
+- A `config.Load` error may quote a configuration value, a secret included, so the Host never logs its
+  text: the record carries only the key and origin of a `*config.FieldError`. `Run` returns the error
+  with its text intact.
 - `slog.SetDefault` points the `log` package at the logger, which only a `logging.New` logger keeps. A
   handler under a `logging.Wrap` logger may itself write through `log` and deadlock, so `log` then
   keeps its output, behind `Logger.RedactingWriter`, which redacts without entering the handler.
