@@ -202,8 +202,9 @@ func (l *Logger) RedactingWriter(dst io.Writer) *redaction.Writer {
 // AddDownstream hands every record l and every Logger derived from the same built Logger write
 // from now on to h as well, once redacted, with the attributes and groups of the Logger that
 // writes it. It is safe to call while records are written. Once the handler of l is that of the
-// [slog] default, slog's initial handler must not be added: it writes through the log package,
-// which then writes to l, so the next record deadlocks.
+// [slog] default, no handler that writes through the log package may be added, such as slog's initial
+// handler, one built over it, or one that writes to log.Writer(): the log package may then write to
+// l, so the next record deadlocks.
 func (l *Logger) AddDownstream(h slog.Handler) { l.down.add(h) }
 
 // HasDownstream reports whether l has a downstream handler, whether given when it was built or added

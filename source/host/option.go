@@ -169,6 +169,9 @@ func WithSignalSource(source <-chan os.Signal) Option {
 // built over it does, no other goroutine may log through log or slog while Run sets up the process,
 // or both can deadlock. Start such goroutines from a member or a Configure step, which run after the
 // setup.
+//
+// Whether the logger has a downstream handler is read once, when Run sets up the process, so a
+// handler added later must not write through the log package (see logging.Logger.AddDownstream).
 func WithLogger(l *logging.Logger) Option {
 	return func(s *settings) error {
 		if l == nil {

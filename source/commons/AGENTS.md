@@ -131,8 +131,9 @@ a key no Rule recognises is kept as written, while a `slog.Group` attribute unde
 whole.
 Downstream handlers (`Options.Downstream`, `AddDownstream`, safe while logging, shared by every
 `With`/`WithGroup` logger of one built `Logger`; `Logger.HasDownstream` tells whether there is any) receive each record after redaction and decide their
-own level. slog's initial handler must not be added once the `Logger` is slog's default: it writes
-through `log`, which then writes back to the `Logger`, and deadlocks. A `Logger` has only context-taking methods (`DebugContext`, `InfoContext`, `WarnContext`,
+own level. Once the `Logger` is slog's default, no handler that writes through `log` may be added,
+such as slog's initial handler, one built over it, or one that writes to `log.Writer()`: `log` may
+then write back to the `Logger`, and the next record deadlocks. A `Logger` has only context-taking methods (`DebugContext`, `InfoContext`, `WarnContext`,
 `ErrorContext`, `Log`, `LogAttrs`); an outermost handler (`execctx.go`) adds `execctx.Attrs(ctx)`
 (id, chain, entry point, Correlation ID, properties) and then `securityctx.Attrs(ctx)` to each record before
 redaction, so they are redacted like the record's own attributes, and a context mark keeps nested Loggers from adding them twice. Redacting a
