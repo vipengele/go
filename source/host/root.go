@@ -24,6 +24,9 @@ import (
 //
 // When the user's initialiser fails or panics, the logger is taken out again before Start gives up
 // the root, so that this never undoes what another Host, starting the root next, installed.
+//
+// SetDefault redirects the log package before it can be given its output back, so a log call from
+// another goroutine in that instant still reaches the logger's handler.
 func (h *Host) startRoot() error {
 	if h.tree.secondary {
 		return nil
