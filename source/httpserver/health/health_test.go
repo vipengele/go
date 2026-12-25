@@ -855,6 +855,25 @@ func TestSnapshotFailsWithTheCauseOfTheCallersEnd(t *testing.T) {
 	}
 }
 
+func TestJoinCallThatGivesUpOnItsContextFailsWithTheTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := New(WithCheckTimeout(time.Minute))
+		state := &callState[struct{}]{}
+
+		c := state.join(h, t.Context(), func() string { return "check" },
+			func(ctx context.Context) (struct{}, error) {
+				<-ctx.Done()
+				return struct{}{}, ctx.Err()
+			})
+		<-c.returned
+
+		want := fmt.Errorf("%w after %v", ErrCheckTimeout, time.Minute).Error()
+		if !errors.Is(c.err, ErrCheckTimeout) || c.err.Error() != want {
+			t.Errorf("err = %v, want %q, not the context's own error", c.err, want)
+		}
+	})
+}
+
 func TestSnapshotRunCarriesNoSecurityContext(t *testing.T) {
 	h := New()
 	mustAdd(t, h, "who", func(ctx context.Context) error {
