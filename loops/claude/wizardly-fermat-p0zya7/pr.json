@@ -331,16 +331,239 @@
       "severity": "AMBER",
       "test": "TestUseWindowsServiceTellsTheSCMBeforeRunReturnsOnceTheGracePeriodIsSpent",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/selfupdate/cycle.go:141",
+        "source/daemon/example_test.go:191",
+        "source/host/errors.go:28-30",
+        "source/daemon/usewindows.go:144"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 245,
+        "failure_scenario": "A Host uses UseReload with a member implementing Reloader (offered at usereload.go target()). SIGHUP arrives and the member's Reload panics with host.ErrStop or an error wrapping it, or returns an error holding &host.PanicError{Value: host.ErrStop} from a Group it runs. guard or withoutHostPanic yields &daemon.PanicError{Value: host.ErrStop}, which reloadRound.failed returns and reloadCompanion.watch exits with. engine.exit (source/host/engine.go:321) evaluates o.isStop(): errors.Is(err, ErrStop) is true through Unwrap and isPanic() is false. No EventMemberFailed is given, engine.shutdown sets failure = nil, and Host.Run returns nil. I found no in-tree member that panics with ErrStop; the trigger is a consumer's Reload.",
+        "fingerprint": "0ed8116923fb",
+        "issue": "A panic in a member's Reload whose value is or wraps host.ErrStop is reported to the Host as a *daemon.PanicError, which the Host does not recognise as a panic. host's outcome.isPanic (source/host/errors.go:83) matches only *host.PanicError, while isStop (errors.go:89) follows daemon.PanicError.Unwrap to ErrStop. The Host therefore treats the panic as a clean stop request and drops it, so Run returns nil. This breaks UseReload's documented contract that a panicking Reload is fatal and is returned as a *PanicError, and host's own rule that \"A panic with ErrStop is a panic\". The process exits 0 after a panic, so a service manager with Restart=on-failure does not relaunch it. The conversion in withoutHostPanic also strips the *host.PanicError marker that would have prevented this.",
+        "origin": "introduced",
+        "path": "source/daemon/usereload.go",
+        "roots": [
+          5054137139
+        ],
+        "severity": "AMBER",
+        "start_line": 245,
+        "suggestion": "Keep the companion's exit from matching host.ErrStop when the round's failure is a panic, for example by exiting with a wrapper that exposes the *PanicError to errors.As but does not match host.ErrStop under errors.Is. Add a Reload case that panics with host.ErrStop to TestUseReloadAReloadThatFailsStopsTheHostUnderEitherPolicy."
+      },
+      "fingerprint": "0ed8116923fb",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 245,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every Reload method, every UseReload call and every use of ErrStop in the .go and .md files of the repository. The only shipped Reload is selfupdate's Runner, plus one example and test fakes. The only non-test code of daemon that produces ErrStop is the windows-service companion's own exit, which returns it and is no Reload. The only panic(ErrStop) is a host engine test on a plain Service. No caller, outside input or documented use supplies a Reload that panics with ErrStop.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/daemon/usereload.go",
+      "reachable_by": null,
+      "reason": "The mechanism is as described: daemon.PanicError unwraps to host.ErrStop, and the Host's isPanic only knows *host.PanicError. But nothing triggers it. It needs a Reload that panics with host.ErrStop, or returns a *host.PanicError holding it. ErrStop is documented as a value a member returns to ask for a stop, not one to panic with.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/useupdate.go:117-123",
+        "source/daemon/usereload.go:255-260",
+        "source/host/observer.go:101-105",
+        "source/host/engine.go:403-406"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 253,
+        "failure_scenario": "A consumer registers an Observer with host.WithObserver that publishes events over the network and relies on ctx to end the call in the stop phase, as the interface documents. SIGTERM arrives while UpdateGuard.Boot is running. The Host enters the stop phase and bootCompanion.Observe blocks on <-booted at its EventMemberStopping. Boot returns, observedGuard.Boot calls hostObserver with EventUpdateRolledBack or EventUpdateBooted, and the Observer's call hangs on an unresponsive endpoint. Its context is context.WithoutCancel(ctx), so the end of the grace period does not cancel it. booted never closes, the Host never stops the instance lock companion and Run does not return until the process is killed or a second signal arrives.",
+        "fingerprint": "4c259013c09f",
+        "issue": "hostObserver always gives Observers an uncancellable context, including for events that occur in the stop phase. host.Observer documents that \"In the stop phase ctx is the grace period's\" (source/host/observer.go:104). An Observer that bounds its own I/O with that context has no bound for the update events given while the Host stops. For a Boot this can hold up the whole process, because bootCompanion.Observe makes the Host's goroutine wait, past the grace period, until Boot's Observers have returned.",
+        "origin": "introduced",
+        "path": "source/daemon/usereload.go",
+        "roots": [
+          5054137145
+        ],
+        "severity": "AMBER",
+        "start_line": 253,
+        "suggestion": "Once host.EventStopping has come, give these events a context that ends with the grace period, for example by having the companions keep the context of their EventStopping and use its cancellation in the stop phase. Otherwise document on UseUpdateGuard and host.Observer that update events never carry the grace period's context."
+      },
+      "fingerprint": "4c259013c09f",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 253,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "The stop of the Host arrives in the short window in which Boot is still running",
+          "line": "source/daemon/useupdate.go:121"
+        },
+        {
+          "condition": "A consumer's Observer blocks on an unresponsive endpoint during that very event, although an Observer must return promptly",
+          "line": "source/host/observer.go:102"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/daemon/usereload.go",
+      "reachable_by": null,
+      "reason": "hostObserver does strip the cancellation, so an update event given in the stop phase does not carry the grace period's context. The harm is a Run held up past the grace period, and it needs two independent unlikely conditions: the stop arrives while Boot is still running, and a consumer's Observer hangs during that same event. For Confirm the wait stays bounded, because the engine waits for the companion's Stop only until the grace period ends. UseUpdateGuard and UseReload document that these events carry a context that is never cancelled.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/useupdate.go:178-183",
+        "source/daemon/useupdate.go:196",
+        "source/daemon/useupdate.go:203-212",
+        "source/host/engine.go:373-375"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 43,
+        "failure_scenario": "A Host has UseUpdateGuard and a Task whose handler calls h.Add(server), the serving pattern ADR-0065 describes. The initial batch starts update-confirm; the Task completes and Host.run starts the server as a second batch (source/host/host.go:231), appended to engine.runs after update-confirm. EventReady comes and Confirm begins but is slow, for example waiting for the state store lock. SIGTERM arrives. engine.stop calls the server's Stop first, while Confirm still runs, and the server drains connections until the grace period ends. confirmCompanion.Stop is then called with a context already done, so withDeadline returns an ended context, expired closes at once and Confirm is cancelled. The update stays pending.",
+        "fingerprint": "0bf1a2bdf987",
+        "issue": "\"update-confirm\" is not stopped before members added in a later batch, contrary to this documentation and to AGENTS.md (\"update-confirm, which is stopped first\"). OrderLast sorts only within one batch (engine.admit), and engine.stop walks all runs in reverse start order. Members a Task adds therefore start after update-confirm and are stopped before it. They do not wait for a running Confirm, and if they use up the grace period, Confirm gets no one-second margin: its context is cancelled as soon as the companion's Stop is called. A healthy update can then stay pending, count another boot attempt and eventually be rolled back.",
+        "origin": "introduced",
+        "path": "source/daemon/useupdate.go",
+        "roots": [
+          5054137150
+        ],
+        "severity": "AMBER",
+        "start_line": 40,
+        "suggestion": "Start the cancellation margin at host.EventStopping rather than at the companion's Stop, so a Confirm gets its second whatever the later batch does. Correct the documentation here and in AGENTS.md to say that members of a later batch are stopped before update-confirm, and add a test with a member added by a Task."
+      },
+      "fingerprint": "0bf1a2bdf987",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "968a1f70a4daf8c614f353eb0ae3f671d5326617",
+        "fingerprints": [
+          "109bfa474458"
+        ]
+      },
+      "line": 40,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Nobody loses anything. expired is closed only from confirmCompanion.Stop, so stopping a later batch first only lengthens the time a running Confirm has. It never gets less than the documented minimum. A Confirm too slow for that would have been cancelled after one second had the companion been stopped first.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/daemon/useupdate.go",
+      "reachable_by": null,
+      "reason": "The order is as the finding says: a batch added by a Task starts after update-confirm and is stopped before it. The claimed loss does not follow. Confirm's context ends only when expired closes, which only the companion's own Stop arranges, so while the later batch is stopped Confirm keeps running uncancelled. It gets at least the documented one second, or the end of the grace period when that comes first. The documentation says that a member a Task adds later is stopped first.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "b4b501873f6b971e24581ab6fd423c8ae3bc2e3a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "end_line": 167,
+        "failure_scenario": "The process runs under the SCM and an administrator sends Stop. The members use almost all of the grace period. engine.stopMember (source/host/engine.go:385) observes EventMemberStopping for windows-service while ctx is still live, so the ctx.Err() != nil branch does not fire. The same event then goes to the later Observers, such as a member that is an Observer and takes a few milliseconds, and the grace period expires meanwhile. stopMember now computes abandoned = true (engine.go:390), launches Stop with `go`, skips waiting and immediately gives EventMemberFailed with ErrStopTimeout. If the Stop goroutine has not yet executed `w.stopped = true` (usewindows.go:224), this condition is false. Run returns, main exits, and the service never reported stopped.",
+        "fingerprint": "0ef5633d1bb1",
+        "issue": "The wait past the grace period can be skipped when the grace period ends between this companion's EventMemberStopping and its Stop goroutine running. Observe decides from w.stopped, which only the Stop goroutine sets, and the engine starts that goroutine without waiting for it once the context is done. If the timeout event is observed first, stopped is false, endPastGrace is not called and Host.Run can return before the SCM is told. As the Observe comment says, the SCM then relaunches the process as crashed even when an administrator stopped it.",
+        "origin": "introduced",
+        "path": "source/daemon/usewindows.go",
+        "roots": [
+          5054137156
+        ],
+        "severity": "AMBER",
+        "start_line": 167,
+        "suggestion": "Do not depend on the Stop goroutine having been scheduled. Record in Observe, under mu, that the companion's own EventMemberStopping came during the stop phase, distinguishing it from a namesake in a Group, and use that record as the condition for endPastGrace."
+      },
+      "fingerprint": "0ef5633d1bb1",
+      "fix_files": [
+        "source/daemon/usewindows.go",
+        "source/daemon/usewindows_test.go",
+        "source/daemon/AGENTS.md"
+      ],
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "2f546151f62bc184dfde7e4d78b578ccdfb9be46",
+        "fingerprints": [
+          "0d70dd0a4263"
+        ]
+      },
+      "line": 167,
+      "loses": "An administrator who stops the Windows service: the process ends before the SCM hears of the stop, so the SCM treats it as crashed and relaunches it.",
+      "needs": [
+        {
+          "condition": "The grace period ends in the short window between the companion's EventMemberStopping being observed and the engine checking ctx just after",
+          "line": "source/host/engine.go:390"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/daemon/usewindows.go",
+      "reachable_by": "source/daemon/doc.go:21",
+      "reason": "The wait for the SCM depended on a flag that only the Stop goroutine sets, which the Host does not wait for once the grace period is spent. Observe, which the Host always waits for, now ends the service at the companion's own EventMemberStopping whatever is left of the grace period, so no timing decides whether the wait happens. The branch on the timed-out Stop is removed.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestTheWindowsCompanionWaitsForTheSCMOnlyAtItsOwnTurnToStop",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "2f546151f62bc184dfde7e4d78b578ccdfb9be46",
-    "pass": 3,
-    "review_base": "7d088a4924902208dedfa7f3390d92b5c29deb0b",
-    "started": "2026-12-25T09:40:46Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "abd8965e4adb6826ee01b87fd7fbd5c3d39c7c07",
   "phase": "pr",
   "steps": [
@@ -382,6 +605,31 @@
       "head_before": "7d088a4924902208dedfa7f3390d92b5c29deb0b",
       "pass": 2,
       "recorded": "2026-12-25T09:36:38Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "a2a5b81b698a457d66180c9a448c41d4645abae5",
+        "b4b501873f6b971e24581ab6fd423c8ae3bc2e3a"
+      ],
+      "fingerprints": [
+        "0bf1a2bdf987",
+        "0ed8116923fb",
+        "0ef5633d1bb1",
+        "4c259013c09f"
+      ],
+      "head_after": "b4b501873f6b971e24581ab6fd423c8ae3bc2e3a",
+      "head_before": "2f546151f62bc184dfde7e4d78b578ccdfb9be46",
+      "other_commits": [
+        {
+          "commit": "a2a5b81b698a457d66180c9a448c41d4645abae5",
+          "reason": "Documentation made exact where two dismissed findings showed it was not"
+        }
+      ],
+      "pass": 3,
+      "recorded": "2026-12-25T09:48:11Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
