@@ -793,15 +793,21 @@ func (w *response) Write(data []byte) (int, error) {
 // Flush implements http.Flusher.
 func (w *response) Flush() { _ = w.FlushError() }
 
-// FlushError flushes a streamed response. A held one is sent only once it has been checked.
+// FlushError flushes a streamed response. A held one is sent only once it has been checked. A refused one
+// reports its refusal, so that a handler that streams stops. Write reports none: a handler such as
+// httputil.ReverseProxy panics where it fails, which would keep the refusal from being answered.
 func (w *response) FlushError() error {
 	if w.mode == undecided {
 		w.decide(http.StatusOK)
 	}
-	if w.mode != streamed {
+	switch w.mode {
+	case streamed:
+		return http.NewResponseController(w.outer).Flush()
+	case refused:
+		return w.err
+	default:
 		return nil
 	}
-	return http.NewResponseController(w.outer).Flush()
 }
 
 // SetReadDeadline sets the read deadline of the request, as http.ResponseController does.
@@ -823,19 +829,18 @@ func (w *response) finish() error {
 	if w.mode == held {
 		w.send()
 	}
-	if w.mode == streamed {
-		w.sendTrailers()
-	}
 	if w.err != nil {
 		return w.err
 	}
+	// net/http reads the values of trailers from the outer header once the handler has returned.
+	maps.Copy(w.outer.Header(), w.trailers())
 	return nil
 }
 
-// sendTrailers gives the outer writer the trailers of a streamed response, those its Trailer header
-// announced and those named with http.TrailerPrefix: net/http reads their values from the outer header
-// once the handler has returned.
-func (w *response) sendTrailers() {
+// trailers returns the trailers set so far, those the Trailer header announced and those named with
+// http.TrailerPrefix.
+func (w *response) trailers() http.Header {
+	result := http.Header{}
 	announced := map[string]bool{}
 	for _, line := range w.sent.Values("Trailer") {
 		for name := range strings.SplitSeq(line, ",") {
@@ -844,9 +849,10 @@ func (w *response) sendTrailers() {
 	}
 	for name, values := range w.header {
 		if announced[name] || strings.HasPrefix(name, http.TrailerPrefix) {
-			w.outer.Header()[name] = values
+			result[name] = values
 		}
 	}
+	return result
 }
 
 func (w *response) send() {
@@ -882,7 +888,11 @@ func (w *response) send() {
 				return
 			}
 		}
-		w.sent.Set("Content-Length", strconv.Itoa(w.body.Len()))
+		if len(w.trailers()) == 0 {
+			w.sent.Set("Content-Length", strconv.Itoa(w.body.Len()))
+		} else {
+			w.sent.Del("Content-Length") // net/http sends no trailers with one
+		}
 	}
 	replaceHeader(w.outer.Header(), w.sent)
 	w.outer.WriteHeader(w.status)
