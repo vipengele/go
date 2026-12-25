@@ -3,8 +3,8 @@
 `go.vipengele.org/host`: the lifecycle engine that runs a program's services, tasks, companions and
 groups with one stop order and one grace period. Read `doc.go` first, then
 `docs/adr/0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md` at the repo
-root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci.yml`): `httpserver`, `daemon` and
-`cli/core` are to depend on it (ADR-0065), never it on them.
+root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci.yml`): `httpserver` depends on it, and
+`daemon` and `cli/core` are to (ADR-0065), never it on them.
 
 ## Where things are
 
