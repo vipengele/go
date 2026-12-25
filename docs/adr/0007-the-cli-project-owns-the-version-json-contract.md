@@ -36,7 +36,7 @@ metadata such as `+dirty` marks a build that differs from the version it names, 
 release a self-update can compare against.
 
 The rule is implemented by `go.vipengele.org/cli/spec/version`, which `buildinfo` calls and which
-applies it to the latest version a release source reports as well (ADR-0010).
+applies it to the latest version a release source reports as well (ADR-0069).
 
 ## The text form
 

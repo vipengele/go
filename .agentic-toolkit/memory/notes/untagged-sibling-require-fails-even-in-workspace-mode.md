@@ -6,7 +6,7 @@ anchors:
   - path: .agentic-toolkit/definitions/rules/a-sibling-is-required-at-a-tag-and-developed-through-go-work.md
     blob: 9dcab245d147
   - path: docs/adr/0053-projects-are-released-by-toleo.md
-    blob: 03bc5e061b32
+    blob: 51e03d8988ed
   - path: go.work
     blob: 7d35f313db7a
 confidence: suspect

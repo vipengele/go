@@ -1,6 +1,6 @@
 # The config command group is an opt-in App option
 
-Status: accepted. It builds on `0016-pre-run-hooks-return-the-context.md` and on
+Status: accepted. It builds on `0073-pre-run-hooks-return-the-context.md` and on
 `0012-configuration-is-a-provider-based-project.md`, whose loader it binds to the App.
 
 A tool built on `cli.App` passes `cli.WithConfig(defaults)` and gets two things: a `config` group
@@ -25,7 +25,7 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
   no flags. The hook seeds no default file; a missing file is valid and loads as the defaults. The
   hook runs ahead of every `WithPreRun` hook whatever the order of the options, so a user hook can
   read the configuration.
-- **Exposure.** The hook stores the `cfg.Result[T]` in the context (ADR-0016). The context key and
+- **Exposure.** The hook stores the `cfg.Result[T]` in the context (ADR-0073). The context key and
   the accessors `config.With[T]` and `config.From[T]` live in the leaf package `command/config`,
   which never imports `cli`; `cli` imports it to mount the group and store the result, so there is
   no import cycle. `cli.ConfigFrom[T]` is a thin wrapper, so a tool need not import the package.
@@ -66,7 +66,7 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
   read as `File(path).Allow(allow...)`: a key outside the list, or outside a group it names, is an
   error at its line, "key ... is not settable in <file>", never silently dropped, and `Allow()` with
   no keys allows everything. A collection in the overlay replaces or merges with the one beneath as
-  its tag says (ADR-0037), so an empty collection there replaces the one beneath. ADR-0037 records
+  its tag says (ADR-0091), so an empty collection there replaces the one beneath. ADR-0091 records
   the divergences from gt; the overlay makes two visible: an `auto_update` in the overlay outside
   the allow-list is an error where gt drops it, and an empty list in the overlay replaces the user's
   where gt keeps it.
@@ -88,7 +88,7 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
 - **A loader-owned `--config` flag or environment variable.** It would put a second source of the
   path in every tool and make `config path` ambiguous.
 - **Typed values on `Invocation`.** `cli/spec` would name every tool's configuration type
-  (ADR-0016).
+  (ADR-0073).
 - **Flags generated per config key.** The set of flags would depend on the type, collide with the
   standard flags, and duplicate what the file and the environment already say.
 - **Validating the full stack, environment included, in `validate` and `edit`.** A variable set in

@@ -51,6 +51,17 @@ jobs:
           .github/scripts/set-go-version_test.sh
           .github/scripts/set-go-version.sh --check
 
+      # Records and code cite an ADR by its number alone, so a number names one
+      # record. Checked here because a docs-only change skips the later stages.
+      - name: Check every ADR number names one record
+        run: |
+          set -euo pipefail
+          shared="$(ls docs/adr | cut -c1-4 | sort | uniq -d)"
+          if [[ -n "$shared" ]]; then
+            echo "::error::ADR numbers naming more than one record:" $shared
+            exit 1
+          fi
+
       # The selection rules (a nested project, the require edges, the shared
       # files) checked against throwaway repositories before they select here.
       - name: Test the selection of affected projects

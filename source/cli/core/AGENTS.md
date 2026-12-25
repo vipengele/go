@@ -11,7 +11,7 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   into the standard flags, declared as inherited flags on the root (`flags.go`); `WithPreRun` / `WithPostRun`
   add `PreRunHook` / `PostRunHook`s (`hooks.go`), which receive the `Invocation` and a
   `spec.CommandInfo` (path and `Annotations`); a `PreRunHook` returns the context later pre-run
-  hooks, the run function and post-run hooks receive (nil keeps the one it got; ADR-0016);
+  hooks, the run function and post-run hooks receive (nil keeps the one it got; ADR-0073);
   `WithConfig[T](defaults)` (`config.go`) is opt-in: it mounts the `command/config` group after the
   added commands and before `version`, and adds the hook that loads defaults < `config.yaml` in
   `Dirs.Config()` of the identity < env (`inv.Env.LookupEnv`, `Identity.EnvPrefix`) and stores the
@@ -63,7 +63,7 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   true `--json`, `--output json` with an explicit `--json=false`, and an unknown value are usage
   errors (exit 2). A command with a local `--json` reads it OR'd with `Output.Format()`. The App
   owns `version`
-  (ADR-0009): every root holds `version.New(...)` after the added commands, with a local `--json`
+  (ADR-0068): every root holds `version.New(...)` after the added commands, with a local `--json`
   unless `WithJSON` is given, then `version.WithOutputJSON()`, so `version --json` writes JSON
   under every option set, and `version --output json` too under `WithOutput`; a tool's own `version` is a
   duplicate name. `cli/core` never imports `update`: the tool's `main` wires the update check as a

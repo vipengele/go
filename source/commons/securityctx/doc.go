@@ -11,7 +11,7 @@
 // establishes any principal over any security context, including over a user's. It belongs where
 // work is authenticated, such as an authenticated request or a job whose delivery was verified, and
 // whoever calls it is a trust boundary. The start of a process authenticates nothing, so an entry
-// point establishes no security context (ADR-0057).
+// point establishes no security context (ADR-0095).
 //
 // A security context fixes at creation its ID (32 lowercase hex digits from crypto/rand), the ID
 // of the execution context it was established in, which must exist, the time, read from a

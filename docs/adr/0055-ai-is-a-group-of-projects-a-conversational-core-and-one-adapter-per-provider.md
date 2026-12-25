@@ -23,7 +23,7 @@ it supports, so `ai/<provider>` is not conversational-only.
 - **A core with no SDK, and an adapter per provider.** `conversational` requires `jsonschema` and the
   standard library only. An adapter requires `conversational`, `httpclient` and its provider's SDK.
   Adapters are siblings in the grouping directory `source/ai`, never nested in the core's directory
-  (ADR-0004). The core has no registry of adapters; the application chooses its adapter (ADR-0024).
+  (ADR-0004). The core has no registry of adapters; the application chooses its adapter (ADR-0082).
 - **The model is the content-block Messages shape.** A **Message** is a role and ordered **Content**: text,
   tool use, tool result, image, reasoning. Reasoning carries the provider's own data, opaque to the core and
   returned to the provider untouched. Every provider's own shape maps onto this, which a text-only chat model

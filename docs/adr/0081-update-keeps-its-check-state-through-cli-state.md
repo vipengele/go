@@ -1,11 +1,11 @@
 # `update` keeps its check state through `cli/state`
 
 Status: amends ADR-0008, which limits `update` to `cli/spec` and `commons`, and ADR-0003, which
-gives `update` an atomic writer of its own. Settles the question ADR-0018
-(`0018-the-state-store-is-its-own-project-cli-state.md`) leaves open.
+gives `update` an atomic writer of its own. Settles the question ADR-0075
+(`0075-the-state-store-is-its-own-project-cli-state.md`) leaves open.
 
 `update` requires `cli/state` and writes its **Update state** with `state.SaveJSON`, loading it with
-`state.LoadJSON`. The writer `cli/state` holds is the one ADR-0018 split out of `cli` so that more
+`state.LoadJSON`. The writer `cli/state` holds is the one ADR-0075 split out of `cli` so that more
 than one project could use it; a second atomic writer inside `update` would repeat its temp-file,
 fsync, rename and directory-fsync steps and drift from them.
 

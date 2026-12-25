@@ -607,7 +607,7 @@ ADR-0003 and ADR-0005 write app.AddCommand(...) but cli/core.App only has Add(cm
 
 - source/cli/core/app.go
 - source/update/.golangci.yml
-- docs/adr/0009-the-app-owns-version-and-takes-hooks-as-options.md
+- docs/adr/0068-the-app-owns-version-and-takes-hooks-as-options.md
 
 ## update-api-errors-read-auth-from-resp-request  (gotcha, verified)
 apiStatusError decides 'authenticated' from resp.Request's Authorization header, so the token transport must hand the header-carrying request to its base transport.
@@ -673,7 +673,7 @@ update's GitHub token rides a derived per-Latest API client whose transport adds
 - source/update/github.go
 - source/update/config.go
 - source/update/download.go
-- docs/adr/0028-github-api-requests-carry-a-token-kept-to-the-api-host-and-revalidate-with-etags.md
+- docs/adr/0085-github-api-requests-carry-a-token-kept-to-the-api-host-and-revalidate-with-etags.md
 
 ## update-managed-notice-check-is-abandoned-at-the-context  (gotcha, verified)
 The background update check runs CheckManaged on its own goroutine bounded by the check's context, because CheckManaged takes no context; a cut-off check keeps the default notice text.

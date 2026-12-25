@@ -1,11 +1,11 @@
 # On Windows a requested restart is a non-zero service exit
 
 Status: accepted. It extends ADR-0021 (`0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md`)
-and ADR-0029 (`0029-the-container-runtime-supervises-a-containerised-daemon.md`), whose requested
+and ADR-0087 (`0087-the-container-runtime-supervises-a-containerised-daemon.md`), whose requested
 restart is an exit status 0 that the service manager answers with a relaunch, and it adds the
-Windows driver to the drivers of ADR-0024 (`0024-service-drivers-are-selected-at-runtime.md`). It
-does not amend ADR-0024. The Windows tests that cover the driver are those of ADR-0030
-(`0030-windows-tests-run-for-projects-with-windows-files.md`), which supersedes ADR-0024's line
+Windows driver to the drivers of ADR-0082 (`0082-service-drivers-are-selected-at-runtime.md`). It
+does not amend ADR-0082. The Windows tests that cover the driver are those of ADR-0030
+(`0030-windows-tests-run-for-projects-with-windows-files.md`), which supersedes ADR-0082's line
 that CI never runs Windows.
 
 On systemd (`Restart=always`) and launchd (`KeepAlive=true`) a Runner that returns

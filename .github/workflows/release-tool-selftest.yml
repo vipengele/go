@@ -1,5 +1,5 @@
 # release-tool-selftest — a dry run of release-tool.yml against the fixture
-# tool, checked as a consumer of the release would check it (ADR-0033).
+# tool, checked as a consumer of the release would check it (ADR-0089).
 #
 # `dry-run` calls the reusable workflow on source/update/testdata/releasefixture:
 # it tags HEAD locally as v0.0.0-dryrun, builds with the fixture's committed

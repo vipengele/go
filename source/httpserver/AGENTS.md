@@ -4,7 +4,7 @@
 (`Addr`, `Logger`, `TLS`, `AllowedHosts`, `AllowedOrigins`, `CORS`, `CacheControl`, `Authenticator`,
 `BearerTokenFunc` (token func and the `securityctx.Principal` it authenticates as), `UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build(ctx)`
 wraps the handler in a fixed chain of hardening middleware (request ID, recover, log, secure headers,
-host and origin allow-lists, CORS when configured, authentication when configured, body limit), sets conservative timeouts and limits, and returns the `*http.Server` (ADR-0026, ADR-0049):
+host and origin allow-lists, CORS when configured, authentication when configured, body limit), sets conservative timeouts and limits, and returns the `*http.Server` (ADR-0084, ADR-0049):
 
 ```go
 srv, err := httpserver.New(h).Addr(":8080").BearerTokenFunc(tok, securityctx.User("svc")).UnauthenticatedPaths("/livez").Build(ctx)

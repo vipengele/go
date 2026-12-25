@@ -1,6 +1,6 @@
 # The container runtime supervises a containerised daemon
 
-Status: accepted. It amends ADR-0024 (`0024-service-drivers-are-selected-at-runtime.md`), whose
+Status: accepted. It amends ADR-0082 (`0082-service-drivers-are-selected-at-runtime.md`), whose
 `service` package is standard-library only and whose `New` validates the `Config` and then
 switches on the `GOOS`: `service` imports `cli/spec` and `cli/spec/paths`, and `New` checks for a
 container before it validates the `Config` and before the `GOOS` switch. It keeps to ADR-0013
