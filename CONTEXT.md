@@ -598,6 +598,19 @@ The first that handles a Rejection answers it. The built-in link, last, writes t
 service may add problem details, or its own; an authenticator adds its own for its scheme (ADR-0049).
 _Avoid_: exception handler, error middleware, error renderer
 
+**Operation**:
+One method and path an OpenAPI document declares. A server driven by documents exposes its Operations
+and its health endpoints and nothing else (ADR-0067).
+_Avoid_: route, endpoint
+
+**Open operation**:
+An **Operation** whose document asks for no security, so a caller without credentials reaches it.
+_Avoid_: public endpoint, anonymous operation
+
+**Controller**:
+A value that lists the **Operation**s it handles, each with its handler.
+_Avoid_: resource, router, service
+
 **Drain**:
 The part of an HTTP server's stop in which requests already accepted finish within the **Grace
 period** before the remaining connections are closed (ADR-0021, ADR-0049).
@@ -758,17 +771,22 @@ These name what `commons/securityctx` builds: who a piece of work runs as, carri
 What a piece of work runs as: a **Principal**, its own ID, the ID of the **Execution context** it was
 established in, when and where it was established, and the Security context it was run from, when it
 was. It begins where the work is authenticated, which can be later than where the work began, and a
-unit of work can hold several, in sequence or nested. It says who and nothing about what that identity
-may do. A `context.Context` that holds none grants nothing: absence is never read as a system actor.
+unit of work can hold several, in sequence or nested. It says who; what that identity may do is asked
+of its **Principal**. A `context.Context` that holds none grants nothing: absence is never read as a system actor.
 _Avoid_: session (a user's sign-in, which is one way a user Principal is established), identity
 (the Principal alone), auth context, permission set
 
 **Principal**:
 Who a **Security context** names: a user, identified by an ID, or a system actor, identified by the
-service it belongs to. It carries no claim, role or permission: what an identity may do is decided by
-the code that serves the work.
-_Avoid_: subject, claims, account, anonymous principal (there is none: a context that holds no
+service it belongs to. It answers whether it has a **Claim**, and an application may supply its own
+Principal to do so; one that supplies nothing has none (ADR-0066).
+_Avoid_: subject, account, anonymous principal (there is none: a context that holds no
 Security context is how unauthenticated work reads)
+
+**Claim**:
+Something that can be true of a **Principal**, a type and a value: the scope `pets:write` is one. Whether
+the Principal has it is answered when it is asked, not recorded when the Principal is authenticated.
+_Avoid_: permission, role, authority (each is at most a type of Claim)
 
 **Establish**:
 To create a **Security context** for work that has been authenticated. The code that establishes one
