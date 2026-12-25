@@ -18,8 +18,8 @@ import (
 // Authenticator decides whether a request carries valid credentials and whom they authenticate.
 // Authenticate returns the Principal an authenticated request runs as and a nil error, and an error
 // otherwise, its Principal ignored; the error never contains a credential. RequireAuth establishes
-// the returned Principal as the request's security context, and a Principal that fails Validate is
-// answered as a server error, never as a pass.
+// the returned Principal as the request's security context, and a nil Principal or one
+// securityctx.Validate refuses is answered as a server error, never as a pass.
 // Challenge is the value of the WWW-Authenticate header sent with a rejection, or empty for a
 // scheme that has none, which sends no such header.
 //
@@ -77,7 +77,7 @@ func Static(a Authenticator) func(*Binding) Authenticator {
 // SHA-256 digests in constant time, which reveals the content of neither token. Hashing each token
 // takes time that follows its length, so the comparison does not hide the length of either: the
 // length of the expected token is configuration, not a secret. An empty expected token, a nil
-// func, or a principal that fails Validate rejects every request.
+// func, or a principal securityctx.Validate refuses, a nil one included, rejects every request.
 func BearerToken(token func() string, principal securityctx.Principal) Authenticator {
 	return bearerToken{token: token, principal: principal}
 }
@@ -90,34 +90,34 @@ type bearerToken struct {
 func (b bearerToken) Challenge() string { return "Bearer" }
 
 func (b bearerToken) Authenticate(r *http.Request) (securityctx.Principal, error) {
-	if b.principal.Validate() != nil {
-		return securityctx.Principal{}, errors.New("no valid principal is configured")
+	if securityctx.Validate(b.principal) != nil {
+		return nil, errors.New("no valid principal is configured")
 	}
 	if b.token == nil {
-		return securityctx.Principal{}, errors.New("no token is configured")
+		return nil, errors.New("no token is configured")
 	}
 	expected := b.token()
 	if expected == "" {
-		return securityctx.Principal{}, errors.New("no token is configured")
+		return nil, errors.New("no token is configured")
 	}
 
 	header := r.Header.Get("Authorization")
 	if header == "" {
-		return securityctx.Principal{}, errors.New("missing Authorization header")
+		return nil, errors.New("missing Authorization header")
 	}
 	scheme, presented, ok := strings.Cut(header, " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		return securityctx.Principal{}, errors.New("authorization scheme is not Bearer")
+		return nil, errors.New("authorization scheme is not Bearer")
 	}
 	presented = strings.TrimLeft(presented, " ")
 	if presented == "" {
-		return securityctx.Principal{}, errors.New("missing bearer token")
+		return nil, errors.New("missing bearer token")
 	}
 
 	want := sha256.Sum256([]byte(expected))
 	got := sha256.Sum256([]byte(presented))
 	if subtle.ConstantTimeCompare(want[:], got[:]) != 1 {
-		return securityctx.Principal{}, errors.New("invalid bearer token")
+		return nil, errors.New("invalid bearer token")
 	}
 	return b.principal, nil
 }
@@ -140,7 +140,7 @@ func (b bearerToken) Authenticate(r *http.Request) (securityctx.Principal, error
 // by securityctx.Establish, running as the Principal a returned; an open path reaches next with the
 // request unchanged, and a rejected one never reaches it. When Establish fails, because the
 // request's context holds no execution context (a handler chain without the request-ID middleware
-// of a server built by the Builder) or the Principal fails Validate, the failure is logged at Error
+// of a server built by the Builder) or securityctx.Validate refuses the Principal, the failure is logged at Error
 // level and the request is answered with a 500 CodeInternal Rejection, whose Err is Establish's
 // error, through Reject; next is not called. A chain assembled by hand therefore starts a unit of work
 // for each request before RequireAuth, with execctx.NewUnitOfWork or execctx.ContinueFrom, and closes it

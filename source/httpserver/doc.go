@@ -92,7 +92,11 @@
 // configuration, not a secret. An empty token, or a nil func, rejects every request.
 //
 // RequireAuth establishes a security context (securityctx.Establish) running as the Principal an
-// authenticated request returns and hands the handler the request carrying it. The access record of
+// authenticated request returns and hands the handler the request carrying it. securityctx.Principal
+// is an interface an application may implement: the handler reads back the authenticator's own
+// value, and a nil one, or one securityctx.Validate refuses, is answered 500. A Principal answers
+// HasClaim, whose error means it cannot tell, not a refusal; those of securityctx.User and System
+// have no claims. RequireAuth enforces no claim. The access record of
 // Log and the panic record of Recover carry no security context, since RequireAuth sits inside both.
 // It rejects a request the authenticator refuses with a CodeUnauthenticated 401 carrying
 // the challenge. The error handler chain decides how it looks, so an authenticator whose factory

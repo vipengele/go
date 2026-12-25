@@ -51,13 +51,16 @@ another that does either.
 ## Security context
 
 `securityctx` keeps the principal a unit of work runs as in the `context.Context` it is handed. A
-`Principal` is a `User` or a `System`; `Establish` returns a context holding a new security context
-running as one, `From` reads it back, and `RunAs` switches principal only from a system principal.
-A context holding none grants nothing, and nothing but `Establish` builds one: only this package
-builds a security context, through `Establish` and `RunAs`. `RunAs` is the only guarded switch and
-refuses unless the current principal is a system principal. `Establish` is unrestricted: it
-establishes any principal over any security context, and belongs only where work is authenticated,
-not at the start of a process
+`Principal` is an interface naming a user or a service (`Kind`, `ID`) and answering `HasClaim(ctx,
+Claim)`, where an error means it cannot tell, not a refusal. `User` and `System` return one with no
+claims; an application may implement its own, and `Validate` refuses a nil or invalid one
+(`docs/adr/0066-a-principal-answers-for-its-claims.md`). `Establish` returns a context holding a new
+security context running as a principal, `From` reads it back, and `RunAs` switches principal only
+from a system principal. A context holding none grants nothing, and nothing but `Establish` builds
+one: only this package builds a security context, through `Establish` and `RunAs`. `RunAs` is the
+only guarded switch and refuses unless the current principal is a system principal. `Establish` is
+unrestricted: it establishes any principal over any security context, and belongs only where work is
+authenticated, not at the start of a process
 (`docs/adr/0095-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`),
 so its caller is a trust boundary. `Attrs` writes the group `security_context` (`id`,
 `principal_kind`, `principal_id`) for a log record.

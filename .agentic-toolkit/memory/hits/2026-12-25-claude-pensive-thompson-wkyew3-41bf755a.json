@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "notes": {
+    "daemon-runner-owns-the-http-base-context": {
+      "count": 1,
+      "first": "2026-12-24T01:08:48.282303744Z",
+      "last": "2026-12-24T01:08:48.282303744Z"
+    },
+    "lydite-component-name-forbids-slash": {
+      "count": 1,
+      "first": "2026-12-24T01:09:09.805654351Z",
+      "last": "2026-12-24T01:09:09.805654351Z"
+    },
+    "project-directory-holds-no-other-go-mod": {
+      "count": 1,
+      "first": "2026-12-24T01:08:48.307257574Z",
+      "last": "2026-12-24T01:08:48.307257574Z"
+    },
+    "requireauth-open-paths-must-be-canonical": {
+      "count": 1,
+      "first": "2026-12-24T01:08:48.257275661Z",
+      "last": "2026-12-24T01:08:48.257275661Z"
+    }
+  }
+}

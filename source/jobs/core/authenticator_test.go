@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -141,9 +142,14 @@ func TestBearerAuthenticatorAcceptsInteriorTab(t *testing.T) {
 }
 
 func TestNewBearerAuthenticatorRejectsInvalidPrincipal(t *testing.T) {
-	a, err := NewBearerAuthenticator("s3cret", securityctx.Principal{})
-	if a != nil || !errors.Is(err, ErrInvalid) {
-		t.Fatalf("NewBearerAuthenticator = %v, %v, want nil and ErrInvalid", a, err)
+	for name, p := range map[string]securityctx.Principal{
+		"nil":     nil,
+		"invalid": securityctx.System("bad name!"),
+	} {
+		a, err := NewBearerAuthenticator("s3cret", p)
+		if a != nil || !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: NewBearerAuthenticator = %v, %v, want nil and ErrInvalid", name, a, err)
+		}
 	}
 }
 
@@ -206,6 +212,38 @@ func TestNoopAuthenticatorAuthenticatesNothingWithoutAValidPrincipal(t *testing.
 			}
 			if strings.Contains(err.Error(), "bad name!") {
 				t.Errorf("Verify error %q carries the configured service name", err)
+			}
+		})
+	}
+}
+
+// account is an application's own Principal.
+type account struct{}
+
+func (*account) Kind() securityctx.Kind { return securityctx.KindUser }
+
+func (*account) ID() string { return "u1" }
+
+func (*account) HasClaim(context.Context, securityctx.Claim) (bool, error) { return false, nil }
+
+func TestAuthenticatorsVerifyAsTheApplicationsOwnPrincipal(t *testing.T) {
+	want := &account{}
+	bearer, err := NewBearerAuthenticator("s3cret", want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, a := range map[string]Authenticator{
+		"bearer": bearer,
+		"noop":   NewNoopAuthenticator(want),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/jobs", nil)
+			if err := a.Sign(t.Context(), r); err != nil {
+				t.Fatal(err)
+			}
+			p, err := a.Verify(t.Context(), r)
+			if err != nil || p != securityctx.Principal(want) {
+				t.Errorf("Verify = %v, %v; want the value the authenticator holds", p, err)
 			}
 		})
 	}
