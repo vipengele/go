@@ -43,6 +43,10 @@ security scheme a document names, and refuses every other. A principal has `scop
 holds, or `claimsFail: true`: asking it whether it holds a scope fails. An absent member is empty or
 false. The server has no health checks registered.
 
+A server does not check which scheme a credential belongs to. An alternative that names no scope, `{}` or a
+named scheme with an empty list, therefore admits every authenticated caller, whatever scopes the
+alternatives beside it name.
+
 ### Handlers
 
 `respond` answers with `status`, and with `body`, a string sent byte for byte, under the content type

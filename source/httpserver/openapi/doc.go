@@ -28,8 +28,10 @@
 // authenticator fails Build.
 //
 // The Principal is asked for the scopes of the operation, with securityctx.ScopeClaim, before the body
-// is read. It needs all scopes of any one alternative, or else the answer is a 403. An error from HasClaim
-// is a 500. The parameters and the body are then checked, and a request the document does not allow never
+// is read. It needs all scopes of any one alternative, or else the answer is a 403. Which security scheme
+// the credentials belong to is not checked, so an alternative without scopes, {} or the {"key":[]} of an
+// API key, admits every authenticated caller, whatever scopes the alternatives beside it ask for. An error
+// from HasClaim is a 500. The parameters and the body are then checked, and a request the document does not allow never
 // reaches a handler, but for what a body that is not JSON holds, as said below. Its 400 lists at most
 // 100 errors, those of the parameters first and those of the body ordered by path, token by token. The
 // JSON Pointer of a body error has at most 1024 bytes: a longer one names the innermost
