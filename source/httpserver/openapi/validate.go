@@ -737,11 +737,11 @@ func (w *response) decide(status int) {
 	if !declared {
 		content, declared = w.declared["default"]
 	}
+	if len(content) == 0 && status >= 400 && status <= 599 && mediaType == "application/problem+json" {
+		w.stream()
+		return
+	}
 	if !declared {
-		if status >= 400 && status <= 599 && mediaType == "application/problem+json" {
-			w.stream()
-			return
-		}
 		w.refuse("status", "")
 		return
 	}

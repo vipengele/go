@@ -1001,6 +1001,7 @@ func TestResponse(t *testing.T) {
 		"201":{"description":"d","content":{"application/problem+json":{}}},
 		"204":{"description":"d"},
 		"304":{"description":"d","content":{"application/json":{}}},
+		"410":{"description":"d"},
 		"5XX":{"description":"d","content":{"text/plain":{}}}}}}}`)
 	c := checkerOf(t, doc)
 	fallback := checkerOf(t, apiDocument(`{"/a":{"get":{"responses":{"default":{"description":"d","content":{"text/plain":{}}}}}}}`))
@@ -1046,6 +1047,10 @@ func TestResponse(t *testing.T) {
 		{name: "undeclared problem", c: c, status: 404, contentType: "application/problem+json", body: "{}", sent: "{}"},
 		{name: "undeclared problem, lowest status", c: c, status: 400, contentType: "application/problem+json", body: "{}", sent: "{}"},
 		{name: "undeclared problem, highest status", c: bare, status: 599, contentType: "application/problem+json", body: "{}", sent: "{}"},
+		{name: "problem of an error without content", c: c, status: 410, contentType: "application/problem+json", body: "{}", sent: "{}"},
+		{name: "other body of an error without content", c: c, status: 410, contentType: "text/plain", body: "s3cret", refused: "body"},
+		{name: "error without content", c: c, status: 410},
+		{name: "problem of a success without content", c: c, status: 204, contentType: "application/problem+json", body: "{}", refused: "body"},
 		{name: "undeclared error", c: c, status: 404, contentType: "text/plain", body: "s3cret", refused: "status"},
 		{name: "undeclared error without content type", c: c, status: 404, refused: "status"},
 		{name: "default", c: fallback, status: 418, contentType: "text/plain", body: "tea", sent: "tea"},

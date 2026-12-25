@@ -141,9 +141,10 @@ func Typed[In, Out any](method, path string, handler Handler[In, Out]) Operation
 // must validate it.
 //
 // Everything handler writes is the operation's response and is checked against the document, the
-// refusals it writes itself included: one the document does not allow is replaced by a 500. An error
-// status the document does not declare passes only as application/problem+json. A JSON response is
-// held until handler returns; one of another media type is sent as it is written.
+// refusals it writes itself included: one the document does not allow is replaced by a 500. The body
+// of an error status that the document does not declare, or declares without content, passes only as
+// application/problem+json. A JSON response is held until handler returns; one of another media type is
+// sent as it is written.
 //
 // An Operation of a nil handler fails Build.
 func Raw(method, path string, handler http.Handler) Operation {

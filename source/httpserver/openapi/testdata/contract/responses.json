@@ -14,7 +14,8 @@
                     "schema": {"type": "object", "required": ["n"], "properties": {"n": {"type": "integer"}}}
                   }
                 }
-              }
+              },
+              "410": {"description": "gone"}
             }
           }
         }
@@ -79,6 +80,24 @@
         "status": 409,
         "operation": "GET /thing",
         "body": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\"}",
+        "catchAll": true
+      }
+    },
+    {
+      "name": "a client error declared without content is sent as it is in problem+json",
+      "documents": ["thing"],
+      "catchAll": {
+        "respond": {
+          "status": 410,
+          "contentType": "application/problem+json",
+          "body": "{\"type\":\"about:blank\",\"title\":\"Gone\",\"status\":410,\"code\":\"gone\"}"
+        }
+      },
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {
+        "status": 410,
+        "operation": "GET /thing",
+        "body": "{\"type\":\"about:blank\",\"title\":\"Gone\",\"status\":410,\"code\":\"gone\"}",
         "catchAll": true
       }
     },
