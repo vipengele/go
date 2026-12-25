@@ -90,6 +90,40 @@ func TestFormats(t *testing.T) {
 	}
 }
 
+// Judging property names in this package leaves the library's judgement of the schemas themselves.
+func TestCompileJudgesSchemasByTheirMetaschema(t *testing.T) {
+	tests := []struct {
+		schema string
+		valid  bool
+	}{
+		{`{"title":5}`, false},
+		{`{"readOnly":"yes"}`, false},
+		{`{"format":5}`, false},
+		{`{"contentEncoding":5}`, false},
+		{`{"propertyNames":5}`, false},
+		{`{"propertyNames":{"pattern":"("}}`, false},
+		{`{"propertyNames":{"title":5}}`, false},
+		{`{"propertyNames":false,"title":"t"}`, true},
+		{`{"$id":"urn:old","$schema":"http://json-schema.org/draft-07/schema#","items":[true],"propertyNames":{"maxLength":1}}`, true},
+	}
+	for _, test := range tests {
+		doc := func(schema string) string {
+			return apiDocument(`{"/a":{"get":{"responses":{"200":{"description":"ok","content":{"application/json":{"schema":` + schema + `}}}}}}}`)
+		}
+		// The loader has its own judgement of a schema, so only the compiler is given this one.
+		operations, _ := loadStrings(t, doc(`{}`))
+		raw, err := decodeJSON([]byte(doc(test.schema)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		operations[0].raw = raw
+		_, problems := compile(operations)
+		if valid := len(problems) == 0; valid != test.valid {
+			t.Errorf("%s: problems = %v, want valid %t", test.schema, problems, test.valid)
+		}
+	}
+}
+
 // Content is looked up by media type alone, so one of two entries of a media type would be judged by
 // the schema of the other.
 func TestCompileRefusesContentKeysOfOneMediaType(t *testing.T) {

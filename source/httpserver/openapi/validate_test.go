@@ -212,6 +212,50 @@ func TestRefusedNamesInManyObjects(t *testing.T) {
 	}
 }
 
+// A refused name is reported at the objects whose schema refuses it, wherever that schema is stated,
+// and at no other object that holds the name.
+func TestRefusedNamesAreLocated(t *testing.T) {
+	const names = `{"propertyNames":{"maxLength":1}}`
+	const body = `{"free":{"aa":1},"list":[{"aa":1},{"aa":1}],"strict":{"aa":1}}`
+	tests := []struct {
+		name, schema string
+		want         []string // the paths of the objects
+	}{
+		{"properties", `{"properties":{"strict":` + names + `,"free":{"type":"object"}}}`, []string{"/strict"}},
+		{"pattern properties", `{"patternProperties":{"^s":` + names + `}}`, []string{"/strict"}},
+		{"additional properties", `{"properties":{"free":{},"list":{}},"additionalProperties":` + names + `}`, []string{"/strict"}},
+		{"unevaluated properties", `{"properties":{"free":{},"list":{}},"unevaluatedProperties":` + names + `}`, []string{"/strict"}},
+		{"prefix items", `{"properties":{"list":{"prefixItems":[true,` + names + `]}}}`, []string{"/list/1"}},
+		{"items", `{"properties":{"list":{"prefixItems":[true],"items":` + names + `}}}`, []string{"/list/1"}},
+		{"reference", `{"$defs":{"N":` + names + `},"properties":{"strict":{"$ref":"#/paths/~1a/post/requestBody/content/application~1json/schema/$defs/N"}}}`,
+			[]string{"/strict"}},
+		{"dependent schema", `{"dependentSchemas":{"free":{"properties":{"strict":` + names + `}}}}`, []string{"/strict"}},
+		{"condition", `{"if":` + names + `,"else":{"properties":{"strict":` + names + `}}}`, []string{"/strict"}},
+		{"accepted by an alternative", `{"anyOf":[` + names + `,true]}`, nil},
+		{"negated", `{"not":` + names + `}`, nil},
+		{"names evaluate no property", `{"propertyNames":true,"properties":{"free":{},"list":{}},"unevaluatedProperties":` + names + `}`,
+			[]string{"/strict"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+			_, err := checkerOf(t, postSchema(test.schema)).request(r, nil)
+			if test.want == nil {
+				if err != nil {
+					t.Errorf("request() = %v, want the body accepted", err)
+				}
+				return
+			}
+			var want []string
+			for _, path := range test.want {
+				want = append(want, "body "+path+" has an invalid property name")
+			}
+			wantFields(t, err, want...)
+		})
+	}
+}
+
 func TestNumberWithinTheBounds(t *testing.T) {
 	c := checkerOf(t, postSchema(`{"type":"array","items":{"type":"integer","minimum":1}}`))
 	body := "[12345678901234567890,1" + strings.Repeat("0", maxNumberLength-1) + "]"

@@ -5,12 +5,14 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 )
 
 // checker holds what the requests and responses of one operation are checked against.
@@ -33,6 +35,7 @@ type builder struct {
 	added    map[int]bool       // documents given to the compiler
 	schemas  map[schemaKey]bool // schemas, parameters and content entries already judged
 	compiled map[schemaKey]*jsonschema.Schema
+	prepared map[*jsonschema.Schema]bool // schemas given to locateNames
 	problems []Problem
 }
 
@@ -68,6 +71,7 @@ func compile(operations []*operation) (map[*operation]*checker, []Problem) {
 	b := &builder{
 		compiler: compiler, added: map[int]bool{},
 		schemas: map[schemaKey]bool{}, compiled: map[schemaKey]*jsonschema.Schema{},
+		prepared: map[*jsonschema.Schema]bool{},
 	}
 	checkers := map[*operation]*checker{}
 	for _, op := range operations {
@@ -102,8 +106,64 @@ func (b *builder) schema(op *operation, pointer string) *jsonschema.Schema {
 		b.report(ProblemInvalidSchema, op, pointer, err.Error())
 		return nil
 	}
+	b.locateNames(reflect.ValueOf(schema))
 	b.compiled[key] = schema
 	return schema
+}
+
+// nameRule judges the property names of an object in place of the library, whose own error for a
+// refused name has a location that later locations overwrite.
+type nameRule struct{ names *jsonschema.Schema }
+
+// Validate implements jsonschema.SchemaExt. It reports an object once, however many names are refused.
+func (n nameRule) Validate(ctx *jsonschema.ValidatorContext, value any) {
+	object, _ := value.(map[string]any)
+	for name := range object {
+		if n.names.Validate(name) != nil {
+			ctx.AddError(&kind.PropertyNames{}) // AddError copies the location
+			return
+		}
+	}
+}
+
+// locateNames puts a nameRule in place of the propertyNames of each compiled schema that v leads to.
+// It changes compiled schemas because a vocabulary of the compiler, the other way to an extension,
+// also changes the metaschema that schemas are judged by. Going through every exported field leaves no
+// list of the keywords with subschemas to keep.
+func (b *builder) locateNames(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		schema, ok := v.Interface().(*jsonschema.Schema)
+		if !ok {
+			b.locateNames(v.Elem())
+			return
+		}
+		if schema == nil || b.prepared[schema] {
+			return
+		}
+		b.prepared[schema] = true
+		b.locateNames(v.Elem())
+		if schema.PropertyNames != nil {
+			schema.Extensions = append(schema.Extensions, nameRule{schema.PropertyNames})
+			schema.PropertyNames = nil
+		}
+	case reflect.Interface:
+		b.locateNames(v.Elem())
+	case reflect.Struct:
+		for field, value := range v.Fields() {
+			if field.IsExported() {
+				b.locateNames(value)
+			}
+		}
+	case reflect.Slice:
+		for i := range v.Len() {
+			b.locateNames(v.Index(i))
+		}
+	case reflect.Map:
+		for _, value := range v.Seq2() {
+			b.locateNames(value)
+		}
+	}
 }
 
 func (b *builder) report(kind ProblemKind, op *operation, pointer, message string) {

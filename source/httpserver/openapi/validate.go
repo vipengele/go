@@ -380,7 +380,6 @@ type failure struct {
 	location []string // the value the rule applies to
 	schema   string   // the URL of the schema stating the rule, "" for a number out of range
 	property *string  // the property of that value at fault, when the rule forbids it
-	named    *string  // a property the value holds whose name the rule refuses
 	keyword  string
 	message  string // for a client: it names the rule and nothing of the value
 }
@@ -398,59 +397,7 @@ func check(schema *jsonschema.Schema, value any) []failure {
 	if err == nil {
 		return nil
 	}
-	var result []failure
-	var invalidName failure // the failure of every object holding a refused name, its location apart
-	// The refused names, by the depth of the objects holding them.
-	refused := map[int]map[string]bool{}
-	for _, f := range failures(err.(*jsonschema.ValidationError)) { // Validate returns no other error
-		if f.named == nil {
-			result = append(result, f)
-			continue
-		}
-		// The library's location of a refused name shares its storage with later locations, so only
-		// its length is right. The objects that deep holding the name are the ones it can mean.
-		depth := len(f.location)
-		if refused[depth] == nil {
-			refused[depth] = map[string]bool{}
-		}
-		refused[depth][*f.named] = true
-		// The one failure of each object names the first of the schemas that refuse a name.
-		if invalidName.schema == "" || f.schema < invalidName.schema {
-			invalidName = f
-		}
-	}
-	if len(refused) > 0 {
-		// One walk for all the names, with one failure for each object: a walk for each refused name
-		// makes failures in the square of the number of objects that hold it.
-		for _, location := range holders(value, refused, nil) {
-			invalidName.location = location
-			result = append(result, invalidName)
-		}
-	}
-	return result
-}
-
-// holders returns the location of each object, at or below the value found at the location, that has
-// a property refused at its depth.
-func holders(value any, refused map[int]map[string]bool, at []string) [][]string {
-	var result [][]string
-	switch value := value.(type) {
-	case map[string]any:
-		names := refused[len(at)]
-		held := false
-		for key, member := range value {
-			held = held || names[key]
-			result = append(result, holders(member, refused, append(at, key))...)
-		}
-		if held {
-			result = append(result, slices.Clone(at))
-		}
-	case []any:
-		for i, element := range value {
-			result = append(result, holders(element, refused, append(at, strconv.Itoa(i)))...)
-		}
-	}
-	return result
+	return failures(err.(*jsonschema.ValidationError)) // Validate returns no other error
 }
 
 // failures returns the leaves of a validation error. A keyword with alternative or counted subschemas
@@ -542,7 +489,7 @@ func failures(err *jsonschema.ValidationError) []failure {
 		return one("must match exactly one allowed schema")
 	case *kind.PropertyNames:
 		result := one("has an invalid property name")
-		result[0].named = &k.Property
+		result[0].schema += "/propertyNames" // the error names the schema around it
 		return result
 	default:
 		return one("is invalid")
