@@ -21,7 +21,7 @@ cannot find the modules.
 In your tool's module, require the four modules:
 
 ```bash
-go get go.vipengele.org/cli/core@v0.5.0 go.vipengele.org/cli/spec@v0.4.0 go.vipengele.org/config@v0.2.1 go.vipengele.org/update@v0.2.1
+go get go.vipengele.org/cli/core@v0.5.0 go.vipengele.org/cli/spec@v0.4.0 go.vipengele.org/config@v0.2.1 go.vipengele.org/update@v0.2.2
 ```
 
 Releasing (step 5) also needs [minisign](https://jedisct1.github.io/minisign/) on your machine,
@@ -452,7 +452,7 @@ jobs:
     # run starts, and its publish job creates the release.
     permissions:
       contents: write
-    uses: vipengele/go/.github/workflows/release-tool.yml@93870fcceecdfa9ebfee45603e4ca7c1d8447d74 # source/update/v0.2.1
+    uses: vipengele/go/.github/workflows/release-tool.yml@3421abb00e2d7a152caae68175f3ebc04dba3664 # source/update/v0.2.2
     with:
       environment: release
     secrets:
@@ -466,7 +466,7 @@ jobs:
   build job holds the signing key and a tag can be moved. Find the commit with:
 
   ```bash
-  git ls-remote https://github.com/vipengele/go 'refs/tags/source/update/v0.2.1^{}'
+  git ls-remote https://github.com/vipengele/go 'refs/tags/source/update/v0.2.2^{}'
   ```
 
   When the tool raises its `update` require, it moves the pin and the comment to the new tag and
