@@ -303,6 +303,25 @@ func TestParameterReadings(t *testing.T) {
 	}
 }
 
+// The items of an array are read the same however many there are.
+func TestParameterOfManyItems(t *testing.T) {
+	const items = `{"anyOf":[{"type":"string","pattern":"^([0-9]{3})?$"},{"const":0}]}`
+	const empty = 60_000
+	c := parameterChecker(t, `"schema":{"type":"string"}`,
+		`{"name":"x","in":"query","explode":false,"schema":{"type":"array","items":`+items+`}}`)
+	r := httptest.NewRequest(http.MethodGet, "/?x=123,0"+strings.Repeat(",", empty), nil)
+
+	got, err := c.request(r, map[string]string{"p": "a"})
+	if err != nil {
+		t.Fatalf("request() = %v", err)
+	}
+
+	values := got.query["x"].([]any)
+	if len(values) != 2+empty || values[0] != "123" || values[1] != int64(0) || values[2] != "" {
+		t.Errorf("x has %d items, starting with %#v", len(values), values[:3])
+	}
+}
+
 // An item takes the first reading that its position accepts, and only prefixItems and items give a position
 // its types. These arrays are valid only with another reading of an item.
 func TestParameterReadingsAreNotCombined(t *testing.T) {
