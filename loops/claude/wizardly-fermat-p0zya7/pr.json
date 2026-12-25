@@ -1,0 +1,17 @@
+{
+  "branch": "claude/wizardly-fermat-p0zya7",
+  "created": "2026-12-25T08:34:45Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "986e3c6ee239eb404163a19340617f165bc2f28e",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-25T08:34:45Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
