@@ -247,7 +247,7 @@ func withoutHostPanic(name string, err error) error {
 
 // hostObserver returns a function that gives an Event to the Observers of h, as the host.Event of
 // the same kind. Outside the stop phase they are promised a context that is never cancelled, which
-// neither that of a start phase nor that of a reload round is.
+// those of a start phase, a reload round and a Confirm are not.
 func hostObserver(h *host.Host) func(context.Context, Event) {
 	return func(ctx context.Context, e Event) {
 		h.Observe(context.WithoutCancel(ctx), host.Event{

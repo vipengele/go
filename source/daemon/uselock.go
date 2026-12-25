@@ -15,8 +15,8 @@ import (
 // boot attempt nor roll the update back, and once SIGHUP is taken, which would otherwise end the
 // process in the middle of Boot. systemd is told nothing by a process that may not run, so its
 // companion starts after those that decide it. The Host calls the members that are Observers in
-// this order too, so at host.EventReady health is up to date before READY=1 is sent, and the update
-// is confirmed after it.
+// this order too, so at host.EventReady health is up to date before READY=1 is sent, and the companion
+// that confirms the update, in a goroutine of its own, is told after it.
 const (
 	orderWindowsService = host.OrderFirst
 	orderInstanceLock   = host.OrderFirst

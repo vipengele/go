@@ -212,12 +212,18 @@ imports this module. The Orders are the constants of `uselock.go`:
   and a SIGHUP must not end the process in the middle of a rollback.
 - The Host calls the members that are Observers in start order. That puts health up to date before
   `READY=1`, and `Confirm` after it and the running status.
+- `Confirm` runs in the goroutine of `update-confirm`, never in `Observe`: a guard may wait on its
+  context, and `Observe` is called on the Host's goroutine, which would then see no stop. Once
+  `host.EventReady` came, `Confirm` is called even when the stop has begun, since a Host left with
+  only companions stops at once and an unconfirmed update is rolled back in the end. `Stop` ends its
+  context after `confirmStopMargin`, or with the grace period.
 - Every member observes from the beginning of the start phase, so `Observe` may come before the
   companion's own `Start`, or with no `Start` at all when an earlier member fails. `Stop` may overtake
   a `Start` that was given up on, so `Start` acquires nothing once `Stop` was called.
-- These companions are stopped nearly last, and once the grace period is spent `Stop` is not waited
-  for. What must happen as the stop phase begins, or before `Run` returns, hangs on
-  `host.EventStopping` or on the companion's own `host.EventMemberStopping`.
+- These companions but `update-confirm`, which is stopped first, are stopped nearly last, and once
+  the grace period is spent `Stop` is not waited for. What must happen as the stop phase begins, or
+  before `Run` returns, hangs on `host.EventStopping` or on the companion's own
+  `host.EventMemberStopping`.
 - `Host.Observe` calls the companion's own `Observe`, so no lock is held across it.
 - The Host takes an exit whose error holds a `*host.PanicError` anywhere for a panic, which
   `PanicIsolate` does not let stop anything. A failed `Reload` is always fatal, so

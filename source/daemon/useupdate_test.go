@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/daemon/systemd"
@@ -194,6 +195,132 @@ func TestUseUpdateGuardConfirmDelaysNeitherSystemdReadyNorTheRunningStatus(t *te
 			b.ended(t, 0, nil)
 			checkCount(t, "Confirm", &g.confirms, 1)
 		})
+	})
+}
+
+// confirmFunc is a fakeGuard whose Confirm calls confirm.
+type confirmFunc struct {
+	*fakeGuard
+	confirm func(ctx context.Context) error
+}
+
+func (g confirmFunc) Confirm(ctx context.Context) error {
+	g.confirms.Add(1)
+	return g.confirm(ctx)
+}
+
+func TestUseUpdateGuardAStopEndsAConfirmStillRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := newManualClock()
+		logs, logger := newCapture()
+		h, a := newTestHost(t, host.WithClock(clock), host.WithLogger(logger)), newHosted("a")
+		h.Add(a)
+		UseUpdateGuard(h, confirmFunc{newFakeGuard(nil), func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }})
+		r := runHost(t, h)
+		synctest.Wait()
+		r.cancel()
+		synctest.Wait()
+		clock.Advance(confirmStopMargin - 1)
+		synctest.Wait()
+		a.checkCalls(t, "start")
+		clock.Advance(1)
+		r.check(t, nil)
+		a.checkCalls(t, "start", "stop")
+		checkGuardRecord(t, guardRecords(logs), slog.LevelError, msgUpdateConfirmFailed, context.Canceled)
+	})
+}
+
+func TestUseUpdateGuardAConfirmThatIgnoresItsContextIsAbandonedAtTheEndOfTheGracePeriod(t *testing.T) {
+	for name, grace := range map[string]time.Duration{
+		"after the margin": 2 * confirmStopMargin, "before the margin": confirmStopMargin / 2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				clock, release := newManualClock(), make(chan struct{})
+				var confirmCtx context.Context
+				h, a := newTestHost(t, host.WithClock(clock), host.WithGrace(grace)), newHosted("a")
+				h.Add(a)
+				UseUpdateGuard(h, confirmFunc{newFakeGuard(nil), func(ctx context.Context) error {
+					confirmCtx = ctx
+					<-release
+					return nil
+				}})
+				r := runHost(t, h)
+				synctest.Wait()
+				r.cancel()
+				synctest.Wait()
+				if err := confirmCtx.Err(); err != nil {
+					t.Errorf("context of Confirm as the stop begins = %v, want it live", err)
+				}
+				clock.Advance(grace)
+				r.check(t, host.ErrStopTimeout)
+				synctest.Wait()
+				if confirmCtx.Err() == nil {
+					t.Error("context of Confirm is live after the grace period")
+				}
+				a.checkCalls(t, "start", "stop")
+				close(release)
+			})
+		})
+	}
+}
+
+func TestUseUpdateGuardConfirmsAHostThatStopsOnceReady(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, h := newFakeGuard(nil), newTestHost(t, host.WithClock(newManualClock()))
+		h.Add(host.NewTask("task", func(context.Context) error { return nil }))
+		UseUpdateGuard(h, confirmFunc{g, func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				t.Errorf("context of Confirm = %v, want it live", err)
+			}
+			return nil
+		}})
+		runHost(t, h).check(t, nil)
+		checkCount(t, "Confirm", &g.confirms, 1)
+	})
+}
+
+func TestTheUpdateConfirmCompanionPrefersReadinessToAStop(t *testing.T) {
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	// A select picks at random among the channels that are ready, so one round proves nothing.
+	const rounds = 50
+	for name, want := range map[string]int32{"ready": rounds, "not ready": 0} {
+		t.Run(name, func(t *testing.T) {
+			g := newFakeGuard(nil)
+			for range rounds {
+				c := newConfirmCompanion(newTestHost(t), g)
+				if want > 0 {
+					c.Observe(stopped, host.Event{Kind: host.EventReady})
+				}
+				if err := c.watch(stopped); err != nil {
+					t.Errorf("watch = %v, want nil", err)
+				}
+			}
+			checkCount(t, "Confirm", &g.confirms, want)
+		})
+	}
+}
+
+func TestUseUpdateGuardAPanicInConfirmIsLoggedAndTheRunGoesOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs, logger := newCapture()
+		h, a := newTestHost(t, host.WithLogger(logger)), newHosted("a")
+		h.Add(a)
+		UseUpdateGuard(h, confirmFunc{newFakeGuard(nil), func(context.Context) error { panic("oops") }})
+		r := runHost(t, h)
+		synctest.Wait()
+		a.checkCalls(t, "start")
+		records := recordsNamed(logs, msgPanicked)
+		if len(records) != 1 || records[0].level != slog.LevelError || records[0].attrs["runner"].String() != "update-confirm" {
+			t.Fatalf("panic records = %v, want one at Error for update-confirm", records)
+		}
+		var p *PanicError
+		if err := errAttr(records[0].attrs["err"]); !errors.As(err, &p) || p.Value != "oops" {
+			t.Errorf("err = %v, want the panic of Confirm", err)
+		}
+		r.cancel()
+		r.check(t, nil)
 	})
 }
 
