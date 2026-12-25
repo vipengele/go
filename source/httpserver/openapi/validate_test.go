@@ -877,7 +877,6 @@ func TestRequestBody(t *testing.T) {
 	wantFields(t, err, "query q is required", "body  is required")
 }
 
-// Two members of one name leave open which of them a handler reads, whatever way it reads the body.
 // The Host header of a request is r.Host, which is what a declared Host parameter reads.
 func TestHostHeaderParameter(t *testing.T) {
 	for _, name := range []string{"Host", "host"} {
@@ -898,6 +897,7 @@ func TestHostHeaderParameter(t *testing.T) {
 	}
 }
 
+// Two members of one name leave open which of them a handler reads, whatever way it reads the body.
 func TestRequestBodyRepeatingANameIsRefused(t *testing.T) {
 	doc := apiDocument(`{"/a":{"post":{"requestBody":{"content":{"application/json":{},"application/x+json":{},"text/plain":{}}},` + noContent + `}}}`)
 	type body struct{ User struct{ Name, Role string } }
