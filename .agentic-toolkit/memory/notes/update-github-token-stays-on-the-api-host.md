@@ -11,7 +11,7 @@ anchors:
     blob: 68da61105f87
   - path: source/update/download.go
     blob: b309173176dd
-  - path: docs/adr/0028-github-api-requests-carry-a-token-kept-to-the-api-host-and-revalidate-with-etags.md
+  - path: docs/adr/0085-github-api-requests-carry-a-token-kept-to-the-api-host-and-revalidate-with-etags.md
     blob: 590849fb7d3b
 confidence: verified
 ---

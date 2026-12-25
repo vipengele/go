@@ -1,9 +1,12 @@
 # Every `ai` capability is a group with a core, and `query` is the typed one-shot layer
 
 Status: accepted. It supersedes the layout of ADR-0055, which kept `conversational` flat and in the
-grouping directory `source/ai`; the rest of ADR-0055 stands. It follows ADR-0052 and ADR-0053, which
-already make `<group>/core` the first project of a group, and ADR-0004, which lets a project sit at any
-depth.
+grouping directory `source/ai`; the rest of ADR-0055 stands. It follows ADR-0052 and ADR-0094
+(`0094-jobs-is-a-group-of-projects-woken-from-outside-the-database.md`), which already make
+`<group>/core` the first project of a group, and ADR-0004, which lets a project sit at any depth.
+`0062-what-every-ai-seam-shares-lives-in-ai-core.md` supersedes the statements that `query` reuses
+the **Prompt**, **Usage** and error of `conversational/core` and that the dependency order starts
+there: they are `ai/core`'s. The code follows this record: there is no `ai/core`.
 
 `ai` is a grouping directory of capabilities. A capability is a grouping directory whose first project is
 `core`, the neutral model with no provider SDK, and whose later projects are siblings of it. A provider is
@@ -19,7 +22,7 @@ still one adapter project, `ai/<provider>`, that implements each core it support
   capability's evals share and belongs to no capability.
 - **Adapters stay at `ai/<provider>`.** A provider that offers several capabilities is one project that
   implements each core it supports, so `ai/anthropic` implements `conversational/core` and `query/core`.
-  A core has no registry of adapters; the application chooses (ADR-0024).
+  A core has no registry of adapters; the application chooses (ADR-0082).
 - **`conversational` is the multi-turn seam and stays that.** It has no tool choice, no response format
   and no stop sequences. What it does not carry belongs to the layer that needs it.
 - **`query` is the one-shot layer.** A query is a prompt and a Go output type, with no tools. The output

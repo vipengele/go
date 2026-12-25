@@ -1,6 +1,7 @@
 # JSON output is a flat object led by `schema`, written by `envelope.Write`
 
-Status: amends ADR-0007 and ADR-0009. The writer lives in `go.vipengele.org/commons/envelope`.
+Status: amends ADR-0007 and ADR-0068 (`0068-the-app-owns-version-and-takes-hooks-as-options.md`).
+The writer lives in `go.vipengele.org/commons/envelope`.
 
 A command that writes JSON is read by a program, so the shape it writes is a contract that has to
 change visibly. Every JSON **Data** a command writes (ADR-0013) is one **Envelope**: a JSON object
@@ -28,7 +29,7 @@ The `version --json` contract of ADR-0007 is the first of them.
 
 `spec.Output` carries a `spec.Format`, `FormatText` or `FormatJSON`, with text as the zero value. A
 command reads `inv.Output.Format()` and never a flag handle: `Command.Validate` rejects a descendant
-that redeclares an inherited flag (ADR-0009), so a command cannot hold its own handle to a flag the
+that redeclares an inherited flag (ADR-0068), so a command cannot hold its own handle to a flag the
 App owns.
 
 An App takes the global `--output text|json` (`WithOutput`), the global `--json` (`WithJSON`), or
@@ -44,7 +45,7 @@ fills `spec.ExplicitFlags`, read through `FlagOf.IsSet`, from the framework's re
 flags, and the model stays free of any CLI framework (ADR-0005).
 
 `version` keeps its local `--json`, because `update`'s preflight runs `<staged> version --json`
-(ADR-0007, ADR-0009), and also writes JSON under `--output json`.
+(ADR-0007, ADR-0068), and also writes JSON under `--output json`.
 
 ## Pinning the keys
 
@@ -80,7 +81,7 @@ binary panics.
 
 - **ADR-0007.** The `version --json` object is indented and written through the envelope; its keys
   and `schema` of `1` are unchanged.
-- **ADR-0009.** `Output` carries a `Format`, and `--output` joins the standard flags beside `--json`.
+- **ADR-0068.** `Output` carries a `Format`, and `--output` joins the standard flags beside `--json`.
 
 ## Consequences
 

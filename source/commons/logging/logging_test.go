@@ -234,6 +234,22 @@ func TestDownstreamReceivesRedactedRecords(t *testing.T) {
 	}
 }
 
+func TestHasDownstream(t *testing.T) {
+	given := newLogger(t, logging.Options{Writer: &bytes.Buffer{}, Downstream: []slog.Handler{logtest.New()}})
+	if !given.HasDownstream() {
+		t.Error("HasDownstream is false for a Logger built with a downstream handler")
+	}
+	l := newLogger(t, logging.Options{Writer: &bytes.Buffer{}})
+	child := l.With("k", "v")
+	if l.HasDownstream() || child.HasDownstream() {
+		t.Error("HasDownstream is true with no downstream handler")
+	}
+	child.AddDownstream(logtest.New())
+	if !l.HasDownstream() || !child.HasDownstream() {
+		t.Error("HasDownstream is false after a derived Logger added a downstream handler")
+	}
+}
+
 func TestDownstreamDecidesItsOwnLevel(t *testing.T) {
 	var out bytes.Buffer
 	l := newLogger(t, logging.Options{Writer: &out, Level: slog.LevelError})
@@ -358,6 +374,75 @@ func TestDefaultWritesThroughTheCurrentSlogDefaultRedactingNothing(t *testing.T)
 	second.RequireRecord(t, slog.LevelInfo, "two", map[string]any{"Cookie": "session=abc"})
 	if len(first.Records()) != 1 {
 		t.Errorf("the replaced default got %d records, want 1", len(first.Records()))
+	}
+}
+
+func TestFollowsDefaultOfALoggerThatWritesThroughTheSlogDefault(t *testing.T) {
+	d := logging.Default()
+	// The tests that set the slog default put it back, so this is slog's initial handler.
+	initial := logging.Wrap(slog.Default().Handler(), logging.HandlerOptions{})
+	for name, c := range map[string]struct {
+		logger *logging.Logger
+		want   bool
+	}{
+		"default":                  {d, true},
+		"derived":                  {d.With("k", "v").WithGroup("g"), true},
+		"wrapping a default":       {logging.Wrap(d.With("k", "v").Handler(), logging.HandlerOptions{}).With("a", 1), true},
+		"wrapping slog's initial":  {initial, true},
+		"derived from the initial": {initial.With("k", "v").WithGroup("g"), true},
+		"initial derived, wrapped": {logging.Wrap(slog.Default().Handler().WithAttrs([]slog.Attr{slog.Int("a", 1)}).WithGroup("g"), logging.HandlerOptions{}), true},
+		"built":                    {newLogger(t, logging.Options{}).With("k", "v"), false},
+		"wrapping another handler": {logging.Wrap(logtest.New(), logging.HandlerOptions{}), false},
+		"discard":                  {logging.Discard(), false},
+	} {
+		if got := c.logger.FollowsDefault(); got != c.want {
+			t.Errorf("%s: FollowsDefault = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestRedactingWriterAppliesTheRulesOfTheLogger(t *testing.T) {
+	http := logging.HandlerOptions{Redaction: redaction.NewRedaction().HTTP()}
+	prefix := logging.HandlerOptions{Redaction: redaction.NewRedaction().Prefixes("ghp_")}
+	const line = "Authorization: Bearer abc123\n"
+	const both = "token ghp_abc123 kept\n" + line
+	wrapped := logging.Wrap(logtest.New(), http)
+	for name, c := range map[string]struct {
+		logger *logging.Logger
+		in     string
+		kept   string
+	}{
+		"plain":   {wrapped, line, "Authorization: "},
+		"derived": {wrapped.With("k", "v").WithGroup("g"), line, "Authorization: "},
+		"built":   {newLogger(t, logging.Options{Writer: io.Discard, Redaction: http.Redaction}), line, "Authorization: "},
+		"nested":  {logging.Wrap(wrapped.With("k", "v").Handler(), prefix).WithGroup("g"), both, " kept\n"},
+		"nested under no rules": {
+			logging.Wrap(logging.Wrap(wrapped.Handler(), prefix).Handler(), logging.HandlerOptions{}), both, " kept\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			if n, err := io.WriteString(c.logger.RedactingWriter(&out), c.in); n != len(c.in) || err != nil {
+				t.Errorf("Write = %d, %v, want %d, nil", n, err, len(c.in))
+			}
+			assertNoSecret(t, out.String())
+			if got := out.String(); !strings.Contains(got, c.kept) || !strings.Contains(got, "[REDACTED") {
+				t.Errorf("output = %q, want %q and a marker", got, c.kept)
+			}
+		})
+	}
+}
+
+func TestRedactingWriterOfALoggerWithNoRulesWritesLinesAsGiven(t *testing.T) {
+	const line = "Authorization: Bearer abc123 \x00\xff\n"
+	for name, l := range map[string]*logging.Logger{
+		"wrapping": logging.Wrap(logtest.New(), logging.HandlerOptions{}),
+		"default":  logging.Default(),
+	} {
+		var out bytes.Buffer
+		if _, err := io.WriteString(l.RedactingWriter(&out), line); err != nil || out.String() != line {
+			t.Errorf("%s: wrote %q, %v, want %q", name, out.String(), err, line)
+		}
 	}
 }
 

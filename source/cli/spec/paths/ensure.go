@@ -17,8 +17,9 @@ const dirPerm fs.FileMode = 0o700
 // A missing directory is created with mode 0700, as are any missing parents; the process umask
 // can only narrow that mode. An existing directory whose mode grants anything beyond 0700 has
 // those bits cleared, so 0755 becomes 0700 and 0750 becomes 0700, while a narrower mode such as
-// 0500 is kept. Parents that already exist are never changed. On the "windows" layout, where
-// permission bits do not describe access, an existing directory's mode is left as it is.
+// 0500 is kept. Parents that already exist are never changed. When the target operating system is
+// Windows, whatever the layout, permission bits do not describe access and an existing directory's
+// mode is left as it is.
 //
 // Ensure handles every kind before it returns, and returns the failures of all of them joined
 // with [errors.Join], each naming its directory: a kind that is not a [Kind], a kind with no

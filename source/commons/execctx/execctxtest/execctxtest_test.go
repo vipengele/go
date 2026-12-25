@@ -39,6 +39,21 @@ func TestStartResetsRootAtCleanup(t *testing.T) {
 	}
 }
 
+func TestResetResetsRootStartedByTheCodeUnderTest(t *testing.T) {
+	for _, name := range []string{"first", "second"} {
+		t.Run(name, func(t *testing.T) {
+			execctxtest.Reset(t)
+			if err := execctx.Start(nil); err != nil {
+				t.Fatalf("Start = %v", err)
+			}
+		})
+	}
+	err := execctx.ExecuteRoot(t.Context(), func(context.Context) error { return nil })
+	if !errors.Is(err, execctx.ErrNotStarted) {
+		t.Errorf("ExecuteRoot after cleanup = %v, want ErrNotStarted", err)
+	}
+}
+
 // failingTB records Helper, Fatalf and the cleanups registered, in place of failing the real test.
 type failingTB struct {
 	testing.TB
@@ -52,6 +67,18 @@ func (f *failingTB) Cleanup(func()) { f.cleanups++ }
 func (f *failingTB) Fatalf(string, ...any) {
 	f.failed = true
 	runtime.Goexit()
+}
+
+func TestResetMarksItselfAHelper(t *testing.T) {
+	tb := &failingTB{TB: t}
+	execctxtest.Reset(tb)
+
+	if !tb.helper {
+		t.Error("Reset did not mark itself a helper")
+	}
+	if tb.cleanups != 1 {
+		t.Errorf("cleanups = %d, want 1", tb.cleanups)
+	}
 }
 
 func TestStartLeavesAStartedRootAlone(t *testing.T) {

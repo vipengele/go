@@ -1,8 +1,10 @@
 # Commands are a framework-neutral model in `cli/spec`; cobra is an internal adapter in `cli/core`
 
 Status: partially supersedes ADR-0003, which it replaces in two rules: where cobra is allowed, and
-that `update` requires no sibling. Amended by ADR-0009, which
-places the platform-directory resolver in `cli/spec/paths`, a subpackage that does file-system I/O.
+that `update` requires no sibling. Amended by ADR-0009
+(`0009-platform-paths-live-in-cli-spec-paths.md`), which places the platform-directory resolver in
+`cli/spec/paths`, a subpackage that does file-system I/O. `0053-projects-are-released-by-toleo.md`
+replaces the directory `replace` between siblings.
 
 A tool built on the library is assembled from commands contributed by several projects: the app
 shell's `version`, `update`'s `update`, `daemon`'s service commands, and the tool's own. If a command
@@ -56,15 +58,15 @@ rather than remembered. Replacing cobra changes `internal/cobra` and no consumer
 ```
 cli/core ──► cli/spec
 update   ──► cli/spec
-daemon   ──► cli/core, cli/spec, update
+daemon   ──► cli/spec, update
 cli/spec ──► commons
 ```
 
 - `cli/spec` requires `commons` and no project that holds an engine or a framework.
 - `update` requires `cli/spec` so that its package of commands returns `[]*spec.Command`. It does
   not require `cli/core` and takes no cobra with it.
-- `cli/core` requires `cli/spec`, and runs the commands it is given. While the two are developed
-  together the `require` carries a directory `replace` (ADR-0006).
+- `cli/core` requires `cli/spec`, and runs the commands it is given. It requires it at a tag and
+  is developed against it through `go.work` (`0053-projects-are-released-by-toleo.md`).
 - The tool's `main` joins the parts: `app.AddCommand(updatecmd.Commands(cfg)...)`.
 
 ## Considered options

@@ -6,8 +6,8 @@
 #        set-go-version.sh --check [<version>]
 #
 # CI and lydite's govulncheck scan install exactly the release each go.mod
-# names (agentic/rules/go-directive-names-a-patched-release.md), so every
-# directive has to move together. Writing them all from one command keeps a
+# names (.agentic-toolkit/definitions/rules/go-directive-names-a-patched-release.md),
+# so every directive has to move together. Writing them all from one command keeps a
 # project from staying behind on a release with a known standard-library
 # advisory. The floor itself is lydite's scan: a directive on a release with a
 # known advisory fails it, whatever this script was asked to write.

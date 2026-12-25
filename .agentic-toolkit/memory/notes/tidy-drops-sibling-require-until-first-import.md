@@ -1,23 +1,25 @@
 ---
 name: tidy-drops-sibling-require-until-first-import
 kind: gotcha
-description: go mod tidy removes a sibling require (and x/mod) that no package imports yet, so the CI tidy gate fails unless the first import lands in the same PR.
+description: go mod tidy removes a sibling require that no package imports yet, and only the release pipeline checks tidiness, so an unused require passes its own pull request and fails the release.
 anchors:
+  - path: .github/workflows/toleo-validate.yml
+    blob: 9e29d147b32f
+  - path: .github/workflows/toleo-build.yml
+    blob: 5881f38712df
   - path: .github/workflows/ci-build.yml
-    blob: b060dab2fe5a
-  - path: source/cli/spec/go.mod
-    blob: 6904e3446f86
+    blob: d3c9dcba2f39
+  - path: docs/adr/0053-projects-are-released-by-toleo.md
+    blob: 51e03d8988ed
 confidence: verified
 ---
 
-A project whose `go.mod` carries `require go.vipengele.org/commons v0.0.0` plus a directory `replace`
-(ADR-0006) loses the `require` under `go mod tidy` while no package imports the sibling; the `replace`
-stays, so tidy exits 0 but leaves a diff. The CI step "go.mod and go.sum are tidy"
-(`.github/workflows/ci-build.yml:78-81`) runs `go mod tidy` then `git diff --exit-code -- go.mod go.sum`
-and fails on that diff. A scaffold commit that adds the require/replace alone is therefore not tidy:
-land the first import in the same pull request (only the PR head is checked).
+`go mod tidy` drops a `require` of a sibling (`go.vipengele.org/...`, at a tag, with no `replace`) while no
+package of the project imports it. Land the first import in the pull request that adds the require.
 
-The same holds for indirect requires: `golang.org/x/mod` appears in a dependent's `go.mod` (with a
-`go.sum`) only once something it imports reaches a package importing x/mod, e.g. `cli/spec/version`
-(ADR-0010). `source/cli/core/go.mod` has it; `source/update/go.mod` gains it in the commit that first
-imports such a package, not before.
+Ordinary CI does not catch a leftover: `ci-build.yml` runs no tidy check, on purpose, because tidy reads
+only the project's `go.mod` and would fail on `main` for a dependent using an unreleased sibling change
+(`docs/adr/0053-projects-are-released-by-toleo.md:39-40`, `:88-90`). `go mod tidy -diff` runs only in
+`.github/workflows/toleo-validate.yml:51` (each planned project of a release pull request) and
+`.github/workflows/toleo-build.yml:145` (each project before its tag), so the failure shows up at the
+release, not in the pull request that caused it.

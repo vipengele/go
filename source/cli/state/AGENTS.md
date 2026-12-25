@@ -2,7 +2,7 @@
 
 `go.vipengele.org/cli/state`: atomic file replacement and typed JSON and YAML load and save helpers
 for the small state files a tool keeps beside its configuration. Read `doc.go` first, then
-`docs/adr/0018-the-state-store-is-its-own-project-cli-state.md` at the repo root. It requires no
+`docs/adr/0075-the-state-store-is-its-own-project-cli-state.md` at the repo root. It requires no
 sibling project; `cli/core` requires it.
 
 ## Commands (run from `source/cli/state`)

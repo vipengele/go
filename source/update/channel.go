@@ -15,10 +15,12 @@ type Channel int
 const (
 	// Stable receives releases whose tag has no pre-release suffix.
 	Stable Channel = iota
-	// Beta receives Stable releases and pre-releases tagged beta or rc, or marked as a
-	// pre-release by the source.
+	// Beta receives Stable releases, pre-releases whose first pre-release identifier is exactly
+	// beta or rc ("v1.2.3-rc.1", not "v1.2.3-rc1"), and releases without a suffix that the source
+	// marks as a pre-release.
 	Beta
-	// Edge receives every release, including pre-releases with any other suffix.
+	// Edge receives every release. A pre-release with any other suffix, "rc1" and "beta1"
+	// included, is an Edge release whether or not the source marks it as a pre-release.
 	Edge
 )
 

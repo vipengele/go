@@ -175,6 +175,36 @@ func TestWrapRecordsAServerSpanWithMethodAndStatusAndNoRequestID(t *testing.T) {
 	}
 }
 
+func TestWrapRecordsTheHostTheUserAgentAndTheFirstForwardedAddressAndNoOtherHeader(t *testing.T) {
+	rec := newRecorder(t)
+	srv := build(t, http.NotFoundHandler())
+	Wrap(rec.tel, srv)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/", nil)
+	req.Host = "attacker.example:8443"
+	req.Header.Set("User-Agent", "probe/1")
+	req.Header.Set("X-Forwarded-For", "203.0.113.7, 10.0.0.1")
+	req.Header.Set("X-Custom", "custom-header-value")
+
+	serve(srv, req)
+
+	raw, s := rec.onlySpan()
+	if v, _ := attr(s.Attributes, "user_agent.original"); v != "probe/1" {
+		t.Errorf("user_agent.original = %v, want probe/1", v)
+	}
+	if v, _ := attr(s.Attributes, "server.address"); v != "attacker.example" {
+		t.Errorf("server.address = %v, want attacker.example", v)
+	}
+	if v, _ := attr(s.Attributes, "server.port"); fmt.Sprint(v) != "8443" {
+		t.Errorf("server.port = %v, want 8443", v)
+	}
+	if v, _ := attr(s.Attributes, "client.address"); v != "203.0.113.7" {
+		t.Errorf("client.address = %v, want 203.0.113.7", v)
+	}
+	if bytes.Contains(raw, []byte("custom-header-value")) {
+		t.Errorf("export holds the X-Custom header:\n%s", raw)
+	}
+}
+
 func TestWrapNamesTheSpanByTheRouteTheWrappedMuxSets(t *testing.T) {
 	rec := newRecorder(t)
 	mux := http.NewServeMux()

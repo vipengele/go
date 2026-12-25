@@ -95,9 +95,9 @@
 // account can read: the systemd unit, which "systemctl show" also reports, and
 // the launchd property list, as EnvironmentVariables; both are mode 0644. The
 // windows driver writes it to the Environment value of the service's registry
-// key, which administrators can read. The values are therefore visible on the
-// machine and must not carry secrets; a service that needs one reads it from a
-// file only its account may read.
+// key, which inherits the default read access of local accounts. The values are
+// therefore visible on the machine and must not carry secrets; a service that
+// needs one reads it from a file only its account may read.
 //
 // # Logs
 //
