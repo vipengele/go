@@ -1,0 +1,174 @@
+{
+  "documents": {
+    "pets": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "servers": [{"url": "https://api.example/v1"}],
+      "paths": {
+        "/pets": {
+          "get": {"responses": {"204": {"description": "none"}}},
+          "put": {"responses": {"204": {"description": "none"}}}
+        },
+        "/pets/{id}": {
+          "get": {
+            "parameters": [{"name": "id", "in": "path", "schema": {"type": "string"}, "required": true}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/pets/mine": {"get": {"responses": {"204": {"description": "none"}}}},
+        "/orders": {"post": {"responses": {"204": {"description": "none"}}}}
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "an undeclared path is not found",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/nowhere"},
+      "expect": {"status": 404, "code": "not_found"}
+    },
+    {
+      "name": "an authenticated caller gets not found for an undeclared path",
+      "documents": ["pets"],
+      "server": {"authenticator": {"user": {"scopes": []}}},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/nowhere", "headers": {"Authorization": "Bearer user"}},
+      "expect": {"status": 404, "code": "not_found"}
+    },
+    {
+      "name": "an undeclared method lists the declared ones",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "DELETE", "target": "/pets"},
+      "expect": {"status": 405, "code": "method_not_allowed", "allow": ["GET", "HEAD", "PUT"]}
+    },
+    {
+      "name": "an authenticated caller gets method not allowed for an undeclared method",
+      "documents": ["pets"],
+      "server": {"authenticator": {"user": {"scopes": []}}},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "DELETE", "target": "/pets", "headers": {"Authorization": "Bearer user"}},
+      "expect": {"status": 405, "code": "method_not_allowed", "allow": ["GET", "HEAD", "PUT"]}
+    },
+    {
+      "name": "OPTIONS that is no preflight is an undeclared method",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "OPTIONS", "target": "/orders"},
+      "expect": {"status": 405, "code": "method_not_allowed", "allow": ["POST"]}
+    },
+    {
+      "name": "servers urls add no prefix to a path",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/pets"},
+      "expect": {"status": 204, "operation": "GET /pets", "catchAll": true}
+    },
+    {
+      "name": "a path under a servers url is not declared",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/v1/pets"},
+      "expect": {"status": 404, "code": "not_found"}
+    },
+    {
+      "name": "a trailing slash is a different path, with no redirect",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/pets/"},
+      "expect": {"status": 404, "code": "not_found"}
+    },
+    {
+      "name": "HEAD is served for a declared GET without a body",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "HEAD", "target": "/pets"},
+      "expect": {"status": 204, "operation": "GET /pets", "body": "", "catchAll": true}
+    },
+    {
+      "name": "HEAD is not served for a path without GET",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "HEAD", "target": "/orders"},
+      "expect": {"status": 405, "allow": ["POST"]}
+    },
+    {
+      "name": "a literal segment wins over a parameter",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/pets/mine"},
+      "expect": {"status": 204, "operation": "GET /pets/mine", "catchAll": true}
+    },
+    {
+      "name": "a segment that is no literal goes to the parameter",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/pets/yours"},
+      "expect": {"status": 204, "operation": "GET /pets/{id}", "catchAll": true}
+    },
+    {
+      "name": "an escaped segment is matched as written, not as the literal it decodes to",
+      "documents": ["pets"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/pets/%6Dine"},
+      "expect": {"status": 204, "operation": "GET /pets/{id}", "catchAll": true}
+    },
+    {
+      "name": "an operation with a handler is served by it",
+      "documents": ["pets"],
+      "handlers": [{"operation": "GET /pets", "respond": {"status": 204}}],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/pets"},
+      "expect": {"status": 204, "operation": "GET /pets", "catchAll": false}
+    },
+    {
+      "name": "an operation without a handler is served by the catch-all",
+      "documents": ["pets"],
+      "handlers": [{"operation": "GET /pets", "refuse": {"status": 403, "code": "forbidden"}}],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "PUT", "target": "/pets"},
+      "expect": {"status": 204, "operation": "PUT /pets", "catchAll": true}
+    },
+    {
+      "name": "a refusal of a handler is not checked against the document",
+      "documents": ["pets"],
+      "handlers": [{"operation": "GET /pets", "refuse": {"status": 409, "code": "conflict"}}],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/pets"},
+      "expect": {"status": 409, "operation": "GET /pets", "code": "conflict", "catchAll": false}
+    },
+    {
+      "name": "the liveness probe needs no credentials",
+      "documents": ["pets"],
+      "server": {"authenticator": {"user": {"scopes": []}}},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/livez"},
+      "expect": {"status": 200}
+    },
+    {
+      "name": "the readiness probe needs no credentials",
+      "documents": ["pets"],
+      "server": {"authenticator": {"user": {"scopes": []}}},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/readyz"},
+      "expect": {"status": 200}
+    },
+    {
+      "name": "the status endpoint is an undeclared path to an authenticated caller",
+      "documents": ["pets"],
+      "server": {"authenticator": {"user": {"scopes": []}}},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/status", "headers": {"Authorization": "Bearer user"}},
+      "expect": {"status": 404, "code": "not_found"}
+    },
+    {
+      "name": "the status endpoint needs credentials",
+      "documents": ["pets"],
+      "server": {"authenticator": {"user": {"scopes": []}}},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/status"},
+      "expect": {"status": 401, "code": "unauthorized"}
+    }
+  ]
+}

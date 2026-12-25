@@ -34,6 +34,9 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 - `validate.go` — `checker.request` and `checker.response` check what comes in and what goes out; a
   refused response sends nothing.
 - `security.go` — the security in effect for an operation: open, or alternatives of scopes.
+- `contract_test.go` and `testdata/contract/` — the contract as JSON cases, and the runner that serves
+  them. A TypeScript server runs the same files, so nothing in them is specific to Go; the format is
+  in `testdata/contract/README.md`.
 
 ## Gotchas
 

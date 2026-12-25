@@ -1,0 +1,240 @@
+{
+  "documents": {
+    "bodies": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/pets": {
+          "post": {
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["name"],
+                    "properties": {
+                      "name": {"type": "string"},
+                      "owner": {
+                        "type": "object",
+                        "required": ["id"],
+                        "additionalProperties": false,
+                        "properties": {"id": {"type": "integer"}}
+                      },
+                      "a/b": {"type": "integer"},
+                      "c~d": {"type": "integer"}
+                    }
+                  }
+                }
+              }
+            },
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/loose": {
+          "post": {
+            "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/bare": {"post": {"responses": {"204": {"description": "none"}}}}
+      }
+    },
+    "dynamic": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/pets": {
+          "post": {
+            "requestBody": {
+              "content": {"application/json": {"schema": {"type": "object"}, "example": {"$dynamicRef": "#node"}}}
+            },
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "a body that matches its schema is served",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"name\": \"Rex\", \"owner\": {\"id\": 1}}"
+      },
+      "expect": {"status": 204, "operation": "POST /pets", "catchAll": true}
+    },
+    {
+      "name": "a body of an undeclared content type is refused",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "POST", "target": "/pets", "headers": {"Content-Type": "text/plain"}, "body": "Rex"},
+      "expect": {"status": 415, "code": "unsupported_media_type"}
+    },
+    {
+      "name": "a body without a content type is refused",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "POST", "target": "/pets", "body": "{\"name\": \"Rex\"}"},
+      "expect": {"status": 415, "code": "unsupported_media_type"}
+    },
+    {
+      "name": "a body on an operation that declares none is refused",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "POST", "target": "/bare", "headers": {"Content-Type": "application/json"}, "body": "{}"},
+      "expect": {"status": 415, "code": "unsupported_media_type"}
+    },
+    {
+      "name": "a body over the limit is refused",
+      "documents": ["bodies"],
+      "server": {"maxBodyBytes": 16},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"name\": \"a long enough name\"}"
+      },
+      "expect": {"status": 413, "code": "body_too_large"}
+    },
+    {
+      "name": "a body within the limit is served",
+      "documents": ["bodies"],
+      "server": {"maxBodyBytes": 16},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"name\": \"Rex\"}"
+      },
+      "expect": {"status": 204, "operation": "POST /pets", "catchAll": true}
+    },
+    {
+      "name": "malformed JSON is a bad request",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"name\": "
+      },
+      "expect": {"status": 400, "code": "bad_request"}
+    },
+    {
+      "name": "a missing required body is a bad request",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "POST", "target": "/pets", "headers": {"Content-Type": "application/json"}},
+      "expect": {"status": 400, "code": "bad_request"}
+    },
+    {
+      "name": "an optional body may be absent",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "POST", "target": "/loose"},
+      "expect": {"status": 204, "operation": "POST /loose", "catchAll": true}
+    },
+    {
+      "name": "a body value of the wrong type is reported at its pointer",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"name\": \"Rex\", \"owner\": {\"id\": \"one\"}}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/owner/id"}]}
+    },
+    {
+      "name": "a missing property is reported at the object that lacks it",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "POST", "target": "/pets", "headers": {"Content-Type": "application/json"}, "body": "{}"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": ""}]}
+    },
+    {
+      "name": "a missing nested property is reported at the object that lacks it",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"name\": \"Rex\", \"owner\": {}}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/owner"}]}
+    },
+    {
+      "name": "an undeclared property is reported at the property",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"name\": \"Rex\", \"owner\": {\"id\": 1, \"nick\": \"n\"}}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/owner/nick"}]}
+    },
+    {
+      "name": "a property the schema allows without declaring it is served",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/loose",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"nick\": \"n\"}"
+      },
+      "expect": {"status": 204, "operation": "POST /loose", "catchAll": true}
+    },
+    {
+      "name": "a slash and a tilde are escaped in a pointer",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"name\": \"Rex\", \"a/b\": \"x\", \"c~d\": \"x\"}"
+      },
+      "expect": {
+        "status": 400,
+        "code": "bad_request",
+        "errors": [{"in": "body", "path": "/a~1b"}, {"in": "body", "path": "/c~0d"}]
+      }
+    },
+    {
+      "name": "several failures of a body are listed at once",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"owner\": {\"id\": \"one\"}, \"nick\": \"n\"}"
+      },
+      "expect": {
+        "status": 400,
+        "code": "bad_request",
+        "errors": [{"in": "body", "path": ""}, {"in": "body", "path": "/nick"}, {"in": "body", "path": "/owner/id"}]
+      }
+    },
+    {
+      "name": "$dynamicRef inside an example is a literal value",
+      "documents": ["dynamic"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "POST", "target": "/pets", "headers": {"Content-Type": "application/json"}, "body": "{}"},
+      "expect": {"status": 204, "operation": "POST /pets", "catchAll": true}
+    }
+  ]
+}

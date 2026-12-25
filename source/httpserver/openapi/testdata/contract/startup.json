@@ -1,0 +1,238 @@
+{
+  "documents": {
+    "plain": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {"/a": {"get": {"responses": {"204": {"description": "none"}}}}}
+    },
+    "plainAgain": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {"/a": {"get": {"responses": {"204": {"description": "none"}}}}}
+    },
+    "old": {
+      "openapi": "3.0.3",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {"/a": {"get": {"responses": {"204": {"description": "none"}}}}}
+    },
+    "noInfo": {"openapi": "3.1.0", "paths": {}},
+    "secured": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "components": {"securitySchemes": {"key": {"type": "apiKey", "in": "header", "name": "X-Key"}}},
+      "paths": {"/a": {"get": {"security": [{"key": []}], "responses": {"204": {"description": "none"}}}}}
+    },
+    "dynamicRef": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "components": {"schemas": {"Node": {"$dynamicRef": "#node"}}},
+      "paths": {}
+    },
+    "fileRef": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/a": {
+          "post": {
+            "requestBody": {"content": {"application/json": {"schema": {"$ref": "./pet.json#/Pet"}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
+    "urlRef": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/a": {
+          "post": {
+            "requestBody": {"content": {"application/json": {"schema": {"$ref": "https://schemas.example/pet.json"}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
+    "badPattern": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/a": {
+          "post": {
+            "requestBody": {"content": {"application/json": {"schema": {"type": "string", "pattern": "("}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
+    "labelStyle": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/a/{x}": {
+          "get": {
+            "parameters": [
+              {"name": "x", "in": "path", "schema": {"type": "string"}, "required": true, "style": "label"}
+            ],
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
+    "deepObject": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/a": {
+          "get": {
+            "parameters": [{"name": "q", "in": "query", "schema": {"type": "object"}, "style": "deepObject"}],
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
+    "livez": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {"/livez": {"get": {"responses": {"204": {"description": "none"}}}}}
+    },
+    "readyz": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {"/readyz": {"get": {"responses": {"204": {"description": "none"}}}}}
+    },
+    "mixed": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/b": {
+          "post": {
+            "requestBody": {"content": {"application/json": {"schema": {"type": "string", "pattern": "("}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/c": {
+          "get": {
+            "parameters": [{"name": "q", "in": "query", "schema": {"type": "object"}, "style": "deepObject"}],
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "a document of another OpenAPI version fails",
+      "documents": ["old"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["invalid_document"]}
+    },
+    {
+      "name": "a document that breaks the rules of OpenAPI fails",
+      "documents": ["noInfo"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["invalid_document"]}
+    },
+    {
+      "name": "an operation without a handler fails without a catch-all",
+      "documents": ["plain"],
+      "startup": {"problems": ["missing_handler"]}
+    },
+    {
+      "name": "a handler naming no operation fails",
+      "documents": ["plain"],
+      "handlers": [{"operation": "GET /b", "respond": {"status": 204}}],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["unknown_operation"]}
+    },
+    {
+      "name": "an operation handled twice fails",
+      "documents": ["plain"],
+      "handlers": [
+        {"operation": "GET /a", "respond": {"status": 204}},
+        {"operation": "GET /a", "respond": {"status": 204}}
+      ],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["duplicate_handler"]}
+    },
+    {
+      "name": "one method and path in two documents fails",
+      "documents": ["plain", "plainAgain"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["duplicate_operation"]}
+    },
+    {
+      "name": "declared security without an authenticator fails",
+      "documents": ["secured"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["missing_authenticator"]}
+    },
+    {
+      "name": "$dynamicRef fails",
+      "documents": ["dynamicRef"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["dynamic_ref"]}
+    },
+    {
+      "name": "a $ref to a file fails",
+      "documents": ["fileRef"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["external_ref"]}
+    },
+    {
+      "name": "a $ref to a URL fails",
+      "documents": ["urlRef"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["external_ref"]}
+    },
+    {
+      "name": "a schema that does not compile fails",
+      "documents": ["badPattern"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["invalid_schema"]}
+    },
+    {
+      "name": "the label style fails",
+      "documents": ["labelStyle"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["unsupported_style"]}
+    },
+    {
+      "name": "the deepObject style fails",
+      "documents": ["deepObject"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["unsupported_style"]}
+    },
+    {
+      "name": "a document declaring the liveness probe fails",
+      "documents": ["livez"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["reserved_path"]}
+    },
+    {
+      "name": "a document declaring the readiness probe fails",
+      "documents": ["readyz"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["reserved_path"]}
+    },
+    {
+      "name": "every problem is listed at once",
+      "documents": ["secured", "mixed"],
+      "handlers": [
+        {"operation": "POST /b", "respond": {"status": 204}},
+        {"operation": "GET /c", "respond": {"status": 204}},
+        {"operation": "GET /c", "respond": {"status": 204}},
+        {"operation": "GET /nowhere", "respond": {"status": 204}}
+      ],
+      "startup": {
+        "problems": [
+          "duplicate_handler",
+          "invalid_schema",
+          "missing_authenticator",
+          "missing_handler",
+          "unknown_operation",
+          "unsupported_style"
+        ]
+      }
+    }
+  ]
+}
