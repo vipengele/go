@@ -77,6 +77,10 @@ A request served by the `GET` operation of its path, a `HEAD` request included, 
 operation. `errors` is compared as a set of `(in, path)` pairs: how many failures a server lists for
 one place, and their messages, are its own.
 
+A server lists at most 100 errors in a refusal, and the JSON Pointer of an error in a body has at most
+1024 bytes: a longer one is that of the innermost enclosing value that fits. Which errors of more than
+100 it lists is its own.
+
 A response with a status of 400 or above, in a case without `body`, to a method other than `HEAD`, is
 a refusal. The runner checks that it is `application/problem+json` with non-empty `type`, `title`,
 `detail`, `instance` and `request_id`, a `status` equal to the response's and a `code` equal to

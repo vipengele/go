@@ -55,6 +55,7 @@ func (c *checker) request(r *http.Request, pathParams map[string]string) (*input
 		invalid = append(invalid, checkBody(schema, document)...)
 	}
 	if len(invalid) > 0 {
+		invalid = invalid[:min(len(invalid), maxErrors)]
 		return nil, &httpserver.Rejection{
 			Status: http.StatusBadRequest, Code: httpserver.CodeBadRequest,
 			Message: "request is invalid", Errors: invalid,
@@ -272,20 +273,41 @@ func rawQuery(query string) (map[string][]string, bool) {
 	return values, wellFormed
 }
 
-// checkBody returns what is wrong with a decoded request body, ordered by pointer.
+// The client chooses how many values of a request fail and how long the names above them are, so the
+// errors of a refusal are bounded: without both bounds their size is quadratic in that of the body.
+const (
+	maxErrors     = 100  // the most errors a refusal lists
+	maxPathLength = 1024 // the most bytes of a JSON Pointer
+)
+
+// checkBody returns the first maxErrors things wrong with a decoded request body, ordered by the
+// tokens of their paths and then by message.
 func checkBody(schema *jsonschema.Schema, document any) []httpserver.FieldError {
-	var invalid []httpserver.FieldError
-	for _, f := range check(schema, document) {
-		pointer := pointerOf(f.location)
-		if f.property != nil {
-			pointer += "/" + escapePointer(*f.property)
-		}
-		invalid = append(invalid, httpserver.FieldError{In: "body", Path: pointer, Message: f.message})
+	// Failures are ordered and deduplicated by their tokens: a pointer is built only for one that is
+	// listed.
+	type listed struct {
+		tokens  []string // of the path
+		message string
 	}
-	slices.SortFunc(invalid, func(a, b httpserver.FieldError) int {
-		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Message, b.Message))
-	})
-	return slices.Compact(invalid)
+	var all []listed
+	for _, f := range check(schema, document) {
+		tokens := within(f.location)
+		if f.property != nil && len(tokens) == len(f.location) {
+			tokens = within(append(slices.Clip(tokens), *f.property))
+		}
+		all = append(all, listed{tokens, f.message})
+	}
+	order := func(a, b listed) int {
+		return cmp.Or(slices.Compare(a.tokens, b.tokens), cmp.Compare(a.message, b.message))
+	}
+	slices.SortFunc(all, order)
+	all = slices.CompactFunc(all, func(a, b listed) bool { return order(a, b) == 0 })
+
+	var invalid []httpserver.FieldError
+	for _, l := range all[:min(len(all), maxErrors)] {
+		invalid = append(invalid, httpserver.FieldError{In: "body", Path: pointerOf(l.tokens), Message: l.message})
+	}
+	return invalid
 }
 
 // maxNumberLength is the most characters a number in a body is written with.
@@ -316,9 +338,26 @@ func hugeNumber(value any) ([]string, bool) {
 	return nil, false
 }
 
+// within returns the leading tokens of location whose JSON Pointer has at most maxPathLength bytes.
+func within(location []string) []string {
+	length := 0
+	for i, token := range location {
+		if len(token) >= maxPathLength-length { // before a long token is read through
+			return location[:i]
+		}
+		length += 1 + len(token) + strings.Count(token, "~") + strings.Count(token, "/") // escaping
+		if length > maxPathLength {
+			return location[:i]
+		}
+	}
+	return location
+}
+
+// pointerOf returns the JSON Pointer of location. One longer than maxPathLength is cut back to that of
+// the innermost enclosing value that fits.
 func pointerOf(location []string) string {
 	var pointer strings.Builder
-	for _, token := range location {
+	for _, token := range within(location) {
 		pointer.WriteString("/" + escapePointer(token))
 	}
 	return pointer.String()

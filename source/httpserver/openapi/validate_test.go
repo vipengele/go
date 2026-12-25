@@ -83,7 +83,7 @@ func TestBodyErrors(t *testing.T) {
 }
 
 // The search for an out-of-range number allocates in proportion to the body, however long the keys
-// above its values are.
+// above its values are. A key too long for a path leaves the error at the value holding it.
 func TestHugeNumberUnderALongKey(t *testing.T) {
 	const length = 10_000
 	key := strings.Repeat("k", length)
@@ -96,13 +96,82 @@ func TestHugeNumberUnderALongKey(t *testing.T) {
 	invalid := checkBody(nil, document)
 	runtime.ReadMemStats(&after)
 
-	want := []httpserver.FieldError{{In: "body", Path: "/" + key + "/" + strconv.Itoa(length), Message: "is out of range"}}
+	want := []httpserver.FieldError{{In: "body", Message: "is out of range"}}
 	if !slices.Equal(invalid, want) {
-		t.Errorf("errors = %v, want the last element of the list", invalid)
+		t.Errorf("errors = %v, want %v", invalid, want)
 	}
 	// A pointer built for each element takes length*length bytes, ten times this bound.
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > length*length/10 {
 		t.Errorf("allocated %d bytes for a body of about %d", allocated, 3*length)
+	}
+}
+
+// A request lists a bounded number of errors, the same ones every time, with bounded paths.
+func TestErrorsAreBounded(t *testing.T) {
+	const items = 2000
+	zeros := "[0" + strings.Repeat(",0", items-1) + "]"
+	long := strings.Repeat("k", 100_000)
+
+	// The first paths in the order of their tokens.
+	indices := make([]string, items)
+	for i := range indices {
+		indices[i] = strconv.Itoa(i)
+	}
+	slices.Sort(indices)
+	var flat []string
+	for _, i := range indices[:maxErrors] {
+		flat = append(flat, "body /"+i+" must be string")
+	}
+
+	var query []string
+	var names []string
+	for i := range 2 * maxErrors {
+		names = append(names, "u"+strconv.Itoa(i))
+	}
+	undeclared := strings.Join(names, "&")
+	slices.Sort(names)
+	for _, name := range names[:maxErrors] {
+		query = append(query, "query "+name+" is not a declared parameter")
+	}
+
+	const list = `{"type":"array","items":{"type":"string"}}`
+	const lists = `{"type":"object","additionalProperties":` + list + `}`
+	const closed = `{"type":"object","additionalProperties":{"type":"object","additionalProperties":false}}`
+	tests := []struct {
+		name, schema, target, body string
+		want                       []string
+	}{
+		{"many items", list, "/a", zeros, flat},
+		{"many items under a long key", lists, "/a", `{"` + long + `":` + zeros + `}`, []string{"body  must be string"}},
+		{"a long undeclared property", closed, "/a", `{"a":{"` + long + `":0}}`, []string{"body /a is not allowed"}},
+		{"many undeclared query parameters", list, "/a?" + undeclared, zeros, query},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, test.target, strings.NewReader(test.body))
+			r.Header.Set("Content-Type", "application/json")
+			_, err := checkerOf(t, postSchema(test.schema)).request(r, nil)
+			wantFields(t, err, test.want...)
+		})
+	}
+}
+
+func TestPointerOfIsBounded(t *testing.T) {
+	fill := strings.Repeat("k", maxPathLength-1)
+	tests := []struct {
+		name     string
+		location []string
+		want     string
+	}{
+		{"at the bound", []string{fill}, "/" + fill},
+		{"one over", []string{fill + "k"}, ""},
+		{"escaped over", []string{fill[1:] + "~"}, ""},
+		{"cut at the enclosing value", []string{"a", fill, "b"}, "/a"},
+	}
+	for _, test := range tests {
+		if got := pointerOf(test.location); got != test.want {
+			t.Errorf("%s: %d bytes, want %d", test.name, len(got), len(test.want))
+		}
 	}
 }
 
