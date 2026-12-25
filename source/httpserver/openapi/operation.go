@@ -138,7 +138,7 @@ func Typed[In, Out any](method, path string, handler Handler[In, Out]) Operation
 //
 // An Operation of a nil handler fails Build.
 func Raw(method, path string, handler http.Handler) Operation {
-	if handler == nil {
+	if f, isFunc := handler.(http.HandlerFunc); handler == nil || isFunc && f == nil {
 		return Operation{method: method, path: path}
 	}
 	return Operation{method: method, path: path, endpoint: func(w http.ResponseWriter, r *http.Request, in *input, declared *Declaration) error {

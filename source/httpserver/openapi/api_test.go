@@ -78,6 +78,7 @@ func TestUnknownOperations(t *testing.T) {
 func TestNilHandlersFailBuild(t *testing.T) {
 	var unset Handler[NoBody, NoBody]
 	var unsetCatchAll Handler[any, any]
+	var unsetFunc http.HandlerFunc
 	var calls int
 	doc := apiDocument(`{"/a":{"get":{}}}`)
 	declared := []string{"missing_handler 0 /paths/~1a/get"}
@@ -89,6 +90,7 @@ func TestNilHandlersFailBuild(t *testing.T) {
 		"catch-all":              {apiOf(doc).CatchAll(unsetCatchAll), declared},
 		"typed":                  {apiOf(doc).Handle(GET("/a", unset)), registered},
 		"raw":                    {apiOf(doc).Handle(Raw("GET", "/a", nil)), registered},
+		"raw function":           {apiOf(doc).Handle(Raw("GET", "/a", unsetFunc)), registered},
 		"typed with a catch-all": {apiOf(doc).Handle(GET("/a", unset)).CatchAll(counting(&calls)), registered},
 		"then another handler": {apiOf(doc).Handle(GET("/a", unset), GET("/a", none)),
 			[]string{"missing_handler -1 ", "duplicate_handler -1 "}},
