@@ -560,16 +560,122 @@
       "severity": "AMBER",
       "test": "TestTheWindowsCompanionWaitsForTheSCMOnlyAtItsOwnTurnToStop",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "d6f13964dabe2a5398fb8155e84dcde490532150",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "end_line": 155,
+        "failure_scenario": "A Host has host.WithPanicPolicy(host.PanicIsolate), UseReload(h, load), a long-running Reloader member, and a Task that calls h.Add(x) and then panics. The panic is isolated, and release() (source/host/host.go:296-314) drops the batch and never reports ready. The Reloader member keeps serving. The operator edits the config and sends SIGHUP. The signal goes into r.hangup (capacity 1), while watch is still blocked in this select on r.ready. Nothing is loaded or logged, and all later SIGHUPs are discarded too. The same silent wait lasts for as long as any Task is running.",
+        "fingerprint": "ec5e0a0065a9",
+        "issue": "The reload companion takes over SIGHUP at its Start but runs no round until host.EventReady. A Host that dropped a held batch under PanicIsolate never emits that event and yet keeps running. From then on every SIGHUP is swallowed for the life of the process: no load, no log record and no reload event. The UseReload doc promises that a SIGHUP received before EventReady 'begins a round after it' and does not mention this case, whereas UseUpdateGuard's doc does. The operator believes the configuration was applied while the members keep the old one.",
+        "origin": "introduced",
+        "path": "source/daemon/usereload.go",
+        "roots": [
+          5054197646
+        ],
+        "severity": "AMBER",
+        "start_line": 150,
+        "suggestion": "While waiting for ready, log a Warn when a SIGHUP is pending and cannot be served. Or let rounds run over the members already started once the Host has settled without becoming ready. If neither is wanted, state in UseReload's doc that a Host that dropped a batch never reloads."
+      },
+      "fingerprint": "ec5e0a0065a9",
+      "fix_files": [
+        "source/daemon/usereload.go",
+        "source/daemon/usereload_test.go",
+        "source/daemon/supervisor.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 150,
+      "loses": "The operator who sends SIGHUP to a running daemon: the members keep the old configuration and nothing says the reload was not carried out.",
+      "needs": [
+        {
+          "condition": "A Task panics under PanicIsolate while members it or another Task added are still held",
+          "line": "source/host/host.go:345"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/daemon/usereload.go",
+      "reachable_by": "source/host/host.go:72",
+      "reason": "The companion took SIGHUP at its Start and served none until host.EventReady, which a Host that dropped a batch never gives, so each was swallowed without a record. Each is now logged at Warn while the Host is not ready, those begin one round after it, and the doc says that a Host that dropped a batch never reloads.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUseReloadNeverReloadsAHostThatDroppedABatch",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "end_line": 162,
+        "failure_scenario": "A program calls UseWindowsService(h) with host.WithPanicPolicy(host.PanicIsolate), adds a server, and adds a host.Task that calls h.Add(more...) and then panics. tree.taskExited sets spoiled (source/host/host.go:345), release() drops the batch and sets dropped, and `ready = !t.announced && !t.dropped` (host.go:311) is false for good. The Host keeps running the server, but Observe never gets EventReady, so scmReady is never told and the status stays {StartPending, Accepts: 0}. `sc stop` is refused because the service accepts no control, and Shutdown is not delivered. The same happens for as long as a Task runs, for example a migration longer than the 30s start timeout: the wait hint expires with no new status and no Stop is accepted. The entry point is the documented public API; the repo's own 'batch dropped' test in useupdate_test.go runs a Host in this state.",
+        "fingerprint": "3471f80fc1b9",
+        "issue": "Under UseWindowsService the service leaves start-pending only at host.EventReady, but a Host has no bound on when that event comes, and under PanicIsolate it may never come. Start-pending is reported once, with a wait hint of the start timeout and Accepts 0. A Host that stays up without becoming ready is therefore a running service the SCM sees as hung in start, and it can take neither Stop nor Shutdown. The Supervisor does not have this problem, because its whole start phase is bounded by the start timeout. newSCMSession's comment calls the hint 'the bound of the start phase', which is not true for a Host. The harm is that an administrator cannot stop the service through the SCM, and at machine shutdown the members are killed without their Stop.",
+        "origin": "introduced",
+        "path": "source/daemon/usewindows.go",
+        "roots": [
+          5054197650
+        ],
+        "severity": "AMBER",
+        "start_line": 160,
+        "suggestion": "Do not leave the service uncontrollable while the Host is up. For example, accept Stop and Shutdown while start-pending under a Host, and refresh the start-pending status (checkpoint and wait hint) while Tasks or later batches run. Alternatively, report running once the first batch has started. At minimum, document that a dropped batch or a long Task leaves the service start-pending and unstoppable."
+      },
+      "fingerprint": "3471f80fc1b9",
+      "fix_files": [
+        "source/daemon/usewindows.go",
+        "source/daemon/usewindows_test.go",
+        "source/daemon/windows_service.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "b4b501873f6b971e24581ab6fd423c8ae3bc2e3a",
+        "fingerprints": [
+          "0ef5633d1bb1"
+        ]
+      },
+      "line": 160,
+      "loses": "The administrator of a Windows service, who cannot stop it through the SCM while a Task runs past the start timeout or after a dropped batch; at machine shutdown its members are killed without their Stop.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 4,
+      "path": "source/daemon/usewindows.go",
+      "reachable_by": "source/host/doc.go:44",
+      "reason": "The finding holds and lands on a chain already corrected once. A plain fix is on the branch (31002777, in other_commits): the service is reported running once the start timeout has passed. The redesign the chain needed was run and found no design better than the present code: the only one that removes the chain's problems by construction wraps Host.Run in a second entry point, which ADR-0065 rules out, and choosing it is the owner's.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "b4b501873f6b971e24581ab6fd423c8ae3bc2e3a",
-    "pass": 4,
-    "review_base": "2f546151f62bc184dfde7e4d78b578ccdfb9be46",
-    "started": "2026-12-25T09:52:34Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "abd8965e4adb6826ee01b87fd7fbd5c3d39c7c07",
   "phase": "pr",
   "steps": [
@@ -636,6 +742,29 @@
       ],
       "pass": 3,
       "recorded": "2026-12-25T09:48:11Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "d6f13964dabe2a5398fb8155e84dcde490532150",
+        "31002777ed6173c23b66b42d26110c22f7c675be"
+      ],
+      "fingerprints": [
+        "3471f80fc1b9",
+        "ec5e0a0065a9"
+      ],
+      "head_after": "31002777ed6173c23b66b42d26110c22f7c675be",
+      "head_before": "b4b501873f6b971e24581ab6fd423c8ae3bc2e3a",
+      "other_commits": [
+        {
+          "commit": "31002777ed6173c23b66b42d26110c22f7c675be",
+          "reason": "Plain fix of 3471f80fc1b9, made before the redesign its chain required; it stays on the branch for the owner to decide on"
+        }
+      ],
+      "pass": 4,
+      "recorded": "2026-12-25T10:07:28Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
