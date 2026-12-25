@@ -47,6 +47,11 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   `commons/logging/logtest`, `commons/execctx` and `commons/clock`.
 - `server.route` alone decides what a request is for. The predicate and `serve` both call it: a second
   way to decide opens a secured operation.
+- A compiled schema is not the library's own: `prepare` wraps the schema of each member and element so
+  that its errors hold no location, and judges `propertyNames` itself. Take a verdict from
+  `judgeOf(schema).Validate` and errors from `check`; reading the error of `schema.Validate` misplaces
+  them and holds memory in proportion to the body. A keyword that applies a schema to a member or an
+  element belongs in `replaceMembers`.
 - What a server serves lives in the `HandlerConfig` that `ConfigureServer` returns, never on the `API`,
   which can be built more than once.
 - Nothing logged quotes a request or response value. The text of an `encoding/json` error can, and
