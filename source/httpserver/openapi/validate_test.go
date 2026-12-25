@@ -170,8 +170,9 @@ func nest(name, inner string, levels int) string {
 	return strings.Repeat(`{"`+name+`":`, levels) + inner + strings.Repeat("}", levels)
 }
 
-// The memory for the errors of an invalid body is bounded, whatever its size and depth, in a request
-// and in a response. A valid body is accepted at any size and depth.
+// The memory check takes for the errors of an invalid body is bounded, whatever its size and depth, and
+// it accepts a valid body at any of them. A response is checked so at any depth, a request within
+// maxDepth.
 func TestLargeBodies(t *testing.T) {
 	const integers = `{"type":"array","items":{"type":"integer"}}`
 	const values = 100_000 // past the bound when flat
@@ -189,16 +190,16 @@ func TestLargeBodies(t *testing.T) {
 	}
 	tests := []struct {
 		name, schema, body string
-		valid              bool
+		valid, deep        bool   // deep is past maxDepth, which only check and a response take
 		allocated          uint64 // the most bytes, 0 when not checked
 	}{
 		// One location copied for each wrong value takes eight times these bounds.
-		{"a refused name at every level", namesSchema, nest("aa", "{}", levels), false, 16 * levels * levels / 2 / 8},
-		{"refused names in many deep objects", namesSchema, holders("AA"), false, 16 * levels * objects / 8},
-		{"many wrong values", integers, list(`""`, values), false, 0},
-		{"valid and deep", namesSchema, nest("a", "{}", 9998), true, 0},
-		{"valid, many and deep", namesSchema, holders("A"), true, 0},
-		{"valid and many", integers, list("0", values), true, 0},
+		{"a refused name at every level", namesSchema, nest("aa", "{}", levels), false, true, 16 * levels * levels / 2 / 8},
+		{"refused names in many deep objects", namesSchema, holders("AA"), false, true, 16 * levels * objects / 8},
+		{"many wrong values", integers, list(`""`, values), false, false, 0},
+		{"valid and deep", namesSchema, nest("a", "{}", 9998), true, true, 0},
+		{"valid, many and deep", namesSchema, holders("A"), true, true, 0},
+		{"valid and many", integers, list("0", values), true, false, 0},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -214,22 +215,37 @@ func TestLargeBodies(t *testing.T) {
 				}
 			}
 
-			r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
-			r.Header.Set("Content-Type", "application/json")
 			var requestErr, responseErr error
-			allocated(func() { _, requestErr = c.request(r, nil) })
+			var failed []failure
+			if test.deep {
+				document, err := decodeJSON([]byte(test.body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				allocated(func() { failed = check(c.body.content["application/json"], document) })
+			} else {
+				r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
+				r.Header.Set("Content-Type", "application/json")
+				allocated(func() { _, requestErr = c.request(r, nil) })
+			}
 			w := c.response(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/a", nil))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, test.body)
 			allocated(func() { responseErr = w.finish() })
 
 			if test.valid {
-				if requestErr != nil || responseErr != nil {
-					t.Errorf("request() = %v, finish() = %v, want the body accepted", requestErr, responseErr)
+				if len(failed) > 0 || requestErr != nil || responseErr != nil {
+					t.Errorf("check() = %d failures, request() = %v, finish() = %v, want the body accepted",
+						len(failed), requestErr, responseErr)
 				}
 				return
 			}
-			wantFields(t, requestErr, "body  does not match its schema and is too large for its errors to be listed")
+			const tooLarge = "does not match its schema and is too large for its errors to be listed"
+			if !test.deep {
+				wantFields(t, requestErr, "body  "+tooLarge)
+			} else if len(failed) != 1 || failed[0].message != tooLarge {
+				t.Errorf("check() = %d failures, want the one for the whole body", len(failed))
+			}
 			const refused = "openapi: response refused: schema at /paths/~1a/post/responses/200/content/application~1json/schema"
 			if responseErr == nil || responseErr.Error() != refused {
 				t.Errorf("finish() = %v, want %s", responseErr, refused)
@@ -331,6 +347,42 @@ func TestRecursiveRefIsRefused(t *testing.T) {
 		if _, problems := loadStrings(t, doc); len(problems) == 0 {
 			t.Errorf("loaded %s", doc)
 		}
+	}
+}
+
+// A body nested to the bound is judged by its schema. One level more is refused as a whole.
+func TestBodyDepthIsBounded(t *testing.T) {
+	c := checkerOf(t, postSchema(`{"type":["array","object"],
+		"items":{"$ref":"#/paths/~1a/post/requestBody/content/application~1json/schema"},
+		"additionalProperties":{"$ref":"#/paths/~1a/post/requestBody/content/application~1json/schema"}}`))
+	nested := func(open, inner, end string, levels int) string {
+		return strings.Repeat(open, levels) + inner + strings.Repeat(end, levels)
+	}
+	tests := []struct {
+		name, body string
+		want       []string
+	}{
+		{"arrays at the bound", nested("[", "", "]", maxDepth), nil},
+		{"objects at the bound", nested(`{"a":`, "{}", "}", maxDepth-1), nil},
+		{"a wrong value at the bound", nested("[", "1", "]", maxDepth),
+			[]string{"body " + strings.Repeat("/0", maxDepth) + " must be array or object"}},
+		{"arrays over the bound", nested("[", "", "]", maxDepth+1), []string{"body  is nested too deeply"}},
+		{"objects over the bound", nested(`{"a":`, "{}", "}", maxDepth), []string{"body  is nested too deeply"}},
+		{"one branch over the bound", "[1,[]," + nested("[", "", "]", maxDepth) + "]", []string{"body  is nested too deeply"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
+			r.Header.Set("Content-Type", "application/json")
+			_, err := c.request(r, nil)
+			if test.want == nil {
+				if err != nil {
+					t.Errorf("request() = %v, want the body accepted", err)
+				}
+				return
+			}
+			wantFields(t, err, test.want...)
+		})
 	}
 }
 

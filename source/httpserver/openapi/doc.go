@@ -32,10 +32,12 @@
 // is a 500. The parameters and the body are then checked, and a request the document does not allow never
 // reaches a handler. Its 400 lists at most 100 errors, those of the parameters first and those of the body
 // ordered by path, token by token. The JSON Pointer of a body error has at most 1024 bytes: a longer one
-// names the innermost enclosing value that fits. A large invalid body has a single error, with an empty
-// path, that says only that it does not match its schema: large is an estimate of more than 64 MiB for
-// its errors, reached by about 58,000 values, or by fewer the deeper they are nested. A valid body is
-// never refused for its size or depth. A JSON body in which an object repeats a name is refused as
+// names the innermost enclosing value that fits. A JSON body with a schema nests at most 100 levels of
+// arrays and objects, [] being one level and [{}] two: a deeper one is refused with one error, with an
+// empty path, and is not validated. A large invalid body has a single error, with an empty path, that
+// says only that it does not match its schema: large is an estimate of more than 64 MiB for its errors,
+// reached by about 58,000 values, or by fewer the deeper they are nested. A valid body within the depth
+// bound is never refused for its size. A JSON body in which an object repeats a name is refused as
 // invalid JSON.
 //
 // # Responses

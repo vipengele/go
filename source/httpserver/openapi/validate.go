@@ -292,9 +292,44 @@ const (
 	maxPathLength = 1024 // the most bytes of a JSON Pointer
 )
 
+// maxDepth is the most levels of arrays and objects a request body nests. The validator can copy the
+// whole location of a value for every element of it, even when it judges for a verdict alone, so with
+// a recursive schema the CPU time of a valid body is the number of its values times their depth.
+const maxDepth = 100
+
+// deeper reports whether value nests more than levels arrays and objects. It goes no further down than
+// that.
+func deeper(value any, levels int) bool {
+	switch value := value.(type) {
+	case map[string]any:
+		if levels == 0 {
+			return true
+		}
+		for _, member := range value {
+			if deeper(member, levels-1) {
+				return true
+			}
+		}
+	case []any:
+		if levels == 0 {
+			return true
+		}
+		for _, element := range value {
+			if deeper(element, levels-1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // checkBody returns the first maxErrors things wrong with a decoded request body, ordered by the
-// tokens of their paths and then by message.
+// tokens of their paths and then by message. A body nested deeper than maxDepth has that one error and
+// is not validated.
 func checkBody(schema *jsonschema.Schema, document any) []httpserver.FieldError {
+	if deeper(document, maxDepth) {
+		return []httpserver.FieldError{{In: "body", Message: "is nested too deeply"}}
+	}
 	// Failures are ordered and deduplicated by their tokens: a pointer is built only for one that is
 	// listed.
 	type listed struct {

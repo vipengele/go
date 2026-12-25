@@ -198,6 +198,30 @@
       "expect": {"status": 204, "operation": "POST /loose", "catchAll": true}
     },
     {
+      "name": "a body nested 100 levels is served",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/loose",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"a\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+      },
+      "expect": {"status": 204, "operation": "POST /loose", "catchAll": true}
+    },
+    {
+      "name": "a body nested 101 levels is refused",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/loose",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"a\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": ""}]}
+    },
+    {
       "name": "a slash and a tilde are escaped in a pointer",
       "documents": ["bodies"],
       "catchAll": {"respond": {"status": 204}},

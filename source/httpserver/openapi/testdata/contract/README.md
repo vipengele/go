@@ -81,9 +81,13 @@ A server lists at most 100 errors in a refusal, and the JSON Pointer of an error
 1024 bytes: a longer one is that of the innermost enclosing value that fits. Which errors of more than
 100 it lists is its own.
 
+A request body checked against a schema nests at most 100 levels of arrays and objects: `[]` is one
+level and `[{}]` two. A deeper one is refused with a 400 whose only error for the body has an empty
+path, whatever else is wrong with the body.
+
 A server may answer a large invalid body with a single error for the body, whose path is empty. What
-counts as large, by the number of values or by their depth, is its own. A valid body is never refused
-for either.
+counts as large, by the number of values or by their depth, is its own. A body nested within the bound
+is never refused for its size when it is valid.
 
 A response with a status of 400 or above, in a case without `body`, to a method other than `HEAD`, is
 a refusal. The runner checks that it is `application/problem+json` with non-empty `type`, `title`,
