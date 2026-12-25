@@ -106,6 +106,40 @@ func TestHugeNumberUnderALongKey(t *testing.T) {
 	}
 }
 
+// Refused names give one failure for each object holding any, however many objects hold the same one.
+func TestRefusedNamesInManyObjects(t *testing.T) {
+	const objects = 1000
+	c := checkerOf(t, postSchema(`{"type":"array","items":{"propertyNames":{"maxLength":1}}}`))
+	tests := []struct {
+		name   string
+		object func(i string) map[string]any
+	}{
+		{"the same name", func(string) map[string]any { return map[string]any{"aa": nil} }},
+		{"distinct names", func(i string) map[string]any { return map[string]any{"a" + i: nil, "b" + i: nil} }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			document := make([]any, objects)
+			want := make([]string, objects)
+			for i := range document {
+				document[i] = test.object(strconv.Itoa(i))
+				want[i] = "/" + strconv.Itoa(i)
+			}
+
+			var got []string
+			for _, f := range check(c.body.content["application/json"], document) {
+				got = append(got, pointerOf(f.location))
+			}
+
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("%d failures, want one at each of the %d objects", len(got), objects)
+			}
+		})
+	}
+}
+
 func TestNumberWithinTheBounds(t *testing.T) {
 	c := checkerOf(t, postSchema(`{"type":"array","items":{"type":"integer","minimum":1}}`))
 	body := "[12345678901234567890,1" + strings.Repeat("0", maxNumberLength-1) + "]"

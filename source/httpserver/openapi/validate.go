@@ -347,6 +347,9 @@ func check(schema *jsonschema.Schema, value any) []failure {
 		return nil
 	}
 	var result []failure
+	var invalidName failure // the failure of every object holding a refused name, its location apart
+	// The refused names, by the depth of the objects holding them.
+	refused := map[int]map[string]bool{}
 	for _, f := range failures(err.(*jsonschema.ValidationError)) { // Validate returns no other error
 		if f.named == nil {
 			result = append(result, f)
@@ -354,32 +357,42 @@ func check(schema *jsonschema.Schema, value any) []failure {
 		}
 		// The library's location of a refused name shares its storage with later locations, so only
 		// its length is right. The objects that deep holding the name are the ones it can mean.
-		for _, location := range holders(value, *f.named, len(f.location), nil) {
-			f.location = location
-			result = append(result, f)
+		depth := len(f.location)
+		if refused[depth] == nil {
+			refused[depth] = map[string]bool{}
+		}
+		refused[depth][*f.named] = true
+		invalidName = f
+	}
+	if len(refused) > 0 {
+		// One walk for all the names, with one failure for each object: a walk for each refused name
+		// makes failures in the square of the number of objects that hold it.
+		for _, location := range holders(value, refused, nil) {
+			invalidName.location = location
+			result = append(result, invalidName)
 		}
 	}
 	return result
 }
 
-// holders returns the location of each object depth levels below value that has the property.
-func holders(value any, property string, depth int, at []string) [][]string {
+// holders returns the location of each object, at or below the value found at the location, that has
+// a property refused at its depth.
+func holders(value any, refused map[int]map[string]bool, at []string) [][]string {
 	var result [][]string
 	switch value := value.(type) {
 	case map[string]any:
-		if _, ok := value[property]; ok && depth == 0 {
+		names := refused[len(at)]
+		held := false
+		for key, member := range value {
+			held = held || names[key]
+			result = append(result, holders(member, refused, append(at, key))...)
+		}
+		if held {
 			result = append(result, slices.Clone(at))
 		}
-		if depth > 0 {
-			for key, member := range value {
-				result = append(result, holders(member, property, depth-1, append(at, key))...)
-			}
-		}
 	case []any:
-		if depth > 0 {
-			for i, element := range value {
-				result = append(result, holders(element, property, depth-1, append(at, strconv.Itoa(i)))...)
-			}
+		for i, element := range value {
+			result = append(result, holders(element, refused, append(at, strconv.Itoa(i)))...)
 		}
 	}
 	return result
