@@ -1,12 +1,15 @@
 package openapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -236,6 +239,45 @@ func TestRawHandlerStreamsAnUpload(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusNoContent || !upload.read {
 		t.Errorf("answer = %d, body read %t", w.Code, upload.read)
+	}
+}
+
+// A form's parts that do not fit in memory are files, which nothing else removes.
+func TestRawHandlerLeavesNoUploadedFiles(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("TMP", dir)
+	files := func() int {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	for _, panics := range []bool{false, true} {
+		t.Run(fmt.Sprintf("panics %t", panics), func(t *testing.T) {
+			var form bytes.Buffer
+			parts := multipart.NewWriter(&form)
+			part, _ := parts.CreateFormFile("f", "f")
+			_, _ = part.Write(make([]byte, 1000))
+			_ = parts.Close()
+			held := 0
+			doc := apiDocument(`{"/a":{"post":{"requestBody":{"content":{"multipart/form-data":{}}},` + noContent + `}}}`)
+			h, _ := serverOf(t, apiOf(doc).Handle(Raw("POST", "/a", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseMultipartForm(1); err != nil {
+					t.Error(err)
+				}
+				held = files()
+				if panics {
+					panic("handler")
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))), nil)
+			send(h, "POST", "/a", false, &form, "Content-Type", parts.FormDataContentType())
+			if held != 1 || files() != 0 {
+				t.Errorf("files = %d while the handler runs and %d after it, want 1 and 0", held, files())
+			}
+		})
 	}
 }
 

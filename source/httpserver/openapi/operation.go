@@ -152,7 +152,14 @@ func Raw(method, path string, handler http.Handler) Operation {
 				return err
 			}
 		}
-		handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestKey{}, req)))
+		inner := r.WithContext(context.WithValue(r.Context(), requestKey{}, req))
+		// net/http removes the files of a multipart form only from the request it made itself.
+		defer func() {
+			if inner.MultipartForm != nil {
+				_ = inner.MultipartForm.RemoveAll()
+			}
+		}()
+		handler.ServeHTTP(w, inner)
 		return nil
 	}}
 }
