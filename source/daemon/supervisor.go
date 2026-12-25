@@ -409,12 +409,13 @@ func (s *Supervisor) runNode(ctx context.Context) error {
 // whose Start returned nil and for one whose Done then closed in the stop phase without a problem.
 //
 // A reload round ends with one record, or none when Run's context ends it: msgReloadRejected at
-// Warn, with no "runner", for a configuration the load failed to produce, carrying what
-// host.FieldErrorAttrs returns for the load's error and never its text, which may quote a
-// configuration value; msgReloadApplied at Info, with the names of the Runners whose Reload took it under
-// "runners", once every Runner offered it has taken it; or the Error record of the Reload failure
-// that begins shutdown, msgReloadFailed or msgPanicked, naming its Runner. msgReloadWaiting, at Warn
-// with no attributes, is only of UseReload, for a SIGHUP received before host.EventReady.
+// Warn, with no "runner", for a configuration the load failed to produce, carrying the attrs of
+// loaded and what host.FieldErrorAttrs returns for the load's error, and never the text of that
+// error or a panic value, which may quote a configuration value; msgReloadApplied at Info, with the
+// names of the Runners whose Reload took it under "runners", once every Runner offered it has taken
+// it; or the Error record of the Reload failure that begins shutdown, msgReloadFailed or
+// msgPanicked, naming its Runner. msgReloadWaiting, at Warn with no attributes, is only of
+// UseReload, for a SIGHUP received before host.EventReady.
 const (
 	msgStarted        = "runner started"
 	msgStopped        = "runner stopped"

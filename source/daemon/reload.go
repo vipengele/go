@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"syscall"
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/host"
@@ -33,12 +35,13 @@ type Reloader[T any] interface {
 // share a single deadline: the start timeout, or the end of Run's context. A load that fails or
 // does not return before the deadline rejects the configuration: no Runner is called, a Warn is
 // logged, every Runner stays on the configuration it has and Run keeps running. The error may quote
-// a configuration value, so the Warn carries only what host.FieldErrorAttrs returns for it: the
-// reason is the Err of the EventReloadRejected an Observer gets. A Reload that
-// returns an error, panics (under either PanicPolicy) or is still running at the deadline is
-// fatal to the run like a failed Start: Run begins shutdown and returns the failure naming the
-// Runner, ErrReloadTimeout for a Reload that overran. A deadline that passes between two Reloads
-// is ErrReloadTimeout naming no Runner, logged against the Runner whose Reload is not called.
+// a configuration value, so the Warn classifies the failure without its text, as "Logging" in the
+// package documentation lists, and the error itself is the Err of the EventReloadRejected an
+// Observer gets. A Reload that returns an error, panics (under either PanicPolicy) or is still
+// running at the deadline is fatal to the run like a failed Start: Run begins shutdown and returns
+// the failure naming the Runner, ErrReloadTimeout for a Reload that overran. A deadline that passes
+// between two Reloads is ErrReloadTimeout naming no Runner, logged against the Runner whose Reload
+// is not called.
 //
 // A nil load is rejected by New. Given more than once, the last WithReload wins. On Windows, where
 // there is no SIGHUP, a reload never fires. Without WithReload, Run subscribes to no signal.
@@ -121,12 +124,12 @@ func (r reloadRound) run(ctx context.Context, targets []reloadTarget) error {
 	defer cancel()
 
 	r.observe(ctx, Event{Kind: EventReloadStarted})
-	offer, err := r.load(roundCtx)
-	if err != nil {
+	l := r.load(roundCtx)
+	if l.err != nil {
 		if ctx.Err() == nil {
 			// The error text may hold a configuration value, so only the Observers get the error.
-			r.log.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected, host.FieldErrorAttrs(err)...)
-			r.observe(ctx, Event{Kind: EventReloadRejected, Err: err})
+			r.log.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected, append(l.attrs, host.FieldErrorAttrs(l.err)...)...)
+			r.observe(ctx, Event{Kind: EventReloadRejected, Err: l.err})
 		}
 		return nil
 	}
@@ -140,7 +143,7 @@ func (r reloadRound) run(ctx context.Context, targets []reloadTarget) error {
 			return r.interrupted(ctx, t.name, "")
 		}
 		result := make(chan outcome, 1)
-		go func() { result <- t.reload(roundCtx, offer) }()
+		go func() { result <- t.reload(roundCtx, l.offer) }()
 
 		select {
 		case o := <-result:
@@ -170,38 +173,105 @@ func (r reloadRound) failed(ctx context.Context, name string, err error) error {
 	return err
 }
 
+// The attributes of a rejected reload that say why the load failed, and the values of attrCause.
+const (
+	attrCause     = "cause"
+	attrErrorType = "error_type"
+	attrPanicType = "panic_type"
+	attrOp        = "op"
+	attrPath      = "path"
+	attrErrno     = "errno"
+
+	causeError   = "error"
+	causePanic   = "panic"
+	causeTimeout = "timeout"
+)
+
+// loaded is what a load came to: the offer of its configuration, or its err, with the attrs that
+// classify err in the log without its text or a panic value.
+type loaded struct {
+	offer offerFunc
+	err   error
+	attrs []slog.Attr
+}
+
 // load calls the hook's load in its own goroutine and waits for it under ctx. A load that panics is
 // reported as an error carrying the panic value; one still running when ctx is done is abandoned and
-// reported with the context's error.
-func (r reloadRound) load(ctx context.Context) (offerFunc, error) {
-	type loaded struct {
-		offer offerFunc
-		err   error
-	}
+// reported with the context's error. One that returns a context error once ctx is done overran too.
+func (r reloadRound) load(ctx context.Context) loaded {
+	timeout := []slog.Attr{slog.String(attrCause, causeTimeout)}
 	result := make(chan loaded, 1)
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
+				attrs := []slog.Attr{slog.String(attrCause, causePanic), slog.String(attrPanicType, fmt.Sprintf("%T", v))}
 				if cause, ok := v.(error); ok {
-					result <- loaded{err: fmt.Errorf("daemon: reload load panicked: %w", cause)}
+					result <- loaded{err: fmt.Errorf("daemon: reload load panicked: %w", cause), attrs: attrs}
 					return
 				}
-				result <- loaded{err: fmt.Errorf("daemon: reload load panicked: %v", v)}
+				result <- loaded{err: fmt.Errorf("daemon: reload load panicked: %v", v), attrs: attrs}
 			}
 		}()
 		offer, err := r.hook.load(ctx)
-		if err != nil {
-			err = fmt.Errorf("daemon: reload load: %w", err)
+		if err == nil {
+			result <- loaded{offer: offer}
+			return
 		}
-		result <- loaded{offer: offer, err: err}
+		attrs := timeout
+		if ctx.Err() == nil || !isContextErr(err) {
+			attrs = loadErrorAttrs(err)
+		}
+		result <- loaded{err: fmt.Errorf("daemon: reload load: %w", err), attrs: attrs}
 	}()
 
 	select {
 	case l := <-result:
-		return l.offer, l.err
+		return l
 	case <-ctx.Done():
-		return nil, fmt.Errorf("daemon: reload load: %w", ctx.Err())
+		return loaded{err: fmt.Errorf("daemon: reload load: %w", ctx.Err()), attrs: timeout}
 	}
+}
+
+// loadErrorAttrs classifies err, which a load returned: its type and, for an *fs.PathError, the
+// operation, the path and the system's error. An error holding a *config.FieldError gets no path,
+// since the path a Validator failed to open is the value of the key.
+func loadErrorAttrs(err error) []slog.Attr {
+	attrs := []slog.Attr{slog.String(attrCause, causeError), slog.String(attrErrorType, errorType(err))}
+	var pathErr *fs.PathError
+	if host.FieldErrorAttrs(err) != nil || !errors.As(err, &pathErr) {
+		return attrs
+	}
+	attrs = append(attrs, slog.String(attrOp, pathErr.Op), slog.String(attrPath, pathErr.Path))
+	var errno syscall.Errno
+	if errors.As(pathErr.Err, &errno) {
+		attrs = append(attrs, slog.String(attrErrno, errno.Error()))
+	}
+	return attrs
+}
+
+// errorType names the type of the first error in the chain of err that is not a generic wrapper
+// (errors.New, fmt.Errorf and errors.Join results), following a joined or multiply wrapped error
+// through its first error only. A chain of generic errors only is named by the type of err itself.
+func errorType(err error) string {
+	for e := err; e != nil; {
+		switch name := fmt.Sprintf("%T", e); name {
+		case "*errors.errorString", "*fmt.wrapError", "*fmt.wrapErrors", "*errors.joinError":
+		default:
+			return name
+		}
+		switch u := e.(type) { //nolint:errorlint // walks the chain itself
+		case interface{ Unwrap() error }:
+			e = u.Unwrap()
+		case interface{ Unwrap() []error }:
+			e = nil
+			if errs := u.Unwrap(); len(errs) > 0 {
+				e = errs[0]
+			}
+		default:
+			e = nil
+		}
+	}
+	return fmt.Sprintf("%T", err)
 }
 
 // interrupted returns what ends a round whose context is done: nil when ctx, the context given to

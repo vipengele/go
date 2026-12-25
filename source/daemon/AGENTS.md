@@ -85,8 +85,9 @@ golangci-lint run
 - `reload.go` — `Reloader[T]`, the optional interface of a Runner or a Host's member for applying a
   new configuration, `WithReload[T]`, which makes `Run` load and offer it on SIGHUP, and
   `reloadRound`, the one round both `Run` and `UseReload` run over their `reloadTarget`s. A load's
-  error may quote a configuration value, so "reload rejected" logs only `host.FieldErrorAttrs` of it
-  and the error itself goes to the Observers.
+  error may quote a configuration value, so "reload rejected" logs a classification without its text
+  or a panic value (`loaded.attrs`: `cause`, the type, the operation and path of an `*fs.PathError`)
+  and `host.FieldErrorAttrs` of it, and the error itself goes to the Observers.
 - `option.go` — `WithGrace`, `WithStartTimeout`, `WithHealth`, `WithPanicPolicy` (`PanicFail`,
   the default, or `PanicIsolate`), `WithInstanceLock`, which `New` rejects for an identity that
   fails `Validate`, `WithLogger`, `WithClock` (the clock seam, a `clock.Clock`), `WithReady` (the Ready seam), `WithSystemd`,

@@ -371,9 +371,19 @@
 // called, though the error Run returns names no Runner.
 //
 // The error of a load may quote a configuration value, a secret included, so "reload rejected"
-// carries neither it nor its text: only the "key" and "origin" that host.FieldErrorAttrs returns for
-// a *config.FieldError, and no attribute of the failure for any other error. The reason is the Err of
-// the EventReloadRejected an Observer gets.
+// carries neither it nor its text, nor the value of a panic. It says why under "cause":
+//
+//   - "timeout" for a load that overran the deadline of the round;
+//   - "panic" for one that panicked, with the type of the panic value under "panic_type";
+//   - "error" for one that returned an error, with the type of the first error in its chain that is
+//     not a generic wrapper under "error_type".
+//
+// An *fs.PathError a load returned adds its operation and path under "op" and "path" and the
+// system's error under "errno". A *config.FieldError adds the "key" and "origin" that
+// host.FieldErrorAttrs returns for it, and leaves out a path, which can be the value of the key. A
+// load that opens a file its configuration names has that path logged when it returns the
+// *fs.PathError outside a *config.FieldError. The error itself is the Err of the EventReloadRejected
+// an Observer gets.
 //
 // # Signals
 //

@@ -24,12 +24,12 @@ import (
 //
 // A load that fails, panics or overruns the deadline rejects the configuration: a Warn is logged,
 // no member is called and h keeps running. The error may quote a configuration value, so the Warn
-// carries only what host.FieldErrorAttrs returns for it: the reason is the Err of the
-// host.EventReloadRejected an Observer gets. A Reload that returns an error, panics or overruns the
-// deadline is fatal, a panic under host.PanicIsolate too: the Companion exits with the failure,
-// which stops h and names the member, as a *PanicError or with ErrReloadTimeout. The stop of h
-// interrupts a round, which is no failure, and no Reload begins after it; one still running is
-// abandoned, and may run alongside its member's Stop.
+// classifies the failure without its text, as "Logging" in the package documentation lists, and the
+// error itself is the Err of the host.EventReloadRejected an Observer gets. A Reload that returns
+// an error, panics or overruns the deadline is fatal, a panic under host.PanicIsolate too: the
+// Companion exits with the failure, which stops h and names the member, as a *PanicError or with
+// ErrReloadTimeout. The stop of h interrupts a round, which is no failure, and no Reload begins
+// after it; one still running is abandoned, and may run alongside its member's Stop.
 //
 // The Observers get the reload events with a context that is never cancelled, in the stop phase too,
 // where that of the Host's own events is the grace period's.

@@ -181,6 +181,23 @@ func TestUseReloadARejectedConfigurationKeepsItsErrorOutOfTheLog(t *testing.T) {
 	})
 }
 
+func TestUseReloadARejectedConfigurationIsLoggedWithItsCauseAndNoErrorText(t *testing.T) {
+	for _, tt := range rejections() {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := newReloadBench(t, tt.load)
+				b.start(t, newReloadMember("a", &reloadLog[int]{}))
+				b.hangup()
+				b.clock.Advance(b.h.StartTimeout())
+				synctest.Wait()
+				checkRejection(t, b.logs, tt.want)
+				b.cancel()
+				b.check(t, nil)
+			})
+		})
+	}
+}
+
 func seven(context.Context) (int, error) { return 7, nil }
 
 func TestUseReloadANilLoadIsAStartFailure(t *testing.T) {
