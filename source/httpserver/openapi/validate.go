@@ -60,12 +60,15 @@ func (c *checker) request(r *http.Request, pathParams map[string]string) (*input
 	}
 	if len(invalid) > 0 {
 		invalid = invalid[:min(len(invalid), maxErrors)]
-		return nil, &httpserver.Rejection{
-			Status: http.StatusBadRequest, Code: httpserver.CodeBadRequest,
-			Message: "request is invalid", Errors: invalid,
-		}
+		return nil, invalidRequest(invalid...)
 	}
 	return result, nil
+}
+
+func invalidRequest(invalid ...httpserver.FieldError) *httpserver.Rejection {
+	return &httpserver.Rejection{
+		Status: http.StatusBadRequest, Code: httpserver.CodeBadRequest, Message: "request is invalid", Errors: invalid,
+	}
 }
 
 // decodeBody decodes a JSON body, of a request or a response, in which no object repeats a name.

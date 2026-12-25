@@ -76,6 +76,28 @@ func TestRequestBodyTypes(t *testing.T) {
 	wantMismatch[NoBody](t, jsonType, `{"a":"hunter2"}`, "it is for no body")
 }
 
+func wantRefusedNumber[T any](t *testing.T, body string) {
+	t.Helper()
+	_, called, status, log := bodyOf[T](t, "application/json", body)
+	if called || status != http.StatusBadRequest || strings.Contains(log, "Level:ERROR") || strings.Contains(log, "hunter2") {
+		t.Errorf("%T from %s = %d, called %t, log %s; want a 400 and no value", *new(T), body, status, called, log)
+	}
+}
+
+// A schema accepts these numbers, so what the client sent is at fault and not the handler's type.
+func TestWholeNumbersTheTypeCannotHold(t *testing.T) {
+	wantRefusedNumber[int](t, `1.0`)
+	wantRefusedNumber[int](t, `1e2`)
+	wantRefusedNumber[int](t, `99999999999999999999`)
+	wantRefusedNumber[uint64](t, `-1`)
+	wantRefusedNumber[float64](t, `1e999`)
+	wantRefusedNumber[map[string]*int](t, `{"hunter2":1.0}`)
+
+	wantMismatch[int](t, "application/json", `1.5`, "type int failed at byte offset")
+	wantMismatch[string](t, "application/json", `1`, "type string failed at byte offset")
+	wantMismatch[bool](t, "application/json", `1`, "type bool failed at byte offset")
+}
+
 type numberHolder any
 
 // ownDecoding decodes itself, and so gets the bytes of its value.

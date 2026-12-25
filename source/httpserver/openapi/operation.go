@@ -14,6 +14,9 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
+
+	"go.vipengele.org/httpserver"
 )
 
 // Operation is a handler for the operation a document declares with a method and a path.
@@ -48,7 +51,9 @@ type Request[T any] struct {
 	// ignores case, and so can fill a field from a member the document does not declare.
 	//
 	// A body the document accepts and T cannot hold is a mismatch between the two: the request is
-	// answered 500, and what is logged does not quote the body.
+	// answered 500, and what is logged does not quote the body. A whole number is instead refused with
+	// a 400 where its field cannot hold it, or is an integer and the number is written as 1.0 or 1e2: a
+	// schema of integers accepts both.
 	Body T
 	// Path, Query, Header and Cookie hold the declared parameters that are present, by the name the
 	// document gives them. A value is an int64, float64, bool or string, or an []any of those.
@@ -239,12 +244,21 @@ func (req *Request[T]) decode(data []byte, isJSON bool) error {
 		// The text of a decoding error can quote the body, and so can UnmarshalTypeError.Field, which
 		// holds the keys of the maps on the way to the value.
 		if wrong := (*json.UnmarshalTypeError)(nil); errors.As(err, &wrong) {
+			if number := strings.TrimPrefix(wrong.Value, "number "); isNumeric(wrong.Type.Kind()) && isNumber(number) {
+				if _, _, whole := parseInteger(number); whole {
+					return invalidRequest(httpserver.FieldError{
+						In: "body", Message: "holds a number that is out of range, or an integer written with a fraction or an exponent",
+					})
+				}
+			}
 			return mismatch(fmt.Sprintf("decoding a value of type %v failed at byte offset %d", wrong.Type, wrong.Offset))
 		}
 		return mismatch(fmt.Sprintf("decoding failed with a %T", err))
 	}
 	return nil
 }
+
+func isNumeric(kind reflect.Kind) bool { return reflect.Int <= kind && kind <= reflect.Float64 }
 
 // exactly decodes into the value target points to, as encoding/json does but matching the names of
 // fields with their case, as a schema does. A json.Decoder that decodes into it passes on its options,

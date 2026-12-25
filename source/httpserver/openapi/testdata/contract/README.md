@@ -126,6 +126,9 @@ those its `$ref` leads to hold nothing but `"type": "string"`, `"format": "binar
 `contentEncoding`, `title`, `description`, `example`, `examples`, `default`, `deprecated`, `readOnly`,
 `writeOnly`, `$comment`, `externalDocs`, `xml` and `x-` extensions. Any other keyword is a rule.
 
+The number types of a language are its own. A whole number that the schema accepts and the type a handler
+asks for cannot hold may be refused with a 400.
+
 A server lists at most 100 errors in a refusal, and the JSON Pointer of an error in a body has at most
 1024 bytes: a longer one is that of the innermost enclosing value that fits. Which errors of more than
 100 it lists is its own.
