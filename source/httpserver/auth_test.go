@@ -943,6 +943,36 @@ func TestRequireAuthRunsTheHandlerAsTheAuthenticatedPrincipal(t *testing.T) {
 	}
 }
 
+// account is an application's own Principal, holding one scope.
+type account struct{ scope string }
+
+func (*account) Kind() securityctx.Kind { return securityctx.KindUser }
+
+func (*account) ID() string { return "bob" }
+
+func (a *account) HasClaim(_ context.Context, c securityctx.Claim) (bool, error) {
+	return c.Type() == "scope" && c.Value() == a.scope, nil
+}
+
+func TestRequireAuthHandsTheHandlerTheAuthenticatorsOwnPrincipal(t *testing.T) {
+	want := &account{scope: "jobs:read"}
+	next := &securityRecorder{}
+	srv, err := httpserver.New(next).Authenticator(httpserver.Static(authenticating{want})).Build(context.Background())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	serveX(srv, "/x")
+
+	if !next.ok || next.sc.Principal() != securityctx.Principal(want) {
+		t.Fatalf("handler's principal = %v (held %t), want the authenticator's own value", next.sc.Principal(), next.ok)
+	}
+	has, err := next.sc.Principal().HasClaim(context.Background(), securityctx.ScopeClaim("jobs:read"))
+	if !has || err != nil {
+		t.Errorf("HasClaim(jobs:read) = %t, %v; want true, nil", has, err)
+	}
+}
+
 func TestRequireAuthOpenPathPassesTheRequestUnchanged(t *testing.T) {
 	ctx, end := execctx.Child(context.Background())
 	defer end()
