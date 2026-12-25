@@ -4,8 +4,8 @@ Status: accepted. It refines ADR-0058, which stands except where this record say
 rule that a Turn whose **Claim** expired always resumes.
 `0062-what-every-ai-seam-shares-lives-in-ai-core.md` supersedes the statements that a payload is the
 encoding of `conversational/core`, that `Describer` is an interface of it and that `agent/core`
-requires it only: the encoding and the description are `ai/core`'s. The code follows this record
-until `ai/core` exists.
+requires it only: the encoding and the description are `ai/core`'s. The code follows this record:
+there is no `ai/core`.
 
 ADR-0058 fixed the Store's operations and left open what an entry carries, how a lost answer is treated, what
 happens to a Turn nobody redelivers, and how the Agent learns which model it runs. They are hard to change once

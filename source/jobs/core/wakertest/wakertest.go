@@ -31,7 +31,8 @@ var _ core.Waker = (*Waker)(nil)
 // Waker is a core.Waker for tests. Its methods are safe to call from any goroutine. A delivery's
 // handler may call any of them but Advance, such as Register and Cancel: the lock guarding the
 // Waker's state is not held while a delivery is posted. A handler that calls Advance blocks until
-// its delivery times out, since the Advance that posted the delivery is still running.
+// the Advance that posted its delivery returns: after that delivery times out, and after every
+// redelivery due by the instant it advances to.
 //
 // A delivery that fails, by a transport error, a timeout or an answer outside 2xx, is redelivered
 // after a backoff measured on the manual clock: the initial backoff after the first failure,

@@ -5,7 +5,7 @@ Status: accepted. Its Runner contract is superseded by
 and one grace period for the whole shutdown stand. Health is decided in
 `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md`.
 `0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
-supersedes the Supervisor with the `host` project; this record governs `daemon` while it runs on a
+supersedes the Supervisor with the `host` project; this record governs `daemon`, which runs on a
 Supervisor.
 
 A daemon runs several pieces of long-running work, and some depend on others: a server on the

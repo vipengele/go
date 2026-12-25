@@ -4,8 +4,8 @@ Status: accepted. It relates to `docs/adr/0004-projects-nest-and-take-vanity-mod
 places a project by its purpose, and to `docs/adr/0042-resilience-is-its-own-project.md`, whose
 standard-library-only rule it follows.
 `0063-a-query-is-checked-by-its-provider-and-its-answer-against-its-schema.md` supersedes the statement
-that the validator is kept in the project's tests. The code follows this record until `jsonschema`
-exports the validator.
+that the validator is kept in the project's tests. The code follows this record: `jsonschema` exports
+no validator.
 
 A consumer publishes the JSON its Go code writes as a versioned contract and generates TypeScript
 types from it. The writer and the reader must not drift, so the schema is generated from the Go types

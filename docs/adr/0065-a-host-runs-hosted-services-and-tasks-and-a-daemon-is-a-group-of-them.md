@@ -12,8 +12,7 @@ be set from configuration as well as from flags. It amends
 `source/host` implements the rules on the Host itself: the kinds of work, the engine, the run call,
 the build steps and the process-wide state. The rules on its users are decided and not in the code:
 `httpserver`, `daemon` and `cli/core` do not depend on `host`, `daemon` exports a Runner and a
-Supervisor, and a command line runs under no Host. While that holds, the two records superseded above
-govern `daemon`.
+Supervisor, and a command line runs under no Host. The two records superseded above govern `daemon`.
 
 A server, daemons and commands in one program need one configuration, one logger, one root context,
 one stop order and one grace period. A Supervisor per daemon gives each its own, and a server built

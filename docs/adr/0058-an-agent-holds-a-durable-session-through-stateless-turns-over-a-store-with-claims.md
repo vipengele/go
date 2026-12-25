@@ -7,7 +7,7 @@ that lasts days across many inputs, such as one held on a messaging channel. It 
 (`0050-postgres-is-a-project-of-its-own-on-pgx-with-pooled-and-direct-endpoints-and-a-forward-migration-runner.md`)
 for the Postgres project. `0062-what-every-ai-seam-shares-lives-in-ai-core.md` supersedes the
 statement that `conversational/core` owns the stored form of a **Message**, which is `ai/core`'s.
-The code follows this record until `ai/core` exists.
+The code follows this record: there is no `ai/core`.
 
 An **Agent** holds no state. Everything that persists is in a **Session**, an append-only log, and the unit
 of work is a **Turn**: one **Input** in, **Round**s of model and tool calls until the **Model** stops, the
