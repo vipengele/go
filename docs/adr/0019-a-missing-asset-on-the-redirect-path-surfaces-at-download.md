@@ -1,7 +1,9 @@
 # A missing asset on the redirect path surfaces at download
 
-Status: extends ADR-0016, whose redirect path returns a release with no listed assets, and ADR-0003,
-whose `update` project owns asset selection.
+Status: extends ADR-0016
+(`0016-the-default-update-source-reads-the-github-latest-redirect-then-the-api.md`), whose redirect
+path returns a release with no listed assets, and ADR-0003, whose `update` project owns asset
+selection.
 
 `Config.Select` names the archive and the checksums asset of a release for the tool's platform. A
 release read through the web redirect (ADR-0016) names a tag and no assets, so `Select` cannot check

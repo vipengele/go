@@ -5,11 +5,13 @@ the release pull request `toleo release` opens merges. It superseded the rule of
 `0001-each-project-is-a-go-module-released-by-its-own-prefixed-tag.md` that a human pushes the tag,
 and amends the release pull request and `tag` job paragraphs of
 `0006-a-sibling-is-developed-by-a-directory-replace-and-released-dependency-first.md`. It leaves the
-permission seam of `0033-a-tool-releases-through-the-update-release-workflow-pinned-at-the-update-tag.md`
-as the ground for how the release jobs hold their tokens. The rule that a dependency chain needs one
-pull request per tier is replaced by `0038-a-dependent-is-released-from-a-release-commit.md`.
-Since ADR-0047 (`0047-go-vipengele-org-is-served-by-go-vanity.md`), the wait below for the module
-list of ADR-0016 is a wait for the go-vanity deploy of the project's registry entry.
+permission seam of
+`0033-a-tool-releases-through-the-update-release-workflow-pinned-at-the-update-tag.md` as the ground
+for how the release jobs hold their tokens. The rule that a dependency chain needs one pull request
+per tier is replaced by `0038-a-dependent-is-released-from-a-release-commit.md`. Since ADR-0047
+(`0047-go-vipengele-org-is-served-by-go-vanity.md`), the wait below for the module list of ADR-0016
+(`0016-the-vanity-module-list-is-published-as-data-to-r2-from-main.md`) is a wait for the go-vanity
+deploy of the project's registry entry.
 
 A project is released when a pull request that adds `docs/release-notes/<path>/vX.Y.Z.md` merges to
 `main`. The workflow `auto-release.yml` then tags the project and releases it. The tag form stays

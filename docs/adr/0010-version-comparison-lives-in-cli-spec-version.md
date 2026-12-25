@@ -36,9 +36,8 @@ graph:
 
 - `cli/spec` requires it directly.
 - `cli/core` requires it as an indirect dependency, because `buildinfo` imports `cli/spec/version`.
-- `update` requires `cli/spec` and its `go.mod` lists no `golang.org/x/mod`. It takes the
-  dependency, as an indirect require, when it first imports `cli/spec/version`.
-- `daemon` requires no sibling and no module, and is not reached.
+- `update` requires it directly, for the `semver` package its channels and tags are read with.
+- `daemon` requires it as an indirect dependency, through `cli/spec` and `update`.
 - `commons` is not reached.
 
 ## Considered options

@@ -1,6 +1,9 @@
 # Extraction derives the format from the config and stages the binary in the caller's directory
 
-Status: extends ADR-0020, whose verified archive the extraction step consumes.
+Status: extends ADR-0020
+(`0020-a-download-returns-a-verified-archive-the-caller-never-sees-unverified.md`), whose verified
+archive the extraction step consumes. Amended by `0031-update-on-windows.md`, which makes the
+default extension follow the operating system.
 
 `Config.Extract` turns a verified `*Archive` into a `*Staged` binary: a new file, mode 0700 and
 synced, that the caller renames into place or discards. The archive's bytes are untrusted input to
@@ -12,8 +15,9 @@ checksums file, not for the archive's contents.
 - **The format is derived from the `Config`, never from the bytes.** An `AssetTemplate` without
   `{ext}` names a raw binary. Otherwise `AssetExt` decides: `tar.gz` or `tgz` is a gzip-compressed
   tar and `zip` is a zip, matched exactly in lower case. An empty template or extension counts as
-  `asset.DefaultTemplate` or `asset.DefaultExt`. `Validate` rejects any other `AssetExt` when the
-  template holds `{ext}`, so a misconfigured tool fails before it downloads anything.
+  `asset.DefaultTemplate` or `asset.DefaultExtFor` of the resolved GOOS. `Validate` rejects any
+  other `AssetExt` when the template holds `{ext}`, so a misconfigured tool fails before it
+  downloads anything.
 - **The staged file lives in a directory the caller supplies.** `Extract` takes `dir`, which has no
   default and must exist. The file is created there with `os.CreateTemp(dir, TempPrefix+"*")`, so
   the caller chooses the directory of the file it will rename into place and the rename stays on one
@@ -54,7 +58,8 @@ checksums file, not for the archive's contents.
 - **Skipping unsafe entries and extracting the rest.** An archive that holds a link or a traversal
   path is malformed or hostile, and extracting around it trusts the rest of what it holds. Rejecting
   it whole is also order-independent.
-- **An empty `AssetExt` meaning raw.** An empty `AssetExt` resolves to `tar.gz`, as every empty
-  field resolves to its default. A raw binary is written by leaving `{ext}` out of the template.
+- **An empty `AssetExt` meaning raw.** An empty `AssetExt` resolves to `zip` on Windows and
+  `tar.gz` elsewhere, as every empty field resolves to its default. A raw binary is written by
+  leaving `{ext}` out of the template.
 - **Trusting zip's declared sizes.** The central directory is attacker-controlled, so a declared
   size cannot bound the output. The cap counts bytes actually decompressed.

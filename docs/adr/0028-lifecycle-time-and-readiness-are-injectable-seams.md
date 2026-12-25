@@ -5,15 +5,18 @@ Status: accepted. It extends
 `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md`, whose start
 timeout, grace period, per-check timeout and uptime it leaves unchanged and makes testable from
 outside the package.
+`0049-httpserver-is-a-project-of-its-own-and-owns-the-serve-lifecycle-and-health.md` places the Health
+model, and the option for its clock, in `go.vipengele.org/httpserver/health`.
 
 A Supervisor's deadlines and Health's timings are measured against a clock, and a Supervisor has a
 moment at which every Runner is up and it begins waiting. A test of a start timeout, a stop grace, a
 reload round or a check timeout either waits real wall time or reaches into unexported state, and a
-package outside `go.vipengele.org/daemon` can do neither. The package therefore exports two seams:
-a clock and a readiness callback. They exist so that a test of code built on `daemon` can drive
-time with the manual clock of `go.vipengele.org/commons/clock/clocktest`, and so that a public
-test kit, `go.vipengele.org/daemon/daemontest`, with a fake `Runner` and a helper that starts a
-Supervisor on `127.0.0.1:0`, can be built on exported API only.
+package outside `go.vipengele.org/daemon` can do neither. The package therefore exports two seams,
+a clock and a readiness callback, and `go.vipengele.org/httpserver/health` a clock of its own. They
+exist so that a test of code built on `daemon` can drive time with the manual clock of
+`go.vipengele.org/commons/clock/clocktest`, and so that a public test kit,
+`go.vipengele.org/daemon/daemontest`, with a fake `Runner` and a helper that starts a Supervisor on
+`127.0.0.1:0`, can be built on exported API only.
 
 ## The rule
 
@@ -22,8 +25,9 @@ Supervisor on `127.0.0.1:0`, can be built on exported API only.
   `stop` reports whether it prevented that, as `time.Timer.Stop` does. `daemon` declares no clock
   type of its own.
 - **Options.** `WithClock(clock.Clock) Option` sets the Supervisor's clock; `WithClock(nil)` is an
-  error from `New`. `WithHealthClock(clock.Clock) HealthOption` sets Health's clock; a
-  `HealthOption` has no error return, so nil means the real clock. Without either option the clock
+  error from `New`. `health.WithClock(clock.Clock) health.Option`, of
+  `go.vipengele.org/httpserver/health`, sets Health's clock; a `health.Option` has no error return, so
+  nil means the real clock. Without either option the clock
   is `clock.System()`.
 - **One deadline constructor.** An unexported `withDeadline(clk, parent, d)` builds every
   deadline. When `clock.IsSystem` reports the clock as the real one it is exactly

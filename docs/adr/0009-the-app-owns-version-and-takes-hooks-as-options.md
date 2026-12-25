@@ -1,6 +1,9 @@
 # The `App` owns `version` and takes hooks as options
 
-Status: amends ADR-0003 and ADR-0005.
+Status: amends ADR-0003 and ADR-0005. Amended by `0016-pre-run-hooks-return-the-context.md`, which
+has a pre-run hook return the context, and by
+`0017-the-config-command-group-is-an-opt-in-app-option.md`, which places the `version` command in
+`cli/core/command/version`.
 
 A tool built on `cli/core` assembles its commands into a `cli.App` in its `main`: `cli.New` takes
 the tool's `spec.Identity` and options, `Add` adds a `spec.Command` tree, and `Execute` runs it.
@@ -39,7 +42,7 @@ cobra with it, under every project that contributes a command.
 
 ## The `App` owns `version`
 
-Every root the `App` runs holds the `version` command of `cli/core/versioncmd`, after the added
+Every root the `App` runs holds the `version` command of `cli/core/command/version`, after the added
 commands. A tool does not add it; a command named `version` that a tool adds is a duplicate name,
 and the tree is invalid. The build information is the running binary's, read with
 `buildinfo.Read`, unless an option gives it.

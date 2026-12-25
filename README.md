@@ -15,6 +15,7 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/cli/spec`](source/cli/spec) | `go.vipengele.org/cli/spec` |
 | [`source/update`](source/update) | `go.vipengele.org/update` |
 | [`source/daemon`](source/daemon) | `go.vipengele.org/daemon` |
+| [`source/daemon/telemetry`](source/daemon/telemetry) | `go.vipengele.org/daemon/telemetry` |
 | [`source/commons`](source/commons) | `go.vipengele.org/commons` |
 | [`source/config`](source/config) | `go.vipengele.org/config` |
 | [`source/cli/state`](source/cli/state) | `go.vipengele.org/cli/state` |
@@ -23,8 +24,13 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/filestore/s3`](source/filestore/s3) | `go.vipengele.org/filestore/s3` |
 | [`source/jsonschema`](source/jsonschema) | `go.vipengele.org/jsonschema` |
 | [`source/httpclient`](source/httpclient) | `go.vipengele.org/httpclient` |
+| [`source/httpclient/telemetry`](source/httpclient/telemetry) | `go.vipengele.org/httpclient/telemetry` |
 | [`source/httpserver`](source/httpserver) | `go.vipengele.org/httpserver` |
+| [`source/httpserver/telemetry`](source/httpserver/telemetry) | `go.vipengele.org/httpserver/telemetry` |
 | [`source/postgres`](source/postgres) | `go.vipengele.org/postgres` |
+| [`source/postgres/telemetry`](source/postgres/telemetry) | `go.vipengele.org/postgres/telemetry` |
+| [`source/resilience`](source/resilience) | `go.vipengele.org/resilience` |
+| [`source/telemetry/core`](source/telemetry/core) | `go.vipengele.org/telemetry/core` |
 | [`source/jobs/core`](source/jobs/core) | `go.vipengele.org/jobs/core` |
 | [`source/ai/agent/core`](source/ai/agent/core) | `go.vipengele.org/ai/agent/core` |
 | [`source/ai/conversational/core`](source/ai/conversational/core) | `go.vipengele.org/ai/conversational/core` |
@@ -32,7 +38,9 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/host`](source/host) | `go.vipengele.org/host` |
 | [`source/examples/greet`](source/examples/greet) | `go.vipengele.org/examples/greet`, an example tool the [consumer guide](docs/guide/consumer.md) quotes; never tagged, not for `go get` |
 
-A project's module path is `go.vipengele.org/<project>`, which needs Go 1.27 or later:
+A project's module path is `go.vipengele.org/<project>`, which needs the Go release its `go`
+directive names, a patch release of Go 1.27, or a later one. An older Go works only when the go command
+may download that toolchain:
 
 ```sh
 go get go.vipengele.org/<project>@latest
@@ -63,8 +71,8 @@ dependents ([ADR-0053](docs/adr/0053-projects-are-released-by-toleo.md)).
 
 1. `mkdir source/<project> && cd source/<project> && go mod init go.vipengele.org/<project>`
 2. Add a component to [`.lydite/components.yml`](.lydite/components.yml), a `gomod` entry to
-   [`.gt-repo.yaml`](.gt-repo.yaml), a module to [`.toleo.yaml`](.toleo.yaml) and a `use` line to
-   `go.work`.
+   [`.gt-repo.yaml`](.gt-repo.yaml), a module to [`.toleo.yaml`](.toleo.yaml), a `use` line to
+   `go.work` and a row to the table at the top of this file.
 3. Run `gt repo sync` and `toleo repo sync`.
 4. Merge the new `go.mod`, then add the project to `go.vipengele.org`: a pull request to
    [vipengele/go-vanity](https://github.com/vipengele/go-vanity) adds its entry to

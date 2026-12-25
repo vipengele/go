@@ -3,7 +3,9 @@
 Status: accepted; superseded by ADR-0049 as to its placement, the kit being a project of its own
 and not a package of `daemon`, its Errors clause superseded by ADR-0049 (rejections answered by an
 ordered chain of error handlers, the envelope the fallback), the rest standing, and its options (the `With…` option form of `New`) replaced by the builder of
-ADR-0049. It decides the HTTP hardening that
+ADR-0049. Its Authenticator clause is amended by
+`0057-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`,
+which has an authenticator name the Principal a request runs as. It decides the HTTP hardening that
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` leaves out. The
 Runner contract of that ADR and the health endpoints of
 `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md` stand.
@@ -11,8 +13,7 @@ Runner contract of that ADR and the health endpoints of
 A daemon that serves an API needs the same protections each time: a panic must not take the process
 down, a rebound hostname or a foreign web page must not reach it, a caller must prove who it is,
 and a slow or oversize request must not hold it. `go.vipengele.org/httpserver` builds that
-`*http.Server`, which the HTTP Runner then serves. ADR-0003 assigns the HTTP server kit to the
-`daemon` project, so it is a package of `daemon`, not a project of its own.
+`*http.Server`, which the HTTP Runner then serves. The kit is a project of its own (ADR-0049).
 
 ## The rule
 
@@ -25,16 +26,16 @@ and a slow or oversize request must not hold it. `go.vipengele.org/httpserver` b
   host or a foreign origin is refused before a credential is looked at. LimitBody is innermost: the
   body of a request refused earlier is never read. The middleware are exported for a server
   assembled by hand; the builder offers no way to reorder or drop one.
-- **Authenticator.** `Authenticator` is an interface of `Authenticate(*http.Request) error` and
-  `Challenge() string`, the value of the `WWW-Authenticate` header of a 401. `BearerToken` is built
-  in: it reads the token from a func on every request, so a rotated token applies at once, and
-  compares SHA-256 digests in constant time, which reveals the content of neither token. Hashing
-  each token takes time that follows its length, so the comparison does not hide the length of
-  either: the expected token's length is configuration, not a secret. An
-  empty token rejects every request, so a daemon that has not been given a token fails closed. The
-  interface exists because a daemon's callers are not always bearer clients (a mutual-TLS identity,
-  a signed request); `Builder.Authenticator` takes any implementation and `Builder.BearerTokenFunc` is the
-  common case.
+- **Authenticator.** `Authenticator` is an interface of
+  `Authenticate(*http.Request) (securityctx.Principal, error)` and `Challenge() string`, the value
+  of the `WWW-Authenticate` header of a 401. `BearerToken` is built in: it reads the token from a
+  func on every request, so a rotated token applies at once, and compares SHA-256 digests in
+  constant time, which reveals the content of neither token. Hashing each token takes time that
+  follows its length, so the comparison does not hide the length of either: the expected token's
+  length is configuration, not a secret. An empty token rejects every request, so a daemon that has
+  not been given a token fails closed. The interface exists because a daemon's callers are not
+  always bearer clients (a mutual-TLS identity, a signed request); `Builder.Authenticator` takes any
+  implementation and `Builder.BearerTokenFunc` is the common case.
 - **Unauthenticated paths.** `Builder.UnauthenticatedPaths` lists the paths that skip authentication,
   matched as `http.ServeMux` matches a pattern. Only a canonical request path can match: one whose
   URL has no `RawPath`, so no escape such as `%2F` hides a slash, and whose path is already rooted

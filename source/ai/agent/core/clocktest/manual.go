@@ -107,5 +107,12 @@ func (m *Manual) Advance(d time.Duration) {
 func (m *Manual) Pending() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.sleepers)
+	n := 0
+	for _, s := range m.sleepers {
+		// A cancelled sleep stays in sleepers until its own goroutine removes it.
+		if s.ctx.Err() == nil {
+			n++
+		}
+	}
+	return n
 }

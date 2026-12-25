@@ -12,6 +12,4 @@ anchors:
 confidence: verified
 ---
 
-`serve` replaces any `srv.BaseContext` with one returning a base context detached from ctx's cancellation and security context (`source/httpserver/serve.go:176-178`), cancelled only after Stop's drain (doc comment `serve.go:113-118`). The daemon HTTP Runner's `Start` reaches it through `httpserver.Start`/`StartListener` (`source/daemon/http.go:183-188`). `Builder.Build` therefore leaves `BaseContext` nil (`source/httpserver/builder.go:385`); a caller setting their own on a server passed to `NewHTTPServer` or `httpserver.Start` loses it, and a server must not be passed to a second Start while running (`serve.go:136-138`).
-
-The kit moved from `source/daemon/httpserver/` to the project `source/httpserver` (ADR-0049).
+`serve` replaces any `srv.BaseContext` with one returning a base context detached from ctx's cancellation and security context (`source/httpserver/serve.go:176-178`), cancelled only after Stop's drain (doc comment `serve.go:113-118`). The daemon HTTP Runner's `Start` reaches it through `httpserver.StartListener`/`Start` (`source/daemon/http.go:186`, `:188`). `Builder.Build` leaves `BaseContext` nil (doc comment `source/httpserver/builder.go:385`); a caller setting their own on a server passed to `NewHTTPServer` or `httpserver.Start` loses it, and a server must not be passed to a second Start while running (`serve.go:136-138`).

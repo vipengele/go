@@ -1,7 +1,9 @@
 # A release is refused unsigned unless the consumer opts out
 
-Status: amends ADR-0024, whose verification applies only when `TrustedKeys` is non-empty, and its
-install script rule, which continues without `minisign`.
+Status: amends ADR-0024
+(`0024-release-assets-are-authenticated-by-a-minisign-signature-over-the-checksums-file.md`), whose
+verification applies only when `TrustedKeys` is non-empty, and its install script rule, which
+continues without `minisign`.
 
 A signature that is checked only when a tool remembers to configure keys protects no tool that
 forgot. An `update.Config` that names no key and says nothing else would update on the checksums

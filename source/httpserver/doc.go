@@ -2,9 +2,10 @@
 // of a server that wraps a handler in a fixed chain of hardening middleware with conservative
 // timeouts and limits, and Build returns it, logging its warnings with the context given. Serve, or Builder.Serve, serves a server until a
 // context ends and then drains it, as Serving describes; a server served by hand without TLS uses
-// ListenAndServe or Serve, one built with TLS ListenAndServeTLS("", "") or ServeTLS(l, "", ""). The
-// middleware are exported for a server assembled by hand. A program built on go.vipengele.org/host
-// has its Host serve the server, as Running under a Host describes.
+// ListenAndServe or Serve, one built with TLS ListenAndServeTLS("", "") or ServeTLS(l, "", ""). Most
+// of the middleware are exported for a server assembled by hand, as Assembling by hand describes. A
+// program built on go.vipengele.org/host has its Host serve the server, as Running under a Host
+// describes.
 //
 //	srv, err := httpserver.New(h).
 //		Addr(":8080").
@@ -61,6 +62,18 @@
 //     without credentials being looked at.
 //   - LimitBody is innermost, so the body of a request refused earlier is never read and only an
 //     authenticated request, or one for an unauthenticated path, gets a body reader.
+//
+// # Assembling by hand
+//
+// Recover, Log, SecureHeaders, AllowHosts, AllowOrigins, RequireAuth and LimitBody are exported, for a
+// server that needs another chain. The other steps are not, and a chain without them has no request ID,
+// no execution context, no CORS headers, no error handlers but the built-in envelope, and no log record
+// of a refusal, whose cause goes to the logger the first step stores.
+//
+// RequireAuth needs the execution context: without one it answers 500 to every request with valid
+// credentials. Such a chain starts a unit of work for each request before RequireAuth, with
+// execctx.NewUnitOfWork, or execctx.ContinueFrom for a request that carries a Correlation ID, and closes
+// it when the request ends.
 //
 // # Authentication
 //

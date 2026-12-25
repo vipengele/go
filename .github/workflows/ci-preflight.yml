@@ -37,7 +37,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Every directive names one release (agentic/rules/
+      # Every directive names one release (.agentic-toolkit/definitions/rules/
       # go-directive-names-a-patched-release.md). Checked on every change,
       # whichever projects it touches: a go.work-only change selects none.
       # The check reads and writes directives through `go mod edit`.
