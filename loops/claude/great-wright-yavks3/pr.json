@@ -1,0 +1,17 @@
+{
+  "branch": "claude/great-wright-yavks3",
+  "created": "2026-12-25T11:13:41Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "d0d198d06e3a3479237618d437d52961183db822",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-25T11:13:41Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
