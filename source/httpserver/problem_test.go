@@ -64,6 +64,27 @@ func TestProblemDetailsOmitsRequestIDWhenAbsent(t *testing.T) {
 	}
 }
 
+func TestProblemDetailsWritesFieldErrorsWithEveryMember(t *testing.T) {
+	rec := problemRecord(t, &Rejection{Status: http.StatusBadRequest, Code: CodeBadRequest, Message: "bad", Errors: []FieldError{
+		{In: "query", Path: "limit", Message: "not a number"},
+		{In: "body"},
+	}}, "")
+
+	want := `"errors":[{"in":"query","path":"limit","message":"not a number"},{"in":"body","path":"","message":""}]`
+	if !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("body %q, want it to carry %s", rec.Body, want)
+	}
+}
+
+func TestProblemDetailsOmitsErrorsWhenThereAreNone(t *testing.T) {
+	for _, fields := range [][]FieldError{nil, {}} {
+		rec := problemRecord(t, &Rejection{Status: http.StatusBadRequest, Code: CodeBadRequest, Message: "bad", Errors: fields}, "")
+		if strings.Contains(rec.Body.String(), `"errors"`) {
+			t.Errorf("body %q carries errors", rec.Body)
+		}
+	}
+}
+
 func TestProblemDetailsAnswersABearer401WithItsChallenge(t *testing.T) {
 	srv := mustBuild(t, New(builderHandler()).BearerTokenFunc(func() string { return "s3cret" }, securityctx.User("alice")).ErrorHandler(ProblemDetails()))
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)

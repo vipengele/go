@@ -13,7 +13,8 @@ import (
 // Code is the machine-readable code of a Rejection, the "code" an error body carries.
 type Code string
 
-// The codes the kit raises. Each string is the wire value a client sees; the Go name and the
+// The codes the kit raises, and CodeNotFound and CodeMethodNotAllowed, which the kit never raises
+// and which are for handlers. Each string is the wire value a client sees; the Go name and the
 // string differ where HTTP's own naming does: CodeUnauthenticated, a 401, is "unauthorized", and
 // CodeUnauthorized, a 403, is "forbidden".
 const (
@@ -25,6 +26,8 @@ const (
 	CodeBodyTooLarge         Code = "body_too_large"
 	CodeBadRequest           Code = "bad_request"
 	CodeUnsupportedMediaType Code = "unsupported_media_type"
+	CodeNotFound             Code = "not_found"
+	CodeMethodNotAllowed     Code = "method_not_allowed"
 )
 
 // The orders of the error handlers the kit and its conventions place. A handler with a lower
@@ -45,8 +48,8 @@ const (
 // may decide on the request, its Accept header or method say; a handler that returns false passes
 // the rejection to the next. Handle fills resp, which Reject then writes.
 //
-// Both are given a copy of the rejection, so a change a handler makes to it, or to its Header, is
-// seen by no other handler and not by Reject. A panic in either is logged and the rejection is
+// Both are given a copy of the rejection, so a change a handler makes to it, to its Header or to its
+// Errors is seen by no other handler and not by Reject. A panic in either is logged and the rejection is
 // answered by the built-in envelope handler.
 type ErrorHandler interface {
 	Order() int

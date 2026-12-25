@@ -10,22 +10,36 @@ import (
 )
 
 // Rejection is a request the server refuses: the status and code it is answered with, a message a
-// client may read, the cause and the headers the protocol requires on the response.
+// client may read, the errors of single fields, the cause and the headers the protocol requires on
+// the response.
 //
 // Status and Code are independent: the raiser sets both and the kit derives neither. Err is the
 // cause, for logs, and never reaches a response body. Header holds the headers the raiser requires,
 // WWW-Authenticate on a 401 say, which Reject sets over every handler's, unless the final status
 // is a 3xx, which gets none of it: a redirect's Location comes from the ErrorHandler that answers
-// it. Content-Type, Content-Length and Transfer-Encoding there are ignored.
+// it. Content-Type, Content-Length and Transfer-Encoding there are ignored. Message, and the Message
+// of each of Errors, is shown to the client. Errors is written by ProblemDetails and not by the
+// built-in envelope handler.
 type Rejection struct {
 	Status  int
 	Code    Code
 	Message string
 	Err     error
 	Header  http.Header
+	Errors  []FieldError
 }
 
-// Error returns the code and the message, and the cause when there is one.
+// FieldError is what is wrong with one value of a request. In is where the value is: "path",
+// "query", "header", "cookie" or "body". Path is a parameter's name, or the JSON Pointer of a value
+// in the body, the empty one being the whole body. Message is shown to the client.
+type FieldError struct {
+	In      string `json:"in"`
+	Path    string `json:"path"`
+	Message string `json:"message"`
+}
+
+// Error returns the status, the code and the message, and the cause when there is one. It leaves
+// Errors out, since their messages may quote what the client sent.
 func (r *Rejection) Error() string {
 	s := strconv.Itoa(r.Status) + " " + string(r.Code) + ": " + r.Message
 	if r.Err != nil {
@@ -37,10 +51,11 @@ func (r *Rejection) Error() string {
 // Unwrap returns the cause.
 func (r *Rejection) Unwrap() error { return r.Err }
 
-// clone returns a copy of r whose Header shares no storage with r's.
+// clone returns a copy of r whose Header and Errors share no storage with r's.
 func (r *Rejection) clone() *Rejection {
 	c := *r
 	c.Header = r.Header.Clone()
+	c.Errors = slices.Clone(r.Errors)
 	return &c
 }
 

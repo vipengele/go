@@ -76,12 +76,15 @@ func TestBuiltInHandlerWritesTheEnvelopeOfEveryCode(t *testing.T) {
 		httpserver.CodeInternal, httpserver.CodeHostNotAllowed, httpserver.CodeOriginNotAllowed,
 		httpserver.CodeUnauthenticated, httpserver.CodeUnauthorized, httpserver.CodeBodyTooLarge,
 		httpserver.CodeBadRequest, httpserver.CodeUnsupportedMediaType,
+		httpserver.CodeNotFound, httpserver.CodeMethodNotAllowed,
 	}
 	for _, code := range codes {
 		got := serveBuilt(t, httpserver.New(rejecting(httpserver.Rejection{
 			Status: http.StatusTeapot, Code: code, Message: "a message", Err: errors.New("secret cause"),
+			Errors: []httpserver.FieldError{{In: "query", Path: "limit", Message: "field message"}},
 		})))
 
+		// The exact body: the envelope carries no field errors.
 		assertBuiltIn(t, got, http.StatusTeapot, string(code), "a message")
 		if strings.Contains(got.Body.String(), "secret cause") {
 			t.Errorf("%s: body carries the cause: %q", code, got.Body)
@@ -99,6 +102,8 @@ func TestWireCodes(t *testing.T) {
 		httpserver.CodeBodyTooLarge:         "body_too_large",
 		httpserver.CodeBadRequest:           "bad_request",
 		httpserver.CodeUnsupportedMediaType: "unsupported_media_type",
+		httpserver.CodeNotFound:             "not_found",
+		httpserver.CodeMethodNotAllowed:     "method_not_allowed",
 	}
 	for code, s := range want {
 		if string(code) != s {
@@ -242,6 +247,33 @@ func TestAHandlerMutatingItsRejectionChangesNothingTheKitMerges(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "invalid status") {
 		t.Errorf("log %q does not report the invalid status", logs)
+	}
+}
+
+func TestAHandlerMutatingItsFieldErrorsAffectsNoOtherHandler(t *testing.T) {
+	rej := notFound()
+	rej.Errors = []httpserver.FieldError{{In: "query", Path: "limit", Message: "original"}}
+	declining := testHandler{order: 0, handles: func(_ *http.Request, rej *httpserver.Rejection) bool {
+		rej.Errors[0].Message = "changed by Handles"
+		return false
+	}}
+	var seen string
+	reading := testHandler{order: 1, handle: func(_ *http.Request, rej *httpserver.Rejection, _ *httpserver.Response) {
+		seen = rej.Errors[0].Message
+	}}
+	serveBuilt(t, httpserver.New(rejecting(rej)).ErrorHandler(declining).ErrorHandler(reading))
+
+	if seen != "original" || rej.Errors[0].Message != "original" {
+		t.Errorf("next handler saw %q, the raiser holds %q, want %q", seen, rej.Errors[0].Message, "original")
+	}
+}
+
+func TestRejectionErrorLeavesFieldErrorsOut(t *testing.T) {
+	rej := notFound()
+	rej.Errors = []httpserver.FieldError{{In: "body", Path: "/name", Message: "quoted input"}}
+
+	if got, want := rej.Error(), "404 not_found: no such job"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
 

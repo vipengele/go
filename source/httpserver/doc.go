@@ -158,7 +158,8 @@
 // # Errors
 //
 // Every refusal is a Rejection: a Status, a Code, a Message for the caller, an Err that is the
-// cause and never rendered, and the Header the raiser requires. The middleware raise CodeInternal
+// cause and never rendered, the Header the raiser requires, and Errors, a FieldError for each value
+// of the request that is at fault. A Message, a FieldError's included, is shown to the client. The middleware raise CodeInternal
 // (500), CodeUnauthenticated (401, "unauthorized"), CodeHostNotAllowed (421) and
 // CodeOriginNotAllowed (403); DecodeJSON returns a *RequestError whose Rejection method names
 // CodeUnsupportedMediaType (415), CodeBodyTooLarge (413) or CodeBadRequest (400). Reject answers
@@ -189,7 +190,9 @@
 // handler.
 //
 // ProblemDetails writes application/problem+json with type "about:blank", title, status,
-// detail, instance (the request path), code and, when the request has one, request_id.
+// detail, instance (the request path), code, request_id when the request has one, and errors, each
+// with in, path and message, when the Rejection has any. The built-in envelope carries no field
+// errors.
 //
 // # Serving
 //
