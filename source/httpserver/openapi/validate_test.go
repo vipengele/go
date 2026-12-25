@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -294,6 +295,50 @@ func TestRequestBody(t *testing.T) {
 	// A missing required body is listed beside the parameter errors.
 	_, err := c.request(httptest.NewRequest(http.MethodPost, "/a", nil), nil)
 	wantFields(t, err, "query q is required", "body  is required")
+}
+
+// Two members of one name leave open which of them a handler reads, whatever way it reads the body.
+func TestRequestBodyRepeatingANameIsRefused(t *testing.T) {
+	doc := apiDocument(`{"/a":{"post":{"requestBody":{"content":{"application/json":{},"application/x+json":{},"text/plain":{}}},` + noContent + `}}}`)
+	type body struct{ User struct{ Name, Role string } }
+	calls := 0
+	handlers := map[string]Operation{
+		"typed": POST("/a", func(context.Context, *Request[body]) (*Response[NoBody], error) {
+			calls++
+			return &Response[NoBody]{Status: http.StatusNoContent}, nil
+		}),
+		"raw": Raw("POST", "/a", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusNoContent)
+		})),
+	}
+	for name, operation := range handlers {
+		h, _ := serverOf(t, apiOf(doc).Handle(operation), nil)
+		for _, sent := range []string{
+			`{"user":{"role":"admin"},"user":{"name":"x"}}`,
+			`{"list":[{"a":1,"a":1}]}`,
+			`{"a":1,"\u0061":2}`,
+			"{\"\xff\":1,\"\xfe\":2}",
+		} {
+			for _, contentType := range []string{"application/json", "application/x+json"} {
+				calls = 0
+				w := send(h, "POST", "/a", false, strings.NewReader(sent), "Content-Type", contentType)
+				if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "request body is not valid JSON") || calls != 0 {
+					t.Errorf("%s: %s %q = %d %s, %d calls; want it refused as invalid JSON", name, contentType, sent, w.Code, w.Body, calls)
+				}
+			}
+		}
+		calls = 0
+		for _, sent := range []string{`{"a":{"a":1},"A":[{"a":1},{"a":1}]}`, "{\"a\":\"\xff\"}"} {
+			if w := send(h, "POST", "/a", false, strings.NewReader(sent), "Content-Type", "application/json"); w.Code != http.StatusNoContent {
+				t.Errorf("%s: %q = %d %s, want it served", name, sent, w.Code, w.Body)
+			}
+		}
+	}
+	h, _ := serverOf(t, apiOf(doc).Handle(handlers["raw"]), nil)
+	if w := send(h, "POST", "/a", false, strings.NewReader(`{"a":1,"a":2}`), "Content-Type", "text/plain"); w.Code != http.StatusNoContent {
+		t.Errorf("text that looks like JSON = %d, want it served", w.Code)
+	}
 }
 
 func TestResponse(t *testing.T) {

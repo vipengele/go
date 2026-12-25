@@ -50,5 +50,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 - Nothing logged quotes a request or response value. The text of an `encoding/json` error can, and
   so can `UnmarshalTypeError.Field`, which holds map keys: of a request body that does not decode, only
   the Go type and the byte offset are logged.
+- A handler gets the value the schema judged: a request body that repeats a name is refused, and a
+  typed body is decoded with the case of its names. A plain `json.Unmarshal` of a body ignores case
+  and lets a member the schema did not judge fill a field.
 - Only this module depends on the OpenAPI libraries, `github.com/getkin/kin-openapi` and
   `github.com/santhosh-tekuri/jsonschema/v6`.

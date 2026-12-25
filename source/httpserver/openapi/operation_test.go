@@ -73,6 +73,51 @@ func TestRequestBodyTypes(t *testing.T) {
 	wantMismatch[NoBody](t, jsonType, `{"a":"hunter2"}`, "it is for no body")
 }
 
+type numberHolder any
+
+// ownDecoding decodes itself, and so gets the bytes of its value.
+type ownDecoding struct{ sent string }
+
+func (o *ownDecoding) UnmarshalJSON(data []byte) error {
+	o.sent = string(data)
+	return nil
+}
+
+// A member the schema judges as another name than a field's must not fill that field.
+func TestRequestBodyMatchesNamesExactly(t *testing.T) {
+	type user struct {
+		Role string `json:"role"`
+		Name string
+	}
+	type nested struct {
+		User  user            `json:"user"`
+		Users []user          `json:"users"`
+		ByID  map[string]user `json:"byID"`
+	}
+	const jsonType = "application/json"
+	wantBody(t, jsonType, `{"role":"member","ROLE":"admin"}`, user{Role: "member"})
+	wantBody(t, jsonType, `{"ROLE":"admin","name":"x"}`, user{})
+	wantBody(t, jsonType, `{"r\u006fle":"member","Name":"x"}`, user{Role: "member", Name: "x"})
+	wantBody(t, jsonType, `{"user":{"Role":"admin"},"users":[{"Role":"admin"}],"byID":{"a":{"Role":"admin"}},"USER":{"role":"admin"}}`,
+		nested{Users: []user{{}}, ByID: map[string]user{"a": {}}})
+
+	type loose struct {
+		Any   any             `json:"any"`
+		Map   map[string]any  `json:"map"`
+		Named numberHolder    `json:"named"`
+		Raw   json.RawMessage `json:"raw"`
+		Own   ownDecoding     `json:"own"`
+	}
+	wantBody(t, jsonType, `{"any":[{"n":1.10}],"map":{"n":12345678901234567890},"named":1e999,"raw":{"n": 1.0},"own":{"A": 1}}`, loose{
+		Any:   []any{map[string]any{"n": json.Number("1.10")}},
+		Map:   map[string]any{"n": json.Number("12345678901234567890")},
+		Named: json.Number("1e999"),
+		Raw:   json.RawMessage(`{"n": 1.0}`),
+		Own:   ownDecoding{`{"A": 1}`},
+	})
+	wantMismatch[nested](t, jsonType, `{"byID":{"hunter2":{"role":1}}}`, "type string failed at byte offset 28")
+}
+
 func TestRequestTooLargeForTheHandler(t *testing.T) {
 	for _, contentType := range []string{"application/json", "text/plain"} {
 		var calls int

@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +38,11 @@ type Request[T any] struct {
 	// Body is the decoded JSON body. A T of []byte receives the bytes of a body of any media type, and
 	// a T of any those of one that is not JSON. A number within an any is a json.Number. Body is the
 	// zero T when the request has no body, and nil for a raw handler when the body is not JSON.
+	//
+	// A member fills only the field of exactly its name, case included: an untagged field Name takes
+	// "Name" and not "name". A field tagged case:ignore gives that up. A type with its own
+	// UnmarshalJSON, or a json.RawMessage, receives the JSON as sent. Decoding that with encoding/json
+	// ignores case, and so can fill a field from a member the document does not declare.
 	//
 	// A body the document accepts and T cannot hold is a mismatch between the two: the request is
 	// answered 500, and what is logged does not quote the body.
@@ -208,7 +215,7 @@ func (req *Request[T]) decode(data []byte, isJSON bool) error {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	if err := decoder.Decode(&req.Body); err != nil {
+	if err := decoder.Decode(&exactly{&req.Body}); err != nil { //nolint:staticcheck // SA9005 does not know UnmarshalJSONFrom
 		// The text of a decoding error can quote the body, and so can UnmarshalTypeError.Field, which
 		// holds the keys of the maps on the way to the value.
 		if wrong := (*json.UnmarshalTypeError)(nil); errors.As(err, &wrong) {
@@ -217,6 +224,16 @@ func (req *Request[T]) decode(data []byte, isJSON bool) error {
 		return mismatch(fmt.Sprintf("decoding failed with a %T", err))
 	}
 	return nil
+}
+
+// exactly decodes into the value target points to, as encoding/json does but matching the names of
+// fields with their case, as a schema does. A json.Decoder that decodes into it passes on its options,
+// UseNumber included, which encoding/json/v2 has no option for.
+type exactly struct{ target any }
+
+// UnmarshalJSONFrom implements jsonv2.UnmarshalerFrom.
+func (e *exactly) UnmarshalJSONFrom(decoder *jsontext.Decoder) error {
+	return jsonv2.UnmarshalDecode(decoder, e.target, jsonv2.MatchCaseInsensitiveNames(false))
 }
 
 func (res *Response[T]) write(w http.ResponseWriter) error {

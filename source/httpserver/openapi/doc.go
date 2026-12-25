@@ -32,7 +32,8 @@
 // is a 500. The parameters and the body are then checked, and a request the document does not allow never
 // reaches a handler. Its 400 lists at most 100 errors, those of the parameters first and those of the body
 // ordered by path, token by token. The JSON Pointer of a body error has at most 1024 bytes: a longer one
-// names the innermost enclosing value that fits.
+// names the innermost enclosing value that fits. A JSON body in which an object repeats a name is
+// refused as invalid JSON.
 //
 // # Responses
 //

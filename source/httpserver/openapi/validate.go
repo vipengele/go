@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"maps"
@@ -38,7 +39,13 @@ func (c *checker) request(r *http.Request, pathParams map[string]string) (*input
 	}
 	var document any
 	if data != nil {
-		if document, err = decodeJSON(data); err != nil {
+		document, err = decodeJSON(data)
+		// Decoders differ in which of two members of one name they keep, so a handler could get the one
+		// that was not judged. encoding/json reads invalid UTF-8 as U+FFFD, and names are compared so.
+		if err == nil && !jsontext.Value(data).IsValid(jsontext.AllowInvalidUTF8(true)) {
+			err = errors.New("openapi: an object of the request body repeats a name")
+		}
+		if err != nil {
 			return nil, &httpserver.Rejection{
 				Status: http.StatusBadRequest, Code: httpserver.CodeBadRequest,
 				Message: "request body is not valid JSON", Err: err,
