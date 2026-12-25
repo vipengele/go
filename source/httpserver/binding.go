@@ -26,7 +26,8 @@ type Binding struct {
 }
 
 // ErrorHandler adds h to the error handler chain, as Builder.ErrorHandler does. On an order tie,
-// h is tried after every handler the Builder registered. A nil h is an error.
+// h is tried after every handler the Builder registered and every one a ServerConfigurer returned.
+// A nil h is an error.
 func (b *Binding) ErrorHandler(h ErrorHandler) {
 	if h == nil {
 		b.fail(errNilErrorHandler)
@@ -41,7 +42,9 @@ func (b *Binding) ErrorHandler(h ErrorHandler) {
 }
 
 // UnauthenticatedPaths adds paths the authenticator skips, as Builder.UnauthenticatedPaths does.
-// They add up with the Builder's own and with those of earlier calls.
+// They add up with the Builder's own and with those of earlier calls. Like the Builder's, they are
+// ignored, with no warning or error, on a server whose handler decides itself, by the
+// Unauthenticated predicate of the HandlerConfig a ServerConfigurer returns.
 func (b *Binding) UnauthenticatedPaths(paths ...string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

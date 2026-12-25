@@ -61,7 +61,7 @@
 //     before it, and ahead of RequireAuth, so a preflight from a listed origin is answered 204
 //     without credentials being looked at.
 //   - LimitBody is innermost, so the body of a request refused earlier is never read and only an
-//     authenticated request, or one for an unauthenticated path, gets a body reader.
+//     authenticated request, or one that skips authentication, gets a body reader.
 //
 // # Assembling by hand
 //
@@ -121,6 +121,16 @@
 // an http.ServeMux never redirects such a path to "/livez" for a client without credentials; a
 // probe requests the canonical path.
 //
+// A handler given to New that implements ServerConfigurer configures the server at Build:
+// ConfigureServer is told whether the server authenticates and given its logger, and returns the
+// http.Handler to serve, error handlers, and optionally an Unauthenticated predicate. With a
+// predicate, the handler alone decides which requests skip authentication: the paths of
+// Builder.UnauthenticatedPaths and Binding.UnauthenticatedPaths are ignored on that server, without
+// a warning, and the canonical-path rule does not apply. The predicate must match requests exactly
+// as the handler routes them and return false when unsure, since one that matches differently
+// opens a secured route. Without a predicate the paths work as above. Build finds the interface by
+// a type assertion, so a wrapper of the handler hides it unless it forwards ConfigureServer.
+//
 // # Hosts and origins
 //
 // AllowHosts is the defence against DNS rebinding, which needs a hostname that a browser resolves
@@ -172,9 +182,9 @@
 // dropped from an error response, and those set before it ran stay. A handler that has already
 // written part of the response gets a log line and nothing more.
 //
-// The chain is the ErrorHandlers given to Builder.ErrorHandler, or to Binding.ErrorHandler by an
-// authenticator's factory, sorted by Order, lower first and ties by registration with the
-// service's own ahead of a factory's. The first whose Handles returns true fills a Response with
+// The chain is the ErrorHandlers given to Builder.ErrorHandler, returned by a ServerConfigurer, or
+// given to Binding.ErrorHandler by an authenticator's factory, sorted by Order, lower first and ties
+// in that sequence, then by registration. The first whose Handles returns true fills a Response with
 // Status, Header and Body, and Reject writes it. The built-in envelope handler, at OrderDefault,
 // is last and handles everything, so the chain always answers: the JSON envelope
 // {"schema":1,"error":{"code":"...","message":"..."}}, written by envelope.Write. An

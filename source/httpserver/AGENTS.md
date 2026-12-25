@@ -23,6 +23,14 @@ An `Authenticator` that also implements `UnauthenticatedResponder` answers a ref
 401 `Rejection` through); `Static(a)` suffices. `RequireAuth` finds it by type assertion, so a wrapper that
 embeds `Authenticator` hides it and must forward `RespondUnauthenticated`.
 
+A handler given to `New` that implements `ServerConfigurer` configures the server at `Build`:
+`ConfigureServer(ctx, ServerInfo)` returns a `HandlerConfig` with the handler to serve, error handlers (on a
+tie after the `Builder`'s, ahead of the authenticator's) and an `Unauthenticated` predicate. A non-nil
+predicate alone decides which requests skip authentication: both `UnauthenticatedPaths` lists are then
+ignored without a warning, and the canonical-path rule does not apply. It must match exactly as the handler
+routes and return false when unsure, or it opens a secured route (ADR-0067). `Build` finds the interface by
+type assertion, so a wrapper of the handler must forward `ConfigureServer`.
+
 `RequestID(ctx)` returns the ID `Build`'s chain gave the request (a well-formed inbound `X-Request-Id`
 or 32 random hex digits), held as the `request_id` property of the execution context node the same
 middleware starts (`execctx.ContinueFrom`; closed by `defer`, so a panic closes it too). Every request

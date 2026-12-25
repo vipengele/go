@@ -55,7 +55,8 @@ type Builder struct {
 }
 
 // New returns a Builder of a server that serves handler behind the middleware of this package. A
-// nil handler is reported by Build as ErrNilHandler.
+// nil handler is reported by Build as ErrNilHandler. A handler that implements ServerConfigurer
+// configures the server at Build.
 func New(handler http.Handler) *Builder {
 	return &Builder{
 		handler: handler,
@@ -255,8 +256,8 @@ func (b *Builder) AllowedOrigins(origins ...string) *Builder {
 }
 
 // Authenticator has the server answer 401 to every request the authenticator rejects, except on
-// the paths UnauthenticatedPaths lists and except where the authenticator implements
-// UnauthenticatedResponder and answers the request itself, which raises no Rejection and sends no
+// the paths UnauthenticatedPaths lists, or the requests a ServerConfigurer opens, and except where
+// the authenticator implements UnauthenticatedResponder and answers the request itself, which raises no Rejection and sends no
 // WWW-Authenticate header unless the responder sets one. fn is the factory of the authenticator: Build calls it
 // once per server, after every check of the Builder passes, with a Binding through which the
 // authenticator configures that server; Static wraps an authenticator that needs nothing from it.
@@ -299,6 +300,10 @@ func (b *Builder) BearerTokenFunc(token func() string, principal securityctx.Pri
 // matches, so "/x/../livez" needs credentials where "/livez" does not. They have no effect without
 // Authenticator or BearerTokenFunc, as then no path is authenticated. It may be called more than
 // once; the lists add up.
+//
+// They are ignored, with no warning or error, when the handler decides itself: when it is a
+// ServerConfigurer whose HandlerConfig has an Unauthenticated predicate, that predicate alone says
+// which requests skip authentication, and a path listed here needs credentials unless it opens it.
 func (b *Builder) UnauthenticatedPaths(paths ...string) *Builder {
 	if b.err != nil {
 		return b
@@ -309,8 +314,9 @@ func (b *Builder) UnauthenticatedPaths(paths ...string) *Builder {
 
 // ErrorHandler adds h to the chain of error handlers that answer every rejection the server
 // makes, as Reject describes, ahead of the built-in envelope handler. It may be called more than
-// once; handlers of equal order are tried in the order they were added, ahead of those the
-// authenticator factory adds. A nil h is an error.
+// once; handlers of equal order are tried in the order they were added, ahead of those
+// a ServerConfigurer returns, which are ahead of those the authenticator factory adds. A nil h is
+// an error.
 func (b *Builder) ErrorHandler(h ErrorHandler) *Builder {
 	if b.err != nil {
 		return b
@@ -439,6 +445,14 @@ func (b *Builder) CORS(opts CORSOptions) *Builder {
 // and every later one report the same error. Build uses the Builder's values as they are when the factory is called. A
 // panic in the factory propagates out of Build.
 //
+// When the handler given to New is a ServerConfigurer, Build then calls its ConfigureServer, once,
+// with ctx, and serves the Handler it returns. Build fails with the error ConfigureServer returns,
+// wrapped, with an error matching ErrNilHandler for a nil Handler, and with an error for a nil entry
+// in ErrorHandlers. A panic in ConfigureServer propagates out of Build. When the HandlerConfig has
+// an Unauthenticated predicate, it alone decides which requests skip authentication, and every
+// path of Builder.UnauthenticatedPaths and Binding.UnauthenticatedPaths is ignored without a
+// warning; without one those paths apply. The middleware and their order are the same either way.
+//
 // On a Builder HostedBy has been called on, a Build that succeeds also adds NewService of the
 // server to the Host, as its last step, so a Build that fails adds nothing.
 func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
@@ -463,7 +477,7 @@ func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 		hostedBy     = b.hostedBy
 		hosts        = slices.Clone(b.hosts)
 		origins      = slices.Clone(b.origins)
-		openPaths    = slices.Clone(b.openPaths)
+		paths        = slices.Clone(b.openPaths)
 		handlers     = slices.Clone(b.handlers)
 		tlsSnapshot  = b.tls
 		corsOptions  = b.cors
@@ -471,9 +485,12 @@ func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 	if hostedBy != nil && !b.loggerSet {
 		logger = hostedBy.Logger()
 	}
-	var auth Authenticator
+	var (
+		auth          Authenticator
+		boundHandlers []ErrorHandler
+	)
 	if b.authFactory != nil {
-		a, bound, boundHandlers, err := bind(b.authFactory)
+		a, boundPaths, fromBinding, err := bind(b.authFactory)
 		if b.err != nil {
 			return nil, b.err
 		}
@@ -481,8 +498,18 @@ func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 			return nil, err
 		}
 		auth = a
-		openPaths = append(openPaths, bound...)
-		handlers = append(handlers, boundHandlers...)
+		paths = append(paths, boundPaths...)
+		boundHandlers = fromBinding
+	}
+
+	config, err := configure(ctx, b.handler, ServerInfo{Authenticated: auth != nil, Logger: logger})
+	if err != nil {
+		return nil, err
+	}
+	handlers = slices.Concat(handlers, config.ErrorHandlers, boundHandlers)
+	open := config.Unauthenticated
+	if open == nil {
+		open = openPaths(paths)
 	}
 
 	var tlsConfig *tls.Config
@@ -490,9 +517,9 @@ func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 		tlsConfig = cloneTLS(tlsSnapshot)
 	}
 
-	h := LimitBody(maxBodyBytes)(b.handler)
+	h := LimitBody(maxBodyBytes)(config.Handler)
 	if auth != nil {
-		h = RequireAuth(auth, openPaths...)(h)
+		h = requireAuth(auth, open)(h)
 	}
 	if corsOptions != nil {
 		h = cors(slices.Clone(origins), *corsOptions)(h)
