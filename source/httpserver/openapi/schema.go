@@ -26,6 +26,7 @@ type checker struct {
 type requestBody struct {
 	required bool
 	content  map[string]*jsonschema.Schema // by media type; a schema is nil when none is declared
+	ruled    map[string]bool               // the ranges of content whose schema states a rule
 }
 
 // builder compiles the schemas of the operations, each in place within its document, so that a $ref
@@ -258,10 +259,7 @@ func (b *builder) content(op *operation, pointer string, declared map[string]boo
 	content, _ := locate(op.raw, pointer, "content")
 	keys := map[string]string{} // the declared key of each media type
 	for _, key := range slices.Sorted(maps.Keys(declared)) {
-		mediaType, _, err := mime.ParseMediaType(key)
-		if err != nil {
-			mediaType = strings.ToLower(key)
-		}
+		mediaType := mediaTypeOf(key)
 		media, _ := locate(op.raw, content, key)
 		if first, ok := keys[mediaType]; !ok {
 			keys[mediaType] = key
@@ -280,6 +278,15 @@ func (b *builder) content(op *operation, pointer string, declared map[string]boo
 	return result
 }
 
+// mediaTypeOf returns the media type of a content key, without parameters and in lower case.
+func mediaTypeOf(key string) string {
+	mediaType, _, err := mime.ParseMediaType(key)
+	if err != nil {
+		return strings.ToLower(key)
+	}
+	return mediaType
+}
+
 func (b *builder) requestBody(op *operation) *requestBody {
 	if op.spec.RequestBody == nil {
 		return nil
@@ -290,7 +297,57 @@ func (b *builder) requestBody(op *operation) *requestBody {
 		declared[key] = media.Schema != nil
 	}
 	pointer, _ := locate(op.raw, op.pointer, "requestBody")
-	return &requestBody{required: spec.Required, content: b.content(op, pointer, declared)}
+	body := &requestBody{required: spec.Required, content: b.content(op, pointer, declared), ruled: map[string]bool{}}
+	for key, hasSchema := range declared {
+		if mediaType := mediaTypeOf(key); hasSchema && strings.HasSuffix(mediaType, "/*") {
+			content, _ := locate(op.raw, pointer, "content")
+			media, _ := locate(op.raw, content, key)
+			schema, _ := locate(op.raw, media, "schema")
+			body.ruled[mediaType] = statesRule(op.raw, schema)
+		}
+	}
+	return body
+}
+
+// statesRule reports whether the schema at pointer, or one its $ref leads to, holds more than
+// annotations and what describes raw bytes. A keyword not listed here is a rule, and so is a cycle.
+func statesRule(raw any, pointer string) bool {
+	for seen := map[string]bool{}; !seen[pointer]; {
+		seen[pointer] = true
+		schema := lookup(raw, pointer)
+		members, ok := schema.(map[string]any)
+		if !ok {
+			return schema != true
+		}
+		for key, value := range members {
+			switch key {
+			case "type":
+				if value != "string" {
+					return true
+				}
+			case "format":
+				if value != "binary" {
+					return true
+				}
+			case "$ref", "contentMediaType", "contentEncoding", "title", "description", "example", "examples",
+				"default", "deprecated", "readOnly", "writeOnly", "$comment", "externalDocs", "xml":
+			default:
+				if !strings.HasPrefix(key, "x-") {
+					return true
+				}
+			}
+		}
+		ref, ok := members["$ref"].(string)
+		if !ok {
+			return false
+		}
+		target, err := url.PathUnescape(strings.TrimPrefix(ref, "#"))
+		if err != nil {
+			return true
+		}
+		pointer = target
+	}
+	return true
 }
 
 func (b *builder) responses(op *operation) map[string]map[string]*jsonschema.Schema {

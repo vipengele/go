@@ -39,6 +39,9 @@ type Request[T any] struct {
 	// a T of any those of one that is not JSON. A number within an any is a json.Number. Body is the
 	// zero T when the request has no body, and nil for a raw handler when the body is not JSON.
 	//
+	// Only a body of application/json or a +json type is checked against its schema. One of another
+	// media type is not, whatever the schema states: the handler must validate it.
+	//
 	// A member fills only the field of exactly its name, case included: an untagged field Name takes
 	// "Name" and not "name". A field tagged case:ignore gives that up. A type with its own
 	// UnmarshalJSON, or a json.RawMessage, receives the JSON as sent. Decoding that with encoding/json
@@ -129,7 +132,8 @@ func Typed[In, Out any](method, path string, handler Handler[In, Out]) Operation
 // Raw returns the operation of method on path served by any http.Handler. RequestFrom gives it the
 // checked request. A JSON body is decoded in its Body and can be read again from the http.Request. A
 // body of another media type is not read before handler reads it from the http.Request, so that an
-// upload can be streamed; its Body is then nil.
+// upload can be streamed; its Body is then nil. Such a body is not checked against its schema: handler
+// must validate it.
 //
 // Everything handler writes is the operation's response and is checked against the document, the
 // refusals it writes itself included: one the document does not allow is replaced by a 500. An error

@@ -107,11 +107,15 @@ func (c *checker) readBody(r *http.Request) (schema *jsonschema.Schema, data []b
 	if err != nil || c.body == nil {
 		return nil, nil, true, unsupported
 	}
-	schema, declared := matchMedia(c.body.content, mediaType)
+	key, declared := matchMedia(c.body.content, mediaType)
 	if !declared {
 		return nil, nil, true, unsupported
 	}
 	if !isJSON(mediaType) {
+		// Under a range the client picks the media type, and so whether its body is judged.
+		if c.body.ruled[key] {
+			return nil, nil, true, unsupported
+		}
 		return nil, nil, true, nil
 	}
 	data, err = io.ReadAll(r.Body)
@@ -119,7 +123,7 @@ func (c *checker) readBody(r *http.Request) (schema *jsonschema.Schema, data []b
 		return nil, nil, true, readRejection(err)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(data))
-	return schema, data, true, nil
+	return c.body.content[key], data, true, nil
 }
 
 func readRejection(err error) *httpserver.Rejection {
@@ -135,15 +139,15 @@ func readRejection(err error) *httpserver.Rejection {
 	}
 }
 
-// matchMedia looks up the media type itself, then its type/*, then */*.
-func matchMedia(content map[string]*jsonschema.Schema, mediaType string) (*jsonschema.Schema, bool) {
+// matchMedia returns the key of content that mediaType falls under: itself, else its type/*, else */*.
+func matchMedia(content map[string]*jsonschema.Schema, mediaType string) (string, bool) {
 	major, _, _ := strings.Cut(mediaType, "/")
 	for _, key := range []string{mediaType, major + "/*", "*/*"} {
-		if schema, ok := content[key]; ok {
-			return schema, true
+		if _, ok := content[key]; ok {
+			return key, true
 		}
 	}
-	return nil, false
+	return "", false
 }
 
 func isJSON(mediaType string) bool {
@@ -748,12 +752,12 @@ func (w *response) decide(status int) {
 		w.mode = held
 		return
 	}
-	schema, ok := matchMedia(content, mediaType)
+	key, ok := matchMedia(content, mediaType)
 	switch {
 	case mediaType == "" || !ok:
 		w.refuse("content type", "")
 	case isJSON(mediaType):
-		w.mode, w.schema = held, schema
+		w.mode, w.schema = held, content[key]
 	default:
 		w.stream()
 	}

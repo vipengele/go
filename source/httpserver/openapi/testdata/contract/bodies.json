@@ -80,6 +80,18 @@
             "responses": {"204": {"description": "none"}}
           }
         },
+        "/integer": {
+          "post": {
+            "requestBody": {"content": {"*/*": {"schema": {"type": "integer"}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/image": {
+          "post": {
+            "requestBody": {"content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        },
         "/bare": {"post": {"responses": {"204": {"description": "none"}}}}
       }
     },
@@ -117,6 +129,20 @@
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "POST", "target": "/pets", "headers": {"Content-Type": "text/plain"}, "body": "Rex"},
       "expect": {"status": 415, "code": "unsupported_media_type"}
+    },
+    {
+      "name": "a body that is not JSON is refused under a range whose schema states a rule",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "POST", "target": "/integer", "headers": {"Content-Type": "image/png"}, "body": "x"},
+      "expect": {"status": 415, "code": "unsupported_media_type"}
+    },
+    {
+      "name": "a body that is not JSON is served under a range whose schema states no rule",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "POST", "target": "/image", "headers": {"Content-Type": "image/png"}, "body": "x"},
+      "expect": {"status": 204, "operation": "POST /image", "catchAll": true}
     },
     {
       "name": "a body without a content type is refused",

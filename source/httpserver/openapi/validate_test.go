@@ -811,6 +811,15 @@ func TestRequestBody(t *testing.T) {
 	optional := checkerOf(t, postSchema(`{}`))
 	none := checkerOf(t, apiDocument(`{"/a":{"post":{}}}`))
 	anything := checkerOf(t, apiDocument(`{"/a":{"post":{"requestBody":{"content":{"*/*":{"schema":{"type":"integer"}}}}}}}`))
+	taking := func(content string) *checker {
+		return checkerOf(t, `{"openapi":"3.1.0","info":{"title":"t","version":"1"},
+			"paths":{"/a":{"post":{"requestBody":{"content":{`+content+`}},`+noContent+`}}},
+			"components":{"schemas":{
+				"File":{"description":"d","$ref":"#/components/schemas/Bytes"},
+				"Bytes":{"type":"string","format":"binary","contentMediaType":"image/png","x-a":1},
+				"Short":{"$ref":"#/components/schemas/Text"},"Text":{"type":"string","maxLength":1}}}}`)
+	}
+	const binary = `{"schema":{"type":"string","format":"binary"}}`
 
 	tests := []struct {
 		name        string
@@ -828,7 +837,19 @@ func TestRequestBody(t *testing.T) {
 		{name: "+json matched by a range", c: c, contentType: "application/x+json", body: `"s"`, read: `"s"`, unread: `"s"`},
 		{name: "not json", c: c, contentType: "text/plain", body: "hello", chunked: true, unread: "hello"},
 		{name: "any type, json", c: anything, contentType: "application/json", body: `"s"`, status: 400},
-		{name: "any type", c: anything, contentType: "image/png", body: "x", unread: "x"},
+		{name: "any type", c: anything, contentType: "image/png", body: "x", status: 415},
+		{name: "any type, sent as the range", c: anything, contentType: "*/*", body: "x", status: 415},
+		{name: "any type, binary", c: taking(`"*/*":` + binary), contentType: "image/png", body: "x", unread: "x"},
+		{name: "range, binary", c: taking(`"image/*":` + binary), contentType: "image/png", body: "x", unread: "x"},
+		{name: "range, binary through $ref", c: taking(`"image/*":{"schema":{"$ref":"#/components/schemas/File"}}`), contentType: "image/png", body: "x", unread: "x"},
+		{name: "range, rule through $ref", c: taking(`"image/*":{"schema":{"$ref":"#/components/schemas/Short"}}`), contentType: "image/png", body: "x", status: 415},
+		{name: "range, rule beside $ref", c: taking(`"image/*":{"schema":{"$ref":"#/components/schemas/File","minLength":2}}`), contentType: "image/png", body: "x", status: 415},
+		{name: "range, unknown keyword", c: taking(`"Image/*; a=b":{"schema":{"contentSchema":{}}}`), contentType: "image/png", body: "x", status: 415},
+		{name: "range, other format", c: taking(`"text/*":{"schema":{"type":"string","format":"email"}}`), contentType: "text/plain", body: "x", status: 415},
+		{name: "range, true", c: taking(`"image/*":{"schema":true}`), contentType: "image/png", body: "x", unread: "x"},
+		{name: "range, false", c: taking(`"image/*":{"schema":false}`), contentType: "image/png", body: "x", status: 415},
+		{name: "range, no schema", c: taking(`"image/*":{}`), contentType: "image/png", body: "x", unread: "x"},
+		{name: "exact form with a schema", c: taking(`"multipart/form-data":{"schema":{"type":"object","required":["f"]}},"*/*":{"schema":false}`), contentType: "multipart/form-data; boundary=b", body: "x", unread: "x"},
 		{name: "absent and optional", c: optional},
 		{name: "absent, unknown length", c: optional, chunked: true},
 		{name: "absent, no body declared", c: none, contentType: "text/plain"},

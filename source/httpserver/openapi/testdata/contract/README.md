@@ -114,6 +114,14 @@ A list-form `items`, of draft 7, gives no types per position either: its documen
 A JSON body in which an object repeats a name is refused as malformed JSON, whichever of the members
 the schema allows: a request with a 400, a response with a 500.
 
+Only a body of `application/json` or a `+json` type is checked against its schema. Of a request or response
+body of any other declared type only the media type is checked, and the handler validates what the body
+holds. A request body of such a type that is matched by a range, `type/*` or `*/*`, whose schema states a
+rule is refused with a 415. A schema states no rule when it is absent, `true` or `{}`, or when it and
+those its `$ref` leads to hold nothing but `"type": "string"`, `"format": "binary"`, `contentMediaType`,
+`contentEncoding`, `title`, `description`, `example`, `examples`, `default`, `deprecated`, `readOnly`,
+`writeOnly`, `$comment`, `externalDocs`, `xml` and `x-` extensions. Any other keyword is a rule.
+
 A server lists at most 100 errors in a refusal, and the JSON Pointer of an error in a body has at most
 1024 bytes: a longer one is that of the innermost enclosing value that fits. Which errors of more than
 100 it lists is its own.
