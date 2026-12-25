@@ -557,6 +557,90 @@ func TestUseReloadASIGHUPDuringStartBeginsOneRoundOnceReady(t *testing.T) {
 	})
 }
 
+// checkWaiting fails the test unless n SIGHUPs were logged as waiting for the Host to be ready.
+func (b *reloadBench) checkWaiting(t *testing.T, n int) {
+	t.Helper()
+	got := recordsNamed(b.logs, msgReloadWaiting)
+	if len(got) != n || slices.ContainsFunc(got, func(r logged) bool { return r.level != slog.LevelWarn }) {
+		t.Errorf("%q records = %v, want %d at Warn", msgReloadWaiting, got, n)
+	}
+}
+
+func TestUseReloadSIGHUPsBeforeReadyAreLoggedAndBeginOneRoundAfterIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var loads atomic.Int32
+		b := newReloadBench(t, counted(&loads, 4))
+		finish := make(chan struct{})
+		b.start(t, newHosted("a"), host.NewTask("task", func(context.Context) error { <-finish; return nil }))
+		b.hangup()
+		b.checkWaiting(t, 1)
+		b.hangup()
+		b.checkWaiting(t, 2)
+		checkCount(t, "load", &loads, 0)
+		close(finish)
+		synctest.Wait()
+		checkCount(t, "load", &loads, 1)
+		b.hangup()
+		checkCount(t, "load", &loads, 2)
+		b.checkWaiting(t, 2)
+		b.cancel()
+		b.check(t, nil)
+	})
+}
+
+// writerFunc is an io.Writer that calls itself.
+type writerFunc func(p []byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func TestUseReloadASIGHUPNotYetTakenAtReadyJoinsTheWaitingOnes(t *testing.T) {
+	// The companion sees the second SIGHUP and host.EventReady at once, and may take either first.
+	for range 50 {
+		var c *reloadCompanion
+		var once sync.Once
+		out := writerFunc(func(p []byte) (int, error) {
+			once.Do(func() {
+				hangup(subscription{ch: c.hangup})
+				c.Observe(t.Context(), host.Event{Kind: host.EventReady})
+			})
+			return len(p), nil
+		})
+		logger := logging.Wrap(slog.NewJSONHandler(out, nil), logging.HandlerOptions{})
+		c = newReloadCompanion(newTestHost(t, host.WithLogger(logger)), nil, nil)
+		hangup(subscription{ch: c.hangup})
+		c.awaitReady(t.Context())
+		if got := len(c.hangup); got != 1 {
+			t.Fatalf("%d SIGHUPs left for the rounds, want 1", got)
+		}
+	}
+}
+
+func TestUseReloadNeverReloadsAHostThatDroppedABatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var loads atomic.Int32
+		b := newReloadBench(t, counted(&loads, 4), host.WithPanicPolicy(host.PanicIsolate))
+		a := newHosted("a")
+		stopping, release := a.holdStop()
+		b.start(t, a, host.NewTask("task", func(context.Context) error { b.h.Add(newHosted("dropped")); panic("boom") }))
+		b.running(t)
+		b.hangup()
+		b.checkWaiting(t, 1)
+		b.cancel()
+		<-stopping
+		b.hangup() // dropped
+		b.checkWaiting(t, 1)
+		close(release)
+		var isolated *host.PanicError
+		if err := b.wait(t); !errors.As(err, &isolated) {
+			t.Errorf("Run = %v, want the isolated panic", err)
+		}
+		checkCount(t, "load", &loads, 0)
+		if got := b.events.reloadEvents(); len(got) != 0 {
+			t.Errorf("reload events = %+v, want none", got)
+		}
+	})
+}
+
 func TestUseReloadSIGHUPsDuringARoundCoalesceIntoOneMore(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var loads atomic.Int32

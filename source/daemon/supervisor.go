@@ -412,7 +412,8 @@ func (s *Supervisor) runNode(ctx context.Context) error {
 // Warn, with no "runner" and the load's error under "err", for a configuration the load failed to
 // produce; msgReloadApplied at Info, with the names of the Runners whose Reload took it under
 // "runners", once every Runner offered it has taken it; or the Error record of the Reload failure
-// that begins shutdown, msgReloadFailed or msgPanicked, naming its Runner.
+// that begins shutdown, msgReloadFailed or msgPanicked, naming its Runner. msgReloadWaiting, at Warn
+// with no attributes, is only of UseReload, for a SIGHUP received before host.EventReady.
 const (
 	msgStarted        = "runner started"
 	msgStopped        = "runner stopped"
@@ -423,6 +424,7 @@ const (
 	msgReloadFailed   = "runner reload failed"
 	msgReloadRejected = "reload rejected"
 	msgReloadApplied  = "reload applied"
+	msgReloadWaiting  = "reload waits until the host is ready"
 )
 
 // The messages of the records about the systemd notification protocol of WithSystemd and

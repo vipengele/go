@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/signal"
 	"slices"
@@ -33,10 +34,11 @@ import (
 //
 // The Companion takes SIGHUP from its Start, once the instance lock is held and before the Boot of
 // the update guard, until its Stop, after that of every member started later. Before then a SIGHUP
-// has its default action, which ends the process. One received before host.EventReady begins a
-// round after it, any number during a round begin one more, and one received while h stops is
-// dropped. On Windows, where there is no SIGHUP, a reload never fires. A nil load is a start
-// failure.
+// has its default action, which ends the process. One received before host.EventReady is logged at
+// Warn, and any number of those begin one round after it. Any number during a round begin one more,
+// and one received while h stops is dropped. A Host that dropped a batch of members never comes to
+// host.EventReady, and so never reloads. On Windows, where there is no SIGHUP, a reload never fires.
+// A nil load is a start failure.
 func UseReload[T any](h *host.Host, load func(context.Context) (T, error)) {
 	hook, err := newReloadHook(load)
 	h.Add(newReloadCompanion(h, hook, err))
@@ -55,8 +57,8 @@ type reloadCompanion struct {
 	notify   func(c chan<- os.Signal, sig ...os.Signal)
 	unnotify func(c chan<- os.Signal)
 
-	// hangup receives the SIGHUPs. Its capacity of one coalesces those that arrive before the first
-	// round, or while one runs, into one more. ready closes at host.EventReady.
+	// hangup receives the SIGHUPs. Its capacity of one coalesces those that arrive while a round runs
+	// into one more. ready closes at host.EventReady.
 	hangup chan os.Signal
 	ready  chan struct{}
 
@@ -151,11 +153,7 @@ func (r *reloadCompanion) Observe(_ context.Context, e host.Event) {
 
 // watch is the run of the Companion: a round for each SIGHUP, until one fails.
 func (r *reloadCompanion) watch(ctx context.Context) error {
-	select {
-	case <-r.ready:
-	case <-ctx.Done():
-		return nil
-	}
+	r.awaitReady(ctx)
 	for {
 		select {
 		case <-r.hangup:
@@ -166,6 +164,38 @@ func (r *reloadCompanion) watch(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+// awaitReady returns at host.EventReady or once ctx is done. It logs each SIGHUP received meanwhile,
+// unless the Host stops, and leaves one in hangup for them all.
+func (r *reloadCompanion) awaitReady(ctx context.Context) {
+	pending := false
+	for {
+		select {
+		case <-r.hangup:
+			pending = true
+			if !r.isStopping() {
+				r.h.Logger().LogAttrs(ctx, slog.LevelWarn, msgReloadWaiting)
+			}
+		case <-r.ready:
+			if pending {
+				select {
+				case r.hangup <- syscall.SIGHUP:
+				default: // one received since stands for them all
+				}
+			}
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// isStopping reports whether host.EventStopping has come.
+func (r *reloadCompanion) isStopping() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stopping
 }
 
 // round runs one round, and none once the Host stops. The round is an operation of its own.
