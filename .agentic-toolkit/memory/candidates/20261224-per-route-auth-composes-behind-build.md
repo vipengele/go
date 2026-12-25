@@ -4,6 +4,7 @@ saw:
   - source/httpserver/builder.go
   - source/httpserver/auth.go
   - source/httpserver/middleware.go
+  - source/httpserver/configurer.go
 ---
 
 `RequireAuth` is exported and finds the error chain and logger in the request context
@@ -17,3 +18,7 @@ unexported; a `ServeMux` inside the handler redirects non-canonical paths and wr
 plain-text 404/405, neither going through `Reject` or preceded by auth unless the router does it.
 `UnauthenticatedPaths` matches exact paths or prefixes only, with no method or path template
 (`auth.go`, `matchesAny`).
+
+A handler that implements `ServerConfigurer` (`configurer.go`) needs none of that to open single
+requests: its `Unauthenticated` predicate decides per request while the server keeps its own
+`Builder.Authenticator`, and its `ErrorHandlers` join the chain.

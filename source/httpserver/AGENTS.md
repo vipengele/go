@@ -13,6 +13,10 @@ srv, err := httpserver.New(h).Addr(":8080").BearerTokenFunc(tok, securityctx.Use
 Every refusal is a `Rejection` answered by `Reject` through an ordered chain of `ErrorHandler`s
 (`ProblemDetails()` for RFC 9457, the envelope as the fallback); `Handler` adapts a
 `func(w, r) error` so its errors go through the same chain.
+A `Rejection`'s `Errors` (`FieldError`: `In`, `Path`, `Message`) are written by `ProblemDetails()` as `errors`,
+never by the envelope. Each `Message` reaches the client; `Error()` leaves `Errors` out, since a message may
+quote what the client sent. `CodeNotFound` and `CodeMethodNotAllowed` are for handlers: the kit never raises
+them.
 
 `Authenticate` returns the `securityctx.Principal` the request runs as; `RequireAuth` establishes a security
 context for it, so the handler sees it while the `Log` access and `Recover` panic records carry none
@@ -22,6 +26,18 @@ An `Authenticator` that also implements `UnauthenticatedResponder` answers a ref
 (`RespondUnauthenticated` returns true once it wrote the response, false with nothing written to let the
 401 `Rejection` through); `Static(a)` suffices. `RequireAuth` finds it by type assertion, so a wrapper that
 embeds `Authenticator` hides it and must forward `RespondUnauthenticated`.
+
+A handler given to `New` that implements `ServerConfigurer` configures the server at `Build`:
+`ConfigureServer(ctx, ServerInfo)` returns a `HandlerConfig` with the handler to serve, error handlers (on a
+tie after the `Builder`'s, ahead of the authenticator's) and an `Unauthenticated` predicate. A non-nil
+predicate alone decides which requests skip authentication: both `UnauthenticatedPaths` lists are then
+ignored (`Build` logs a Warn with the paths when the server authenticates and any are listed), and the
+canonical-path rule does not apply. It must match exactly as the handler routes, and return false when
+unsure, or it opens a secured route (ADR-0067). It is asked before any middleware inside the returned handler
+runs, so it must decide on the request as that middleware leaves it. `Build` finds the interface by type
+assertion, so give `New` the configurer itself: a wrapper without the method hides it, and the `ServeHTTP` of
+one that has it, by embedding or forwarding, is never called. A configurer puts its middleware around the
+handler it returns.
 
 `RequestID(ctx)` returns the ID `Build`'s chain gave the request (a well-formed inbound `X-Request-Id`
 or 32 random hex digits), held as the `request_id` property of the execution context node the same

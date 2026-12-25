@@ -19,6 +19,11 @@ repositories by the same cases.
   `UnauthenticatedPaths`, the Builder's and an authenticator's, open nothing, so no listed path opens
   an operation the document secures. The configured state is in the handler returned, never in the API
   value, which still refuses every request served without `Build`.
+- **The canonical-path rule does not cover the predicate.** ADR-0084 opens only a canonical path because
+  the server cannot know how a handler routes. Here the handler itself answers, so the predicate is given
+  the path as the client sent it, `%2F` and `..` included, and an open operation can have an escaped path
+  parameter. The predicate and the routing have to be the same matching: one that differs opens a secured
+  route to a caller without credentials.
 - **Scopes are asked of the Principal** (ADR-0066), before the body is read.
 - **`getkin/kin-openapi` reads and routes; `santhosh-tekuri/jsonschema` validates.** The second is the
   engine the first wraps. Used directly it compiles each schema once, at start-up, and an external
@@ -31,6 +36,8 @@ repositories by the same cases.
 
 ## Considered options
 
+- **Asking the predicate about canonical paths only.** An open operation whose path parameter holds an
+  escaped slash would answer 401.
 - **`pb33f/libopenapi-validator`.** Its strict mode, needed to refuse undeclared query parameters,
   refuses a valid body described with `prefixItems`; `/pets/7/` matches `/pets/{id}`; and it brings
   34 modules to `kin-openapi`'s 10.

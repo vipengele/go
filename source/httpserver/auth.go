@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 
 	"go.vipengele.org/commons/logging"
@@ -153,11 +154,24 @@ func (b bearerToken) Authenticate(r *http.Request) (securityctx.Principal, error
 // execution-context property, which a server built by the Builder sets and a handler chain
 // without its request-ID middleware lacks.
 func RequireAuth(a Authenticator, unauthenticatedPaths ...string) func(http.Handler) http.Handler {
-	open := append([]string(nil), unauthenticatedPaths...)
+	return requireAuth(a, openPaths(unauthenticatedPaths))
+}
+
+// openPaths returns the decision that opens a request whose path is canonical and matches one of
+// paths, as RequireAuth describes.
+func openPaths(paths []string) func(*http.Request) bool {
+	paths = slices.Clone(paths)
+	return func(r *http.Request) bool {
+		return canonical(r.URL) && matchesAny(r.URL.Path, paths)
+	}
+}
+
+// requireAuth is RequireAuth with open deciding which requests skip authentication.
+func requireAuth(a Authenticator, open func(*http.Request) bool) func(http.Handler) http.Handler {
 	responder, _ := a.(UnauthenticatedResponder)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if canonical(r.URL) && matchesAny(r.URL.Path, open) {
+			if open(r) {
 				next.ServeHTTP(w, r)
 				return
 			}

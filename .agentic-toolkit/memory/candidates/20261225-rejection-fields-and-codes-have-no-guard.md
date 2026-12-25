@@ -6,10 +6,10 @@ saw:
   - source/httpserver/doc.go
 ---
 
-`Rejection.clone` (`rejection.go:41-45`) copies the struct and deep-copies only `Header`; the
-`ErrorHandler` contract (`errorhandler.go:44-46`) promises a handler's changes are seen by no other,
-so a slice or map field has to be cloned there too.
+`Rejection.clone` (`rejection.go`) copies the struct and deep-copies only `Header` and `Errors`; the
+`ErrorHandler` contract (`errorhandler.go`) promises a handler's changes are seen by no other,
+so any further slice or map field has to be cloned there too.
 
 No `exhaustive` linter is named in `source/httpserver/.golangci.yml`. The code lists are
 hand-kept: `errorhandler_test.go` (`TestBuiltInHandlerWritesTheEnvelopeOfEveryCode`, `TestWireCodes`),
-`doc.go:142-146`, `docs/adr/0049-*.md:80-83`.
+`doc.go`, `docs/adr/0049-*.md:80-83`.

@@ -61,7 +61,7 @@
 //     before it, and ahead of RequireAuth, so a preflight from a listed origin is answered 204
 //     without credentials being looked at.
 //   - LimitBody is innermost, so the body of a request refused earlier is never read and only an
-//     authenticated request, or one for an unauthenticated path, gets a body reader.
+//     authenticated request, or one that skips authentication, gets a body reader.
 //
 // # Assembling by hand
 //
@@ -121,6 +121,21 @@
 // an http.ServeMux never redirects such a path to "/livez" for a client without credentials; a
 // probe requests the canonical path.
 //
+// A handler given to New that implements ServerConfigurer configures the server at Build:
+// ConfigureServer is told whether the server authenticates and given its logger, and returns the
+// http.Handler to serve, error handlers, and optionally an Unauthenticated predicate. With a
+// predicate, the handler alone decides which requests skip authentication: the paths of
+// Builder.UnauthenticatedPaths and Binding.UnauthenticatedPaths are ignored on that server, which
+// Build logs as a warning when any are listed and the server authenticates, and the canonical-path
+// rule does not apply. The predicate must match requests exactly as the handler routes them and
+// return false when unsure, since one that matches differently opens a secured route. Without a
+// predicate the paths work as above. The predicate is asked before any middleware inside the
+// returned handler runs, so it must decide on the request as that middleware leaves it.
+//
+// Build finds the interface by a type assertion, so give New the ServerConfigurer itself: a wrapper
+// without the method hides it, and the ServeHTTP of one that has it, by embedding or forwarding, is
+// never called. A ServerConfigurer puts its middleware around the handler it returns.
+//
 // # Hosts and origins
 //
 // AllowHosts is the defence against DNS rebinding, which needs a hostname that a browser resolves
@@ -158,7 +173,8 @@
 // # Errors
 //
 // Every refusal is a Rejection: a Status, a Code, a Message for the caller, an Err that is the
-// cause and never rendered, and the Header the raiser requires. The middleware raise CodeInternal
+// cause and never rendered, the Header the raiser requires, and Errors, a FieldError for each value
+// of the request that is at fault. A Message, a FieldError's included, is shown to the client. The middleware raise CodeInternal
 // (500), CodeUnauthenticated (401, "unauthorized"), CodeHostNotAllowed (421) and
 // CodeOriginNotAllowed (403); DecodeJSON returns a *RequestError whose Rejection method names
 // CodeUnsupportedMediaType (415), CodeBodyTooLarge (413) or CodeBadRequest (400). Reject answers
@@ -171,9 +187,9 @@
 // dropped from an error response, and those set before it ran stay. A handler that has already
 // written part of the response gets a log line and nothing more.
 //
-// The chain is the ErrorHandlers given to Builder.ErrorHandler, or to Binding.ErrorHandler by an
-// authenticator's factory, sorted by Order, lower first and ties by registration with the
-// service's own ahead of a factory's. The first whose Handles returns true fills a Response with
+// The chain is the ErrorHandlers given to Builder.ErrorHandler, returned by a ServerConfigurer, or
+// given to Binding.ErrorHandler by an authenticator's factory, sorted by Order, lower first and ties
+// in that sequence, then by registration. The first whose Handles returns true fills a Response with
 // Status, Header and Body, and Reject writes it. The built-in envelope handler, at OrderDefault,
 // is last and handles everything, so the chain always answers: the JSON envelope
 // {"schema":1,"error":{"code":"...","message":"..."}}, written by envelope.Write. An
@@ -189,7 +205,9 @@
 // handler.
 //
 // ProblemDetails writes application/problem+json with type "about:blank", title, status,
-// detail, instance (the request path), code and, when the request has one, request_id.
+// detail, instance (the request path), code, request_id when the request has one, and errors, each
+// with in, path and message, when the Rejection has any. The built-in envelope carries no field
+// errors.
 //
 // # Serving
 //
