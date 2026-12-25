@@ -20,7 +20,7 @@ type countingAuth struct{ calls int }
 
 func (a *countingAuth) Authenticate(*http.Request) (securityctx.Principal, error) {
 	a.calls++
-	return securityctx.Principal{}, errors.New("no credentials")
+	return nil, errors.New("no credentials")
 }
 
 func (a *countingAuth) Challenge() string { return "Bearer" }

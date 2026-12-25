@@ -1,10 +1,15 @@
 // Package securityctx keeps the security context of a unit of work, the principal it runs as, in
 // the context.Context that the work is handed.
 //
-// A Principal is a user, which User returns, or a service acting on its own behalf, which System
-// returns. Establish returns a context holding a new security context running as a principal;
-// From reads it back, and a context that holds none reads as having none. Detach returns a context
-// that keeps every value of another but its security context.
+// A Principal is an interface naming a user or a service acting on its own behalf, and answering
+// whether that identity has a Claim, a type and a value (ScopeClaim makes a scope). User and System
+// return one with no claims; an application may implement its own. An error from HasClaim means
+// the answer cannot be told, which is not a refusal. Validate refuses a nil Principal and one that
+// names no valid user or service (ADR-0066).
+//
+// Establish returns a context holding a new security context running as a principal; From reads it
+// back, and a context that holds none reads as having none. Detach returns a context that keeps
+// every value of another but its security context.
 //
 // RunAs is the only guarded switch of principal: it runs a function as another principal and
 // refuses unless the current principal is a system principal. Establish is unrestricted: it

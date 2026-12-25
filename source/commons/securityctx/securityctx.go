@@ -72,7 +72,8 @@ func (s SecurityContext) Time() time.Time { return s.time }
 // the base name of the file. It is "" when the caller is unknown.
 func (s SecurityContext) Place() string { return s.place }
 
-// Principal returns the principal the work runs as.
+// Principal returns the principal the work runs as, the value Establish or RunAs was given. It is
+// nil for the zero SecurityContext, which From and Parent return with false.
 func (s SecurityContext) Principal() Principal { return s.principal }
 
 // Parent returns the security context that was current when this one was established, and false
@@ -86,7 +87,7 @@ func (s SecurityContext) Parent() (SecurityContext, bool) {
 
 // Establish returns a context derived from ctx holding a new security context running as
 // principal, whose parent is the security context ctx holds, if any. It returns an error wrapping
-// ErrInvalidPrincipal when principal fails Validate, and ErrNoExecutionContext when ctx holds no
+// ErrInvalidPrincipal when Validate refuses principal, and ErrNoExecutionContext when ctx holds no
 // execution context.
 //
 // Establish is unrestricted: any principal may be established over any security context. It
@@ -102,7 +103,7 @@ func Establish(ctx context.Context, principal Principal, opts ...Option) (contex
 // as a user, and the errors of Establish when principal is invalid or ctx holds no execution
 // context.
 func RunAs(ctx context.Context, principal Principal, fn func(context.Context) error) error {
-	if cur, ok := from(ctx); !ok || cur.principal.kind != KindSystem {
+	if cur, ok := from(ctx); !ok || cur.principal.Kind() != KindSystem {
 		return ErrNotSystem
 	}
 	ctx, err := establish(ctx, principal, nil)
@@ -138,8 +139,8 @@ func Attrs(ctx context.Context) []slog.Attr {
 	}
 	return []slog.Attr{slog.Group(groupKey,
 		slog.String("id", s.id),
-		slog.String("principal_kind", string(s.principal.kind)),
-		slog.String("principal_id", s.principal.id),
+		slog.String("principal_kind", string(s.principal.Kind())),
+		slog.String("principal_id", s.principal.ID()),
 	)}
 }
 
@@ -157,7 +158,7 @@ func from(ctx context.Context) (SecurityContext, bool) {
 // establish creates the security context Establish and RunAs describe, recording as its place the
 // caller of the exported function that called establish.
 func establish(ctx context.Context, principal Principal, opts []Option) (context.Context, error) {
-	if err := principal.Validate(); err != nil {
+	if err := Validate(principal); err != nil {
 		return nil, err
 	}
 	executionID := execctx.ID(ctx)
