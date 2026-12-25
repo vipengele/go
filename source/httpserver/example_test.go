@@ -15,6 +15,7 @@ import (
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/securityctx"
+	"go.vipengele.org/host"
 	"go.vipengele.org/httpserver"
 	"go.vipengele.org/httpserver/health"
 )
@@ -389,4 +390,38 @@ func Example_service() {
 	// GET /orders/7: 200
 	// GET /orders/8: 404
 	// served: <nil>
+}
+
+// stopWhenReady reports the members that start and stop, and ends the run once all have started.
+type stopWhenReady context.CancelFunc
+
+func (stop stopWhenReady) Observe(_ context.Context, e host.Event) {
+	switch e.Kind {
+	case host.EventMemberStarted, host.EventMemberStopped:
+		fmt.Println(e.Kind, e.Member)
+	case host.EventReady:
+		stop()
+	}
+}
+
+// A hosted builder adds its server to the Host, which serves it until the run ends. A main leaves
+// out Secondary and calls host.UseSignals, so that a signal ends the run.
+func ExampleBuilder_HostedBy() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h, err := host.New(host.Secondary(), host.WithLogger(logging.Discard()), host.WithObserver(stopWhenReady(cancel)))
+	if err != nil {
+		fmt.Println("new:", err)
+		return
+	}
+	h.Configure(func(h *host.Host) error {
+		_, err := httpserver.New(http.NotFoundHandler()).HostedBy(h).Addr("127.0.0.1:0").Build(ctx)
+		return err
+	})
+
+	fmt.Println("run:", h.Run(ctx))
+	// Output:
+	// member started http
+	// member stopped http
+	// run: <nil>
 }
