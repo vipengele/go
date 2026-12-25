@@ -3,7 +3,9 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"go.vipengele.org/host"
@@ -21,6 +23,12 @@ import (
 // binary to be started; an error Boot returns beside it is logged at Warn and left out. Boot counts
 // against the start timeout: one still running when it expires fails the start with
 // host.ErrStartTimeout.
+//
+// A stop of h cancels the context of a Boot still running and waits for that Boot to return, past
+// the end of the grace period too: before then neither is the instance lock released nor does Run
+// return, so no other instance runs, and the process does not exit, in the middle of a rollback. A
+// Boot that never returns therefore keeps the process up. Only the second signal of host.UseSignals
+// has Run return without it.
 //
 // "update-confirm" calls g.Confirm once, at host.EventReady, after UseSystemd has sent READY=1 and
 // UseWindowsService has passed the running status on, so neither waits for it. Confirm runs in a
@@ -51,6 +59,12 @@ type bootCompanion struct {
 	h   *host.Host
 	g   UpdateGuard
 	err error
+
+	// mu guards the fields below. booted is nil until Boot is about to be called, and closes once it
+	// has returned or panicked.
+	mu       sync.Mutex
+	stopping bool
+	booted   chan struct{}
 }
 
 // Companion returns true.
@@ -59,16 +73,64 @@ func (*bootCompanion) Companion() bool { return true }
 // Order returns orderUpdateBoot.
 func (*bootCompanion) Order() int { return orderUpdateBoot }
 
-// Start boots the guard. The Service starts first because it refuses to once Stop was called, which
-// may overtake Start: the instance lock may then be released, and Boot must not run without it.
+// Start boots the guard, unless the stop has begun, which may overtake Start: the instance lock may
+// then be released, and Boot must not run without it.
 func (b *bootCompanion) Start(ctx context.Context) error {
 	if b.err != nil {
 		return b.err
 	}
-	if err := b.Service.Start(ctx); err != nil {
+	if err := b.boot(ctx); err != nil {
 		return err
 	}
+	return b.Service.Start(ctx)
+}
+
+func (b *bootCompanion) boot(ctx context.Context) error {
+	b.mu.Lock()
+	if b.stopping {
+		b.mu.Unlock()
+		return fmt.Errorf("daemon: %q: stopped before start: %w", b.Name(), context.Canceled)
+	}
+	booted := make(chan struct{})
+	b.booted = booted
+	b.mu.Unlock()
+	defer close(booted)
 	return bootUpdate(ctx, b.g, b.h.Logger())
+}
+
+// Observe keeps Boot from beginning once the stop phase has, and has the Host wait for one still
+// running before it stops the members started earlier, the instance lock among them. The Host waits
+// for Observe whatever is left of the grace period, but not for Stop or a pending Start. No lock is
+// held during the wait, since Boot gives its outcome to every Observer, this one included.
+//
+// A member of a Group may have the name too. One stopped before the stop phase is ignored, and in
+// that phase the Host stops this Companion first when Boot is still running, as nothing started
+// after it.
+func (b *bootCompanion) Observe(_ context.Context, e host.Event) {
+	switch {
+	case e.Kind == host.EventStopping:
+		b.refuse()
+	case e.Kind == host.EventMemberStopping && e.Member == b.Name():
+		b.mu.Lock()
+		stopping, booted := b.stopping, b.booted
+		b.mu.Unlock()
+		if stopping && booted != nil {
+			<-booted
+		}
+	}
+}
+
+// refuse keeps a Boot that has not begun from beginning.
+func (b *bootCompanion) refuse() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.stopping = true
+}
+
+// Stop ends the Companion. A Start that comes after it does not boot.
+func (b *bootCompanion) Stop(ctx context.Context) error {
+	b.refuse()
+	return b.Service.Stop(ctx)
 }
 
 // confirmStopMargin is how long after its Stop began the "update-confirm" Companion lets a Confirm

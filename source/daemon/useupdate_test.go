@@ -395,6 +395,95 @@ func TestTheUpdateGuardCompanionBootsNothingOnceStopped(t *testing.T) {
 	checkCount(t, "Boot", &g.boots, 0)
 }
 
+func TestTheUpdateGuardCompanionBootsNothingOnceTheHostIsStopping(t *testing.T) {
+	g, h := newFakeGuard(nil), newTestHost(t)
+	UseUpdateGuard(h, g)
+	boot := h.Members()[0]
+	boot.(host.Observer).Observe(t.Context(), host.Event{Kind: host.EventStopping})
+	boot.(host.Observer).Observe(t.Context(), host.Event{Kind: host.EventMemberStopping, Member: boot.Name()})
+	if err := boot.Start(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Errorf("Start = %v, want one wrapping %v", err, context.Canceled)
+	}
+	checkCount(t, "Boot", &g.boots, 0)
+}
+
+func TestUseUpdateGuardARunningBootHoldsTheLockAndRunPastTheGracePeriod(t *testing.T) {
+	bootErr := errors.New("boot failed")
+	tests := map[string]struct {
+		rolledBack bool
+		panics     bool
+		stop       func(r *hostRun, clock *manualClock, h *host.Host)
+		want       error // nil when what Run returns depends on how soon Start returns after Boot
+	}{
+		"start timeout": {
+			rolledBack: true,
+			stop:       func(_ *hostRun, clock *manualClock, h *host.Host) { clock.Advance(h.StartTimeout()) },
+			want:       host.ErrStartTimeout,
+		},
+		"cancelled": {stop: func(r *hostRun, _ *manualClock, _ *host.Host) { r.cancel() }},
+		"panic":     {panics: true, stop: func(r *hostRun, _ *manualClock, _ *host.Host) { r.cancel() }},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				opts, clock, release := paths.Options{RuntimeDir: t.TempDir()}, newManualClock(), make(chan struct{})
+				g, a, observed := newFakeGuard(nil), newHosted("a"), &hostEvents{}
+				g.rolledBack, g.bootErr = tt.rolledBack, bootErr
+				h := newTestHost(t, host.WithClock(clock), host.WithObserver(observed))
+				h.Add(a)
+				UseUpdateGuard(h, checkedGuard{g, func() {
+					<-release
+					if tt.panics {
+						panic("oops")
+					}
+				}})
+				UseInstanceLock(h, lockIdentity(), opts)
+				r := runHost(t, h)
+				synctest.Wait()
+				tt.stop(r, clock, h)
+				synctest.Wait()
+				clock.Advance(h.Grace())
+				synctest.Wait()
+				checkHeldIn(t, opts, "in a Boot past the grace period")
+				checkOrder(t, "stop", observed.stops(), []string{"update-guard"})
+				if len(r.result) != 0 {
+					t.Error("Run returned while Boot was running")
+				}
+				close(release)
+				if err := r.wait(t); err == nil || tt.want != nil && !errors.Is(err, tt.want) {
+					t.Errorf("Run = %v, want an error matching %v", err, tt.want)
+				}
+				// Past the grace period the Host does not wait for the Stop that releases the lock.
+				synctest.Wait()
+				checkFree(t, opts)
+				a.checkCalls(t)
+			})
+		})
+	}
+}
+
+func TestTheUpdateGuardCompanionIgnoresANamesakeStoppedBeforeTheHost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, h, release := newFakeGuard(nil), newTestHost(t), make(chan struct{})
+		UseUpdateGuard(h, checkedGuard{g, func() { <-release }})
+		boot := h.Members()[0]
+		namesake := host.Event{Kind: host.EventMemberStopping, Member: boot.Name()}
+		boot.(host.Observer).Observe(t.Context(), namesake) // must not keep Boot from beginning
+		started := make(chan error, 1)
+		go func() { started <- boot.Start(t.Context()) }()
+		synctest.Wait()
+		boot.(host.Observer).Observe(t.Context(), namesake) // must not wait for Boot
+		close(release)
+		if err := <-started; err != nil {
+			t.Errorf("Start = %v, want nil", err)
+		}
+		checkCount(t, "Boot", &g.boots, 1)
+		if err := boot.Stop(t.Context()); err != nil {
+			t.Errorf("Stop = %v, want nil", err)
+		}
+	})
+}
+
 // checkedGuard is a fakeGuard whose Boot first calls check, for a test to look at what is held then.
 type checkedGuard struct {
 	*fakeGuard

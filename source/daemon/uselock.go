@@ -32,9 +32,10 @@ const (
 // a Host.
 //
 // The lock is taken before any member without host.OrderFirst starts, and released once they have
-// all stopped or, at the end of the grace period, been abandoned. Members with host.OrderFirst
-// start in the order added: call UseInstanceLock before adding any of them, but after
-// UseWindowsService. The other companions of this package start after it, wherever they are added.
+// all stopped or, at the end of the grace period, been abandoned; a Boot of UseUpdateGuard is never
+// abandoned. Members with host.OrderFirst start in the order added: call UseInstanceLock before
+// adding any of them, but after UseWindowsService. The other companions of this package start after
+// it, wherever they are added.
 //
 // A lock that cannot be taken is a start failure: no later member starts, and the error of Host.Run
 // matches ErrAlreadyRunning, as an *AlreadyRunningError, while another instance holds the lock.

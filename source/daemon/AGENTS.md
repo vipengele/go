@@ -210,6 +210,10 @@ imports this module. The Orders are the constants of `uselock.go`:
 
 - `Boot` runs with the lock held and SIGHUP taken: a second instance must not count a boot attempt,
   and a SIGHUP must not end the process in the middle of a rollback.
+- A running `Boot` is never abandoned: `bootCompanion.Observe` waits for it at its own
+  `host.EventMemberStopping`, past the grace period too, so the lock is released and `Run` returns
+  only after it. `host.EventStopping` keeps a `Boot` that has not begun from beginning. `Boot` calls
+  `Host.Observe` during that wait, so an `Observe` must never need the Host's goroutine to go on.
 - The Host calls the members that are Observers in start order. That puts health up to date before
   `READY=1`, and `Confirm` after it and the running status.
 - `Confirm` runs in the goroutine of `update-confirm`, never in `Observe`: a guard may wait on its
