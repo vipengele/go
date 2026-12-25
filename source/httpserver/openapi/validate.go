@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"io"
+	"iter"
 	"maps"
 	"mime"
 	"net/http"
@@ -218,10 +219,12 @@ func (c *checker) readParams(r *http.Request, pathParams map[string]string, resu
 			}
 			messages := map[string]bool{}
 			refused := map[string]bool{} // the items at fault, by index
-			check(p.schema, value, func(f failure) {
-				messages[f.message] = true
-				if len(f.location) > 0 {
-					refused[f.location[0]] = true
+			check(p.schema, value, func(location []string, failures iter.Seq[failure]) {
+				for f := range failures {
+					messages[f.text()] = true
+					if len(location) > 0 {
+						refused[location[0]] = true
+					}
 				}
 			})
 			if len(messages) > 0 {
@@ -367,33 +370,42 @@ func checkBody(schema *jsonschema.Schema, document any) []httpserver.FieldError 
 		return []httpserver.FieldError{{In: "body", Message: "is nested too deeply"}}
 	}
 	type listed struct {
-		tokens  []string // of the path
-		message string
+		tokens []string // of the path
+		failure
 	}
 	order := func(a, b listed) int {
-		return cmp.Or(slices.Compare(a.tokens, b.tokens), cmp.Compare(a.message, b.message))
+		return cmp.Or(slices.Compare(a.tokens, b.tokens), cmp.Compare(a.message, b.message), cmp.Compare(a.missing, b.missing))
 	}
 	// One value has a failure for each name it lacks or may not have, all at the whole of its path. So only
 	// the first maxErrors are held at any time, with a copy of their tokens.
 	var first []listed // in order, without duplicates
-	var path []string  // reused for each failure
-	check(schema, document, func(f failure) {
-		path = append(path[:0], f.location...)
-		if f.property != nil {
-			path = append(path, *f.property)
-		}
-		next := listed{within(path), f.message}
-		i, found := slices.BinarySearchFunc(first, next, order)
-		if found || i == maxErrors {
+	var path []string  // reused for each failure of a property
+	check(schema, document, func(location []string, failures iter.Seq[failure]) {
+		at := within(location)
+		if len(first) == maxErrors && slices.Compare(at, first[maxErrors-1].tokens) > 0 {
 			return
 		}
-		next.tokens = slices.Clone(next.tokens)
-		first = slices.Insert(first[:min(len(first), maxErrors-1)], i, next)
+		for f := range failures {
+			next := listed{at, f}
+			if f.property != nil {
+				path = append(append(path[:0], location...), *f.property)
+				next.tokens = within(path)
+			}
+			if len(first) == maxErrors && order(next, first[maxErrors-1]) >= 0 {
+				continue
+			}
+			i, found := slices.BinarySearchFunc(first, next, order)
+			if found {
+				continue
+			}
+			next.tokens = slices.Clone(next.tokens)
+			first = slices.Insert(first[:min(len(first), maxErrors-1)], i, next)
+		}
 	})
 
 	var invalid []httpserver.FieldError
 	for _, l := range first {
-		invalid = append(invalid, httpserver.FieldError{In: "body", Path: pointerOf(l.tokens), Message: l.message})
+		invalid = append(invalid, httpserver.FieldError{In: "body", Path: pointerOf(l.tokens), Message: l.text()})
 	}
 	return invalid
 }
@@ -453,168 +465,221 @@ func pointerOf(location []string) string {
 
 // failure is one rule of a schema that a value breaks.
 type failure struct {
-	location []string // the value the rule applies to
-	schema   string   // the URL of the schema stating the rule, "" for a number out of range
-	property *string  // the property of that value at fault, when the rule forbids it
+	schema   string  // the URL of the schema stating the rule, "" for a number out of range
+	property *string // the property of the value at fault, when the rule forbids it
 	keyword  string
 	message  string // for a client: it names the rule and nothing of the value
+	missing  string // follows message: the property the value lacks, when the rule requires it
 }
 
-// The validator copies the location of a value into each error about it and holds all of them at once,
-// so its memory is the number of wrong values times their depth, which a client chooses. These bound
-// it: check lists the failures of an invalid value only when they fit were every value in it wrong.
-// The schema is not read, so a value that breaks many of its rules takes more than the estimate, and so
-// does one that lacks many required properties: the validator holds some 25 bytes for each of them.
-const (
-	maxFailuresSize  = 64 << 20 // the most bytes the failures of a value are estimated to take
-	failureSize      = 1024     // of the failures of one value behind a $ref, without their locations
-	failureLevelSize = 128      // of their locations, for each array and object around the value
-)
-
-// afterFailures returns what is left of size bytes once every value in value, itself at depth, has
-// failed. It stops at a negative result, which is then not the whole shortfall.
-func afterFailures(size int, value any, depth int) int {
-	size -= failureSize + depth*failureLevelSize
-	switch value := value.(type) {
-	case map[string]any:
-		for _, member := range value {
-			if size < 0 {
-				break
-			}
-			size = afterFailures(size, member, depth+1)
-		}
-	case []any:
-		for _, element := range value {
-			if size < 0 {
-				break
-			}
-			size = afterFailures(size, element, depth+1)
-		}
+// text returns the message in full. It is put together only for a failure that is listed, since a value
+// can lack many properties and a body can hold many such values.
+func (f failure) text() string {
+	if f.message == missingProperty {
+		return f.message + strconv.Quote(f.missing)
 	}
-	return size
+	return f.message
 }
 
-// judgeOf returns a schema that accepts the same values as schema and whose errors hold no location: the
-// library evaluates an "if" for its verdict alone. It must not reach a $recursiveRef or $dynamicRef,
-// which the library follows through a field of every schema around it that only its compiler sets; no
-// document that holds one is loaded.
-func judgeOf(schema *jsonschema.Schema) *jsonschema.Schema {
-	return &jsonschema.Schema{If: schema, Else: &jsonschema.Schema{Bool: new(false)}}
-}
+const missingProperty = "is missing the property "
 
-// check calls visit for each rule of schema that value breaks, in no particular order. A number that is
-// out of range is the only failure reported, and the value is then not validated. An invalid value whose
-// failures could take more than maxFailuresSize has one failure for the whole of it.
-func check(schema *jsonschema.Schema, value any, visit func(failure)) {
+// visitor is given the rules that the value at location breaks. The location is valid only during the
+// call, and the failures only need reading when they matter.
+type visitor func(location []string, failures iter.Seq[failure])
+
+// check calls visit for each value within value, and value itself, that breaks a rule of schema, in no
+// particular order, and at least once when the schema refuses value. A number that is out of range is
+// the only failure reported, and the value is then not validated.
+func check(schema *jsonschema.Schema, value any, visit visitor) {
 	// The validator's arithmetic on a number with many digits or a huge exponent takes unbounded time,
 	// or panics.
 	if location, found := hugeNumber(value); found {
 		slices.Reverse(location)
-		visit(failure{location: location, keyword: "number", message: "is out of range"})
+		visit(location, slices.Values([]failure{{keyword: "number", message: "is out of range"}}))
 		return
 	}
 	if judgeOf(schema).Validate(value) == nil {
 		return
 	}
-	if afterFailures(maxFailuresSize, value, 0) < 0 {
-		visit(failure{
-			schema: schema.Location, keyword: "schema",
-			message: "does not match its schema and is too large for its errors to be listed",
-		})
-		return
+	l := &lister{
+		visit:  visit,
+		failed: &jsonschema.ValidationError{ErrorKind: &kind.Group{}},
+		copies: map[*jsonschema.Schema]*jsonschema.Schema{},
 	}
-	visitFailures(schema.Validate(value).(*jsonschema.ValidationError), visit) // Validate returns no other error
+	// The verdict on a schema that leads back to itself on the same value, through a "not", depends on
+	// where the value entered it, so the lister can accept a value that is refused.
+	if l.list(schema, value) {
+		visit(nil, slices.Values([]failure{{schema: schema.Location, keyword: "schema", message: "does not match its schema"}}))
+	}
 }
 
-// visitFailures calls visit for each leaf of a validation error. A keyword with alternative or counted
-// subschemas is one leaf, at the value it applies to.
-func visitFailures(err *jsonschema.ValidationError, visit func(failure)) {
+// lister visits the failures of one invalid value. The library holds the errors of a value until it has
+// judged all of it, so the lister has it judge each member and element in a validation of its own, whose
+// errors are visited and dropped before the next one begins. The value around it is left with failed,
+// one pointer for each member or element that fails.
+//
+// What is held at one time is therefore the errors the schema has for a single value, with the names of
+// its undeclared properties, and those pointers: neither the depth of the body nor the number of its
+// values multiplies the errors of the schema.
+type lister struct {
+	visit  visitor
+	path   []string                    // the location of the value being judged
+	failed *jsonschema.ValidationError // an error without causes, which has no failure to visit
+	copies map[*jsonschema.Schema]*jsonschema.Schema
+}
+
+// list visits the failures of value, which is at l.path, and reports whether schema accepts it.
+func (l *lister) list(schema *jsonschema.Schema, value any) bool {
+	err := l.copyOf(schema).Validate(value)
+	if err == nil {
+		return true
+	}
+	l.visit(l.path, func(yield func(failure) bool) {
+		eachFailure(err.(*jsonschema.ValidationError), yield) // Validate returns no other error
+	})
+	return false
+}
+
+// memberRule lists the failures of a member or an element of the value being listed.
+type memberRule struct {
+	lister *lister
+	schema *jsonschema.Schema
+}
+
+// Validate implements jsonschema.SchemaExt.
+func (m memberRule) Validate(ctx *jsonschema.ValidatorContext, value any) {
+	l := m.lister
+	outer := len(l.path)
+	l.path = append(l.path, ctx.ValueLocation()...) // relative to the value around this one
+	if !l.list(m.schema, value) {
+		ctx.AddErr(l.failed)
+	}
+	l.path = l.path[:outer]
+}
+
+// copyOf returns a copy of a prepared schema that accepts the same values and lists the failures of
+// their members and elements. The schemas under "not", "if" and "contains" are not copied, since none of
+// their failures is one of the value.
+func (l *lister) copyOf(schema *jsonschema.Schema) *jsonschema.Schema {
+	if c, ok := l.copies[schema]; ok {
+		return c
+	}
+	c := new(*schema)
+	l.copies[schema] = c // before the schemas that can lead back to this one
+	replaceMembers(c, func(judge *jsonschema.Schema) *jsonschema.Schema {
+		return &jsonschema.Schema{Extensions: []jsonschema.SchemaExt{memberRule{l, judge.If}}}
+	})
+	c.Ref = replaceOne(c.Ref, l.copyOf)
+	c.Then = replaceOne(c.Then, l.copyOf)
+	c.Else = replaceOne(c.Else, l.copyOf)
+	c.AllOf = replaceEach(c.AllOf, l.copyOf)
+	c.DependentSchemas = replaceValues(c.DependentSchemas, l.copyOf)
+	c.Dependencies = replaceValues(c.Dependencies, func(v any) any { return replaceAny(v, l.copyOf) })
+	// Judged as one, since the failures of an alternative are not visited: each can name every property.
+	if len(c.AnyOf) > 0 {
+		c.AnyOf = []*jsonschema.Schema{judgeOf(&jsonschema.Schema{Location: c.Location, AnyOf: c.AnyOf})}
+	}
+	if len(c.OneOf) > 0 {
+		c.OneOf = []*jsonschema.Schema{judgeOf(&jsonschema.Schema{Location: c.Location, OneOf: c.OneOf})}
+	}
+	return c
+}
+
+// eachFailure yields each leaf of the validation error of one value, until yield returns false, which it
+// then returns. A keyword with alternative or counted subschemas is one leaf.
+func eachFailure(err *jsonschema.ValidationError, yield func(failure) bool) bool {
 	var keyword string
 	if path := err.ErrorKind.KeywordPath(); len(path) > 0 {
 		keyword = path[0]
 	}
-	one := func(message string) {
-		visit(failure{location: err.InstanceLocation, schema: err.SchemaURL, keyword: keyword, message: message})
+	one := func(message string) bool {
+		return yield(failure{schema: err.SchemaURL, keyword: keyword, message: message})
 	}
-	missing := func(names []string) {
+	missing := func(names []string) bool {
 		for _, name := range names {
-			one("is missing the property " + strconv.Quote(name))
+			if !yield(failure{schema: err.SchemaURL, keyword: keyword, message: missingProperty, missing: name}) {
+				return false
+			}
 		}
+		return true
 	}
-	number := func(rule string, limit interface{ Float64() (float64, bool) }) {
+	number := func(rule string, limit interface{ Float64() (float64, bool) }) bool {
 		value, _ := limit.Float64()
-		one(rule + " " + strconv.FormatFloat(value, 'g', -1, 64))
+		return one(rule + " " + strconv.FormatFloat(value, 'g', -1, 64))
 	}
-	count := func(rule string, limit int, unit string) {
-		one(rule + " " + strconv.Itoa(limit) + " " + unit)
+	count := func(rule string, limit int, unit string) bool {
+		return one(rule + " " + strconv.Itoa(limit) + " " + unit)
 	}
 
 	switch k := err.ErrorKind.(type) {
 	case *kind.Schema, *kind.Group, *kind.Reference, *kind.AllOf:
 		for _, cause := range err.Causes {
-			visitFailures(cause, visit)
+			if !eachFailure(cause, yield) {
+				return false
+			}
 		}
+		return true
 	case *kind.AdditionalProperties:
-		for _, name := range k.Properties {
-			visit(failure{
-				location: err.InstanceLocation, schema: err.SchemaURL, property: &name, keyword: keyword, message: "is not allowed",
-			})
+		for i := range k.Properties {
+			if !yield(failure{schema: err.SchemaURL, property: &k.Properties[i], keyword: keyword, message: "is not allowed"}) {
+				return false
+			}
 		}
+		return true
 	case *kind.FalseSchema:
 		keyword = "false schema"
-		one("is not allowed")
+		return one("is not allowed")
 	case *kind.Required:
-		missing(k.Missing)
+		return missing(k.Missing)
 	case *kind.DependentRequired:
-		missing(k.Missing)
+		return missing(k.Missing)
 	case *kind.Dependency:
-		missing(k.Missing)
+		return missing(k.Missing)
 	case *kind.Type:
-		one("must be " + strings.Join(k.Want, " or "))
+		return one("must be " + strings.Join(k.Want, " or "))
 	case *kind.Enum:
-		one("must be one of the allowed values")
+		return one("must be one of the allowed values")
 	case *kind.Const:
-		one("must be the allowed value")
+		return one("must be the allowed value")
 	case *kind.Format:
-		one("must be a valid " + k.Want)
+		return one("must be a valid " + k.Want)
 	case *kind.Pattern:
-		one("does not match the required pattern")
+		return one("does not match the required pattern")
 	case *kind.MinLength:
-		count("must have at least", k.Want, "characters")
+		return count("must have at least", k.Want, "characters")
 	case *kind.MaxLength:
-		count("must have at most", k.Want, "characters")
+		return count("must have at most", k.Want, "characters")
 	case *kind.MinItems:
-		count("must have at least", k.Want, "items")
+		return count("must have at least", k.Want, "items")
 	case *kind.MaxItems:
-		count("must have at most", k.Want, "items")
+		return count("must have at most", k.Want, "items")
 	case *kind.MinProperties:
-		count("must have at least", k.Want, "properties")
+		return count("must have at least", k.Want, "properties")
 	case *kind.MaxProperties:
-		count("must have at most", k.Want, "properties")
+		return count("must have at most", k.Want, "properties")
 	case *kind.Minimum:
-		number("must be at least", k.Want)
+		return number("must be at least", k.Want)
 	case *kind.Maximum:
-		number("must be at most", k.Want)
+		return number("must be at most", k.Want)
 	case *kind.ExclusiveMinimum:
-		number("must be greater than", k.Want)
+		return number("must be greater than", k.Want)
 	case *kind.ExclusiveMaximum:
-		number("must be less than", k.Want)
+		return number("must be less than", k.Want)
 	case *kind.MultipleOf:
-		number("must be a multiple of", k.Want)
+		return number("must be a multiple of", k.Want)
 	case *kind.UniqueItems:
-		one("must not have duplicate items")
+		return one("must not have duplicate items")
 	case *kind.AnyOf:
-		one("must match an allowed schema")
+		return one("must match an allowed schema")
 	case *kind.OneOf:
-		one("must match exactly one allowed schema")
+		return one("must match exactly one allowed schema")
 	case *kind.PropertyNames:
-		visit(failure{
-			location: err.InstanceLocation,
-			schema:   err.SchemaURL + "/propertyNames", // the error names the schema around it
-			keyword:  keyword, message: "has an invalid property name",
+		return yield(failure{
+			schema:  err.SchemaURL + "/propertyNames", // the error names the schema around it
+			keyword: keyword, message: "has an invalid property name",
 		})
 	default:
-		one("is invalid")
+		return one("is invalid")
 	}
 }
 
@@ -815,9 +880,11 @@ func (w *response) send() {
 		}
 		if w.schema != nil {
 			var first *failure
-			check(w.schema, value, func(f failure) {
-				if first == nil || cmp.Or(cmp.Compare(f.schema, first.schema), cmp.Compare(f.keyword, first.keyword)) < 0 {
-					first = &f
+			check(w.schema, value, func(_ []string, failures iter.Seq[failure]) {
+				for f := range failures {
+					if first == nil || cmp.Or(cmp.Compare(f.schema, first.schema), cmp.Compare(f.keyword, first.keyword)) < 0 {
+						first = &f
+					}
 				}
 			})
 			if first != nil {

@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"iter"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -16,6 +19,7 @@ import (
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"go.vipengele.org/httpserver"
 )
 
@@ -44,10 +48,21 @@ func checkerOf(t *testing.T, doc string) *checker {
 	return checkers[operations[0]]
 }
 
+// locatedFailure is a failure with the location of the value it is about.
+type locatedFailure struct {
+	location []string
+	failure
+}
+
 // failuresOf returns every failure check visits.
-func failuresOf(schema *jsonschema.Schema, value any) []failure {
-	var all []failure
-	check(schema, value, func(f failure) { all = append(all, f) })
+func failuresOf(schema *jsonschema.Schema, value any) []locatedFailure {
+	var all []locatedFailure
+	check(schema, value, func(location []string, failures iter.Seq[failure]) {
+		location = slices.Clone(location)
+		for f := range failures {
+			all = append(all, locatedFailure{location, f})
+		}
+	})
 	return all
 }
 
@@ -223,7 +238,7 @@ func TestFailuresOfManyNames(t *testing.T) {
 	tests := []struct {
 		name, schema string
 		body         func(count int) string
-		count        int // body(2*count) is within maxFailuresSize
+		count        int
 		failures     int // for each of count
 		bytes        int // the most a further failure allocates, under half of what holding it with its path takes
 		want         []string
@@ -273,12 +288,11 @@ func nest(name, inner string, levels int) string {
 	return strings.Repeat(`{"`+name+`":`, levels) + inner + strings.Repeat("}", levels)
 }
 
-// The memory check takes for the errors of an invalid body is bounded, whatever its size and depth, and
-// it accepts a valid body at any of them. A response is checked so at any depth, a request within
-// maxDepth.
+// An invalid body has its errors listed and a valid one is accepted, whatever its size and depth. A
+// response is checked so at any depth, a request within maxDepth.
 func TestLargeBodies(t *testing.T) {
 	const integers = `{"type":"array","items":{"type":"integer"}}`
-	const values = 100_000 // past the bound when flat
+	const values = 100_000
 	const levels = 5000
 	const objects = 5000
 	list := func(value string, count int) string {
@@ -291,22 +305,30 @@ func TestLargeBodies(t *testing.T) {
 		}
 		return nest("a", "{"+strings.Join(members, ",")+"}", levels)
 	}
+	const names = "propertyNames at " + nestedSchema + "/propertyNames"
 	tests := []struct {
 		name, schema, body string
-		valid, deep        bool   // deep is past maxDepth, which only check and a response take
-		allocated          uint64 // the most bytes, 0 when not checked
+		failures           int    // 0 when the body is valid
+		refused            string // of the response, for an invalid body
+		deep               bool   // past maxDepth, which only check and a response take
+		allocated          uint64 // the most bytes a check takes, 0 when not checked
 	}{
 		// One location copied for each wrong value takes eight times these bounds.
-		{"a refused name at every level", namesSchema, nest("aa", "{}", levels), false, true, 16 * levels * levels / 2 / 8},
-		{"refused names in many deep objects", namesSchema, holders("AA"), false, true, 16 * levels * objects / 8},
-		{"many wrong values", integers, list(`""`, values), false, false, 0},
-		{"valid and deep", namesSchema, nest("a", "{}", 9998), true, true, 0},
-		{"valid, many and deep", namesSchema, holders("A"), true, true, 0},
-		{"valid and many", integers, list("0", values), true, false, 0},
+		{"a refused name at every level", namesSchema, nest("aa", "{}", levels), levels, names, true, 16 * levels * levels / 2 / 8},
+		{"refused names in many deep objects", namesSchema, holders("AA"), objects, names, true, 16 * levels * objects / 8},
+		{"many wrong values", integers, list(`""`, values), values,
+			"type at /paths/~1a/post/responses/200/content/application~1json/schema/items", false, 0},
+		{"valid and deep", namesSchema, nest("a", "{}", 9998), 0, "", true, 0},
+		{"valid, many and deep", namesSchema, holders("A"), 0, "", true, 0},
+		{"valid and many", integers, list("0", values), 0, "", false, 0},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := checkerOf(t, postSchema(test.schema))
+			document, err := decodeJSON([]byte(test.body))
+			if err != nil {
+				t.Fatal(err)
+			}
 			allocated := func(run func()) {
 				t.Helper()
 				var before, after runtime.MemStats
@@ -317,41 +339,115 @@ func TestLargeBodies(t *testing.T) {
 					t.Errorf("allocated %d bytes for a body of %d, want at most %d", got, len(test.body), test.allocated)
 				}
 			}
-
-			var requestErr, responseErr error
-			var failed []failure
-			if test.deep {
-				document, err := decodeJSON([]byte(test.body))
-				if err != nil {
-					t.Fatal(err)
-				}
-				allocated(func() { failed = failuresOf(c.body.content["application/json"], document) })
-			} else {
+			failures := 0
+			allocated(func() {
+				check(c.body.content["application/json"], document, func(_ []string, found iter.Seq[failure]) {
+					for range found {
+						failures++
+					}
+				})
+			})
+			if failures != test.failures {
+				t.Errorf("check() = %d failures, want %d", failures, test.failures)
+			}
+			if !test.deep {
 				r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
 				r.Header.Set("Content-Type", "application/json")
-				allocated(func() { _, requestErr = c.request(r, nil) })
+				listed := 0
+				if _, err := c.request(r, nil); err != nil {
+					listed = len(err.(*httpserver.Rejection).Errors)
+				}
+				if want := min(test.failures, maxErrors); listed != want {
+					t.Errorf("request() lists %d errors, want %d", listed, want)
+				}
 			}
 			w := c.response(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/a", nil))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, test.body)
-			allocated(func() { responseErr = w.finish() })
-
-			if test.valid {
-				if len(failed) > 0 || requestErr != nil || responseErr != nil {
-					t.Errorf("check() = %d failures, request() = %v, finish() = %v, want the body accepted",
-						len(failed), requestErr, responseErr)
+			got, want := "", ""
+			allocated(func() {
+				if err := w.finish(); err != nil {
+					got = err.Error()
 				}
-				return
+			})
+			if test.failures > 0 {
+				want = "openapi: response refused: " + test.refused
 			}
-			const tooLarge = "does not match its schema and is too large for its errors to be listed"
-			if !test.deep {
-				wantFields(t, requestErr, "body  "+tooLarge)
-			} else if len(failed) != 1 || failed[0].message != tooLarge {
-				t.Errorf("check() = %d failures, want the one for the whole body", len(failed))
+			if got != want {
+				t.Errorf("finish() = %q, want %q", got, want)
 			}
-			const refused = "openapi: response refused: schema at /paths/~1a/post/responses/200/content/application~1json/schema"
-			if responseErr == nil || responseErr.Error() != refused {
-				t.Errorf("finish() = %v, want %s", responseErr, refused)
+		})
+	}
+}
+
+// While an invalid body is checked, what is held for each value or name judged so far is small, whatever
+// its schema states and however deep it is.
+func TestWhatIsHeldForAnInvalidBody(t *testing.T) {
+	const elements = 4000
+	const each = 250 // the most bytes held for an element
+	repeat := func(count int, part string) string {
+		parts := make([]string, count)
+		for i := range parts {
+			parts[i] = strings.ReplaceAll(part, "#", strconv.Itoa(i))
+		}
+		return strings.Join(parts, ",")
+	}
+	variants := repeat(50, `{"type":"object","required":["t","a#"],"properties":{"t":{"const":"k#"}}}`)
+	list := func(element string, levels int) string {
+		return strings.Repeat("[", levels) + strings.Repeat(element+",", elements) + `"last"` + strings.Repeat("]", levels)
+	}
+	const self = `{"$ref":"#` + nestedSchema + `"}`
+	closed := repeat(50, `{"title":"#","additionalProperties":false}`)
+	tests := []struct {
+		name, applied, schema, body string // applied is the keyword that applies the schema to an element
+	}{
+		{"any of many variants", "items", `{"anyOf":[` + variants + `]}`, list(`{"t":0}`, 1)},
+		{"one of many variants", "items", `{"oneOf":[` + variants + `]}`, list(`{"t":0}`, 1)},
+		{"variants of a contained value", "contains", `{"anyOf":[` + variants + `]}`, list(`{"t":0}`, 1)},
+		{"many required names", "items", `{"required":[` + repeat(200, `"p#"`) + `]}`, list(`{}`, 1)},
+		{"many rules", "items", `{"allOf":[` + repeat(50, `{"multipleOf":1#7}`) + `]}`, list(`1`, 1)},
+		{"deep", "items", `false`, list(`0`, maxDepth)},
+		{"names undeclared by any of many variants", "items",
+			`{"anyOf":[` + closed + `,{"properties":{"last":` + self + `},"additionalProperties":false}]}`,
+			`{"last":"last",` + repeat(elements, `"n#":0`) + `}`},
+		{"names undeclared by one of many variants", "items",
+			`{"oneOf":[` + closed + `,{"properties":{"last":` + self + `},"additionalProperties":false}]}`,
+			`{"last":"last",` + repeat(elements, `"n#":0`) + `}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := checkerOf(t, postSchema(`{"if":{"type":"array"},"then":{"`+test.applied+`":`+self+`},"else":`+test.schema+`}`))
+			schema := c.body.content["application/json"]
+			document, err := decodeJSON([]byte(test.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			live := func() uint64 {
+				var stats runtime.MemStats
+				runtime.GC()
+				runtime.ReadMemStats(&stats)
+				return stats.HeapAlloc
+			}
+			// The format of a value is judged first, so at the last element all others have been, both for the
+			// verdict and to list the errors.
+			var most uint64
+			reached := 0
+			schema.Format = &jsonschema.Format{Validate: func(value any) error {
+				if value == "last" {
+					reached++
+					most = max(most, live())
+				}
+				return nil
+			}}
+
+			before := live()
+			invalid := checkBody(schema, document)
+
+			if len(invalid) == 0 || reached < 2 {
+				t.Fatalf("%d errors, last element judged %d times, want both a verdict and a listing", len(invalid), reached)
+			}
+			if held := int64(most) - int64(before); held > elements*each {
+				t.Errorf("held %d bytes for each element, want at most %d", held/elements, each)
 			}
 		})
 	}
@@ -367,8 +463,42 @@ func TestManyWrongValuesAreListed(t *testing.T) {
 	}
 }
 
-// The judge of a schema accepts exactly the values the schema accepts.
-func TestJudgeAgreesWithItsSchema(t *testing.T) {
+// librarySchema compiles the schema of the body of POST /a as the library does, without what prepare
+// changes. A value of the format "regex" is accepted, as compile has it.
+func librarySchema(t *testing.T, raw any) *jsonschema.Schema {
+	t.Helper()
+	compiler := jsonschema.NewCompiler()
+	compiler.AssertFormat()
+	compiler.UseRegexpEngine(func(pattern string) (jsonschema.Regexp, error) {
+		compiled, _ := regexp.Compile(pattern)
+		return compiled, nil
+	})
+	if err := compiler.AddResource("openapi://document/0", raw); err != nil {
+		t.Fatal(err)
+	}
+	return compiler.MustCompile("openapi://document/0#" + nestedSchema)
+}
+
+// libraryFailures returns the failures of an error that holds those of every value within.
+func libraryFailures(err *jsonschema.ValidationError) []locatedFailure {
+	var all []locatedFailure
+	switch err.ErrorKind.(type) {
+	case *kind.Schema, *kind.Group, *kind.Reference, *kind.AllOf:
+		for _, cause := range err.Causes {
+			all = append(all, libraryFailures(cause)...)
+		}
+	default:
+		eachFailure(err, func(f failure) bool {
+			all = append(all, locatedFailure{err.InstanceLocation, f})
+			return true
+		})
+	}
+	return all
+}
+
+// check accepts exactly the values the library accepts, and finds in the others the failures the
+// library does.
+func TestCheckAgreesWithTheLibrary(t *testing.T) {
 	const self = `{"$ref":"#` + nestedSchema + `"}`
 	tests := []struct {
 		name, schema     string
@@ -401,10 +531,17 @@ func TestJudgeAgreesWithItsSchema(t *testing.T) {
 		{"names of an alternative", `{"anyOf":[{"propertyNames":{"maxLength":1},"properties":{"a":true}},{"properties":{"aa":true}}],"unevaluatedProperties":false}`,
 			`{"aa":1}`, `{"a":1,"aa":1}`},
 		{"recursive", `{"type":["object","integer"],"propertyNames":{"maxLength":1},"additionalProperties":` + self + `}`, `{"a":{"a":1}}`, `{"a":{"a":"s"}}`},
+		{"nested", `{"$defs":{"P":{"required":["x"],"properties":{"x":{"type":"integer"}}}},"allOf":[{"properties":{"a":{"$ref":"#` + nestedSchema + `/$defs/P"}}}],
+			"properties":{"b":{"items":{"properties":{"c":{"minimum":2}},"unevaluatedProperties":false}}},"unevaluatedProperties":{"type":"string"}}`,
+			`{"a":{"x":1},"b":[{"c":2}],"d":"s"}`, `{"a":{"x":""},"b":[{"c":1,"e":1},{"c":1}],"d":1}`},
 		{"a cycle on one value", `{"allOf":[` + self + `]}`, ``, `1`},
 		{"a cycle some values enter", `{"anyOf":[{"type":"integer"},` + self + `]}`, `1`, `"a"`},
 		{"draft 7", `{"$id":"urn:old","$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":{"type":"integer"}}`,
 			`{"a":1}`, `{"a":"s"}`},
+		{"draft 7 arrays and dependencies", `{"$id":"urn:old","$schema":"http://json-schema.org/draft-07/schema#",
+			"properties":{"l":{"items":[{"type":"integer"}],"additionalItems":{"type":"string"}}},
+			"dependencies":{"a":["b"],"c":{"properties":{"d":{"type":"integer"}}}}}`,
+			`{"l":[1,"a"]}`, `{"l":["a",1],"a":1,"c":1,"d":""}`},
 	}
 	values := map[string]any{}
 	for _, test := range tests {
@@ -422,19 +559,86 @@ func TestJudgeAgreesWithItsSchema(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			// Stated once in the document, so that it can have an $id.
-			schema := checkerOf(t, apiDocument(`{"/a":{"post":{"requestBody":{"content":{"application/json":{"schema":`+
-				test.schema+`}}}}}}`)).body.content["application/json"]
-			judge := judgeOf(schema)
-			for text, value := range values {
-				accepted, want := judge.Validate(value) == nil, schema.Validate(value) == nil
-				if accepted != want {
-					t.Errorf("%s: judge accepts = %t, schema accepts = %t", text, accepted, want)
+			doc := func(schema string) string {
+				return apiDocument(`{"/a":{"post":{"requestBody":{"content":{"application/json":{"schema":` + schema + `}}}}}}`)
+			}
+			// The loader refuses keywords of older drafts, so only the compilers are given the schema.
+			operations, _ := loadStrings(t, doc(`{}`))
+			raw, err := decodeJSON([]byte(doc(test.schema)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			operations[0].raw = raw
+			checkers, problems := compile(operations)
+			if len(problems) > 0 {
+				t.Fatalf("problems: %v", problems)
+			}
+			schema := checkers[operations[0]].body.content["application/json"]
+			library := librarySchema(t, raw)
+			found := func(failures []locatedFailure) []string {
+				var all []string
+				for _, f := range failures {
+					text := pointerOf(f.location) + " " + f.keyword + " " + f.text()
+					if f.property != nil {
+						text += " " + *f.property
+					}
+					all = append(all, text)
 				}
-				if text == test.accepts && !want || text == test.refuses && want {
-					t.Errorf("%s: schema accepts = %t", text, want)
+				slices.Sort(all)
+				return slices.Compact(all) // the library reports each refused name of an object
+			}
+			for text, value := range values {
+				var want []string
+				err := library.Validate(value)
+				if err != nil {
+					want = found(libraryFailures(err.(*jsonschema.ValidationError)))
+				}
+				if text == test.accepts && err != nil || text == test.refuses && err == nil {
+					t.Errorf("%s: the library's verdict is %v", text, err)
+				}
+				if got := found(failuresOf(schema, value)); !slices.Equal(got, want) {
+					t.Errorf("%s: failures = %q, want %q", text, got, want)
 				}
 			}
 		})
+	}
+}
+
+// Whether this schema accepts a value depends on where in its cycle the value enters it, so a listing
+// can find nothing wrong with a value that is refused. It is refused all the same.
+func TestRefusedWithoutAFailure(t *testing.T) {
+	c := checkerOf(t, postSchema(`{"not":{"not":{"$ref":"#`+nestedSchema+`"}}}`))
+	r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader("1"))
+	r.Header.Set("Content-Type", "application/json")
+	_, err := c.request(r, nil)
+	wantFields(t, err, "body  does not match its schema")
+}
+
+// A keyword with schemas that replaceMembers and copyOf do not know has the library hold every error of
+// the values it applies to.
+func TestEveryKeywordWithSchemasIsKnown(t *testing.T) {
+	known := []string{
+		"Ref", "Not", "AllOf", "AnyOf", "OneOf", "If", "Then", "Else", "PropertyNames", "Properties", "PatternProperties",
+		"AdditionalProperties", "Dependencies", "DependentSchemas", "UnevaluatedProperties", "Contains", "Items",
+		"AdditionalItems", "PrefixItems", "Items2020", "UnevaluatedItems",
+		"RecursiveRef", "DynamicRef", // no document with one is loaded
+		"ContentSchema",                                                                                                  // not asserted
+		"Const", "Default", "Examples", "Extensions", "Format", "ContentEncoding", "ContentMediaType", "Enum", "Pattern", // hold none
+	}
+	var holds func(reflect.Type) bool
+	holds = func(of reflect.Type) bool {
+		switch of.Kind() {
+		case reflect.Interface, reflect.Struct:
+			return true
+		case reflect.Pointer, reflect.Slice, reflect.Map:
+			return of.Elem().PkgPath() != "math/big" && holds(of.Elem())
+		}
+		return false
+	}
+	for field := range reflect.TypeFor[jsonschema.Schema]().Fields() {
+		if field.IsExported() && holds(field.Type) && !slices.Contains(known, field.Name) {
+			t.Errorf("the keyword of %s may hold schemas that are not replaced", field.Name)
+		}
 	}
 }
 

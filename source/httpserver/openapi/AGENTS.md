@@ -29,7 +29,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 - `match.go` — path templates and the `matcher`, whose `match` alone decides which operation a request
   has. What skips authentication and what serves the request both ask it.
 - `schema.go` — `compile` builds the `checker` of each operation, compiling every schema once, in place
-  within its document; which formats are asserted.
+  within its document, and prepares the compiled schemas so that judging a value holds little; which
+  formats are asserted.
 - `params.go` — the effective parameters, the supported styles and how a value converts to its type.
 - `validate.go` — `checker.request` and `checker.response` check what comes in and what goes out; a
   refused response sends nothing.

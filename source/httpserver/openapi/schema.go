@@ -35,7 +35,7 @@ type builder struct {
 	added    map[int]bool       // documents given to the compiler
 	schemas  map[schemaKey]bool // schemas, parameters and content entries already judged
 	compiled map[schemaKey]*jsonschema.Schema
-	prepared map[*jsonschema.Schema]bool // schemas given to locateNames
+	prepared map[*jsonschema.Schema]bool // schemas given to prepare
 	problems []Problem
 }
 
@@ -106,7 +106,7 @@ func (b *builder) schema(op *operation, pointer string) *jsonschema.Schema {
 		b.report(ProblemInvalidSchema, op, pointer, err.Error())
 		return nil
 	}
-	b.locateNames(reflect.ValueOf(schema))
+	b.prepare(reflect.ValueOf(schema))
 	b.compiled[key] = schema
 	return schema
 }
@@ -126,44 +126,109 @@ func (n nameRule) Validate(ctx *jsonschema.ValidatorContext, value any) {
 	}
 }
 
-// locateNames puts a nameRule in place of the propertyNames of each compiled schema that v leads to.
+// prepare puts a nameRule in place of the propertyNames of each compiled schema that v leads to, and
+// the judge of each schema that applies to a member or an element in place of that schema. The library
+// judges every element of an array and keeps an error for each branch of an anyOf that refuses one, even
+// for a verdict alone: a judge leaves one small error for the whole element.
+//
 // It changes compiled schemas because a vocabulary of the compiler, the other way to an extension,
 // also changes the metaschema that schemas are judged by. Going through every exported field leaves no
 // list of the keywords with subschemas to keep.
-func (b *builder) locateNames(v reflect.Value) {
+func (b *builder) prepare(v reflect.Value) {
 	switch v.Kind() {
 	case reflect.Pointer:
 		schema, ok := v.Interface().(*jsonschema.Schema)
 		if !ok {
-			b.locateNames(v.Elem())
+			b.prepare(v.Elem())
 			return
 		}
 		if schema == nil || b.prepared[schema] {
 			return
 		}
 		b.prepared[schema] = true
-		b.locateNames(v.Elem())
+		b.prepare(v.Elem())
 		if schema.PropertyNames != nil {
 			schema.Extensions = append(schema.Extensions, nameRule{schema.PropertyNames})
 			schema.PropertyNames = nil
 		}
+		replaceMembers(schema, judgeOf)
+		schema.Contains = replaceOne(schema.Contains, judgeOf)
 	case reflect.Interface:
-		b.locateNames(v.Elem())
+		b.prepare(v.Elem())
 	case reflect.Struct:
 		for field, value := range v.Fields() {
 			if field.IsExported() {
-				b.locateNames(value)
+				b.prepare(value)
 			}
 		}
 	case reflect.Slice:
 		for i := range v.Len() {
-			b.locateNames(v.Index(i))
+			b.prepare(v.Index(i))
 		}
 	case reflect.Map:
 		for _, value := range v.Seq2() {
-			b.locateNames(value)
+			b.prepare(value)
 		}
 	}
+}
+
+// judgeOf returns a schema that accepts the same values as schema and whose errors hold no location: the
+// library evaluates an "if" for its verdict alone. It must not reach a $recursiveRef or $dynamicRef,
+// which the library follows through a field of every schema around it that only its compiler sets; no
+// document that holds one is loaded.
+func judgeOf(schema *jsonschema.Schema) *jsonschema.Schema {
+	// The library cuts the location of a schema off that of one applied within it.
+	return &jsonschema.Schema{Location: schema.Location, If: schema, Else: &jsonschema.Schema{Bool: new(false)}}
+}
+
+type replacement = func(*jsonschema.Schema) *jsonschema.Schema
+
+// replaceMembers replaces the schemas that must accept the members or elements of a value. Those of
+// "contains" may refuse one, so that keyword is not among them.
+func replaceMembers(schema *jsonschema.Schema, replace replacement) {
+	schema.Properties = replaceValues(schema.Properties, replace)
+	schema.PatternProperties = replaceValues(schema.PatternProperties, replace)
+	schema.AdditionalProperties = replaceAny(schema.AdditionalProperties, replace)
+	schema.UnevaluatedProperties = replaceOne(schema.UnevaluatedProperties, replace)
+	schema.PrefixItems = replaceEach(schema.PrefixItems, replace)
+	schema.Items2020 = replaceOne(schema.Items2020, replace)
+	schema.Items = replaceAny(schema.Items, replace)
+	schema.AdditionalItems = replaceAny(schema.AdditionalItems, replace)
+	schema.UnevaluatedItems = replaceOne(schema.UnevaluatedItems, replace)
+}
+
+func replaceOne(schema *jsonschema.Schema, replace replacement) *jsonschema.Schema {
+	if schema == nil {
+		return nil
+	}
+	return replace(schema)
+}
+
+func replaceEach(schemas []*jsonschema.Schema, replace replacement) []*jsonschema.Schema {
+	replaced := make([]*jsonschema.Schema, len(schemas))
+	for i, schema := range schemas {
+		replaced[i] = replace(schema)
+	}
+	return replaced
+}
+
+func replaceValues[K comparable, V any](values map[K]V, replace func(V) V) map[K]V {
+	replaced := make(map[K]V, len(values))
+	for key, value := range values {
+		replaced[key] = replace(value)
+	}
+	return replaced
+}
+
+// replaceAny replaces the schemas of a keyword that can hold something else.
+func replaceAny(value any, replace replacement) any {
+	switch value := value.(type) {
+	case *jsonschema.Schema:
+		return replace(value)
+	case []*jsonschema.Schema:
+		return replaceEach(value, replace)
+	}
+	return value
 }
 
 func (b *builder) report(kind ProblemKind, op *operation, pointer, message string) {

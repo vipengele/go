@@ -34,20 +34,17 @@
 // ordered by path, token by token. The JSON Pointer of a body error has at most 1024 bytes: a longer one
 // names the innermost enclosing value that fits. A JSON body with a schema nests at most 100 levels of
 // arrays and objects, [] being one level and [{}] two: a deeper one is refused with one error, with an
-// empty path, and is not validated. A large invalid body has a single error, with an empty path, that
-// says only that it does not match its schema: large is an estimate of more than 64 MiB for its errors,
-// reached by about 58,000 values, or by fewer the deeper they are nested. A valid body within the depth
-// bound is never refused for its size. A JSON body in which an object repeats a name is refused as
-// invalid JSON.
+// empty path, and is not validated. A valid body within the depth bound is never refused for its size, and
+// an invalid one has its errors listed at any size. A JSON body in which an object repeats a name is
+// refused as invalid JSON.
 //
 // # Responses
 //
 // Every response is checked against the document, those a raw handler writes included. One the document
 // does not allow is answered 500, and the log names the operation, the rule broken and where the
-// document states it, never anything of the response, its property names included. Of a response
-// too large for its errors to be listed, by the measure of a request, it names only the schema. A JSON
-// response in which an object repeats a name is refused as invalid JSON. The error a Handler returns is
-// answered as httpserver.Handler answers it, as problem details, and is not checked.
+// document states it, never anything of the response, its property names included. A JSON response in
+// which an object repeats a name is refused as invalid JSON. The error a Handler returns is answered as
+// httpserver.Handler answers it, as problem details, and is not checked.
 //
 // An operation declared as HEAD needs no body, whatever content the document lists for its response:
 // the status and the Content-Type are checked, and a body only when the handler writes one. Where a
