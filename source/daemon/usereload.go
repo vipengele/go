@@ -28,6 +28,9 @@ import (
 // interrupts a round, which is no failure, and no Reload begins after it; one still running is
 // abandoned, and may run alongside its member's Stop.
 //
+// The Observers get the reload events with a context that is never cancelled, in the stop phase too,
+// where that of the Host's own events is the grace period's.
+//
 // The Companion takes SIGHUP from its Start, once the instance lock is held and before the Boot of
 // the update guard, until its Stop, after that of every member started later. Before then a SIGHUP
 // has its default action, which ends the process. One received before host.EventReady begins a
@@ -247,7 +250,8 @@ func withoutHostPanic(name string, err error) error {
 
 // hostObserver returns a function that gives an Event to the Observers of h, as the host.Event of
 // the same kind. Outside the stop phase they are promised a context that is never cancelled, which
-// those of a start phase, a reload round and a Confirm are not.
+// those of a start phase, a reload round and a Confirm are not. In the stop phase they get one too,
+// not the grace period's.
 func hostObserver(h *host.Host) func(context.Context, Event) {
 	return func(ctx context.Context, e Event) {
 		h.Observe(context.WithoutCancel(ctx), host.Event{

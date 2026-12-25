@@ -37,10 +37,14 @@ import (
 // host.EventReady or dropped a batch of members.
 //
 // A stop of h that comes after host.EventReady still has the update confirmed, since one left
-// pending is rolled back in the end. "update-confirm" is stopped before the other members, which wait
-// for a Confirm still running: its context is cancelled one second after the Companion's Stop began,
-// or at the end of the grace period when that comes first. A Confirm that ignores its context uses
-// up the grace period and is then abandoned, with host.ErrStopTimeout.
+// pending is rolled back in the end. "update-confirm" is stopped before the members started before it,
+// which wait for a Confirm still running; one a Task adds later starts after it and is stopped first.
+// The context of that Confirm is cancelled one second after the Companion's Stop began, or at the end
+// of the grace period when that comes first. A Confirm that ignores its context uses up the grace
+// period and is then abandoned, with host.ErrStopTimeout.
+//
+// The Observers get the update events with a context that is never cancelled, in the stop phase too,
+// where that of the Host's own events is the grace period's.
 //
 // A nil g is a start failure.
 func UseUpdateGuard(h *host.Host, g UpdateGuard) {
@@ -134,7 +138,8 @@ func (b *bootCompanion) Stop(ctx context.Context) error {
 }
 
 // confirmStopMargin is how long after its Stop began the "update-confirm" Companion lets a Confirm
-// run before it cancels its context. The other members are not stopped before that Confirm returns.
+// run before it cancels its context. The members started before the Companion are not stopped before
+// that Confirm returns.
 const confirmStopMargin = time.Second
 
 // confirmCompanion is the Companion of UseUpdateGuard that confirms the update. The embedded Service
