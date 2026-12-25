@@ -129,6 +129,48 @@ func TestParameterErrors(t *testing.T) {
 	)
 }
 
+// A schema that names no type converts by what its enum, const and numeric keywords imply.
+func TestParameterImpliedTypes(t *testing.T) {
+	c := parameterChecker(t, `"schema":{"type":"string"}`, `
+		{"name":"size","in":"query","schema":{"enum":[10,20]}},
+		{"name":"ratio","in":"query","schema":{"enum":[1.5]}},
+		{"name":"on","in":"query","schema":{"const":true}},
+		{"name":"word","in":"query","schema":{"enum":["10","true"]}},
+		{"name":"mixed","in":"query","schema":{"enum":[10,"all"]}},
+		{"name":"named","in":"query","schema":{"type":"string","minimum":5}},
+		{"name":"min","in":"query","schema":{"minimum":5}},
+		{"name":"max","in":"query","schema":{"maximum":5}},
+		{"name":"above","in":"query","schema":{"exclusiveMinimum":5}},
+		{"name":"below","in":"query","schema":{"exclusiveMaximum":5}},
+		{"name":"step","in":"query","schema":{"multipleOf":5}},
+		{"name":"list","in":"query","schema":{"type":"array","items":{"enum":[1,2]}}},
+		{"name":"typed","in":"query","schema":{"type":"array","items":{"allOf":[{"type":"string"}],"minimum":5}}}`)
+
+	r := httptest.NewRequest(http.MethodGet, "/?size=10&ratio=1.5&on=true&word=10&mixed=10&named=1&min=10"+
+		"&list=1&list=2&typed=1", nil)
+	got, err := c.request(r, map[string]string{"p": "a"})
+	if err != nil {
+		t.Fatalf("request() = %v", err)
+	}
+	want := map[string]any{
+		"size": int64(10), "ratio": 1.5, "on": true, "word": "10", "mixed": int64(10), "named": "1",
+		"min": 10.0, "list": []any{int64(1), int64(2)}, "typed": []any{"1"},
+	}
+	if !reflect.DeepEqual(got.query, want) {
+		t.Errorf("query = %#v, want %#v", got.query, want)
+	}
+
+	r = httptest.NewRequest(http.MethodGet, "/?min=1&max=10&above=5&below=5&step=3", nil)
+	_, err = c.request(r, map[string]string{"p": "a"})
+	wantFields(t, err,
+		"query min must be at least 5",
+		"query max must be at most 5",
+		"query above must be greater than 5",
+		"query below must be less than 5",
+		"query step must be a multiple of 5",
+	)
+}
+
 func TestConvert(t *testing.T) {
 	integer := parameter{integer: true}
 	number := parameter{number: true}

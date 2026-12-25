@@ -101,13 +101,7 @@ func (b *builder) parameter(op *operation, spec *openapi3.Parameter, pointer str
 	}
 	object := types["object"]
 	if p.array {
-		types = map[string]bool{}
-		for _, item := range items {
-			found, _ := typesOf(op.raw, item)
-			for name := range found {
-				types[name] = true
-			}
-		}
+		types, _ = typesOf(op.raw, items...)
 		object = object || types["object"] || types["array"]
 	}
 	if object {
@@ -118,10 +112,26 @@ func (b *builder) parameter(op *operation, spec *openapi3.Parameter, pointer str
 	return p
 }
 
-// typesOf returns the types a schema names, itself or through a local $ref, allOf, anyOf and oneOf,
-// and the schemas of its items.
-func typesOf(raw, schema any) (types map[string]bool, items []any) {
+// typesOf returns the types the schemas name, themselves or through a local $ref, allOf, anyOf and
+// oneOf, and the schemas of their items. Where none names a type, it returns the types they imply:
+// those of the numbers, booleans and strings of enum and const, and number for a numeric keyword.
+func typesOf(raw any, schemas ...any) (types map[string]bool, items []any) {
 	types = map[string]bool{}
+	implied := map[string]bool{}
+	imply := func(value any) {
+		switch value := value.(type) {
+		case json.Number:
+			if _, _, whole := parseInteger(value.String()); whole {
+				implied["integer"] = true
+			} else {
+				implied["number"] = true
+			}
+		case bool:
+			implied["boolean"] = true
+		case string:
+			implied["string"] = true
+		}
+	}
 	followed := map[string]bool{}
 	var walk func(any)
 	walk = func(node any) {
@@ -134,6 +144,16 @@ func typesOf(raw, schema any) (types map[string]bool, items []any) {
 				if name, ok := name.(string); ok {
 					types[name] = true
 				}
+			}
+		}
+		values, _ := object["enum"].([]any)
+		for _, value := range values {
+			imply(value)
+		}
+		imply(object["const"])
+		for _, keyword := range []string{"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"} {
+			if _, ok := object[keyword]; ok {
+				implied["number"] = true
 			}
 		}
 		if item, ok := object["items"]; ok {
@@ -153,14 +173,20 @@ func typesOf(raw, schema any) (types map[string]bool, items []any) {
 			walk(lookup(raw, target[1:]))
 		}
 	}
-	walk(schema)
+	for _, schema := range schemas {
+		walk(schema)
+	}
+	if len(types) == 0 {
+		return implied, items
+	}
 	return types, items
 }
 
-// convert returns text as the first of integer, number and boolean that the schema names and that it
-// is written as, and as a string otherwise, for the schema to judge. A string is therefore converted
-// even where the schema also allows strings. Numbers follow the grammar of JSON. An integer outside
-// int64 fails unless the schema also allows a number or a string.
+// convert returns text as the first of integer, number and boolean that the schema names, or implies
+// where it names no type (see typesOf), and that it is written as, and as a string otherwise, for the
+// schema to judge. A string is therefore converted even where the schema also allows strings. Numbers
+// follow the grammar of JSON. An integer outside int64 fails unless the schema also allows a number or
+// a string.
 func (p *parameter) convert(text string) (any, error) {
 	if (p.integer || p.number) && isNumber(text) {
 		if p.integer {
