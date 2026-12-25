@@ -120,9 +120,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Agree for passes 1 and 5: both conditions hold and are independent; the harm is none, since the loser gets ErrAlreadyRunning and two instances never hold the lock.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/host/engine.go:390-398",
@@ -179,9 +180,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Agree: no shipped or documented Reload returns ErrStop; the only shipped code that returns it is the Windows companion's watch, which is no Reloader.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/cycle.go:138-144",
@@ -230,9 +232,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Agree for passes 2 and 3: the mechanism is real, but no shipped or documented Reload panics with ErrStop or returns an error holding it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/cycle.go:141-144",
@@ -336,9 +339,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Agree for passes 2 and 3: the mechanism is real, but no shipped or documented Reload panics with ErrStop or returns an error holding it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/cycle.go:141",
@@ -387,9 +391,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Agree: the two conditions hold and are independent; Boot has already returned when its event is given, so no rollback is cut short.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/useupdate.go:117-123",
@@ -447,9 +452,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Agree: Confirm's context ends only when expired closes, which only confirmCompanion.Stop arranges, so a later batch only lengthens the time Confirm has.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/useupdate.go:178-183",
@@ -741,9 +747,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Agree for passes 1 and 5: both conditions hold and are independent; the harm is none, since the loser gets ErrAlreadyRunning and two instances never hold the lock.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/host/engine.go:390-398",
@@ -831,13 +838,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "2950e5919342383e030968cb5271f7787842129d",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-25T10:18:51Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "abd8965e4adb6826ee01b87fd7fbd5c3d39c7c07",
   "phase": "pr",
   "steps": [
@@ -944,6 +945,23 @@
       "pass": 5,
       "recorded": "2026-12-25T10:17:20Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "0bf1a2bdf987",
+        "0ed8116923fb",
+        "4c259013c09f",
+        "903bc616c8f9",
+        "d1e23c66aef1"
+      ],
+      "head_after": "2950e5919342383e030968cb5271f7787842129d",
+      "head_before": "2950e5919342383e030968cb5271f7787842129d",
+      "pass": 5,
+      "recorded": "2026-12-25T10:18:53Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
