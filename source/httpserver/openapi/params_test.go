@@ -216,6 +216,65 @@ func TestParameterNullBranch(t *testing.T) {
 	}
 }
 
+// The schema chooses between the readings of a text, so a branch that only implies a type is reachable
+// beside one that names another.
+func TestParameterReadings(t *testing.T) {
+	const (
+		flagOrSize = `{"anyOf":[{"type":"boolean"},{"enum":[10,20]}]}`
+		idOrZero   = `{"anyOf":[{"type":"string","format":"uuid"},{"const":0}]}`
+		codeOrZero = `{"anyOf":[{"type":"string","pattern":"^[0-9]{3}$"},{"const":0}]}`
+		lowOrWord  = `{"anyOf":[{"type":"integer","maximum":5},{"enum":["10","99999999999999999999"]}]}`
+		id         = "123e4567-e89b-42d3-a456-426614174000"
+		noMatch    = "query x must match an allowed schema"
+	)
+	list := func(items string) string { return `{"type":"array","items":` + items + `}` }
+	tests := []struct {
+		name, schema, query string
+		want                any
+		message             string // of the refusal, "" for a value that is served
+	}{
+		{"implied integer", flagOrSize, "x=10", int64(10), ""},
+		{"named boolean", flagOrSize, "x=true", true, ""},
+		{"neither", flagOrSize, "x=30", nil, noMatch},
+		{"implied integer beside a string", idOrZero, "x=0", int64(0), ""},
+		{"named string", idOrZero, "x=" + id, id, ""},
+		{"string that allows the text", `{"anyOf":[{"type":"string"},{"const":0}]}`, "x=5", "5", ""},
+		{"string that allows the constant", `{"anyOf":[{"type":"string"},{"const":0}]}`, "x=0", "0", ""},
+		{"implied boolean", `{"oneOf":[{"type":"integer"},{"const":true}]}`, "x=true", true, ""},
+		{"implied fraction beside an integer", `{"oneOf":[{"type":"integer"},{"const":1.5}]}`, "x=1.5", 1.5, ""},
+		{"implied string beside an integer", lowOrWord, "x=10", "10", ""},
+		{"implied string past int64", lowOrWord, "x=99999999999999999999", "99999999999999999999", ""},
+		{"number and string constants", `{"enum":[10,"20"]}`, "x=20", "20", ""},
+		{"integer past int64", `{"type":"integer","minimum":1}`, "x=99999999999999999999", nil, "query x is out of range"},
+		{"integer past int64 beside a string", `{"anyOf":[{"type":"integer","minimum":1},{"type":"string","maxLength":2}]}`,
+			"x=99999999999999999999", nil, noMatch},
+		{"bound without a string", `{"minimum":5}`, "x=1", nil, "query x must be at least 5"},
+		{"string with a bound", `{"type":"string","minimum":5,"maxLength":1}`, "x=10", nil, "query x must have at most 1 characters"},
+		{"items", list(flagOrSize), "x=true&x=10", []any{true, int64(10)}, ""},
+		{"items read apart", list(codeOrZero), "x=123&x=0", []any{"123", int64(0)}, ""},
+		{"item that matches nothing", list(flagOrSize), "x=10&x=30", nil, noMatch},
+		{"nullable array", `{"anyOf":[` + list(idOrZero) + `,{"type":"null"}]}`, "x=" + id + "&x=0", []any{id, int64(0)}, ""},
+		{"tuple", `{"type":"array","prefixItems":[` + flagOrSize + `,{"type":"string"}],"items":` + idOrZero + `}`,
+			"x=10&x=10&x=0", []any{int64(10), "10", int64(0)}, ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := parameterChecker(t, `"schema":{"type":"string"}`, `{"name":"x","in":"query","schema":`+test.schema+`}`)
+			got, err := c.request(httptest.NewRequest(http.MethodGet, "/?"+test.query, nil), map[string]string{"p": "a"})
+			if test.message != "" {
+				wantFields(t, err, test.message)
+				return
+			}
+			if err != nil {
+				t.Fatalf("request() = %v", err)
+			}
+			if !reflect.DeepEqual(got.query["x"], test.want) {
+				t.Errorf("x = %#v, want %#v", got.query["x"], test.want)
+			}
+		})
+	}
+}
+
 func TestConvert(t *testing.T) {
 	integer := conversion{integer: true}
 	number := conversion{number: true}

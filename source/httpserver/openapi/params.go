@@ -20,8 +20,8 @@ type parameter struct {
 	explode  bool
 	array    bool
 	// Of a value, or of each item of an array past the positions of prefix.
-	conversion
-	prefix []conversion // of the items of an array, by the position prefixItems gives a schema
+	readings
+	prefix []readings // of the items of an array, by the position prefixItems gives a schema
 	schema *jsonschema.Schema
 }
 
@@ -30,8 +30,43 @@ type conversion struct {
 	integer, number, boolean, text bool
 }
 
-func conversionTo(types map[string]bool) conversion {
-	return conversion{types["integer"], types["number"], types["boolean"], types["string"]}
+// readings holds the two ways the text of a value may be read, for its schema to choose between.
+type readings struct {
+	conversion            // to the types typesOf returns, tried first
+	implied    conversion // to the types the schema implies, whether or not it names others
+}
+
+func readingsOf(types, implied map[string]bool) readings {
+	to := func(types map[string]bool) conversion {
+		return conversion{types["integer"], types["number"], types["boolean"], types["string"]}
+	}
+	r := readings{to(types), to(implied)}
+	r.text = r.text || r.implied.text
+	return r
+}
+
+// second returns the other reading of text, whose first one the schema refused: a number or boolean
+// as the string it is written as, where the schema names or implies a string, and a string as a type
+// the schema only implies. It returns first where there is no other.
+func (r readings) second(text string, first any) any {
+	if _, isText := first.(string); !isText {
+		if r.text {
+			return text
+		}
+		return first
+	}
+	if r.integer && isNumber(text) {
+		// A whole number is one outside int64 here. As a float64 it would pass for the integer the
+		// schema names.
+		if _, _, whole := parseInteger(text); whole {
+			return first
+		}
+	}
+	value, err := r.implied.convert(text)
+	if err != nil {
+		return first
+	}
+	return value
 }
 
 // parameters returns the parameters of the path item, each replaced by the one of the operation with
@@ -101,7 +136,7 @@ func (b *builder) parameter(op *operation, spec *openapi3.Parameter, pointer str
 	}
 
 	at, _ := locate(op.raw, pointer, "schema")
-	types, nodes := typesOf(op.raw, lookup(op.raw, at))
+	types, implied, nodes := typesOf(op.raw, lookup(op.raw, at))
 	p := &parameter{
 		name: spec.Name, in: spec.In, required: spec.Required,
 		explode: style == "form", array: types["array"],
@@ -116,31 +151,32 @@ func (b *builder) parameter(op *operation, spec *openapi3.Parameter, pointer str
 			prefix, _ := node["prefixItems"].([]any)
 			positions = max(positions, len(prefix))
 		}
-		itemTypes := func(i int) map[string]bool {
-			types, _ := typesOf(op.raw, itemsAt(nodes, i)...)
+		itemReadings := func(i int) readings {
+			types, implied, _ := typesOf(op.raw, itemsAt(nodes, i)...)
 			object = object || types["object"] || types["array"]
-			return types
+			return readingsOf(types, implied)
 		}
 		for i := range positions {
-			p.prefix = append(p.prefix, conversionTo(itemTypes(i)))
+			p.prefix = append(p.prefix, itemReadings(i))
 		}
-		types = itemTypes(positions)
+		p.readings = itemReadings(positions)
+	} else {
+		p.readings = readingsOf(types, implied)
 	}
 	if object {
 		return unsupported("has an object or nested array value")
 	}
-	p.conversion = conversionTo(types)
 	p.schema = b.schema(op, at)
 	return p
 }
 
 // typesOf returns the types the schemas name, themselves or through a local $ref, allOf, anyOf and
 // oneOf, and every schema object so reached. null is left out, since the text of a parameter is never
-// null. Where none names a type, it returns the types they imply: those of the numbers, booleans and
-// strings of enum and const, and number for a numeric keyword.
-func typesOf(raw any, schemas ...any) (types map[string]bool, nodes []map[string]any) {
+// null. implied holds the types they imply: those of the numbers, booleans and strings of enum and
+// const, and number for a numeric keyword. Where none names a type, types is implied.
+func typesOf(raw any, schemas ...any) (types, implied map[string]bool, nodes []map[string]any) {
 	types = map[string]bool{}
-	implied := map[string]bool{}
+	implied = map[string]bool{}
 	imply := func(value any) {
 		switch value := value.(type) {
 		case json.Number:
@@ -197,9 +233,9 @@ func typesOf(raw any, schemas ...any) (types map[string]bool, nodes []map[string
 	}
 	delete(types, "null")
 	if len(types) == 0 {
-		return implied, nodes
+		return implied, implied, nodes
 	}
-	return types, nodes
+	return types, implied, nodes
 }
 
 // itemsAt returns the schemas the nodes give the item at position i of an array: of each, its
@@ -216,11 +252,9 @@ func itemsAt(nodes []map[string]any, i int) []any {
 	return schemas
 }
 
-// convert returns text as the first of integer, number and boolean that the schema names, or implies
-// where it names no type (see typesOf), and that it is written as, and as a string otherwise, for the
-// schema to judge. A string is therefore converted even where the schema also allows strings. Numbers
-// follow the grammar of JSON. An integer outside int64 fails unless the schema also allows a number or
-// a string.
+// convert returns text as the first of integer, number and boolean that c holds and that it is written
+// as, and as a string otherwise, for the schema to judge (see readings). Numbers follow the
+// grammar of JSON. An integer outside int64 fails unless c also holds a number or a string.
 func (c conversion) convert(text string) (any, error) {
 	if (c.integer || c.number) && isNumber(text) {
 		if c.integer {

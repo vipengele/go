@@ -210,9 +210,22 @@ func (c *checker) readParams(r *http.Request, pathParams map[string]string, resu
 				fail(err.Error())
 				continue
 			}
-			values[p.name] = value
 			messages := map[string]bool{}
-			check(p.schema, value, func(f failure) { messages[f.message] = true })
+			refused := map[string]bool{} // the items at fault, by index
+			check(p.schema, value, func(f failure) {
+				messages[f.message] = true
+				if len(f.location) > 0 {
+					refused[f.location[0]] = true
+				}
+			})
+			if len(messages) > 0 {
+				second := p.secondValue(items, value, refused)
+				if judgeOf(p.schema).Validate(second) == nil {
+					value = second
+					clear(messages)
+				}
+			}
+			values[p.name] = value
 			for _, message := range slices.Sorted(maps.Keys(messages)) {
 				fail(message)
 			}
@@ -248,17 +261,37 @@ func (p *parameter) value(items []string) (any, error) {
 	}
 	values := make([]any, len(items))
 	for i, item := range items {
-		types := p.conversion
-		if i < len(p.prefix) {
-			types = p.prefix[i]
-		}
-		value, err := types.convert(item)
+		value, err := p.readingsAt(i).convert(item)
 		if err != nil {
 			return nil, err
 		}
 		values[i] = value
 	}
 	return values, nil
+}
+
+// readingsAt returns the readings of the item at position i of an array.
+func (p *parameter) readingsAt(i int) readings {
+	if i < len(p.prefix) {
+		return p.prefix[i]
+	}
+	return p.readings
+}
+
+// secondValue returns value, which the schema refused, with the second reading of the refused items.
+// Where the schema refused the array as a whole, as an anyOf around it does, every item gets its
+// second reading: an array that is valid only with some of them is then not found.
+func (p *parameter) secondValue(items []string, value any, refused map[string]bool) any {
+	if !p.array {
+		return p.second(items[0], value)
+	}
+	values := slices.Clone(value.([]any))
+	for i, item := range items {
+		if len(refused) == 0 || refused[strconv.Itoa(i)] {
+			values[i] = p.readingsAt(i).second(item, values[i])
+		}
+	}
+	return values
 }
 
 // rawQuery groups the values of a query string by decoded name, leaving the values encoded. It
