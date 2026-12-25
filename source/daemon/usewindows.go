@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/host"
 )
 
@@ -20,11 +21,11 @@ import (
 // a margin, once the Host stops or the SCM sends either control, which stops the Host without a
 // failure. Interrogate is answered with the current status.
 //
-// The service has stopped once the Companion's Stop is called, with an exit code (ADR-0034): 0 when
-// the SCM asked for the stop, whatever failed; WindowsRestartExitCode when every failure of a
+// The service has stopped once the Companion's turn to stop comes, with an exit code (ADR-0034): 0
+// when the SCM asked for the stop, whatever failed; WindowsRestartExitCode when every failure of a
 // member is a requested restart, as after a rollback of UseUpdateGuard; and WindowsFailureExitCode
-// otherwise, a stop with no failure included. A Host whose grace period is spent waits a few
-// seconds more for the SCM to be told.
+// otherwise, a stop with no failure included. The Host then waits for the SCM to be told, at most
+// for what is left of the grace period or a few seconds, whichever is longer.
 //
 // An error finding out whether the SCM started the process, or connecting to it, is a start failure.
 // Losing it later is a failure of the member, which stops the Host. The SCM gives up on a process that
@@ -54,9 +55,9 @@ type windowsCompanion struct {
 
 	// mu guards the fields below.
 	mu         sync.Mutex
-	dispatches bool // the dispatcher was launched
-	stopped    bool
-	outlasted  bool // the wait past the grace period was taken
+	dispatches bool   // the dispatcher was launched
+	stopped    bool   // the service is ending: the Companion's turn to stop has come
+	hostNode   string // the ID of the Host's execution context, set at host.EventStopping
 	told       [scmEvents]bool
 	failures   []error
 }
@@ -135,58 +136,65 @@ func (w *windowsCompanion) handle(requests <-chan scmRequest, report func(scmSta
 }
 
 // watch is the run of the Companion: it exits with host.ErrStop once the SCM asked for the stop, and
-// with the dispatcher's error when that returns by itself.
+// with the dispatcher's error when that returns by itself. A dispatcher that returns because the
+// service is ending leaves it running until Stop, which reports the error.
 func (w *windowsCompanion) watch(ctx context.Context) error {
 	select {
 	case <-w.stopRequested:
 		return host.ErrStop
 	case <-w.dispatched:
-		return w.dispatchErr
+		w.mu.Lock()
+		stopped := w.stopped
+		w.mu.Unlock()
+		if !stopped {
+			return w.dispatchErr
+		}
+		<-ctx.Done()
+		return nil
 	case <-ctx.Done():
 		return nil
 	}
 }
 
 // Observe passes the progress of the Host on to the handler and keeps the failures that decide the
-// exit code. A process that ends before the SCM hears of the stop is relaunched as crashed, even when
-// an administrator stopped it, and the Host does not wait for Stop past the grace period. So Observe,
-// which the Host does wait for, then ends the service itself: just before that Stop when the grace
-// period is already spent, and when the Host reports the Stop timed out when it ends during it.
+// exit code. At the Companion's own turn to stop it also ends the service and waits for the SCM to be
+// told, windowsStopMargin at most: a process that ends before that is relaunched as crashed, even when
+// an administrator stopped it. The Host waits for Observe whatever is left of the grace period, but
+// for the Stop that follows only within it. The lock is not held during the wait, since the handler
+// takes it for the exit code.
 func (w *windowsCompanion) Observe(ctx context.Context, e host.Event) {
 	switch e.Kind {
 	case host.EventReady:
 		w.tell(scmReady)
 	case host.EventStopping:
+		w.mu.Lock()
+		w.hostNode = execctx.ID(ctx)
+		w.mu.Unlock()
 		w.tell(scmStopping)
 	case host.EventMemberFailed:
 		w.mu.Lock()
 		w.failures = append(w.failures, e.Err)
-		stopped := w.stopped
 		w.mu.Unlock()
-		// A member of a Group may share the name, and before Stop the SCM would be told too early.
-		if stopped && e.Member == w.Name() && errors.Is(e.Err, host.ErrStopTimeout) {
-			w.endPastGrace(ctx)
-		}
 	case host.EventMemberStopping:
-		if e.Member == w.Name() && ctx.Err() != nil {
-			w.endPastGrace(ctx)
+		if e.Member == w.Name() && w.takeTurn(ctx) {
+			ctx, cancel := withDeadline(w.h.Clock(), context.WithoutCancel(ctx), windowsStopMargin)
+			defer cancel()
+			_ = w.end(ctx) // a stop problem is for Stop to report
 		}
 	}
 }
 
-// endPastGrace ends the service and waits windowsStopMargin for the SCM to be told, whatever became
-// of ctx. Only its first call does, so a Host waits no longer than one margin.
-func (w *windowsCompanion) endPastGrace(ctx context.Context) {
+// takeTurn reports whether ctx, of a host.EventMemberStopping with the Companion's name, is of the
+// Companion's own, and if so marks the service as ending. A member of a Group may have the name too,
+// but its events carry the Group's execution context, and the Companion's that of the Host.
+func (w *windowsCompanion) takeTurn(ctx context.Context) bool {
 	w.mu.Lock()
-	outlasted := w.outlasted
-	w.outlasted = true
-	w.mu.Unlock()
-	if outlasted {
-		return
+	defer w.mu.Unlock()
+	if execctx.ID(ctx) != w.hostNode {
+		return false
 	}
-	ctx, cancel := withDeadline(w.h.Clock(), context.WithoutCancel(ctx), windowsStopMargin)
-	defer cancel()
-	_ = w.end(ctx) // a stop problem of a Stop not waited for is not reported either
+	w.stopped = true
+	return true
 }
 
 // tell has the handler report e, the first time it is told.
@@ -224,7 +232,6 @@ func (w *windowsCompanion) Stop(ctx context.Context) error {
 	w.stopped = true
 	w.mu.Unlock()
 
-	// Before the handler ends, so that watch does not take that for the dispatcher failing.
 	err := w.Service.Stop(ctx)
 	if endErr := w.end(ctx); endErr != nil {
 		return endErr

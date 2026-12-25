@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/host"
 )
 
@@ -204,7 +205,8 @@ func TestUseWindowsServiceHintsAreTheTimeoutsOfTheHost(t *testing.T) {
 }
 
 // The members use up the grace period, or all but a moment of it, after which the Host waits for no
-// Stop.
+// Stop. A member abandoned is why Run returns host.ErrStopTimeout; the companion has by then exited, as
+// the SCM asked for the stop.
 func TestUseWindowsServiceTellsTheSCMBeforeRunReturnsOnceTheGracePeriodIsSpent(t *testing.T) {
 	const grace = 3 * time.Second
 	const inside = grace - 10*time.Millisecond
@@ -215,11 +217,12 @@ func TestUseWindowsServiceTellsTheSCMBeforeRunReturnsOnceTheGracePeriodIsSpent(t
 		// slow is how long the dispatcher takes to return once the handler has.
 		slow, want time.Duration
 		returned   bool
+		err        error
 	}{
-		{"told in time", 0, time.Second, grace + time.Second, true},
-		{"never told", 0, time.Hour, grace + windowsStopMargin, false},
-		{"told in time, the grace period ending in Stop", inside, time.Second, inside + time.Second, true},
-		{"never told, the grace period ending in Stop", inside, time.Hour, grace + windowsStopMargin, false},
+		{"told in time", 0, time.Second, grace + time.Second, true, host.ErrStopTimeout},
+		{"never told", 0, time.Hour, grace + windowsStopMargin, false, host.ErrStopTimeout},
+		{"told in time, the grace period ending in Stop", inside, time.Second, inside + time.Second, true, nil},
+		{"never told, the grace period ending in Stop", inside, time.Hour, inside + windowsStopMargin, false, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -240,7 +243,7 @@ func TestUseWindowsServiceTellsTheSCMBeforeRunReturnsOnceTheGracePeriodIsSpent(t
 				begun := time.Now()
 				b.scm.send(scmStop)
 				b.scm.expect(t, statusStopPending(grace))
-				b.check(t, host.ErrStopTimeout)
+				b.check(t, tt.err)
 				if got := time.Since(begun); got != tt.want {
 					t.Errorf("Run returned %v after the stop, want %v", got, tt.want)
 				}
@@ -257,33 +260,52 @@ func TestUseWindowsServiceTellsTheSCMBeforeRunReturnsOnceTheGracePeriodIsSpent(t
 	}
 }
 
-func TestTheWindowsCompanionWaitsPastTheGracePeriodOnlyForItsOwnStop(t *testing.T) {
-	timedOut := host.Event{Kind: host.EventMemberFailed, Member: "windows-service", Err: host.ErrStopTimeout}
-	other, failed := timedOut, timedOut
-	other.Member, failed.Err = "a", errors.New("boom")
-	stopping := host.Event{Kind: host.EventMemberStopping, Member: "windows-service"}
+func TestTheWindowsCompanionWaitsForTheSCMOnlyAtItsOwnTurnToStop(t *testing.T) {
+	name := "windows-service"
+	stopping := host.Event{Kind: host.EventStopping}
+	turn := host.Event{Kind: host.EventMemberStopping, Member: name}
+	other := host.Event{Kind: host.EventMemberStopping, Member: "a"}
+	timedOut := host.Event{Kind: host.EventMemberFailed, Member: name, Err: host.ErrStopTimeout}
+	type given struct {
+		inGroup bool
+		event   host.Event
+	}
 	tests := []struct {
-		name    string
-		stopped bool
-		events  []host.Event
-		want    time.Duration
+		name string
+		// idle is that no dispatcher was launched, and spent that the grace period has ended.
+		idle, spent bool
+		events      []given
+		want        time.Duration
 	}{
-		{"its Stop timed out", true, []host.Event{timedOut}, windowsStopMargin},
-		{"a namesake's Stop timed out before its own", false, []host.Event{timedOut}, 0},
-		{"another member's Stop timed out", true, []host.Event{other}, 0},
-		{"its Stop failed", true, []host.Event{failed}, 0},
-		{"both events", true, []host.Event{stopping, timedOut}, windowsStopMargin},
+		{"its turn", false, false, []given{{false, stopping}, {false, turn}}, windowsStopMargin},
+		{"its turn, the grace period spent", false, true, []given{{false, stopping}, {false, turn}}, windowsStopMargin},
+		{"its turn, then its Stop timing out", false, true, []given{{false, stopping}, {false, turn}, {false, timedOut}}, windowsStopMargin},
+		{"its turn, no dispatcher launched", true, false, []given{{false, stopping}, {false, turn}}, 0},
+		{"a namesake's turn", false, true, []given{{false, stopping}, {true, turn}}, 0},
+		{"a namesake's turn before the stop phase", false, false, []given{{true, turn}}, 0},
+		{"another member's turn", false, true, []given{{false, stopping}, {false, other}}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			inSCMBubble(t, func(t *testing.T, b *scmBench) {
 				// A dispatcher that never returns.
-				b.w.dispatches, b.w.stopped = true, tt.stopped
+				b.w.dispatches = !tt.idle
 				ctx, cancel := context.WithCancel(t.Context())
-				cancel()
+				defer cancel()
+				if tt.spent {
+					cancel()
+				}
+				ofHost, done := execctx.Child(ctx)
+				defer done()
+				ofGroup, done := execctx.Child(ofHost)
+				defer done()
 				begun := time.Now()
-				for _, e := range tt.events {
-					b.w.Observe(ctx, e)
+				for _, g := range tt.events {
+					ctx := ofHost
+					if g.inGroup {
+						ctx = ofGroup
+					}
+					b.w.Observe(ctx, g.event)
 				}
 				if got := time.Since(begun); got != tt.want {
 					t.Errorf("Observe waited %v, want %v", got, tt.want)
@@ -291,6 +313,94 @@ func TestTheWindowsCompanionWaitsPastTheGracePeriodOnlyForItsOwnStop(t *testing.
 			})
 		})
 	}
+}
+
+// turnObserver is an Observer that calls f at the EventMemberStopping of the companion.
+type turnObserver func()
+
+func (f turnObserver) Observe(_ context.Context, e host.Event) {
+	if e.Kind == host.EventMemberStopping && e.Member == "windows-service" {
+		f()
+	}
+}
+
+// An Observer called after the companion uses up the grace period, which so ends before the Host calls
+// the companion's Stop, without waiting for it.
+func TestUseWindowsServiceTellsTheSCMWhenTheGracePeriodEndsJustBeforeItsStop(t *testing.T) {
+	const grace = 3 * time.Second
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		told := make(chan struct{})
+		b.w.runWindowsService = func(execute scmExecute) error {
+			err := b.scm.run(execute)
+			time.Sleep(time.Second)
+			close(told)
+			return err
+		}
+		b.startReady(t, observingMember{newHosted("late"), turnObserver(func() {
+			time.Sleep(grace)
+			if closed(b.w.Done()) {
+				t.Error("the companion exited before its Stop, as if the dispatcher had failed")
+			}
+		})})
+		b.cancel()
+		b.scm.expect(t, statusStopPending(grace))
+		b.check(t, host.ErrStopTimeout)
+		if !closed(told) {
+			t.Error("the SCM was not told as Run returned")
+		}
+		if code := b.scm.exitCode(t); code != WindowsFailureExitCode {
+			t.Errorf("exit code = %d, want %d", code, WindowsFailureExitCode)
+		}
+		<-told
+	}, host.WithGrace(grace))
+}
+
+// heldGroup is a Group in a Service of another type, whose Stop first waits for release. The Host
+// abandons it at the end of the grace period, as it does no *host.Group.
+type heldGroup struct {
+	host.Service
+	release <-chan struct{}
+}
+
+func (g heldGroup) Stop(ctx context.Context) error {
+	<-g.release
+	return g.Service.Stop(ctx)
+}
+
+func TestUseWindowsServiceIsNotEndedByTheStopOfANamesake(t *testing.T) {
+	t.Run("stopped before the companion", func(t *testing.T) {
+		inSCMBubble(t, func(t *testing.T, b *scmBench) {
+			namesake := newHosted("windows-service")
+			stopping, release := namesake.holdStop()
+			b.startReady(t, host.NewGroup("group", namesake))
+			b.scm.send(scmStop)
+			b.scm.expect(t, statusStopPending(defaultGrace))
+			<-stopping
+			synctest.Wait()
+			if len(b.scm.code) != 0 {
+				t.Error("the service ended at the stop of a namesake")
+			}
+			close(release)
+			b.ended(t, 0, nil)
+		})
+	})
+
+	t.Run("still running at the companion's turn", func(t *testing.T) {
+		inSCMBubble(t, func(t *testing.T, b *scmBench) {
+			release := make(chan struct{})
+			b.startReady(t, heldGroup{host.NewGroup("group", newHosted("windows-service")), release})
+			b.scm.send(scmStop)
+			b.scm.expect(t, statusStopPending(defaultGrace))
+			b.check(t, host.ErrStopTimeout)
+			if !closed(b.w.dispatched) {
+				t.Error("the SCM was not told as Run returned")
+			}
+			close(release)
+			if code := b.scm.exitCode(t); code != 0 {
+				t.Errorf("exit code = %d, want 0", code)
+			}
+		})
+	})
 }
 
 func TestUseWindowsServiceIsStoppedOnlyOnceTheLockIsReleased(t *testing.T) {

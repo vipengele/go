@@ -224,11 +224,13 @@ imports this module. The Orders are the constants of `uselock.go`:
 - Every member observes from the beginning of the start phase, so `Observe` may come before the
   companion's own `Start`, or with no `Start` at all when an earlier member fails. `Stop` may overtake
   a `Start` that was given up on, so `Start` acquires nothing once `Stop` was called.
-- These companions but `update-confirm`, which is stopped first, are stopped nearly last, and once
-  the grace period is spent `Stop` is not waited for. What must happen as the stop phase begins, or
-  before `Run` returns, hangs on `host.EventStopping` or on the companion's own
-  `host.EventMemberStopping`. A grace period that ends during that `Stop` shows as its own
-  `host.EventMemberFailed` with `host.ErrStopTimeout`, where `usewindows.go` waits for the SCM.
+- `update-confirm` is stopped before the members started before it, so after those a Task adds later.
+  The other companions are stopped nearly last, and once the grace period is spent `Stop` is not
+  waited for. What must happen as the stop phase begins, or before `Run` returns, hangs on
+  `host.EventStopping` or on the companion's own `host.EventMemberStopping`. At the latter
+  `usewindows.go` always ends the service and waits for the SCM, whatever is left of the grace period,
+  since whether the Host will wait for `Stop` is not known yet. It tells its own event from that of a
+  namesake in a Group by the execution context, which for its own is the Host's.
 - `Host.Observe` calls the companion's own `Observe`, so no lock is held across it.
 - The Host takes an exit whose error holds a `*host.PanicError` anywhere for a panic, which
   `PanicIsolate` does not let stop anything. A failed `Reload` is always fatal, so
