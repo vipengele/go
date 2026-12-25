@@ -288,9 +288,13 @@ func checkBody(schema *jsonschema.Schema, document any) []httpserver.FieldError 
 	return slices.Compact(invalid)
 }
 
-// hugeNumber returns the location of a number whose exponent has more than three digits, innermost
-// token first. The location is built only on the way back from such a number: one built on the way
-// down copies every enclosing key for each value, which is quadratic in the size of the body.
+// maxNumberLength is the most characters a number in a body is written with.
+const maxNumberLength = 1000
+
+// hugeNumber returns the location of a number that is written with more than maxNumberLength
+// characters or whose exponent has more than three digits, innermost token first. The location is
+// built only on the way back from such a number: one built on the way down copies every enclosing key
+// for each value, which is quadratic in the size of the body.
 func hugeNumber(value any) ([]string, bool) {
 	switch value := value.(type) {
 	case map[string]any:
@@ -307,7 +311,7 @@ func hugeNumber(value any) ([]string, bool) {
 		}
 	case json.Number:
 		_, exponent, _ := strings.Cut(strings.ToLower(value.String()), "e")
-		return nil, len(strings.TrimLeft(exponent, "+-0")) > 3
+		return nil, len(value) > maxNumberLength || len(strings.TrimLeft(exponent, "+-0")) > 3
 	}
 	return nil, false
 }
@@ -332,7 +336,8 @@ type failure struct {
 // check returns the rules of schema that value breaks. A number that is out of range is the only
 // failure reported, and the value is then not validated.
 func check(schema *jsonschema.Schema, value any) []failure {
-	// The validator's arithmetic on a number with a huge exponent takes unbounded time, or panics.
+	// The validator's arithmetic on a number with many digits or a huge exponent takes unbounded time,
+	// or panics.
 	if location, found := hugeNumber(value); found {
 		slices.Reverse(location)
 		return []failure{{location: location, keyword: "number", message: "is out of range"}}

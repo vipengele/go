@@ -68,6 +68,8 @@ func TestBodyErrors(t *testing.T) {
 		}},
 		{"no duplicate", `{"a":1,"b":1,"twice":1}`, []string{"body /twice must be string"}},
 		{"huge exponent", `{"a":1,"b":1,"list":[1,1e1000000000]}`, []string{"body /list/1 is out of range"}},
+		{"long fraction", `{"a":1,"b":1,"list":[1,1.` + strings.Repeat("0", maxNumberLength) + `1]}`, []string{"body /list/1 is out of range"}},
+		{"long integer", `{"a":1,"b":1,"list":[1,1` + strings.Repeat("0", maxNumberLength) + `]}`, []string{"body /list/1 is out of range"}},
 	}
 	c := checkerOf(t, postSchema(schema))
 	for _, test := range tests {
@@ -101,6 +103,16 @@ func TestHugeNumberUnderALongKey(t *testing.T) {
 	// A pointer built for each element takes length*length bytes, ten times this bound.
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > length*length/10 {
 		t.Errorf("allocated %d bytes for a body of about %d", allocated, 3*length)
+	}
+}
+
+func TestNumberWithinTheBounds(t *testing.T) {
+	c := checkerOf(t, postSchema(`{"type":"array","items":{"type":"integer","minimum":1}}`))
+	body := "[12345678901234567890,1" + strings.Repeat("0", maxNumberLength-1) + "]"
+	r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	if _, err := c.request(r, nil); err != nil {
+		t.Errorf("error = %v, want none", err)
 	}
 }
 
@@ -209,6 +221,7 @@ func TestResponse(t *testing.T) {
 		{name: "wrong value", c: c, contentType: "application/json", body: `{"n":"s3cret"}`, refused: "type at /n"},
 		{name: "huge number of a type", c: c, contentType: "application/json", body: `{"n":1e1000000000}`, refused: "number at /n"},
 		{name: "huge number under a minimum", c: c, contentType: "application/json", body: `{"n":1,"m":1e999999}`, refused: "number at /m"},
+		{name: "long number", c: c, contentType: "application/json", body: `{"n":1` + strings.Repeat("0", maxNumberLength) + `}`, refused: "number at /n"},
 		{name: "missing property", c: c, contentType: "application/json", body: `{}`, refused: "required"},
 		{name: "undeclared property", c: c, contentType: "application/json", body: `{"n":1,"s3cret":1}`, refused: "additionalProperties"},
 		{name: "not json", c: c, contentType: "application/json", body: `s3cret`, refused: "json"},
