@@ -19,9 +19,19 @@ type parameter struct {
 	required bool
 	explode  bool
 	array    bool
-	// The types a value, or each item of an array, may convert to.
+	// Of a value, or of each item of an array past the positions of prefix.
+	conversion
+	prefix []conversion // of the items of an array, by the position prefixItems gives a schema
+	schema *jsonschema.Schema
+}
+
+// conversion holds the types a value may convert to.
+type conversion struct {
 	integer, number, boolean, text bool
-	schema                         *jsonschema.Schema
+}
+
+func conversionTo(types map[string]bool) conversion {
+	return conversion{types["integer"], types["number"], types["boolean"], types["string"]}
 }
 
 // parameters returns the parameters of the path item, each replaced by the one of the operation with
@@ -91,7 +101,7 @@ func (b *builder) parameter(op *operation, spec *openapi3.Parameter, pointer str
 	}
 
 	at, _ := locate(op.raw, pointer, "schema")
-	types, items := typesOf(op.raw, lookup(op.raw, at))
+	types, nodes := typesOf(op.raw, lookup(op.raw, at))
 	p := &parameter{
 		name: spec.Name, in: spec.In, required: spec.Required,
 		explode: style == "form", array: types["array"],
@@ -101,21 +111,34 @@ func (b *builder) parameter(op *operation, spec *openapi3.Parameter, pointer str
 	}
 	object := types["object"]
 	if p.array {
-		types, _ = typesOf(op.raw, items...)
-		object = object || types["object"] || types["array"]
+		positions := 0
+		for _, node := range nodes {
+			prefix, _ := node["prefixItems"].([]any)
+			positions = max(positions, len(prefix))
+		}
+		itemTypes := func(i int) map[string]bool {
+			types, _ := typesOf(op.raw, itemsAt(nodes, i)...)
+			object = object || types["object"] || types["array"]
+			return types
+		}
+		for i := range positions {
+			p.prefix = append(p.prefix, conversionTo(itemTypes(i)))
+		}
+		types = itemTypes(positions)
 	}
 	if object {
 		return unsupported("has an object or nested array value")
 	}
-	p.integer, p.number, p.boolean, p.text = types["integer"], types["number"], types["boolean"], types["string"]
+	p.conversion = conversionTo(types)
 	p.schema = b.schema(op, at)
 	return p
 }
 
 // typesOf returns the types the schemas name, themselves or through a local $ref, allOf, anyOf and
-// oneOf, and the schemas of their items. Where none names a type, it returns the types they imply:
-// those of the numbers, booleans and strings of enum and const, and number for a numeric keyword.
-func typesOf(raw any, schemas ...any) (types map[string]bool, items []any) {
+// oneOf, and every schema object so reached. null is left out, since the text of a parameter is never
+// null. Where none names a type, it returns the types they imply: those of the numbers, booleans and
+// strings of enum and const, and number for a numeric keyword.
+func typesOf(raw any, schemas ...any) (types map[string]bool, nodes []map[string]any) {
 	types = map[string]bool{}
 	implied := map[string]bool{}
 	imply := func(value any) {
@@ -136,6 +159,7 @@ func typesOf(raw any, schemas ...any) (types map[string]bool, items []any) {
 	var walk func(any)
 	walk = func(node any) {
 		object, _ := node.(map[string]any)
+		nodes = append(nodes, object)
 		switch declared := object["type"].(type) {
 		case string:
 			types[declared] = true
@@ -156,11 +180,6 @@ func typesOf(raw any, schemas ...any) (types map[string]bool, items []any) {
 				implied["number"] = true
 			}
 		}
-		if item, ok := object["items"]; ok {
-			items = append(items, item)
-		}
-		prefix, _ := object["prefixItems"].([]any)
-		items = append(items, prefix...)
 		for _, keyword := range []string{"allOf", "anyOf", "oneOf"} {
 			branches, _ := object[keyword].([]any)
 			for _, branch := range branches {
@@ -176,10 +195,25 @@ func typesOf(raw any, schemas ...any) (types map[string]bool, items []any) {
 	for _, schema := range schemas {
 		walk(schema)
 	}
+	delete(types, "null")
 	if len(types) == 0 {
-		return implied, items
+		return implied, nodes
 	}
-	return types, items
+	return types, nodes
+}
+
+// itemsAt returns the schemas the nodes give the item at position i of an array: of each, its
+// prefixItems at i, or its items where prefixItems ends before i.
+func itemsAt(nodes []map[string]any, i int) []any {
+	var schemas []any
+	for _, node := range nodes {
+		if prefix, _ := node["prefixItems"].([]any); i < len(prefix) {
+			schemas = append(schemas, prefix[i])
+		} else if items, ok := node["items"]; ok {
+			schemas = append(schemas, items)
+		}
+	}
+	return schemas
 }
 
 // convert returns text as the first of integer, number and boolean that the schema names, or implies
@@ -187,24 +221,24 @@ func typesOf(raw any, schemas ...any) (types map[string]bool, items []any) {
 // schema to judge. A string is therefore converted even where the schema also allows strings. Numbers
 // follow the grammar of JSON. An integer outside int64 fails unless the schema also allows a number or
 // a string.
-func (p *parameter) convert(text string) (any, error) {
-	if (p.integer || p.number) && isNumber(text) {
-		if p.integer {
+func (c conversion) convert(text string) (any, error) {
+	if (c.integer || c.number) && isNumber(text) {
+		if c.integer {
 			value, fits, whole := parseInteger(text)
 			switch {
 			case fits:
 				return value, nil
-			case whole && !p.number && !p.text:
+			case whole && !c.number && !c.text:
 				return nil, errors.New("is out of range")
 			}
 		}
-		if p.number {
+		if c.number {
 			if value, err := strconv.ParseFloat(text, 64); err == nil {
 				return value, nil
 			}
 		}
 	}
-	if p.boolean && (text == "true" || text == "false") {
+	if c.boolean && (text == "true" || text == "false") {
 		return text == "true", nil
 	}
 	return text, nil

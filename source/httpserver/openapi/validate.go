@@ -250,7 +250,11 @@ func (p *parameter) value(items []string) (any, error) {
 	}
 	values := make([]any, len(items))
 	for i, item := range items {
-		value, err := p.convert(item)
+		types := p.conversion
+		if i < len(p.prefix) {
+			types = p.prefix[i]
+		}
+		value, err := types.convert(item)
 		if err != nil {
 			return nil, err
 		}

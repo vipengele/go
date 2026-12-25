@@ -11,16 +11,18 @@ import (
 
 func TestUnsupportedStyle(t *testing.T) {
 	tests := map[string]string{
-		"label":        `"in":"path","required":true,"style":"label","schema":{}`,
-		"matrix":       `"in":"path","required":true,"style":"matrix","schema":{}`,
-		"deepObject":   `"in":"query","style":"deepObject","schema":{"type":"object"}`,
-		"spaces":       `"in":"query","style":"spaceDelimited","schema":{"type":"array"}`,
-		"pipes":        `"in":"query","style":"pipeDelimited","schema":{"type":"array"}`,
-		"object":       `"in":"query","schema":{"type":"object"}`,
-		"object among": `"in":"query","schema":{"anyOf":[{"type":"string"},{"type":"object"}]}`,
-		"objects":      `"in":"query","schema":{"type":"array","items":{"type":"object"}}`,
-		"nested array": `"in":"query","schema":{"type":"array","items":{"type":"array"}}`,
-		"content":      `"in":"query","content":{"application/json":{"schema":{}}}`,
+		"label":              `"in":"path","required":true,"style":"label","schema":{}`,
+		"matrix":             `"in":"path","required":true,"style":"matrix","schema":{}`,
+		"deepObject":         `"in":"query","style":"deepObject","schema":{"type":"object"}`,
+		"spaces":             `"in":"query","style":"spaceDelimited","schema":{"type":"array"}`,
+		"pipes":              `"in":"query","style":"pipeDelimited","schema":{"type":"array"}`,
+		"object":             `"in":"query","schema":{"type":"object"}`,
+		"object among":       `"in":"query","schema":{"anyOf":[{"type":"string"},{"type":"object"}]}`,
+		"objects":            `"in":"query","schema":{"type":"array","items":{"type":"object"}}`,
+		"object in a tuple":  `"in":"query","schema":{"type":"array","prefixItems":[{"type":"string"},{"type":"object"}]}`,
+		"array past a tuple": `"in":"query","schema":{"type":"array","prefixItems":[{}],"items":{"type":"array"}}`,
+		"nested array":       `"in":"query","schema":{"type":"array","items":{"type":"array"}}`,
+		"content":            `"in":"query","content":{"application/json":{"schema":{}}}`,
 	}
 	for name, members := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -171,12 +173,55 @@ func TestParameterImpliedTypes(t *testing.T) {
 	)
 }
 
+// Each item of an array converts by the schemas of its position: prefixItems, or items past its end.
+func TestParameterTupleTypes(t *testing.T) {
+	c := parameterChecker(t, `"schema":{"type":"string"}`, `
+		{"name":"t","in":"query","schema":{"type":"array","prefixItems":[{"type":"integer"},{"type":"string"}]}},
+		{"name":"rest","in":"query","schema":{"type":"array","prefixItems":[{"type":"integer"},{"type":"string"}],
+			"items":{"type":"boolean"}}},
+		{"name":"implied","in":"query","schema":{"type":"array","prefixItems":[{"enum":[1]},{"enum":["2"]}],
+			"items":{"minimum":0}}},
+		{"name":"merged","in":"query","schema":{"type":"array","allOf":[{"prefixItems":[{"type":"integer"}]},
+			{"prefixItems":[{},{"type":"boolean"}]}],"anyOf":[{"items":{"type":["integer","boolean","string"]}}]}}`)
+	r := httptest.NewRequest(http.MethodGet, "/?t=1&t=42&t=3&rest=1&rest=42&rest=true"+
+		"&implied=1&implied=2&implied=3&merged=1&merged=true&merged=3", nil)
+	got, err := c.request(r, map[string]string{"p": "a"})
+	if err != nil {
+		t.Fatalf("request() = %v", err)
+	}
+	want := map[string]any{
+		"t":       []any{int64(1), "42", "3"},
+		"rest":    []any{int64(1), "42", true},
+		"implied": []any{int64(1), "2", 3.0},
+		"merged":  []any{int64(1), true, int64(3)},
+	}
+	if !reflect.DeepEqual(got.query, want) {
+		t.Errorf("query = %#v, want %#v", got.query, want)
+	}
+}
+
+// The text of a parameter is never null, so a null type does not stop the other schemas implying one.
+func TestParameterNullBranch(t *testing.T) {
+	c := parameterChecker(t, `"schema":{"type":"string"}`, `
+		{"name":"size","in":"query","schema":{"anyOf":[{"type":"null"},{"enum":[10,20]}]}},
+		{"name":"list","in":"query","schema":{"type":"array","items":{"oneOf":[{"type":"null"},{"const":true}]}}}`)
+	r := httptest.NewRequest(http.MethodGet, "/?size=10&list=true", nil)
+	got, err := c.request(r, map[string]string{"p": "a"})
+	if err != nil {
+		t.Fatalf("request() = %v", err)
+	}
+	want := map[string]any{"size": int64(10), "list": []any{true}}
+	if !reflect.DeepEqual(got.query, want) {
+		t.Errorf("query = %#v, want %#v", got.query, want)
+	}
+}
+
 func TestConvert(t *testing.T) {
-	integer := parameter{integer: true}
-	number := parameter{number: true}
-	both := parameter{integer: true, number: true}
+	integer := conversion{integer: true}
+	number := conversion{number: true}
+	both := conversion{integer: true, number: true}
 	tests := []struct {
-		p    parameter
+		c    conversion
 		text string
 		want any // nil for an error
 	}{
@@ -195,11 +240,11 @@ func TestConvert(t *testing.T) {
 		{both, "9223372036854775808", 9223372036854775808.0},
 		{number, "1e999", "1e999"},
 		{number, "NaN", "NaN"},
-		{parameter{boolean: true}, "TRUE", "TRUE"},
-		{parameter{boolean: true}, "false", false},
+		{conversion{boolean: true}, "TRUE", "TRUE"},
+		{conversion{boolean: true}, "false", false},
 	}
 	for _, test := range tests {
-		got, err := test.p.convert(test.text)
+		got, err := test.c.convert(test.text)
 		if got != test.want || (err != nil) != (test.want == nil) {
 			t.Errorf("convert(%q) = %#v, %v, want %#v", test.text, got, err, test.want)
 		}
