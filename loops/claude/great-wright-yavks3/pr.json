@@ -17,16 +17,182 @@
       "path": "source/httpserver/configurer.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:authorization-bypass",
+      "commit": "2d9f37990b0b83d5cef91044f2579c35930575ee",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/doc.go:131-132"
+      ],
+      "finding": {
+        "body": "**RED \u2014 security:authorization-bypass**\n\nThe documentation tells a wrapper of a ServerConfigurer to forward ConfigureServer. Forwarding it silently removes the wrapper from the server. Build serves only config.Handler, the handler the inner ConfigureServer returns, and never calls the wrapper's own ServeHTTP. An authorisation, tenant or rate-limit check in that wrapper then stops running, with no error or warning. A wrapper struct that embeds the concrete configurer type gets the same result without writing anything, because Go promotes ConfigureServer. The docs warn only about the opposite case, a wrapper that hides the method, which fails closed. The harm is an authorisation bypass for any HTTP client of such a server.\n\n**Fails when:** An application follows the public API's documented use. It writes `type adminOnly struct{ api *API }`, where API implements ServerConfigurer. Its ServeHTTP checks that the Principal is an admin before calling api.ServeHTTP. As instructed, it adds `func (a adminOnly) ConfigureServer(ctx, info) (HandlerConfig, error) { return a.api.ConfigureServer(ctx, info) }`. Embedding `*API` instead promotes the same method. `httpserver.New(adminOnly{api}).Authenticator(f).Build(ctx)` succeeds: the type assertion at configurer.go:71 matches the wrapper, configure returns the inner HandlerConfig, and builder.go:520 builds the chain from `LimitBody(maxBodyBytes)(config.Handler)`. adminOnly.ServeHTTP is in no chain. Any authenticated non-admin client, or an anonymous client on a request the predicate opens, reaches the admin operations with the check skipped. I found no such wrapper in the tree; the trigger is the documented instruction itself.\n\nState here, in doc.go and in source/httpserver/AGENTS.md that a wrapper forwarding ConfigureServer must also re-wrap the returned HandlerConfig.Handler, because its own ServeHTTP is never called. Give an example: `cfg, err := inner.ConfigureServer(ctx, info); if err != nil { return cfg, err }; cfg.Handler = middleware(cfg.Handler); return cfg, nil`. Also warn that embedding a concrete ServerConfigurer promotes the method and drops the outer ServeHTTP. A helper that applies middleware to a ServerConfigurer this way would make the safe form the easy one.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 0f08d221b166 -->\n",
+        "category": "security:authorization-bypass",
+        "failure_scenario": "An application follows the public API's documented use. It writes `type adminOnly struct{ api *API }`, where API implements ServerConfigurer. Its ServeHTTP checks that the Principal is an admin before calling api.ServeHTTP. As instructed, it adds `func (a adminOnly) ConfigureServer(ctx, info) (HandlerConfig, error) { return a.api.ConfigureServer(ctx, info) }`. Embedding `*API` instead promotes the same method. `httpserver.New(adminOnly{api}).Authenticator(f).Build(ctx)` succeeds: the type assertion at configurer.go:71 matches the wrapper, configure returns the inner HandlerConfig, and builder.go:520 builds the chain from `LimitBody(maxBodyBytes)(config.Handler)`. adminOnly.ServeHTTP is in no chain. Any authenticated non-admin client, or an anonymous client on a request the predicate opens, reaches the admin operations with the check skipped. I found no such wrapper in the tree; the trigger is the documented instruction itself.",
+        "fingerprint": "0f08d221b166",
+        "issue": "The documentation tells a wrapper of a ServerConfigurer to forward ConfigureServer. Forwarding it silently removes the wrapper from the server. Build serves only config.Handler, the handler the inner ConfigureServer returns, and never calls the wrapper's own ServeHTTP. An authorisation, tenant or rate-limit check in that wrapper then stops running, with no error or warning. A wrapper struct that embeds the concrete configurer type gets the same result without writing anything, because Go promotes ConfigureServer. The docs warn only about the opposite case, a wrapper that hides the method, which fails closed. The harm is an authorisation bypass for any HTTP client of such a server.",
+        "origin": "introduced",
+        "path": "source/httpserver/configurer.go",
+        "roots": [
+          5054830082
+        ],
+        "severity": "RED",
+        "start_line": 19
+      },
+      "fingerprint": "0f08d221b166",
+      "fix_files": [
+        "source/httpserver/configurer.go",
+        "source/httpserver/doc.go",
+        "source/httpserver/AGENTS.md",
+        "source/httpserver/configurer_test.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 19,
+      "loses": "An application that wraps a ServerConfigurer in middleware and forwards the method as documented loses that middleware's checks.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/httpserver/configurer.go",
+      "reachable_by": "source/httpserver/configurer.go:23",
+      "reason": "The documentation told a wrapper to forward ConfigureServer without saying its own ServeHTTP is then never called. It now says so and shows how to wrap the returned Handler.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestAForwardingWrapperRunsItsMiddlewareAroundTheReturnedHandler",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model-loosened",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/configurer.go:63-68",
+        "source/httpserver/builder.go:512-515",
+        "source/httpserver/configurer_test.go:36-39",
+        "docs/adr/0067-an-openapi-document-drives-an-http-server.md:16-20"
+      ],
+      "finding": {
+        "body": "**AMBER \u2014 security:threat-model-loosened**\n\nThis edit loosens a rule of the base threat model, and review-notes/threat-model.md asks for that to be filed so the owner confirms it. The base row says that for a request path that skips authentication \"only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084)\". The new row limits that guarantee to listed paths. It newly trusts any handler that returns an Unauthenticated predicate to judge raw, non-canonical, client-controlled paths alone. For those servers the kit no longer enforces anything against a mismatch between predicate and router. If the two differ, an anonymous client reaches a secured route with no security context. ADR-0067 at the base accepts a per-request predicate that replaces the listed paths, but it does not mention dropping the canonical-path rule.\n\n**Fails when:** A ServerConfigurer returns a predicate that matches on the decoded r.URL.Path after cleaning it, opening `/livez`, while its Handler routes on the escaped path, as ADR-0084 says chi does when RawPath is set. A remote client with no credentials sends `GET /x%2F..%2Flivez`. requireAuth calls `open(r)` at auth.go:174 with no canonical check. The predicate sees `/livez` and returns true, and the router serves the secured `/{id}` route unauthenticated. With listed paths, the same request is refused because `canonical(r.URL)` is false (auth.go:165). I found no ServerConfigurer implementation in the tree outside tests; the entry point is any HTTP request to a server built with one.\n\nHave the owner confirm that a handler's predicate is trusted with non-canonical paths, and record that choice explicitly in ADR-0067. If it is not intended, keep the guarantee by using the existing `canonical` helper: open a request only when `canonical(r.URL) && config.Unauthenticated(r)`. That makes open operations with escaped path parameters require credentials.\n\n<sub>reported by security \u00b7 2 instances agreed</sub>\n\n<!-- agtk:finding v1 4c3b5005f8d2 -->\n",
+        "category": "security:threat-model-loosened",
+        "failure_scenario": "A ServerConfigurer returns a predicate that matches on the decoded r.URL.Path after cleaning it, opening `/livez`, while its Handler routes on the escaped path, as ADR-0084 says chi does when RawPath is set. A remote client with no credentials sends `GET /x%2F..%2Flivez`. requireAuth calls `open(r)` at auth.go:174 with no canonical check. The predicate sees `/livez` and returns true, and the router serves the secured `/{id}` route unauthenticated. With listed paths, the same request is refused because `canonical(r.URL)` is false (auth.go:165). I found no ServerConfigurer implementation in the tree outside tests; the entry point is any HTTP request to a server built with one.",
+        "fingerprint": "4c3b5005f8d2",
+        "issue": "This edit loosens a rule of the base threat model, and review-notes/threat-model.md asks for that to be filed so the owner confirms it. The base row says that for a request path that skips authentication \"only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084)\". The new row limits that guarantee to listed paths. It newly trusts any handler that returns an Unauthenticated predicate to judge raw, non-canonical, client-controlled paths alone. For those servers the kit no longer enforces anything against a mismatch between predicate and router. If the two differ, an anonymous client reaches a secured route with no security context. ADR-0067 at the base accepts a per-request predicate that replaces the listed paths, but it does not mention dropping the canonical-path rule.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "roots": [
+          5054830089
+        ],
+        "severity": "AMBER",
+        "start_line": 54
+      },
+      "fingerprint": "4c3b5005f8d2",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 54,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "The only ServerConfigurer implementations in the repository are the test types in configurer_test.go, whose path predicate compares r.URL.EscapedPath() exactly. No shipped code, example or documentation shows a predicate that cleans or decodes the path differently from its router, and a server without a predicate keeps the canonical-path rule through openPaths.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Not worth fixing: the scenario needs a predicate that matches a cleaned, decoded path while its Handler routes on the escaped one. None ships, and the API's documentation forbids it. That the handler alone decides is the decision of ADR-0067, which this change does not touch and which amends ADR-0084 on which requests skip authentication.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:silent-misconfiguration",
+      "commit": "d123f432ae301886c26f62f981034a02d432992a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/builder.go:512-515"
+      ],
+      "finding": {
+        "body": "**AMBER \u2014 correctness:silent-misconfiguration**\n\nWhen the handler returns a predicate, every path registered through Builder.UnauthenticatedPaths and Binding.UnauthenticatedPaths is discarded with no log line. The configurer cannot react either, because ServerInfo carries only Authenticated and Logger, not the listed paths. ADR-0067 decides that those paths open nothing, but not that this happens silently. ADR-0049 says a session authenticator registers the pages that start a session through its Binding, so such an authenticator stops working on this server with nothing in Build or the logs naming the cause. Access fails closed; the harm is an outage that is hard to diagnose.\n\n**Fails when:** An authenticator factory calls b.UnauthenticatedPaths(\"/login\", \"/callback\") and registers an error handler that redirects a 401 to /login, the pattern at source/httpserver/example_test.go:214. The service passes New a ServerConfigurer whose predicate returns false for paths it does not know, as the documentation tells it to. Build succeeds and logs nothing. A browser requesting any page is redirected to /login, /login is answered 401 and redirected to /login again, and nobody can sign in.\n\nWhen config.Unauthenticated is non-nil, auth is non-nil and len(paths) > 0, log one Warn with ctx to the server's logger saying the listed paths are ignored, as Build already does for plain-HTTP exposure. Update the \"without a warning\" sentences to match. Exposing the listed paths on ServerInfo would also let a configurer reject or honour them.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 8e95d787f1f7 -->\n",
+        "category": "correctness:silent-misconfiguration",
+        "failure_scenario": "An authenticator factory calls b.UnauthenticatedPaths(\"/login\", \"/callback\") and registers an error handler that redirects a 401 to /login, the pattern at source/httpserver/example_test.go:214. The service passes New a ServerConfigurer whose predicate returns false for paths it does not know, as the documentation tells it to. Build succeeds and logs nothing. A browser requesting any page is redirected to /login, /login is answered 401 and redirected to /login again, and nobody can sign in.",
+        "fingerprint": "8e95d787f1f7",
+        "issue": "When the handler returns a predicate, every path registered through Builder.UnauthenticatedPaths and Binding.UnauthenticatedPaths is discarded with no log line. The configurer cannot react either, because ServerInfo carries only Authenticated and Logger, not the listed paths. ADR-0067 decides that those paths open nothing, but not that this happens silently. ADR-0049 says a session authenticator registers the pages that start a session through its Binding, so such an authenticator stops working on this server with nothing in Build or the logs naming the cause. Access fails closed; the harm is an outage that is hard to diagnose.",
+        "origin": "introduced",
+        "path": "source/httpserver/builder.go",
+        "roots": [
+          5054830208
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "8e95d787f1f7",
+      "fix_files": [
+        "source/httpserver/builder.go",
+        "source/httpserver/configurer.go",
+        "source/httpserver/binding.go",
+        "source/httpserver/doc.go",
+        "source/httpserver/AGENTS.md",
+        "source/httpserver/configurer_test.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "Users of a service that combines a session authenticator with a predicate-returning handler cannot sign in, and its operator has no record naming the cause.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/httpserver/builder.go",
+      "reachable_by": "source/httpserver/example_test.go:214",
+      "reason": "Build ignored the listed paths with no record. It now logs one Warn naming them, as the owner chose.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestBuildWarnsOnceOfPathsThePredicateIgnores",
+      "tracked": null
+    },
+    {
+      "category": "correctness:test-coverage",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "8657f5c59d7b",
+      "fix_files": [],
+      "line": 301,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/httpserver/configurer_test.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "54cd9e523e2586e542b62280fce334a8597c3592",
-    "pass": 2,
-    "review_base": "d0d198d06e3a3479237618d437d52961183db822",
-    "started": "2026-12-25T12:04:29Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "ec0d946ee6120e5e332d9c3bd2144dbb15964b14",
   "phase": "pr",
   "steps": [
@@ -37,6 +203,24 @@
       "head_before": "d0d198d06e3a3479237618d437d52961183db822",
       "pass": 1,
       "recorded": "2026-12-25T11:13:52Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "2d9f37990b0b83d5cef91044f2579c35930575ee",
+        "d123f432ae301886c26f62f981034a02d432992a"
+      ],
+      "fingerprints": [
+        "0f08d221b166",
+        "4c3b5005f8d2",
+        "8e95d787f1f7"
+      ],
+      "head_after": "d123f432ae301886c26f62f981034a02d432992a",
+      "head_before": "54cd9e523e2586e542b62280fce334a8597c3592",
+      "pass": 2,
+      "recorded": "2026-12-25T12:56:22Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
