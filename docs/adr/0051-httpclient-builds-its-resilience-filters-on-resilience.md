@@ -34,9 +34,10 @@ sibling projects and no third-party module.
 
 ## Consequences
 
-- `source/httpclient/go.mod` requires `resilience` and `commons` with directory `replace`s while
-  they are developed together (ADR-0006); the project's depguard rule allows `go.vipengele.org/resilience`
-  and `go.vipengele.org/commons/clock` besides the standard library.
+- `source/httpclient/go.mod` requires `resilience` and `commons` at their tags, and `go.work`
+  develops them together (`0053-projects-are-released-by-toleo.md`); the project's depguard rule
+  allows `go.vipengele.org/resilience` and `go.vipengele.org/commons/clock` besides the standard
+  library.
 - A change to `resilience` or `commons` selects `httpclient` in CI.
 - A consumer of `httpclient` resolves `resilience` and `commons` whether or not it uses a Filter.
 - A bulkhead Filter holds its place, and a timeout Filter its deadline, until the response body is

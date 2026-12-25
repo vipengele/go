@@ -1,7 +1,8 @@
 # A download returns an archive only after its digest is verified
 
-Status: extends ADR-0019, whose located URLs the download step requests, and ADR-0003, whose `update`
-project owns the download.
+Status: extends ADR-0019 (`0019-a-missing-asset-on-the-redirect-path-surfaces-at-download.md`),
+whose located URLs the download step requests, and ADR-0003, whose `update` project owns the
+download.
 
 `Config.Download` fetches a release's archive to a temporary file and returns it as an `*Archive`
 once its SHA-256 digest matches the one the release's checksums file lists. Nothing the caller can

@@ -1,9 +1,12 @@
 # A tool releases through the update release workflow, pinned at the update tag
 
 Status: accepted. It follows ADR-0032, whose rendered GoReleaser config the workflow builds from,
-and ADR-0024, whose minisign signature it produces, with the unsigned opt-out of ADR-0026. It
-follows ADR-0027 in marking a tag with a semver pre-release suffix as a GitHub pre-release. It
-leaves ADR-0001's release workflow for this repository's projects unchanged.
+and ADR-0024
+(`0024-release-assets-are-authenticated-by-a-minisign-signature-over-the-checksums-file.md`), whose
+minisign signature it produces, with the unsigned opt-out of ADR-0026
+(`0026-a-release-is-refused-unsigned-unless-the-consumer-opts-out.md`). It follows ADR-0027 in
+marking a tag with a semver pre-release suffix as a GitHub pre-release. It leaves ADR-0001's release
+workflow for this repository's projects unchanged.
 
 ADR-0032 renders the GoReleaser config and leaves the workflow that runs it outside the package.
 A tool written on `go.vipengele.org/update` releases through

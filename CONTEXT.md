@@ -55,39 +55,32 @@ _Avoid_: module list, manifest
 
 **Release**:
 One project at one version, identified by its tag. The tag is the publication: the module proxy
-serves the version from it. A release happens when the pull request adding its notes merges to
-`main`: `auto-release` validates and tests the project, tags it as `github-actions[bot]` and
-announces it (ADR-0037). One pull request can release a project and the siblings it requires: the
-workflow releases them tier by tier, and each dependent from a **Release commit**.
+serves the version from it. A release happens when the release pull request `toleo release` opens
+merges to `main`: `toleo.yml` builds each project it plans, tags it and announces it, a project never
+before a **Sibling** it requires. That pull request moves every sibling `require` to its planned
+version and writes each project's `CHANGELOG.md`, so a tag points to a commit of `main` (ADR-0053,
+`0053-projects-are-released-by-toleo.md`).
 _Avoid_: publish (nothing is uploaded)
-
-**Release commit**:
-The commit a dependent's tag points to: the merge commit with only the project's `go.mod` and
-`go.sum` changed, its sibling `replace`s dropped and the module tidied against the siblings' tags,
-subject `chore(release): <project> <version>`. It is built by the release workflow, deterministically,
-and is on no branch: `main` keeps the `replace` (ADR-0038).
-_Avoid_: release PR, release branch
 
 **Prefixed tag**:
 The tag form `source/<path>/vX.Y.Z`. Go resolves a module in a subdirectory only from a tag
 that starts with its directory path, so the tag names the repository directory, `source/`
 included, and not the **Vanity path**: the project `go.vipengele.org/cli/core` is tagged
-`source/cli/core/vX.Y.Z`. The workflow creates it as an unsigned annotated tag; a consumer names
-the module path and a version, never the tag.
+`source/cli/core/vX.Y.Z`. toleo creates it; a consumer names the module path and a version, never
+the tag.
 _Avoid_: version tag (a bare `vX.Y.Z` is not a release here)
 
 **Workspace**:
-The root `go.work`, which lists every project for local development (ADR-0006). CI never uses it,
-and a project never depends on it: a sibling developed alongside is reached through its directory
-`replace`.
+The root `go.work`, which lists every project. Local work and CI build every project but the examples
+through it, so a project builds against its **Sibling**s as they sit in the checkout. A release builds
+without it, against the siblings' planned versions (ADR-0053,
+`0053-projects-are-released-by-toleo.md`).
 _Avoid_: monorepo module
 
 **Sibling**:
-Another project in this repo that a project requires. While the two are developed together, the
-project's `go.mod` also replaces the sibling with the sibling's own directory. From its release
-notes to its tag it may keep the `replace` and require the sibling at the sibling's pending or
-tagged version; the **Release commit** drops it, so no tagged `go.mod` carries one (ADR-0006,
-ADR-0038).
+Another project in this repo that a project requires, at one of the sibling's tags. The project's
+`go.mod` never replaces it: the two are developed together through the **Workspace** (ADR-0053,
+`0053-projects-are-released-by-toleo.md`).
 A **Nested project** and the project enclosing it are siblings like any other two projects.
 _Avoid_: local dependency
 
@@ -135,7 +128,8 @@ _Avoid_: environment (also means a deployment such as staging), context (`contex
 (values loaded from a file or flags)
 
 **Directory kind**:
-One of the five directories a tool keeps its files in: config, state, cache, data and log.
+One of the six directories a tool keeps its files in: config, state, cache, data, log and runtime
+(the **Runtime directory**).
 `cli/spec/paths` resolves one directory for each kind from the **Identity**, the operating system's
 layout and the environment (ADR-0009).
 _Avoid_: directory type, location, path (a resolved directory is a path, the kind is what it is
@@ -149,9 +143,9 @@ _Avoid_: platform, OS layout, directory scheme
 
 **Home**:
 The single root under which every **Directory kind** is a subdirectory (`config`, `state`, `cache`,
-`data`, `log`). It is set by the `Home` option or by the environment variable `<PREFIX>_HOME`, and
-is used as given, without the directory name appended (ADR-0009).
-_Avoid_: home directory (the user's own, `~`), root, base directory
+`data`, `log`, `runtime`). It is set by the `Home` option or by the environment variable
+`<PREFIX>_HOME`, and is used as given, without the directory name appended (ADR-0009). _Avoid_: home
+directory (the user's own, `~`), root, base directory
 
 **Configuration**:
 The values a user supplies to a tool, read into one struct whose fields are its **Key**s and whose
@@ -312,8 +306,9 @@ interval.
 _Avoid_: try, run, last check (when a cancelled check is meant)
 
 **Notice**:
-The one line on stderr, after an eligible command, naming a newer release than the running one; at
-most once per check interval.
+The one line on stderr, after an eligible command, naming a newer release than the running one. The
+check interval bounds **Check attempt**s, not Notices: a check cut off by the **Check wait** is no
+attempt, so the next command can show the stored release again.
 _Avoid_: banner, nag, alert
 
 **Check wait**:
@@ -541,7 +536,8 @@ _Avoid_: enum tag, value list
 ## Host vocabulary
 
 These name what the `host` project builds: the one object of a process that sets up what its work
-shares and runs that work.
+shares and runs that work. `httpserver`, `daemon` and `cli/core` are decided to run on it but do not
+depend on it (ADR-0065); a daemon runs **Runner**s under a **Supervisor**.
 
 **Host**:
 What sets up a process's configuration, logging and **Root context** and runs its **Hosted
@@ -567,13 +563,15 @@ _Avoid_: sidecar (a container), helper, plugin
 
 **Group**:
 Hosted services and tasks started in order, stopped in reverse and treated as one, itself a Hosted
-service or task. A daemon is a Group.
+service or task. ADR-0065 decides that a daemon is a Group; `daemon` runs **Runner**s under a
+**Supervisor**.
 _Avoid_: supervisor, module
 
 ## HTTP server vocabulary
 
 These name what the `httpserver` project builds: a hardened `*http.Server` that a service serves until
 its context ends, shared by a standalone service and by the **Runner** of a daemon (ADR-0049).
+**Operation**, **Open operation** and **Controller** are decided (ADR-0067) and have no code.
 
 **Request ID**:
 The identifier of one HTTP request, taken from a well-formed inbound `X-Request-Id` or generated, and
@@ -827,7 +825,9 @@ _Avoid_: backend, sink, collector (the receiving program, not the choice)
 
 These name what the `jobs` projects build: deferred work that runs at chosen times on a worker service,
 woken from outside the database so that a scale-to-zero database and scale-to-zero services stay asleep
-between runs (ADR-0053).
+between runs (ADR-0053, `0053-jobs-is-a-group-of-projects-woken-from-outside-the-database.md`). The one
+project, `jobs/core`, holds the model, the seams, the wire contract and an in-memory store. The **Job
+service**, the **Job worker** and the **Schedule**s are decided and have no code.
 
 **Job**:
 One execution of a **Job spec**: a unique identifier the **Job service** assigns and an ordered list of
@@ -982,7 +982,9 @@ _Avoid_: placeholder, tombstone
 ## Conversational vocabulary
 
 These name what the `ai` projects build: a neutral way to use a language model, in a conversation with tool use
-and prompt caching or in a one-shot **Query**, over any provider an adapter exists for (ADR-0055, ADR-0062).
+and prompt caching or in a one-shot **Query**, over any provider an adapter exists for (ADR-0055,
+ADR-0062). The projects are `ai/conversational/core`, which holds every type of this section, and
+`ai/anthropic`; `ai/core`, which ADR-0062 decides, and the **Query** have no code.
 
 **Model**:
 One configured language model: a provider's client bound to a model id and the settings that shape how it
@@ -1057,7 +1059,12 @@ _Avoid_: cost, billing
 ## Agent vocabulary
 
 These name what the `ai/agent` projects build: a long-running conversation with a language model that
-uses tools, held across many inputs that may be days apart, over any **Model** and any store.
+uses tools, held across many inputs that may be days apart, over any **Model** and any store. The one
+project, `ai/agent/core`, holds the store seam, its entries and an in-memory store. The **Agent** that
+runs a **Turn**, the queue and interrupt choices of a **Busy policy** and the **Compactor** are decided
+(ADR-0058, ADR-0060,
+`0060-the-agent-store-holds-encoded-entries-and-an-abandoned-turn-is-closed-not-resumed.md`) and
+have no code.
 
 **Agent**:
 The definition of how a conversation is held: a **Model**, a **Prompt**, a **Tool set**, a store of
@@ -1127,7 +1134,9 @@ _Avoid_: receipt, delivery report, ack
 
 ## Query and eval vocabulary
 
-These name the one-shot layer of the `ai` projects and how they are scored (ADR-0057, ADR-0059).
+These name the one-shot layer of the `ai` projects and how they are scored. They are decided
+(ADR-0057, `0057-every-ai-capability-is-a-group-with-a-core-and-query-is-the-typed-one-shot-layer.md`,
+ADR-0059, ADR-0063) and no project implements them.
 
 **Query**:
 One call to a **Model** with a **Prompt** and no **Tool**s, whose answer is a value of a declared Go type. The

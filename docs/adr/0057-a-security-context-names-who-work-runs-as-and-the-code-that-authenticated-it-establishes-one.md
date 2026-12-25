@@ -1,8 +1,10 @@
 # A security context names who work runs as, and the code that authenticated it establishes one
 
 Status: accepted. It builds on `0056-an-execution-context-travels-in-every-context-and-only-its-id-crosses-services.md`
-and amends the `Authenticator` of `0026` (httpserver) and the authenticator of `0053-jobs-is-a-group-of-projects-woken-from-outside-the-database.md`,
-each of which authenticates a caller and returns nothing that says who it was.
+and amends the `Authenticator` of
+`0026-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md` and the authenticator
+of `0053-jobs-is-a-group-of-projects-woken-from-outside-the-database.md`, each of which
+authenticates a caller and returns nothing that says who it was.
 
 Work in a service runs as someone: a user, or the service itself. Nothing carries that today, so a
 function deep in a call tree cannot tell, a log record cannot say, and a call to another Deployment
@@ -26,8 +28,9 @@ set it); who the work runs as must not be.
 - **A Principal is a user or a system actor, and nothing else.** `User(id)` and `System(service)`; no
   claim, role, permission, name or credential, and no third kind for an unknown identity. A Principal
   has no exported field, so only these constructors make one; its zero value is invalid, and
-  `Validate()` reports an invalid one. Establishing rejects an invalid Principal: a user ID that is empty, over 128 bytes or holds a control character,
-  and a service that `execctx.ValidServiceName` does not accept.
+  `Validate()` reports an invalid one. Establishing rejects an invalid Principal: a user ID that is
+  empty, over 256 bytes or holds a control character, and a service that `execctx.ValidServiceName`
+  does not accept.
 - **Establishing is an exported constructor and the caller answers for it.** `Establish(ctx,
   principal)` returns a `ctx` holding a Security context run from the one `ctx` holds, when it holds
   one. It returns an error when `ctx` holds no Execution context, since a Security context that

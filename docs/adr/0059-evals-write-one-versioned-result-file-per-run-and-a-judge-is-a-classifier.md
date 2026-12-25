@@ -1,6 +1,8 @@
 # Evals write one versioned result file per run, and a judge is a classifier
 
-Status: accepted. It follows ADR-0057, which makes `ai/eval` the home of what every capability's evals share.
+Status: accepted. It follows ADR-0057
+(`0057-every-ai-capability-is-a-group-with-a-core-and-query-is-the-typed-one-shot-layer.md`), which
+makes `ai/eval` the home of what every capability's evals share.
 
 An eval scores a task, which is a prompt, tools and a model; the seam that carries it is tested, not
 evaluated. So there is an eval project beside the capability that owns the task (`ai/agent/eval`, later

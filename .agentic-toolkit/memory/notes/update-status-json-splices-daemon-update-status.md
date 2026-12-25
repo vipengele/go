@@ -1,19 +1,23 @@
 ---
 name: update-status-json-splices-daemon-update-status
 kind: gotcha
-description: update-status writes one flat JSON object by splicing daemon.UpdateStatus's own encoding, so a key added to UpdateStatus also appears there and its keys golden file needs regenerating.
+description: update-status writes one flat JSON object by splicing health.UpdateStatus's own encoding, so a key added to UpdateStatus also appears there and its keys golden file needs regenerating.
 anchors:
   - path: source/daemon/daemoncmd/update_status.go
-    blob: daad259c5dd1
+    blob: 1f050a398410
   - path: source/daemon/daemoncmd/testdata/update-status.keys
     blob: 0403e80eee12
-  - path: source/daemon/health.go
-    blob: 51953a31da66
+  - path: source/daemon/daemoncmd/testdata/status.keys
+    blob: b09688c9c332
+  - path: source/httpserver/health/health.go
+    blob: d2e56066e217
 confidence: verified
 ---
 
-`updateReport.MarshalJSON` (`update_status.go:166`) emits `source`, then the keys of
-`daemon.UpdateStatus` as its own `MarshalJSON` writes them, then `daemon_error` (`:163-165`); the splice
-finds the first `,"update":{` and the last `,"daemon_error":` (`:181-192`). A key added to the status
-type in `health.go` therefore shows up in both `/status` and `update-status`, and both
-`testdata/status.keys` and `testdata/update-status.keys` need regenerating (`SPECCHECK_UPDATE=1`).
+`updateReport.MarshalJSON` (`source/daemon/daemoncmd/update_status.go:167`) emits `source`, then the keys of
+`health.UpdateStatus` (`source/httpserver/health/health.go:283`, package `health` of
+`go.vipengele.org/httpserver`) as its own `MarshalJSON` (`health.go:314`) writes them, then `daemon_error`.
+The splice, `liftUpdate` (`update_status.go:184-201`), finds the first `,"update":{` and the last
+`,"daemon_error":`. A key added to the status type therefore shows up in both `/status` and
+`update-status`, and both `status.keys` and `update-status.keys` in `source/daemon/daemoncmd/testdata/`
+need regenerating (`SPECCHECK_UPDATE=1`, `source/cli/spec/speccheck/speccheck.go:19`).

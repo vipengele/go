@@ -2,7 +2,7 @@
 
 Status: accepted. It relates to `docs/adr/0040-the-shared-clock-lives-in-commons.md`, which keeps
 `commons` to the building blocks every project may require, and to
-`docs/adr/0004-projects-live-at-any-depth-under-source.md`, which lets a project sit wherever its
+`docs/adr/0004-projects-nest-and-take-vanity-module-paths.md`, which lets a project sit wherever its
 purpose puts it.
 
 The platform needs the same few behaviours around an operation that can be slow or fail: a timeout,

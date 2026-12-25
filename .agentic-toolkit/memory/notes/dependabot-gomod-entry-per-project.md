@@ -4,10 +4,12 @@ kind: gotcha
 description: dependabot.yml has one gomod entry per module and is generated from .gt-repo.yaml, so a new source/<project> gets no Go updates until the entry is added there and gt repo sync is run.
 anchors:
   - path: .github/dependabot.yml
-    blob: 60423088e5bc
+    blob: de0c593c846a
   - path: .gt-repo.yaml
-    blob: eecd9c0a6f0a
+    blob: a659001d56f6
 confidence: verified
 ---
 
-Only `directory: "/source/cli"` (`.github/dependabot.yml:28`) exists; Dependabot does not discover nested modules. The file is gt-managed ("edit .gt-repo.yaml, then run `gt repo sync`"), so the entry goes in `.gt-repo.yaml`'s `dependabot:` list, not the YAML, which hand edits would lose. `.gt-repo.yaml` pins only deliberate overrides: cooldown, commit prefixes and schedules live in gt's templates, and a value restating a gt default is removed by sync. Missing entries fail silently.
+Dependabot does not discover modules, so every project needs its own gomod entry, nested projects (`/source/daemon/telemetry`, `.gt-repo.yaml:57`) and `/source/examples/greet` (`:73`) included. A grouping directory with no `go.mod`, such as `source/cli`, has none. A missing entry fails silently.
+
+`.github/dependabot.yml:1` is "Managed by gt": the entry goes in the `dependabot:` list of `.gt-repo.yaml` (`:19-73`), then `gt repo sync` renders it; a hand edit of the YAML would be lost. `.gt-repo.yaml` pins only deliberate overrides: cooldown, commit prefixes and schedules live in gt's templates, and sync removes a value that restates a gt default (`.gt-repo.yaml:4-6`, `:13-16`).

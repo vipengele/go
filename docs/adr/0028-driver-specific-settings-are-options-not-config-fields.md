@@ -1,7 +1,8 @@
 # Driver-specific settings are typed options on New, not fields of the shared Config
 
-Status: accepted. It extends ADR-0024, which selects the driver of the target operating system in
-`New`, and keeps to its rule that validation follows the target `GOOS`.
+Status: accepted. It extends ADR-0024 (`0024-service-drivers-are-selected-at-runtime.md`), which
+selects the driver of the target operating system in `New`, and keeps to its rule that validation
+follows the target `GOOS`.
 
 `service.Config` describes a service in terms every service manager has: a name, a binary, its
 arguments, an environment, a working directory, a user and a scope. It is validated against the

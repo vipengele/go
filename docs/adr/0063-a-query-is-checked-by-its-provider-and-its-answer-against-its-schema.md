@@ -1,7 +1,9 @@
 # A query is checked by its provider, and its answer against its schema
 
-Status: accepted. It refines ADR-0057 and supersedes one statement of ADR-0044: that the validator of the
-emitter's subset is kept in the tests of `jsonschema`.
+Status: accepted. It refines ADR-0057
+(`0057-every-ai-capability-is-a-group-with-a-core-and-query-is-the-typed-one-shot-layer.md`) and
+supersedes one statement of ADR-0044: that the validator of the emitter's subset is kept in the
+tests of `jsonschema`.
 
 A **Query** promises a value of a declared Go type or a typed error. A provider's structured output enforces
 less than the schema says, and accepts fewer schemas than `jsonschema` can generate.

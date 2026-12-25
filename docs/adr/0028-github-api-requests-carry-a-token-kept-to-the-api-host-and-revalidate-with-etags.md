@@ -1,9 +1,11 @@
 # GitHub API requests carry a token kept to the API host, and revalidate with ETags
 
-Status: extends ADR-0016, which it does not supersede: the web redirect is still read first and the
-REST API is still the fallback. Applies to every page of the release list that ADR-0027 reads on
-the Beta and Edge channels. Realises the `Token func(ctx) (string, error)` that ADR-0003 sketches
-for the source. Keeps its cache beside the check state of ADR-0023.
+Status: extends ADR-0016
+(`0016-the-default-update-source-reads-the-github-latest-redirect-then-the-api.md`), which it does
+not supersede: the web redirect is still read first and the REST API is still the fallback. Applies
+to every page of the release list that ADR-0027 reads on the Beta and Edge channels. Realises the
+`Token func(ctx) (string, error)` that ADR-0003 sketches for the source. Keeps its cache beside the
+check state of ADR-0023 (`0023-update-keeps-its-check-state-through-cli-state.md`).
 
 An unauthenticated address is limited to sixty REST API requests an hour, shared by everyone behind
 it (ADR-0016). `GitHubSource` reaches the API when the redirect does not answer on the Stable channel and always on

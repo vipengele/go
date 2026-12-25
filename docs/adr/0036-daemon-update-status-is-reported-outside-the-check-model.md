@@ -2,8 +2,10 @@
 
 Status: accepted. It extends the wire contract of
 `0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md` with one optional object,
-and reports the record of `0033-a-daemon-self-update-restores-the-binary-before-recording-the-rollback.md`
-to an operator.
+and reports the record of
+`0033-a-daemon-self-update-restores-the-binary-before-recording-the-rollback.md` to an operator.
+`daemon` requires `go.vipengele.org/update`, as ADR-0033 has it: this record decides only that the
+reporter does not take its types.
 
 A daemon that updates its own binary keeps a record of the update: pending, confirmed, rolled back or
 idle. An operator asking why a daemon runs the version it does, or whether its last update was
@@ -16,7 +18,8 @@ running.
 - **The consumer supplies the channel and the watermark as strings.** `selfupdate.Reporter(store,
   release)` reads the record from the `Store` and takes `selfupdate.ReleaseInfo`, a `Channel` and a
   `Watermark`, from the `release` function the consumer passes, or from nothing when it is nil. The
-  `daemon` project requires no `go.vipengele.org/update`.
+  `daemon` project requires `go.vipengele.org/update`, which `selfupdate` and `daemoncmd` import; the
+  root `daemon` package imports neither `update` nor `selfupdate`.
 - **`/status` gains a top-level `update` object.** It is present only when the `Health` was built
   with `WithUpdateReporter`. It never changes `status`, `live` or `ready`, and the schema stays 1: a
   key added does not increment it (ADR-0025).
@@ -51,11 +54,10 @@ running.
 
 ## Considered options
 
-- **`daemon` requiring `go.vipengele.org/update`.** ADR-0003 and ADR-0033 allow `daemon` to require
-  `update`, and the type that holds the channel and the watermark is `update`'s. It would bring
-  `update` and what it requires into every daemon, and tie each `daemon` release to an `update`
-  release (ADR-0006), to carry two strings the consumer already holds where it builds `update`'s
-  configuration. A function returning plain strings costs the consumer one closure.
+- **`ReleaseInfo` holding `update`'s types.** The type that holds the channel and the watermark is
+  `update`'s, and `selfupdate` imports `update` already. The report only prints the two values, and
+  its wire form is strings, so `update`'s types would tie the report to them and add nothing. A
+  function returning plain strings costs the consumer one closure.
 - **The update as a health check.** A check is `pass` or `fail`, and a failing readiness check makes
   the daemon `unready` and a failing liveness check `down`. A rolled-back update leaves a healthy
   daemon on the restored binary, which must not stop traffic or cause a restart. `pending` is no
@@ -77,8 +79,8 @@ running.
   exit code follows the record.
 - **A consumer wires the reporter twice.** `health.WithUpdateReporter(selfupdate.Reporter(store,
   release))` on the `httpserver/health` side and `daemoncmd.NewUpdateStatus(resolve,
-  selfupdate.Reporter(store, release))` on the command side. `daemoncmd` does not import
-  `selfupdate`: the consumer passes the reporter.
+  selfupdate.Reporter(store, release))` on the command side.
+  `NewUpdateStatus` takes the reporter from the consumer; it is `NewUpdate` that uses `selfupdate`.
 - **The reporter only reads.** `selfupdate.Reporter` calls `Load` and writes nothing, so a status
   request cannot change the record the rollback depends on.
 - **An update status costs the work of its reporter.** Each `/status` request calls it once under

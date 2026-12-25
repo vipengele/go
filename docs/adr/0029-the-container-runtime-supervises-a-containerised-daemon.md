@@ -4,7 +4,8 @@ Status: accepted. It amends ADR-0024 (`0024-service-drivers-are-selected-at-runt
 `service` package is standard-library only and whose `New` validates the `Config` and then
 switches on the `GOOS`: `service` imports `cli/spec` and `cli/spec/paths`, and `New` checks for a
 container before it validates the `Config` and before the `GOOS` switch. It keeps to ADR-0013
-(`0013-stdout-carries-data-stderr-carries-messages.md`).
+(`0013-stdout-carries-data-stderr-carries-messages.md`). Windows tests run in CI under
+`0030-windows-tests-run-for-projects-with-windows-files.md`.
 
 In a container the container runtime restarts the process, so a systemd unit, a launchd job or a
 Windows service inside it has nothing to supervise. `service.New` refuses with a `*ContainerError`,
@@ -42,7 +43,8 @@ which matches `ErrContainer`, and the daemon runs as the image's entrypoint.
   as a minimal image under a runtime that mounts no `/.dockerenv`, and gives no way to force it off
   on a host that happens to carry one.
 - **A refusal in each driver.** Three copies of the check, each behind its own `GOOS`, and the
-  Windows one never run in CI (ADR-0019, `0019-the-file-lock-is-its-own-project-filelock.md`).
+  Windows one run only by the Windows job of CI
+  (`0030-windows-tests-run-for-projects-with-windows-files.md`).
 
 ## Consequences
 

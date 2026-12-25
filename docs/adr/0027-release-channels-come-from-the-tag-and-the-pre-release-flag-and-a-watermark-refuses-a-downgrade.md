@@ -1,7 +1,11 @@
 # Release channels come from the tag and the pre-release flag, and a watermark refuses a downgrade
 
-Status: amends ADR-0016, whose pre-release rule reads the tag alone and whose `IncludePrereleases`
-field is replaced by a channel, and ADR-0024, whose downgrade and replay consequence it settles.
+Status: amends ADR-0016
+(`0016-the-default-update-source-reads-the-github-latest-redirect-then-the-api.md`), whose
+pre-release rule reads the tag alone and whose `IncludePrereleases` field is replaced by a channel,
+and ADR-0024
+(`0024-release-assets-are-authenticated-by-a-minisign-signature-over-the-checksums-file.md`), whose
+downgrade and replay consequence it settles.
 
 A tool wants to offer its users more than its stable releases: a beta line for the adventurous, an
 edge line cut on every merge. It also wants an update never to move a user to an older version than

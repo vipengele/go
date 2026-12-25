@@ -1,6 +1,7 @@
 # JSON output is a flat object led by `schema`, written by `envelope.Write`
 
-Status: amends ADR-0007 and ADR-0009. The writer lives in `go.vipengele.org/commons/envelope`.
+Status: amends ADR-0007 and ADR-0009 (`0009-the-app-owns-version-and-takes-hooks-as-options.md`).
+The writer lives in `go.vipengele.org/commons/envelope`.
 
 A command that writes JSON is read by a program, so the shape it writes is a contract that has to
 change visibly. Every JSON **Data** a command writes (ADR-0013) is one **Envelope**: a JSON object

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/securityctx"
 	"go.vipengele.org/httpserver"
@@ -80,6 +81,33 @@ func Example() {
 	// GET /livez with token false: 200
 	// GET /jobs with token false: 401
 	// GET /jobs with token true: 200
+}
+
+// A chain assembled by hand starts a unit of work for each request before RequireAuth, which
+// establishes a security context and needs an execution context for it.
+func ExampleRequireAuth() {
+	jobs := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "[]")
+	})
+	auth := httpserver.RequireAuth(
+		httpserver.BearerToken(func() string { return "s3cret" }, securityctx.System("scheduler")))
+	unitOfWork := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, done := execctx.NewUnitOfWork(r.Context())
+			defer done()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+	ts := httptest.NewServer(unitOfWork(auth(jobs)))
+	defer ts.Close()
+
+	for _, token := range []string{"s3cret", "wrong"} {
+		status, err := get(context.Background(), ts.URL+"/jobs", token)
+		fmt.Println(status, err)
+	}
+	// Output:
+	// 200 <nil>
+	// 401 <nil>
 }
 
 // orderNotFound answers the rejections of codeOrderNotFound with a plain-text body.
