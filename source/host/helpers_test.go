@@ -124,10 +124,10 @@ func (b *bench) fake(name string) *fake {
 	return &fake{name: name, journal: b.journal, done: make(chan struct{})}
 }
 
-// newHost returns a Host with members, failing the test when an Option is rejected.
+// newHost returns a Secondary Host with members, failing the test when an Option is rejected.
 func newHost(t *testing.T, opts []Option, members ...Service) *Host {
 	t.Helper()
-	h, err := New(opts...)
+	h, err := New(append([]Option{Secondary()}, opts...)...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

@@ -4,7 +4,7 @@
 and guards it with an instance lock so one instance of a tool runs at a time.
 Read `doc.go` first, then, at the repo root,
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` (the Runner
-contract) and `docs/adr/0014-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`
+contract) and `docs/adr/0071-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`
 (reverse stop order within one grace period).
 
 ## Commands (run from `source/daemon`)
@@ -103,13 +103,13 @@ golangci-lint run
   timer fires, the parent's error when the parent ends, or `context.Canceled` on cancel, whichever
   comes first. `health.Health` takes its own `clock.Clock` through `health.WithClock`.
   Tests: `clock_test.go`, and `ready_test.go` for `WithReady`.
-- `daemontest/` — package `go.vipengele.org/daemon/daemontest`, the test kit (ADR-0028), written
+- `daemontest/` — package `go.vipengele.org/daemon/daemontest`, the test kit (ADR-0086), written
   against the exported API only. It holds no clock: a test drives time with `clocktest.Manual` of
   `go.vipengele.org/commons/clock/clocktest`, passed to `WithClock`. `NewRunner` returns a
   scripted Runner (`FailStart`, `HangStart`, `IgnoreStop`, `StopErr`, `Order`) that records its
   calls. `Start` runs a Supervisor on `127.0.0.1:0` and registers a cleanup that releases every
   hang and then stops it.
-- `systemd/` — package `go.vipengele.org/daemon/systemd` (ADR-0030). `notify.go` holds `Notify`
+- `systemd/` — package `go.vipengele.org/daemon/systemd` (ADR-0088). `notify.go` holds `Notify`
   and the state constants, `watchdog.go` `WatchdogInterval`, `listeners.go` `Listeners` and
   `UnknownName`. The seams are parameters of the unexported functions (`goos`, the write timeout
   for `notify`, and `firstFD` and `newFile` for `listeners`), never package variables; `Listeners`
@@ -178,8 +178,7 @@ golangci-lint run
   Machine's rollback.
   `report.go` holds `Reporter`, which turns the `Store`'s record into a `health.UpdateReporter` and
   only reads it (`Load`), and `ReleaseInfo`, the channel and watermark as strings from the
-  consumer's `release` func. The consumer wires it twice, and `daemoncmd` does not import
-  `selfupdate`: `health.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
+  consumer's `release` func. The consumer wires it twice: `health.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
   and `daemoncmd.NewUpdateStatus(resolve, selfupdate.Reporter(store, release))` on the CLI side.
 
 - `telemetry/` — not a package of this module: the nested project `go.vipengele.org/daemon/telemetry`
@@ -212,7 +211,7 @@ project of its own (ADR-0049).
 `go.vipengele.org/daemon/service` fronts the operating system's service manager (systemd on linux,
 launchd on darwin, the service control manager on windows; no other GOOS has a driver) behind the `Manager` interface: `Prepare`, `Install`,
 `Uninstall`, `Start`, `Stop`, `Restart`, `CheckPrivileges` and `Status`, each taking only a context. Read its `doc.go` first and
-`docs/adr/0024-service-drivers-are-selected-at-runtime.md`.
+`docs/adr/0082-service-drivers-are-selected-at-runtime.md`.
 
 - `manager.go` — `Manager` and `New(cfg, opts...)`, which checks, in order, the `WithIdentity`
   identity (`ErrInvalidConfig`), whether the process runs in a container (`*ContainerError`), the
@@ -391,7 +390,7 @@ The launchd driver:
 `go.vipengele.org/daemon/servicetest` proves a consumer's Linux service binary under a real systemd:
 `Run(t, Target)` boots a podman container with systemd as PID 1 for the `Config.Scope` and drives
 install, kill, reinstall, crash loop and uninstall through `service.New`. Read its `doc.go` first and
-`docs/adr/0035-the-service-harness-drives-the-library-in-a-podman-systemd-container.md`.
+`docs/adr/0090-the-service-harness-drives-the-library-in-a-podman-systemd-container.md`.
 
 - `servicetest.go` — `Target`, `Run`, `SkipUnlessEnabled` and the scenarios; `podman.go` the podman
   command (`SERVICETEST_PODMAN`) and container lifecycle; `image.go` and `Containerfile` the image.
@@ -420,7 +419,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   `go.vipengele.org/cli/spec` (for `spec.Identity` and `cli/spec/paths`) and
   `go.vipengele.org/commons` (for `commons/clock`, the clock seam, `commons/envelope` and `commons/logging`, the redacting logger every `WithLogger` takes), which brings in `golang.org/x/sys`
   indirectly. Only `daemoncmd` imports any other `cli/spec` package. `go.vipengele.org/update` is
-  required, at its last tag, for `selfupdate` alone.
+  required for `selfupdate` and `daemoncmd`; the root package imports neither it nor `selfupdate`.
 - The grace period's context is made with `context.WithoutCancel` of the run context, so it keeps the run's execution node and never inherits its cancellation.
 - Work that outlives `Start` is never bound to the start context, which is cancelled when the start
   phase ends: `Func` and the HTTP Runner derive theirs with `context.WithoutCancel`.
@@ -441,7 +440,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   `go.vipengele.org/commons/logging`; its tests also import
   `go.vipengele.org/daemon/daemontest`, `go.vipengele.org/update/updatetest`,
   `go.vipengele.org/commons/clock/clocktest` and `go.vipengele.org/commons/logging/logtest`. It imports the root
-  `daemon` for `Runner` (ADR-0028); the root rule allows neither `selfupdate` nor
+  `daemon` for `Runner` (ADR-0086); the root rule allows neither `selfupdate` nor
   `update`, so the root `daemon` never imports them. Its tests are internal (`package selfupdate`);
   the runner and cycle tests use `clocktest.Manual`, the others hand-written Runners.
 - `daemoncmd/` has its own depguard rule: the module's own `daemon`, `daemon/service` and
@@ -472,6 +471,6 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   (`package daemontest`).
 - `gochecknoglobals` covers test files too.
 - Every `daemontest` hang must be released (`Runner.Release`, done by the `Start` cleanup): an
-  unreleased one is an abandoned goroutine (ADR-0014).
+  unreleased one is an abandoned goroutine (ADR-0071).
 - A `daemontest.Start` call with a `HangStart` runner does not return until the start timeout, so
   start-timeout tests drive `daemon.New(...).Run` directly.

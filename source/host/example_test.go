@@ -16,9 +16,10 @@ func idle(ctx context.Context) error {
 }
 
 // The steps build the program and Run runs it. The command line is a Task: a handler that serves
-// adds its services to the Host, which starts them once the handler has returned.
+// adds its services to the Host, which starts them once the handler has returned. A main leaves out
+// Secondary, which keeps the examples of one test binary from sharing a root.
 func Example() {
-	h, err := host.New()
+	h, err := host.New(host.Secondary())
 	if err != nil {
 		fmt.Println("new:", err)
 		return
@@ -62,7 +63,7 @@ func ExampleNewGroup() {
 		}),
 	)
 
-	h, err := host.New()
+	h, err := host.New(host.Secondary())
 	if err != nil {
 		fmt.Println("new:", err)
 		return

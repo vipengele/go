@@ -28,8 +28,10 @@ go mod tidy
 - The cacheable rule is a leading run, and `Reasoning` never breaks it; content nested in a
   `ToolResult` is never marked. The accumulator and `Execute` produce unmarked content, so the caller
   marks earlier turns (`example_test.go`).
-- `Error.Error()` never prints the cause, except the text of `Validate`, which names positions and tool
-  names and never content; keep it that way, since a cause may quote the prompt.
+- `Error.Error()` never prints the cause, except the text of an `invalidError`, a cause this package
+  makes. Build one from positions, event and tool names and settings keys (a settings error can quote the
+  settings string), never from message content, and never wrap an adapter's or an SDK's error in one:
+  such a cause may quote the prompt.
 - `Execute` runs the handlers on at most `maxConcurrentTools` (16) workers, which take the tool uses in
   message order, though handlers may begin and run in any order and results follow message order; none is dropped for batch size, and one no worker has taken when the context is done never starts.
 - `Execute` returns on cancellation without waiting for handlers that ignore their context.

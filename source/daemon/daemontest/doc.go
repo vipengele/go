@@ -1,5 +1,5 @@
 // Package daemontest is a kit for tests of code built on [go.vipengele.org/daemon], written
-// against that package's exported API only (ADR-0028).
+// against that package's exported API only (ADR-0086).
 //
 // [NewRunner] returns a scripted [daemon.Runner] whose Start can fail, hang until its context
 // ends, or succeed, whose Stop can return an error or ignore its context, and which records the

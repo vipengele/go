@@ -31,5 +31,5 @@
 // process: a second call would wrap whatever has since reused those descriptor numbers.
 //
 // The design is recorded in the repository's
-// docs/adr/0030-systemd-readiness-and-socket-activation-use-the-standard-library-and-an-injected-environment.md.
+// docs/adr/0088-systemd-readiness-and-socket-activation-use-the-standard-library-and-an-injected-environment.md.
 package systemd

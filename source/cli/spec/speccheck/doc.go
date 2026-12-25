@@ -2,10 +2,13 @@
 // shape a command writes with [go.vipengele.org/commons/envelope.Write] changes. Adding a key is a
 // compatible change and shows up as a one-line addition to the golden file; renaming, removing or
 // retyping a key is not, and must increment the object's "schema" (ADR-0007). A test that pins the
-// keys makes every such change visible in review instead of reaching a reader first.
+// keys makes every added, renamed or removed key visible in review instead of reaching a reader
+// first.
 //
 // [AssertJSONKeys] marshals a value with encoding/json and compares the set of key paths it
-// produces with the golden file. It reads only keys, never values.
+// produces with the golden file. It reads only keys, never values, so a key that changes between
+// string, number, boolean and null passes: a test that must catch that asserts the value's type
+// itself.
 //
 // # Key paths
 //

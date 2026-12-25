@@ -33,8 +33,9 @@ const (
 // Error is a failed model call. It carries the kind, the HTTP status when there was one (else 0), the
 // provider's request id and, for a rate limit, how long the provider asks the caller to wait.
 //
-// Error() states the kind, the status and the request id only, and never the text of Err: a cause from an
-// adapter or an SDK may quote the prompt or the response. Err is for errors.Is and errors.As.
+// Error() states the kind, the status, the request id and the text of a cause this package makes, and never
+// the text of any other Err: a cause from an adapter or an SDK may quote the prompt or the response. Err is
+// for errors.Is and errors.As.
 type Error struct {
 	Kind       Kind
 	Status     int
@@ -43,8 +44,7 @@ type Error struct {
 	Err        error
 }
 
-// Error implements error. The only cause text it adds is that of Request.Validate, which names the rule
-// broken and never the content.
+// Error implements error. The only cause text it adds is that of an invalidError.
 func (e *Error) Error() string {
 	s := "conversational: " + string(e.Kind)
 	var v invalidError
@@ -63,8 +63,9 @@ func (e *Error) Error() string {
 // Unwrap returns the cause.
 func (e *Error) Unwrap() error { return e.Err }
 
-// invalidError is the cause of an InvalidRequest from Request.Validate. Its text is built from positions and
-// tool names, never from prompt or message content.
+// invalidError is a cause this package makes: a rule broken by a request, the settings, a tool use or the
+// order of a stream. Error prints its text, so it is built from positions, event and tool names and settings
+// keys, never from prompt or message content.
 type invalidError string
 
 func (e invalidError) Error() string { return string(e) }

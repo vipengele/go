@@ -65,11 +65,8 @@ group, the way `telemetry/core` belongs to `telemetry`.
 
 ## Consequences
 
-- **The open adapter work moves.** The HTTP server, HTTP client and Postgres adapters are
-  `httpserver/telemetry`, `httpclient/telemetry` and `postgres/telemetry`, not
-  `telemetry/httpserver`, `telemetry/httpclient` and `telemetry/postgres`. Issues #401 to #406, which
-  wire and release them, and #400, which releases the daemon adapter, name the old placement and need
-  their bodies re-detailed.
+- **The adapters are nested projects.** The HTTP server, HTTP client, Postgres and daemon adapters are
+  `httpserver/telemetry`, `httpclient/telemetry`, `postgres/telemetry` and `daemon/telemetry`.
 - **Each nested project is a new project.** It needs the root entries ADR-0047 and ADR-0053 list (its
   `go.work` line, `.gt-repo.yaml` entry, `.lydite` component and `.toleo.yaml` module) and, once its
   `go.mod` is on `main`, its go-vanity registry entry keyed `<path>/telemetry` with

@@ -1,6 +1,6 @@
 # Paths layout is chosen independently of GOOS
 
-Status: amends ADR-0009.
+Status: amends ADR-0009 (`0009-platform-paths-live-in-cli-spec-paths.md`).
 
 `cli/spec/paths` resolves the directories of a tool under one of three layouts, and ADR-0009 had
 `Options.GOOS` pick it. A tool that wants the XDG layout on macOS, as many command-line tools do,

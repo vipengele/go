@@ -2,11 +2,13 @@
 
 Status: accepted. It refines the "state store with a file lock" row of the project table in
 `0003-the-library-is-three-projects-cli-update-and-daemon.md`, whose lock leaves `cli`, and
-`0018-the-state-store-is-its-own-project-cli-state.md`, whose store takes no lock. ADR-0009 is not
-amended: it binds the platform-paths resolver only. Its Windows verification is refined by
-ADR-0030 (`0030-windows-tests-run-for-projects-with-windows-files.md`).
-Since ADR-0047 (`0047-go-vipengele-org-is-served-by-go-vanity.md`), a project resolves once its
-registry entry in vipengele/go-vanity is deployed, not once the module list of ADR-0016 is published.
+`0075-the-state-store-is-its-own-project-cli-state.md`, whose store takes no lock. ADR-0009
+(`0009-platform-paths-live-in-cli-spec-paths.md`) is not amended: it binds the platform-paths
+resolver only. Its Windows verification is refined by ADR-0030
+(`0030-windows-tests-run-for-projects-with-windows-files.md`). Since ADR-0047
+(`0047-go-vipengele-org-is-served-by-go-vanity.md`), a project resolves once its registry entry in
+vipengele/go-vanity is deployed, not once the module list of ADR-0074
+(`0074-the-vanity-module-list-is-published-as-data-to-r2-from-main.md`) is published.
 
 Two processes that write the same state file, or two instances of the same daemon, need a lock the
 operating system releases when its holder exits. `daemon` needs it for the single-instance guard and
@@ -18,7 +20,7 @@ be reachable by `update`, which may not require `cli/core` (ADR-0005), as well a
 
 - **API.** A `Locker` offers `Lock`, which waits for the lock until its context ends, and `TryLock`,
   which makes one attempt and returns `ErrLocked` when another holder has the file. `daemon`'s
-  single-instance guard takes it with `TryLock` (ADR-0023).
+  single-instance guard takes it with `TryLock` (ADR-0080).
 
 - **Home.** `source/filelock`, a top-level project with its own `go.mod`, lydite component, `gomod`
   entry and `go.work` line. `daemon` and `update` are its consumers and require it when they take
@@ -35,7 +37,7 @@ be reachable by `update`, which may not require `cli/core` (ADR-0005), as well a
 
 ## Considered options
 
-- **`cli/state`.** ADR-0018 gives it paths and nothing more, and no lock. Putting the lock there
+- **`cli/state`.** ADR-0075 gives it paths and nothing more, and no lock. Putting the lock there
   would also push `golang.org/x/sys` onto every importer of the store, including those that never
   lock.
 - **`cli/spec/paths`.** ADR-0009 draws `cli/spec`'s I/O boundary around resolving and creating
@@ -67,5 +69,5 @@ be reachable by `update`, which may not require `cli/core` (ADR-0005), as well a
 - **CI learns a per-OS rule.** The `GOOS=windows go vet` step applies to any project with
   `*_windows.go` files, not to `filelock` by name.
 - **A new project to release.** `filelock` is tagged `source/filelock/vX.Y.Z` and resolves through
-  `go.vipengele.org` once `publish-vanity-modules.yml` has run (ADR-0001, ADR-0016). A change to it
+  `go.vipengele.org` once `publish-vanity-modules.yml` has run (ADR-0001, ADR-0074). A change to it
   selects every project that requires it in CI (ADR-0006).

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"slices"
 	"time"
 
 	"go.vipengele.org/commons/redaction"
@@ -124,7 +125,7 @@ func Wrap(h slog.Handler, opts HandlerOptions) *Logger {
 // [slog.JSONHandler] and [FormatText] for any other handler, so a slice, a map or a struct reaches
 // a JSON default as JSON. Each call returns a Logger with no downstream handler, and its
 // [Logger.Writer] is nil. A [slog] default that writes through this Logger's handler recurses
-// without end.
+// without end; [Logger.FollowsDefault] tells whether a Logger is one that would.
 func Default() *Logger {
 	return build(nil, newRedactor(redaction.NewRedaction()), FormatText, nil)
 }
@@ -165,10 +166,70 @@ func (l *Logger) Handler() slog.Handler { return l.logger.Handler() }
 // after the last newline until a later write completes the line or until [redaction.Writer.Flush].
 func (l *Logger) Writer() *redaction.Writer { return l.writer }
 
+// RedactingWriter returns a writer over dst that redacts each line as l redacts records, for output
+// that must not pass through the handler of l. A Logger that [Wrap] built over the handler of another
+// Logger has the rules of both applied, its own first. It does not see the rules of the [slog]
+// default, of a handler of another package or of downstream handlers, and with no rules it writes
+// each line as given. It holds the bytes after the last newline until a later write completes the
+// line. [redaction.Writer.Flush] writes them, except when the rules of more than one Logger apply:
+// they are then held until the line is complete.
+func (l *Logger) RedactingWriter(dst io.Writer) *redaction.Writer {
+	var rs []*redaction.Redactor
+	h := l.logger.Handler()
+	for {
+		r, ok := unwrapExecctx(h).(*redactingHandler)
+		if !ok {
+			break
+		}
+		if r.r.HasRules() {
+			rs = append(rs, r.r.Redactor)
+		}
+		// The redacting handler of a Logger always writes through a fanout.
+		h = r.next.(*fanout).next
+	}
+	if len(rs) == 0 {
+		return redaction.NewWriter(dst, redaction.New(redaction.NewRedaction()))
+	}
+	for _, r := range slices.Backward(rs[1:]) {
+		dst = redaction.NewWriter(dst, r)
+	}
+	return redaction.NewWriter(dst, rs[0])
+}
+
 // AddDownstream hands every record l and every Logger derived from the same built Logger write
 // from now on to h as well, once redacted, with the attributes and groups of the Logger that
-// writes it. It is safe to call while records are written.
+// writes it. It is safe to call while records are written. Once the handler of l is that of the
+// [slog] default, no handler that writes through the log package may be added, such as slog's initial
+// handler, one built over it, or one that writes to log.Writer(): the log package may then write to
+// l, so the next record deadlocks.
 func (l *Logger) AddDownstream(h slog.Handler) { l.down.add(h) }
+
+// HasDownstream reports whether l has a downstream handler, whether given when it was built or added
+// by [Logger.AddDownstream] to it or to a Logger derived from the same built Logger.
+func (l *Logger) HasDownstream() bool { return len(l.down.list()) > 0 }
+
+// FollowsDefault reports whether l writes through the [slog] default: through the handler of
+// [slog.Default] as it is when each record is written, as a Logger of [Default] does, or one derived
+// from it with [Logger.With] or [Logger.WithGroup], or one [Wrap] built over the handler of such a
+// Logger; or through slog's initial handler, as one [Wrap] built over the handler of [slog.Default]
+// before any [slog.SetDefault] does. Making the handler of such a Logger that of the [slog] default
+// recurses without end or deadlocks, as slog's initial handler writes through the log package, which
+// [slog.SetDefault] redirects to the new default. It does not see through a handler of another
+// package, nor into downstream handlers.
+func (l *Logger) FollowsDefault() bool {
+	h := l.logger.Handler()
+	for {
+		r, ok := unwrapExecctx(h).(*redactingHandler)
+		if !ok {
+			// slog does not export the type of its initial handler, so only its name tells it.
+			return fmt.Sprintf("%T", h) == "*slog.defaultHandler"
+		}
+		if r.follow {
+			return true
+		}
+		h = r.next.(*fanout).next
+	}
+}
 
 // With returns a Logger that adds args, redacted, to every record, as [slog.Logger.With] does.
 func (l *Logger) With(args ...any) *Logger {

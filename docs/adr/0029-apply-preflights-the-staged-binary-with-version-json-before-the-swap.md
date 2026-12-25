@@ -4,7 +4,7 @@ Status: accepted. It extends
 `docs/adr/0022-install-replaces-the-executable-with-two-renames-and-keeps-a-backup.md`, whose
 install step it now precedes, and relies on the `version --json` contract of
 `docs/adr/0007-the-cli-project-owns-the-version-json-contract.md` and on the app shipping `version`
-of `docs/adr/0009-the-app-owns-version-and-takes-hooks-as-options.md`.
+of `docs/adr/0068-the-app-owns-version-and-takes-hooks-as-options.md`.
 
 `Config.Apply` verifies the archive against the release's checksums and signature, but a verified
 archive can still hold a binary that is the wrong release, the wrong platform, or broken. Installing
@@ -16,7 +16,7 @@ installed executable untouched, removes the staged file and does not advance `Hi
 
 ## The rules
 
-- **Always on.** The check runs inside `Apply` and has no opt-out field. ADR-0009 makes `version`
+- **Always on.** The check runs inside `Apply` and has no opt-out field. ADR-0068 makes `version`
   part of every app, so a binary that cannot answer it is not an app this updater can install.
 - **App veto hooks.** `Config.Preflight []Preflight`, with
   `type Preflight func(ctx context.Context, b StagedBinary) error` and
@@ -69,7 +69,7 @@ installed executable untouched, removes the staged file and does not advance `Hi
 ## Considered options
 
 - **An opt-out field.** A consumer that switches the check off ships binaries the updater cannot
-  vouch for. Every app ships `version` (ADR-0009), so there is no app the check cannot run against,
+  vouch for. Every app ships `version` (ADR-0068), so there is no app the check cannot run against,
   and an opt-out would only be a way to install a binary the updater has not seen answer as the
   selected release.
 - **Exact schema match.** A binary built from a newer release emits a newer schema, and an old

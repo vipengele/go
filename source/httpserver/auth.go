@@ -142,7 +142,9 @@ func (b bearerToken) Authenticate(r *http.Request) (securityctx.Principal, error
 // request's context holds no execution context (a handler chain without the request-ID middleware
 // of a server built by the Builder) or the Principal fails Validate, the failure is logged at Error
 // level and the request is answered with a 500 CodeInternal Rejection, whose Err is Establish's
-// error, through Reject; next is not called.
+// error, through Reject; next is not called. A chain assembled by hand therefore starts a unit of work
+// for each request before RequireAuth, with execctx.NewUnitOfWork or execctx.ContinueFrom, and closes it
+// when the request ends.
 //
 // When a implements UnauthenticatedResponder, a rejected request is first offered to its
 // RespondUnauthenticated, and the 401 is raised only when it returns false. Whichever answers, the

@@ -38,5 +38,5 @@
 // before a file is written. The package has no windows-specific file; the windows paths are
 // covered by tests of the table with an injected GOOS.
 //
-// See docs/adr/0021-the-completion-installer-is-cli-spec-completioninstall-with-an-update-post-hook.md.
+// See docs/adr/0079-the-completion-installer-is-cli-spec-completioninstall-with-an-update-post-hook.md.
 package completioninstall

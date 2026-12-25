@@ -1,7 +1,11 @@
 # Release assets are authenticated by a minisign signature over the checksums file
 
-Status: amends ADR-0020, whose checksums file is trusted as it arrives, and ADR-0023's install
-script, whose digest check is its only guarantee. Amended by ADR-0026, which makes a release
+Status: amends ADR-0020
+(`0020-a-download-returns-a-verified-archive-the-caller-never-sees-unverified.md`), whose checksums
+file is trusted as it arrives, and ADR-0023's
+(`0023-the-install-script-is-rendered-by-update-installscript-around-the-completion-snippet.md`)
+install script, whose digest check is its only guarantee. Amended by ADR-0026
+(`0026-a-release-is-refused-unsigned-unless-the-consumer-opts-out.md`), which makes a release
 refused unsigned unless the consumer opts out, in place of verifying only when keys are set, and by
 ADR-0027, which refuses a version below the highest applied or running.
 
@@ -45,7 +49,7 @@ signs them, and ADR-0001's release workflow is unchanged.
   fetched and the checksum is the only check, as ADR-0020 describes.
 - **The signature is bounded.** The signature asset is read up to 4 KiB, a few times the 300-odd
   bytes minisign writes, under the same `DownloadTimeout` as the checksums file. On the redirect path
-  its URL comes from the `AssetLocator`, and a 404 is the `AssetNotFoundError` of ADR-0019.
+  its URL comes from the `AssetLocator`, and a 404 is the `AssetNotFoundError` of ADR-0076.
 - **The install script verifies when it can.** A script rendered from a `Config` with keys embeds
   them and runs `minisign -V` on the checksums file when `minisign` is on `PATH`, failing on a bad
   signature. Without `minisign` it says on stderr that the signature was not checked and continues

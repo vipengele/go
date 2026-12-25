@@ -1,6 +1,7 @@
 # The `cli` project owns the `version --json` contract
 
-Status: amends ADR-0003. ADR-0014 defines how the object is written.
+Status: amends ADR-0003. ADR-0014 (`0014-json-output-envelope.md`) defines how the object is
+written.
 
 Every tool built on the library ships the `version` command from `cli/core`, the project that holds
 the app shell ADR-0003 assigns to `cli` (ADR-0004). What that command prints is a contract between
@@ -35,7 +36,7 @@ metadata such as `+dirty` marks a build that differs from the version it names, 
 release a self-update can compare against.
 
 The rule is implemented by `go.vipengele.org/cli/spec/version`, which `buildinfo` calls and which
-applies it to the latest version a release source reports as well (ADR-0010).
+applies it to the latest version a release source reports as well (ADR-0069).
 
 ## The text form
 

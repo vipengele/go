@@ -12,9 +12,11 @@ tagged and is not meant for `go get`: read it, run it, and copy from it. Whereve
 
 ## Prerequisites
 
-Go 1.27 or later, the release every project's `go` directive names. The modules resolve through
-`go.vipengele.org`, which answers with a four-field `go-import` tag; Go releases before 1.25 ignore
-its fourth field and cannot find the modules.
+The Go release the modules' `go` directives name, which is a patch release of Go 1.27, or a later one.
+An older Go works only when the go command may download that toolchain: with `GOTOOLCHAIN=local` it
+stops with an error that names the version needed. The modules resolve through `go.vipengele.org`,
+which answers with a four-field `go-import` tag; Go releases before 1.25 ignore its fourth field and
+cannot find the modules.
 
 In your tool's module, require the four modules:
 
@@ -343,10 +345,12 @@ a variable or the configuration file.
   only for an invalid `Config`, which is a programming error, hence the panic.
 
 The check starts nothing on a development build, whose version is not a release version, in CI,
-when the standard error is not a terminal, or within the check interval of the last attempt; and
-`update` refuses a development build. A binary built by `go build` is one, and `greet version`
-says `dev build`. Only a binary built by the release workflow below, with the tag linked in, checks for and applies
-updates.
+when the standard error is not a terminal, or within the check interval of the last attempt. Two
+switches turn it off: `DisableCheck` in the `Config`, for the tool's author, and the environment
+variable `GREET_NO_UPDATE_CHECK`, for its user, set to any non-empty value, `0` included. Name the
+variable in your tool's own documentation, since the notice does not. `update` refuses a development
+build. A binary built by `go build` is one, and `greet version` says `dev build`. Only a binary
+built by the release workflow below, with the tag linked in, checks for and applies updates.
 
 ## 5. Release
 

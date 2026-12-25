@@ -46,7 +46,7 @@ drawn inside the module:
   It creates missing directories with mode 0700, clears the bits beyond 0700 of a pre-existing
   directory and keeps a narrower mode, and never changes a parent that already exists. It skips the
   mode change on the Windows layout, where mode bits do not describe access.
-- The `Runtime` kind is the directory of a running instance's files (ADR-0023). It is
+- The `Runtime` kind is the directory of a running instance's files (ADR-0080). It is
   `<State>/runtime` on the XDG layout, `<config>/runtime` on macOS, `%LocalAppData%/<app>/runtime`
   on Windows and `root/runtime` under a home root, and `Options.RuntimeDir` overrides it. It is
   never `XDG_RUNTIME_DIR`: the system removes that directory when the user's last session ends, and

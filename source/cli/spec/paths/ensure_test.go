@@ -287,12 +287,12 @@ func TestEnsureRerunRepairsPartialTree(t *testing.T) {
 	}
 }
 
-func TestEnsureSkipsModeChangeOnWindowsLayout(t *testing.T) {
+func TestEnsureSkipsModeChangeOnWindows(t *testing.T) {
 	requireModes(t)
 	d := newDirs(t, "windows", t.TempDir())
 	mkdirMode(t, d.Config(), 0o755)
 	chmod := func(path string, _ fs.FileMode) error {
-		t.Errorf("chmod(%s) called on the windows layout", path)
+		t.Errorf("chmod(%s) called with GOOS windows", path)
 		return nil
 	}
 
