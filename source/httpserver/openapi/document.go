@@ -293,12 +293,7 @@ func externalRefMessage(ref string) string {
 // loaded model has: a cycle of references without it does not end.
 func locate(raw any, pointer, key string) (string, bool) {
 	for {
-		object := raw
-		for token := range strings.SplitSeq(strings.TrimPrefix(pointer, "/"), "/") {
-			members, _ := object.(map[string]any)
-			object = members[strings.NewReplacer("~1", "/", "~0", "~").Replace(token)]
-		}
-		members, _ := object.(map[string]any)
+		members, _ := lookup(raw, pointer).(map[string]any)
 		if members[key] != nil {
 			return pointer + "/" + escapePointer(key), true
 		}
@@ -309,6 +304,25 @@ func locate(raw any, pointer, key string) (string, bool) {
 		}
 		pointer = target
 	}
+}
+
+// lookup returns the value at the JSON Pointer within raw, or nil.
+func lookup(raw any, pointer string) any {
+	for token := range strings.SplitSeq(strings.TrimPrefix(pointer, "/"), "/") {
+		switch value := raw.(type) {
+		case map[string]any:
+			raw = value[strings.NewReplacer("~1", "/", "~0", "~").Replace(token)]
+		case []any:
+			i, err := strconv.Atoi(token)
+			if err != nil || i < 0 || i >= len(value) {
+				return nil
+			}
+			raw = value[i]
+		default:
+			return nil
+		}
+	}
+	return raw
 }
 
 // escapePointer escapes one token of a JSON Pointer.

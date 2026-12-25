@@ -1,0 +1,91 @@
+package openapi
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// compileStrings compiles the operations of documents that load without a problem.
+func compileStrings(t *testing.T, documents ...string) (map[*operation]*checker, []*operation, []Problem) {
+	t.Helper()
+	operations, problems := loadStrings(t, documents...)
+	if len(problems) > 0 {
+		t.Fatalf("load: %v", problems)
+	}
+	checkers, problems := compile(operations)
+	return checkers, operations, problems
+}
+
+// postSchema is a document whose POST /a takes and answers JSON of the schema.
+func postSchema(schema string) string {
+	content := `{"content":{"application/json":{"schema":` + schema + `}}}`
+	return apiDocument(`{"/a":{"post":{"requestBody":` + content + `,"responses":{"200":{"description":"ok",` + content[1:] + `}}}}`)
+}
+
+func TestCompileReportsEverySchemaOnce(t *testing.T) {
+	const bad = `{"schema":{"type":"string","pattern":"("}}`
+	documents := []string{
+		document(`"components":{"parameters":{"P":{"name":"q","in":"query",` + bad[1:] + `}},` +
+			`"paths":{"/a":{"get":{"parameters":[{"$ref":"#/components/parameters/P"}]},` +
+			`"put":{"parameters":[{"$ref":"#/components/parameters/P"}]}},` +
+			`"/b":{"post":{"requestBody":{"content":{"application/json":{"schema":{"$schema":"urn:none"}}}}}}}`),
+		apiDocument(`{"/c":{"get":{"responses":{"200":{"description":"ok","content":{"text/plain":` + bad + `}}}}}}`),
+	}
+	_, _, problems := compileStrings(t, documents...)
+	want := []string{
+		"invalid_schema 0 /components/parameters/P/schema",
+		"invalid_schema 0 /paths/~1b/post/requestBody/content/application~1json/schema",
+		"invalid_schema 1 /paths/~1c/get/responses/200/content/text~1plain/schema",
+	}
+	if got := places(problems); !slices.Equal(got, want) {
+		t.Errorf("problems = %q, want %q", got, want)
+	}
+}
+
+// The schemas a $ref leads to are compiled where the document declares them.
+func TestCompileFollowsReferences(t *testing.T) {
+	doc := document(`"components":{` +
+		`"schemas":{"Name":{"type":"string","maxLength":2},"Any":true},` +
+		`"requestBodies":{"B":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Name"}}}}},` +
+		`"responses":{"R":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Name"}}}}},` +
+		`"pathItems":{"I":{"parameters":[{"name":"q","in":"query","schema":{"$ref":"#/components/schemas/Name"}}],` +
+		`"post":{"requestBody":{"$ref":"#/components/requestBodies/B"},"responses":{"200":{"$ref":"#/components/responses/R"}}}}}},` +
+		`"paths":{"/a b/%":{"$ref":"#/components/pathItems/I"}}`)
+	checkers, operations, problems := compileStrings(t, doc)
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	c := checkers[operations[0]]
+	r := httptest.NewRequest(http.MethodPost, "/?q=long", strings.NewReader(`"long"`))
+	r.Header.Set("Content-Type", "application/json")
+	_, err := c.request(r, nil)
+	wantFields(t, err, "query q must have at most 2 characters", "body  must have at most 2 characters")
+}
+
+func TestFormats(t *testing.T) {
+	asserted := []string{"date-time", "date", "time", "email", "uuid", "uri", "ipv4", "ipv6", "hostname"}
+	annotations := []string{
+		"duration", "period", "regex", "json-pointer", "relative-json-pointer", "iri", "iri-reference",
+		"uri-reference", "uri-template", "semver", "int32", "password",
+	}
+	for i, format := range slices.Concat(asserted, annotations) {
+		t.Run(format, func(t *testing.T) {
+			checkers, operations, problems := compileStrings(t, postSchema(`{"type":"string","format":`+strconv.Quote(format)+`}`))
+			if len(problems) > 0 {
+				t.Fatalf("problems: %v", problems)
+			}
+			r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(`"(%~ {"`))
+			r.Header.Set("Content-Type", "application/json")
+			_, err := checkers[operations[0]].request(r, nil)
+			if i < len(asserted) {
+				wantFields(t, err, "body  must be a valid "+format)
+			} else if err != nil {
+				t.Errorf("request() = %v, want the format to be an annotation", err)
+			}
+		})
+	}
+}

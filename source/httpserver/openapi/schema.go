@@ -1,0 +1,165 @@
+package openapi
+
+import (
+	"maps"
+	"mime"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+// checker holds what the requests and responses of one operation are checked against.
+type checker struct {
+	params []*parameter                             // in declaration order
+	body   *requestBody                             // nil when the operation declares none
+	answer map[string]map[string]*jsonschema.Schema // by status or range, then media type
+}
+
+type requestBody struct {
+	required bool
+	content  map[string]*jsonschema.Schema // by media type; a schema is nil when none is declared
+}
+
+// builder compiles the schemas of the operations, each in place within its document, so that a $ref
+// resolves as the document writes it.
+type builder struct {
+	compiler *jsonschema.Compiler
+	added    map[int]bool       // documents given to the compiler
+	schemas  map[schemaKey]bool // schemas and parameters already judged
+	compiled map[schemaKey]*jsonschema.Schema
+	problems []Problem
+}
+
+type schemaKey struct {
+	document int
+	pointer  string
+}
+
+// compile returns the checker of each operation and every schema and parameter that cannot be served.
+// The checkers may be used only when there is no problem.
+func compile(operations []*operation) (map[*operation]*checker, []Problem) {
+	compiling := true
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler.AssertFormat()
+	compiler.UseLoader(jsonschema.SchemeURLLoader{}) // nothing is loaded from a file or a network
+	// The formats that are annotations only. The others the library knows are asserted.
+	for _, name := range []string{
+		"duration", "period", "json-pointer", "relative-json-pointer", "iri", "iri-reference",
+		"uri-reference", "uri-template", "semver",
+	} {
+		compiler.RegisterFormat(&jsonschema.Format{Name: name, Validate: func(any) error { return nil }})
+	}
+	// The format "regex" cannot be registered over: the library asks this engine to judge the value.
+	// Once the patterns are compiled the engine accepts everything, which leaves it an annotation.
+	compiler.UseRegexpEngine(func(pattern string) (jsonschema.Regexp, error) {
+		if !compiling {
+			return nil, nil
+		}
+		return regexp.Compile(pattern)
+	})
+
+	b := &builder{
+		compiler: compiler, added: map[int]bool{},
+		schemas: map[schemaKey]bool{}, compiled: map[schemaKey]*jsonschema.Schema{},
+	}
+	checkers := map[*operation]*checker{}
+	for _, op := range operations {
+		checkers[op] = &checker{params: b.parameters(op), body: b.requestBody(op), answer: b.responses(op)}
+	}
+	compiling = false
+	return checkers, b.problems
+}
+
+// schema compiles the schema at pointer of the document of op, reporting a failure once.
+func (b *builder) schema(op *operation, pointer string) *jsonschema.Schema {
+	key := schemaKey{op.document, pointer}
+	if b.schemas[key] {
+		return b.compiled[key]
+	}
+	b.schemas[key] = true
+	resource := "openapi://document/" + strconv.Itoa(op.document)
+	if !b.added[op.document] {
+		b.added[op.document] = true
+		if err := b.compiler.AddResource(resource, op.raw); err != nil {
+			b.report(ProblemInvalidSchema, op, "", err.Error())
+		}
+	}
+	tokens := strings.Split(pointer, "/")
+	for i, token := range tokens {
+		tokens[i] = url.PathEscape(token)
+	}
+	schema, err := b.compiler.Compile(resource + "#" + strings.Join(tokens, "/"))
+	if err != nil {
+		b.report(ProblemInvalidSchema, op, pointer, err.Error())
+		return nil
+	}
+	b.compiled[key] = schema
+	return schema
+}
+
+func (b *builder) report(kind ProblemKind, op *operation, pointer, message string) {
+	b.problems = append(b.problems, Problem{Kind: kind, Document: op.document, Pointer: pointer, Message: message})
+}
+
+// content compiles the schemas of the content map of the object at pointer. The result is keyed by
+// media type, without parameters and in lower case.
+func (b *builder) content(op *operation, pointer string, declared map[string]bool) map[string]*jsonschema.Schema {
+	result := map[string]*jsonschema.Schema{}
+	if len(declared) == 0 {
+		return result
+	}
+	content, _ := locate(op.raw, pointer, "content")
+	for _, key := range slices.Sorted(maps.Keys(declared)) {
+		mediaType, _, err := mime.ParseMediaType(key)
+		if err != nil {
+			mediaType = strings.ToLower(key)
+		}
+		var schema *jsonschema.Schema
+		if declared[key] {
+			media, _ := locate(op.raw, content, key)
+			at, _ := locate(op.raw, media, "schema")
+			schema = b.schema(op, at)
+		}
+		result[mediaType] = schema
+	}
+	return result
+}
+
+func (b *builder) requestBody(op *operation) *requestBody {
+	if op.spec.RequestBody == nil {
+		return nil
+	}
+	spec := op.spec.RequestBody.Value
+	declared := map[string]bool{}
+	for key, media := range spec.Content {
+		declared[key] = media.Schema != nil
+	}
+	pointer, _ := locate(op.raw, op.pointer, "requestBody")
+	return &requestBody{required: spec.Required, content: b.content(op, pointer, declared)}
+}
+
+func (b *builder) responses(op *operation) map[string]map[string]*jsonschema.Schema {
+	result := map[string]map[string]*jsonschema.Schema{}
+	if op.spec.Responses == nil {
+		return result
+	}
+	specs := op.spec.Responses.Map()
+	if len(specs) == 0 {
+		return result
+	}
+	responses, _ := locate(op.raw, op.pointer, "responses")
+	for _, status := range slices.Sorted(maps.Keys(specs)) {
+		declared := map[string]bool{}
+		for key, media := range specs[status].Value.Content {
+			declared[key] = media.Schema != nil
+		}
+		pointer, _ := locate(op.raw, responses, status)
+		result[status] = b.content(op, pointer, declared)
+	}
+	return result
+}

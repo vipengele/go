@@ -1,0 +1,666 @@
+package openapi
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"mime"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
+	"go.vipengele.org/httpserver"
+)
+
+// input is what a request that passes its checks carries.
+type input struct {
+	// The values of the declared parameters that are present, by declared name: int64, float64,
+	// bool, string, or []any of those.
+	path, query, header, cookie map[string]any
+	// body is the JSON body as sent. It is nil when there is none or it is not JSON, in which case a
+	// declared body is still unread in the request.
+	body []byte
+}
+
+// request checks r, whose path parameters are those of its match, percent-encoded. The error is a
+// *httpserver.Rejection. A JSON body it reads can be read again from r.Body.
+func (c *checker) request(r *http.Request, pathParams map[string]string) (*input, error) {
+	schema, data, present, err := c.readBody(r)
+	if err != nil {
+		return nil, err
+	}
+	var document any
+	if data != nil {
+		if document, err = decodeJSON(data); err != nil {
+			return nil, &httpserver.Rejection{
+				Status: http.StatusBadRequest, Code: httpserver.CodeBadRequest,
+				Message: "request body is not valid JSON", Err: err,
+			}
+		}
+	}
+
+	result := &input{path: map[string]any{}, query: map[string]any{}, header: map[string]any{}, cookie: map[string]any{}, body: data}
+	invalid := c.readParams(r, pathParams, result)
+	switch {
+	case !present && c.body != nil && c.body.required:
+		invalid = append(invalid, httpserver.FieldError{In: "body", Message: "is required"})
+	case data != nil && schema != nil:
+		invalid = append(invalid, checkBody(schema, document)...)
+	}
+	if len(invalid) > 0 {
+		return nil, &httpserver.Rejection{
+			Status: http.StatusBadRequest, Code: httpserver.CodeBadRequest,
+			Message: "request is invalid", Errors: invalid,
+		}
+	}
+	return result, nil
+}
+
+// readBody reports whether r has a body and, for a JSON one, reads it and returns its schema, if any.
+func (c *checker) readBody(r *http.Request) (schema *jsonschema.Schema, data []byte, present bool, err error) {
+	present = r.ContentLength > 0
+	if r.ContentLength < 0 { // the length is unknown until a byte is read
+		var first [1]byte
+		n, err := io.ReadFull(r.Body, first[:])
+		if n == 0 && !errors.Is(err, io.EOF) {
+			return nil, nil, false, readRejection(err)
+		}
+		if present = n > 0; present {
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(bytes.NewReader(first[:]), r.Body), r.Body}
+		}
+	}
+	if !present {
+		return nil, nil, false, nil
+	}
+
+	unsupported := &httpserver.Rejection{
+		Status: http.StatusUnsupportedMediaType, Code: httpserver.CodeUnsupportedMediaType,
+		Message: "Content-Type is not accepted",
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || c.body == nil {
+		return nil, nil, true, unsupported
+	}
+	schema, declared := matchMedia(c.body.content, mediaType)
+	if !declared {
+		return nil, nil, true, unsupported
+	}
+	if !isJSON(mediaType) {
+		return nil, nil, true, nil
+	}
+	data, err = io.ReadAll(r.Body)
+	if err != nil {
+		return nil, nil, true, readRejection(err)
+	}
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	return schema, data, true, nil
+}
+
+func readRejection(err error) *httpserver.Rejection {
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		return &httpserver.Rejection{
+			Status: http.StatusRequestEntityTooLarge, Code: httpserver.CodeBodyTooLarge,
+			Message: "request body is too large", Err: err,
+		}
+	}
+	return &httpserver.Rejection{
+		Status: http.StatusBadRequest, Code: httpserver.CodeBadRequest,
+		Message: "request body cannot be read", Err: err,
+	}
+}
+
+// matchMedia looks up the media type itself, then its type/*, then */*.
+func matchMedia(content map[string]*jsonschema.Schema, mediaType string) (*jsonschema.Schema, bool) {
+	major, _, _ := strings.Cut(mediaType, "/")
+	for _, key := range []string{mediaType, major + "/*", "*/*"} {
+		if schema, ok := content[key]; ok {
+			return schema, true
+		}
+	}
+	return nil, false
+}
+
+func isJSON(mediaType string) bool {
+	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
+}
+
+// readParams fills result with the parameters of r and returns what is wrong with them, in the order
+// of their declaration, undeclared query parameters last.
+func (c *checker) readParams(r *http.Request, pathParams map[string]string, result *input) []httpserver.FieldError {
+	query, wellFormed := rawQuery(r.URL.RawQuery)
+	var invalid []httpserver.FieldError
+	declared := map[string]bool{}
+	for _, p := range c.params {
+		fail := func(message string) {
+			invalid = append(invalid, httpserver.FieldError{In: p.in, Path: p.name, Message: message})
+		}
+		var values map[string]any
+		var items []string
+		var repeated bool
+		switch p.in {
+		case "path":
+			values = result.path
+			items = p.split(pathParams[p.name], url.PathUnescape)
+		case "header":
+			values = result.header
+			if lines := r.Header.Values(p.name); len(lines) > 0 {
+				items = p.split(strings.Join(lines, ","), func(s string) (string, error) {
+					if p.array {
+						s = strings.Trim(s, " \t")
+					}
+					return s, nil
+				})
+			}
+		case "query":
+			values = result.query
+			declared[p.name] = true
+			switch raw := query[p.name]; {
+			case p.array && p.explode:
+				for _, value := range raw {
+					decoded, _ := url.QueryUnescape(value) // rawQuery keeps only what decodes
+					items = append(items, decoded)
+				}
+			case len(raw) > 1:
+				repeated = true
+			case len(raw) == 1:
+				items = p.split(raw[0], url.QueryUnescape)
+			}
+		case "cookie":
+			values = result.cookie
+			asSent := func(s string) (string, error) { return s, nil }
+			for _, cookie := range r.CookiesNamed(p.name) {
+				if p.array && p.explode {
+					items = append(items, cookie.Value)
+					continue
+				}
+				items = p.split(cookie.Value, asSent)
+				break
+			}
+		}
+
+		switch {
+		case repeated:
+			fail("must not be repeated")
+		case items == nil:
+			if p.required {
+				fail("is required")
+			}
+		default:
+			value, err := p.value(items)
+			if err != nil {
+				fail(err.Error())
+				continue
+			}
+			values[p.name] = value
+			var messages []string
+			for _, f := range check(p.schema, value) {
+				messages = append(messages, f.message)
+			}
+			slices.Sort(messages)
+			for _, message := range slices.Compact(messages) {
+				fail(message)
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(query)) {
+		if !declared[name] {
+			invalid = append(invalid, httpserver.FieldError{In: "query", Path: name, Message: "is not a declared parameter"})
+		}
+	}
+	if !wellFormed {
+		invalid = append(invalid, httpserver.FieldError{In: "query", Message: "is malformed"})
+	}
+	return invalid
+}
+
+// split returns the decoded items of a raw value. An array is split at its commas before decoding, so
+// that an encoded comma stays within its item.
+func (p *parameter) split(raw string, decode func(string) (string, error)) []string {
+	items := []string{raw}
+	if p.array {
+		items = strings.Split(raw, ",")
+	}
+	for i, item := range items {
+		items[i], _ = decode(item) // every raw value given here decodes
+	}
+	return items
+}
+
+func (p *parameter) value(items []string) (any, error) {
+	if !p.array {
+		return p.convert(items[0])
+	}
+	values := make([]any, len(items))
+	for i, item := range items {
+		value, err := p.convert(item)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = value
+	}
+	return values, nil
+}
+
+// rawQuery groups the values of a query string by decoded name, leaving the values encoded. It
+// reports false when a part is malformed, and leaves that part out.
+func rawQuery(query string) (map[string][]string, bool) {
+	values := map[string][]string{}
+	wellFormed := true
+	for part := range strings.SplitSeq(query, "&") {
+		if part == "" {
+			continue
+		}
+		name, value, _ := strings.Cut(part, "=")
+		name, nameErr := url.QueryUnescape(name)
+		_, valueErr := url.QueryUnescape(value)
+		if nameErr != nil || valueErr != nil || strings.Contains(part, ";") {
+			wellFormed = false
+			continue
+		}
+		values[name] = append(values[name], value)
+	}
+	return values, wellFormed
+}
+
+// checkBody returns what is wrong with a decoded request body, ordered by pointer.
+func checkBody(schema *jsonschema.Schema, document any) []httpserver.FieldError {
+	// The validator's arithmetic on a number with a huge exponent takes unbounded time, or panics.
+	if pointer, found := hugeNumber(document, ""); found {
+		return []httpserver.FieldError{{In: "body", Path: pointer, Message: "is out of range"}}
+	}
+	var invalid []httpserver.FieldError
+	for _, f := range check(schema, document) {
+		pointer := pointerOf(f.location)
+		if f.property != nil {
+			pointer += "/" + escapePointer(*f.property)
+		}
+		invalid = append(invalid, httpserver.FieldError{In: "body", Path: pointer, Message: f.message})
+	}
+	slices.SortFunc(invalid, func(a, b httpserver.FieldError) int {
+		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Message, b.Message))
+	})
+	return slices.Compact(invalid)
+}
+
+// hugeNumber returns the pointer of a number whose exponent has more than three digits.
+func hugeNumber(value any, pointer string) (string, bool) {
+	switch value := value.(type) {
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(value)) {
+			if at, found := hugeNumber(value[key], pointer+"/"+escapePointer(key)); found {
+				return at, true
+			}
+		}
+	case []any:
+		for i, element := range value {
+			if at, found := hugeNumber(element, pointer+"/"+strconv.Itoa(i)); found {
+				return at, true
+			}
+		}
+	case json.Number:
+		_, exponent, _ := strings.Cut(strings.ToLower(value.String()), "e")
+		return pointer, len(strings.TrimLeft(exponent, "+-0")) > 3
+	}
+	return "", false
+}
+
+func pointerOf(location []string) string {
+	var pointer strings.Builder
+	for _, token := range location {
+		pointer.WriteString("/" + escapePointer(token))
+	}
+	return pointer.String()
+}
+
+// failure is one rule of a schema that a value breaks.
+type failure struct {
+	location []string // the value the rule applies to
+	property *string  // the property of that value at fault, when the rule forbids it
+	named    *string  // a property the value holds whose name the rule refuses
+	keyword  string
+	message  string // for a client: it names the rule and nothing of the value
+}
+
+func check(schema *jsonschema.Schema, value any) []failure {
+	err := schema.Validate(value)
+	if err == nil {
+		return nil
+	}
+	var result []failure
+	for _, f := range failures(err.(*jsonschema.ValidationError)) { // Validate returns no other error
+		if f.named == nil {
+			result = append(result, f)
+			continue
+		}
+		// The library's location of a refused name shares its storage with later locations, so only
+		// its length is right. The objects that deep holding the name are the ones it can mean.
+		for _, location := range holders(value, *f.named, len(f.location), nil) {
+			f.location = location
+			result = append(result, f)
+		}
+	}
+	return result
+}
+
+// holders returns the location of each object depth levels below value that has the property.
+func holders(value any, property string, depth int, at []string) [][]string {
+	var result [][]string
+	switch value := value.(type) {
+	case map[string]any:
+		if _, ok := value[property]; ok && depth == 0 {
+			result = append(result, slices.Clone(at))
+		}
+		if depth > 0 {
+			for key, member := range value {
+				result = append(result, holders(member, property, depth-1, append(at, key))...)
+			}
+		}
+	case []any:
+		if depth > 0 {
+			for i, element := range value {
+				result = append(result, holders(element, property, depth-1, append(at, strconv.Itoa(i)))...)
+			}
+		}
+	}
+	return result
+}
+
+// failures returns the leaves of a validation error. A keyword with alternative or counted subschemas
+// is one leaf, at the value it applies to.
+func failures(err *jsonschema.ValidationError) []failure {
+	var keyword string
+	if path := err.ErrorKind.KeywordPath(); len(path) > 0 {
+		keyword = path[0]
+	}
+	one := func(message string) []failure {
+		return []failure{{location: err.InstanceLocation, keyword: keyword, message: message}}
+	}
+	missing := func(names []string) []failure {
+		var result []failure
+		for _, name := range names {
+			result = append(result, one("is missing the property "+strconv.Quote(name))...)
+		}
+		return result
+	}
+	number := func(rule string, limit interface{ Float64() (float64, bool) }) []failure {
+		value, _ := limit.Float64()
+		return one(rule + " " + strconv.FormatFloat(value, 'g', -1, 64))
+	}
+	count := func(rule string, limit int, unit string) []failure {
+		return one(rule + " " + strconv.Itoa(limit) + " " + unit)
+	}
+
+	switch k := err.ErrorKind.(type) {
+	case *kind.Schema, *kind.Group, *kind.Reference, *kind.AllOf:
+		var result []failure
+		for _, cause := range err.Causes {
+			result = append(result, failures(cause)...)
+		}
+		return result
+	case *kind.AdditionalProperties:
+		var result []failure
+		for _, name := range k.Properties {
+			result = append(result, failure{location: err.InstanceLocation, property: &name, keyword: keyword, message: "is not allowed"})
+		}
+		return result
+	case *kind.FalseSchema:
+		keyword = "false schema"
+		return one("is not allowed")
+	case *kind.Required:
+		return missing(k.Missing)
+	case *kind.DependentRequired:
+		return missing(k.Missing)
+	case *kind.Dependency:
+		return missing(k.Missing)
+	case *kind.Type:
+		return one("must be " + strings.Join(k.Want, " or "))
+	case *kind.Enum:
+		return one("must be one of the allowed values")
+	case *kind.Const:
+		return one("must be the allowed value")
+	case *kind.Format:
+		return one("must be a valid " + k.Want)
+	case *kind.Pattern:
+		return one("does not match the required pattern")
+	case *kind.MinLength:
+		return count("must have at least", k.Want, "characters")
+	case *kind.MaxLength:
+		return count("must have at most", k.Want, "characters")
+	case *kind.MinItems:
+		return count("must have at least", k.Want, "items")
+	case *kind.MaxItems:
+		return count("must have at most", k.Want, "items")
+	case *kind.MinProperties:
+		return count("must have at least", k.Want, "properties")
+	case *kind.MaxProperties:
+		return count("must have at most", k.Want, "properties")
+	case *kind.Minimum:
+		return number("must be at least", k.Want)
+	case *kind.Maximum:
+		return number("must be at most", k.Want)
+	case *kind.ExclusiveMinimum:
+		return number("must be greater than", k.Want)
+	case *kind.ExclusiveMaximum:
+		return number("must be less than", k.Want)
+	case *kind.MultipleOf:
+		return number("must be a multiple of", k.Want)
+	case *kind.UniqueItems:
+		return one("must not have duplicate items")
+	case *kind.AnyOf:
+		return one("must match an allowed schema")
+	case *kind.OneOf:
+		return one("must match exactly one allowed schema")
+	case *kind.PropertyNames:
+		result := one("has an invalid property name")
+		result[0].named = &k.Property
+		return result
+	default:
+		return one("is invalid")
+	}
+}
+
+// refusal says why a response is not sent. It holds nothing of the response's values, so it can be
+// logged.
+type refusal struct {
+	keyword  string // "status", "content type", "body", "json" or the schema keyword that failed
+	location string // JSON Pointer of the value in the body, for a schema keyword
+}
+
+func (r *refusal) Error() string {
+	text := "openapi: response refused: " + r.keyword
+	if r.location != "" {
+		text += " at " + r.location
+	}
+	return text
+}
+
+type responseMode int
+
+const (
+	undecided responseMode = iota
+	held                   // judged when the handler returns
+	streamed               // sent as it is written
+	refused                // swallowed
+)
+
+// response is the writer a handler answers through. Nothing of a response the document does not
+// allow, headers included, reaches the outer writer. It has no Unwrap and no Hijack, since either
+// would get round the check; a streamed response can be flushed.
+type response struct {
+	outer    http.ResponseWriter
+	declared map[string]map[string]*jsonschema.Schema
+	head     bool
+	header   http.Header
+	sent     http.Header // header as it was when the status was decided
+
+	mode    responseMode
+	status  int
+	content bool // the status declares a body
+	schema  *jsonschema.Schema
+	body    bytes.Buffer
+	err     *refusal
+}
+
+// response returns a writer for the response to r, which is finished once the handler returns.
+func (c *checker) response(w http.ResponseWriter, r *http.Request) *response {
+	return &response{outer: w, declared: c.answer, head: r.Method == http.MethodHead, header: w.Header().Clone()}
+}
+
+func (w *response) Header() http.Header { return w.header }
+
+func (w *response) WriteHeader(status int) {
+	if w.mode != undecided {
+		return
+	}
+	if status >= 100 && status < 200 && status != http.StatusSwitchingProtocols {
+		// An informational response takes the handler's headers without leaving them behind.
+		before := w.outer.Header().Clone()
+		replaceHeader(w.outer.Header(), w.header)
+		w.outer.WriteHeader(status)
+		replaceHeader(w.outer.Header(), before)
+		return
+	}
+	w.decide(status)
+}
+
+func replaceHeader(to, from http.Header) {
+	clear(to)
+	maps.Copy(to, from)
+}
+
+func (w *response) decide(status int) {
+	w.status = status
+	w.sent = w.header.Clone()
+	mediaType, _, err := mime.ParseMediaType(w.header.Get("Content-Type"))
+	if err != nil {
+		mediaType = ""
+	}
+
+	content, declared := w.declared[strconv.Itoa(status)]
+	if !declared {
+		content, declared = w.declared[strconv.Itoa(status/100)+"XX"]
+	}
+	if !declared {
+		content, declared = w.declared["default"]
+	}
+	if !declared {
+		if status >= 400 && status <= 599 && mediaType == "application/problem+json" {
+			w.stream()
+			return
+		}
+		w.refuse("status", "")
+		return
+	}
+
+	w.content = len(content) > 0
+	bodyless := status == http.StatusNoContent || status == http.StatusNotModified
+	if !w.content || bodyless && w.header.Get("Content-Type") == "" {
+		w.content = false
+		w.mode = held
+		return
+	}
+	schema, ok := matchMedia(content, mediaType)
+	switch {
+	case mediaType == "" || !ok:
+		w.refuse("content type", "")
+	case isJSON(mediaType):
+		w.mode, w.schema = held, schema
+	default:
+		w.stream()
+	}
+}
+
+func (w *response) stream() {
+	w.mode = streamed
+	replaceHeader(w.outer.Header(), w.sent)
+	w.outer.WriteHeader(w.status)
+}
+
+func (w *response) refuse(keyword, location string) {
+	w.mode = refused
+	w.err = &refusal{keyword: keyword, location: location}
+}
+
+func (w *response) Write(data []byte) (int, error) {
+	if w.mode == undecided {
+		w.decide(http.StatusOK)
+	}
+	switch {
+	case w.mode == streamed && !w.head:
+		return w.outer.Write(data)
+	case w.mode == held && !w.content && len(data) > 0:
+		w.refuse("body", "")
+	case w.mode == held:
+		w.body.Write(data)
+	}
+	return len(data), nil
+}
+
+// Flush implements http.Flusher.
+func (w *response) Flush() { _ = w.FlushError() }
+
+// FlushError flushes a streamed response. A held one is sent only once it has been checked.
+func (w *response) FlushError() error {
+	if w.mode == undecided {
+		w.decide(http.StatusOK)
+	}
+	if w.mode != streamed {
+		return nil
+	}
+	return http.NewResponseController(w.outer).Flush()
+}
+
+// finish checks and sends what is held. A handler that wrote nothing answered 200 with no body. The
+// error is a *refusal, and then nothing has been sent.
+func (w *response) finish() error {
+	if w.mode == undecided {
+		w.decide(http.StatusOK)
+	}
+	if w.mode == held {
+		w.send()
+	}
+	if w.err != nil {
+		return w.err
+	}
+	return nil
+}
+
+func (w *response) send() {
+	bodyless := w.status == http.StatusNoContent || w.status == http.StatusNotModified
+	switch {
+	case bodyless && w.body.Len() > 0:
+		w.refuse("body", "")
+		return
+	case w.content && !bodyless:
+		value, err := decodeJSON(w.body.Bytes())
+		if err != nil {
+			w.refuse("json", "")
+			return
+		}
+		if w.schema != nil {
+			if broken := check(w.schema, value); len(broken) > 0 {
+				first := slices.MinFunc(broken, func(a, b failure) int {
+					return cmp.Or(cmp.Compare(pointerOf(a.location), pointerOf(b.location)), cmp.Compare(a.keyword, b.keyword))
+				})
+				w.refuse(first.keyword, pointerOf(first.location))
+				return
+			}
+		}
+		w.sent.Set("Content-Length", strconv.Itoa(w.body.Len()))
+	}
+	replaceHeader(w.outer.Header(), w.sent)
+	w.outer.WriteHeader(w.status)
+	if !w.head && w.body.Len() > 0 {
+		_, _ = w.outer.Write(w.body.Bytes()) // a client that has gone cannot be told
+	}
+}

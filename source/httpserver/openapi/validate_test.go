@@ -1,0 +1,296 @@
+package openapi
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"go.vipengele.org/httpserver"
+)
+
+// wantFields expects a 400 Rejection with these errors, each written "in path message".
+func wantFields(t *testing.T, err error, want ...string) {
+	t.Helper()
+	var rejection *httpserver.Rejection
+	if !errors.As(err, &rejection) || rejection.Status != http.StatusBadRequest || rejection.Code != httpserver.CodeBadRequest {
+		t.Fatalf("error = %v, want a 400 bad_request", err)
+	}
+	var got []string
+	for _, f := range rejection.Errors {
+		got = append(got, f.In+" "+f.Path+" "+f.Message)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("errors = %q, want %q", got, want)
+	}
+}
+
+func checkerOf(t *testing.T, doc string) *checker {
+	t.Helper()
+	checkers, operations, problems := compileStrings(t, doc)
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	return checkers[operations[0]]
+}
+
+func TestBodyErrors(t *testing.T) {
+	const schema = `{"type":"object","required":["a","b"],"additionalProperties":false,"properties":{
+		"a":{},"b":{},
+		"a/~":{"type":"integer"},
+		"list":{"type":"array","items":{"allOf":[{"type":"integer"},{"minimum":1}]}},
+		"any":{"anyOf":[{"type":"integer"},{"type":"boolean"}]},
+		"one":{"oneOf":[{"type":"integer"},{"minimum":0}]},
+		"closed":{"allOf":[{"properties":{"x":{}}}],"unevaluatedProperties":false},
+		"names":{"propertyNames":{"maxLength":1}},
+		"twice":{"allOf":[{"type":"string"},{"type":"string"}]},
+		"never":false}}`
+	tests := []struct {
+		name, body string
+		want       []string
+	}{
+		{"missing", `{}`, []string{`body  is missing the property "a"`, `body  is missing the property "b"`}},
+		{"each undeclared property", `{"a":1,"b":1,"z":1,"y":1}`, []string{"body /y is not allowed", "body /z is not allowed"}},
+		{"leaves, by pointer", `{"a":1,"b":1,"a/~":"s","list":[1,0,"s"]}`, []string{
+			"body /a~1~0 must be integer", "body /list/1 must be at least 1", "body /list/2 must be integer",
+		}},
+		{"alternatives", `{"a":1,"b":1,"any":"s","one":1}`, []string{
+			"body /any must match an allowed schema", "body /one must match exactly one allowed schema",
+		}},
+		{"unevaluated and names", `{"a":1,"b":1,"closed":{"x":1,"w":1},"names":{"long":1},"never":1}`, []string{
+			"body /closed/w is not allowed", "body /names has an invalid property name", "body /never is not allowed",
+		}},
+		{"no duplicate", `{"a":1,"b":1,"twice":1}`, []string{"body /twice must be string"}},
+		{"huge exponent", `{"a":1,"b":1,"list":[1,1e1000000000]}`, []string{"body /list/1 is out of range"}},
+	}
+	c := checkerOf(t, postSchema(schema))
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
+			r.Header.Set("Content-Type", "application/json")
+			_, err := c.request(r, nil)
+			wantFields(t, err, test.want...)
+		})
+	}
+}
+
+func TestRequestBody(t *testing.T) {
+	doc := apiDocument(`{"/a":{"post":{"parameters":[{"name":"q","in":"query","required":true,"schema":{}}],"requestBody":{"required":true,"content":{
+		"Application/JSON; charset=utf-8":{"schema":{"type":"integer"}},
+		"application/*":{},"text/plain":{}}}}}}`)
+	c := checkerOf(t, doc)
+	optional := checkerOf(t, postSchema(`{}`))
+	none := checkerOf(t, apiDocument(`{"/a":{"post":{}}}`))
+	anything := checkerOf(t, apiDocument(`{"/a":{"post":{"requestBody":{"content":{"*/*":{"schema":{"type":"integer"}}}}}}}`))
+
+	tests := []struct {
+		name        string
+		c           *checker
+		contentType string
+		body        string
+		chunked     bool
+		limit       int64
+		status      int    // 0 when the request passes
+		read        string // the JSON body handed on
+		unread      string // what r.Body still holds
+	}{
+		{name: "json", c: c, contentType: "application/json; charset=x", body: "1", read: "1", unread: "1"},
+		{name: "json of unknown length", c: c, contentType: "application/json", body: "12", chunked: true, read: "12", unread: "12"},
+		{name: "+json matched by a range", c: c, contentType: "application/x+json", body: `"s"`, read: `"s"`, unread: `"s"`},
+		{name: "not json", c: c, contentType: "text/plain", body: "hello", chunked: true, unread: "hello"},
+		{name: "any type, json", c: anything, contentType: "application/json", body: `"s"`, status: 400},
+		{name: "any type", c: anything, contentType: "image/png", body: "x", unread: "x"},
+		{name: "absent and optional", c: optional},
+		{name: "absent, unknown length", c: optional, chunked: true},
+		{name: "absent, no body declared", c: none, contentType: "text/plain"},
+		{name: "undeclared type", c: c, contentType: "image/png", body: "x", status: 415},
+		{name: "no type", c: c, body: "1", status: 415},
+		{name: "no body declared", c: none, contentType: "application/json", body: "1", chunked: true, status: 415},
+		{name: "415 before 413", c: c, body: "123456", limit: 2, status: 415},
+		{name: "too large", c: c, contentType: "application/json", body: "123456", limit: 2, status: 413},
+		{name: "too large, unknown length", c: c, contentType: "application/json", body: "1", chunked: true, limit: -1, status: 413},
+		{name: "malformed", c: c, contentType: "application/json", body: "{", status: 400},
+		{name: "trailing data", c: c, contentType: "application/json", body: "1 2", status: 400},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			target := "/a"
+			if test.c == c {
+				target += "?q=1"
+			}
+			r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(test.body))
+			if test.chunked {
+				r.ContentLength = -1
+			}
+			if test.contentType != "" {
+				r.Header.Set("Content-Type", test.contentType)
+			}
+			if test.limit != 0 {
+				r.Body = http.MaxBytesReader(httptest.NewRecorder(), r.Body, max(test.limit, 0))
+			}
+			got, err := test.c.request(r, nil)
+			if test.status != 0 {
+				var rejection *httpserver.Rejection
+				if !errors.As(err, &rejection) || rejection.Status != test.status {
+					t.Fatalf("error = %v, want status %d", err, test.status)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("request() = %v", err)
+			}
+			left, _ := io.ReadAll(r.Body)
+			if string(got.body) != test.read || string(left) != test.unread {
+				t.Errorf("body = %q, left %q, want %q and %q", got.body, left, test.read, test.unread)
+			}
+		})
+	}
+
+	// A missing required body is listed beside the parameter errors.
+	_, err := c.request(httptest.NewRequest(http.MethodPost, "/a", nil), nil)
+	wantFields(t, err, "query q is required", "body  is required")
+}
+
+func TestResponse(t *testing.T) {
+	doc := apiDocument(`{"/a":{"get":{"responses":{
+		"200":{"description":"d","content":{"application/json":{"schema":{"type":"object","required":["n"],"additionalProperties":false,"properties":{"n":{"type":"integer"}}}},"text/plain":{}}},
+		"201":{"description":"d","content":{"application/problem+json":{}}},
+		"204":{"description":"d"},
+		"304":{"description":"d","content":{"application/json":{}}},
+		"5XX":{"description":"d","content":{"text/plain":{}}}}}}}`)
+	c := checkerOf(t, doc)
+	fallback := checkerOf(t, apiDocument(`{"/a":{"get":{"responses":{"default":{"description":"d","content":{"text/plain":{}}}}}}}`))
+
+	tests := []struct {
+		name        string
+		c           *checker
+		method      string
+		status      int // 0 writes no status
+		contentType string
+		body        string
+		refused     string // the error, empty when the response is sent
+		sent        string // the body that reaches the client
+		length      string
+	}{
+		{name: "json", c: c, contentType: "application/json", body: `{"n":1}`, sent: `{"n":1}`, length: "7"},
+		{name: "head", c: c, method: http.MethodHead, contentType: "application/json", body: `{"n":1}`, length: "7"},
+		{name: "streamed", c: c, contentType: "text/plain; charset=utf-8", body: "s3cret", sent: "s3cret"},
+		{name: "streamed head", c: c, method: http.MethodHead, contentType: "text/plain", body: "s3cret"},
+		{name: "wrong value", c: c, contentType: "application/json", body: `{"n":"s3cret"}`, refused: "type at /n"},
+		{name: "missing property", c: c, contentType: "application/json", body: `{}`, refused: "required"},
+		{name: "undeclared property", c: c, contentType: "application/json", body: `{"n":1,"s3cret":1}`, refused: "additionalProperties"},
+		{name: "not json", c: c, contentType: "application/json", body: `s3cret`, refused: "json"},
+		{name: "no body", c: c, contentType: "application/json", refused: "json"},
+		{name: "nothing written", c: c, refused: "content type"},
+		{name: "no content type", c: c, body: `{"n":1}`, refused: "content type"},
+		{name: "undeclared content type", c: c, contentType: "text/html", body: "s3cret", refused: "content type"},
+		{name: "json without a schema", c: c, status: 201, contentType: "application/problem+json", body: `[]`, sent: `[]`, length: "2"},
+		{name: "no content", c: c, status: 204},
+		{name: "a body where none is declared", c: c, status: 204, body: "s3cret", refused: "body"},
+		{name: "not modified", c: c, status: 304},
+		{name: "a body where HTTP allows none", c: c, status: 304, contentType: "application/json", body: "1", refused: "body"},
+		{name: "range", c: c, status: 503, contentType: "text/plain", body: "down", sent: "down"},
+		{name: "undeclared success", c: c, status: 202, contentType: "application/problem+json", refused: "status"},
+		{name: "undeclared redirect", c: c, status: 302, refused: "status"},
+		{name: "undeclared problem", c: c, status: 404, contentType: "application/problem+json", body: "{}", sent: "{}"},
+		{name: "undeclared error", c: c, status: 404, contentType: "text/plain", body: "s3cret", refused: "status"},
+		{name: "undeclared error without content type", c: c, status: 404, refused: "status"},
+		{name: "default", c: fallback, status: 418, contentType: "text/plain", body: "tea", sent: "tea"},
+		{name: "default refuses problem", c: fallback, status: 404, contentType: "application/problem+json", refused: "content type"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			method := test.method
+			if method == "" {
+				method = http.MethodGet
+			}
+			recorder := httptest.NewRecorder()
+			recorder.Header().Set("X-Outer", "kept")
+			w := test.c.response(recorder, httptest.NewRequest(method, "/a", nil))
+			w.Header().Set("X-Secret", "s3cret")
+			if test.contentType != "" {
+				w.Header().Set("Content-Type", test.contentType)
+			}
+			if test.status != 0 {
+				w.WriteHeader(test.status)
+			}
+			if test.body != "" {
+				if n, err := w.Write([]byte(test.body)); n != len(test.body) || err != nil {
+					t.Errorf("Write() = %d, %v", n, err)
+				}
+			}
+			err := w.finish()
+
+			if test.refused != "" {
+				if err == nil || err.Error() != "openapi: response refused: "+test.refused {
+					t.Errorf("finish() = %v, want %s", err, test.refused)
+				}
+				if recorder.Body.Len() > 0 || len(recorder.Header()) != 1 || recorder.Flushed {
+					t.Errorf("sent %q with %v, want nothing", recorder.Body, recorder.Header())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("finish() = %v", err)
+			}
+			status := test.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			if recorder.Code != status || recorder.Body.String() != test.sent {
+				t.Errorf("sent %d %q, want %d %q", recorder.Code, recorder.Body, status, test.sent)
+			}
+			header := recorder.Result().Header
+			if header.Get("X-Secret") != "s3cret" || header.Get("X-Outer") != "kept" || header.Get("Content-Length") != test.length {
+				t.Errorf("header = %v, want Content-Length %q", header, test.length)
+			}
+		})
+	}
+}
+
+func TestResponseStreamsAndFlushes(t *testing.T) {
+	c := checkerOf(t, apiDocument(`{"/a":{"get":{"responses":{"200":{"description":"d","content":{"text/event-stream":{},"application/json":{}}}}}}}`))
+	for contentType, streams := range map[string]bool{"text/event-stream": true, "application/json": false} {
+		recorder := httptest.NewRecorder()
+		w := c.response(recorder, httptest.NewRequest(http.MethodGet, "/a", nil))
+		w.Header().Set("Content-Type", contentType)
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Fatalf("Flush() = %v", err)
+		}
+		_, _ = w.Write([]byte("1"))
+		if recorder.Flushed != streams || (recorder.Body.Len() > 0) != streams {
+			t.Errorf("%s: flushed %t, sent %q before the handler returned", contentType, recorder.Flushed, recorder.Body)
+		}
+	}
+}
+
+// An informational response carries the handler's headers and leaves them out of the final one.
+func TestResponseInformational(t *testing.T) {
+	c := checkerOf(t, apiDocument(`{"/a":{"get":{"responses":{"204":{"description":"d"}}}}}`))
+	outer := &statusRecorder{header: http.Header{}}
+	w := c.response(outer, httptest.NewRequest(http.MethodGet, "/a", nil))
+	w.Header().Set("Link", "</s.css>")
+	w.WriteHeader(http.StatusEarlyHints)
+	w.WriteHeader(http.StatusOK)
+	if err := w.finish(); err == nil {
+		t.Fatal("finish() = nil, want the undeclared status refused")
+	}
+	if !slices.Equal(outer.sent, []string{"103 </s.css>"}) || len(outer.header) != 0 {
+		t.Errorf("sent %q and left %v", outer.sent, outer.header)
+	}
+}
+
+type statusRecorder struct {
+	header http.Header
+	sent   []string
+}
+
+func (s *statusRecorder) Header() http.Header         { return s.header }
+func (s *statusRecorder) Write(b []byte) (int, error) { return len(b), nil }
+func (s *statusRecorder) WriteHeader(status int) {
+	s.sent = append(s.sent, strconv.Itoa(status)+" "+s.header.Get("Link"))
+}
