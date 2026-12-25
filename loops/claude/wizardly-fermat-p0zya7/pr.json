@@ -841,6 +841,19 @@
   "open": null,
   "origin_base": "abd8965e4adb6826ee01b87fd7fbd5c3d39c7c07",
   "phase": "pr",
+  "questions": [
+    {
+      "closed": false,
+      "finding": "3471f80fc1b9",
+      "id": "oja4l3dpol45",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    }
+  ],
   "steps": [
     {
       "commits": [
