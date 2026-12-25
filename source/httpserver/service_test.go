@@ -217,6 +217,31 @@ func TestServicePanicIsAHostPanicError(t *testing.T) {
 	}
 }
 
+type panickingAddr struct {
+	net.Listener
+	value any
+}
+
+func (p panickingAddr) Addr() net.Addr { panic(p.value) }
+
+func TestServicePanicInStartIsNotACleanExit(t *testing.T) {
+	cause := errors.New("addr exploded")
+	s := httpserver.NewListenerService(&http.Server{}, panickingAddr{Listener: loopback(t), value: cause})
+	func() {
+		defer func() {
+			if v := recover(); v != cause {
+				t.Errorf("Start panicked with %v, want %v", v, cause)
+			}
+		}()
+		_ = s.Start(context.Background())
+	}()
+
+	receiveWithin(t, s.Done())
+	if s.Err() == nil {
+		t.Error("Err = nil, want an error")
+	}
+}
+
 func TestServiceStopWithoutStartReleasesTheListener(t *testing.T) {
 	l := loopback(t)
 	s := httpserver.NewListenerService(&http.Server{}, l)

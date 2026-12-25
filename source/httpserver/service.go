@@ -114,6 +114,11 @@ func (s *service) Start(ctx context.Context) (err error) {
 	// A Start that serves nothing, by an error or a panic, has exited.
 	defer func() {
 		if running == nil {
+			// With no error either, Start is unwinding from a panic or a Goexit: Err must not read as a
+			// clean exit.
+			if err == nil {
+				err = errors.New("httpserver: Start did not return")
+			}
 			s.err = err
 			close(s.done)
 		}
