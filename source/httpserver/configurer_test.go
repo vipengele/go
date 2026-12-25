@@ -370,3 +370,32 @@ func TestAWrapperHidesTheConfigurer(t *testing.T) {
 		t.Errorf("GET /listed = %d, want the wrapped handler's own 501", rec.Code)
 	}
 }
+
+// rewrapping forwards ConfigureServer and puts its middleware around the Handler returned.
+type rewrapping struct {
+	httpserver.ServerConfigurer
+	middleware func(http.Handler) http.Handler
+}
+
+func (w rewrapping) ConfigureServer(ctx context.Context, info httpserver.ServerInfo) (httpserver.HandlerConfig, error) {
+	config, err := w.ServerConfigurer.ConfigureServer(ctx, info)
+	if err != nil {
+		return config, err
+	}
+	config.Handler = w.middleware(config.Handler)
+	return config, nil
+}
+
+func TestAForwardingWrapperRunsItsMiddlewareAroundTheReturnedHandler(t *testing.T) {
+	forbid := func(http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+		})
+	}
+	wrapped := rewrapping{returning(httpserver.HandlerConfig{Handler: okHandler()}), forbid}
+	srv := buildServer(t, httpserver.New(wrapped))
+
+	if rec := serveWith(srv, http.MethodGet, "/x"); rec.Code != http.StatusForbidden {
+		t.Errorf("GET /x = %d, want the wrapper's 403", rec.Code)
+	}
+}

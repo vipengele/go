@@ -33,7 +33,10 @@ tie after the `Builder`'s, ahead of the authenticator's) and an `Unauthenticated
 predicate alone decides which requests skip authentication: both `UnauthenticatedPaths` lists are then
 ignored without a warning, and the canonical-path rule does not apply. It must match exactly as the handler
 routes and return false when unsure, or it opens a secured route (ADR-0067). `Build` finds the interface by
-type assertion, so a wrapper of the handler must forward `ConfigureServer`.
+type assertion, so a wrapper of the handler hides it unless it forwards `ConfigureServer`. Once `Build` finds
+the method on a wrapper, the wrapper's own `ServeHTTP` is never called, so a wrapper that forwards it must also
+wrap the returned `HandlerConfig.Handler` in its middleware. Embedding a concrete `ServerConfigurer` promotes
+the method and has the same effect.
 
 `RequestID(ctx)` returns the ID `Build`'s chain gave the request (a well-formed inbound `X-Request-Id`
 or 32 random hex digits), held as the `request_id` property of the execution context node the same

@@ -20,7 +20,21 @@ import (
 // Build looks for the method by a type assertion on the handler given to New, so a wrapper that
 // does not forward it, such as middleware around the handler, hides it: the server then serves the
 // wrapper as any other handler, and UnauthenticatedPaths decides which requests skip
-// authentication. Such a wrapper must forward the method itself.
+// authentication.
+//
+// Once Build finds ConfigureServer on a wrapper, the wrapper's own ServeHTTP is never called: the
+// server serves the returned Handler. A wrapper that forwards the method must therefore also wrap
+// that Handler in its middleware, or a check in its ServeHTTP runs for no request:
+//
+//	config, err := w.inner.ConfigureServer(ctx, info)
+//	if err != nil {
+//		return config, err
+//	}
+//	config.Handler = middleware(config.Handler)
+//	return config, nil
+//
+// Embedding a concrete ServerConfigurer promotes the method and has the same effect: the embedding
+// type's ServeHTTP is never called unless its own ConfigureServer wraps the Handler this way.
 type ServerConfigurer interface {
 	http.Handler
 	ConfigureServer(ctx context.Context, info ServerInfo) (HandlerConfig, error)
