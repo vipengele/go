@@ -4,6 +4,9 @@ Status: accepted. It applies ADR-0001 (a project is released alone) and ADR-0004
 directory with its own `go.mod` and a vanity module path) to the HTTP client, and leaves
 `0041-httpclient-engine-and-transport-seam.md` as it stands: that record decides the Engine and the
 Transport seam, this one decides where the code lives.
+`0051-httpclient-builds-its-resilience-filters-on-resilience.md` supersedes the rule that `httpclient`
+requires no sibling, and `0053-projects-are-released-by-toleo.md` the directory `replace` between
+siblings.
 
 `httpclient` is a fluent HTTP client that sends a request through a chain of Filters to an Engine.
 It is the project `source/httpclient`, with the module path `go.vipengele.org/httpclient` and the
@@ -64,8 +67,7 @@ release. `httpclient` shares none of the three with a sibling:
 ## Consequences
 
 - A change that spans `httpclient` and a sibling is one pull request, with the sibling required
-  through a directory `replace` while the two are developed together (ADR-0006). `httpclient` has
-  no sibling to require today, so it carries none.
+  at a tag and developed through `go.work` (`0053-projects-are-released-by-toleo.md`).
 - A new project needs the entries every project needs: a component in `.lydite/components.yml`, a
   `gomod` entry in `.gt-repo.yaml`, a `use` line in `go.work`, and an entry in vipengele/go-vanity's
   registry before its first release (ADR-0047).

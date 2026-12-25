@@ -1,7 +1,11 @@
 # Release assets are authenticated by a minisign signature over the checksums file
 
-Status: amends ADR-0020, whose checksums file is trusted as it arrives, and ADR-0023's install
-script, whose digest check is its only guarantee. Amended by ADR-0026, which makes a release
+Status: amends ADR-0020
+(`0020-a-download-returns-a-verified-archive-the-caller-never-sees-unverified.md`), whose checksums
+file is trusted as it arrives, and ADR-0023's
+(`0023-the-install-script-is-rendered-by-update-installscript-around-the-completion-snippet.md`)
+install script, whose digest check is its only guarantee. Amended by ADR-0026
+(`0026-a-release-is-refused-unsigned-unless-the-consumer-opts-out.md`), which makes a release
 refused unsigned unless the consumer opts out, in place of verifying only when keys are set, and by
 ADR-0027, which refuses a version below the highest applied or running.
 

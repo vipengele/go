@@ -1,11 +1,15 @@
 # Service drivers are selected at runtime
 
-Status: accepted. It extends ADR-0003, which gives `daemon` its project, and keeps to ADR-0019,
-which vets Windows only for a project holding a `*_windows.go` file, as ADR-0023 does for the
+Status: accepted. It extends ADR-0003, which gives `daemon` its project, and keeps to ADR-0019
+(`0019-the-file-lock-is-its-own-project-filelock.md`), which vets Windows only for a project holding
+a `*_windows.go` file, as ADR-0023
+(`0023-a-daemons-single-instance-is-a-filelock-try-lock-with-a-holder-record.md`) does for the
 instance lock. `WithGOOS` follows the semantics of the injectable `GOOS` in the `Options` of
-`cli/spec/paths` (ADR-0009). Amended by ADR-0029, which makes `service` import `cli/spec` and
-`cli/spec/paths` and has `New` refuse inside a container before it validates the `Config` and
-switches on the `GOOS`.
+`cli/spec/paths` (ADR-0009 (`0009-platform-paths-live-in-cli-spec-paths.md`)). Amended by ADR-0029
+(`0029-the-container-runtime-supervises-a-containerised-daemon.md`), which makes `service` import
+`cli/spec` and `cli/spec/paths` and has `New` refuse inside a container before it validates the
+`Config` and switches on the `GOOS`. `0030-windows-tests-run-for-projects-with-windows-files.md` has
+CI run the Windows tests of a project that holds a Windows file, as `daemon` does.
 
 `go.vipengele.org/daemon/service` fronts the operating system's service manager (systemd, launchd,
 the Windows service control manager) behind one `Manager` interface. `New(cfg, opts...)` picks the
@@ -30,8 +34,8 @@ and `runtime.GOOS` otherwise.
 ## Considered options
 
 - **One build-tagged file per operating system.** A driver behind `//go:build linux` is not
-  compiled, vetted or tested on any other host, and CI never runs Windows (ADR-0019). Three drivers
-  would each be exercised only on its own operating system, and the Windows one never.
+  compiled, vetted or tested on any other host. Three drivers would each be exercised only on its own
+  operating system, so a change could be tested whole on none.
 - **A driver registry** that each driver fills from an `init`. It needs a package-level map, which
   `gochecknoglobals` forbids, and it makes the set of drivers depend on which files were compiled.
 

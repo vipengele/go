@@ -24,6 +24,9 @@ hand for a release.
   on `main` first.
 - Starting to use a sibling: `go mod edit -require=go.vipengele.org/a@<latest tag>`, plus a `use`
   line for `a` in `go.work` if it has none.
+- The `replace` entries of `go.work` are not a breach of this rule, which is about `go.mod`. Each names a
+  version (`go.vipengele.org/a v0.2.0 => ./source/a`), so a planned version with no tag yet resolves to
+  the checkout. The release pull request writes them; leave them.
 - A new project gets its `use` line in `go.work` and its `v0.0.0` tag once its `go.mod` has merged,
   before another project requires it.
 - A `GOWORK=off` build of `b` on `main` can fail while `b` uses a change of `a` that no tag carries

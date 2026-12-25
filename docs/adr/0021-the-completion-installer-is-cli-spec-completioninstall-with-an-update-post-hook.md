@@ -1,9 +1,11 @@
 # The completion installer is `cli/spec/completioninstall`, run by an `update` post-update hook
 
 Status: accepted. It amends ADR-0003, whose assignment of install-script templates to `update` it
-departs from for the completion snippet (see "Template"), and follows ADR-0020, which leaves the
+departs from for the completion snippet (see "Template"), and follows ADR-0020
+(`0020-completion-is-an-opt-in-app-option-over-a-neutral-spec-model.md`), which leaves the
 installation of a script open. It keeps cobra internal as ADR-0005 decides and takes the
-seam-injection shape of `cli/spec/paths` (ADR-0009).
+seam-injection shape of `cli/spec/paths` (ADR-0009
+(`0009-platform-paths-live-in-cli-spec-paths.md`)).
 
 A tool built with `core.WithCompletion()` (ADR-0020) writes its completion script for the user's
 shell into a per-user location, and `update` runs that installer after it has replaced the binary,

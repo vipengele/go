@@ -178,8 +178,7 @@ golangci-lint run
   Machine's rollback.
   `report.go` holds `Reporter`, which turns the `Store`'s record into a `health.UpdateReporter` and
   only reads it (`Load`), and `ReleaseInfo`, the channel and watermark as strings from the
-  consumer's `release` func. The consumer wires it twice, and `daemoncmd` does not import
-  `selfupdate`: `health.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
+  consumer's `release` func. The consumer wires it twice: `health.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
   and `daemoncmd.NewUpdateStatus(resolve, selfupdate.Reporter(store, release))` on the CLI side.
 
 - `telemetry/` — not a package of this module: the nested project `go.vipengele.org/daemon/telemetry`
@@ -420,7 +419,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   `go.vipengele.org/cli/spec` (for `spec.Identity` and `cli/spec/paths`) and
   `go.vipengele.org/commons` (for `commons/clock`, the clock seam, `commons/envelope` and `commons/logging`, the redacting logger every `WithLogger` takes), which brings in `golang.org/x/sys`
   indirectly. Only `daemoncmd` imports any other `cli/spec` package. `go.vipengele.org/update` is
-  required, at its last tag, for `selfupdate` alone.
+  required for `selfupdate` and `daemoncmd`; the root package imports neither it nor `selfupdate`.
 - The grace period's context is made with `context.WithoutCancel` of the run context, so it keeps the run's execution node and never inherits its cancellation.
 - Work that outlives `Start` is never bound to the start context, which is cancelled when the start
   phase ends: `Func` and the HTTP Runner derive theirs with `context.WithoutCancel`.

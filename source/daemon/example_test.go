@@ -15,6 +15,7 @@ import (
 
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/daemon"
 	"go.vipengele.org/httpserver/health"
 )
@@ -46,6 +47,10 @@ func serve(ctx context.Context) error {
 	server := daemon.NewHTTPServerListener(srv, l)
 
 	client := daemon.Func("client", func(ctx context.Context) error {
+		// The request is an operation of its own, so it runs as a unit of work with a Correlation ID.
+		ctx, done := execctx.NewUnitOfWork(ctx)
+		defer done()
+
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return err
@@ -119,8 +124,13 @@ func ExampleAcquireInstance() {
 }
 
 // A program run by a Supervisor has Run hold the instance lock from before the first Start until
-// every Runner has been stopped.
+// every Runner has been stopped. A main that is not run by cli/core starts the root execution context
+// once, before Run.
 func ExampleWithInstanceLock() {
+	if err := execctx.Start(nil, execctx.WithServiceName("demo")); err != nil {
+		fmt.Println("start:", err)
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
@@ -148,7 +158,8 @@ func ExampleWithInstanceLock() {
 
 // A program run as a systemd service with Type=notify tells systemd when it is ready, that it is
 // stopping and, with WatchdogSec=, that its liveness checks pass. A program on cli/core passes the
-// LookupEnv of its spec.Env; os.LookupEnv stands in for it here. Outside systemd nothing is sent.
+// LookupEnv of its spec.Env; os.LookupEnv stands in for it here. Outside systemd nothing is sent. A
+// main that is not run by cli/core also calls execctx.Start first, as ExampleWithInstanceLock does.
 func ExampleWithSystemd() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -184,7 +195,8 @@ func (reloadable) Reload(_ context.Context, cfg string) error {
 
 // A program reloads its configuration on SIGHUP: Run calls the load function and offers the result
 // to every running Runner that implements Reloader for its type. A program on cli/core passes a
-// closure over its loader; load stands in for it here.
+// closure over its loader; load stands in for it here. A main that is not run by cli/core also calls
+// execctx.Start first, as ExampleWithInstanceLock does.
 func ExampleWithReload() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

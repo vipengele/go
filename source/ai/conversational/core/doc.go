@@ -57,7 +57,10 @@
 // Every error a Model returns is an [*Error] whose [Kind] is one of RateLimited, Overloaded,
 // Unauthenticated, InvalidRequest, ContextTooLong, Refused, Unavailable or Other. It carries the HTTP
 // status, the provider's request id and, for a rate limit, RetryAfter. Its text never includes the
-// text of the cause, which may quote the prompt; use errors.Is and errors.As on the cause.
+// text of a cause from an adapter or an SDK, which may quote the prompt; use errors.Is and errors.As on
+// the cause. It does include the text of a cause this package makes, for a rule broken by a request, the
+// settings, a tool use or the order of a stream, which holds no message content; that of a settings error
+// can quote any part of the settings string.
 //
 // # Tools
 //

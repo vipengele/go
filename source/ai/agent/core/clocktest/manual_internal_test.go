@@ -58,6 +58,22 @@ func TestCancellationReleasesTheSleeper(t *testing.T) {
 	runtime.KeepAlive(m)
 }
 
+// TestPendingLeavesOutASleepWhoseContextHasEnded checks the count while the cancelled sleep is still
+// registered. The sleeper has no goroutine, so nothing removes it before Pending reads the list.
+func TestPendingLeavesOutASleepWhoseContextHasEnded(t *testing.T) {
+	m := NewManual(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	ctx, cancel := context.WithCancel(t.Context())
+	m.sleepers = []*sleeper{{ctx: ctx, at: m.now.Add(time.Second), wake: make(chan struct{})}}
+	if got := m.Pending(); got != 1 {
+		t.Fatalf("Pending() = %d before the cancellation, want 1", got)
+	}
+
+	cancel()
+	if got := m.Pending(); got != 0 {
+		t.Errorf("Pending() = %d after the cancellation, want 0", got)
+	}
+}
+
 // TestAdvanceGivesAnEndedSleepItsContextError checks that a sleep whose context has ended before
 // Advance wakes it returns the context's error, whichever ready case it takes.
 func TestAdvanceGivesAnEndedSleepItsContextError(t *testing.T) {
