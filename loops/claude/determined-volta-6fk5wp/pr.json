@@ -532,16 +532,349 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "f08c3fdea79c8d1ec7f90d47b1ba990ee4da03d7",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/validate.go:232-236",
+        "source/httpserver/openapi/schema.go:80-82"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The document has components.securitySchemes.key = {\"type\":\"apiKey\",\"in\":\"query\",\"name\":\"api_key\"}, and GET /a has security [{\"key\":[]}] and no parameters. The application's Authenticator reads r.URL.Query().Get(\"api_key\"), and Build succeeds. A client sends GET /a?api_key=secret. Authentication and authorize pass. checker.request then calls readParams, where `declared` holds no \"api_key\", so it appends \"is not a declared parameter\" and answers 400. Without the parameter the answer is 401, so the operation can never be served. The entry point is any HTTP request, through server.serve in handler.go. Every test and contract case uses in: header, so none covers this.",
+        "fingerprint": "efb088a8d536",
+        "issue": "Query parameters are declared only by c.params (the Parameter Objects of the path item and operation). A security scheme of type apiKey with in: query also declares a query parameter, and OpenAPI does not list it under `parameters`. Nothing in the module reads components.securitySchemes, so the credential the document tells callers to send is refused as undeclared. Every authenticated request to such an operation is answered 400, and Build reports no problem.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/validate.go",
+        "roots": [
+          5056985089
+        ],
+        "severity": "RED",
+        "start_line": 232
+      },
+      "fingerprint": "efb088a8d536",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 232,
+      "loses": "Every authenticated client of an operation secured by an API key in the query is answered 400.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/httpserver/openapi/validate.go",
+      "reachable_by": "source/httpserver/openapi/doc.go:24",
+      "reason": "A query credential declared by a security scheme was refused as undeclared, so the operation could not be served. The names of the schemes in effect now count as declared.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestContract",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:documentation",
+      "commit": "ec3ed1312637bd4299a46e039eff355937409b5a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".agentic-toolkit/memory/candidates/20261225-openapi-jsonschema-deep-valid-body-cpu.md:10",
+        "source/httpserver/openapi/validate.go:296"
+      ],
+      "finding": {
+        "category": "correctness:documentation",
+        "failure_scenario": "A maintainer or agent working on response validation reads the entry, concludes that deep responses are unbounded, and adds a second bound or treats a \"depth\" refusal of a 1001-level response as a bug. validate.go already refuses it with w.refuse(\"depth\", \"\").",
+        "fingerprint": "d342b20705df",
+        "issue": "The memory entry says responses have no nesting bound, but the same change adds one: maxResponseDepth = 1000 in validate.go, enforced in response.send and stated in doc.go, AGENTS.md and the contract README. Memory entries are read as facts by later sessions, so this one misleads from the day it merges.",
+        "origin": "introduced",
+        "path": ".agentic-toolkit/memory/candidates/20261225-openapi-jsonschema-deep-valid-body-cpu.md",
+        "roots": [
+          5056985092
+        ],
+        "severity": "AMBER",
+        "start_line": 10
+      },
+      "fingerprint": "d342b20705df",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 10,
+      "loses": "A maintainer who trusts the note adds a second bound or takes the refusal for a bug.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": ".agentic-toolkit/memory/candidates/20261225-openapi-jsonschema-deep-valid-body-cpu.md",
+      "reachable_by": ".agentic-toolkit/memory/candidates/20261225-openapi-jsonschema-deep-valid-body-cpu.md:10",
+      "reason": "The note said that a response has no nesting bound; it now names maxResponseDepth.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-scope",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/toleo.yml:17",
+        "docs/THREAT_MODEL.md:127-128"
+      ],
+      "finding": {
+        "category": "security:secret-scope",
+        "failure_scenario": "TOLEO_TOKEN is stored as a repository secret, as the header of toleo.yml describes (line 17), because no job names an environment it could be resolved from. A repository secret is available to a workflow run on any branch of the repository. Someone or something able to push a non-main branch, such as a compromised automation or agent session, pushes a branch whose workflow prints or uses secrets.TOLEO_TOKEN. The check in `plan` that requires main does not help, since it lives in the file the branch edits. The token can then tag module versions without a merge to main. An environment restricted to main would withhold it. The secret is optional, and whether it is currently set could not be confirmed from the tree.",
+        "fingerprint": "bbfae416dd42",
+        "issue": "The new tag job reads the stored secret TOLEO_TOKEN without declaring an `environment:`. The new announce job does the same at line 2635, and the new ship job passes every repository secret on with `secrets: inherit` at line 2596. docs/THREAT_MODEL.md, \"Secrets and releases\", states: \"A stored secret is used only through a GitHub environment that is protected to the `main` branch.\" The jobs of every other module follow the same generated pattern, so the change extends an existing breach of the rule to three more jobs. The token can push tags and publish Releases, which are the module versions the threat model lists first among what it protects.",
+        "origin": "introduced",
+        "path": ".github/workflows/toleo.yml",
+        "roots": [
+          5056985095
+        ],
+        "severity": "AMBER",
+        "start_line": 2576
+      },
+      "fingerprint": "bbfae416dd42",
+      "fix_files": [],
+      "harm": "security",
+      "issue": "vipengele/go#549",
+      "line": 2576,
+      "loses": "The maintainers and every consumer of the modules: where the token is stored, someone who can push a branch but not change main can read a credential that tags and publishes releases.",
+      "needs": [
+        {
+          "condition": "The optional repository secret TOLEO_TOKEN is stored",
+          "line": ".github/workflows/toleo.yml:17"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "deferred",
+      "pass": 3,
+      "path": ".github/workflows/toleo.yml",
+      "reachable_by": ".github/workflows/toleo.yml:2576",
+      "reason": "toleo.yml is rendered by toleo, the same jobs of every project read the token this way, and .toleo.yaml has no setting for a job's environment, so the remedy is in toleo's renderer and covers every project. Issue 549 records it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:resource-exhaustion",
+      "commit": "7c3bdd3d44c1ec8c74d7fafc29f7b1cbfe9a43f1",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/operation.go:155",
+        "source/httpserver/openapi/handler.go:70"
+      ],
+      "finding": {
+        "category": "security:resource-exhaustion",
+        "failure_scenario": "A document declares POST /upload with multipart/form-data content, served by openapi.Raw. The handler calls r.ParseMultipartForm(n) or r.FormFile, the usual way to read a form. The operator raises Builder.MaxBodyBytes for uploads, or the handler passes a small n, so file parts spill to os.TempDir. A client (without credentials if the operation is open) posts files repeatedly. ParseMultipartForm sets MultipartForm on the request copy created here. When the handler returns, net/http looks at its own request, whose MultipartForm is nil, and removes nothing. Every request leaves its multipart-* files behind until the disk is full. The input enters through any HTTP request to a Raw operation. No handler in the tree parses a multipart form, so this rests on the documented use of the public Raw API. With the default 1 MiB body limit and the common 32 MiB memory argument nothing spills.",
+        "fingerprint": "1d87e40953bb",
+        "issue": "A raw handler is given an anonymous copy of the request, and nothing removes the multipart form it parses. net/http deletes a multipart form's temporary files only from the request object it created itself. Here the handler parses into the copy made on this line, which is itself derived from the copy `serve` makes (handler.go:70), so the uploaded files stay in the server's temporary directory after the response. A client can fill the disk, and uploaded personal data remains on it. The package documents Raw as the way to receive uploads and tells the handler to validate form bodies itself. The sibling telemetry adapter already handles this concern by handing MultipartForm back (telemetry/wrap.go:148-151 and 170-175). Overlaps with correctness.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/operation.go",
+        "roots": [
+          5056985096
+        ],
+        "severity": "AMBER",
+        "start_line": 155
+      },
+      "fingerprint": "1d87e40953bb",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 155,
+      "loses": "The disk of the operator fills, and uploaded content stays on it after the response.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/httpserver/openapi/operation.go",
+      "reachable_by": "source/httpserver/openapi/operation.go:134",
+      "reason": "net/http removes the files of a multipart form only from its own request, and a raw handler parses into a copy.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestRawHandlerLeavesNoUploadedFiles",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "de7e211dd410a657f2bfe036492caa998f5f88ea",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/operation.go:231-236",
+        "source/httpserver/openapi/params.go:436-443"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "POST /pets has the schema {\"type\":\"object\",\"properties\":{\"age\":{\"type\":\"integer\"}}} and a handler typed Request[struct{Age int `json:\"age\"`}]. A client sends {\"age\":1.0} or {\"age\":99999999999999999999}. checkBody accepts it because the number is integral and within hugeNumber's limits. typed() calls req.decode, encoding/json returns an UnmarshalTypeError, and mismatch() returns a plain error, which httpserver.Handler logs as \"http handler error\" and answers 500. The query parameter ?age=1.0 of the same schema is served as int64(1).",
+        "fingerprint": "d43755b88e8d",
+        "issue": "A request body that satisfies the schema but does not fit the Go field is answered 500 with an Error log record. For integers this happens with an ordinary struct and schema: JSON Schema accepts 1.0, 1e2 and values beyond int64 for {\"type\":\"integer\"}, and decoding into an int field refuses all three. Any caller can therefore trigger server errors and error-level logs at will with a valid request. The same values as a parameter are either converted (1.0) or refused with a 400 (out of range), so bodies and parameters disagree.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/operation.go",
+        "roots": [
+          5056985102
+        ],
+        "severity": "AMBER",
+        "start_line": 230
+      },
+      "fingerprint": "d43755b88e8d",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 230,
+      "loses": "A client gets a 500 with no hint, and any caller can cause error records at will.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/httpserver/openapi/operation.go",
+      "reachable_by": "source/httpserver/openapi/operation.go:107",
+      "reason": "An ordinary schema of integers accepts 1.0 and numbers beyond int64, which the Go field refuses. That is now a 400 that names the cause and no longer an error record.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestWholeNumbersTheTypeCannotHold",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "7c73d2b2e18d578978bded8160295ea1cfea148c",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/params.go:62",
+        "source/httpserver/openapi/document.go:367-380"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "\"/a/{x}\" is {\"$ref\":\"#/components/pathItems/P\",\"parameters\":[{x in path, integer}]}, and P has parameters [{q in query, integer}] and a get. If kin-openapi's merged item lists both parameters, locate(\"/paths/~1a~1{x}\",\"parameters\") returns the path item's own one-element array. The second entry gets the pointer .../parameters/1, which does not exist, so locate(..., \"schema\") returns \"\" and b.schema(op, \"\") compiles the whole document as the schema. ?q=abc is then accepted as a string, and a handler asserting int64 panics. Unconfirmed step: the loader's source was not readable here, so whether it concatenates the lists or lets one win is not established. TestLoadedOperation covers only parameters on the referenced side.",
+        "fingerprint": "231b28cc9117",
+        "issue": "The pointer of each parameter's schema is derived by pairing the loader's merged parameter list with the raw `parameters` array that locate() finds first. If a path item has both a $ref and its own `parameters`, and the loader combines the two lists, the index no longer addresses the same array. A parameter would then be compiled from another parameter's schema, or from an empty pointer. The errors of locate are discarded, and an empty pointer makes builder.schema compile the document root, which constrains almost nothing. Parameters would reach handlers unvalidated.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/params.go",
+        "roots": [
+          5056985109
+        ],
+        "severity": "AMBER",
+        "start_line": 62
+      },
+      "fingerprint": "231b28cc9117",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 62,
+      "loses": "Values reach the handlers of the service unvalidated, and Build reports nothing.",
+      "needs": [
+        {
+          "condition": "A document writes members beside a $ref",
+          "line": "source/httpserver/openapi/document.go:370"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/httpserver/openapi/params.go",
+      "reachable_by": "source/httpserver/openapi/doc.go:16",
+      "reason": "The loader does not join the two lists, so the case described compiles correctly. A pointer to nothing did arise from an empty parameters list beside a $ref, and from members beside the $ref of a parameter, request body or response, which the loader ignores. The lookup now follows the loader.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestMembersBesideAReference",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "b109dc37c76d63aa5be674b6affad1a186794828",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/schema.go:360-367",
+        "source/httpserver/openapi/doc.go:51-54"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "An operation declares response 201 with headers {\"Location\":{\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uri\"}}}. A typed handler returns &Response[NoBody]{Status: 201} without Location, or with a value that breaks the schema. response.decide finds status 201 declared with no content and sets the mode to held, and finish sends the 201. There is no 500 and no log record, and Build gave no warning that the header rule is ignored.",
+        "fingerprint": "0fcfcf099794",
+        "issue": "Response headers declared in the document are never checked or reported. The builder's responses() keeps only the `content` of each response, and decide() looks only at status and media type. The package documentation says \"Every response is checked against the document\" and \"A response the document does not allow is answered 500\", and lists the unchecked parts without mentioning headers. A service therefore silently breaks its declared contract while its author believes it is enforced.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/validate.go",
+        "roots": [
+          5056985114
+        ],
+        "severity": "AMBER",
+        "start_line": 730
+      },
+      "fingerprint": "0fcfcf099794",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 730,
+      "loses": "An author who relies on the documentation ships responses without a required header.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/httpserver/openapi/validate.go",
+      "reachable_by": "source/httpserver/openapi/doc.go:51",
+      "reason": "The documentation promised a check of every response without naming headers. It now says that declared headers are not checked; checking them is a feature that both servers would need.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "3d27c586a87fb19b3f211241a787b4f464ce4937",
-    "pass": 3,
-    "review_base": "2d39ab1e117079d961be3628634ada24bcc9a16c",
-    "started": "2026-12-25T20:27:05Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "7ba639d2b1814eddcb1a6141be4273f8a2534508",
   "phase": "pr",
   "steps": [
@@ -601,6 +934,34 @@
       "step": "pass",
       "unfixed": [],
       "warnings": []
+    },
+    {
+      "commits": [
+        "7c73d2b2e18d578978bded8160295ea1cfea148c",
+        "f08c3fdea79c8d1ec7f90d47b1ba990ee4da03d7",
+        "7c3bdd3d44c1ec8c74d7fafc29f7b1cbfe9a43f1",
+        "de7e211dd410a657f2bfe036492caa998f5f88ea",
+        "b109dc37c76d63aa5be674b6affad1a186794828",
+        "ec3ed1312637bd4299a46e039eff355937409b5a"
+      ],
+      "fingerprints": [
+        "0fcfcf099794",
+        "1d87e40953bb",
+        "231b28cc9117",
+        "bbfae416dd42",
+        "d342b20705df",
+        "d43755b88e8d",
+        "efb088a8d536"
+      ],
+      "head_after": "ec3ed1312637bd4299a46e039eff355937409b5a",
+      "head_before": "3d27c586a87fb19b3f211241a787b4f464ce4937",
+      "pass": 3,
+      "recorded": "2026-12-25T20:35:51Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": [
+        "0fcfcf099794: fixed by b109dc37c76d, which touches none of source/httpserver/openapi/validate.go"
+      ]
     }
   ],
   "unreliable": null,
