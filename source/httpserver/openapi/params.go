@@ -6,10 +6,10 @@ import (
 	"iter"
 	"maps"
 	"math"
+	"math/big"
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -385,7 +385,8 @@ func (p position) read(text string) (any, error) {
 // implies one or names any type, since a branch without a type can then allow it. Where p names none, a
 // bound such as minimum would let every number it refuses pass as a string. A text with no reading of
 // these is a string. The error is for an integer outside int64 where p neither names nor implies a
-// string: as a float64 it would pass for the integer the schema names.
+// string: as a float64 it would pass for the integer the schema names. For the same reason, where p names
+// or implies an integer, an implied number is no reading when it rounds the text to one.
 func (p position) readings(text string) ([]any, error) {
 	var values []any
 	literal, err := p.named.literal(text)
@@ -396,7 +397,8 @@ func (p position) readings(text string) ([]any, error) {
 		values = append(values, text)
 	}
 	if literal == nil && err == nil {
-		if literal, err = p.implied.literal(text); literal != nil {
+		literal, err = p.implied.literal(text)
+		if literal != nil && ((p.named|p.implied)&integerKind == 0 || !rounds(literal, text)) {
 			values = append(values, literal)
 		}
 	}
@@ -407,6 +409,18 @@ func (p position) readings(text string) ([]any, error) {
 		return values, nil
 	}
 	return []any{text}, err
+}
+
+// rounds reports whether literal, read from text, is a float64 without a fraction although text has one,
+// or is too long to tell.
+func rounds(literal any, text string) bool {
+	float, ok := literal.(float64)
+	if !ok || float != math.Trunc(float) {
+		return false
+	}
+	_, huge := hugeNumber(json.Number(text))
+	_, _, whole := parseInteger(text)
+	return huge || !whole
 }
 
 // literal returns text as the first of integer, number and boolean that k holds and that it is written
@@ -442,25 +456,19 @@ func isNumber(text string) bool {
 	return text != "" && (text[0] == '-' || digit(text[0])) && digit(text[len(text)-1]) && json.Valid([]byte(text))
 }
 
-// parseInteger reads a JSON number. whole reports that it has no fraction, and fits that it is also
-// within int64.
+// parseInteger reads a JSON number, exactly. whole reports that it has no fraction, and fits that it is
+// also within int64. A number that hugeNumber finds counts as whole and outside int64, whatever its value:
+// the arithmetic that reads it is not bounded.
 func parseInteger(text string) (value int64, fits, whole bool) {
-	value, err := strconv.ParseInt(text, 10, 64)
-	if err == nil {
-		return value, true, true
-	}
-	if !strings.ContainsAny(text, ".eE") {
+	if _, huge := hugeNumber(json.Number(text)); huge {
 		return 0, false, true
 	}
-	float, err := strconv.ParseFloat(text, 64)
-	if err != nil {
-		return 0, false, true // too large for a float64
-	}
-	if float != math.Trunc(float) {
+	number, _ := new(big.Rat).SetString(text) // never fails on a JSON number
+	switch {
+	case !number.IsInt():
 		return 0, false, false
-	}
-	if float < math.MinInt64 || float >= math.MaxInt64 {
+	case !number.Num().IsInt64():
 		return 0, false, true
 	}
-	return int64(float), true, true
+	return number.Num().Int64(), true, true
 }

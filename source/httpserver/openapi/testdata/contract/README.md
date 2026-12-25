@@ -88,7 +88,10 @@ value is the first of these that the schema accepts:
 4. the string, when a string is implied, any type is named, or there is no other reading.
 
 An integer outside the signed 64-bit range is a number only where `number` is named, or is implied and
-`integer` is not named. Elsewhere it is refused, unless a string is named or implied.
+`integer` is not named. Elsewhere it is refused, unless a string is named or implied. A number written with
+more than 1000 characters, or with an exponent of more than three digits, counts as such an integer,
+whatever its value. Where `integer` is named or implied, an implied `number` is no reading of a number that
+has a fraction, or is that long, and rounds to an integer in 64-bit floating point.
 
 A parameter whose schema names an array is one. Each item is read by the same rule against the
 `prefixItems` or `items` schemas that apply at its position, and is the first reading when they accept

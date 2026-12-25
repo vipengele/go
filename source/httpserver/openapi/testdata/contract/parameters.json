@@ -169,6 +169,13 @@
       "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "n"}]}
     },
     {
+      "name": "a query value is no integer by a fraction a float64 cannot hold",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query?n=10.00000000000000000001"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "n"}]}
+    },
+    {
       "name": "a query value is judged as a number",
       "documents": ["values"],
       "catchAll": {"respond": {"status": 204}},

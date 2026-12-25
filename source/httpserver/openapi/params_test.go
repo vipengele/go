@@ -363,6 +363,29 @@ func TestArrayAlternativesWithTheSameItemsAreOne(t *testing.T) {
 	}
 }
 
+// An implied number must not round a fraction off where the schema asks for an integer.
+func TestImpliedNumberDoesNotRoundToInteger(t *testing.T) {
+	long := "1." + strings.Repeat("0", maxNumberLength) + "1"
+	tests := []struct {
+		p    position
+		text string
+		want any
+	}{
+		{position{named: integerKind, implied: numberKind}, "10.00000000000000000001", "10.00000000000000000001"},
+		{position{implied: integerKind | numberKind}, "1e-400", "1e-400"},
+		{position{implied: integerKind | numberKind}, long, long},
+		{position{implied: integerKind | numberKind}, "1e19", 1e19},
+		{position{implied: integerKind | numberKind}, "1.5", 1.5},
+		{position{implied: numberKind}, "1.00000000000000000001", 1.0},
+	}
+	for _, test := range tests {
+		got, err := test.p.readings(test.text)
+		if err != nil || len(got) == 0 || got[0] != test.want {
+			t.Errorf("readings(%q) = %#v, %v, want %#v first", test.text, got, err, test.want)
+		}
+	}
+}
+
 func TestLiteral(t *testing.T) {
 	const both = integerKind | numberKind
 	tests := []struct {
@@ -374,6 +397,13 @@ func TestLiteral(t *testing.T) {
 		{integerKind, "-9223372036854775808", int64(math.MinInt64), false},
 		{integerKind, "1.0", int64(1), false},
 		{integerKind, "1.5", nil, false},
+		{integerKind, "9007199254740993.0", int64(9007199254740993), false},
+		{integerKind, "-0.0", int64(0), false},
+		{integerKind, "1.00000000000000000001", nil, false},
+		{integerKind, "1e-400", nil, false},
+		{integerKind, "1e-1000", nil, true},
+		{integerKind, "1." + strings.Repeat("0", maxNumberLength), nil, true},
+		{both, "1." + strings.Repeat("0", maxNumberLength), 1.0, false},
 		{integerKind, "01", nil, false},
 		{integerKind, "+1", nil, false},
 		{integerKind, " 1", nil, false},
