@@ -21,7 +21,6 @@ func TestSecurityOf(t *testing.T) {
 		{"own replaces the document's", `[{"oauth":["b"]}]`, `[{"oauth":["a"]}]`, secured},
 		{"own empty list opens", `[{"oauth":["a"]}]`, `[]`, security{open: true}},
 		{"empty list of the document opens", `[]`, ``, security{open: true}},
-		{"null is absent", `[{"oauth":["a"]}]`, `null`, secured},
 		{"empty alternative alone", ``, `[{}]`, security{alternatives: [][]string{nil}}},
 		{"empty alternative beside another", ``, `[{},{"oauth":["a"]}]`, security{alternatives: [][]string{nil, {"a"}}}},
 		{"inherited empty alternative", `[{}]`, ``, security{alternatives: [][]string{nil}}},

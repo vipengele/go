@@ -1,0 +1,146 @@
+package openapi
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+
+	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/httpserver"
+	"go.vipengele.org/httpserver/health"
+)
+
+// API is a set of OpenAPI documents and the handlers of their operations. Give it to httpserver.New
+// itself: Build configures the server through ConfigureServer. Served in any other way, such as behind
+// middleware or in an http.ServeMux, it answers every request 500.
+//
+// Its methods that register return the API, so that they chain. They must not be called while a
+// server is being built. A server already built keeps the handlers it was built with.
+type API struct {
+	documents  [][]byte
+	operations []Operation
+	catchAll   endpoint
+	health     *health.Health
+}
+
+// Controller groups the operations of one part of an API.
+type Controller interface {
+	Operations() Operations
+}
+
+// New returns the API of the documents, each the bytes of one OpenAPI 3.1 document as JSON. It reads
+// none of them: whatever is wrong with the documents or the handlers fails Build, in one
+// *ProblemsError that errors.As finds and that lists every problem.
+func New(documents ...[]byte) *API {
+	return &API{documents: documents}
+}
+
+// Controller registers the operations of c.
+func (a *API) Controller(c Controller) *API {
+	return a.Handle(c.Operations()...)
+}
+
+// Handle registers operations without a Controller.
+func (a *API) Handle(operations ...Operation) *API {
+	a.operations = append(a.operations, operations...)
+	return a
+}
+
+// CatchAll has handler serve every declared operation that has no handler of its own. Those
+// operations keep the security, the request check and the response check the document gives them.
+func (a *API) CatchAll(handler Handler[any, any]) *API {
+	a.catchAll = typed(handler)
+	return a
+}
+
+// Health has h answer the probes /livez and /readyz, which are open whatever the documents say.
+// Without it they are answered with no checks registered. The /status of h is not served.
+func (a *API) Health(h *health.Health) *API {
+	a.health = h
+	return a
+}
+
+// ServeHTTP answers every request 500: only the handler ConfigureServer returns serves the operations.
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	logging.Default().ErrorContext(r.Context(),
+		"openapi: request refused: the API is not configured; give it to httpserver.New itself, not a wrapper of it")
+	httpserver.Reject(w, r, nil)
+}
+
+// ConfigureServer implements httpserver.ServerConfigurer. The error is a *ProblemsError listing every
+// problem of the documents, their schemas and the handlers together.
+func (a *API) ConfigureServer(ctx context.Context, info httpserver.ServerInfo) (httpserver.HandlerConfig, error) {
+	operations, known, problems := load(ctx, a.documents)
+	checkers, invalid := compile(operations)
+	problems = append(problems, invalid...)
+	endpoints, unmatched := a.endpoints(operations, known)
+	problems = append(problems, unmatched...)
+	if !info.Authenticated {
+		for _, op := range operations {
+			if !op.security.open {
+				problems = append(problems, Problem{
+					Kind: ProblemMissingAuthenticator, Document: op.document, Pointer: op.pointer,
+					Message: fmt.Sprintf("%s %s is secured and the server has no authenticator", op.method, op.template.path),
+				})
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return httpserver.HandlerConfig{}, &ProblemsError{Problems: problems}
+	}
+
+	matcher, err := newMatcher(operations)
+	if err != nil {
+		return httpserver.HandlerConfig{}, err
+	}
+	probes := a.health
+	if probes == nil {
+		probes = health.New()
+	}
+	s := &server{matcher: matcher, operations: map[*operation]*served{}, probes: probes.Handler(), logger: info.Logger}
+	for _, op := range operations {
+		s.operations[op] = &served{checker: checkers[op], endpoint: endpoints[op], declaration: declarationOf(op)}
+	}
+	return httpserver.HandlerConfig{
+		Handler:         httpserver.Handler(s.serve),
+		Unauthenticated: s.open,
+		ErrorHandlers:   []httpserver.ErrorHandler{httpserver.ProblemDetails()},
+	}, nil
+}
+
+// endpoints pairs each operation with its handler, or else with the one of CatchAll, and reports the
+// operations and handlers left over. known is what load returns.
+func (a *API) endpoints(operations []*operation, known map[string]bool) (map[*operation]endpoint, []Problem) {
+	var problems []Problem
+	handlers := map[string]endpoint{}
+	for _, op := range a.operations {
+		key := operationKey(op.method, op.path)
+		if handlers[key] != nil {
+			problems = append(problems, Problem{
+				Kind: ProblemDuplicateHandler, Document: -1, Message: key + " has more than one handler",
+			})
+			continue
+		}
+		handlers[key] = op.endpoint
+		if known != nil && !known[key] {
+			problems = append(problems, Problem{
+				Kind: ProblemUnknownOperation, Document: -1, Message: key + " has a handler and no document declares it",
+			})
+		}
+	}
+
+	endpoints := map[*operation]endpoint{}
+	for _, op := range operations {
+		key := operationKey(op.method, op.template.path)
+		endpoints[op] = handlers[key]
+		if endpoints[op] == nil {
+			endpoints[op] = a.catchAll
+		}
+		if endpoints[op] == nil {
+			problems = append(problems, Problem{
+				Kind: ProblemMissingHandler, Document: op.document, Pointer: op.pointer, Message: key + " has no handler",
+			})
+		}
+	}
+	return endpoints, problems
+}

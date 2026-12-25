@@ -17,7 +17,14 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 ## Layout
 
 - `doc.go` — the package documentation.
-- `document.go` — `load` reads the JSON documents, checks them and lists their operations; the
+- `api.go` — `API`: what registers handlers, and `ConfigureServer`, which loads, compiles and checks
+  everything for one server and lists every problem at once.
+- `operation.go` — `Operation`, `Request` and `Response`: how a typed or raw handler reads the checked
+  request and writes its response, and the `Declaration` with the examples it is given.
+- `handler.go` — `server`, what one built server serves: the order of the checks of a request, the scopes
+  asked of the Principal, and the predicate that opens requests.
+- `document.go` — `load` reads the JSON documents, checks them and lists their operations; `inspect`
+  refuses every null that is not a literal value, so later code needs no nil check of the model; the
   exported `Problem`, its kinds and `ProblemsError`.
 - `match.go` — path templates and the `matcher`, whose `match` alone decides which operation a request
   has. What skips authentication and what serves the request both ask it.
@@ -32,6 +39,12 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 
 - `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new
   import outside the allow list or a package-level variable fails lint. Test files may also import
-  `commons/execctx` and `commons/clock`.
+  `commons/logging/logtest`, `commons/execctx` and `commons/clock`.
+- `server.route` alone decides what a request is for. The predicate and `serve` both call it: a second
+  way to decide opens a secured operation.
+- What a server serves lives in the `HandlerConfig` that `ConfigureServer` returns, never on the `API`,
+  which can be built more than once.
+- Nothing logged quotes a request or response value. The text of an `encoding/json` error can, so only
+  the field and the Go type are logged.
 - Only this module depends on the OpenAPI libraries, `github.com/getkin/kin-openapi` and
   `github.com/santhosh-tekuri/jsonschema/v6`.

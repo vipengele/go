@@ -84,8 +84,9 @@ func (e *ProblemsError) Error() string {
 
 // operation is one method of one path, as its document declares it.
 type operation struct {
-	document int    // index of the document
-	raw      any    // the document as decoded JSON, its numbers json.Number
+	document int // index of the document
+	raw      any // the document as decoded JSON, its numbers json.Number
+	doc      *openapi3.T
 	pointer  string // JSON Pointer of the operation within raw
 	method   string
 	template pathTemplate
@@ -96,15 +97,18 @@ type operation struct {
 
 // load returns the operations of the documents that can be read, and every problem of all documents.
 // The operations may be served only when there is no problem. They are returned with the problems so
-// that a later check can add its own.
-func load(ctx context.Context, documents [][]byte) ([]*operation, []Problem) {
-	var operations []*operation
-	var problems []Problem
+// that a later check can add its own. known holds the method and path of every declared operation, as
+// operationKey writes them, and is nil when a document did not load, since what it declares is unknown.
+func load(ctx context.Context, documents [][]byte) (operations []*operation, known map[string]bool, problems []Problem) {
+	known = map[string]bool{}
+	complete := true
 	declared := map[string]*operation{}
 	for index, data := range documents {
 		found, reported := loadDocument(ctx, index, data)
 		problems = append(problems, reported...)
+		complete = complete && found != nil
 		for _, op := range found {
+			known[operationKey(op.method, op.template.path)] = true
 			key := op.method + " " + op.template.shape
 			first, duplicate := declared[key]
 			if !duplicate {
@@ -122,9 +126,17 @@ func load(ctx context.Context, documents [][]byte) ([]*operation, []Problem) {
 			}
 		}
 	}
-	return operations, problems
+	if !complete {
+		known = nil
+	}
+	return operations, known, problems
 }
 
+// operationKey tells operations apart by method and by path as the document writes it.
+func operationKey(method, path string) string { return method + " " + path }
+
+// loadDocument returns nil operations only for a document that did not load. One that breaks the rules
+// of OpenAPI counts as such, so that later code finds a value wherever the loaded model names one.
 func loadDocument(ctx context.Context, index int, data []byte) ([]*operation, []Problem) {
 	var problems []Problem
 	report := func(kind ProblemKind, pointer, message string) {
@@ -142,7 +154,7 @@ func loadDocument(ctx context.Context, index int, data []byte) ([]*operation, []
 		return nil, problems
 	}
 
-	findRefs(raw, "", report)
+	broken := inspect(raw, report)
 	paths, _ := root["paths"].(map[string]any)
 	for _, path := range []string{"/livez", "/readyz"} {
 		if _, declared := paths[path]; declared {
@@ -155,9 +167,13 @@ func loadDocument(ctx context.Context, index int, data []byte) ([]*operation, []
 		report(ProblemInvalidDocument, "/openapi", fmt.Sprintf("version %q is not a known 3.1 version", version))
 		return nil, problems
 	}
+	if broken {
+		return nil, problems
+	}
 	doc, err := openapi3.NewLoader().LoadFromData(data)
 	if external := (*openapi3.DisallowedExternalRefError)(nil); errors.As(err, &external) {
-		// The loader also follows a $ref in places findRefs passes over, such as a named example.
+		// The loader also follows a $ref in places inspect passes over, such as a callback
+		// expression called "default".
 		if !slices.ContainsFunc(problems, func(p Problem) bool { return p.Kind == ProblemExternalRef }) {
 			report(ProblemExternalRef, "", externalRefMessage(external.Ref))
 		}
@@ -167,21 +183,22 @@ func loadDocument(ctx context.Context, index int, data []byte) ([]*operation, []
 		report(ProblemInvalidDocument, "", err.Error())
 		return nil, problems
 	}
-	for _, err := range validate(ctx, doc) {
+	invalid := validate(ctx, doc)
+	for _, err := range invalid {
 		var pointer string
 		if undefined := (*openapi3.SecurityRequirementSchemeUndefinedError)(nil); errors.As(err, &undefined) {
 			pointer = undefined.JSONPointer
 		}
 		report(ProblemInvalidDocument, pointer, err.Error())
 	}
+	if len(invalid) > 0 {
+		return nil, problems // the model can hold a $ref that is part of a cycle, without a value
+	}
 
-	var operations []*operation
+	operations := []*operation{}
 	items := doc.Paths.Map()
 	for _, path := range slices.Sorted(maps.Keys(items)) {
 		item := items[path]
-		if item == nil || !strings.HasPrefix(path, "/") {
-			continue // validate reports a path without the slash; a null item declares nothing.
-		}
 		itemPointer := "/paths/" + escapePointer(path)
 		template, err := parseTemplate(path)
 		if err != nil {
@@ -196,7 +213,7 @@ func loadDocument(ctx context.Context, index int, data []byte) ([]*operation, []
 				break
 			}
 			operations = append(operations, &operation{
-				document: index, raw: raw, pointer: pointer,
+				document: index, raw: raw, doc: doc, pointer: pointer,
 				method: method, template: template, spec: specs[method], item: item,
 				security: securityOf(doc, specs[method]),
 			})
@@ -239,49 +256,105 @@ func decodeJSON(data []byte) (any, error) {
 	return value, nil
 }
 
-// findRefs reports each $dynamicRef and each external $ref below value. It tells a keyword from a
-// name, such as a property called "$ref" or "default", and passes over literal values and extensions.
-// It reads the raw document because the loader drops a $dynamicRef silently.
-func findRefs(value any, pointer string, report func(kind ProblemKind, pointer, message string)) {
+// inspector walks a decoded document for what the loader drops silently or later code cannot serve. It
+// tells a keyword from a name, such as a property called "$ref" or "default", and passes over literal
+// values and extensions, except those a $ref points at.
+type inspector struct {
+	raw     any
+	report  func(kind ProblemKind, pointer, message string)
+	walked  map[string]bool // by pointer
+	targets []string        // the pointers the $refs name
+	broken  bool            // a null or a $ref to nothing was found, so the loaded model can hold nil
+}
+
+// inspect reports each $dynamicRef, each external $ref, each $ref that points at nothing and each null
+// where OpenAPI takes none. A document with either of the last two is broken and must not be served.
+func inspect(raw any, report func(kind ProblemKind, pointer, message string)) (broken bool) {
+	i := &inspector{raw: raw, report: report, walked: map[string]bool{}}
+	i.walk(raw, "")
+	for n := 0; n < len(i.targets); n++ { // walking a target can add others
+		i.walk(lookup(raw, i.targets[n]), i.targets[n])
+	}
+	return i.broken
+}
+
+func (i *inspector) walk(value any, pointer string) {
+	if i.walked[pointer] {
+		return
+	}
+	i.walked[pointer] = true
 	switch value := value.(type) {
+	case nil:
+		i.broken = true
+		i.report(ProblemInvalidDocument, pointer, "null is not allowed here")
 	case []any:
-		for i, element := range value {
-			findRefs(element, pointer+"/"+strconv.Itoa(i), report)
+		for n, element := range value {
+			i.walk(element, pointer+"/"+strconv.Itoa(n))
 		}
 	case map[string]any:
 		for _, key := range slices.Sorted(maps.Keys(value)) {
 			child := pointer + "/" + escapePointer(key)
 			switch key {
 			case "$dynamicRef":
-				report(ProblemDynamicRef, child, "$dynamicRef is not supported")
+				i.report(ProblemDynamicRef, child, "$dynamicRef is not supported")
 			case "$ref":
-				if ref, ok := value[key].(string); ok && !strings.HasPrefix(ref, "#") {
-					report(ProblemExternalRef, child, externalRefMessage(ref))
-				}
-			case "example", "examples", "default", "const", "enum":
+				i.ref(value[key], child)
+			case "example", "value", "default", "const", "enum":
 			case "properties", "patternProperties", "$defs", "dependentSchemas", "dependentRequired",
 				"schemas", "parameters", "headers", "requestBodies", "responses", "securitySchemes",
-				"links", "callbacks", "pathItems", "paths", "webhooks", "content", "encoding",
+				"examples", "links", "callbacks", "pathItems", "paths", "webhooks", "content", "encoding",
 				"variables", "mapping", "scopes":
+				if _, list := value[key].([]any); list && key == "examples" {
+					continue // the literal values of a schema
+				}
 				names, ok := value[key].(map[string]any)
 				if !ok {
-					findRefs(value[key], child, report)
+					i.walk(value[key], child)
 					continue
 				}
 				// Among these only the Paths and Responses Objects take extensions beside their names.
 				extensible := key == "paths" || key == "responses" && child != "/components/responses"
 				for _, name := range slices.Sorted(maps.Keys(names)) {
-					if !extensible || !strings.HasPrefix(name, "x-") {
-						findRefs(names[name], child+"/"+escapePointer(name), report)
+					if extensible && strings.HasPrefix(name, "x-") {
+						continue
 					}
+					named := names[name]
+					if link, ok := named.(map[string]any); ok && key == "links" {
+						link = maps.Clone(link)
+						delete(link, "parameters") // these two hold literal values in a link
+						delete(link, "requestBody")
+						named = link
+					}
+					i.walk(named, child+"/"+escapePointer(name))
 				}
 			default:
 				if !strings.HasPrefix(key, "x-") {
-					findRefs(value[key], child, report)
+					i.walk(value[key], child)
 				}
 			}
 		}
 	}
+}
+
+// ref judges the value of the $ref at pointer. The loader also resolves a pointer that leads through
+// another $ref, where locate and the schema compiler find nothing.
+func (i *inspector) ref(value any, pointer string) {
+	ref, ok := value.(string)
+	if !ok {
+		i.walk(value, pointer) // the loader reports what is neither a string nor null
+		return
+	}
+	if !strings.HasPrefix(ref, "#") {
+		i.report(ProblemExternalRef, pointer, externalRefMessage(ref))
+		return
+	}
+	target, err := url.PathUnescape(ref[1:])
+	if err != nil || !strings.HasPrefix(target, "/") || lookup(i.raw, target) == nil {
+		i.broken = true
+		i.report(ProblemInvalidDocument, pointer, fmt.Sprintf("$ref %q does not point directly at a value", ref))
+		return
+	}
+	i.targets = append(i.targets, target)
 }
 
 func externalRefMessage(ref string) string {

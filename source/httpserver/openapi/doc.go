@@ -1,5 +1,41 @@
 // Package openapi serves the operations of OpenAPI 3.1 documents through httpserver and refuses
 // everything else.
 //
-// The API must be given to httpserver.New itself: served any other way, it answers every request 500.
+// A Controller lists its Operations, each a method and a path of a document with a typed Handler or,
+// through Raw, any http.Handler:
+//
+//	api := openapi.New(document)
+//	api.Controller(&Pets{store}).Health(checks)
+//	srv, err := httpserver.New(api).Authenticator(auth).Build(ctx)
+//
+// Give the API itself to httpserver.New, not a wrapper of it: Build configures the server through it.
+// Served any other way, it answers every request 500.
+//
+// # Start-up
+//
+// The documents are JSON and bundled: a $ref that leaves its document is refused. Build fails with one
+// *ProblemsError, found with errors.As, that lists every problem of the documents, their schemas and the
+// handlers together. The schemas and handlers of a document that breaks the rules of OpenAPI are judged
+// once it is valid. Every declared operation needs a handler, or API.CatchAll, and every handler a
+// declared operation.
+//
+// # Requests
+//
+// Everything is denied unless a document declares it. Only an operation without security, and the
+// health probes /livez and /readyz, are served without credentials, whatever UnauthenticatedPaths
+// lists. On a server that authenticates, an unknown path or method is therefore a 401 to a caller without
+// credentials, and a 404 or 405 to one with them. A secured operation on a server without an
+// authenticator fails Build.
+//
+// The Principal is asked for the scopes of the operation, with securityctx.ScopeClaim, before the body
+// is read. It needs all scopes of any one alternative, or else the answer is a 403. An error from HasClaim
+// is a 500. The parameters and the body are then checked, and a request the document does not allow never
+// reaches a handler.
+//
+// # Responses
+//
+// Every response is checked against the document, those a raw handler writes included. One the document
+// does not allow is answered 500, and the log names the operation, the place and the rule broken, never
+// a value. The error a Handler returns is answered as httpserver.Handler answers it, as problem
+// details, and is not checked.
 package openapi

@@ -42,5 +42,6 @@ linters:
             - go.vipengele.org/httpserver
             - github.com/getkin/kin-openapi
             - github.com/santhosh-tekuri/jsonschema/v6
+            - go.vipengele.org/commons/logging/logtest
             - go.vipengele.org/commons/execctx
             - go.vipengele.org/commons/clock
