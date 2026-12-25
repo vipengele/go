@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -22,6 +23,8 @@ func TestUnsupportedStyle(t *testing.T) {
 		"object in a tuple":  `"in":"query","schema":{"type":"array","prefixItems":[{"type":"string"},{"type":"object"}]}`,
 		"array past a tuple": `"in":"query","schema":{"type":"array","prefixItems":[{}],"items":{"type":"array"}}`,
 		"nested array":       `"in":"query","schema":{"type":"array","items":{"type":"array"}}`,
+		"nullable nested":    `"in":"query","schema":{"anyOf":[{"type":"null"},{"type":"array","items":{"type":"array"}}]}`,
+		"17 arrays":          `"in":"query","schema":{"type":"array","anyOf":[` + strings.Repeat(`{"items":{}},`, 16) + `{"items":{}}]}`,
 		"content":            `"in":"query","content":{"application/json":{"schema":{}}}`,
 	}
 	for name, members := range tests {
@@ -45,6 +48,7 @@ func parameterChecker(t *testing.T, path, parameters string) *checker {
 	t.Helper()
 	item := `{"parameters":[{"name":"p","in":"path","required":true,` + path + `}],"get":{"parameters":[` + parameters + `]}}`
 	doc := document(`"components":{"schemas":{"Int":{"type":"integer"},"Loop":{"anyOf":[{"$ref":"#/components/schemas/Int"},` +
+		`{"type":"array","items":{"$ref":"#/components/schemas/Int"}}]},"Self":{"anyOf":[{"$ref":"#/components/schemas/Self"},` +
 		`{"type":"array","items":{"$ref":"#/components/schemas/Int"}}]}}},"paths":{"/a/{p}":` + item + `}`)
 	checkers, operations, problems := compileStrings(t, doc)
 	if len(problems) > 0 {
@@ -228,6 +232,8 @@ func TestParameterReadings(t *testing.T) {
 		noMatch    = "query x must match an allowed schema"
 	)
 	list := func(items string) string { return `{"type":"array","items":` + items + `}` }
+	nullable := func(schema string) string { return `{"anyOf":[` + schema + `,{"type":"null"}]}` }
+	twoArrays := `{"anyOf":[` + list(`{"type":"integer"}`) + `,` + list(`{"type":"string"}`) + `]}`
 	tests := []struct {
 		name, schema, query string
 		want                any
@@ -250,12 +256,34 @@ func TestParameterReadings(t *testing.T) {
 			"x=99999999999999999999", nil, noMatch},
 		{"bound without a string", `{"minimum":5}`, "x=1", nil, "query x must be at least 5"},
 		{"string with a bound", `{"type":"string","minimum":5,"maxLength":1}`, "x=10", nil, "query x must have at most 1 characters"},
+		{"string of a branch without a type", `{"oneOf":[{"type":"integer"},{"pattern":"^[0-9]+$"}]}`, "x=12", "12", ""},
 		{"items", list(flagOrSize), "x=true&x=10", []any{true, int64(10)}, ""},
 		{"items read apart", list(codeOrZero), "x=123&x=0", []any{"123", int64(0)}, ""},
 		{"item that matches nothing", list(flagOrSize), "x=10&x=30", nil, noMatch},
 		{"nullable array", `{"anyOf":[` + list(idOrZero) + `,{"type":"null"}]}`, "x=" + id + "&x=0", []any{id, int64(0)}, ""},
 		{"tuple", `{"type":"array","prefixItems":[` + flagOrSize + `,{"type":"string"}],"items":` + idOrZero + `}`,
 			"x=10&x=10&x=0", []any{int64(10), "10", int64(0)}, ""},
+		{"items of a nullable array read apart", nullable(list(codeOrZero)), "x=123&x=0", []any{"123", int64(0)}, ""},
+		{"items of a nullable array that match nothing", nullable(list(codeOrZero)), "x=123&x=5", nil, noMatch},
+		{"items under oneOf", `{"oneOf":[{"type":"null"},` + list(codeOrZero) + `]}`, "x=0&x=123", []any{int64(0), "123"}, ""},
+		{"items under allOf", `{"type":"array","allOf":[` + nullable(list(codeOrZero)) + `,{"items":{"not":{"const":"123"}}}]}`,
+			"x=0&x=124", []any{int64(0), "124"}, ""},
+		{"items of a nullable tuple", nullable(`{"type":"array","prefixItems":[{"type":"integer"},{"type":"string"}],"items":` + codeOrZero + `}`),
+			"x=1&x=42&x=123&x=0", []any{int64(1), "42", "123", int64(0)}, ""},
+		{"first of two arrays", twoArrays, "x=1&x=2", []any{int64(1), int64(2)}, ""},
+		{"second of two arrays", twoArrays, "x=1&x=a", []any{"1", "a"}, ""},
+		{"array past int64 beside one of strings", twoArrays, "x=99999999999999999999", []any{"99999999999999999999"}, ""},
+		{"arrays whose rules are combined", `{"allOf":[` + twoArrays + `,{"anyOf":[{"minItems":3},{"items":{"enum":["1","2"]}}]}]}`,
+			"x=1&x=2", []any{"1", "2"}, ""},
+		{"schema that leads back to itself", `{"$ref":"#/components/schemas/Self"}`, "x=1", []any{int64(1)}, ""},
+		{"item past int64", nullable(list(`{"type":"integer","minimum":1}`)), "x=1&x=99999999999999999999", nil, "query x is out of range"},
+		{"contains", `{"type":"array","items":{"type":["integer","string"]},"contains":{"type":"string"}}`,
+			"x=5&x=a", []any{int64(5), "a"}, ""},
+		{"unique items", `{"type":"array","items":{"type":["integer","string"]},"uniqueItems":true}`, "x=1&x=a", []any{int64(1), "a"}, ""},
+		{"array values", `{"type":"array","items":{"type":["integer","string"]},"enum":[[1,"a"],[2]]}`, "x=1&x=a", []any{int64(1), "a"}, ""},
+		{"branch whose values are no array", `{"anyOf":[{"enum":["a"]},{"const":5},` + list(`{"type":"integer"}`) + `]}`, "x=1", []any{int64(1)}, ""},
+		{"value beside an array", `{"anyOf":[` + list(`{"type":"integer"}`) + `,{"const":"all"}]}`, "x=all", "all", ""},
+		{"array beside a value", `{"anyOf":[` + list(`{"type":"integer"}`) + `,{"const":"all"}]}`, "x=1", []any{int64(1)}, ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -275,37 +303,77 @@ func TestParameterReadings(t *testing.T) {
 	}
 }
 
-func TestConvert(t *testing.T) {
-	integer := conversion{integer: true}
-	number := conversion{number: true}
-	both := conversion{integer: true, number: true}
+// An item takes the first reading that its position accepts, and only prefixItems and items give a position
+// its types. These arrays are valid only with another reading of an item.
+func TestParameterReadingsAreNotCombined(t *testing.T) {
+	const either = `"type":"array","items":{"type":["integer","string"]}`
+	for name, schema := range map[string]string{
+		"uniqueItems":   `{` + either + `,"uniqueItems":true}`,
+		"not":           `{` + either + `,"not":{"items":{"type":"integer"}}}`,
+		"contains":      `{` + either + `,"contains":{"type":"string"}}`,
+		"maxContains":   `{` + either + `,"contains":{"type":"integer"},"maxContains":1}`,
+		"contains type": `{"type":"array","contains":{"type":"integer"}}`,
+		"enum":          `{` + either + `,"enum":[[1,"1"]]}`,
+		"enum type":     `{"type":"array","enum":[[1,1]]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := parameterChecker(t, `"schema":{"type":"string"}`, `{"name":"x","in":"query","schema":`+schema+`}`)
+			if _, err := c.request(httptest.NewRequest(http.MethodGet, "/?x=1&x=1", nil), map[string]string{"p": "a"}); err == nil {
+				t.Error("request() succeeded, want a refusal")
+			}
+		})
+	}
+}
+
+// Only prefixItems gives positions their own schemas: the list-form items of draft 7 is not loaded.
+func TestListFormItemsAreRefused(t *testing.T) {
+	schema := `{"$id":"urn:old","$schema":"http://json-schema.org/draft-07/schema#","type":"array","items":[{"type":"integer"}]}`
+	_, problems := loadStrings(t, apiDocument(`{"/a":{"get":{"parameters":[{"name":"x","in":"query","schema":`+schema+`}]}}}`))
+	if len(problems) != 1 || problems[0].Kind != ProblemInvalidDocument {
+		t.Errorf("problems = %v, want one %s", problems, ProblemInvalidDocument)
+	}
+}
+
+// Ways to read an array that differ in no rule for its items are one.
+func TestArrayAlternativesWithTheSameItemsAreOne(t *testing.T) {
+	schema := `{"type":"array","items":{"type":"integer"},"anyOf":[` + strings.Repeat(`{"minItems":9},`, 20) + `{"maxItems":2}]}`
+	c := parameterChecker(t, `"schema":{"type":"string"}`, `{"name":"x","in":"query","schema":`+schema+`}`)
+	got, err := c.request(httptest.NewRequest(http.MethodGet, "/?x=1", nil), map[string]string{"p": "a"})
+	if want := []any{int64(1)}; err != nil || !reflect.DeepEqual(got.query["x"], want) {
+		t.Errorf("request() = %v, %v, want x = %v", got, err, want)
+	}
+}
+
+func TestLiteral(t *testing.T) {
+	const both = integerKind | numberKind
 	tests := []struct {
-		c    conversion
-		text string
-		want any // nil for an error
+		k          kinds
+		text       string
+		want       any // nil for none
+		outOfRange bool
 	}{
-		{integer, "-9223372036854775808", int64(math.MinInt64)},
-		{integer, "1.0", int64(1)},
-		{integer, "1.5", "1.5"},
-		{integer, "01", "01"},
-		{integer, "+1", "+1"},
-		{integer, " 1", " 1"},
-		{integer, "1 ", "1 "},
-		{integer, "0x1", "0x1"},
-		{integer, "", ""},
-		{integer, "1e19", nil},
-		{integer, "1e999", nil},
-		{integer, "-9223372036854775809", nil},
-		{both, "9223372036854775808", 9223372036854775808.0},
-		{number, "1e999", "1e999"},
-		{number, "NaN", "NaN"},
-		{conversion{boolean: true}, "TRUE", "TRUE"},
-		{conversion{boolean: true}, "false", false},
+		{integerKind, "-9223372036854775808", int64(math.MinInt64), false},
+		{integerKind, "1.0", int64(1), false},
+		{integerKind, "1.5", nil, false},
+		{integerKind, "01", nil, false},
+		{integerKind, "+1", nil, false},
+		{integerKind, " 1", nil, false},
+		{integerKind, "1 ", nil, false},
+		{integerKind, "0x1", nil, false},
+		{integerKind, "", nil, false},
+		{integerKind, "1e19", nil, true},
+		{integerKind, "1e999", nil, true},
+		{integerKind, "-9223372036854775809", nil, true},
+		{both, "9223372036854775808", 9223372036854775808.0, false},
+		{numberKind, "1e999", nil, false},
+		{numberKind, "NaN", nil, false},
+		{booleanKind, "TRUE", nil, false},
+		{booleanKind, "false", false, false},
 	}
 	for _, test := range tests {
-		got, err := test.c.convert(test.text)
-		if got != test.want || (err != nil) != (test.want == nil) {
-			t.Errorf("convert(%q) = %#v, %v, want %#v", test.text, got, err, test.want)
+		got, err := test.k.literal(test.text)
+		if got != test.want || (err != nil) != test.outOfRange {
+			t.Errorf("literal(%q) = %#v, %v, want %#v", test.text, got, err, test.want)
 		}
 	}
 }

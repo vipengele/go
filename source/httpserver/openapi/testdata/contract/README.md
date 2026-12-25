@@ -77,9 +77,36 @@ A request served by the `GET` operation of its path, a `HEAD` request included, 
 operation. `errors` is compared as a set of `(in, path)` pairs: how many failures a server lists for
 one place, and their messages, are its own.
 
-A parameter's text is read as a type its schema names, or implies when it names none, and where the
-schema refuses that, as a type it only implies (by `enum`, `const` or a numeric keyword) or as the
-string it is written as when the schema names or implies a string.
+A parameter's text has at most two readings: the number or boolean it is written as in JSON, and the
+string it is. A schema *names* the types of `type`, and *implies* those of the values of `enum` and
+`const`, and a number by a numeric keyword, itself or through `$ref`, `allOf`, `anyOf` and `oneOf`. The
+value is the first of these that the schema accepts:
+
+1. the number or boolean, when its type is named;
+2. the string, when a string is named;
+3. the number or boolean, when its type is implied;
+4. the string, when a string is implied, any type is named, or there is no other reading.
+
+An integer outside the signed 64-bit range is a number only where `number` is named, or is implied and
+`integer` is not named. Elsewhere it is refused, unless a string is named or implied.
+
+A parameter whose schema names an array is one. Each item is read by the same rule against the
+`prefixItems` or `items` schemas that apply at its position, and is the first reading when they accept
+none. The whole array is then judged. Under `anyOf` and `oneOf` there is one such array for each choice of
+branches that allows an array, in the order of the document; choices with the same schemas for the items
+are one, and more than 16 are an `unsupported_style`. The value is the first array accepted, or else the
+text of a single item, read as a value that is no array.
+
+Nothing else is tried, so these are refused although the document allows them:
+
+- an array valid only with an item that is not the first reading its position accepts, as `uniqueItems`,
+  `contains`, `oneOf`, `not` and an `enum` or `const` of arrays can demand;
+- an item whose type is given only by `contains`, an `enum` or `const` of arrays, `if`, `then`, `else`,
+  `not` or `unevaluatedItems`;
+- for a parameter that can be an array, a string with a comma in it;
+- a number that a numeric keyword refuses, where no type is named and the string would be allowed.
+
+A list-form `items`, of draft 7, gives no types per position either: its document is an `invalid_document`.
 
 A JSON body in which an object repeats a name is refused as malformed JSON, whichever of the members
 the schema allows: a request with a 400, a response with a 500.
@@ -114,7 +141,7 @@ duplicates.
 | `external_ref` | A `$ref` that leaves its document. |
 | `reserved_path` | A declaration of `/livez` or `/readyz`. |
 | `invalid_schema` | A schema that does not compile. |
-| `unsupported_style` | A parameter serialised in a way that is not converted. |
+| `unsupported_style` | A parameter serialised in a way that is not converted, or with more than 16 arrays to try. |
 | `missing_handler` | A declared operation without a handler, with no `catchAll`. |
 | `unknown_operation` | A handler naming no declared operation. |
 | `duplicate_handler` | A second handler for one operation. |

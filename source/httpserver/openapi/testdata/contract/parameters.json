@@ -35,6 +35,46 @@
             "responses": {"204": {"description": "none"}}
           }
         },
+        "/nullable": {
+          "get": {
+            "parameters": [
+              {
+                "name": "v",
+                "in": "query",
+                "schema": {
+                  "anyOf": [
+                    {"type": "array", "items": {"anyOf": [{"type": "string", "pattern": "^[0-9]{3}$"}, {"const": 0}]}},
+                    {"type": "null"}
+                  ]
+                }
+              }
+            ],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/arrays": {
+          "get": {
+            "parameters": [
+              {
+                "name": "either",
+                "in": "query",
+                "schema": {
+                  "anyOf": [
+                    {"type": "array", "items": {"type": "integer"}},
+                    {"type": "array", "items": {"type": "string", "maxLength": 1}},
+                    {"const": "all"}
+                  ]
+                }
+              },
+              {
+                "name": "tuple",
+                "in": "query",
+                "schema": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "string"}]}
+              }
+            ],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
         "/header": {
           "get": {
             "parameters": [
@@ -149,6 +189,55 @@
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "GET", "target": "/either?v=30"},
       "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "each item of a nullable array is read on its own",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/nullable?v=123&v=0"},
+      "expect": {"status": 204, "operation": "GET /nullable", "catchAll": true}
+    },
+    {
+      "name": "an item of a nullable array that no reading satisfies is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/nullable?v=123&v=5"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the items of an array that is one of two are read by the first that allows them",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/arrays?either=1&either=20"},
+      "expect": {"status": 204, "operation": "GET /arrays", "catchAll": true}
+    },
+    {
+      "name": "the items of an array that is one of two are read by the second where the first refuses",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/arrays?either=1&either=a"},
+      "expect": {"status": 204, "operation": "GET /arrays", "catchAll": true}
+    },
+    {
+      "name": "the items of an array that is one of two are refused by both",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/arrays?either=20&either=a"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "either"}]}
+    },
+    {
+      "name": "a single text is read as a value where no array is allowed",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/arrays?either=all"},
+      "expect": {"status": 204, "operation": "GET /arrays", "catchAll": true}
+    },
+    {
+      "name": "an item is read by the schema of its position",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/arrays?tuple=1&tuple=42"},
+      "expect": {"status": 204, "operation": "GET /arrays", "catchAll": true}
     },
     {
       "name": "the items of a repeated query array convert",

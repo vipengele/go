@@ -31,7 +31,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 - `schema.go` — `compile` builds the `checker` of each operation, compiling every schema once, in place
   within its document, and prepares the compiled schemas so that judging a value holds little; which
   formats are asserted.
-- `params.go` — the effective parameters, the supported styles and how a value converts to its type.
+- `params.go` — the effective parameters, the supported styles and how a text is read as the value the
+  schema accepts; the rule is in `testdata/contract/README.md`.
 - `validate.go` — `checker.request` and `checker.response` check what comes in and what goes out; a
   refused response sends nothing.
 - `security.go` — the security in effect for an operation: open, or alternatives of scopes.
