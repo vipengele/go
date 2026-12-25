@@ -973,9 +973,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-exposure",
+      "check_reason": "Agree: no shipped or documented Reload returns an error quoting a configuration value; what remains is a third-party Reloader that writes a secret into its own error text.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/cycle.go:141-144",
@@ -1075,13 +1076,7 @@
     }
   ],
   "max": 6,
-  "open": {
-    "head": "6322b401fcf15c5a56ca477cee8d34d7d7b1f18b",
-    "pass": 6,
-    "review_base": null,
-    "started": "2026-12-25T11:04:49Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "abd8965e4adb6826ee01b87fd7fbd5c3d39c7c07",
   "phase": "pr",
   "questions": [
@@ -1254,6 +1249,19 @@
       "pass": 6,
       "recorded": "2026-12-25T11:04:40Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "fc41245cfd4b"
+      ],
+      "head_after": "6322b401fcf15c5a56ca477cee8d34d7d7b1f18b",
+      "head_before": "6322b401fcf15c5a56ca477cee8d34d7d7b1f18b",
+      "pass": 6,
+      "recorded": "2026-12-25T11:05:38Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
