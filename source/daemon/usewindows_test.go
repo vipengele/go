@@ -374,6 +374,15 @@ func TestTheWindowsCompanionGoesToNoSCMOnceStopped(t *testing.T) {
 	})
 }
 
+func TestUseWindowsServiceAddsTheWindowsServiceMember(t *testing.T) {
+	h := newTestHost(t)
+	UseWindowsService(h)
+	members := h.Members()
+	if len(members) != 1 || members[0].Name() != "windows-service" {
+		t.Errorf("members = %v, want windows-service alone", members)
+	}
+}
+
 func TestUseWindowsServiceOutsideTheSCMIdlesUntilStopped(t *testing.T) {
 	h, a := newTestHost(t), newHosted("a")
 	UseWindowsService(h)

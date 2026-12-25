@@ -11,6 +11,7 @@ import (
 
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/host"
+	"go.vipengele.org/httpserver/health"
 )
 
 // hosted is a host.Service a test drives. Unless onStart or onStop is set, Start returns nil and Stop
@@ -220,6 +221,27 @@ func TestUseInstanceLockKeepsNothingRunning(t *testing.T) {
 	UseInstanceLock(h, lockIdentity(), opts)
 	runHost(t, h).check(t, nil)
 	checkFree(t, opts)
+}
+
+// A Host with nothing but what a Use function adds stops by itself: none of it keeps a Host running.
+func TestUsedCompanionsKeepNothingRunning(t *testing.T) {
+	tests := map[string]func(t *testing.T, h *host.Host){
+		"UseHealth": func(_ *testing.T, h *host.Host) { UseHealth(h, health.New()) },
+		"UseInstanceLock": func(t *testing.T, h *host.Host) {
+			UseInstanceLock(h, lockIdentity(), paths.Options{RuntimeDir: t.TempDir()})
+		},
+		"UseReload":         func(_ *testing.T, h *host.Host) { UseReload(h, seven) },
+		"UseSystemd":        func(_ *testing.T, h *host.Host) { UseSystemd(h) },
+		"UseUpdateGuard":    func(_ *testing.T, h *host.Host) { UseUpdateGuard(h, newFakeGuard(nil)) },
+		"UseWindowsService": func(_ *testing.T, h *host.Host) { UseWindowsService(h) },
+	}
+	for name, use := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newTestHost(t, host.WithLookupEnv(sdEnv{}.lookup))
+			use(t, h)
+			runHost(t, h).check(t, nil)
+		})
+	}
 }
 
 func TestTheLockCompanionTakesNoLockOnceStopped(t *testing.T) {

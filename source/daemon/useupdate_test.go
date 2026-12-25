@@ -393,6 +393,14 @@ func TestTheUpdateGuardCompanionBootsNothingOnceStopped(t *testing.T) {
 		t.Errorf("Start = %v, want one wrapping %v", err, context.Canceled)
 	}
 	checkCount(t, "Boot", &g.boots, 0)
+	// A Start that is refused holds nothing that a later call waits for.
+	stopped := make(chan error, 1)
+	go func() { stopped <- boot.Stop(t.Context()) }()
+	select {
+	case <-stopped:
+	case <-time.After(time.Minute):
+		t.Fatal("Stop after a refused Start did not return")
+	}
 }
 
 func TestTheUpdateGuardCompanionBootsNothingOnceTheHostIsStopping(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -495,6 +496,29 @@ func TestReloadErrorEndsTheRunAndStopsEveryRunnerInReverse(t *testing.T) {
 		t.Errorf("round records = %v, want none", got)
 	}
 	h.finish()
+}
+
+// A context error that a Reload returns on its own, while neither the run nor the round has ended,
+// is that Runner's failure, not an overrun.
+func TestReloadReturningItsOwnContextErrorIsThatRunnersFailure(t *testing.T) {
+	for _, own := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(own.Error(), func(t *testing.T) {
+			cause := fmt.Errorf("fetching a secret: %w", own)
+			log := &reloadLog[int]{}
+			a, b := newReloading("a", log), newReloading("b", log)
+			b.err = cause
+			var loads atomic.Int32
+			h, sub := runReloading(t, counted(&loads, 3), nil, a, b)
+
+			hangup(sub)
+			err := <-h.result
+			checkJoined(t, err, []wantErr{{is: cause}})
+			if errors.Is(err, ErrReloadTimeout) || !strings.Contains(err.Error(), `runner "b"`) {
+				t.Errorf("Run = %v, want the error of runner b and no %v", err, ErrReloadTimeout)
+			}
+			h.finish()
+		})
+	}
 }
 
 func TestReloadPanicEndsTheRunUnderEitherPolicy(t *testing.T) {
