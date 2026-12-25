@@ -226,6 +226,19 @@ func roundRecords(c *capturedLog) []logged {
 	return out
 }
 
+// logText renders the message and attributes of every record, each value as its text.
+func logText(c *capturedLog) string {
+	var b strings.Builder
+	for _, r := range c.all() {
+		b.WriteString(r.msg)
+		for k, v := range r.attrs {
+			b.WriteString(" " + k + "=" + v.String())
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
 // recordsNamed returns the records with msg.
 func recordsNamed(c *capturedLog, msg string) []logged {
 	var out []logged
@@ -291,7 +304,8 @@ func TestReloadOfAConfigTheLoadFailsToProduceCallsNoRunnerAndKeepsRunning(t *tes
 			capture, logger := newCapture()
 			log := &reloadLog[int]{}
 			a, b := newReloading("a", log), newReloading("b", log)
-			h, sub := runReloading(t, tt.load(called, held), []Option{WithLogger(logger)}, a, b)
+			obs := &observed{}
+			h, sub := runReloading(t, tt.load(called, held), []Option{WithLogger(logger), WithObserver(obs)}, a, b)
 
 			hangup(sub)
 			<-called
@@ -312,11 +326,14 @@ func TestReloadOfAConfigTheLoadFailsToProduceCallsNoRunnerAndKeepsRunning(t *tes
 			if r, ok := got[0].attrs["runner"]; ok {
 				t.Errorf("rejection record names runner %v, want none", r)
 			}
-			err := got[0].attrs["err"].String()
-			if tt.is != nil && !errors.Is(errAttr(got[0].attrs["err"]), tt.is) {
+			if e, ok := got[0].attrs["err"]; ok {
+				t.Errorf("rejection record carries err %v, want none", e)
+			}
+			err := eventOf(t, obs.all(), EventReloadRejected).Err
+			if tt.is != nil && !errors.Is(err, tt.is) {
 				t.Errorf("rejection err = %v, want it to wrap %v", err, tt.is)
 			}
-			if tt.text != "" && err != tt.text {
+			if tt.text != "" && err.Error() != tt.text {
 				t.Errorf("rejection err = %v, want %q", err, tt.text)
 			}
 
@@ -328,6 +345,35 @@ func TestReloadOfAConfigTheLoadFailsToProduceCallsNoRunnerAndKeepsRunning(t *tes
 			h.finish()
 		})
 	}
+}
+
+func TestReloadARejectedConfigurationKeepsItsErrorOutOfTheLog(t *testing.T) {
+	const secret = "s3cr3t"
+	cause := errors.New("password " + secret + " is too short")
+	capture, logger := newCapture()
+	obs := &observed{}
+	load := func(context.Context) (int, error) { return 0, cause }
+	h, sub := runReloading(t, load, []Option{WithLogger(logger), WithObserver(obs)}, newReloading("a", &reloadLog[int]{}))
+
+	hangup(sub)
+	<-h.waiting
+
+	got := roundRecords(capture)
+	if len(got) != 1 || got[0].level != slog.LevelWarn || got[0].msg != msgReloadRejected {
+		t.Fatalf("round records = %v, want one Warn %q", got, msgReloadRejected)
+	}
+	if all := logText(capture); strings.Contains(all, secret) {
+		t.Errorf("records = %s, want no configuration value", all)
+	}
+	if e := eventOf(t, obs.all(), EventReloadRejected); !errors.Is(e.Err, cause) || !strings.Contains(e.Err.Error(), secret) {
+		t.Errorf("reload rejected = %+v, want the load's error", e)
+	}
+
+	h.cancelRun()
+	if err := <-h.result; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+	h.finish()
 }
 
 func TestReloadOffersAnAcceptedConfigInStartOrder(t *testing.T) {

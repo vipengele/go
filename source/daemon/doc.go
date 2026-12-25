@@ -349,7 +349,7 @@
 //
 // WithLogger sets the logger Run reports through. Without it Run's records go to logging.Default(),
 // which writes through slog.Default() as it is when each record is written. Every record about a Runner names it under the attribute "runner", and each error Run
-// returns is logged once, as it is found, under the attribute "err". The text of a Runner, reload or
+// returns is logged once, as it is found, under the attribute "err". The text of a Runner, Reload or
 // update guard error logged there has the query values, fragment and userinfo password of every
 // *url.Error in its chain stripped, so a credential an HTTP client puts in a URL stays out of the
 // record; errors.Is and errors.As on the logged error still see the original chain. Any other
@@ -364,11 +364,16 @@
 // belongs to. A panic exit isolated under PanicIsolate is logged when it happens.
 //
 // A reload round ends with one record, or none when the context passed to Run ends it:
-// "reload rejected" at Warn, with the load's error under "err" and no "runner"; "reload applied"
+// "reload rejected" at Warn, with no "runner"; "reload applied"
 // at Info, with the names of the Runners whose Reload took the configuration under "runners"; or
 // the Error record of the Reload failure that begins shutdown, naming its Runner. A deadline that
 // passes between two Reloads is logged as a reload failure of the Runner whose Reload is not
 // called, though the error Run returns names no Runner.
+//
+// The error of a load may quote a configuration value, a secret included, so "reload rejected"
+// carries neither it nor its text: only the "key" and "origin" that host.FieldErrorAttrs returns for
+// a *config.FieldError, and no attribute of the failure for any other error. The reason is the Err of
+// the EventReloadRejected an Observer gets.
 //
 // # Signals
 //

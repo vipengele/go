@@ -404,13 +404,14 @@ func (s *Supervisor) runNode(ctx context.Context) error {
 // Warn as msgStopTimedOut for a Stop that returns an error and for a Stop or Runner still pending
 // when the grace period ends, and otherwise at Error, as msgPanicked when it carries a *PanicError
 // and with the message of its event when not. A panic exit isolated under PanicIsolate is logged
-// when it happens. Warn and Error records carry the
+// when it happens. Warn and Error records of those carry the
 // error under the attribute "err", its URL credentials stripped by redactURLs. msgStarted and msgStopped, at Info, are logged for a Runner
 // whose Start returned nil and for one whose Done then closed in the stop phase without a problem.
 //
 // A reload round ends with one record, or none when Run's context ends it: msgReloadRejected at
-// Warn, with no "runner" and the load's error under "err", for a configuration the load failed to
-// produce; msgReloadApplied at Info, with the names of the Runners whose Reload took it under
+// Warn, with no "runner", for a configuration the load failed to produce, carrying what
+// host.FieldErrorAttrs returns for the load's error and never its text, which may quote a
+// configuration value; msgReloadApplied at Info, with the names of the Runners whose Reload took it under
 // "runners", once every Runner offered it has taken it; or the Error record of the Reload failure
 // that begins shutdown, msgReloadFailed or msgPanicked, naming its Runner. msgReloadWaiting, at Warn
 // with no attributes, is only of UseReload, for a SIGHUP received before host.EventReady.

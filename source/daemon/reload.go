@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/host"
 )
 
 // Reloader is implemented by a Runner that applies a new configuration of type T without
@@ -31,7 +32,9 @@ type Reloader[T any] interface {
 // running Runner that does, in start order, one at a time. The load and every Reload of one round
 // share a single deadline: the start timeout, or the end of Run's context. A load that fails or
 // does not return before the deadline rejects the configuration: no Runner is called, a Warn is
-// logged, every Runner stays on the configuration it has and Run keeps running. A Reload that
+// logged, every Runner stays on the configuration it has and Run keeps running. The error may quote
+// a configuration value, so the Warn carries only what host.FieldErrorAttrs returns for it: the
+// reason is the Err of the EventReloadRejected an Observer gets. A Reload that
 // returns an error, panics (under either PanicPolicy) or is still running at the deadline is
 // fatal to the run like a failed Start: Run begins shutdown and returns the failure naming the
 // Runner, ErrReloadTimeout for a Reload that overran. A deadline that passes between two Reloads
@@ -121,7 +124,8 @@ func (r reloadRound) run(ctx context.Context, targets []reloadTarget) error {
 	offer, err := r.load(roundCtx)
 	if err != nil {
 		if ctx.Err() == nil {
-			r.log.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected, slog.Any("err", redactURLs(err)))
+			// The error text may hold a configuration value, so only the Observers get the error.
+			r.log.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected, host.FieldErrorAttrs(err)...)
 			r.observe(ctx, Event{Kind: EventReloadRejected, Err: err})
 		}
 		return nil

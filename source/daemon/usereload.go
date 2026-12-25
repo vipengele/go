@@ -23,7 +23,9 @@ import (
 // of a round share one deadline, the start timeout on the clock of h, and one Correlation ID.
 //
 // A load that fails, panics or overruns the deadline rejects the configuration: a Warn is logged,
-// no member is called and h keeps running. A Reload that returns an error, panics or overruns the
+// no member is called and h keeps running. The error may quote a configuration value, so the Warn
+// carries only what host.FieldErrorAttrs returns for it: the reason is the Err of the
+// host.EventReloadRejected an Observer gets. A Reload that returns an error, panics or overruns the
 // deadline is fatal, a panic under host.PanicIsolate too: the Companion exits with the failure,
 // which stops h and names the member, as a *PanicError or with ErrReloadTimeout. The stop of h
 // interrupts a round, which is no failure, and no Reload begins after it; one still running is

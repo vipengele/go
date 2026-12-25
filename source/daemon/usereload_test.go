@@ -157,6 +157,30 @@ func (b *reloadBench) failedReload(t *testing.T, msg, member string, err error) 
 	}
 }
 
+func TestUseReloadARejectedConfigurationKeepsItsErrorOutOfTheLog(t *testing.T) {
+	const secret = "s3cr3t"
+	cause := errors.New("password " + secret + " is too short")
+	synctest.Test(t, func(t *testing.T) {
+		b := newReloadBench(t, func(context.Context) (int, error) { return 0, cause })
+		b.start(t, newReloadMember("a", &reloadLog[int]{}))
+		b.hangup()
+
+		got := roundRecords(b.logs)
+		if len(got) != 1 || got[0].level != slog.LevelWarn || got[0].msg != msgReloadRejected {
+			t.Fatalf("round records = %v, want one Warn %q", got, msgReloadRejected)
+		}
+		if all := logText(b.logs); strings.Contains(all, secret) {
+			t.Errorf("records = %s, want no configuration value", all)
+		}
+		events := b.events.of(host.EventReloadRejected)
+		if len(events) != 1 || !errors.Is(events[0].Err, cause) || !strings.Contains(events[0].Err.Error(), secret) {
+			t.Errorf("reload rejected events = %+v, want the load's error", events)
+		}
+		b.cancel()
+		b.check(t, nil)
+	})
+}
+
 func seven(context.Context) (int, error) { return 7, nil }
 
 func TestUseReloadANilLoadIsAStartFailure(t *testing.T) {
@@ -203,14 +227,16 @@ func TestUseReloadALoadThatFailsCallsNoMemberAndTheHostKeepsRunning(t *testing.T
 				if len(got) != 1 || got[0].level != slog.LevelWarn || got[0].msg != msgReloadRejected {
 					t.Fatalf("round records = %v, want one Warn %q", got, msgReloadRejected)
 				}
-				err := errAttr(got[0].attrs["err"])
-				if tt.is != nil && !errors.Is(err, tt.is) || tt.text != "" && err.Error() != tt.text {
-					t.Errorf("rejection err = %v, want %v%s", err, tt.is, tt.text)
+				if e, ok := got[0].attrs["err"]; ok {
+					t.Errorf("rejection record carries err %v, want none", e)
 				}
 				events := b.events.reloadEvents()
 				if len(events) != 2 || events[0].Kind != host.EventReloadStarted || events[1].Kind != host.EventReloadRejected ||
-					!errors.Is(events[1].Err, err) || events[1].Member != "" {
-					t.Errorf("reload events = %+v, want started and rejected with %v", events, err)
+					events[1].Member != "" {
+					t.Fatalf("reload events = %+v, want started and rejected", events)
+				}
+				if err := events[1].Err; tt.is != nil && !errors.Is(err, tt.is) || tt.text != "" && err.Error() != tt.text {
+					t.Errorf("rejection err = %v, want %v%s", err, tt.is, tt.text)
 				}
 				b.cancel()
 				b.check(t, nil)

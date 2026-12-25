@@ -76,7 +76,8 @@ type Event struct {
 	// nil for every other event.
 	Runners []string
 
-	// Err is the error the event reports, nil when it reports none.
+	// Err is the error the event reports, nil when it reports none. That of an EventReloadRejected
+	// may quote a configuration value, a secret included: an Observer that records it redacts it.
 	Err error
 
 	// Time is when the event happened, read from the Supervisor's clock.
