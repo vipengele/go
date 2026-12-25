@@ -848,16 +848,234 @@
       "path": "source/daemon/usereload.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "6322b401fcf15c5a56ca477cee8d34d7d7b1f18b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "end_line": 129,
+        "failure_scenario": "A daemon is built with daemon.New(runners, daemon.WithReload(load)) and no WithObserver, as in the example in source/daemon/selfupdate/doc.go:42. An operator introduces a YAML syntax error, or removes the config file, and sends SIGHUP. load returns an error with no *config.FieldError. reloadRound.run logs only \"reload rejected\" with no attributes, gives the error to zero Observers and returns nil. The same bare record appears when load panics or outlives the start timeout, although the package's own timeout text holds no configuration value. Nothing in the process output says what failed.",
+        "fingerprint": "1c0bcc44298b",
+        "issue": "The \"reload rejected\" Warn no longer says why the configuration was rejected unless the error holds a *config.FieldError. For any other failure (file missing, YAML syntax error, value that does not convert, load panic, load overrunning the deadline) FieldErrorAttrs returns nil and the record has no attributes at all. For existing WithReload users this removes behaviour: the record carried the error under \"err\", passed through redactURLs. It also contradicts docs/adr/0083-a-daemon-reloads-its-config-on-sighup-through-an-opt-in-option.md, which decides that on a rejected config \"the Supervisor's logger records why at Warn\"; the change leaves that ADR as it was. host.loadConfiguration logs the same way, but there Run returns the full error. Here run returns nil, so without an Observer the reason is lost. Operators cannot tell a missing file from a hung or panicking loader while the daemon silently stays on its old configuration.",
+        "origin": "introduced",
+        "path": "source/daemon/reload.go",
+        "roots": [
+          5054504043
+        ],
+        "severity": "AMBER",
+        "start_line": 127,
+        "suggestion": "Keep the value out of the log but record a safe reason: for example a fixed \"reason\" attribute that tells deadline overrun, panic and load error apart, plus the error's type or, for *fs.PathError, its operation and path. If the bare record is intended, amend ADR-0083 so it no longer promises that the logger records why, and have the owner confirm the change."
+      },
+      "fingerprint": "1c0bcc44298b",
+      "fix_files": [
+        "source/daemon/reload.go",
+        "source/daemon/usereload.go",
+        "source/daemon/supervisor.go",
+        "source/daemon/doc.go",
+        "source/daemon/AGENTS.md",
+        "source/daemon/reload_test.go",
+        "source/daemon/usereload_test.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "2950e5919342383e030968cb5271f7787842129d",
+        "fingerprints": [
+          "6de6a0e8d1e0"
+        ]
+      },
+      "line": 127,
+      "loses": "The operator of a daemon built with WithReload or UseReload and no Observer: after an ordinary config mistake and a SIGHUP, the log does not say whether the file is missing, malformed, or the loader panicked or hung, while the daemon stays on its old configuration.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 6,
+      "path": "source/daemon/reload.go",
+      "reachable_by": "source/daemon/selfupdate/doc.go:42",
+      "reason": "A rejection without a *config.FieldError was logged with no attribute, so the reason was lost without an Observer. The record now carries a cause (timeout, panic or error), the type of the error or panic value, and the operation, path and system error of an *fs.PathError, and never the error text or a panic value.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestReloadARejectedConfigurationIsLoggedWithItsCauseAndNoErrorText",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:lost-diagnostics",
+      "commit": "6322b401fcf15c5a56ca477cee8d34d7d7b1f18b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:lost-diagnostics",
+        "end_line": 129,
+        "failure_scenario": "An operator rotates a credential in the config file and sends SIGHUP to a daemon built with WithReload or UseReload and no Observer. The load hangs on a secret store until the start timeout, or panics, or hits a conversion error, which config returns as a plain errors.New (source/config/bind.go:480) and not a FieldError. host.FieldErrorAttrs returns nil, so the only output is Warn \"reload rejected\" with no attributes. The daemon keeps running on the old, possibly revoked or compromised, credential. Nothing in the log says why, or that load panicked. With telemetry enabled but no WithRedaction, the span has no description either, and its comment sends the reader to the log record that no longer holds the text.",
+        "fingerprint": "a7692123f48b",
+        "issue": "The secret is kept out of the log by dropping the whole reason for every load failure that is not a *config.FieldError, including failures whose text is generated by this package and cannot hold a configuration value. At the origin base the record carried the error under \"err\". A Supervisor or Host without an Observer now logs a bare \"reload rejected\" and the reason is recorded nowhere. An operator cannot tell a timeout, a panic in load, an unreadable file and a type mismatch apart.",
+        "origin": "introduced",
+        "path": "source/daemon/reload.go",
+        "roots": [
+          5054504050
+        ],
+        "severity": "AMBER",
+        "start_line": 127,
+        "suggestion": "Keep the value out but log a safe classification next to FieldErrorAttrs: for example a fixed \"cause\" of timeout, panic or load error, plus the error's type name, as telemetry's errType already derives without using the text."
+      },
+      "fingerprint": "a7692123f48b",
+      "fix_files": [
+        "source/daemon/reload.go",
+        "source/daemon/usereload.go",
+        "source/daemon/supervisor.go",
+        "source/daemon/doc.go",
+        "source/daemon/AGENTS.md",
+        "source/daemon/reload_test.go",
+        "source/daemon/usereload_test.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "2950e5919342383e030968cb5271f7787842129d",
+        "fingerprints": [
+          "6de6a0e8d1e0"
+        ]
+      },
+      "line": 127,
+      "loses": "The operator who changes a configuration value and sends SIGHUP to a daemon with no Observer: the log does not tell a timeout, a panic, an unreadable file and a value of the wrong type apart, so they cannot tell why the daemon still runs on the old configuration.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 6,
+      "path": "source/daemon/reload.go",
+      "reachable_by": "source/daemon/doc.go:343",
+      "reason": "A rejection without a *config.FieldError was logged with no attribute, so the reason was lost without an Observer. The record now carries a cause (timeout, panic or error), the type of the error or panic value, and the operation, path and system error of an *fs.PathError, and never the error text or a panic value.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestReloadARejectedConfigurationIsLoggedWithItsCauseAndNoErrorText",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-exposure",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/selfupdate/cycle.go:141-144",
+        "source/daemon/example_test.go:191-194",
+        "source/config/validate.go:23-30",
+        "source/daemon/doc.go:352-357"
+      ],
+      "finding": {
+        "category": "security:secret-exposure",
+        "end_line": 171,
+        "failure_scenario": "A Host uses UseReload[T] (or a Supervisor uses WithReload[T]) with a member whose Reload checks or applies a credential from cfg and returns an error quoting it. Examples are &config.FieldError{Key: \"db.password\", Value: secret, Err: ...}, whose Error() prints Value (source/config/validate.go:46-58), or a DSN parse error. The operator sends SIGHUP. load succeeds, reloadRound.run takes the default branch and calls r.failed, then logProblem, then logRunner (source/daemon/supervisor.go:562), which writes slog.Any(\"err\", redactURLs(err)). redactURLs leaves non-URL errors unchanged, so the secret reaches the log and any log exporter unless the tool's Redaction happens to match it. I found no in-tree production Reloader that returns such an error: selfupdate's Reload always returns nil. The trigger is the documented public Reloader contract.",
+        "fingerprint": "fc41245cfd4b",
+        "issue": "The new protection covers only the load half of a reload round. A Reload is handed the same freshly loaded configuration, and its error or panic value is logged in full at Error through logProblem, which strips only *url.Error credentials. A Reload that rejects a value with a *config.FieldError or a message quoting it writes the secret to the log. The new UseReload path has the same exposure for members of a Host.",
+        "origin": "preexisting",
+        "path": "source/daemon/reload.go",
+        "roots": [
+          5054504053
+        ],
+        "severity": "AMBER",
+        "start_line": 168,
+        "suggestion": "When the Reload error holds a *config.FieldError, log host.FieldErrorAttrs(err) with the runner name instead of the error text, and leave the full error to the Observers and Run's result. At minimum, state in the Reloader documentation that a Reload error is logged verbatim and must not quote configuration values."
+      },
+      "fingerprint": "fc41245cfd4b",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 168,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the whole tree for Reload methods, Reloader implementations, WithReload and UseReload callers and config.FieldError constructions. The only non-test Reloader is selfupdate.Runner, whose Reload always returns nil. No document or example shows a Reload returning a FieldError or an error quoting a value, and every config.FieldError constructed outside tests comes from a Validate method or from config.Load's own annotation. The scenario needs a Reloader that somebody might write one day.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 6,
+      "path": "source/daemon/reload.go",
+      "reachable_by": null,
+      "reason": "The logging path is as described, but no Reload that ships or is documented returns an error quoting a configuration value. The only production Reloader always returns nil, and the documented example does too. A *config.FieldError is documented as what a Validator returns to config.Load, which happens in the load half, already covered. The package documentation states that a Reload error is logged with only *url.Error credentials stripped, and that any other credential in error text is the logger's Redaction to match.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/usewindows.go:153-159"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 162,
+        "failure_scenario": "A program calls UseWindowsService(h) with host.WithPanicPolicy(host.PanicIsolate), adds a server, and adds a host.Task that calls h.Add(more...) and then panics. tree.taskExited sets spoiled (source/host/host.go:345), release() drops the batch and sets dropped, and `ready = !t.announced && !t.dropped` (host.go:311) is false for good. The Host keeps running the server, but Observe never gets EventReady, so scmReady is never told and the status stays {StartPending, Accepts: 0}. `sc stop` is refused because the service accepts no control, and Shutdown is not delivered. The same happens for as long as a Task runs, for example a migration longer than the 30s start timeout: the wait hint expires with no new status and no Stop is accepted. The entry point is the documented public API; the repo's own 'batch dropped' test in useupdate_test.go runs a Host in this state.",
+        "fingerprint": "3471f80fc1b9",
+        "issue": "Under UseWindowsService the service leaves start-pending only at host.EventReady, but a Host has no bound on when that event comes, and under PanicIsolate it may never come. Start-pending is reported once, with a wait hint of the start timeout and Accepts 0. A Host that stays up without becoming ready is therefore a running service the SCM sees as hung in start, and it can take neither Stop nor Shutdown. The Supervisor does not have this problem, because its whole start phase is bounded by the start timeout. newSCMSession's comment calls the hint 'the bound of the start phase', which is not true for a Host. The harm is that an administrator cannot stop the service through the SCM, and at machine shutdown the members are killed without their Stop.",
+        "origin": "introduced",
+        "path": "source/daemon/usewindows.go",
+        "roots": [
+          5054197650
+        ],
+        "severity": "AMBER",
+        "start_line": 160,
+        "suggestion": "Do not leave the service uncontrollable while the Host is up. For example, accept Stop and Shutdown while start-pending under a Host, and refresh the start-pending status (checkpoint and wait hint) while Tasks or later batches run. Alternatively, report running once the first batch has started. At minimum, document that a dropped batch or a long Task leaves the service start-pending and unstoppable."
+      },
+      "fingerprint": "3471f80fc1b9",
+      "fix_files": [],
+      "harm": "none",
+      "issue": "https://github.com/vipengele/go/issues/822",
+      "line": 160,
+      "loses": "The administrator of a Windows service, who cannot stop it through the SCM while a Task runs past the start timeout or after a dropped batch; at machine shutdown its members are killed without their Stop.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "oja4l3dpol45",
+        "url": "https://github.com/vipengele/go/pull/818#discussion_r5054486691"
+      },
+      "pass": 6,
+      "path": "source/daemon/usewindows.go",
+      "reachable_by": "source/host/doc.go:44",
+      "reason": "Deferred by the owner in https://github.com/vipengele/go/pull/818#discussion_r5054486691. The fix 31002777 stays and closes the scenario; what is deferred is another design, which needs ADR-0065 amended or a hook in source/host.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 6,
-  "open": {
-    "head": "2950e5919342383e030968cb5271f7787842129d",
-    "pass": 6,
-    "review_base": "31002777ed6173c23b66b42d26110c22f7c675be",
-    "started": "2026-12-25T10:54:17Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "abd8965e4adb6826ee01b87fd7fbd5c3d39c7c07",
   "phase": "pr",
   "questions": [
@@ -1005,6 +1223,31 @@
       "pass": 5,
       "recorded": "2026-12-25T10:18:53Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "4c0124abf00664574879ed99c9066dda60dcbc23",
+        "6322b401fcf15c5a56ca477cee8d34d7d7b1f18b"
+      ],
+      "fingerprints": [
+        "1c0bcc44298b",
+        "3471f80fc1b9",
+        "a7692123f48b",
+        "fc41245cfd4b"
+      ],
+      "head_after": "6322b401fcf15c5a56ca477cee8d34d7d7b1f18b",
+      "head_before": "2950e5919342383e030968cb5271f7787842129d",
+      "other_commits": [
+        {
+          "commit": "4c0124abf00664574879ed99c9066dda60dcbc23",
+          "reason": "The finding of this pass on source/daemon/telemetry/observer.go that has no thread: a rejected reload's span carries no error text"
+        }
+      ],
+      "pass": 6,
+      "recorded": "2026-12-25T11:04:40Z",
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
