@@ -88,6 +88,12 @@
             "responses": {"204": {"description": "none"}}
           }
         },
+        "/host": {
+          "get": {
+            "parameters": [{"name": "host", "in": "header", "schema": {"const": "localhost"}, "required": true}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
         "/cookie": {
           "get": {
             "parameters": [{"name": "count", "in": "cookie", "schema": {"type": "integer", "minimum": 5}}],
@@ -287,6 +293,20 @@
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "GET", "target": "/header", "headers": {"X-List": "10,ten"}},
       "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "header", "path": "X-List"}]}
+    },
+    {
+      "name": "a declared Host header is read from the request",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/host", "headers": {"Host": "localhost"}},
+      "expect": {"status": 204, "operation": "GET /host", "catchAll": true}
+    },
+    {
+      "name": "a declared Host header is judged",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/host", "headers": {"Host": "localhost:8080"}},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "header", "path": "host"}]}
     },
     {
       "name": "a cookie value converts",

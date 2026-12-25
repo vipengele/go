@@ -878,6 +878,26 @@ func TestRequestBody(t *testing.T) {
 }
 
 // Two members of one name leave open which of them a handler reads, whatever way it reads the body.
+// The Host header of a request is r.Host, which is what a declared Host parameter reads.
+func TestHostHeaderParameter(t *testing.T) {
+	for _, name := range []string{"Host", "host"} {
+		t.Run(name, func(t *testing.T) {
+			c := checkerOf(t, `{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/a":{"get":{
+				"parameters":[{"name":"`+name+`","in":"header","required":true,"schema":{"type":"string","maxLength":12}}],
+				"responses":{"204":{"description":"none"}}}}}}`)
+			r := httptest.NewRequest(http.MethodGet, "/a", nil)
+			r.Host = "example.com"
+			result, err := c.request(r, nil)
+			if err != nil || result.header[name] != "example.com" {
+				t.Fatalf("request = %v, %v, want the host", result, err)
+			}
+			r.Host = "other.example.com"
+			_, err = c.request(r, nil)
+			wantFields(t, err, "header "+name+" must have at most 12 characters")
+		})
+	}
+}
+
 func TestRequestBodyRepeatingANameIsRefused(t *testing.T) {
 	doc := apiDocument(`{"/a":{"post":{"requestBody":{"content":{"application/json":{},"application/x+json":{},"text/plain":{}}},` + noContent + `}}}`)
 	type body struct{ User struct{ Name, Role string } }

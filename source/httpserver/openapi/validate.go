@@ -169,7 +169,12 @@ func (c *checker) readParams(r *http.Request, pathParams map[string]string, resu
 			items = p.split(pathParams[p.name], url.PathUnescape)
 		case "header":
 			values = result.header
-			if lines := r.Header.Values(p.name); len(lines) > 0 {
+			lines := r.Header.Values(p.name)
+			// net/http moves the Host header of a request to r.Host.
+			if http.CanonicalHeaderKey(p.name) == "Host" && r.Host != "" {
+				lines = []string{r.Host}
+			}
+			if len(lines) > 0 {
 				items = p.split(strings.Join(lines, ","), func(s string) (string, error) {
 					if p.array {
 						s = strings.Trim(s, " \t")
