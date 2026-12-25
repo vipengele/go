@@ -1,0 +1,17 @@
+{
+  "branch": "claude/determined-volta-6fk5wp",
+  "created": "2026-12-25T19:04:51Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "5bba6cc077e79925666ab89fe239602832d41547",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-25T19:04:51Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
