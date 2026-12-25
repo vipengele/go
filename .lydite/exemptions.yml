@@ -54,6 +54,8 @@ exemptions:
       - source/httpclient/telemetry/go.sum
       - source/httpserver/go.mod
       - source/httpserver/go.sum
+      - source/httpserver/openapi/go.mod
+      - source/httpserver/openapi/go.sum
       - source/httpserver/telemetry/go.mod
       - source/httpserver/telemetry/go.sum
       - source/jobs/core/go.mod

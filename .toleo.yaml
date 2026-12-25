@@ -52,5 +52,7 @@ modules:
     language: go
   - path: source/httpserver/telemetry
     language: go
+  - path: source/httpserver/openapi
+    language: go
   - path: source/postgres/telemetry
     language: go

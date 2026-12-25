@@ -27,6 +27,7 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/httpclient/telemetry`](source/httpclient/telemetry) | `go.vipengele.org/httpclient/telemetry` |
 | [`source/httpserver`](source/httpserver) | `go.vipengele.org/httpserver` |
 | [`source/httpserver/telemetry`](source/httpserver/telemetry) | `go.vipengele.org/httpserver/telemetry` |
+| [`source/httpserver/openapi`](source/httpserver/openapi) | `go.vipengele.org/httpserver/openapi` |
 | [`source/postgres`](source/postgres) | `go.vipengele.org/postgres` |
 | [`source/postgres/telemetry`](source/postgres/telemetry) | `go.vipengele.org/postgres/telemetry` |
 | [`source/resilience`](source/resilience) | `go.vipengele.org/resilience` |
