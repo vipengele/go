@@ -3,7 +3,8 @@
 Status: accepted. It refines ADR-0019 (`0019-the-file-lock-is-its-own-project-filelock.md`), whose
 Windows verification is a cross-compile, and the cost-based rejection of a Windows runner "for every
 project" in ADR-0009 (`0009-platform-paths-live-in-cli-spec-paths.md`). It does not reverse either:
-the runner is still refused for a project with no Windows-specific code.
+the runner is still refused for a project with no Windows-specific code. Workspace mode and the
+release's workflows are those of `0053-projects-are-released-by-toleo.md`.
 
 A cross-compile with `GOOS=windows go vet` shows that a Windows file type-checks, not that it
 behaves: a fault in a `LockFileEx` call or in the replacement of a running binary reaches a release
@@ -14,12 +15,13 @@ unseen. `ci-test.yml` therefore runs the suite on Windows for the projects that 
 - **Selection by files.** The `test-windows` job takes the affected projects from `changed-projects`
   and keeps those holding a `*_windows.go` or `*_windows_test.go` file. It is skipped when that set
   is empty.
-- **Command.** Each project in the matrix runs `GOWORK=off go test -race -shuffle=on ./...` on
-  `windows-latest`, under bash, with a 30-minute timeout.
+- **Command.** Each project in the matrix runs `go test -race -shuffle=on ./...` on
+  `windows-latest`, under bash, with a 30-minute timeout. It runs in workspace mode, against the
+  siblings in the checkout; an example alone runs with `GOWORK=off`.
 - **Gating.** `ci-gate` needs the `ci-test` reusable workflow, so a failing Windows job blocks the
   merge.
-- **Cross-vet stays.** `ci-build.yml` and `release.yml` keep running `GOOS=windows go vet ./...`
-  for a project with a `*_windows.go` or `*_windows_test.go` file. `release.yml` runs no Windows
+- **Cross-vet stays.** `ci-build.yml` and `toleo-build.yml` keep running `GOOS=windows go vet ./...`
+  for a project with a `*_windows.go` or `*_windows_test.go` file. `toleo-build.yml` runs no Windows
   tests; the pull request that carries the release has already passed them.
 - **Coverage stays on Linux.** The lydite stage measures the Linux suite only. Every Windows-only
   behaviour also has a Linux test with an injected fault, so the coverage figure does not depend on

@@ -1,7 +1,11 @@
 # A daemon's single instance is a filelock try-lock with a holder record
 
-Status: accepted. It extends ADR-0019, whose `filelock` the daemon consumes, and ADR-0009,
-whose resolver gains a runtime directory kind, and it follows the shutdown order of ADR-0014.
+Status: accepted. It extends ADR-0019 (`0019-the-file-lock-is-its-own-project-filelock.md`), whose
+`filelock` the daemon consumes, and ADR-0009 (`0009-platform-paths-live-in-cli-spec-paths.md`),
+whose resolver gains a runtime directory kind, and it follows the shutdown order of ADR-0014
+(`0014-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`). Its Windows
+verification follows `0030-windows-tests-run-for-projects-with-windows-files.md`, since `daemon`
+holds Windows files (`0034-a-requested-restart-on-windows-is-a-non-zero-service-exit.md`).
 
 Two instances of one daemon must not run at once on a machine. `go.vipengele.org/daemon` guards
 that with an **Instance lock**: a file lock in the tool's **Runtime directory** that the operating
@@ -48,10 +52,10 @@ holder when it can.
 - **An abandoned Runner.** A Runner abandoned at the end of the grace period may still be running
   when the lock is released. Run returning is the only release point that keeps shutdown bounded,
   so a consumer whose Runners ignore `Stop` can see a second instance start beside it.
-- **Windows is covered by injection.** CI vets Windows only for a project that holds a
-  `*_windows.go` file (ADR-0019). `daemon` has none and gets no artificial one: its Windows
-  behaviour is covered by tests that inject file-system failures, and by a manual
-  `GOOS=windows go vet ./...`.
+- **Windows is also covered by injection.** The instance lock has no `*_windows.go` file of its own.
+  CI vets `daemon` for Windows and runs its tests there because the project holds such files for
+  other work (`0030-windows-tests-run-for-projects-with-windows-files.md`), and tests
+  that inject file-system failures cover the lock's Windows behaviour on every system.
 
 ## Considered options
 

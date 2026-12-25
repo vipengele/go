@@ -1,8 +1,13 @@
 # `ai` is a group of projects: a conversational core and one adapter per provider
 
-Status: accepted. It applies ADR-0001 and ADR-0004 (a project is released alone, in a directory of its own)
-and follows ADR-0052 (telemetry is a group of projects, a core and one adapter per sibling) and ADR-0050
+Status: accepted. It applies ADR-0001 and ADR-0004 (a project is released alone, in a directory of
+its own) and follows ADR-0052 (telemetry is a group of projects, a core and one adapter per sibling)
+and ADR-0050
+(`0050-postgres-is-a-project-of-its-own-on-pgx-with-pooled-and-direct-endpoints-and-a-forward-migration-runner.md`)
 (postgres is a project of its own, so the SDK's graph reaches only the consumers that choose it).
+`0062-what-every-ai-seam-shares-lives-in-ai-core.md` supersedes the statement that a failure is a
+`conversational.Error`: the error every seam shares is `ai/core`'s. The code follows this record
+until `ai/core` exists.
 
 `go.vipengele.org/ai/conversational`, the project `source/ai/conversational`, is the neutral model of a
 conversation with a language model, with tool use and prompt caching. `go.vipengele.org/ai/anthropic`,

@@ -1,8 +1,8 @@
 # agent
 
 `go.vipengele.org/ai/agent/core`: the core of an agent built on `go.vipengele.org/ai/conversational/core`,
-with the `Store` that keeps its conversation between turns. Read `doc.go` first. It requires nothing
-yet beyond the standard library.
+with the `Store` that keeps its conversation between turns. Read `doc.go` first. It requires only
+the standard library.
 
 ## Commands (run from `source/ai/agent/core`)
 

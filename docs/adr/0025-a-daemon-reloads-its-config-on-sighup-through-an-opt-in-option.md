@@ -5,8 +5,9 @@ Status: accepted. It amends
 the caller's" holds for SIGINT and SIGTERM, while SIGHUP belongs to the Supervisor of a daemon that
 asks for reload. It fills the reload item that
 `0023-a-daemons-single-instance-is-a-filelock-try-lock-with-a-holder-record.md` leaves out of
-scope, and keeps to that ADR and to `0019-the-file-lock-is-its-own-project-filelock.md`: `daemon`
-holds no `*_windows.go` file.
+scope. Reload needs no `*_windows.go` file; those `daemon` holds serve other work, such as the Windows
+service of `0034-a-requested-restart-on-windows-is-a-non-zero-service-exit.md`, and have CI
+run its tests on Windows (`0030-windows-tests-run-for-projects-with-windows-files.md`).
 
 `daemon.WithReload[T](load)` is an `Option` of the Supervisor. Given it, `Run` subscribes to SIGHUP
 and, on each one, calls `load` and offers the result to every running Runner that implements

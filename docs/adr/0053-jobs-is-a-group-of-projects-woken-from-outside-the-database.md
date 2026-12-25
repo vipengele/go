@@ -46,14 +46,14 @@ suspends after five minutes without a query) and on Cloud Run services that scal
   number and handle of its one pending **Wake-up**, and a delivery carries the sequence number; a
   delivery whose number is not the current one is acknowledged and does nothing, so duplicates and
   stale deliveries cannot multiply a chain. A claim registers a **Wake-up** at the **Lease** expiry
-  (plus a small skew) under the next sequence number and then claims in one atomic write; a claimer
-  that loses the race cancels its own **Wake-up**.
-  A delivery that finds the **Task** leased, not yet due or past its **Lease** makes the service
-  register the next **Wake-up** (at the **Lease** expiry, at the due time, or at the retry backoff)
-  under the next sequence number before it answers, and the worker answers 2xx only when the service
-  says one is registered. A report that finishes a **Task** cancels the pending **Wake-up** after
-  its commit, best effort; a survivor finds the **Task** finished and ends. A dead worker's **Task** is
-  therefore recovered without relying on Cloud Tasks' retry settings.
+  (plus a small skew, and no later than the **Waker**'s `MaxAhead` allows) under the next sequence
+  number and then claims in one atomic write; a claimer that loses the race cancels its own
+  **Wake-up**. A delivery that finds the **Task** leased, not yet due or past its **Lease** makes
+  the service register the next **Wake-up** (at the **Lease** expiry, at the due time, or at the
+  retry backoff) under the next sequence number before it answers, and the worker answers 2xx only
+  when the service says one is registered. A report that finishes a **Task** cancels the pending
+  **Wake-up** after its commit, best effort; a survivor finds the **Task** finished and ends. A dead
+  worker's **Task** is therefore recovered without relying on Cloud Tasks' retry settings.
 - **A delivery carries references, not content.** The request body names the job, the **Task**, the
   sequence number, and the **Task**'s **Namespace** and kind, so a **Job worker** checks both before
   it claims and a misrouted delivery spends no attempt; a claim also states the worker's **Namespace**

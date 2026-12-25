@@ -11,6 +11,9 @@ wire contract stand but whose home moves, and the HTTP clause of
 `0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md`, whose Runner contract stands
 but whose serving mechanics move. It amends the `daemon` row of ADR-0003's table (the HTTP server
 kit and health are no longer `daemon`'s).
+`0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
+amends it: `httpserver` is to require `host`, and the Runner that wraps it to become a Service of
+`httpserver`. Until it does, that Runner stays in `daemon`.
 
 A service that is not a daemon, such as a web backend run in a container behind a proxy, needs the
 same hardened `*http.Server`, the same probes and the same graceful stop, and must not take

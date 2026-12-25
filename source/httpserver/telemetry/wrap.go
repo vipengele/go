@@ -82,7 +82,12 @@ func WithPublicEndpoint() Option {
 //
 // Neither a URL's query nor its userinfo reaches the span: otelhttp records the URL attributes from
 // a copy of the URL that keeps the scheme, host and path alone, and the handler still sees the
-// request's own URL. Headers are not recorded, the request ID among them.
+// request's own URL.
+//
+// Two request headers reach the span as the client wrote them, neither validated nor redacted by
+// WithRedaction: User-Agent as user_agent.original, and the first entry of X-Forwarded-For as
+// client.address. A client chooses its client.address unless a trusted proxy sets X-Forwarded-For.
+// No other header is recorded, the request ID among them.
 //
 // The server span a handler finds in its request's context redacts the error text it is given, as
 // WithRedaction describes. The spans the handler starts under it are redacted only by the core's

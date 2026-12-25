@@ -79,8 +79,10 @@
 //
 // # Sources
 //
-// A key is converted to the type of its field from the text a provider found. Every problem is
-// reported in one error that names the key, its text and its origin. On success the [Result]
+// A key is converted to the type of its field from the text a provider found. Every layer is loaded
+// and the problems of all of them are reported in one error, a value that does not convert with its
+// key, its text and its origin. A layer that fails to load, such as a file with an unknown key, sets
+// nothing, so its values are not converted until it loads. On success the [Result]
 // holds the bound value and, for each key, a [Source]: the effective value and its origin, such as
 // "config.yaml:12", "env APP_SERVER_MAX_RETRIES", "flag --server.max-retries", or "default" for a
 // key no provider set.

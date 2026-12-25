@@ -2,7 +2,9 @@
 
 Status: accepted. It adds a test harness to the systemd driver of ADR-0024
 (`0024-service-drivers-are-selected-at-runtime.md`), whose unit rendering depends on the options of
-ADR-0028 (`0028-driver-specific-settings-are-options-not-config-fields.md`).
+ADR-0028 (`0028-driver-specific-settings-are-options-not-config-fields.md`). A project may contain a
+nested project (`0060-an-adapter-lives-with-the-project-it-adapts-as-a-nested-module.md`) and there
+is no `tools/` directory (ADR-0047), so neither decides where the harness lives.
 
 The `service` package renders a unit and drives `systemctl`, and its tests run against a fake
 runner. Nothing there proves that a real systemd accepts the unit, restarts the process after a
@@ -47,14 +49,16 @@ install, kill, reinstall, crash loop and uninstall through `service.New`.
   `service` package maps an activating unit with restarts and a result other than `success` to
   `StateFailed` with a `Detail` (`systemd_status.go`), and the scenario waits for that state.
 - **Placement.** The harness is a public package of the daemon project and is released with the
-  daemon tag. A project directory holds no second `go.mod` (ADR-0004), so it is not a project of
-  its own, and it is not repository tooling, so nothing of it is under `tools/`.
+  daemon tag, so the harness a consumer runs is always the one of the library version it proves. A
+  nested project would have a version of its own, which could differ, and the harness brings no
+  dependency that a consumer of `daemon` has to be spared.
 
 ## Considered options
 
-- **Drive the consumer's own commands.** It would prove the whole command line, but the daemon
-  command surface is still open work (vipengele/go#80) and the harness would depend on a shape that
-  does not exist. Command-level coverage is a follow-up.
+- **Drive the consumer's own commands.** It would prove the whole command line, but
+  `daemoncmd.NewService` is optional and a consumer mounts it where it likes, so the harness would
+  need to be told each tool's commands. `service.New` is what every consumer's service goes through.
+  A consumer covers its own commands with its own tests.
 - **A build tag for the harness.** It keeps the code out of a plain build, and hides it from
   `go vet` and `golangci-lint` on every platform that does not set the tag. The environment gate
   costs one skipped test.

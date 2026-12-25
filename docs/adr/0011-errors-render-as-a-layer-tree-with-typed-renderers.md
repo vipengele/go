@@ -1,6 +1,7 @@
 # Errors render as a layer tree, with typed renderers registered on the App
 
-Status: amends ADR-0010.
+Status: amends ADR-0010
+(`0010-errors-map-to-exit-codes-through-a-registry-with-coded-and-reported-in-cli-spec.md`).
 
 A tool's error is usually a chain: `load config: open app.yml: file does not exist`, or a joined
 error whose children are chains of their own. Printed as one line, the layers run together and a

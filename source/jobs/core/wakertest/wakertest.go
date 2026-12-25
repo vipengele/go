@@ -28,9 +28,10 @@ const (
 
 var _ core.Waker = (*Waker)(nil)
 
-// Waker is a core.Waker for tests. Its methods are safe to call from any goroutine, a delivery's
-// handler included: no lock is held while a delivery is posted, so the handler may call Register
-// and Cancel.
+// Waker is a core.Waker for tests. Its methods are safe to call from any goroutine. A delivery's
+// handler may call any of them but Advance, such as Register and Cancel: the lock guarding the
+// Waker's state is not held while a delivery is posted. A handler that calls Advance blocks until
+// its delivery times out, since the Advance that posted the delivery is still running.
 //
 // A delivery that fails, by a transport error, a timeout or an answer outside 2xx, is redelivered
 // after a backoff measured on the manual clock: the initial backoff after the first failure,
@@ -211,6 +212,7 @@ func (w *Waker) collect(keep func(Registration) bool) []Registration {
 // earliest first and, for equal times, in registration order. The clock reads each delivery's due
 // time while it is posted. A Wake-up that a delivery registers, and a redelivery, falling due
 // within the window are delivered in the same call, so when Advance returns nothing due remains.
+// Concurrent calls run one after the other, so a delivery's handler must not call Advance.
 func (w *Waker) Advance(d time.Duration) {
 	w.advancing.Lock()
 	defer w.advancing.Unlock()
@@ -250,8 +252,9 @@ func (w *Waker) next(end time.Time) (*entry, time.Time) {
 	return first, first.dueAt
 }
 
-// deliver posts the Wake-up of e and reports whether it was answered with a 2xx status. It holds
-// no lock, so the handler may call back into the Waker.
+// deliver posts the Wake-up of e and reports whether it was answered with a 2xx status. It does not
+// hold mu while it posts, so the handler may call back into the Waker, but never into Advance, which
+// holds advancing.
 func (w *Waker) deliver(e *entry) bool {
 	w.mu.Lock()
 	wu := e.reg.Wakeup
