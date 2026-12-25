@@ -24,6 +24,7 @@ import (
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/securityctx"
+	"go.vipengele.org/host"
 )
 
 func builderHandler() http.Handler {
@@ -113,7 +114,7 @@ func TestBuilderKeepsTheFirstErrorAndIgnoresLaterCalls(t *testing.T) {
 		t.Fatal("Build succeeded, want an error")
 	}
 
-	b.Logger(nil).Logger(logger).Addr("0.0.0.0:8080").MaxBodyBytes(64)
+	b.Logger(nil).HostedBy(nil).Logger(logger).Addr("0.0.0.0:8080").MaxBodyBytes(64)
 	b.TLS(&tls.Config{MinVersion: tls.VersionTLS12})
 
 	_, err := b.Build(context.Background())
@@ -149,8 +150,12 @@ func TestBuilderIgnoresEverySetterAfterAnError(t *testing.T) {
 		Authenticator(Static(BearerToken(func() string { return "secret" }, securityctx.User("alice")))).
 		BearerTokenFunc(func() string { return "secret" }, securityctx.User("alice")).
 		UnauthenticatedPaths("/livez").
-		Timeouts(Timeouts{Read: time.Second})
+		Timeouts(Timeouts{Read: time.Second}).
+		HostedBy(secondaryHost(t))
 
+	if b.hostedBy != nil {
+		t.Error("hostedBy set after the error, want nil")
+	}
 	if b.hosts != nil {
 		t.Errorf("hosts = %v, want none", b.hosts)
 	}
@@ -1068,5 +1073,99 @@ func TestBuilderIgnoresCacheControlAndCORSAfterAnError(t *testing.T) {
 	}
 	if _, err := b.Build(context.Background()); err == nil || err.Error() != first.Error() {
 		t.Errorf("err = %v, want the first error %v", err, first)
+	}
+}
+
+func secondaryHost(t *testing.T, opts ...host.Option) *host.Host {
+	t.Helper()
+	h, err := host.New(append([]host.Option{host.Secondary()}, opts...)...)
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	return h
+}
+
+func TestHostedBuilderLogsToTheExplicitLoggerElseTheHosts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		configure             func(b *Builder, h *host.Host, explicit *logging.Logger) *Builder
+		wantHost, wantWritten bool
+	}{
+		"host logger":      {func(b *Builder, h *host.Host, _ *logging.Logger) *Builder { return b.HostedBy(h) }, true, false},
+		"logger then host": {func(b *Builder, h *host.Host, l *logging.Logger) *Builder { return b.Logger(l).HostedBy(h) }, false, true},
+		"host then logger": {func(b *Builder, h *host.Host, l *logging.Logger) *Builder { return b.HostedBy(h).Logger(l) }, false, true},
+		"discarding logger": {func(b *Builder, h *host.Host, _ *logging.Logger) *Builder {
+			return b.Logger(logging.Discard()).HostedBy(h)
+		}, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hostLogger, hostOut := bufferLogger()
+			explicit, explicitOut := bufferLogger()
+			h := secondaryHost(t, host.WithLogger(hostLogger))
+			srv := mustBuild(t, tc.configure(New(builderHandler()), h, explicit))
+			serveStatus(srv, "/orders", "")
+
+			if got := strings.Contains(hostOut.String(), "/orders"); got != tc.wantHost {
+				t.Errorf("host logger written = %t, want %t: %q", got, tc.wantHost, hostOut)
+			}
+			if got := strings.Contains(explicitOut.String(), "/orders"); got != tc.wantWritten {
+				t.Errorf("explicit logger written = %t, want %t: %q", got, tc.wantWritten, explicitOut)
+			}
+			if members := h.Members(); len(members) != 1 || members[0].Name() != "http" {
+				t.Errorf("Members = %v, want the server", members)
+			}
+		})
+	}
+}
+
+func TestUnhostedBuilderLogsNowhere(t *testing.T) {
+	var out bytes.Buffer
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+
+	serveStatus(mustBuild(t, New(builderHandler()).Addr(":0")), "/orders", "")
+
+	if out.Len() != 0 {
+		t.Errorf("logged %q, want nothing", &out)
+	}
+}
+
+func TestHostedByNilHostIsAnError(t *testing.T) {
+	if _, err := New(builderHandler()).HostedBy(nil).Build(context.Background()); err == nil {
+		t.Error("Build = nil error, want one")
+	}
+}
+
+func TestHostedBuilderThatFailsAddsNoMember(t *testing.T) {
+	h := secondaryHost(t)
+	for name, b := range map[string]*Builder{
+		"nil handler":    New(nil).HostedBy(h),
+		"recorded error": New(builderHandler()).HostedBy(h).Logger(nil),
+		"cors":           New(builderHandler()).HostedBy(h).CORS(CORSOptions{}),
+		"factory": New(builderHandler()).HostedBy(h).
+			Authenticator(func(*Binding) Authenticator { return nil }),
+	} {
+		if _, err := b.Build(context.Background()); err == nil {
+			t.Errorf("%s: Build = nil error, want one", name)
+		}
+	}
+	if members := h.Members(); len(members) != 0 {
+		t.Errorf("Members = %v, want none", members)
+	}
+}
+
+func TestHostedBuilderServeIsAnErrorThatAddsNothing(t *testing.T) {
+	h := secondaryHost(t)
+	// An address that cannot be bound tells a bind attempt from the refusal.
+	err := New(builderHandler()).HostedBy(h).Addr("invalid address").Serve(context.Background(), time.Second)
+	var op *net.OpError
+	if err == nil || errors.As(err, &op) {
+		t.Errorf("Serve = %v, want the hosted builder refused", err)
+	}
+	if err := New(nil).HostedBy(h).Serve(context.Background(), time.Second); !errors.Is(err, ErrNilHandler) {
+		t.Errorf("Serve with a nil handler = %v, want ErrNilHandler", err)
+	}
+	if members := h.Members(); len(members) != 0 {
+		t.Errorf("Members = %v, want none", members)
 	}
 }
