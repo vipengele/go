@@ -2,7 +2,7 @@
 
 Status: accepted. It follows [0003-the-library-is-three-projects-cli-update-and-daemon.md](0003-the-library-is-three-projects-cli-update-and-daemon.md), which
 assigns install-script templates to `update`, and reconciles it with
-[0021-the-completion-installer-is-cli-spec-completioninstall-with-an-update-post-hook.md](0021-the-completion-installer-is-cli-spec-completioninstall-with-an-update-post-hook.md), which
+[0079-the-completion-installer-is-cli-spec-completioninstall-with-an-update-post-hook.md](0079-the-completion-installer-is-cli-spec-completioninstall-with-an-update-post-hook.md), which
 keeps the completion path table in `cli/spec` and leaves the full `install.sh` to each tool. The
 verification rule is that of [0020-a-download-returns-a-verified-archive-the-caller-never-sees-unverified.md](0020-a-download-returns-a-verified-archive-the-caller-never-sees-unverified.md). Its PowerShell
 counterpart for Windows and the GOOS each renderer resolves with are recorded in
@@ -19,7 +19,7 @@ shell completion.
 - **Placement.** `installscript` is a new public package of the `update` project, module
   `go.vipengele.org/update/installscript`. Its template inserts the output of
   `completioninstall.Snippet(BinaryName)` verbatim and never copies the completion path table into
-  `update`. ADR-0021 put the table and its sh form in `cli/spec/completioninstall` and called a full
+  `update`. ADR-0079 put the table and its sh form in `cli/spec/completioninstall` and called a full
   `install.sh` out of scope, each tool embedding the snippet in its own script; ADR-0003 puts install
   templates in `update`. The two agree only when `update`'s template embeds the rendered snippet.
   The snippet's own test proves that the path it selects equals the Go `Target` for every shell, so
@@ -79,7 +79,7 @@ shell completion.
 ## Considered options
 
 - **Copying the path table into `update`.** Two hand-maintained copies drift without a test able to
-  see both. ADR-0021 rejected it for the same reason.
+  see both. ADR-0079 rejected it for the same reason.
 - **The full script in `cli/spec/completioninstall`.** It would put the release contract, the asset
   naming, the checksums and the download layout, in `cli/spec`, which knows nothing of releases.
 - **`spec.Identity` as the only input.** The identity cannot follow a custom `AssetTemplate`, so a

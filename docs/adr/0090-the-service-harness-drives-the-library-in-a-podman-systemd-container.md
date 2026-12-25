@@ -1,7 +1,7 @@
 # The service harness drives the library in a podman systemd container
 
-Status: accepted. It adds a test harness to the systemd driver of ADR-0024
-(`0024-service-drivers-are-selected-at-runtime.md`), whose unit rendering depends on the options of
+Status: accepted. It adds a test harness to the systemd driver of ADR-0082
+(`0082-service-drivers-are-selected-at-runtime.md`), whose unit rendering depends on the options of
 ADR-0028 (`0028-driver-specific-settings-are-options-not-config-fields.md`). A project may contain a
 nested project (`0060-an-adapter-lives-with-the-project-it-adapts-as-a-nested-module.md`) and there
 is no `tools/` directory (ADR-0047), so neither decides where the harness lives.

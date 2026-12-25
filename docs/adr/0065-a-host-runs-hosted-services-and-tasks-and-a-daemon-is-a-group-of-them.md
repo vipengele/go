@@ -2,7 +2,7 @@
 
 Status: accepted. It supersedes the Runner contract and the Supervisor of
 `0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` and
-`0014-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`, whose start-when-ready
+`0071-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`, whose start-when-ready
 contract, reverse stop order and single grace period carry over to `host`. It amends
 `0018-logging-is-an-opt-in-app-option.md`: under a Host, logging is configured by a Host step and may
 be set from configuration as well as from flags. It amends

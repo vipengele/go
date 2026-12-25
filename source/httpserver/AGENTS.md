@@ -4,7 +4,7 @@
 (`Addr`, `Logger`, `TLS`, `AllowedHosts`, `AllowedOrigins`, `CORS`, `CacheControl`, `Authenticator`,
 `BearerTokenFunc` (token func and the `securityctx.Principal` it authenticates as), `UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build(ctx)`
 wraps the handler in a fixed chain of hardening middleware (request ID, recover, log, secure headers,
-host and origin allow-lists, CORS when configured, authentication when configured, body limit), sets conservative timeouts and limits, and returns the `*http.Server` (ADR-0026, ADR-0049):
+host and origin allow-lists, CORS when configured, authentication when configured, body limit), sets conservative timeouts and limits, and returns the `*http.Server` (ADR-0084, ADR-0049):
 
 ```go
 srv, err := httpserver.New(h).Addr(":8080").BearerTokenFunc(tok, securityctx.User("svc")).UnauthenticatedPaths("/livez").Build(ctx)
@@ -52,6 +52,10 @@ error, and without it nothing logs.
 `UpdateReporter`) and `Handler` for `/livez`, `/readyz` and `/status`. Its JSON keys, the `/status`
 envelope written with `envelope.Write` and `daemon`'s `status --json` are one wire contract, pinned
 by tests on both sides.
+
+A check, and the `UpdateReporter`, has one run at a time, shared by concurrent snapshots and ending at
+the check timeout: its context carries the starting caller's values, never that caller's cancellation
+or security context, so a dropped probe fails no other caller's (ADR-0025).
 
 ## Commands (run from `source/httpserver`)
 

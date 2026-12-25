@@ -2,8 +2,8 @@
 
 Status: accepted. It extends ADR-0019 (`0019-the-file-lock-is-its-own-project-filelock.md`), whose
 `filelock` the daemon consumes, and ADR-0009 (`0009-platform-paths-live-in-cli-spec-paths.md`),
-whose resolver gains a runtime directory kind, and it follows the shutdown order of ADR-0014
-(`0014-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`). Its Windows
+whose resolver gains a runtime directory kind, and it follows the shutdown order of ADR-0071
+(`0071-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`). Its Windows
 verification follows `0030-windows-tests-run-for-projects-with-windows-files.md`, since `daemon`
 holds Windows files (`0034-a-requested-restart-on-windows-is-a-non-zero-service-exit.md`).
 
@@ -36,7 +36,7 @@ holder when it can.
   (ADR-0006).
 - **Supervisor integration.** `WithInstanceLock(id, opts)` makes `Run` take the lock before the
   first `Start` and release it, deferred, when `Run` returns: after the whole stop phase and never
-  between two `Stop`s, in the order of ADR-0014. A held lock starts no Runner and `Run` returns the
+  between two `Stop`s, in the order of ADR-0071. A held lock starts no Runner and `Run` returns the
   `*AlreadyRunningError`. `Run` marks the Supervisor as run before it takes the lock, so the
   Supervisor is not reusable after a held lock; a program that retries builds a new one.
 

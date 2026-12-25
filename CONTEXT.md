@@ -86,7 +86,7 @@ _Avoid_: local dependency
 
 ## Library vocabulary
 
-These name what the `cli/core`, `cli/spec`, `cli/state`, `filelock`, `update` and `daemon` projects build (ADR-0003, ADR-0018, ADR-0019). They describe the tools
+These name what the `cli/core`, `cli/spec`, `cli/state`, `filelock`, `update` and `daemon` projects build (ADR-0003, ADR-0075, ADR-0019). They describe the tools
 a consumer writes with the library, not this repo; **Release** above is a version of a project here,
 and a tool's own releases are reached through a **Release source**.
 
@@ -113,7 +113,7 @@ version)
 **Dev build**:
 A binary whose version is not a release: anything but `vMAJOR.MINOR.PATCH`, optionally with a
 prerelease, that is not a Go pseudo-version. An unknown version, a pseudo-version and a version
-carrying build metadata are all dev builds (ADR-0007). `cli/spec/version` implements the rule (ADR-0010).
+carrying build metadata are all dev builds (ADR-0007). `cli/spec/version` implements the rule (ADR-0069).
 _Avoid_: debug build, snapshot, local build (a tagged release built locally is not a dev build)
 
 **Env**:
@@ -122,7 +122,7 @@ streams and the working directory. Code takes an `Env`, never `os.Getenv` or `os
 substitute it. An `Env` also answers, per standard stream, whether that stream is a terminal;
 anything that is not a terminal file, such as a buffer in a test, is not one. An `Env` also
 delivers the interrupt signals the process receives, as a channel (`Interrupts`) that `cli/core`
-fills from SIGINT and SIGTERM (ADR-0012). An `Env` does not
+fills from SIGINT and SIGTERM (ADR-0070). An `Env` does not
 carry the platform directories: `cli/spec/paths` resolves them (ADR-0009).
 _Avoid_: environment (also means a deployment such as staging), context (`context.Context`), config
 (values loaded from a file or flags)
@@ -239,7 +239,7 @@ _Avoid_: version (a key of its own in some payloads)
 **Hook**:
 A function the **App** runs before or after every **Command** it runs, given the **Invocation** and
 the Command's path and **Annotation**s. It belongs to the tool, not to the Command, so a Command
-shared by several tools carries none; an update check is one (ADR-0009).
+shared by several tools carries none; an update check is one (ADR-0068).
 _Avoid_: middleware, callback, interceptor
 
 **Annotation**:
@@ -318,7 +318,7 @@ _Avoid_: timeout, grace period (the **Supervisor**'s stop bound)
 
 **Update state**:
 What `update` remembers between runs: the time of the last **Check attempt** and the latest release
-version it saw. Losing or corrupting it costs one extra **Update check**, nothing more (ADR-0023).
+version it saw. Losing or corrupting it costs one extra **Update check**, nothing more (ADR-0081).
 _Avoid_: cache, update config
 
 **Watermark**:
@@ -415,7 +415,7 @@ _Avoid_: timeout, deadline, shutdown timeout
 A daemon reading its configuration again while it runs, on SIGHUP, and offering the new
 configuration to each **Runner** that accepts one. A configuration that fails validation is
 refused and every **Runner** keeps the one it holds; a **Runner** that cannot take an accepted one
-ends the run as a failed start does. Not available on Windows (ADR-0025).
+ends the run as a failed start does. Not available on Windows (ADR-0083).
 _Avoid_: hot reload, refresh, restart (a restart replaces the process)
 
 **Service**:
@@ -429,13 +429,13 @@ unit, agent, microservice
 A **Service**'s message to the operating system's service manager that it is ready, that it is
 stopping, or, repeatedly, that it is alive. It tells the manager about the process and is not the
 **Readiness** answer a **Health snapshot** gives; the alive message is sent only while **Liveness**
-holds. Only systemd receives it, and only on Linux (ADR-0030).
+holds. Only systemd receives it, and only on Linux (ADR-0088).
 _Avoid_: heartbeat, ping, readiness (the **Health check** question)
 
 **Socket activation**:
 The service manager opening a **Service**'s listening sockets and handing them to the process at
 start, so the sockets exist before the process is ready and outlive its restarts. A daemon that is
-not activated this way opens its own (ADR-0030).
+not activated this way opens its own (ADR-0088).
 _Avoid_: socket passing, inherited listener (the socket handed over, not the mechanism)
 
 **Lock**:
@@ -453,20 +453,20 @@ _Avoid_: pidfile (the **Holder record** is a separate file), lockfile
 **Instance lock**:
 The **Lock** a daemon takes so that only one instance of a tool runs at a time for one **Runtime
 directory**. The Lock alone decides which instance runs; a second instance fails fast, without
-waiting, with an error that says an instance is already running (ADR-0023).
+waiting, with an error that says an instance is already running (ADR-0080).
 _Avoid_: singleton, pidfile, mutex
 
 **Holder record**:
 A file beside the **Instance lock** in which the running instance writes its process id, so that the
 error of a second instance can name the process. It describes the holder and never decides who
-runs; it may be missing, stale or unreadable (ADR-0023).
+runs; it may be missing, stale or unreadable (ADR-0080).
 _Avoid_: pidfile (a pidfile is also the lock), lock file (the **Lock file** is the file the Lock is
 taken on)
 
 **Runtime directory**:
 The directory of a tool that holds the files of its running instance, the **Instance lock** and the
 **Holder record**. It is resolved by `cli/spec/paths` like the other directories and persists
-across logins (ADR-0009, ADR-0023).
+across logins (ADR-0009, ADR-0080).
 _Avoid_: XDG_RUNTIME_DIR (the system removes it at logout), tmp directory, run directory
 
 **Driver**:
@@ -763,7 +763,7 @@ wire format), tag, label
 ## Security context vocabulary
 
 These name what `commons/securityctx` builds: who a piece of work runs as, carried in its
-`context.Context` and written into its log records (ADR-0057).
+`context.Context` and written into its log records (ADR-0095).
 
 **Security context**:
 What a piece of work runs as: a **Principal**, its own ID, the ID of the **Execution context** it was
@@ -825,7 +825,7 @@ _Avoid_: backend, sink, collector (the receiving program, not the choice)
 
 These name what the `jobs` projects build: deferred work that runs at chosen times on a worker service,
 woken from outside the database so that a scale-to-zero database and scale-to-zero services stay asleep
-between runs (ADR-0053, `0053-jobs-is-a-group-of-projects-woken-from-outside-the-database.md`). The one
+between runs (ADR-0094, `0094-jobs-is-a-group-of-projects-woken-from-outside-the-database.md`). The one
 project, `jobs/core`, holds the model, the seams, the wire contract and an in-memory store. The **Job
 service**, the **Job worker** and the **Schedule**s are decided and have no code.
 
@@ -995,7 +995,7 @@ _Avoid_: provider (also a layer of **Configuration**), driver (a **Service** man
 
 **Model description**:
 The id and the settings of a **Model**, without its API key, which a **Model** gives when asked and a
-**Turn**'s record keeps. Two descriptions that are equal name the same way of generating (ADR-0060).
+**Turn**'s record keeps. Two descriptions that are equal name the same way of generating (ADR-0096).
 _Avoid_: model info, model metadata
 
 **Model settings**:
@@ -1062,8 +1062,8 @@ These name what the `ai/agent` projects build: a long-running conversation with 
 uses tools, held across many inputs that may be days apart, over any **Model** and any store. The one
 project, `ai/agent/core`, holds the store seam, its entries and an in-memory store. The **Agent** that
 runs a **Turn**, the queue and interrupt choices of a **Busy policy** and the **Compactor** are decided
-(ADR-0058, ADR-0060,
-`0060-the-agent-store-holds-encoded-entries-and-an-abandoned-turn-is-closed-not-resumed.md`) and
+(ADR-0058, ADR-0096,
+`0096-the-agent-store-holds-encoded-entries-and-an-abandoned-turn-is-closed-not-resumed.md`) and
 have no code.
 
 **Agent**:
@@ -1105,7 +1105,7 @@ _Avoid_: lease (a **Task**'s, in **Jobs**), lock (held on a file)
 **Abandoned Turn**:
 A **Turn** whose **Claim** expired before it finished and whose **Input** was not redelivered before another
 **Input** arrived. It is recorded as abandoned when that **Input** is admitted and never resumed; the
-**Model** is told its **Input** was not answered (ADR-0060).
+**Model** is told its **Input** was not answered (ADR-0096).
 _Avoid_: failed Turn, orphaned Turn
 
 **Busy policy**:

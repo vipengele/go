@@ -10,7 +10,7 @@ anchors:
   - path: .github/workflows/ci-build.yml
     blob: d3c9dcba2f39
   - path: docs/adr/0053-projects-are-released-by-toleo.md
-    blob: 03bc5e061b32
+    blob: 51e03d8988ed
 confidence: verified
 ---
 

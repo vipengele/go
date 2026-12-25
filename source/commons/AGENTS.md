@@ -61,7 +61,7 @@ one: only this package builds a security context, through `Establish` and `RunAs
 only guarded switch and refuses unless the current principal is a system principal. `Establish` is
 unrestricted: it establishes any principal over any security context, and belongs only where work is
 authenticated, not at the start of a process
-(`docs/adr/0057-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`),
+(`docs/adr/0095-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`),
 so its caller is a trust boundary. `Attrs` writes the group `security_context` (`id`,
 `principal_kind`, `principal_id`) for a log record.
 

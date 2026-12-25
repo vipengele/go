@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "notes": {
+    "daemon-clock-context-carries-no-cause": {
+      "count": 1,
+      "first": "2026-12-25T03:45:56.886364527Z",
+      "last": "2026-12-25T03:45:56.886364527Z"
+    },
+    "daemon-health-check-has-one-result-for-all-its-kinds": {
+      "count": 1,
+      "first": "2026-12-25T03:45:56.873477998Z",
+      "last": "2026-12-25T03:45:56.873477998Z"
+    },
+    "daemon-snapshot-timeout-test-flakes": {
+      "count": 1,
+      "first": "2026-12-25T03:45:56.940676154Z",
+      "last": "2026-12-25T03:45:56.940676154Z"
+    },
+    "daemon-stuck-health-check-is-not-rerun": {
+      "count": 1,
+      "first": "2026-12-25T03:45:56.859599303Z",
+      "last": "2026-12-25T03:45:56.859599303Z"
+    },
+    "health-update-reporter-never-on-the-probe-path": {
+      "count": 1,
+      "first": "2026-12-25T03:45:56.900076881Z",
+      "last": "2026-12-25T03:45:56.900076881Z"
+    },
+    "supervisor-stop-context-not-from-run-context": {
+      "count": 1,
+      "first": "2026-12-25T03:45:56.913888345Z",
+      "last": "2026-12-25T03:45:56.913888345Z"
+    },
+    "systemd-watchdog-pings-under-lock-checks-outside": {
+      "count": 1,
+      "first": "2026-12-25T03:45:56.927165076Z",
+      "last": "2026-12-25T03:45:56.927165076Z"
+    }
+  }
+}

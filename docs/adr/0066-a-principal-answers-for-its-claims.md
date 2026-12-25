@@ -1,7 +1,7 @@
 # A principal answers for its claims
 
 Status: accepted. It supersedes these parts of
-`0057-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`:
+`0095-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`:
 "no claim, role, permission", "only these constructors make one", the zero value and the `Validate()`
 method, and the rejected option "Claims, roles or permissions on the Principal". The rest stands.
 
@@ -14,7 +14,7 @@ interface the application may implement, and it answers `HasClaim(ctx, claim) (b
   `ScopeClaim(name)` makes one of type `scope`, the claim RFC 8693 names. Types and values are compared
   exactly.
 - **The answer is live.** `HasClaim` takes a `ctx` and may return an error, so an implementation can
-  read a store and a permission can change without re-authenticating, which is what ADR-0057 kept
+  read a store and a permission can change without re-authenticating, which is what ADR-0095 kept
   permissions off the Principal for. An error is not a refusal: a server answers 500, not 403.
 - **No answer is no.** `User(id)` and `System(service)` still return a Principal, and it has no claims.
 - **Who it is does not change, by contract.** An implementation returns the same `Kind()` and `ID()`

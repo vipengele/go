@@ -4,7 +4,7 @@ Status: accepted; superseded by ADR-0049 as to its placement, the kit being a pr
 and not a package of `daemon`, its Errors clause superseded by ADR-0049 (rejections answered by an
 ordered chain of error handlers, the envelope the fallback), the rest standing, and its options (the `With…` option form of `New`) replaced by the builder of
 ADR-0049. Its Authenticator clause is amended by
-`0057-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`,
+`0095-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`,
 which has an authenticator name the Principal a request runs as. It decides the HTTP hardening that
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` leaves out. The
 Runner contract of that ADR and the health endpoints of

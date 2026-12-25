@@ -5,7 +5,7 @@ one seam, `Transport` (the method set of `http.RoundTripper`, so a `RoundTripper
 with no adapter). Read `doc.go` and `transport.go` first. It requires `resilience` and `commons`, each
 required at its last tag and developed through the root `go.work` (ADR-0053), and its tests
 double the wire with `httpclienttest`, the scripted `Transport` (ADR-0048). The policy Filters build on `resilience`
-(ADR-0051).
+(ADR-0093).
 
 ## Commands (run from `source/httpclient`)
 

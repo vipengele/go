@@ -1,5 +1,5 @@
 # release-tool — builds, signs and publishes one release of a tool built on
-# go.vipengele.org/update (ADR-0033).
+# go.vipengele.org/update (ADR-0089).
 #
 # A tool's own release workflow calls this one on a push of a `vX.Y.Z` tag,
 # pinned at the commit SHA of the tag `source/update/vX.Y.Z`, the version of its
