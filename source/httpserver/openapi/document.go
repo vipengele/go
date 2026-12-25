@@ -1,0 +1,317 @@
+package openapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/getkin/kin-openapi/openapi3"
+)
+
+// ProblemKind names what is wrong with the documents or the operations listed for them.
+type ProblemKind string
+
+const (
+	// ProblemInvalidDocument is a document that is not JSON, not OpenAPI 3.1 or breaks its rules.
+	ProblemInvalidDocument ProblemKind = "invalid_document"
+	// ProblemDuplicateOperation is a method and path that two documents declare. The names of path
+	// parameters do not tell paths apart.
+	ProblemDuplicateOperation ProblemKind = "duplicate_operation"
+	// ProblemDynamicRef is a use of the unsupported keyword $dynamicRef.
+	ProblemDynamicRef ProblemKind = "dynamic_ref"
+	// ProblemExternalRef is a $ref that leaves its document.
+	ProblemExternalRef ProblemKind = "external_ref"
+	// ProblemReservedPath is a declaration of /livez or /readyz.
+	ProblemReservedPath ProblemKind = "reserved_path"
+	// ProblemInvalidSchema is a schema that does not compile.
+	ProblemInvalidSchema ProblemKind = "invalid_schema"
+	// ProblemUnsupportedStyle is a parameter serialised in an unsupported way.
+	ProblemUnsupportedStyle ProblemKind = "unsupported_style"
+	// ProblemMissingHandler is a declared operation without a handler.
+	ProblemMissingHandler ProblemKind = "missing_handler"
+	// ProblemUnknownOperation is a handler for an operation no document declares.
+	ProblemUnknownOperation ProblemKind = "unknown_operation"
+	// ProblemDuplicateHandler is a second handler for one operation.
+	ProblemDuplicateHandler ProblemKind = "duplicate_handler"
+	// ProblemMissingAuthenticator is a secured operation on a server that does not authenticate.
+	ProblemMissingAuthenticator ProblemKind = "missing_authenticator"
+)
+
+// Problem is one reason the documents cannot be served.
+type Problem struct {
+	Kind ProblemKind
+	// Document is the index of the document at fault, or -1 when the problem is in none.
+	Document int
+	// Pointer is the JSON Pointer of the fault within the document. It is empty when the fault is
+	// the whole document or only Message says where it is.
+	Pointer string
+	Message string
+}
+
+func (p Problem) String() string {
+	var place string
+	if p.Document >= 0 {
+		place = fmt.Sprintf("document %d", p.Document)
+		if p.Pointer != "" {
+			place += " at " + p.Pointer
+		}
+		place += ": "
+	}
+	return fmt.Sprintf("%s%s: %s", place, p.Kind, p.Message)
+}
+
+// ProblemsError lists every problem found at start-up.
+type ProblemsError struct {
+	Problems []Problem
+}
+
+func (e *ProblemsError) Error() string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "openapi: %d problem(s)", len(e.Problems))
+	for _, problem := range e.Problems {
+		text.WriteString("\n- " + problem.String())
+	}
+	return text.String()
+}
+
+// operation is one method of one path, as its document declares it.
+type operation struct {
+	document int    // index of the document
+	raw      any    // the document as decoded JSON, its numbers json.Number
+	pointer  string // JSON Pointer of the operation within raw
+	method   string
+	template pathTemplate
+	spec     *openapi3.Operation
+	item     *openapi3.PathItem
+	security security
+}
+
+// load returns the operations of the documents that can be read, and every problem of all documents.
+// The operations may be served only when there is no problem. They are returned with the problems so
+// that a later check can add its own.
+func load(ctx context.Context, documents [][]byte) ([]*operation, []Problem) {
+	var operations []*operation
+	var problems []Problem
+	declared := map[string]*operation{}
+	for index, data := range documents {
+		found, reported := loadDocument(ctx, index, data)
+		problems = append(problems, reported...)
+		for _, op := range found {
+			key := op.method + " " + op.template.shape
+			first, duplicate := declared[key]
+			if !duplicate {
+				declared[key] = op
+				operations = append(operations, op)
+				continue
+			}
+			// Two such paths in one document make it invalid, which its validation reports.
+			if first.document != index {
+				problems = append(problems, Problem{
+					Kind: ProblemDuplicateOperation, Document: index, Pointer: op.pointer,
+					Message: fmt.Sprintf("%s %s is declared by document %d as %s",
+						op.method, op.template.path, first.document, first.template.path),
+				})
+			}
+		}
+	}
+	return operations, problems
+}
+
+func loadDocument(ctx context.Context, index int, data []byte) ([]*operation, []Problem) {
+	var problems []Problem
+	report := func(kind ProblemKind, pointer, message string) {
+		problems = append(problems, Problem{Kind: kind, Document: index, Pointer: pointer, Message: message})
+	}
+
+	raw, err := decodeJSON(data)
+	if err != nil {
+		report(ProblemInvalidDocument, "", "a document must be JSON: "+err.Error())
+		return nil, problems
+	}
+	root, ok := raw.(map[string]any)
+	if !ok {
+		report(ProblemInvalidDocument, "", "a document must be a JSON object")
+		return nil, problems
+	}
+
+	findRefs(raw, "", report)
+	paths, _ := root["paths"].(map[string]any)
+	for _, path := range []string{"/livez", "/readyz"} {
+		if _, declared := paths[path]; declared {
+			report(ProblemReservedPath, "/paths/"+escapePointer(path), path+" is reserved for health checks")
+		}
+	}
+
+	version, _ := root["openapi"].(string)
+	if (&openapi3.T{OpenAPI: version}).OpenAPIMajorMinor() != "3.1" {
+		report(ProblemInvalidDocument, "/openapi", fmt.Sprintf("version %q is not a known 3.1 version", version))
+		return nil, problems
+	}
+	doc, err := openapi3.NewLoader().LoadFromData(data)
+	if external := (*openapi3.DisallowedExternalRefError)(nil); errors.As(err, &external) {
+		// The loader also follows a $ref in places findRefs passes over, such as a named example.
+		if !slices.ContainsFunc(problems, func(p Problem) bool { return p.Kind == ProblemExternalRef }) {
+			report(ProblemExternalRef, "", externalRefMessage(external.Ref))
+		}
+		return nil, problems
+	}
+	if err != nil {
+		report(ProblemInvalidDocument, "", err.Error())
+		return nil, problems
+	}
+	for _, err := range validate(ctx, doc) {
+		var pointer string
+		if undefined := (*openapi3.SecurityRequirementSchemeUndefinedError)(nil); errors.As(err, &undefined) {
+			pointer = undefined.JSONPointer
+		}
+		report(ProblemInvalidDocument, pointer, err.Error())
+	}
+
+	var operations []*operation
+	items := doc.Paths.Map()
+	for _, path := range slices.Sorted(maps.Keys(items)) {
+		item := items[path]
+		if item == nil || !strings.HasPrefix(path, "/") {
+			continue // validate reports a path without the slash; a null item declares nothing.
+		}
+		itemPointer := "/paths/" + escapePointer(path)
+		template, err := parseTemplate(path)
+		if err != nil {
+			report(ProblemInvalidDocument, itemPointer, err.Error())
+			continue
+		}
+		specs := item.Operations()
+		for _, method := range slices.Sorted(maps.Keys(specs)) {
+			pointer, ok := locate(raw, itemPointer, strings.ToLower(method))
+			if !ok {
+				report(ProblemInvalidDocument, itemPointer, "$ref does not point directly at a path item")
+				break
+			}
+			operations = append(operations, &operation{
+				document: index, raw: raw, pointer: pointer,
+				method: method, template: template, spec: specs[method], item: item,
+				security: securityOf(doc, specs[method]),
+			})
+		}
+	}
+	return operations, problems
+}
+
+// validate returns every way doc breaks the rules of OpenAPI 3.1. Examples and defaults that do not
+// match their schema break none, and whether a pattern is usable is for the schema's compiler to say.
+func validate(ctx context.Context, doc *openapi3.T) []error {
+	err := doc.Validate(ctx,
+		openapi3.EnableMultiError(),
+		openapi3.DisableExamplesValidation(),
+		openapi3.DisableSchemaDefaultsValidation(),
+		openapi3.DisableSchemaPatternValidation(),
+		// The library takes the 3.1 field components.pathItems for an unknown one.
+		openapi3.AllowExtraSiblingFields("pathItems"),
+	)
+	if err == nil {
+		return nil
+	}
+	if all, ok := err.(openapi3.MultiError); ok {
+		return all
+	}
+	return []error{err}
+}
+
+// decodeJSON decodes the one JSON value data holds, keeping its numbers as written.
+func decodeJSON(data []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("data after the top-level value")
+	}
+	return value, nil
+}
+
+// findRefs reports each $dynamicRef and each external $ref below value. It tells a keyword from a
+// name, such as a property called "$ref" or "default", and passes over literal values and extensions.
+// It reads the raw document because the loader drops a $dynamicRef silently.
+func findRefs(value any, pointer string, report func(kind ProblemKind, pointer, message string)) {
+	switch value := value.(type) {
+	case []any:
+		for i, element := range value {
+			findRefs(element, pointer+"/"+strconv.Itoa(i), report)
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(value)) {
+			child := pointer + "/" + escapePointer(key)
+			switch key {
+			case "$dynamicRef":
+				report(ProblemDynamicRef, child, "$dynamicRef is not supported")
+			case "$ref":
+				if ref, ok := value[key].(string); ok && !strings.HasPrefix(ref, "#") {
+					report(ProblemExternalRef, child, externalRefMessage(ref))
+				}
+			case "example", "examples", "default", "const", "enum":
+			case "properties", "patternProperties", "$defs", "dependentSchemas", "dependentRequired",
+				"schemas", "parameters", "headers", "requestBodies", "responses", "securitySchemes",
+				"links", "callbacks", "pathItems", "paths", "webhooks", "content", "encoding",
+				"variables", "mapping", "scopes":
+				names, ok := value[key].(map[string]any)
+				if !ok {
+					findRefs(value[key], child, report)
+					continue
+				}
+				// Among these only the Paths and Responses Objects take extensions beside their names.
+				extensible := key == "paths" || key == "responses" && child != "/components/responses"
+				for _, name := range slices.Sorted(maps.Keys(names)) {
+					if !extensible || !strings.HasPrefix(name, "x-") {
+						findRefs(names[name], child+"/"+escapePointer(name), report)
+					}
+				}
+			default:
+				if !strings.HasPrefix(key, "x-") {
+					findRefs(value[key], child, report)
+				}
+			}
+		}
+	}
+}
+
+func externalRefMessage(ref string) string {
+	return fmt.Sprintf("$ref %q leaves the document", ref)
+}
+
+// locate returns the JSON Pointer of the member key of the object at pointer. An object without the
+// member is followed through its $ref, as the loader merges the two. The member must be one the
+// loaded model has: a cycle of references without it does not end.
+func locate(raw any, pointer, key string) (string, bool) {
+	for {
+		object := raw
+		for token := range strings.SplitSeq(strings.TrimPrefix(pointer, "/"), "/") {
+			members, _ := object.(map[string]any)
+			object = members[strings.NewReplacer("~1", "/", "~0", "~").Replace(token)]
+		}
+		members, _ := object.(map[string]any)
+		if members[key] != nil {
+			return pointer + "/" + escapePointer(key), true
+		}
+		ref, _ := members["$ref"].(string)
+		target, err := url.PathUnescape(strings.TrimPrefix(ref, "#"))
+		if err != nil || target == "" {
+			return "", false
+		}
+		pointer = target
+	}
+}
+
+// escapePointer escapes one token of a JSON Pointer.
+func escapePointer(token string) string {
+	return strings.NewReplacer("~", "~0", "/", "~1").Replace(token)
+}

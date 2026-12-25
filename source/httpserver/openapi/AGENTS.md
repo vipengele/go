@@ -17,6 +17,11 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 ## Layout
 
 - `doc.go` — the package documentation.
+- `document.go` — `load` reads the JSON documents, checks them and lists their operations; the
+  exported `Problem`, its kinds and `ProblemsError`.
+- `match.go` — path templates and the `matcher`, whose `match` alone decides which operation a request
+  has. What skips authentication and what serves the request both ask it.
+- `security.go` — the security in effect for an operation: open, or alternatives of scopes.
 
 ## Gotchas
 
