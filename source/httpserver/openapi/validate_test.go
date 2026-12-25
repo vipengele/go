@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"go.vipengele.org/httpserver"
 )
 
@@ -41,6 +42,13 @@ func checkerOf(t *testing.T, doc string) *checker {
 		t.Fatalf("problems: %v", problems)
 	}
 	return checkers[operations[0]]
+}
+
+// failuresOf returns every failure check visits.
+func failuresOf(schema *jsonschema.Schema, value any) []failure {
+	var all []failure
+	check(schema, value, func(f failure) { all = append(all, f) })
+	return all
 }
 
 func TestBodyErrors(t *testing.T) {
@@ -159,6 +167,101 @@ func TestErrorsAreBounded(t *testing.T) {
 	}
 }
 
+// The errors of a body are ordered by whole tokens, the name of an undeclared property being the last
+// one of its path, and the same ones are listed however many properties are undeclared.
+func TestUndeclaredPropertiesAreOrderedByPath(t *testing.T) {
+	const integer = `{"type":"integer"}`
+	c := checkerOf(t, postSchema(`{"properties":{"x":{"additionalProperties":false,
+		"properties":{"b":{"properties":{"c":`+integer+`}},"b!":`+integer+`,"y":`+integer+`}},"x!":`+integer+`}}`))
+	const wrong = `"b":{"c":""},"b!":"","y":""`
+	many := make([]string, 0, 2*maxErrors)
+	var listed []string
+	for i := range 2 * maxErrors {
+		name := "u" + strconv.Itoa(1000+i)
+		many = append(many, `"`+name+`":0`)
+		listed = append(listed, "body /x/"+name+" is not allowed")
+	}
+	before := []string{"body /x/a is not allowed", "body /x/b/c must be integer", "body /x/b! must be integer"}
+	tests := []struct {
+		name, body string
+		want       []string
+	}{
+		{"among wrong members", `{"x!":"","x":{"z":0,"a":0,"bb":0,` + wrong + `}}`, append(slices.Clone(before),
+			"body /x/bb is not allowed", "body /x/y must be integer", "body /x/z is not allowed", "body /x! must be integer")},
+		{"more than are listed", `{"x!":"","x":{"a":0,` + strings.Join(many, ",") + `,` + wrong + `}}`,
+			append(slices.Clone(before), listed[:maxErrors-len(before)]...)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
+			r.Header.Set("Content-Type", "application/json")
+			_, err := c.request(r, nil)
+			wantFields(t, err, test.want...)
+		})
+	}
+}
+
+// Each further failure of a body allocates little, however deep the value it is about and however many
+// others that value has.
+func TestFailuresOfManyNames(t *testing.T) {
+	const levels = 49 // each an object and an array
+	const required = 40
+	lacked := make([]string, required)
+	var missing []string
+	for i := range lacked {
+		lacked[i] = strconv.Quote("p" + strconv.Itoa(10+i))
+	}
+	for _, path := range []string{"/0", "/1", "/10"} {
+		for _, name := range lacked {
+			missing = append(missing, "body "+path+" is missing the property "+name)
+		}
+	}
+	var undeclared []string
+	for i := range maxErrors {
+		undeclared = append(undeclared, "body "+strings.Repeat("/or/0", levels)+"/"+strconv.Itoa(10_000+i)+" is not allowed")
+	}
+	tests := []struct {
+		name, schema string
+		body         func(count int) string
+		count        int // body(2*count) is within maxFailuresSize
+		failures     int // for each of count
+		bytes        int // the most a further failure allocates, under half of what holding it with its path takes
+		want         []string
+	}{
+		{"undeclared in a deep object", `{"properties":{"or":{"items":{"$ref":"#` + nestedSchema + `"}}},"additionalProperties":false}`,
+			func(count int) string {
+				members := make([]string, count)
+				for i := range members {
+					members[i] = `"` + strconv.Itoa(10_000+i) + `":0`
+				}
+				return strings.Repeat(`{"or":[`, levels) + "{" + strings.Join(members, ",") + "}" + strings.Repeat("]}", levels)
+			}, 2000, 1, 2500, undeclared},
+		{"required of many objects", `{"items":{"required":[` + strings.Join(lacked, ",") + `]}}`,
+			func(count int) string { return "[{}" + strings.Repeat(",{}", count-1) + "]" },
+			2000, required, 400, missing[:maxErrors]},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := checkerOf(t, postSchema(test.schema))
+			allocated := func(count int) int {
+				r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body(count)))
+				r.Header.Set("Content-Type", "application/json")
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				_, err := c.request(r, nil)
+				runtime.ReadMemStats(&after)
+				wantFields(t, err, test.want...)
+				return int(after.TotalAlloc - before.TotalAlloc)
+			}
+			// The difference leaves out what the listed errors take.
+			each := (allocated(2*test.count) - allocated(test.count)) / (test.count * test.failures)
+			if each > test.bytes {
+				t.Errorf("allocated %d bytes for each further failure, want at most %d", each, test.bytes)
+			}
+		})
+	}
+}
+
 // nestedSchema is the pointer of the schema of a postSchema document, for one that refers to itself.
 const nestedSchema = "/paths/~1a/post/requestBody/content/application~1json/schema"
 
@@ -222,7 +325,7 @@ func TestLargeBodies(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				allocated(func() { failed = check(c.body.content["application/json"], document) })
+				allocated(func() { failed = failuresOf(c.body.content["application/json"], document) })
 			} else {
 				r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
 				r.Header.Set("Content-Type", "application/json")
@@ -259,7 +362,7 @@ func TestManyWrongValuesAreListed(t *testing.T) {
 	const values = 50_000
 	c := checkerOf(t, postSchema(`{"type":"array","items":{"type":"string"}}`))
 	document := slices.Repeat([]any{json.Number("0")}, values)
-	if got := check(c.body.content["application/json"], document); len(got) != values {
+	if got := failuresOf(c.body.content["application/json"], document); len(got) != values {
 		t.Errorf("%d failures, want %d", len(got), values)
 	}
 }
@@ -426,7 +529,7 @@ func TestRefusedNamesInManyObjects(t *testing.T) {
 			}
 
 			var got []string
-			for _, f := range check(c.body.content["application/json"], document) {
+			for _, f := range failuresOf(c.body.content["application/json"], document) {
 				got = append(got, pointerOf(f.location))
 			}
 
