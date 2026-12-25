@@ -1,17 +1,264 @@
 {
   "branch": "claude/wizardly-fermat-p0zya7",
   "created": "2026-12-25T08:34:45Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "968a1f70a4daf8c614f353eb0ae3f671d5326617",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "end_line": 85,
+        "failure_scenario": "A program calls UseUpdateGuard(h, machine) with a selfupdate.Machine over NewFileStore, as doc.go shows. After Boot, another process (such as a CLI update command that is suspended or stuck on a network filesystem) holds <record>.lock, or the record's filesystem stalls. At host.EventReady, Host.run calls observe(context.WithoutCancel(ctx), EventReady), then confirmCompanion.Observe, Machine.Confirm, FileStore.Update and lock.Lock(ctx), which polls forever. The service manager sends SIGTERM and live is cancelled, but Host.run is still inside observe and never reaches shutdown. No member's Stop is called and the grace period never begins, so the process stays up until it is killed, without a graceful shutdown.",
+        "fingerprint": "109bfa474458",
+        "issue": "Under a Host, UpdateGuard.Confirm runs on the Host's own goroutine with a context that is never cancelled. The Host gives EventReady with context.WithoutCancel(ctx) (source/host/host.go:230), and Observe passes that context straight to Confirm. Confirm has no deadline either. The shipped guard relies on the context to end its waits: filelock's Lock polls until ctx is done (source/filelock/filelock.go:107-129), and FileStore.Update returns from stalled I/O only on ctx.Done(). A Confirm that waits therefore blocks the Host for good: SIGTERM, a cancelled Run context and an SCM Stop are all ignored, and no member is stopped. WithUpdateGuard passes Run's cancellable context, so the same wait ends there when shutdown is asked for.",
+        "origin": "introduced",
+        "path": "source/daemon/useupdate.go",
+        "roots": [
+          5053812722
+        ],
+        "severity": "RED",
+        "start_line": 81,
+        "suggestion": "Give Confirm a context that ends when the Host begins to stop. For example, run Confirm in the companion's own service goroutine, triggered by EventReady, with a context cancelled when the Host's live context ends (EventStopping cannot arrive while Observe blocks the Host goroutine). At the least, bound it with withDeadline on h.Clock() and h.StartTimeout(). Add a test in which Confirm waits on ctx.Done() and the Host is cancelled."
+      },
+      "fingerprint": "109bfa474458",
+      "fix_files": [
+        "source/daemon/useupdate.go",
+        "source/daemon/useupdate_test.go",
+        "source/daemon/AGENTS.md"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 81,
+      "loses": "The operator of a program built as doc.go shows: SIGTERM, a cancelled Run context or an SCM Stop is ignored, and the process has to be killed with no member stopped gracefully.",
+      "needs": [
+        {
+          "condition": "Another process holds the record's lock without releasing it, or the record's file system stalls, when the Host becomes ready",
+          "line": "source/daemon/selfupdate/store.go:90"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/useupdate.go",
+      "reachable_by": "source/daemon/doc.go:23",
+      "reason": "Confirm was called synchronously from Observe with a context that never ended, so a held lock or stalled I/O kept the Host from seeing a stop. It now runs in the companion's own goroutine and its context ends one second after the companion's Stop began, or with the grace period.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestUseUpdateGuardAStopEndsAConfirmStillRunning",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:race-condition",
+      "commit": "70a2d9fb624d287d57f9cf6c875591d8fc71b6b6",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:race-condition",
+        "end_line": 102,
+        "failure_scenario": "A program calls UseInstanceLock and UseUpdateGuard, as the doc.go example shows, and boots a build that is past its boot-attempt limit. Boot enters selfupdate restoreAside or restoreInPlace, whose os.Rename and os.Remove calls take no context, and one of them stalls on a slow or network disk or behind an antivirus scan. A guard that ignores its context behaves the same way. The start timeout expires (default 30s), or a SIGTERM arrives. engine.launch returns through `case <-l.expiry(ctx)` (source/host/engine.go:248) and shutdown begins. stopMember waits for update-guard only until the grace period ends (default 10s). It then calls Stop on 'reload', which gives SIGHUP its default action back, and on 'instance-lock', which releases the lock. Boot is still running at that point. A replacement started by the service manager or an operator now takes the instance lock while the first process is still changing the binary. Host.Run also returns, so main exits and can kill the rollback between `ops.rename(rec.Target, failed)` and `ops.rename(rec.Backup, rec.Target)`, leaving no executable at the target. The trigger is a stall, not a hostile input. I found no in-tree production caller of UseUpdateGuard, only the documented use. With selfupdate.FileStore, the store's own file lock still serialises the record and the restore between processes. That limits the concurrent-rollback half for this guard, but not the exit in mid-rollback, and not other UpdateGuard implementations.",
+        "fingerprint": "fe7eb7d861ad",
+        "issue": "The instance lock is released while the update guard's Boot can still be running. Boot runs in the Start of a Host member, so the Host abandons it once the start timeout and then the grace period are spent. It then calls the lock companion's Stop without waiting for Boot. bootCompanion.Start states the rule this breaks: 'Boot must not run without it'. That rule is enforced only when Stop arrives before Start, not when Boot is already running. Supervisor.runNode has no such window: it calls bootUpdate synchronously and releases the lock in a defer, so the lock outlives Boot. The harm is to the integrity of the installed binary. A second instance can be admitted, or the process can exit, in the middle of a rollback. The rollback on Windows is two renames, with no file at the target path between them. The correctness reviewer may report the same lines.",
+        "origin": "introduced",
+        "path": "source/daemon/uselock.go",
+        "roots": [
+          5053812729
+        ],
+        "severity": "AMBER",
+        "start_line": 92,
+        "suggestion": "Keep the lock held until a Boot in progress has returned, as Supervisor.runNode does. One way is for bootCompanion to handle its own host.EventMemberStopping in Observe by waiting for the running Boot. The Host calls Observe synchronously, and windowsCompanion already uses that technique to hold the stop until the SCM has been told. If an unbounded wait is not acceptable, do not release the lock explicitly while Boot is in flight and let process exit release it. Document that Boot may be cut short by process exit."
+      },
+      "fingerprint": "fe7eb7d861ad",
+      "fix_files": [
+        "source/daemon/useupdate.go",
+        "source/daemon/useupdate_test.go",
+        "source/daemon/AGENTS.md"
+      ],
+      "harm": "data",
+      "issue": null,
+      "line": 92,
+      "loses": "The operator of a self-updating daemon built as doc.go shows: a process that exits in mid-rollback on Windows leaves no executable at the target path, and a second instance can be admitted while the first still changes the binary.",
+      "needs": [
+        {
+          "condition": "The pending update is past its boot-attempt limit, so Boot rolls it back",
+          "line": "source/daemon/selfupdate/machine.go:191"
+        },
+        {
+          "condition": "A file system call of the rollback stalls past the end of the start phase and the whole grace period",
+          "line": "source/daemon/selfupdate/fsops.go:17"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/uselock.go",
+      "reachable_by": "source/daemon/doc.go:23",
+      "reason": "The Host abandoned a Boot still running once the grace period was spent, then released the lock and returned. bootCompanion now waits for it at its own EventMemberStopping, which the Host waits for whatever is left of the grace period.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUseUpdateGuardARunningBootHoldsTheLockAndRunPastTheGracePeriod",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/host/engine.go:390-398",
+        "source/daemon/uselock.go:95-103",
+        "source/daemon/instance.go:104-111"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 102,
+        "failure_scenario": "A member's Stop outlasts the grace period (host.WithGrace, 10s by default). engine.stopMember then reaches \"instance-lock\" with ctx done, runs `go func() { stopped <- guard(... Stop) }()` and returns at once, and Host.Run returns ErrStopTimeout. If the scheduler has not yet run that goroutine, the lock is still held. A caller that then builds a new Host in the same process, or calls AcquireInstance, gets ErrAlreadyRunning naming its own pid. If main exits instead, instance.holder is left behind because Release never ran. Under UseWindowsService the SCM may be told the service stopped, and relaunch it, while the old process still holds the lock.",
+        "fingerprint": "d1e23c66aef1",
+        "issue": "The instance lock is released only in the companion's Stop. Once the grace period is spent, the Host launches that Stop in a goroutine and does not wait for it (engine.stopMember with abandoned set), so Host.Run can return with the lock still held. UseInstanceLock documents that the lock is released at the end of the grace period, and source/daemon/AGENTS.md says that what must happen before Run returns has to hang on the companion's own host.EventMemberStopping, because Stop is not waited for then. The health and Windows companions follow that rule and this one does not. Supervisor.Run releases with a defer, so it always releases before returning. For the same reason, the Windows companion can tell the SCM the service has stopped before the lock is released, which UseWindowsService says does not happen.",
+        "origin": "introduced",
+        "path": "source/daemon/uselock.go",
+        "roots": [
+          5053812740
+        ],
+        "severity": "AMBER",
+        "start_line": 94,
+        "suggestion": "Make lockCompanion an Observer that marks itself stopped and releases synchronously at its own host.EventMemberStopping when ctx.Err() != nil, as windowsCompanion.Observe does. Release is idempotent, so Stop can stay as it is. Guard against a Group member that shares the name. Add a test where a member uses up the grace period and checkFree runs straight after Run returns."
+      },
+      "fingerprint": "d1e23c66aef1",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 94,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "A member's stop outlasts the whole grace period, so the lock companion's Stop is not waited for",
+          "line": "source/host/engine.go:390"
+        },
+        {
+          "condition": "Another acquire of the same lock falls between the launch of the Stop goroutine and its Release",
+          "line": "source/host/engine.go:398"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/daemon/uselock.go",
+      "reachable_by": null,
+      "reason": "The code allows it, but the scenario needs two independent unlikely conditions and damages nothing. The grace period must be spent, since only then is the lock companion's Stop launched without being waited for, and another acquire must fall in the short window before that already launched goroutine has run Release. If main exits instead, the operating system drops the lock, and a leftover instance.holder only describes the holder and is replaced by the next acquire. When the window is hit, the caller gets a loud ErrAlreadyRunning and nothing is lost.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/selfupdate/cycle.go:138-144",
+        "source/daemon/example_test.go:191-194",
+        "source/daemon/usewindows.go:138-141",
+        "source/host/errors.go:28-30"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 242,
+        "failure_scenario": "A member's Reload rebuilds an inner Group and returns the error of its Start, and an inner member's Start returned an error wrapping host.ErrStop. This is the same nested-Group route withoutHostPanic exists for. reloadRound.failed logs \"runner reload failed\" at Error and returns `daemon: runner \"a\": ... host: stop requested`. The reload companion exits with it, engine.exit finds isStop() true, and shutdown drops the failure. Host.Run returns nil, main exits 0, and a service manager set to restart on failure leaves the daemon down. I found no in-tree member whose Reload returns ErrStop; the trigger is the public Reloader API.",
+        "fingerprint": "903bc616c8f9",
+        "issue": "withoutHostPanic converts only a *host.PanicError before a failed Reload becomes the companion's exit. An error that wraps host.ErrStop passes through unchanged. The Host treats an exit wrapping ErrStop as a clean stop request (engine.exit, then isStop, and shutdown sets failure to nil), so the reload failure is dropped from Run's result. UseReload documents that a Reload that returns an error is fatal and that the Companion exits with the failure, which names the member. Here the log and the Observers report a reload failure while Run returns nil, so a process that shut down on a failed reload exits with success.",
+        "origin": "introduced",
+        "path": "source/daemon/usereload.go",
+        "roots": [
+          5053812745
+        ],
+        "severity": "AMBER",
+        "start_line": 233,
+        "suggestion": "Decide which contract holds. If a failed Reload is always fatal, also hide host.ErrStop from the companion's exit, for example with an error type that keeps the text but does not match ErrStop. If ErrStop from Reload is meant as a stop request, document that in UseReload and do not log or report it as a reload failure. Add a test for the choice."
+      },
+      "fingerprint": "903bc616c8f9",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 233,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched source/ for every Reload implementation, every use of ErrStop and every NewGroup call, and the markdown files for ErrStop, NewGroup and UseReload. The only shipped Reload, selfupdate.Runner's, always returns nil, and so does the documented example's. The only shipped code outside package host's own tests and examples that returns host.ErrStop is the Windows companion's watch, which is no Reloader. No code or documentation shows a Reload that starts an inner Group or returns ErrStop.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/daemon/usereload.go",
+      "reachable_by": null,
+      "reason": "The path exists: an error wrapping host.ErrStop passes through withoutHostPanic unchanged, and the Host drops it as a stop request. Nothing in the code as it ships, and no documented use, makes a Reload return such an error. host.ErrStop is by its own documentation what a member returns to ask for a stop that is not a failure, so a member author would have to return that request from Reload while meaning a failure.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "986e3c6ee239eb404163a19340617f165bc2f28e",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-25T08:34:45Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "abd8965e4adb6826ee01b87fd7fbd5c3d39c7c07",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "968a1f70a4daf8c614f353eb0ae3f671d5326617",
+        "70a2d9fb624d287d57f9cf6c875591d8fc71b6b6",
+        "7d088a4924902208dedfa7f3390d92b5c29deb0b"
+      ],
+      "fingerprints": [
+        "109bfa474458",
+        "903bc616c8f9",
+        "d1e23c66aef1",
+        "fe7eb7d861ad"
+      ],
+      "head_after": "7d088a4924902208dedfa7f3390d92b5c29deb0b",
+      "head_before": "986e3c6ee239eb404163a19340617f165bc2f28e",
+      "other_commits": [
+        {
+          "commit": "7d088a4924902208dedfa7f3390d92b5c29deb0b",
+          "reason": "Tests for the surviving mutants lydite reported on the branch"
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-25T09:28:22Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
