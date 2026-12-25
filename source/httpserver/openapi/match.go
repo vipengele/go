@@ -83,6 +83,8 @@ type matcher struct {
 // route holds the operations of every path of one shape, whichever documents declare them.
 type route struct {
 	router     routers.Router
+	prefix     string                // the literal text before the first parameter
+	slashes    int                   // in the path
 	operations map[string]*operation // by method
 	methods    []string              // sorted
 }
@@ -119,8 +121,9 @@ func newMatcher(operations []*operation) (*matcher, error) {
 		if get := methods[http.MethodGet]; get != nil && methods[http.MethodHead] == nil {
 			methods[http.MethodHead] = get
 		}
+		prefix, _, _ := strings.Cut(shape, "{}")
 		m.routes = append(m.routes, route{
-			router: router, operations: methods, methods: slices.Sorted(maps.Keys(methods)),
+			router: router, prefix: prefix, slashes: strings.Count(shape, "/"), operations: methods, methods: slices.Sorted(maps.Keys(methods)),
 		})
 	}
 	return m, nil
@@ -153,7 +156,14 @@ func compareShapes(a, b string) int {
 // that path only. HEAD finds the GET operation where HEAD is not declared.
 func (m *matcher) match(method string, u *url.URL) matched {
 	request := &http.Request{Method: http.MethodGet, URL: u}
+	path := u.EscapedPath()
+	slashes := strings.Count(path, "/")
 	for _, route := range m.routes {
+		// The router reads the whole path, for callers without credentials too, so it is asked only where
+		// it can match: no parameter holds a slash.
+		if slashes != route.slashes || !strings.HasPrefix(path, route.prefix) {
+			continue
+		}
 		_, values, err := route.router.FindRoute(request)
 		if err != nil {
 			continue // Every route has a GET operation, so only the path can fail to match.
