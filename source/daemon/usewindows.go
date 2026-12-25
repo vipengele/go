@@ -56,6 +56,7 @@ type windowsCompanion struct {
 	mu         sync.Mutex
 	dispatches bool // the dispatcher was launched
 	stopped    bool
+	outlasted  bool // the wait past the grace period was taken
 	told       [scmEvents]bool
 	failures   []error
 }
@@ -147,9 +148,10 @@ func (w *windowsCompanion) watch(ctx context.Context) error {
 }
 
 // Observe passes the progress of the Host on to the handler and keeps the failures that decide the
-// exit code. Once the grace period is spent the Host does not wait for Stop, and a process that ends
-// before the SCM hears of the stop is relaunched as crashed, even when an administrator stopped it.
-// So Observe then ends the service itself, just before that Stop.
+// exit code. A process that ends before the SCM hears of the stop is relaunched as crashed, even when
+// an administrator stopped it, and the Host does not wait for Stop past the grace period. So Observe,
+// which the Host does wait for, then ends the service itself: just before that Stop when the grace
+// period is already spent, and when the Host reports the Stop timed out when it ends during it.
 func (w *windowsCompanion) Observe(ctx context.Context, e host.Event) {
 	switch e.Kind {
 	case host.EventReady:
@@ -159,14 +161,32 @@ func (w *windowsCompanion) Observe(ctx context.Context, e host.Event) {
 	case host.EventMemberFailed:
 		w.mu.Lock()
 		w.failures = append(w.failures, e.Err)
+		stopped := w.stopped
 		w.mu.Unlock()
+		// A member of a Group may share the name, and before Stop the SCM would be told too early.
+		if stopped && e.Member == w.Name() && errors.Is(e.Err, host.ErrStopTimeout) {
+			w.endPastGrace(ctx)
+		}
 	case host.EventMemberStopping:
 		if e.Member == w.Name() && ctx.Err() != nil {
-			ctx, cancel := withDeadline(w.h.Clock(), context.WithoutCancel(ctx), windowsStopMargin)
-			defer cancel()
-			_ = w.end(ctx) // a stop problem of a Stop not waited for is not reported either
+			w.endPastGrace(ctx)
 		}
 	}
+}
+
+// endPastGrace ends the service and waits windowsStopMargin for the SCM to be told, whatever became
+// of ctx. Only its first call does, so a Host waits no longer than one margin.
+func (w *windowsCompanion) endPastGrace(ctx context.Context) {
+	w.mu.Lock()
+	outlasted := w.outlasted
+	w.outlasted = true
+	w.mu.Unlock()
+	if outlasted {
+		return
+	}
+	ctx, cancel := withDeadline(w.h.Clock(), context.WithoutCancel(ctx), windowsStopMargin)
+	defer cancel()
+	_ = w.end(ctx) // a stop problem of a Stop not waited for is not reported either
 }
 
 // tell has the handler report e, the first time it is told.

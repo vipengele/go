@@ -203,17 +203,23 @@ func TestUseWindowsServiceHintsAreTheTimeoutsOfTheHost(t *testing.T) {
 	}, host.WithStartTimeout(2*time.Minute), host.WithGrace(90*time.Minute))
 }
 
-// The members use up the grace period, after which the Host waits for no Stop.
+// The members use up the grace period, or all but a moment of it, after which the Host waits for no
+// Stop.
 func TestUseWindowsServiceTellsTheSCMBeforeRunReturnsOnceTheGracePeriodIsSpent(t *testing.T) {
 	const grace = 3 * time.Second
+	const inside = grace - 10*time.Millisecond
 	tests := []struct {
 		name string
+		// stops is how long the member takes to stop, or zero when it outlasts the grace period.
+		stops time.Duration
 		// slow is how long the dispatcher takes to return once the handler has.
 		slow, want time.Duration
 		returned   bool
 	}{
-		{"told in time", time.Second, grace + time.Second, true},
-		{"never told", time.Hour, grace + windowsStopMargin, false},
+		{"told in time", 0, time.Second, grace + time.Second, true},
+		{"never told", 0, time.Hour, grace + windowsStopMargin, false},
+		{"told in time, the grace period ending in Stop", inside, time.Second, inside + time.Second, true},
+		{"never told, the grace period ending in Stop", inside, time.Hour, grace + windowsStopMargin, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -227,6 +233,9 @@ func TestUseWindowsServiceTellsTheSCMBeforeRunReturnsOnceTheGracePeriodIsSpent(t
 				}
 				a := newHosted("a")
 				_, release := a.holdStop()
+				if tt.stops != 0 {
+					a.onStop = func(context.Context) error { time.Sleep(tt.stops); a.exit(nil); return nil }
+				}
 				b.startReady(t, a)
 				begun := time.Now()
 				b.scm.send(scmStop)
@@ -244,6 +253,42 @@ func TestUseWindowsServiceTellsTheSCMBeforeRunReturnsOnceTheGracePeriodIsSpent(t
 				close(release)
 				<-told
 			}, host.WithGrace(grace))
+		})
+	}
+}
+
+func TestTheWindowsCompanionWaitsPastTheGracePeriodOnlyForItsOwnStop(t *testing.T) {
+	timedOut := host.Event{Kind: host.EventMemberFailed, Member: "windows-service", Err: host.ErrStopTimeout}
+	other, failed := timedOut, timedOut
+	other.Member, failed.Err = "a", errors.New("boom")
+	stopping := host.Event{Kind: host.EventMemberStopping, Member: "windows-service"}
+	tests := []struct {
+		name    string
+		stopped bool
+		events  []host.Event
+		want    time.Duration
+	}{
+		{"its Stop timed out", true, []host.Event{timedOut}, windowsStopMargin},
+		{"a namesake's Stop timed out before its own", false, []host.Event{timedOut}, 0},
+		{"another member's Stop timed out", true, []host.Event{other}, 0},
+		{"its Stop failed", true, []host.Event{failed}, 0},
+		{"both events", true, []host.Event{stopping, timedOut}, windowsStopMargin},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inSCMBubble(t, func(t *testing.T, b *scmBench) {
+				// A dispatcher that never returns.
+				b.w.dispatches, b.w.stopped = true, tt.stopped
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				begun := time.Now()
+				for _, e := range tt.events {
+					b.w.Observe(ctx, e)
+				}
+				if got := time.Since(begun); got != tt.want {
+					t.Errorf("Observe waited %v, want %v", got, tt.want)
+				}
+			})
 		})
 	}
 }

@@ -227,7 +227,8 @@ imports this module. The Orders are the constants of `uselock.go`:
 - These companions but `update-confirm`, which is stopped first, are stopped nearly last, and once
   the grace period is spent `Stop` is not waited for. What must happen as the stop phase begins, or
   before `Run` returns, hangs on `host.EventStopping` or on the companion's own
-  `host.EventMemberStopping`.
+  `host.EventMemberStopping`. A grace period that ends during that `Stop` shows as its own
+  `host.EventMemberFailed` with `host.ErrStopTimeout`, where `usewindows.go` waits for the SCM.
 - `Host.Observe` calls the companion's own `Observe`, so no lock is held across it.
 - The Host takes an exit whose error holds a `*host.PanicError` anywhere for a panic, which
   `PanicIsolate` does not let stop anything. A failed `Reload` is always fatal, so
