@@ -3,6 +3,8 @@ package openapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,6 +42,22 @@ func TestCompileReportsEverySchemaOnce(t *testing.T) {
 		"invalid_schema 0 /components/parameters/P/schema",
 		"invalid_schema 0 /paths/~1b/post/requestBody/content/application~1json/schema",
 		"invalid_schema 1 /paths/~1c/get/responses/200/content/text~1plain/schema",
+	}
+	if got := places(problems); !slices.Equal(got, want) {
+		t.Errorf("problems = %q, want %q", got, want)
+	}
+}
+
+// A schema that names a metaschema outside the document does not have it read from a file.
+func TestCompileReadsNoFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "meta.json")
+	if err := os.WriteFile(file, []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, problems := compileStrings(t, postSchema(`{"$schema":"file://`+filepath.ToSlash(file)+`"}`))
+	want := []string{
+		"invalid_schema 0 " + nestedSchema,
+		"invalid_schema 0 /paths/~1a/post/responses/200/content/application~1json/schema",
 	}
 	if got := places(problems); !slices.Equal(got, want) {
 		t.Errorf("problems = %q, want %q", got, want)

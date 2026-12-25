@@ -66,15 +66,15 @@ func (p *judges) put(j *judge) {
 }
 
 // identity returns what tells an object or array of a decoded body from every other value of it. An empty
-// one has none, as a scalar has none: judging it leads to no other value.
-func identity(value any) (uintptr, bool) {
+// array has none, as a scalar has none: all of them share one address.
+func identity(value any) (id uintptr, holds bool) {
 	switch value := value.(type) {
 	case map[string]any:
-		return reflect.ValueOf(value).Pointer(), len(value) > 0
+		id, holds = reflect.ValueOf(value).Pointer(), true
 	case []any:
-		return reflect.ValueOf(value).Pointer(), len(value) > 0
+		id, holds = reflect.ValueOf(value).Pointer(), len(value) > 0
 	}
-	return 0, false
+	return id, holds
 }
 
 // memory holds verdicts on objects and arrays by their identity, which is an address: all of them must exist

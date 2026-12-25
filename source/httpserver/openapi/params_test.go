@@ -283,6 +283,9 @@ func TestParameterReadings(t *testing.T) {
 		{"array values", `{"type":"array","items":{"type":["integer","string"]},"enum":[[1,"a"],[2]]}`, "x=1&x=a", []any{int64(1), "a"}, ""},
 		{"branch whose values are no array", `{"anyOf":[{"enum":["a"]},{"const":5},` + list(`{"type":"integer"}`) + `]}`, "x=1", []any{int64(1)}, ""},
 		{"value beside an array", `{"anyOf":[` + list(`{"type":"integer"}`) + `,{"const":"all"}]}`, "x=all", "all", ""},
+		{"null beside any value", `{"anyOf":[{"const":null},{}]}`, "x=1", "1", ""},
+		{"as many arrays as are supported", `{"type":"array","anyOf":[` + strings.Repeat(`{"items":{}},`, maxArrays-1) + `{"items":{}}]}`,
+			"x=1", []any{"1"}, ""},
 		{"array beside a value", `{"anyOf":[` + list(`{"type":"integer"}`) + `,{"const":"all"}]}`, "x=1", []any{int64(1)}, ""},
 	}
 	for _, test := range tests {

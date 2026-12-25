@@ -76,6 +76,8 @@ func TestBodyErrors(t *testing.T) {
 		"closed":{"allOf":[{"properties":{"x":{}}}],"unevaluatedProperties":false},
 		"names":{"propertyNames":{"maxLength":1}},
 		"twice":{"allOf":[{"type":"string"},{"type":"string"}]},
+		"both":{"allOf":[{"additionalProperties":false},{"required":["r"]}]},
+		"empty":{"items":{"minItems":1}},
 		"never":false}}`
 	tests := []struct {
 		name, body string
@@ -91,6 +93,12 @@ func TestBodyErrors(t *testing.T) {
 		}},
 		{"unevaluated and names", `{"a":1,"b":1,"closed":{"x":1,"w":1},"names":{"long":1},"never":1}`, []string{
 			"body /closed/w is not allowed", "body /names has an invalid property name", "body /never is not allowed",
+		}},
+		{"an undeclared property and a missing one", `{"a":1,"b":1,"both":{"q":1}}`, []string{
+			"body /both is missing the property \"r\"", "body /both/q is not allowed",
+		}},
+		{"each empty array", `{"a":1,"b":1,"empty":[[],[]]}`, []string{
+			"body /empty/0 must have at least 1 items", "body /empty/1 must have at least 1 items",
 		}},
 		{"no duplicate", `{"a":1,"b":1,"twice":1}`, []string{"body /twice must be string"}},
 		{"huge exponent", `{"a":1,"b":1,"list":[1,1e1000000000]}`, []string{"body /list/1 is out of range"}},
@@ -160,6 +168,17 @@ func TestErrorsAreBounded(t *testing.T) {
 		query = append(query, "query "+name+" is not a declared parameter")
 	}
 
+	// All but one error is of a, so of the two of z the first in the order is listed, although found last.
+	lacked := make([]string, maxErrors-1)
+	var last []string
+	for i := range lacked {
+		lacked[i] = strconv.Quote("p" + strconv.Itoa(100+i))
+		last = append(last, "body /a is missing the property "+lacked[i])
+	}
+	last = append(last, "body /z must be one of the allowed values")
+	lastTwice := `{"allOf":[{"properties":{"a":{"required":[` + strings.Join(lacked, ",") + `]},"z":{"type":"string"}}},
+		{"properties":{"z":{"enum":["s"]}}}]}`
+
 	const list = `{"type":"array","items":{"type":"string"}}`
 	const lists = `{"type":"object","additionalProperties":` + list + `}`
 	const closed = `{"type":"object","additionalProperties":{"type":"object","additionalProperties":false}}`
@@ -170,6 +189,7 @@ func TestErrorsAreBounded(t *testing.T) {
 		{"many items", list, "/a", zeros, flat},
 		{"many items under a long key", lists, "/a", `{"` + long + `":` + zeros + `}`, []string{"body  must be string"}},
 		{"a long undeclared property", closed, "/a", `{"a":{"` + long + `":0}}`, []string{"body /a is not allowed"}},
+		{"two errors of the last value", lastTwice, "/a", `{"a":{},"z":0}`, last},
 		{"many undeclared query parameters", list, "/a?" + undeclared, zeros, query},
 	}
 	for _, test := range tests {
@@ -705,7 +725,8 @@ func TestPointerOfIsBounded(t *testing.T) {
 	}{
 		{"at the bound", []string{fill}, "/" + fill},
 		{"one over", []string{fill + "k"}, ""},
-		{"escaped over", []string{fill[1:] + "~"}, ""},
+		{"escaped tilde over", []string{fill[1:] + "~"}, ""},
+		{"escaped slash over", []string{fill[1:] + "/"}, ""},
 		{"cut at the enclosing value", []string{"a", fill, "b"}, "/a"},
 	}
 	for _, test := range tests {
@@ -899,6 +920,15 @@ func TestRequestBody(t *testing.T) {
 	// A missing required body is listed beside the parameter errors.
 	_, err := c.request(httptest.NewRequest(http.MethodPost, "/a", nil), nil)
 	wantFields(t, err, "query q is required", "body  is required")
+
+	// A request that is not read from a connection can have no body to read at all.
+	bare, err := http.NewRequest(http.MethodPost, "/a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := optional.request(bare, nil); err != nil {
+		t.Errorf("request() without a body = %v", err)
+	}
 }
 
 // The Host header of a request is r.Host, which is what a declared Host parameter reads.
@@ -975,6 +1005,8 @@ func TestResponse(t *testing.T) {
 	c := checkerOf(t, doc)
 	fallback := checkerOf(t, apiDocument(`{"/a":{"get":{"responses":{"default":{"description":"d","content":{"text/plain":{}}}}}}}`))
 
+	bare := checkerOf(t, apiDocument(`{"/a":{"get":{`+noContent+`}}}`))
+
 	const schema = "/paths/~1a/get/responses/200/content/application~1json/schema"
 	tests := []struct {
 		name        string
@@ -1012,6 +1044,8 @@ func TestResponse(t *testing.T) {
 		{name: "undeclared success", c: c, status: 202, contentType: "application/problem+json", refused: "status"},
 		{name: "undeclared redirect", c: c, status: 302, refused: "status"},
 		{name: "undeclared problem", c: c, status: 404, contentType: "application/problem+json", body: "{}", sent: "{}"},
+		{name: "undeclared problem, lowest status", c: c, status: 400, contentType: "application/problem+json", body: "{}", sent: "{}"},
+		{name: "undeclared problem, highest status", c: bare, status: 599, contentType: "application/problem+json", body: "{}", sent: "{}"},
 		{name: "undeclared error", c: c, status: 404, contentType: "text/plain", body: "s3cret", refused: "status"},
 		{name: "undeclared error without content type", c: c, status: 404, refused: "status"},
 		{name: "default", c: fallback, status: 418, contentType: "text/plain", body: "tea", sent: "tea"},
@@ -1219,12 +1253,13 @@ func TestResponseInformational(t *testing.T) {
 	outer := &statusRecorder{header: http.Header{}}
 	w := c.response(outer, httptest.NewRequest(http.MethodGet, "/a", nil))
 	w.Header().Set("Link", "</s.css>")
+	w.WriteHeader(http.StatusContinue)
 	w.WriteHeader(http.StatusEarlyHints)
 	w.WriteHeader(http.StatusOK)
 	if err := w.finish(); err == nil {
 		t.Fatal("finish() = nil, want the undeclared status refused")
 	}
-	if !slices.Equal(outer.sent, []string{"103 </s.css>"}) || len(outer.header) != 0 {
+	if !slices.Equal(outer.sent, []string{"100 </s.css>", "103 </s.css>"}) || len(outer.header) != 0 {
 		t.Errorf("sent %q and left %v", outer.sent, outer.header)
 	}
 }

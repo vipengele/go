@@ -110,6 +110,8 @@ func TestLoadProblems(t *testing.T) {
 		{"ref through a ref", []string{document(`"components":{"pathItems":{"P":{"get":{"responses":{"200":{"description":""}}}}}},
 			"paths":{"/a":{"$ref":"#/components/pathItems/P"},"/b":{"get":{"responses":{"200":{"$ref":"#/paths/~1a/get/responses/200"}}}}}`)},
 			[]string{"invalid_document 0 /paths/~1b/get/responses/200/$ref"}},
+		{"ref past the end of an array", []string{document(`"x-l":[{"type":"string"}],"components":{"schemas":{"S":{"$ref":"#/x-l/1"}}}`)},
+			[]string{"invalid_document 0 /components/schemas/S/$ref"}},
 		{"refs in a cycle", []string{document(`"components":{"responses":{"A":{"$ref":"#/components/responses/A"}}},
 			"paths":{"/a":{"get":{"responses":{"200":{"$ref":"#/components/responses/A"}}}}}`)},
 			[]string{"invalid_document 0 ", "invalid_document 0 "}},

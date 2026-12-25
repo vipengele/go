@@ -51,7 +51,7 @@ type schemaKey struct {
 func compile(operations []*operation) (map[*operation]*checker, []Problem) {
 	compiling := true
 	compiler := jsonschema.NewCompiler()
-	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler.DefaultDraft(jsonschema.Draft2020) // [lydite:exclude_from_mutation][the library's own default is its latest draft, which is 2020-12, so the call only keeps a later version of the library from changing it]
 	compiler.AssertFormat()
 	compiler.UseLoader(jsonschema.SchemeURLLoader{}) // nothing is loaded from a file or a network
 	// The formats that are annotations only. The others the library knows are asserted.
@@ -141,11 +141,8 @@ func (b *builder) prepare(v reflect.Value) {
 	switch v.Kind() {
 	case reflect.Pointer:
 		schema, ok := v.Interface().(*jsonschema.Schema)
-		if !ok {
-			b.prepare(v.Elem())
-			return
-		}
-		if schema == nil || b.prepared[schema] {
+		// Another pointer leads to no schema: only that of a $dynamicRef could, and no document with one is loaded.
+		if !ok || schema == nil || b.prepared[schema] {
 			return
 		}
 		b.prepared[schema] = true

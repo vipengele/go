@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 const nestedSelf = `{"$ref":"#` + nestedSchema + `"}`
@@ -22,6 +25,7 @@ func branching() map[string]string {
 		"allOf": `{"type":"object","allOf":[{"properties":{"child":` + nestedSelf + `}},{"properties":{"child":` + nestedSelf + `}}]}`,
 		"not": `{"type":"object","not":{"anyOf":[{"properties":{"child":{"not":` + nestedSelf + `}},"required":["child"]},
 		{"properties":{"child":{"not":` + nestedSelf + `}},"required":["child"]}]}}`,
+		"items":    `{"type":"array","allOf":[{"items":` + nestedSelf + `},{"items":` + nestedSelf + `}]}`,
 		"contains": `{"type":"object","properties":{"child":{"allOf":[{"contains":` + nestedSelf + `},{"contains":` + nestedSelf + `}]}}}`,
 	}
 }
@@ -39,6 +43,7 @@ func TestBranchesThatLeadToOneMember(t *testing.T) {
 		{"oneOf", `{"op":"or","child":`, `{"op":"or"}`, `}`, `{"op":"xor"}`, "0 must match exactly one allowed schema"},
 		{"allOf", `{"child":`, `{}`, `}`, `5`, strconv.Itoa(levels) + " must be object"},
 		{"not", `{"child":`, `{}`, `}`, `5`, "0 is invalid"},
+		{"items", `[`, `[]`, `]`, `5`, strconv.Itoa(levels) + " must be array"},
 		{"contains", `{"child":[`, `{}`, `]}`, `5`, "1 is invalid"},
 	}
 	for _, test := range tests {
@@ -67,6 +72,52 @@ func TestBranchesThatLeadToOneMember(t *testing.T) {
 	}
 }
 
+// What is under a "not" is judged once for each member while the failures beside it are listed too.
+func TestBranchesUnderNotBesideAFailure(t *testing.T) {
+	const levels = 2000
+	schema := checkerOf(t, postSchema(`{"dependentRequired":{"a":["b"]},`+branching()["not"][1:])).body.content["application/json"]
+	document, err := decodeJSON([]byte(`{"a":1,"child":` + nest("child", "{}", levels) + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := failuresOf(schema, document)
+	if len(got) != 1 || len(got[0].location) != 0 || got[0].text() != `is missing the property "b"` {
+		t.Errorf("failures = %v, want the missing property alone", got)
+	}
+}
+
+// A member that was listed keeps its verdict for the next schema that leads to it.
+func TestListedMemberKeepsItsVerdict(t *testing.T) {
+	const closed = `{"properties":{"p":{"$ref":"#` + nestedSchema + `/$defs/P","unevaluatedProperties":false}}}`
+	c := checkerOf(t, postSchema(`{"$defs":{"P":{"properties":{"v":{"type":"object"}}}},"required":["r"],"allOf":[`+closed+`,`+closed+`]}`))
+	wantFields(t, post(c, `{"p":{"v":{"a":1}}}`), `body  is missing the property "r"`)
+}
+
+func TestMemory(t *testing.T) {
+	const start = 1 << 20
+	schema, other := &jsonschema.Schema{}, &jsonschema.Schema{}
+	m := memory{}
+	for i := range uintptr(64) {
+		m.remember(schema, start+16*i, i%3 == 0)
+	}
+	if len(m) != 1 {
+		t.Errorf("the verdicts on 1024 bytes of values take %d entries, want 1", len(m))
+	}
+	for i := range uintptr(64) {
+		if accepted, judged := m.recall(schema, start+16*i); !judged || accepted != (i%3 == 0) {
+			t.Errorf("value %d: accepted %t, judged %t", i, accepted, judged)
+		}
+	}
+	for name, at := range map[string]struct {
+		schema *jsonschema.Schema
+		id     uintptr
+	}{"another schema": {other, start}, "the value before": {schema, start - 16}, "the value after": {schema, start + 1024}} {
+		if _, judged := m.recall(at.schema, at.id); judged {
+			t.Errorf("%s has a verdict", name)
+		}
+	}
+}
+
 func TestUniqueItems(t *testing.T) {
 	c := checkerOf(t, postSchema(`{"items":`+nestedSelf+`,"additionalProperties":`+nestedSelf+`,"uniqueItems":true}`))
 	const refused = " must not have duplicate items"
@@ -78,6 +129,7 @@ func TestUniqueItems(t *testing.T) {
 		{"signs", `[[1,2],[1,-2],[-1,2],[-1,-2]]`, nil},
 		{"boundaries", `[["a","b"],["ab"],["","ab"],["ab",""],[["a"],"b"],["a",["b"]],["string","a"]]`, nil},
 		{"names and values", `[{"a":"b"},{"b":"a"},{"a":"b","c":"d"},{"a":"c","b":"d"},["a","b"]]`, nil},
+		{"one name or one value", `[{"a":1},{"a":2},{"b":1}]`, nil},
 		{"powers", `[1,10,100,0.1,0.01,1e999,1e-999,1.01,101]`, nil},
 		{"numbers", `[1,1.0]`, []string{"body " + refused}},
 		{"exponents", `[10e-1,0.1E+1]`, []string{"body " + refused}},
@@ -129,6 +181,31 @@ func TestDigestsAreDistinct(t *testing.T) {
 	}
 }
 
+// The digest of an array or object begins with its type, so that neither is that of a text or of the other.
+func TestDigestBeginsWithTheType(t *testing.T) {
+	a, one := sha256.Sum256([]byte("stringa")), sha256.Sum256([]byte("number1e0"))
+	held := string(a[:]) + string(one[:])
+	j := (&judges{}).get()
+	for kind, value := range map[string]any{
+		"array":  []any{"a", json.Number("1")},
+		"object": map[string]any{"a": json.Number("1")},
+	} {
+		if j.digest(value) != sha256.Sum256([]byte(kind+held)) {
+			t.Errorf("the digest of %v is not that of %q and the digests it holds", value, kind)
+		}
+	}
+}
+
+func TestPlainNumber(t *testing.T) {
+	for text, want := range map[string]string{
+		"0": "0", "-0.00e5": "0", "1": "1e0", "1.0": "1e0", "-1200": "-12e2", "0.012": "12e-3", "1.50E+3": "15e2", "10e-1": "1e0",
+	} {
+		if got := plainNumber(text); got != want {
+			t.Errorf("plainNumber(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
 // Bodies of one shape checked one after another reuse a judge and memory at the same addresses, and
 // concurrent ones share the compiled schema. Each has its own verdict.
 func TestVerdictsStayWithTheirBody(t *testing.T) {
@@ -159,6 +236,18 @@ func TestJudgeForgetsItsBody(t *testing.T) {
 	if j.verdicts != nil || j.digests != nil {
 		t.Errorf("a judge in the pool remembers %v and %v", j.verdicts, j.digests)
 	}
+}
+
+// The copies of the schemas are made once for many bodies.
+func TestJudgeIsUsedAgain(t *testing.T) {
+	schema := checkerOf(t, postSchema(`true`)).body.content["application/json"]
+	for range 100 { // a sync.Pool may drop what it is given
+		check(schema, nil, nil)
+		if judgesOf(schema).pool.Get() != nil {
+			return
+		}
+	}
+	t.Error("no judge was given back")
 }
 
 func post(c *checker, body string) error {

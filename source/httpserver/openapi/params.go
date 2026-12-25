@@ -457,18 +457,13 @@ func isNumber(text string) bool {
 }
 
 // parseInteger reads a JSON number, exactly. whole reports that it has no fraction, and fits that it is
-// also within int64. A number that hugeNumber finds counts as whole and outside int64, whatever its value:
-// the arithmetic that reads it is not bounded.
+// also within int64: value means nothing otherwise. A number that hugeNumber finds counts as whole and
+// outside int64, whatever its value: the arithmetic that reads it is not bounded.
 func parseInteger(text string) (value int64, fits, whole bool) {
 	if _, huge := hugeNumber(json.Number(text)); huge {
-		return 0, false, true
+		return value, false, true
 	}
 	number, _ := new(big.Rat).SetString(text) // never fails on a JSON number
-	switch {
-	case !number.IsInt():
-		return 0, false, false
-	case !number.Num().IsInt64():
-		return 0, false, true
-	}
-	return number.Num().Int64(), true, true
+	integer := number.Num()
+	return integer.Int64(), number.IsInt() && integer.IsInt64(), number.IsInt()
 }

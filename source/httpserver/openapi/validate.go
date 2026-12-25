@@ -86,7 +86,7 @@ func (c *checker) readBody(r *http.Request) (schema *jsonschema.Schema, data []b
 		var first [1]byte
 		n, err := io.ReadFull(r.Body, first[:])
 		if n == 0 && !errors.Is(err, io.EOF) {
-			return nil, nil, false, readRejection(err)
+			return nil, nil, present, readRejection(err)
 		}
 		if present = n > 0; present {
 			r.Body = struct {
@@ -96,7 +96,7 @@ func (c *checker) readBody(r *http.Request) (schema *jsonschema.Schema, data []b
 		}
 	}
 	if !present {
-		return nil, nil, false, nil
+		return nil, nil, present, nil
 	}
 
 	unsupported := &httpserver.Rejection{
@@ -105,25 +105,25 @@ func (c *checker) readBody(r *http.Request) (schema *jsonschema.Schema, data []b
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || c.body == nil {
-		return nil, nil, true, unsupported
+		return nil, nil, present, unsupported
 	}
-	key, declared := matchMedia(c.body.content, mediaType)
-	if !declared {
-		return nil, nil, true, unsupported
+	key := matchMedia(c.body.content, mediaType)
+	if key == "" {
+		return nil, nil, present, unsupported
 	}
 	if !isJSON(mediaType) {
 		// Under a range the client picks the media type, and so whether its body is judged.
 		if c.body.ruled[key] {
-			return nil, nil, true, unsupported
+			return nil, nil, present, unsupported
 		}
-		return nil, nil, true, nil
+		return nil, nil, present, nil
 	}
 	data, err = io.ReadAll(r.Body)
 	if err != nil {
-		return nil, nil, true, readRejection(err)
+		return nil, nil, present, readRejection(err)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(data))
-	return c.body.content[key], data, true, nil
+	return c.body.content[key], data, present, nil
 }
 
 func readRejection(err error) *httpserver.Rejection {
@@ -139,15 +139,16 @@ func readRejection(err error) *httpserver.Rejection {
 	}
 }
 
-// matchMedia returns the key of content that mediaType falls under: itself, else its type/*, else */*.
-func matchMedia(content map[string]*jsonschema.Schema, mediaType string) (string, bool) {
+// matchMedia returns the key of content that mediaType falls under: itself, else its type/*, else */*, and
+// "" when there is none.
+func matchMedia(content map[string]*jsonschema.Schema, mediaType string) string {
 	major, _, _ := strings.Cut(mediaType, "/")
 	for _, key := range []string{mediaType, major + "/*", "*/*"} {
 		if _, ok := content[key]; ok {
-			return key, true
+			return key
 		}
 	}
-	return "", false
+	return ""
 }
 
 func isJSON(mediaType string) bool {
@@ -349,11 +350,8 @@ func checkBody(schema *jsonschema.Schema, document any) []httpserver.FieldError 
 				path = append(append(path[:0], location...), *f.property)
 				next.tokens = within(path)
 			}
-			if len(first) == maxErrors && order(next, first[maxErrors-1]) >= 0 {
-				continue
-			}
 			i, found := slices.BinarySearchFunc(first, next, order)
-			if found {
+			if found || i == maxErrors {
 				continue
 			}
 			next.tokens = slices.Clone(next.tokens)
@@ -400,10 +398,10 @@ func hugeNumber(value any) ([]string, bool) {
 func within(location []string) []string {
 	length := 0
 	for i, token := range location {
-		if len(token) >= maxPathLength-length { // before a long token is read through
-			return location[:i]
+		length += 1 + len(token)
+		if length <= maxPathLength { // a longer token is not read through
+			length += strings.Count(token, "~") + strings.Count(token, "/") // escaping
 		}
-		length += 1 + len(token) + strings.Count(token, "~") + strings.Count(token, "/") // escaping
 		if length > maxPathLength {
 			return location[:i]
 		}
@@ -537,10 +535,10 @@ func (l *lister) copyOf(schema *jsonschema.Schema) *jsonschema.Schema {
 	})
 	replaceInPlace(c, l.copyOf)
 	// Judged as one, since the failures of an alternative are not visited: each can name every property.
-	if len(c.AnyOf) > 0 {
+	if c.AnyOf != nil {
 		c.AnyOf = []*jsonschema.Schema{judgeOf(&jsonschema.Schema{Location: c.Location, AnyOf: replaceEach(c.AnyOf, l.judge.copyOf)})}
 	}
-	if len(c.OneOf) > 0 {
+	if c.OneOf != nil {
 		c.OneOf = []*jsonschema.Schema{judgeOf(&jsonschema.Schema{Location: c.Location, OneOf: replaceEach(c.OneOf, l.judge.copyOf)})}
 	}
 	l.judge.replaceVerdicts(c)
@@ -752,9 +750,9 @@ func (w *response) decide(status int) {
 		w.mode = held
 		return
 	}
-	key, ok := matchMedia(content, mediaType)
+	key := matchMedia(content, mediaType)
 	switch {
-	case mediaType == "" || !ok:
+	case mediaType == "" || key == "":
 		w.refuse("content type", "")
 	case isJSON(mediaType):
 		w.mode, w.schema = held, content[key]
@@ -868,7 +866,7 @@ func (w *response) send() {
 			var first *failure
 			check(w.schema, value, func(_ []string, failures iter.Seq[failure]) {
 				for f := range failures {
-					if first == nil || cmp.Or(cmp.Compare(f.schema, first.schema), cmp.Compare(f.keyword, first.keyword)) < 0 {
+					if first == nil || cmp.Or(cmp.Compare(f.schema, first.schema), cmp.Compare(f.keyword, first.keyword)) == -1 {
 						first = &f
 					}
 				}
