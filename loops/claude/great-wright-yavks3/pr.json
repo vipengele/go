@@ -1,17 +1,41 @@
 {
   "branch": "claude/great-wright-yavks3",
   "created": "2026-12-25T11:13:41Z",
-  "entries": [],
+  "entries": [
+    {
+      "category": "correctness:documentation",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "ef5319a35838",
+      "fix_files": [],
+      "line": 32,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/httpserver/configurer.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "d0d198d06e3a3479237618d437d52961183db822",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-25T11:13:41Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "ec0d946ee6120e5e332d9c3bd2144dbb15964b14",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [],
+      "fingerprints": [],
+      "head_after": "d0d198d06e3a3479237618d437d52961183db822",
+      "head_before": "d0d198d06e3a3479237618d437d52961183db822",
+      "pass": 1,
+      "recorded": "2026-12-25T11:13:52Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
