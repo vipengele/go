@@ -225,16 +225,116 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/selfupdate/cycle.go:141-144",
+        "source/daemon/usewindows.go:139-142",
+        "source/host/errors.go:28-30",
+        "source/daemon/reload.go:162-167"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 245,
+        "failure_scenario": "A Host has UseReload and a member whose Reload restarts an inner host.Group. A member of that Group panics with an error wrapping host.ErrStop, and Reload returns the resulting *host.PanicError (or Reload itself calls panic(host.ErrStop)). SIGHUP arrives and watch runs a round. withoutHostPanic returns &daemon.PanicError{Value: ErrStop}, and watch returns it. In source/host/engine.go exit(), o.isStop() is true because errors.As finds no *host.PanicError while errors.Is finds ErrStop. No EventMemberFailed is emitted, and shutdown (engine.go:145) sets failure = nil. Host.Run returns nil, so the process exits 0 after a crash in Reload. The trigger is SIGHUP plus a consumer's Reload; no in-tree Reload does this.",
+        "fingerprint": "0ed8116923fb",
+        "issue": "A panic in a member's Reload whose value is or wraps host.ErrStop ends the Host as a clean, requested stop: Host.Run returns nil and the panic is lost from its result. The reload companion exits with a *daemon.PanicError, which unwraps to its value. The Host's outcome.isStop is `errors.Is(o.err, ErrStop) && !o.isPanic()`, and isPanic recognises only *host.PanicError, so the exit counts as a stop request and shutdown drops the failure. withoutHostPanic actively creates this case: it strips the *host.PanicError that would have kept isStop false. That breaks UseReload's contract that a Reload that panics is fatal and that the Companion exits with the failure, and host.ErrStop's own rule that \"A panic with ErrStop is a panic\". The process exits 0, so a service manager that restarts on failure leaves the daemon down. A Reload that returns an error wrapping host.ErrStop is dropped from Run's result the same way.",
+        "origin": "introduced",
+        "path": "source/daemon/usereload.go",
+        "roots": [
+          5054098872
+        ],
+        "severity": "AMBER",
+        "start_line": 245,
+        "suggestion": "Before the companion exits with a reload failure, make it an error the Host cannot read as a stop request. For example, return a wrapper that keeps the text and errors.As access to *PanicError but whose Is does not match host.ErrStop. Add a test with panic(host.ErrStop), and one with a returned error wrapping host.ErrStop, that expects Run to return the failure."
+      },
+      "fingerprint": "0ed8116923fb",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 245,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched source/ for every Reload implementation and every use of ErrStop outside tests, and docs/ for Reload. The only shipped Reload is selfupdate's Runner, which always returns nil. The only shipped code returning host.ErrStop is the windows-service companion's watch, which is not a Reloader. No documentation shows a Reload that panics with ErrStop, or one that restarts an inner Group whose member does. ErrStop is documented as the value a member returns to ask for everything to stop, so an author who returns it from Reload gets the stop it names. The failure is not hidden either: reloadRound.failed logs it and gives Observers an EventReloadFailed before the companion exits.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/daemon/usereload.go",
+      "reachable_by": null,
+      "reason": "The mechanism is as described: withoutHostPanic returns a *daemon.PanicError that unwraps to its value, and outcome.isStop then matches host.ErrStop. But nothing that ships or is documented supplies the value the scenario needs, a Reload that panics with, or returns an error wrapping, host.ErrStop.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "2f546151f62bc184dfde7e4d78b578ccdfb9be46",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "end_line": 162,
+        "failure_scenario": "On Windows with a 10s grace period, an administrator stops the service. The members and the instance lock take 9.99s to stop. The Host emits EventMemberStopping for windows-service with ctx still live, so Observe does nothing. Stop then sends scmEnded and waits in end(ctx) for w.dispatched. The dispatcher needs longer than the remaining 10ms to report SERVICE_STOPPED and return. ctx expires, end returns ctx.Err(), and stopMember's receive on l.expiry(ctx) also gives up. Run returns ErrStopTimeout and main exits before the stopped status is delivered. The SCM records an unexpected termination and its recovery action relaunches a service the administrator stopped. The existing test covers only a grace period spent before this companion's turn.",
+        "fingerprint": "0d70dd0a4263",
+        "issue": "The extra windowsStopMargin for telling the SCM applies only when the grace period is already spent at the moment host.EventMemberStopping for this companion is observed. If the grace period ends just after that, while Stop is waiting for the dispatcher, there is no margin: Stop's end(ctx) returns ctx.Err(), the Host stops waiting, and Run returns without the SCM having been told. The documentation promises that \"A Host whose grace period is spent waits a few seconds more for the SCM to be told\", and Observe's own comment names the harm: a process that ends before the SCM hears of the stop is relaunched as crashed, even when an administrator stopped it.",
+        "origin": "introduced",
+        "path": "source/daemon/usewindows.go",
+        "roots": [
+          5054098878
+        ],
+        "severity": "AMBER",
+        "start_line": 162,
+        "suggestion": "Give the SCM hand-off its margin whatever is left of the grace period. For example, always end the service from Observe at the companion's own EventMemberStopping, under a deadline of windowsStopMargin on context.WithoutCancel(ctx), after marking the companion stopped so that watch does not report the dispatcher's return as a failure. Add a test where the grace period expires during the dispatcher's return."
+      },
+      "fingerprint": "0d70dd0a4263",
+      "fix_files": [
+        "source/daemon/usewindows.go",
+        "source/daemon/usewindows_test.go",
+        "source/daemon/AGENTS.md"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 162,
+      "loses": "The administrator who stopped the Windows service: the process may exit before the SCM hears of the stop, so the SCM records a crash and its recovery action relaunches the service.",
+      "needs": [
+        {
+          "condition": "The grace period runs out in the short interval between the companion's own EventMemberStopping and the dispatcher's return, so the other members used nearly all of it but not all",
+          "line": "source/daemon/usewindows.go:180"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/daemon/usewindows.go",
+      "reachable_by": "source/daemon/doc.go:21",
+      "reason": "Observe gave the SCM hand-off its margin only when the grace period was already spent at the companion's own EventMemberStopping. It now also takes it, once, when the Host reports the companion's own Stop as timed out, which it does before Run returns.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUseWindowsServiceTellsTheSCMBeforeRunReturnsOnceTheGracePeriodIsSpent",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "7d088a4924902208dedfa7f3390d92b5c29deb0b",
-    "pass": 2,
-    "review_base": "986e3c6ee239eb404163a19340617f165bc2f28e",
-    "started": "2026-12-25T09:32:29Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "abd8965e4adb6826ee01b87fd7fbd5c3d39c7c07",
   "phase": "pr",
   "steps": [
@@ -260,6 +360,22 @@
       ],
       "pass": 1,
       "recorded": "2026-12-25T09:28:22Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "2f546151f62bc184dfde7e4d78b578ccdfb9be46"
+      ],
+      "fingerprints": [
+        "0d70dd0a4263",
+        "0ed8116923fb"
+      ],
+      "head_after": "2f546151f62bc184dfde7e4d78b578ccdfb9be46",
+      "head_before": "7d088a4924902208dedfa7f3390d92b5c29deb0b",
+      "pass": 2,
+      "recorded": "2026-12-25T09:36:38Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
