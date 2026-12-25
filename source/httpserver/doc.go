@@ -129,11 +129,12 @@
 // Build logs as a warning when any are listed and the server authenticates, and the canonical-path
 // rule does not apply. The predicate must match requests exactly as the handler routes them and
 // return false when unsure, since one that matches differently opens a secured route. Without a
-// predicate the paths work as above. Build finds the interface by a type assertion, so a wrapper of
-// the handler hides it unless it forwards ConfigureServer. Once
-// Build finds the method on a wrapper, the wrapper's own ServeHTTP is never called, so a wrapper
-// that forwards it must also wrap the returned HandlerConfig.Handler in its middleware. Embedding a
-// concrete ServerConfigurer promotes the method and has the same effect.
+// predicate the paths work as above. The predicate is asked before any middleware inside the
+// returned handler runs, so it must decide on the request as that middleware leaves it.
+//
+// Build finds the interface by a type assertion, so give New the ServerConfigurer itself: a wrapper
+// without the method hides it, and the ServeHTTP of one that has it, by embedding or forwarding, is
+// never called. A ServerConfigurer puts its middleware around the handler it returns.
 //
 // # Hosts and origins
 //

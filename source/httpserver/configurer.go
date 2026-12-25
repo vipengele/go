@@ -22,19 +22,10 @@ import (
 // wrapper as any other handler, and UnauthenticatedPaths decides which requests skip
 // authentication.
 //
-// Once Build finds ConfigureServer on a wrapper, the wrapper's own ServeHTTP is never called: the
-// server serves the returned Handler. A wrapper that forwards the method must therefore also wrap
-// that Handler in its middleware, or a check in its ServeHTTP runs for no request:
-//
-//	config, err := w.inner.ConfigureServer(ctx, info)
-//	if err != nil {
-//		return config, err
-//	}
-//	config.Handler = middleware(config.Handler)
-//	return config, nil
-//
-// Embedding a concrete ServerConfigurer promotes the method and has the same effect: the embedding
-// type's ServeHTTP is never called unless its own ConfigureServer wraps the Handler this way.
+// Give New the ServerConfigurer itself, not a wrapper of it. Once Build finds ConfigureServer, the
+// ServeHTTP of the value given to New is never called, so on a type that embeds a concrete
+// ServerConfigurer, or forwards the method, a check in its own ServeHTTP runs for no request.
+// Middleware belongs to the ServerConfigurer, which puts it around the Handler it returns.
 type ServerConfigurer interface {
 	http.Handler
 	ConfigureServer(ctx context.Context, info ServerInfo) (HandlerConfig, error)
@@ -65,6 +56,10 @@ type HandlerConfig struct {
 	// a secured route: the request reaches it with no security context. The canonical-path rule of
 	// UnauthenticatedPaths does not apply, so a path with an escape such as "%2F" or with ".."
 	// elements reaches the predicate as the client sent it.
+	//
+	// It is asked before any middleware inside Handler runs. Where that middleware changes the
+	// method, the URL or anything else the routing reads, the predicate must decide on the request
+	// as it will be routed, or return false.
 	//
 	// It is given the request as RequireAuth has it, before the body limit applies. It must not
 	// read the body or change the request, and must be safe for concurrent use. Credentials sent

@@ -32,12 +32,12 @@ A handler given to `New` that implements `ServerConfigurer` configures the serve
 tie after the `Builder`'s, ahead of the authenticator's) and an `Unauthenticated` predicate. A non-nil
 predicate alone decides which requests skip authentication: both `UnauthenticatedPaths` lists are then
 ignored (`Build` logs a Warn with the paths when the server authenticates and any are listed), and the
-canonical-path rule does not apply. It must match exactly as the handler
-routes and return false when unsure, or it opens a secured route (ADR-0067). `Build` finds the interface by
-type assertion, so a wrapper of the handler hides it unless it forwards `ConfigureServer`. Once `Build` finds
-the method on a wrapper, the wrapper's own `ServeHTTP` is never called, so a wrapper that forwards it must also
-wrap the returned `HandlerConfig.Handler` in its middleware. Embedding a concrete `ServerConfigurer` promotes
-the method and has the same effect.
+canonical-path rule does not apply. It must match exactly as the handler routes, and return false when
+unsure, or it opens a secured route (ADR-0067). It is asked before any middleware inside the returned handler
+runs, so it must decide on the request as that middleware leaves it. `Build` finds the interface by type
+assertion, so give `New` the configurer itself: a wrapper without the method hides it, and the `ServeHTTP` of
+one that has it, by embedding or forwarding, is never called. A configurer puts its middleware around the
+handler it returns.
 
 `RequestID(ctx)` returns the ID `Build`'s chain gave the request (a well-formed inbound `X-Request-Id`
 or 32 random hex digits), held as the `request_id` property of the execution context node the same
