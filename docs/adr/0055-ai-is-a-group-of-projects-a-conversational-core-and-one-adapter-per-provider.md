@@ -1,8 +1,13 @@
 # `ai` is a group of projects: a conversational core and one adapter per provider
 
-Status: accepted. It applies ADR-0001 and ADR-0004 (a project is released alone, in a directory of its own)
-and follows ADR-0052 (telemetry is a group of projects, a core and one adapter per sibling) and ADR-0050
+Status: accepted. It applies ADR-0001 and ADR-0004 (a project is released alone, in a directory of
+its own) and follows ADR-0052 (telemetry is a group of projects, a core and one adapter per sibling)
+and ADR-0050
+(`0050-postgres-is-a-project-of-its-own-on-pgx-with-pooled-and-direct-endpoints-and-a-forward-migration-runner.md`)
 (postgres is a project of its own, so the SDK's graph reaches only the consumers that choose it).
+`0062-what-every-ai-seam-shares-lives-in-ai-core.md` supersedes the statement that a failure is a
+`conversational.Error`: the error every seam shares is `ai/core`'s. The code follows this record:
+there is no `ai/core`.
 
 `go.vipengele.org/ai/conversational`, the project `source/ai/conversational`, is the neutral model of a
 conversation with a language model, with tool use and prompt caching. `go.vipengele.org/ai/anthropic`,
@@ -18,7 +23,7 @@ it supports, so `ai/<provider>` is not conversational-only.
 - **A core with no SDK, and an adapter per provider.** `conversational` requires `jsonschema` and the
   standard library only. An adapter requires `conversational`, `httpclient` and its provider's SDK.
   Adapters are siblings in the grouping directory `source/ai`, never nested in the core's directory
-  (ADR-0004). The core has no registry of adapters; the application chooses its adapter (ADR-0024).
+  (ADR-0004). The core has no registry of adapters; the application chooses its adapter (ADR-0082).
 - **The model is the content-block Messages shape.** A **Message** is a role and ordered **Content**: text,
   tool use, tool result, image, reasoning. Reasoning carries the provider's own data, opaque to the core and
   returned to the provider untouched. Every provider's own shape maps onto this, which a text-only chat model

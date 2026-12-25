@@ -1,11 +1,12 @@
 # Driver-specific settings are typed options on New, not fields of the shared Config
 
-Status: accepted. It extends ADR-0024, which selects the driver of the target operating system in
-`New`, and keeps to its rule that validation follows the target `GOOS`.
+Status: accepted. It extends ADR-0082 (`0082-service-drivers-are-selected-at-runtime.md`), which
+selects the driver of the target operating system in `New`, and keeps to its rule that validation
+follows the target `GOOS`.
 
 `service.Config` describes a service in terms every service manager has: a name, a binary, its
 arguments, an environment, a working directory, a user and a scope. It is validated against the
-rules of the target `GOOS` (ADR-0024). The systemd driver also writes sandboxing directives
+rules of the target `GOOS` (ADR-0082). The systemd driver also writes sandboxing directives
 (`NoNewPrivileges=`, `ProtectSystem=`, `ReadWritePaths=` and the like) that launchd and the Windows
 service control manager have no counterpart for. Where such a setting lives decides what the shared
 `Config` means on the operating systems that ignore it.
@@ -30,7 +31,7 @@ service control manager have no counterpart for. Where such a setting lives deci
   Rejected: nothing validates a value before it reaches a unit file, a misspelt name is accepted
   silently, and each value would need a caller-side decision about quoting and `%` specifiers.
 - **An exported driver type** that a caller constructs and configures directly. Rejected: it bypasses
-  the single selection point of ADR-0024 and gives each driver its own constructor to learn.
+  the single selection point of ADR-0082 and gives each driver its own constructor to learn.
 
 ## Consequences
 

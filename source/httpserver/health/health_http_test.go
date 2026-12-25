@@ -279,7 +279,7 @@ func TestHandlerStatusAnswers500WhenTheSnapshotDoesNotMarshal(t *testing.T) {
 	h.checks["bad"] = registered{
 		check: func(context.Context) error { return nil },
 		kinds: []Kind{9},
-		state: newCheckState(),
+		state: &callState[struct{}]{},
 	}
 	rec := serve(h, http.MethodGet, "/status")
 	if rec.Code != http.StatusInternalServerError {

@@ -18,7 +18,10 @@ type Waker interface {
 	Cancel(ctx context.Context, h Handle) error
 	// MaxAhead is how far ahead of now a Wake-up may be registered; 0 means unlimited. A
 	// non-zero MaxAhead is at least max(MaxTimeout, MaxBackoff), so every spec that passes
-	// Validate can register its lease and retry Wake-ups.
+	// Validate can register a Wake-up at its Lease expiry and at its retry backoff. It leaves no
+	// room for a skew added to the Lease expiry: a caller that adds one registers the Wake-up no
+	// later than now+MaxAhead, and a delivery that then finds the Task still leased registers the
+	// next one.
 	MaxAhead() time.Duration
 }
 

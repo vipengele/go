@@ -29,7 +29,7 @@ unless its releases live elsewhere. `ErrNoSource` does not exist.
 - **`IncludePrereleases` skips the redirect.** The latest-release page and endpoint never name a
   pre-release, so `Latest` reads the first page of `/repos/<owner>/<repo>/releases?per_page=100`,
   drops drafts and releases whose tag is not a release version, and returns the highest tag in
-  version order (`0010-version-comparison-lives-in-cli-spec-version.md`). A page with no such
+  version order (`0069-version-comparison-lives-in-cli-spec-version.md`). A page with no such
   release is an error.
 - **Errors are typed.** A non-success status is a `*StatusError` holding the URL, the code and the
   first kilobyte of the body; an expired deadline is a `*TimeoutError`, which satisfies `net.Error`

@@ -1,11 +1,14 @@
 # A Runner starts when ready and reports its exit through Done
 
 Status: accepted; ADR-0049 amends its HTTP clause, the serving mechanics moving. It supersedes the Runner contract of
-`docs/adr/0014-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`: the
+`docs/adr/0071-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`: the
 blocking `Start`, the early return as the failure signal, the per-Runner start context cancelled
 just before `Stop`, and the `Start` panic under a policy. Reverse stop order and one grace period
 for the whole shutdown stand. Health, which it leaves out of scope, is decided in
 `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md`.
+`0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
+supersedes the Runner contract with the services and tasks of the `host` project; this record governs
+`daemon`, which runs Runners.
 
 A `Start` that blocks for the Runner's whole life cannot say when the Runner is ready, so a
 Runner started after it cannot rely on it, and a failure to start cannot be told apart from a
@@ -71,11 +74,11 @@ is ready, and `Done` and `Err` report the exit that follows.
   with a stop timeout or a panic, which then exits 0 and hides the failure from the service
   manager.
 - **A grace period per Runner for the HTTP drain.** It reopens the N-times-grace worst case that
-  ADR-0014 rejects; the drain takes what is left of the one grace period.
+  ADR-0071 rejects; the drain takes what is left of the one grace period.
 
 ## Out of scope
 
-- **Signals** stay the caller's (`docs/adr/0012-signals-are-registered-by-execute-and-injected-through-env.md`):
+- **Signals** stay the caller's (`docs/adr/0070-signals-are-registered-by-execute-and-injected-through-env.md`):
   the context given to `Run` drives shutdown.
 - **Exit codes** are `cli/core`'s
   (`docs/adr/0010-errors-map-to-exit-codes-through-a-registry-with-coded-and-reported-in-cli-spec.md`);

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/securityctx"
 )
 
 // defaultCheckTimeout is the per-check timeout when WithCheckTimeout is not given.
@@ -71,11 +71,13 @@ func (k *Kind) UnmarshalText(text []byte) error {
 }
 
 // Check is one health check. It returns nil when the check passes and an error saying what is
-// wrong when it fails. The context is cancelled when the check's timeout expires; a Check that
-// ignores it fails at the timeout all the same, and keeps running until it returns. While such a
-// run of a check is still running, the check is not run again: every Snapshot taken in the
-// meantime reports it as failing with ErrCheckTimeout without calling it, so a Check stuck on
-// something it does not let the context interrupt holds one goroutine, not one per Snapshot.
+// wrong when it fails. A Check has one run at a time, and every Snapshot taken while it runs shares
+// that run and its result. The context therefore ends when the check's timeout expires and not when
+// a caller's does, and it carries the values of the context of the caller that started the run, but
+// not its security context: a Check answers for the process, not for a caller. A Check that ignores
+// the context fails at the timeout all the same, and keeps running until it returns. Until then
+// every further Snapshot reports it as failing with ErrCheckTimeout without calling it, so a Check
+// stuck on something it does not let the context interrupt holds one goroutine, not one per Snapshot.
 type Check func(ctx context.Context) error
 
 // State is the overall status of a Snapshot.
@@ -104,8 +106,9 @@ const (
 )
 
 // CheckResult is the outcome of one check in a Snapshot. Kinds is in ascending order, Liveness
-// before Readiness. Error is empty when Status is CheckPass. Duration is how long the check ran,
-// up to its timeout.
+// before Readiness. Error is empty when Status is CheckPass. Duration is how long the run of the
+// check had taken when the Snapshot stopped waiting for it, up to its timeout; a run shared with an
+// earlier Snapshot counts from its own start.
 type CheckResult struct {
 	Name     string
 	Kinds    []Kind
@@ -377,8 +380,9 @@ func parseUpdateTime(text string) (time.Time, error) {
 	return t.UTC(), nil
 }
 
-// UpdateReporter reports a daemon's self-update state for a Snapshot. It is bounded like a Check:
-// the context is cancelled when the check timeout expires, a reporter that panics or outlasts the
+// UpdateReporter reports a daemon's self-update state for a Snapshot. It is run like a Check: one
+// call at a time, shared by the Snapshots taken while it runs, under a context that ends when the
+// check timeout expires and not when a caller's does. A reporter that panics or outlasts the
 // timeout makes the snapshot's Update UpdateUnknown with the Error saying why, and while such a
 // call is still running the reporter is not called again: every Snapshot in the meantime reports
 // UpdateUnknown without calling it.
@@ -428,9 +432,9 @@ type Health struct {
 	clock clock.Clock
 
 	// reporter is the source of a Snapshot's Update, nil when it has none. reporterState holds its
-	// abandoned calls as a check's state holds its abandoned runs.
+	// call in progress as a check's state holds its run.
 	reporter      UpdateReporter
-	reporterState *checkState
+	reporterState *callState[UpdateStatus]
 
 	// mu guards checks.
 	mu     sync.Mutex
@@ -441,7 +445,7 @@ type Health struct {
 type registered struct {
 	check Check
 	kinds []Kind
-	state *checkState
+	state *callState[struct{}]
 }
 
 // NamedCheck is one check to register with AddAll: Check under Name, as a check of each of Kinds,
@@ -458,72 +462,25 @@ type namedRegistered struct {
 	registered
 }
 
-// checkState counts the runs of one registered check that a Snapshot abandoned and that have not
-// returned yet. A check is not started again while the count is above zero.
-type checkState struct {
-	mu        sync.Mutex
-	abandoned int
-
-	// idle is closed while abandoned is zero, and replaced by an open channel when it rises from
-	// zero.
-	idle chan struct{}
+// callState holds the run in progress of one registered check, or call of the UpdateReporter.
+type callState[T any] struct {
+	// mu guards current, which is nil while nothing runs.
+	mu      sync.Mutex
+	current *call[T]
 }
 
-// newCheckState returns the state of a check with no abandoned run.
-func newCheckState() *checkState {
-	idle := make(chan struct{})
-	close(idle)
-	return &checkState{idle: idle}
-}
+// call is one run of a function, shared by every caller that waits for it.
+type call[T any] struct {
+	start time.Time
 
-// stuck reports whether an abandoned run of the check has not returned yet.
-func (s *checkState) stuck() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.abandoned > 0
-}
+	// ctx is the context the function runs under. It ends when the timeout expires, or once the
+	// function has returned.
+	ctx context.Context
 
-// idleChan returns a channel that is closed once no abandoned run of the check is still running.
-func (s *checkState) idleChan() <-chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.idle
-}
-
-// checkRun is one run of a check, shared between the goroutine running it and the run that waits
-// for it. Its fields are guarded by the check's checkState.mu.
-type checkRun struct {
-	returned  bool
-	abandoned bool
-}
-
-// abandon records that the waiter stopped waiting for r. It counts r as abandoned unless the check
-// has already returned.
-func (s *checkState) abandon(r *checkRun) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if r.returned {
-		return
-	}
-	r.abandoned = true
-	if s.abandoned == 0 {
-		s.idle = make(chan struct{})
-	}
-	s.abandoned++
-}
-
-// finish records that the check of r returned, and uncounts r when it was abandoned.
-func (s *checkState) finish(r *checkRun) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r.returned = true
-	if !r.abandoned {
-		return
-	}
-	s.abandoned--
-	if s.abandoned == 0 {
-		close(s.idle)
-	}
+	// returned is closed once the function has returned and value and err are set.
+	returned chan struct{}
+	value    T
+	err      error
 }
 
 // New returns an empty Health whose uptime counts from now on its clock.
@@ -532,7 +489,7 @@ func New(opts ...Option) *Health {
 		timeout:       defaultCheckTimeout,
 		clock:         clock.System(),
 		checks:        make(map[string]registered),
-		reporterState: newCheckState(),
+		reporterState: &callState[UpdateStatus]{},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -581,20 +538,22 @@ func (h *Health) AddAll(checks ...NamedCheck) error {
 				return fmt.Errorf("%w: check %q has kind %d", ErrUnknownKind, c.Name, uint8(k))
 			}
 		}
-		batch[c.Name] = registered{check: c.Check, kinds: kinds, state: newCheckState()}
+		batch[c.Name] = registered{check: c.Check, kinds: kinds, state: &callState[struct{}]{}}
 	}
 	maps.Copy(h.checks, batch)
 	return nil
 }
 
 // Snapshot runs every registered check and reports the result. The checks run concurrently, each
-// under a context derived from ctx that its timeout bounds. A check that returns an error, panics,
-// or is still running when its timeout expires or ctx is done fails; one that outlasts its timeout
-// fails with ErrCheckTimeout, and Snapshot returns without waiting for it to finish. Until that
-// run returns, the check is not run again: a Snapshot reports it as failing with ErrCheckTimeout
-// and a Duration of zero. With an UpdateReporter, Snapshot calls it alongside the checks, under the
-// same timeout, and carries its result as Update. Snapshot never fails: every problem is the
-// result of a check, or an Update of UpdateUnknown.
+// bounded by its timeout. A check that is already running for another Snapshot is not run a second
+// time: both share the run. A check that returns an error, panics, or is still running when its
+// timeout expires fails; one that outlasts its timeout fails with ErrCheckTimeout, and Snapshot
+// returns without waiting for it to finish. Until that run returns, the check is not run again: a
+// Snapshot reports it as failing with ErrCheckTimeout and a Duration of zero. When ctx ends first,
+// every check this Snapshot still waits for fails with the cause of ctx's end, while its run goes on
+// for the other Snapshots. With an UpdateReporter, Snapshot calls it alongside the checks, under the
+// same timeout and shared in the same way, and carries its result as Update. Snapshot never fails:
+// every problem is the result of a check, or an Update of UpdateUnknown.
 func (h *Health) Snapshot(ctx context.Context) Snapshot {
 	return h.collect(ctx, nil, true)
 }
@@ -661,8 +620,8 @@ func (h *Health) collect(ctx context.Context, kinds []Kind, update bool) Snapsho
 	return snap
 }
 
-// run runs one check under its timeout and returns its result. A check with an abandoned run that
-// has not returned fails at once, without being called.
+// run returns the result of one check, from its run in progress or a new one. A check whose run has
+// outlasted its timeout and not returned fails at once, without being called.
 func (h *Health) run(ctx context.Context, c namedRegistered) CheckResult {
 	result := CheckResult{Name: c.name, Kinds: slices.Clone(c.kinds), Status: CheckPass}
 	_, duration, err := bounded(h, ctx, c.state,
@@ -678,8 +637,8 @@ func (h *Health) run(ctx context.Context, c namedRegistered) CheckResult {
 
 // report calls the UpdateReporter under the check timeout and returns the status it gives, with a
 // State that is none of the UpdateState constants made UpdateUnknown. A reporter that panics, is
-// still running when the timeout expires or ctx is done, or has an abandoned call that has not
-// returned yields UpdateUnknown with the Error saying why.
+// still running when the timeout expires or ctx is done, or has a call that outlasted its timeout and
+// has not returned yields UpdateUnknown with the Error saying why.
 func (h *Health) report(ctx context.Context) *UpdateStatus {
 	status, _, err := bounded(h, ctx, h.reporterState, func() string { return "update reporter" },
 		func(ctx context.Context) (UpdateStatus, error) { return h.reporter(ctx), nil })
@@ -690,73 +649,84 @@ func (h *Health) report(ctx context.Context) *UpdateStatus {
 	return &status
 }
 
-// callOutcome is what one bounded call of fn delivers from the goroutine running it.
-type callOutcome[T any] struct {
-	value T
-	err   error
+// bounded returns what the call of fn in progress in state returns, or that of a new one when there
+// is none, and how long that call had taken, up to the check timeout. It stops waiting when the
+// call's timeout expires, with ErrCheckTimeout, or when ctx ends, with the cause of its end; the
+// call goes on either way, for the callers sharing it and until fn returns. While a call that
+// outlasted its timeout has not returned, bounded fails at once with ErrCheckTimeout and a duration
+// of zero. what names the thing fn runs.
+func bounded[T any](h *Health, ctx context.Context, state *callState[T], what func() string, fn func(context.Context) (T, error)) (T, time.Duration, error) {
+	var zero T
+	c := state.join(h, ctx, what, fn)
+	if c == nil {
+		return zero, 0, fmt.Errorf("%w: an earlier run is still running", ErrCheckTimeout)
+	}
+
+	select {
+	case <-c.returned:
+	case <-ctx.Done():
+		return zero, h.clock.Now().Sub(c.start), context.Cause(ctx)
+	case <-c.ctx.Done():
+		// The context also ends once fn has returned, and returned is closed before it does.
+		select {
+		case <-c.returned:
+		default:
+			return zero, h.clock.Now().Sub(c.start), h.timeoutErr()
+		}
+	}
+	return c.value, h.clock.Now().Sub(c.start), c.err
 }
 
-// bounded calls fn under a context derived from ctx that the check timeout bounds, and returns
-// what fn returned and how long it ran, up to the timeout. fn runs in a goroutine of its own, which
-// bounded abandons when the timeout expires or ctx is done first; state counts it as abandoned
-// until it returns, and while it does bounded fails at once with ErrCheckTimeout and a duration of
-// zero, without calling fn. A panic in fn is recovered as an error naming the thing fn runs, which
-// what returns; what is called only then.
-func bounded[T any](h *Health, ctx context.Context, state *checkState, what func() string, fn func(context.Context) (T, error)) (T, time.Duration, error) {
-	var zero T
-	if state.stuck() {
-		return zero, 0, fmt.Errorf("%w: an earlier run is still running", ErrCheckTimeout)
+// join returns the call in progress, or starts one when there is none. It returns nil when the call
+// in progress has outlasted its timeout.
+//
+// The call runs under the values of ctx without its end, since a caller that goes away must not fail
+// the others, and without its security context, since its result reaches callers of other principals.
+// A panic in fn is recovered as an error.
+func (s *callState[T]) join(h *Health, ctx context.Context, what func() string, fn func(context.Context) (T, error)) *call[T] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.current; c != nil {
+		if c.ctx.Err() != nil {
+			return nil
+		}
+		return c
 	}
 
 	// The start is read before the deadline is armed, so that the clock cannot reach the deadline
 	// before the start is taken and the duration never exceeds the timeout on a clock that only
 	// moves when advanced.
-	start := h.clock.Now()
-	callCtx, cancel := withDeadline(h.clock, ctx, h.timeout)
-	defer cancel()
-
-	// done is buffered so that an abandoned call can still deliver its outcome and exit.
-	done := make(chan callOutcome[T], 1)
-	cr := &checkRun{}
+	c := &call[T]{start: h.clock.Now(), returned: make(chan struct{})}
+	callCtx, cancel := withDeadline(h.clock, securityctx.Detach(context.WithoutCancel(ctx)), h.timeout)
+	c.ctx = callCtx
+	s.current = c
 	go func() {
-		defer state.finish(cr)
+		// Deferred calls run last to first: the outcome is set, the call leaves the state, its
+		// callers are released, and only then does its context end.
+		defer cancel()
+		defer close(c.returned)
+		defer func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.current = nil
+		}()
 		defer func() {
 			if v := recover(); v != nil {
-				done <- callOutcome[T]{err: fmt.Errorf("health: %s panicked: %v", what(), v)}
+				c.err = fmt.Errorf("health: %s panicked: %v", what(), v)
+			}
+			// An error returned after the timeout says that fn gave up on its context.
+			if c.err != nil && callCtx.Err() != nil {
+				c.err = h.timeoutErr()
 			}
 		}()
-		value, err := fn(callCtx)
-		done <- callOutcome[T]{value: value, err: err}
+		// Without this, an fn that ends its goroutine with runtime.Goexit reads as a pass.
+		c.err = fmt.Errorf("health: %s exited without returning", what())
+		c.value, c.err = fn(callCtx)
 	}()
-
-	var out callOutcome[T]
-	select {
-	case out = <-done:
-	case <-callCtx.Done():
-		out = callOutcome[T]{err: callCtx.Err()}
-		state.abandon(cr)
-	}
-	// An abandoned call, and one that returns an error after its context has ended, fail with why
-	// the context ended.
-	if out.err != nil && callCtx.Err() != nil {
-		out.err = h.endedErr(ctx, callCtx)
-	}
-	return out.value, h.clock.Now().Sub(start), out.err
+	return c
 }
 
-// endedErr is what a check fails with once checkCtx, its context under the caller's ctx, has
-// ended. The check timed out when checkCtx reports context.DeadlineExceeded while ctx is still
-// live, and the error wraps ErrCheckTimeout. Otherwise checkCtx ended with ctx, and the error is
-// context.Cause(ctx), which is ctx.Err() when ctx carries no cause, so a caller that cancels with
-// a cause sees the check fail with it. checkCtx's own cause is never read: the clock's deadline
-// context carries none. A check that returns an error after its context has ended fails with this
-// error too, so a check that gives up on its context reports why the context ended.
-func (h *Health) endedErr(ctx, checkCtx context.Context) error {
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
-	}
-	if errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("%w after %v", ErrCheckTimeout, h.timeout)
-	}
-	return checkCtx.Err()
+// timeoutErr is what a call that outlasted the check timeout fails with.
+func (h *Health) timeoutErr() error {
+	return fmt.Errorf("%w after %v", ErrCheckTimeout, h.timeout)
 }

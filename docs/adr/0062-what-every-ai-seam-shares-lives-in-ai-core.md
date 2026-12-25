@@ -1,10 +1,13 @@
 # What every `ai` seam shares lives in `ai/core`
 
-Status: accepted. It supersedes these statements: ADR-0057's that `query` reuses the **Prompt**, **Usage** and
-error of `conversational/core`, and that the dependency order starts there; ADR-0055's that a failure is a
-`conversational.Error`; ADR-0058's that `conversational/core` owns the stored form of a **Message**; and, in
-ADR-0060 (the agent store), that a **Store** payload is the encoding of `conversational/core`, that `Describer`
-is an interface of it and that `agent/core` requires it only. The rest of each stands.
+Status: accepted. It supersedes these statements: ADR-0057's
+(`0057-every-ai-capability-is-a-group-with-a-core-and-query-is-the-typed-one-shot-layer.md`) that
+`query` reuses the **Prompt**, **Usage** and error of `conversational/core`, and that the dependency
+order starts there; ADR-0055's that a failure is a `conversational.Error`; ADR-0058's that
+`conversational/core` owns the stored form of a **Message**; and, in ADR-0096
+(`0096-the-agent-store-holds-encoded-entries-and-an-abandoned-turn-is-closed-not-resumed.md`) (the
+agent store), that a **Store** payload is the encoding of `conversational/core`, that `Describer` is
+an interface of it and that `agent/core` requires it only. The rest of each stands.
 
 A **Query** is not a conversation, yet it takes a **Prompt** and **Message**s, reports **Usage** and fails with
 the same kinds of error. Types that two seams share belong to neither of them.

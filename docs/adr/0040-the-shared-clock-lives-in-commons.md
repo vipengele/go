@@ -1,7 +1,7 @@
 # The shared clock lives in commons
 
 Status: accepted. It relates to
-`docs/adr/0028-lifecycle-time-and-readiness-are-injectable-seams.md`, whose clock seam is the
+`docs/adr/0086-lifecycle-time-and-readiness-are-injectable-seams.md`, whose clock seam is the
 `Clock` of this decision.
 
 Code in several projects measures time and waits: `daemon` against deadlines and uptime, and the
@@ -28,7 +28,7 @@ can require, and a test clock that moves only when the test says so, make those 
 - **`clock.System()`** returns the clock of the operating system. Every call returns an equal value.
 - **`clock.IsSystem(c)`** reports whether `c` is that clock. Code that holds a `Clock` uses it to
   take the path the standard library already provides, `context.WithTimeout`, only when the clock
-  is the real one, as `daemon` does for its deadlines (ADR-0028). With any other clock it builds
+  is the real one, as `daemon` does for its deadlines (ADR-0086). With any other clock it builds
   the deadline from `Now` and `AfterFunc`.
 - **`commons/clock/clocktest`** holds `Manual`, a `Clock` whose time moves only through `Advance`.
   `New` sets its start time, `Advance` fires every sleep and deferred call that falls due, in

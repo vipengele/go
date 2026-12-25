@@ -45,8 +45,9 @@ type RefusalError struct {
 	// zero when the policy cannot say or the refusal has no such wait.
 	RetryAfter time.Duration
 
-	// Permits is the number of permits the refusing policy allows at once, zero when the refusal
-	// is not about a count of permits.
+	// Permits is a count of permits: in a refusal by a bulkhead, how many it allows at once
+	// (MaxConcurrent); in one by a rate limiter, how many the refused call asked for. It is zero
+	// when the refusal is not about a count of permits.
 	Permits int
 }
 

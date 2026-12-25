@@ -44,10 +44,11 @@ type Config struct {
 	Args []string
 	// Env holds environment variables set for the service. Each key starts
 	// with an ASCII letter or '_' and continues with ASCII letters, digits
-	// or '_'. On systemd the values are written into the unit file and are
-	// readable by every local account, through the file and through
-	// "systemctl show"; they must not carry secrets. Pass a secret another
-	// way, such as a file the service reads that only its account may read.
+	// or '_'. On every system the values are readable by local accounts: in
+	// the systemd unit file and through "systemctl show", in the launchd
+	// property list, and in the registry key of a Windows service. They must
+	// not carry secrets. Pass a secret another way, such as a file the
+	// service reads that only its account may read.
 	Env map[string]string
 	// WorkingDir is the absolute path of the directory the service runs in.
 	// When empty the service manager's default applies. The systemd driver

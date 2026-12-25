@@ -17,7 +17,7 @@ golangci-lint run
 A key holds a bool, an integer, a float, a string, a `time.Duration`, or a slice of one of these. It
 may also hold a collection: a slice of structs, or a `map[string]T` where T is any of those, a
 struct, or a nested map. A pointer, an embedded field, a non-string map key, a slice of maps and any
-other type is `ErrSchema`. `doc.go` and ADR-0037 describe the behaviour.
+other type is `ErrSchema`. `doc.go` and ADR-0091 describe the behaviour.
 
 ## Collection invariants
 

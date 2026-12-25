@@ -1,7 +1,10 @@
 # Logging is an opt-in App option
 
-Status: accepted. It builds on `0016-pre-run-hooks-return-the-context.md` and on
+Status: accepted. It builds on `0073-pre-run-hooks-return-the-context.md` and on
 `0013-stdout-carries-data-stderr-carries-messages.md`, whose quiet it follows.
+`0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
+amends it for a program under a Host, whose logging step configures logging. An `App` runs under no
+Host: `cli/core` does not depend on `host`.
 
 A tool built on `cli.App` passes `cli.WithLogging()` and gets the process-wide `slog` logger
 configured from the command line by two inherited flags, `--log-level` and `--log-format`. Without
@@ -25,7 +28,7 @@ public package `go.vipengele.org/cli/core/logging`.
   "requires interactive input".
 - **Setup.** `logging.Setup(opts)` returns a `Result` and an error: it builds the logger, calls
   `slog.SetDefault` and returns the logger with the redacting writer beneath it. The hook stores
-  both in the context (ADR-0016), where `cli.LoggerFrom(ctx)` and `cli.LogWriterFrom(ctx)` read
+  both in the context (ADR-0073), where `cli.LoggerFrom(ctx)` and `cli.LogWriterFrom(ctx)` read
   them.
 - **Two redaction layers, one redactor.** Logging always installs a redacting `slog.Handler` and a
   redacting `io.Writer` beneath it, built from one shared redactor. No option or constructor skips

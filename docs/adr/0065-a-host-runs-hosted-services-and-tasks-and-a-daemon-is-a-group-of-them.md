@@ -2,12 +2,17 @@
 
 Status: accepted. It supersedes the Runner contract and the Supervisor of
 `0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` and
-`0014-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`, whose start-when-ready
+`0071-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`, whose start-when-ready
 contract, reverse stop order and single grace period carry over to `host`. It amends
 `0018-logging-is-an-opt-in-app-option.md`: under a Host, logging is configured by a Host step and may
 be set from configuration as well as from flags. It amends
 `0049-httpserver-is-a-project-of-its-own-and-owns-the-serve-lifecycle-and-health.md`:
 `httpserver` also requires `host`, and the Runner that wraps it becomes a Service of `httpserver`.
+
+`source/host` implements the rules on the Host itself: the kinds of work, the engine, the run call,
+the build steps and the process-wide state. The rules on its users are decided and not in the code:
+`httpserver`, `daemon` and `cli/core` do not depend on `host`, `daemon` exports a Runner and a
+Supervisor, and a command line runs under no Host. The two records superseded above govern `daemon`.
 
 A server, daemons and commands in one program need one configuration, one logger, one root context,
 one stop order and one grace period. A Supervisor per daemon gives each its own, and a server built

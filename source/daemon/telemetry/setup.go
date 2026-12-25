@@ -116,7 +116,9 @@ func (r *Result) Options() []daemon.Option { return r.options }
 // The Result's Runner starts the runtime and host process metrics and shuts the Telemetry down in
 // the stop phase, and its Option installs the observer, whose spans carry error text only when
 // WithRedaction gives it the Redaction to redact it by; a tool passes the Redaction it builds logger
-// with, so a span exposes no more than the log record of its event. The tool shuts the Telemetry down with
+// with. That Redaction is all a span's error text is redacted by, so a URL's query token, which the
+// Supervisor strips from the log record alone, needs a Redaction.Pattern rule to stay out of the
+// spans, as WithRedaction describes. The tool shuts the Telemetry down with
 // Result.Telemetry().Shutdown, under a bounded context, once Setup succeeds, whether or not
 // daemon.New or Run follow: a daemon.New error, and a Run that ends before it starts any Runner
 // (instance lock not acquired, update guard rollback or Boot error), have no stop phase. Shutdown is

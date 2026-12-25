@@ -6,10 +6,16 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+
+	"go.vipengele.org/commons/execctx"
+	"go.vipengele.org/commons/logging"
 )
 
 // Host runs the services, tasks, companions and Groups of a program until the last service or task
 // has stopped. Build one with New. Its methods are safe for concurrent use.
+//
+// A default Host also sets slog's default logger and starts the root Execution context, which stays
+// started after Run returns, so a process runs one. Any other is made with Secondary.
 type Host struct {
 	tree *tree
 
@@ -21,6 +27,17 @@ type Host struct {
 	steps   []func(*Host) error
 	ran     bool
 	signals bool
+
+	// configuration loads the configuration and logSetup builds the logger, each nil until
+	// registered. Run takes each once, which sets the matching taken field.
+	configuration      func(*Host) (any, error)
+	configurationTaken bool
+	logSetup           func(*Host) (*logging.Logger, error)
+	logSetupTaken      bool
+
+	// loaded is the config.Result the configuration step came to, nil without one.
+	loaded any
+	logger *logging.Logger
 }
 
 var (
@@ -38,6 +55,7 @@ func New(opts ...Option) (*Host, error) {
 	return &Host{
 		tree:   &tree{settings: s, wake: make(chan struct{}, 1)},
 		forced: make(chan struct{}),
+		logger: s.logger,
 	}, nil
 }
 
@@ -67,6 +85,22 @@ func (h *Host) Configure(step func(*Host) error) {
 	h.tree.lateStep()
 }
 
+// rejectStep has Run fail with err in place of the next Configure step, for a configuration or
+// logging step registered once its turn has passed. Once the steps have run it stops the Host as a
+// late Configure step does. The caller holds mu.
+func (h *Host) rejectStep(err error) {
+	h.steps = slices.Insert(h.steps, 0, func(*Host) error { return err })
+	h.tree.lateStep()
+}
+
+// Args returns the command-line arguments of the program, without its name: those of WithArgs, or
+// else those of the process. The slice is a copy.
+func (h *Host) Args() []string { return slices.Clone(h.tree.args) }
+
+// LookupEnv returns the value of the environment variable name and whether it is set, through the
+// function of WithLookupEnv, or else from the environment of the process.
+func (h *Host) LookupEnv(name string) (string, bool) { return h.tree.lookupEnv(name) }
+
 // Members returns the members in the order added, each Group followed by its own. Those held to be
 // started are left out until their batch starts, and those that have exited are kept.
 func (h *Host) Members() []Service { return walk(h.tree.list()) }
@@ -83,10 +117,22 @@ func walk(members []Service) []Service {
 	return all
 }
 
-// Run calls the Configure steps, starts the members in Order and returns once everything has
-// stopped. The members are stopped, in the reverse of the start order and within one grace period,
-// when one fails or asks for it with ErrStop, when ctx is cancelled, and when none but companions
-// is left and no batch is held.
+// Run calls the configuration step and the logging step, sets up the process unless the Host is
+// Secondary, calls the Configure steps, starts the members in Order and returns once everything has
+// stopped. An error of any of these is returned with no later one called and nothing started. The
+// members are stopped, in the reverse of the start order and within one grace period, when one fails
+// or asks for it with ErrStop, when ctx is cancelled, and when none but companions is left and no
+// batch is held.
+//
+// To set up the process is to make the Host's logger slog's default, unless it writes through that
+// default (see logging.Logger.FollowsDefault), and to start the root Execution context. Calls of the
+// log package go through a logger of logging.New with no downstream handler as well. With one of
+// logging.Wrap, or one with a downstream handler, they keep the output and flags they had, and each
+// line is redacted by the rules of the logger on its way there.
+// When the root is already started, Run returns an error wrapping execctx.ErrStarted and leaves
+// slog's default as it is. When the function of WithInitialiser fails or panics, a logger that was
+// made the default is taken out again, and slog's default and the output and flags of the log
+// package are what they were.
 //
 // It returns nil when nothing failed, a cancelled ctx included. Otherwise it returns the errors
 // joined: what stopped the Host, the panics isolated under PanicIsolate, then the stop problems.
@@ -94,7 +140,11 @@ func walk(members []Service) []Service {
 // waited for: what any other returns is not among the errors. After a second signal (see
 // UseSignals) it returns ErrInterrupted at once and leaves the members to stop on their own.
 //
-// Members get the values of ctx. A second call returns an error and runs nothing.
+// Members get the values of ctx, but run under an Execution context of their own: a child of the
+// root, with no Correlation ID whatever ctx holds. With no root started it is a child of the one ctx
+// holds and shares its Correlation ID. The members of a Group have one for the Group.
+//
+// A second call returns an error and runs nothing.
 func (h *Host) Run(ctx context.Context) error {
 	h.mu.Lock()
 	ran := h.ran
@@ -102,6 +152,16 @@ func (h *Host) Run(ctx context.Context) error {
 	h.mu.Unlock()
 	if ran {
 		return fmt.Errorf("host: run: %w", errStarted)
+	}
+
+	if err := h.loadConfiguration(ctx); err != nil {
+		return fmt.Errorf("host: configuration: %w", err)
+	}
+	if err := h.setUpLogging(); err != nil {
+		return fmt.Errorf("host: logging: %w", err)
+	}
+	if err := h.startRoot(); err != nil {
+		return fmt.Errorf("host: root execution context: %w", err)
 	}
 
 	step, live, members := h.nextStep(ctx)
@@ -113,7 +173,10 @@ func (h *Host) Run(ctx context.Context) error {
 	}
 
 	result := make(chan error, 1)
-	go func() { result <- h.run(live, members) }()
+	go func() {
+		result <- execute(live, func(ctx context.Context) error { return h.run(ctx, members) },
+			execctx.WithServiceName(h.tree.serviceName))
+	}()
 	err, ok := receive(result, h.forced)
 	if !ok {
 		return ErrInterrupted
@@ -136,7 +199,7 @@ func (h *Host) nextStep(ctx context.Context) (step func(*Host) error, live conte
 }
 
 // run runs members and the batches that follow until one fails, none but companions is left or ctx,
-// the live context begin made, is done, then stops them all. It returns the errors as shutdown joins
+// which ends with the live context begin made, is done, then stops them all. It returns the errors as shutdown joins
 // them.
 func (h *Host) run(ctx context.Context, members []Service) error {
 	e := newEngine(h.tree)
