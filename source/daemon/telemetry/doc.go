@@ -56,7 +56,9 @@
 // never matches a name=value parameter inside a string. The spans carry the error text only when
 // Setup is given WithRedaction, redacted by that Redaction and nothing more: the Supervisor gives its
 // observers the error unstripped, so a URL query token reaches a span's description unless a Pattern
-// rule of that Redaction matches it. Without WithRedaction the spans carry the error's type alone.
+// rule of that Redaction matches it. Without WithRedaction the spans carry the error's type alone, as
+// the span of a rejected reload always does: its error may quote a configuration value no rule
+// recognises.
 // Every record that reaches the logger's handler is exported, including those of libraries given no
 // logger that write through logging.Default while slog.Default writes through that handler; a tool
 // that wants them kept off the collector passes Setup a Logger that is not the slog default. The
