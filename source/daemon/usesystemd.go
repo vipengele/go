@@ -17,6 +17,12 @@ import (
 // which one of those fails to start, for a held lock or an update rolled back, sends neither, while
 // one whose later member fails to start sends STOPPING=1 alone.
 //
+// Under a Type=notify unit, systemd ends a service that has not sent READY=1 within TimeoutStartSec,
+// so the unit needs one longer than the Tasks of h take. A Host that dropped a batch of members
+// never becomes ready, so systemd ends it at that limit, and Restart= says whether it starts again.
+// daemon/service writes no TimeoutStartSec=: its units have systemd's default unless a drop-in sets
+// one.
+//
 // When systemd expects watchdog pings, WATCHDOG=1 is sent right after READY=1 and then every half
 // of WATCHDOG_USEC, on the clock of h, until just before STOPPING=1. With UseHealth each ping is
 // sent only when every Liveness check of its Health passes, so systemd restarts a process that is
