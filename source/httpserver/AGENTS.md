@@ -13,6 +13,10 @@ srv, err := httpserver.New(h).Addr(":8080").BearerTokenFunc(tok, securityctx.Use
 Every refusal is a `Rejection` answered by `Reject` through an ordered chain of `ErrorHandler`s
 (`ProblemDetails()` for RFC 9457, the envelope as the fallback); `Handler` adapts a
 `func(w, r) error` so its errors go through the same chain.
+A `Rejection`'s `Errors` (`FieldError`: `In`, `Path`, `Message`) are written by `ProblemDetails()` as `errors`,
+never by the envelope. Each `Message` reaches the client; `Error()` leaves `Errors` out, since a message may
+quote what the client sent. `CodeNotFound` and `CodeMethodNotAllowed` are for handlers: the kit never raises
+them.
 
 `Authenticate` returns the `securityctx.Principal` the request runs as; `RequireAuth` establishes a security
 context for it, so the handler sees it while the `Log` access and `Recover` panic records carry none
