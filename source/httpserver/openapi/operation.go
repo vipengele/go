@@ -121,7 +121,7 @@ func DELETE[In, Out any](path string, handler Handler[In, Out]) Operation {
 }
 
 // Typed returns the operation of method, in upper case, on path, which is written as the document
-// writes it.
+// writes it. An Operation of a nil handler fails Build.
 func Typed[In, Out any](method, path string, handler Handler[In, Out]) Operation {
 	return Operation{method: method, path: path, endpoint: typed(handler)}
 }
@@ -135,7 +135,12 @@ func Typed[In, Out any](method, path string, handler Handler[In, Out]) Operation
 // refusals it writes itself included: one the document does not allow is replaced by a 500. An error
 // status the document does not declare passes only as application/problem+json. A JSON response is
 // held until handler returns; one of another media type is sent as it is written.
+//
+// An Operation of a nil handler fails Build.
 func Raw(method, path string, handler http.Handler) Operation {
+	if handler == nil {
+		return Operation{method: method, path: path}
+	}
 	return Operation{method: method, path: path, endpoint: func(w http.ResponseWriter, r *http.Request, in *input, declared *Declaration) error {
 		req := newRequest[any](in, declared)
 		if in.body != nil {
@@ -162,7 +167,11 @@ func RequestFrom(ctx context.Context) *Request[any] {
 // error, what it wrote is not used.
 type endpoint func(w http.ResponseWriter, r *http.Request, in *input, declared *Declaration) error
 
+// typed returns nil for a nil handler.
 func typed[In, Out any](handler Handler[In, Out]) endpoint {
+	if handler == nil {
+		return nil
+	}
 	return func(w http.ResponseWriter, r *http.Request, in *input, declared *Declaration) error {
 		req := newRequest[In](in, declared)
 		data := in.body

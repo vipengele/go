@@ -47,7 +47,8 @@ func (a *API) Handle(operations ...Operation) *API {
 }
 
 // CatchAll has handler serve every declared operation that has no handler of its own. Those
-// operations keep the security, the request check and the response check the document gives them.
+// operations keep the security, the request check and the response check the document gives them. A
+// nil handler serves none of them.
 func (a *API) CatchAll(handler Handler[any, any]) *API {
 	a.catchAll = typed(handler)
 	return a
@@ -115,13 +116,18 @@ func (a *API) endpoints(operations []*operation, known map[string]bool) (map[*op
 	handlers := map[string]endpoint{}
 	for _, op := range a.operations {
 		key := operationKey(op.method, op.path)
-		if handlers[key] != nil {
+		if _, registered := handlers[key]; registered {
 			problems = append(problems, Problem{
 				Kind: ProblemDuplicateHandler, Document: -1, Message: key + " has more than one handler",
 			})
 			continue
 		}
 		handlers[key] = op.endpoint
+		if op.endpoint == nil {
+			problems = append(problems, Problem{
+				Kind: ProblemMissingHandler, Document: -1, Message: key + " has a nil handler",
+			})
+		}
 		if known != nil && !known[key] {
 			problems = append(problems, Problem{
 				Kind: ProblemUnknownOperation, Document: -1, Message: key + " has a handler and no document declares it",
@@ -132,11 +138,12 @@ func (a *API) endpoints(operations []*operation, known map[string]bool) (map[*op
 	endpoints := map[*operation]endpoint{}
 	for _, op := range operations {
 		key := operationKey(op.method, op.template.path)
-		endpoints[op] = handlers[key]
-		if endpoints[op] == nil {
-			endpoints[op] = a.catchAll
+		handler, registered := handlers[key]
+		if !registered {
+			handler = a.catchAll
 		}
-		if endpoints[op] == nil {
+		endpoints[op] = handler
+		if handler == nil && !registered {
 			problems = append(problems, Problem{
 				Kind: ProblemMissingHandler, Document: op.document, Pointer: op.pointer, Message: key + " has no handler",
 			})

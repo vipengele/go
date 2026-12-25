@@ -75,6 +75,33 @@ func TestUnknownOperations(t *testing.T) {
 	}
 }
 
+func TestNilHandlersFailBuild(t *testing.T) {
+	var unset Handler[NoBody, NoBody]
+	var unsetCatchAll Handler[any, any]
+	var calls int
+	doc := apiDocument(`{"/a":{"get":{}}}`)
+	declared := []string{"missing_handler 0 /paths/~1a/get"}
+	registered := []string{"missing_handler -1 "}
+	tests := map[string]struct {
+		api  *API
+		want []string
+	}{
+		"catch-all":              {apiOf(doc).CatchAll(unsetCatchAll), declared},
+		"typed":                  {apiOf(doc).Handle(GET("/a", unset)), registered},
+		"raw":                    {apiOf(doc).Handle(Raw("GET", "/a", nil)), registered},
+		"typed with a catch-all": {apiOf(doc).Handle(GET("/a", unset)).CatchAll(counting(&calls)), registered},
+		"then another handler": {apiOf(doc).Handle(GET("/a", unset), GET("/a", none)),
+			[]string{"missing_handler -1 ", "duplicate_handler -1 "}},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := buildProblems(t, httpserver.New(test.api)); !slices.Equal(got, test.want) {
+				t.Errorf("problems = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestSecuredOperationsNeedAnAuthenticator(t *testing.T) {
 	for security, want := range map[string][]string{
 		`[{"oauth":["a"]}]`: {"missing_authenticator 0 /paths/~1a/get"},
