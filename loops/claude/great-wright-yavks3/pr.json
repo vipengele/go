@@ -402,16 +402,111 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model-loosened",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/configurer.go:80-83",
+        "source/httpserver/builder.go:512-515",
+        "source/httpserver/auth.go:162-166",
+        "source/httpserver/configurer_test.go:25"
+      ],
+      "finding": {
+        "body": "**AMBER \u2014 security:threat-model-loosened**\n\nThe change loosens a threat-model rule, which the owner has to confirm (review-notes/threat-model.md: a loosened rule in an edit to this document is a finding). The base row states without exception that `only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084)`. The new row exempts every server whose handler returns an `Unauthenticated` predicate. For those servers, the control enforced by `canonical()` in httpserver/auth.go is replaced by an unenforced obligation on handler authors to match exactly as they route. The code follows suit: source/httpserver/builder.go:512-515 passes the predicate to requireAuth unwrapped. If a predicate and its router disagree on an escaped or dot-segment path, an anonymous caller reaches a protected operation. Base ADR-0067 already lets the handler decide per request, but it does not say the canonical-path rule is dropped; that text is added by this change.\n\n**Fails when:** The attacker is any unauthenticated network client, choosing the request path. A service passes New a ServerConfigurer whose predicate decides on the decoded r.URL.Path or its cleaned form (for example path.Clean(r.URL.Path) == \"/livez\"), while its Handler routes on RawPath, as ADR-0084 says chi does. The client sends GET /x%2F..%2Flivez with no credentials. The predicate returns true, requireAuth (auth.go:174) calls next without Authenticate, and the router serves the protected /{id} route with no security context. With listed paths the same request gets 401 from canonical(). No ServerConfigurer implementation exists in the tree outside tests, so I found no in-tree trigger; the entry point is the public httpserver.New API.\n\nHave the owner confirm the loosened rule explicitly. If it is not accepted as is, keep the canonical check in front of the predicate by default (`canonical(r.URL) && config.Unauthenticated(r)`) and let a configurer that routes and matches with the same matcher opt out through an explicit HandlerConfig field, so escaped path parameters still work there.\n\n<sub>reported by security \u00b7 2 instances agreed</sub>\n\n<!-- agtk:finding v1 4c3b5005f8d2 -->\n",
+        "category": "security:threat-model-loosened",
+        "failure_scenario": "The attacker is any unauthenticated network client, choosing the request path. A service passes New a ServerConfigurer whose predicate decides on the decoded r.URL.Path or its cleaned form (for example path.Clean(r.URL.Path) == \"/livez\"), while its Handler routes on RawPath, as ADR-0084 says chi does. The client sends GET /x%2F..%2Flivez with no credentials. The predicate returns true, requireAuth (auth.go:174) calls next without Authenticate, and the router serves the protected /{id} route with no security context. With listed paths the same request gets 401 from canonical(). No ServerConfigurer implementation exists in the tree outside tests, so I found no in-tree trigger; the entry point is the public httpserver.New API.",
+        "fingerprint": "4c3b5005f8d2",
+        "issue": "The change loosens a threat-model rule, which the owner has to confirm (review-notes/threat-model.md: a loosened rule in an edit to this document is a finding). The base row states without exception that `only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084)`. The new row exempts every server whose handler returns an `Unauthenticated` predicate. For those servers, the control enforced by `canonical()` in httpserver/auth.go is replaced by an unenforced obligation on handler authors to match exactly as they route. The code follows suit: source/httpserver/builder.go:512-515 passes the predicate to requireAuth unwrapped. If a predicate and its router disagree on an escaped or dot-segment path, an anonymous caller reaches a protected operation. Base ADR-0067 already lets the handler decide per request, but it does not say the canonical-path rule is dropped; that text is added by this change.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "roots": [
+          5055415310
+        ],
+        "severity": "AMBER",
+        "start_line": 54
+      },
+      "fingerprint": "4c3b5005f8d2",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 54,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the whole repository for ConfigureServer methods, HandlerConfig literals, Unauthenticated predicates and calls of httpserver.New. The only implementation is the test type at configurer_test.go:25, and every predicate is in configurer_test.go. No caller, example or documented use has a predicate that disagrees with its router.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Not worth fixing: the mechanism is real, but nothing that ships supplies it. It needs a ServerConfigurer whose predicate decodes or cleans the path while its Handler routes on RawPath. With a plain handler or a nil predicate, openPaths keeps the canonical check. The documented use is a predicate that matches exactly as Handler routes and returns false when unsure. This rests on reach, not on the documents this change edits. The owner was asked in the session and chose to keep the behaviour.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:authorization-bypass",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/configurer.go:25-28",
+        "source/httpserver/configurer.go:80-83",
+        "source/httpserver/builder.go:522",
+        "source/httpserver/configurer_test.go:400-410",
+        "source/httpserver/telemetry/wrap.go:106-127"
+      ],
+      "finding": {
+        "body": "**AMBER \u2014 security:authorization-bypass**\n\nBuild detects the configurer by an implicit type assertion and then discards the ServeHTTP of the value given to New. A Go type that embeds a concrete ServerConfigurer to add an access check in its own ServeHTTP gets ConfigureServer promoted, so its check is dropped for every request. Build neither fails nor logs, so the guard fails open silently. The doc comment warns against this wrapping, but no code detects or reports it. The harm is protected operations served without the service's own authorisation check.\n\n**Fails when:** A service defines `type guarded struct{ *API }`, where *API implements ServerConfigurer, and gives guarded a ServeHTTP that refuses callers lacking a role or tenant before delegating to API.ServeHTTP. It calls httpserver.New(guarded{api}).Build(ctx). `h.(ServerConfigurer)` succeeds through the promoted method, and Build serves config.Handler (builder.go:522). A remote caller the guard would refuse sends a request; guarded.ServeHTTP never runs and the operation is served. The same wrapper around an ordinary http.Handler does run its check. No such wrapper or non-test ServerConfigurer exists in the tree, so I found no in-tree trigger; it is reachable only through the public New API, in a use its documentation advises against.\n\nMake the replacement visible or explicit. For example, take the configurer through a dedicated constructor or Builder method instead of a type assertion in New, so a wrapper passed to New is always served through its own ServeHTTP. At the least, have Build log which concrete type configured the server.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 568d3c449987 -->\n",
+        "category": "security:authorization-bypass",
+        "failure_scenario": "A service defines `type guarded struct{ *API }`, where *API implements ServerConfigurer, and gives guarded a ServeHTTP that refuses callers lacking a role or tenant before delegating to API.ServeHTTP. It calls httpserver.New(guarded{api}).Build(ctx). `h.(ServerConfigurer)` succeeds through the promoted method, and Build serves config.Handler (builder.go:522). A remote caller the guard would refuse sends a request; guarded.ServeHTTP never runs and the operation is served. The same wrapper around an ordinary http.Handler does run its check. No such wrapper or non-test ServerConfigurer exists in the tree, so I found no in-tree trigger; it is reachable only through the public New API, in a use its documentation advises against.",
+        "fingerprint": "568d3c449987",
+        "issue": "Build detects the configurer by an implicit type assertion and then discards the ServeHTTP of the value given to New. A Go type that embeds a concrete ServerConfigurer to add an access check in its own ServeHTTP gets ConfigureServer promoted, so its check is dropped for every request. Build neither fails nor logs, so the guard fails open silently. The doc comment warns against this wrapping, but no code detects or reports it. The harm is protected operations served without the service's own authorisation check.",
+        "origin": "introduced",
+        "path": "source/httpserver/configurer.go",
+        "roots": [
+          5055415313
+        ],
+        "severity": "AMBER",
+        "start_line": 80
+      },
+      "fingerprint": "568d3c449987",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 80,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the whole repository for ConfigureServer methods, calls of httpserver.New and code that wraps a server's handler. No type embeds a concrete configurer or forwards the method. Every example and documentation snippet gives New a mux or a plain handler, and telemetry.Wrap acts on the built server.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/httpserver/configurer.go",
+      "reachable_by": null,
+      "reason": "Not worth fixing: the mechanism is real, but nothing that ships gives New such a wrapper. It needs a type that embeds or forwards to a ServerConfigurer, adds an access check in its own ServeHTTP and is passed to New. The documented use is to give New the configurer itself, which puts its middleware around the Handler it returns.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "bd5201abf0954dc8c253ab8437220cdf53637649",
-    "pass": 5,
-    "review_base": "c0b10f1a36624124b578e117a8b51ea754cdc6ec",
-    "started": "2026-12-25T13:59:40Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "ec0d946ee6120e5e332d9c3bd2144dbb15964b14",
   "phase": "pr",
   "steps": [
@@ -472,6 +567,20 @@
       "head_before": "c0b10f1a36624124b578e117a8b51ea754cdc6ec",
       "pass": 4,
       "recorded": "2026-12-25T13:56:37Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "4c3b5005f8d2",
+        "568d3c449987"
+      ],
+      "head_after": "bd5201abf0954dc8c253ab8437220cdf53637649",
+      "head_before": "bd5201abf0954dc8c253ab8437220cdf53637649",
+      "pass": 5,
+      "recorded": "2026-12-25T14:00:30Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
