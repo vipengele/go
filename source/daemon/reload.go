@@ -179,7 +179,6 @@ const (
 	attrErrorType = "error_type"
 	attrPanicType = "panic_type"
 	attrOp        = "op"
-	attrPath      = "path"
 	attrErrno     = "errno"
 
 	causeError   = "error"
@@ -233,15 +232,15 @@ func (r reloadRound) load(ctx context.Context) loaded {
 }
 
 // loadErrorAttrs classifies err, which a load returned: its type and, for an *fs.PathError, the
-// operation, the path and the system's error. An error holding a *config.FieldError gets no path,
-// since the path a Validator failed to open is the value of the key.
+// operation and the system's error. The path is left out, since the path of a file the
+// configuration names is a configuration value.
 func loadErrorAttrs(err error) []slog.Attr {
 	attrs := []slog.Attr{slog.String(attrCause, causeError), slog.String(attrErrorType, errorType(err))}
 	var pathErr *fs.PathError
-	if host.FieldErrorAttrs(err) != nil || !errors.As(err, &pathErr) {
+	if !errors.As(err, &pathErr) {
 		return attrs
 	}
-	attrs = append(attrs, slog.String(attrOp, pathErr.Op), slog.String(attrPath, pathErr.Path))
+	attrs = append(attrs, slog.String(attrOp, pathErr.Op))
 	var errno syscall.Errno
 	if errors.As(pathErr.Err, &errno) {
 		attrs = append(attrs, slog.String(attrErrno, errno.Error()))

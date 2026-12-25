@@ -394,7 +394,7 @@ const rejectedSecret = "s3cr3t"
 
 func rejections() []rejection {
 	generic := errors.New("password " + rejectedSecret + " is too short")
-	missing := &fs.PathError{Op: "open", Path: "/etc/tool.yaml", Err: syscall.ENOENT}
+	missing := &fs.PathError{Op: "open", Path: rejectedSecret, Err: syscall.ENOENT}
 	returns := func(err error) func(context.Context) (int, error) {
 		return func(context.Context) (int, error) { return 0, err }
 	}
@@ -422,17 +422,18 @@ func rejections() []rejection {
 			"cause": "error", "error_type": "*fmt.wrapErrors",
 		}},
 		{name: "path error", load: returns(fmt.Errorf("%s: %w", rejectedSecret, missing)), want: map[string]string{
-			"cause": "error", "error_type": "*fs.PathError", "op": "open", "path": "/etc/tool.yaml",
+			"cause": "error", "error_type": "*fs.PathError", "op": "open",
 			"errno": syscall.ENOENT.Error(),
 		}},
-		{name: "path error of no system error", load: returns(&fs.PathError{Op: "read", Path: "tool.yaml", Err: generic}), want: map[string]string{
-			"cause": "error", "error_type": "*fs.PathError", "op": "read", "path": "tool.yaml",
+		{name: "path error of no system error", load: returns(&fs.PathError{Op: "read", Path: rejectedSecret, Err: generic}), want: map[string]string{
+			"cause": "error", "error_type": "*fs.PathError", "op": "read",
 		}},
 		{
-			name: "path that is the value of a key",
-			load: returns(keyError{&fs.PathError{Op: "open", Path: rejectedSecret, Err: syscall.ENOENT}}),
+			name: "path error of a key",
+			load: returns(keyError{missing}),
 			want: map[string]string{
 				"cause": "error", "error_type": "daemon.keyError", "key": "token_file", "origin": "tool.yaml:3",
+				"op": "open", "errno": syscall.ENOENT.Error(),
 			},
 		},
 		{name: "context error before the deadline", load: returns(fmt.Errorf("%s: %w", rejectedSecret, context.Canceled)), want: map[string]string{

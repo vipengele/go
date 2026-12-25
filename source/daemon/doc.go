@@ -378,12 +378,10 @@
 //   - "error" for one that returned an error, with the type of the first error in its chain that is
 //     not a generic wrapper under "error_type".
 //
-// An *fs.PathError a load returned adds its operation and path under "op" and "path" and the
-// system's error under "errno". A *config.FieldError adds the "key" and "origin" that
-// host.FieldErrorAttrs returns for it, and leaves out a path, which can be the value of the key. A
-// load that opens a file its configuration names has that path logged when it returns the
-// *fs.PathError outside a *config.FieldError. The error itself is the Err of the EventReloadRejected
-// an Observer gets.
+// An *fs.PathError a load returned adds its operation under "op" and the system's error under
+// "errno", and not its path, which can be a configuration value: that of a file the configuration
+// names. A *config.FieldError adds the "key" and "origin" that host.FieldErrorAttrs returns for it.
+// The error itself is the Err of the EventReloadRejected an Observer gets.
 //
 // # Signals
 //
