@@ -76,7 +76,7 @@
       "category": "security:threat-model-loosened",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "superseded",
       "escalation": null,
       "evidence": [
         "source/httpserver/configurer.go:63-68",
@@ -189,16 +189,60 @@
       "path": "source/httpserver/configurer_test.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model-loosened",
+      "commit": "c0b10f1a36624124b578e117a8b51ea754cdc6ec",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/adr/0067-an-openapi-document-drives-an-http-server.md:22-26",
+        "source/httpserver/builder.go:512-515"
+      ],
+      "finding": {
+        "body": "**AMBER \u2014 security:threat-model-loosened**\n\nThe change rewrites a rule of the threat model to match its own code. The base row says of a request path that skips authentication: \"only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084)\". The new row limits that guarantee to listed paths and trusts a handler's predicate with the raw client path. review-notes/threat-model.md says an edit to docs/THREAT_MODEL.md settles nothing about the change, and that a loosening is a finding for the owner to confirm. What is loosened: the kit no longer guarantees by itself that an escaped or dot-dot path cannot skip authentication. The row cites ADR-0067 for this. The base ADR-0067 does decide that the handler's predicate alone opens requests, but it never says the canonical-path rule is dropped or that the predicate sees the path as sent. The harm if a predicate and its router disagree is an unauthenticated request served by a secured route.\n\n**Fails when:** An application passes New a ServerConfigurer whose Unauthenticated predicate matches on the decoded r.URL.Path while its returned Handler routes on the raw path. An unauthenticated network client sends a path such as `/x%2F..%2Flivez`. If the predicate cleans the path before matching, it returns true. builder.go:512 passes that predicate to requireAuth, and auth.go:174 calls next without Authenticate and without calling canonical(). The router then serves its protected `/{id}` route with no security context. This is the case the base ADR-0084 gives for the canonical rule. With UnauthenticatedPaths, canonical() in openPaths stops the same request. No production ServerConfigurer was found in the tree; only configurer_test.go implements one, and the entry point is the public httpserver.New API.\n\nHave the owner confirm the loosened rule. If it stands, record in ADR-0067 that the canonical-path rule does not cover the predicate and why. Otherwise, require canonical(r.URL) in Build before consulting the predicate, so non-canonical paths always need credentials.\n\n<sub>reported by unified \u00b7 2 instances agreed</sub>\n\n<!-- agtk:finding v1 4c3b5005f8d2 -->\n",
+        "category": "security:threat-model-loosened",
+        "failure_scenario": "An application passes New a ServerConfigurer whose Unauthenticated predicate matches on the decoded r.URL.Path while its returned Handler routes on the raw path. An unauthenticated network client sends a path such as `/x%2F..%2Flivez`. If the predicate cleans the path before matching, it returns true. builder.go:512 passes that predicate to requireAuth, and auth.go:174 calls next without Authenticate and without calling canonical(). The router then serves its protected `/{id}` route with no security context. This is the case the base ADR-0084 gives for the canonical rule. With UnauthenticatedPaths, canonical() in openPaths stops the same request. No production ServerConfigurer was found in the tree; only configurer_test.go implements one, and the entry point is the public httpserver.New API.",
+        "fingerprint": "4c3b5005f8d2",
+        "issue": "The change rewrites a rule of the threat model to match its own code. The base row says of a request path that skips authentication: \"only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084)\". The new row limits that guarantee to listed paths and trusts a handler's predicate with the raw client path. review-notes/threat-model.md says an edit to docs/THREAT_MODEL.md settles nothing about the change, and that a loosening is a finding for the owner to confirm. What is loosened: the kit no longer guarantees by itself that an escaped or dot-dot path cannot skip authentication. The row cites ADR-0067 for this. The base ADR-0067 does decide that the handler's predicate alone opens requests, but it never says the canonical-path rule is dropped or that the predicate sees the path as sent. The harm if a predicate and its router disagree is an unauthenticated request served by a secured route.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "roots": [
+          5055152073
+        ],
+        "severity": "AMBER",
+        "start_line": 54
+      },
+      "fingerprint": "4c3b5005f8d2",
+      "fix_files": [
+        "docs/adr/0067-an-openapi-document-drives-an-http-server.md"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 54,
+      "loses": "A reader of the threat model cannot find the decision it cites, so whether the rule was meant to be dropped stays open.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": "source/httpserver/builder.go:512",
+      "reason": "The owner confirmed that a handler's predicate is trusted with the path as sent, and chose to record it. ADR-0067 did not say that the canonical-path rule does not cover the predicate; it now does, with the reason and the rejected alternative. The behaviour is unchanged. It is a document, so no test covers it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "d123f432ae301886c26f62f981034a02d432992a",
-    "pass": 3,
-    "review_base": "54cd9e523e2586e542b62280fce334a8597c3592",
-    "started": "2026-12-25T13:51:45Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "ec0d946ee6120e5e332d9c3bd2144dbb15964b14",
   "phase": "pr",
   "steps": [
@@ -227,6 +271,21 @@
       "head_before": "54cd9e523e2586e542b62280fce334a8597c3592",
       "pass": 2,
       "recorded": "2026-12-25T12:56:22Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "c0b10f1a36624124b578e117a8b51ea754cdc6ec"
+      ],
+      "fingerprints": [
+        "4c3b5005f8d2"
+      ],
+      "head_after": "c0b10f1a36624124b578e117a8b51ea754cdc6ec",
+      "head_before": "d123f432ae301886c26f62f981034a02d432992a",
+      "pass": 3,
+      "recorded": "2026-12-25T13:52:03Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
