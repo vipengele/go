@@ -414,10 +414,10 @@ const (
 	msgReloadApplied  = "reload applied"
 )
 
-// The messages of the records about the systemd notification protocol of WithSystemd, both at Warn
-// with no "runner" and the error under "err": msgNotifyFailed, with the state that was not sent
-// under "state", for a notification that failed, and msgWatchdogDisabled for a watchdog setting
-// that cannot be parsed. Nothing is logged when the process runs outside systemd.
+// The messages of the records about the systemd notification protocol of WithSystemd and
+// UseSystemd, both at Warn with no "runner" and the error under "err": msgNotifyFailed, with the
+// state that was not sent under "state", for a notification that failed, and msgWatchdogDisabled for
+// a watchdog setting that cannot be parsed. Nothing is logged when the process runs outside systemd.
 const (
 	msgNotifyFailed     = "systemd notify failed"
 	msgWatchdogDisabled = "systemd watchdog disabled"
@@ -425,29 +425,39 @@ const (
 
 // notifySystemd sends state to systemd when WithSystemd was given, and logs a failure to send it.
 func (s *Supervisor) notifySystemd(ctx context.Context, state string) {
-	if s.systemd == nil {
-		return
-	}
-	if _, err := systemd.Notify(s.systemd, state); err != nil {
-		s.log.LogAttrs(ctx, slog.LevelWarn, msgNotifyFailed, slog.String("state", state), slog.Any("err", err))
+	if s.systemd != nil {
+		notifySystemd(ctx, s.systemd, s.log, state)
 	}
 }
 
-// armWatchdog arms the systemd watchdog when WithSystemd was given and systemd expects pings: a
-// tick at once and then every half of the interval it reports, on the Supervisor's clock. Half the
+// armWatchdog arms the systemd watchdog when WithSystemd was given, on the Supervisor's clock.
+func (s *Supervisor) armWatchdog(ctx context.Context) {
+	if s.systemd != nil {
+		s.watchdog.armSystemd(ctx, s.systemd, s.log, s.clock, s.live)
+	}
+}
+
+// notifySystemd sends state to systemd, found through lookup, and logs a failure to send it.
+func notifySystemd(ctx context.Context, lookup func(string) (string, bool), log *logging.Logger, state string) {
+	if _, err := systemd.Notify(lookup, state); err != nil {
+		log.LogAttrs(ctx, slog.LevelWarn, msgNotifyFailed, slog.String("state", state), slog.Any("err", err))
+	}
+}
+
+// armSystemd arms w when systemd, found through lookup, expects pings: a tick at once and then
+// every half of the interval it reports, on clk, each pinging only when live reports true. Half the
 // interval is the target the ticks are scheduled for, not a deadline: a tick, the liveness
 // snapshot plus the WATCHDOG=1 write, that runs past it starts the next tick as soon as it
 // finishes, so its ping is late against that schedule by the overrun. The write alone is bounded
 // at the one second systemd.Notify puts on it (notifyTimeout). systemd restarts the process only
 // when the time since the preceding accepted ping exceeds the whole interval. A watchdog setting
 // that cannot be parsed is logged and arms nothing.
-func (s *Supervisor) armWatchdog(ctx context.Context) {
-	if s.systemd == nil {
-		return
-	}
-	interval, enabled, err := systemd.WatchdogInterval(s.systemd)
+func (w *watchdog) armSystemd(ctx context.Context, lookup func(string) (string, bool), log *logging.Logger,
+	clk clock.Clock, live func(context.Context) bool,
+) {
+	interval, enabled, err := systemd.WatchdogInterval(lookup)
 	if err != nil {
-		s.log.LogAttrs(ctx, slog.LevelWarn, msgWatchdogDisabled, slog.Any("err", err))
+		log.LogAttrs(ctx, slog.LevelWarn, msgWatchdogDisabled, slog.Any("err", err))
 		return
 	}
 	if !enabled {
@@ -456,8 +466,8 @@ func (s *Supervisor) armWatchdog(ctx context.Context) {
 	// The watchdog outlives the run's cancellation, which only disarms it at the stop phase, but
 	// keeps the execution node so what a check or a failed ping logs belongs to the run.
 	wctx := context.WithoutCancel(ctx)
-	s.watchdog.arm(s.clock, interval/2, func() bool { return s.live(wctx) }, func() {
-		s.notifySystemd(wctx, systemd.Watchdog)
+	w.arm(clk, interval/2, func() bool { return live(wctx) }, func() {
+		notifySystemd(wctx, lookup, log, systemd.Watchdog)
 	})
 }
 

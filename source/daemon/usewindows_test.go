@@ -1,0 +1,392 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/host"
+)
+
+// scmBench is a Host with the companion of UseWindowsService, served by a fake SCM. It lives in a
+// synctest bubble, whose time passes only while everything waits and which fails the test when a
+// goroutine is left.
+type scmBench struct {
+	*hostRun
+	h   *host.Host
+	w   *windowsCompanion
+	scm *fakeSCM
+}
+
+func inSCMBubble(t *testing.T, f func(t *testing.T, b *scmBench), opts ...host.Option) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHost(t, opts...)
+		b := &scmBench{h: h, w: newWindowsCompanion(h), scm: newFakeSCM()}
+		b.w.isWindowsService = func() (bool, error) { return true, nil }
+		b.w.runWindowsService = b.scm.run
+		h.Add(b.w)
+		f(t, b)
+	})
+}
+
+// start runs the Host with members.
+func (b *scmBench) start(t *testing.T, members ...host.Service) {
+	t.Helper()
+	b.h.Add(members...)
+	b.hostRun = runHost(t, b.h)
+}
+
+// startReady is start, up to the service running.
+func (b *scmBench) startReady(t *testing.T, members ...host.Service) {
+	t.Helper()
+	b.start(t, members...)
+	b.scm.expect(t, statusStartPending())
+	b.scm.expect(t, statusRunning())
+}
+
+// ended fails the test unless the handler returned code, Run returns an error matching want, or nil
+// when want is nil, and no status is left unread.
+func (b *scmBench) ended(t *testing.T, code uint32, want error) {
+	t.Helper()
+	b.check(t, want)
+	if got := b.scm.exitCode(t); got != code {
+		t.Errorf("exit code = %d, want %d", got, code)
+	}
+	b.scm.quiet(t)
+}
+
+func TestUseWindowsServiceReportsRunningOnlyOnceReady(t *testing.T) {
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		a, started := newHosted("a"), make(chan struct{})
+		a.onStart = func(context.Context) error { <-started; return nil }
+		b.start(t, a)
+		b.scm.expect(t, statusStartPending())
+		b.scm.send(scmInterrogate)
+		b.scm.expect(t, statusStartPending())
+		synctest.Wait()
+		a.checkCalls(t, "start")
+		b.scm.quiet(t)
+
+		close(started)
+		b.scm.expect(t, statusRunning())
+		b.scm.send(scmInterrogate)
+		b.scm.expect(t, statusRunning())
+		b.scm.send(scmStop)
+		b.scm.expect(t, statusStopPending(defaultGrace))
+		b.ended(t, 0, nil)
+		a.checkCalls(t, "start", "stop")
+	})
+}
+
+func TestUseWindowsServiceAnswersControlsWhileStopping(t *testing.T) {
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		a := newHosted("a")
+		stopping, release := a.holdStop()
+		b.startReady(t, a)
+		b.scm.send(scmStop)
+		<-stopping
+		b.scm.expect(t, statusStopPending(time.Hour))
+		for _, cmd := range []scmCmd{scmInterrogate, scmStop} {
+			b.scm.send(cmd)
+			b.scm.expect(t, statusStopPending(time.Hour))
+		}
+		close(release)
+		b.ended(t, 0, nil)
+	}, host.WithGrace(time.Hour))
+}
+
+func TestUseWindowsServiceStopRequestedByTheSCMExitsZero(t *testing.T) {
+	boom := errors.New("boom")
+	exits := func(err error) func(*hosted) {
+		return func(a *hosted) { a.onStop = func(context.Context) error { a.exit(err); return nil } }
+	}
+	tests := []struct {
+		name  string
+		cmd   scmCmd
+		setup func(*hosted)
+		want  error
+	}{
+		{name: "stop", cmd: scmStop, setup: func(*hosted) {}},
+		{name: "shutdown", cmd: scmShutdown, setup: func(*hosted) {}},
+		{name: "stop error", cmd: scmStop, want: boom, setup: func(a *hosted) {
+			a.onStop = func(context.Context) error { a.exit(nil); return boom }
+		}},
+		{name: "exit error", cmd: scmShutdown, setup: exits(boom), want: boom},
+		{name: "restart", cmd: scmStop, setup: exits(ErrRestartRequired), want: ErrRestartRequired},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inSCMBubble(t, func(t *testing.T, b *scmBench) {
+				a := newHosted("a")
+				tt.setup(a)
+				b.startReady(t, a)
+				b.scm.send(tt.cmd)
+				b.scm.expect(t, statusStopPending(3*time.Second))
+				b.ended(t, 0, tt.want)
+			}, host.WithGrace(3*time.Second))
+		})
+	}
+}
+
+func TestUseWindowsServiceAStopDuringStartStopsTheHost(t *testing.T) {
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		a := newHosted("a")
+		a.onStart = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		b.start(t, a)
+		b.scm.expect(t, statusStartPending())
+		synctest.Wait()
+		b.scm.send(scmShutdown)
+		b.scm.expect(t, statusStopPending(defaultGrace))
+		b.ended(t, 0, nil)
+		a.checkCalls(t, "start", "stop")
+	})
+}
+
+func TestUseWindowsServiceOtherEndingsExitNonZero(t *testing.T) {
+	boom := errors.New("boom")
+	restart := fmt.Errorf("a: %w", ErrRestartRequired)
+	tests := []struct {
+		name string
+		end  func(b *scmBench, a, second *hosted)
+		code uint32
+		want error
+	}{
+		{"restart", func(_ *scmBench, a, _ *hosted) { a.exit(restart) }, WindowsRestartExitCode, ErrRestartRequired},
+		{"error", func(_ *scmBench, a, _ *hosted) { a.exit(boom) }, WindowsFailureExitCode, boom},
+		{"nil exit", func(_ *scmBench, a, _ *hosted) { a.exit(nil) }, WindowsFailureExitCode, host.ErrServiceExited},
+		{"context ends", func(b *scmBench, _, _ *hosted) { b.cancel() }, WindowsFailureExitCode, nil},
+		{"restart and a stop error", func(_ *scmBench, a, second *hosted) {
+			second.onStop = func(context.Context) error { second.exit(nil); return boom }
+			a.exit(restart)
+		}, WindowsFailureExitCode, boom},
+		{"panic with a restart", func(_ *scmBench, a, _ *hosted) {
+			a.exit(&host.PanicError{Member: "a", Value: ErrRestartRequired})
+		}, WindowsFailureExitCode, ErrRestartRequired},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inSCMBubble(t, func(t *testing.T, b *scmBench) {
+				a, second := newHosted("a"), newHosted("second")
+				b.startReady(t, a, second)
+				tt.end(b, a, second)
+				b.scm.expect(t, statusStopPending(defaultGrace))
+				b.ended(t, tt.code, tt.want)
+			})
+		})
+	}
+
+	t.Run("start failure", func(t *testing.T) {
+		inSCMBubble(t, func(t *testing.T, b *scmBench) {
+			a := newHosted("a")
+			a.onStart = func(context.Context) error { return boom }
+			b.start(t, a)
+			b.scm.expect(t, statusStartPending())
+			b.scm.expect(t, statusStopPending(defaultGrace))
+			b.ended(t, WindowsFailureExitCode, boom)
+		})
+	})
+}
+
+func TestUseWindowsServiceHintsAreTheTimeoutsOfTheHost(t *testing.T) {
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		b.start(t, newHosted("a"))
+		b.scm.expect(t, scmStatus{State: scmStartPending, WaitHint: 120_000})
+		b.scm.expect(t, statusRunning())
+		b.scm.send(scmStop)
+		b.scm.expect(t, statusStopPending(90*time.Minute))
+		b.ended(t, 0, nil)
+	}, host.WithStartTimeout(2*time.Minute), host.WithGrace(90*time.Minute))
+}
+
+// The members use up the grace period, after which the Host waits for no Stop.
+func TestUseWindowsServiceTellsTheSCMBeforeRunReturnsOnceTheGracePeriodIsSpent(t *testing.T) {
+	const grace = 3 * time.Second
+	tests := []struct {
+		name string
+		// slow is how long the dispatcher takes to return once the handler has.
+		slow, want time.Duration
+		returned   bool
+	}{
+		{"told in time", time.Second, grace + time.Second, true},
+		{"never told", time.Hour, grace + windowsStopMargin, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inSCMBubble(t, func(t *testing.T, b *scmBench) {
+				told := make(chan struct{})
+				b.w.runWindowsService = func(execute scmExecute) error {
+					err := b.scm.run(execute)
+					time.Sleep(tt.slow)
+					close(told)
+					return err
+				}
+				a := newHosted("a")
+				_, release := a.holdStop()
+				b.startReady(t, a)
+				begun := time.Now()
+				b.scm.send(scmStop)
+				b.scm.expect(t, statusStopPending(grace))
+				b.check(t, host.ErrStopTimeout)
+				if got := time.Since(begun); got != tt.want {
+					t.Errorf("Run returned %v after the stop, want %v", got, tt.want)
+				}
+				if got := closed(told); got != tt.returned {
+					t.Errorf("the SCM was told = %v as Run returned, want %v", got, tt.returned)
+				}
+				if code := b.scm.exitCode(t); code != 0 {
+					t.Errorf("exit code = %d, want 0", code)
+				}
+				close(release)
+				<-told
+			}, host.WithGrace(grace))
+		})
+	}
+}
+
+func TestUseWindowsServiceIsStoppedOnlyOnceTheLockIsReleased(t *testing.T) {
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		opts := paths.Options{RuntimeDir: t.TempDir()}
+		UseInstanceLock(b.h, lockIdentity(), opts)
+		b.w.runWindowsService = func(execute scmExecute) error {
+			err := b.scm.run(execute)
+			checkFree(t, opts)
+			return err
+		}
+		b.startReady(t, newHosted("a"))
+		checkHeldIn(t, opts, "while the service runs")
+		b.scm.send(scmStop)
+		b.scm.expect(t, statusStopPending(defaultGrace))
+		b.ended(t, 0, nil)
+	})
+}
+
+// checkOnce fails the test unless err joins a single error, matching want when that is not nil.
+func checkOnce(t *testing.T, err, want error) {
+	t.Helper()
+	if got := joined(t, err); len(got) != 1 || want != nil && !errors.Is(err, want) {
+		t.Errorf("Run = %v, want one error matching %v", err, want)
+	}
+}
+
+func TestUseWindowsServiceDispatcherErrors(t *testing.T) {
+	dispatch := errors.New("dispatch")
+	// notStarted runs a Host whose dispatcher returns err without calling the handler.
+	notStarted := func(t *testing.T, err, want error) {
+		inSCMBubble(t, func(t *testing.T, b *scmBench) {
+			b.w.runWindowsService = func(scmExecute) error { return err }
+			a := newHosted("a")
+			b.start(t, a)
+			checkOnce(t, b.wait(t), want)
+			a.checkCalls(t)
+		})
+	}
+	t.Run("without a run", func(t *testing.T) { notStarted(t, dispatch, dispatch) })
+	t.Run("no error and no run", func(t *testing.T) { notStarted(t, nil, nil) })
+
+	t.Run("at the end", func(t *testing.T) {
+		inSCMBubble(t, func(t *testing.T, b *scmBench) {
+			b.scm.runErr = dispatch
+			a := newHosted("a")
+			b.startReady(t, a)
+			a.exit(ErrRestartRequired)
+			b.scm.expect(t, statusStopPending(defaultGrace))
+			if err := b.wait(t); !errors.Is(err, dispatch) || !errors.Is(err, ErrRestartRequired) {
+				t.Errorf("Run = %v, want the restart joined with %v", err, dispatch)
+			}
+			if code := b.scm.exitCode(t); code != WindowsRestartExitCode {
+				t.Errorf("exit code = %d, want %d", code, WindowsRestartExitCode)
+			}
+		})
+	})
+
+	t.Run("at the end of a stop by the SCM", func(t *testing.T) {
+		inSCMBubble(t, func(t *testing.T, b *scmBench) {
+			b.scm.runErr = dispatch
+			b.startReady(t, newHosted("a"))
+			b.scm.send(scmStop)
+			b.scm.expect(t, statusStopPending(defaultGrace))
+			b.ended(t, 0, dispatch)
+		})
+	})
+
+	t.Run("mid-run", func(t *testing.T) {
+		inSCMBubble(t, func(t *testing.T, b *scmBench) {
+			fail := make(chan struct{})
+			b.w.runWindowsService = func(execute scmExecute) error {
+				go func() { _ = b.scm.run(execute) }()
+				<-fail
+				return dispatch
+			}
+			a := newHosted("a")
+			b.startReady(t, a)
+			close(fail)
+			checkOnce(t, b.wait(t), dispatch)
+			a.checkCalls(t, "start", "stop")
+			b.scm.exitCode(t)
+		})
+	})
+}
+
+func TestUseWindowsServiceStartTimeoutWhileConnecting(t *testing.T) {
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		b.w.runWindowsService = func(execute scmExecute) error {
+			// Past the start timeout and the grace period, 30 and 10 seconds.
+			time.Sleep(42 * time.Second)
+			return b.scm.run(execute)
+		}
+		a := newHosted("a")
+		b.start(t, a)
+		b.check(t, host.ErrStartTimeout)
+		a.checkCalls(t)
+		// The handler called after all ends at once.
+		if code := b.scm.exitCode(t); code != WindowsFailureExitCode {
+			t.Errorf("exit code = %d, want %d", code, WindowsFailureExitCode)
+		}
+	})
+}
+
+func TestUseWindowsServiceCheckErrorIsAStartFailure(t *testing.T) {
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		probe := errors.New("probe")
+		b.w.isWindowsService = func() (bool, error) { return false, probe }
+		a := newHosted("a")
+		b.start(t, a)
+		b.check(t, probe)
+		a.checkCalls(t)
+		b.scm.quiet(t)
+	})
+}
+
+func TestTheWindowsCompanionGoesToNoSCMOnceStopped(t *testing.T) {
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		b.w.runWindowsService = func(scmExecute) error { t.Error("dispatcher launched"); return nil }
+		if err := b.w.Stop(t.Context()); err != nil {
+			t.Errorf("Stop = %v, want nil", err)
+		}
+		if err := b.w.Start(t.Context()); !errors.Is(err, context.Canceled) {
+			t.Errorf("Start = %v, want one wrapping %v", err, context.Canceled)
+		}
+	})
+}
+
+func TestUseWindowsServiceOutsideTheSCMIdlesUntilStopped(t *testing.T) {
+	h, a := newTestHost(t), newHosted("a")
+	UseWindowsService(h)
+	ready := make(readiness)
+	h.Add(a, observingMember{newHosted("ready"), ready})
+	r := runHost(t, h)
+	<-ready
+	r.cancel()
+	r.check(t, nil)
+	a.checkCalls(t, "start", "stop")
+
+	h = newTestHost(t)
+	UseWindowsService(h)
+	h.Add(host.NewTask("work", func(context.Context) error { return nil }))
+	runHost(t, h).check(t, nil)
+}
