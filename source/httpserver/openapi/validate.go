@@ -274,11 +274,6 @@ func rawQuery(query string) (map[string][]string, bool) {
 
 // checkBody returns what is wrong with a decoded request body, ordered by pointer.
 func checkBody(schema *jsonschema.Schema, document any) []httpserver.FieldError {
-	// The validator's arithmetic on a number with a huge exponent takes unbounded time, or panics.
-	if location, found := hugeNumber(document); found {
-		slices.Reverse(location)
-		return []httpserver.FieldError{{In: "body", Path: pointerOf(location), Message: "is out of range"}}
-	}
 	var invalid []httpserver.FieldError
 	for _, f := range check(schema, document) {
 		pointer := pointerOf(f.location)
@@ -334,7 +329,14 @@ type failure struct {
 	message  string // for a client: it names the rule and nothing of the value
 }
 
+// check returns the rules of schema that value breaks. A number that is out of range is the only
+// failure reported, and the value is then not validated.
 func check(schema *jsonschema.Schema, value any) []failure {
+	// The validator's arithmetic on a number with a huge exponent takes unbounded time, or panics.
+	if location, found := hugeNumber(value); found {
+		slices.Reverse(location)
+		return []failure{{location: location, keyword: "number", message: "is out of range"}}
+	}
 	err := schema.Validate(value)
 	if err == nil {
 		return nil
@@ -475,8 +477,8 @@ func failures(err *jsonschema.ValidationError) []failure {
 // refusal says why a response is not sent. It holds nothing of the response's values, so it can be
 // logged.
 type refusal struct {
-	keyword  string // "status", "content type", "body", "json" or the schema keyword that failed
-	location string // JSON Pointer of the value in the body, for a schema keyword
+	keyword  string // "status", "content type", "body", "json", "number" or the schema keyword that failed
+	location string // JSON Pointer of the value in the body, for "number" or a schema keyword
 }
 
 func (r *refusal) Error() string {

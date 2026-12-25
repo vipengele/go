@@ -183,7 +183,7 @@ func TestRequestBody(t *testing.T) {
 
 func TestResponse(t *testing.T) {
 	doc := apiDocument(`{"/a":{"get":{"responses":{
-		"200":{"description":"d","content":{"application/json":{"schema":{"type":"object","required":["n"],"additionalProperties":false,"properties":{"n":{"type":"integer"}}}},"text/plain":{}}},
+		"200":{"description":"d","content":{"application/json":{"schema":{"type":"object","required":["n"],"additionalProperties":false,"properties":{"n":{"type":"integer"},"m":{"type":"integer","minimum":0}}}},"text/plain":{}}},
 		"201":{"description":"d","content":{"application/problem+json":{}}},
 		"204":{"description":"d"},
 		"304":{"description":"d","content":{"application/json":{}}},
@@ -207,6 +207,8 @@ func TestResponse(t *testing.T) {
 		{name: "streamed", c: c, contentType: "text/plain; charset=utf-8", body: "s3cret", sent: "s3cret"},
 		{name: "streamed head", c: c, method: http.MethodHead, contentType: "text/plain", body: "s3cret"},
 		{name: "wrong value", c: c, contentType: "application/json", body: `{"n":"s3cret"}`, refused: "type at /n"},
+		{name: "huge number of a type", c: c, contentType: "application/json", body: `{"n":1e1000000000}`, refused: "number at /n"},
+		{name: "huge number under a minimum", c: c, contentType: "application/json", body: `{"n":1,"m":1e999999}`, refused: "number at /m"},
 		{name: "missing property", c: c, contentType: "application/json", body: `{}`, refused: "required"},
 		{name: "undeclared property", c: c, contentType: "application/json", body: `{"n":1,"s3cret":1}`, refused: "additionalProperties"},
 		{name: "not json", c: c, contentType: "application/json", body: `s3cret`, refused: "json"},
