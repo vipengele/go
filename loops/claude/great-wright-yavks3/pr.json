@@ -244,9 +244,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model-loosened",
+      "check_reason": "The mechanism is real, but nothing that ships supplies the disagreeing predicate, and the documented use is the opposite. This rests on reach alone, not on the edited threat model or ADR-0067, nor on the statement about the owner, which could not be verified.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/httpserver/configurer.go:55-58",
@@ -294,9 +295,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The mechanism is real, but ConfigureServer never receives the Builder, no implementation calls a setter there, and no documentation shows it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/httpserver/configurer.go:29-32",
@@ -407,9 +409,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model-loosened",
+      "check_reason": "The mechanism is real, but nothing that ships supplies the disagreeing predicate, and the documented use is the opposite. This rests on reach alone, not on the edited threat model or ADR-0067, nor on the statement about the owner, which could not be verified.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/httpserver/configurer.go:80-83",
@@ -457,9 +460,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:authorization-bypass",
+      "check_reason": "The mechanism is real, but no type embeds a configurer or forwards to one, and the documented use is to give New the configurer itself.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/httpserver/configurer.go:25-28",
@@ -506,13 +510,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "bd5201abf0954dc8c253ab8437220cdf53637649",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-25T14:00:33Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "ec0d946ee6120e5e332d9c3bd2144dbb15964b14",
   "phase": "pr",
   "steps": [
@@ -588,6 +586,21 @@
       "pass": 5,
       "recorded": "2026-12-25T14:00:30Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "4c3b5005f8d2",
+        "568d3c449987",
+        "f55ace59b45c"
+      ],
+      "head_after": "bd5201abf0954dc8c253ab8437220cdf53637649",
+      "head_before": "bd5201abf0954dc8c253ab8437220cdf53637649",
+      "pass": 5,
+      "recorded": "2026-12-25T14:01:28Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
