@@ -9,14 +9,22 @@ import (
 	"go.vipengele.org/host"
 )
 
-// The Orders of the companions of a Host. The service manager of Windows and the instance lock come
-// before everything else, in the order they are added. systemd is told nothing by a process that
-// may not run, so its companion starts after the lock is held, and the Order between the two is for
-// a check that needs the lock and decides whether the process runs at all.
+// The Orders of the companions of a Host, whatever order they are added in, but for the service
+// manager of Windows and the instance lock: those come before everything else in the order added.
+// The update guard boots only once the lock is held, since a second instance must neither count a
+// boot attempt nor roll the update back, and once SIGHUP is taken, which would otherwise end the
+// process in the middle of Boot. systemd is told nothing by a process that may not run, so its
+// companion starts after those that decide it. The Host calls the members that are Observers in
+// this order too, so at host.EventReady health is up to date before READY=1 is sent, and the update
+// is confirmed after it.
 const (
 	orderWindowsService = host.OrderFirst
 	orderInstanceLock   = host.OrderFirst
-	orderSystemd        = host.OrderFirst + 2
+	orderReload         = host.OrderFirst + 1
+	orderUpdateBoot     = host.OrderFirst + 2
+	orderHealth         = host.OrderFirst + 3
+	orderSystemd        = host.OrderFirst + 4
+	orderUpdateConfirm  = host.OrderLast
 )
 
 // UseInstanceLock adds to h a Companion, called "instance-lock", that holds the instance lock of the
@@ -24,8 +32,9 @@ const (
 // a Host.
 //
 // The lock is taken before any member without host.OrderFirst starts, and released once they have
-// all stopped or, at the end of the grace period, been abandoned. Members with host.OrderFirst start
-// in the order added: call UseInstanceLock before adding any of them, but after UseWindowsService.
+// all stopped or, at the end of the grace period, been abandoned. Members with host.OrderFirst
+// start in the order added: call UseInstanceLock before adding any of them, but after
+// UseWindowsService. The other companions of this package start after it, wherever they are added.
 //
 // A lock that cannot be taken is a start failure: no later member starts, and the error of Host.Run
 // matches ErrAlreadyRunning, as an *AlreadyRunningError, while another instance holds the lock.

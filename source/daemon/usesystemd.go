@@ -13,12 +13,15 @@ import (
 //
 // It sends READY=1 on host.EventReady, so once every member has started and no Task is left that
 // could add another, and STOPPING=1 as the stop phase begins, before any member's Stop. It starts
-// after the instance lock of UseInstanceLock is held: a process that cannot take it sends neither,
-// while one whose later member fails to start sends STOPPING=1 alone.
+// after the companions of UseInstanceLock, UseReload, UseUpdateGuard and UseHealth: a process in
+// which one of those fails to start, for a held lock or an update rolled back, sends neither, while
+// one whose later member fails to start sends STOPPING=1 alone.
 //
-// When systemd expects watchdog pings, WATCHDOG=1 is sent right after READY=1 and then every half of
-// WATCHDOG_USEC, on the clock of h, until just before STOPPING=1. A WATCHDOG_USEC or WATCHDOG_PID
-// that cannot be parsed is logged as a warning and leaves the watchdog off.
+// When systemd expects watchdog pings, WATCHDOG=1 is sent right after READY=1 and then every half
+// of WATCHDOG_USEC, on the clock of h, until just before STOPPING=1. With UseHealth each ping is
+// sent only when every Liveness check of its Health passes, so systemd restarts a process that is
+// not live. A WATCHDOG_USEC or WATCHDOG_PID that cannot be parsed is logged as a warning and leaves
+// the watchdog off.
 //
 // A notification that cannot be sent is logged as a warning through h.Logger and fails nothing.
 // Outside systemd, and on any operating system but Linux, nothing is sent and nothing is logged.
@@ -64,5 +67,13 @@ func (c *systemdCompanion) Observe(ctx context.Context, e host.Event) {
 	}
 }
 
-// live reports whether the watchdog may ping: always, as a Host has no liveness of its own.
-func (*systemdCompanion) live(context.Context) bool { return true }
+// live reports whether the watchdog may ping: always without UseHealth, and with it only while every
+// Liveness check of its Health passes.
+func (c *systemdCompanion) live(ctx context.Context) bool {
+	for _, m := range c.h.Members() {
+		if hc, ok := m.(*healthCompanion); ok {
+			return live(ctx, hc.health)
+		}
+	}
+	return true
+}

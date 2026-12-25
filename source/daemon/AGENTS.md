@@ -1,7 +1,9 @@
 # daemon
 
 `go.vipengele.org/daemon`: runs the long-running work of a process as Runners under a Supervisor,
-and guards it with an instance lock so one instance of a tool runs at a time.
+and guards it with an instance lock so one instance of a tool runs at a time. It also adds what a
+daemon needs from the operating system to a `host.Host` of `go.vipengele.org/host`, as companions
+(ADR-0065); see "The companions of a Host".
 Read `doc.go` first, then, at the repo root,
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` (the Runner
 contract) and `docs/adr/0071-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`
@@ -61,11 +63,11 @@ golangci-lint run
   is non-nil, `Start` fails with `ErrNoCertificate` when that config carries no certificate, and an
   `*httpserver.PanicError` becomes a `*PanicError` naming the Runner.
 - `update_guard.go` — `UpdateGuard` (`Boot`, `Confirm`), the interface `*selfupdate.Machine`
-  satisfies, so the root `daemon` never imports `selfupdate`, and the `Run` steps of
-  `WithUpdateGuard`: `bootUpdate` after the instance lock and the SIGHUP subscription and before
-  the first `Start`, returning Boot's error or, for a rollback, an error wrapping
+  satisfies, so the root `daemon` never imports `selfupdate`, and the steps `WithUpdateGuard` and
+  `UseUpdateGuard` share. In `Run`, `bootUpdate` comes after the instance lock and the SIGHUP
+  subscription and before the first `Start`, returning Boot's error or, for a rollback, an error wrapping
   `ErrRestartRequired` alone (an error beside a rollback is logged, never joined, since a join
-  makes `RestartRequested` false), and `confirmUpdate` in `wait` after `READY=1`, `serviceReady`
+  makes `RestartRequested` false), and `confirmUpdate` in `wait`, after `READY=1`, `serviceReady`
   and the watchdog, whose error is logged. Tests: `update_guard_test.go`.
 - `observer.go` — `Observer`, `Event` and `EventKind`, the standard-library-only seam
   `WithObserver` installs: Runner starting, started, stopping, stopped and failed, reload started,
@@ -75,11 +77,14 @@ golangci-lint run
   it does nothing without an Observer. Each `EventRunnerFailed` and `EventReloadFailed` carries the
   error Run returns and is given where that error is logged. `launched.observe` reaches the stop
   phase; `observedGuard` wraps the update guard in `New`, only when there is an Observer, to see
-  `Boot`'s rollback and `Confirm`'s error. Tests: `observer_test.go`.
+  `Boot`'s rollback and `Confirm`'s error. Under a Host, `hostObserver` (`usereload.go`) gives the
+  reload and update Events to the Host's Observers: the kinds have the same text in both packages.
+  Tests: `observer_test.go`.
 - `restart.go` — `RestartRequested`, true only when every leaf of an error is `ErrRestartRequired`
-  and none is a `*PanicError`.
-- `reload.go` — `Reloader[T]`, the optional Runner interface for applying a new configuration, and
-  `WithReload[T]`, which makes `Run` load and offer it on SIGHUP.
+  and none is a `*PanicError` or a `*host.PanicError`.
+- `reload.go` — `Reloader[T]`, the optional interface of a Runner or a Host's member for applying a
+  new configuration, `WithReload[T]`, which makes `Run` load and offer it on SIGHUP, and
+  `reloadRound`, the one round both `Run` and `UseReload` run over their `reloadTarget`s.
 - `option.go` — `WithGrace`, `WithStartTimeout`, `WithHealth`, `WithPanicPolicy` (`PanicFail`,
   the default, or `PanicIsolate`), `WithInstanceLock`, which `New` rejects for an identity that
   fails `Validate`, `WithLogger`, `WithClock` (the clock seam, a `clock.Clock`), `WithReady` (the Ready seam), `WithSystemd`,
@@ -187,12 +192,47 @@ golangci-lint run
   never imports it, so it stays free of the OpenTelemetry SDK. `./...` run here leaves it out: build,
   test and lint it from `source/daemon/telemetry`.
 
+## The companions of a Host
+
+Each `Use*` function adds a `host.Companion` that shares its behaviour with the Supervisor's Option of
+the same name. `host` is required at its last tag and developed through the root `go.work`; it never
+imports this module. The Orders are the constants of `uselock.go`:
+
+| Order | Companion | File |
+|---|---|---|
+| `OrderFirst`, as added | `windows-service`, `instance-lock` | `usewindows.go`, `uselock.go` |
+| `OrderFirst+1` | `reload`: takes SIGHUP | `usereload.go` |
+| `OrderFirst+2` | `update-guard`: `Boot` | `useupdate.go` |
+| `OrderFirst+3` | `health` | `usehealth.go` |
+| `OrderFirst+4` | `systemd` | `usesystemd.go` |
+| `OrderLast` | `update-confirm`: `Confirm` | `useupdate.go` |
+
+- `Boot` runs with the lock held and SIGHUP taken: a second instance must not count a boot attempt,
+  and a SIGHUP must not end the process in the middle of a rollback.
+- The Host calls the members that are Observers in start order. That puts health up to date before
+  `READY=1`, and `Confirm` after it and the running status.
+- Every member observes from the beginning of the start phase, so `Observe` may come before the
+  companion's own `Start`, or with no `Start` at all when an earlier member fails. `Stop` may overtake
+  a `Start` that was given up on, so `Start` acquires nothing once `Stop` was called.
+- These companions are stopped nearly last, and once the grace period is spent `Stop` is not waited
+  for. What must happen as the stop phase begins, or before `Run` returns, hangs on
+  `host.EventStopping` or on the companion's own `host.EventMemberStopping`.
+- `Host.Observe` calls the companion's own `Observe`, so no lock is held across it.
+- The Host takes an exit whose error holds a `*host.PanicError` anywhere for a panic, which
+  `PanicIsolate` does not let stop anything. A failed `Reload` is always fatal, so
+  `withoutHostPanic` turns it into a `*PanicError`.
+- Events name a member, and members of different Groups may share a name. `usehealth.go` therefore
+  counts by name, and calls no `CheckHealth` before every member of the name has started.
+- Tests run a `host.Secondary()` Host in a `testing/synctest` bubble, and outside one when they read
+  a systemd socket, which a bubble cannot wait on. The helpers are in `uselock_test.go` (`hosted`,
+  `runHost`) and `usereload_test.go` (`hostEvents`, `reloadBench`).
+
 The hardened `*http.Server` the HTTP Runner serves is built by `go.vipengele.org/httpserver`, a
 project of its own (ADR-0049).
 
 ## The seams
 
-- Clock: the seam is `clock.Clock` of `go.vipengele.org/commons/clock` (ADR-0040), defaulting to
+- Clock: under a Host the companions read `Host.Clock`. Otherwise the seam is `clock.Clock` of `go.vipengele.org/commons/clock` (ADR-0040), defaulting to
   `clock.System()`. `WithClock` sets the Supervisor's start timeout, grace period and reload
   deadline, `health.WithClock` `health.Health`'s, `selfupdate.WithClock` and `WithRunnerClock` the
   Machine's and the Runner's, and `daemoncmd.UpdateConfig.Clock` the restart poll; nil means the system
@@ -203,7 +243,7 @@ project of its own (ADR-0049).
   `Run`'s goroutine.
 - Observer: `WithObserver` adds Observers in order; Run calls each synchronously, and calls may
   come from more than one goroutine, so an Observer is safe for concurrent use.
-- Environment: `WithSystemd` and the `systemd` package take a `lookup func(key string)
+- Environment: `UseSystemd` reads `Host.LookupEnv`; `WithSystemd` and the `systemd` package take a `lookup func(key string)
   (string, bool)`, never `os.Getenv`; a test passes a map-backed one.
 
 ## The `service` package
@@ -423,15 +463,16 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 - The grace period's context is made with `context.WithoutCancel` of the run context, so it keeps the run's execution node and never inherits its cancellation.
 - Work that outlives `Start` is never bound to the start context, which is cancelled when the start
   phase ends: `Func` and the HTTP Runner derive theirs with `context.WithoutCancel`.
-- The package handles only SIGHUP, and only under `WithReload`: the context passed to `Run` drives
-  shutdown, and SIGINT and SIGTERM stay with the caller (`cli/core` owns them).
+- The package handles only SIGHUP, and only under `WithReload` or `UseReload`: the context
+  passed to `Run` drives shutdown, and SIGINT and SIGTERM stay with the caller (`cli/core` owns them).
 - No package-level mutable state: `gochecknoglobals` is enabled (sentinel errors are allowed).
 - `source/daemon/.gitattributes` keeps the golden and recorded-output fixtures LF on every
   platform; they are compared byte for byte or parsed line by line, so a CRLF checkout fails them.
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
-  `daemon`, `daemon/service` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`,
-  `httpserver`, `httpserver/health`, `commons/clock`, `commons/envelope` and `commons/logging`; in the root package's tests also `commons/clock/clocktest`, `commons/execctx/execctxtest` and `commons/logging/logtest` (rule
+  `daemon`, `daemon/service` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`, `host`,
+  `httpserver`, `httpserver/health`, `commons/clock`, `commons/envelope`, `commons/execctx` and
+  `commons/logging`; in the root package's tests also `commons/clock/clocktest`, `commons/execctx/execctxtest` and `commons/logging/logtest` (rule
   `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
 - `selfupdate/` has its own depguard rule: the same list plus `go.vipengele.org/cli/spec/version`,
   `go.vipengele.org/cli/state`, which its file store writes through, and `go.vipengele.org/update`,

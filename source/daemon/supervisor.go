@@ -162,7 +162,7 @@ func New(runners []Runner, opts ...Option) (*Supervisor, error) {
 	}
 
 	if s.updateGuard != nil && len(s.observers) > 0 {
-		s.updateGuard = observedGuard{g: s.updateGuard, s: s}
+		s.updateGuard = observedGuard{g: s.updateGuard, observe: s.observe}
 	}
 
 	clk, startTimeout, grace := s.clock, s.startTimeout, s.grace
@@ -187,28 +187,37 @@ func New(runners []Runner, opts ...Option) (*Supervisor, error) {
 // checks returns the health checks of the Supervisor: supervisor.live, supervisor.ready, and one
 // Readiness check per HealthChecker Runner, in start order.
 func (s *Supervisor) checks() []health.NamedCheck {
-	checks := []health.NamedCheck{
-		{Name: "supervisor.live", Check: func(context.Context) error { return s.feed.live() }, Kinds: []health.Kind{health.Liveness}},
-		{Name: "supervisor.ready", Check: func(context.Context) error { return s.feed.ready() }, Kinds: []health.Kind{health.Readiness}},
-	}
+	checks := supervisorChecks(s.feed.live, s.feed.ready)
 	for _, r := range s.runners {
-		hc, ok := r.(HealthChecker)
-		if !ok {
-			continue
+		if hc, ok := r.(HealthChecker); ok {
+			name := r.Name()
+			checks = append(checks, memberCheck(name, func() error { return s.feed.running(name) }, hc))
 		}
-		name := r.Name()
-		checks = append(checks, health.NamedCheck{
-			Name: name,
-			Check: func(ctx context.Context) error {
-				if err := s.feed.running(name); err != nil {
-					return err
-				}
-				return hc.CheckHealth(ctx)
-			},
-			Kinds: []health.Kind{health.Readiness},
-		})
 	}
 	return checks
+}
+
+// supervisorChecks returns the checks supervisor.live and supervisor.ready.
+func supervisorChecks(live, ready func() error) []health.NamedCheck {
+	return []health.NamedCheck{
+		{Name: "supervisor.live", Check: func(context.Context) error { return live() }, Kinds: []health.Kind{health.Liveness}},
+		{Name: "supervisor.ready", Check: func(context.Context) error { return ready() }, Kinds: []health.Kind{health.Readiness}},
+	}
+}
+
+// memberCheck returns the Readiness check called name of hc, a Runner or a member of a Host. It calls
+// CheckHealth only while running returns nil.
+func memberCheck(name string, running func() error, hc HealthChecker) health.NamedCheck {
+	return health.NamedCheck{
+		Name: name,
+		Check: func(ctx context.Context) error {
+			if err := running(); err != nil {
+				return err
+			}
+			return hc.CheckHealth(ctx)
+		},
+		Kinds: []health.Kind{health.Readiness},
+	}
 }
 
 // Run starts every Runner, waits until shutdown begins and blocks until they have all been stopped.
@@ -361,8 +370,10 @@ func (s *Supervisor) runNode(ctx context.Context) error {
 		defer s.unnotify(hangup)
 	}
 
-	if err := s.bootUpdate(ctx); err != nil {
-		return err
+	if s.updateGuard != nil {
+		if err := bootUpdate(ctx, s.updateGuard, s.log); err != nil {
+			return err
+		}
 	}
 
 	runs, failure, complete := s.start(ctx)
@@ -471,14 +482,11 @@ func (w *watchdog) armSystemd(ctx context.Context, lookup func(string) (string, 
 	})
 }
 
-// live reports whether every Liveness check of the Health passes, each under the Health's check
-// timeout, and true without a Health.
-func (s *Supervisor) live(ctx context.Context) bool {
-	if s.health == nil {
-		return true
-	}
-	return s.health.SnapshotOf(ctx, health.Liveness).Live
-}
+// live reports whether the Supervisor is live, and true without a Health.
+func (s *Supervisor) live(ctx context.Context) bool { return s.health == nil || live(ctx, s.health) }
+
+// live reports whether every Liveness check of h passes, each under the check timeout of h.
+func live(ctx context.Context, h *health.Health) bool { return h.SnapshotOf(ctx, health.Liveness).Live }
 
 // watchdog is the systemd watchdog timer. stop cancels the armed tick, and stopped, once set by
 // disarm, keeps every tick from pinging or arming the next, including a tick whose live was
@@ -672,7 +680,9 @@ func (s *Supervisor) wait(ctx context.Context, runs []*launched, hangup <-chan o
 	s.serviceReady()
 	s.armWatchdog(ctx)
 	// After READY=1 and the running status, so a slow Confirm never delays either.
-	s.confirmUpdate(ctx)
+	if s.updateGuard != nil {
+		confirmUpdate(ctx, s.updateGuard, s.log)
+	}
 	for {
 		s.waiting()
 		select {
@@ -698,119 +708,28 @@ func (s *Supervisor) wait(ctx context.Context, runs []*launched, hangup <-chan o
 	}
 }
 
-// reloadRound loads the configuration once and offers it, in start order, to each Runner in runs
-// that is still running and implements the configuration's Reloader. The load and every Reload
-// share one context from newReloadContext, and each runs in its own goroutine that Run abandons
-// when that context ends first. A load that fails, panics or is abandoned rejects the
-// configuration and calls no Runner. reloadRound returns the failure of the first Reload that
-// returns an error, panics or is abandoned, and offers it to no Runner after that one; it returns
-// nil when every Runner offered the configuration took it and when ctx, the context passed to Run,
-// ended the round. A Runner whose Reload is abandoned keeps its running state, so the stop phase
-// stops it as any running Runner, and its Stop may run alongside the abandoned Reload.
+// reloadRound runs one reload round over the Runners in runs that are still running when their turn
+// comes. A Runner whose Reload is abandoned keeps its running state, so the stop phase stops it as
+// any running Runner, and its Stop may run alongside the abandoned Reload.
 func (s *Supervisor) reloadRound(ctx context.Context, runs []*launched) error {
-	roundCtx, cancel := s.newReloadContext(ctx)
-	defer cancel()
-
-	s.observe(ctx, Event{Kind: EventReloadStarted})
-	offer, err := s.loadConfig(roundCtx)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.log.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected, slog.Any("err", redactURLs(err)))
-			s.observe(ctx, Event{Kind: EventReloadRejected, Err: err})
-		}
-		return nil
-	}
-
-	reloaded := make([]string, 0, len(runs))
+	var targets []reloadTarget
 	for _, l := range runs {
-		if !l.reloadable() || !s.reload.accepts(l.runner) {
+		if !s.reload.accepts(l.runner) {
 			continue
 		}
-		if roundCtx.Err() != nil {
-			return s.reloadInterrupted(ctx, l.name, "")
-		}
-		result := make(chan outcome, 1)
-		go func() {
-			result <- guard(l.name, func() error {
-				_, err := offer(roundCtx, l.runner)
-				return err
-			})
-		}()
-
-		select {
-		case o := <-result:
-			switch {
-			case o.err == nil:
-				reloaded = append(reloaded, l.name)
-			case !o.isPanic() && roundCtx.Err() != nil && isContextErr(o.err):
-				return s.reloadInterrupted(ctx, l.name, l.name)
-			default:
-				return s.reloadFailed(ctx, l.name, logProblem(ctx, s.log, msgReloadFailed, l.name, l.wrap(o)))
-			}
-		case <-roundCtx.Done():
-			return s.reloadInterrupted(ctx, l.name, l.name)
-		}
+		targets = append(targets, reloadTarget{
+			name:    l.name,
+			running: l.reloadable,
+			reload: func(ctx context.Context, offer offerFunc) outcome {
+				return guard(l.name, func() error {
+					_, err := offer(ctx, l.runner)
+					return err
+				})
+			},
+		})
 	}
-	s.log.LogAttrs(ctx, slog.LevelInfo, msgReloadApplied, slog.Any("runners", reloaded))
-	s.observe(ctx, Event{Kind: EventReloadApplied, Runners: reloaded})
-	return nil
-}
-
-// reloadFailed gives the Observers an EventReloadFailed of the Runner called name with err, and
-// returns err.
-func (s *Supervisor) reloadFailed(ctx context.Context, name string, err error) error {
-	s.observe(ctx, Event{Kind: EventReloadFailed, Runner: name, Err: err})
-	return err
-}
-
-// loadConfig calls the reload's load in its own goroutine and waits for it under ctx. A load that
-// panics is reported as an error carrying the panic value; one still running when ctx is done is
-// abandoned and reported with the context's error.
-func (s *Supervisor) loadConfig(ctx context.Context) (offerFunc, error) {
-	type loaded struct {
-		offer offerFunc
-		err   error
-	}
-	result := make(chan loaded, 1)
-	go func() {
-		defer func() {
-			if v := recover(); v != nil {
-				if cause, ok := v.(error); ok {
-					result <- loaded{err: fmt.Errorf("daemon: reload load panicked: %w", cause)}
-					return
-				}
-				result <- loaded{err: fmt.Errorf("daemon: reload load panicked: %v", v)}
-			}
-		}()
-		offer, err := s.reload.load(ctx)
-		if err != nil {
-			err = fmt.Errorf("daemon: reload load: %w", err)
-		}
-		result <- loaded{offer: offer, err: err}
-	}()
-
-	select {
-	case r := <-result:
-		return r.offer, r.err
-	case <-ctx.Done():
-		return nil, fmt.Errorf("daemon: reload load: %w", ctx.Err())
-	}
-}
-
-// reloadInterrupted returns what ends a reload round whose context is done: nil when ctx, the
-// context passed to Run, is done, and otherwise ErrReloadTimeout, naming the Runner whose Reload
-// was running when name is not empty. It logs the timeout as a reload failure of the Runner called
-// runner, and gives it to the Observers as one: the one whose Reload was running or, when the round ended between two Reloads, the one
-// whose Reload is not called.
-func (s *Supervisor) reloadInterrupted(ctx context.Context, runner, name string) error {
-	if ctx.Err() != nil {
-		return nil
-	}
-	err := fmt.Errorf("daemon: %w", ErrReloadTimeout)
-	if name != "" {
-		err = fmt.Errorf("daemon: runner %q: %w", name, ErrReloadTimeout)
-	}
-	return s.reloadFailed(ctx, runner, logProblem(ctx, s.log, msgReloadFailed, runner, err))
+	round := reloadRound{hook: s.reload, log: s.log, newContext: s.newReloadContext, observe: s.observe}
+	return round.run(ctx, targets)
 }
 
 // outcome is what a Runner's Start, Stop or Err came to: the error it returned, or, with panicked
@@ -824,6 +743,15 @@ type outcome struct {
 func (o outcome) isPanic() bool {
 	var pe *PanicError
 	return o.panicked || errors.As(o.err, &pe)
+}
+
+// named returns the error of the outcome naming the Runner called name. A panic, which already names
+// it, is returned as it is.
+func (o outcome) named(name string) error {
+	if o.isPanic() {
+		return o.err
+	}
+	return fmt.Errorf("daemon: runner %q: %w", name, o.err)
 }
 
 // guard calls f, a method of the Runner called name, and returns its outcome. A panic in f is
@@ -901,14 +829,8 @@ func (l *launched) reloadable() bool {
 	}
 }
 
-// wrap names the Runner in an error outcome. A panic, which already names the Runner, is returned
-// as it is.
-func (l *launched) wrap(o outcome) error {
-	if o.isPanic() {
-		return o.err
-	}
-	return fmt.Errorf("daemon: runner %q: %w", l.name, o.err)
-}
+// wrap names the Runner in an error outcome.
+func (l *launched) wrap(o outcome) error { return o.named(l.name) }
 
 // stop calls the Runner's Stop and waits, under ctx, for Stop to return and then for the Runner to
 // finish: Done to close for a running Runner, Start to return for one still starting. It reports

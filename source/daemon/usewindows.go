@@ -21,9 +21,10 @@ import (
 // failure. Interrogate is answered with the current status.
 //
 // The service has stopped once the Companion's Stop is called, with an exit code (ADR-0034): 0 when
-// the SCM asked for the stop, whatever failed; WindowsRestartExitCode when every failure of a member
-// is a requested restart; and WindowsFailureExitCode otherwise, a stop with no failure included. A
-// Host whose grace period is spent waits a few seconds more for the SCM to be told.
+// the SCM asked for the stop, whatever failed; WindowsRestartExitCode when every failure of a
+// member is a requested restart, as after a rollback of UseUpdateGuard; and WindowsFailureExitCode
+// otherwise, a stop with no failure included. A Host whose grace period is spent waits a few
+// seconds more for the SCM to be told.
 //
 // An error finding out whether the SCM started the process, or connecting to it, is a start failure.
 // Losing it later is a failure of the member, which stops the Host. The SCM gives up on a process that
@@ -128,15 +129,8 @@ func (w *windowsCompanion) handle(requests <-chan scmRequest, report func(scmSta
 	stopRequested := session.serve(requests, w.events, func() { close(w.stopRequested) })
 
 	w.mu.Lock()
-	err := errors.Join(w.failures...)
-	w.mu.Unlock()
-	var panicked *host.PanicError
-	if errors.As(err, &panicked) {
-		// A panic is never a requested restart, and RestartRequested sees through a *host.PanicError
-		// to one that it wraps. An ending without an error has the failure code.
-		err = nil
-	}
-	return windowsExitCode(stopRequested, err)
+	defer w.mu.Unlock()
+	return windowsExitCode(stopRequested, errors.Join(w.failures...))
 }
 
 // watch is the run of the Companion: it exits with host.ErrStop once the SCM asked for the stop, and

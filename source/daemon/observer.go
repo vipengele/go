@@ -144,11 +144,10 @@ func (s *Supervisor) runnerFailed(ctx context.Context, name string, err error) e
 	return err
 }
 
-// observedGuard is the update guard of a Supervisor with an Observer: it gives the Observers the
-// outcome of each Boot and Confirm of g.
+// observedGuard is an UpdateGuard that gives the outcome of each Boot and Confirm of g to observe.
 type observedGuard struct {
-	g UpdateGuard
-	s *Supervisor
+	g       UpdateGuard
+	observe func(ctx context.Context, e Event)
 }
 
 func (o observedGuard) Boot(ctx context.Context) (bool, error) {
@@ -157,12 +156,12 @@ func (o observedGuard) Boot(ctx context.Context) (bool, error) {
 	if rolledBack {
 		kind = EventUpdateRolledBack
 	}
-	o.s.observe(ctx, Event{Kind: kind, Err: err})
+	o.observe(ctx, Event{Kind: kind, Err: err})
 	return rolledBack, err
 }
 
 func (o observedGuard) Confirm(ctx context.Context) error {
 	err := o.g.Confirm(ctx)
-	o.s.observe(ctx, Event{Kind: EventUpdateConfirmed, Err: err})
+	o.observe(ctx, Event{Kind: EventUpdateConfirmed, Err: err})
 	return err
 }

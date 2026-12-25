@@ -234,9 +234,10 @@ func TestTheLockCompanionTakesNoLockOnceStopped(t *testing.T) {
 	checkFree(t, opts)
 }
 
-func TestCompanionOrdersLeaveOneBetweenTheLockAndSystemd(t *testing.T) {
-	if orderWindowsService != host.OrderFirst || orderInstanceLock != host.OrderFirst || orderSystemd != host.OrderFirst+2 {
-		t.Errorf("orders = %d, %d, %d; want host.OrderFirst twice and host.OrderFirst+2",
-			orderWindowsService, orderInstanceLock, orderSystemd)
+func TestCompanionOrders(t *testing.T) {
+	got := []int{orderWindowsService, orderInstanceLock, orderReload, orderUpdateBoot, orderHealth, orderSystemd, orderUpdateConfirm}
+	first := host.OrderFirst
+	if want := []int{first, first, first + 1, first + 2, first + 3, first + 4, host.OrderLast}; !slices.Equal(got, want) {
+		t.Errorf("orders = %d, want %d", got, want)
 	}
 }
