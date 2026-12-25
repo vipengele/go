@@ -3,7 +3,8 @@
 // timeouts and limits, and Build returns it, logging its warnings with the context given. Serve, or Builder.Serve, serves a server until a
 // context ends and then drains it, as Serving describes; a server served by hand without TLS uses
 // ListenAndServe or Serve, one built with TLS ListenAndServeTLS("", "") or ServeTLS(l, "", ""). The
-// middleware are exported for a server assembled by hand.
+// middleware are exported for a server assembled by hand. A program built on go.vipengele.org/host
+// has its Host serve the server, as Running under a Host describes.
 //
 //	srv, err := httpserver.New(h).
 //		Addr(":8080").
@@ -184,7 +185,7 @@
 // does the same on a listener the caller bound, such as a socket-activated one. ServeListener and
 // StartListener do not call CheckListener, so a caller serving plain HTTP on a listener it bound
 // calls CheckListener(ctx, srv, l, logger) first. Builder.Serve is Build then Serve, and returns a Build
-// error before binding anything.
+// error before binding anything. On a hosted builder it is an error.
 //
 //	err := httpserver.New(h).Addr(":8080").Serve(ctx, 10*time.Second)
 //
@@ -211,6 +212,25 @@
 // Serve returned before Stop began, since a Shutdown or Close that races a Stop reads as a clean
 // exit. A panic in Serve is recovered into a *PanicError carrying the value and the stack, which is
 // the Running's error.
+//
+// # Running under a Host
+//
+// NewService and NewListenerService make a server a host.Service, served and drained as Start and
+// Running.Stop describe, with Order DefaultHTTPOrder and the name "http" unless WithName names it.
+// Builder.HostedBy has Build add that Service to a Host itself, and has the server log to the
+// Host's logger unless Builder.Logger is given. Build inside a Configure step, which Run calls
+// after the logging step, so that the logger is the configured one. The application reads its
+// configuration with host.Config and passes the values to the Builder.
+//
+//	h.Configure(func(h *host.Host) error {
+//		_, err := httpserver.New(mux).HostedBy(h).Addr(":8080").Build(ctx)
+//		return err
+//	})
+//	err := h.Run(ctx)
+//
+// The Host's one grace period bounds the drain, shared with its other members. A hosted builder is
+// built once per Host: a second server, or a server in a host.Group, is built without HostedBy and
+// added with NewService, under a name of its own.
 //
 // # A standalone service
 //

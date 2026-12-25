@@ -1,7 +1,7 @@
 # httpserver
 
 `go.vipengele.org/httpserver`: the HTTP server kit. `New(handler)` returns a fluent `Builder`
-(`Addr`, `Logger`, `TLS`, `AllowedHosts`, `AllowedOrigins`, `CORS`, `CacheControl`, `Authenticator`,
+(`Addr`, `Logger`, `HostedBy`, `TLS`, `AllowedHosts`, `AllowedOrigins`, `CORS`, `CacheControl`, `Authenticator`,
 `BearerTokenFunc` (token func and the `securityctx.Principal` it authenticates as), `UnauthenticatedPaths`, `ErrorHandler`, `Timeouts`, `MaxBodyBytes`) and `Build(ctx)`
 wraps the handler in a fixed chain of hardening middleware (request ID, recover, log, secure headers,
 host and origin allow-lists, CORS when configured, authentication when configured, body limit), sets conservative timeouts and limits, and returns the `*http.Server` (ADR-0026, ADR-0049):
@@ -41,10 +41,20 @@ and `Close` when it ends first (`ErrDrainTimeout`); `Builder.Serve` is `Build` t
 `ServeTLS` by `TLSConfig` (`ErrNoCertificate` without one), detach `BaseContext` from the start
 context's cancellation and security context until the drain ends, recover a panic in `Serve` into a `*PanicError` and handle no signal.
 
+`NewService(srv)` and `NewListenerService(srv, l)` make a server a `host.Service` of
+`go.vipengele.org/host`, named `http` unless `WithName` says otherwise, with Order `DefaultHTTPOrder`.
+`Builder.HostedBy(h)` has a successful `Build` add `NewService(srv)` to `h` as its last step, and log to
+`h.Logger()`, read at `Build` time, unless `Logger` was given. Call `Build` in a `Configure` step to get
+the Host's configured logger. `Builder.Serve` is an error on a hosted builder, the drain has the Host's
+one grace period, and a hosted builder is built once per Host: a second server, or one in a
+`host.Group`, is built unhosted and added with `NewService(srv, WithName(...))`.
+
 A rejected value is recorded and `Build` returns the first error. Read `doc.go` first. It requires `go.vipengele.org/commons` for the
-error envelope, the clock and the redacting logger, and nothing beyond the standard library. `Logger` takes a
+error envelope, the clock, the execution and security contexts and the redacting logger, and
+`go.vipengele.org/host` for the lifecycle, which brings `go.vipengele.org/config` and a YAML library
+with it. `Logger` takes a
 `*logging.Logger` from `go.vipengele.org/commons/logging` (ADR-0051), never a `*slog.Logger`; a nil one is an
-error, and without it nothing logs.
+error, and without it nothing logs unless the builder is hosted.
 
 `health` (`go.vipengele.org/httpserver/health`) is the Health model of ADR-0025 and ADR-0049:
 `health.New(opts...)` (`WithCheckTimeout`, `WithClock`, `WithUpdateReporter`), `Add`, `AddAll`
@@ -67,13 +77,14 @@ go mod tidy
 ## Gotchas
 
 - `depguard` in `.golangci.yml` allows the standard library, `go.vipengele.org/commons/envelope`,
-  `go.vipengele.org/commons/clock`, `go.vipengele.org/commons/logging`, `go.vipengele.org/commons/securityctx` and this module, nothing else, with
+  `go.vipengele.org/commons/execctx`, `go.vipengele.org/commons/clock`, `go.vipengele.org/commons/logging`,
+  `go.vipengele.org/commons/securityctx`, `go.vipengele.org/host` and this module, nothing else, with
   `go.vipengele.org/commons/clock/clocktest` in tests only, and `gochecknoglobals` is on: defaults
   are built by functions, never package variables.
 - The middleware order `Build` installs is fixed and each position has a reason (`doc.go`); a change to it
   is a change to what every rejected request looks like.
-- `go.mod` requires `commons` at a tag, with no `replace`; the root `go.work` builds it against
-  `source/commons` in the checkout (ADR-0053).
+- `go.mod` requires `commons` and `host` at tags, with no `replace`; the root `go.work` builds them
+  against `source/commons` and `source/host` in the checkout (ADR-0053).
 
 - `telemetry/` — not a package of this module: the nested project `go.vipengele.org/httpserver/telemetry`
   (ADR-0060), with its own `go.mod`, tags `source/httpserver/telemetry/vX.Y.Z` and `AGENTS.md`. It

@@ -1,14 +1,18 @@
 package httpserver_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/host"
 	"go.vipengele.org/httpserver"
 )
@@ -282,5 +286,58 @@ func TestServiceNameAndOrder(t *testing.T) {
 	}
 	if got := httpserver.NewService(&http.Server{}, httpserver.WithName("admin")).Name(); got != "admin" {
 		t.Errorf("Name = %q, want admin", got)
+	}
+}
+
+// onReady is closed when the Host reports that every member has started.
+type onReady chan struct{}
+
+func (r onReady) Observe(_ context.Context, e host.Event) {
+	if e.Kind == host.EventReady {
+		close(r)
+	}
+}
+
+func TestHostedServerServesUntilTheHostStops(t *testing.T) {
+	// The port is freed for the server to bind, as a hosted server does not report its own.
+	free := loopback(t)
+	addr := free.Addr()
+	if err := free.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	var out bytes.Buffer
+	ready := make(onReady)
+	h, err := host.New(host.Secondary(), host.WithObserver(ready))
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	h.ConfigureLogging(func(*host.Host) (*logging.Logger, error) {
+		return logging.Wrap(slog.NewTextHandler(&out, nil), logging.HandlerOptions{}), nil
+	})
+	h.Configure(func(h *host.Host) error {
+		_, err := httpserver.New(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "ok")
+		})).HostedBy(h).Addr(addr.String()).Build(context.Background())
+		return err
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- h.Run(ctx) }()
+	receiveWithin(t, ready)
+
+	if err := receiveWithin(t, request(free)); err != nil {
+		t.Errorf("request = %v, want it answered", err)
+	}
+	cancel()
+	if err := receiveWithin(t, result); err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+	if err := receiveWithin(t, request(free)); err == nil {
+		t.Error("request answered after the Host stopped")
+	}
+	// Run has returned, so the drain is over and nothing writes to out.
+	if !strings.Contains(out.String(), "status=200") {
+		t.Errorf("log = %q, want the request's record", &out)
 	}
 }
