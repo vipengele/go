@@ -1133,6 +1133,42 @@ func TestRawHandlerSetsItsDeadlines(t *testing.T) {
 	}
 }
 
+// The values of trailers are set once the body is written, and only a real server sends them.
+func TestStreamedResponseSendsItsTrailers(t *testing.T) {
+	h, _ := serverOf(t, apiOf(apiDocument(`{"/a":{"get":{"responses":{"200":{"description":"d","content":{"application/octet-stream":{}}}}}}}`)).Handle(Raw("GET", "/a",
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Add("Trailer", "x-checksum, X-Size")
+			w.Header().Add("Trailer", "X-Signature")
+			_, _ = w.Write([]byte("data"))
+			w.Header().Set("X-Checksum", "c")
+			w.Header().Set("X-Size", "4")
+			w.Header().Set("X-Signature", "s")
+			w.Header().Set(http.TrailerPrefix+"X-Late", "l")
+			w.Header().Set("X-Unannounced", "u")
+		}))), nil)
+	server := httptest.NewServer(h)
+	defer server.Close()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = answer.Body.Close() }()
+	// The trailers are known once the body is read to its end.
+	body, err := io.ReadAll(answer.Body)
+	if err != nil || string(body) != "data" {
+		t.Fatalf("body = %q, %v", body, err)
+	}
+	want := http.Header{"X-Checksum": {"c"}, "X-Size": {"4"}, "X-Signature": {"s"}, "X-Late": {"l"}}
+	if !reflect.DeepEqual(answer.Trailer, want) || answer.Header.Get("X-Unannounced") != "" {
+		t.Errorf("trailer = %v, header = %v, want trailer %v", answer.Trailer, answer.Header, want)
+	}
+}
+
 // An informational response carries the handler's headers and leaves them out of the final one.
 func TestResponseInformational(t *testing.T) {
 	c := checkerOf(t, apiDocument(`{"/a":{"get":{"responses":{"204":{"description":"d"}}}}}`))

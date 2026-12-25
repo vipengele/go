@@ -800,10 +800,30 @@ func (w *response) finish() error {
 	if w.mode == held {
 		w.send()
 	}
+	if w.mode == streamed {
+		w.sendTrailers()
+	}
 	if w.err != nil {
 		return w.err
 	}
 	return nil
+}
+
+// sendTrailers gives the outer writer the trailers of a streamed response, those its Trailer header
+// announced and those named with http.TrailerPrefix: net/http reads their values from the outer header
+// once the handler has returned.
+func (w *response) sendTrailers() {
+	announced := map[string]bool{}
+	for _, line := range w.sent.Values("Trailer") {
+		for name := range strings.SplitSeq(line, ",") {
+			announced[http.CanonicalHeaderKey(strings.TrimSpace(name))] = true
+		}
+	}
+	for name, values := range w.header {
+		if announced[name] || strings.HasPrefix(name, http.TrailerPrefix) {
+			w.outer.Header()[name] = values
+		}
+	}
 }
 
 func (w *response) send() {
@@ -839,7 +859,7 @@ func (w *response) send() {
 	}
 	replaceHeader(w.outer.Header(), w.sent)
 	w.outer.WriteHeader(w.status)
-	if !w.head && w.body.Len() > 0 {
-		_, _ = w.outer.Write(w.body.Bytes()) // a client that has gone cannot be told
+	if !w.head {
+		_, _ = w.body.WriteTo(w.outer) // a client that has gone cannot be told
 	}
 }
