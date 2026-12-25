@@ -398,7 +398,8 @@ func lookup(raw any, pointer string) any {
 	return raw
 }
 
-// escapePointer escapes one token of a JSON Pointer.
+// escapePointer escapes one token of a JSON Pointer. A strings.Replacer takes several kilobytes for
+// each token.
 func escapePointer(token string) string {
-	return strings.NewReplacer("~", "~0", "/", "~1").Replace(token)
+	return strings.ReplaceAll(strings.ReplaceAll(token, "~", "~0"), "/", "~1")
 }
