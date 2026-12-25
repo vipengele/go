@@ -41,4 +41,8 @@
 // does not allow is answered 500, and the log names the operation, the rule broken and where the
 // document states it, never anything of the response, its property names included. The error a Handler returns is answered as httpserver.Handler answers it, as problem
 // details, and is not checked.
+//
+// An operation declared as HEAD needs no body, whatever content the document lists for its response:
+// the status and the Content-Type are checked, and a body only when the handler writes one. Where a
+// GET operation serves HEAD, the body its handler writes is checked as for GET.
 package openapi

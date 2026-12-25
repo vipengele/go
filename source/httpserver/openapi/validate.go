@@ -581,9 +581,12 @@ const (
 type response struct {
 	outer    http.ResponseWriter
 	declared map[string]map[string]*jsonschema.Schema
-	head     bool
-	header   http.Header
-	sent     http.Header // header as it was when the status was decided
+	head     bool // the request is HEAD, so no body is sent
+	// The operation is declared as HEAD, so its handler has no body to write and one that writes none
+	// has none checked. A GET operation that serves HEAD writes its body, which is checked.
+	headOperation bool
+	header        http.Header
+	sent          http.Header // header as it was when the status was decided
 
 	mode    responseMode
 	status  int
@@ -595,7 +598,9 @@ type response struct {
 
 // response returns a writer for the response to r, which is finished once the handler returns.
 func (c *checker) response(w http.ResponseWriter, r *http.Request) *response {
-	return &response{outer: w, declared: c.answer, head: r.Method == http.MethodHead, header: w.Header().Clone()}
+	return &response{
+		outer: w, declared: c.answer, head: r.Method == http.MethodHead, headOperation: c.head, header: w.Header().Clone(),
+	}
 }
 
 func (w *response) Header() http.Header { return w.header }
@@ -733,7 +738,7 @@ func (w *response) send() {
 	case bodyless && w.body.Len() > 0:
 		w.refuse("body", "")
 		return
-	case w.content && !bodyless:
+	case w.content && !bodyless && (!w.headOperation || w.body.Len() > 0):
 		value, err := decodeJSON(w.body.Bytes())
 		if err != nil {
 			w.refuse("json", "")

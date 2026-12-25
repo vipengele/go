@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -438,6 +439,47 @@ func TestResponse(t *testing.T) {
 			header := recorder.Result().Header
 			if header.Get("X-Secret") != "s3cret" || header.Get("X-Outer") != "kept" || header.Get("Content-Length") != test.length {
 				t.Errorf("header = %v, want Content-Length %q", header, test.length)
+			}
+		})
+	}
+}
+
+// A response to HEAD has no body, so a declared HEAD operation need not write the one its content
+// describes. A body it does write is checked, as are its status and Content-Type.
+func TestDeclaredHeadNeedsNoBody(t *testing.T) {
+	doc := apiDocument(`{"/a":{"head":{` + integerAnswer + `}}}`)
+	header := http.Header{"Content-Type": {"application/json"}, "Content-Length": {"7"}}
+	typed := func(res Response[NoBody]) Operation {
+		return Typed("HEAD", "/a", func(context.Context, *Request[NoBody]) (*Response[NoBody], error) { return &res, nil })
+	}
+	raw := func(body string) Operation {
+		return Raw("HEAD", "/a", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			maps.Copy(w.Header(), header)
+			_, _ = io.WriteString(w, body)
+		}))
+	}
+	tests := []struct {
+		name      string
+		operation Operation
+		status    int
+	}{
+		{"typed", typed(Response[NoBody]{Header: header}), http.StatusOK},
+		{"raw", raw(""), http.StatusOK},
+		{"raw with a body the schema allows", raw(`{"n":1}`), http.StatusOK},
+		{"raw with a body the schema refuses", raw(`{"n":"s"}`), http.StatusInternalServerError},
+		{"no content type", typed(Response[NoBody]{}), http.StatusInternalServerError},
+		{"undeclared status", typed(Response[NoBody]{Status: http.StatusAccepted, Header: header}), http.StatusInternalServerError},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			h, _ := serverOf(t, apiOf(doc).Handle(test.operation), nil)
+			w := send(h, http.MethodHead, "/a", false, nil)
+			if w.Code != test.status {
+				t.Fatalf("answer = %d %v %s, want %d", w.Code, w.Header(), w.Body, test.status)
+			}
+			if w.Code == http.StatusOK && (w.Body.Len() != 0 || w.Header().Get("Content-Type") != "application/json" ||
+				w.Header().Get("Content-Length") != "7") {
+				t.Errorf("answer = %v %q, want the headers of the handler and no body", w.Header(), w.Body)
 			}
 		})
 	}

@@ -3,6 +3,7 @@ package openapi
 import (
 	"maps"
 	"mime"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 // checker holds what the requests and responses of one operation are checked against.
 type checker struct {
+	head   bool                                     // the operation is declared as HEAD
 	params []*parameter                             // in declaration order
 	body   *requestBody                             // nil when the operation declares none
 	answer map[string]map[string]*jsonschema.Schema // by status or range, then media type
@@ -69,7 +71,9 @@ func compile(operations []*operation) (map[*operation]*checker, []Problem) {
 	}
 	checkers := map[*operation]*checker{}
 	for _, op := range operations {
-		checkers[op] = &checker{params: b.parameters(op), body: b.requestBody(op), answer: b.responses(op)}
+		checkers[op] = &checker{
+			head: op.method == http.MethodHead, params: b.parameters(op), body: b.requestBody(op), answer: b.responses(op),
+		}
 	}
 	compiling = false
 	return checkers, b.problems
