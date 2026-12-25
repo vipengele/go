@@ -1,17 +1,378 @@
 {
   "branch": "claude/determined-volta-6fk5wp",
   "created": "2026-12-25T19:04:51Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance:algorithmic-complexity",
+      "commit": "2d39ab1e117079d961be3628634ada24bcc9a16c",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/validate.go:277"
+      ],
+      "finding": {
+        "category": "performance:algorithmic-complexity",
+        "failure_scenario": "A document declares Node = {\"type\":\"object\",\"anyOf\":[{\"required\":[\"a\"],\"properties\":{\"child\":{\"$ref\":Node}}},{\"required\":[\"b\"],\"properties\":{\"child\":{\"$ref\":Node}}}]} as a request body. Recursive filter or expression trees with oneOf have the same shape. A client POSTs {\"a\":1,\"b\":1,\"child\":{\"a\":1,\"b\":1,\"child\":... 5}}, nested about 60 levels and under 2 KB. deeper(document, maxDepth) passes. check() then calls judgeOf(schema).Validate(value) at validate.go:441. At each level the first branch passes `required` and judges `child`, which is refused because of the leaf, so the second branch judges the same `child` again. That is 2^60 evaluations and the request never finishes. The entry point is any HTTP request body, through serve -> checker.request -> checkBody. The step not confirmed by reading is the library source, which was not accessible: that it re-evaluates each branch without memoising. The change's own memory note says it keeps an error for each anyOf branch that refuses a value.",
+        "fingerprint": "0d212d1bdb35",
+        "issue": "maxDepth is meant to bound the CPU time of a request body, but it only bounds the linear copying of locations. With a recursive schema reached through two or more branches of anyOf, oneOf or allOf, the validator judges the same child once per branch at every level. The cost is branches^depth, and 100 levels allow about 2^99 evaluations from a body of a few kilobytes. Nothing in judgeOf, prepare or lister remembers a verdict, and validation takes no context or deadline, so the goroutine keeps burning a core after the client leaves and after the server's 30s write timeout. Any caller who can reach the operation, including an anonymous one on an open operation, can exhaust the service with a few small requests.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/validate.go",
+        "roots": [
+          5056659543
+        ],
+        "severity": "RED",
+        "start_line": 274
+      },
+      "fingerprint": "0d212d1bdb35",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 274,
+      "loses": "The application's operator and all its users: a few small requests each hold a CPU core after the client has gone.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/httpserver/openapi/validate.go",
+      "reachable_by": "source/httpserver/openapi/handler.go:72",
+      "reason": "Each branch of a recursive schema judged the same child again, 2^depth in all, and nothing remembered a verdict. Reproduced: 441 bytes took 6.5 s.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestBranchesThatLeadToOneMember",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": "2d39ab1e117079d961be3628634ada24bcc9a16c",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/validate.go:277"
+      ],
+      "finding": {
+        "category": "security:denial-of-service",
+        "failure_scenario": "An application serves a document (openapi.New) with POST /search taking schema Expr = {\"oneOf\":[{\"$ref\":\"#/components/schemas/And\"},{\"$ref\":\"#/components/schemas/Or\"}]}, where And = {\"properties\":{\"op\":{\"const\":\"and\"},\"l\":{\"$ref\":\"#/components/schemas/Expr\"}}} and Or is the same with const \"or\". A remote client sends {\"op\":\"or\",\"l\":{\"op\":\"or\",\"l\":...}} nested 90 levels, about 1.3 KB. The path is server.serve (handler.go) -> checker.request -> checkBody. deeper(document, 100) passes, and check runs judgeOf(schema).Validate(value). At each level the And branch judges member l in full although its op does not match, and then the Or branch judges the same l again, so T(d) = 2*T(d-1). At 40 levels that is about 10^12 validations, and at 90 levels it never ends. The goroutine keeps a core busy after the client has gone. The step not confirmed against the library source, which was unreadable here, is that a branch with a mismatching sibling still visits l. The repository's own note 20261225-openapi-jsonschema-holds-errors-per-element.md says the library collects the errors of a whole value and an error for each branch. Even if it stopped at the first error, Go's random map order would visit l first about half the time, which is still exponential.",
+        "fingerprint": "6883d743d19a",
+        "issue": "A request body of about 1 KB can pin a CPU core indefinitely when the document has a recursive union schema (filter expressions, ASTs, comment trees). The only bound on validation work is nesting depth 100, justified by the claim that CPU time is values times depth. That claim is false when a schema reaches the same child through more than one branch of oneOf, anyOf or allOf. Each branch re-judges the whole child, nothing remembers a verdict already reached for the same schema and value, and judgeOf adds no memo. The work is branches^depth, and depth 100 permits it. Validation takes no context, so neither the server's write timeout nor a client disconnect stops it, and a few requests exhaust the process. On an operation without security the sender is unauthenticated. Overlaps with the performance axis.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/validate.go",
+        "roots": [
+          5056659553
+        ],
+        "severity": "RED",
+        "start_line": 274
+      },
+      "fingerprint": "6883d743d19a",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 274,
+      "loses": "The application's operator and all its users: requests of about 1 KB each hold a CPU core indefinitely.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/httpserver/openapi/validate.go",
+      "reachable_by": "source/httpserver/openapi/handler.go:72",
+      "reason": "Same cause as 0d212d1bdb35: every branch of a oneOf judges the child again.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestBranchesThatLeadToOneMember",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secrets",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/toleo.yml:17",
+        "docs/THREAT_MODEL.md:127-128"
+      ],
+      "finding": {
+        "category": "security:secrets",
+        "failure_scenario": "TOLEO_TOKEN is stored as a repository secret, as the workflow's header describes, because no job names an environment it could be read from. Someone who can push a branch but cannot change main pushes one with an added workflow that runs on push and prints or uses secrets.TOLEO_TOKEN. GitHub gives repository secrets to a workflow on any branch, so they obtain a token that can push tags and publish releases of go.vipengele.org modules, including httpserver/openapi, without a merge to main. An environment protected to main would withhold the token from that branch.",
+        "fingerprint": "1801b36e21d2",
+        "issue": "The new release chain reads the stored secret TOLEO_TOKEN in jobs that declare no GitHub environment, and passes every repository secret to its ship job with `secrets: inherit`. This breaks the rule in docs/THREAT_MODEL.md, 'Secrets and releases': 'A stored secret is used only through a GitHub environment that is protected to the `main` branch.' toleo.yml has no `environment:` key at all. The chains of the other modules already do the same at the base, and this change adds the tag, announce and ship jobs of source/httpserver/openapi to them. The file is generated by toleo, so the fix belongs in its template. TOLEO_TOKEN is optional, and whether it is currently set could not be checked.",
+        "origin": "preexisting",
+        "path": ".github/workflows/toleo.yml",
+        "roots": [
+          5056659561
+        ],
+        "severity": "AMBER",
+        "start_line": 2576
+      },
+      "fingerprint": "1801b36e21d2",
+      "fix_files": [],
+      "harm": "security",
+      "issue": "vipengele/go#549",
+      "line": 2576,
+      "loses": "The maintainers and every consumer of the modules: someone who can push a branch but not change main can read a token that tags and publishes releases.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "pass": 1,
+      "path": ".github/workflows/toleo.yml",
+      "reachable_by": ".github/workflows/toleo.yml:2576",
+      "reason": "toleo.yml is rendered by toleo, the same jobs of every project read the token this way, and .toleo.yaml has no setting for a job's environment, so the remedy is in toleo's renderer and covers every project. Issue 549 records it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:precision-loss",
+      "commit": "981cc2934898bedc425138979c6feb498b48e970",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/params.go:422-426"
+      ],
+      "finding": {
+        "category": "correctness:precision-loss",
+        "failure_scenario": "For GET /pets/{id} with id of {\"type\":\"integer\"} (the shape in example_test.go), a client requests /pets/9007199254740993.0. strconv.ParseInt fails on the '.', ParseFloat rounds to 9007199254740992, math.Trunc is equal, and int64(float) returns 9007199254740992 with fits and whole true. The handler looks up pet ...992 and answers 200 for the wrong pet. Likewise /pets/1.00000000000000000001 rounds to 1 and /pets/1e-400 underflows to 0, and both pass as integers although they are not. The input is any path, query, header or cookie value, through readParams -> parameter.read -> kinds.literal -> parseInteger.",
+        "fingerprint": "1aad45965bd0",
+        "issue": "An integer parameter written with a fraction or exponent is read through float64, so the handler can silently receive a different integer from the one the client sent. A value that does have a fraction can also be accepted as an integer. The function promises that `whole` reports that the number has no fraction, and neither the wrong value nor the lost fraction is reported. For an identifier, the request then acts on another resource. JSON bodies keep their numbers exact as json.Number, so parameters and bodies disagree.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/params.go",
+        "roots": [
+          5056659569
+        ],
+        "severity": "AMBER",
+        "start_line": 455
+      },
+      "fingerprint": "1aad45965bd0",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 455,
+      "loses": "The caller and the application: the handler acts on another identifier than the one sent.",
+      "needs": [
+        {
+          "condition": "The client writes the integer with a fraction or an exponent, with more digits than a float64 holds",
+          "line": "source/httpserver/openapi/params.go:452"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/httpserver/openapi/params.go",
+      "reachable_by": "source/httpserver/openapi/validate.go:215",
+      "reason": "parseInteger rounded a text with a fraction or exponent through float64 before testing it for a fraction.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestLiteral",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:host-header",
+      "commit": "0cb238d827f80690f705581e84f6c07d3e3dec0d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/validate.go:170-179"
+      ],
+      "finding": {
+        "category": "correctness:host-header",
+        "failure_scenario": "A document declares {\"name\":\"Host\",\"in\":\"header\",\"required\":true,\"schema\":{\"type\":\"string\"}} on GET /a. builder.parameters skips only Accept, Content-Type and Authorization (params.go:68), so the parameter is kept and start-up reports no problem. A real client sends `GET /a` with `Host: api.example`. net/http stores it in r.Host and deletes it from r.Header, so r.Header.Values(\"Host\") is empty, items stays nil, and readParams fails with \"header Host is required\". No request can ever reach the handler. If the parameter is optional, the handler never sees it and its schema is never applied.",
+        "fingerprint": "494c59642ba6",
+        "issue": "A declared header parameter named Host is looked up in r.Header, but net/http moves the Host header to Request.Host and removes it from the header map. The parameter therefore always looks absent. When it is required, Build succeeds and then every request to the operation is refused with a 400, although each one carries the header.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/validate.go",
+        "roots": [
+          5056659574
+        ],
+        "severity": "AMBER",
+        "start_line": 172
+      },
+      "fingerprint": "494c59642ba6",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 172,
+      "loses": "An application whose document declares Host: the operation refuses every request, or the parameter is silently missing.",
+      "needs": [
+        {
+          "condition": "The document declares Host itself as a header parameter",
+          "line": "source/httpserver/openapi/params.go:68"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/httpserver/openapi/validate.go",
+      "reachable_by": "source/httpserver/openapi/operation.go:50",
+      "reason": "net/http moves Host to Request.Host, and readParams looked only in the header map.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestHostHeaderParameter",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": "2d39ab1e117079d961be3628634ada24bcc9a16c",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/validate.go:441"
+      ],
+      "finding": {
+        "category": "security:denial-of-service",
+        "failure_scenario": "A document declares a body of {\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}. A remote client sends a 1 MiB body whose items are distinct arrays of strings that hold only the control character equal to the library's string tag byte, split differently but with the same total length. If the hash writes tag plus bytes without lengths, all of these roughly 20,000 items share one bucket. The library then compares each new item with every earlier one, about 2*10^8 deep comparisons, inside judgeOf(schema).Validate(value).",
+        "fingerprint": "6f5e0b75a823",
+        "issue": "For a schema with uniqueItems over nested arrays or objects, a client may be able to force the library's duplicate check into quadratic deep comparisons. As recalled, the library buckets items by a hash that writes type tags and string bytes with no lengths, so different items can be given the same hash input. Neither maxDepth nor the default 1 MiB body limit prevents this, and the result would be many seconds of CPU per request, run again when errors are listed. The library source could not be read here, so the hash encoding is unconfirmed.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/validate.go",
+        "roots": [
+          5056659578
+        ],
+        "severity": "AMBER",
+        "start_line": 441
+      },
+      "fingerprint": "6f5e0b75a823",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 441,
+      "loses": "The application's operator and its users: each hostile request within the body limit takes seconds to minutes of CPU.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/httpserver/openapi/validate.go",
+      "reachable_by": "source/httpserver/openapi/handler.go:72",
+      "reason": "The library's hash has no lengths and drops the sign of a number, and each pair in a bucket is compared. Reproduced: 150 KB of arrays of 1 and -1 took 11 s, growing with the square.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestDigestsAreDistinct",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:dropped-trailers",
+      "commit": "8907164018b6333224b4dd142fd955248cf31f56",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/validate.go:744-748"
+      ],
+      "finding": {
+        "category": "correctness:dropped-trailers",
+        "failure_scenario": "An application registers Raw(\"GET\", \"/file\", h) with a declared application/octet-stream response. h sets `Trailer: X-Checksum`, calls WriteHeader(200), writes the file, then sets w.Header().Set(\"X-Checksum\", sum), as net/http documents. decide() calls stream(), which copies w.sent to the outer header. The later Set changes only w.header. finish() sees mode streamed and returns without copying, so the client receives an announced X-Checksum trailer that has no value. The same happens with keys that use http.TrailerPrefix. No handler in the tree sets a trailer; the trigger is the public API's documented use at operation.go's Raw.",
+        "fingerprint": "6ecf0dd889d3",
+        "issue": "A streamed response loses its trailers silently. The handler writes to a private copy of the header map, which is copied to the real writer once, when the status is decided. net/http reads trailer values from the real writer's header map after the body, and finish() copies nothing for a streamed response. Raw is documented to serve any http.Handler, and trailers are a standard part of that contract. A client that relies on a checksum or status trailer gets none, and nothing is logged.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/validate.go",
+        "roots": [
+          5056659582
+        ],
+        "severity": "AMBER",
+        "start_line": 744
+      },
+      "fingerprint": "6ecf0dd889d3",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 744,
+      "loses": "A client that relies on a checksum or status trailer of a streamed response.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/httpserver/openapi/validate.go",
+      "reachable_by": "source/httpserver/openapi/operation.go:129",
+      "reason": "A trailer set after the status was decided stayed in the private header map.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestStreamedResponseSendsItsTrailers",
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "5bba6cc077e79925666ab89fe239602832d41547",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-25T19:04:51Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "7ba639d2b1814eddcb1a6141be4273f8a2534508",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "8907164018b6333224b4dd142fd955248cf31f56",
+        "0cb238d827f80690f705581e84f6c07d3e3dec0d",
+        "fd7ab174c9779472481dbb79d71c228cafcb0c4d",
+        "981cc2934898bedc425138979c6feb498b48e970",
+        "2d39ab1e117079d961be3628634ada24bcc9a16c"
+      ],
+      "fingerprints": [
+        "0d212d1bdb35",
+        "1801b36e21d2",
+        "1aad45965bd0",
+        "494c59642ba6",
+        "6883d743d19a",
+        "6ecf0dd889d3",
+        "6f5e0b75a823"
+      ],
+      "head_after": "2d39ab1e117079d961be3628634ada24bcc9a16c",
+      "head_before": "5bba6cc077e79925666ab89fe239602832d41547",
+      "other_commits": [
+        {
+          "commit": "fd7ab174c9779472481dbb79d71c228cafcb0c4d",
+          "reason": "Moves a comment back to the test it describes, after the test of 494c59642ba6 was added between them."
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-25T19:35:53Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
