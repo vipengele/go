@@ -117,10 +117,10 @@ wrote it.
 | Correlation headers and the service name go to every host called, and across redirects | a third party's records can then be joined to ours (ADRs 0056 and 0064) | they are labels and carry no secret |
 | A library given no logger writes through the process's default logger, unredacted unless that one redacts | only the application knows what is secret (ADR-0051) | a logger the application passes always applies its rules |
 | `daemon`'s status commands print the answering host's text as it comes | the application owns the client and its redirect policy (ADR-0092) | no credential is in the URL |
-
 | A connection to Postgres, an S3-compatible store or a telemetry collector may be configured to run unencrypted | whoever configures it chooses, and a local server often has no TLS | the package documentation says so, and no library turns encryption off by itself |
 | The owner's own tools, `gt` and `toleo`, run at moving versions in CI | they have the same owner as this repository | that stays so, and every third-party action or download is pinned |
 | Dependabot minor and patch updates merge without a person reading them | the delay gives a bad release time to be found | the waiting period and the passing checks stay, and a major update needs a person |
+| Once added, a dependency is trusted in every job, its install scripts included, even where a job publishes or signs | adding a dependency means vetting it | it was vetted when it was added |
 
 ## Secrets and releases
 

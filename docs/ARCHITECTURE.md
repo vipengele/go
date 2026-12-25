@@ -93,6 +93,8 @@ it is released with that project (ADR-0089).
   checkout. (ADR-0053, checked by toleo at release)
 - **Invariant:** toleo is the only thing that tags a release. The one tag made by hand is a new project's
   `v0.0.0`. (ADR-0053)
+- **Invariant:** a Go library has no mirror repository. Its source repository serves it, through
+  `vipengele/go-vanity`.
 
 ## Boundaries
 
