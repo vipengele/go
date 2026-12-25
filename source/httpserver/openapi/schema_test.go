@@ -54,7 +54,7 @@ func TestCompileFollowsReferences(t *testing.T) {
 		`"responses":{"R":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Name"}}}}},` +
 		`"pathItems":{"I":{"parameters":[{"name":"q","in":"query","schema":{"$ref":"#/components/schemas/Name"}}],` +
 		`"post":{"requestBody":{"$ref":"#/components/requestBodies/B"},"responses":{"200":{"$ref":"#/components/responses/R"}}}}}},` +
-		`"paths":{"/a b/%":{"$ref":"#/components/pathItems/I"}}`)
+		`"paths":{"/a%20b/%25":{"$ref":"#/components/pathItems/I"}}`)
 	checkers, operations, problems := compileStrings(t, doc)
 	if len(problems) > 0 {
 		t.Fatalf("problems: %v", problems)

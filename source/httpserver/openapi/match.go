@@ -23,7 +23,7 @@ type pathTemplate struct {
 }
 
 // parseTemplate refuses the parameter forms the router reads as a pattern or a wildcard, {name:pattern}
-// and {name*}.
+// and {name*}, and literal text that is not escaped as a request path carries it.
 func parseTemplate(path string) (pathTemplate, error) {
 	template := pathTemplate{path: path}
 	rest := path
@@ -31,6 +31,9 @@ func parseTemplate(path string) (pathTemplate, error) {
 		literal, after, found := strings.Cut(rest, "{")
 		if strings.Contains(literal, "}") {
 			return pathTemplate{}, fmt.Errorf("path %s has unbalanced braces", path)
+		}
+		if escaped := escapeLiteral(literal); escaped != literal {
+			return pathTemplate{}, fmt.Errorf("path %s has the literal text %q, which a request path carries as %q", path, literal, escaped)
 		}
 		template.shape += literal
 		if !found {
@@ -49,6 +52,26 @@ func parseTemplate(path string) (pathTemplate, error) {
 		template.names = append(template.names, name)
 		rest = tail
 	}
+}
+
+// escapeLiteral escapes the bytes of literal that match never sees unescaped, and keeps the escapes
+// already written. Other text matches no request.
+func escapeLiteral(literal string) string {
+	var escaped strings.Builder
+	for i := range len(literal) {
+		c := literal[i : i+1]
+		if c == "%" {
+			if _, err := url.PathUnescape(literal[i:min(i+3, len(literal))]); err == nil {
+				escaped.WriteString(c)
+				continue
+			}
+		}
+		if (&url.URL{Path: c, RawPath: c}).EscapedPath() != c {
+			c = fmt.Sprintf("%%%02X", literal[i])
+		}
+		escaped.WriteString(c)
+	}
+	return escaped.String()
 }
 
 // matcher finds the operation of a request. It is the only judge of that: what decides whether a

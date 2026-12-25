@@ -106,7 +106,10 @@ func TestMatch(t *testing.T) {
 		{"suffix beside a parameter", []string{"GET /{x} open\nGET /{x}.json"}, "GET /a.json", "GET /{x}.json", false, params{"x": "a"}},
 		{"literal beside a suffix", []string{"GET /{x}.json open\nGET /a.json"}, "GET /a.json", "GET /a.json", false, nil},
 
-		{"literals are not patterns", []string{"GET /a.c open\nGET /(x|y)+"}, "GET /abc", "404", false, nil},
+		{"literal of unreserved characters and delimiters", []string{"GET /a~._-:@!$&'()*+,;= open"}, "GET /a~._-:@!$&'()*+,;=", "GET /a~._-:@!$&'()*+,;=", true, nil},
+		{"literal written escaped", []string{"GET /caf%C3%A9/a%20b/%25 open"}, "GET /caf%C3%A9/a%20b/%25", "GET /caf%C3%A9/a%20b/%25", true, nil},
+		{"literal written escaped, sent raw", []string{"GET /caf%C3%A9 open"}, "GET /café", "GET /caf%C3%A9", true, nil},
+		{"literals are not patterns", []string{"GET /a.c open\nGET /(x%7Cy)+"}, "GET /abc", "404", false, nil},
 		{"parameter names are not patterns", []string{"GET /{.+} open"}, "GET /a/b", "404", false, nil},
 		{"parameter name of its own document", []string{"GET /a/{x}", "POST /a/{y} open"}, "POST /a/1", "POST /a/{y}", true, params{"y": "1"}},
 	}
@@ -152,9 +155,18 @@ func TestMatchIgnoresOrder(t *testing.T) {
 	}
 }
 
+// The spelling a refusal names keeps the delimiters a client sends unescaped.
+func TestParseTemplateNamesTheEscapedLiteral(t *testing.T) {
+	const want = `"/caf%C3%A9%20(1)%25"`
+	if _, err := parseTemplate("/café (1)%"); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("parseTemplate error = %v, want it to name %s", err, want)
+	}
+}
+
 func TestParseTemplateRefuses(t *testing.T) {
 	for _, path := range []string{
 		"/{", "/}", "/{a", "/a}", "/{a{b}}", "/{}", "/{a:.*}", "/{a:}", "/{a*}", "/{a}/{a}",
+		"/café", "/a b", "/a|b", "/a?b", "/a#b", "/%", "/%2", "/%zz", "/{a}/é", "/é/{a}",
 	} {
 		if template, err := parseTemplate(path); err == nil {
 			t.Errorf("parseTemplate(%q) = %+v, want an error", path, template)
