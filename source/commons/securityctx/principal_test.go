@@ -1,8 +1,10 @@
 package securityctx_test
 
 import (
+	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,7 +35,7 @@ func TestPrincipalValidate(t *testing.T) {
 		securityctx.System("svc.billing_v2-eu"),
 	}
 	for _, p := range valid {
-		if err := p.Validate(); err != nil {
+		if err := securityctx.Validate(p); err != nil {
 			t.Errorf("%q %q: Validate() = %v, want nil", p.Kind(), p.ID(), err)
 		}
 	}
@@ -48,11 +50,11 @@ func TestPrincipalValidate(t *testing.T) {
 		"empty service":          securityctx.System(""),
 		"service with space":     securityctx.System("bill ing"),
 		"over-long service":      securityctx.System(strings.Repeat("s", 65)),
-		"zero principal":         {},
+		"nil principal":          nil,
 	}
 	for name, p := range invalid {
 		t.Run(name, func(t *testing.T) {
-			if err := p.Validate(); !errors.Is(err, securityctx.ErrInvalidPrincipal) {
+			if err := securityctx.Validate(p); !errors.Is(err, securityctx.ErrInvalidPrincipal) {
 				t.Errorf("Validate() = %v, want ErrInvalidPrincipal", err)
 			}
 		})
@@ -71,7 +73,8 @@ func TestPrincipalIsComparable(t *testing.T) {
 
 func TestNoExportedFields(t *testing.T) {
 	for _, typ := range []reflect.Type{
-		reflect.TypeFor[securityctx.Principal](),
+		reflect.TypeOf(securityctx.User("a")),
+		reflect.TypeOf(securityctx.ScopeClaim("a")),
 		reflect.TypeFor[securityctx.SecurityContext](),
 	} {
 		for f := range typ.Fields() {
@@ -79,5 +82,60 @@ func TestNoExportedFields(t *testing.T) {
 				t.Errorf("%s has exported field %s", typ, f.Name)
 			}
 		}
+	}
+}
+
+func TestUserAndSystemHaveNoClaims(t *testing.T) {
+	for _, p := range []securityctx.Principal{securityctx.User("alice"), securityctx.System("billing")} {
+		has, err := p.HasClaim(context.Background(), securityctx.ScopeClaim("jobs:read"))
+		if has || err != nil {
+			t.Errorf("%v: HasClaim = %v, %v; want false, nil", p, has, err)
+		}
+	}
+}
+
+func TestScopeClaim(t *testing.T) {
+	c := securityctx.ScopeClaim("jobs:read")
+	if c.Type() != "scope" || c.Value() != "jobs:read" {
+		t.Errorf("ScopeClaim = %q %q, want scope jobs:read", c.Type(), c.Value())
+	}
+}
+
+// account is an application's own Principal, holding scopes.
+type account struct {
+	id     string
+	scopes []string
+}
+
+func (*account) Kind() securityctx.Kind { return securityctx.KindUser }
+
+func (a *account) ID() string { return a.id }
+
+func (a *account) HasClaim(_ context.Context, c securityctx.Claim) (bool, error) {
+	return c.Type() == "scope" && slices.Contains(a.scopes, c.Value()), nil
+}
+
+func TestAnApplicationsPrincipalIsReadBackAndAnswersItsClaims(t *testing.T) {
+	want := &account{id: "alice", scopes: []string{"jobs:read"}}
+	ctx := establish(t, executing(t), want)
+
+	s, ok := securityctx.From(ctx)
+	if !ok || s.Principal() != securityctx.Principal(want) {
+		t.Fatalf("Principal() = %v %v, want the value established", s.Principal(), ok)
+	}
+	has, err := s.Principal().HasClaim(ctx, securityctx.ScopeClaim("jobs:read"))
+	if !has || err != nil {
+		t.Errorf("HasClaim(jobs:read) = %v, %v; want true, nil", has, err)
+	}
+	has, err = s.Principal().HasClaim(ctx, securityctx.ScopeClaim("jobs:write"))
+	if has || err != nil {
+		t.Errorf("HasClaim(jobs:write) = %v, %v; want false, nil", has, err)
+	}
+}
+
+func TestAnApplicationsPrincipalIsValidated(t *testing.T) {
+	_, err := securityctx.Establish(executing(t), &account{id: "alice\nbob"})
+	if !errors.Is(err, securityctx.ErrInvalidPrincipal) {
+		t.Errorf("Establish = %v, want ErrInvalidPrincipal", err)
 	}
 }

@@ -30,13 +30,13 @@ func establish(t *testing.T, ctx context.Context, p securityctx.Principal, opts 
 	t.Helper()
 	ctx, err := securityctx.Establish(ctx, p, opts...)
 	if err != nil {
-		t.Fatalf("Establish(%q %q) = %v", p.Kind(), p.ID(), err)
+		t.Fatalf("Establish(%v) = %v", p, err)
 	}
 	return ctx
 }
 
-// principalOf returns the principal of the security context ctx holds, and the zero Principal when
-// it holds none.
+// principalOf returns the principal of the security context ctx holds, and nil when it holds
+// none.
 func principalOf(ctx context.Context) (securityctx.Principal, bool) {
 	s, ok := securityctx.From(ctx)
 	return s.Principal(), ok
@@ -47,7 +47,7 @@ func TestFromReadsTheEstablishedPrincipal(t *testing.T) {
 
 	p, ok := principalOf(ctx)
 	if !ok || p != securityctx.User("alice") {
-		t.Errorf("principalOf = %q %q %v, want user alice", p.Kind(), p.ID(), ok)
+		t.Errorf("principalOf = %v %v, want user alice", p, ok)
 	}
 }
 
@@ -78,7 +78,7 @@ func TestEstablishRejectsAnInvalidPrincipal(t *testing.T) {
 		"over-long user":         securityctx.User(strings.Repeat("a", 257)),
 		"control-character user": securityctx.User("al\tice"),
 		"invalid service":        securityctx.System("no spaces"),
-		"zero principal":         {},
+		"nil principal":          nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := securityctx.Establish(ctx, p)
@@ -210,7 +210,7 @@ func TestRunAsFromASystemPrincipal(t *testing.T) {
 		called = true
 		s, ok := securityctx.From(ctx)
 		if !ok || s.Principal() != securityctx.User("alice") {
-			t.Errorf("principal = %q %q %v, want user alice", s.Principal().Kind(), s.Principal().ID(), ok)
+			t.Errorf("principal = %v %v, want user alice", s.Principal(), ok)
 		}
 		parent, ok := s.Parent()
 		if !ok || parent.ID() != prev.ID() {
@@ -225,7 +225,7 @@ func TestRunAsFromASystemPrincipal(t *testing.T) {
 		t.Error("RunAs did not call fn")
 	}
 	if p, _ := principalOf(ctx); p != securityctx.System("billing") {
-		t.Errorf("the given context changed principal to %q %q", p.Kind(), p.ID())
+		t.Errorf("the given context changed principal to %v", p)
 	}
 }
 
@@ -261,7 +261,7 @@ func TestAForwardingContextCannotOverwriteTheSecurityContext(t *testing.T) {
 	}
 
 	if after, _ := securityctx.From(ctx); after.ID() != before.ID() || after.Principal() != securityctx.User("alice") {
-		t.Errorf("From(ctx) = %q %q, want %q user alice", after.ID(), after.Principal().ID(), before.ID())
+		t.Errorf("From(ctx) = %q %v, want %q user alice", after.ID(), after.Principal(), before.ID())
 	}
 	err := securityctx.RunAs(ctx, securityctx.User("bob"), func(context.Context) error {
 		t.Error("RunAs from a user called fn")
@@ -286,6 +286,28 @@ func TestRunAsReturnsTheErrorsOfFnAndOfEstablish(t *testing.T) {
 	})
 	if !errors.Is(err, securityctx.ErrInvalidPrincipal) {
 		t.Errorf("RunAs with an invalid principal = %v, want ErrInvalidPrincipal", err)
+	}
+}
+
+func TestRunAsWithANilPrincipal(t *testing.T) {
+	fn := func(context.Context) error {
+		t.Error("RunAs with a nil principal called fn")
+		return nil
+	}
+	system := establish(t, executing(t), securityctx.System("billing"))
+	if err := securityctx.RunAs(system, nil, fn); !errors.Is(err, securityctx.ErrInvalidPrincipal) {
+		t.Errorf("RunAs from a system = %v, want ErrInvalidPrincipal", err)
+	}
+	user := establish(t, executing(t), securityctx.User("alice"))
+	if err := securityctx.RunAs(user, nil, fn); !errors.Is(err, securityctx.ErrNotSystem) {
+		t.Errorf("RunAs from a user = %v, want ErrNotSystem", err)
+	}
+}
+
+func TestTheZeroSecurityContextHasNoPrincipal(t *testing.T) {
+	var s securityctx.SecurityContext
+	if p := s.Principal(); p != nil {
+		t.Errorf("Principal() = %v, want nil", p)
 	}
 }
 
@@ -368,7 +390,7 @@ func TestDetach(t *testing.T) {
 		t.Error("Detach dropped the execution context")
 	}
 	if p, ok := principalOf(ctx); !ok || p != securityctx.System("billing") {
-		t.Errorf("principalOf(ctx) = %q %q %v, want system billing", p.Kind(), p.ID(), ok)
+		t.Errorf("principalOf(ctx) = %v %v, want system billing", p, ok)
 	}
 	if err := securityctx.RunAs(detached, securityctx.User("alice"), func(context.Context) error { return nil }); !errors.Is(err, securityctx.ErrNotSystem) {
 		t.Errorf("RunAs over Detach = %v, want ErrNotSystem", err)

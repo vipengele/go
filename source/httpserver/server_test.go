@@ -455,7 +455,7 @@ type chainAuth struct{ calls int }
 func (a *chainAuth) Authenticate(r *http.Request) (securityctx.Principal, error) {
 	a.calls++
 	if r.Header.Get("Authorization") != "ok" {
-		return securityctx.Principal{}, errors.New("no credentials")
+		return nil, errors.New("no credentials")
 	}
 	return securityctx.User("alice"), nil
 }

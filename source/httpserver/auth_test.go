@@ -109,7 +109,7 @@ func TestBearerTokenNilFuncRejectsEveryRequest(t *testing.T) {
 
 func TestBearerTokenInvalidPrincipalRejectsEveryRequest(t *testing.T) {
 	for name, p := range map[string]securityctx.Principal{
-		"zero principal":     {},
+		"nil principal":      nil,
 		"empty user":         securityctx.User(""),
 		"user with newline":  securityctx.User("alice\nbob"),
 		"service with space": securityctx.System("bill ing"),
@@ -280,7 +280,7 @@ func TestRequireAuthRejectionCarriesChallengeAndEnvelope(t *testing.T) {
 type challenging string
 
 func (challenging) Authenticate(*http.Request) (securityctx.Principal, error) {
-	return securityctx.Principal{}, errors.New("no credentials")
+	return nil, errors.New("no credentials")
 }
 
 func (c challenging) Challenge() string { return string(c) }
@@ -524,7 +524,7 @@ func TestSessionReplacedFactoryAddsNothing(t *testing.T) {
 type responding func(w http.ResponseWriter, r *http.Request, err error) bool
 
 func (responding) Authenticate(*http.Request) (securityctx.Principal, error) {
-	return securityctx.Principal{}, errors.New("no credentials")
+	return nil, errors.New("no credentials")
 }
 
 func (responding) Challenge() string { return "Bearer" }
@@ -907,7 +907,7 @@ func TestRequireAuthRunsTheHandlerAsTheAuthenticatedPrincipal(t *testing.T) {
 		t.Fatal("handler's context holds no security context")
 	}
 	if p := sc.Principal(); p != securityctx.User("bob") {
-		t.Errorf("principal = %q %q, want the authenticator's user bob", p.Kind(), p.ID())
+		t.Errorf("principal = %v, want the authenticator's user bob", p)
 	}
 	if executionID == "" || sc.ExecutionContextID() != executionID {
 		t.Errorf("security context execution ID = %q, want the request's %q", sc.ExecutionContextID(), executionID)
@@ -965,8 +965,8 @@ func TestRequireAuthOpenPathPassesTheRequestUnchanged(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/jobs", nil))
 	parent, hasParent := next.sc.Parent()
 	if !next.ok || next.sc.Principal() != securityctx.User("bob") || !hasParent || parent.ID() != outer.ID() {
-		t.Errorf("authenticated path: security context %q as %q, parent %q (%t), want bob under %q",
-			next.sc.ID(), next.sc.Principal().ID(), parent.ID(), hasParent, outer.ID())
+		t.Errorf("authenticated path: security context %q as %v, parent %q (%t), want bob under %q",
+			next.sc.ID(), next.sc.Principal(), parent.ID(), hasParent, outer.ID())
 	}
 }
 
@@ -1031,45 +1031,52 @@ func TestRequireAuthFailedCheckEstablishesNothing(t *testing.T) {
 }
 
 func TestRequireAuthInvalidPrincipalAnswersAServerError(t *testing.T) {
-	logger, logs := debugLogger()
-	var (
-		chainOK bool
-		code    httpserver.Code
-	)
-	chain := testHandler{
-		handles: func(r *http.Request, rej *httpserver.Rejection) bool {
-			_, chainOK = securityctx.From(r.Context())
-			code = rej.Code
-			return false
-		},
-	}
-	next := &securityRecorder{}
-	srv, err := httpserver.New(next).Logger(logger).
-		Authenticator(httpserver.Static(authenticating{securityctx.User("")})).
-		ErrorHandler(chain).Build(context.Background())
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	for name, principal := range map[string]securityctx.Principal{
+		"nil principal": nil,
+		"empty user":    securityctx.User(""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			logger, logs := debugLogger()
+			var (
+				chainOK bool
+				code    httpserver.Code
+			)
+			chain := testHandler{
+				handles: func(r *http.Request, rej *httpserver.Rejection) bool {
+					_, chainOK = securityctx.From(r.Context())
+					code = rej.Code
+					return false
+				},
+			}
+			next := &securityRecorder{}
+			srv, err := httpserver.New(next).Logger(logger).
+				Authenticator(httpserver.Static(authenticating{principal})).
+				ErrorHandler(chain).Build(context.Background())
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
 
-	rec := serveX(srv, "/x")
+			rec := serveX(srv, "/x")
 
-	assertEnvelope(t, rec, http.StatusInternalServerError, "internal_error")
-	if next.called {
-		t.Error("handler ran though the security context was not established")
-	}
-	if code != httpserver.CodeInternal || chainOK {
-		t.Errorf("chain saw code %q, security context held %t, want internal_error and none", code, chainOK)
-	}
-	var line string
-	for _, l := range strings.Split(logs.String(), "\n") {
-		if strings.Contains(l, "security context not established") {
-			line = l
-		}
-	}
-	for _, want := range []string{"level=ERROR", "invalid principal", "request_id=req-1", "path=/x"} {
-		if !strings.Contains(line, want) {
-			t.Errorf("record %q lacks %q", line, want)
-		}
+			assertEnvelope(t, rec, http.StatusInternalServerError, "internal_error")
+			if next.called {
+				t.Error("handler ran though the security context was not established")
+			}
+			if code != httpserver.CodeInternal || chainOK {
+				t.Errorf("chain saw code %q, security context held %t, want internal_error and none", code, chainOK)
+			}
+			var line string
+			for _, l := range strings.Split(logs.String(), "\n") {
+				if strings.Contains(l, "security context not established") {
+					line = l
+				}
+			}
+			for _, want := range []string{"level=ERROR", "invalid principal", "request_id=req-1", "path=/x"} {
+				if !strings.Contains(line, want) {
+					t.Errorf("record %q lacks %q", line, want)
+				}
+			}
+		})
 	}
 }
 
@@ -1127,15 +1134,15 @@ func TestStartedServerRequestsDoNotInheritTheStartContextsPrincipal(t *testing.T
 
 	get("/public/x", "")
 	if !next.called || next.ok {
-		t.Errorf("open path: called %t, security context %q as %q, want none", next.called, next.sc.ID(), next.sc.Principal().ID())
+		t.Errorf("open path: called %t, security context %q as %v, want none", next.called, next.sc.ID(), next.sc.Principal())
 	}
 
 	*next = securityRecorder{}
 	get("/jobs", secret)
 	if !next.ok || next.sc.Principal() != securityctx.User("svc") {
-		t.Fatalf("authenticated path: security context as %q (held %t), want svc", next.sc.Principal().ID(), next.ok)
+		t.Fatalf("authenticated path: security context as %v (held %t), want svc", next.sc.Principal(), next.ok)
 	}
 	if p, ok := next.sc.Parent(); ok {
-		t.Errorf("authenticated request's security context has parent %q as %q, want none", p.ID(), p.Principal().ID())
+		t.Errorf("authenticated request's security context has parent %q as %v, want none", p.ID(), p.Principal())
 	}
 }

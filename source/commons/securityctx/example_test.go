@@ -2,6 +2,7 @@ package securityctx_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.vipengele.org/commons/execctx"
@@ -16,10 +17,16 @@ func Example() {
 		}
 
 		return securityctx.RunAs(ctx, securityctx.User("alice"), func(ctx context.Context) error {
-			s, _ := securityctx.From(ctx)
+			s, ok := securityctx.From(ctx)
+			if !ok {
+				return errors.New("no security context")
+			}
 			fmt.Println(s.Principal().Kind(), s.Principal().ID())
 
-			parent, _ := s.Parent()
+			parent, ok := s.Parent()
+			if !ok {
+				return errors.New("no parent security context")
+			}
 			fmt.Println("parent", parent.Principal().Kind(), parent.Principal().ID())
 			return nil
 		})

@@ -141,9 +141,14 @@ func TestBearerAuthenticatorAcceptsInteriorTab(t *testing.T) {
 }
 
 func TestNewBearerAuthenticatorRejectsInvalidPrincipal(t *testing.T) {
-	a, err := NewBearerAuthenticator("s3cret", securityctx.Principal{})
-	if a != nil || !errors.Is(err, ErrInvalid) {
-		t.Fatalf("NewBearerAuthenticator = %v, %v, want nil and ErrInvalid", a, err)
+	for name, p := range map[string]securityctx.Principal{
+		"nil":     nil,
+		"invalid": securityctx.System("bad name!"),
+	} {
+		a, err := NewBearerAuthenticator("s3cret", p)
+		if a != nil || !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: NewBearerAuthenticator = %v, %v, want nil and ErrInvalid", name, a, err)
+		}
 	}
 }
 

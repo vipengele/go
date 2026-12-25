@@ -173,11 +173,11 @@ type sessions struct{ store SessionStore }
 func (s *sessions) Authenticate(r *http.Request) (securityctx.Principal, error) {
 	c, err := r.Cookie("sid")
 	if err != nil {
-		return securityctx.Principal{}, err
+		return nil, err
 	}
 	user, err := s.store.User(r.Context(), c.Value)
 	if err != nil {
-		return securityctx.Principal{}, err
+		return nil, err
 	}
 	return securityctx.User(user), nil
 }

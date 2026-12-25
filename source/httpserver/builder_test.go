@@ -73,7 +73,10 @@ func TestBuilderRejectsInvalidValues(t *testing.T) {
 		"nil authenticator": func(b *Builder) *Builder { return b.Authenticator(nil) },
 		"nil token func":    func(b *Builder) *Builder { return b.BearerTokenFunc(nil, securityctx.User("alice")) },
 		"invalid token principal": func(b *Builder) *Builder {
-			return b.BearerTokenFunc(func() string { return "secret" }, securityctx.Principal{})
+			return b.BearerTokenFunc(func() string { return "secret" }, securityctx.User(""))
+		},
+		"nil token principal": func(b *Builder) *Builder {
+			return b.BearerTokenFunc(func() string { return "secret" }, nil)
 		},
 		"negative read header":       func(b *Builder) *Builder { return b.Timeouts(Timeouts{ReadHeader: -time.Second}) },
 		"negative read":              func(b *Builder) *Builder { return b.Timeouts(Timeouts{Read: -time.Second}) },

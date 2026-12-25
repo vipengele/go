@@ -245,7 +245,8 @@ func (b *Builder) Authenticator(fn func(*Binding) Authenticator) *Builder {
 }
 
 // BearerTokenFunc is Authenticator(Static(BearerToken(token, principal))). A nil token is an
-// error, and so is a principal that fails Validate, whose error the one Build returns wraps.
+// error, and so is a principal securityctx.Validate refuses, a nil one included, whose error the one Build
+// returns wraps.
 func (b *Builder) BearerTokenFunc(token func() string, principal securityctx.Principal) *Builder {
 	if b.err != nil {
 		return b
@@ -253,7 +254,7 @@ func (b *Builder) BearerTokenFunc(token func() string, principal securityctx.Pri
 	if token == nil {
 		return b.fail(errors.New("httpserver: nil bearer token func"))
 	}
-	if err := principal.Validate(); err != nil {
+	if err := securityctx.Validate(principal); err != nil {
 		return b.fail(fmt.Errorf("httpserver: bearer token principal: %w", err))
 	}
 	b.authFactory = Static(BearerToken(token, principal))
