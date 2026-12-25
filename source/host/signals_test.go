@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/signal"
 	"runtime"
@@ -157,5 +158,31 @@ func TestTheCompanionTakesNoSignalOnceStopped(t *testing.T) {
 	signal.Stop(own) // returns once the signal has been given to every channel registered for it
 	if n := len(s.notified); n != 0 {
 		t.Errorf("the stopped companion received %d signals, want none", n)
+	}
+}
+
+func TestACompanionThatFailsToStartTakesNoSignal(t *testing.T) {
+	skipWithoutSignals(t)
+	// Without a channel of the test's own, a signal nothing else takes ends the process.
+	own := make(chan os.Signal, 1)
+	signal.Notify(own, syscall.SIGTERM)
+	defer signal.Stop(own)
+
+	s := newSignals(newHost(t, nil))
+	if err := s.Stop(t.Context()); err != nil {
+		t.Fatalf("Stop = %v", err)
+	}
+	if err := s.Start(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Start = %v, want %v", err, context.Canceled)
+	}
+	terminateSelf(t)
+	select {
+	case <-own:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the signal never arrived")
+	}
+	signal.Stop(own) // returns once the signal has been given to every channel registered for it
+	if n := len(s.notified); n != 0 {
+		t.Errorf("the companion that never started received %d signals, want none", n)
 	}
 }

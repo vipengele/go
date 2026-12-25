@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+
+	"go.vipengele.org/commons/execctx"
 )
 
 // Adder is what members are added to.
@@ -19,6 +21,9 @@ type Adder interface {
 // It is a Task when every member completes, its companions aside, and a Companion when all its
 // members are companions. It shares its parent's start deadline and grace period, and the panic
 // policy, clock and observers of the whole tree.
+//
+// Its members run, from Start to Stop, under one Execution context made as Host.Run says. Its service
+// name is the Group's name when execctx.ValidServiceName accepts it, and otherwise the one around it.
 //
 // A member that fails ends the Group with that error: Done closes while the other members keep
 // running until Stop, which stops them in the Group's turn and within the parent's grace period.
@@ -35,6 +40,11 @@ type Group struct {
 	// settled closes once neither Start nor watch uses engine any more, so Stop may.
 	settled chan struct{}
 	engine  *engine
+
+	// node holds the execution context of the members, which closeNode closes. Start sets both before
+	// settled closes.
+	node      context.Context
+	closeNode func()
 
 	// failure is what Start returned or Err reports. It is written before settled closes and read
 	// only after.
@@ -137,7 +147,9 @@ func (g *Group) Start(ctx context.Context) error {
 	}
 
 	g.engine = newEngine(t)
-	complete, failure := g.engine.start(startCtx, members)
+	g.node, g.closeNode = openNode(ctx,
+		execctx.WithServiceName(execctx.ServiceName(ctx)), execctx.WithServiceName(g.name))
+	complete, failure := g.engine.start(nodeContext{startCtx, g.node}, members)
 	if !complete {
 		if failure == nil {
 			failure = fmt.Errorf("host: group %q: start interrupted: %w", g.name, startCtx.Err())
@@ -146,7 +158,7 @@ func (g *Group) Start(ctx context.Context) error {
 		close(g.settled)
 		return failure
 	}
-	go g.watch(watchCtx, g.Companion())
+	go g.watch(nodeContext{watchCtx, g.node}, g.Companion())
 	return nil
 }
 
@@ -253,6 +265,7 @@ func (g *Group) Stop(ctx context.Context) error {
 
 	cancel(nil)
 	<-g.settled
+	defer g.closeNode()
 	var errs []error
 	if late != nil && !errors.Is(g.failure, late) {
 		errs = append(errs, late)
@@ -260,7 +273,7 @@ func (g *Group) Stop(ctx context.Context) error {
 	if g.companionFailure != nil {
 		errs = append(errs, g.companionFailure)
 	}
-	errs = append(errs, g.engine.stop(ctx)...)
+	errs = append(errs, g.engine.stop(nodeContext{ctx, g.node})...)
 	select {
 	case <-g.done:
 	default:

@@ -20,11 +20,12 @@ linters:
           msg: start an execution context only at an entry point; take a ctx from the caller
     depguard:
       rules:
-        stdlib-and-commons:
+        stdlib-commons-and-config:
           files:
             - "**"
           list-mode: strict
           allow:
             - $gostd
             - go.vipengele.org/commons
+            - go.vipengele.org/config
             - go.vipengele.org/host

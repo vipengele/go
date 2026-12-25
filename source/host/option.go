@@ -1,12 +1,16 @@
 package host
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/execctx"
+	"go.vipengele.org/commons/logging"
 )
 
 // defaultGrace is the grace period when WithGrace is not given.
@@ -29,7 +33,7 @@ const (
 	PanicIsolate
 )
 
-// settings is what the Options set. It covers the whole tree of members.
+// settings is what the Options set. It does not change once New returns.
 type settings struct {
 	grace        time.Duration
 	startTimeout time.Duration
@@ -37,6 +41,13 @@ type settings struct {
 	clock        clock.Clock
 	observers    []Observer
 	signals      <-chan os.Signal
+	logger       *logging.Logger
+	args         []string
+	lookupEnv    func(string) (string, bool)
+
+	secondary   bool
+	serviceName string
+	initialiser func(context.Context) error
 }
 
 // Option configures how members are run. An Option that rejects its argument returns an error.
@@ -44,7 +55,16 @@ type Option func(*settings) error
 
 // newSettings returns the defaults with opts applied.
 func newSettings(opts ...Option) (settings, error) {
-	s := settings{grace: defaultGrace, startTimeout: defaultStartTimeout, clock: clock.System()}
+	s := settings{
+		grace:        defaultGrace,
+		startTimeout: defaultStartTimeout,
+		clock:        clock.System(),
+		logger:       logging.Default(),
+		lookupEnv:    os.LookupEnv,
+	}
+	if len(os.Args) > 0 {
+		s.args = os.Args[1:]
+	}
 	for _, opt := range opts {
 		if opt == nil {
 			return settings{}, errors.New("host: nil option")
@@ -52,6 +72,9 @@ func newSettings(opts ...Option) (settings, error) {
 		if err := opt(&s); err != nil {
 			return settings{}, err
 		}
+	}
+	if s.secondary && s.initialiser != nil {
+		return settings{}, errors.New("host: a secondary host starts no root and takes no initialiser")
 	}
 	return s, nil
 }
@@ -125,6 +148,94 @@ func WithSignalSource(source <-chan os.Signal) Option {
 			return errors.New("host: nil signal source")
 		}
 		s.signals = source
+		return nil
+	}
+}
+
+// WithLogger sets the logger of the Host until the logging step returns one, and for good without a
+// logging step. The default is logging.Default(). A nil logger is rejected.
+//
+// A default Host makes its logger slog's default, unless the logger writes through that default, as
+// logging.Default(), the loggers derived from it and a logger wrapping slog's initial handler do
+// (see logging.Logger.FollowsDefault). Such a logger is not installed, so direct slog calls do not
+// pass through its Redaction.
+//
+// With a logger of logging.New with no downstream handler as slog's default, log.Print calls go
+// through it too. With one of logging.Wrap, or one with a downstream handler, only slog calls do:
+// log.Print calls keep the output and flags they had, and each line is redacted by the rules of the
+// logger on its way there (see logging.Logger.RedactingWriter).
+//
+// With a logger that has a handler writing through the log package, as slog's initial handler or one
+// built over it does, no other goroutine may log through log or slog while Run sets up the process,
+// or both can deadlock. Start such goroutines from a member or a Configure step, which run after the
+// setup.
+//
+// Whether the logger has a downstream handler is read once, when Run sets up the process, so a
+// handler added later must not write through the log package (see logging.Logger.AddDownstream).
+func WithLogger(l *logging.Logger) Option {
+	return func(s *settings) error {
+		if l == nil {
+			return errors.New("host: nil logger")
+		}
+		s.logger = l
+		return nil
+	}
+}
+
+// WithArgs sets what Args returns, the arguments without the program name, in place of those of the
+// process. None at all is a program run without arguments.
+func WithArgs(args []string) Option {
+	return func(s *settings) error {
+		s.args = slices.Clone(args)
+		return nil
+	}
+}
+
+// WithLookupEnv sets the function LookupEnv reads the environment through, in place of
+// os.LookupEnv. A nil function is rejected.
+func WithLookupEnv(lookup func(string) (string, bool)) Option {
+	return func(s *settings) error {
+		if lookup == nil {
+			return errors.New("host: nil environment lookup")
+		}
+		s.lookupEnv = lookup
+		return nil
+	}
+}
+
+// Secondary makes the Host leave alone what the process has one of: it sets no slog default and
+// starts no root Execution context. Its logger and configuration are its own, and its members run
+// under the root when one is started. It is for a Host beside a default one and for one in a test.
+func Secondary() Option {
+	return func(s *settings) error {
+		s.secondary = true
+		return nil
+	}
+}
+
+// WithServiceName sets the service name members read with execctx.ServiceName, but those of a Group
+// whose own name is a valid one. A default Host gives it to the root too. Without it members have the
+// service name of the root, or that of the context Run is given when no root is started. A name that
+// is not execctx.ValidServiceName is rejected.
+func WithServiceName(name string) Option {
+	return func(s *settings) error {
+		if !execctx.ValidServiceName(name) {
+			return fmt.Errorf("host: invalid service name %q", name)
+		}
+		s.serviceName = name
+		return nil
+	}
+}
+
+// WithInitialiser sets the function a default Host has execctx.Start call, to set the properties of
+// the root. It runs once the Host's logger is slog's default, and its error is returned by Run with
+// nothing started. A nil function is rejected, and so is any for a Secondary Host.
+func WithInitialiser(initialise func(context.Context) error) Option {
+	return func(s *settings) error {
+		if initialise == nil {
+			return errors.New("host: nil initialiser")
+		}
+		s.initialiser = initialise
 		return nil
 	}
 }

@@ -1,6 +1,6 @@
 ---
 about: "a Logger with no redaction rules still walks slog groups, for logging.Content and logging.Headers"
-saw: "source/commons/logging/redact.go redactor.attr"
+saw: ["source/commons/logging/redact.go redactor.attr"]
 ---
 
 `redactor.attr` (`source/commons/logging/redact.go`) recurses into group members even when the
