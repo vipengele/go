@@ -306,6 +306,7 @@ func TestResponse(t *testing.T) {
 	c := checkerOf(t, doc)
 	fallback := checkerOf(t, apiDocument(`{"/a":{"get":{"responses":{"default":{"description":"d","content":{"text/plain":{}}}}}}}`))
 
+	const schema = "/paths/~1a/get/responses/200/content/application~1json/schema"
 	tests := []struct {
 		name        string
 		c           *checker
@@ -321,12 +322,12 @@ func TestResponse(t *testing.T) {
 		{name: "head", c: c, method: http.MethodHead, contentType: "application/json", body: `{"n":1}`, length: "7"},
 		{name: "streamed", c: c, contentType: "text/plain; charset=utf-8", body: "s3cret", sent: "s3cret"},
 		{name: "streamed head", c: c, method: http.MethodHead, contentType: "text/plain", body: "s3cret"},
-		{name: "wrong value", c: c, contentType: "application/json", body: `{"n":"s3cret"}`, refused: "type at /n"},
-		{name: "huge number of a type", c: c, contentType: "application/json", body: `{"n":1e1000000000}`, refused: "number at /n"},
-		{name: "huge number under a minimum", c: c, contentType: "application/json", body: `{"n":1,"m":1e999999}`, refused: "number at /m"},
-		{name: "long number", c: c, contentType: "application/json", body: `{"n":1` + strings.Repeat("0", maxNumberLength) + `}`, refused: "number at /n"},
-		{name: "missing property", c: c, contentType: "application/json", body: `{}`, refused: "required"},
-		{name: "undeclared property", c: c, contentType: "application/json", body: `{"n":1,"s3cret":1}`, refused: "additionalProperties"},
+		{name: "wrong value", c: c, contentType: "application/json", body: `{"n":"s3cret"}`, refused: "type at " + schema + "/properties/n"},
+		{name: "huge number of a type", c: c, contentType: "application/json", body: `{"n":1e1000000000}`, refused: "number"},
+		{name: "huge number under a minimum", c: c, contentType: "application/json", body: `{"n":1,"m":1e999999}`, refused: "number"},
+		{name: "long number", c: c, contentType: "application/json", body: `{"n":1` + strings.Repeat("0", maxNumberLength) + `}`, refused: "number"},
+		{name: "missing property", c: c, contentType: "application/json", body: `{}`, refused: "required at " + schema},
+		{name: "undeclared property", c: c, contentType: "application/json", body: `{"n":1,"s3cret":1}`, refused: "additionalProperties at " + schema},
 		{name: "not json", c: c, contentType: "application/json", body: `s3cret`, refused: "json"},
 		{name: "no body", c: c, contentType: "application/json", refused: "json"},
 		{name: "nothing written", c: c, refused: "content type"},
@@ -391,6 +392,34 @@ func TestResponse(t *testing.T) {
 			header := recorder.Result().Header
 			if header.Get("X-Secret") != "s3cret" || header.Get("X-Outer") != "kept" || header.Get("Content-Length") != test.length {
 				t.Errorf("header = %v, want Content-Length %q", header, test.length)
+			}
+		})
+	}
+}
+
+// A property name of a body is data, so a refusal names where the document states the rule.
+func TestRefusalHoldsNoPropertyName(t *testing.T) {
+	const schema = "/paths/~1a/get/responses/200/content/application~1json/schema"
+	tests := []struct {
+		name, schema, body, want string
+	}{
+		{"pattern property", `{"patternProperties":{"@":{"type":"integer"}}}`, `{"alice@example.com":null}`,
+			"type at " + schema + "/patternProperties/@"},
+		{"declared names that are escaped", `{"additionalProperties":{"properties":{"a b%#/":{"type":"integer"}}}}`,
+			`{"alice@example.com":{"a b%#/":null}}`, "type at " + schema + "/additionalProperties/properties/a b%#~1"},
+		{"refused names", `{"allOf":[{"propertyNames":{"maxLength":1}},{"propertyNames":{"maxLength":2}}]}`,
+			`{"alice@example.com":1}`, "propertyNames at " + schema + "/allOf/0/propertyNames"},
+		{"huge number", `{"additionalProperties":{"type":"integer"}}`, `{"alice@example.com":1e999999}`, "number"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := checkerOf(t, apiDocument(`{"/a":{"get":{"responses":{"200":{"description":"d","content":{"application/json":{"schema":`+
+				test.schema+`}}}}}}}`))
+			w := c.response(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/a", nil))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(test.body))
+			if err := w.finish(); err == nil || err.Error() != "openapi: response refused: "+test.want {
+				t.Errorf("finish() = %v, want %s", err, test.want)
 			}
 		})
 	}

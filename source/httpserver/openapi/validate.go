@@ -366,6 +366,7 @@ func pointerOf(location []string) string {
 // failure is one rule of a schema that a value breaks.
 type failure struct {
 	location []string // the value the rule applies to
+	schema   string   // the URL of the schema stating the rule, "" for a number out of range
 	property *string  // the property of that value at fault, when the rule forbids it
 	named    *string  // a property the value holds whose name the rule refuses
 	keyword  string
@@ -401,7 +402,10 @@ func check(schema *jsonschema.Schema, value any) []failure {
 			refused[depth] = map[string]bool{}
 		}
 		refused[depth][*f.named] = true
-		invalidName = f
+		// The one failure of each object names the first of the schemas that refuse a name.
+		if invalidName.schema == "" || f.schema < invalidName.schema {
+			invalidName = f
+		}
 	}
 	if len(refused) > 0 {
 		// One walk for all the names, with one failure for each object: a walk for each refused name
@@ -445,7 +449,7 @@ func failures(err *jsonschema.ValidationError) []failure {
 		keyword = path[0]
 	}
 	one := func(message string) []failure {
-		return []failure{{location: err.InstanceLocation, keyword: keyword, message: message}}
+		return []failure{{location: err.InstanceLocation, schema: err.SchemaURL, keyword: keyword, message: message}}
 	}
 	missing := func(names []string) []failure {
 		var result []failure
@@ -472,7 +476,9 @@ func failures(err *jsonschema.ValidationError) []failure {
 	case *kind.AdditionalProperties:
 		var result []failure
 		for _, name := range k.Properties {
-			result = append(result, failure{location: err.InstanceLocation, property: &name, keyword: keyword, message: "is not allowed"})
+			result = append(result, failure{
+				location: err.InstanceLocation, schema: err.SchemaURL, property: &name, keyword: keyword, message: "is not allowed",
+			})
 		}
 		return result
 	case *kind.FalseSchema:
@@ -531,11 +537,12 @@ func failures(err *jsonschema.ValidationError) []failure {
 	}
 }
 
-// refusal says why a response is not sent. It holds nothing of the response's values, so it can be
-// logged.
+// refusal says why a response is not sent. All it holds comes from the document or this package,
+// nothing from the response, so it can be logged: a property name of a body can be personal data or a
+// secret, which rules out the JSON Pointer of the value at fault.
 type refusal struct {
 	keyword  string // "status", "content type", "body", "json", "number" or the schema keyword that failed
-	location string // JSON Pointer of the value in the body, for "number" or a schema keyword
+	location string // JSON Pointer, within the document, of the schema whose keyword failed; "" otherwise
 }
 
 func (r *refusal) Error() string {
@@ -712,9 +719,12 @@ func (w *response) send() {
 		if w.schema != nil {
 			if broken := check(w.schema, value); len(broken) > 0 {
 				first := slices.MinFunc(broken, func(a, b failure) int {
-					return cmp.Or(cmp.Compare(pointerOf(a.location), pointerOf(b.location)), cmp.Compare(a.keyword, b.keyword))
+					return cmp.Or(cmp.Compare(a.schema, b.schema), cmp.Compare(a.keyword, b.keyword))
 				})
-				w.refuse(first.keyword, pointerOf(first.location))
+				// The library builds the fragment from the document and escapes it, so it always decodes.
+				_, fragment, _ := strings.Cut(first.schema, "#")
+				pointer, _ := url.PathUnescape(fragment)
+				w.refuse(first.keyword, pointer)
 				return
 			}
 		}

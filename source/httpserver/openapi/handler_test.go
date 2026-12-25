@@ -344,7 +344,7 @@ func TestHeadIsServedAsGetWithoutItsBody(t *testing.T) {
 func TestRefusedResponseIsLoggedOnceWithoutItsValue(t *testing.T) {
 	doc := apiDocument(`{"/a/{id}":{"parameters":[{"name":"id","in":"path","required":true,"schema":{}}],"get":{"operationId":"getA",` + integerAnswer + `}}}`)
 	h, logs := serverOf(t, apiOf(doc).Handle(GET("/a/{id}", func(context.Context, *Request[NoBody]) (*Response[map[string]string], error) {
-		return &Response[map[string]string]{Header: http.Header{"X-Secret": {"hunter2"}}, Body: map[string]string{"n": "hunter2"}}, nil
+		return &Response[map[string]string]{Header: http.Header{"X-Secret": {"hunter2"}}, Body: map[string]string{"alice@example.com": "hunter2"}}, nil
 	})), nil)
 	w := send(h, "GET", "/a/1", false, nil)
 	wantProblem(t, w, http.StatusInternalServerError, httpserver.CodeInternal)
@@ -352,11 +352,12 @@ func TestRefusedResponseIsLoggedOnceWithoutItsValue(t *testing.T) {
 		t.Errorf("the refused response reached the client: %s", text)
 	}
 	logs.RequireRecord(t, slog.LevelError, "openapi: response refused", map[string]any{
-		"method": "GET", "path": "/a/{id}", "operation_id": "getA", "keyword": "type", "location": "/n",
+		"method": "GET", "path": "/a/{id}", "operation_id": "getA", "keyword": "type",
+		"location": "/paths/~1a~1{id}/get/responses/200/content/application~1json/schema/additionalProperties",
 	})
 	wantErrors(t, logs, 1)
-	if text := fmt.Sprintf("%+v", logs.Records()); strings.Contains(text, "hunter2") {
-		t.Errorf("the log holds the value: %s", text)
+	if text := fmt.Sprintf("%+v", logs.Records()); strings.Contains(text, "hunter2") || strings.Contains(text, "alice@example.com") {
+		t.Errorf("the log holds the response's data: %s", text)
 	}
 }
 

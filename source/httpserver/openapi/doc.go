@@ -37,7 +37,7 @@
 // # Responses
 //
 // Every response is checked against the document, those a raw handler writes included. One the document
-// does not allow is answered 500, and the log names the operation, the place and the rule broken, never
-// a value. The error a Handler returns is answered as httpserver.Handler answers it, as problem
+// does not allow is answered 500, and the log names the operation, the rule broken and where the
+// document states it, never anything of the response, its property names included. The error a Handler returns is answered as httpserver.Handler answers it, as problem
 // details, and is not checked.
 package openapi
