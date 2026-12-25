@@ -29,7 +29,7 @@ type requestBody struct {
 type builder struct {
 	compiler *jsonschema.Compiler
 	added    map[int]bool       // documents given to the compiler
-	schemas  map[schemaKey]bool // schemas and parameters already judged
+	schemas  map[schemaKey]bool // schemas, parameters and content entries already judged
 	compiled map[schemaKey]*jsonschema.Schema
 	problems []Problem
 }
@@ -107,21 +107,29 @@ func (b *builder) report(kind ProblemKind, op *operation, pointer, message strin
 }
 
 // content compiles the schemas of the content map of the object at pointer. The result is keyed by
-// media type, without parameters and in lower case.
+// media type, without parameters and in lower case, so two entries of one media type are a problem.
 func (b *builder) content(op *operation, pointer string, declared map[string]bool) map[string]*jsonschema.Schema {
 	result := map[string]*jsonschema.Schema{}
 	if len(declared) == 0 {
 		return result
 	}
 	content, _ := locate(op.raw, pointer, "content")
+	keys := map[string]string{} // the declared key of each media type
 	for _, key := range slices.Sorted(maps.Keys(declared)) {
 		mediaType, _, err := mime.ParseMediaType(key)
 		if err != nil {
 			mediaType = strings.ToLower(key)
 		}
+		media, _ := locate(op.raw, content, key)
+		if first, ok := keys[mediaType]; !ok {
+			keys[mediaType] = key
+		} else if at := (schemaKey{op.document, media}); !b.schemas[at] {
+			b.schemas[at] = true
+			b.report(ProblemInvalidDocument, op, media,
+				"content keys "+strconv.Quote(first)+" and "+strconv.Quote(key)+" are the same media type")
+		}
 		var schema *jsonschema.Schema
 		if declared[key] {
-			media, _ := locate(op.raw, content, key)
 			at, _ := locate(op.raw, media, "schema")
 			schema = b.schema(op, at)
 		}

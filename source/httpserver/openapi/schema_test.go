@@ -89,3 +89,45 @@ func TestFormats(t *testing.T) {
 		})
 	}
 }
+
+// Content is looked up by media type alone, so one of two entries of a media type would be judged by
+// the schema of the other.
+func TestCompileRefusesContentKeysOfOneMediaType(t *testing.T) {
+	const (
+		request  = `{"content":{"application/json":{"schema":{"type":"string"}},"application/json; version=2":{}}}`
+		response = `{"description":"ok","content":{"application/json":{},"Application/JSON; version=2":{}}}`
+	)
+	doc := document(`"components":{"responses":{"R":` + response + `}},"paths":{"/a":{` +
+		`"post":{"requestBody":` + request + `,"responses":{"200":{"$ref":"#/components/responses/R"}}},` +
+		`"put":{"responses":{"200":{"$ref":"#/components/responses/R"}}}}}`)
+	_, _, problems := compileStrings(t, doc)
+	want := []string{
+		"invalid_document 0 /components/responses/R/content/application~1json",
+		"invalid_document 0 /paths/~1a/post/requestBody/content/application~1json; version=2",
+	}
+	got := places(problems)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("problems = %q, want %q", got, want)
+	}
+	for _, p := range problems {
+		keys := []string{`"application/json"`, `"application/json; version=2"`}
+		if strings.HasPrefix(p.Pointer, "/components/") {
+			keys = []string{`"Application/JSON; version=2"`, `"application/json"`}
+		}
+		for _, key := range keys {
+			if !strings.Contains(p.Message, key) {
+				t.Errorf("message of %s = %q, want it to name %s", p.Pointer, p.Message, key)
+			}
+		}
+	}
+}
+
+// The loader refuses keys that differ only in case, before compile sees them.
+func TestLoadRefusesContentKeysThatDifferInCase(t *testing.T) {
+	content := `{"content":{"application/json":{},"Application/JSON":{}}}`
+	_, problems := loadStrings(t, apiDocument(`{"/a":{"post":{"requestBody":`+content+`,"responses":{"200":{"description":"ok"}}}}}`))
+	if len(problems) == 0 || !strings.Contains(problems[0].Message, `"Application/JSON"`) {
+		t.Errorf("problems = %v, want one naming the keys", problems)
+	}
+}
