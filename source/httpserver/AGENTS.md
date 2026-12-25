@@ -53,6 +53,10 @@ error, and without it nothing logs.
 envelope written with `envelope.Write` and `daemon`'s `status --json` are one wire contract, pinned
 by tests on both sides.
 
+A check, and the `UpdateReporter`, has one run at a time, shared by concurrent snapshots and ending at
+the check timeout: its context carries the starting caller's values, never that caller's cancellation
+or security context, so a dropped probe fails no other caller's (ADR-0025).
+
 ## Commands (run from `source/httpserver`)
 
 ```bash
