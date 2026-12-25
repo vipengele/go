@@ -13,6 +13,7 @@ import (
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/securityctx"
+	"go.vipengele.org/host"
 )
 
 // Timeouts are the timeouts of the server Build builds, each set on the http.Server field of the
@@ -32,11 +33,14 @@ type Timeouts struct {
 // A Builder is not safe for concurrent use. Build may be called more than once; each call returns
 // a fresh server that shares no mutable state with another: each has its own handler chain, lists
 // and *tls.Config, as TLS describes. The callbacks and other reference values a *tls.Config holds
-// are shared, and stay the caller's.
+// are shared, and stay the caller's. A Builder that HostedBy has been called on is built once per
+// Host.
 type Builder struct {
 	handler      http.Handler
 	err          error
 	logger       *logging.Logger
+	loggerSet    bool
+	hostedBy     *host.Host
 	addr         string
 	tls          *tls.Config
 	hosts        []string
@@ -76,7 +80,8 @@ func (b *Builder) fail(err error) *Builder {
 }
 
 // Logger sets the logger of the server and of every middleware Build installs. Without it they
-// log nowhere. A nil logger is an error.
+// log nowhere, or, on a Builder HostedBy has been called on, to the Host's logger. A nil logger is
+// an error.
 func (b *Builder) Logger(logger *logging.Logger) *Builder {
 	if b.err != nil {
 		return b
@@ -85,6 +90,34 @@ func (b *Builder) Logger(logger *logging.Logger) *Builder {
 		return b.fail(errors.New("httpserver: nil logger"))
 	}
 	b.logger = logger
+	b.loggerSet = true
+	return b
+}
+
+// HostedBy has Build add the server to h, as NewService(srv), so h starts it, drains it and stops
+// it. The drain has the grace period of h, which all its members share. A nil h is an error, and a
+// later HostedBy replaces h. Serve is an error on such a Builder.
+//
+// Without Logger, the server logs to h.Logger() as it is when Build is called. That is the logger
+// of the step given to h.ConfigureLogging only once the step has returned, so call Build inside an
+// h.Configure step, which Run calls after it. Before Run it is the logger of host.WithLogger, or
+// else logging.Default(). Configuration stays the application's: it reads it with host.Config and
+// passes the values to the Builder.
+//
+// Build adds the server before Run, from a Configure step, or while a Task of h runs, as Host.Add
+// describes; adding to a running h with no Task running stops it with host.ErrLateAdd.
+//
+// Every Build adds a Service named "http", and the names of a Host's members are unique, so build
+// such a Builder once per Host. Build a second server, or one that belongs in a host.Group, without
+// HostedBy, and add it with NewService, naming it with WithName.
+func (b *Builder) HostedBy(h *host.Host) *Builder {
+	if b.err != nil {
+		return b
+	}
+	if h == nil {
+		return b.fail(errors.New("httpserver: nil host"))
+	}
+	b.hostedBy = h
 	return b
 }
 
@@ -375,7 +408,8 @@ func (b *Builder) CORS(opts CORSOptions) *Builder {
 // configured, RequireAuth when an authenticator is configured, and LimitBody. CORS sits behind
 // AllowOrigins, so a request from an unlisted origin is refused before it, and ahead of
 // RequireAuth, so a preflight is answered without credentials being looked at. Every middleware
-// and the server's ErrorLog, at Warn level, log to the logger of Logger. RequestID runs ahead of
+// and the server's ErrorLog, at Warn level, log to the logger of Logger, or of the Host as HostedBy
+// describes. RequestID runs ahead of
 // Recover so a panic's log record carries the ID, and the ID header, like the Access-Control-*
 // headers and the "Vary: Origin" of the CORS handling, survives the header clear of Recover's 500.
 //
@@ -403,6 +437,9 @@ func (b *Builder) CORS(opts CORSOptions) *Builder {
 // that Build too, and takes precedence over ErrNilAuthenticator and a Binding error, so that Build
 // and every later one report the same error. Build uses the Builder's values as they are when the factory is called. A
 // panic in the factory propagates out of Build.
+//
+// On a Builder HostedBy has been called on, a Build that succeeds also adds NewService of the
+// server to the Host, as its last step, so a Build that fails adds nothing.
 func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 	if b.handler == nil {
 		return nil, ErrNilHandler
@@ -422,6 +459,7 @@ func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 		timeouts     = b.timeouts
 		addr         = b.addr
 		logger       = b.logger
+		hostedBy     = b.hostedBy
 		hosts        = slices.Clone(b.hosts)
 		origins      = slices.Clone(b.origins)
 		openPaths    = slices.Clone(b.openPaths)
@@ -429,6 +467,9 @@ func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 		tlsSnapshot  = b.tls
 		corsOptions  = b.cors
 	)
+	if hostedBy != nil && !b.loggerSet {
+		logger = hostedBy.Logger()
+	}
 	var auth Authenticator
 	if b.authFactory != nil {
 		a, bound, boundHandlers, err := bind(b.authFactory)
@@ -467,7 +508,7 @@ func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 		warnPlainHTTP(ctx, logger, addr)
 	}
 
-	return &http.Server{
+	srv := &http.Server{
 		Addr:              addr,
 		Handler:           h,
 		TLSConfig:         tlsConfig,
@@ -479,12 +520,22 @@ func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 
 		DisableGeneralOptionsHandler: true,
-	}, nil
+	}
+	if hostedBy != nil {
+		hostedBy.Add(NewService(srv))
+	}
+	return srv, nil
 }
 
 // Serve builds the server and serves it on its Addr until ctx ends, then drains it within grace,
-// as the package-level Serve does. A Build error is returned before anything is bound.
+// as the package-level Serve does. A Build error is returned before anything is bound. On a Builder
+// HostedBy has been called on it is an error, with nothing bound or added to the Host, which serves
+// the server itself; a nil handler and a recorded error are reported ahead of it, as Build does.
 func (b *Builder) Serve(ctx context.Context, grace time.Duration) error {
+	// Build fails for a nil handler or a recorded error, and so adds nothing to the Host.
+	if b.hostedBy != nil && b.handler != nil && b.err == nil {
+		return errors.New("httpserver: a hosted builder is served by its Host: call Build")
+	}
 	srv, err := b.Build(ctx)
 	if err != nil {
 		return err
