@@ -4,19 +4,19 @@ Status: amended by ADR-0004, which replaces the project inventory and narrows th
 shared project, by ADR-0006, which replaces how `daemon` requires its siblings and the order a
 feature spanning two projects is released in, by ADR-0007, which makes `cli` the owner of the
 `version --json` contract, by ADR-0009 (`0009-platform-paths-live-in-cli-spec-paths.md`), which
-reverses the clause that has `update` keep its own platform-directory resolver, by ADR-0010
-(`0010-version-comparison-lives-in-cli-spec-version.md`), which moves the version comparison rule
+reverses the clause that has `update` keep its own platform-directory resolver, by ADR-0069
+(`0069-version-comparison-lives-in-cli-spec-version.md`), which moves the version comparison rule
 `update` owned into `cli/spec/version`, by ADR-0012
 (`0012-configuration-is-a-provider-based-project.md`), which moves config loading from `cli` to the
 `config` project, by ADR-0016
 (`0016-the-default-update-source-reads-the-github-latest-redirect-then-the-api.md`), which gives
-`Config.Source` a default, the GitHub release source, by ADR-0018
-(`0018-the-state-store-is-its-own-project-cli-state.md`), which makes the state store the project
+`Config.Source` a default, the GitHub release source, by ADR-0075
+(`0075-the-state-store-is-its-own-project-cli-state.md`), which makes the state store the project
 `cli/state`, by ADR-0019 (`0019-the-file-lock-is-its-own-project-filelock.md`), which makes the file
-lock the project `filelock`, and by ADR-0021
-(`0021-the-completion-installer-is-cli-spec-completioninstall-with-an-update-post-hook.md`), which
+lock the project `filelock`, and by ADR-0079
+(`0079-the-completion-installer-is-cli-spec-completioninstall-with-an-update-post-hook.md`), which
 assigns the completion install-script snippet to `cli/spec/completioninstall` instead of `update`,
-and by ADR-0024 (`0024-service-drivers-are-selected-at-runtime.md`), which selects service drivers
+and by ADR-0082 (`0082-service-drivers-are-selected-at-runtime.md`), which selects service drivers
 at runtime, and by ADR-0049, which removes the HTTP server kit and health from the `daemon` row of
 the table below. Partially superseded by ADR-0005, which replaces the rule on where cobra is allowed
 ("The CLI framework dependency") and the rule that `update` requires no sibling ("Dependency

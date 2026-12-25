@@ -4,7 +4,7 @@ Status: accepted. It decides what `go.vipengele.org/daemon/daemoncmd`'s `status`
 `update-status` commands do with the URL and the answer of a daemon's health endpoint
 (`docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md`). The
 authentication of that endpoint
-(`docs/adr/0026-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md`) stands.
+(`docs/adr/0084-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md`) stands.
 
 The commands request `<base>/status`, where the **Resolver** an embedding application supplies
 returns the base URL. A URL that holds a password or a token puts it in the command's error text,
@@ -17,7 +17,7 @@ patch leaves the next place open.
   balancers, client and server access logs and the tools that run the command, and none of them is
   this library. Hiding a URL in the command's own error text protects one of many places and
   promises what nobody can keep. A credential goes in a request header, which is what the daemon's
-  `Authenticator` reads (ADR-0026): `Authorization: Bearer <token>`.
+  `Authenticator` reads (ADR-0084): `Authorization: Bearer <token>`.
 - **The Resolver returns an address, not a credential.** The commands write the URL they were given,
   and the text `net/http` returns for a failed request, into their errors as they are: the
   operator needs the address that failed.

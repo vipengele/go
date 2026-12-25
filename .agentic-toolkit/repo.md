@@ -6,9 +6,8 @@ directory at any depth under `source/` (ADR-0004), with the vanity module path
 alone, by the tag `source/<path>/vX.Y.Z` (ADR-0001), which toleo creates when the release pull
 request merges (ADR-0053). `CONTEXT.md` holds the glossary (Project, Grouping directory, Nested
 project, Package, Release, Prefixed tag, Workspace, Sibling): use its terms when naming things.
-`docs/adr/` holds the decisions: read the relevant ADR before revisiting one. Several ADR numbers name
-two or three records: cite such a number together with its file name, and give a new record the next
-free number.
+`docs/adr/` holds the decisions: read the relevant ADR before revisiting one. A number names one
+record (CI preflight refuses a second): give a new record the next free number.
 
 The path rules (module path, `go` directive, siblings, nothing at the repo root, contexts) are in
 `.claude/rules/`; they are not repeated here.

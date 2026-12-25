@@ -7,8 +7,8 @@ signs as the minisign signature of ADR-0024
 unsigned opt-out of ADR-0026 (`0026-a-release-is-refused-unsigned-unless-the-consumer-opts-out.md`)
 decide, and keeps to ADR-0008, which takes the identity of `update` from `cli/spec` and keeps it
 from importing `cli/core`. The rendered `formats` and `binary` are the archive format and binary
-name that the extraction of ADR-0021
-(`0021-extraction-derives-the-format-from-config-and-stages-the-binary-in-the-callers-directory.md`)
+name that the extraction of ADR-0078
+(`0078-extraction-derives-the-format-from-config-and-stages-the-binary-in-the-callers-directory.md`)
 derives from the same `Config`, and the format of each platform follows the per-GOOS default
 extension of ADR-0031.
 

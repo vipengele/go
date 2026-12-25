@@ -1,7 +1,7 @@
 # `go.vipengele.org` is served by vipengele/go-vanity
 
 Status: accepted. It supersedes
-`0016-the-vanity-module-list-is-published-as-data-to-r2-from-main.md` entirely, and these parts of
+`0074-the-vanity-module-list-is-published-as-data-to-r2-from-main.md` entirely, and these parts of
 `0004-projects-nest-and-take-vanity-module-paths.md`: the paragraphs of "How `go.vipengele.org/...`
 resolves" that place the host in a Worker under `tools/` and the paragraph on `tools/`, the `tools/`
 exception it adds to the rule `all-code-lives-under-source`, the premise of its rejected option "The
@@ -61,7 +61,7 @@ ADR-0004 decides them.
   serves would change through pull requests to this one, and this repository's CI would carry
   TypeScript, a Cloudflare deploy and its credentials for hosts that are not its concern. A
   repository that owns the registry and the Worker is the one place a host or a module is added.
-- **Generate the registry entries from `source/**/go.mod`, as ADR-0016 did.** go-vanity serves
+- **Generate the registry entries from `source/**/go.mod`, as ADR-0074 did.** go-vanity serves
   hosts and repositories it cannot scan, so its registry is edited by hand; an entry generated from
   one repository would be the exception it has no reason to keep.
 - **A check in this repository's CI that every project has a registry entry.** It would fail the

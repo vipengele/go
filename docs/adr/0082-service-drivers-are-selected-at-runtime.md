@@ -2,11 +2,11 @@
 
 Status: accepted. It extends ADR-0003, which gives `daemon` its project, and keeps to ADR-0019
 (`0019-the-file-lock-is-its-own-project-filelock.md`), which vets Windows only for a project holding
-a `*_windows.go` file, as ADR-0023
-(`0023-a-daemons-single-instance-is-a-filelock-try-lock-with-a-holder-record.md`) does for the
+a `*_windows.go` file, as ADR-0080
+(`0080-a-daemons-single-instance-is-a-filelock-try-lock-with-a-holder-record.md`) does for the
 instance lock. `WithGOOS` follows the semantics of the injectable `GOOS` in the `Options` of
-`cli/spec/paths` (ADR-0009 (`0009-platform-paths-live-in-cli-spec-paths.md`)). Amended by ADR-0029
-(`0029-the-container-runtime-supervises-a-containerised-daemon.md`), which makes `service` import
+`cli/spec/paths` (ADR-0009 (`0009-platform-paths-live-in-cli-spec-paths.md`)). Amended by ADR-0087
+(`0087-the-container-runtime-supervises-a-containerised-daemon.md`), which makes `service` import
 `cli/spec` and `cli/spec/paths` and has `New` refuse inside a container before it validates the
 `Config` and switches on the `GOOS`. `0030-windows-tests-run-for-projects-with-windows-files.md` has
 CI run the Windows tests of a project that holds a Windows file, as `daemon` does.

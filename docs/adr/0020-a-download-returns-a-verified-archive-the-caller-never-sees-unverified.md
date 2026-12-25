@@ -1,6 +1,6 @@
 # A download returns an archive only after its digest is verified
 
-Status: extends ADR-0019 (`0019-a-missing-asset-on-the-redirect-path-surfaces-at-download.md`),
+Status: extends ADR-0076 (`0076-a-missing-asset-on-the-redirect-path-surfaces-at-download.md`),
 whose located URLs the download step requests, and ADR-0003, whose `update` project owns the
 download.
 

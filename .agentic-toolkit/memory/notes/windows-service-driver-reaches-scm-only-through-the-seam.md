@@ -10,7 +10,7 @@ anchors:
   - path: source/daemon/service/scm_windows.go
     blob: 2aaab5a13683
   - path: docs/adr/0034-a-requested-restart-on-windows-is-a-non-zero-service-exit.md
-    blob: 049a2223b0e0
+    blob: 5c9af7cb0714
 confidence: verified
 ---
 

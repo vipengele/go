@@ -2,8 +2,8 @@
 
 Status: accepted. It builds on `0056-an-execution-context-travels-in-every-context-and-only-its-id-crosses-services.md`
 and amends the `Authenticator` of
-`0026-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md` and the authenticator
-of `0053-jobs-is-a-group-of-projects-woken-from-outside-the-database.md`, each of which
+`0084-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md` and the authenticator
+of `0094-jobs-is-a-group-of-projects-woken-from-outside-the-database.md`, each of which
 authenticates a caller and returns nothing that says who it was.
 
 Work in a service runs as someone: a user, or the service itself. Nothing carries that today, so a

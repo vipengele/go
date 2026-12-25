@@ -10,7 +10,7 @@ Status: accepted. It supersedes
 It moves the release's check of the vanity host of `0047-go-vipengele-org-is-served-by-go-vanity.md`
 from before the tag to the announce. It leaves the tag form of ADR-0001 and ADR-0004, that host and
 the tool release workflow of
-`0033-a-tool-releases-through-the-update-release-workflow-pinned-at-the-update-tag.md` as they are.
+`0089-a-tool-releases-through-the-update-release-workflow-pinned-at-the-update-tag.md` as they are.
 
 Every library project is released by [toleo](https://github.com/pedromvgomes/toleo). `.toleo.yaml`
 lists every library project as a Go module, and the `toleo*.yml` workflows validate, build,

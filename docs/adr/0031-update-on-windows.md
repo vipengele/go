@@ -81,7 +81,7 @@ files turn on its `GOOS=windows go vet` step (ADR-0030).
 - **Editing `$PROFILE`.** It is the user's file, its path differs between Windows PowerShell and
   PowerShell 7, and an edit that breaks it shows an error in every session the user opens.
 - **The completion logic inline in `installscript`.** It would be a second copy of the completion
-  path table, the drift ADR-0021 and ADR-0023 rejected.
+  path table, the drift ADR-0079 and ADR-0023 rejected.
 - **A retry loop around the renames.** It delays every failing update by its budget, and a lock
   that outlasts it fails the same way; the restored backup already leaves the tool working.
 

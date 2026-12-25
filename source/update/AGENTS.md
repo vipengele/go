@@ -59,7 +59,7 @@ golangci-lint run
   file drops `highest_applied`), `lastAttemptOn`/`latestVersionOn` (a value learnt on another
   channel reads as empty), the `StateStore` interface and `fileStore`,
   the default store: `update-state.json` in the state dir through `go.vipengele.org/cli/state`
-  (ADR-0023). `Save` creates the directory 0700 and writes the file 0600; a missing or corrupt file
+  (ADR-0081). `Save` creates the directory 0700 and writes the file 0600; a missing or corrupt file
   loads as the zero `State`, an unreadable one is an error. It takes no lock. `StateStore.Load` and
   `Save` honour `ctx`: the background check's bound depends on it. `fileStore` returns `ctx.Err()`
   at once for a done `ctx` and runs its I/O on a goroutine otherwise, abandoning it when `ctx` ends
@@ -107,7 +107,7 @@ golangci-lint run
   chain) is one too, so a misnamed or private repository reads as "no release yet"; `WebURL`, `APIURL`, `Timeout` and `Now` are overridable for tests.
   `Token` (`Config.Token`; nil reads `GH_TOKEN`, then `GITHUB_TOKEN`, through `Getenv`; `""` opts
   out; a provider error fails the API request, wrapped) authenticates REST API requests only
-  (ADR-0028). `latestByAPI` and `highestListed` each build the API client once from the injected one
+  (ADR-0085). `latestByAPI` and `highestListed` each build the API client once from the injected one
   with `apiClient` (`githubauth.go`), which reads the token, and pass it to `apiGet` for every
   request, every list page included, so a `Latest` reads the token at most once and only for an API
   request. The wrapping transport adds `Authorization: Bearer` only when the request host equals the
@@ -128,7 +128,7 @@ golangci-lint run
   not exempt from the rate limit: it saves transfer, not quota.
 - `select.go` — `Config.Select` names the archive and checksums assets of a `Release`: the
   `AssetTemplate` and `ChecksumsAsset` rendered with `AssetExt`. A non-nil `Assets` is matched by
-  exact name; nil `Assets` (the redirect path, ADR-0019) is located through the `Source`'s optional
+  exact name; nil `Assets` (the redirect path, ADR-0076) is located through the `Source`'s optional
   `AssetLocator`, which `GitHubSource.AssetURL` implements. `Selection.Signature` is the checksums
   asset's name plus `.minisig`, or the zero `Asset` under `AllowUnsigned`; a `Selection` lists
   exactly what `Download` reads, and a listed release without the signature asset is an
@@ -180,7 +180,7 @@ golangci-lint run
   running, so `os.Executable` names the wrong file), `Config.PostUpdate` and `RunPostUpdate`, which
   runs the hooks in order and joins their errors. A failure is report-only: the caller keeps the
   update. `Install` and `Apply` run no `PostUpdate` hook. Package `update` does not import
-  `cli/spec/completioninstall` outside tests (ADR-0021); `installscript` is the package that does
+  `cli/spec/completioninstall` outside tests (ADR-0079); `installscript` is the package that does
   (ADR-0023).
 - `installscript/` — `Render(cfg update.Config) ([]byte, error)`: the POSIX-sh install script of a
   tool (`install.sh.in`, embedded), which downloads the release asset, verifies it against the
@@ -276,7 +276,7 @@ golangci-lint run
     regions are optional. Production code imports no YAML library; tests use `yaml/v3`.
   - Tests round-trip the parsed YAML through `Config.Select`. `ExampleRender`'s `Output` mirrors the
     template, so editing the template means updating the example.
-- `.github/workflows/release-tool.yml` (repo root, ADR-0033) — the reusable workflow through which a
+- `.github/workflows/release-tool.yml` (repo root, ADR-0089) — the reusable workflow through which a
   tool releases: GoReleaser over the tool's committed `.goreleaser.yaml`, minisign over the checksums
   and a GitHub Release from `docs/release-notes/<tag>.md`. It belongs to this project (a change to
   `.github/workflows/release-tool*.yml` selects `update`) and a tool pins it by the commit SHA of `update`'s
@@ -364,7 +364,7 @@ golangci-lint run
 
 - An asset from `Select` on an unlisted release has `Size` 0, which means unknown, not empty.
 - The download step maps a 404 on a URL `Select` located to a `*AssetNotFoundError`, not a
-  `*StatusError`: a missing asset on the redirect path surfaces there (ADR-0019). `Selection.Located`
+  `*StatusError`: a missing asset on the redirect path surfaces there (ADR-0076). `Selection.Located`
   marks such a selection and `Selection.Tag` names the release; any other non-200 is a `*StatusError`.
 - `Download` order (ADR-0020, ADR-0024, ADR-0026): `resolve` the `Config`; reject an empty URL on
   the archive, the checksums file and, unless `AllowUnsigned`, the signature (an unexported sentinel
@@ -404,7 +404,7 @@ golangci-lint run
 
 ## Extract contract
 
-- `Extract` order (ADR-0021): reject a nil archive; `resolve` the `Config`; reject an empty `dir`;
+- `Extract` order (ADR-0078): reject a nil archive; `resolve` the `Config`; reject an empty `dir`;
   pick the extractor for the derived format; check `ctx`; create the staged file; extract; chmod
   0700; `Sync`; return the `*Staged`. Any failure after the file exists removes it, and a failed
   removal is joined onto the returned error.
@@ -552,7 +552,7 @@ golangci-lint run
   `go.vipengele.org/cli/core` and cobra anywhere in the module: update depends on no
   command-line framework. A depguard `pkg` entry matches by prefix, so a `/**` suffix matches
   nothing. The tool joins the command in its main by passing each command
-  `updatecmd.Commands(cfg)` returns to `app.Add` (ADR-0009).
+  `updatecmd.Commands(cfg)` returns to `app.Add` (ADR-0068).
 - `cli/spec`, `cli/state`, `commons` and `filelock` are siblings required at their tags, with no
   `replace`; the root `go.work` builds them from their directories (see the repo-root rule
   `a-sibling-is-required-at-a-tag-and-developed-through-go-work`).
