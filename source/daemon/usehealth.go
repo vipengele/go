@@ -19,7 +19,8 @@ import (
 //     member has failed, an isolated panic included, or exited. A host.Task that completed keeps it
 //     passing.
 //   - Each member that is a HealthChecker, in a Group or not, gets a Readiness check named after it,
-//     which calls CheckHealth only while the member runs and h is not stopping.
+//     which calls CheckHealth only while the member runs and h is not stopping. The check of a
+//     host.Task that completed passes without calling it, until h stops.
 //
 // The first two are registered at once, so both fail before Run. Those of the members are registered
 // as the Companion starts and, for members added later, before the first of their batch starts. A
@@ -120,7 +121,14 @@ func (c *healthCompanion) register() error {
 		seen[name]++
 		// A second member of a name is a second check of it, for the Health to reject.
 		if seen[name] > c.registered[name] {
-			checks = append(checks, memberCheck(name, func() error { return c.feed(m).running(name) }, hc))
+			if t, ok := m.(host.Task); ok {
+				hc = taskChecker{t, hc}
+			}
+			checks = append(checks, memberCheck(name, func() error {
+				f := c.feed(m)
+				c.keepCompleted(f, m)
+				return f.running(name)
+			}, hc))
 		}
 	}
 	if err := c.health.AddAll(checks...); err != nil {
@@ -183,17 +191,43 @@ func (c *healthCompanion) live() error {
 	return (&feed{phase: c.phase}).live()
 }
 
-// ready is the supervisor.ready check. A Task that has exited either completed, which keeps it
-// passing, or failed, which is an event of its own.
+// ready is the supervisor.ready check.
 func (c *healthCompanion) ready() error {
 	members := c.h.Members()
 	f := c.feed(members...)
-	for i, m := range members {
-		if t, ok := m.(host.Task); ok && f.runners[i].phase == runnerRunning && t.Completes() {
-			f.runners[i].done = nil
-		}
-	}
+	c.keepCompleted(f, members...)
 	return f.ready()
+}
+
+// keepCompleted has f, the feed of members, take each Task that completed as running. A Task that
+// exited with an error stays exited, including before the Host has dealt with the exit.
+func (c *healthCompanion) keepCompleted(f *feed, members ...host.Service) {
+	for i, m := range members {
+		t, ok := m.(host.Task)
+		// Completes and Err are read only of a member that has started.
+		if !ok || f.runners[i].phase != runnerRunning || !t.Completes() {
+			continue
+		}
+		if closed(f.runners[i].done) && t.Err() != nil {
+			continue
+		}
+		f.runners[i].done = nil
+	}
+}
+
+// taskChecker is the HealthChecker of a member that is a Task: one that completed has nothing left
+// to check.
+type taskChecker struct {
+	task host.Task
+	HealthChecker
+}
+
+// CheckHealth is called only once the Task has started.
+func (c taskChecker) CheckHealth(ctx context.Context) error {
+	if closed(c.task.Done()) && c.task.Completes() {
+		return nil
+	}
+	return c.HealthChecker.CheckHealth(ctx)
 }
 
 // feed returns the state of the run as a feed of members. A member that failed is taken as isolated,

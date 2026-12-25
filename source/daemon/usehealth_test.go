@@ -206,6 +206,57 @@ func TestUseHealthACompletedTaskKeepsTheHostReadyAndAFailedOneDoesNot(t *testing
 	})
 }
 
+// checkingTask is a checkingMember that is a Task.
+type checkingTask struct{ *checkingMember }
+
+func (checkingTask) Completes() bool { return true }
+
+func TestUseHealthTheCheckOfACompletedTaskPassesUntilTheHostStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, registry := healthHost(t)
+		b := checkingTask{newCheckingMember("b")}
+		h.Add(newHosted("a"), b)
+		r := runHost(t, h)
+		synctest.Wait()
+		// The Host is not ready while a Task runs.
+		running := healthOK()
+		running.status, running.checks["supervisor.ready"] = health.StateUnready, "supervisor is starting"
+		checkHealth(t, "running", registry, running)
+		checkCount(t, "CheckHealth", &b.checks, 1)
+		b.exit(nil)
+		synctest.Wait()
+		checkHealth(t, "completed", registry, healthOK())
+		r.cancel()
+		r.check(t, nil)
+		checkHealth(t, "returned", registry, healthStopped())
+		checkCount(t, "CheckHealth", &b.checks, 1)
+	})
+}
+
+func TestUseHealthATaskThatFailedIsNotReadyBeforeTheHostDealsWithIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, registry := healthHost(t)
+		b, dealt := checkingTask{newCheckingMember("b")}, make(chan struct{})
+		// The first call of Err is the Host's, which is held.
+		var held atomic.Bool
+		b.onErr = func() {
+			if held.CompareAndSwap(false, true) {
+				<-dealt
+			}
+		}
+		h.Add(b)
+		r := runHost(t, h)
+		synctest.Wait()
+		cause := errors.New("cannot migrate")
+		b.exit(cause)
+		synctest.Wait()
+		checkHealth(t, "failed", registry, healthNotReady("supervisor is starting", "exited"))
+		close(dealt)
+		r.check(t, cause)
+		checkCount(t, "CheckHealth", &b.checks, 0)
+	})
+}
+
 func TestUseHealthReportsAFailingHealthChecker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, registry := healthHost(t)
