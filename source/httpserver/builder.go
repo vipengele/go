@@ -301,9 +301,10 @@ func (b *Builder) BearerTokenFunc(token func() string, principal securityctx.Pri
 // Authenticator or BearerTokenFunc, as then no path is authenticated. It may be called more than
 // once; the lists add up.
 //
-// They are ignored, with no warning or error, when the handler decides itself: when it is a
-// ServerConfigurer whose HandlerConfig has an Unauthenticated predicate, that predicate alone says
-// which requests skip authentication, and a path listed here needs credentials unless it opens it.
+// They are ignored when the handler decides itself: when it is a ServerConfigurer whose
+// HandlerConfig has an Unauthenticated predicate, that predicate alone says which requests skip
+// authentication, and a path listed here needs credentials unless it opens it. On a server with an
+// authenticator, Build logs a Warn naming the ignored paths.
 func (b *Builder) UnauthenticatedPaths(paths ...string) *Builder {
 	if b.err != nil {
 		return b
@@ -433,7 +434,7 @@ func (b *Builder) CORS(opts CORSOptions) *Builder {
 // Without TLS, whatever method later serves the server, every Build logs a Warn when the address
 // of Addr is reachable beyond loopback, as CheckListener describes; with TLS it logs none.
 //
-// The warning is logged with ctx.
+// Build logs its warnings with ctx.
 //
 // Build returns ErrNilHandler for a nil handler, otherwise the first error a method recorded, and
 // otherwise, when CORS is configured, an error for an empty AllowedOrigins, an origin of "*" or
@@ -450,8 +451,9 @@ func (b *Builder) CORS(opts CORSOptions) *Builder {
 // wrapped, with an error matching ErrNilHandler for a nil Handler, and with an error for a nil entry
 // in ErrorHandlers. A panic in ConfigureServer propagates out of Build. When the HandlerConfig has
 // an Unauthenticated predicate, it alone decides which requests skip authentication, and every
-// path of Builder.UnauthenticatedPaths and Binding.UnauthenticatedPaths is ignored without a
-// warning; without one those paths apply. The middleware and their order are the same either way.
+// path of Builder.UnauthenticatedPaths and Binding.UnauthenticatedPaths is ignored, which, with an
+// authenticator and at least one path listed, Build logs as one Warn carrying the paths; without a
+// predicate those paths apply. The middleware and their order are the same either way.
 //
 // On a Builder HostedBy has been called on, a Build that succeeds also adds NewService of the
 // server to the Host, as its last step, so a Build that fails adds nothing.
@@ -534,6 +536,9 @@ func (b *Builder) Build(ctx context.Context) (*http.Server, error) {
 
 	if tlsConfig == nil && exposedBeyondLoopback(addr) {
 		warnPlainHTTP(ctx, logger, addr)
+	}
+	if auth != nil && config.Unauthenticated != nil && len(paths) > 0 {
+		logger.WarnContext(ctx, "http server ignores the listed unauthenticated paths: the handler decides which requests skip authentication", slog.Any("paths", paths))
 	}
 
 	srv := &http.Server{

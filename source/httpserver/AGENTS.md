@@ -31,7 +31,8 @@ A handler given to `New` that implements `ServerConfigurer` configures the serve
 `ConfigureServer(ctx, ServerInfo)` returns a `HandlerConfig` with the handler to serve, error handlers (on a
 tie after the `Builder`'s, ahead of the authenticator's) and an `Unauthenticated` predicate. A non-nil
 predicate alone decides which requests skip authentication: both `UnauthenticatedPaths` lists are then
-ignored without a warning, and the canonical-path rule does not apply. It must match exactly as the handler
+ignored (`Build` logs a Warn with the paths when the server authenticates and any are listed), and the
+canonical-path rule does not apply. It must match exactly as the handler
 routes and return false when unsure, or it opens a secured route (ADR-0067). `Build` finds the interface by
 type assertion, so a wrapper of the handler hides it unless it forwards `ConfigureServer`. Once `Build` finds
 the method on a wrapper, the wrapper's own `ServeHTTP` is never called, so a wrapper that forwards it must also

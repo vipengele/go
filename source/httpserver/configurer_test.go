@@ -116,6 +116,45 @@ func TestPredicateAloneDecidesWhateverPathsAreListed(t *testing.T) {
 	}
 }
 
+func TestBuildWarnsOnceOfPathsThePredicateIgnores(t *testing.T) {
+	for name, tc := range map[string]struct {
+		predicate     func(*http.Request) bool
+		authenticated bool
+		listed        bool
+		warnings      int
+	}{
+		"predicate and listed paths": {openTo("/open"), true, true, 1},
+		"no listed paths":            {openTo("/open"), true, false, 0},
+		"nil predicate":              {nil, true, true, 0},
+		"no authenticator":           {openTo("/open"), false, true, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logger, logs := testLogger()
+			b := httpserver.New(returning(httpserver.HandlerConfig{
+				Handler: okHandler(), Unauthenticated: tc.predicate,
+			})).Addr("127.0.0.1:0").Logger(logger)
+			var builderPaths, boundPaths []string
+			if tc.listed {
+				builderPaths, boundPaths = []string{"/builder"}, []string{"/binding"}
+			}
+			b.UnauthenticatedPaths(builderPaths...)
+			if tc.authenticated {
+				b.Authenticator(bindingPaths(boundPaths...))
+			}
+
+			buildServer(t, b)
+
+			out := logs.String()
+			if got := strings.Count(out, "level=WARN"); got != tc.warnings {
+				t.Fatalf("logged %d warnings, want %d: %q", got, tc.warnings, out)
+			}
+			if tc.warnings > 0 && !strings.Contains(out, `paths="[/builder /binding]"`) {
+				t.Errorf("logged %q, want both listed paths", out)
+			}
+		})
+	}
+}
+
 func TestNilPredicateLeavesTheListedPathsInCharge(t *testing.T) {
 	srv := buildServer(t, httpserver.New(returning(httpserver.HandlerConfig{Handler: okHandler()})).
 		UnauthenticatedPaths("/builder").Authenticator(bindingPaths("/binding")))

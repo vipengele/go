@@ -125,11 +125,12 @@
 // ConfigureServer is told whether the server authenticates and given its logger, and returns the
 // http.Handler to serve, error handlers, and optionally an Unauthenticated predicate. With a
 // predicate, the handler alone decides which requests skip authentication: the paths of
-// Builder.UnauthenticatedPaths and Binding.UnauthenticatedPaths are ignored on that server, without
-// a warning, and the canonical-path rule does not apply. The predicate must match requests exactly
-// as the handler routes them and return false when unsure, since one that matches differently
-// opens a secured route. Without a predicate the paths work as above. Build finds the interface by
-// a type assertion, so a wrapper of the handler hides it unless it forwards ConfigureServer. Once
+// Builder.UnauthenticatedPaths and Binding.UnauthenticatedPaths are ignored on that server, which
+// Build logs as a warning when any are listed and the server authenticates, and the canonical-path
+// rule does not apply. The predicate must match requests exactly as the handler routes them and
+// return false when unsure, since one that matches differently opens a secured route. Without a
+// predicate the paths work as above. Build finds the interface by a type assertion, so a wrapper of
+// the handler hides it unless it forwards ConfigureServer. Once
 // Build finds the method on a wrapper, the wrapper's own ServeHTTP is never called, so a wrapper
 // that forwards it must also wrap the returned HandlerConfig.Handler in its middleware. Embedding a
 // concrete ServerConfigurer promotes the method and has the same effect.

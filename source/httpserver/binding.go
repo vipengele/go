@@ -43,8 +43,8 @@ func (b *Binding) ErrorHandler(h ErrorHandler) {
 
 // UnauthenticatedPaths adds paths the authenticator skips, as Builder.UnauthenticatedPaths does.
 // They add up with the Builder's own and with those of earlier calls. Like the Builder's, they are
-// ignored, with no warning or error, on a server whose handler decides itself, by the
-// Unauthenticated predicate of the HandlerConfig a ServerConfigurer returns.
+// ignored on a server whose handler decides itself, by the Unauthenticated predicate of the
+// HandlerConfig a ServerConfigurer returns, and Build logs a Warn naming them.
 func (b *Binding) UnauthenticatedPaths(paths ...string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

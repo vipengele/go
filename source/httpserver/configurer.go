@@ -57,8 +57,8 @@ type HandlerConfig struct {
 
 	// Unauthenticated reports whether a request skips authentication. When it is set it alone
 	// decides: the UnauthenticatedPaths of the Builder and of the authenticator's Binding are
-	// ignored on that server, and Build neither warns nor fails when some are listed. Nil leaves
-	// them in charge.
+	// ignored on that server: when it authenticates and some are listed, Build logs a Warn naming
+	// them and succeeds. Nil leaves them in charge.
 	//
 	// It must match requests exactly as Handler routes them, and return false when unsure. Handler
 	// matches the request again when it serves it, and a predicate that matches differently opens
