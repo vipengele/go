@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // compileStrings compiles the operations of documents that load without a problem.
@@ -181,5 +183,42 @@ func TestLoadRefusesContentKeysThatDifferInCase(t *testing.T) {
 	_, problems := loadStrings(t, apiDocument(`{"/a":{"post":{"requestBody":`+content+`,"responses":{"200":{"description":"ok"}}}}}`))
 	if len(problems) == 0 || !strings.Contains(problems[0].Message, `"Application/JSON"`) {
 		t.Errorf("problems = %v, want one naming the keys", problems)
+	}
+}
+
+// What the loader takes from beside a $ref, and what it ignores, decides which schema a request meets. A
+// pointer to a schema that is not there names the whole document, which accepts every value.
+func TestMembersBesideAReference(t *testing.T) {
+	const integer, text, empty = `"schema":{"type":"integer"}`, `"schema":{"type":"string"}`, `"responses":{"204":{"description":""}}`
+	components := `"components":{` +
+		`"parameters":{"P":{"name":"q","in":"query",` + integer + `}},` +
+		`"requestBodies":{"B":{"content":{"application/json":{` + integer + `}}}},` +
+		`"responses":{"R":{"description":"","content":{"application/json":{` + integer + `}}}},` +
+		`"pathItems":{"I":{"parameters":[{"name":"q","in":"query",` + integer + `}],"get":{` + empty + `}}}},"paths":`
+	for _, test := range []struct{ name, item, location string }{
+		{"parameter", `{"get":{"parameters":[{"$ref":"#/components/parameters/P",` + text + `}],` + empty + `}}`, "/components/parameters/P/schema"},
+		{"request body", `{"post":{"requestBody":{"$ref":"#/components/requestBodies/B","content":{}},` + empty + `}}`,
+			"/components/requestBodies/B/content/application~1json/schema"},
+		{"response", `{"get":{"responses":{"200":{"$ref":"#/components/responses/R","content":{}}}}}`,
+			"/components/responses/R/content/application~1json/schema"},
+		{"path item with an empty list", `{"$ref":"#/components/pathItems/I","parameters":[]}`, "/components/pathItems/I/parameters/0/schema"},
+		{"path item with a list", `{"$ref":"#/components/pathItems/I","parameters":[{"name":"q","in":"query",` + text + `}]}`,
+			"/paths/~1a/parameters/0/schema"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := checkerOf(t, document(components+`{"/a":`+test.item+`}`))
+			var schema *jsonschema.Schema
+			switch {
+			case len(c.params) > 0:
+				schema = c.params[0].schema
+			case c.body != nil:
+				schema = c.body.content["application/json"]
+			default:
+				schema = c.answer["200"]["application/json"]
+			}
+			if _, location, _ := strings.Cut(schema.Location, "#"); location != test.location {
+				t.Errorf("schema = %q, want %q", location, test.location)
+			}
+		})
 	}
 }

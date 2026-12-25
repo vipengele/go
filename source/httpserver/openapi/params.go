@@ -59,7 +59,7 @@ func (b *builder) parameters(op *operation) []*parameter {
 		if len(list) == 0 {
 			return
 		}
-		pointer, _ := locate(op.raw, owner, "parameters")
+		pointer, _ := locateInItem(op.raw, owner, "parameters")
 		for i, ref := range list {
 			spec := ref.Value
 			name := spec.Name

@@ -207,7 +207,7 @@ func loadDocument(ctx context.Context, index int, data []byte) ([]*operation, []
 		}
 		specs := item.Operations()
 		for _, method := range slices.Sorted(maps.Keys(specs)) {
-			pointer, ok := locate(raw, itemPointer, strings.ToLower(method))
+			pointer, ok := locateInItem(raw, itemPointer, strings.ToLower(method))
 			if !ok {
 				report(ProblemInvalidDocument, itemPointer, "$ref does not point directly at a path item")
 				break
@@ -361,13 +361,29 @@ func externalRefMessage(ref string) string {
 	return fmt.Sprintf("$ref %q leaves the document", ref)
 }
 
-// locate returns the JSON Pointer of the member key of the object at pointer. An object without the
-// member is followed through its $ref, as the loader merges the two. The member must be one the
-// loaded model has: a cycle of references without it does not end.
+// locate returns the JSON Pointer of the member key of the object at pointer, which is any but a Path Item
+// Object. An object with a $ref is what that leads to: the loader ignores the members beside it, so one
+// found there would name another schema than the one the loader read. The document must have loaded, since
+// a cycle of references does not end.
 func locate(raw any, pointer, key string) (string, bool) {
+	return follow(raw, pointer, key, func(members map[string]any) bool { return members["$ref"] == nil })
+}
+
+// locateInItem is locate for the Path Item Object at pointer, whose own members the loader puts before
+// those its $ref leads to, but for an empty list.
+func locateInItem(raw any, pointer, key string) (string, bool) {
+	return follow(raw, pointer, key, func(members map[string]any) bool {
+		list, isList := members[key].([]any)
+		return !isList || len(list) > 0
+	})
+}
+
+// follow returns the pointer of the member key of the first object, from the one at pointer through each
+// $ref, that has the member and whose own members count.
+func follow(raw any, pointer, key string, own func(members map[string]any) bool) (string, bool) {
 	for {
 		members, _ := lookup(raw, pointer).(map[string]any)
-		if members[key] != nil {
+		if members[key] != nil && own(members) {
 			return pointer + "/" + escapePointer(key), true
 		}
 		ref, _ := members["$ref"].(string)
