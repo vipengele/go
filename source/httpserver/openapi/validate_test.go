@@ -1,10 +1,12 @@
 package openapi
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,6 +77,30 @@ func TestBodyErrors(t *testing.T) {
 			_, err := c.request(r, nil)
 			wantFields(t, err, test.want...)
 		})
+	}
+}
+
+// The search for an out-of-range number allocates in proportion to the body, however long the keys
+// above its values are.
+func TestHugeNumberUnderALongKey(t *testing.T) {
+	const length = 10_000
+	key := strings.Repeat("k", length)
+	list := slices.Repeat([]any{json.Number("0")}, length)
+	list = append(list, json.Number("1e1000000000"))
+	document := map[string]any{key: list}
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	invalid := checkBody(nil, document)
+	runtime.ReadMemStats(&after)
+
+	want := []httpserver.FieldError{{In: "body", Path: "/" + key + "/" + strconv.Itoa(length), Message: "is out of range"}}
+	if !slices.Equal(invalid, want) {
+		t.Errorf("errors = %v, want the last element of the list", invalid)
+	}
+	// A pointer built for each element takes length*length bytes, ten times this bound.
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > length*length/10 {
+		t.Errorf("allocated %d bytes for a body of about %d", allocated, 3*length)
 	}
 }
 

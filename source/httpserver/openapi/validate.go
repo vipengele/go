@@ -275,8 +275,9 @@ func rawQuery(query string) (map[string][]string, bool) {
 // checkBody returns what is wrong with a decoded request body, ordered by pointer.
 func checkBody(schema *jsonschema.Schema, document any) []httpserver.FieldError {
 	// The validator's arithmetic on a number with a huge exponent takes unbounded time, or panics.
-	if pointer, found := hugeNumber(document, ""); found {
-		return []httpserver.FieldError{{In: "body", Path: pointer, Message: "is out of range"}}
+	if location, found := hugeNumber(document); found {
+		slices.Reverse(location)
+		return []httpserver.FieldError{{In: "body", Path: pointerOf(location), Message: "is out of range"}}
 	}
 	var invalid []httpserver.FieldError
 	for _, f := range check(schema, document) {
@@ -292,26 +293,28 @@ func checkBody(schema *jsonschema.Schema, document any) []httpserver.FieldError 
 	return slices.Compact(invalid)
 }
 
-// hugeNumber returns the pointer of a number whose exponent has more than three digits.
-func hugeNumber(value any, pointer string) (string, bool) {
+// hugeNumber returns the location of a number whose exponent has more than three digits, innermost
+// token first. The location is built only on the way back from such a number: one built on the way
+// down copies every enclosing key for each value, which is quadratic in the size of the body.
+func hugeNumber(value any) ([]string, bool) {
 	switch value := value.(type) {
 	case map[string]any:
 		for _, key := range slices.Sorted(maps.Keys(value)) {
-			if at, found := hugeNumber(value[key], pointer+"/"+escapePointer(key)); found {
-				return at, true
+			if location, found := hugeNumber(value[key]); found {
+				return append(location, key), true
 			}
 		}
 	case []any:
 		for i, element := range value {
-			if at, found := hugeNumber(element, pointer+"/"+strconv.Itoa(i)); found {
-				return at, true
+			if location, found := hugeNumber(element); found {
+				return append(location, strconv.Itoa(i)), true
 			}
 		}
 	case json.Number:
 		_, exponent, _ := strings.Cut(strings.ToLower(value.String()), "e")
-		return pointer, len(strings.TrimLeft(exponent, "+-0")) > 3
+		return nil, len(strings.TrimLeft(exponent, "+-0")) > 3
 	}
-	return "", false
+	return nil, false
 }
 
 func pointerOf(location []string) string {
