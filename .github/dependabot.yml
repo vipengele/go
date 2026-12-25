@@ -417,3 +417,14 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 25
+    # Grouped dependencies share a single PR. A group exists when its members
+    # must move together: landing one alone breaks the default branch, and the
+    # sibling PR then fails that same broken check — so auto-merge cannot
+    # recover on its own.
+    groups:
+      # The example follows the latest release of every sibling it requires. A
+      # sibling's release can require a newer version of another, so one bumped
+      # alone may not compile, and each bump edits the same lines of the guide.
+      siblings:
+        patterns:
+          - "go.vipengele.org/*"

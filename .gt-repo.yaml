@@ -71,6 +71,14 @@ dependabot:
     directory: /source/host
   - ecosystem: gomod
     directory: /source/examples/greet
+    groups:
+      - name: siblings
+        patterns:
+          - go.vipengele.org/*
+        note: |-
+          The example follows the latest release of every sibling it requires. A
+          sibling's release can require a newer version of another, so one bumped
+          alone may not compile, and each bump edits the same lines of the guide.
 dependabot_auto_merge:
   enabled: true
 gt_bot_app:
