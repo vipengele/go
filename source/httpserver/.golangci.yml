@@ -32,6 +32,7 @@ linters:
             - go.vipengele.org/commons/clock$
             - go.vipengele.org/commons/logging$
             - go.vipengele.org/commons/securityctx$
+            - go.vipengele.org/host$
             - go.vipengele.org/httpserver
         tests:
           files:
@@ -44,4 +45,5 @@ linters:
             - go.vipengele.org/commons/clock
             - go.vipengele.org/commons/logging
             - go.vipengele.org/commons/securityctx
+            - go.vipengele.org/host$
             - go.vipengele.org/httpserver
