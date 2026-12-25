@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go.vipengele.org/httpserver"
 )
@@ -483,6 +484,31 @@ func TestResponseStreamsAndFlushes(t *testing.T) {
 		if recorder.Flushed != streams || (recorder.Body.Len() > 0) != streams {
 			t.Errorf("%s: flushed %t, sent %q before the handler returned", contentType, recorder.Flushed, recorder.Body)
 		}
+	}
+}
+
+func TestRawHandlerSetsItsDeadlines(t *testing.T) {
+	var read, write error
+	h, _ := serverOf(t, apiOf(apiDocument(`{"/a":{"get":{`+noContent+`}}}`)).Handle(Raw("GET", "/a",
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			controller := http.NewResponseController(w)
+			read, write = controller.SetReadDeadline(time.Time{}), controller.SetWriteDeadline(time.Time{})
+			w.WriteHeader(http.StatusNoContent)
+		}))), nil)
+	// Only the writer of a real connection has deadlines.
+	server := httptest.NewServer(h)
+	defer server.Close()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = answer.Body.Close()
+	if answer.StatusCode != http.StatusNoContent || read != nil || write != nil {
+		t.Errorf("answer = %d, SetReadDeadline = %v, SetWriteDeadline = %v", answer.StatusCode, read, write)
 	}
 }
 

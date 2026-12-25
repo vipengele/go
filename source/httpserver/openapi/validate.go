@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
@@ -575,7 +576,8 @@ const (
 
 // response is the writer a handler answers through. Nothing of a response the document does not
 // allow, headers included, reaches the outer writer. It has no Unwrap and no Hijack, since either
-// would get round the check; a streamed response can be flushed.
+// would get round the check; a streamed response can be flushed, and the deadlines of the request can
+// be moved, which sends nothing.
 type response struct {
 	outer    http.ResponseWriter
 	declared map[string]map[string]*jsonschema.Schema
@@ -698,6 +700,16 @@ func (w *response) FlushError() error {
 		return nil
 	}
 	return http.NewResponseController(w.outer).Flush()
+}
+
+// SetReadDeadline sets the read deadline of the request, as http.ResponseController does.
+func (w *response) SetReadDeadline(deadline time.Time) error {
+	return http.NewResponseController(w.outer).SetReadDeadline(deadline)
+}
+
+// SetWriteDeadline sets the write deadline of the response, as http.ResponseController does.
+func (w *response) SetWriteDeadline(deadline time.Time) error {
+	return http.NewResponseController(w.outer).SetWriteDeadline(deadline)
 }
 
 // finish checks and sends what is held. A handler that wrote nothing answered 200 with no body. The
