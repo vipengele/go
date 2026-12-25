@@ -84,6 +84,95 @@ func TestUseWindowsServiceReportsRunningOnlyOnceReady(t *testing.T) {
 	})
 }
 
+func TestUseWindowsServiceReportsRunningOnceTheStartTimeoutHasPassed(t *testing.T) {
+	tests := []struct {
+		name string
+		task func(h *host.Host) func(context.Context) error
+		// panics is that Run returns the isolated panic of the Task.
+		panics bool
+	}{
+		{"a long task", func(*host.Host) func(context.Context) error {
+			return func(ctx context.Context) error { <-ctx.Done(); return nil }
+		}, false},
+		{"a dropped batch", func(h *host.Host) func(context.Context) error {
+			return func(context.Context) error { h.Add(newHosted("dropped")); panic("boom") }
+		}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clock := newManualClock()
+			inSCMBubble(t, func(t *testing.T, b *scmBench) {
+				b.start(t, newHosted("a"), host.NewTask("task", tt.task(b.h)))
+				b.scm.expect(t, statusStartPending())
+				synctest.Wait()
+				clock.Advance(defaultStartTimeout - 1)
+				synctest.Wait()
+				b.scm.quiet(t)
+				clock.Advance(1)
+				b.scm.expect(t, statusRunning())
+
+				b.scm.send(scmStop)
+				b.scm.expect(t, statusStopPending(defaultGrace))
+				var isolated *host.PanicError
+				if err := b.wait(t); errors.As(err, &isolated) != tt.panics || !tt.panics && err != nil {
+					t.Errorf("Run = %v, want an isolated panic: %t", err, tt.panics)
+				}
+				if code := b.scm.exitCode(t); code != 0 {
+					t.Errorf("exit code = %d, want 0", code)
+				}
+				b.scm.quiet(t)
+			}, host.WithClock(clock), host.WithPanicPolicy(host.PanicIsolate))
+		})
+	}
+}
+
+func TestUseWindowsServiceReportsRunningOnceWhenReadyBeforeTheStartTimeout(t *testing.T) {
+	clock := newManualClock()
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		b.startReady(t, newHosted("a"))
+		synctest.Wait()
+		clock.Advance(defaultStartTimeout)
+		synctest.Wait()
+		b.scm.quiet(t)
+		b.scm.send(scmStop)
+		b.scm.expect(t, statusStopPending(defaultGrace))
+		b.ended(t, 0, nil)
+	}, host.WithClock(clock))
+}
+
+func TestUseWindowsServiceLeavesNoTimerBehind(t *testing.T) {
+	clock := newManualClock()
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		b.startReady(t, newHosted("a"))
+		b.scm.send(scmStop)
+		b.scm.expect(t, statusStopPending(defaultGrace))
+		b.ended(t, 0, nil)
+		synctest.Wait()
+		if n := clock.pending(); n != 0 {
+			t.Errorf("%d timers pending once Run returned, want none", n)
+		}
+	}, host.WithClock(clock))
+}
+
+func TestUseWindowsServiceStaysStopPendingWhenTheStartTimeoutPassesDuringTheStop(t *testing.T) {
+	clock := newManualClock()
+	inSCMBubble(t, func(t *testing.T, b *scmBench) {
+		a := newHosted("a")
+		stopping, release := a.holdStop()
+		b.start(t, a, host.NewTask("task", func(ctx context.Context) error { <-ctx.Done(); return nil }))
+		b.scm.expect(t, statusStartPending())
+		synctest.Wait()
+		b.cancel()
+		<-stopping
+		b.scm.expect(t, statusStopPending(time.Hour))
+		clock.Advance(defaultStartTimeout)
+		synctest.Wait()
+		b.scm.quiet(t)
+		close(release)
+		b.ended(t, WindowsFailureExitCode, nil)
+	}, host.WithClock(clock), host.WithGrace(time.Hour))
+}
+
 func TestUseWindowsServiceAnswersControlsWhileStopping(t *testing.T) {
 	inSCMBubble(t, func(t *testing.T, b *scmBench) {
 		a := newHosted("a")

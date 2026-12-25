@@ -16,10 +16,15 @@ import (
 // added: those start in the order added, so the SCM then hears of the stop only once the lock is
 // released.
 //
-// The service is start-pending, with a wait hint of the start timeout, until host.EventReady, then
-// running, accepting Stop and Shutdown. It is stop-pending, with a wait hint of the grace period plus
-// a margin, once the Host stops or the SCM sends either control, which stops the Host without a
-// failure. Interrogate is answered with the current status.
+// The service is start-pending, with a wait hint of the start timeout, until host.EventReady or until
+// the start timeout has passed since the Companion started, whichever comes first. It is then running,
+// accepting Stop and Shutdown. The SCM takes a service that is start-pending past its wait hint for
+// hung and sends it no Stop, so a Host that a long Task keeps from host.EventReady, or that dropped a
+// batch of members and never comes to it, is reported running all the same.
+//
+// The service is stop-pending, with a wait hint of the grace period plus a margin, once the Host stops
+// or the SCM sends either control, which stops the Host without a failure. Interrogate is answered
+// with the current status.
 //
 // The service has stopped once the Companion's turn to stop comes, with an exit code (ADR-0034): 0
 // when the SCM asked for the stop, whatever failed; WindowsRestartExitCode when every failure of a
@@ -135,24 +140,34 @@ func (w *windowsCompanion) handle(requests <-chan scmRequest, report func(scmSta
 	return windowsExitCode(stopRequested, errors.Join(w.failures...))
 }
 
-// watch is the run of the Companion: it exits with host.ErrStop once the SCM asked for the stop, and
-// with the dispatcher's error when that returns by itself. A dispatcher that returns because the
-// service is ending leaves it running until Stop, which reports the error.
+// watch is the run of the Companion. It has the service reported running once the start timeout has
+// passed, the wait hint of start-pending, when host.EventReady has not come by then. It exits with
+// host.ErrStop once the SCM asked for the stop, and with the dispatcher's error when that returns by
+// itself. A dispatcher that returns because the service is ending leaves it running until Stop, which
+// reports the error.
 func (w *windowsCompanion) watch(ctx context.Context) error {
-	select {
-	case <-w.stopRequested:
-		return host.ErrStop
-	case <-w.dispatched:
-		w.mu.Lock()
-		stopped := w.stopped
-		w.mu.Unlock()
-		if !stopped {
-			return w.dispatchErr
+	pending, cancel := withDeadline(w.h.Clock(), context.WithoutCancel(ctx), w.h.StartTimeout())
+	defer cancel()
+	expired := pending.Done()
+	for {
+		select {
+		case <-expired:
+			w.tell(scmReady)
+			expired = nil
+		case <-w.stopRequested:
+			return host.ErrStop
+		case <-w.dispatched:
+			w.mu.Lock()
+			stopped := w.stopped
+			w.mu.Unlock()
+			if !stopped {
+				return w.dispatchErr
+			}
+			<-ctx.Done()
+			return nil
+		case <-ctx.Done():
+			return nil
 		}
-		<-ctx.Done()
-		return nil
-	case <-ctx.Done():
-		return nil
 	}
 }
 

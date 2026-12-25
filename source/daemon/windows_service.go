@@ -130,7 +130,7 @@ func (s *Supervisor) serveSCM(ctx context.Context, requests <-chan scmRequest, r
 type scmEvent int
 
 const (
-	// scmReady is that the service has started.
+	// scmReady is that the service is to be reported running.
 	scmReady scmEvent = iota
 	// scmStopping is that the service stops, whether the SCM asked for it or not.
 	scmStopping
@@ -148,8 +148,9 @@ type scmSession struct {
 	current scmStatus
 }
 
-// newSCMSession reports start-pending, accepting no control, with a wait hint of startTimeout, the
-// bound of the start phase, and returns the session to serve.
+// newSCMSession reports start-pending, accepting no control, with a wait hint of startTimeout, and
+// returns the session to serve. startTimeout bounds the start phase of a Supervisor. A Host may come
+// to host.EventReady later, so the companion of UseWindowsService sends scmReady by then.
 func newSCMSession(startTimeout, grace time.Duration, report func(scmStatus)) *scmSession {
 	s := &scmSession{grace: grace, report: report}
 	s.set(scmStatus{State: scmStartPending, WaitHint: waitHint(startTimeout)})
