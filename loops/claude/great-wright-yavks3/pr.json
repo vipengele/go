@@ -239,16 +239,173 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model-loosened",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/configurer.go:55-58",
+        "source/httpserver/builder.go:512-515",
+        "source/httpserver/auth.go:162-167",
+        "source/httpserver/configurer_test.go:30-39"
+      ],
+      "finding": {
+        "body": "**AMBER \u2014 security:threat-model-loosened**\n\nThe change rewrites a threat-model rule to match its own code. The base says of a request path that skips authentication: \"only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084)\". The edited row limits that guarantee to listed paths. When a ServerConfigurer returns a predicate, the kit no longer enforces it: avoiding a bypass depends on the handler's predicate matching exactly as the handler routes. review-notes/threat-model.md says such an edit settles nothing and is a finding, so the owner can confirm what it loosens. ADR-0067 at the base already lets the handler decide per request. The waiver of the canonical-path rule is what this change adds, in both the ADR and this row.\n\n**Fails when:** An unauthenticated network client sends `GET /x%2F..%2Flivez` to a server whose handler implements ServerConfigurer. Its predicate matches on the cleaned r.URL.Path, while its router routes on RawPath, as chi does (the case ADR-0084 rejects under \"Matching the cleaned path\"). Build installs the predicate directly (builder.go:512-524) and requireAuth calls next on `open(r)` with no canonical check (auth.go:174). The protected `/{id}` route is then served with no security context. The base refuses this request with 401 whatever the handler. No ServerConfigurer exists in the tree outside the tests, so the trigger is the public API's documented use.\n\nHave the owner explicitly confirm that the canonical-path guarantee is waived for predicates. If it is not accepted, keep the guard in the kit, for example by applying `canonical(r.URL)` before the predicate unless the HandlerConfig opts in to non-canonical paths.\n\n<sub>reported by unified \u00b7 2 instances agreed</sub>\n\n<!-- agtk:finding v1 4c3b5005f8d2 -->\n",
+        "category": "security:threat-model-loosened",
+        "failure_scenario": "An unauthenticated network client sends `GET /x%2F..%2Flivez` to a server whose handler implements ServerConfigurer. Its predicate matches on the cleaned r.URL.Path, while its router routes on RawPath, as chi does (the case ADR-0084 rejects under \"Matching the cleaned path\"). Build installs the predicate directly (builder.go:512-524) and requireAuth calls next on `open(r)` with no canonical check (auth.go:174). The protected `/{id}` route is then served with no security context. The base refuses this request with 401 whatever the handler. No ServerConfigurer exists in the tree outside the tests, so the trigger is the public API's documented use.",
+        "fingerprint": "4c3b5005f8d2",
+        "issue": "The change rewrites a threat-model rule to match its own code. The base says of a request path that skips authentication: \"only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084)\". The edited row limits that guarantee to listed paths. When a ServerConfigurer returns a predicate, the kit no longer enforces it: avoiding a bypass depends on the handler's predicate matching exactly as the handler routes. review-notes/threat-model.md says such an edit settles nothing and is a finding, so the owner can confirm what it loosens. ADR-0067 at the base already lets the handler decide per request. The waiver of the canonical-path rule is what this change adds, in both the ADR and this row.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "roots": [
+          5055396051
+        ],
+        "severity": "AMBER",
+        "start_line": 54
+      },
+      "fingerprint": "4c3b5005f8d2",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 54,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the whole repository for ConfigureServer, ServerConfigurer and httpserver.New. The only implementations are in source/httpserver/configurer_test.go, and no example or documentation shows a predicate that matches the cleaned path. Such a predicate breaks the documented contract of the field, so it is not a documented use of the API.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Not worth fixing: nothing reaches the bypass in the code as it ships. It needs a predicate that matches the cleaned path in front of a router that routes on RawPath, which the field's documentation forbids. The owner was asked in the session and chose to keep the behaviour. The dismissal rests on the callers and the code, not on the documents this change edits.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/configurer.go:29-32",
+        "source/httpserver/builder.go:443-452",
+        "source/httpserver/builder.go:507-510"
+      ],
+      "finding": {
+        "body": "**AMBER \u2014 correctness**\n\nBuild does not re-check b.err after calling ConfigureServer, although it does so right after the authenticator factory (builder.go:496-498). An error recorded on the Builder during ConfigureServer is therefore dropped by the current Build, which returns a working server and, when hosted, adds it to the Host. Every later Build fails with that error. This contradicts the Builder's contract that a rejected value is recorded \"and Build returns that first error\", and Build's doc does not mention the exception for ConfigureServer.\n\n**Fails when:** A ServerConfigurer holds the *Builder it was given to and, in ConfigureServer, calls a setter with a value it rejects, such as `b.MaxBodyBytes(0)` from a miscomputed limit. b.fail records the error. configure returns a nil error, and Build carries on with the snapshot taken earlier and returns a server using the default limit, with nothing logged. The same mistake inside an authenticator factory fails Build. A second Build of the same Builder then fails with the recorded error. I found no caller in the tree that does this; the trigger is the new public callback.\n\nAfter configure returns, check `if b.err != nil { return nil, b.err }` before the err check, as is done after bind, and extend the Build doc sentence about the factory to cover ConfigureServer.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 f55ace59b45c -->\n",
+        "category": "correctness",
+        "failure_scenario": "A ServerConfigurer holds the *Builder it was given to and, in ConfigureServer, calls a setter with a value it rejects, such as `b.MaxBodyBytes(0)` from a miscomputed limit. b.fail records the error. configure returns a nil error, and Build carries on with the snapshot taken earlier and returns a server using the default limit, with nothing logged. The same mistake inside an authenticator factory fails Build. A second Build of the same Builder then fails with the recorded error. I found no caller in the tree that does this; the trigger is the new public callback.",
+        "fingerprint": "f55ace59b45c",
+        "issue": "Build does not re-check b.err after calling ConfigureServer, although it does so right after the authenticator factory (builder.go:496-498). An error recorded on the Builder during ConfigureServer is therefore dropped by the current Build, which returns a working server and, when hosted, adds it to the Host. Every later Build fails with that error. This contradicts the Builder's contract that a rejected value is recorded \"and Build returns that first error\", and Build's doc does not mention the exception for ConfigureServer.",
+        "origin": "introduced",
+        "path": "source/httpserver/builder.go",
+        "roots": [
+          5055396058
+        ],
+        "severity": "AMBER",
+        "start_line": 507
+      },
+      "fingerprint": "f55ace59b45c",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 507,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the repository for every ConfigureServer implementation and every httpserver.New caller. The implementations are all in source/httpserver/configurer_test.go, and none holds or calls a Builder. No documentation or example shows calling a Builder setter from ConfigureServer.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/httpserver/builder.go",
+      "reachable_by": null,
+      "reason": "Not worth fixing: nothing reaches it. It needs a ServerConfigurer that keeps the *Builder and calls a setter with a rejected value inside ConfigureServer. ConfigureServer is given a context and a ServerInfo, never the Builder, and an error it returns fails Build.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:authentication-bypass",
+      "commit": "bd5201abf0954dc8c253ab8437220cdf53637649",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/auth.go:174-176",
+        "source/httpserver/builder.go:512-525"
+      ],
+      "finding": {
+        "body": "**AMBER \u2014 security:authentication-bypass**\n\nThe documented recipe for a forwarding wrapper wraps only `config.Handler` and returns the inner handler's `Unauthenticated` predicate unchanged. Middleware that changes what the inner handler routes on, such as http.StripPrefix, a path rewrite or a method override, then runs after authentication. The predicate decides on the original request and the inner router serves the rewritten one. The two disagree, and a secured operation can run without credentials. The recipe warns about skipped middleware but not about this, and nothing in Build detects it.\n\n**Fails when:** An inner ServerConfigurer opens `GET /items` and secures `DELETE /items`, and its predicate matches its routing exactly. A wrapper follows the documented recipe with method-override middleware that sets `r.Method` from `X-HTTP-Method-Override`. An unauthenticated client sends `GET /items` with `X-HTTP-Method-Override: DELETE`. requireAuth calls the inner predicate with method GET (auth.go:174), which returns true, and calls next. The middleware changes the method to DELETE and the inner handler runs the secured delete with no security context. Path-rewriting middleware fails the same way when a rewritten path moves from an open route to a secured one. The only forwarding wrapper found in the tree is `rewrapping` in configurer_test.go, which follows this recipe. The trigger is the documented public API use.\n\nState in the ServerConfigurer recipe, and in the matching text of doc.go, that middleware which changes the method, URL or anything else the handler routes on must apply the same change, on a copy of the request, before calling the inner `Unauthenticated`. Where it cannot, it must replace the predicate with one that returns false. Show `config.Unauthenticated` being wrapped in the example.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 832e77a569bb -->\n",
+        "category": "security:authentication-bypass",
+        "failure_scenario": "An inner ServerConfigurer opens `GET /items` and secures `DELETE /items`, and its predicate matches its routing exactly. A wrapper follows the documented recipe with method-override middleware that sets `r.Method` from `X-HTTP-Method-Override`. An unauthenticated client sends `GET /items` with `X-HTTP-Method-Override: DELETE`. requireAuth calls the inner predicate with method GET (auth.go:174), which returns true, and calls next. The middleware changes the method to DELETE and the inner handler runs the secured delete with no security context. Path-rewriting middleware fails the same way when a rewritten path moves from an open route to a secured one. The only forwarding wrapper found in the tree is `rewrapping` in configurer_test.go, which follows this recipe. The trigger is the documented public API use.",
+        "fingerprint": "832e77a569bb",
+        "issue": "The documented recipe for a forwarding wrapper wraps only `config.Handler` and returns the inner handler's `Unauthenticated` predicate unchanged. Middleware that changes what the inner handler routes on, such as http.StripPrefix, a path rewrite or a method override, then runs after authentication. The predicate decides on the original request and the inner router serves the rewritten one. The two disagree, and a secured operation can run without credentials. The recipe warns about skipped middleware but not about this, and nothing in Build detects it.",
+        "origin": "introduced",
+        "path": "source/httpserver/configurer.go",
+        "roots": [
+          5055396061
+        ],
+        "severity": "AMBER",
+        "start_line": 25
+      },
+      "fingerprint": "832e77a569bb",
+      "fix_files": [
+        "source/httpserver/configurer.go",
+        "source/httpserver/doc.go",
+        "source/httpserver/AGENTS.md",
+        "source/httpserver/configurer_test.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "2d9f37990b0b83d5cef91044f2579c35930575ee",
+        "fingerprints": [
+          "0f08d221b166"
+        ]
+      },
+      "line": 25,
+      "loses": "A service that wraps a ServerConfigurer as the documentation showed: an unauthenticated client can run an operation the service secures.",
+      "needs": [
+        {
+          "condition": "The wrapper's middleware changes the method or URL the inner handler routes on",
+          "line": "source/httpserver/configurer.go:33"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/httpserver/configurer.go",
+      "reachable_by": "source/httpserver/configurer.go:33",
+      "reason": "The documented wrapper recipe returned the inner predicate unchanged around middleware that may alter the request. The recipe is gone: a configurer is given to New unwrapped and applies its own middleware, and the predicate's documentation says it is asked before that middleware. It is documentation, so no test covers it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "c0b10f1a36624124b578e117a8b51ea754cdc6ec",
-    "pass": 4,
-    "review_base": "d123f432ae301886c26f62f981034a02d432992a",
-    "started": "2026-12-25T13:54:50Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "ec0d946ee6120e5e332d9c3bd2144dbb15964b14",
   "phase": "pr",
   "steps": [
@@ -292,6 +449,23 @@
       "head_before": "d123f432ae301886c26f62f981034a02d432992a",
       "pass": 3,
       "recorded": "2026-12-25T13:52:03Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "bd5201abf0954dc8c253ab8437220cdf53637649"
+      ],
+      "fingerprints": [
+        "4c3b5005f8d2",
+        "832e77a569bb",
+        "f55ace59b45c"
+      ],
+      "head_after": "bd5201abf0954dc8c253ab8437220cdf53637649",
+      "head_before": "c0b10f1a36624124b578e117a8b51ea754cdc6ec",
+      "pass": 4,
+      "recorded": "2026-12-25T13:56:37Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
