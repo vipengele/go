@@ -51,7 +51,7 @@ wrote it.
 | A release's checksums file | `update` | its minisign signature verifies against a key compiled into the tool, before the file is parsed; only `AllowUnsigned` skips this (ADRs 0024 and 0026) |
 | A release archive, even with a matching digest | `update/extract.go` | the format comes from the `Config`, never from the bytes; one unsafe entry rejects the whole archive; the decompressed size is bounded (ADR-0078) |
 | An HTTP request | `httpserver` | the fixed chain: host and origin checks, then authentication, then the body limit (ADR-0084) |
-| A request path that skips authentication | `httpserver/auth.go` | only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084) |
+| A request path that skips authentication | `httpserver/auth.go` | with listed paths, only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084); a handler whose `ServerConfigurer` returns an `Unauthenticated` predicate decides alone, on the path as sent, and has to match exactly as it routes (ADR-0067) |
 | `X-Correlation-Id`, `X-Upstream-Id`, `X-Upstream-Service` and `X-Request-Id` | `httpserver/requestid.go` | well-formed values only, and only as labels: they never decide access (ADRs 0056 and 0064) |
 | A redirect | `httpclient`, `update/githubauth.go` | credentials are removed when it leaves the authority; the GitHub token is sent to the API host only (ADR-0085) |
 | A response body | `httpclient`, `update`, `ai/anthropic` | its size is capped; `httpclient` leaves the body to the caller in `RoundTrip`, so an adapter that uses it sets its own cap, as `ai/anthropic` does |
