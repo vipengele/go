@@ -614,7 +614,7 @@ func TestRefusedWithoutAFailure(t *testing.T) {
 	wantFields(t, err, "body  does not match its schema")
 }
 
-// A keyword with schemas that replaceMembers and copyOf do not know has the library hold every error of
+// A keyword with schemas that replaceMembers, replaceInPlace and copyOf do not know has the library hold every error of
 // the values it applies to.
 func TestEveryKeywordWithSchemasIsKnown(t *testing.T) {
 	known := []string{

@@ -31,6 +31,9 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 - `schema.go` — `compile` builds the `checker` of each operation, compiling every schema once, in place
   within its document, and prepares the compiled schemas so that judging a value holds little; which
   formats are asserted.
+- `judge.go` — the `judge`, which holds what is remembered while one body is checked: the verdict of each
+  schema on each object and array, and the digests that `uniqueItems` compares. It works on copies of the
+  compiled schemas, which concurrent requests share, and is pooled with them.
 - `params.go` — the effective parameters, the supported styles and how a text is read as the value the
   schema accepts; the rule is in `testdata/contract/README.md`.
 - `validate.go` — `checker.request` and `checker.response` check what comes in and what goes out; a
@@ -48,10 +51,14 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 - `server.route` alone decides what a request is for. The predicate and `serve` both call it: a second
   way to decide opens a secured operation.
 - A compiled schema is not the library's own: `prepare` wraps the schema of each member and element so
-  that its errors hold no location, and judges `propertyNames` itself. Take a verdict from
-  `judgeOf(schema).Validate` and errors from `check`; reading the error of `schema.Validate` misplaces
-  them and holds memory in proportion to the body. A keyword that applies a schema to a member or an
-  element belongs in `replaceMembers`.
+  that its errors hold no location, and judges `propertyNames` itself. Check a body with `check`, whose
+  work is linear in it. `judgeOf(schema).Validate` gives the verdict on a parameter, which holds no nested
+  value: it remembers nothing, so on a body its work can double with each level. Reading the error of
+  `schema.Validate` misplaces it and holds memory in proportion to the body. A keyword that applies a
+  schema to a member or an element belongs in `replaceMembers`, one that applies it to the value itself in
+  `replaceInPlace` or `judge.copyOf`.
+- `maxDepth` guards the stack, since the library recurses: without it a small deep body holds hundreds of
+  megabytes, or overflows the stack and ends the process. A response has no such bound.
 - What a server serves lives in the `HandlerConfig` that `ConfigureServer` returns, never on the `API`,
   which can be built more than once.
 - Nothing logged quotes a request or response value. The text of an `encoding/json` error can, and

@@ -35,8 +35,9 @@
 // names the innermost enclosing value that fits. A JSON body with a schema nests at most 100 levels of
 // arrays and objects, [] being one level and [{}] two: a deeper one is refused with one error, with an
 // empty path, and is not validated. A valid body within the depth bound is never refused for its size, and
-// an invalid one has its errors listed at any size. A JSON body in which an object repeats a name is
-// refused as invalid JSON.
+// an invalid one has its errors listed at any size. The work of either grows with the size of the body times
+// that of the schema, however many branches of a recursive schema lead to one value. A JSON body
+// in which an object repeats a name is refused as invalid JSON.
 //
 // # Responses
 //

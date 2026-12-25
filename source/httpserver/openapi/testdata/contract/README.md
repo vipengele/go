@@ -122,6 +122,12 @@ A request body checked against a schema nests at most 100 levels of arrays and o
 level and `[{}]` two. A deeper one is refused with a 400 whose only error for the body has an empty
 path, whatever else is wrong with the body.
 
+The work and memory of checking a body grow with its size times that of the schema, never exponentially
+with its depth nor with the square of its size. A recursive schema can lead to one value through several
+branches of `anyOf`, `oneOf` or `allOf` at every level, so a server judges a value by a schema once and
+remembers the verdict. It compares the items of `uniqueItems` without comparing every pair, whatever the
+items are.
+
 A body nested within that bound is never refused for its size when it is valid, and has its errors
 listed when it is not.
 

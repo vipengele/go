@@ -36,6 +36,7 @@ type builder struct {
 	schemas  map[schemaKey]bool // schemas, parameters and content entries already judged
 	compiled map[schemaKey]*jsonschema.Schema
 	prepared map[*jsonschema.Schema]bool // schemas given to prepare
+	judges   *judges
 	problems []Problem
 }
 
@@ -71,7 +72,7 @@ func compile(operations []*operation) (map[*operation]*checker, []Problem) {
 	b := &builder{
 		compiler: compiler, added: map[int]bool{},
 		schemas: map[schemaKey]bool{}, compiled: map[schemaKey]*jsonschema.Schema{},
-		prepared: map[*jsonschema.Schema]bool{},
+		prepared: map[*jsonschema.Schema]bool{}, judges: &judges{},
 	}
 	checkers := map[*operation]*checker{}
 	for _, op := range operations {
@@ -107,6 +108,7 @@ func (b *builder) schema(op *operation, pointer string) *jsonschema.Schema {
 		return nil
 	}
 	b.prepare(reflect.ValueOf(schema))
+	schema.Extensions = append(schema.Extensions, b.judges)
 	b.compiled[key] = schema
 	return schema
 }
@@ -173,9 +175,9 @@ func (b *builder) prepare(v reflect.Value) {
 }
 
 // judgeOf returns a schema that accepts the same values as schema and whose errors hold no location: the
-// library evaluates an "if" for its verdict alone. It must not reach a $recursiveRef or $dynamicRef,
-// which the library follows through a field of every schema around it that only its compiler sets; no
-// document that holds one is loaded.
+// library evaluates an "if" for its verdict alone. It remembers nothing, so a body is judged through a judge
+// instead. It must not reach a $recursiveRef or $dynamicRef, which the library follows through a field of
+// every schema around it that only its compiler sets; no document that holds one is loaded.
 func judgeOf(schema *jsonschema.Schema) *jsonschema.Schema {
 	// The library cuts the location of a schema off that of one applied within it.
 	return &jsonschema.Schema{Location: schema.Location, If: schema, Else: &jsonschema.Schema{Bool: new(false)}}
@@ -195,6 +197,17 @@ func replaceMembers(schema *jsonschema.Schema, replace replacement) {
 	schema.Items = replaceAny(schema.Items, replace)
 	schema.AdditionalItems = replaceAny(schema.AdditionalItems, replace)
 	schema.UnevaluatedItems = replaceOne(schema.UnevaluatedItems, replace)
+}
+
+// replaceInPlace replaces the schemas that a value must itself accept, and whose failures are its own.
+// Those of "anyOf" and "oneOf" may refuse it.
+func replaceInPlace(schema *jsonschema.Schema, replace replacement) {
+	schema.Ref = replaceOne(schema.Ref, replace)
+	schema.Then = replaceOne(schema.Then, replace)
+	schema.Else = replaceOne(schema.Else, replace)
+	schema.AllOf = replaceEach(schema.AllOf, replace)
+	schema.DependentSchemas = replaceValues(schema.DependentSchemas, replace)
+	schema.Dependencies = replaceValues(schema.Dependencies, func(v any) any { return replaceAny(v, replace) })
 }
 
 func replaceOne(schema *jsonschema.Schema, replace replacement) *jsonschema.Schema {

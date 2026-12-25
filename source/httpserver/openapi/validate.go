@@ -276,9 +276,11 @@ const (
 	maxPathLength = 1024 // the most bytes of a JSON Pointer
 )
 
-// maxDepth is the most levels of arrays and objects a request body nests. The validator can copy the
-// whole location of a value for every element of it, even when it judges for a verdict alone, so with
-// a recursive schema the CPU time of a valid body is the number of its values times their depth.
+// maxDepth is the most levels of arrays and objects a request body nests. The library judges a member by
+// calling itself, so with a recursive schema each level takes stack: 7 KB, and nearly 2 KB more for each
+// $ref, allOf, anyOf or oneOf on the way to the member. At the 10,000 levels encoding/json takes, a body
+// of 60 KB would hold 128 MB or more, and a schema of 30 such steps would overflow the stack, which ends
+// the process.
 const maxDepth = 100
 
 // deeper reports whether value nests more than levels arrays and objects. It goes no further down than
@@ -443,46 +445,54 @@ func check(schema *jsonschema.Schema, value any, visit visitor) {
 		visit(location, slices.Values([]failure{{keyword: "number", message: "is out of range"}}))
 		return
 	}
-	if judgeOf(schema).Validate(value) == nil {
-		return
+	pool := judgesOf(schema)
+	j := pool.get()
+	if !j.rule(schema).accepts(value) {
+		l := &lister{judge: j, visit: visit, listed: memory{}, copies: map[*jsonschema.Schema]*jsonschema.Schema{}}
+		// The verdict on a schema that leads back to itself on the same value, through a "not", depends on
+		// where the value entered it, so the lister can accept a value that is refused.
+		if l.list(schema, value) {
+			visit(nil, slices.Values([]failure{{schema: schema.Location, keyword: "schema", message: "does not match its schema"}}))
+		}
 	}
-	l := &lister{
-		visit:  visit,
-		failed: &jsonschema.ValidationError{ErrorKind: &kind.Group{}},
-		copies: map[*jsonschema.Schema]*jsonschema.Schema{},
-	}
-	// The verdict on a schema that leads back to itself on the same value, through a "not", depends on
-	// where the value entered it, so the lister can accept a value that is refused.
-	if l.list(schema, value) {
-		visit(nil, slices.Values([]failure{{schema: schema.Location, keyword: "schema", message: "does not match its schema"}}))
-	}
+	pool.put(j)
 }
 
 // lister visits the failures of one invalid value. The library holds the errors of a value until it has
 // judged all of it, so the lister has it judge each member and element in a validation of its own, whose
-// errors are visited and dropped before the next one begins. The value around it is left with failed,
-// one pointer for each member or element that fails.
+// errors are visited and dropped before the next one begins. The value around it is left with one pointer
+// for each member or element that fails.
 //
 // What is held at one time is therefore the errors the schema has for a single value, with the names of
-// its undeclared properties, and those pointers: neither the depth of the body nor the number of its
-// values multiplies the errors of the schema.
+// its undeclared properties, those pointers and what is remembered of each object and array: neither the
+// depth of the body nor the number of its values multiplies the errors of the schema.
 type lister struct {
+	judge  *judge
 	visit  visitor
-	path   []string                    // the location of the value being judged
-	failed *jsonschema.ValidationError // an error without causes, which has no failure to visit
+	path   []string // the location of the value being judged
+	listed memory   // the objects and arrays whose failures were visited
 	copies map[*jsonschema.Schema]*jsonschema.Schema
 }
 
-// list visits the failures of value, which is at l.path, and reports whether schema accepts it.
+// list visits the failures of value, which is at l.path, and reports whether schema accepts it. Those of an
+// object or array are visited once, however many branches of the schema lead to it.
 func (l *lister) list(schema *jsonschema.Schema, value any) bool {
-	err := l.copyOf(schema).Validate(value)
-	if err == nil {
-		return true
+	id, holds := identity(value)
+	if holds {
+		if accepted, listed := l.listed.recall(schema, id); listed {
+			return accepted
+		}
 	}
-	l.visit(l.path, func(yield func(failure) bool) {
-		eachFailure(err.(*jsonschema.ValidationError), yield) // Validate returns no other error
-	})
-	return false
+	err := l.copyOf(schema).Validate(value)
+	if err != nil {
+		l.visit(l.path, func(yield func(failure) bool) {
+			eachFailure(err.(*jsonschema.ValidationError), yield) // Validate returns no other error
+		})
+	}
+	if holds {
+		l.listed.remember(schema, id, err == nil)
+	}
+	return err == nil
 }
 
 // memberRule lists the failures of a member or an element of the value being listed.
@@ -497,36 +507,32 @@ func (m memberRule) Validate(ctx *jsonschema.ValidatorContext, value any) {
 	outer := len(l.path)
 	l.path = append(l.path, ctx.ValueLocation()...) // relative to the value around this one
 	if !l.list(m.schema, value) {
-		ctx.AddErr(l.failed)
+		ctx.AddErr(l.judge.refused)
 	}
 	l.path = l.path[:outer]
 }
 
 // copyOf returns a copy of a prepared schema that accepts the same values and lists the failures of
-// their members and elements. The schemas under "not", "if" and "contains" are not copied, since none of
-// their failures is one of the value.
+// their members and elements. The schemas under "not", "if" and "contains" are left to the judge, since
+// none of their failures is one of the value.
 func (l *lister) copyOf(schema *jsonschema.Schema) *jsonschema.Schema {
 	if c, ok := l.copies[schema]; ok {
 		return c
 	}
 	c := new(*schema)
 	l.copies[schema] = c // before the schemas that can lead back to this one
-	replaceMembers(c, func(judge *jsonschema.Schema) *jsonschema.Schema {
-		return &jsonschema.Schema{Extensions: []jsonschema.SchemaExt{memberRule{l, judge.If}}}
+	replaceMembers(c, func(shared *jsonschema.Schema) *jsonschema.Schema {
+		return &jsonschema.Schema{Extensions: []jsonschema.SchemaExt{memberRule{l, shared.If}}}
 	})
-	c.Ref = replaceOne(c.Ref, l.copyOf)
-	c.Then = replaceOne(c.Then, l.copyOf)
-	c.Else = replaceOne(c.Else, l.copyOf)
-	c.AllOf = replaceEach(c.AllOf, l.copyOf)
-	c.DependentSchemas = replaceValues(c.DependentSchemas, l.copyOf)
-	c.Dependencies = replaceValues(c.Dependencies, func(v any) any { return replaceAny(v, l.copyOf) })
+	replaceInPlace(c, l.copyOf)
 	// Judged as one, since the failures of an alternative are not visited: each can name every property.
 	if len(c.AnyOf) > 0 {
-		c.AnyOf = []*jsonschema.Schema{judgeOf(&jsonschema.Schema{Location: c.Location, AnyOf: c.AnyOf})}
+		c.AnyOf = []*jsonschema.Schema{judgeOf(&jsonschema.Schema{Location: c.Location, AnyOf: replaceEach(c.AnyOf, l.judge.copyOf)})}
 	}
 	if len(c.OneOf) > 0 {
-		c.OneOf = []*jsonschema.Schema{judgeOf(&jsonschema.Schema{Location: c.Location, OneOf: c.OneOf})}
+		c.OneOf = []*jsonschema.Schema{judgeOf(&jsonschema.Schema{Location: c.Location, OneOf: replaceEach(c.OneOf, l.judge.copyOf)})}
 	}
+	l.judge.replaceVerdicts(c)
 	return c
 }
 
