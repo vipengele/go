@@ -30,7 +30,8 @@ type ServerConfigurer interface {
 type ServerInfo struct {
 	// Authenticated reports whether the server has an authenticator.
 	Authenticated bool
-	// Logger is the server's logger. It is never nil: it discards when none was set.
+	// Logger is the server's logger: that of Builder.Logger, or else of the Host given to
+	// Builder.HostedBy. It is never nil: without either it discards.
 	Logger *logging.Logger
 }
 
