@@ -5,11 +5,13 @@ the release pull request `toleo release` opens merges. It superseded the rule of
 `0001-each-project-is-a-go-module-released-by-its-own-prefixed-tag.md` that a human pushes the tag,
 and amends the release pull request and `tag` job paragraphs of
 `0006-a-sibling-is-developed-by-a-directory-replace-and-released-dependency-first.md`. It leaves the
-permission seam of `0033-a-tool-releases-through-the-update-release-workflow-pinned-at-the-update-tag.md`
-as the ground for how the release jobs hold their tokens. The rule that a dependency chain needs one
-pull request per tier is replaced by `0038-a-dependent-is-released-from-a-release-commit.md`.
-Since ADR-0047 (`0047-go-vipengele-org-is-served-by-go-vanity.md`), the wait below for the module
-list of ADR-0016 is a wait for the go-vanity deploy of the project's registry entry.
+permission seam of
+`0089-a-tool-releases-through-the-update-release-workflow-pinned-at-the-update-tag.md` as the ground
+for how the release jobs hold their tokens. The rule that a dependency chain needs one pull request
+per tier is replaced by `0038-a-dependent-is-released-from-a-release-commit.md`. Since ADR-0047
+(`0047-go-vipengele-org-is-served-by-go-vanity.md`), the wait below for the module list of ADR-0074
+(`0074-the-vanity-module-list-is-published-as-data-to-r2-from-main.md`) is a wait for the go-vanity
+deploy of the project's registry entry.
 
 A project is released when a pull request that adds `docs/release-notes/<path>/vX.Y.Z.md` merges to
 `main`. The workflow `auto-release.yml` then tags the project and releases it. The tag form stays
@@ -43,7 +45,7 @@ creates the tag: the workflow, from the merge commit, and no person.
   validated: it fails when the tag no longer points at that commit.
 - **The Worker answers before the tag.** Validation retries
   `https://go.vipengele.org/<path>?go-get=1` for up to 5 minutes. A pull request that adds a project
-  together with its notes waits for `publish-vanity-modules.yml` (ADR-0016) instead of tagging a
+  together with its notes waits for `publish-vanity-modules.yml` (ADR-0074) instead of tagging a
   module the proxy cannot resolve.
 - **Concurrency.** `auto-release` uses one group without cancelling, and a run cancelled while queued
   is harmless because the next run sweeps. Inside `release.yml` the group is keyed per tag,
@@ -72,7 +74,7 @@ creates the tag: the workflow, from the merge commit, and no person.
   the CI ran, which the annotated tag's message and the bot identity already say. Unsigned
   annotated tags are enough, and a tag ruleset on `source/*` is repository hardening a human applies.
 - **A single sequential job holding a write token beside code under test.** A job that runs a
-  project's tests and then pushes a tag has the token in reach of that code. ADR-0033 rejected a
+  project's tests and then pushes a tag has the token in reach of that code. ADR-0089 rejected a
   workflow that holds a write token with code it does not control, and the `verify`, `tag` and
   `announce` seam is the safety property here. One job also cannot run `setup-go` once per project,
   because `setup-go` sets `GOTOOLCHAIN=local`, so each project needs its own toolchain from its own

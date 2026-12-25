@@ -1,8 +1,11 @@
 # `filestore` reads named files through a seam, and its S3 adapter signs its own requests
 
-Status: accepted. It applies ADR-0060 (an adapter is a nested project of the project it adapts), ADR-0040
-(time is injected), ADR-0051 (a library that logs takes a Redacting logger) and ADR-0052 (a plain `Config`
-with `config` and `doc` tags, credentials never in it).
+Status: accepted. It applies ADR-0060
+(`0060-an-adapter-lives-with-the-project-it-adapts-as-a-nested-module.md`) (an adapter is a nested
+project of the project it adapts), ADR-0040 (time is injected), ADR-0051
+(`0051-libraries-take-only-a-redacting-logger-from-commons-logging.md`) (a library that logs takes a
+Redacting logger) and ADR-0052 (a plain `Config` with `config` and `doc` tags, credentials never in
+it).
 
 A service reads named files, such as a document that says which services may call it, from a store and
 keeps them current without a restart. `go.vipengele.org/filestore`, the project `source/filestore`, holds the

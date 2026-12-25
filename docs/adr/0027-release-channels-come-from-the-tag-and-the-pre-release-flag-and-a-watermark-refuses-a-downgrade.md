@@ -1,7 +1,11 @@
 # Release channels come from the tag and the pre-release flag, and a watermark refuses a downgrade
 
-Status: amends ADR-0016, whose pre-release rule reads the tag alone and whose `IncludePrereleases`
-field is replaced by a channel, and ADR-0024, whose downgrade and replay consequence it settles.
+Status: amends ADR-0016
+(`0016-the-default-update-source-reads-the-github-latest-redirect-then-the-api.md`), whose
+pre-release rule reads the tag alone and whose `IncludePrereleases` field is replaced by a channel,
+and ADR-0024
+(`0024-release-assets-are-authenticated-by-a-minisign-signature-over-the-checksums-file.md`), whose
+downgrade and replay consequence it settles.
 
 A tool wants to offer its users more than its stable releases: a beta line for the adventurous, an
 edge line cut on every merge. It also wants an update never to move a user to an older version than
@@ -20,7 +24,7 @@ install without being asked.
   (GitHub `prerelease: true`) is at least Beta. A draft, and a tag that is not a release version,
   is never eligible.
 - **Ordering is semver on every channel.** Releases are compared with `cli/spec/version.Newer`
-  (ADR-0010), and so is the watermark. An edge tag carries an increasing pre-release number
+  (ADR-0069), and so is the watermark. An edge tag carries an increasing pre-release number
   (`v1.4.0-edge.147`) so that the order is the one semver defines.
 - **The channel is a parameter of every Source.** `Source.Latest(ctx, ch)` returns the highest
   release `ch` receives. `Release` gains no field: the channel is derived from the tag and the

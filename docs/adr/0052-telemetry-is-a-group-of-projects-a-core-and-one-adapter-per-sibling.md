@@ -83,9 +83,6 @@ telemetry on.
 
 ## Consequences
 
-- Each adapter item waits for the Feature that builds its sibling, and places the adapter under that
-  sibling (ADR-0060): `httpserver` (#331), `httpclient`
-  (#235) and `postgres` (#332).
 - Each new project needs the entries every project needs (ADR-0047), and its first release waits for its
   vanity registry entry.
 - Request logging of the HTTP client and server is the work of their own Features, which wait for the

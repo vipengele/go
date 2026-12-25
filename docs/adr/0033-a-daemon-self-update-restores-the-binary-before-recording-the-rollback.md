@@ -45,7 +45,7 @@ then to `confirmed` or `rolled_back`.
   leaves only a state the next boot detects and repairs.
 - **Treating a corrupt record as idle.** `update` fails open when its own state is lost or corrupt,
   because that costs one extra check
-  (`0023-update-keeps-its-check-state-through-cli-state.md`). Here the same choice would silently
+  (`0081-update-keeps-its-check-state-through-cli-state.md`). Here the same choice would silently
   disable the rollback the record exists to drive, so the record fails closed.
 - **Counting `MarkFailed` as one boot attempt.** A build that reports its own failure would run
   through the remaining attempts, each one a start the service manager performs, before it is

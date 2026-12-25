@@ -75,8 +75,9 @@ type Options[T any] struct {
 // Load returns the configuration of every layer: Defaults, under the file at Path, under the
 // overlay file Overlay resolves, restricted to OverlayAllow, under the environment variables of
 // EnvPrefix. inv supplies the environment when LookupEnv is nil. The error is the one of
-// [Options.files] when the overlay does not resolve, and otherwise the one [cfg.Load] returns,
-// every problem of every layer joined.
+// [Options.files] when the overlay does not resolve, and otherwise the one [cfg.Load] returns, the
+// problems of every layer joined; a layer that fails to load sets nothing, so its values are not
+// checked for conversion.
 func (o Options[T]) Load(inv *spec.Invocation) (cfg.Result[T], error) {
 	files, err := o.files(inv)
 	if err != nil {

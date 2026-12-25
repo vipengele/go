@@ -7,12 +7,13 @@ Status: accepted. It supersedes
 `0001-each-project-is-a-go-module-released-by-its-own-prefixed-tag.md`, where
 `0004-projects-nest-and-take-vanity-module-paths.md` reads a project's major version from, and how
 `0002-a-cross-project-dependency-is-a-released-version-linked-locally-by-go-work.md` is read today.
-It leaves the tag form of ADR-0001 and ADR-0004, the vanity host of
-`0047-go-vipengele-org-is-served-by-go-vanity.md` and the tool release workflow of
-`0033-a-tool-releases-through-the-update-release-workflow-pinned-at-the-update-tag.md` as they are.
+It moves the release's check of the vanity host of `0047-go-vipengele-org-is-served-by-go-vanity.md`
+from before the tag to the announce. It leaves the tag form of ADR-0001 and ADR-0004, that host and
+the tool release workflow of
+`0089-a-tool-releases-through-the-update-release-workflow-pinned-at-the-update-tag.md` as they are.
 
 Every library project is released by [toleo](https://github.com/pedromvgomes/toleo). `.toleo.yaml`
-lists the thirteen library projects as Go modules, and the `toleo*.yml` workflows validate, build,
+lists every library project as a Go module, and the `toleo*.yml` workflows validate, build,
 tag and announce them. A release is opened by `toleo release`, which writes each planned project's
 `CHANGELOG.md`, moves every sibling `require` to its planned version and records the plan in
 `.toleo/release.yaml` in a pull request of its own. Merging that pull request starts `toleo.yml`,

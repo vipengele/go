@@ -52,5 +52,5 @@
 //
 // The workflow that runs GoReleaser over the rendered file, signs the checksums and publishes the
 // release is .github/workflows/release-tool.yml of this repository, pinned by a tool at the commit SHA of the
-// tag of its update require (ADR-0033).
+// tag of its update require (ADR-0089).
 package goreleaser

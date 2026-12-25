@@ -11,8 +11,9 @@ import (
 // statusSchema is the schema version of the /status envelope.
 const statusSchema = 1
 
-// Handler returns the http.Handler that answers the health routes. Each request runs the checks
-// afresh under the request's context.
+// Handler returns the http.Handler that answers the health routes. Each request takes a snapshot
+// under its own context: it shares the run of a check in progress for another request and starts
+// the others. A client that goes away ends its own request, never a run other requests share.
 //
 //   - /livez runs only the Liveness checks, a check of both kinds included, and answers 200 with
 //     "ok" when they all pass and 503 with "down" otherwise. A Readiness check never runs for it,

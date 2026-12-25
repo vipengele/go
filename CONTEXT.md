@@ -55,45 +55,38 @@ _Avoid_: module list, manifest
 
 **Release**:
 One project at one version, identified by its tag. The tag is the publication: the module proxy
-serves the version from it. A release happens when the pull request adding its notes merges to
-`main`: `auto-release` validates and tests the project, tags it as `github-actions[bot]` and
-announces it (ADR-0037). One pull request can release a project and the siblings it requires: the
-workflow releases them tier by tier, and each dependent from a **Release commit**.
+serves the version from it. A release happens when the release pull request `toleo release` opens
+merges to `main`: `toleo.yml` builds each project it plans, tags it and announces it, a project never
+before a **Sibling** it requires. That pull request moves every sibling `require` to its planned
+version and writes each project's `CHANGELOG.md`, so a tag points to a commit of `main` (ADR-0053,
+`0053-projects-are-released-by-toleo.md`).
 _Avoid_: publish (nothing is uploaded)
-
-**Release commit**:
-The commit a dependent's tag points to: the merge commit with only the project's `go.mod` and
-`go.sum` changed, its sibling `replace`s dropped and the module tidied against the siblings' tags,
-subject `chore(release): <project> <version>`. It is built by the release workflow, deterministically,
-and is on no branch: `main` keeps the `replace` (ADR-0038).
-_Avoid_: release PR, release branch
 
 **Prefixed tag**:
 The tag form `source/<path>/vX.Y.Z`. Go resolves a module in a subdirectory only from a tag
 that starts with its directory path, so the tag names the repository directory, `source/`
 included, and not the **Vanity path**: the project `go.vipengele.org/cli/core` is tagged
-`source/cli/core/vX.Y.Z`. The workflow creates it as an unsigned annotated tag; a consumer names
-the module path and a version, never the tag.
+`source/cli/core/vX.Y.Z`. toleo creates it; a consumer names the module path and a version, never
+the tag.
 _Avoid_: version tag (a bare `vX.Y.Z` is not a release here)
 
 **Workspace**:
-The root `go.work`, which lists every project for local development (ADR-0006). CI never uses it,
-and a project never depends on it: a sibling developed alongside is reached through its directory
-`replace`.
+The root `go.work`, which lists every project. Local work and CI build every project but the examples
+through it, so a project builds against its **Sibling**s as they sit in the checkout. A release builds
+without it, against the siblings' planned versions (ADR-0053,
+`0053-projects-are-released-by-toleo.md`).
 _Avoid_: monorepo module
 
 **Sibling**:
-Another project in this repo that a project requires. While the two are developed together, the
-project's `go.mod` also replaces the sibling with the sibling's own directory. From its release
-notes to its tag it may keep the `replace` and require the sibling at the sibling's pending or
-tagged version; the **Release commit** drops it, so no tagged `go.mod` carries one (ADR-0006,
-ADR-0038).
+Another project in this repo that a project requires, at one of the sibling's tags. The project's
+`go.mod` never replaces it: the two are developed together through the **Workspace** (ADR-0053,
+`0053-projects-are-released-by-toleo.md`).
 A **Nested project** and the project enclosing it are siblings like any other two projects.
 _Avoid_: local dependency
 
 ## Library vocabulary
 
-These name what the `cli/core`, `cli/spec`, `cli/state`, `filelock`, `update` and `daemon` projects build (ADR-0003, ADR-0018, ADR-0019). They describe the tools
+These name what the `cli/core`, `cli/spec`, `cli/state`, `filelock`, `update` and `daemon` projects build (ADR-0003, ADR-0075, ADR-0019). They describe the tools
 a consumer writes with the library, not this repo; **Release** above is a version of a project here,
 and a tool's own releases are reached through a **Release source**.
 
@@ -120,7 +113,7 @@ version)
 **Dev build**:
 A binary whose version is not a release: anything but `vMAJOR.MINOR.PATCH`, optionally with a
 prerelease, that is not a Go pseudo-version. An unknown version, a pseudo-version and a version
-carrying build metadata are all dev builds (ADR-0007). `cli/spec/version` implements the rule (ADR-0010).
+carrying build metadata are all dev builds (ADR-0007). `cli/spec/version` implements the rule (ADR-0069).
 _Avoid_: debug build, snapshot, local build (a tagged release built locally is not a dev build)
 
 **Env**:
@@ -129,13 +122,14 @@ streams and the working directory. Code takes an `Env`, never `os.Getenv` or `os
 substitute it. An `Env` also answers, per standard stream, whether that stream is a terminal;
 anything that is not a terminal file, such as a buffer in a test, is not one. An `Env` also
 delivers the interrupt signals the process receives, as a channel (`Interrupts`) that `cli/core`
-fills from SIGINT and SIGTERM (ADR-0012). An `Env` does not
+fills from SIGINT and SIGTERM (ADR-0070). An `Env` does not
 carry the platform directories: `cli/spec/paths` resolves them (ADR-0009).
 _Avoid_: environment (also means a deployment such as staging), context (`context.Context`), config
 (values loaded from a file or flags)
 
 **Directory kind**:
-One of the five directories a tool keeps its files in: config, state, cache, data and log.
+One of the six directories a tool keeps its files in: config, state, cache, data, log and runtime
+(the **Runtime directory**).
 `cli/spec/paths` resolves one directory for each kind from the **Identity**, the operating system's
 layout and the environment (ADR-0009).
 _Avoid_: directory type, location, path (a resolved directory is a path, the kind is what it is
@@ -149,9 +143,9 @@ _Avoid_: platform, OS layout, directory scheme
 
 **Home**:
 The single root under which every **Directory kind** is a subdirectory (`config`, `state`, `cache`,
-`data`, `log`). It is set by the `Home` option or by the environment variable `<PREFIX>_HOME`, and
-is used as given, without the directory name appended (ADR-0009).
-_Avoid_: home directory (the user's own, `~`), root, base directory
+`data`, `log`, `runtime`). It is set by the `Home` option or by the environment variable
+`<PREFIX>_HOME`, and is used as given, without the directory name appended (ADR-0009). _Avoid_: home
+directory (the user's own, `~`), root, base directory
 
 **Configuration**:
 The values a user supplies to a tool, read into one struct whose fields are its **Key**s and whose
@@ -245,7 +239,7 @@ _Avoid_: version (a key of its own in some payloads)
 **Hook**:
 A function the **App** runs before or after every **Command** it runs, given the **Invocation** and
 the Command's path and **Annotation**s. It belongs to the tool, not to the Command, so a Command
-shared by several tools carries none; an update check is one (ADR-0009).
+shared by several tools carries none; an update check is one (ADR-0068).
 _Avoid_: middleware, callback, interceptor
 
 **Annotation**:
@@ -312,8 +306,9 @@ interval.
 _Avoid_: try, run, last check (when a cancelled check is meant)
 
 **Notice**:
-The one line on stderr, after an eligible command, naming a newer release than the running one; at
-most once per check interval.
+The one line on stderr, after an eligible command, naming a newer release than the running one. The
+check interval bounds **Check attempt**s, not Notices: a check cut off by the **Check wait** is no
+attempt, so the next command can show the stored release again.
 _Avoid_: banner, nag, alert
 
 **Check wait**:
@@ -323,7 +318,7 @@ _Avoid_: timeout, grace period (the **Supervisor**'s stop bound)
 
 **Update state**:
 What `update` remembers between runs: the time of the last **Check attempt** and the latest release
-version it saw. Losing or corrupting it costs one extra **Update check**, nothing more (ADR-0023).
+version it saw. Losing or corrupting it costs one extra **Update check**, nothing more (ADR-0081).
 _Avoid_: cache, update config
 
 **Watermark**:
@@ -420,7 +415,7 @@ _Avoid_: timeout, deadline, shutdown timeout
 A daemon reading its configuration again while it runs, on SIGHUP, and offering the new
 configuration to each **Runner** that accepts one. A configuration that fails validation is
 refused and every **Runner** keeps the one it holds; a **Runner** that cannot take an accepted one
-ends the run as a failed start does. Not available on Windows (ADR-0025).
+ends the run as a failed start does. Not available on Windows (ADR-0083).
 _Avoid_: hot reload, refresh, restart (a restart replaces the process)
 
 **Service**:
@@ -434,13 +429,13 @@ unit, agent, microservice
 A **Service**'s message to the operating system's service manager that it is ready, that it is
 stopping, or, repeatedly, that it is alive. It tells the manager about the process and is not the
 **Readiness** answer a **Health snapshot** gives; the alive message is sent only while **Liveness**
-holds. Only systemd receives it, and only on Linux (ADR-0030).
+holds. Only systemd receives it, and only on Linux (ADR-0088).
 _Avoid_: heartbeat, ping, readiness (the **Health check** question)
 
 **Socket activation**:
 The service manager opening a **Service**'s listening sockets and handing them to the process at
 start, so the sockets exist before the process is ready and outlive its restarts. A daemon that is
-not activated this way opens its own (ADR-0030).
+not activated this way opens its own (ADR-0088).
 _Avoid_: socket passing, inherited listener (the socket handed over, not the mechanism)
 
 **Lock**:
@@ -458,20 +453,20 @@ _Avoid_: pidfile (the **Holder record** is a separate file), lockfile
 **Instance lock**:
 The **Lock** a daemon takes so that only one instance of a tool runs at a time for one **Runtime
 directory**. The Lock alone decides which instance runs; a second instance fails fast, without
-waiting, with an error that says an instance is already running (ADR-0023).
+waiting, with an error that says an instance is already running (ADR-0080).
 _Avoid_: singleton, pidfile, mutex
 
 **Holder record**:
 A file beside the **Instance lock** in which the running instance writes its process id, so that the
 error of a second instance can name the process. It describes the holder and never decides who
-runs; it may be missing, stale or unreadable (ADR-0023).
+runs; it may be missing, stale or unreadable (ADR-0080).
 _Avoid_: pidfile (a pidfile is also the lock), lock file (the **Lock file** is the file the Lock is
 taken on)
 
 **Runtime directory**:
 The directory of a tool that holds the files of its running instance, the **Instance lock** and the
 **Holder record**. It is resolved by `cli/spec/paths` like the other directories and persists
-across logins (ADR-0009, ADR-0023).
+across logins (ADR-0009, ADR-0080).
 _Avoid_: XDG_RUNTIME_DIR (the system removes it at logout), tmp directory, run directory
 
 **Driver**:
@@ -541,7 +536,8 @@ _Avoid_: enum tag, value list
 ## Host vocabulary
 
 These name what the `host` project builds: the one object of a process that sets up what its work
-shares and runs that work.
+shares and runs that work. `httpserver`, `daemon` and `cli/core` are decided to run on it but do not
+depend on it (ADR-0065); a daemon runs **Runner**s under a **Supervisor**.
 
 **Host**:
 What sets up a process's configuration, logging and **Root context** and runs its **Hosted
@@ -567,13 +563,15 @@ _Avoid_: sidecar (a container), helper, plugin
 
 **Group**:
 Hosted services and tasks started in order, stopped in reverse and treated as one, itself a Hosted
-service or task. A daemon is a Group.
+service or task. ADR-0065 decides that a daemon is a Group; `daemon` runs **Runner**s under a
+**Supervisor**.
 _Avoid_: supervisor, module
 
 ## HTTP server vocabulary
 
 These name what the `httpserver` project builds: a hardened `*http.Server` that a service serves until
 its context ends, shared by a standalone service and by the **Runner** of a daemon (ADR-0049).
+**Operation**, **Open operation** and **Controller** are decided (ADR-0067) and have no code.
 
 **Request ID**:
 The identifier of one HTTP request, taken from a well-formed inbound `X-Request-Id` or generated, and
@@ -597,6 +595,19 @@ says whether it handles a given Rejection and, if so, sets the response's status
 The first that handles a Rejection answers it. The built-in link, last, writes the **Envelope**; a
 service may add problem details, or its own; an authenticator adds its own for its scheme (ADR-0049).
 _Avoid_: exception handler, error middleware, error renderer
+
+**Operation**:
+One method and path an OpenAPI document declares. A server driven by documents exposes its Operations
+and its health endpoints and nothing else (ADR-0067).
+_Avoid_: route, endpoint
+
+**Open operation**:
+An **Operation** whose document asks for no security, so a caller without credentials reaches it.
+_Avoid_: public endpoint, anonymous operation
+
+**Controller**:
+A value that lists the **Operation**s it handles, each with its handler.
+_Avoid_: resource, router, service
 
 **Drain**:
 The part of an HTTP server's stop in which requests already accepted finish within the **Grace
@@ -752,23 +763,28 @@ wire format), tag, label
 ## Security context vocabulary
 
 These name what `commons/securityctx` builds: who a piece of work runs as, carried in its
-`context.Context` and written into its log records (ADR-0057).
+`context.Context` and written into its log records (ADR-0095).
 
 **Security context**:
 What a piece of work runs as: a **Principal**, its own ID, the ID of the **Execution context** it was
 established in, when and where it was established, and the Security context it was run from, when it
 was. It begins where the work is authenticated, which can be later than where the work began, and a
-unit of work can hold several, in sequence or nested. It says who and nothing about what that identity
-may do. A `context.Context` that holds none grants nothing: absence is never read as a system actor.
+unit of work can hold several, in sequence or nested. It says who; what that identity may do is asked
+of its **Principal**. A `context.Context` that holds none grants nothing: absence is never read as a system actor.
 _Avoid_: session (a user's sign-in, which is one way a user Principal is established), identity
 (the Principal alone), auth context, permission set
 
 **Principal**:
 Who a **Security context** names: a user, identified by an ID, or a system actor, identified by the
-service it belongs to. It carries no claim, role or permission: what an identity may do is decided by
-the code that serves the work.
-_Avoid_: subject, claims, account, anonymous principal (there is none: a context that holds no
+service it belongs to. It answers whether it has a **Claim**, and an application may supply its own
+Principal to do so; one that supplies nothing has none (ADR-0066).
+_Avoid_: subject, account, anonymous principal (there is none: a context that holds no
 Security context is how unauthenticated work reads)
+
+**Claim**:
+Something that can be true of a **Principal**, a type and a value: the scope `pets:write` is one. Whether
+the Principal has it is answered when it is asked, not recorded when the Principal is authenticated.
+_Avoid_: permission, role, authority (each is at most a type of Claim)
 
 **Establish**:
 To create a **Security context** for work that has been authenticated. The code that establishes one
@@ -809,7 +825,9 @@ _Avoid_: backend, sink, collector (the receiving program, not the choice)
 
 These name what the `jobs` projects build: deferred work that runs at chosen times on a worker service,
 woken from outside the database so that a scale-to-zero database and scale-to-zero services stay asleep
-between runs (ADR-0053).
+between runs (ADR-0094, `0094-jobs-is-a-group-of-projects-woken-from-outside-the-database.md`). The one
+project, `jobs/core`, holds the model, the seams, the wire contract and an in-memory store. The **Job
+service**, the **Job worker** and the **Schedule**s are decided and have no code.
 
 **Job**:
 One execution of a **Job spec**: a unique identifier the **Job service** assigns and an ordered list of
@@ -964,7 +982,9 @@ _Avoid_: placeholder, tombstone
 ## Conversational vocabulary
 
 These name what the `ai` projects build: a neutral way to use a language model, in a conversation with tool use
-and prompt caching or in a one-shot **Query**, over any provider an adapter exists for (ADR-0055, ADR-0062).
+and prompt caching or in a one-shot **Query**, over any provider an adapter exists for (ADR-0055,
+ADR-0062). The projects are `ai/conversational/core`, which holds every type of this section, and
+`ai/anthropic`; `ai/core`, which ADR-0062 decides, and the **Query** have no code.
 
 **Model**:
 One configured language model: a provider's client bound to a model id and the settings that shape how it
@@ -975,7 +995,7 @@ _Avoid_: provider (also a layer of **Configuration**), driver (a **Service** man
 
 **Model description**:
 The id and the settings of a **Model**, without its API key, which a **Model** gives when asked and a
-**Turn**'s record keeps. Two descriptions that are equal name the same way of generating (ADR-0060).
+**Turn**'s record keeps. Two descriptions that are equal name the same way of generating (ADR-0096).
 _Avoid_: model info, model metadata
 
 **Model settings**:
@@ -1039,7 +1059,12 @@ _Avoid_: cost, billing
 ## Agent vocabulary
 
 These name what the `ai/agent` projects build: a long-running conversation with a language model that
-uses tools, held across many inputs that may be days apart, over any **Model** and any store.
+uses tools, held across many inputs that may be days apart, over any **Model** and any store. The one
+project, `ai/agent/core`, holds the store seam, its entries and an in-memory store. The **Agent** that
+runs a **Turn**, the queue and interrupt choices of a **Busy policy** and the **Compactor** are decided
+(ADR-0058, ADR-0096,
+`0096-the-agent-store-holds-encoded-entries-and-an-abandoned-turn-is-closed-not-resumed.md`) and
+have no code.
 
 **Agent**:
 The definition of how a conversation is held: a **Model**, a **Prompt**, a **Tool set**, a store of
@@ -1080,7 +1105,7 @@ _Avoid_: lease (a **Task**'s, in **Jobs**), lock (held on a file)
 **Abandoned Turn**:
 A **Turn** whose **Claim** expired before it finished and whose **Input** was not redelivered before another
 **Input** arrived. It is recorded as abandoned when that **Input** is admitted and never resumed; the
-**Model** is told its **Input** was not answered (ADR-0060).
+**Model** is told its **Input** was not answered (ADR-0096).
 _Avoid_: failed Turn, orphaned Turn
 
 **Busy policy**:
@@ -1109,7 +1134,9 @@ _Avoid_: receipt, delivery report, ack
 
 ## Query and eval vocabulary
 
-These name the one-shot layer of the `ai` projects and how they are scored (ADR-0057, ADR-0059).
+These name the one-shot layer of the `ai` projects and how they are scored. They are decided
+(ADR-0057, `0057-every-ai-capability-is-a-group-with-a-core-and-query-is-the-typed-one-shot-layer.md`,
+ADR-0059, ADR-0063) and no project implements them.
 
 **Query**:
 One call to a **Model** with a **Prompt** and no **Tool**s, whose answer is a value of a declared Go type. The

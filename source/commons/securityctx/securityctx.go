@@ -90,8 +90,8 @@ func (s SecurityContext) Parent() (SecurityContext, bool) {
 // execution context.
 //
 // Establish is unrestricted: any principal may be established over any security context. It
-// belongs where the identity of the work becomes known, such as an authenticated request or a
-// daemon's start.
+// belongs where work is authenticated, such as an authenticated request or a job whose delivery was
+// verified, and not at the start of a process, which authenticates nothing.
 func Establish(ctx context.Context, principal Principal, opts ...Option) (context.Context, error) {
 	return establish(ctx, principal, opts)
 }
@@ -121,8 +121,8 @@ func From(ctx context.Context) (SecurityContext, bool) {
 // holds no security context: From reports none, and a security context established over it has no
 // parent. ctx itself keeps its security context.
 //
-// Detach belongs where work starts under the identity of no caller, such as a server's requests
-// served under a context a daemon established its own principal in.
+// Detach belongs where work starts under the identity of no caller, such as a server's requests: they
+// must not inherit a security context the context the server runs under happens to hold.
 func Detach(ctx context.Context) context.Context {
 	// A nil value under ctxKey shadows every security context above it, and from reads it as none.
 	return context.WithValue(ctx, ctxKey{}, nil)

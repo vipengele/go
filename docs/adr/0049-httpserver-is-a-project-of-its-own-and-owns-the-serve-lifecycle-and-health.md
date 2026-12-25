@@ -1,7 +1,7 @@
 # `httpserver` is a project of its own and owns the serve lifecycle and health
 
 Status: accepted. It supersedes the placement in
-`0026-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md`: the kit is a project,
+`0084-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md`: the kit is a project,
 not a package of `daemon`, and that record's rejected option "The kit as its own project" is
 reversed. The rest of that record stands: the fixed middleware order, the authenticator, the
 unauthenticated paths, hosts and origins, TLS, the logger, the limits and the error envelope, with
@@ -11,6 +11,9 @@ wire contract stand but whose home moves, and the HTTP clause of
 `0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md`, whose Runner contract stands
 but whose serving mechanics move. It amends the `daemon` row of ADR-0003's table (the HTTP server
 kit and health are no longer `daemon`'s).
+`0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
+amends it: `httpserver` requires `host`, and the Runner that wraps it is a Service of `httpserver`.
+The code follows this record: that Runner is in `daemon`.
 
 A service that is not a daemon, such as a web backend run in a container behind a proxy, needs the
 same hardened `*http.Server`, the same probes and the same graceful stop, and must not take
@@ -30,7 +33,7 @@ one implementation of each.
   shutdown calls `Shutdown` within a grace period and `Close` when the grace ends first, with a
   `BaseContext` free of the start context's cancellation that is cancelled only once the **Drain**
   ends. It subscribes to no signal: the caller cancels the context, as in
-  `0012-signals-are-registered-by-execute-and-injected-through-env.md`.
+  `0070-signals-are-registered-by-execute-and-injected-through-env.md`.
 - **The Runner wraps it.** The HTTP Runner of `daemon` keeps the Supervisor contract of ADR-0021
   (`Start` returns once ready, `Done` and `Err`, stop before start, `Order`) and takes the binding,
   TLS and drain from `httpserver`. The behaviour ADR-0021 states is unchanged.
@@ -70,7 +73,7 @@ one implementation of each.
   the builder fails unless that list and the allowed methods are non-empty. It echoes a matching origin
   with `Vary: Origin`, answers a preflight with 204 before authentication, since a preflight carries no
   credentials, and sends `Access-Control-Allow-Credentials` only when asked. It sits immediately after
-  AllowOrigins and before RequireAuth. Off, the module behaves as ADR-0026 describes.
+  AllowOrigins and before RequireAuth. Off, the module behaves as ADR-0084 describes.
 - **Rejections and the error handlers.** What a response to a refused request looks like is the
   service's to decide, not the kit's. Every refusal the kit makes (Recover's 500, AllowHosts' 421,
   AllowOrigins' 403, RequireAuth's 401, a `*RequestError` of `DecodeJSON`) is a **Rejection**: a
@@ -147,8 +150,8 @@ one implementation of each.
 - **The kit renders its refusals in the envelope, with no seam.** A service that wants problem
   details, or its own code scheme, would rewrite every middleware or wrap the server, and rendering
   an error is the service's concern, not the transport kit's. This reverses the Errors clause of
-  ADR-0026 (every rejection is the envelope), which stands only as the default handler.
-- **An option list.** Every setting an option function that `New` applies, as ADR-0026 has it: no
+  ADR-0084 (every rejection is the envelope), which stands only as the default handler.
+- **An option list.** Every setting an option function that `New` applies, as ADR-0084 has it: no
   chaining, validation reported at one call and no place to hold what a factory registers.
 - **One replaceable Error handler.** Two concerns cannot each contribute: an authenticator that
   redirects a browser and a service that wants problem details for the rest would have to be wrapped

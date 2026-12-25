@@ -5,7 +5,7 @@ Status: accepted. It supersedes the placement of the redactor in
 `0054-redaction-rules-live-in-commons-redaction-and-logging-is-an-adapter.md` supersedes the placement of
 the redactor, its rules and the redacting writer decided here, which now live in `commons/redaction`; the
 rule that libraries take only a Redacting logger stands.
-It amends the logger option of `0026-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md` and of `0049-httpserver-is-a-project-of-its-own-and-owns-the-serve-lifecycle-and-health.md`
+It amends the logger option of `0084-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md` and of `0049-httpserver-is-a-project-of-its-own-and-owns-the-serve-lifecycle-and-health.md`
 and supersedes the clause of `0048-httpclient-is-a-project-of-its-own.md` that `httpclient` reports
 through no logging project.
 

@@ -21,7 +21,11 @@
 // conversational.Complete folds them into a response. A conversation with tools is a loop: complete, run
 // the tools the assistant message asks for with ToolSet.Execute, append both messages and complete again.
 // The caller marks the content of earlier turns cacheable, and the adapter puts at most three cache
-// breakpoints on the last marked block of the tools, the system prompt and the messages.
+// breakpoints on the last marked block of the tools, the system prompt and the messages. The provider
+// caches in that order, so a breakpoint covers every section before it: a tool marked Uncached leaves the
+// system prompt and the messages without one, and a system block that is neither marked nor blank leaves
+// the messages without one. Content that varies between requests therefore belongs in the last user
+// message, not in an unmarked system block, when the conversation is to be cached.
 //
 // Requests go through the given httpclient.Client and nothing else: the adapter reads no ANTHROPIC_*
 // environment variable. It marks each request idempotent, so the client's retry filter may repeat it, and it

@@ -1,0 +1,34 @@
+# An OpenAPI document drives an HTTP server
+
+Status: accepted. It amends `0084-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md`:
+which requests skip authentication may also be decided per request. The order is unchanged.
+
+`httpserver/openapi` serves the operations of OpenAPI 3.1 documents and refuses everything else. Its
+behaviour is one contract with the TypeScript server (vipengele/typescript ADR-0044), checked in both
+repositories by the same cases.
+
+- **A nested project, `source/httpserver/openapi`.** It means nothing without `httpserver`, and a
+  service that does not use it resolves no OpenAPI library.
+- **`httpserver` still authenticates.** The module only tells it which requests match an open
+  operation, so an unknown path is 401 before it is 404 and an authenticator's own error handlers and
+  responder keep working. The module configures the server it is given to, so forgetting a step is not
+  possible; served any other way it refuses every request.
+- **Scopes are asked of the Principal** (ADR-0066), before the body is read.
+- **`getkin/kin-openapi` reads and routes; `santhosh-tekuri/jsonschema` validates.** The second is the
+  engine the first wraps. Used directly it compiles each schema once, at start-up, and an external
+  reference or a pattern it cannot compile fails there. Through `kin-openapi`, such a schema falls back
+  to a validator that ignores the 3.1 keywords, and custom formats recompile the schema on every
+  request.
+- **Operations are listed in code.** A controller returns its Operations, each pairing a method and a
+  path with a typed handler, and start-up checks the list against the documents. A generator may write
+  that list from comments; the module never needs it.
+
+## Considered options
+
+- **`pb33f/libopenapi-validator`.** Its strict mode, needed to refuse undeclared query parameters,
+  refuses a valid body described with `prefixItems`; `/pets/7/` matches `/pets/{id}`; and it brings
+  34 modules to `kin-openapi`'s 10.
+- **Authenticating inside the module.** Authentication would live in two places, and an authenticator
+  that configures the server through its `Binding` would lose that.
+- **Matching methods to `operationId` by reflection.** Renaming a method breaks its route, and a wrong
+  signature is found at start-up instead of by the compiler.
