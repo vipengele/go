@@ -47,7 +47,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   way to decide opens a secured operation.
 - What a server serves lives in the `HandlerConfig` that `ConfigureServer` returns, never on the `API`,
   which can be built more than once.
-- Nothing logged quotes a request or response value. The text of an `encoding/json` error can, so only
-  the field and the Go type are logged.
+- Nothing logged quotes a request or response value. The text of an `encoding/json` error can, and
+  so can `UnmarshalTypeError.Field`, which holds map keys: of a request body that does not decode, only
+  the Go type and the byte offset are logged.
 - Only this module depends on the OpenAPI libraries, `github.com/getkin/kin-openapi` and
   `github.com/santhosh-tekuri/jsonschema/v6`.

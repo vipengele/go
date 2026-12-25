@@ -209,9 +209,10 @@ func (req *Request[T]) decode(data []byte, isJSON bool) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if err := decoder.Decode(&req.Body); err != nil {
-		// The text of a decoding error can quote the body.
+		// The text of a decoding error can quote the body, and so can UnmarshalTypeError.Field, which
+		// holds the keys of the maps on the way to the value.
 		if wrong := (*json.UnmarshalTypeError)(nil); errors.As(err, &wrong) {
-			return mismatch(fmt.Sprintf("field %q is of type %v", wrong.Field, wrong.Type))
+			return mismatch(fmt.Sprintf("decoding a value of type %v failed at byte offset %d", wrong.Type, wrong.Offset))
 		}
 		return mismatch(fmt.Sprintf("decoding failed with a %T", err))
 	}

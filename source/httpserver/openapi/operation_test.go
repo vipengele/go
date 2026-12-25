@@ -50,6 +50,9 @@ func TestRequestBodyTypes(t *testing.T) {
 		Name string    `json:"name"`
 		Born time.Time `json:"born"`
 	}
+	type limits struct {
+		Limits map[string]int `json:"limits"`
+	}
 	const jsonType, text = "application/json", "text/plain"
 	wantBody(t, jsonType, `{"name":"Rex","extra":1}`, pet{Name: "Rex"})
 	wantBody[any](t, jsonType, `{"n":12345678901234567890}`, map[string]any{"n": json.Number("12345678901234567890")})
@@ -61,8 +64,10 @@ func TestRequestBodyTypes(t *testing.T) {
 	wantBody(t, "", "", pet{})
 	wantBody(t, "", "", NoBody{})
 
-	wantMismatch[pet](t, jsonType, `{"name":{"password":"hunter2"}}`, `field "name" is of type string`)
-	wantMismatch[int](t, jsonType, `"hunter2"`, "is of type int")
+	wantMismatch[pet](t, jsonType, `{"name":{"password":"hunter2"}}`, "type string failed at byte offset")
+	wantMismatch[int](t, jsonType, `"hunter2"`, "type int failed at byte offset")
+	wantMismatch[map[string]int](t, jsonType, `{"hunter2":"x"}`, "type int failed at byte offset")
+	wantMismatch[limits](t, jsonType, `{"limits":{"hunter2":"x"}}`, "type int failed at byte offset")
 	wantMismatch[pet](t, jsonType, `{"born":"hunter2"}`, "decoding failed")
 	wantMismatch[pet](t, text, "hunter2", "the body is not JSON")
 	wantMismatch[NoBody](t, jsonType, `{"a":"hunter2"}`, "it is for no body")
