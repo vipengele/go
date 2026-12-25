@@ -21,7 +21,7 @@ cannot find the modules.
 In your tool's module, require the four modules:
 
 ```bash
-go get go.vipengele.org/cli/core@v0.4.0 go.vipengele.org/cli/spec@v0.3.1 go.vipengele.org/config@v0.2.1 go.vipengele.org/update@v0.2.1
+go get go.vipengele.org/cli/core@v0.5.0 go.vipengele.org/cli/spec@v0.4.0 go.vipengele.org/config@v0.2.1 go.vipengele.org/update@v0.2.1
 ```
 
 Releasing (step 5) also needs [minisign](https://jedisct1.github.io/minisign/) on your machine,
