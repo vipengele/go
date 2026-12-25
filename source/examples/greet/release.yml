@@ -25,7 +25,7 @@ jobs:
     # run starts, and its publish job creates the release.
     permissions:
       contents: write
-    uses: vipengele/go/.github/workflows/release-tool.yml@93870fcceecdfa9ebfee45603e4ca7c1d8447d74 # source/update/v0.2.1
+    uses: vipengele/go/.github/workflows/release-tool.yml@3421abb00e2d7a152caae68175f3ebc04dba3664 # source/update/v0.2.2
     with:
       environment: release
     secrets:

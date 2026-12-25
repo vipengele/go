@@ -3,9 +3,9 @@ module go.vipengele.org/examples/greet
 go 1.27.5
 
 require (
-	go.vipengele.org/cli/core v0.4.0
+	go.vipengele.org/cli/core v0.5.0
 	go.vipengele.org/cli/spec v0.4.0
-	go.vipengele.org/config v0.2.0
+	go.vipengele.org/config v0.2.1
 	go.vipengele.org/update v0.2.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/mod v0.44.0
