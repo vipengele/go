@@ -137,6 +137,9 @@ A request body checked against a schema nests at most 100 levels of arrays and o
 level and `[{}]` two. A deeper one is refused with a 400 whose only error for the body has an empty
 path, whatever else is wrong with the body.
 
+The headers a document declares for a response, required ones included, are not checked, but for
+`Content-Type`.
+
 A JSON response body checked against a schema nests at most 1000 levels of arrays and objects, counted
 in the same way. A deeper one is refused with a 500.
 
