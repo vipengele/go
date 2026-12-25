@@ -25,6 +25,14 @@ func TestPrincipalAccessors(t *testing.T) {
 	}
 }
 
+// ofKind is an application's Principal of any Kind.
+type ofKind struct {
+	*account
+	kind securityctx.Kind
+}
+
+func (p ofKind) Kind() securityctx.Kind { return p.kind }
+
 func TestPrincipalValidate(t *testing.T) {
 	valid := []securityctx.Principal{
 		securityctx.User("alice"),
@@ -51,6 +59,8 @@ func TestPrincipalValidate(t *testing.T) {
 		"service with space":     securityctx.System("bill ing"),
 		"over-long service":      securityctx.System(strings.Repeat("s", 65)),
 		"nil principal":          nil,
+		"unknown kind":           ofKind{&account{id: "alice"}, "robot"},
+		"empty kind":             ofKind{&account{id: "alice"}, ""},
 	}
 	for name, p := range invalid {
 		t.Run(name, func(t *testing.T) {
