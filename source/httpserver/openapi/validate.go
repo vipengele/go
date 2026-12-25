@@ -40,12 +40,7 @@ func (c *checker) request(r *http.Request, pathParams map[string]string) (*input
 	}
 	var document any
 	if data != nil {
-		document, err = decodeJSON(data)
-		// Decoders differ in which of two members of one name they keep, so a handler could get the one
-		// that was not judged. encoding/json reads invalid UTF-8 as U+FFFD, and names are compared so.
-		if err == nil && !jsontext.Value(data).IsValid(jsontext.AllowInvalidUTF8(true)) {
-			err = errors.New("openapi: an object of the request body repeats a name")
-		}
+		document, err = decodeBody(data)
 		if err != nil {
 			return nil, &httpserver.Rejection{
 				Status: http.StatusBadRequest, Code: httpserver.CodeBadRequest,
@@ -70,6 +65,17 @@ func (c *checker) request(r *http.Request, pathParams map[string]string) (*input
 		}
 	}
 	return result, nil
+}
+
+// decodeBody decodes a JSON body, of a request or a response, in which no object repeats a name.
+func decodeBody(data []byte) (any, error) {
+	value, err := decodeJSON(data)
+	// Decoders differ in which of two members of one name they keep, so whoever reads the body could get
+	// the one that was not judged. encoding/json reads invalid UTF-8 as U+FFFD, and names are compared so.
+	if err == nil && !jsontext.Value(data).IsValid(jsontext.AllowInvalidUTF8(true)) {
+		return nil, errors.New("openapi: an object of a body repeats a name")
+	}
+	return value, err
 }
 
 // readBody reports whether r has a body and, for a JSON one, reads it and returns its schema, if any.
@@ -802,7 +808,7 @@ func (w *response) send() {
 		w.refuse("body", "")
 		return
 	case w.content && !bodyless && (!w.headOperation || w.body.Len() > 0):
-		value, err := decodeJSON(w.body.Bytes())
+		value, err := decodeBody(w.body.Bytes())
 		if err != nil {
 			w.refuse("json", "")
 			return

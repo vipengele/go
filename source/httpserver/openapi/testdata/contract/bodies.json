@@ -129,6 +129,18 @@
       "expect": {"status": 400, "code": "bad_request"}
     },
     {
+      "name": "a body that repeats a name is a bad request",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"name\": \"Rex\", \"name\": \"Max\"}"
+      },
+      "expect": {"status": 400, "code": "bad_request"}
+    },
+    {
       "name": "a missing required body is a bad request",
       "documents": ["bodies"],
       "catchAll": {"respond": {"status": 204}},

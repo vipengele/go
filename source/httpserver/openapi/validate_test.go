@@ -749,6 +749,7 @@ func TestResponse(t *testing.T) {
 		{name: "long number", c: c, contentType: "application/json", body: `{"n":1` + strings.Repeat("0", maxNumberLength) + `}`, refused: "number"},
 		{name: "missing property", c: c, contentType: "application/json", body: `{}`, refused: "required at " + schema},
 		{name: "undeclared property", c: c, contentType: "application/json", body: `{"n":1,"s3cret":1}`, refused: "additionalProperties at " + schema},
+		{name: "a repeated name", c: c, contentType: "application/json", body: `{"n":"s3cret","n":1}`, refused: "json"},
 		{name: "not json", c: c, contentType: "application/json", body: `s3cret`, refused: "json"},
 		{name: "no body", c: c, contentType: "application/json", refused: "json"},
 		{name: "nothing written", c: c, refused: "content type"},

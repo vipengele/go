@@ -77,6 +77,13 @@ A request served by the `GET` operation of its path, a `HEAD` request included, 
 operation. `errors` is compared as a set of `(in, path)` pairs: how many failures a server lists for
 one place, and their messages, are its own.
 
+A parameter's text is read as a type its schema names, or implies when it names none, and where the
+schema refuses that, as a type it only implies (by `enum`, `const` or a numeric keyword) or as the
+string it is written as when the schema names or implies a string.
+
+A JSON body in which an object repeats a name is refused as malformed JSON, whichever of the members
+the schema allows: a request with a 400, a response with a 500.
+
 A server lists at most 100 errors in a refusal, and the JSON Pointer of an error in a body has at most
 1024 bytes: a longer one is that of the innermost enclosing value that fits. Which errors of more than
 100 it lists is its own.

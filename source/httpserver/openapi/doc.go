@@ -45,8 +45,9 @@
 // Every response is checked against the document, those a raw handler writes included. One the document
 // does not allow is answered 500, and the log names the operation, the rule broken and where the
 // document states it, never anything of the response, its property names included. Of a response
-// too large for its errors to be listed, by the measure of a request, it names only the schema. The error
-// a Handler returns is answered as httpserver.Handler answers it, as problem details, and is not checked.
+// too large for its errors to be listed, by the measure of a request, it names only the schema. A JSON
+// response in which an object repeats a name is refused as invalid JSON. The error a Handler returns is
+// answered as httpserver.Handler answers it, as problem details, and is not checked.
 //
 // An operation declared as HEAD needs no body, whatever content the document lists for its response:
 // the status and the Content-Type are checked, and a body only when the handler writes one. Where a

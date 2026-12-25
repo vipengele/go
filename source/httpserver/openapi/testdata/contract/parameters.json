@@ -27,6 +27,14 @@
             "responses": {"204": {"description": "none"}}
           }
         },
+        "/either": {
+          "get": {
+            "parameters": [
+              {"name": "v", "in": "query", "schema": {"anyOf": [{"type": "boolean"}, {"enum": [10, 20]}]}}
+            ],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
         "/header": {
           "get": {
             "parameters": [
@@ -127,6 +135,20 @@
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "GET", "target": "/query?b=yes"},
       "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "b"}]}
+    },
+    {
+      "name": "a query value is read as a type its schema implies where the named one is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/either?v=10"},
+      "expect": {"status": 204, "operation": "GET /either", "catchAll": true}
+    },
+    {
+      "name": "a query value that no reading satisfies is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/either?v=30"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
     },
     {
       "name": "the items of a repeated query array convert",
