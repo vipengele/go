@@ -5,7 +5,7 @@ Status: extends ADR-0016
 not supersede: the web redirect is still read first and the REST API is still the fallback. Applies
 to every page of the release list that ADR-0027 reads on the Beta and Edge channels. Realises the
 `Token func(ctx) (string, error)` that ADR-0003 sketches for the source. Keeps its cache beside the
-check state of ADR-0023 (`0023-update-keeps-its-check-state-through-cli-state.md`).
+check state of ADR-0081 (`0081-update-keeps-its-check-state-through-cli-state.md`).
 
 An unauthenticated address is limited to sixty REST API requests an hour, shared by everyone behind
 it (ADR-0016). `GitHubSource` reaches the API when the redirect does not answer on the Stable channel and always on
@@ -40,7 +40,7 @@ without paying for an unchanged answer.
 - **Conditional requests from a cache file.** `GitHubSource.Cache` is a `ResponseCache` with `Get`
   and `Put` over a `CachedResponse{ETag, Body}`. A nil `Config.Source` gets
   `NewFileResponseCache`, the file `github-cache.json` in `StateDir`, written through `cli/state`
-  (directory 0700, file 0600, atomic) as ADR-0023 does for the check state. Its I/O is bounded by the
+  (directory 0700, file 0600, atomic) as ADR-0081 does for the check state. Its I/O is bounded by the
   `ctx`, with the goroutine-and-select shape of `fileStore`.
   - A request carries `If-None-Match` only when an entry exists for its URL. A 304 is decoded
     through the path a 200 is. A 200 with an ETag replaces the entry once its body has been read

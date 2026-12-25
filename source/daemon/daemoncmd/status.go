@@ -41,7 +41,7 @@ var ErrBadStatus = errors.New("bad status response")
 // The URL carries no credential: no userinfo and no token in the query. The commands write the
 // URL, and the text net/http returns for a failed request, into their errors as they are, and a
 // request passes proxies and logs this package does not control. A credential travels in a header
-// (docs/adr/0050-a-daemons-status-url-carries-no-secret-and-its-client-policy-is-the-consumers.md).
+// (docs/adr/0092-a-daemons-status-url-carries-no-secret-and-its-client-policy-is-the-consumers.md).
 type Resolver func(ctx context.Context, inv *spec.Invocation) (string, error)
 
 // StatusOption configures the command [NewStatus] returns.

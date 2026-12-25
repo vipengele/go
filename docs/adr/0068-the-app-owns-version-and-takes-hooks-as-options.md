@@ -1,6 +1,6 @@
 # The `App` owns `version` and takes hooks as options
 
-Status: amends ADR-0003 and ADR-0005. Amended by `0016-pre-run-hooks-return-the-context.md`, which
+Status: amends ADR-0003 and ADR-0005. Amended by `0073-pre-run-hooks-return-the-context.md`, which
 has a pre-run hook return the context, and by
 `0017-the-config-command-group-is-an-opt-in-app-option.md`, which places the `version` command in
 `cli/core/command/version`.

@@ -10,7 +10,7 @@ anchors:
   - path: source/update/apply.go
     blob: d8e9d646d63e
   - path: docs/adr/0031-update-on-windows.md
-    blob: 7de9a1888c78
+    blob: bc1cab41bb63
 confidence: verified
 ---
 

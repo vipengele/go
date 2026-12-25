@@ -2,7 +2,7 @@
 
 Status: accepted. It takes up the systemd readiness notification and socket activation that
 `0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` lists as
-out of scope, and keeps to `0024-service-drivers-are-selected-at-runtime.md`
+out of scope, and keeps to `0082-service-drivers-are-selected-at-runtime.md`
 (runtime `GOOS` selection, no build tags) and to
 `0028-driver-specific-settings-are-options-not-config-fields.md` (a driver setting is an option, not
 a `Config` field).
@@ -25,7 +25,7 @@ opt-in: nothing is detected automatically.
   supplies its own.
 - **Off Linux and outside systemd everything is a no-op.** Each entry point does nothing when
   `runtime.GOOS` is not `linux` or when its variables are absent, so a cross-platform daemon keeps one
-  code path (ADR-0024).
+  code path (ADR-0082).
 - **A notify failure never fails `Run`.** A failed send is logged by the Supervisor's logger and the
   run goes on: the daemon works whether or not systemd hears about it.
 - **Readiness follows the starts.** `READY=1` is sent once, on the goroutine of `Run`, at the point
@@ -71,7 +71,7 @@ start at the start timeout.
   dependency for a few hundred lines of standard library, and it reads the process environment
   directly.
 - **`os.Getenv`.** Rejected: a test would have to mutate the process environment, which is shared
-  state, and the injected `spec.Env` is how the rest of the library reads it (`0012-signals-are-registered-by-execute-and-injected-through-env.md`).
+  state, and the injected `spec.Env` is how the rest of the library reads it (`0070-signals-are-registered-by-execute-and-injected-through-env.md`).
 - **An unconditional heartbeat.** A `WATCHDOG=1` on a timer whatever the checks say. Rejected: it
   proves only that the clock goroutine runs, so systemd never restarts a process whose liveness
   checks fail.

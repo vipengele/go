@@ -18,4 +18,4 @@ Package `health` of `go.vipengele.org/httpserver` carries a second, line-for-lin
 
 Code that must tell a check's own timeout from the caller's cancellation therefore decides from `Err()` of each context (check ctx `DeadlineExceeded` while the caller's ctx is live) and reads `Cause` only from the caller's ctx; `Health.endedErr` does this (`source/httpserver/health/health.go:754-762`). A test using a manual clock that asserts `context.Cause` on such a context gets nil where the system clock would give a cause.
 
-The seams are `daemon.WithClock`/`WithReady` (`source/daemon/option.go:82`, `:99`) and `health.WithClock` (`health.go:403`); see `docs/adr/0028-lifecycle-time-and-readiness-are-injectable-seams.md`.
+The seams are `daemon.WithClock`/`WithReady` (`source/daemon/option.go:82`, `:99`) and `health.WithClock` (`health.go:403`); see `docs/adr/0086-lifecycle-time-and-readiness-are-injectable-seams.md`.

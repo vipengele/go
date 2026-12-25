@@ -1,6 +1,6 @@
 # An OpenAPI document drives an HTTP server
 
-Status: accepted. It amends `0026-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md`:
+Status: accepted. It amends `0084-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md`:
 which requests skip authentication may also be decided per request. The order is unchanged.
 
 `httpserver/openapi` serves the operations of OpenAPI 3.1 documents and refuses everything else. Its

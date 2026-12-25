@@ -24,7 +24,7 @@ install without being asked.
   (GitHub `prerelease: true`) is at least Beta. A draft, and a tag that is not a release version,
   is never eligible.
 - **Ordering is semver on every channel.** Releases are compared with `cli/spec/version.Newer`
-  (ADR-0010), and so is the watermark. An edge tag carries an increasing pre-release number
+  (ADR-0069), and so is the watermark. An edge tag carries an increasing pre-release number
   (`v1.4.0-edge.147`) so that the order is the one semver defines.
 - **The channel is a parameter of every Source.** `Source.Latest(ctx, ch)` returns the highest
   release `ch` receives. `Release` gains no field: the channel is derived from the tag and the

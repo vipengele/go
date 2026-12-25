@@ -4,7 +4,7 @@ Status: accepted. It applies ADR-0001 (a project is released alone) and ADR-0004
 directory with its own `go.mod` and a vanity module path) to the HTTP client, and leaves
 `0041-httpclient-engine-and-transport-seam.md` as it stands: that record decides the Engine and the
 Transport seam, this one decides where the code lives.
-`0051-httpclient-builds-its-resilience-filters-on-resilience.md` supersedes the rule that `httpclient`
+`0093-httpclient-builds-its-resilience-filters-on-resilience.md` supersedes the rule that `httpclient`
 requires no sibling, and `0053-projects-are-released-by-toleo.md` the directory `replace` between
 siblings.
 
@@ -35,7 +35,7 @@ release. `httpclient` shares none of the three with a sibling:
 
 - **`httpclient` is one project at `source/httpclient`.** Its public packages are subdirectories,
   `httpclienttest` among them; everything not meant for consumers is under `internal/`.
-- **The project requires no sibling and adds no module dependency** (superseded by ADR-0051 for
+- **The project requires no sibling and adds no module dependency** (superseded by ADR-0093 for
   `resilience` and `commons`). A dependency inside it reaches
   every consumer of the client, so a dependency that only some consumers want belongs in a project
   of its own.

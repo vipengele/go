@@ -1,7 +1,7 @@
 # Install replaces the executable with two renames and keeps a backup
 
-Status: extends ADR-0021
-(`0021-extraction-derives-the-format-from-config-and-stages-the-binary-in-the-callers-directory.md`),
+Status: extends ADR-0078
+(`0078-extraction-derives-the-format-from-config-and-stages-the-binary-in-the-callers-directory.md`),
 whose `*Staged` binary the install step consumes. Its behaviour on Windows, the stale backup and the
 Windows verification are refined by ADR-0031 (`0031-update-on-windows.md`).
 

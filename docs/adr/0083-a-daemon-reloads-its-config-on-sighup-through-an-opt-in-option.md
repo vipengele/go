@@ -1,10 +1,10 @@
 # A daemon reloads its config on SIGHUP through an opt-in option
 
 Status: accepted. It amends
-`0014-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`, whose "signals are
+`0071-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md`, whose "signals are
 the caller's" holds for SIGINT and SIGTERM, while SIGHUP belongs to the Supervisor of a daemon that
 asks for reload. It fills the reload item that
-`0023-a-daemons-single-instance-is-a-filelock-try-lock-with-a-holder-record.md` leaves out of
+`0080-a-daemons-single-instance-is-a-filelock-try-lock-with-a-holder-record.md` leaves out of
 scope. Reload needs no `*_windows.go` file; those `daemon` holds serve other work, such as the Windows
 service of `0034-a-requested-restart-on-windows-is-a-non-zero-service-exit.md`, and have CI
 run its tests on Windows (`0030-windows-tests-run-for-projects-with-windows-files.md`).

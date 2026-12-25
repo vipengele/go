@@ -26,7 +26,7 @@ running.
 - **The reporter runs for `/status` and `Health.Snapshot` only.** `/livez` and `/readyz` never call
   it, so a slow store cannot slow a probe.
 - **The reporter is bounded like a check.** It runs under the check timeout, a panic is recovered,
-  and at most one call is in flight: a reporter that is stuck is not called again, and every
+  and at most one call is in flight, shared by the snapshots taken meanwhile: a reporter that is stuck is not called again, and every
   snapshot meanwhile reports `unknown` with an `error` saying why.
 - **The wire fields.** `status` is always present: `idle`, `pending`, `confirmed`, `rolled_back` or
   `unknown`. Then, each omitted when empty: `from_version`, `to_version`, `boot_attempts`, `reason`,
