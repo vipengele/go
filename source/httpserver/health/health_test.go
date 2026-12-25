@@ -11,10 +11,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/commons/clock/clocktest"
+	"go.vipengele.org/commons/execctx"
+	"go.vipengele.org/commons/securityctx"
 )
 
 func pass(context.Context) error { return nil }
@@ -194,6 +197,16 @@ func blockingCheck(entered chan<- struct{}) Check {
 	}
 }
 
+// awaitIdle waits until the call in progress in s, if any, has returned.
+func awaitIdle[T any](s *callState[T]) {
+	s.mu.Lock()
+	c := s.current
+	s.mu.Unlock()
+	if c != nil {
+		<-c.returned
+	}
+}
+
 // snapshotAsync takes a Snapshot of h under ctx in a goroutine of its own and delivers it on the
 // returned channel.
 func snapshotAsync(h *Health, ctx context.Context) <-chan Snapshot {
@@ -244,6 +257,7 @@ func TestSnapshotCallerCancelIsNotATimeout(t *testing.T) {
 	if got.Status != CheckFail || got.Error != context.Canceled.Error() {
 		t.Errorf("check = %+v, want a fail with %q", got, context.Canceled)
 	}
+	clock.Advance(time.Minute)
 	awaitNoTimers(t, clock)
 }
 
@@ -263,6 +277,93 @@ func TestSnapshotCallerDeadlineIsNotATimeout(t *testing.T) {
 	if got.Status != CheckFail || got.Error != context.DeadlineExceeded.Error() {
 		t.Errorf("check = %+v, want a fail with %q", got, context.DeadlineExceeded)
 	}
+}
+
+// startedRun returns a Health whose one check has been started by a Snapshot under a context that
+// has since been cancelled. The check returns nil once release is closed and ignores its context;
+// calls counts how often it ran.
+func startedRun(t *testing.T) (h *Health, release chan struct{}, calls *atomic.Int32) {
+	t.Helper()
+	entered := make(chan struct{}, 1)
+	release, calls = make(chan struct{}), &atomic.Int32{}
+	h = New(WithCheckTimeout(time.Minute))
+	mustAdd(t, h, "slow", func(context.Context) error {
+		calls.Add(1)
+		entered <- struct{}{}
+		<-release
+		return nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	dropped := snapshotAsync(h, ctx)
+	<-entered
+	cancel()
+	if got := (<-dropped).Checks[0]; got.Status != CheckFail || got.Error != context.Canceled.Error() {
+		t.Fatalf("check of the cancelled caller = %+v, want a fail with %q", got, context.Canceled)
+	}
+	return h, release, calls
+}
+
+func TestSnapshotSharesTheRunACancelledCallerStarted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, release, calls := startedRun(t)
+
+		first, second := snapshotAsync(h, t.Context()), snapshotAsync(h, t.Context())
+		synctest.Wait()
+		close(release)
+
+		for _, snap := range []Snapshot{<-first, <-second} {
+			if got := snap.Checks[0]; got.Status != CheckPass {
+				t.Errorf("check = %+v, want a pass: only another caller went away", got)
+			}
+		}
+		if got := calls.Load(); got != 1 {
+			t.Errorf("check called %d times, want the one run shared", got)
+		}
+	})
+}
+
+func TestSnapshotRunOfACancelledCallerIsBlockedOnlyPastItsTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, release, calls := startedRun(t)
+		defer close(release)
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		got := h.Snapshot(t.Context()).Checks[0]
+		if got.Status != CheckFail || !strings.Contains(got.Error, "still running") || got.Duration != 0 {
+			t.Errorf("check = %+v, want an immediate fail naming the run still running", got)
+		}
+		if got := calls.Load(); got != 1 {
+			t.Errorf("check called %d times, want 1", got)
+		}
+	})
+}
+
+func TestSnapshotUpdateReporterOutlivesACancelledCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		h := New(WithUpdateReporter(func(ctx context.Context) UpdateStatus {
+			<-release
+			if ctx.Err() != nil {
+				return UpdateStatus{State: UpdateUnknown, Error: ctx.Err().Error()}
+			}
+			return UpdateStatus{State: UpdateIdle}
+		}))
+		ctx, cancel := context.WithCancel(t.Context())
+		dropped := snapshotAsync(h, ctx)
+		synctest.Wait()
+		cancel()
+		<-dropped
+
+		snap := snapshotAsync(h, t.Context())
+		synctest.Wait()
+		close(release)
+
+		if got := (<-snap).Update; got.State != UpdateIdle {
+			t.Errorf("Update = %+v, want idle", got)
+		}
+	})
 }
 
 func TestWithClock(t *testing.T) {
@@ -319,7 +420,7 @@ func TestSnapshotDoesNotRerunCheckWithAbandonedRun(t *testing.T) {
 
 	close(release)
 	<-returned
-	<-state.idleChan()
+	awaitIdle(state)
 
 	third := h.Snapshot(t.Context()).Checks[0]
 	if third.Status != CheckPass {
@@ -742,90 +843,50 @@ func TestCheckResultMarshalJSONNilKindsIsAnEmptyArray(t *testing.T) {
 	}
 }
 
-func TestCheckStateStartsIdle(t *testing.T) {
-	s := newCheckState()
-	if s.stuck() {
-		t.Error("stuck() = true for a check that never ran")
-	}
-	if !isClosed(s.idleChan()) {
-		t.Error("idleChan() is open for a check that never ran, want it closed")
+func TestSnapshotFailsWithTheCauseOfTheCallersEnd(t *testing.T) {
+	h := New()
+	mustAdd(t, h, "waits", blockingCheck(make(chan struct{}, 1)))
+	cause := errors.New("caller cause")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(cause)
+
+	if got := h.Snapshot(ctx).Checks[0]; got.Status != CheckFail || got.Error != cause.Error() {
+		t.Errorf("check = %+v, want a fail with %q", got, cause)
 	}
 }
 
-func TestCheckStateAbandonAfterFinishCountsNothing(t *testing.T) {
-	s := newCheckState()
-	r := &checkRun{}
-	s.finish(r)
-	s.abandon(r)
-	if r.abandoned {
-		t.Error("a run abandoned after it returned is marked abandoned")
-	}
-	if s.stuck() {
-		t.Error("stuck() = true after abandoning a run that had returned")
-	}
-	if !isClosed(s.idleChan()) {
-		t.Error("idleChan() is open after abandoning a run that had returned, want it closed")
-	}
-}
-
-func TestCheckStateAbandonBeforeFinishIsStuckUntilFinish(t *testing.T) {
-	s := newCheckState()
-	r := &checkRun{}
-	s.abandon(r)
-	idle := s.idleChan()
-	if !s.stuck() || isClosed(idle) {
-		t.Fatalf("after abandon: stuck() = %v, idle closed = %v, want stuck and open", s.stuck(), isClosed(idle))
-	}
-	s.finish(r)
-	if s.stuck() || !isClosed(idle) {
-		t.Errorf("after finish: stuck() = %v, idle closed = %v, want idle", s.stuck(), isClosed(idle))
+func TestSnapshotRunCarriesNoSecurityContext(t *testing.T) {
+	h := New()
+	mustAdd(t, h, "who", func(ctx context.Context) error {
+		if s, ok := securityctx.From(ctx); ok {
+			return fmt.Errorf("runs as %v", s.Principal())
+		}
+		return nil
+	})
+	err := execctx.Execute(t.Context(), func(ctx context.Context) error {
+		ctx, err := securityctx.Establish(ctx, securityctx.User("alice"))
+		if err != nil {
+			return err
+		}
+		if got := h.Snapshot(ctx).Checks[0]; got.Status != CheckPass {
+			t.Errorf("check = %+v, want no security context in a run other callers share", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestEndedErr(t *testing.T) {
-	h := New(WithCheckTimeout(time.Minute))
-	live := context.Background()
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	expired, cancelExpired := context.WithDeadline(context.Background(), time.Unix(0, 0))
-	defer cancelExpired()
-	callerCause := errors.New("caller cause")
-	caused, cancelCause := context.WithCancelCause(context.Background())
-	cancelCause(callerCause)
-	// A deadline context of a clock other than the system clock carries no cause of its own, and
-	// its nearest standard cancellable ancestor is live and carries none either.
-	liveParent, cancelLiveParent := context.WithCancel(context.Background())
-	defer cancelLiveParent()
-	causeless, cancelCauseless := withDeadline(clocktest.New(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)), liveParent, 0)
-	defer cancelCauseless()
+func TestSnapshotCheckThatExitsItsGoroutineFails(t *testing.T) {
+	h := New()
+	mustAdd(t, h, "exits", func(context.Context) error {
+		runtime.Goexit()
+		return nil
+	})
 
-	tests := []struct {
-		name          string
-		ctx, checkCtx context.Context
-		want          error
-		timeout       bool
-	}{
-		{name: "check deadline under a live caller", ctx: live, checkCtx: expired, timeout: true},
-		{name: "caller cancelled", ctx: cancelled, checkCtx: cancelled, want: context.Canceled},
-		{name: "caller deadline", ctx: expired, checkCtx: expired, want: context.DeadlineExceeded},
-		{name: "caller cancelled with a cause", ctx: caused, checkCtx: caused, want: callerCause},
-		{name: "check cancelled under a live caller", ctx: live, checkCtx: cancelled, want: context.Canceled},
-		{name: "caller expired without a cause", ctx: causeless, checkCtx: causeless, want: context.DeadlineExceeded},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := h.endedErr(tt.ctx, tt.checkCtx)
-			if tt.timeout {
-				want := fmt.Errorf("%w after %v", ErrCheckTimeout, time.Minute).Error()
-				if !errors.Is(got, ErrCheckTimeout) || got.Error() != want {
-					t.Errorf("endedErr = %v, want %q", got, want)
-				}
-				return
-			}
-			if !errors.Is(got, tt.want) || got.Error() != tt.want.Error() {
-				t.Errorf("endedErr = %v, want %v", got, tt.want)
-			}
-		})
+	if got := h.Snapshot(t.Context()).Checks[0]; got.Status != CheckFail || !strings.Contains(got.Error, "exited without returning") {
+		t.Errorf("check = %+v, want a fail naming the exit", got)
 	}
 }
 
@@ -1094,7 +1155,7 @@ func TestSnapshotUpdateReporterTimeout(t *testing.T) {
 
 	close(release)
 	<-returned
-	<-h.reporterState.idleChan()
+	awaitIdle(h.reporterState)
 
 	third := h.Snapshot(t.Context()).Update
 	if third == nil || third.State != UpdateIdle {

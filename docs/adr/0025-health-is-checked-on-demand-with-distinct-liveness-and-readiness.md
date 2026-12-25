@@ -34,10 +34,16 @@ the Supervisor and reports it through a `status` command.
   the process itself knows, and no downstream dependency. Taking a snapshot never returns an error;
   a check that panics is recovered as a `fail`.
 - **Execution.** A snapshot runs every check concurrently when it is requested, each under its own
-  timeout, two seconds unless `WithCheckTimeout` sets another. A check that outlasts it fails with
-  the timeout and is left to return on its own; until it does, that check is not started again,
-  and every snapshot in the meantime reports it as failing with the timeout without calling it.
-  Nothing is cached and nothing runs in the background.
+  timeout, two seconds unless `WithCheckTimeout` sets another. A check has one run at a time: a
+  snapshot that finds a check running shares that run and its result, and starts one otherwise. A
+  check that outlasts its timeout fails with the timeout and is left to return on its own; until it
+  does, that check is not started again, and every snapshot in the meantime reports it as failing
+  with the timeout without calling it. The result of a finished run is never reused, and no run
+  starts without a snapshot asking for it.
+- **A caller's end is its own.** When the caller's context ends first, its snapshot fails the checks
+  it still waits for with the cause, and their runs go on to their own timeout. A run carries the
+  values of the context that started it, but neither its end nor its security context, because its
+  result answers for the process and reaches callers of any principal.
 - **HTTP.** `Health.Handler()` is a plain `http.Handler` serving three paths. `/livez` runs only
   the liveness checks, a check of both kinds included, and answers 200 `ok` or 503 `down`.
   `/readyz` runs every check and answers 200 or 503 with the overall status: `ok`, `unready` or
@@ -81,6 +87,10 @@ the Supervisor and reports it through a `status` command.
 - **Background polling, or a cache with a time to live.** A cached answer reports a state that
   has already changed, and a poller is a goroutine the Supervisor would have to start, stop and
   order. Checks run when asked; a caller that needs a cache wraps its own check.
+- **A run per snapshot, under the caller's context.** A caller that goes away would cancel the run,
+  and a check slow to return after that would have to be started again beside the old run, one
+  goroutine per dropped probe, or reported as failing to every other caller. Either lets any client
+  that reaches an unauthenticated probe path harm a healthy instance by dropping requests.
 - **A `degraded` level between `ok` and `unready`.** An orchestrator acts on a binary answer, so
   every consumer would have to decide whether `degraded` is ready. A partial failure is a failing
   check in the snapshot, where an operator can read it.
@@ -113,8 +123,10 @@ the Supervisor and reports it through a `status` command.
 - **A restart and a wait are different decisions.** A dependency outage makes the daemon
   `unready` and leaves it `live`.
 - **A snapshot costs the work of its checks.** Each request to `/status` or `/readyz` runs every
-  check, and each request to `/livez` every liveness check, so a slow check is bounded by its
-  timeout, not hidden by a cache.
+  check, and each request to `/livez` every liveness check, unless it shares a run in progress, so a
+  slow check is bounded by its timeout, not hidden by a cache.
+- **A shared result can predate the request by up to the check timeout.** It comes from a run still
+  in progress when the request arrived, which may have read its state before then.
 - **A dependency cannot slow the liveness probe.** `/livez` runs no readiness check, so a hung
   dependency, which costs `/readyz` up to the check timeout, leaves `/livez` as fast as the
   process's own checks. An orchestrator's liveness probe timeout, one second by default in

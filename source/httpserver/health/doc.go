@@ -23,6 +23,10 @@
 // A check still running when its timeout expires fails with ErrCheckTimeout and is left to return
 // on its own; until it does, later snapshots report it as failing without running it again.
 //
+// A check has one run at a time, shared by the snapshots taken while it runs. A run ends at the
+// check's own timeout, never with a caller's context, so a client that drops its probe fails the
+// probe of no other client.
+//
 // WithUpdateReporter gives a Health the self-update state of the process, which a Snapshot carries
 // as Update and /status as its "update" object. The reporter is bounded like a check, and one that
 // fails, panics or is still running reports UpdateUnknown, never UpdateIdle. It never changes the
