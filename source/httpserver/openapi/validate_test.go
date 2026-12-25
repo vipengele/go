@@ -159,6 +159,181 @@ func TestErrorsAreBounded(t *testing.T) {
 	}
 }
 
+// nestedSchema is the pointer of the schema of a postSchema document, for one that refers to itself.
+const nestedSchema = "/paths/~1a/post/requestBody/content/application~1json/schema"
+
+// namesSchema is a recursive map whose names have at most one character.
+const namesSchema = `{"type":"object","propertyNames":{"maxLength":1},"additionalProperties":{"$ref":"#` + nestedSchema + `"}}`
+
+// nest puts inner under levels objects that each hold it as name.
+func nest(name, inner string, levels int) string {
+	return strings.Repeat(`{"`+name+`":`, levels) + inner + strings.Repeat("}", levels)
+}
+
+// The memory for the errors of an invalid body is bounded, whatever its size and depth, in a request
+// and in a response. A valid body is accepted at any size and depth.
+func TestLargeBodies(t *testing.T) {
+	const integers = `{"type":"array","items":{"type":"integer"}}`
+	const values = 100_000 // past the bound when flat
+	const levels = 5000
+	const objects = 5000
+	list := func(value string, count int) string {
+		return "[" + strings.TrimSuffix(strings.Repeat(value+",", count), ",") + "]"
+	}
+	holders := func(name string) string {
+		members := make([]string, objects)
+		for i := range members {
+			members[i] = `"` + string(rune(0x4e00+i)) + `":{"` + name + `":{}}`
+		}
+		return nest("a", "{"+strings.Join(members, ",")+"}", levels)
+	}
+	tests := []struct {
+		name, schema, body string
+		valid              bool
+		allocated          uint64 // the most bytes, 0 when not checked
+	}{
+		// One location copied for each wrong value takes eight times these bounds.
+		{"a refused name at every level", namesSchema, nest("aa", "{}", levels), false, 16 * levels * levels / 2 / 8},
+		{"refused names in many deep objects", namesSchema, holders("AA"), false, 16 * levels * objects / 8},
+		{"many wrong values", integers, list(`""`, values), false, 0},
+		{"valid and deep", namesSchema, nest("a", "{}", 9998), true, 0},
+		{"valid, many and deep", namesSchema, holders("A"), true, 0},
+		{"valid and many", integers, list("0", values), true, 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := checkerOf(t, postSchema(test.schema))
+			allocated := func(run func()) {
+				t.Helper()
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				run()
+				runtime.ReadMemStats(&after)
+				if got := after.TotalAlloc - before.TotalAlloc; test.allocated > 0 && got > test.allocated {
+					t.Errorf("allocated %d bytes for a body of %d, want at most %d", got, len(test.body), test.allocated)
+				}
+			}
+
+			r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
+			r.Header.Set("Content-Type", "application/json")
+			var requestErr, responseErr error
+			allocated(func() { _, requestErr = c.request(r, nil) })
+			w := c.response(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/a", nil))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, test.body)
+			allocated(func() { responseErr = w.finish() })
+
+			if test.valid {
+				if requestErr != nil || responseErr != nil {
+					t.Errorf("request() = %v, finish() = %v, want the body accepted", requestErr, responseErr)
+				}
+				return
+			}
+			wantFields(t, requestErr, "body  does not match its schema and is too large for its errors to be listed")
+			const refused = "openapi: response refused: schema at /paths/~1a/post/responses/200/content/application~1json/schema"
+			if responseErr == nil || responseErr.Error() != refused {
+				t.Errorf("finish() = %v, want %s", responseErr, refused)
+			}
+		})
+	}
+}
+
+// An invalid body of tens of thousands of values has its errors listed.
+func TestManyWrongValuesAreListed(t *testing.T) {
+	const values = 50_000
+	c := checkerOf(t, postSchema(`{"type":"array","items":{"type":"string"}}`))
+	document := slices.Repeat([]any{json.Number("0")}, values)
+	if got := check(c.body.content["application/json"], document); len(got) != values {
+		t.Errorf("%d failures, want %d", len(got), values)
+	}
+}
+
+// The judge of a schema accepts exactly the values the schema accepts.
+func TestJudgeAgreesWithItsSchema(t *testing.T) {
+	const self = `{"$ref":"#` + nestedSchema + `"}`
+	tests := []struct {
+		name, schema     string
+		accepts, refuses string // a value of each verdict, "" where there is none
+	}{
+		{"true", `true`, `1`, ``},
+		{"false", `false`, ``, `1`},
+		{"empty", `{}`, `1`, ``},
+		{"type", `{"type":"integer"}`, `1.0`, `1.5`},
+		{"enum", `{"enum":[1,{"a":[1]}]}`, `{"a":[1.0]}`, `{"a":[2]}`},
+		{"const", `{"const":null}`, `null`, `0`},
+		{"number", `{"minimum":1,"multipleOf":0.5}`, `1.5`, `1.2`},
+		{"string", `{"minLength":2,"pattern":"^a"}`, `"ab"`, `"b"`},
+		{"asserted format", `{"format":"email"}`, `"a@b.c"`, `"a"`},
+		{"annotated format", `{"format":"regex"}`, `"("`, ``},
+		{"object", `{"required":["a"],"properties":{"a":{"type":"integer"}},"patternProperties":{"^b":false},"additionalProperties":{"type":"string"}}`,
+			`{"a":1,"c":"s"}`, `{"a":1,"b":1}`},
+		{"dependencies", `{"dependentRequired":{"a":["b"]},"dependentSchemas":{"b":{"maxProperties":2}}}`, `{"a":1,"b":1}`, `{"a":1}`},
+		{"array", `{"prefixItems":[{"type":"integer"}],"items":{"type":"string"},"uniqueItems":true}`, `[1,"a"]`, `[1,"a","a"]`},
+		{"contains", `{"contains":{"type":"integer"},"minContains":2,"maxContains":3}`, `[1,"a",2]`, `[1,"a"]`},
+		{"all, any and one", `{"allOf":[{"type":["integer","string"]}],"anyOf":[{"minimum":2},{"type":"string"}],"oneOf":[{"maximum":5},{"minimum":4}]}`,
+			`3`, `4`},
+		{"not", `{"not":{"type":"integer"}}`, `"a"`, `1`},
+		{"condition", `{"if":{"type":"integer"},"then":{"minimum":2},"else":{"type":"string"}}`, `"a"`, `1`},
+		{"unevaluated properties", `{"anyOf":[{"required":["a"],"properties":{"a":{"type":"integer"}}},{"properties":{"b":true}}],
+			"if":{"required":["c"]},"then":{"properties":{"c":true}},"unevaluatedProperties":false}`, `{"a":1,"b":1,"c":1}`, `{"a":"s","b":1}`},
+		{"unevaluated items", `{"anyOf":[{"prefixItems":[{"type":"integer"}]},{"prefixItems":[true,{"type":"string"}]}],"contains":{"const":9},
+			"unevaluatedItems":false}`, `[1,"a",9]`, `[1,2,9]`},
+		{"names", `{"propertyNames":{"maxLength":1}}`, `{"a":1}`, `{"aa":1}`},
+		{"names of an alternative", `{"anyOf":[{"propertyNames":{"maxLength":1},"properties":{"a":true}},{"properties":{"aa":true}}],"unevaluatedProperties":false}`,
+			`{"aa":1}`, `{"a":1,"aa":1}`},
+		{"recursive", `{"type":["object","integer"],"propertyNames":{"maxLength":1},"additionalProperties":` + self + `}`, `{"a":{"a":1}}`, `{"a":{"a":"s"}}`},
+		{"a cycle on one value", `{"allOf":[` + self + `]}`, ``, `1`},
+		{"a cycle some values enter", `{"anyOf":[{"type":"integer"},` + self + `]}`, `1`, `"a"`},
+		{"draft 7", `{"$id":"urn:old","$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":{"type":"integer"}}`,
+			`{"a":1}`, `{"a":"s"}`},
+	}
+	values := map[string]any{}
+	for _, test := range tests {
+		for _, text := range []string{test.accepts, test.refuses} {
+			if text == "" {
+				continue
+			}
+			value, err := decodeJSON([]byte(text))
+			if err != nil {
+				t.Fatalf("%s: %v", text, err)
+			}
+			values[text] = value
+		}
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// Stated once in the document, so that it can have an $id.
+			schema := checkerOf(t, apiDocument(`{"/a":{"post":{"requestBody":{"content":{"application/json":{"schema":`+
+				test.schema+`}}}}}}`)).body.content["application/json"]
+			judge := judgeOf(schema)
+			for text, value := range values {
+				accepted, want := judge.Validate(value) == nil, schema.Validate(value) == nil
+				if accepted != want {
+					t.Errorf("%s: judge accepts = %t, schema accepts = %t", text, accepted, want)
+				}
+				if text == test.accepts && !want || text == test.refuses && want {
+					t.Errorf("%s: schema accepts = %t", text, want)
+				}
+			}
+		})
+	}
+}
+
+// judgeOf relies on no document with a $recursiveRef being loaded. TestDynamicRef has $dynamicRef.
+func TestRecursiveRefIsRefused(t *testing.T) {
+	const schema = `{"$id":"urn:tree","$schema":"https://json-schema.org/draft/2019-09/schema","$recursiveAnchor":true,
+		"additionalProperties":{"$recursiveRef":"#"}}`
+	for _, doc := range []string{
+		postSchema(schema),
+		postSchema(`{"dependentSchemas":{"a":` + schema + `}}`),
+		`{"x-s":` + schema + `,` + postSchema(`{"$ref":"#/x-s"}`)[1:],
+	} {
+		if _, problems := loadStrings(t, doc); len(problems) == 0 {
+			t.Errorf("loaded %s", doc)
+		}
+	}
+}
+
 func TestPointerOfIsBounded(t *testing.T) {
 	fill := strings.Repeat("k", maxPathLength-1)
 	tests := []struct {

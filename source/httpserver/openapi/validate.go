@@ -384,8 +384,51 @@ type failure struct {
 	message  string // for a client: it names the rule and nothing of the value
 }
 
+// The validator copies the location of a value into each error about it and holds all of them at once,
+// so its memory is the number of wrong values times their depth, which a client chooses. These bound
+// it: check lists the failures of an invalid value only when they fit were every value in it wrong.
+// The schema is not read, so failures that one value has many of, such as a long list of required
+// properties it lacks, take more than the estimate.
+const (
+	maxFailuresSize  = 64 << 20 // the most bytes the failures of a value are estimated to take
+	failureSize      = 1024     // of the failures of one value behind a $ref, without their locations
+	failureLevelSize = 128      // of their locations, for each array and object around the value
+)
+
+// afterFailures returns what is left of size bytes once every value in value, itself at depth, has
+// failed. It stops at a negative result, which is then not the whole shortfall.
+func afterFailures(size int, value any, depth int) int {
+	size -= failureSize + depth*failureLevelSize
+	switch value := value.(type) {
+	case map[string]any:
+		for _, member := range value {
+			if size < 0 {
+				break
+			}
+			size = afterFailures(size, member, depth+1)
+		}
+	case []any:
+		for _, element := range value {
+			if size < 0 {
+				break
+			}
+			size = afterFailures(size, element, depth+1)
+		}
+	}
+	return size
+}
+
+// judgeOf returns a schema that accepts the same values as schema and whose errors hold no location: the
+// library evaluates an "if" for its verdict alone. It must not reach a $recursiveRef or $dynamicRef,
+// which the library follows through a field of every schema around it that only its compiler sets; no
+// document that holds one is loaded.
+func judgeOf(schema *jsonschema.Schema) *jsonschema.Schema {
+	return &jsonschema.Schema{If: schema, Else: &jsonschema.Schema{Bool: new(false)}}
+}
+
 // check returns the rules of schema that value breaks. A number that is out of range is the only
-// failure reported, and the value is then not validated.
+// failure reported, and the value is then not validated. An invalid value whose failures could take
+// more than maxFailuresSize has one failure for the whole of it.
 func check(schema *jsonschema.Schema, value any) []failure {
 	// The validator's arithmetic on a number with many digits or a huge exponent takes unbounded time,
 	// or panics.
@@ -393,11 +436,16 @@ func check(schema *jsonschema.Schema, value any) []failure {
 		slices.Reverse(location)
 		return []failure{{location: location, keyword: "number", message: "is out of range"}}
 	}
-	err := schema.Validate(value)
-	if err == nil {
+	if judgeOf(schema).Validate(value) == nil {
 		return nil
 	}
-	return failures(err.(*jsonschema.ValidationError)) // Validate returns no other error
+	if afterFailures(maxFailuresSize, value, 0) < 0 {
+		return []failure{{
+			schema: schema.Location, keyword: "schema",
+			message: "does not match its schema and is too large for its errors to be listed",
+		}}
+	}
+	return failures(schema.Validate(value).(*jsonschema.ValidationError)) // Validate returns no other error
 }
 
 // failures returns the leaves of a validation error. A keyword with alternative or counted subschemas
@@ -500,7 +548,7 @@ func failures(err *jsonschema.ValidationError) []failure {
 // nothing from the response, so it can be logged: a property name of a body can be personal data or a
 // secret, which rules out the JSON Pointer of the value at fault.
 type refusal struct {
-	keyword  string // "status", "content type", "body", "json", "number" or the schema keyword that failed
+	keyword  string // "status", "content type", "body", "json", "number", "schema" or the schema keyword that failed
 	location string // JSON Pointer, within the document, of the schema whose keyword failed; "" otherwise
 }
 

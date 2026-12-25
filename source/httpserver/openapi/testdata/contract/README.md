@@ -81,6 +81,10 @@ A server lists at most 100 errors in a refusal, and the JSON Pointer of an error
 1024 bytes: a longer one is that of the innermost enclosing value that fits. Which errors of more than
 100 it lists is its own.
 
+A server may answer a large invalid body with a single error for the body, whose path is empty. What
+counts as large, by the number of values or by their depth, is its own. A valid body is never refused
+for either.
+
 A response with a status of 400 or above, in a case without `body`, to a method other than `HEAD`, is
 a refusal. The runner checks that it is `application/problem+json` with non-empty `type`, `title`,
 `detail`, `instance` and `request_id`, a `status` equal to the response's and a `code` equal to
