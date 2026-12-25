@@ -8,6 +8,8 @@ request merges (ADR-0053). `CONTEXT.md` holds the glossary (Project, Grouping di
 project, Package, Release, Prefixed tag, Workspace, Sibling): use its terms when naming things.
 `docs/adr/` holds the decisions: read the relevant ADR before revisiting one. A number names one
 record (CI preflight refuses a second): give a new record the next free number.
+`docs/THREAT_MODEL.md` holds the trust, logging and risk rules, and `docs/ARCHITECTURE.md` the map of the
+projects and their invariants.
 
 The path rules (module path, `go` directive, siblings, nothing at the repo root, contexts) are in
 `.claude/rules/`; they are not repeated here.
