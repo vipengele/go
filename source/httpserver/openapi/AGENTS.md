@@ -57,8 +57,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   `schema.Validate` misplaces it and holds memory in proportion to the body. A keyword that applies a
   schema to a member or an element belongs in `replaceMembers`, one that applies it to the value itself in
   `replaceInPlace` or `judge.copyOf`.
-- `maxDepth` guards the stack, since the library recurses: without it a small deep body holds hundreds of
-  megabytes, or overflows the stack and ends the process. A response has no such bound.
+- `maxDepth` and `maxResponseDepth` guard the stack, since the library recurses: without them a small
+  deep body holds hundreds of megabytes, or overflows the stack and ends the process.
 - What a server serves lives in the `HandlerConfig` that `ConfigureServer` returns, never on the `API`,
   which can be built more than once.
 - Nothing logged quotes a request or response value. The text of an `encoding/json` error can, and

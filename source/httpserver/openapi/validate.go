@@ -283,6 +283,13 @@ const (
 // the process.
 const maxDepth = 100
 
+// maxResponseDepth is the most levels of arrays and objects a JSON response with a schema nests. It is
+// higher than maxDepth: a service returns the bodies it accepted inside envelopes, and data that grows by
+// one level with each request must not turn into a lasting 500 after a hundred. By the figures of maxDepth
+// it takes about 10 MB of stack with a simple schema and under 70 MB with 30 steps a level, well within
+// the 1 GB a goroutine may take.
+const maxResponseDepth = 1000
+
 // deeper reports whether value nests more than levels arrays and objects. It goes no further down than
 // that.
 func deeper(value any, levels int) bool {
@@ -638,7 +645,7 @@ func eachFailure(err *jsonschema.ValidationError, yield func(failure) bool) bool
 // nothing from the response, so it can be logged: a property name of a body can be personal data or a
 // secret, which rules out the JSON Pointer of the value at fault.
 type refusal struct {
-	keyword  string // "status", "content type", "body", "json", "number", "schema" or the schema keyword that failed
+	keyword  string // "status", "content type", "body", "json", "depth", "number", "schema" or the schema keyword that failed
 	location string // JSON Pointer, within the document, of the schema whose keyword failed; "" otherwise
 }
 
@@ -850,6 +857,10 @@ func (w *response) send() {
 			return
 		}
 		if w.schema != nil {
+			if deeper(value, maxResponseDepth) {
+				w.refuse("depth", "")
+				return
+			}
 			var first *failure
 			check(w.schema, value, func(_ []string, failures iter.Seq[failure]) {
 				for f := range failures {

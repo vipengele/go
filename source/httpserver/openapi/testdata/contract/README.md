@@ -122,6 +122,9 @@ A request body checked against a schema nests at most 100 levels of arrays and o
 level and `[{}]` two. A deeper one is refused with a 400 whose only error for the body has an empty
 path, whatever else is wrong with the body.
 
+A JSON response body checked against a schema nests at most 1000 levels of arrays and objects, counted
+in the same way. A deeper one is refused with a 500.
+
 The work and memory of checking a body grow with its size times that of the schema, never exponentially
 with its depth nor with the square of its size. A recursive schema can lead to one value through several
 branches of `anyOf`, `oneOf` or `allOf` at every level, so a server judges a value by a schema once and

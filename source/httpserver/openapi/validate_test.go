@@ -288,8 +288,8 @@ func nest(name, inner string, levels int) string {
 	return strings.Repeat(`{"`+name+`":`, levels) + inner + strings.Repeat("}", levels)
 }
 
-// An invalid body has its errors listed and a valid one is accepted, whatever its size and depth. A
-// response is checked so at any depth, a request within maxDepth.
+// check lists the errors of an invalid body and accepts a valid one, whatever its size and depth. A
+// request does the same within maxDepth, and a response deeper than maxResponseDepth is refused.
 func TestLargeBodies(t *testing.T) {
 	const integers = `{"type":"array","items":{"type":"integer"}}`
 	const values = 100_000
@@ -310,7 +310,7 @@ func TestLargeBodies(t *testing.T) {
 		name, schema, body string
 		failures           int    // 0 when the body is valid
 		refused            string // of the response, for an invalid body
-		deep               bool   // past maxDepth, which only check and a response take
+		deep               bool   // past maxDepth and maxResponseDepth, which only check takes
 		allocated          uint64 // the most bytes a check takes, 0 when not checked
 	}{
 		// One location copied for each wrong value takes eight times these bounds.
@@ -370,7 +370,10 @@ func TestLargeBodies(t *testing.T) {
 					got = err.Error()
 				}
 			})
-			if test.failures > 0 {
+			switch {
+			case test.deep:
+				want = "openapi: response refused: depth"
+			case test.failures > 0:
 				want = "openapi: response refused: " + test.refused
 			}
 			if got != want {

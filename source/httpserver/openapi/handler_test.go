@@ -361,6 +361,31 @@ func TestRefusedResponseIsLoggedOnceWithoutItsValue(t *testing.T) {
 	}
 }
 
+func TestResponseDepthIsBounded(t *testing.T) {
+	const tree = `{"type":"array","items":{"$ref":"#/paths/~1a/get/responses/200/content/application~1json/schema"}}`
+	doc := apiDocument(`{"/a":{"get":{"responses":{"200":{"description":"ok","content":{"application/json":{"schema":` + tree + `}}}}}}}`)
+	var levels int
+	h, logs := serverOf(t, apiOf(doc).Handle(Raw("GET", "/a", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, strings.Repeat("[", levels)+strings.Repeat("]", levels))
+	}))), nil)
+
+	levels = maxResponseDepth
+	if w := send(h, "GET", "/a", false, nil); w.Code != http.StatusOK || w.Body.Len() != 2*levels {
+		t.Errorf("%d levels = %d with %d bytes, want them sent", levels, w.Code, w.Body.Len())
+	}
+	wantErrors(t, logs, 0)
+
+	levels = maxResponseDepth + 1
+	w := send(h, "GET", "/a", false, nil)
+	wantProblem(t, w, http.StatusInternalServerError, httpserver.CodeInternal)
+	logs.RequireRecord(t, slog.LevelError, "openapi: response refused", map[string]any{"keyword": "depth", "location": ""})
+	wantErrors(t, logs, 1)
+	if text := w.Body.String() + fmt.Sprintf("%+v", logs.Records()); strings.Contains(text, "[[") {
+		t.Errorf("the response's data is quoted: %s", text)
+	}
+}
+
 // wantErrors expects n records at Error level.
 func wantErrors(t *testing.T, logs *logtest.Recorder, n int) {
 	t.Helper()
