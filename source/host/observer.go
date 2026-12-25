@@ -11,7 +11,9 @@ import (
 	"go.vipengele.org/commons/logging"
 )
 
-// EventKind says what an Event reports. This package emits none of the reload and update kinds.
+// EventKind says what an Event reports. This package emits none of the reload and update kinds,
+// which a member gives through Host.Observe, as those of UseReload and UseUpdateGuard of
+// go.vipengele.org/daemon do.
 type EventKind string
 
 const (
@@ -60,7 +62,7 @@ const (
 	// error as Err.
 	EventReloadFailed EventKind = "reload failed"
 
-	// EventUpdateBooted reports that the check of a pending update at start did not roll it back,
+	// EventUpdateBooted reports that the check for a pending update at start rolled nothing back,
 	// with the check's error as Err.
 	EventUpdateBooted EventKind = "update booted"
 
@@ -68,8 +70,8 @@ const (
 	// rollback that was not recorded as Err.
 	EventUpdateRolledBack EventKind = "update rolled back"
 
-	// EventUpdateConfirmed reports that a pending update was confirmed, or failed to be with the
-	// error as Err.
+	// EventUpdateConfirmed reports that the confirmation of a pending update, if there is one, has
+	// returned, with its error as Err.
 	EventUpdateConfirmed EventKind = "update confirmed"
 )
 
@@ -96,12 +98,12 @@ type Event struct {
 // Observer receives them from when the Group or Host holding it begins to start its members, so
 // before its own Start, and until the end, so after its own Stop.
 //
-// Observe is called synchronously by what sees the event, and by more than one goroutine when
-// there are Groups, so it must return promptly and be safe for concurrent use: the time it takes
-// counts against the start timeout or the grace period, and one that never returns keeps the
-// members from being stopped. In the stop phase ctx is the grace period's; before it, ctx carries
-// the run's values and is never cancelled. A panic in Observe is recovered and logged, and is
-// never a member's failure.
+// Observe is called synchronously by what sees the event, and by more than one goroutine when there
+// are Groups or a member calls Host.Observe, so it must return promptly and be safe for concurrent
+// use: the time it takes counts against the start timeout or the grace period, and one that never
+// returns keeps the members from being stopped. In the stop phase ctx is the grace period's; before
+// it, ctx carries the run's values and is never cancelled. A panic in Observe is recovered and
+// logged, and is never a member's failure.
 type Observer interface {
 	Observe(ctx context.Context, e Event)
 }
@@ -177,14 +179,17 @@ func (t *tree) join(members []*launched) {
 	}
 }
 
-// observe gives e, stamped with the clock, to every Observer in turn.
+// observe gives e, stamped with the clock, to every Observer in turn, each with a copy of
+// e.Members so that one Observer's edit never reaches the next.
 func (t *tree) observe(ctx context.Context, e Event) {
 	e.Time = t.clock.Now()
 	t.mu.Lock()
 	observers := slices.Concat(t.observers, t.members)
 	t.mu.Unlock()
 	for _, o := range observers {
-		observeOne(ctx, o, e)
+		ev := e
+		ev.Members = slices.Clone(e.Members)
+		observeOne(ctx, o, ev)
 	}
 }
 
