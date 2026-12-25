@@ -672,16 +672,166 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secrets-in-logs",
+      "commit": "2950e5919342383e030968cb5271f7787842129d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:secrets-in-logs",
+        "end_line": 124,
+        "failure_scenario": "A program calls host.ConfigureConfiguration and daemon.UseReload(h, load), where load calls config.Load over the same file and its Validate returns &config.FieldError{Key: \"db.password\", Err: errors.New(\"must be at least 16 characters\")}. An operator rotates the password in config.yaml to a real but too short value and sends SIGHUP, the documented trigger. config.Load returns `db.password: must be at least 16 characters: \"<the password>\" from config.yaml:7`. reloadRound.load wraps it with %w, redactURLs finds no *url.Error and returns it unchanged, and line 124 logs 'reload rejected' with the password in err. A credential with a wrong type, such as a numeric PIN with a stray character, leaks the same way through conversionError. No in-tree production caller of UseReload was found; the entry point is its documented public use (source/daemon/doc.go:25).",
+        "fingerprint": "6de6a0e8d1e0",
+        "issue": "UseReload brings configuration reload to a Host, but logs the load's full error text at Warn, stripping only *url.Error credentials. Errors of this repo's config.Load quote the offending value verbatim: FieldError.Error (source/config/validate.go:56) and conversionError (source/config/bind.go:476). The Host already treats that text as secret-bearing: loadConfiguration (source/host/configuration.go:54-63) logs only the key and origin because 'The value and the error text may hold a configuration value, so neither is logged'. On the same Host with the same configuration, the start-up load therefore keeps the value out of the logs and the SIGHUP load writes it there. Anyone who can read the logs or the collector they are shipped to, but not the 0600 configuration file, obtains the credential. The same line already served WithReload of a Supervisor; the path from a Host, whose configuration step guards against this, is new.",
+        "origin": "introduced",
+        "path": "source/daemon/reload.go",
+        "roots": [
+          5054306216
+        ],
+        "severity": "RED",
+        "start_line": 124,
+        "suggestion": "Reuse the Host's rule for configuration load failures on this path: log only the key and origin of the first *config.FieldError, and no error text otherwise. Share the logic of loadConfiguration in source/host/configuration.go, for example through an exported host helper, rather than writing a second redactor. Observers can still receive the full error through EventReloadRejected, but the docs of host.Event.Err should then say it may hold a configuration value."
+      },
+      "fingerprint": "6de6a0e8d1e0",
+      "fix_files": [
+        "source/host/configuration.go",
+        "source/host/configuration_test.go",
+        "source/host/observer.go",
+        "source/host/AGENTS.md",
+        "source/daemon/reload.go",
+        "source/daemon/reload_test.go",
+        "source/daemon/usereload.go",
+        "source/daemon/usereload_test.go",
+        "source/daemon/observer.go",
+        "source/daemon/doc.go",
+        "source/daemon/supervisor.go",
+        "source/daemon/AGENTS.md"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 124,
+      "loses": "The operator of a program that reloads its configuration: a secret rejected by validation or conversion on SIGHUP is written to the logs, and to any collector they ship to, where people who cannot read the configuration file can read it.",
+      "needs": [
+        {
+          "condition": "The reloaded configuration holds a secret value that validation or conversion rejects",
+          "line": "source/config/validate.go:56"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/daemon/reload.go",
+      "reachable_by": "source/daemon/doc.go:25",
+      "reason": "The record of a rejected reload carried the load's error, whose text quotes the offending configuration value. It now carries only the key and origin of a *config.FieldError, through host.FieldErrorAttrs, which the Host's own load uses too, and no error text. Observers still get the full error.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestReloadARejectedConfigurationKeepsItsErrorOutOfTheLog",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/host/engine.go:390-398",
+        "source/daemon/uselock.go:95-103",
+        "source/daemon/instance.go:82-86",
+        "source/daemon/instance.go:104-111"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 103,
+        "failure_scenario": "A Host has UseWindowsService, UseInstanceLock and a member whose Stop outlasts WithGrace. When the stop context expires, engine.stopMember (source/host/engine.go:390-398) sees ctx.Err() != nil for \"instance-lock\", starts `go ... l.service.Stop(ctx)` and moves on without receiving its result. The next member is \"windows-service\". Its Observe ends the service, the SCM is told it stopped, and Run returns. Nothing orders the lock goroutine's Release (a file remove, then an unlock) before any of this. A relaunch by the SCM, or a caller that builds and runs a second Host in the same process after Run returns ErrStopTimeout, can call AcquireInstance first and fail with ErrAlreadyRunning. The change's own test shows the gap: TestUseUpdateGuardARunningBootHoldsTheLockAndRunPastTheGracePeriod needs a synctest.Wait() after Run returns before checkFree passes.",
+        "fingerprint": "d1e23c66aef1",
+        "issue": "The instance lock is released only in lockCompanion.Stop. Once the grace period is spent, the Host launches Stop in a goroutine and does not wait for it. Host.Run can therefore return, and the SCM can be told the service has stopped, while the lock is still held. The UseInstanceLock and UseWindowsService docs promise the opposite order, and the Supervisor releases the lock in a defer before Run returns. The module's own AGENTS.md says that what must happen before Run returns hangs on the companion's own host.EventMemberStopping. The boot and Windows companions follow that rule; the lock companion does not. A replacement instance can be refused with ErrAlreadyRunning, and the holder record can be left behind.",
+        "origin": "introduced",
+        "path": "source/daemon/uselock.go",
+        "roots": [
+          5054306223
+        ],
+        "severity": "AMBER",
+        "start_line": 93,
+        "suggestion": "Make lockCompanion an Observer. Release the lock synchronously at its own host.EventMemberStopping, telling its event from a Group namesake's by execution context as usewindows.go does. The Host waits for Observe whatever is left of the grace period. Keep the release in Stop as the idempotent fallback, and check that the lock is free immediately after Run returns past the grace period."
+      },
+      "fingerprint": "d1e23c66aef1",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 93,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "A member's Stop outlasts the grace period, so the Host no longer waits for the lock companion's Stop",
+          "line": "source/host/engine.go:390"
+        },
+        {
+          "condition": "A replacement tries the lock in the short interval after the lock companion's Stop goroutine is launched and before that goroutine unlocks",
+          "line": "source/daemon/uselock.go:99"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/daemon/uselock.go",
+      "reachable_by": null,
+      "reason": "The ordering gap is real: once the grace period is spent, stopMember launches the lock companion's Stop in a goroutine and does not wait for it, so Host.Run can return, or the SCM can be told of the stop, before Release has run. A refused replacement needs two independent unlikely conditions together. Nothing is lost beyond a loud refusal: the acquire fails with ErrAlreadyRunning, and no two instances hold the lock. A leftover holder record only describes the holder, never decides who runs, and is replaced by the next acquire.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "248cf810f3c7",
+      "fix_files": [],
+      "line": 138,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 5,
+      "path": "source/daemon/usereload.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "0ed8116923fb",
+      "fix_files": [],
+      "line": 268,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 5,
+      "path": "source/daemon/usereload.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "31002777ed6173c23b66b42d26110c22f7c675be",
-    "pass": 5,
-    "review_base": "b4b501873f6b971e24581ab6fd423c8ae3bc2e3a",
-    "started": "2026-12-25T10:12:06Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "abd8965e4adb6826ee01b87fd7fbd5c3d39c7c07",
   "phase": "pr",
   "steps": [
@@ -771,6 +921,22 @@
       ],
       "pass": 4,
       "recorded": "2026-12-25T10:07:28Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "2950e5919342383e030968cb5271f7787842129d"
+      ],
+      "fingerprints": [
+        "6de6a0e8d1e0",
+        "d1e23c66aef1"
+      ],
+      "head_after": "2950e5919342383e030968cb5271f7787842129d",
+      "head_before": "31002777ed6173c23b66b42d26110c22f7c675be",
+      "pass": 5,
+      "recorded": "2026-12-25T10:17:20Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
