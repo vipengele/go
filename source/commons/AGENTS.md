@@ -2,7 +2,7 @@
 
 `go.vipengele.org/commons`: generic building blocks every library of the platform may require. It
 requires no sibling project and nothing beyond the standard library. Read `doc.go` first, then the
-`doc.go` of each package (`clock`, `envelope`, `envvar`, `execctx`, `logging`, `securityctx`, `validate`).
+`doc.go` of each package (`clock`, `envelope`, `envvar`, `execctx`, `logging`, `redaction`, `securityctx`, `validate`).
 
 ## Commands (run from `source/commons`)
 
@@ -56,8 +56,10 @@ running as one, `From` reads it back, and `RunAs` switches principal only from a
 A context holding none grants nothing, and nothing but `Establish` builds one: only this package
 builds a security context, through `Establish` and `RunAs`. `RunAs` is the only guarded switch and
 refuses unless the current principal is a system principal. `Establish` is unrestricted: it
-establishes any principal over any security context, and belongs only where the identity becomes
-known, so its caller is a trust boundary. `Attrs` writes the group `security_context` (`id`,
+establishes any principal over any security context, and belongs only where work is authenticated,
+not at the start of a process
+(`docs/adr/0057-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`),
+so its caller is a trust boundary. `Attrs` writes the group `security_context` (`id`,
 `principal_kind`, `principal_id`) for a log record.
 
 ## Redaction
