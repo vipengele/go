@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,6 +165,9 @@ func TestServiceServesItsAddressUntilStopped(t *testing.T) {
 	if err := s.Start(context.Background()); err == nil {
 		t.Error("second Start = nil, want an error")
 	}
+	if err := s.Err(); err != nil {
+		t.Errorf("Err = %v while serving, want nil", err)
+	}
 	if err := s.Stop(context.Background()); err != nil {
 		t.Errorf("Stop = %v, want nil", err)
 	}
@@ -272,6 +277,128 @@ func TestServiceStopDuringStartLeavesNothingServing(t *testing.T) {
 	assertListenerClosed(t, l)
 }
 
+type failingClose struct {
+	net.Listener
+	err error
+}
+
+func (f failingClose) Close() error { return f.err }
+
+func TestServiceStopReportsTheListenersCloseError(t *testing.T) {
+	cause := errors.New("close failed")
+	s := httpserver.NewListenerService(&http.Server{}, failingClose{Listener: loopback(t), err: cause})
+	if err := s.Stop(context.Background()); !errors.Is(err, cause) {
+		t.Errorf("Stop = %v, want the listener's close error", err)
+	}
+	receiveWithin(t, s.Done())
+}
+
+func TestServiceStopCancelsAPendingBind(t *testing.T) {
+	looking := make(chan struct{}, 1)
+	previous := net.DefaultResolver
+	t.Cleanup(func() { net.DefaultResolver = previous })
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		select {
+		case looking <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	s := httpserver.NewService(&http.Server{Addr: "pending.invalid:0"})
+	started := make(chan error, 1)
+	go func() { started <- s.Start(context.Background()) }()
+	receiveWithin(t, looking)
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- s.Stop(context.Background()) }()
+	if err := receiveWithin(t, stopped); err != nil {
+		t.Errorf("Stop = %v, want nil", err)
+	}
+	// A lookup that ran into the resolver's own timeout does not match context.Canceled.
+	if err := receiveWithin(t, started); !errors.Is(err, context.Canceled) {
+		t.Errorf("Start = %v, want context.Canceled", err)
+	}
+	receiveWithin(t, s.Done())
+}
+
+func TestServiceStopReturnsOnceItsContextEndsWhileServeIsHeld(t *testing.T) {
+	// net/http runs ConnContext in its accept loop, so Serve cannot return before release closes.
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+	srv := &http.Server{ConnContext: func(ctx context.Context, _ net.Conn) context.Context {
+		entered <- struct{}{}
+		<-release
+		return ctx
+	}}
+	l := loopback(t)
+	s := httpserver.NewListenerService(srv, l)
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	receiveWithin(t, entered)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- s.Stop(ctx) }()
+	if err := receiveWithin(t, stopped); !errors.Is(err, context.Canceled) {
+		t.Errorf("Stop = %v, want its context's error", err)
+	}
+	select {
+	case <-s.Done():
+		t.Error("Done closed while Serve is held")
+	default:
+	}
+	free()
+	receiveWithin(t, s.Done())
+}
+
+// heldExit is the error of an exit the Service is still reporting: errors.As, which the Service
+// calls before it closes Done, signals entered and blocks until release closes.
+type heldExit struct{ entered, release chan struct{} }
+
+func (heldExit) Error() string { return "accept failed" }
+
+func (e heldExit) As(any) bool {
+	close(e.entered)
+	<-e.release
+	return false
+}
+
+type failingAccept struct {
+	net.Listener
+	err error
+}
+
+func (f failingAccept) Accept() (net.Conn, error) { return nil, f.err }
+
+func TestServiceStopReturnsOnlyOnceDoneHasClosed(t *testing.T) {
+	exit := heldExit{entered: make(chan struct{}), release: make(chan struct{})}
+	s := httpserver.NewListenerService(&http.Server{}, failingAccept{Listener: loopback(t), err: exit})
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	receiveWithin(t, exit.entered)
+
+	// The delay is the time a Stop that does not wait for Done has to return too early.
+	time.AfterFunc(100*time.Millisecond, func() { close(exit.release) })
+	if err := s.Stop(context.Background()); err != nil {
+		t.Errorf("Stop = %v, want nil", err)
+	}
+	select {
+	case <-s.Done():
+	default:
+		t.Error("Stop returned with Done open")
+	}
+}
+
 func TestServiceNameAndOrder(t *testing.T) {
 	for _, s := range []host.Service{
 		httpserver.NewService(&http.Server{}),
@@ -298,13 +425,7 @@ func (r onReady) Observe(_ context.Context, e host.Event) {
 	}
 }
 
-func TestHostedServerServesUntilTheHostStops(t *testing.T) {
-	// The port is freed for the server to bind, as a hosted server does not report its own.
-	free := loopback(t)
-	addr := free.Addr()
-	if err := free.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
+func TestHostedServerLogsRequestsToTheConfiguredLogger(t *testing.T) {
 	var out bytes.Buffer
 	ready := make(onReady)
 	h, err := host.New(host.Secondary(), host.WithObserver(ready))
@@ -314,10 +435,11 @@ func TestHostedServerServesUntilTheHostStops(t *testing.T) {
 	h.ConfigureLogging(func(*host.Host) (*logging.Logger, error) {
 		return logging.Wrap(slog.NewTextHandler(&out, nil), logging.HandlerOptions{}), nil
 	})
-	h.Configure(func(h *host.Host) error {
-		_, err := httpserver.New(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	var srv *http.Server
+	h.Configure(func(h *host.Host) (err error) {
+		srv, err = httpserver.New(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, "ok")
-		})).HostedBy(h).Addr(addr.String()).Build(context.Background())
+		})).HostedBy(h).Addr("127.0.0.1:0").Build(context.Background())
 		return err
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -326,18 +448,12 @@ func TestHostedServerServesUntilTheHostStops(t *testing.T) {
 	go func() { result <- h.Run(ctx) }()
 	receiveWithin(t, ready)
 
-	if err := receiveWithin(t, request(free)); err != nil {
-		t.Errorf("request = %v, want it answered", err)
-	}
+	srv.Handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://127.0.0.1/orders", nil))
 	cancel()
 	if err := receiveWithin(t, result); err != nil {
 		t.Errorf("Run = %v, want nil", err)
 	}
-	if err := receiveWithin(t, request(free)); err == nil {
-		t.Error("request answered after the Host stopped")
-	}
-	// Run has returned, so the drain is over and nothing writes to out.
-	if !strings.Contains(out.String(), "status=200") {
-		t.Errorf("log = %q, want the request's record", &out)
+	if got := out.String(); !strings.Contains(got, "/orders") || !strings.Contains(got, "status=200") {
+		t.Errorf("log = %q, want the request's record", got)
 	}
 }

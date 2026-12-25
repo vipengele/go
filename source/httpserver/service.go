@@ -42,7 +42,9 @@ func NewService(srv *http.Server, opts ...ServiceOption) host.Service {
 }
 
 // NewListenerService is NewService for l, a listener the caller has already bound, which is served
-// as StartListener does, without CheckListener. Stop closes l when it was never served.
+// as StartListener does, without CheckListener. Stop closes l when it was never served. A Host stops
+// only the members it started, so the caller closes l when Run returns before this Service was
+// started.
 func NewListenerService(srv *http.Server, l net.Listener, opts ...ServiceOption) host.Service {
 	s := newService(srv, opts)
 	s.useListener = true
@@ -186,10 +188,12 @@ func (s *service) Stop(ctx context.Context) error {
 	s.mu.Unlock()
 
 	if running != nil {
-		if err := running.Stop(ctx); err != nil {
-			return err
+		err := running.Stop(ctx)
+		if err == nil {
+			// Serve has returned, so done closes without waiting on anything ctx should bound.
+			<-s.done
 		}
-		return s.wait(ctx)
+		return err
 	}
 	if cancel != nil {
 		cancel()

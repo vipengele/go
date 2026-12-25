@@ -114,7 +114,7 @@ func TestBuilderKeepsTheFirstErrorAndIgnoresLaterCalls(t *testing.T) {
 		t.Fatal("Build succeeded, want an error")
 	}
 
-	b.Logger(nil).Logger(logger).Addr("0.0.0.0:8080").MaxBodyBytes(64)
+	b.Logger(nil).HostedBy(nil).Logger(logger).Addr("0.0.0.0:8080").MaxBodyBytes(64)
 	b.TLS(&tls.Config{MinVersion: tls.VersionTLS12})
 
 	_, err := b.Build(context.Background())
@@ -150,8 +150,12 @@ func TestBuilderIgnoresEverySetterAfterAnError(t *testing.T) {
 		Authenticator(Static(BearerToken(func() string { return "secret" }, securityctx.User("alice")))).
 		BearerTokenFunc(func() string { return "secret" }, securityctx.User("alice")).
 		UnauthenticatedPaths("/livez").
-		Timeouts(Timeouts{Read: time.Second})
+		Timeouts(Timeouts{Read: time.Second}).
+		HostedBy(secondaryHost(t))
 
+	if b.hostedBy != nil {
+		t.Error("hostedBy set after the error, want nil")
+	}
 	if b.hosts != nil {
 		t.Errorf("hosts = %v, want none", b.hosts)
 	}
