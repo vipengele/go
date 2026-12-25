@@ -15,7 +15,8 @@
             "type": "oauth2",
             "flows": {"clientCredentials": {"tokenUrl": "https://auth.example/token", "scopes": {"b": ""}}}
           },
-          "key": {"type": "apiKey", "in": "header", "name": "X-Key"}
+          "key": {"type": "apiKey", "in": "header", "name": "X-Key"},
+          "queryKey": {"type": "apiKey", "in": "query", "name": "api_key"}
         }
       },
       "security": [{"oauth": ["a"]}],
@@ -31,6 +32,7 @@
           "get": {"security": [{"oauth": ["a"], "other": ["b"]}], "responses": {"204": {"description": "none"}}}
         },
         "/empty-beside": {"get": {"security": [{}, {"oauth": ["a"]}], "responses": {"204": {"description": "none"}}}},
+        "/query-key": {"get": {"security": [{"queryKey": []}], "responses": {"204": {"description": "none"}}}},
         "/key": {"get": {"security": [{"key": []}], "responses": {"204": {"description": "none"}}}},
         "/body": {
           "post": {
@@ -582,6 +584,54 @@
       "catchAll": {"refuse": {"status": 403, "code": "forbidden"}},
       "request": {"method": "GET", "target": "/inherited", "headers": {"Authorization": "Bearer a"}},
       "expect": {"status": 403, "operation": "GET /inherited", "code": "forbidden", "catchAll": true}
+    },
+    {
+      "name": "a query parameter that carries the key of a scheme is declared",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": {
+          "a": {"scopes": ["a"]},
+          "b": {"scopes": ["b"]},
+          "both": {"scopes": ["a", "b"]},
+          "none": {"scopes": []},
+          "broken": {"claimsFail": true}
+        }
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query-key?api_key=k", "headers": {"Authorization": "Bearer a"}},
+      "expect": {"status": 204, "operation": "GET /query-key", "catchAll": true}
+    },
+    {
+      "name": "beside the key of a scheme an undeclared query parameter is refused",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": {
+          "a": {"scopes": ["a"]},
+          "b": {"scopes": ["b"]},
+          "both": {"scopes": ["a", "b"]},
+          "none": {"scopes": []},
+          "broken": {"claimsFail": true}
+        }
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query-key?api_key=k&other=1", "headers": {"Authorization": "Bearer a"}},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "other"}]}
+    },
+    {
+      "name": "the key of a scheme the operation does not name is undeclared",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": {
+          "a": {"scopes": ["a"]},
+          "b": {"scopes": ["b"]},
+          "both": {"scopes": ["a", "b"]},
+          "none": {"scopes": []},
+          "broken": {"claimsFail": true}
+        }
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/inherited?api_key=k", "headers": {"Authorization": "Bearer a"}},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "api_key"}]}
     }
   ]
 }

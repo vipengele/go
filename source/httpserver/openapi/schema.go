@@ -19,6 +19,7 @@ import (
 type checker struct {
 	head   bool                                     // the operation is declared as HEAD
 	params []*parameter                             // in declaration order
+	keys   map[string]bool                          // the query parameters that carry a credential
 	body   *requestBody                             // nil when the operation declares none
 	answer map[string]map[string]*jsonschema.Schema // by status or range, then media type
 }
@@ -78,7 +79,8 @@ func compile(operations []*operation) (map[*operation]*checker, []Problem) {
 	checkers := map[*operation]*checker{}
 	for _, op := range operations {
 		checkers[op] = &checker{
-			head: op.method == http.MethodHead, params: b.parameters(op), body: b.requestBody(op), answer: b.responses(op),
+			head: op.method == http.MethodHead, params: b.parameters(op), keys: queryCredentials(op.doc, op.spec),
+			body: b.requestBody(op), answer: b.responses(op),
 		}
 	}
 	compiling = false

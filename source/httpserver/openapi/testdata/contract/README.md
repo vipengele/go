@@ -111,6 +111,10 @@ Nothing else is tried, so these are refused although the document allows them:
 
 A list-form `items`, of draft 7, gives no types per position either: its document is an `invalid_document`.
 
+A query parameter that is not declared is refused. One named by an `apiKey` security scheme with `in: query`
+counts as declared where the security in effect for the operation names that scheme: its value is not
+checked, nor given to the handler among the parameters.
+
 A JSON body in which an object repeats a name is refused as malformed JSON, whichever of the members
 the schema allows: a request with a 400, a response with a 500.
 

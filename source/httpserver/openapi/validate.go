@@ -230,7 +230,7 @@ func (c *checker) readParams(r *http.Request, pathParams map[string]string, resu
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(query)) {
-		if !declared[name] {
+		if !declared[name] && !c.keys[name] {
 			invalid = append(invalid, httpserver.FieldError{In: "query", Path: name, Message: "is not a declared parameter"})
 		}
 	}

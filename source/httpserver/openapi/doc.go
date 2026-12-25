@@ -40,6 +40,10 @@
 // that of the schema, however many branches of a recursive schema lead to one value. A JSON body
 // in which an object repeats a name is refused as invalid JSON.
 //
+// A query parameter that is not declared is refused. One in which a security scheme of the operation
+// carries its API key is declared by that scheme: it is accepted unchecked, for the authenticator to read
+// from the URL, and is not in Request.Query.
+//
 // Only a body of application/json or a +json type is checked against its schema. Of a body of any other
 // declared type, a form or text included, only the media type is checked: its schema is not applied, and
 // the handler must validate the body. Where such a type is matched by a range, type/* or */*, whose
