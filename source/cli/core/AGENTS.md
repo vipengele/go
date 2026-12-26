@@ -45,7 +45,8 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   `slog.Logger` over its handler as the process-wide `slog.Default` (overlapping executions share
   the last one installed) and stores it in the context for `LoggerFrom(ctx)`, which returns the
   `*commons/logging.Logger`, with its redacting writer for `LogWriterFrom(ctx)` (raw or
-  subprocess output; the App flushes it on the run's own goroutine when the run ends). Redaction starts from
+  subprocess output; the App flushes it on the run's own goroutine when the run ends, and never
+  under a Host). Redaction starts from
   `redaction.NewRedaction().HTTP().Identity()` (`commons/redaction`; HTTP credentials, marker
   `[REDACTED:credential]`, and identity data such as SSNs and email addresses) under `WithLogging()`
   alone; `WithRedaction(r)` merges a tool's rules on top with `Redaction.With`, every call
@@ -147,9 +148,9 @@ library. The `version --json` output is a contract owned by the `cli` project (A
     broken file. It also gives the logging step its flags.
   - The layers `host_config.go` builds restate those of `command/config`'s `Options.Load` and must
     match them.
-  - `Report` closes the writer of the `UseLogging` logger, except while `Abandoned()` of its Host is
-    true, when that work may still write and a flush would split a secret past the redactor. The error
-    of `Run` does not tell whether work goes on.
+  - `Report` never flushes the writer of the `UseLogging` logger: work that outlives `Run` may be in
+    the middle of a line, and a flush there splits a secret past the redactor. Nothing tells whether
+    such work goes on, so an unfinished line stays held until a newline ends it.
 - `internal/errrender` — `Render(w, tool, err, renderers)` prints the tree. The summary line is
   `<tool>: <outermost layer's own text>` (no prefix for an empty tool); each inner `%w` layer is a
   `→` row and each error of an `errors.Join` a `•` row, indented two spaces per depth; always UTF-8,

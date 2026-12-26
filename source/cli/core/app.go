@@ -48,8 +48,6 @@ type App struct {
 	// hostedLogs is the redacting writer of the logger [UseLogging] built, and nil until it has
 	// built one.
 	hostedLogs *redaction.Writer
-	// hostedLogsHost is the Host hostedLogs was built for, and nil until then.
-	hostedLogsHost *host.Host
 }
 
 // settings holds what the [Option]s given to [New] set.

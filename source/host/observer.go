@@ -154,11 +154,6 @@ type tree struct {
 
 	// late is the failure that fail recorded.
 	late error
-
-	// calls counts the calls of launchCall that have not returned, and running is the Done of every
-	// member whose Start returned nil. Together they are the work that may go on once Run returns.
-	calls   int
-	running []<-chan struct{}
 }
 
 // treeKey is the context key under which an engine gives its tree to the Groups it starts, however

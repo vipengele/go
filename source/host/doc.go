@@ -20,8 +20,7 @@
 //  6. The Host runs until a member fails, one asks for everything to stop with ErrStop, the context
 //     is cancelled, or none but companions is left.
 //  7. The members stop in the reverse of the start order, all within one grace period, and Run
-//     returns the errors joined, what stopped the Host first. Abandoned then reports whether work
-//     it did not wait for is still going on.
+//     returns the errors joined, what stopped the Host first.
 //
 // An error of the first four returns from Run with nothing started.
 //

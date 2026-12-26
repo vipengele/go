@@ -399,7 +399,6 @@ func TestAStopThatReturnsTheEndOfItsContextIsAStopTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admit = %v", err)
 	}
-	batch[0].done = hung.done
 	batch[0].run()
 
 	problems := e.stopMember(ctx, batch[0])

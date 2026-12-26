@@ -210,6 +210,11 @@ func LoggerFrom(ctx context.Context) (*logging.Logger, bool) {
 // its own shape whatever --log-format, and reaches the env.Stderr of the execution line by line; the
 // App flushes what it still holds, a line without its newline, when the run ends, which for a run
 // abandoned on a second interrupt is after the execution returns.
+//
+// Under a Host the App flushes nothing, as the members of the Host share the writer and may write to
+// it for as long as the process lives. End raw output with a newline: an unfinished line is held, and
+// lost when the process exits. Do not call [redaction.Writer.Flush] on the shared writer: it writes
+// what any member left unfinished, and the rest of a secret that a flush splits is written in clear.
 func LogWriterFrom(ctx context.Context) (*redaction.Writer, bool) {
 	logger, ok := LoggerFrom(ctx)
 	if !ok || logger.Writer() == nil {

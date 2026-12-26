@@ -20,9 +20,6 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
 - An engine is used by one goroutine at a time; only its `exits`, `quit` and `wake` channels are
   shared. What all the engines share is in `tree`, whose `mu` is never held while a member or an
   Observer is called.
-- Every Start and Stop, and the goroutine of `Run`, goes through `launchCall`, which counts it in
-  `tree` until just before its result is sent. `Host.Abandoned` rests on that count and on the `Done`
-  of each member that started; a caller asks it, never the error of `Run`, whether work goes on.
 - Running Tasks are counted at any depth, in `tree`. A Task whose exit stops everything is not
   counted out, which is what keeps a held batch from starting while its failure travels up.
 - The reload and update `EventKind`s are given by the companions of `daemon`, through `Host.Observe`.

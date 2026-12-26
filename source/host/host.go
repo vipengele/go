@@ -157,7 +157,6 @@ func walk(members []Service) []Service {
 // Once the grace period is spent the remaining Stops are still called, but only that of a Group is
 // waited for: what any other returns is not among the errors. After a second signal (see
 // UseSignals) it returns ErrInterrupted at once and leaves the members to stop on their own.
-// Abandoned reports whether any work was left behind, which the errors alone do not tell.
 //
 // Members get the values of ctx, but run under an Execution context of their own: a child of the
 // root, with no Correlation ID whatever ctx holds. With no root started it is a child of the one ctx
@@ -196,23 +195,16 @@ func (h *Host) Run(ctx context.Context) error {
 	}
 
 	result := make(chan error, 1)
-	launchCall(h.tree, result, func() error {
-		return execute(live, func(ctx context.Context) error { return h.run(ctx, members) },
+	go func() {
+		result <- execute(live, func(ctx context.Context) error { return h.run(ctx, members) },
 			execctx.WithServiceName(h.tree.serviceName))
-	})
+	}()
 	err, ok := receive(result, h.forced)
 	if !ok {
 		return ErrInterrupted
 	}
 	return err
 }
-
-// Abandoned reports, once Run has returned, whether work it did not wait for is still going on, in
-// a Group too: a Start or a Stop that has not returned, a member that started and whose Done has not
-// closed, or, after a second signal, the stop of the members. Once false it stays false. The error of
-// Run does not tell: a Stop called once the grace period is spent, of a member that had already
-// exited, is no error even while it runs on.
-func (h *Host) Abandoned() bool { return h.tree.abandoned() }
 
 // nextStep takes the first Configure step not yet called. When there is none it begins the tree and
 // returns what begin does, with live nil until then. Both happen under mu, so that a concurrent
@@ -369,45 +361,4 @@ func (t *tree) lateFailure() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.late
-}
-
-// launchCall runs call in a goroutine of its own and sends what it returns on result, which has room
-// for it. The call counts as going on from before launchCall returns until before result is sent, so
-// whoever received the result of every call finds none going on.
-func launchCall[T any](t *tree, result chan<- T, call func() T) {
-	t.countCall(1)
-	go func() {
-		v := call()
-		t.countCall(-1)
-		result <- v
-	}()
-}
-
-func (t *tree) countCall(delta int) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.calls += delta
-}
-
-// memberStarted records done, the Done of a member whose Start returned nil. The goroutine of that
-// Start calls it, as nobody else sees one that returns after the engine gave up on it.
-func (t *tree) memberStarted(done <-chan struct{}) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.running = append(t.running, done)
-}
-
-// abandoned reports whether a call of launchCall has not returned or a member that started has not
-// exited. A member whose Done is nil never exits.
-func (t *tree) abandoned() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.calls > 0 || slices.ContainsFunc(t.running, func(done <-chan struct{}) bool {
-		select {
-		case <-done:
-			return false
-		default:
-			return true
-		}
-	})
 }

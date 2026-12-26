@@ -50,8 +50,7 @@ const (
 	failed
 )
 
-// launched is one member of an engine. Its fields other than result and done are the engine's
-// owner's.
+// launched is one member of an engine. Its fields other than result are the engine's owner's.
 type launched struct {
 	service Service
 	name    string
@@ -66,11 +65,8 @@ type launched struct {
 	// blocks on it, even once nobody listens.
 	result chan outcome
 
-	// done is the member's Done. The Start goroutine sets it, when Start returned nil, before it
-	// sends result, and it is read only after result was received.
-	done <-chan struct{}
-
-	// completes and companion are read from the member once it is running.
+	// done, completes and companion are read from the member once it is running.
+	done      <-chan struct{}
 	completes bool
 	companion bool
 
@@ -90,6 +86,7 @@ type launched struct {
 // itself no longer changes.
 func (l *launched) run() {
 	l.state = running
+	l.done = l.service.Done()
 	l.completes, l.companion = completes(l.service), isCompanion(l.service)
 	l.task = l.mayBeTask && l.completes && !l.companion
 }
@@ -221,14 +218,7 @@ func (e *engine) launch(ctx context.Context, l *launched) (ok bool, failure erro
 	if l.mayBeTask {
 		e.tree.taskStarting()
 	}
-	launchCall(e.tree, l.result, func() outcome {
-		o := guard(l.name, func() error { return l.service.Start(ctx) })
-		if o.err == nil {
-			l.done = l.service.Done()
-			e.tree.memberStarted(l.done)
-		}
-		return o
-	})
+	go func() { l.result <- guard(l.name, func() error { return l.service.Start(ctx) }) }()
 
 	for {
 		select {
@@ -405,9 +395,7 @@ func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 	}
 
 	stopped := make(chan outcome, 1)
-	launchCall(e.tree, stopped, func() outcome {
-		return guard(l.name, func() error { return l.service.Stop(ctx) })
-	})
+	go func() { stopped <- guard(l.name, func() error { return l.service.Stop(ctx) }) }()
 
 	timeout := fmt.Errorf("host: %q: %w", l.name, ErrStopTimeout)
 	var problems []error

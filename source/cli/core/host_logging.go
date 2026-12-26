@@ -28,8 +28,9 @@ const (
 // either key that its flag would refuse is a failure of [host.Host.Run] that names the key. A
 // command line that is refused sets nothing, and the command reports the usage error.
 //
-// [App.Report] writes what the logger still holds of a line without its newline. Call UseLogging
-// before h runs, before or after UseConfiguration, and leave the logging step of h to it.
+// Neither h nor [App.Report] flushes the logger: whoever writes raw output through [LogWriterFrom]
+// ends its last line. Call UseLogging before h runs, before or after UseConfiguration, and leave the
+// logging step of h to it.
 func UseLogging(h *host.Host, app *App) {
 	WithLogging()(&app.settings)
 	h.ConfigureLogging(app.hostedLogger)
@@ -82,17 +83,6 @@ func (a *App) hostedLogger(h *host.Host) (*logging.Logger, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.hostedLogs, a.hostedLogsHost = logger.Writer(), h
+	a.hostedLogs = logger.Writer()
 	return logger, nil
-}
-
-// closeHostedLogs writes what the logger of [UseLogging] holds after its last newline. While work its
-// Host did not wait for goes on, that work may still be writing, and a flush in the middle of a line
-// would split a secret past the redactor, as [loggingFlags.flush] describes, so the held bytes stay.
-func (a *App) closeHostedLogs() {
-	if a.hostedLogs == nil || a.hostedLogsHost.Abandoned() {
-		return
-	}
-	// The run is over and has nowhere to report an error of the destination.
-	_ = a.hostedLogs.Close()
 }
