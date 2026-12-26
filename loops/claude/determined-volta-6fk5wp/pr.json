@@ -1037,11 +1037,120 @@
   ],
   "max": 5,
   "open": {
+    "findings": {
+      "1801b36e21d2": {
+        "category": "security:secrets",
+        "failure_scenario": "TOLEO_TOKEN is set as a repository secret, as the workflow header (toleo.yml:17) describes. The workflow has a `workflow_dispatch` trigger (toleo.yml:47). Someone who can push a branch but cannot merge to main edits the workflow on that branch, for example the `run:` line of tag-source-httpserver-openapi, and dispatches it from there. The header says a dispatch from another branch fails in plan, but that check is in the branch's own copy and can be removed. With no protected environment on the job, GitHub gives it TOLEO_TOKEN, and the edited step can use it to push tags or publish Releases outside review. An environment limited to main would withhold the secret from that run.",
+        "fingerprint": "1801b36e21d2",
+        "issue": "The change adds jobs that use a stored secret without a protected GitHub environment. This breaks the rule in docs/THREAT_MODEL.md, 'Secrets and releases': 'A stored secret is used only through a GitHub environment that is protected to the `main` branch.' `tag-source-httpserver-openapi` and `announce-source-httpserver-openapi` read `secrets.TOLEO_TOKEN`, and `ship-source-httpserver-openapi` passes every repository secret with `secrets: inherit`. None of the three declares `environment:`. The existing chains for other modules have the same shape, so this extends an existing breach to three more jobs. The harm is that the token which pushes tags and publishes Releases, and so the published module versions the threat model lists first among what it protects, is not confined to main. Medium confidence because whether the optional TOLEO_TOKEN is configured cannot be seen from the tree.",
+        "origin": "introduced",
+        "path": ".github/workflows/toleo.yml",
+        "roots": [
+          5057076915
+        ],
+        "severity": "AMBER",
+        "start_line": 2582
+      },
+      "615d532039d9": {
+        "category": "security:authorization",
+        "failure_scenario": "A document declares DELETE /users/{id} with `\"security\":[{\"oauth\":[\"admin\"]},{\"key\":[]}]`, a standard way to accept either an admin token or a service API key. The server's authenticator accepts both. An ordinary user sends DELETE /users/1 with a valid OAuth bearer token that lacks `admin`. `server.open` returns false, the authenticator accepts the token, and `server.serve` calls `authorize` (handler.go). For the first alternative HasClaim(admin) is false, so `granted` is false. For the second alternative `scopes` is empty, the inner loop never runs, `granted` stays true and authorize returns nil. The handler runs for a caller who presented no API key and holds no admin scope. The entry point is any HTTP request to such an operation. No in-tree document uses the mixed form, but it is documented OpenAPI input to the public `openapi.New`.",
+        "fingerprint": "615d532039d9",
+        "issue": "The scheme name of each security requirement is thrown away and only its scopes are kept. An alternative whose scheme has no scopes (an apiKey, http bearer or mutualTLS scheme written as `{\"key\":[]}`) therefore becomes an alternative that any authenticated Principal satisfies. Listed beside a scoped OAuth alternative, it silently cancels the scope check for OAuth callers too. In OpenAPI, `[{\"oauth\":[\"admin\"]},{\"key\":[]}]` means an OAuth token with admin, or the API key. Here it means any credential at all. The result is privilege gained by an authenticated caller who lacks the scope. The contract cases say the scheme a credential used is not checked, but only for a single scheme on its own. The public package documentation says only that a caller needs all scopes of any one alternative, and Build reports nothing for the mixed form. Overlaps with correctness.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/security.go",
+        "roots": [
+          5057076918
+        ],
+        "severity": "AMBER",
+        "start_line": 24
+      },
+      "daad7d807d41": {
+        "category": "correctness",
+        "failure_scenario": "A handler registered with Raw answers a declared application/json response. It sets `Trailer: X-Checksum`, writes the JSON, then sets X-Checksum, which is the standard net/http pattern and the one TestStreamedResponseSendsItsTrailers covers for octet-stream. decide() selects mode held and snapshots the headers into w.sent, including Trailer but not the later X-Checksum. send() adds a Content-Length and writes w.sent. finish() then skips sendTrailers because mode is held, not streamed. The client receives a 200 announcing X-Checksum and never gets it.",
+        "fingerprint": "daad7d807d41",
+        "issue": "Trailers are forwarded only for streamed responses. A JSON response is held, so its announced Trailer header reaches the client while the trailer values are dropped. Nothing is logged or refused, so a checksum or signature sent as a trailer is lost silently.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/validate.go",
+        "roots": [
+          5057076928
+        ],
+        "severity": "AMBER",
+        "start_line": 804
+      },
+      "dc5b7f5d067d": {
+        "category": "correctness",
+        "failure_scenario": "The entry point is Raw (operation.go), which is documented to stream non-JSON types. The document declares GET /events with 200 content text/plain, or declares no 200 at all. The handler sets Content-Type: text/event-stream and loops `write event; if err := rc.Flush(); err != nil { return }; wait for tick or r.Context().Done()`. The first Write calls decide(200), which calls refuse(\"content type\"). Every later Write returns len(data), nil and every Flush returns nil because mode != streamed. The handler keeps looping, the client waits on a response with no header, and \"openapi: response refused\" is not logged until the client disconnects. A finite handler such as a multi-GB export also generates its whole output into the void before the 500 is sent.",
+        "fingerprint": "dc5b7f5d067d",
+        "issue": "Once a response is refused, Write keeps reporting full success and FlushError returns nil. A raw handler that writes until an error or a disconnect never learns its response was rejected. The 500 and its log record are produced only in finish(), after the handler returns. For a long-running stream the client gets no status, no headers and no body, and the operator gets no log line, for as long as the client stays connected.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/validate.go",
+        "roots": [
+          5057076923
+        ],
+        "severity": "AMBER",
+        "start_line": 770
+      }
+    },
     "head": "2551a2e0644b4f22702cbad98eafe74fa701a26a",
+    "locks": {
+      "1801b36e21d2": {
+        "category": "security:secrets",
+        "finding": "yes",
+        "harm": "security",
+        "needs": "The optional repository secret TOLEO_TOKEN is stored (.github/workflows/toleo.yml:17)",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "47c618e3d8f1": {
+        "category": "correctness",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "615d532039d9": {
+        "category": "security:authorization",
+        "finding": "yes",
+        "harm": "security",
+        "needs": "",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "daad7d807d41": {
+        "category": "correctness",
+        "finding": "yes",
+        "harm": "silent",
+        "needs": "A raw handler sets a trailer on a JSON response (source/httpserver/openapi/operation.go:143)",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "dc5b7f5d067d": {
+        "category": "correctness",
+        "finding": "yes",
+        "harm": "silent",
+        "needs": "A raw handler streams a status or content type the document does not declare (source/httpserver/openapi/operation.go:143)",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      }
+    },
     "pass": 5,
     "review_base": "ec3ed1312637bd4299a46e039eff355937409b5a",
     "started": "2026-12-25T20:50:19Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-26T01:43:24Z",
+        "errors": [
+          "other_commits 0 is a str, not an object",
+          "other_commits 1 is a str, not an object",
+          "other_commits 2 is a str, not an object"
+        ],
+        "head": "be8951e6790d6f7f4a4f4ca07178f7459de756f4"
+      }
+    ]
   },
   "origin_base": "7ba639d2b1814eddcb1a6141be4273f8a2534508",
   "phase": "pr",
