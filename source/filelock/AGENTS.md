@@ -30,7 +30,8 @@ go mod tidy
   file this call creates gets the directory's owner. `openOwned` works inside one `os.Root`, creates
   the file under a temporary name, changes its owner through that handle and links it into place,
   because the directory belongs to an account that may swap a file, a link or the directory
-  meanwhile; keep it so.
+  meanwhile; keep it so. A directory root owns takes a plain create instead, which needs neither
+  owners nor hard links of the file system.
 - `lockCalls` (`filelock.go`) — the platform's part: `tryLock` (one non-blocking attempt) and
   `unlockFile`. Tests replace them with `withLockCalls`, reached through `export_test.go`
   (`WithLockCalls`, `NewWith`, `PollInterval`). The seam is a struct field and not a package
