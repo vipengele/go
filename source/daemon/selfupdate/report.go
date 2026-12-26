@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"go.vipengele.org/daemon/internal/urlredact"
 	"go.vipengele.org/httpserver/health"
 )
 
@@ -23,6 +24,9 @@ type ReleaseInfo struct {
 //
 // release supplies the Channel and Watermark and may be nil, which reports neither. When release
 // fails, the status read from the record stands and Error carries the failure.
+//
+// The status is served over HTTP, so Error has the userinfo, query and fragment of every URL in the
+// text of either error stripped, as the logged errors have.
 func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error)) health.UpdateReporter {
 	return func(ctx context.Context) health.UpdateStatus {
 		if err := ctx.Err(); err != nil {
@@ -50,7 +54,7 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 
 		info, err := release(ctx)
 		if err != nil {
-			st.Error = fmt.Sprintf("selfupdate: release info: %v", err)
+			st.Error = fmt.Sprintf("selfupdate: release info: %v", urlredact.Error(err))
 
 			return st
 		}
@@ -64,7 +68,7 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 
 // unreadable is the status of a record that could not be read.
 func unreadable(err error) health.UpdateStatus {
-	return health.UpdateStatus{State: health.UpdateUnknown, Error: err.Error()}
+	return health.UpdateStatus{State: health.UpdateUnknown, Error: urlredact.Error(err).Error()}
 }
 
 // updateState maps a Status to its health.UpdateState. A Status outside the four, which a decoded

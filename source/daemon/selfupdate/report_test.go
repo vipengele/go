@@ -167,6 +167,37 @@ func TestReporterReleaseErrorKeepsStatus(t *testing.T) {
 	}
 }
 
+// The status is served over HTTP, so a credential in a URL either error names must not be in it.
+func TestReporterErrorsCarryNoURLCredentials(t *testing.T) {
+	t.Parallel()
+
+	failing := func(context.Context) (ReleaseInfo, error) { return ReleaseInfo{}, tokenURLError() }
+	tests := []struct {
+		name string
+		got  health.UpdateStatus
+		want string
+	}{
+		{
+			"release", Reporter(loadStore{}, failing)(t.Context()),
+			`selfupdate: release info: Get "https://assets.example/tool": connection refused`,
+		},
+		{
+			"store", Reporter(loadStore{err: tokenURLError()}, nil)(t.Context()),
+			`Get "https://assets.example/tool": connection refused`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if tt.got.Error != tt.want {
+				t.Errorf("Error = %q, want %q", tt.got.Error, tt.want)
+			}
+		})
+	}
+}
+
 func TestReporterNilReleaseReportsNoChannel(t *testing.T) {
 	t.Parallel()
 
