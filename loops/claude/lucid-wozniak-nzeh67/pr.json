@@ -1,0 +1,17 @@
+{
+  "branch": "claude/lucid-wozniak-nzeh67",
+  "created": "2026-12-26T02:07:09Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "b1664fea4a00edf6e8deda20b57b1353de7c3afa",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-26T02:07:09Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
