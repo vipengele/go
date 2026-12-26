@@ -1033,12 +1033,20 @@
       "path": "source/httpserver/openapi/operation.go",
       "reason": "",
       "severity": "GREEN"
-    }
-  ],
-  "max": 5,
-  "open": {
-    "findings": {
-      "1801b36e21d2": {
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secrets",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/toleo.yml:17",
+        "docs/THREAT_MODEL.md:127-128"
+      ],
+      "finding": {
         "category": "security:secrets",
         "failure_scenario": "TOLEO_TOKEN is set as a repository secret, as the workflow header (toleo.yml:17) describes. The workflow has a `workflow_dispatch` trigger (toleo.yml:47). Someone who can push a branch but cannot merge to main edits the workflow on that branch, for example the `run:` line of tag-source-httpserver-openapi, and dispatches it from there. The header says a dispatch from another branch fails in plan, but that check is in the branch's own copy and can be removed. With no protected environment on the job, GitHub gives it TOLEO_TOKEN, and the edited step can use it to push tags or publish Releases outside review. An environment limited to main would withhold the secret from that run.",
         "fingerprint": "1801b36e21d2",
@@ -1051,7 +1059,46 @@
         "severity": "AMBER",
         "start_line": 2582
       },
-      "615d532039d9": {
+      "fingerprint": "1801b36e21d2",
+      "fix_files": [],
+      "harm": "security",
+      "issue": "vipengele/go#549",
+      "line": 2582,
+      "loses": "The maintainers and every consumer of the modules: where the token is stored, someone who can push a branch but not change main can read a credential that tags and publishes releases.",
+      "needs": [
+        {
+          "condition": "The optional repository secret TOLEO_TOKEN is stored",
+          "line": ".github/workflows/toleo.yml:17"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "deferred",
+      "pass": 5,
+      "path": ".github/workflows/toleo.yml",
+      "reachable_by": ".github/workflows/toleo.yml:2576",
+      "reason": "toleo.yml is rendered by toleo, the same jobs of every project read the token this way, and .toleo.yaml has no setting for a job's environment, so the remedy is in toleo's renderer and covers every project. Issue 549 records it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:authorization",
+      "commit": "5f13634d9888a67dda262324735b47d3912424de",
+      "decision": "escalate",
+      "dismissal_check": null,
+      "escalation": "reproduced",
+      "evidence": [
+        "source/httpserver/openapi/handler.go:90",
+        "source/httpserver/openapi/security.go:13"
+      ],
+      "finding": {
         "category": "security:authorization",
         "failure_scenario": "A document declares DELETE /users/{id} with `\"security\":[{\"oauth\":[\"admin\"]},{\"key\":[]}]`, a standard way to accept either an admin token or a service API key. The server's authenticator accepts both. An ordinary user sends DELETE /users/1 with a valid OAuth bearer token that lacks `admin`. `server.open` returns false, the authenticator accepts the token, and `server.serve` calls `authorize` (handler.go). For the first alternative HasClaim(admin) is false, so `granted` is false. For the second alternative `scopes` is empty, the inner loop never runs, `granted` stays true and authorize returns nil. The handler runs for a caller who presented no API key and holds no admin scope. The entry point is any HTTP request to such an operation. No in-tree document uses the mixed form, but it is documented OpenAPI input to the public `openapi.New`.",
         "fingerprint": "615d532039d9",
@@ -1064,7 +1111,91 @@
         "severity": "AMBER",
         "start_line": 24
       },
-      "daad7d807d41": {
+      "fingerprint": "615d532039d9",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 24,
+      "loses": "The owner of the data behind an operation: a caller without the scope it needs runs it.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/httpserver/openapi/security.go",
+      "reachable_by": "source/httpserver/openapi/handler.go:64",
+      "reason": "Reproduced: a caller without the scope got 204 where an alternative without scopes stood beside one with them. The server no longer judges scopes: the application's Authorizer decides with every declared alternative in hand, and without one a secured operation is a 401.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAuthorizerDecidesBeforeTheBodyIsRead",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "dc209c60a3edacb7651b3f9be05f0f475bf1f6ce",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/validate.go:799"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The entry point is Raw (operation.go), which is documented to stream non-JSON types. The document declares GET /events with 200 content text/plain, or declares no 200 at all. The handler sets Content-Type: text/event-stream and loops `write event; if err := rc.Flush(); err != nil { return }; wait for tick or r.Context().Done()`. The first Write calls decide(200), which calls refuse(\"content type\"). Every later Write returns len(data), nil and every Flush returns nil because mode != streamed. The handler keeps looping, the client waits on a response with no header, and \"openapi: response refused\" is not logged until the client disconnects. A finite handler such as a multi-GB export also generates its whole output into the void before the 500 is sent.",
+        "fingerprint": "dc5b7f5d067d",
+        "issue": "Once a response is refused, Write keeps reporting full success and FlushError returns nil. A raw handler that writes until an error or a disconnect never learns its response was rejected. The 500 and its log record are produced only in finish(), after the handler returns. For a long-running stream the client gets no status, no headers and no body, and the operator gets no log line, for as long as the client stays connected.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/validate.go",
+        "roots": [
+          5057076923
+        ],
+        "severity": "AMBER",
+        "start_line": 770
+      },
+      "fingerprint": "dc5b7f5d067d",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 770,
+      "loses": "The operator of a raw streaming operation: the handler works on for a response that is already refused.",
+      "needs": [
+        {
+          "condition": "A raw handler streams a status or content type the document does not declare",
+          "line": "source/httpserver/openapi/operation.go:143"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/httpserver/openapi/validate.go",
+      "reachable_by": "source/httpserver/openapi/handler.go:77",
+      "reason": "Flush reported success while the response was refused, so a streaming handler went on writing to nobody.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestFlushReportsARefusedResponse",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "dc209c60a3edacb7651b3f9be05f0f475bf1f6ce",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/validate.go:842"
+      ],
+      "finding": {
         "category": "correctness",
         "failure_scenario": "A handler registered with Raw answers a declared application/json response. It sets `Trailer: X-Checksum`, writes the JSON, then sets X-Checksum, which is the standard net/http pattern and the one TestStreamedResponseSendsItsTrailers covers for octet-stream. decide() selects mode held and snapshots the headers into w.sent, including Trailer but not the later X-Checksum. send() adds a Content-Length and writes w.sent. finish() then skips sendTrailers because mode is held, not streamed. The client receives a 200 announcing X-Checksum and never gets it.",
         "fingerprint": "daad7d807d41",
@@ -1077,89 +1208,52 @@
         "severity": "AMBER",
         "start_line": 804
       },
-      "dc5b7f5d067d": {
-        "category": "correctness",
-        "failure_scenario": "The entry point is Raw (operation.go), which is documented to stream non-JSON types. The document declares GET /events with 200 content text/plain, or declares no 200 at all. The handler sets Content-Type: text/event-stream and loops `write event; if err := rc.Flush(); err != nil { return }; wait for tick or r.Context().Done()`. The first Write calls decide(200), which calls refuse(\"content type\"). Every later Write returns len(data), nil and every Flush returns nil because mode != streamed. The handler keeps looping, the client waits on a response with no header, and \"openapi: response refused\" is not logged until the client disconnects. A finite handler such as a multi-GB export also generates its whole output into the void before the 500 is sent.",
-        "fingerprint": "dc5b7f5d067d",
-        "issue": "Once a response is refused, Write keeps reporting full success and FlushError returns nil. A raw handler that writes until an error or a disconnect never learns its response was rejected. The 500 and its log record are produced only in finish(), after the handler returns. For a long-running stream the client gets no status, no headers and no body, and the operator gets no log line, for as long as the client stays connected.",
-        "origin": "introduced",
-        "path": "source/httpserver/openapi/validate.go",
-        "roots": [
-          5057076923
-        ],
-        "severity": "AMBER",
-        "start_line": 770
-      }
+      "fingerprint": "daad7d807d41",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 804,
+      "loses": "The client of a raw operation: the trailers of a JSON response never arrive.",
+      "needs": [
+        {
+          "condition": "A raw handler sets a trailer on a JSON response",
+          "line": "source/httpserver/openapi/operation.go:143"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/httpserver/openapi/validate.go",
+      "reachable_by": "source/httpserver/openapi/handler.go:77",
+      "reason": "A held JSON response dropped the trailers its handler set.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestResponseSendsItsTrailers",
+      "tracked": null
     },
-    "head": "2551a2e0644b4f22702cbad98eafe74fa701a26a",
-    "locks": {
-      "1801b36e21d2": {
-        "category": "security:secrets",
-        "finding": "yes",
-        "harm": "security",
-        "needs": "The optional repository secret TOLEO_TOKEN is stored (.github/workflows/toleo.yml:17)",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      },
-      "47c618e3d8f1": {
-        "category": "correctness",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "GREEN"
-      },
-      "615d532039d9": {
-        "category": "security:authorization",
-        "finding": "yes",
-        "harm": "security",
-        "needs": "",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      },
-      "daad7d807d41": {
-        "category": "correctness",
-        "finding": "yes",
-        "harm": "silent",
-        "needs": "A raw handler sets a trailer on a JSON response (source/httpserver/openapi/operation.go:143)",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      },
-      "dc5b7f5d067d": {
-        "category": "correctness",
-        "finding": "yes",
-        "harm": "silent",
-        "needs": "A raw handler streams a status or content type the document does not declare (source/httpserver/openapi/operation.go:143)",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      }
-    },
-    "pass": 5,
-    "review_base": "ec3ed1312637bd4299a46e039eff355937409b5a",
-    "started": "2026-12-25T20:50:19Z",
-    "step": "pass",
-    "violations": [
-      {
-        "at": "2026-12-26T01:43:24Z",
-        "errors": [
-          "other_commits 0 is a str, not an object",
-          "other_commits 1 is a str, not an object",
-          "other_commits 2 is a str, not an object"
-        ],
-        "head": "be8951e6790d6f7f4a4f4ca07178f7459de756f4"
-      },
-      {
-        "at": "2026-12-26T01:43:39Z",
-        "errors": [
-          "daad7d807d41: needs is 'A raw handler sets a trailer on a JSON response (source/httpserver/openapi/operation.go:151)', and a rejected report gave 'A raw handler sets a trailer on a JSON response (source/httpserver/openapi/operation.go:143)'; it stays as first given",
-          "dc5b7f5d067d: needs is 'A raw handler streams a status or content type the document does not declare (source/httpserver/openapi/operation.go:151)', and a rejected report gave 'A raw handler streams a status or content type the document does not declare (source/httpserver/openapi/operation.go:143)'; it stays as first given"
-        ],
-        "head": "be8951e6790d6f7f4a4f4ca07178f7459de756f4"
-      }
-    ]
-  },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "47c618e3d8f1",
+      "fix_files": [],
+      "line": 300,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 5,
+      "path": "source/httpserver/openapi/document.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
+  "max": 5,
+  "open": null,
   "origin_base": "7ba639d2b1814eddcb1a6141be4273f8a2534508",
   "phase": "pr",
   "steps": [
@@ -1262,6 +1356,42 @@
       "head_before": "ec3ed1312637bd4299a46e039eff355937409b5a",
       "pass": 4,
       "recorded": "2026-12-25T20:45:32Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "dc209c60a3edacb7651b3f9be05f0f475bf1f6ce",
+        "8b58775a353672c3523b047b45eafb7adb7496ca",
+        "fdf2f0d748bea69c9f11f1d5827b34bb039623b0",
+        "5f13634d9888a67dda262324735b47d3912424de",
+        "be8951e6790d6f7f4a4f4ca07178f7459de756f4"
+      ],
+      "fingerprints": [
+        "1801b36e21d2",
+        "615d532039d9",
+        "daad7d807d41",
+        "dc5b7f5d067d"
+      ],
+      "head_after": "be8951e6790d6f7f4a4f4ca07178f7459de756f4",
+      "head_before": "2551a2e0644b4f22702cbad98eafe74fa701a26a",
+      "other_commits": [
+        {
+          "commit": "8b58775a353672c3523b047b45eafb7adb7496ca",
+          "reason": "Says in the package documentation whom an alternative without scopes admitted, before the authorizer replaced that rule."
+        },
+        {
+          "commit": "fdf2f0d748bea69c9f11f1d5827b34bb039623b0",
+          "reason": "Silences a semgrep false alarm on writing a response body, with the owner's approval."
+        },
+        {
+          "commit": "be8951e6790d6f7f4a4f4ca07178f7459de756f4",
+          "reason": "Records the authorizer decision in ADR-0097, the two records it amends and the glossary."
+        }
+      ],
+      "pass": 5,
+      "recorded": "2026-12-26T01:43:49Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
