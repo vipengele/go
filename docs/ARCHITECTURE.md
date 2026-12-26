@@ -59,7 +59,7 @@ flowchart LR
 | `ai/core` | the types every `ai` seam shares: content, prompt, message and its stored form, usage, error, model settings | none |
 | `ai/conversational/core`, `ai/anthropic` | the provider-neutral conversation, and its first provider | `jsonschema`; the provider also `httpclient` |
 | `ai/agent/core` | the store contract of a durable agent session | none |
-| `telemetry/core` and each `<project>/telemetry` | OpenTelemetry, and the adapter of one project to it | the core `commons`; an adapter also its project and the core |
+| `telemetry/core` and each `<project>/telemetry` | OpenTelemetry, and the adapter of one project to it | the core `commons`; an adapter also its project and the core, and `daemon`'s also `host` and `httpserver` |
 | `examples/greet` | the tool the [consumer guide](guide/consumer.md) quotes; never released | released versions only |
 
 Outside `source/`, `.github/workflows/release-tool.yml` belongs to `update`: tools release through it, and
