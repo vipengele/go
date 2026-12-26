@@ -10,9 +10,14 @@ import (
 
 // ConfigureConfiguration sets the configuration step of h, the first thing Run does: it loads a T
 // with config.Load from defaults and the providers sources returns, which may read h.Args and
-// h.LookupEnv. Config reads what was loaded. h.Logger logs the load and its failure. The error Run
-// returns may quote a configuration value, so the failure is logged without its text: the record
-// carries the attributes FieldErrorAttrs returns for it.
+// h.LookupEnv. Config reads what was loaded.
+//
+// The record of a load is written once the logging step has succeeded, to the logger it built, and
+// without a logging step to h.Logger. A logging step that fails leaves no record of the load. The
+// record of a failure to load comes before the logging step, so h.Logger writes it: the logger of
+// WithLogger, or else logging.Default(). The error Run returns may quote a configuration value, so
+// the failure is logged without its text: the record carries the attributes FieldErrorAttrs returns
+// for it.
 //
 // A Host has one configuration: a second call replaces the step. A call once Run has passed the
 // step, from a Configure step for instance, is a failure of Run.
@@ -54,25 +59,26 @@ func FieldErrorAttrs(err error) []slog.Attr {
 	return attrs
 }
 
-// loadConfiguration calls the configuration step, if there is one, and keeps what it loaded.
-func (h *Host) loadConfiguration(ctx context.Context) error {
+// loadConfiguration calls the configuration step, if there is one, keeps what it loaded and reports
+// whether it loaded a configuration. It logs a failure only: the record of a load is for Run to
+// write, once the logger of the logging step exists.
+func (h *Host) loadConfiguration(ctx context.Context) (bool, error) {
 	h.mu.Lock()
 	step := h.configuration
 	h.configurationTaken = true
 	h.mu.Unlock()
 	if step == nil {
-		return nil
+		return false, nil
 	}
 
 	loaded, err := step(h)
 	if err != nil {
 		// The value and the error text may hold a configuration value, so neither is logged.
 		h.Logger().LogAttrs(ctx, slog.LevelError, "configuration failed to load", FieldErrorAttrs(err)...)
-		return err
+		return false, err
 	}
 	h.mu.Lock()
 	h.loaded = loaded
 	h.mu.Unlock()
-	h.Logger().LogAttrs(ctx, slog.LevelInfo, "configuration loaded")
-	return nil
+	return true, nil
 }

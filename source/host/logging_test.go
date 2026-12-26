@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"go.vipengele.org/commons/logging"
@@ -49,6 +50,36 @@ func TestTheLoggingStepReplacesTheLoggerOfWithLogger(t *testing.T) {
 	}
 	if h.Logger() != built {
 		t.Error("Logger after Run is not that of the logging step")
+	}
+}
+
+func TestTheLoggerOfTheLoggingStepRecordsTheConfigurationLoad(t *testing.T) {
+	initial, initialRecords := recorder(t)
+	built, builtRecords := recorder(t)
+	h := newHost(t, []Option{WithLogger(initial)})
+	ConfigureConfiguration(h, settingsUnderTest{}, fromEnv)
+	h.ConfigureLogging(func(*Host) (*logging.Logger, error) { return built, nil })
+
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if got := builtRecords(); !strings.Contains(got, `msg="configuration loaded"`) {
+		t.Errorf("records of the logging step = %q, want the load", got)
+	}
+	if got := initialRecords(); got != "" {
+		t.Errorf("records of the initial logger = %q, want none", got)
+	}
+}
+
+func TestAHostWithNoConfigurationRecordsNoLoad(t *testing.T) {
+	log, records := recorder(t)
+	h := newHost(t, []Option{WithLogger(log)})
+
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if got := records(); got != "" {
+		t.Errorf("records = %q, want none", got)
 	}
 }
 

@@ -98,6 +98,25 @@ func TestUseLoggingLevelAndFormat(t *testing.T) {
 	}
 }
 
+func TestQuietSilencesTheRecordsOfTheHost(t *testing.T) {
+	var records bytes.Buffer
+	initial, err := logging.New(logging.Options{Writer: &records})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newUnadded(t, []string{"run", "-q"}, []host.Option{host.WithLogger(initial)}, logged()...)
+	f.app.Add(runCommand(func(context.Context) error { return nil }))
+	cli.UseConfiguration(f.host, f.app, hostSettings{})
+	cli.UseLogging(f.host, f.app)
+	f.host.Add(f.app.Task(f.host))
+
+	got := f.run()
+	if got.code != cli.ExitOK || got.stderr != "" || records.Len() != 0 {
+		t.Errorf("code %d, stderr %q, initial logger %q; want code 0 and nothing written",
+			got.code, got.stderr, records.String())
+	}
+}
+
 func TestUseLoggingRefusesTheCommandLine(t *testing.T) {
 	tests := []struct {
 		args   []string
