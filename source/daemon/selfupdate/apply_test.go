@@ -637,7 +637,7 @@ func TestApplyLogsAFailedPostUpdateHookWithoutURLCredentials(t *testing.T) {
 
 	log := buf.String()
 	if !strings.Contains(log, msgPostUpdateFailed) || strings.Contains(log, "s3cret") ||
-		!strings.Contains(log, "token=REDACTED") {
-		t.Errorf("log = %q, want %q with the token redacted", log, msgPostUpdateFailed)
+		!strings.Contains(log, "https://assets.example/tool") {
+		t.Errorf("log = %q, want %q with the URL without its token", log, msgPostUpdateFailed)
 	}
 }

@@ -49,8 +49,8 @@ Run from `source/daemon/telemetry`: `go build ./...`, `go vet ./...`, `go test -
   local level is exported though never written. What only the `RedactingWriter` redacts in the
   written line (the object of a `WithGroup` group under a sensitive key name) is exported
   unredacted; a secret is logged as an attribute whose key the `Redaction` names. Error text the
-  companions of `daemon` log under `"err"` has the query values, fragment and userinfo password of every
-  `*url.Error` stripped; any other credential the `Redaction` does not match
+  companions of `daemon` log under `"err"` has the userinfo, query and fragment of every URL in it
+  stripped; any other credential the `Redaction` does not match
   reaches the collector, and the tool adds a `Pattern` rule, since `Keys` never matches a
   `name=value` parameter inside a string. `redaction_test.go` guards the query case with the HTTP
   preset and no `Pattern` rule. A nil logger attaches no bridge,

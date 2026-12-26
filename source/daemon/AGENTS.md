@@ -37,10 +37,12 @@ golangci-lint run
   `ErrRestartRequired` alone (an error beside a rollback is logged, never joined, since a join
   makes `RestartRequested` false), and `confirmUpdate`, whose error is logged.
   Tests: `useupdate_test.go`, helpers in `update_guard_test.go`.
-- `internal/urlredact/` — `Error(err)`, the one rule for URL credentials in logged error text: it
-  strips the query values, fragment and userinfo password of every `*url.Error` in the chain and
-  wraps `err`. Every record of `daemon` and `selfupdate` that carries an error of a member, a
-  Reload, an update guard, a check, an install or a post-update hook logs it through this.
+- `internal/urlredact/` — `Error(err)`, the one rule for URL credentials in logged and reported error
+  text: it works on the text, so it cuts every URL to scheme, host and path whichever error printed
+  it, replaces the header text `net/http` quotes from a malformed response, and wraps `err`. Every
+  record of `daemon` and `selfupdate` that carries an error of a member, a Reload, an update guard,
+  a check, an install or a post-update hook logs it through this, and `selfupdate.Reporter` puts
+  its errors through it.
 - `restart.go` — `RestartRequested`, true only when every leaf of an error is `ErrRestartRequired`
   and none is a `*host.PanicError`.
 - `reload.go` — `Reloader[T]`, the optional interface of a member for applying a new

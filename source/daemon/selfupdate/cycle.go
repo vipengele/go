@@ -59,9 +59,9 @@ var (
 // scheduled as usual; a check ended by its timeout or by Stop is logged at Debug with the context's
 // cause, and the scheduler reports a timeout itself.
 //
-// The text of an error of a check or an install logged under "err" has the query values, fragment and
-// userinfo password of every *url.Error in its chain stripped; errors.Is and errors.As on the logged
-// error still see the original chain.
+// The text of an error of a check or an install logged under "err" has the userinfo, query and
+// fragment of every URL in it stripped, whichever error printed the URL; errors.Is and errors.As on
+// the logged error still see the original chain.
 //
 // A build whose running version is not a release version checks nothing: Start logs that at Info
 // and schedules no check, and the Service then runs until Stop.

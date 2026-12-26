@@ -51,9 +51,8 @@ func WithTelemetryOptions(opts ...telemetry.Option) Option {
 // redacts text as the logger does, so a credential it does not match reaches the collector, and a
 // tool adds a Redaction.Pattern rule for it: Redaction.Keys matches an attribute key, "Name:" in
 // text and a JSON key, never a name=value query parameter inside a string. The span's error is the
-// one the Host gives its observers, with a URL's query values left in, so a URL query token needs
-// that rule to stay out of the spans. The
-// zero Redaction redacts nothing, so passing it exports the error text as written. The span of a
+// one the Host gives its observers, with the URLs in it left whole, so a URL query token needs
+// that rule to stay out of the spans. The zero Redaction redacts nothing, so passing it exports the error text as written. The span of a
 // rejected reload carries no error text whatever red is, since that text may quote a configuration
 // value no rule recognises.
 func WithRedaction(red redaction.Redaction) Option {
@@ -108,8 +107,8 @@ func (r *Result) Use(h *host.Host) {
 // names, never as the child of a group so named. A Host writes no record of a member starting,
 // stopping or failing unless daemon.UseLifecycleLog is used, whose records are exported like any
 // other; without it the spans are what tells of those, and Run returns the errors. Error text the
-// companions of go.vipengele.org/daemon log under "err" has the query values, fragment and userinfo
-// password of every *url.Error in it stripped; any other credential in it, or in an error a tool logs
+// companions of go.vipengele.org/daemon log under "err" has the userinfo, query and fragment of
+// every URL in it stripped; any other credential in it, or in an error a tool logs
 // itself, Run's included, that the Redaction does not match reaches the collector, so a tool that
 // exports logs adds a Redaction.Pattern rule for it: Redaction.Keys matches an attribute key, "Name:"
 // in text and a JSON key, never a name=value parameter inside a string.

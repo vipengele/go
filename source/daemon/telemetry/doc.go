@@ -53,12 +53,12 @@
 // WithGroup group under a sensitive key name, is exported unredacted: a tool logs a secret as an
 // attribute whose key the Redaction names, never as the child of such a group. A Host writes no
 // record of a member starting, stopping or failing. Error text the companions of
-// go.vipengele.org/daemon log under "err" has the query values, fragment and userinfo password of
-// every *url.Error in it stripped; any other credential in it, or in an error the tool logs itself,
-// that the Redaction does not match reaches the collector, and a tool that exports logs adds a
+// go.vipengele.org/daemon log under "err" has the userinfo, query and fragment of every URL in it
+// stripped; any other credential in it, or in an error the tool logs itself, that the
+// Redaction does not match reaches the collector, and a tool that exports logs adds a
 // Redaction.Pattern rule for it, since Redaction.Keys never matches a name=value parameter inside a
 // string. The spans carry the error text only when Setup is given WithRedaction, redacted by that
-// Redaction and nothing more: the Host gives its observers the error unstripped, so a URL query token
+// Redaction and nothing more: the Host gives its observers the error unstripped, so a URL credential
 // reaches a span's description unless a Pattern rule of that Redaction matches it. Without
 // WithRedaction the spans carry the error's type alone, as the span of a rejected reload always does:
 // its error may quote a configuration value no rule recognises.

@@ -89,11 +89,11 @@
 // "update-confirm", for a Confirm that panicked. UseSystemd logs "systemd notify failed", with the
 // state not sent under "state", and "systemd watchdog disabled", both at Warn.
 //
-// The text of a member, Reload or update guard error logged under "err" has the query values,
-// fragment and userinfo password of every *url.Error in its chain stripped, so a credential an HTTP
-// client puts in a URL stays out of the record; errors.Is and errors.As on the logged error still see
-// the original chain. Any other credential in error text is the logger's Redaction to match. The
-// Event an Observer is given carries the error unstripped.
+// The text of a member, Reload or update guard error logged under "err" has the userinfo,
+// query and fragment of every URL in it stripped, and the header text net/http quotes from a
+// malformed response, so a credential in either stays out of the record; errors.Is and errors.As on
+// the logged error still see the original chain. Any other credential in error text is the logger's
+// Redaction to match. The Event an Observer is given carries the error unstripped.
 //
 // The error of a load may quote a configuration value, a secret included, so "reload rejected"
 // carries neither it nor its text, nor the value of a panic. It says why under "cause":

@@ -254,7 +254,7 @@ func (failingConfirm) Boot(context.Context) (bool, error) { return false, nil }
 func (g failingConfirm) Confirm(context.Context) error    { return g.err }
 
 // The log record a companion of daemon writes for a failure carries the error text under "err", with
-// the query values of a URL in it stripped, so the HTTP preset alone, with no Pattern rule, keeps a
+// the query of a URL in it stripped, so the HTTP preset alone, with no Pattern rule, keeps a
 // query token off the collector.
 func TestExportedLogsCarryNoURLQueryCredentialWithoutAPatternRule(t *testing.T) {
 	const secret = "SECRET-access-token-9876"
@@ -293,7 +293,7 @@ func TestExportedLogsCarryNoURLQueryCredentialWithoutAPatternRule(t *testing.T) 
 	if !found {
 		t.Errorf("the failure record was not exported:\n%s", raw)
 	}
-	if !bytes.Contains(raw, []byte(`https://api.example/v1?access_token=REDACTED`)) {
+	if !bytes.Contains(raw, []byte(`https://api.example/v1`)) {
 		t.Errorf("exported output lacks the stripped URL, so the error text was not exported:\n%s", raw)
 	}
 }
