@@ -20,15 +20,19 @@ const (
 	// launchctl exit codes the driver tells apart. launchctl reports a
 	// service the domain does not hold as 113 or, on older releases and from
 	// bootout, as ESRCH, and both count as not loaded; a bootstrap that races
-	// the bootout of the same label fails with EIO.
+	// the bootout of the same label fails with EIO; a bootout that returns
+	// while launchd is still unloading the job fails with EINPROGRESS.
 	launchctlNoSuchProcess = 3
 	launchctlIOError       = 5
+	launchctlInProgress    = 36
 	launchctlNotFound      = 113
 
-	// launchdUnloadTimeout bounds how long Install and Stop wait for launchd
-	// to finish a bootout, and launchdPollInterval is the wait between two
-	// looks.
-	launchdUnloadTimeout = 5 * time.Second
+	// launchdUnloadTimeout bounds how long Install, Stop and Uninstall wait
+	// for launchd to finish a bootout. It outlasts the time launchd gives a
+	// job to exit before it kills it, which the property list leaves at
+	// launchd's default: 20s in older launchd.plist man pages, system-defined
+	// in newer ones. launchdPollInterval is the wait between two looks.
+	launchdUnloadTimeout = 30 * time.Second
 	launchdPollInterval  = 250 * time.Millisecond
 )
 
@@ -203,13 +207,17 @@ func (l *launchd) loaded(ctx context.Context) (bool, error) {
 }
 
 // bootout unloads the job, stopping its process. A job that is not loaded
-// (exit 3 or 113) counts as booted out.
+// (exit 3 or 113) counts as booted out. Exit 36 (EINPROGRESS) is an unload
+// under way, not a failure: waitUnloaded tells whether it finishes.
 func (l *launchd) bootout(ctx context.Context) error {
 	_, err := l.launchctl(ctx, "bootout", l.target())
 	if err == nil {
 		return nil
 	}
 	if notLoaded(err) {
+		return nil
+	}
+	if code, ok := exitCode(err); ok && code == launchctlInProgress {
 		return nil
 	}
 	return fmt.Errorf("service: bootout %s: %w", l.target(), err)
@@ -318,10 +326,10 @@ func (l *launchd) Install(ctx context.Context) error {
 	return nil
 }
 
-// Uninstall boots out and disables the job and removes its plist. A failing
-// bootout or disable does not keep the plist, and Uninstall then returns an
-// error saying which failed. The log files, the service's data and its
-// account stay.
+// Uninstall boots out and disables the job, removes its plist and waits until
+// launchd has unloaded the job, unless the bootout failed. A failing bootout,
+// disable or wait does not keep the plist, and Uninstall then returns an error
+// saying which failed. The log files, the service's data and its account stay.
 func (l *launchd) Uninstall(ctx context.Context) error {
 	p, err := l.installed(ctx, "Uninstall")
 	if err != nil {
@@ -335,7 +343,11 @@ func (l *launchd) Uninstall(ctx context.Context) error {
 	if err := os.Remove(p.plist); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Join(fmt.Errorf("service: remove plist: %w", err), bootoutErr, disableErr)
 	}
-	if err := errors.Join(bootoutErr, disableErr); err != nil {
+	var waitErr error
+	if bootoutErr == nil {
+		waitErr = l.waitUnloaded(ctx)
+	}
+	if err := errors.Join(bootoutErr, disableErr, waitErr); err != nil {
 		return fmt.Errorf("service: uninstall %s: plist removed, unloading failed: %w", l.label(), err)
 	}
 	return nil

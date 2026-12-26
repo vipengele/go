@@ -120,6 +120,15 @@ func (tl *testLaunchd) wantCalls(t *testing.T, want [][]string) {
 	}
 }
 
+// totalSlept returns the sum of the sleeps the driver asked for.
+func (tl *testLaunchd) totalSlept() time.Duration {
+	var total time.Duration
+	for _, d := range tl.slept {
+		total += d
+	}
+	return total
+}
+
 func notFound() error      { return exitStatusError{code: launchctlNotFound} }
 func noSuchProcess() error { return exitStatusError{code: launchctlNoSuchProcess} }
 
@@ -198,11 +207,7 @@ func TestLaunchdInstallGivesUpWaitingAfterTheTimeout(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "still loaded") || !strings.Contains(err.Error(), tl.plist(t)) {
 		t.Fatalf("err = %v, want the job still loaded with the plist installed", err)
 	}
-	var total time.Duration
-	for _, d := range tl.slept {
-		total += d
-	}
-	if total != launchdUnloadTimeout {
+	if total := tl.totalSlept(); total != launchdUnloadTimeout {
 		t.Fatalf("slept %v in total, want %v", total, launchdUnloadTimeout)
 	}
 	for _, argv := range tl.runner.calls {
@@ -655,6 +660,99 @@ func TestLaunchdStopFailures(t *testing.T) {
 	})
 }
 
+// unloadingMethods returns the methods that boot the job out and wait for
+// launchd to unload it.
+func unloadingMethods() map[string]func(*launchd, context.Context) error {
+	return map[string]func(*launchd, context.Context) error{
+		"Install":   (*launchd).Install,
+		"Stop":      (*launchd).Stop,
+		"Uninstall": (*launchd).Uninstall,
+	}
+}
+
+// bootoutsUnderWay returns the answers of a bootout whose unload may still be
+// under way.
+func bootoutsUnderWay() map[string]error {
+	return map[string]error{"exit 0": nil, "exit 36": exitStatusError{code: launchctlInProgress}}
+}
+
+func TestLaunchdWaitsOutASlowUnload(t *testing.T) {
+	// 21s is longer than a daemon's default grace period (10s) and than the
+	// 20s after which launchd is documented to kill a job.
+	for _, unload := range []time.Duration{0, time.Second, 21 * time.Second} {
+		for answer, bootout := range bootoutsUnderWay() {
+			for name, method := range unloadingMethods() {
+				t.Run(fmt.Sprint(name, "/", answer, "/", unload), func(t *testing.T) {
+					tl := newTestLaunchd(t, ScopeSystem, 0)
+					plist := tl.writePlist(t)
+					tl.runner.on("launchctl bootout system/demo", bootout)
+					polls := slices.Repeat([]error{nil}, int(unload/launchdPollInterval))
+					tl.runner.on("launchctl print system/demo", append(polls, notFound())...)
+					if err := method(tl.launchd, context.Background()); err != nil {
+						t.Fatalf("%s: %v", name, err)
+					}
+					if got := tl.totalSlept(); got != unload {
+						t.Fatalf("slept %v in total, want %v", got, unload)
+					}
+					last := []string{"launchctl", "print", "system/demo"}
+					if name == "Install" {
+						last = []string{"launchctl", "bootstrap", "system", plist}
+					}
+					if got := tl.runner.calls[len(tl.runner.calls)-1]; !slices.Equal(got, last) {
+						t.Fatalf("last command = %q, want %q", got, last)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestLaunchdReportsAJobThatNeverUnloads(t *testing.T) {
+	for answer, bootout := range bootoutsUnderWay() {
+		for name, method := range unloadingMethods() {
+			t.Run(name+"/"+answer, func(t *testing.T) {
+				tl := newTestLaunchd(t, ScopeSystem, 0)
+				plist := tl.writePlist(t)
+				tl.runner.on("launchctl bootout system/demo", bootout)
+				err := method(tl.launchd, context.Background())
+				if err == nil || !strings.Contains(err.Error(), "still loaded") {
+					t.Fatalf("err = %v, want the job still loaded", err)
+				}
+				if got := tl.totalSlept(); got != launchdUnloadTimeout {
+					t.Fatalf("slept %v in total, want %v", got, launchdUnloadTimeout)
+				}
+				if slices.ContainsFunc(tl.runner.calls, func(argv []string) bool { return argv[1] == "bootstrap" }) {
+					t.Fatalf("commands = %q, want no bootstrap", tl.runner.calls)
+				}
+				_, statErr := os.Stat(plist)
+				if got, want := errors.Is(statErr, os.ErrNotExist), name == "Uninstall"; got != want {
+					t.Fatalf("plist stat err = %v, want it removed = %v", statErr, want)
+				}
+			})
+		}
+	}
+}
+
+func TestLaunchdUninstallRemovesThePlistBeforeWaiting(t *testing.T) {
+	tl := newTestLaunchd(t, ScopeSystem, 0)
+	plist := tl.writePlist(t)
+	waited := false
+	tl.sleep = func(context.Context, time.Duration) error {
+		waited = true
+		if _, err := os.Stat(plist); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("plist stat err = %v during the wait, want it removed", err)
+		}
+		return context.Canceled
+	}
+	err := tl.Uninstall(context.Background())
+	if !waited {
+		t.Fatal("Uninstall did not wait for the unload")
+	}
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "plist removed") {
+		t.Fatalf("err = %v, want context.Canceled and the plist removed", err)
+	}
+}
+
 func TestLaunchdUninstall(t *testing.T) {
 	bootoutErr := exitStatusError{code: 1}
 	disableErr := exitStatusError{code: 2}
@@ -675,6 +773,7 @@ func TestLaunchdUninstall(t *testing.T) {
 			plist := tl.writePlist(t)
 			tl.runner.on("launchctl bootout system/demo", tc.bootout)
 			tl.runner.on("launchctl disable system/demo", tc.disable)
+			tl.runner.on("launchctl print system/demo", notFound())
 			err := tl.Uninstall(context.Background())
 			if (err != nil) != (len(tc.wantErr) > 0) {
 				t.Fatalf("err = %v, want an error exactly when bootout or disable fails", err)
@@ -684,10 +783,15 @@ func TestLaunchdUninstall(t *testing.T) {
 					t.Fatalf("err = %v, want it to carry %v and say the plist is removed", err, want)
 				}
 			}
-			tl.wantCalls(t, [][]string{
+			want := [][]string{
 				{"launchctl", "bootout", "system/demo"},
 				{"launchctl", "disable", "system/demo"},
-			})
+			}
+			// Nothing is unloading after a failed bootout, so nothing is awaited.
+			if !errors.Is(err, bootoutErr) {
+				want = append(want, []string{"launchctl", "print", "system/demo"})
+			}
+			tl.wantCalls(t, want)
 			if _, err := os.Stat(plist); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("plist stat err = %v, want it removed", err)
 			}
