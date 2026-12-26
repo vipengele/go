@@ -1,17 +1,92 @@
 {
   "branch": "claude/busy-cori-7esz7p",
   "created": "2026-12-26T07:09:48Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/ai/conversational/core/codec.go:12",
+        "source/ai/conversational/core/codec.go:34",
+        "source/ai/conversational/core/codec.go:43",
+        "source/ai/conversational/core/codec_test.go:88"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "**Fails when:** A stored response `{\"v\":2,\"message\":{},\"stop\":{\"reason\":\"end_turn\"},\"usage\":{}}` is passed to the public DecodeResponse. json.Unmarshal fails at line 43 because an object cannot decode into StopReason, and the function returns `conversational: decode response: ...`. errors.As(err, *ai.UnsupportedVersionError) is false, although the doc comment promises that error for an unknown version. The trigger is the public API's documented use; I found no non-test caller in the tree.",
+        "fingerprint": "a4986db56c09",
+        "issue": "DecodeResponse unmarshals the whole v1 envelope before it looks at the version. A document of another version whose `stop` or `usage` has a different JSON shape therefore fails with a generic decode error, not the documented *ai.UnsupportedVersionError. A caller that branches on that type to tell 'written by a newer version' from 'corrupt' treats a valid newer record as corrupt. The sibling ai.DecodeMessage avoids this by probing `v` alone first, and its tests cover changed shapes. This change makes only `message` lazy (json.RawMessage), so `stop` and `usage` still break the contract, and TestDecodeResponseUnknownVersion only varies the message.",
+        "origin": "preexisting",
+        "path": "source/ai/conversational/core/codec.go",
+        "roots": [
+          5059365210
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "a4986db56c09",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the whole repository for DecodeResponse, EncodeResponse, UnsupportedVersionError and codecVersion: DecodeResponse is called only from its tests, no non-test code branches on UnsupportedVersionError, and EncodeResponse, the only writer of this envelope, always writes version 1. No code or documentation produces or defines a version 2 response.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/ai/conversational/core/codec.go",
+      "reachable_by": null,
+      "reason": "The mechanism is real: DecodeResponse unmarshals the whole envelope before it checks the version, so a document of another version whose stop or usage has another JSON type gets the generic decode error. Nothing supplies such a document in the code as it ships, and the scenario ends in a returned error, never in a wrongly decoded Response.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness:documentation",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "55f55e3fee82",
+      "fix_files": [],
+      "line": 39,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/ai/conversational/core/doc.go",
+      "reason": "would reopen a clean phase",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "9cc3f065782ea8f00753b22ebac0473bdf26429e",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T07:09:48Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [],
+      "fingerprints": [
+        "a4986db56c09"
+      ],
+      "head_after": "9cc3f065782ea8f00753b22ebac0473bdf26429e",
+      "head_before": "9cc3f065782ea8f00753b22ebac0473bdf26429e",
+      "pass": 1,
+      "recorded": "2026-12-26T07:10:28Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
