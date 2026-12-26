@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 
@@ -25,8 +24,7 @@ import (
 //
 // The logger redacts the HTTP credentials and the personal identity data of
 // redaction.NewRedaction().HTTP().Identity() (see [redaction.Redaction]), and what [WithRedaction]
-// adds. The records and the text written to the writer [LogWriterFrom] returns pass through the
-// same redactor; env.Stderr itself is not redacted.
+// adds. env.Stderr itself is not redacted: [LoggerFrom] describes how to write raw output.
 //
 // Before every run function, after the configuration hook of [WithConfig] and ahead of every
 // [WithPreRun] hook, a pre-run hook installs the logger with [clilogging.Setup], writing to the
@@ -61,7 +59,7 @@ func WithLogging() Option {
 // The option needs [WithLogging]: without it, every execution returns [ExitError] after writing
 // "<name>: invalid command tree" to env.Stderr, followed by a row naming the option it lacks, and
 // calls no run function. The redaction covers the records of the logger and whatever a run function
-// writes to the writer [LogWriterFrom] returns.
+// writes to its [logging.Logger.RedactingWriter].
 //
 // Under a Host, the rules apply only to the logger of [UseLogging], and [App.Task] fails the run of
 // an App that has the option without it.
@@ -189,10 +187,6 @@ func (f loggingFlags) options(inv *spec.Invocation, verbose, quiet *spec.FlagOf[
 // it builds.
 type loggerKey struct{}
 
-// hostedStderrKey is the context key under which [loggingFlags.hostedHook] stores the standard error
-// of a command run by a Host, which the writers of [LogWriterFrom] write to.
-type hostedStderrKey struct{}
-
 // LoggerFrom returns the Redacting logger the hook of [WithLogging] built for the command that
 // runs, whose handler the installed [slog.Default] writes through, from the context its run
 // function, a later [PreRunHook] or a [PostRunHook] receives, and whether the context carries one.
@@ -200,37 +194,14 @@ type hostedStderrKey struct{}
 //
 // Under a Host ([App.Task]) it returns the logger of the Host, with or without WithLogging, which
 // redacts what it was built to redact.
+//
+// For raw or subprocess output, take one [logging.Logger.RedactingWriter] over env.Stderr per stream
+// and close it when the stream ends, which writes a last line without its newline. Streams that
+// share a writer, the logger's own [logging.Logger.Writer] included, can end each other's unfinished
+// line and split a secret.
 func LoggerFrom(ctx context.Context) (*logging.Logger, bool) {
 	logger, ok := ctx.Value(loggerKey{}).(*logging.Logger)
 	return logger, ok
-}
-
-// LogWriterFrom returns the redacting writer beneath the logger the hook of [WithLogging]
-// built, its [logging.Logger.Writer], and whether the context carries one, from the same contexts
-// as [LoggerFrom]. It
-// reports false when the App has no [WithLogging], and under a Host, with or without that option,
-// exactly when the logger of the Host has no such writer, as one of [logging.Default] or
-// [logging.Wrap] has none. Text written to it, raw or subprocess output
-// included, is redacted like the records of the logger, each line read as JSON or as plain text by
-// its own shape whatever --log-format, and reaches the env.Stderr of the execution line by line.
-// Without a Host the App ends the writer itself: it flushes what the writer still holds, a line
-// without its newline, when the run ends, which for a run abandoned on a second interrupt is after
-// the execution returns.
-//
-// Under a Host every call returns a writer of its own, for one stream: take one for the standard
-// output and one for the standard error of a subprocess. It redacts by the rules of the logger of the
-// Host and writes to the standard error of the command, wherever that logger writes. Call
-// [redaction.Writer.Close] when the stream ends: the App closes no such writer, and a last line
-// without its newline is lost if nobody does.
-func LogWriterFrom(ctx context.Context) (*redaction.Writer, bool) {
-	logger, ok := LoggerFrom(ctx)
-	if !ok || logger.Writer() == nil {
-		return nil, false
-	}
-	if stderr, ok := ctx.Value(hostedStderrKey{}).(io.Writer); ok {
-		return logger.RedactingWriter(stderr), true
-	}
-	return logger.Writer(), true
 }
 
 // commandPath returns the path of cmd with the root's name left out, as a usage error of the

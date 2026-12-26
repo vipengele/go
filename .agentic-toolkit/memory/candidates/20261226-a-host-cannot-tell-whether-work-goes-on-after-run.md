@@ -14,5 +14,6 @@ may still write to it.
   behind (`source/daemon/reload.go`).
 
 A flush in the middle of a line splits a secret, and the rest matches no rule (`Flush` in
-`source/commons/redaction/writer.go`). `App.Report` (`source/cli/core/host.go`) therefore flushes nothing. Under a Host each call of
-`LogWriterFrom` (`source/cli/core/logging.go`) returns a writer of its own instead, which the owner of the stream closes.
+`source/commons/redaction/writer.go`). `App.Report` (`source/cli/core/host.go`) therefore flushes nothing. Raw output
+goes through a `RedactingWriter` (`source/commons/logging/logging.go`) of its own per stream, which the owner of the
+stream closes, never through the logger's `Writer()`.

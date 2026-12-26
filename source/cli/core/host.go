@@ -290,10 +290,9 @@ func (a *App) dryRun(h *host.Host) (parsedLine, bool) {
 }
 
 // hostedHook returns the pre-run hook of a command run by h, which stores the logger of h in the
-// context, where [LoggerFrom] reads it, beside the standard error of the command, which the writers
-// of [LogWriterFrom] write to, and refuses the values of the flags of [WithLogging] that
-// [loggingFlags.hook] refuses. It installs no logger and leaves the writer slot empty, as the owner
-// of each of those writers closes it.
+// context, where [LoggerFrom] reads it, and refuses the values of the flags of [WithLogging] that
+// [loggingFlags.hook] refuses. It installs no logger and leaves the writer slot empty, as the App
+// never closes the writer of the Host's logger.
 func (f loggingFlags) hostedHook(h *host.Host, verbose, quiet *spec.FlagOf[bool]) PreRunHook {
 	return func(ctx context.Context, inv *spec.Invocation, cmd spec.CommandInfo) (context.Context, error) {
 		if f.level != nil {
@@ -301,7 +300,6 @@ func (f loggingFlags) hostedHook(h *host.Host, verbose, quiet *spec.FlagOf[bool]
 				return ctx, &cobra.UsageError{Path: commandPath(cmd), Err: err}
 			}
 		}
-		ctx = context.WithValue(ctx, hostedStderrKey{}, inv.Env.Stderr)
 		return context.WithValue(ctx, loggerKey{}, h.Logger()), nil
 	}
 }

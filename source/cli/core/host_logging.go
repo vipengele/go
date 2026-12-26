@@ -29,8 +29,8 @@ const (
 // [host.Host.Run] that names the key. A command line that is refused sets nothing, and the command
 // reports the usage error.
 //
-// Whoever takes a writer from [LogWriterFrom] closes it. Call UseLogging before h runs, before or
-// after UseConfiguration, and leave the logging step of h to it.
+// Call UseLogging before h runs, before or after UseConfiguration, and leave the logging step of h
+// to it.
 func UseLogging(h *host.Host, app *App) {
 	WithLogging()(&app.settings)
 	h.ConfigureLogging(app.hostedLogger)
