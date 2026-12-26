@@ -45,8 +45,8 @@ import (
 // [ExitError] after writing "<name>: invalid command tree" to env.Stderr, followed by a row naming
 // the options it lacks, and calls no run function.
 //
-// Under a Host, [App.Task] describes the logger a command gets, and [UseLogging] takes the place of
-// this option.
+// Under a Host, [UseLogging] takes the place of this option. Without it the command gets the logger
+// of the Host, and [App.Task] fails the run when that logger writes through the [slog] default.
 func WithLogging() Option {
 	return func(s *settings) { s.logging = true }
 }
@@ -61,6 +61,9 @@ func WithLogging() Option {
 // "<name>: invalid command tree" to env.Stderr, followed by a row naming the option it lacks, and
 // calls no run function. The redaction covers the records of the logger and whatever a run function
 // writes to the writer [LogWriterFrom] returns.
+//
+// Under a Host, the rules apply only to the logger of [UseLogging], and [App.Task] fails the run of
+// an App that has the option without it.
 func WithRedaction(r redaction.Redaction) Option {
 	return func(s *settings) {
 		s.redaction = s.redaction.With(r)
@@ -189,6 +192,9 @@ type loggerKey struct{}
 // runs, whose handler the installed [slog.Default] writes through, from the context its run
 // function, a later [PreRunHook] or a [PostRunHook] receives, and whether the context carries one.
 // It reports false when the App has no [WithLogging].
+//
+// Under a Host ([App.Task]) it returns the logger of the Host, with or without WithLogging, which
+// redacts what it was built to redact.
 func LoggerFrom(ctx context.Context) (*logging.Logger, bool) {
 	logger, ok := ctx.Value(loggerKey{}).(*logging.Logger)
 	return logger, ok
@@ -197,8 +203,9 @@ func LoggerFrom(ctx context.Context) (*logging.Logger, bool) {
 // LogWriterFrom returns the redacting writer beneath the logger the hook of [WithLogging]
 // built, its [logging.Logger.Writer], and whether the context carries one, from the same contexts
 // as [LoggerFrom]. It
-// reports false when the App has no [WithLogging], and under a Host whose logger has no such writer,
-// as one of [logging.Default] or [logging.Wrap] has none. Text written to it, raw or subprocess output
+// reports false when the App has no [WithLogging], and under a Host, with or without that option,
+// exactly when the logger of the Host has no such writer, as one of [logging.Default] or
+// [logging.Wrap] has none. Text written to it, raw or subprocess output
 // included, is redacted like the records of the logger, each line read as JSON or as plain text by
 // its own shape whatever --log-format, and reaches the env.Stderr of the execution line by line; the
 // App flushes what it still holds, a line without its newline, when the run ends, which for a run

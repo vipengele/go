@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -106,11 +107,12 @@ func blocked(ctx context.Context) error {
 
 func TestHostedCommandLineBehavesAsExecuteArgs(t *testing.T) {
 	tests := []struct {
-		name string
-		args []string
-		opts []cli.Option
-		add  []*spec.Command
-		code int
+		name     string
+		args     []string
+		hostOpts []host.Option
+		opts     []cli.Option
+		add      []*spec.Command
+		code     int
 	}{
 		{name: "version", args: []string{"version"}},
 		{name: "help", args: []string{"--help"}},
@@ -124,12 +126,13 @@ func TestHostedCommandLineBehavesAsExecuteArgs(t *testing.T) {
 		},
 		{
 			name: "logging flag with an unknown value", args: []string{"greet", "--log-level", "loud"},
-			opts: []cli.Option{cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging()}, code: cli.ExitUsage,
+			hostOpts: []host.Option{host.WithLogger(discardLogger(t))},
+			opts:     []cli.Option{cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging()}, code: cli.ExitUsage,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newHosted(t, tt.args, nil, tt.opts...)
+			f := newHosted(t, tt.args, tt.hostOpts, tt.opts...)
 			plain := cli.New(identity(), tt.opts...)
 			for _, cmd := range append(newRoot().Commands[:1:1], tt.add...) {
 				f.app.Add(cmd)
@@ -145,6 +148,16 @@ func TestHostedCommandLineBehavesAsExecuteArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// discardLogger returns a logger of its own for a Host, which does not follow the slog default.
+func discardLogger(t *testing.T) *logging.Logger {
+	t.Helper()
+	logger, err := logging.New(logging.Options{Writer: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return logger
 }
 
 func TestHostedCommandReadsTheEnvironmentOfTheHost(t *testing.T) {

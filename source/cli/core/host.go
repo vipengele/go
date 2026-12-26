@@ -51,8 +51,11 @@ const (
 // starts anything, and [host.WithInitialiser] takes its place.
 //
 // The command logs through the logger of h, which [LoggerFrom] returns with or without
-// [WithLogging]. The flags of WithLogging are checked and leave that logger as it is; [UseLogging]
-// has h build its logger from them.
+// [WithLogging]. The flags of WithLogging are checked and leave that logger as it is, and the rules
+// of [WithRedaction] do not apply to it; [UseLogging] has h build its logger from both. So, without
+// UseLogging for h, Run fails before it starts anything when the App has WithRedaction, or has
+// WithLogging while the logger of h writes through the [slog] default
+// (see [logging.Logger.FollowsDefault]), as that of a Host without [host.WithLogger] does.
 //
 // The error of a command is written to standard error as the command ends. The Task then exits with
 // an error that holds its exit code alone and unwraps to nothing. A command that the stop of h
@@ -65,6 +68,18 @@ func (a *App) Task(h *host.Host) host.Task {
 	if len(a.settings.initialisers) > 0 {
 		h.Configure(func(*host.Host) error {
 			return errors.New("cli: WithInitialiser has no effect under a Host: use host.WithInitialiser")
+		})
+	}
+	if a.settings.logging {
+		// The logging step, which UseLogging sets before or after this call, runs ahead of this one.
+		// A logging option without its companions is left to the command, which reports the tree.
+		h.Configure(func(h *host.Host) error {
+			logger := h.Logger()
+			built := a.hostedLogs != nil && a.hostedLogs == logger.Writer()
+			if built || loggingProblem(a.settings) != nil || !a.settings.redactionSet && !logger.FollowsDefault() {
+				return nil
+			}
+			return errors.New("cli: WithLogging and WithRedaction do not configure the logger of the Host: use cli.UseLogging")
 		})
 	}
 	command := new(atomic.Int32)

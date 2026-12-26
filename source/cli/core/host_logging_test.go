@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/host"
 )
@@ -164,6 +166,74 @@ func TestUseLoggingRedacts(t *testing.T) {
 	}
 	if got.code != cli.ExitOK || !strings.Contains(got.stderr, "unfinished ") {
 		t.Errorf("code %d, stderr %q; want the unfinished line written", got.code, got.stderr)
+	}
+}
+
+func TestHostedLoggingOptionsNeedUseLogging(t *testing.T) {
+	redacting := cli.WithRedaction(redaction.NewRedaction().Prefixes("ghp_"))
+	tests := []struct {
+		name string
+		opts []cli.Option
+		own  bool // the Host has a logger of host.WithLogger
+	}{
+		{name: "WithLogging", opts: logged(cli.WithLogging())},
+		{name: "WithRedaction", opts: logged(cli.WithLogging(), redacting)},
+		{name: "WithRedaction beside a logger of the Host", opts: logged(cli.WithLogging(), redacting), own: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var records bytes.Buffer
+			var hostOpts []host.Option
+			if tt.own {
+				logger, err := logging.New(logging.Options{Writer: &records})
+				if err != nil {
+					t.Fatal(err)
+				}
+				hostOpts = []host.Option{host.WithLogger(logger)}
+			}
+			ran := false
+			f := newHosted(t, []string{"run"}, hostOpts, tt.opts...)
+			f.app.Add(runCommand(func(ctx context.Context) error {
+				ran = true
+				logger, _ := cli.LoggerFrom(ctx)
+				logger.InfoContext(ctx, "call", "token", "ghp_def456")
+				return nil
+			}))
+
+			got := f.run()
+			if got.code != cli.ExitError || ran || !strings.Contains(got.stderr, "use cli.UseLogging") {
+				t.Errorf("code %d, ran %t, stderr %q; want code 1 and cli.UseLogging named", got.code, ran, got.stderr)
+			}
+			if written := got.stderr + records.String(); strings.Contains(written, "def456") {
+				t.Errorf("the secret is written: %q", written)
+			}
+		})
+	}
+}
+
+func TestHostedLoggingOptionsWithUseLogging(t *testing.T) {
+	for _, beforeTask := range []bool{true, false} {
+		t.Run("before Task "+strconv.FormatBool(beforeTask), func(t *testing.T) {
+			f := newUnadded(t, []string{"run"}, nil,
+				logged(cli.WithLogging(), cli.WithRedaction(redaction.NewRedaction().Prefixes("ghp_")))...)
+			f.app.Add(runCommand(func(ctx context.Context) error {
+				logger, _ := cli.LoggerFrom(ctx)
+				logger.InfoContext(ctx, "call", "token", "ghp_def456")
+				return nil
+			}))
+			if beforeTask {
+				cli.UseLogging(f.host, f.app)
+			}
+			f.host.Add(f.app.Task(f.host))
+			if !beforeTask {
+				cli.UseLogging(f.host, f.app)
+			}
+
+			got := f.run()
+			if got.code != cli.ExitOK || !strings.Contains(got.stderr, "msg=call") || strings.Contains(got.stderr, "def456") {
+				t.Errorf("code %d, stderr %q; want the record written redacted", got.code, got.stderr)
+			}
+		})
 	}
 }
 

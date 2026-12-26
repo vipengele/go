@@ -129,7 +129,10 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   called after every command is added; `UseLogging(h, app)` is `WithLogging` as its logging step,
   where level and format are the flags, else `logging.level` / `logging.format` of that
   configuration, else info and text. `WithInitialiser` makes `Run` fail; use
-  `host.WithInitialiser`. Invariants:
+  `host.WithInitialiser`. A hosted command logs through the Host's logger, which the options of
+  `WithLogging` / `WithRedaction` do not configure, so without `UseLogging` for that Host `Run` fails
+  (a `Configure` step) when the App has `WithRedaction`, or `WithLogging` while the Host's logger
+  `FollowsDefault()`; `WithLogging` beside an explicit `host.WithLogger` runs. Invariants:
   - There is one signal path: `Task` calls `host.UseSignals` and the hosted `Env.Interrupts` is
     nil.
   - `commandExit` is opaque (no `Unwrap`), so the Host cannot drop the exit code as a context end
