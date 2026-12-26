@@ -129,10 +129,15 @@ func TestInvalidUTF8IsReplaced(t *testing.T) {
 }
 
 func TestDecodeUnknownVersion(t *testing.T) {
-	for _, in := range []string{`{"v":2,"role":"user","content":[]}`, `{"role":"user","content":[]}`} {
+	for in, version := range map[string]int{
+		`{"v":2,"role":"user","content":[]}`:            2,
+		`{"v":2,"role":"user","content":{"blocks":[]}}`: 2,
+		`{"v":2,"role":{"name":"user"},"content":[]}`:   2,
+		`{"role":"user","content":[]}`:                  0,
+	} {
 		var verr *UnsupportedVersionError
-		if _, err := DecodeMessage([]byte(in)); !errors.As(err, &verr) {
-			t.Errorf("DecodeMessage(%s) = %v, want UnsupportedVersionError", in, err)
+		if _, err := DecodeMessage([]byte(in)); !errors.As(err, &verr) || verr.Version != version {
+			t.Errorf("DecodeMessage(%s) = %v, want UnsupportedVersionError %d", in, err, version)
 		}
 	}
 }

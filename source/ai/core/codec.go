@@ -90,14 +90,16 @@ func EncodeMessage(m Message) ([]byte, error) {
 // unknown version and an [*UnknownContentError] for an unknown content type. Cache is false on every
 // block, and the content is held by value.
 func DecodeMessage(data []byte) (Message, error) {
-	var e wireMessageEnvelope
-	if err := json.Unmarshal(data, &e); err != nil {
+	var probe struct {
+		V int `json:"v"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
 		return Message{}, fmt.Errorf("ai: decode message: %w", err)
 	}
-	if e.V != codecVersion {
-		return Message{}, &UnsupportedVersionError{Version: e.V}
+	if probe.V != codecVersion {
+		return Message{}, &UnsupportedVersionError{Version: probe.V}
 	}
-	return fromWireMessage(e.wireMessage)
+	return DecodeMessageBody(data)
 }
 
 // EncodeMessageBody encodes m as [EncodeMessage] does, without the version: {"role":…,"content":[…]}. It
