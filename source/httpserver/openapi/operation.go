@@ -54,9 +54,13 @@ type Request[T any] struct {
 	// A body the document accepts and T cannot hold is a mismatch between the two: the request is
 	// answered 500, and what is logged does not quote the body. A whole number is instead refused with
 	// a 400 where its field cannot hold it, or is an integer and the number is written as 1.0 or 1e2: a
-	// schema of integers accepts both. So is text that is not base64 for a []byte field, and a value whose
-	// type refuses it in its own UnmarshalJSON or UnmarshalText, as time.Time refuses the leap second that
-	// the format date-time allows. That error is neither sent nor logged.
+	// schema of integers accepts both.
+	//
+	// Text that is not base64 for a []byte field is a 400 too, and so is a value refused by the UnmarshalJSON
+	// or UnmarshalText of its own type, as time.Time refuses the leap second that the format date-time allows.
+	// Each is logged as a Warn with a Go type and nothing of the body, since the cause can also be a type that
+	// does not fit the document. An UnmarshalJSON that returns a *json.UnmarshalTypeError reports such a
+	// mismatch itself.
 	Body T
 	// Path, Query, Header and Cookie hold the declared parameters that are present, by the name the
 	// document gives them. A value is an int64, float64, bool or string, or an []any of those.
@@ -264,14 +268,28 @@ func (req *Request[T]) decode(data []byte, isJSON bool) error {
 				}
 			}
 			if invalid := base64.CorruptInputError(0); errors.As(wrong, &invalid) {
-				return invalidRequest(httpserver.FieldError{In: "body", Message: "holds text that is not base64"})
+				return unreadable("holds text that is not base64", wrong.Type.String())
 			}
 			return mismatch(fmt.Sprintf("decoding a value of type %v failed at byte offset %d", wrong.Type, wrong.Offset))
 		}
 		// The error of a type that decodes itself, such as the leap second time.Time does not take.
-		return invalidRequest(httpserver.FieldError{In: "body", Message: "holds a value that cannot be read"})
+		return unreadable("holds a value that cannot be read", fmt.Sprintf("%T", err))
 	}
 	return nil
+}
+
+// unreadableError is why a body was refused by the type of a handler and not by the document. It is logged:
+// where the document allows what the type never takes, every request fails and nothing else says so.
+type unreadableError struct {
+	cause string // the Go type of the error or of the field, since the text of the error can quote the body
+}
+
+func (e *unreadableError) Error() string { return "openapi: request body not read: " + e.cause }
+
+func unreadable(message, cause string) error {
+	rejection := invalidRequest(httpserver.FieldError{In: "body", Message: message})
+	rejection.Err = &unreadableError{cause}
+	return rejection
 }
 
 func isNumeric(kind reflect.Kind) bool { return reflect.Int <= kind && kind <= reflect.Float64 }

@@ -80,22 +80,24 @@ func TestRequestBodyTypes(t *testing.T) {
 	wantMismatch[NoBody](t, jsonType, `{"a":"hunter2"}`, "it is for no body")
 }
 
-func wantRefusedValue[T any](t *testing.T, body string) {
+// wantRefusedValue expects a 400 and, when cause is not empty, a Warn that names it.
+func wantRefusedValue[T any](t *testing.T, body, cause string) {
 	t.Helper()
 	_, called, status, log := bodyOf[T](t, "application/json", body)
-	if called || status != http.StatusBadRequest || strings.Contains(log, "Level:ERROR") || strings.Contains(log, "hunter2") {
-		t.Errorf("%T from %s = %d, called %t, log %s; want a 400 and no value", *new(T), body, status, called, log)
+	if called || status != http.StatusBadRequest || strings.Contains(log, "Level:ERROR") || strings.Contains(log, "hunter2") ||
+		strings.Contains(log, "Level:WARN") != (cause != "") || !strings.Contains(log, cause) {
+		t.Errorf("%T from %s = %d, called %t, log %s; want a 400, the cause %q and no value", *new(T), body, status, called, log, cause)
 	}
 }
 
 // A schema accepts these numbers, so what the client sent is at fault and not the handler's type.
 func TestWholeNumbersTheTypeCannotHold(t *testing.T) {
-	wantRefusedValue[int](t, `1.0`)
-	wantRefusedValue[int](t, `1e2`)
-	wantRefusedValue[int](t, `99999999999999999999`)
-	wantRefusedValue[uint64](t, `-1`)
-	wantRefusedValue[float64](t, `1e999`)
-	wantRefusedValue[map[string]*int](t, `{"hunter2":1.0}`)
+	wantRefusedValue[int](t, `1.0`, "")
+	wantRefusedValue[int](t, `1e2`, "")
+	wantRefusedValue[int](t, `99999999999999999999`, "")
+	wantRefusedValue[uint64](t, `-1`, "")
+	wantRefusedValue[float64](t, `1e999`, "")
+	wantRefusedValue[map[string]*int](t, `{"hunter2":1.0}`, "")
 
 	wantMismatch[int](t, "application/json", `1.5`, "type int failed at byte offset")
 	wantMismatch[string](t, "application/json", `1`, "type string failed at byte offset")
@@ -109,10 +111,10 @@ func TestValuesTheTypeRefuses(t *testing.T) {
 		Data []byte     `json:"data"`
 		From netip.Addr `json:"from"`
 	}
-	wantRefusedValue[event](t, `{"at":"2016-12-31T23:59:60Z"}`)
-	wantRefusedValue[event](t, `{"at":"2024-06-30t23:59:00z"}`)
-	wantRefusedValue[event](t, `{"data":"hunter2!"}`)
-	wantRefusedValue[event](t, `{"from":"hunter2"}`)
+	wantRefusedValue[event](t, `{"at":"2016-12-31T23:59:60Z"}`, "*time.ParseError")
+	wantRefusedValue[event](t, `{"at":"2024-06-30t23:59:00z"}`, "*time.ParseError")
+	wantRefusedValue[event](t, `{"data":"hunter2!"}`, "[]uint8")
+	wantRefusedValue[event](t, `{"from":"hunter2"}`, "netip.parseAddrError")
 }
 
 type numberHolder any

@@ -76,6 +76,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := op.checker.response(w, r)
 	if err := op.endpoint(out, inner, in, op.declaration); err != nil {
+		if unread := (*unreadableError)(nil); errors.As(err, &unread) {
+			s.log(r.Context(), slog.LevelWarn, op.declaration, "openapi: request body refused by the handler's type",
+				slog.String("cause", unread.cause))
+		}
 		return err
 	}
 	err = out.finish()
@@ -107,12 +111,16 @@ func (s *server) authorize(ctx context.Context, declared *Declaration) error {
 // fail logs why a request to an operation is answered 500 and returns that answer. The answer carries
 // no cause, which httpserver.Handler would log again.
 func (s *server) fail(ctx context.Context, declared *Declaration, message string, attrs ...slog.Attr) error {
-	s.logger.LogAttrs(ctx, slog.LevelError, message, append([]slog.Attr{
+	s.log(ctx, slog.LevelError, declared, message, attrs...)
+	return &httpserver.Rejection{
+		Status: http.StatusInternalServerError, Code: httpserver.CodeInternal, Message: "internal server error",
+	}
+}
+
+func (s *server) log(ctx context.Context, level slog.Level, declared *Declaration, message string, attrs ...slog.Attr) {
+	s.logger.LogAttrs(ctx, level, message, append([]slog.Attr{
 		slog.String("method", declared.Method),
 		slog.String("path", declared.Path),
 		slog.String("operation_id", declared.ID),
 	}, attrs...)...)
-	return &httpserver.Rejection{
-		Status: http.StatusInternalServerError, Code: httpserver.CodeInternal, Message: "internal server error",
-	}
 }
