@@ -124,4 +124,6 @@
 // boolean additionalProperties or no schema, has no member a case can name. Members or values that no
 // single request can hold together are not noticed, such as members of two different oneOf branches, or a
 // value that one allOf branch accepts and another refuses.
+// Nor are a member whose name propertyNames refuses, a header whose name HTTP does not allow, or
+// a Content-Length that is not that of the body.
 package openapi
