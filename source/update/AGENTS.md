@@ -39,7 +39,7 @@ golangci-lint run
   key onto it through `ParseChannel`. The default `InContainer` is `paths.InContainerFor(Identity, ...)`:
   `<EnvPrefix>_CONTAINER` decides when set (a boolean; any other non-empty value is true), else the
   `paths.InContainer` heuristic. `Locker` (`filelock.Locker`) defaults to
-  `dirLocker`, which runs `os.MkdirAll(StateDir, 0o700)` before locking `StateDir/update.lock`,
+  `dirLocker`, which runs `makeStateDir(StateDir)` before locking `StateDir/update.lock`,
   because filelock refuses a missing directory and nothing else creates `StateDir` before the first
   save. `dirLocker.TryLock` does the same before its single attempt; the background check uses
   `Lock` only.
@@ -64,6 +64,15 @@ golangci-lint run
   `Save` honour `ctx`: the background check's bound depends on it. `fileStore` returns `ctx.Err()`
   at once for a done `ctx` and runs its I/O on a goroutine otherwise, abandoning it when `ctx` ends
   (the write is atomic); the unexported `readFile` and `writeFile` fields are the test seam.
+- `statedir.go` — `makeStateDir`, the one way the StateDir is created: `dirLocker`, `fileStore` and
+  `fileCache` call it before they write. With effective uid 0 it creates nothing and returns an error
+  unless root owns the directory and every directory above it (missing ones are passed over), because
+  what root creates in a user's directory under `sudo -E` the user cannot read. Every caller ignores
+  that error, so such a run updates but records no `HighestApplied`, caches no response and abandons
+  its background check; reads are not affected. `state.WithInheritedOwner` and
+  `filelock.WithInheritedOwner` do not fit here: they are safe only where every directory above is
+  root's. `ownerOf` (`owner_unix.go`, `owner_other.go`) reads the owner. The tests gated on uid 0 run
+  in the `test as root` step of `ci-test.yml`, whose list names each.
 - `check.go` — `checkInputs` and `checkInputsFrom` (everything the gates read, through the `Config`
   seams, from a resolved `Config` and the stored `State`), `eligibility` and its `checkReason`: the
   gates in order are dev build, CI, no terminal, disabled, opted out
@@ -533,13 +542,15 @@ golangci-lint run
 
 - Reach the outside world only through a `Config` field, never through `http.DefaultClient`,
   `time.Now`, `runtime.GOOS`, `os.Getenv` and the like called directly. A new seam is a new `Config`
-  field with a documented zero-value default, resolved in `resolve`; there are four exceptions. One
+  field with a documented zero-value default, resolved in `resolve`; there are five exceptions. One
   is `Install`'s unexported `fsSteps` (see the Install contract), which only in-package tests set.
   The second is the exec seam `fsSteps.run`, which `CheckStaged` runs the staged binary through and
   only in-package tests stub. The third is the `CheckWait` bound in `Finish`, a `time.NewTimer`: it
   is wall-clock time, while `Now` stamps state only. The fourth is the `runtime.GOOS` the
   `UpdateCheckHooks` pre-run hook passes to `removeStaleBackupOnHost`: it is the host's, which
   decides whether a backup can be removed while open, while `Config.GOOS` is the target platform's.
+  The fifth is the effective uid and the directory owners `makeStateDir` reads, which
+  `checkStateDirOwner` takes as arguments for its test.
 - A test that executes a staged file (any real `Apply` or `CheckStaged`, `updatecmd` tests included)
   does not call `t.Parallel()`: a process forked by a parallel test inherits the staged file's
   write descriptor until it execs, and the exec then fails with `ETXTBSY` ("text file busy").
