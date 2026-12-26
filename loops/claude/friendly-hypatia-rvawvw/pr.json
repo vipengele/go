@@ -426,16 +426,99 @@
       "path": "source/httpserver/openapi/cases.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "107c1d44baa32ac7a8058af506906a9501c3d761",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/match.go:140-142",
+        "source/httpserver/openapi/match.go:167-170",
+        "source/httpserver/openapi/document.go:46-48"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 175,
+        "failure_scenario": "A case file, read through LoadCases (source/httpserver/openapi/doc.go:79), holds `- {operation: getPet, request: {path: {id: \"\"}}, response: {body: {name: None}}}` for GET /pets/{id} with id of type string. caseReader.parameters gives items [\"\"], so len(n.items) is 1, p.read returns \"\" and the schema accepts it. LoadCases succeeds. A request to /pets/ never reaches the operation, because match.go:167 asks the gorillamux router, whose default pattern for a variable needs at least one character, so it is answered 404. No request has req.Path[\"id\"] == \"\", and the case is dead without any report. The step not confirmed by running is the router's default pattern, read from knowledge of the library.",
+        "fingerprint": "0b1186c1f39a",
+        "issue": "LoadCases refuses an empty list because no request holds one, but accepts an empty text as the value of a path parameter, which no request can hold either: the router matches a path parameter only against a non-empty segment. The case loads without a problem and can never answer. The start-up check exists to catch such cases, ProblemInvalidCaseParameter promises it for a value the server does not accept, and the limits listed in doc.go do not mention this one. The failure is silent: a more general case or the 501 answers instead.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/cases.go",
+        "roots": [
+          5059101173
+        ],
+        "severity": "AMBER",
+        "start_line": 173
+      },
+      "fingerprint": "0b1186c1f39a",
+      "fix_files": [
+        "source/httpserver/openapi/cases.go",
+        "source/httpserver/openapi/cases_test.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 173,
+      "loses": "The author of a mock case, and whoever uses the mock server: a case that can never answer loads and nobody is told.",
+      "needs": [
+        {
+          "condition": "a case author writes an empty text as the value of a path parameter whose schema accepts one",
+          "line": "source/httpserver/openapi/casefile.go:284"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/httpserver/openapi/cases.go",
+      "reachable_by": "source/httpserver/openapi/doc.go:120",
+      "reason": "The router matches a path parameter against at least one character, literal text beside it or not, so no request holds an empty one; run against the mock server, /p/ and /q/xy answer 404. The case loads and can never answer, which LoadCases exists to report.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAPathParameterIsNeverEmpty",
+      "tracked": null
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "6e5a9fe1f19e",
+      "fix_files": [],
+      "line": 334,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/httpserver/openapi/casefile.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "security:resource-exhaustion",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "89c422850d51",
+      "fix_files": [],
+      "line": 371,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/httpserver/openapi/cases.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "dc3ed666a0acb279e1d24d74314e26c98df97b9e",
-    "pass": 3,
-    "review_base": "e6367c608fb331b58f51a7d6f82a69543817e72a",
-    "started": "2026-12-26T05:57:38Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "4484cd0d420d5563d6ca66c913d02328dbc55d97",
   "phase": "pr",
   "steps": [
@@ -480,6 +563,21 @@
       ],
       "pass": 2,
       "recorded": "2026-12-26T05:53:14Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "107c1d44baa32ac7a8058af506906a9501c3d761"
+      ],
+      "fingerprints": [
+        "0b1186c1f39a"
+      ],
+      "head_after": "107c1d44baa32ac7a8058af506906a9501c3d761",
+      "head_before": "dc3ed666a0acb279e1d24d74314e26c98df97b9e",
+      "pass": 3,
+      "recorded": "2026-12-26T06:06:44Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
