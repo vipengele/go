@@ -7,6 +7,8 @@ coverage.txt
 coverage.html
 /dist/
 /bin/
+# `go build` in the example writes its binary beside the source
+/source/examples/greet/greet
 
 # Go workspace file local to one checkout
 go.work.sum
