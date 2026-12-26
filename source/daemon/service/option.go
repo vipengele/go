@@ -124,8 +124,10 @@ func WithSystemdNotify(watchdog time.Duration) Option {
 // of the file they lead to, which is the one an update replaces. It fails,
 // writing no unit, when that file does not exist. The unit names the directory
 // found then: a service whose link leads elsewhere still starts, but cannot
-// update itself until it is installed again. A service that is already
-// installed gets the option when it is installed again too.
+// update itself until it is installed again. A directory that WorkingDir or
+// Hardening.ReadWritePaths also names has to go on existing, as without the
+// option. A service that is already installed gets the option when it is
+// installed again too.
 //
 // The option grants no file permission: a service with a Config.User still
 // needs one that lets it write to the directory. Drivers other than systemd
