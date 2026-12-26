@@ -3434,16 +3434,183 @@
       "path": "source/host/host.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-redaction",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/cli/core/doc.go:113-124",
+        "source/cli/core/example_test.go:145-147",
+        "source/cli/core/host_logging.go:34-50",
+        "source/cli/core/host.go:77-84",
+        "source/commons/logging/logging.go:47-48",
+        "docs/THREAT_MODEL.md:86-87"
+      ],
+      "finding": {
+        "category": "security:secret-redaction",
+        "failure_scenario": "A tool author has cli.New(id, cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging()) and a handler that calls LoggerFrom(ctx).InfoContext(ctx, \"call\", \"Authorization\", \"Bearer abc123\"), or copies subprocess output to LogWriterFrom(ctx). Under Execute the value is redacted by NewRedaction().HTTP().Identity(). The author moves to a Host with host.New(host.WithLogger(l)), where l comes from logging.New(logging.Options{Writer: os.Stderr}), and h.Add(app.Task(h)), without cli.UseLogging. In the Configure step hostedLogs is nil so built is false, redactionSet is false, and FollowsDefault() is false, so it returns nil and Run proceeds. hostedHook stores h.Logger(), and 'Bearer abc123' is written unredacted. Adding any WithRedaction rule to the same App makes Run fail instead. The only in-tree trigger found is a test: TestHostedCommandLogsThroughTheLoggerOfTheHost, case 'with WithLogging', in source/cli/core/host_test.go builds this combination with a rule-less logger and expects ExitOK. No production caller was found.",
+        "fingerprint": "17be86509d1a",
+        "issue": "The Configure step in Task fails closed when WithRedaction rules would be lost, but fails open for the mandatory default rules of WithLogging. With WithLogging, no WithRedaction, and a Host logger from host.WithLogger that has no redaction rules, `!logger.FollowsDefault()` is true and the step returns nil. The command then logs through a logger that redacts nothing. WithRedaction's documentation says the HTTP and identity rules 'apply whether or not the option is given, and a tool adds to them and cannot remove from them'. LogWriterFrom also returns a 'redacting' writer with no rules in this state, because RedactingWriter copies the empty rule set. Credentials and personal identity data that the same App redacts under Execute reach the log in clear text, with no error. The Task documentation does say this combination runs with the Host's logger, so the diagnosis depends on whether the owner meant to waive the default rules. Overlaps with the correctness axis.",
+        "origin": "introduced",
+        "path": "source/cli/core/host.go",
+        "roots": [
+          5059482683
+        ],
+        "severity": "AMBER",
+        "start_line": 80
+      },
+      "fingerprint": "17be86509d1a",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 80,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched source/ and docs/ for every use of App.Task, UseLogging, cli.WithLogging and host.WithLogger. The only App hosted outside tests is the documented wiring and its example, and both use UseLogging. WithLogging beside a rule-less host.WithLogger appears only in source/cli/core/host_test.go. Every other host.WithLogger use hosts no App.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/cli/core/host.go",
+      "reachable_by": null,
+      "reason": "The mechanism is real, but nothing that ships or is documented supplies the state it needs: a hosted App with WithLogging, no UseLogging, and a host.WithLogger logger built with no Redaction. The Host paragraph of WithRedaction limits its rules to the logger of UseLogging, and Task documents that the command gets the Host's logger as it is. The application chose that logger's Redaction, and it is applied. The documented wiring, UseLogging, applies the HTTP and identity rules, and an App hosted on the default logger already fails Run.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "f8569fe78688577e1a2304ff3f638ec5e76d112f",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "main is wired as in source/cli/core/doc.go:113-124. The user runs `tool run`, a command without spec.SkipConfig, with no logging flags and no logging.level key. dryRun accepts the line, so the configuration step is registered and loads. hostedLogger builds a logger with Level slog.LevelInfo over os.Stderr (source/cli/core/host_logging.go:45-50). Host.Run then logs, and stderr receives `time=... level=INFO msg=\"configuration loaded\"` ahead of the command's own output. TestQuietSilencesTheRecordsOfTheHost covers only -q, and TestUseLoggingLevelAndFormat never checks for the extra record, so no test shows the default behaviour.",
+        "fingerprint": "989ca4d6f245",
+        "issue": "With the wiring the package documentation recommends (UseConfiguration plus UseLogging), every ordinary command prints a lifecycle record to the user's stderr at the default level. The logging step defaults to info, and Run now writes \"configuration loaded\" at info to the logger that step built, which writes to the command's stderr. The same App under Execute prints nothing, so moving a tool to a Host adds a log line to every successful command. Users and scripts that capture stderr see it unless they pass -q or configure logging.level.",
+        "origin": "introduced",
+        "path": "source/host/host.go",
+        "roots": [
+          5059482689
+        ],
+        "severity": "AMBER",
+        "start_line": 182
+      },
+      "fingerprint": "989ca4d6f245",
+      "fix_files": [
+        "source/host/host.go",
+        "source/host/configuration.go",
+        "source/host/logging_test.go",
+        "source/cli/core/host_logging_test.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 182,
+      "loses": "Users and scripts of any tool wired as the package documentation recommends: each configured command prints an unrequested log line on stderr.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/host/host.go",
+      "reachable_by": "source/cli/core/doc.go:120",
+      "reason": "Host.Run logged a configuration load at info, the default level of UseLogging, so every configured command wrote the record to stderr. The owner chose debug level.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestTheConfigurationLoadIsRecordedOnlyWhenVerbose",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": "415bc00041130c383f36b06a8d85c98d6903bbab",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "failure_scenario": "A handler follows the new doc: `out, _ := cli.LogWriterFrom(ctx)`, `errw, _ := cli.LogWriterFrom(ctx)`, and it closes each when its stream ends. The App is run with App.ExecuteArgs or App.Execute, which UseConfiguration and UseLogging explicitly keep working. ctx then has no hostedStderrKey, so both variables are the same logger.Writer(). The subprocess's stdout stream has written `raw gh` with no newline when stderr ends and errw.Close() runs. Close calls flush, which writes `raw gh` as it stands. The rest, `p_SECRETREST\\n`, arrives as a later piece that matches no `ghp_` prefix rule and is written unredacted. Conversely, a handler written for Execute that never closes the writer loses a final `fatal: ...` line without a newline once it runs under app.Task. No non-test caller of LogWriterFrom exists in this tree; the trigger is the documented public API use.",
+        "fingerprint": "e9b5a1051dbc",
+        "issue": "LogWriterFrom now has two incompatible ownership contracts, and a handler cannot tell which one applies. Under a Host each call returns a private writer that the caller must Close, and the docs say to take one for stdout and one for stderr of a subprocess. Under Execute/ExecuteArgs every call returns the single shared writer beneath the logger, where a Close by one stream flushes the unfinished line of the other and splits a secret past the redactor. A handler that does not Close silently loses its last unterminated line under a Host. The same command handler is meant to run in both modes, so whichever contract it follows is wrong in the other: a partial secret written to stderr, or lost output.",
+        "origin": "introduced",
+        "path": "source/cli/core/logging.go",
+        "roots": [
+          5059482752
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "e9b5a1051dbc",
+      "fix_files": [
+        "source/cli/core/logging.go",
+        "source/cli/core/host.go",
+        "source/cli/core/host_logging.go",
+        "source/cli/core/doc.go",
+        "source/cli/core/logging_test.go",
+        "source/cli/core/host_logging_test.go",
+        "source/cli/core/AGENTS.md"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": "The user of a tool whose handler pipes subprocess output: part of a credential reaches stderr unredacted.",
+      "needs": [
+        {
+          "condition": "one stream is closed while the shared buffer holds the other stream's unfinished line, cut inside a secret",
+          "line": "source/commons/redaction/writer.go:208"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/cli/core/logging.go",
+      "reachable_by": "source/cli/core/logging.go:130",
+      "reason": "LogWriterFrom had one contract under a Host and the opposite one without. The owner approved its removal: it duplicated Logger.RedactingWriter, which has one contract in both modes, one writer per stream, closed by its owner.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestRedactingWritersOverStderrDoNotDisturbEachOther",
+      "tracked": null
+    },
+    {
+      "category": "conventions:architecture",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "85baf1ab98ee",
+      "fix_files": [],
+      "line": 277,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/cli/core/host.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "5f16abf0149fdd3bfa8cd1e4caaf070a9cec2996",
-    "pass": 3,
-    "review_base": "c76df6b2c221586e114416cba0ba9802b1ade43f",
-    "started": "2026-12-26T07:43:39Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
   "steps": [
@@ -3489,6 +3656,31 @@
       "pass": 2,
       "recorded": "2026-12-26T07:32:33Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "7e31de402ec0bd101f0684c80acdf8048ac19068",
+        "f8569fe78688577e1a2304ff3f638ec5e76d112f",
+        "415bc00041130c383f36b06a8d85c98d6903bbab"
+      ],
+      "fingerprints": [
+        "17be86509d1a",
+        "989ca4d6f245",
+        "e9b5a1051dbc"
+      ],
+      "head_after": "415bc00041130c383f36b06a8d85c98d6903bbab",
+      "head_before": "5f16abf0149fdd3bfa8cd1e4caaf070a9cec2996",
+      "other_commits": [
+        {
+          "commit": "7e31de402ec0bd101f0684c80acdf8048ac19068",
+          "reason": "Tests and a simplification that kill five mutants lydite reported."
+        }
+      ],
+      "pass": 3,
+      "recorded": "2026-12-26T07:55:07Z",
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
