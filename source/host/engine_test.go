@@ -152,6 +152,22 @@ func TestAStartThatReturnsWhileStoppingIsWaitedFor(t *testing.T) {
 	})
 }
 
+func TestAHostRunInTheStartOfAnotherStopsWithItsStartTimeout(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		inner, outer := make(chan error, 1), b.fake("outer")
+		outer.onStart = func(ctx context.Context) error {
+			err := newHost(t, []Option{WithClock(b.clock)}, b.fake("a")).Run(ctx)
+			inner <- err
+			return err
+		}
+		b.run(nil, outer)
+		b.clock.Advance(defaultStartTimeout)
+		// The timeout, then what the late Start came to.
+		wantErrors(t, b.returned(), ErrStartTimeout, ErrStartTimeout)
+		wantErrors(t, <-inner, ErrStartTimeout)
+	})
+}
+
 func TestCancellingDuringStartIsNoFailure(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		slow := b.fake("slow")

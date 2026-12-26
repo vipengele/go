@@ -287,13 +287,14 @@ func (e *engine) sweep(ctx context.Context) error {
 }
 
 // interrupted returns the failure a done ctx stands for: nil when it was cancelled from outside,
-// otherwise the reason the package ended it, a start timeout naming l, the member it cut short.
+// otherwise the reason the package ended it, a start timeout naming l, the member it cut short. l is
+// nil when no member was starting, as when the timeout is that of a Host around this one.
 func (e *engine) interrupted(ctx context.Context, l *launched) error {
 	h, ok := context.Cause(ctx).(*halt)
 	if !ok {
 		return nil
 	}
-	if !errors.Is(h.err, ErrStartTimeout) {
+	if l == nil || !errors.Is(h.err, ErrStartTimeout) {
 		return h.err
 	}
 	return e.failed(context.WithoutCancel(ctx), l, fmt.Errorf("host: %q: %w", l.name, ErrStartTimeout))
