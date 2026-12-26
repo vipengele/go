@@ -1,0 +1,17 @@
+{
+  "branch": "claude/clever-rubin-ndc1di",
+  "created": "2026-12-26T02:37:01Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "05a71f58171f7334e8fadbd58466c979b8ed463f",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-26T02:37:01Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
