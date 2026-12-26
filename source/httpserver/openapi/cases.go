@@ -202,7 +202,6 @@ func (j *judge) unordered(list []any) digest {
 	}
 	slices.SortFunc(items, func(a, b digest) int { return bytes.Compare(a[:], b[:]) })
 	hash := sha256.New()
-	hash.Write([]byte("unordered"))
 	for _, item := range items {
 		hash.Write(item[:])
 	}

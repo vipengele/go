@@ -217,12 +217,9 @@ func lookupFold[V any](values map[string]V, name string) (V, bool) {
 // "". A schema of a list has it split at its commas, those within a tag too.
 func ifNoneMatch(header map[string]any) string {
 	value, present := lookupFold(header, "If-None-Match")
-	if !present {
-		return ""
-	}
-	list, ok := value.([]any)
-	if !ok {
-		return fmt.Sprint(value)
+	list, isList := value.([]any)
+	if present && !isList {
+		list = []any{value}
 	}
 	items := make([]string, len(list))
 	for i, item := range list {
