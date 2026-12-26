@@ -515,7 +515,9 @@ func TestHostedCommandWithoutWorkingDirectory(t *testing.T) {
 	os.Stderr = stderr
 	defer func() { os.Stderr = process }()
 
-	h, err := host.New(host.Secondary(), host.WithArgs([]string{"run", "-q"}))
+	e := newConfigEnv(t, "name: [\n")
+	h, err := host.New(host.Secondary(), host.WithArgs([]string{"run", "-q"}),
+		host.WithLookupEnv(func(name string) (string, bool) { return e.home, name == "TOOL_HOME" }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,6 +534,9 @@ func TestHostedCommandWithoutWorkingDirectory(t *testing.T) {
 	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
+	// The command reports the missing directory, which a configuration step would hide behind the
+	// broken file.
+	cli.UseConfiguration(h, app, hostSettings{})
 
 	code := app.Report(h.Run(t.Context()))
 	out, err := os.ReadFile(stderr.Name())
