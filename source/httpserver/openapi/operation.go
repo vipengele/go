@@ -290,6 +290,7 @@ func (res *Response[T]) write(w http.ResponseWriter) error {
 		w.Header()[http.CanonicalHeaderKey(name)] = slices.Clone(values)
 	}
 	w.WriteHeader(cmp.Or(res.Status, http.StatusOK))
+	// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- the body is JSON, or bytes the handler supplied, under a Content-Type the document declares
 	_, _ = w.Write(data) // a client that has gone cannot be told
 	return nil
 }
