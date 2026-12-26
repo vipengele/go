@@ -3031,10 +3031,16 @@
       ]
     }
   ],
-  "created": "2026-12-26T07:18:57Z",
+  "created": "2026-12-26T07:20:23Z",
   "entries": [],
   "max": 5,
-  "open": null,
+  "open": {
+    "head": "088a38289cf8e36bc46c07ab228ff19b23cc6e1c",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-26T07:20:23Z",
+    "step": "pass"
+  },
   "phase": "pr",
   "steps": [],
   "unreliable": null,
