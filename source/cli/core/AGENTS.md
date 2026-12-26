@@ -123,9 +123,9 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   an `OrderLast` Task named `command line` that runs the command line of `h.Args()` with
   `h.LookupEnv` and the process's streams and working directory; a handler that serves adds
   services to `h`, which start once it returns. `app.Report(h.Run(ctx))` writes what no command has
-  written and returns the exit code: 0 for nil, 130 for `host.ErrInterrupted`, else the command's
-  own code (130 only with no other failure), 1 for a member panic, else as `ExecuteArgs` maps an
-  error. `UseConfiguration[T](h, app, defaults)` is `WithConfig` as the configuration step of `h`,
+  written and returns the exit code: for nil, 130 when the command never began or a stop of `h`
+  cancelled it (any stop, not only a signal), else 0; 130 for `host.ErrInterrupted`; else the
+  command's own code, 1 for a member panic, else as `ExecuteArgs` maps an error. `UseConfiguration[T](h, app, defaults)` is `WithConfig` as the configuration step of `h`,
   called after every command is added; `UseLogging(h, app)` is `WithLogging` as its logging step,
   where level and format are the flags, else `logging.level` / `logging.format` of that
   configuration, else info and text. `WithInitialiser` makes `Run` fail; use
@@ -134,6 +134,10 @@ library. The `version --json` output is a contract owned by the `cli` project (A
     nil.
   - `commandExit` is opaque (no `Unwrap`), so the Host cannot drop the exit code as a context end
     or `host.ErrStop`.
+  - A cancelled command is the exception: the Task exits with `context.Canceled`, which the Host
+    takes as a clean stop (no `EventMemberFailed`), and `App.hostedCommand` keeps the 130. It is
+    atomic, as an abandoned run may outlive `Run`. A run gives 130 only once the Task's context is
+    done, which only the Task's `Stop` causes.
   - A hosted run never sets `slog`'s default (the Host decides) and never closes the Host's logger.
   - `dryRun` parses the command line without running it and decides whether a configuration step is
     registered: none for `SkipConfig`, `--help`, completion or a usage error, so these work with a

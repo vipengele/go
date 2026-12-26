@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync/atomic"
 
 	"go.vipengele.org/cli/core/internal/cobra"
 	"go.vipengele.org/cli/core/internal/errrender"
@@ -18,6 +19,15 @@ import (
 // taskName is the name of the Task of an App. It is fixed, so that a handler may add a Service or a
 // Group named after the tool.
 const taskName = "command line"
+
+// The states of the command of a Task, in [App.hostedCommand], whose zero value is a command that
+// never began.
+const (
+	// commandBegan is a command that runs, or that ended without being cancelled.
+	commandBegan int32 = iota + 1
+	// commandCancelled is a command that the stop of its Host cancelled.
+	commandCancelled
+)
 
 // Task returns the App as a Task of h, for h to run beside its other members (ADR-0065). Report
 // prints what the run came to and gives the exit code:
@@ -45,7 +55,11 @@ const taskName = "command line"
 // has h build its logger from them.
 //
 // The error of a command is written to standard error as the command ends. The Task then exits with
-// an error that holds its exit code alone and unwraps to nothing.
+// an error that holds its exit code alone and unwraps to nothing. A command that the stop of h
+// cancelled and that returns [context.Canceled] is written nowhere: the Task exits with that error,
+// which h takes as a clean stop, and Report gives [ExitInterrupted].
+//
+// Report reads the outcome of the command of the latest call of Task.
 func (a *App) Task(h *host.Host) host.Task {
 	host.UseSignals(h)
 	if len(a.settings.initialisers) > 0 {
@@ -53,16 +67,26 @@ func (a *App) Task(h *host.Host) host.Task {
 			return errors.New("cli: WithInitialiser has no effect under a Host: use host.WithInitialiser")
 		})
 	}
+	command := new(atomic.Int32)
+	a.hostedCommand = command
 	return host.NewTask(taskName, func(ctx context.Context) error {
+		command.Store(commandBegan)
 		env, err := a.hostedEnv(h)
 		if err != nil {
 			errrender.Render(a.hostedStderr(), a.identity.Name, err, nil)
 			return &commandExit{code: ExitError}
 		}
-		if code := a.run(ctx, env, h.Args(), h); code != ExitOK {
+		switch code := a.run(ctx, env, h.Args(), h); code {
+		case ExitOK:
+			return nil
+		case ExitInterrupted:
+			// A run gives this code only once ctx is done, which is when h has called Stop: it
+			// takes context.Canceled as that stop, not as a failure.
+			command.Store(commandCancelled)
+			return context.Canceled
+		default:
 			return &commandExit{code: code}
 		}
-		return nil
 	}, host.WithOrder(host.OrderLast))
 }
 
@@ -70,10 +94,14 @@ func (a *App) Task(h *host.Host) host.Task {
 // of the App, and writes to standard error what no command has written. The exit code is, first
 // match wins:
 //
-//   - [ExitOK] for nil;
+//   - [ExitInterrupted], written nowhere, for nil when the command never began, as when a signal
+//     or the cancellation of the context of Run stops h while it is starting, or when a stop of h
+//     cancelled the command;
+//   - [ExitOK] for any other nil, and for nil when Task was never called;
 //   - [ExitInterrupted], written nowhere, for [host.ErrInterrupted];
-//   - the code the command ended with, except [ExitInterrupted] beside another failure: the command
-//     was then cancelled because of that failure, or the stop an interrupt began went wrong;
+//   - the code the command ended with, when it is neither [ExitOK] nor [ExitInterrupted]. A
+//     cancelled command beside another failure has no code of its own: it was cancelled because of
+//     that failure, or the stop an interrupt began went wrong;
 //   - [ExitError] when a member panicked;
 //   - the code [App.ExecuteArgs] gives an error of a command, for the errors of the other members.
 //
@@ -85,6 +113,9 @@ func (a *App) Task(h *host.Host) host.Task {
 func (a *App) Report(err error) int {
 	a.closeHostedLogs(err)
 	if err == nil {
+		if c := a.hostedCommand; c != nil && c.Load() != commandBegan {
+			return ExitInterrupted
+		}
 		return ExitOK
 	}
 	if errors.Is(err, host.ErrInterrupted) {
@@ -95,7 +126,7 @@ func (a *App) Report(err error) int {
 	errrender.Render(a.hostedStderr(), a.identity.Name, unwritten, a.settings.errorRenderers)
 
 	var exit *commandExit
-	if errors.As(err, &exit) && (exit.code != ExitInterrupted || failures == nil) {
+	if errors.As(err, &exit) {
 		return exit.code
 	}
 	if panicked := (*host.PanicError)(nil); errors.As(failures, &panicked) {
@@ -104,9 +135,9 @@ func (a *App) Report(err error) int {
 	return exitCode(failures, a.settings.exitMatchers)
 }
 
-// commandExit is the exit of a Task whose command ended with a code other than [ExitOK] and has
-// written its error. It does not unwrap to that error: a Host drops an exit that wraps
-// [context.Canceled] or [host.ErrStop], and the exit code with it.
+// commandExit is the exit of a Task whose command ended with a code other than [ExitOK] and
+// [ExitInterrupted] and has written its error. It does not unwrap to that error: a Host drops an
+// exit that wraps [context.Canceled] or [host.ErrStop], and the exit code with it.
 type commandExit struct{ code int }
 
 func (e *commandExit) Error() string { return fmt.Sprintf("exit code %d", e.code) }

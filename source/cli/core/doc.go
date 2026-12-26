@@ -124,9 +124,11 @@
 //	}
 //
 // The Host alone handles signals: the first stops it, the second ends Run at once. A command that
-// ended with a code of its own keeps it. A command that returns [context.Canceled] after the first
-// signal, and a run a second signal ends, exit 130. The Host starts the root, so [WithInitialiser]
-// does not apply and [go.vipengele.org/host.WithInitialiser] takes its place.
+// ended with a code of its own keeps it. A command that returns [context.Canceled] once a stop of
+// the Host has cancelled it, whether a signal began the stop or not, exits 130, unless another
+// failure decides the code. A command that never began, because the Host stopped while starting,
+// exits 130 too, as does a run a second signal ends. The Host starts the root, so
+// [WithInitialiser] does not apply and [go.vipengele.org/host.WithInitialiser] takes its place.
 //
 // # Exit codes
 //

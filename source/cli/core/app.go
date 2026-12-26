@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"go.vipengele.org/cli/core/buildinfo"
 	"go.vipengele.org/cli/core/command/version"
@@ -41,6 +42,9 @@ type App struct {
 	commands []*spec.Command
 	// hostedConfig is what [UseConfiguration] set up, and nil without it.
 	hostedConfig *hostedConfiguration
+	// hostedCommand is how far the command of the latest [App.Task] got, and nil before Task is
+	// called. It is atomic, as a run a Host abandons may still write it while [App.Report] reads it.
+	hostedCommand *atomic.Int32
 	// hostedLogs is the redacting writer of the logger [UseLogging] built, and nil until it has
 	// built one.
 	hostedLogs *redaction.Writer

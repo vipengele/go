@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	cli "go.vipengele.org/cli/core"
@@ -29,6 +30,30 @@ type hosted struct {
 // newHosted returns an App of opts, with no command yet, added to a Host of its own that runs args.
 func newHosted(t *testing.T, args []string, hostOpts []host.Option, opts ...cli.Option) *hosted {
 	t.Helper()
+	f := newUnadded(t, args, hostOpts, opts...)
+	f.host.Add(f.app.Task(f.host))
+	return f
+}
+
+// newStoppable is newHostedRun with the members of beside added ahead of the Task, and all of them
+// in one Group when grouped.
+func newStoppable(t *testing.T, grouped bool, fn func(context.Context) error, hostOpts []host.Option,
+	beside ...host.Service,
+) *hosted {
+	t.Helper()
+	f := newUnadded(t, []string{"run"}, hostOpts)
+	f.app.Add(runCommand(fn))
+	members := append(beside, f.app.Task(f.host))
+	if grouped {
+		members = []host.Service{host.NewGroup("tools", members...)}
+	}
+	f.host.Add(members...)
+	return f
+}
+
+// newUnadded returns an App and a Host that runs args, with the Task of the App not yet added.
+func newUnadded(t *testing.T, args []string, hostOpts []host.Option, opts ...cli.Option) *hosted {
+	t.Helper()
 	f := &hosted{t: t, signals: make(chan os.Signal, 2)}
 	env := &spec.Env{Stdout: &f.stdout, Stderr: &f.stderr, WorkDir: t.TempDir()}
 	f.app = cli.New(identity(), append(opts, cli.WithHostedEnv(env))...)
@@ -40,7 +65,6 @@ func newHosted(t *testing.T, args []string, hostOpts []host.Option, opts ...cli.
 		t.Fatal(err)
 	}
 	f.host = h
-	h.Add(f.app.Task(h))
 	return f
 }
 
@@ -282,6 +306,74 @@ func TestHostedCommandFailureBesideAServiceFailure(t *testing.T) {
 		}))
 		f.want(cli.ExitError, serviceRow)
 	})
+}
+
+// startingService is a Service whose Start is start.
+type startingService struct {
+	host.Service
+	start func(context.Context) error
+}
+
+func (s startingService) Start(ctx context.Context) error { return s.start(ctx) }
+
+func TestHostedCommandThatNeverBeganIsInterrupted(t *testing.T) {
+	stops := []struct {
+		name string
+		stop func(f *hosted, cancel context.CancelFunc)
+	}{
+		{name: "first signal", stop: func(f *hosted, _ context.CancelFunc) { f.signals <- os.Interrupt }},
+		{name: "cancelled context of Run", stop: func(_ *hosted, cancel context.CancelFunc) { cancel() }},
+	}
+	for _, tt := range stops {
+		for _, grouped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, grouped %t", tt.name, grouped), func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ran := false
+				var f *hosted
+				slow := startingService{
+					Service: host.NewService("slow", nil),
+					start: func(ctx context.Context) error {
+						tt.stop(f, cancel)
+						<-ctx.Done()
+						return ctx.Err()
+					},
+				}
+				f = newStoppable(t, grouped, func(context.Context) error { ran = true; return nil }, nil, slow)
+				code := f.app.Report(f.host.Run(ctx))
+				if code != cli.ExitInterrupted || ran || f.stderr.String() != "" {
+					t.Errorf("code %d, ran %t, stderr %q; want code 130, no run and nothing written",
+						code, ran, f.stderr.String())
+				}
+			})
+		}
+	}
+}
+
+// failures counts the EventMemberFailed events of a Host.
+type failures struct{ atomic.Int32 }
+
+func (f *failures) Observe(_ context.Context, e host.Event) {
+	if e.Kind == host.EventMemberFailed {
+		f.Add(1)
+	}
+}
+
+func TestHostedCancelledCommandIsNotAFailedMember(t *testing.T) {
+	for _, grouped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("grouped %t", grouped), func(t *testing.T) {
+			var failed failures
+			var f *hosted
+			f = newStoppable(t, grouped, func(ctx context.Context) error {
+				f.signals <- os.Interrupt
+				return blocked(ctx)
+			}, []host.Option{host.WithObserver(&failed)})
+			f.want(cli.ExitInterrupted, "")
+			if n := failed.Load(); n != 0 {
+				t.Errorf("%d members failed, want none", n)
+			}
+		})
+	}
 }
 
 // uncomparable is an error whose values panic when compared.
