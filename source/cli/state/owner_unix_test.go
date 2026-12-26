@@ -325,7 +325,7 @@ func TestDirectorySyncReportsItsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := state.SyncOpenDir(d, dir); !errors.Is(err, os.ErrClosed) {
+	if err := state.SyncOpened(dir, func() (*os.File, error) { return d, nil }); !errors.Is(err, os.ErrClosed) {
 		t.Errorf("sync of a closed directory = %v, want %v", err, os.ErrClosed)
 	}
 }

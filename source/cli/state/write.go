@@ -203,12 +203,7 @@ func (s steps) writeOwned(dir, base string, data []byte, mode os.FileMode) error
 		return fmt.Errorf("state: replace %s: %w", path, err)
 	}
 
-	d, err := root.Open(".")
-	if err != nil {
-		return fmt.Errorf("state: open directory %s: %w", dir, err)
-	}
-
-	return syncOpenDir(d, dir)
+	return syncOpened(dir, func() (*os.File, error) { return root.Open(".") })
 }
 
 // inheritedOwner returns the owner of the file base names in root, or that of root when there is
@@ -284,16 +279,16 @@ func (s steps) prepare(tmp string, mode os.FileMode) error {
 // already in place, so reporting the replace as failed would be wrong and the error is ignored.
 // Any other error is returned.
 func syncDir(dir string) error {
-	d, err := os.Open(filepath.Clean(dir))
+	return syncOpened(dir, func() (*os.File, error) { return os.Open(filepath.Clean(dir)) })
+}
+
+// syncOpened does the work of syncDir on the directory open returns, named dir in an error.
+func syncOpened(dir string, open func() (*os.File, error)) error {
+	d, err := open()
 	if err != nil {
 		return fmt.Errorf("state: open directory %s: %w", dir, err)
 	}
 
-	return syncOpenDir(d, dir)
-}
-
-// syncOpenDir syncs and closes d, the open directory dir, for syncDir.
-func syncOpenDir(d *os.File, dir string) error {
 	syncErr := d.Sync()
 	closeErr := d.Close()
 

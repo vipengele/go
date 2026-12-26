@@ -19,7 +19,5 @@ func SyncDir(dir string) error { return syncDir(dir) }
 // SyncDirFor exposes syncDirFor to the external tests.
 func SyncDirFor(goos string) func(dir string) error { return syncDirFor(goos) }
 
-// SyncOpenDir exposes syncOpenDir.
-func SyncOpenDir(d *os.File, dir string) error {
-	return syncOpenDir(d, dir)
-}
+// SyncOpened exposes syncOpened to the external tests.
+func SyncOpened(dir string, open func() (*os.File, error)) error { return syncOpened(dir, open) }
