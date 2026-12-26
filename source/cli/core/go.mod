@@ -9,6 +9,7 @@ require (
 	go.vipengele.org/cli/state v0.1.2
 	go.vipengele.org/commons v0.6.0
 	go.vipengele.org/config v0.2.2
+	go.vipengele.org/host v0.0.0
 )
 
 require (

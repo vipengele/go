@@ -12,6 +12,7 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/commons/redaction"
+	"go.vipengele.org/host"
 )
 
 // App is the shell of one tool: its [spec.Identity] and the commands it runs. A tool builds one
@@ -87,6 +88,9 @@ type settings struct {
 	// [paths.Options] reads them. Only the package's tests set them.
 	goos        string
 	userHomeDir func() (string, error)
+	// hostedEnv is the streams and the working directory of a command run by a Host, and nil means
+	// those of the process. Only the package's tests set it.
+	hostedEnv *spec.Env
 }
 
 // pathsOptions returns the [paths.Options] of every directory the App resolves, against lookup,
@@ -299,6 +303,11 @@ func (a *App) ExecuteArgs(env *spec.Env, args []string) int {
 
 // executeArgs is [App.ExecuteArgs] with the run's context derived from ctx.
 func (a *App) executeArgs(ctx context.Context, env *spec.Env, args []string) int {
+	return a.run(ctx, env, args, nil)
+}
+
+// run is [App.executeArgs] for a command run by h, or by no Host when h is nil.
+func (a *App) run(ctx context.Context, env *spec.Env, args []string, h *host.Host) int {
 	if err := errors.Join(loggingProblem(a.settings), configProblem(a.settings), pathsProblem(a.settings)); err != nil {
 		errrender.Render(env.Resolved().Stderr, a.identity.Name,
 			fmt.Errorf("invalid command tree: %w", err), a.settings.errorRenderers)
@@ -308,7 +317,11 @@ func (a *App) executeArgs(ctx context.Context, env *spec.Env, args []string) int
 	logFlags := newLoggingFlags(a.settings)
 	resolver := outputResolver{identity: &a.identity, flags: flags}
 	conf := a.configFor(env.Resolved().LookupEnv)
-	pre, post := a.settings.hookFuncs(chainHooks(a.settings.layoutHook(), conf.hook, logFlags.hook(flags.verbose, flags.quiet)))
+	logHook := logFlags.hook(flags.verbose, flags.quiet)
+	if h != nil {
+		logHook = logFlags.hostedHook(h, flags.verbose, flags.quiet)
+	}
+	pre, post := a.settings.hookFuncs(chainHooks(a.settings.layoutHook(), conf.hook, logHook))
 	cfg := cobra.Config{Output: resolver.resolve, PreRun: pre, PostRun: post, Completion: a.settings.completion}
 	return executeArgsEnded(ctx, env, a.root(flags, logFlags, conf.group), args, cfg,
 		logFlags.flush, a.settings.exitMatchers, a.settings.errorRenderers...)
