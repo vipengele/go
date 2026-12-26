@@ -79,8 +79,9 @@ type UpdateConfig struct {
 //
 // The command may run as root while the service runs as an unprivileged [service.Config.User]: a
 // [selfupdate.FileStore] then keeps the record readable by the account that owns its directory,
-// which must be the service's. For the service to roll a build back itself, that account also needs
-// write access to the directory of the binary.
+// which must be the service's. Such a service cannot restore the backup by itself, because it cannot
+// write in the directory of the binary, and it must not be given that access while root runs the
+// command: an account that can replace the binary has its own code run as root at the next update.
 //
 // The backup a pending update keeps is protected only through the BackupGuard of every
 // [update.Config] that can remove it. On Windows the pre-run hooks of
