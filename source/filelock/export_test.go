@@ -19,6 +19,11 @@ func NewWith(path string, opts ...Option) Locker {
 	return newLocker(path, opts...)
 }
 
+// WithEffectiveUID replaces the effective uid alone.
+func WithEffectiveUID(uid int) Option {
+	return func(l *fileLocker) { l.geteuid = func() int { return uid } }
+}
+
 // WithRootCalls replaces the effective uid, the owner read from the directory and the change of
 // owner, so a test can take the path of root's as any account.
 func WithRootCalls(geteuid func() int, ownerOf func(fs.FileInfo) (uid, gid int), chown func(f *os.File, uid, gid int) error) Option {

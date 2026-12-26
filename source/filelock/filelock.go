@@ -196,12 +196,9 @@ func (l *fileLocker) open() (*os.File, error) {
 // inside it, which also refuses a link that leaves it. By path, that account could make root create
 // or give away a file of its choosing.
 func (l *fileLocker) openOwned() (*os.File, error) {
-	dir, base := filepath.Split(l.path)
-	if dir == "" {
-		dir = "."
-	}
+	base := filepath.Base(l.path)
 
-	root, err := os.OpenRoot(dir)
+	root, err := os.OpenRoot(filepath.Dir(l.path))
 	if err != nil {
 		return nil, err
 	}

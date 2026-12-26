@@ -84,6 +84,29 @@ func TestInheritedOwnerGivesACreatedFileToTheDirectorysOwner(t *testing.T) {
 	}
 }
 
+// TestRealOwnerCallsGiveTheDirectorysOwner replaces the effective uid alone. The directory is the
+// test's own, so any account may make the change of owner. Root, whose own files need none, gives the
+// directory to another account first.
+func TestRealOwnerCallsGiveTheDirectorysOwner(t *testing.T) {
+	t.Parallel()
+
+	path := lockPath(t)
+	dir := filepath.Dir(path)
+
+	if os.Getuid() == 0 {
+		if err := os.Chown(dir, serviceID, serviceID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	lockOrFatal(t, t.Context(), filelock.NewWith(path, filelock.WithInheritedOwner(), filelock.WithEffectiveUID(0)))()
+
+	uid, gid := ownerOf(t, path)
+	if wantUID, wantGID := ownerOf(t, dir); uid != wantUID || gid != wantGID {
+		t.Errorf("owner = %d:%d, want %d:%d, the owner of the directory", uid, gid, wantUID, wantGID)
+	}
+}
+
 func TestOwnerIsLeftAlone(t *testing.T) {
 	t.Parallel()
 
