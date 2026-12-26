@@ -119,6 +119,30 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   cancellable context still carries interrupts. `report` reads that cancellable context for rule
   130. The node closes when `cobra.Run` returns or panics, before `ended`; an abandoned run closes
   it when it ends.
+- Under a `host.Host` (`host.go`, `host_config.go`, `host_logging.go`, ADR-0065): `app.Task(h)` is
+  an `OrderLast` Task named `command line` that runs the command line of `h.Args()` with
+  `h.LookupEnv` and the process's streams and working directory; a handler that serves adds
+  services to `h`, which start once it returns. `app.Report(h.Run(ctx))` writes what no command has
+  written and returns the exit code: 0 for nil, 130 for `host.ErrInterrupted`, else the command's
+  own code (130 only with no other failure), 1 for a member panic, else as `ExecuteArgs` maps an
+  error. `UseConfiguration[T](h, app, defaults)` is `WithConfig` as the configuration step of `h`,
+  called after every command is added; `UseLogging(h, app)` is `WithLogging` as its logging step,
+  where level and format are the flags, else `logging.level` / `logging.format` of that
+  configuration, else info and text. `WithInitialiser` makes `Run` fail; use
+  `host.WithInitialiser`. Invariants:
+  - There is one signal path: `Task` calls `host.UseSignals` and the hosted `Env.Interrupts` is
+    nil.
+  - `commandExit` is opaque (no `Unwrap`), so the Host cannot drop the exit code as a context end
+    or `host.ErrStop`.
+  - A hosted run never sets `slog`'s default (the Host decides) and never closes the Host's logger.
+  - `dryRun` parses the command line without running it and decides whether a configuration step is
+    registered: none for `SkipConfig`, `--help`, completion or a usage error, so these work with a
+    broken file. It also gives the logging step its flags.
+  - The layers `host_config.go` builds restate those of `command/config`'s `Options.Load` and must
+    match them.
+  - `Report` closes the writer of the `UseLogging` logger, except after `host.ErrInterrupted` or
+    `host.ErrStopTimeout`, when abandoned work may still write and a flush would split a secret past
+    the redactor.
 - `internal/errrender` — `Render(w, tool, err, renderers)` prints the tree. The summary line is
   `<tool>: <outermost layer's own text>` (no prefix for an empty tool); each inner `%w` layer is a
   `→` row and each error of an `errors.Join` a `•` row, indented two spaces per depth; always UTF-8,
@@ -194,7 +218,7 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   the command's constructor: `gochecknoglobals` is on, so there are no package-level handles, and a
   package-level variable needs a justified `//nolint`.
 - Sibling edges: `go.mod` requires `go.vipengele.org/cli/spec`, `go.vipengele.org/cli/state`,
-  `go.vipengele.org/config` and `go.vipengele.org/commons`, each at its last tag and developed
+  `go.vipengele.org/config`, `go.vipengele.org/commons` and `go.vipengele.org/host`, each at its last tag and developed
   through the root `go.work` (ADR-0053).
 - Error output is pinned by golden files under `testdata/render/*.golden` (`render_golden_test.go`).
   Regenerate with `go test -update`; the `-update` flag is registered in `TestMain`

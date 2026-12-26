@@ -3,8 +3,8 @@
 Status: accepted. It builds on `0073-pre-run-hooks-return-the-context.md` and on
 `0013-stdout-carries-data-stderr-carries-messages.md`, whose quiet it follows.
 `0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
-amends it for a program under a Host, whose logging step configures logging. An `App` runs under no
-Host: `cli/core` does not depend on `host`.
+amends it for a program under a Host, whose logging step configures logging. What follows is an
+`App` run by `Execute` or `ExecuteArgs`.
 
 A tool built on `cli.App` passes `cli.WithLogging()` and gets the process-wide `slog` logger
 configured from the command line by two inherited flags, `--log-level` and `--log-format`. Without

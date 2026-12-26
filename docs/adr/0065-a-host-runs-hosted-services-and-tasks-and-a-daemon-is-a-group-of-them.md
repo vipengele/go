@@ -10,11 +10,10 @@ be set from configuration as well as from flags. It amends
 `httpserver` also requires `host`, and the Runner that wraps it becomes a Service of `httpserver`.
 
 `source/host` implements the rules on the Host itself: the kinds of work, the engine, the run call,
-the build steps and the process-wide state. The rules on its users are partly in the code:
+the build steps and the process-wide state. The rules on its users are in the code:
 `httpserver` attaches a server to a Host, and a daemon is a Group of members on one, to which
 `daemon` adds the instance lock, the update guard, health, reload, systemd and the Windows service as
-companions. The rest is decided and not in the code: `cli/core` does not depend on `host`, and a
-command line runs under no Host.
+companions, and `cli/core` runs a command line as a Task of one.
 
 A server, daemons and commands in one program need one configuration, one logger, one root context,
 one stop order and one grace period. A Supervisor per daemon gives each its own, and a server built

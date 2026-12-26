@@ -100,6 +100,34 @@
 // standard output. The commands are run with github.com/spf13/cobra, which no API of this package
 // exposes: a tool's commands depend on spec alone.
 //
+// # Running under a Host
+//
+// A tool that also serves runs its App as a task of a [go.vipengele.org/host.Host], so that the
+// command line and the services share one configuration, logger, root context and grace period.
+// [App.Task] returns the task, and [App.Report] turns what [go.vipengele.org/host.Host.Run]
+// returned into the exit code. A handler that serves adds its services to the Host and returns;
+// a command that adds none ends the program. [UseConfiguration] has the Host load the
+// configuration, and is called after every command is added, and [UseLogging] has it build the
+// logger of [WithLogging]; both are called before the Host runs:
+//
+//	func main() {
+//		h, err := host.New(host.WithServiceName(identity.Name))
+//		if err != nil {
+//			log.Fatal(err)
+//		}
+//		app := cli.New(identity, cli.WithVerbose(), cli.WithQuiet())
+//		app.Add(newServe(h))
+//		cli.UseConfiguration(h, app, defaults)
+//		cli.UseLogging(h, app)
+//		h.Add(app.Task(h))
+//		os.Exit(app.Report(h.Run(context.Background())))
+//	}
+//
+// The Host alone handles signals: the first stops it, the second ends Run at once. A command that
+// ended with a code of its own keeps it. A command that returns [context.Canceled] after the first
+// signal, and a run a second signal ends, exit 130. The Host starts the root, so [WithInitialiser]
+// does not apply and [go.vipengele.org/host.WithInitialiser] takes its place.
+//
 // # Exit codes
 //
 // An execution returns one of these codes:
