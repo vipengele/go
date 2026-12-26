@@ -31,8 +31,9 @@ type Store interface {
 // The command that installs an update may run as root and the service that judges it as an
 // unprivileged account, over one path. On Unix, a record root writes therefore gets the owner of
 // the record it replaces or, when there is none or root owns it, the owner of the directory, and a
-// lock file root creates gets the owner of the directory. The directory, or the files in it, must
-// belong to the service's account. A record holds paths and versions, no secret.
+// lock file root creates gets the owner of the directory. The service's account must be able to
+// write in the directory, because every write creates a file there: it owns the directory or, when
+// root does, it owns the record and the lock. A record holds paths and versions, no secret.
 //
 // Reading and writing the record is all this gives the service. A rollback at boot also moves files
 // in the directory of the binary, so an account that cannot write there cannot restore the backup:
