@@ -83,10 +83,12 @@ type UpdateConfig struct {
 // which must be the service's. Such a service cannot restore the backup by itself, because it cannot
 // write in the directory of the binary, and it must not be given that access while root runs the
 // command: an account that can replace the binary has its own code run as root at the next update.
-// The [update.Config] StateDir of a command root runs must be a directory of root's, not inside the
-// record's, and every directory above it must be root's too: what the command keeps there stays
-// root's, which the service could not read, and in a directory of the service's that account could
-// make root write to other files.
+// The [update.Config] StateDir of a command root runs must be a directory of root's that no other
+// account can write in, not inside the record's, and so must every directory above it: the command
+// trusts what it reads there, and an account that can write there could make root write to other
+// files. Nothing refuses a StateDir that breaks this: in a directory another account owns, or below
+// one, the command keeps nothing, so the highest version applied is not recorded and no response is
+// cached, but it still updates and still trusts what is there.
 //
 // The backup a pending update keeps is protected only through the BackupGuard of every
 // [update.Config] that can remove it. On Windows the pre-run hooks of

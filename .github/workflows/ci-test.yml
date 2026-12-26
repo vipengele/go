@@ -15,8 +15,8 @@
 # demonstrates the released projects and its go.mod resolves alone, against
 # their tags.
 #
-# The tests of cli/state, filelock and daemon that give files to other accounts run once more with
-# sudo in the same job, which fails when any of them skips.
+# The tests of cli/state, filelock, daemon and update that need root run once more with sudo in the
+# same job, which fails when any of them skips.
 #
 # A project holding a `*_windows.go` or `*_windows_test.go` file also runs its
 # suite on windows-latest (ADR-0030). Every other project's suite exercises no
@@ -111,7 +111,7 @@ jobs:
       # test is skipped or nothing matched, so the log has to show a pass for each and no skip. The
       # list names every test gated on the effective uid 0 and changes when one is added.
       - name: test as root
-        if: contains(fromJSON('["cli/state", "filelock", "daemon"]'), matrix.project)
+        if: contains(fromJSON('["cli/state", "filelock", "daemon", "update"]'), matrix.project)
         env:
           PROJECT: ${{ matrix.project }}
         run: |
@@ -120,6 +120,7 @@ jobs:
             cli/state) pkg=. tests="TestRootGivesTheFileAway TestRootLeavesTheTargetOfALinkAlone" ;;
             filelock) pkg=. tests=TestRootGivesTheLockFileAway ;;
             daemon) pkg=./selfupdate tests=TestServiceBootsAfterAnUpdateRootRecorded ;;
+            update) pkg=. tests="TestRootLeavesTheUsersStateUsable TestRootRecordsInItsOwnHome" ;;
           esac
           go test -race -v -exec sudo -run "^(${tests// /|})\$" "$pkg" 2>&1 | tee root.log
           if grep -q -- '--- SKIP' root.log; then

@@ -56,8 +56,9 @@ type Check struct {
 // state and applies the throttle again, since another process may have checked meanwhile; when it
 // has, the reloaded LatestVersion is this run's result and nothing is queried or saved. Otherwise
 // it asks the Source for the latest release and saves the state when the query counts as an
-// attempt. A failed lock or reload abandons the check without a query or a save. No failure is
-// returned or printed.
+// attempt. A failed lock or reload abandons the check without a query or a save, which is what the
+// default Locker makes of every check root runs over a [Config.StateDir] it does not write in. No
+// failure is returned or printed.
 //
 // When the check leaves a release to announce, the goroutine then runs [Config.CheckManaged], so
 // that the [Notice] of a managed install says how to update it; Start itself never locates or

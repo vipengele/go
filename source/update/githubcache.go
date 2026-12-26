@@ -3,7 +3,6 @@ package update
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"go.vipengele.org/cli/state"
@@ -36,9 +35,10 @@ type CachedResponse struct {
 // NewFileResponseCache returns a [ResponseCache] over the file "github-cache.json" in dir, written
 // through go.vipengele.org/cli/state. Put creates dir with mode 0700 when it is missing and
 // replaces the file atomically, mode 0600; it takes no lock, so of two concurrent writers the last
-// rename wins. A missing, unreadable or corrupt file is a miss. A done ctx makes Get a miss and Put
-// return ctx.Err() without touching the disk; a ctx done during the I/O returns at once while the
-// I/O finishes unobserved.
+// rename wins. As root, Put fails and creates nothing unless root owns dir and every directory above
+// it, as [Config.StateDir] describes. A missing, unreadable or corrupt file is a miss. A done ctx
+// makes Get a miss and Put return ctx.Err() without touching the disk; a ctx done during the I/O
+// returns at once while the I/O finishes unobserved.
 //
 // The default Source of a [Config] uses this cache in its resolved StateDir. A [GitHubSource]
 // built any other way has no cache unless its Cache field is set, for which this constructor is
@@ -132,7 +132,7 @@ func (c *fileCache) read() (cacheFile, error) {
 
 // write creates the directory with mode 0700 when it is missing and replaces the cache file with f.
 func (c *fileCache) write(f cacheFile) error {
-	if err := os.MkdirAll(c.dir, 0o700); err != nil {
+	if err := makeStateDir(c.dir); err != nil {
 		return fmt.Errorf("update: save GitHub response cache: %w", err)
 	}
 
