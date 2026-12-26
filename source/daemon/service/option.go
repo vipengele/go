@@ -123,8 +123,9 @@ func WithSystemdNotify(watchdog time.Duration) Option {
 // Install resolves the symbolic links of Config.Binary and uses the directory
 // of the file they lead to, which is the one an update replaces. It fails,
 // writing no unit, when that file does not exist. The unit names the directory
-// found then: install the service again when the link leads elsewhere, and to
-// give a service that is already installed the option.
+// found then: a service whose link leads elsewhere still starts, but cannot
+// update itself until it is installed again. A service that is already
+// installed gets the option when it is installed again too.
 //
 // The option grants no file permission: a service with a Config.User still
 // needs one that lets it write to the directory. Drivers other than systemd

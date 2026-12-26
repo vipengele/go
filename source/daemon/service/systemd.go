@@ -226,8 +226,11 @@ func (s *systemd) unitHardening() (Hardening, error) {
 	if p := textProblem(dir); p != "" {
 		return h, fmt.Errorf("service: WithSelfUpdate: the directory %q of the binary %s", dir, p)
 	}
-	if !slices.Contains(h.ReadWritePaths, dir) {
-		h.ReadWritePaths = append(slices.Clone(h.ReadWritePaths), dir)
+	// renderUnit adds the working directory itself.
+	if dir != s.cfg.WorkingDir && !slices.Contains(h.ReadWritePaths, dir) {
+		// With "-" systemd ignores a directory that is gone. Without it, it would refuse to start the
+		// service once a link leads to a new directory and the old one is removed.
+		h.ReadWritePaths = append(slices.Clone(h.ReadWritePaths), "-"+dir)
 	}
 	return h, nil
 }

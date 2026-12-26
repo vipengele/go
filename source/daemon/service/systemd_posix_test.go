@@ -91,6 +91,8 @@ func TestSystemdSelfUpdateKeepsTheBinaryDirectoryWritable(t *testing.T) {
 	if err := os.Symlink(binary, link); err != nil {
 		t.Fatal(err)
 	}
+	// line is the ReadWritePaths= line of paths, of which "-" marks one whose absence systemd
+	// ignores.
 	line := func(paths ...string) []string {
 		for i, p := range paths {
 			paths[i] = quoteWord(p)
@@ -108,21 +110,21 @@ func TestSystemdSelfUpdateKeepsTheBinaryDirectoryWritable(t *testing.T) {
 		off  bool
 		want []string
 	}{
-		{name: "default hardening", binary: binary, want: line(dir)},
+		{name: "default hardening", binary: binary, want: line("-" + dir)},
 		{name: "without the option", binary: binary, off: true},
 		{name: "custom hardening", binary: binary,
-			h: &Hardening{ProtectSystem: "strict", ReadWritePaths: []string{"/data"}}, want: line("/data", dir)},
-		{name: "ProtectHome alone", binary: binary, h: &Hardening{ProtectHome: "read-only"}, want: line(dir)},
+			h: &Hardening{ProtectSystem: "strict", ReadWritePaths: []string{"/data"}}, want: line("/data", "-"+dir)},
+		{name: "ProtectHome alone", binary: binary, h: &Hardening{ProtectHome: "read-only"}, want: line("-" + dir)},
 		{name: "no protection", binary: binary, h: &Hardening{NoNewPrivileges: true}},
 		{name: "directory already listed", binary: binary,
 			h: &Hardening{ProtectSystem: "full", ReadWritePaths: []string{dir}}, want: line(dir)},
 		{name: "user scope", scope: ScopeUser, binary: binary},
 		{name: "protected user scope", scope: ScopeUser, binary: binary,
-			h: &Hardening{ProtectHome: "read-only"}, want: line(dir)},
-		{name: "another working directory", binary: binary, workingDir: "/srv/demo", want: line(dir, "/srv/demo")},
+			h: &Hardening{ProtectHome: "read-only"}, want: line("-" + dir)},
+		{name: "another working directory", binary: binary, workingDir: "/srv/demo", want: line("-"+dir, "/srv/demo")},
 		{name: "working directory of the binary", binary: binary, workingDir: dir, want: line(dir)},
-		{name: "directory that needs quoting", binary: odd, want: line(filepath.Dir(odd))},
-		{name: "symbolic link", binary: link, want: line(dir)},
+		{name: "directory that needs quoting", binary: odd, want: line("-" + filepath.Dir(odd))},
+		{name: "symbolic link", binary: link, want: line("-" + dir)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -151,7 +153,7 @@ func TestSystemdSelfUpdateResolvesTheBinaryAtEachInstall(t *testing.T) {
 		if err := os.Symlink(binary, link); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"ReadWritePaths=" + quoteWord(filepath.Dir(binary))}
+		want := []string{"ReadWritePaths=" + quoteWord("-"+filepath.Dir(binary))}
 		if got := selfUpdatePaths(t, s, unitDir); !slices.Equal(got, want) {
 			t.Fatalf("ReadWritePaths = %q, want %q", got, want)
 		}

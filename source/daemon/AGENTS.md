@@ -336,11 +336,12 @@ The systemd driver:
   user unit gets `NoNewPrivileges` only, because sandboxing directives in a user unit need
   unprivileged user namespaces. When `ProtectSystem` or `ProtectHome` is set, `WorkingDir` is
   appended to `ReadWritePaths`, and so is, with `WithSelfUpdate`, the directory of `Binary` with its
-  symbolic links resolved. `Install` resolves them, never `New`, which may target another host; a
+  symbolic links resolved, written as `-<dir>` so that a unit whose link has moved on still starts
+  when the old directory is gone. `Install` resolves them, never `New`, which may target another host; a
   binary that does not resolve fails `Install` before a unit is written. The whole directory has to
   be writable, since an update creates and renames files beside the binary: an exception for the
   file alone does not work. systemd sets no `HOME` for a system service without `User`, so a
-  self-updating one also needs `update.Config.StateDir` or `<PREFIX>_HOME`
+  self-updating one also needs `update.Config.StateDir` or `<PREFIX>_HOME`, outside `/home`
   (`Example_systemService` in `selfupdate`).
 - `Status` is one `systemctl show --property=...`. `ActiveState` maps to a `State`; `Result=success`
   passes `restarts=0` to `resolve`, so a restart after a clean exit (an update, or a requested
