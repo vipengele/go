@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-670-migration-lock",
+  "created": "2026-12-26T03:52:19Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "6cc3ed2982e42b78883d7860c09831f9f651c6ea",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-26T03:52:19Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
