@@ -1,6 +1,9 @@
 package ai
 
-import "strconv"
+import (
+	"errors"
+	"strconv"
+)
 
 // Text is a piece of text, in a Prompt or in the content of a Message.
 //
@@ -23,8 +26,8 @@ func (p Prompt) Validate() error {
 		case !t.Cache:
 			ended = true
 		case ended:
-			return &Error{Kind: InvalidRequest, Err: invalidError(
-				"system block " + strconv.Itoa(i) + ": a cacheable item follows an uncacheable one")}
+			return &Error{Kind: InvalidRequest, Err: Printable(errors.New(
+				"system block " + strconv.Itoa(i) + ": a cacheable item follows an uncacheable one"))}
 		}
 	}
 	return nil

@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -77,7 +78,7 @@ func (s *Settings) Unused() error {
 }
 
 func settingsError(msg string) error {
-	return &Error{Kind: InvalidRequest, Err: invalidError(msg)}
+	return &Error{Kind: InvalidRequest, Err: Printable(errors.New(msg))}
 }
 
 func quote(key string) string { return strconv.Quote(key) }

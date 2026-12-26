@@ -26,8 +26,17 @@
 // InvalidRequest, ContextTooLong, Refused, Unavailable or Other. It carries the HTTP status, the
 // provider's request id and, for a rate limit, RetryAfter. Its text never includes the text of a cause
 // from an adapter or an SDK, which may quote the prompt; use errors.Is and errors.As on the cause. It
-// does include the text of a cause this package makes, for a rule broken by a prompt or the settings,
-// which holds no prompt content; that of a settings error can quote any part of the settings string.
+// does include the text of a cause marked by [Printable], which must carry no prompt or response content.
+// This package marks its causes for a rule broken by a prompt or the settings; that of a settings error
+// can quote any part of the settings string.
+//
+// # Encoding
+//
+// [EncodeMessage] and [DecodeMessage] give the stored form of a [Message], a JSON object in the versioned
+// envelope {"v":1,…}. A decode of another version is an [*UnsupportedVersionError], and a content type
+// that is not one of the content types is an [*UnknownContentError]. [EncodeMessageBody] and
+// [DecodeMessageBody] give the same object without the version, for an envelope of another type that
+// carries its own.
 //
 // # Settings
 //
