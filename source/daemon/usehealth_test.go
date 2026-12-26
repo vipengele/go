@@ -523,3 +523,24 @@ func checkHealth(t *testing.T, phase string, h *health.Health, want wantHealth) 
 		}
 	}
 }
+
+func TestUseHealthAWaitingMemberIsUnreadyButLiveUntilItRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, registry := healthHost(t)
+		db, later := newReporting("db"), newHosted("later")
+		h.Add(host.NewGroup("group", db), later)
+		r := runHost(t, h)
+		db.report <- host.Waiting("the database is down")
+		synctest.Wait()
+		later.checkCalls(t, "start")
+		checkHealth(t, "waiting", registry, wantHealth{health.StateUnready, map[string]string{
+			"supervisor.live": "", "supervisor.ready": `runner "db" is waiting: the database is down`,
+		}})
+		db.report <- host.Running()
+		synctest.Wait()
+		ready := wantHealth{health.StateOK, map[string]string{"supervisor.live": "", "supervisor.ready": ""}}
+		checkHealth(t, "running", registry, ready)
+		r.cancel()
+		r.check(t, nil)
+	})
+}

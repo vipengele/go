@@ -23,7 +23,7 @@ func (o *observed) Observe(_ context.Context, e Event) {
 	o.events = append(o.events, e)
 }
 
-// kinds returns each event as its kind and member.
+// kinds returns each event as its kind and member, and the state of an EventMemberStatus.
 func (o *observed) kinds() []string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -32,6 +32,9 @@ func (o *observed) kinds() []string {
 		k := string(e.Kind)
 		if e.Member != "" {
 			k += " " + e.Member
+		}
+		if e.Kind == EventMemberStatus {
+			k += " " + string(e.Status.State)
 		}
 		kinds = append(kinds, k)
 	}
@@ -45,19 +48,21 @@ func TestObserverSeesTheLifeOfEachMember(t *testing.T) {
 		bad.exit(errBoom)
 		wantErrors(t, b.returned(), errBoom)
 		equal(t, "events", obs.kinds(), []string{
-			"member starting a", "member started a",
-			"member starting g", "member starting bad", "member started bad", "member started g",
+			"member starting a", "member status a running", "member started a",
+			"member starting g",
+			"member starting bad", "member status bad running", "member started bad",
+			"member status g running", "member started g",
 			"ready",
-			"member failed bad", "member failed g",
+			"member status bad failed", "member failed bad", "member status g failed", "member failed g",
 			"stopping",
 			"member stopping g", "member stopping bad", "member stopped bad", "member stopped g",
-			"member stopping a", "member stopped a",
+			"member stopping a", "member status a completed", "member stopped a",
 		})
 		for _, e := range obs.events {
 			if !e.Time.Equal(b.begun) {
 				t.Errorf("%s at %v, want the clock's time", e.Kind, e.Time)
 			}
-			if failed := e.Kind == EventMemberFailed; failed != errors.Is(e.Err, errBoom) {
+			if carries := e.Kind == EventMemberFailed || e.Kind == EventStopping; carries != errors.Is(e.Err, errBoom) {
 				t.Errorf("%s %s carries %v", e.Kind, e.Member, e.Err)
 			}
 		}
@@ -95,11 +100,11 @@ func TestAMemberThatIsAnObserverReceivesTheEvents(t *testing.T) {
 			t.Errorf("run = %v, want nil", err)
 		}
 		all := top.kinds()
-		if len(all) != 18 || all[0] != "member starting a" || all[len(all)-1] != "member stopped a" {
+		if len(all) != 26 || all[0] != "member starting a" || all[len(all)-1] != "member stopped a" {
 			t.Errorf("top received %v, want every event", all)
 		}
-		// All but the first five, which come before its Group starts its members.
-		equal(t, "events of nested", nested.kinds(), all[5:])
+		// All but the first seven, which come before its Group starts its members.
+		equal(t, "events of nested", nested.kinds(), all[7:])
 	})
 }
 
@@ -138,8 +143,8 @@ func TestAPanickingObserverIsLoggedAndChangesNothing(t *testing.T) {
 		if err := b.returned(); err != nil {
 			t.Errorf("run = %v, want nil", err)
 		}
-		if got := len(obs.kinds()); got != 6 || len(rec.Records()) != got {
-			t.Errorf("%d events and %d records, want 6 of each", got, len(rec.Records()))
+		if got := len(obs.kinds()); got != 8 || len(rec.Records()) != got {
+			t.Errorf("%d events and %d records, want 8 of each", got, len(rec.Records()))
 		}
 		rec.RequireRecord(t, slog.LevelError, msgObserverPanicked, map[string]any{
 			"event": string(EventMemberStarting), "panic": "observer boom",

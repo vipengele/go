@@ -26,7 +26,10 @@ import (
 // exits with daemon.WindowsRestartExitCode) and its service supervisor starts the installed
 // binary. An update that fails any other way is returned as it is and fails the run.
 func selfUpdater(apply func(context.Context) error) host.Service {
-	return host.NewService("self-updater", apply)
+	return host.NewService("self-updater", func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
+		return apply(ctx)
+	})
 }
 
 // A daemon that updates itself shares one update.Config and one selfupdate.Machine between the

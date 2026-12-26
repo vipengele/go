@@ -25,7 +25,8 @@ func run(ctx context.Context) error {
 	}
 	host.UseSignals(h)
 	daemon.UseSystemd(h)
-	h.Add(host.NewService("sampled", func(ctx context.Context) error {
+	h.Add(host.NewService("sampled", func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
 		<-ctx.Done()
 		return nil
 	}))

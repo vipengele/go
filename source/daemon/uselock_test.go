@@ -280,3 +280,28 @@ func TestCompanionOrders(t *testing.T) {
 		t.Errorf("orders = %d, want %d", got, want)
 	}
 }
+
+// reporting is a Service of host.NewService that reports what its test sends on report, and fails
+// with what it sends on fail.
+type reporting struct {
+	host.Service
+	report chan host.Status
+	fail   chan error
+}
+
+func newReporting(name string) *reporting {
+	m := &reporting{report: make(chan host.Status), fail: make(chan error)}
+	m.Service = host.NewService(name, func(ctx context.Context, report func(host.Status)) error {
+		for {
+			select {
+			case s := <-m.report:
+				report(s)
+			case err := <-m.fail:
+				return err
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
+	return m
+}

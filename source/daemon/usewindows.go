@@ -145,7 +145,8 @@ func (w *windowsCompanion) handle(requests <-chan scmRequest, report func(scmSta
 // host.ErrStop once the SCM asked for the stop, and with the dispatcher's error when that returns by
 // itself. A dispatcher that returns because the service is ending leaves it running until Stop, which
 // reports the error.
-func (w *windowsCompanion) watch(ctx context.Context) error {
+func (w *windowsCompanion) watch(ctx context.Context, report func(host.Status)) error {
+	report(host.Running())
 	pending, cancel := withDeadline(w.h.Clock(), context.WithoutCancel(ctx), w.h.StartTimeout())
 	defer cancel()
 	expired := pending.Done()

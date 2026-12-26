@@ -30,13 +30,14 @@ func (e *eventLog) all() []string {
 }
 
 // fakeGuard is an UpdateGuard driven by its test. Boot returns rolledBack and bootErr, Confirm
-// returns confirmErr; each records itself in events when that is set. With holdConfirm, Confirm
+// returns confirmErr and UncountBoot uncountErr; each records itself in events when that is set. With holdConfirm, Confirm
 // reports itself on confirmEntered and blocks until the test closes confirmRelease.
 type fakeGuard struct {
 	events     *eventLog
 	rolledBack bool
 	bootErr    error
 	confirmErr error
+	uncountErr error
 
 	holdConfirm    bool
 	confirmEntered chan struct{}
@@ -44,6 +45,7 @@ type fakeGuard struct {
 
 	boots    atomic.Int32
 	confirms atomic.Int32
+	uncounts atomic.Int32
 }
 
 func newFakeGuard(events *eventLog) *fakeGuard {
@@ -74,6 +76,14 @@ func (g *fakeGuard) Confirm(context.Context) error {
 	return g.confirmErr
 }
 
+func (g *fakeGuard) UncountBoot(context.Context) error {
+	g.uncounts.Add(1)
+	if g.events != nil {
+		g.events.add("uncount")
+	}
+	return g.uncountErr
+}
+
 // checkCount fails the test unless n holds want calls of what.
 func checkCount(t *testing.T, what string, n *atomic.Int32, want int32) {
 	t.Helper()
@@ -86,7 +96,7 @@ func checkCount(t *testing.T, what string, n *atomic.Int32, want int32) {
 func guardRecords(log *capturedLog) []logged {
 	var out []logged
 	for _, r := range log.all() {
-		if r.msg == msgUpdateRollbackUnrecorded || r.msg == msgUpdateConfirmFailed {
+		if r.msg == msgUpdateRollbackUnrecorded || r.msg == msgUpdateConfirmFailed || r.msg == msgUpdateUncountFailed {
 			out = append(out, r)
 		}
 	}

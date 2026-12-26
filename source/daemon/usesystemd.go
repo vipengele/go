@@ -27,7 +27,7 @@ const (
 // with the environment of h.LookupEnv. It is called once for a Host.
 //
 // It sends READY=1 on host.EventReady, so once every member has started and no Task is left that
-// could add another, and STOPPING=1 as the stop phase begins, before any member's Stop. It starts
+// could add another, a member that is waiting (host.Waiting) included, and STOPPING=1 as the stop phase begins, before any member's Stop. It starts
 // after the companions of UseInstanceLock, UseReload, UseUpdateGuard and UseHealth: a process in
 // which one of those fails to start, for a held lock or an update rolled back, sends neither, while
 // one whose later member fails to start sends STOPPING=1 alone.

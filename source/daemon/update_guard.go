@@ -22,16 +22,23 @@ type UpdateGuard interface {
 	// Confirm records the update the running build belongs to as good. With no update pending it
 	// does nothing.
 	Confirm(ctx context.Context) error
+
+	// UncountBoot takes back the attempt Boot counted for this boot, which ends with the build neither
+	// proved nor failed. With no update pending for the running build it does nothing. It is called at
+	// most once, after a Boot that returned false and no error.
+	UncountBoot(ctx context.Context) error
 }
 
 // The messages of the records about the update guard of UseUpdateGuard, both
 // with no "member" and the error under "err": msgUpdateRollbackUnrecorded at Warn for a rollback
-// whose record Boot failed to store, which the next boot of the restored build records, and
+// whose record Boot failed to store, which the next boot of the restored build records,
 // msgUpdateConfirmFailed at Error for a Confirm that failed, which leaves the update pending, so
-// the next boot counts another attempt.
+// the next boot counts another attempt, and msgUpdateUncountFailed at Error for an UncountBoot that
+// failed, which leaves the attempt counted.
 const (
 	msgUpdateRollbackUnrecorded = "update rollback not recorded"
 	msgUpdateConfirmFailed      = "update confirm failed"
+	msgUpdateUncountFailed      = "update boot attempt not taken back"
 )
 
 // bootUpdate runs the Boot of g and returns the error that keeps everything after it from starting:
@@ -56,5 +63,12 @@ func bootUpdate(ctx context.Context, g UpdateGuard, log *logging.Logger) error {
 func confirmUpdate(ctx context.Context, g UpdateGuard, log *logging.Logger) {
 	if err := g.Confirm(ctx); err != nil {
 		log.LogAttrs(ctx, slog.LevelError, msgUpdateConfirmFailed, slog.Any("err", err))
+	}
+}
+
+// uncountBoot runs the UncountBoot of g and logs its error, which never becomes one of the run.
+func uncountBoot(ctx context.Context, g UpdateGuard, log *logging.Logger) {
+	if err := g.UncountBoot(ctx); err != nil {
+		log.LogAttrs(ctx, slog.LevelError, msgUpdateUncountFailed, slog.Any("err", err))
 	}
 }

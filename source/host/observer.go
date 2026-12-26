@@ -39,12 +39,19 @@ const (
 	// Group is reported for the member and again for each Group around it.
 	EventMemberFailed EventKind = "member failed"
 
+	// EventMemberStatus reports that the Status of the member changed to the Event's Status, from the
+	// first one after StateStarting to a final one. For one the Host sets it comes before the event of
+	// what happened, such as EventMemberFailed. Reports a member makes concurrently may be observed in
+	// another order than they took effect in: Host.Status has the latest.
+	EventMemberStatus EventKind = "member status"
+
 	// EventReady reports, once, that every member added has started, that none is held to be
-	// started and that no Task that could add one is running. It never comes once a held batch was
-	// dropped.
+	// started and that no Task that could add one is running. A member that has started may still be
+	// waiting (StateWaiting). It never comes once a held batch was dropped.
 	EventReady EventKind = "ready"
 
-	// EventStopping reports that the stop phase begins, before any EventMemberStopping.
+	// EventStopping reports that the stop phase begins, before any EventMemberStopping, with the
+	// failure that stops everything as Err, nil when it is no failure.
 	EventStopping EventKind = "stopping"
 
 	// EventReloadStarted reports that a configuration reload begins.
@@ -87,6 +94,10 @@ type Event struct {
 	// for every other event.
 	Members []string
 
+	// Status is the Status of the member in an EventMemberStatus, the zero Status for every other
+	// event.
+	Status Status
+
 	// Err is the error the event reports, nil when it reports none. That of an EventReloadRejected
 	// may quote a configuration value, a secret included: an Observer that records it redacts it.
 	Err error
@@ -102,8 +113,9 @@ type Event struct {
 // Observe is called synchronously by what sees the event, and by more than one goroutine when there
 // are Groups or a member calls Host.Observe, so it must return promptly and be safe for concurrent
 // use: the time it takes counts against the start timeout or the grace period, and one that never
-// returns keeps the members from being stopped. In the stop phase ctx is the grace period's; before
-// it, ctx carries the run's values and is never cancelled. A panic in Observe is recovered and
+// returns keeps the members from being stopped. An EventMemberStatus for what a member reported comes
+// on the goroutine that reported it. In the stop phase ctx is the grace period's, but for such an
+// event; before it, and for that one, ctx carries the run's values and is never cancelled. A panic in Observe is recovered and
 // logged, and is never a member's failure.
 type Observer interface {
 	Observe(ctx context.Context, e Event)
@@ -135,6 +147,9 @@ type tree struct {
 	// the batch to come.
 	added []Service
 	held  []Service
+
+	// statuses is the Status of every member whose Start was called, at any depth, in start order.
+	statuses []*MemberStatus
 
 	// tasks counts the Tasks running at any depth, companions left out, and starting the members
 	// that may be one and whose Start has not returned. unsure is set when held was added to while

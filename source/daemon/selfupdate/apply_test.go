@@ -619,7 +619,10 @@ func TestAServiceReturningApplysErrorEndsRunWithARestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("host.New: %v", err)
 	}
-	h.Add(host.NewService("update", func(ctx context.Context) error { return m.Apply(ctx, f.cfg, f.sel) }))
+	h.Add(host.NewService("update", func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
+		return m.Apply(ctx, f.cfg, f.sel)
+	}))
 
 	if err := h.Run(t.Context()); !daemon.RestartRequested(err) {
 		t.Errorf("Run error = %v, want one for which RestartRequested is true", err)

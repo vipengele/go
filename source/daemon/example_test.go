@@ -21,7 +21,8 @@ import (
 )
 
 // idle is the work of a member with nothing to do but wait to be stopped.
-func idle(ctx context.Context) error {
+func idle(ctx context.Context, report func(host.Status)) error {
+	report(host.Running())
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -38,7 +39,8 @@ func serve(ctx context.Context) error {
 	}
 	url := "http://" + l.Addr().String() + "/"
 
-	worker := host.NewService("worker", func(ctx context.Context) error {
+	worker := host.NewService("worker", func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
 		<-ctx.Done()
 		fmt.Println("worker stopped")
 		return ctx.Err()
@@ -53,7 +55,8 @@ func serve(ctx context.Context) error {
 	}
 	server := httpserver.NewListenerService(srv, l)
 
-	client := host.NewService("client", func(ctx context.Context) error {
+	client := host.NewService("client", func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
 		// The request is an operation of its own, so it runs as a unit of work with a Correlation ID.
 		ctx, done := execctx.NewUnitOfWork(ctx)
 		defer done()
@@ -146,6 +149,8 @@ type noUpdate struct{}
 func (noUpdate) Boot(context.Context) (bool, error) { return false, nil }
 
 func (noUpdate) Confirm(context.Context) error { return nil }
+
+func (noUpdate) UncountBoot(context.Context) error { return nil }
 
 // A daemon adds the companions it needs and its members, as one Group. A program on cli/core passes
 // UseReload a closure over its loader; this one stands in for it.

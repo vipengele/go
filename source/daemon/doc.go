@@ -41,7 +41,8 @@
 //   - "health", of UseHealth.
 //   - "systemd", of UseSystemd.
 //   - The members of the daemon, which have their own Order.
-//   - "update-confirm", of UseUpdateGuard, whose Confirm runs once the Host is ready.
+//   - "update-confirm", of UseUpdateGuard, whose Confirm runs once the Host is ready and every member
+//     runs.
 //
 // Companions of one line start in the order added, which matters only for the first: the others may
 // be called in any order. Each Use function documents its companion. None keeps the Host running: a
@@ -63,7 +64,7 @@
 //     two Reloads is ErrReloadTimeout naming none. A rejected configuration is not an error.
 //   - A Boot of the update guard that fails is a start failure. A Boot that rolls the update back
 //     makes Run return an error wrapping ErrRestartRequired. A Confirm that fails or panics is logged,
-//     never returned.
+//     never returned, as is an UncountBoot.
 //   - A failed systemd notification is logged, never returned.
 //   - Under UseWindowsService, an error finding out whether the SCM started the process, or
 //     connecting to it, is a start failure, and losing the connection later is a failure of the
@@ -85,8 +86,9 @@
 // none. "reload waits until the host is ready", at Warn, is for a SIGHUP received before then.
 //
 // The update guard logs "update rollback not recorded" at Warn, for a rollback that could not be
-// recorded, "update confirm failed" at Error, and "member panicked" at Error, under the member
-// "update-confirm", for a Confirm that panicked. UseSystemd logs "systemd notify failed", with the
+// recorded, "update confirm failed" and "update boot attempt not taken back" at Error, and "member
+// panicked" at Error, under the member "update-confirm" for a Confirm that panicked and "update-guard"
+// for an UncountBoot. UseSystemd logs "systemd notify failed", with the
 // state not sent under "state", and "systemd watchdog disabled", both at Warn.
 //
 // A member, Reload or update guard error is logged under "err" as it is, so a URL in it is written
@@ -149,9 +151,24 @@
 // calls Machine.Apply and returns its error, which wraps ErrRestartRequired, so the process exits 0
 // for its service supervisor to start the installed binary. UseUpdateGuard(h, machine) has Boot
 // judge each boot of the updated build, rolling it back when it is out of attempts, and Confirm the
-// update once the Host is ready. The attempts are counted across boots: a build that never becomes
-// ready is restarted by the service supervisor until a Boot rolls it back, and that Boot asks for
-// one more restart, into the restored binary. The same Config goes to the pre-run hooks of
+// update once the Host is ready and every member runs or has completed. The attempts are counted across
+// boots: a build that never gets there is restarted by the service supervisor until a Boot rolls it
+// back, and that Boot asks for one more restart, into the restored binary.
+//
+// So what a member reports decides what becomes of an update (ADR-0099):
+//
+//   - host.Running() says the build works. A member reports it once its work has succeeded: a failure
+//     after the update was confirmed is an ordinary crash and rolls nothing back.
+//   - host.Waiting(reason) says that something outside the build is missing, such as a database that is
+//     down. The update stays pending, supervisor.ready fails with the reason, and a stop of the daemon
+//     meanwhile uses up no attempt, but for a process that is killed or loses power. Nothing limits the
+//     wait, so a build that waits for what never comes, such as a database at a wrong address, is
+//     neither confirmed nor rolled back.
+//   - An error returned before host.Running() is a failed attempt. A member returns one for what the
+//     build itself has wrong, and to give up waiting.
+//
+// Under host.PanicIsolate, a member that panicked before the update was confirmed leaves it pending.
+// The same Config goes to the pre-run hooks of
 // Config.UpdateCheckHooks, so a stale-backup removal keeps the backup of a pending update.
 // Example_selfUpdate in daemoncmd wires the Config, the command, the pre-run hooks and the Host.
 //

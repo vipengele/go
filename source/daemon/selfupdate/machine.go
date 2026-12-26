@@ -255,6 +255,23 @@ func (m *Machine) Confirm(ctx context.Context) error {
 	return nil
 }
 
+// UncountBoot takes back the boot attempt Boot counted, for a run that ended with the build neither
+// proved nor failed, as one stopped while it waited for a database that is down. It counts down the
+// attempts of the update pending for the running version, never below zero, and does nothing with no
+// such update.
+func (m *Machine) UncountBoot(ctx context.Context) error {
+	return m.change(ctx, "uncount boot", func(rec Record) (*Record, error) {
+		if rec.Status != StatusPending || !sameVersion(rec.ToVersion, m.running) || rec.BootAttempts == 0 {
+			return nil, nil
+		}
+
+		rec.BootAttempts--
+		rec.UpdatedAt = m.clock.Now()
+
+		return &rec, nil
+	})
+}
+
 // Abandon records the update pending for another version than the running one as rolled_back
 // with reason, and touches no file but the record: no backup is restored or removed. A caller uses
 // it when installing the update failed after Begin recorded it pending and the binary was not

@@ -28,6 +28,20 @@
 // ID: a member that serves many operations starts a unit of work for each. The members of a Group
 // have its name as their service name.
 //
+// # Status
+//
+// A Service built with NewService says how it is doing, and nothing infers it: it reports Running
+// once it does its work, and Waiting, with a reason, while something outside the build keeps it from
+// that, such as a database that is down (ADR-0099). Its start ends at the first report, so a Service
+// that waits holds up neither the members after it nor EventReady. Wait only for what is outside the
+// build, and return an error to give up or for what the build itself has wrong: a wait has no limit,
+// and one for what never comes lasts as long as the process.
+//
+// The Host sets the other states: a member is starting until it reports or its Start returns nil,
+// which makes one that reports nothing, such as a Task, running, and it ends completed or failed.
+// Host.Status returns the latest Status of every member, and an Observer gets each change as an
+// EventMemberStatus.
+//
 // # Default and secondary Hosts
 //
 // A default Host, the one of main, sets up what a process has one of: slog's default logger and the
@@ -47,7 +61,7 @@
 // takes no member once started, which is ErrGroupStarted. Both stop the Host as a failure does.
 //
 // An Observer is told of all this by Events. EventReady comes once, when every member added has
-// started and no Task is left that could add another.
+// started, waiting or not, and no Task is left that could add another.
 //
 // # Signals
 //

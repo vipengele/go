@@ -348,19 +348,22 @@ _Avoid_: staged update (a staged binary is not yet installed), in-flight update
 **Boot attempt**:
 One start of the updated build of a daemon while its **Pending update** is unsettled. Each start is
 counted before the build is judged, and a build that has been started more than the allowed number
-of times without a **Confirm** is rolled back (ADR-0033).
+of times without a **Confirm** is rolled back (ADR-0033). A start that is stopped while a member of the
+**Host** waits, by its **Member status**, is taken back out of the count; one that is killed is not
+(ADR-0099).
 _Avoid_: retry, restart (the service manager's act), crash
 
 **Confirm**:
-The daemon's statement, once it is ready, that the updated build works. It settles a **Pending
-update** for good, and is refused unless the running version is the one the update installed
-(ADR-0033).
+The daemon's statement that the updated build works, made once the **Host** is ready and every member
+runs or has completed, by its **Member status**. It settles a **Pending update** for good, and is refused
+unless the running version is the one the update installed (ADR-0033, ADR-0099).
 _Avoid_: acknowledge, commit, accept
 
 **Rollback**:
 Putting the previous **Managed binary** back in place of an updated one that did not **Confirm**,
 and then recording that it was done. It happens when the **Boot attempt**s run out or when the build
-reports its own failure. It does not lower the **Watermark** (ADR-0027, ADR-0033).
+reports its own failure, never after a **Confirm**: a later failure is an ordinary crash. It does not
+lower the **Watermark** (ADR-0027, ADR-0033).
 _Avoid_: revert, downgrade (a downgrade is a chosen older version), undo
 
 **Update status**:
@@ -384,7 +387,8 @@ _Avoid_: aliveness, health (the whole model, not this question)
 
 **Readiness**:
 Whether the daemon can take work now, answered by the **Health check**s of that kind. A failure
-means traffic should wait, not that the process should be restarted.
+means traffic should wait, not that the process should be restarted. It fails while the **Member
+status** of any member is waiting.
 _Avoid_: availability, healthy
 
 **Health snapshot**:
@@ -543,6 +547,14 @@ component
 Something a **Host** starts that runs until its work is done, such as a command. Finishing is
 expected.
 _Avoid_: task alone (a **Task** is a step of a **Job**), one-shot, job
+
+**Member status**:
+How far a member of a **Host** has got: starting, waiting, running, completed or failed. A **Hosted
+service** reports itself as running once it does its work, or as waiting, with a reason, for something
+outside the build; the **Host** sets the others and keeps the latest, which can be read at any time
+(ADR-0099).
+_Avoid_: health (what a **Health check** answers), service state (a **Service**'s, as the operating
+system reports it), started
 
 **Companion**:
 A **Hosted service** that supports the others, such as signal handling or the registration with the

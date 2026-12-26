@@ -56,6 +56,9 @@ type launched struct {
 	name    string
 	state   startState
 
+	// status is what the tree keeps of the member, nil until its Start is about to be called.
+	status *MemberStatus
+
 	// group is set for a *Group, whose Start and Stop return by themselves once their context is
 	// done. Waiting for that return, rather than for the context, keeps the errors that name the
 	// member at fault and has every Stop in the Group called.
@@ -141,10 +144,10 @@ func (e *engine) shutdown(ctx context.Context, failure error) error {
 	late := e.tree.lateFailure()
 	ctx, cancel := withDeadline(e.tree.clock, context.WithoutCancel(ctx), e.tree.grace, context.DeadlineExceeded)
 	defer cancel()
-	e.tree.observe(ctx, Event{Kind: EventStopping})
 	if (outcome{err: failure}).isStop() {
 		failure = nil
 	}
+	e.tree.observe(ctx, Event{Kind: EventStopping, Err: errors.Join(late, failure)})
 	return errors.Join(append([]error{late, failure}, e.stop(ctx)...)...)
 }
 
@@ -194,7 +197,7 @@ func (e *engine) start(ctx context.Context, members []Service) (complete bool, f
 	for _, l := range batch {
 		// An Observer may have outlasted the deadline since the last wait.
 		if ctx.Err() != nil {
-			return false, e.interrupted(ctx, l.name)
+			return false, e.interrupted(ctx, l)
 		}
 		if ok, failure := e.launch(ctx, l); !ok {
 			return false, failure
@@ -205,7 +208,7 @@ func (e *engine) start(ctx context.Context, members []Service) (complete bool, f
 	}
 	// A last Start that ignores its context may return nil after the deadline.
 	if len(batch) > 0 && ctx.Err() != nil {
-		return false, e.interrupted(ctx, batch[len(batch)-1].name)
+		return false, e.interrupted(ctx, batch[len(batch)-1])
 	}
 	return true, nil
 }
@@ -214,11 +217,14 @@ func (e *engine) start(ctx context.Context, members []Service) (complete bool, f
 // running meanwhile. It reports whether l started, and otherwise the failure, as start does.
 func (e *engine) launch(ctx context.Context, l *launched) (ok bool, failure error) {
 	e.runs = append(e.runs, l)
+	l.status = e.tree.track(l.name)
+	report := func(s Status) { e.tree.setStatus(context.WithoutCancel(ctx), l.status, s) }
+	startCtx := context.WithValue(ctx, reportKey{}, report)
 	e.tree.observe(context.WithoutCancel(ctx), Event{Kind: EventMemberStarting, Member: l.name})
 	if l.mayBeTask {
 		e.tree.taskStarting()
 	}
-	go func() { l.result <- guard(l.name, func() error { return l.service.Start(ctx) }) }()
+	go func() { l.result <- guard(l.name, func() error { return l.service.Start(startCtx) }) }()
 
 	for {
 		select {
@@ -229,13 +235,14 @@ func (e *engine) launch(ctx context.Context, l *launched) (ok bool, failure erro
 					e.tree.taskStarted(l.task)
 				}
 				go e.forward(l)
+				e.tree.startReturned(context.WithoutCancel(ctx), l.status)
 				e.tree.observe(context.WithoutCancel(ctx), Event{Kind: EventMemberStarted, Member: l.name})
 				return true, nil
 			}
 			l.state = failed
 			switch {
 			case ctx.Err() != nil && o.isContextEnd():
-				return false, e.interrupted(ctx, l.name)
+				return false, e.interrupted(ctx, l)
 			case o.isStop():
 				return false, l.wrap(o)
 			default:
@@ -246,7 +253,7 @@ func (e *engine) launch(ctx context.Context, l *launched) (ok bool, failure erro
 				return false, failure
 			}
 		case <-l.expiry(ctx):
-			return false, e.interrupted(ctx, l.name)
+			return false, e.interrupted(ctx, l)
 		}
 	}
 }
@@ -280,8 +287,8 @@ func (e *engine) sweep(ctx context.Context) error {
 }
 
 // interrupted returns the failure a done ctx stands for: nil when it was cancelled from outside,
-// otherwise the reason the package ended it, a start timeout naming the member it cut short.
-func (e *engine) interrupted(ctx context.Context, name string) error {
+// otherwise the reason the package ended it, a start timeout naming l, the member it cut short.
+func (e *engine) interrupted(ctx context.Context, l *launched) error {
 	h, ok := context.Cause(ctx).(*halt)
 	if !ok {
 		return nil
@@ -289,9 +296,7 @@ func (e *engine) interrupted(ctx context.Context, name string) error {
 	if !errors.Is(h.err, ErrStartTimeout) {
 		return h.err
 	}
-	err := fmt.Errorf("host: %q: %w", name, ErrStartTimeout)
-	e.tree.observe(context.WithoutCancel(ctx), Event{Kind: EventMemberFailed, Member: name, Err: err})
-	return err
+	return e.failed(context.WithoutCancel(ctx), l, fmt.Errorf("host: %q: %w", l.name, ErrStartTimeout))
 }
 
 // working reports whether a member other than a companion has not exited.
@@ -312,7 +317,7 @@ func (e *engine) next(ctx context.Context) (up bool, failure error) {
 			return failure == nil, failure
 		}
 	}
-	return false, e.interrupted(ctx, "")
+	return false, e.interrupted(ctx, nil)
 }
 
 // exit handles the exit of l and returns the failure it is: nil for a Task that completed and for
@@ -337,6 +342,7 @@ func (e *engine) exit(ctx context.Context, l *launched) error {
 	case o.err != nil:
 		return e.failed(ctx, l, l.wrap(o))
 	case l.completes:
+		e.completed(ctx, l)
 		if l.task {
 			e.tree.taskExited(false)
 		}
@@ -346,10 +352,24 @@ func (e *engine) exit(ctx context.Context, l *launched) error {
 	}
 }
 
-// failed gives the Observers an EventMemberFailed of l with err, and returns err.
+// failed makes l failed, unless it has ended, gives the Observers an EventMemberFailed of it with err,
+// and returns err.
 func (e *engine) failed(ctx context.Context, l *launched, err error) error {
+	e.setStatus(ctx, l, Status{State: StateFailed, Err: err})
 	e.tree.observe(ctx, Event{Kind: EventMemberFailed, Member: l.name, Err: err})
 	return err
+}
+
+// completed makes l completed, unless it has ended.
+func (e *engine) completed(ctx context.Context, l *launched) {
+	e.setStatus(ctx, l, Status{State: StateCompleted})
+}
+
+// setStatus makes s the Status of l. A member whose Start was never called has none.
+func (e *engine) setStatus(ctx context.Context, l *launched, s Status) {
+	if l.status != nil {
+		e.tree.setStatus(ctx, l.status, s)
+	}
 }
 
 // takeIsolated returns the panics isolated since it was last called, in start order.
@@ -422,6 +442,7 @@ func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 	case problem != nil:
 		problems = append(problems, e.failed(ctx, l, problem))
 	case finished:
+		e.completed(ctx, l)
 		e.tree.observe(ctx, Event{Kind: EventMemberStopped, Member: l.name})
 	}
 	return problems
@@ -444,6 +465,7 @@ func (e *engine) finish(ctx context.Context, l *launched) (finished bool, proble
 			return true, l.wrap(o)
 		}
 		l.run()
+		e.tree.startReturned(ctx, l.status)
 		e.tree.observe(ctx, Event{Kind: EventMemberStarted, Member: l.name})
 	}
 	if l.state == failed || l.exited {

@@ -8,7 +8,10 @@
 // build, a guard that judges it), so the Store changes the Record only under a lock.
 //
 // Each boot of the updated build while the update is pending is counted in the Record before the
-// build is judged, so a build that crashes before it can confirm still uses up its attempts. A
+// build is judged, so a build that crashes before it can confirm still uses up its attempts. A boot
+// that is stopped while the build waits for something outside it is taken back by Machine.UncountBoot,
+// which daemon.UseUpdateGuard calls, so an outage does not roll a good build back. A process that is
+// killed takes nothing back. A
 // rollback restores the backup binary over the target before it records rolled_back: a record
 // never says rolled back while the new binary is still in place.
 //
@@ -35,7 +38,7 @@
 //
 // NewService returns the Service that schedules the checks and applies updates, a host.Service that
 // implements daemon.Reloader[T]. A daemon adds it to its Host beside daemon.UseUpdateGuard, which has
-// the Machine judge each boot and confirm the update, and daemon.UseReload, so a SIGHUP loads the
+// the Machine judge each boot and confirm the update once every member runs, and daemon.UseReload, so a SIGHUP loads the
 // configuration and the Service takes its Settings from it through the settingsOf function:
 //
 //	updates, err := selfupdate.NewService(cfg, machine, selfupdate.DefaultSettings(),

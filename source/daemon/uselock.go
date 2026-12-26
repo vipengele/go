@@ -45,7 +45,8 @@ func UseInstanceLock(h *host.Host, id spec.Identity, opts paths.Options) {
 
 // idle returns a Service called name that does nothing until it is stopped.
 func idle(name string) host.Service {
-	return host.NewService(name, func(ctx context.Context) error {
+	return host.NewService(name, func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
 		<-ctx.Done()
 		return nil
 	})

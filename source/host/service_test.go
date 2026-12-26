@@ -7,7 +7,11 @@ import (
 )
 
 func TestNewServiceRunsUntilStopped(t *testing.T) {
-	s := NewService("s", func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, WithOrder(7))
+	s := NewService("s", func(ctx context.Context, report func(Status)) error {
+		report(Running())
+		<-ctx.Done()
+		return ctx.Err()
+	}, WithOrder(7))
 	if s.Name() != "s" || orderOf(s) != 7 || completes(s) || isCompanion(s) {
 		t.Errorf("name %q, order %d, completes %v, companion %v", s.Name(), orderOf(s), completes(s), isCompanion(s))
 	}
@@ -43,19 +47,22 @@ func TestNewTaskCompletes(t *testing.T) {
 	}
 }
 
-func TestNewServiceWithANilFunctionExitsWithErrNilFunc(t *testing.T) {
-	s := NewService("s", nil)
-	if err := s.Start(t.Context()); err != nil {
-		t.Fatalf("Start = %v", err)
+func TestANilFunctionFailsTheStartOfAServiceAndTheRunOfATask(t *testing.T) {
+	if err := NewService("s", nil).Start(t.Context()); !errors.Is(err, ErrNilFunc) {
+		t.Errorf("Start of a Service = %v, want %v", err, ErrNilFunc)
 	}
-	<-s.Done()
-	if err := s.Err(); !errors.Is(err, ErrNilFunc) {
-		t.Errorf("Err = %v, want %v", err, ErrNilFunc)
+	task := NewTask("t", nil)
+	if err := task.Start(t.Context()); err != nil {
+		t.Fatalf("Start of a Task = %v", err)
+	}
+	<-task.Done()
+	if err := task.Err(); !errors.Is(err, ErrNilFunc) {
+		t.Errorf("Err of a Task = %v, want %v", err, ErrNilFunc)
 	}
 }
 
 func TestNewServiceStoppedBeforeItStartsRunsNothing(t *testing.T) {
-	s := NewService("s", func(context.Context) error { t.Error("run was called"); return nil })
+	s := NewService("s", func(context.Context, func(Status)) error { t.Error("run was called"); return nil })
 	if err := s.Stop(t.Context()); err != nil {
 		t.Errorf("Stop = %v, want nil", err)
 	}
@@ -66,7 +73,7 @@ func TestNewServiceStoppedBeforeItStartsRunsNothing(t *testing.T) {
 
 func TestStopOfAServiceThatRunsOnReturnsTheEndOfItsContext(t *testing.T) {
 	release := make(chan struct{})
-	s := NewService("s", func(context.Context) error { <-release; return nil })
+	s := NewService("s", func(_ context.Context, report func(Status)) error { report(Running()); <-release; return nil })
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatalf("Start = %v", err)
 	}

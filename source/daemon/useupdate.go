@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
+	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/host"
 )
 
@@ -30,18 +32,29 @@ import (
 // Boot that never returns therefore keeps the process up. Only the second signal of host.UseSignals
 // has Run return without it.
 //
-// "update-confirm" calls g.Confirm once, at host.EventReady, after UseSystemd has sent READY=1 and
-// UseWindowsService has passed the running status on, so neither waits for it. Confirm runs in a
-// goroutine of the Companion, so h handles exits and stops meanwhile. An error or a panic of it is
-// logged at Error and h keeps running. Confirm is never called when h fails to start, stops before
-// host.EventReady or dropped a batch of members.
+// "update-confirm" calls g.Confirm once, as soon as host.EventReady has come and every member of
+// h.Status is running or completed, after UseSystemd has sent READY=1 and UseWindowsService has passed
+// the running status on, so neither waits for it. A member that is waiting (host.Waiting) holds it
+// back, for as long as it waits. Confirm runs in a goroutine of the Companion, so h handles exits and
+// stops meanwhile. An error or a panic of it is logged at Error and h keeps running. Confirm is never
+// called when h fails to start, stops before that point or dropped a batch of members, nor once a
+// member has failed, a panic isolated under host.PanicIsolate included: the update then stays pending
+// for the next boot. A failure after Confirm is an ordinary crash, and rolls nothing back.
 //
-// A stop of h that comes after host.EventReady still has the update confirmed, since one left
+// A stop of h that comes after that point still has the update confirmed, since one left
 // pending is rolled back in the end. "update-confirm" is stopped before the members started before it,
 // which wait for a Confirm still running; one a Task adds later starts after it and is stopped first.
 // The context of that Confirm is cancelled one second after the Companion's Stop began, or at the end
 // of the grace period when that comes first. A Confirm that ignores its context uses up the grace
 // period and is then abandoned, with host.ErrStopTimeout.
+//
+// "update-guard" calls g.UncountBoot when h stops for no failure while a member is waiting and none has
+// failed: a build that waits for something outside it, stopped by an operator, has proved nothing
+// either way, so its boot is no attempt. It is called as the stop phase begins, in a goroutine, after
+// a Boot that rolled nothing back, and its context is cancelled as that of a Confirm is. The instance
+// lock is not released, and Run does not return, before it has returned, past the end of the grace
+// period too. An error or a panic of it is logged at Error. A process that is killed takes no attempt
+// back.
 //
 // The Observers get the update events with a context that is never cancelled, in the stop phase too,
 // where that of the Host's own events is the grace period's.
@@ -65,10 +78,13 @@ type bootCompanion struct {
 	err error
 
 	// mu guards the fields below. booted is nil until Boot is about to be called, and closes once it
-	// has returned or panicked.
-	mu       sync.Mutex
-	stopping bool
-	booted   chan struct{}
+	// has returned or panicked. counted is set once it has returned without an error or a rollback, and
+	// uncounted, nil until UncountBoot is about to be called, closes once that has returned.
+	mu        sync.Mutex
+	stopping  bool
+	booted    chan struct{}
+	counted   bool
+	uncounted chan struct{}
 }
 
 // Companion returns true.
@@ -99,28 +115,85 @@ func (b *bootCompanion) boot(ctx context.Context) error {
 	b.booted = booted
 	b.mu.Unlock()
 	defer close(booted)
-	return bootUpdate(ctx, b.g, b.h.Logger())
+	if err := bootUpdate(ctx, b.g, b.h.Logger()); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.counted = true
+	return nil
 }
 
-// Observe keeps Boot from beginning once the stop phase has, and has the Host wait for one still
-// running before it stops the members started earlier, the instance lock among them. The Host waits
+// Observe keeps Boot from beginning once the stop phase has, takes the attempt back when that phase
+// ends a wait, and has the Host wait for a Boot or an UncountBoot still running before it stops the
+// members started earlier, the instance lock among them. The Host waits
 // for Observe whatever is left of the grace period, but not for Stop or a pending Start. No lock is
 // held during the wait, since Boot gives its outcome to every Observer, this one included.
 //
 // A member of a Group may have the name too. One stopped before the stop phase is ignored, and in
 // that phase the Host stops this Companion first when Boot is still running, as nothing started
 // after it.
-func (b *bootCompanion) Observe(_ context.Context, e host.Event) {
+func (b *bootCompanion) Observe(ctx context.Context, e host.Event) {
 	switch {
 	case e.Kind == host.EventStopping:
 		b.refuse()
+		if e.Err == nil && onlyWaits(b.h.Status()) {
+			b.uncount(ctx)
+		}
 	case e.Kind == host.EventMemberStopping && e.Member == b.Name():
 		b.mu.Lock()
-		stopping, booted := b.stopping, b.booted
+		stopping, booted, uncounted := b.stopping, b.booted, b.uncounted
 		b.mu.Unlock()
 		if stopping && booted != nil {
 			<-booted
 		}
+		if uncounted != nil {
+			<-uncounted
+		}
+	}
+}
+
+// onlyWaits reports whether a member is waiting and none has failed.
+func onlyWaits(members []host.MemberStatus) bool {
+	waits := false
+	for _, m := range members {
+		switch m.Status.State {
+		case host.StateFailed:
+			return false
+		case host.StateWaiting:
+			waits = true
+		}
+	}
+	return waits
+}
+
+// uncount has the guard take the attempt of this boot back, if it counted one, under a context that
+// ends after updateStopMargin or with ctx, that of the grace period.
+func (b *bootCompanion) uncount(ctx context.Context) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.counted {
+		return
+	}
+	done := make(chan struct{})
+	b.uncounted = done
+	go func() {
+		defer close(done)
+		ctx, cancel := withDeadline(b.h.Clock(), ctx, updateStopMargin)
+		defer cancel()
+		callGuard(ctx, b.h.Logger(), b.Name(), func(log *logging.Logger) { uncountBoot(ctx, b.g, log) })
+	}()
+}
+
+// callGuard runs call and logs a panic of it under member, which as an exit of the Companion of that
+// name would be a failure of the Host.
+func callGuard(ctx context.Context, log *logging.Logger, member string, call func(*logging.Logger)) {
+	o := guard(member, func() error {
+		call(log)
+		return nil
+	})
+	if o.err != nil {
+		logMember(ctx, log, slog.LevelError, msgMemberPanicked, member, o.err)
 	}
 }
 
@@ -137,10 +210,10 @@ func (b *bootCompanion) Stop(ctx context.Context) error {
 	return b.Service.Stop(ctx)
 }
 
-// confirmStopMargin is how long after its Stop began the "update-confirm" Companion lets a Confirm
-// run before it cancels its context. The members started before the Companion are not stopped before
-// that Confirm returns.
-const confirmStopMargin = time.Second
+// updateStopMargin is how long a stop lets a guard run before its context is cancelled: a Confirm from
+// when the Stop of the "update-confirm" Companion begins, whose return the members started before it
+// wait for to be stopped, and an UncountBoot from when the stop phase does.
+const updateStopMargin = time.Second
 
 // confirmCompanion is the Companion of UseUpdateGuard that confirms the update. The embedded Service
 // runs watch. Its Order puts it after the other companions among the Observers, which are called in
@@ -150,13 +223,20 @@ type confirmCompanion struct {
 	h *host.Host
 	g UpdateGuard
 
-	// ready closes at host.EventReady, and expired once a Confirm still running is to end.
-	ready   chan struct{}
+	// proved closes once the update is to be confirmed, and expired once a Confirm still running is to
+	// end.
+	proved  chan struct{}
 	expired chan struct{}
+
+	// mu guards the fields below, which record that host.EventReady came and that nothing more can
+	// prove the update, as it has been or the Host stops.
+	mu      sync.Mutex
+	ready   bool
+	settled bool
 }
 
 func newConfirmCompanion(h *host.Host, g UpdateGuard) *confirmCompanion {
-	c := &confirmCompanion{h: h, g: g, ready: make(chan struct{}), expired: make(chan struct{})}
+	c := &confirmCompanion{h: h, g: g, proved: make(chan struct{}), expired: make(chan struct{})}
 	c.Service = host.NewService("update-confirm", c.watch)
 	return c
 }
@@ -167,29 +247,51 @@ func (*confirmCompanion) Companion() bool { return true }
 // Order returns orderUpdateConfirm.
 func (*confirmCompanion) Order() int { return orderUpdateConfirm }
 
-// Observe lets watch confirm the update at host.EventReady.
+// Observe lets watch confirm the update once host.EventReady has come and every member is running or
+// completed. Members report concurrently, so it reads the latest of them all: whichever event comes
+// last finds them so.
 func (c *confirmCompanion) Observe(_ context.Context, e host.Event) {
-	if e.Kind == host.EventReady {
-		close(c.ready)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch e.Kind {
+	case host.EventReady:
+		c.ready = true
+	case host.EventMemberStatus:
+	case host.EventStopping:
+		c.settled = true
+	default:
+		return
+	}
+	if c.ready && !c.settled && allWork(c.h.Status()) {
+		c.settled = true
+		close(c.proved)
 	}
 }
 
-// Stop waits for a Confirm still running, whose context ends after confirmStopMargin or with ctx.
+// allWork reports whether every member is running or completed.
+func allWork(members []host.MemberStatus) bool {
+	return !slices.ContainsFunc(members, func(m host.MemberStatus) bool {
+		return m.Status.State != host.StateRunning && m.Status.State != host.StateCompleted
+	})
+}
+
+// Stop waits for a Confirm still running, whose context ends after updateStopMargin or with ctx.
 func (c *confirmCompanion) Stop(ctx context.Context) error {
-	margin, cancel := withDeadline(c.h.Clock(), ctx, confirmStopMargin)
+	margin, cancel := withDeadline(c.h.Clock(), ctx, updateStopMargin)
 	defer cancel()
 	context.AfterFunc(margin, func() { close(c.expired) })
 	return c.Service.Stop(ctx)
 }
 
-// watch is the run of the Companion: it confirms the update once the Host is ready, then stays idle
-// until ctx, which Stop cancels, is done. A Host left with only companions stops as soon as it is
-// ready, so a ready Host has its update confirmed even when ctx is done too.
-func (c *confirmCompanion) watch(ctx context.Context) error {
+// watch is the run of the Companion: it confirms the update once it is proved, then stays idle until
+// ctx, which Stop cancels, is done. A Host left with only companions stops as soon as it is ready, so
+// a proved update is confirmed even when ctx is done too.
+func (c *confirmCompanion) watch(ctx context.Context, report func(host.Status)) error {
+	report(host.Running())
 	select {
-	case <-c.ready:
+	case <-c.proved:
 	case <-ctx.Done():
-		if !closed(c.ready) {
+		if !closed(c.proved) {
 			return nil
 		}
 	}
@@ -198,8 +300,7 @@ func (c *confirmCompanion) watch(ctx context.Context) error {
 	return nil
 }
 
-// confirm confirms the update under a context that ends once expired closes, and logs a panic of the
-// guard, which as an exit of the Companion would be a failure of the Host.
+// confirm confirms the update under a context that ends once expired closes.
 func (c *confirmCompanion) confirm(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -210,14 +311,7 @@ func (c *confirmCompanion) confirm(ctx context.Context) {
 		case <-ctx.Done():
 		}
 	}()
-	log := c.h.Logger()
-	o := guard(c.Name(), func() error {
-		confirmUpdate(ctx, c.g, log)
-		return nil
-	})
-	if o.err != nil {
-		logMember(ctx, log, slog.LevelError, msgMemberPanicked, c.Name(), o.err)
-	}
+	callGuard(ctx, c.h.Logger(), c.Name(), func(log *logging.Logger) { confirmUpdate(ctx, c.g, log) })
 }
 
 // observedGuard is an UpdateGuard that gives the outcome of each Boot and Confirm of g to observe.
@@ -241,3 +335,6 @@ func (o observedGuard) Confirm(ctx context.Context) error {
 	o.observe(ctx, host.Event{Kind: host.EventUpdateConfirmed, Err: err})
 	return err
 }
+
+// UncountBoot gives no event: the update stays as it was.
+func (o observedGuard) UncountBoot(ctx context.Context) error { return o.g.UncountBoot(ctx) }

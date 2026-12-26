@@ -76,7 +76,8 @@ func (f hostObserverFunc) Observe(_ context.Context, e host.Event) { f(e) }
 
 // panicking returns a Service that panics once end closes.
 func panicking(name string, end <-chan struct{}) host.Service {
-	return host.NewService(name, func(context.Context) error {
+	return host.NewService(name, func(_ context.Context, report func(host.Status)) error {
+		report(host.Running())
 		<-end
 		panic("oops")
 	})

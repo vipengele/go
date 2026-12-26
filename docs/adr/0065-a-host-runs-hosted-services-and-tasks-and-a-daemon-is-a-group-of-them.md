@@ -8,6 +8,8 @@ contract, reverse stop order and single grace period carry over to `host`. It am
 be set from configuration as well as from flags. It amends
 `0049-httpserver-is-a-project-of-its-own-and-owns-the-serve-lifecycle-and-health.md`:
 `httpserver` also requires `host`, and the Runner that wraps it becomes a Service of `httpserver`.
+`0099-a-service-reports-its-status-and-an-update-is-confirmed-once-every-member-runs.md`
+amends it: a service reports whether it runs or waits, and one that waits counts as started.
 
 `source/host` implements the rules on the Host itself: the kinds of work, the engine, the run call,
 the build steps and the process-wide state. The rules on its users are partly in the code:

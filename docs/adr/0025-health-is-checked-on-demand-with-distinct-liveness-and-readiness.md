@@ -6,7 +6,9 @@ Status: accepted; ADR-0049 amends its Boundary paragraph: the Health model lives
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` leave out. The
 shutdown order of those ADRs stands;
 `0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
-supersedes their Runner contract.
+supersedes their Runner contract, and
+`0099-a-service-reports-its-status-and-an-update-is-confirmed-once-every-member-runs.md`
+amends when `supervisor.ready` passes.
 
 An orchestrator asks a daemon two different questions: should this process be restarted, and
 should it receive traffic. A single "healthy" answer conflates them: a database outage that makes
@@ -21,9 +23,9 @@ the Supervisor and reports it through a `status` command.
   `supervisor.live`, a liveness check, and `supervisor.ready`, a readiness check, from state
   guarded by a mutex and separate from the fields the `Run` goroutine alone writes.
   `supervisor.ready` passes only when every `Start` has returned, no Runner has exited or been
-  isolated, and shutdown has not begun; it fails while starting, during shutdown and after an
-  isolated panic. `supervisor.live` passes while `Run` is between the beginning of its start phase
-  and its return. An isolated panic does not fail liveness: isolation exists to keep the process
+  isolated, none is waiting for something outside the program, and shutdown has not begun; it fails
+  while starting, while a Runner waits, during shutdown and after an isolated panic. `supervisor.live`
+  passes while `Run` is between the beginning of its start phase and its return. An isolated panic does not fail liveness: isolation exists to keep the process
   up. A Runner with a `CheckHealth(ctx) error` method is registered as a readiness check named
   after the Runner, and the method is called only while that Runner is running; at any other time
   the check fails without calling it. A Runner name already held by the `Health`, including

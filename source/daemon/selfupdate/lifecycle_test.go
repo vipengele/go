@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/daemon"
@@ -75,7 +76,8 @@ func (i *installation) boot(version string, members ...host.Service) *daemontest
 func (i *installation) install() {
 	i.t.Helper()
 	m, _ := newApplyMachine(i.t, i.store)
-	d := i.boot(oldVersion, host.NewService("update", func(ctx context.Context) error {
+	d := i.boot(oldVersion, host.NewService("update", func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
 		return m.Apply(ctx, i.cfg, i.sel)
 	}))
 	<-d.Done()
@@ -242,4 +244,101 @@ func TestASecondInstanceCountsNoBootAttempt(t *testing.T) {
 		t.Errorf("Calls of the member = %v, want none", got)
 	}
 	i.wantRecord(StatusPending, 0)
+}
+
+func TestABuildWhoseWorkFailsIsRolledBackAfterItsBootAttempts(t *testing.T) {
+	broken := errors.New("broken build")
+	for name, run := range map[string]func(context.Context, func(host.Status)) error{
+		"at once": func(context.Context, func(host.Status)) error { return broken },
+		"after a delay": func(context.Context, func(host.Status)) error {
+			time.Sleep(20 * time.Millisecond)
+			return broken
+		},
+		"with a panic": func(context.Context, func(host.Status)) error { panic(broken) },
+		"after waiting": func(_ context.Context, report func(host.Status)) error {
+			report(host.Waiting("the database is down"))
+			time.Sleep(20 * time.Millisecond)
+			return broken
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			i := newInstallation(t)
+			i.install()
+			for attempt := 1; attempt <= defaultMaxBootAttempts; attempt++ {
+				d := i.boot(newVersion, host.NewService("worker", run))
+				<-d.Done()
+				if err := d.Err(); !errors.Is(err, broken) {
+					t.Fatalf("Run of boot %d = %v, want the failure of the member", attempt, err)
+				}
+				i.wantRecord(StatusPending, attempt)
+			}
+			d := i.boot(newVersion, host.NewService("worker", run))
+			<-d.Done()
+			if err := d.Err(); !daemon.RestartRequested(err) {
+				t.Fatalf("Run of the boot that rolls back = %v, want a requested restart", err)
+			}
+			i.wantRecord(StatusRolledBack, defaultMaxBootAttempts+1)
+			if got := readBytes(t, i.exe); string(got) != "old" {
+				t.Errorf("executable holds %.64q, want the previous binary", got)
+			}
+		})
+	}
+}
+
+func TestABuildIsConfirmedOnceItsWorkRuns(t *testing.T) {
+	for name, waits := range map[string]bool{"at once": false, "after waiting": true} {
+		t.Run(name, func(t *testing.T) {
+			i := newInstallation(t)
+			i.install()
+			up := make(chan struct{})
+			d := i.boot(newVersion, host.NewService("worker", func(ctx context.Context, report func(host.Status)) error {
+				if waits {
+					report(host.Waiting("the database is down"))
+					<-up
+				}
+				report(host.Running())
+				<-ctx.Done()
+				return nil
+			}))
+			if waits {
+				i.wantRecord(StatusPending, 1)
+			}
+			close(up)
+			// The wait for the confirmation is one for a goroutine of the Host.
+			for deadline := time.Now().Add(10 * time.Second); load(t, i.store).Status == StatusPending; {
+				if time.Now().After(deadline) {
+					t.Fatal("the update is still pending, want it confirmed while the build runs")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if err := d.Stop(); err != nil {
+				t.Errorf("Run = %v, want nil", err)
+			}
+			i.wantRecord(StatusConfirmed, 1)
+		})
+	}
+}
+
+func TestABuildStoppedWhileItWaitsUsesUpNoBootAttempt(t *testing.T) {
+	i := newInstallation(t)
+	i.install()
+	for range defaultMaxBootAttempts + 2 {
+		d := i.boot(newVersion, host.NewService("worker", func(ctx context.Context, report func(host.Status)) error {
+			report(host.Waiting("the database is down"))
+			<-ctx.Done()
+			return ctx.Err()
+		}))
+		i.wantRecord(StatusPending, 1)
+		var held bool
+		i.store.decided = func(Record) { held = i.lockHeld() }
+		if err := d.Stop(); err != nil {
+			t.Fatalf("Run = %v, want nil", err)
+		}
+		i.store.decided = nil
+		if !held {
+			t.Error("the instance lock is free as the attempt is taken back, want it held")
+		}
+		i.wantRecord(StatusPending, 0)
+		i.wantLockFree()
+	}
 }
