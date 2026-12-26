@@ -125,9 +125,15 @@ type Config struct {
 	// and every directory above it; those that do not exist are passed over. Files root left in a
 	// user's directory, as an update run with sudo -E would, are ones the user cannot read. Such a
 	// run still updates, and still reads the state there, but its HighestApplied is not recorded and
-	// its background check learns of no release. Owners alone are looked at, not permissions, and a
-	// symbolic link counts as the directory it leads to, whose own parents are not looked at: whoever
-	// sets StateDir for root keeps every other account from writing there.
+	// its background check learns of no release.
+	//
+	// A tool that runs as root over such a directory and sets one of StateStore and Locker sets both:
+	// the default Locker fails before a StateStore is reached, and the default store records no
+	// attempt, so every check would query the Source.
+	//
+	// Owners alone are looked at, not permissions, and a symbolic link counts as the directory it
+	// leads to, whose own parents are not looked at: whoever sets StateDir for root keeps every other
+	// account from writing there.
 	StateDir string
 	// PathsLayout is the directory layout the default StateDir is resolved under, forwarded to
 	// [paths.Options].Layout. The zero value, [paths.LayoutDefault], chooses the layout from GOOS;
