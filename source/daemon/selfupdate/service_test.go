@@ -782,12 +782,18 @@ func TestServiceKeepsTickingAfterAFailedCheck(t *testing.T) {
 func TestServiceCheckThatPanicsEndsTheServiceWithAPanicError(t *testing.T) {
 	t.Parallel()
 
+	var (
+		logMu   sync.Mutex
+		records []record
+	)
+	logger := logging.Wrap(captureHandler{mu: &logMu, records: &records}, logging.HandlerOptions{})
+	cause := tokenURLError()
 	clock := newArmingClock(time.Unix(0, 0))
 	s, err := newScheduler(
-		func(context.Context) error { panic("boom") },
+		func(context.Context) error { panic(cause) },
 		func() (string, error) { return testPath, nil },
 		DefaultSettings(),
-		WithServiceClock(clock), WithName("updater"),
+		WithServiceClock(clock), WithServiceLogger(logger), WithName("updater"),
 	)
 	if err != nil {
 		t.Fatalf("newScheduler() error = %v", err)
@@ -799,9 +805,25 @@ func TestServiceCheckThatPanicsEndsTheServiceWithAPanicError(t *testing.T) {
 
 	waitDone(t, s)
 	var panicErr *host.PanicError
-	if err := s.Err(); !errors.As(err, &panicErr) || panicErr.Member != "updater" || panicErr.Value != "boom" {
-		t.Errorf("Err() = %v, want a *host.PanicError of member updater with value boom", err)
+	if err := s.Err(); !errors.As(err, &panicErr) || panicErr.Member != "updater" || panicErr.Value != cause {
+		t.Errorf("Err() = %v, want a *host.PanicError of member updater with value %v", err, cause)
 	}
+
+	logMu.Lock()
+	defer logMu.Unlock()
+	var logged []record
+	for _, r := range records {
+		if r.level == slog.LevelError {
+			logged = append(logged, r)
+		}
+	}
+	if len(logged) != 1 || logged[0].msg != msgCheckPanicked {
+		t.Fatalf("logged %v at Error, want one %q record", logged, msgCheckPanicked)
+	}
+	if got := logged[0].attrs["service"].String(); got != "updater" {
+		t.Errorf("%q service attr = %q, want updater", msgCheckPanicked, got)
+	}
+	wantRedacted(t, logged[0], cause)
 }
 
 func TestServiceStartTwiceFails(t *testing.T) {

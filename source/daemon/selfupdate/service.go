@@ -24,6 +24,7 @@ const (
 	msgPathUnresolved  = "self-update cannot resolve the binary path; the first check is not delayed"
 	msgCycleTimedOut   = "self-update check timed out"
 	msgCycleFailed     = "self-update check failed"
+	msgCheckPanicked   = "self-update check panicked; no further check runs"
 	msgRestartRequired = "self-update installed a new binary; restart required"
 	msgReloadRejected  = "self-update interval rejected; keeping the current one"
 )
@@ -43,8 +44,8 @@ var _ host.Service = (*scheduler)(nil)
 //
 // A cycle that returns an error matching daemon.ErrRestartRequired has installed a new binary: the
 // scheduler ends with that error, even when Stop was called while it ran, and schedules nothing more.
-// A cycle that panics ends the scheduler with a *host.PanicError. Any other error is logged and the
-// next check is scheduled as usual.
+// A cycle that panics is logged at Error and ends the scheduler with a *host.PanicError. Any other
+// error is logged and the next check is scheduled as usual.
 type scheduler struct {
 	cycle func(ctx context.Context) error
 	path  func() (string, error)
@@ -365,6 +366,7 @@ func (s *scheduler) finishCycle(ctx context.Context, timedOut bool, err error) {
 	serviceAttr := slog.String("service", s.name)
 	switch {
 	case panicked:
+		s.logger.LogAttrs(ctx, slog.LevelError, msgCheckPanicked, serviceAttr, slog.Any("err", urlredact.Error(err)))
 		s.end(err)
 	case restart:
 		s.logger.LogAttrs(ctx, slog.LevelInfo, msgRestartRequired, serviceAttr, slog.Any("err", urlredact.Error(err)))

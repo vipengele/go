@@ -59,7 +59,10 @@ var (
 // scheduled as usual; a check ended by its timeout or by Stop is logged at Debug with the context's
 // cause, and the scheduler reports a timeout itself.
 //
-// The text of an error of a check or an install logged under "err" has the query and fragment of
+// A check that panics is logged at Error and ends the Service with a *host.PanicError; no further
+// check runs.
+//
+// The text of an error or panic of a check or an install logged under "err" has the query and fragment of
 // the URL of a *url.Error, and each other message of the chain that may hold a URL credential or
 // the response body of an *update.StatusError, replaced by "[redacted]"; a status code is kept.
 // errors.Is and errors.As on the logged error still see the original chain, the body included.
