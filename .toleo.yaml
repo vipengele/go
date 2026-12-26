@@ -36,6 +36,8 @@ modules:
     language: go
   - path: source/jobs/core
     language: go
+  - path: source/ai/core
+    language: go
   - path: source/ai/agent/core
     language: go
   - path: source/ai/conversational/core
