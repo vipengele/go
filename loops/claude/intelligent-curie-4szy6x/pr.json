@@ -2235,16 +2235,202 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/commons/redaction/errortext.go:176-184",
+        "source/daemon/feed.go:31"
+      ],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "end_line": 181,
+        "failure_scenario": "An operator configures an upstream URL with an unescaped password, `https://me:pa@s3cret/x@h/p`. url.Parse cuts the authority at the first '/', giving `me:pa@s3cret`, then splits it at the last '@': User is `me:pa` and Host is `s3cret`. net/http dials that host and fails with `Get \"https://me:***@s3cret/x@h/p\": dial tcp: lookup s3cret: no such host`. A HealthChecker member returns this error, and feed.go's memberCheck passes it through redaction.Error. showURL withholds the URL because of the '@'. In renderCause u.User != nil, so render(ue.Err, true) runs. `dial tcp: lookup s3cret: no such host` has no '@', '?', '#' or quote, so it is kept. /status then serves `Get \"[redacted]\": dial tcp: lookup s3cret: no such host` to its HTTP clients. The same text goes to the records of logMember and UseLifecycleLog, to any logger under the HTTP Policy, and to span descriptions. The input enters through operator configuration; I found no in-repo caller that sets such a URL. The readers of /status and of the log collector do not otherwise hold that password. The existing test covers only the single-userinfo form `https://s3cret/x@h/p`.",
+        "fingerprint": "c8c3592b7d01",
+        "issue": "renderCause withholds a cause that names the misparsed userinfo only when url.Parse finds no userinfo at all (u.User == nil). A password that holds a raw '@' followed by a raw '/', '?' or '#' parses with a non-nil User, and the rest of the password becomes the Host. The guard is then skipped, and the dial or DNS error that names that Host is rendered as written. Part of the password reaches the log, the exported span or log record, and /status, although Error's contract is a text that holds no URL credential. The change makes this function the single rule for logging, daemon, selfupdate and telemetry.",
+        "origin": "preexisting",
+        "path": "source/commons/redaction/errortext.go",
+        "roots": [
+          5058822415
+        ],
+        "severity": "RED",
+        "start_line": 179
+      },
+      "fingerprint": "c8c3592b7d01",
+      "fix_files": [
+        "source/commons/redaction/errortext.go",
+        "source/commons/redaction/errortext_test.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "6301ef7d4505925ec58843da704de638f3356213",
+        "fingerprints": [
+          "84bae7927b3c"
+        ]
+      },
+      "line": 179,
+      "loses": "The operator loses the secrecy of part of an upstream password: readers of /status, of the log collector and of exported spans, who do not otherwise hold it, can read it.",
+      "needs": [
+        {
+          "condition": "the configured URL holds an unescaped password with a raw '@' followed by a raw '/', '?' or '#'",
+          "line": "source/commons/redaction/errortext.go:179"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "asked",
+      "pass": 5,
+      "path": "source/commons/redaction/errortext.go",
+      "reachable_by": "source/daemon/usehealth.go:24",
+      "reason": "The scenario follows from the code. For https://me:pa@s3cret/x@h/p, url.Parse ends the authority at the first '/', so User is me:pa and Host is s3cret. The guard in renderCause requires u.User == nil, so it is skipped and render(ue.Err, true) keeps 'dial tcp: lookup s3cret: no such host', which has no '@', '?', '#' or quote for suspect or quotesPeer to match. memberCheck then serves that text on /status, although HealthChecker's documentation promises that a message that may hold a URL credential is withheld. Returning the error of an HTTP call from CheckHealth is the ordinary use of that interface, and pasting an unescaped password into a URL is an ordinary operator mistake; the single-userinfo form of it is already guarded and tested.",
+      "redesign": true,
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:availability",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/hook.go:14-25",
+        "source/update/example_test.go:50-56",
+        "source/update/example_unix_test.go:102-107",
+        "source/update/github.go:150-174",
+        "source/host/errors.go:54"
+      ],
+      "finding": {
+        "category": "security:availability",
+        "end_line": 106,
+        "failure_scenario": "(1) A hook or Source called during a self-update check panics with a typed nil error, `panic((*MyErr)(nil))`. runCycle recovers it into a *host.PanicError. finishCycle (source/daemon/selfupdate/service.go:369) calls redaction.Error(err). PanicError.Unwrap returns the typed nil as a non-nil error, and render calls cause.Error(), which dereferences nil. The goroutine started in fire (service.go:328) has no recover around finishCycle, so the process dies and no member is stopped. At the base that path ended the Runner without rendering the error. (2) A PostUpdate hook returns `fmt.Errorf(\"notify: %w\", (*MyErr)(nil))` after the new binary is installed. source/daemon/selfupdate/apply.go:150 panics in redaction.Error, so Apply never returns ErrRestartRequired. The Service ends with a PanicError, and under host.PanicIsolate the daemon keeps running the old build with the update pending. The trigger is application code passed in through update.Config; I found no in-repo hook that does this.",
+        "fingerprint": "d412012fc193",
+        "issue": "render calls Error() directly on every wrapped cause, so redaction.Error panics when a cause's Error method panics, such as a typed nil pointer. fmt and the slog handlers tolerate such an error. commons/logging guards its own call with withoutURLCredentials, but the direct callers in daemon and selfupdate do not. In scheduler.finishCycle the call runs on a bare goroutine with no recover, so logging a recovered check panic crashes the whole daemon. In Machine.apply it turns a failed post-update hook, documented never to fail the update, into a panic that loses ErrRestartRequired. This overlaps with the correctness axis.",
+        "origin": "introduced",
+        "path": "source/commons/redaction/errortext.go",
+        "roots": [
+          5058822418
+        ],
+        "severity": "AMBER",
+        "start_line": 102
+      },
+      "fingerprint": "d412012fc193",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "0a807f2bff956207fe07feab9ff218038f625330",
+        "fingerprints": [
+          "2f49314d19ad"
+        ]
+      },
+      "line": 102,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched source/ for PostUpdate hooks, Source implementations, panic calls, and typed nil errors returned or panicked with. The only hooks are the two documented examples, which return the ordinary errors of completioninstall.Install and exec. The only shipped Source is GitHubSource, whose returns are nil, constructed errors or errors passed on from its calls. No non-test panic call found raises a typed nil error. The only errors found whose Error method panics are test fixtures of commons/logging. The finding itself reports no in-repo hook that does this.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/commons/redaction/errortext.go",
+      "reachable_by": null,
+      "reason": "The mechanism is real: render calls cause.Error() with no recover. But nothing in the code as it ships supplies an error whose Error method panics. It takes application code that panics with, or wraps, a typed nil pointer error whose Error dereferences it. That is a defect in the application's own in-process code, which no documentation shows or recommends. The code accepting such a value is not something reaching it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/source.go:7-13",
+        "source/update/github.go:150-174",
+        "source/examples/greet/app.go:190",
+        "source/daemon/selfupdate/cycle.go:197-204"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 250,
+        "failure_scenario": "An application sets update.Config.Source to its own Source whose Latest returns a typed nil pointer error, `var e *MyErr; return rel, e`, where MyErr.Error reads a field. cycle.run (cycle.go:197-203) sees err != nil and calls c.fail, which calls redaction.Error(err). render calls err.Error(), which dereferences nil and panics. runCycle recovers that as a *host.PanicError, finishCycle logs 'self-update check panicked; no further check runs' and ends the Service with it, and the Host under PanicFail shuts the daemon down. With slog.Any(\"err\", err), as at the origin base, the handler renders such a value safely, the Warn is written and the next check is armed. The same input elsewhere: a member's failure is lost from UseLifecycleLog (the Host logs 'observer panicked' instead), and in bootUpdate an error beside a rollback turns the requested restart into a *host.PanicError, so RestartRequested is false. I found no Source in the tree that returns such an error; the trigger is the public update.Source interface.",
+        "fingerprint": "6f2fa5c217df",
+        "issue": "redaction.Error calls err.Error(), and Error() on each wrapped cause, eagerly and with no recover (source/commons/redaction/errortext.go:58, :98, :103). An error whose Error method panics, typically a typed nil pointer returned as an error, therefore panics while the log record is being built. commons/logging guards against exactly this (withoutURLCredentials recovers), but every direct caller in daemon does not: cycle.fail, scheduler.finishCycle, logMember, bootUpdate, confirmUpdate, UseLifecycleLog and memberCheck. In the self-update check, a failure that should be logged at Warn and retried at the next interval becomes a panic that ends the Service and, under the default panic policy, stops the whole daemon.",
+        "origin": "introduced",
+        "path": "source/daemon/selfupdate/cycle.go",
+        "roots": [
+          5058822420
+        ],
+        "severity": "AMBER",
+        "start_line": 250
+      },
+      "fingerprint": "6f2fa5c217df",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "6301ef7d4505925ec58843da704de638f3356213",
+        "fingerprints": [
+          "84bae7927b3c"
+        ]
+      },
+      "line": 250,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched source/ for every Latest and CheckHealth implementation, every caller of redaction.Error, and typed nil errors returned as errors. The only non-test Source is GitHubSource, whose returns are nil, constructed errors or errors passed on from its calls. The greet example only passes a Source through. No shipped member implements CheckHealth beyond the wrapper in usehealth.go. No non-test code found returns a typed nil error. The finding itself reports no Source in the tree that does.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/daemon/selfupdate/cycle.go",
+      "reachable_by": null,
+      "reason": "redaction.Error would panic on such an error, but nothing that ships returns one. The scenario needs an application's own Source, member or update guard to return a non-nil error interface that holds a nil pointer whose Error method dereferences it. update.Source documents returning an error matching ErrNoRelease or any other error when the source cannot be reached; a typed nil that cannot print itself is a bug in the implementation, not a documented use of the interface.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "1082ac931789",
+      "fix_files": [],
+      "line": 99,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 5,
+      "path": "source/daemon/uselifecyclelog.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
-    "pass": 5,
-    "review_base": "b2974cb0cf357fa9b7e62f22a456ee3bef0d3ea8",
-    "started": "2026-12-26T04:38:49Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
   "questions": [
@@ -2378,6 +2564,21 @@
       ],
       "pass": 4,
       "recorded": "2026-12-26T04:34:45Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "6f2fa5c217df",
+        "c8c3592b7d01",
+        "d412012fc193"
+      ],
+      "head_after": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
+      "head_before": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
+      "pass": 5,
+      "recorded": "2026-12-26T04:40:11Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
