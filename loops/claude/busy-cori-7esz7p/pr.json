@@ -67,16 +67,107 @@
       "path": "source/ai/conversational/core/doc.go",
       "reason": "would reopen a clean phase",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/ai/conversational/core/codec.go:12",
+        "source/ai/conversational/core/codec.go:34",
+        "source/ai/conversational/core/codec.go:43",
+        "source/ai/conversational/core/codec_test.go:88"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "**Fails when:** During a rolling upgrade, a stored record is `{\"v\":2,\"message\":{},\"stop\":{\"reason\":\"end_turn\"},\"usage\":{}}`. DecodeResponse, the public API for stored responses, gets it: json.Unmarshal fails to put an object into StopReason and returns `conversational: decode response: ...`. errors.As for *ai.UnsupportedVersionError is false, contrary to the doc comment 'returns an [*ai.UnsupportedVersionError] for an unknown version'. I found no non-test caller in the tree; the trigger is the public API's documented use.",
+        "fingerprint": "a4986db56c09",
+        "issue": "DecodeResponse unmarshals the whole v1 envelope, with typed stop and usage, before it looks at the version. A later version that changes the JSON type of either field therefore yields a generic decode error instead of the documented *ai.UnsupportedVersionError. A reader of stored records then cannot tell a record written by a newer release from a corrupt one. The change makes message a json.RawMessage, which fixes this for message only. ai.DecodeMessage avoids the problem by probing v first.",
+        "origin": "preexisting",
+        "path": "source/ai/conversational/core/codec.go",
+        "roots": [
+          5059448449
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "a4986db56c09",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the repository for DecodeResponse, EncodeResponse, codecVersion and UnsupportedVersionError: both functions are called only from codec_test.go, and no writer, fixture or document produces an envelope of another version. If one existed, the decode would still fail with an error and return no wrong data.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/ai/conversational/core/codec.go",
+      "reachable_by": null,
+      "reason": "The mechanism is real, but nothing supplies an envelope of another version in the code as it ships: the only writer always writes version 1. The scenario needs a format nobody has written.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:test-coverage",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/ai/conversational/core/codec.go:53",
+        "source/ai/core/codec_test.go:277",
+        "source/ai/conversational/core/codec_test.go:100"
+      ],
+      "finding": {
+        "category": "correctness:test-coverage",
+        "failure_scenario": "**Fails when:** Someone changes the `return Response{}, err` after ai.DecodeMessageBody to wrap with %v, or replaces it with a generic decode error. DecodeResponse of `{\"v\":1,\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"video\"}]}}` then no longer satisfies errors.As(*ai.UnknownContentError). Every test here still passes, because TestDecodeResponseMalformed checks only `err == nil`, and the ai/core tests do not call DecodeResponse.",
+        "fingerprint": "74c20b5f82bb",
+        "issue": "DecodeResponse documents an *ai.UnknownContentError for an unknown content type, but no test in this package asserts that type any more. The only unknown-type case is in the malformed table, which accepts any non-nil error. The change removed the errors.As assertions that covered the decode helper when it lived in this package. DecodeResponse now crosses a module boundary to ai.DecodeMessageBody, so its propagation of the typed error is unprotected.",
+        "origin": "introduced",
+        "path": "source/ai/conversational/core/codec_test.go",
+        "roots": [
+          5059448496
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "74c20b5f82bb",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Read DecodeResponse, DecodeMessageBody and the tests of both packages: the typed error is propagated unwrapped, ai/core's TestMessageBodyErrors asserts that DecodeMessageBody returns it, and DecodeResponse has no caller outside codec_test.go.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/ai/conversational/core/codec_test.go",
+      "reachable_by": null,
+      "reason": "A case no test covers, not a defect: DecodeResponse returns the error of ai.DecodeMessageBody unchanged, so errors.As for *ai.UnknownContentError holds as documented. The failure needs a later edit to that return.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "57e611670b45c9d3aada25f9142c8d2dae33aa64",
-    "pass": 2,
-    "review_base": "9cc3f065782ea8f00753b22ebac0473bdf26429e",
-    "started": "2026-12-26T07:33:30Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
   "steps": [
@@ -103,6 +194,20 @@
       "pass": 1,
       "recorded": "2026-12-26T07:10:55Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "74c20b5f82bb",
+        "a4986db56c09"
+      ],
+      "head_after": "57e611670b45c9d3aada25f9142c8d2dae33aa64",
+      "head_before": "57e611670b45c9d3aada25f9142c8d2dae33aa64",
+      "pass": 2,
+      "recorded": "2026-12-26T07:34:14Z",
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
