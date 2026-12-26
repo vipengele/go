@@ -169,6 +169,8 @@ type exported struct {
 	spans   []stdoutSpan
 	metrics map[string]bool
 	logs    []string
+	// stopped is the member attribute of each "member stopped" log record.
+	stopped []any
 }
 
 // stdoutSpan is a span as the stdout exporter writes it, each attribute an object of one key.
@@ -224,6 +226,13 @@ func decodeStdout(t *testing.T, data []byte) exported {
 		case probe.Body != nil:
 			if s, ok := probe.Body.(string); ok {
 				out.logs = append(out.logs, s)
+				if s == "member stopped" {
+					var record stdoutSpan
+					if err := json.Unmarshal(raw, &record); err != nil {
+						t.Fatalf("decode log record %s: %v", raw, err)
+					}
+					out.stopped = append(out.stopped, record.attr("member"))
+				}
 			}
 		}
 	}
@@ -275,8 +284,7 @@ func TestHostExportsLifecycleSpansAndProcessMetricsAndFlushesLast(t *testing.T) 
 	// with the name of one beside it.
 	h.Add(idle("work"), host.NewGroup("group", idle("work")), rec)
 	res.Use(h)
-	// The Host writes no record of its members' lifecycle, so one is written by a member as it stops.
-	h.Add(&loggingMember{Service: idle("logging"), log: logger})
+	daemon.UseLifecycleLog(h)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -333,8 +341,9 @@ func TestHostExportsLifecycleSpansAndProcessMetricsAndFlushesLast(t *testing.T) 
 			t.Errorf("metric %s not exported; got %v", name, got.metrics)
 		}
 	}
-	if !slices.Contains(got.logs, msgMemberStopping) {
-		t.Errorf("log record %q not exported; got %q", msgMemberStopping, got.logs)
+	// The record of the member of the Group too.
+	if n := len(slices.DeleteFunc(slices.Clone(got.stopped), func(m any) bool { return m != "work" })); n != 2 {
+		t.Errorf("%d \"member stopped\" records exported for the members called work, want 2; got %v", n, got.stopped)
 	}
 
 	sinkMu.Lock()
@@ -342,20 +351,6 @@ func TestHostExportsLifecycleSpansAndProcessMetricsAndFlushesLast(t *testing.T) 
 	if len(sunk) != 0 {
 		t.Errorf("error handler received %v, want nothing", sunk)
 	}
-}
-
-// msgMemberStopping is the record loggingMember writes.
-const msgMemberStopping = "member stopping"
-
-// loggingMember is a Service that writes a record as it is stopped.
-type loggingMember struct {
-	host.Service
-	log *logging.Logger
-}
-
-func (l *loggingMember) Stop(ctx context.Context) error {
-	l.log.InfoContext(ctx, msgMemberStopping)
-	return l.Service.Stop(ctx)
 }
 
 // rollbackGuard is an UpdateGuard whose Boot rolls the update back.

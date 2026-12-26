@@ -106,7 +106,8 @@ func (r *Result) Use(h *host.Host) {
 // as the whole object of a group opened by WithGroup under a sensitive key name (Authorization) in
 // a JSON line, is exported unredacted: a tool logs a secret as an attribute whose key the Redaction
 // names, never as the child of a group so named. A Host writes no record of a member starting,
-// stopping or failing: the spans are what tells of those, and Run returns the errors. Error text the
+// stopping or failing unless daemon.UseLifecycleLog is used, whose records are exported like any
+// other; without it the spans are what tells of those, and Run returns the errors. Error text the
 // companions of go.vipengele.org/daemon log under "err" has the query values, fragment and userinfo
 // password of every *url.Error in it stripped; any other credential in it, or in an error a tool logs
 // itself, Run's included, that the Redaction does not match reaches the collector, so a tool that
