@@ -37,15 +37,17 @@ golangci-lint run
   `ErrRestartRequired` alone (an error beside a rollback is logged, never joined, since a join
   makes `RestartRequested` false), and `confirmUpdate`, whose error is logged.
   Tests: `useupdate_test.go`, helpers in `update_guard_test.go`.
-- `internal/urlredact/` — `Error(err)`, the one rule for URL credentials in logged and reported error
-  text: it recognises no URL, but cuts each message of the text at the `?`, `#` or userinfo `@` a URL
-  credential needs, whichever error printed it and however it is quoted; it drops the header text
-  `net/http` quotes from a malformed response and the body an `update.StatusError` prints, marks each
-  cut `[redacted]`, and wraps `err`. A new way to print a URL needs no new case in it. Every
-  record of `daemon` and `selfupdate` that carries an error of a member, a Reload, an update guard,
-  a check, an install or a post-update hook logs it through this, and `selfupdate.Reporter` puts
-  its errors through it, and the record's `Reason` through `Text`, the same rule on a string. The
-  check of a `HealthChecker` member (`feed.go`) puts the error of `CheckHealth` through `Error`,
+- `internal/urlredact/` — `Error(err)`, the one rule for URL credentials in logged and reported
+  error text: it renders the chain one error at a time and keeps each error's own message whole or
+  replaces it whole by `[redacted]`, so nothing depends on where a URL starts or ends in a text;
+  `suspect` only answers whether a message may hold a URL credential, and only a `*url.Error`, whose
+  URL is a field, is shown in part. A message that quotes what a server sent goes too, by the
+  error's place in the chain or its type, not by its wording. The result wraps `err`. A wrap with
+  `%v` loses the chain, so its whole text is withheld. `daemon/telemetry`'s observer uses it too.
+  Every record of `daemon` and `selfupdate` that carries an error of a member, a Reload, an update
+  guard, a check, an install or a post-update hook logs it through this, and `selfupdate.Reporter`
+  puts its errors through it, and the record's `Reason` through `Text`, the same rule on a string.
+  The check of a `HealthChecker` member (`feed.go`) puts the error of `CheckHealth` through `Error`,
   since `/status` serves its text.
 - `restart.go` — `RestartRequested`, true only when every leaf of an error is `ErrRestartRequired`
   and none is a `*host.PanicError`.

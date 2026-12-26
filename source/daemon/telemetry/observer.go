@@ -12,6 +12,7 @@ import (
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/daemon/internal/urlredact"
 	"go.vipengele.org/host"
 	"go.vipengele.org/httpserver"
 )
@@ -49,18 +50,17 @@ const (
 // execution context they carry, which each Group and Host has one of.
 //
 // A span carries the member's name as daemon.member and the kind of the event that ended it as
-// daemon.event. A failure, rejection or update error ends it with the Error status and, as error.type,
-// the name of the sentinel, *host.PanicError or context error the error wraps, else the type of
-// the first error in its chain that is not a generic wrapper. With a redactor, the observer of a Setup
-// given WithRedaction, the Error status description is the error's text redacted by it, the
-// Redaction the tool's logger applies. The error is the one the Host gives its observers, with any
-// URL credentials left in, so a token in a URL query that no Pattern rule names is exported in the
-// span. Without a redactor the status has no description and a span carries no error text, since
-// nothing redacts it. A rejected reload has no description with a redactor either: its error may
-// quote a configuration value that no redaction rule recognises.
-// An event that ends a span none started is dropped, as a started that follows the stopping which
-// ended its start span. Each span is a child of the span the context of
-// its first event holds, if any.
+// daemon.event. A failure, rejection or update error ends it with the Error status and, as
+// error.type, the name of the sentinel, *host.PanicError or context error the error wraps, else the
+// type of the first error in its chain that is not a generic wrapper. With a redactor, the observer
+// of a Setup given WithRedaction, the Error status description is the error's text as
+// urlredact.Error gives it, redacted by the Redaction the tool's logger applies: the Host gives its
+// observers the error with any URL credentials left in, and a Redaction has no rule for those.
+// Without a redactor the status has no description and a span carries no error text, since nothing
+// redacts it. A rejected reload has no description with a redactor either: its error may quote a
+// configuration value that no redaction rule recognises. An event that ends a span none started is
+// dropped, as a started that follows the stopping which ended its start span. Each span is a child
+// of the span the context of its first event holds, if any.
 //
 // The Host calls Observe on several goroutines and waits for it, so every call holds the lock
 // only to update the open spans and never waits on an export: the tracer provider's batcher exports
@@ -146,9 +146,9 @@ func take(spans map[memberKey]trace.Span, key memberKey) trace.Span {
 	return s
 }
 
-// end ends s at e.Time, recording e's kind, the errType of its error and, when o has a redactor and e
-// is not a rejected reload, the error text it redacts as the Error status description. A nil s is
-// ignored.
+// end ends s at e.Time, recording e's kind, the errType of its error and, when o has a redactor and
+// e is not a rejected reload, the error text without URL credentials, redacted by it, as the Error
+// status description. A nil s is ignored.
 func (o *observer) end(s trace.Span, e host.Event) {
 	if s == nil {
 		return
@@ -158,7 +158,7 @@ func (o *observer) end(s trace.Span, e host.Event) {
 		s.SetAttributes(attribute.String(attrErrType, errType(e.Err)))
 		var description string
 		if o.redactor != nil && e.Kind != host.EventReloadRejected {
-			description = o.redactor.Text(e.Err.Error())
+			description = o.redactor.Text(urlredact.Error(e.Err).Error())
 		}
 		s.SetStatus(codes.Error, description)
 	}

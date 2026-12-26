@@ -44,7 +44,8 @@ const orderLifecycleLog = host.OrderFirst + 1
 //     error, an exit that is not a success and a Start that returns late with an error.
 //   - "member panicked", at Error, in place of any of the failures when it carries a *host.PanicError.
 //
-// A failure carries its error under "err", with the URL credentials stripped as urlredact.Error says.
+// A failure carries its error under "err", with the messages that may hold a URL credential withheld as
+// urlredact.Error says.
 // A failure in a Group is reported for the member and again for each Group around it, and each is
 // written. The events of a reload and of the update guard are left to UseReload and UseUpdateGuard,
 // which log them.

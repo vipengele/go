@@ -32,8 +32,9 @@ Run from `source/daemon/telemetry`: `go build ./...`, `go vet ./...`, `go test -
 - `observer.go` — the spans, one per member start, stop, failure, reload and update event sequence:
   `daemon.member.start`, `daemon.member.stop`, `daemon.member.failure`, `daemon.reload` and
   `daemon.update`, with the attributes `daemon.member`, `daemon.reload.members` and `daemon.event`.
-  A span carries `error.type`, and the error text redacted by the `WithRedaction` Redaction as its
-  Error status description, never unredacted text; a rejected reload's span has no description.
+  A span carries `error.type`, and the error text, through `urlredact.Error` and then the
+  `WithRedaction` Redaction, as its Error status description, never unredacted text; a rejected reload's span has
+  no description.
 - `metrics.go` — `startProcessMetrics`, the runtime and host instrumentation.
 
 ## Gotchas
@@ -49,8 +50,8 @@ Run from `source/daemon/telemetry`: `go build ./...`, `go vet ./...`, `go test -
   local level is exported though never written. What only the `RedactingWriter` redacts in the
   written line (the object of a `WithGroup` group under a sensitive key name) is exported
   unredacted; a secret is logged as an attribute whose key the `Redaction` names. Error text the
-  companions of `daemon` log under `"err"` has the userinfo, query and fragment of every URL in it
-  stripped; any other credential the `Redaction` does not match
+  companions of `daemon` log under `"err"` has each message that may hold a URL credential
+  withheld (`daemon/internal/urlredact`); any other credential the `Redaction` does not match
   reaches the collector, and the tool adds a `Pattern` rule, since `Keys` never matches a
   `name=value` parameter inside a string. `redaction_test.go` guards the query case with the HTTP
   preset and no `Pattern` rule. A nil logger attaches no bridge,
@@ -59,14 +60,13 @@ Run from `source/daemon/telemetry`: `go build ./...`, `go vet ./...`, `go test -
   including `logging.Default` records of libraries when `slog.Default` writes through
   `logger.Handler()` (cli core's `WithLogging`); a tool keeps those off the collector by passing
   `Setup` a Logger that is not the slog default. Records written before `Setup` are not exported.
-- A span carries error text only with `WithRedaction`, as the Error status description, redacted
-  by the Redaction the tool builds its logger with (one `redaction.Redactor`, never one reached
-  through a logger). Without it a failure is labelled by a sentinel of `daemon`, `host` or `httpserver`, or the innermost error
+- A span carries error text only with `WithRedaction`, as the Error status description, put
+  through `urlredact.Error`, since the Host's error is unstripped and no Redaction has a rule for a
+  URL credential, and then redacted by the Redaction the tool builds its logger with (one
+  `redaction.Redactor`, never one reached through a logger). Without it a failure is labelled by a sentinel of `daemon`, `host` or `httpserver`, or the innermost error
   type (`errType`) alone, so no text is exported unredacted by default. The zero Redaction redacts
-  nothing: passing it exports error text as written. The observer's error is the Host's unstripped
-  one, so a URL query token reaches the span description unless a `Pattern` rule of
-  that Redaction matches it. `redaction_test.go` guards this. The span of an `EventReloadRejected`
-  never carries the text, with any Redaction: it may quote a configuration value no rule
+  nothing: passing it exports the rest of the error text as written. `redaction_test.go` guards this. The
+  span of an `EventReloadRejected` never carries the text, with any Redaction: it may quote a configuration value no rule
   recognises. `observer_test.go` guards this.
 - A collector that is down never fails the daemon: its errors go to the `WithErrorHandler` sink.
 - `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new

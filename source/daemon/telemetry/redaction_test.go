@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -124,20 +123,15 @@ func spanLines(raw []byte) [][]byte {
 	return lines
 }
 
-// queryTokenRedaction redacts HTTP credentials and an access_token query parameter, which Keys
-// never matches inside a string.
-func queryTokenRedaction() redaction.Redaction {
-	return redaction.NewRedaction().HTTP().Pattern("query-token", regexp.MustCompile(`access_token=[^&\s"]+`), nil)
-}
-
 // With WithRedaction given the logger's Redaction, the Error status description of a span is the
-// error text redacted by it, and no exported span, log record or metric holds the credentials.
+// error text redacted by it, with the URL credentials no rule of it names withheld, and no exported
+// span, log record or metric holds the credentials.
 func TestSpansCarryErrorTextRedactedByTheLoggerRedaction(t *testing.T) {
 	const (
 		bearerSecret = "bearer-secret-token-5678"
 		querySecret  = "SECRET-access-token-9876"
 	)
-	red := queryTokenRedaction()
+	red := redaction.NewRedaction().HTTP()
 	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: red})
 	if err != nil {
 		t.Fatalf("logging.New: %v", err)
@@ -153,7 +147,7 @@ func TestSpansCarryErrorTextRedactedByTheLoggerRedaction(t *testing.T) {
 		}
 	}
 	s := failedSpan(t, raw)
-	for _, want := range []string{"[REDACTED:credential]", "[REDACTED:query-token]", "connection refused"} {
+	for _, want := range []string{"[REDACTED:credential]", `Get "https://api.example/v1[redacted]"`, "connection refused"} {
 		if !strings.Contains(s.Status.Description, want) {
 			t.Errorf("status description = %q, want it to hold %q", s.Status.Description, want)
 		}
@@ -168,7 +162,7 @@ func TestSpansCarryErrorTextRedactedByTheLoggerRedaction(t *testing.T) {
 func TestSpansCarryNoErrorTextWithoutRedaction(t *testing.T) {
 	const marker = "connection refused by upstream"
 
-	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: queryTokenRedaction()})
+	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: redaction.NewRedaction().HTTP()})
 	if err != nil {
 		t.Fatalf("logging.New: %v", err)
 	}
@@ -254,7 +248,7 @@ func (failingConfirm) Boot(context.Context) (bool, error) { return false, nil }
 func (g failingConfirm) Confirm(context.Context) error    { return g.err }
 
 // The log record a companion of daemon writes for a failure carries the error text under "err", with
-// the query of a URL in it stripped, so the HTTP preset alone, with no Pattern rule, keeps a
+// the query of a URL in it withheld, so the HTTP preset alone, with no Pattern rule, keeps a
 // query token off the collector.
 func TestExportedLogsCarryNoURLQueryCredentialWithoutAPatternRule(t *testing.T) {
 	const secret = "SECRET-access-token-9876"

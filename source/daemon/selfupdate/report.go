@@ -25,9 +25,10 @@ type ReleaseInfo struct {
 // release supplies the Channel and Watermark and may be nil, which reports neither. When release
 // fails, the status read from the record stands and Error carries the failure.
 //
-// The status is served over HTTP, so Error, and Reason, which can hold the text of an error, have the
-// URL credentials in them replaced by "[redacted]", as the logged errors have. The record keeps the
-// Reason it was given.
+// The status is served over HTTP, so an error in Error has the messages that may hold a URL
+// credential replaced by "[redacted]", as the logged errors have. Reason is a string, with no chain
+// to keep the cause of, so all of it is replaced when it may hold one. The record keeps the Reason
+// it was given.
 func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error)) health.UpdateReporter {
 	return func(ctx context.Context) health.UpdateStatus {
 		if err := ctx.Err(); err != nil {

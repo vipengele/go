@@ -4,15 +4,13 @@
 // telemetry.Config. Setup builds the Telemetry from Settings, and Result.Use adds it to the Host of
 // go.vipengele.org/host as a Companion, adding nothing when telemetry is disabled:
 //
-//	red := redaction.NewRedaction().HTTP().
-//		Pattern("query-token", regexp.MustCompile(`access_token=[^&\s"]+`), nil)
+//	red := redaction.NewRedaction().HTTP()
 //	logger, err := logging.New(logging.Options{Writer: os.Stderr, Redaction: red})
 //	if err != nil {
 //		return err
 //	}
 //
-//	// The same Redaction redacts the error text of the spans and the log records; the query-token
-//	// rule covers a URL query in span text.
+//	// The same Redaction redacts the error text of the spans and the log records.
 //	tel, err := telemetry.Setup(ctx, cfg.Telemetry, logger,
 //		telemetry.WithRedaction(red),
 //		telemetry.WithErrorHandler(onTelemetryError))
@@ -53,13 +51,12 @@
 // WithGroup group under a sensitive key name, is exported unredacted: a tool logs a secret as an
 // attribute whose key the Redaction names, never as the child of such a group. A Host writes no
 // record of a member starting, stopping or failing. Error text the companions of
-// go.vipengele.org/daemon log under "err" has the userinfo, query and fragment of every URL in it
-// stripped; any other credential in it, or in an error the tool logs itself, that the
+// go.vipengele.org/daemon log under "err" has each message that may hold a URL credential withheld;
+// any other credential in it, or in an error the tool logs itself, that the
 // Redaction does not match reaches the collector, and a tool that exports logs adds a
 // Redaction.Pattern rule for it, since Redaction.Keys never matches a name=value parameter inside a
-// string. The spans carry the error text only when Setup is given WithRedaction, redacted by that
-// Redaction and nothing more: the Host gives its observers the error unstripped, so a URL credential
-// reaches a span's description unless a Pattern rule of that Redaction matches it. Without
+// string. The spans carry the error text only when Setup is given WithRedaction, withheld in
+// the same way and then redacted by that Redaction. Without
 // WithRedaction the spans carry the error's type alone, as the span of a rejected reload always does:
 // its error may quote a configuration value no rule recognises.
 // Every record that reaches the logger's handler is exported, including those of libraries given no
