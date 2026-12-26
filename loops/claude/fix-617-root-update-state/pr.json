@@ -1,17 +1,307 @@
 {
   "branch": "claude/fix-617-root-update-state",
   "created": "2026-12-26T06:47:28Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:insecure-directory-check",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/config.go:134-136",
+        "source/daemon/daemoncmd/update.go:86-92"
+      ],
+      "finding": {
+        "category": "security:insecure-directory-check",
+        "failure_scenario": "The StateDir for root is /srv/tool/state, owned root:staff with mode 0775. A member of staff who is not root creates the link /srv/tool/state/update.lock -> /etc/nologin. Root runs an update. Every directory's uid is 0, so makeStateDir passes. dirLocker.locker returns filelock.New without WithInheritedOwner, and filelock.go:189 runs os.OpenFile(l.path, os.O_RDWR|os.O_CREATE, 0o600), which follows the link and creates /etc/nologin as root, blocking non-root logins. fs.protected_symlinks does not help because the directory is not sticky and world-writable. The same account can also replace update-state.json and github-cache.json, which root trusts. The StateDir comes from the application or operator (Config.StateDir, or XDG_STATE_HOME). No in-tree caller sets such a directory.",
+        "fingerprint": "44ea8ab20974",
+        "issue": "checkStateDirOwner looks at the owner uid alone and never at whether other accounts can write in the directory. A root-owned directory that is group- or world-writable passes, and so does a symbolic link planted in one that leads to a root-owned directory. Root then creates and opens files where another account controls the names. The default lock is opened by path with O_RDWR|O_CREATE and follows links, so that account can make root create a file at a path it chooses, or redirect where root writes its state. docs/THREAT_MODEL.md says other local accounts must not be able to replace state or a lock. The Config.StateDir comment leaves this to whoever sets the directory, and nothing enforces it.",
+        "origin": "preexisting",
+        "path": "source/update/statedir.go",
+        "roots": [
+          5059275730
+        ],
+        "severity": "AMBER",
+        "start_line": 39
+      },
+      "fingerprint": "44ea8ab20974",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 39,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "No caller in the tree sets such a directory, as the finding says, and no documentation shows one.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/update/statedir.go",
+      "reachable_by": null,
+      "reason": "The scenario needs a StateDir, or a parent, that root owns and another account can write in. The approved design judges owners alone, and StateDir and NewUpdate both say such a directory must not be used for root.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:untrusted-state",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update.go:86-92",
+        "docs/THREAT_MODEL.md:36-37",
+        "source/daemon/daemoncmd/example_test.go:70"
+      ],
+      "finding": {
+        "category": "security:untrusted-state",
+        "failure_scenario": "Root runs a daemon's update command (daemoncmd.NewUpdate) with a StateDir owned by the unprivileged service account, or below one, on the Beta or Edge channel with AllowUnsigned. A Stable run reaches the same code when the web redirect misses. 1) The service account requests the public release-list URL and notes the current ETag. 2) It writes github-cache.json with that URL and ETag, and a body listing tag v99.0.0 with browser_download_url values on its own host. 3) Root runs update. cacheGet (github.go:427) returns the entry, GitHub answers 304, and apiGet decodes cached.Body (github.go:393-394). 4) Select takes the listed URLs, and Download checks the archive only against the attacker's own checksums file. 5) CheckStaged runs the binary as root and Install puts it in place. The service account goes from its own uid to root. The entry point is updatecmd.go:222. No in-tree caller passes such a StateDir, but daemoncmd/update.go:89-91 states that nothing refuses one. The step not confirmed is that GitHub answers 304 to root's request for the ETag the attacker obtained, since the ETag may vary with authentication.",
+        "fingerprint": "295f5fbec690",
+        "issue": "The new ownership check covers only the writers of the StateDir. fileCache.read still loads github-cache.json for root from a directory that makeStateDir has just judged to belong to another account. The REST response cached there supplies the release tag and the asset download URLs. Whoever owns the directory therefore chooses what a root-run update downloads. Under AllowUnsigned that is code execution as root. With TrustedKeys the signature stops a foreign binary, but the account can still hide a release from root by keeping an old body under the current ETag. docs/THREAT_MODEL.md says other accounts on the machine \"must not be able to ... replace state, a lock or an update file\". The accepted watermark risk covers only downgrades, not this. The change documents the gap (\"still trusts what is there\") instead of closing it, although the owner check needed is now in the package.",
+        "origin": "preexisting",
+        "path": "source/update/githubcache.go",
+        "roots": [
+          5059275866
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "295f5fbec690",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every update.Config and UpdateConfig outside the tests: none gives a root command such a directory. The finding says the same.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/update/githubcache.go",
+      "reachable_by": null,
+      "reason": "The read is unchanged by this pull request, whose approved design leaves reads as they are. Nothing in the tree or its documentation has root use a StateDir an untrusted account controls: under sudo -E it is that of the person running the update, whom the threat model trusts as the operator, and NewUpdate's documentation forbids one of the service's account.",
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update.go:86-92",
+        "docs/THREAT_MODEL.md:36-37",
+        "source/daemon/daemoncmd/example_test.go:70"
+      ],
+      "finding": {
+        "category": "security",
+        "failure_scenario": "Writer: the unprivileged account that owns the StateDir, for example a daemon's service account when the operator points the update command's StateDir into the service's directory, which daemoncmd/update.go:89 says nothing refuses. The tool is on Beta or Edge with AllowUnsigned. The account writes github-cache.json with an entry for the releases list URL holding GitHub's current public ETag and a body whose browser_download_url values point at its own host. Root runs the update without a token: apiGet sends If-None-Match, GitHub answers 304, and github.go:394 decodes cached.Body. gitHubRelease.release() copies the URLs into Assets (github.go:248), Select uses them, the digest matches the attacker's checksums file, and CheckStaged executes the staged binary as root before installing it. The step I did not confirm is that Download places no host restriction on asset URLs.",
+        "fingerprint": "99abcad7b71f",
+        "issue": "The change teaches the library to recognise a StateDir another account controls, but uses that only to refuse writes. Root still reads github-cache.json there and trusts its body, including the asset download URLs. The threat model says other accounts on the machine must not be able to replace state. For a tool with AllowUnsigned, the planted body chooses both the archive and its checksums file, so the account that owns the directory gets its binary installed and run by root. Signed tools are protected by the minisign check. The new daemoncmd documentation acknowledges that the command 'still trusts what is there' without closing it.",
+        "origin": "preexisting",
+        "path": "source/update/githubcache.go",
+        "roots": [
+          5059276027
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "99abcad7b71f",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every update.Config and UpdateConfig outside the tests: none gives a root command such a directory. The finding says the same.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/update/githubcache.go",
+      "reachable_by": null,
+      "reason": "The read is unchanged by this pull request, whose approved design leaves reads as they are. Nothing in the tree or its documentation has root use a StateDir an untrusted account controls: under sudo -E it is that of the person running the update, whom the threat model trusts as the operator, and NewUpdate's documentation forbids one of the service's account.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "3e41321603dbd28e78404fae5297c51b0170266f",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A tool sets Config.StateStore to its own store (the documented seam, 'Nil means a store of the file ...') and leaves Locker nil. The user runs `sudo -E tool update`, so StateDir resolves under /home/u, owned by uid 1000. apply() installs v2.0.0 and calls recordApplied (apply.go:193); dirLocker.Lock -> makeStateDir returns 'root keeps no state under ...', recordApplied returns, and StateStore.Save is never called. After the binary is put back to v1.0.0, CheckDowngrade accepts v1.5.0 because the store holds no watermark. Before the change, MkdirAll and the lock succeeded for root and the store recorded v2.0.0. Trigger is the public API's documented use; I found no non-test caller in the tree that sets StateStore alone.",
+        "fingerprint": "7166c0501fb8",
+        "issue": "The default Locker now fails for root whenever StateDir, or a directory above it, is not root's, even when the tool supplies its own StateStore that root can write. recordApplied and runCheck both return on a Lock error before touching the StateStore, so a working custom store never receives HighestApplied or a check attempt. The downgrade watermark is silently lost and root never learns of a release, although nothing would have been written to the user's directory except the lock file. The StateStore doc does not say that a supplied store is bypassed.",
+        "origin": "introduced",
+        "path": "source/update/config.go",
+        "roots": [
+          5059275932
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "7166c0501fb8",
+      "fix_files": [
+        "source/update/config.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "A tool with its own StateStore and the default Locker silently gets no watermark from a root run.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/update/config.go",
+      "reachable_by": "source/update/config.go:168",
+      "reason": "The default Locker or StateStore fails for root over a user's directory whichever of the two a tool replaces, so the documentation of StateDir now says to set both and why. The behaviour follows from the approved design, which writes nothing there; a second location for the lock would be another design.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: documentation only",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance",
+      "commit": "3e41321603dbd28e78404fae5297c51b0170266f",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "performance",
+        "failure_scenario": "A tool sets Config.Locker to its own filelock (a case the change's own test covers for apply, 'an update under a Locker of the tool's own') and leaves StateStore nil. On a host where sudo keeps HOME, the user repeatedly runs `sudo -E tool <cmd>` on a terminal with no recent LastAttempt in the user's state. Start finds the check eligible, runCheck takes the custom lock, calls Source.Latest (background.go:123), then StateStore.Save fails through makeStateDir and is discarded (background.go:126). The next command loads the same old LastAttempt and queries again, on every invocation, spending the unauthenticated GitHub rate limit when the API is used. Before the change root's Save succeeded and throttled the next check. No non-test caller in the tree sets Locker this way.",
+        "fingerprint": "76c013a8f995",
+        "issue": "With a Locker of the tool's own and the default StateStore, root's background check still queries the Source, but the Save that records LastAttempt now always fails in a user-owned StateDir and is ignored. The 24-hour throttle therefore never engages: every eligible command root runs makes a network request and can delay exit by up to CheckWait. The response cache is not written either, so requests are not made conditional on a fresh entry. It also makes the Config.StateDir statement that such a run's 'background check learns of no release' untrue, since runCheck returns rel.Tag here.",
+        "origin": "introduced",
+        "path": "source/update/state.go",
+        "roots": [
+          5059276104
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "76c013a8f995",
+      "fix_files": [
+        "source/update/config.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": "A tool with its own Locker and the default StateStore queries the Source on every root run.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/update/state.go",
+      "reachable_by": "source/update/config.go:175",
+      "reason": "The default Locker or StateStore fails for root over a user's directory whichever of the two a tool replaces, so the documentation of StateDir now says to set both and why. The behaviour follows from the approved design, which writes nothing there; a second location for the lock would be another design.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: documentation only",
+      "tracked": null
+    },
+    {
+      "category": "correctness:documentation",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "3395bc3a672e",
+      "fix_files": [],
+      "line": 89,
+      "origin": "introduced",
+      "outcome": "noted",
+      "pass": 1,
+      "path": "source/daemon/daemoncmd/update.go",
+      "reason": ".toleo.yaml sets bump_on: all, so the release pull request moves daemon's requirement to the version of update that carries this change.",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "088425890305",
+      "fix_files": [],
+      "line": 34,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/update/statedir.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 2,
-  "open": {
-    "head": "1343eda98c0281dc7ab2f70ccd80caa7a7ce0869",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T06:47:28Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "35dbad586d3669f2befb0080719e71358dd2d6bf",
+        "3e41321603dbd28e78404fae5297c51b0170266f"
+      ],
+      "fingerprints": [
+        "295f5fbec690",
+        "44ea8ab20974",
+        "7166c0501fb8",
+        "76c013a8f995",
+        "99abcad7b71f"
+      ],
+      "head_after": "3e41321603dbd28e78404fae5297c51b0170266f",
+      "head_before": "1343eda98c0281dc7ab2f70ccd80caa7a7ce0869",
+      "other_commits": [
+        {
+          "commit": "35dbad586d3669f2befb0080719e71358dd2d6bf",
+          "reason": "lydite's coverage gate: lets the refusal be tested without root"
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-26T06:48:49Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
