@@ -3,7 +3,8 @@
 //
 // # Content
 //
-// A [Prompt] is the system prompt, ordered [Text] blocks. A [Message] is a [Role] (user or assistant)
+// A [Prompt] is the ordered [Text] blocks a caller writes for a model: the system instructions of a request,
+// or what a query asks. A [Message] is a [Role] (user or assistant)
 // and ordered [Content]. The content types are [Text], [ToolUse], [ToolResult], [Image] and
 // [Reasoning], all used by value: a pointer to one is not recognised. [Content] is sealed, so an adapter
 // handles exactly these types.

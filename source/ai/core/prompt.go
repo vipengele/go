@@ -14,7 +14,8 @@ type Text struct {
 	Cache bool
 }
 
-// Prompt is the system prompt: ordered blocks of text.
+// Prompt is the ordered blocks of text a caller writes for a model: the system instructions of a request, or
+// what a query asks.
 type Prompt []Text
 
 // Validate checks that the cacheable blocks form a leading run: one after an uncacheable block is invalid.
