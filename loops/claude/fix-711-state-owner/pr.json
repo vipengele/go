@@ -52,9 +52,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:test-coverage",
+      "check_reason": "It skips and says why; the change of owner, its rule and its failures run as any account in cli/state and filelock. No CI job runs as root. The use FileStore makes of the options stays covered only by a run as root.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/store_owner_unix_test.go:52-54"
@@ -98,9 +99,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:silent-unusable-lock",
+      "check_reason": "Boot takes the lock on every start, idle or not (machine.go Boot goes through change), so on such a host the service already fails before another update; the update does not make a working service fail. FileStore documents the manual change of owner.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/update_guard.go:45-47"
@@ -153,9 +155,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:denial-of-service",
+      "check_reason": "A pending record the same account writes refuses root's update before the install, and deleting the record later leaves an installed build unjudged, so holding the lock gives that account no state it cannot already cause.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/machine.go:118-119"
@@ -199,9 +202,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:untrusted-path-read-as-root",
+      "check_reason": "No content reaches the account, and refusing or stalling the update is something a pending record already gives it. What remains is memory taken by a root process, on a host where that account can take memory itself; that is more than it has only where the service runs under a memory limit, which nothing in the tree sets.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/machine.go:118-119"
@@ -261,9 +265,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:test-coverage",
+      "check_reason": "It skips and says why; the change of owner, its rule and its failures run as any account in cli/state and filelock. No CI job runs as root. The use FileStore makes of the options stays covered only by a run as root.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/store_owner_unix_test.go:52-54"
@@ -307,9 +312,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:denial-of-service",
+      "check_reason": "A pending record the same account writes refuses root's update before the install, and deleting the record later leaves an installed build unjudged, so holding the lock gives that account no state it cannot already cause.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/machine.go:118-119"
@@ -353,9 +359,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Boot takes the lock on every start, idle or not (machine.go Boot goes through change), so on such a host the service already fails before another update; the update does not make a working service fail. FileStore documents the manual change of owner.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/update_guard.go:45-47"
@@ -408,9 +415,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:untrusted-file-read",
+      "check_reason": "No content reaches the account, and refusing or stalling the update is something a pending record already gives it. What remains is memory taken by a root process, on a host where that account can take memory itself; that is more than it has only where the service runs under a memory limit, which nothing in the tree sets.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/machine.go:118-119"
@@ -598,9 +606,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Boot takes the lock on every start, idle or not (machine.go Boot goes through change), so on such a host the service already fails before another update; the update does not make a working service fail. FileStore documents the manual change of owner.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/update_guard.go:45-47"
@@ -653,9 +662,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:denial-of-service",
+      "check_reason": "A pending record the same account writes refuses root's update before the install, and deleting the record later leaves an installed build unjudged, so holding the lock gives that account no state it cannot already cause.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/machine.go:118-119"
@@ -699,9 +709,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security",
+      "check_reason": "No content reaches the account, and refusing or stalling the update is something a pending record already gives it. What remains is memory taken by a root process, on a host where that account can take memory itself; that is more than it has only where the service runs under a memory limit, which nothing in the tree sets.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/machine.go:118-119"
@@ -745,9 +756,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "It fails with an error that names the step, on a file system or capability set that refuses root, in a directory another account owns. A directory of root's needs neither step. The requirement is documented.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/filelock/filelock.go:216",
@@ -909,9 +921,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:test-coverage",
+      "check_reason": "It skips and says why; the change of owner, its rule and its failures run as any account in cli/state and filelock. No CI job runs as root. The use FileStore makes of the options stays covered only by a run as root.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/store_owner_unix_test.go:52-54"
@@ -955,9 +968,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:denial-of-service",
+      "check_reason": "A pending record the same account writes refuses root's update before the install, and deleting the record later leaves an installed build unjudged, so holding the lock gives that account no state it cannot already cause.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/machine.go:118-119"
@@ -1001,9 +1015,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:untrusted-path",
+      "check_reason": "No content reaches the account, and refusing or stalling the update is something a pending record already gives it. What remains is memory taken by a root process, on a host where that account can take memory itself; that is more than it has only where the service runs under a memory limit, which nothing in the tree sets.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/machine.go:118-119"
@@ -1139,9 +1154,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:test-coverage",
+      "check_reason": "It skips and says why; the change of owner, its rule and its failures run as any account in cli/state and filelock. No CI job runs as root. The use FileStore makes of the options stays covered only by a run as root.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/store_owner_unix_test.go:52-54"
@@ -1185,9 +1201,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Boot takes the lock on every start, idle or not (machine.go Boot goes through change), so on such a host the service already fails before another update; the update does not make a working service fail. FileStore documents the manual change of owner.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/update_guard.go:45-47"
@@ -1240,9 +1257,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "It fails with an error that names the step, on a file system or capability set that refuses root, in a directory another account owns. A directory of root's needs neither step. The requirement is documented.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/filelock/filelock.go:213",
@@ -1296,9 +1314,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:denial-of-service",
+      "check_reason": "A pending record the same account writes refuses root's update before the install, and deleting the record later leaves an installed build unjudged, so holding the lock gives that account no state it cannot already cause.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/machine.go:118-119"
@@ -1342,9 +1361,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:untrusted-path-read-as-root",
+      "check_reason": "No content reaches the account, and refusing or stalling the update is something a pending record already gives it. What remains is memory taken by a root process, on a host where that account can take memory itself; that is more than it has only where the service runs under a memory limit, which nothing in the tree sets.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/machine.go:118-119"
@@ -1386,13 +1406,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "74dffb14750874a29874d7ba7ca9061913aa300e",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-26T04:50:14Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "36a3dc4ecd155d14b00e6144df91829029a34e73",
   "phase": "pr",
   "steps": [
@@ -1522,6 +1536,29 @@
       "pass": 5,
       "recorded": "2026-12-26T04:49:52Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "1e5872d452f2",
+        "2e2b609bc6b0",
+        "2f7a3410a478",
+        "3a0d9c083fe4",
+        "b04ad3647218",
+        "b4e8f82020e2",
+        "bd0b96e06081",
+        "c4177808a256",
+        "cbefb34fb20f",
+        "efeee5e29bcc",
+        "fb72e465c9b3"
+      ],
+      "head_after": "74dffb14750874a29874d7ba7ca9061913aa300e",
+      "head_before": "74dffb14750874a29874d7ba7ca9061913aa300e",
+      "pass": 5,
+      "recorded": "2026-12-26T04:50:17Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
