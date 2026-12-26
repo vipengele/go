@@ -92,8 +92,10 @@
 //     /var/lib/mytool, or the <PREFIX>_HOME variable in service.Config.Env, which moves every directory
 //     paths.Resolve gives, that of the instance lock included. With neither, the directory is below the
 //     home directory. systemd sets no HOME for a system service without a User, so resolving the
-//     update.Config fails; with a User the default hardening makes /home read-only, so the state cannot
-//     be written. Under ProtectSystem=strict the directory also goes in Hardening.ReadWritePaths.
+//     update.Config fails; with a User whose home is below /home, the default hardening makes it
+//     read-only, so the state cannot be written. Under ProtectSystem=strict the directory also goes in
+//     Hardening.ReadWritePaths, and has to be created before the service is installed: systemd starts no
+//     unit that lists a directory there which does not exist.
 //
 // A service that is already installed gets the new unit when it is installed again. A service with an
 // unprivileged User also needs file permissions that let it write to the directory of the binary,
