@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:behaviour-lost",
+      "check_reason": "runner.go:103-110 states the contract, ctx bounds the wait and those timeouts do not; no caller, example or document in the tree relies on them for it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/postgres/migrate/runner.go:103-110",
@@ -53,9 +54,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:denial-of-service",
+      "check_reason": "runner.go:103-110 states the contract, ctx bounds the wait and those timeouts do not; no caller, example or document in the tree relies on them for it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/postgres/migrate/runner.go:103-110",
@@ -99,13 +101,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "6cc3ed2982e42b78883d7860c09831f9f651c6ea",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T03:52:42Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
   "steps": [
@@ -120,6 +116,20 @@
       "pass": 1,
       "recorded": "2026-12-26T03:52:40Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "bb20a2de2354",
+        "f525f2f00cce"
+      ],
+      "head_after": "6cc3ed2982e42b78883d7860c09831f9f651c6ea",
+      "head_before": "6cc3ed2982e42b78883d7860c09831f9f651c6ea",
+      "pass": 1,
+      "recorded": "2026-12-26T03:52:44Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
