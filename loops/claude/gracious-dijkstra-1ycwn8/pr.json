@@ -3678,16 +3678,133 @@
       "path": "source/cli/core/host.go",
       "reason": "The dry run refuses a command line whose logging flags are refused, and the hosted logging hook runs ahead of the configuration hook.",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/cli/core/app.go:320-324",
+        "source/cli/core/host.go:80",
+        "source/cli/core/doc.go:118-122",
+        "source/cli/core/example_test.go:124-147",
+        "source/cli/core/logging.go:43-49"
+      ],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "failure_scenario": "A main calls cli.New(id, cli.WithLogging()) without WithVerbose/WithQuiet, forgets cli.UseLogging, and calls h.Add(server, app.Task(h)). There is no WithLogger. The Configure step evaluates built=false, redactionSet=false and loggingProblem != nil, so it returns nil. The Host starts `server` first, because the Task is OrderLast. `server` logs h.Logger().InfoContext(ctx, \"call\", \"Authorization\", \"Bearer abc\") and the token reaches stderr or the journal unredacted. Only then does the Task write 'invalid command tree' and stop the Host. The trigger is the documented public API; I found no in-tree main that does this, and such a tool fails every run, so the exposure is limited to the runs before the author notices.",
+        "fingerprint": "ae6fe76675e3",
+        "issue": "The guard that stops a Host whose logger lacks the App's rules is skipped when WithLogging lacks WithVerbose or WithQuiet and WithRedaction was not given. WithLogging alone promises the HTTP credential and identity rules, but in this branch the Host starts its other members on its own logger, by default logging.Default() with no rules. Credentials those members log are written in clear until the OrderLast Task reports the invalid tree. WithLogging's new doc says App.Task 'fails the run of an App that has the option without it', which is untrue here.",
+        "origin": "introduced",
+        "path": "source/cli/core/host.go",
+        "roots": [
+          5059572552
+        ],
+        "severity": "AMBER",
+        "start_line": 80
+      },
+      "fingerprint": "ae6fe76675e3",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33",
+        "fingerprints": [
+          "0fbb307aa4a8",
+          "1514fd46edc3"
+        ]
+      },
+      "line": 80,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every use of WithLogging, UseLogging, Task and host.New in Go and Markdown files. No main, example or documentation hosts an App with WithLogging without its companions. The documented hosted mains give both and call UseLogging. An App in this state fails every command line, so it is an unfinished program.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/cli/core/host.go",
+      "reachable_by": null,
+      "reason": "The path exists: for WithLogging without WithVerbose or WithQuiet, and without WithRedaction, the guard returns nil, and the Task reports the invalid tree after the other members have started. Only a main that omits both the required companions and UseLogging reaches it, against the documentation of each. Such a program can never run a command: every command line, version and --help included, exits 1. The run of such an App still fails, as the documentation says.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/cli/core/logging.go:196-197",
+        "source/commons/logging/logging.go:171-173",
+        "source/cli/core/host.go:54-58",
+        "source/cli/core/doc.go:109-122",
+        "source/cli/core/host_logging_test.go:187-193"
+      ],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "failure_scenario": "An App without WithLogging or UseLogging runs as app.Task(h) on a Host built without WithLogger. Task's guard does not fire, because neither settings.logging nor redactionSet is set. A handler does `if l, ok := cli.LoggerFrom(ctx); ok { cmd.Stderr = l.RedactingWriter(inv.Env.Stderr) }`, and the subprocess prints `Authorization: Bearer abc`. RedactingWriter finds no rules (source/commons/logging/logging.go:190) and writes the token as given. Under ExecuteArgs, ok is false and the handler takes its no-logger branch. I found no in-tree handler that does this; the trigger is the documented use of the public API. The accepted risk in docs/THREAT_MODEL.md for a library given no logger covers records written through the process default, not a RedactingWriter that bypasses a default that does redact.",
+        "fingerprint": "df1ac55d0d8c",
+        "issue": "A hosted command always gets a logger in its context, even when the App has no logging option and the Host's logger is logging.Default(), which has no redaction rules. LoggerFrom then returns ok=true, whereas under ExecuteArgs the same App returns false. The new guidance sends raw and subprocess output through logger.RedactingWriter(env.Stderr). With no rules that writer passes every line through unchanged, and it ignores even the rules of a redacting slog default. A handler that takes ok as 'a Redacting logger exists' leaks silently.",
+        "origin": "introduced",
+        "path": "source/cli/core/host.go",
+        "roots": [
+          5059572556
+        ],
+        "severity": "AMBER",
+        "start_line": 316
+      },
+      "fingerprint": "df1ac55d0d8c",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 316,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every use of LoggerFrom and RedactingWriter in Go and Markdown files. LoggerFrom is called only in the tests of cli/core, and the hosted ones that write raw output build the logger with UseLogging. Nothing treats ok as proof of rules. An application that configured no Redaction was promised none.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/cli/core/host.go",
+      "reachable_by": null,
+      "reason": "The hook does store the Host's logger whatever the options of the App, and a RedactingWriter of a logger without rules passes lines through. The leak also needs a handler that reads ok as proof that rules exist, in a program whose author configured no redaction on the App or the Host. The documentation says otherwise: LoggerFrom returns the logger of the Host, which redacts what it was built to redact, and RedactingWriter writes each line as given with no rules.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "f89497376df1",
+      "fix_files": [],
+      "line": 52,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 5,
+      "path": "source/cli/core/host_logging.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33",
-    "pass": 5,
-    "review_base": "415bc00041130c383f36b06a8d85c98d6903bbab",
-    "started": "2026-12-26T08:10:02Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
   "steps": [
@@ -3772,6 +3889,20 @@
       "head_before": "415bc00041130c383f36b06a8d85c98d6903bbab",
       "pass": 4,
       "recorded": "2026-12-26T08:05:53Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "ae6fe76675e3",
+        "df1ac55d0d8c"
+      ],
+      "head_after": "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33",
+      "head_before": "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33",
+      "pass": 5,
+      "recorded": "2026-12-26T08:10:57Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
