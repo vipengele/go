@@ -39,7 +39,13 @@ func Example_selfUpdate() {
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	// The Machine keeps the record of the update in a file and knows the running version.
-	machine, err := selfupdate.New(selfupdate.NewFileStore(filepath.Join(dir, "update.json")), "v1.0.0")
+	// Its directory is the service's; the update command keeps its own state in another one.
+	recordDir := filepath.Join(dir, "service")
+	if err := os.Mkdir(recordDir, 0o700); err != nil {
+		fmt.Println("service directory:", err)
+		return
+	}
+	machine, err := selfupdate.New(selfupdate.NewFileStore(filepath.Join(recordDir, "update.json")), "v1.0.0")
 	if err != nil {
 		fmt.Println("machine:", err)
 		return
@@ -60,7 +66,7 @@ func Example_selfUpdate() {
 		// its minisign.pub. This example verifies no release with it.
 		TrustedKeys: []string{"RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3"},
 		Version:     "v1.0.0",
-		StateDir:    filepath.Join(dir, "update"),
+		StateDir:    filepath.Join(dir, "command"),
 		BackupGuard: machine,
 	}
 	if _, _, err := cfg.UpdateCheckHooks(); err != nil {
