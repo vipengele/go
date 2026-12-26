@@ -25,9 +25,10 @@ func (l *caseLoader) body(checker *checker, c *mockCase) {
 			// A range holds the JSON types under it.
 			if isJSON(mediaType) || strings.HasSuffix(mediaType, "/*") {
 				takesJSON = true
-				if schema != nil {
-					schemas = append(schemas, schema)
+				if schema == nil {
+					schema = &jsonschema.Schema{Bool: new(true)} // accepts every value and names none
 				}
+				schemas = append(schemas, schema)
 			}
 		}
 	}

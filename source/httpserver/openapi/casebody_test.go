@@ -82,6 +82,9 @@ const bodyDocument = `{
       "requestBody": {"content": {"*/*": {"schema": {"properties": {"a": {}}}}}}}},
     "/range": {"post": {"operationId": "range", "responses": {"204": {"description": "d"}},
       "requestBody": {"content": {"application/*": {}}}}},
+    "/merge": {"post": {"operationId": "merge", "responses": {"204": {"description": "d"}},
+      "requestBody": {"content": {"application/json": {"schema": {"properties": {"a": {"type": "string"}}}},
+        "application/merge-patch+json": {}}}}},
     "/text": {"post": {"operationId": "text", "responses": {"204": {"description": "d"}},
       "requestBody": {"content": {"text/plain": {}}}}},
     "/none": {"post": {"operationId": "none", "responses": {"204": {"description": "d"}}}}
@@ -173,6 +176,10 @@ func TestLoadCasesChecksTheNamedMembersOfABody(t *testing.T) {
 		{name: "a type that is not JSON names nothing", operation: "several", body: "{c: 1}", want: []string{"/c is not named"}},
 		{name: "any media type", operation: "any", body: "{a: 1}"},
 		{name: "a JSON type without a schema", operation: "range", body: "{a: 1}", want: []string{"/a is not named"}},
+		{name: "a JSON type without a schema accepts what another refuses", operation: "merge", body: "{a: 1}"},
+		{name: "a JSON type without a schema accepts a null another refuses", operation: "merge", body: "{a: null}"},
+		{name: "a JSON type without a schema names nothing beside another", operation: "merge", body: "{b: 1}",
+			want: []string{"/b is not named"}},
 		{name: "only text", operation: "text", body: "{a: 1}", want: []string{"takes no JSON body"}},
 		{name: "no requestBody", operation: "none", body: "{a: 1}", want: []string{"takes no JSON body"}},
 	}
