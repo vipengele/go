@@ -36,7 +36,8 @@
 //
 // An [Accumulator] folds events into a [Response], and [Collect] and [Complete] do so for a whole
 // stream. The ai.Usage of the MessageStop is the cumulative total and replaces that of the
-// MessageStart. A [StopReason] says why the model stopped; its constants are prefixed Stop, since StopToolUse would otherwise collide with the ai.ToolUse type.
+// MessageStart. A [StopReason] says why the model stopped; the Stop prefix of its constants tells
+// StopToolUse apart from the ai.ToolUse content type.
 //
 // # Encoding
 //

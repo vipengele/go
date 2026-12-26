@@ -4,8 +4,7 @@ import "go.vipengele.org/ai/core"
 
 // StopReason is why the model stopped generating. The empty value is not a reason.
 //
-// The constants carry a Stop prefix because StopToolUse would otherwise collide with the ToolUse content
-// type.
+// The constants carry a Stop prefix, which tells StopToolUse apart from the ai.ToolUse content type.
 type StopReason string
 
 // The reasons a generation stops.
