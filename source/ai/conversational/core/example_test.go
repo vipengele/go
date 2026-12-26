@@ -8,6 +8,7 @@ import (
 
 	"go.vipengele.org/ai/conversational/core"
 	"go.vipengele.org/ai/conversational/core/conversationaltest"
+	"go.vipengele.org/ai/core"
 )
 
 // Example runs a conversation in which the model calls a tool twice: the caller streams, runs the tools the
@@ -21,8 +22,8 @@ func Example() {
 	}
 	weather, err := conversational.NewTool("weather", "Reports the weather of a city.",
 		func(_ context.Context, in lookup) (conversational.Result, error) {
-			return conversational.Result{Content: []conversational.Content{
-				conversational.Text{Text: "sunny in " + in.City},
+			return conversational.Result{Content: []ai.Content{
+				ai.Text{Text: "sunny in " + in.City},
 			}}, nil
 		})
 	if err != nil {
@@ -44,12 +45,12 @@ func Example() {
 
 	ctx := context.Background()
 	req := conversational.Request{
-		System: conversational.Prompt{{Text: "You report the weather.", Cache: true}},
+		System: ai.Prompt{{Text: "You report the weather.", Cache: true}},
 		Tools:  tools,
-		Messages: []conversational.Message{
-			{Role: conversational.RoleUser, Content: []conversational.Content{
-				conversational.Text{Text: "What is the weather in Lisbon?"},
-				conversational.Image{MediaType: "image/png", Data: []byte{0}},
+		Messages: []ai.Message{
+			{Role: ai.RoleUser, Content: []ai.Content{
+				ai.Text{Text: "What is the weather in Lisbon?"},
+				ai.Image{MediaType: "image/png", Data: []byte{0}},
 			}},
 		},
 	}
@@ -60,7 +61,7 @@ func Example() {
 			log.Fatal(err)
 		}
 		if resp.Stop != conversational.StopToolUse {
-			fmt.Println(resp.Message.Content[0].(conversational.Text).Text)
+			fmt.Println(resp.Message.Content[0].(ai.Text).Text)
 			break
 		}
 		results, err := tools.Execute(ctx, resp.Message)
@@ -68,11 +69,11 @@ func Example() {
 			log.Fatal(err)
 		}
 		for _, c := range results.Content {
-			r, ok := c.(conversational.ToolResult)
+			r, ok := c.(ai.ToolResult)
 			if !ok || r.IsError {
 				continue
 			}
-			fmt.Println(r.Content[0].(conversational.Text).Text)
+			fmt.Println(r.Content[0].(ai.Text).Text)
 		}
 		req.Messages = append(markCached(req.Messages), resp.Message, results)
 		if err := req.Validate(); err != nil {
@@ -93,13 +94,13 @@ func Example() {
 			var cached []bool
 			for _, c := range m.Content {
 				switch c := c.(type) {
-				case conversational.Text:
+				case ai.Text:
 					cached = append(cached, c.Cache)
-				case conversational.ToolUse:
+				case ai.ToolUse:
 					cached = append(cached, c.Cache)
-				case conversational.ToolResult:
+				case ai.ToolResult:
 					cached = append(cached, c.Cache)
-				case conversational.Image:
+				case ai.Image:
 					cached = append(cached, c.Cache)
 				}
 			}
@@ -114,7 +115,7 @@ func Example() {
 		msgs := reqs[i].Messages
 		found := false
 		for _, c := range msgs[len(msgs)-1].Content {
-			if r, ok := c.(conversational.ToolResult); ok && r.ToolUseID == want {
+			if r, ok := c.(ai.ToolResult); ok && r.ToolUseID == want {
 				status := "ok"
 				if r.IsError {
 					status = "error"
@@ -163,29 +164,29 @@ func (*exampleTB) Errorf(f string, a ...any) { log.Fatalf(f, a...) }
 
 // markCached returns msgs with every block marked cacheable, so the next request caches the whole
 // conversation so far and its new turn follows the marked prefix.
-func markCached(msgs []conversational.Message) []conversational.Message {
-	out := make([]conversational.Message, len(msgs))
+func markCached(msgs []ai.Message) []ai.Message {
+	out := make([]ai.Message, len(msgs))
 	for i, m := range msgs {
-		content := make([]conversational.Content, len(m.Content))
+		content := make([]ai.Content, len(m.Content))
 		for j, c := range m.Content {
 			switch c := c.(type) {
-			case conversational.Text:
+			case ai.Text:
 				c.Cache = true
 				content[j] = c
-			case conversational.ToolUse:
+			case ai.ToolUse:
 				c.Cache = true
 				content[j] = c
-			case conversational.ToolResult:
+			case ai.ToolResult:
 				c.Cache = true
 				content[j] = c
-			case conversational.Image:
+			case ai.Image:
 				c.Cache = true
 				content[j] = c
 			default:
 				content[j] = c
 			}
 		}
-		out[i] = conversational.Message{Role: m.Role, Content: content}
+		out[i] = ai.Message{Role: m.Role, Content: content}
 	}
 	return out
 }

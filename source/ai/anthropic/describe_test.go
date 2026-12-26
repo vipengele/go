@@ -5,16 +5,16 @@ import (
 	"testing"
 	"time"
 
-	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 )
 
-func describe(t *testing.T, b *Builder) conversational.ModelDescription {
+func describe(t *testing.T, b *Builder) ai.ModelDescription {
 	t.Helper()
 	m, err := b.Build()
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, ok := conversational.Describe(m)
+	d, ok := ai.Describe(m)
 	if !ok {
 		t.Fatal("model does not implement Describer")
 	}
@@ -26,7 +26,7 @@ func TestDescribe(t *testing.T) {
 	base := NewBuilder(c, testKey).WithModel("m").WithMaxTokens(2048)
 
 	got := describe(t, base.WithTemperature(0.5).WithCacheTTL(time.Hour))
-	want := conversational.ModelDescription{Provider: "anthropic", ID: "m", Settings: "cache_ttl=1h;max_tokens=2048;temperature=0.5"}
+	want := ai.ModelDescription{Provider: "anthropic", ID: "m", Settings: "cache_ttl=1h;max_tokens=2048;temperature=0.5"}
 	if got != want {
 		t.Errorf("description = %+v, want %+v", got, want)
 	}

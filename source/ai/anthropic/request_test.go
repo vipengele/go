@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 )
 
 // testSettings are the settings Build yields for model m with 4096 max tokens.
@@ -87,13 +88,13 @@ func toolSet(t *testing.T, tools ...conversational.Tool) conversational.ToolSet 
 	return set
 }
 
-func userText(text string) conversational.Message {
-	return conversational.Message{Role: conversational.RoleUser, Content: []conversational.Content{conversational.Text{Text: text}}}
+func userText(text string) ai.Message {
+	return ai.Message{Role: ai.RoleUser, Content: []ai.Content{ai.Text{Text: text}}}
 }
 
 func TestParamsSettings(t *testing.T) {
 	temp := 0.25
-	req := conversational.Request{Messages: []conversational.Message{userText("hi")}}
+	req := conversational.Request{Messages: []ai.Message{userText("hi")}}
 
 	s := testSettings()
 	s.temperature = &temp
@@ -121,7 +122,7 @@ func TestParamsSettings(t *testing.T) {
 // left out only when the setting is absent, so the provider's default for the model applies only then.
 func TestParamsThinkingModes(t *testing.T) {
 	c, _ := scriptedClient(t, nil)
-	req := conversational.Request{Messages: []conversational.Message{userText("hi")}}
+	req := conversational.Request{Messages: []ai.Message{userText("hi")}}
 	tests := []struct {
 		name     string
 		settings string
@@ -168,13 +169,13 @@ func TestParamsThinkingModes(t *testing.T) {
 
 func TestParamsMessages(t *testing.T) {
 	req := conversational.Request{
-		System: conversational.Prompt{{Text: "be brief"}, {Text: "be kind"}},
-		Messages: []conversational.Message{
+		System: ai.Prompt{{Text: "be brief"}, {Text: "be kind"}},
+		Messages: []ai.Message{
 			userText("hi"),
-			{Role: conversational.RoleAssistant, Content: []conversational.Content{
-				conversational.Text{Text: "looking"},
-				conversational.ToolUse{ID: "call-1", Name: "weather", Input: json.RawMessage(`{"city":"Lisbon"}`)},
-				conversational.ToolUse{ID: "call-2", Name: "weather"},
+			{Role: ai.RoleAssistant, Content: []ai.Content{
+				ai.Text{Text: "looking"},
+				ai.ToolUse{ID: "call-1", Name: "weather", Input: json.RawMessage(`{"city":"Lisbon"}`)},
+				ai.ToolUse{ID: "call-2", Name: "weather"},
 			}},
 		},
 	}
@@ -204,7 +205,7 @@ func TestParamsMessages(t *testing.T) {
 
 func TestParamsTools(t *testing.T) {
 	tool := newTool(t, "weather")
-	req := conversational.Request{Tools: toolSet(t, tool), Messages: []conversational.Message{userText("hi")}}
+	req := conversational.Request{Tools: toolSet(t, tool), Messages: []ai.Message{userText("hi")}}
 	doc := decoded(t, testSettings(), req)
 
 	got := path(t, doc, "tools", 0)
@@ -234,8 +235,8 @@ func TestParamsTools(t *testing.T) {
 
 func TestParamsImage(t *testing.T) {
 	data := []byte{0x89, 'P', 'N', 'G', 0, 1, 2}
-	req := conversational.Request{Messages: []conversational.Message{{Role: conversational.RoleUser, Content: []conversational.Content{
-		conversational.Image{MediaType: "image/png", Data: data},
+	req := conversational.Request{Messages: []ai.Message{{Role: ai.RoleUser, Content: []ai.Content{
+		ai.Image{MediaType: "image/png", Data: data},
 	}}}}
 	got := path(t, decoded(t, testSettings(), req), "messages", 0, "content", 0)
 	want := map[string]any{"type": "image", "source": map[string]any{
@@ -248,15 +249,15 @@ func TestParamsImage(t *testing.T) {
 
 func TestParamsToolResult(t *testing.T) {
 	data := []byte("gif")
-	req := conversational.Request{Messages: []conversational.Message{
+	req := conversational.Request{Messages: []ai.Message{
 		userText("hi"),
-		{Role: conversational.RoleAssistant, Content: []conversational.Content{
-			conversational.ToolUse{ID: "a", Name: "weather", Input: json.RawMessage(`{}`)},
-			conversational.ToolUse{ID: "b", Name: "weather", Input: json.RawMessage(`{}`)},
+		{Role: ai.RoleAssistant, Content: []ai.Content{
+			ai.ToolUse{ID: "a", Name: "weather", Input: json.RawMessage(`{}`)},
+			ai.ToolUse{ID: "b", Name: "weather", Input: json.RawMessage(`{}`)},
 		}},
-		{Role: conversational.RoleUser, Content: []conversational.Content{
-			conversational.ToolResult{ToolUseID: "a", IsError: true, Content: []conversational.Content{conversational.Text{Text: "failed"}}},
-			conversational.ToolResult{ToolUseID: "b", Content: []conversational.Content{conversational.Image{MediaType: "image/gif", Data: data}}},
+		{Role: ai.RoleUser, Content: []ai.Content{
+			ai.ToolResult{ToolUseID: "a", IsError: true, Content: []ai.Content{ai.Text{Text: "failed"}}},
+			ai.ToolResult{ToolUseID: "b", Content: []ai.Content{ai.Image{MediaType: "image/gif", Data: data}}},
 		}},
 	}}
 	doc := decoded(t, testSettings(), req)
@@ -279,11 +280,11 @@ func TestParamsToolResult(t *testing.T) {
 func TestParamsReturnsThinkingUnchanged(t *testing.T) {
 	const signature = "EqQBCkgIARABGAIiQL+/9xZ3k+aB/c=="
 	const thinking = "  Let me think: <a> & \"b\"\n\tthen c.  "
-	req := conversational.Request{Messages: []conversational.Message{
+	req := conversational.Request{Messages: []ai.Message{
 		userText("hi"),
-		{Role: conversational.RoleAssistant, Content: []conversational.Content{
-			conversational.Reasoning{Text: thinking, Opaque: []byte(signature)},
-			conversational.Text{Text: "answer"},
+		{Role: ai.RoleAssistant, Content: []ai.Content{
+			ai.Reasoning{Text: thinking, Opaque: []byte(signature)},
+			ai.Text{Text: "answer"},
 		}},
 		userText("more"),
 	}}
@@ -302,32 +303,32 @@ func TestParamsReturnsThinkingUnchanged(t *testing.T) {
 }
 
 // unknownContent is a Content no mapping knows; it embeds a real one to satisfy the sealed interface.
-type unknownContent struct{ conversational.Text }
+type unknownContent struct{ ai.Text }
 
 func TestParamsInvalid(t *testing.T) {
-	msg := func(c conversational.Content) []conversational.Message {
-		return []conversational.Message{{Role: conversational.RoleUser, Content: []conversational.Content{c}}}
+	msg := func(c ai.Content) []ai.Message {
+		return []ai.Message{{Role: ai.RoleUser, Content: []ai.Content{c}}}
 	}
 	tests := []struct {
 		name string
 		req  conversational.Request
 		want string
 	}{
-		{"unknown role", conversational.Request{Messages: []conversational.Message{{Role: "system"}}}, "message 0: unknown role"},
-		{"unknown content", conversational.Request{Messages: msg(unknownContent{conversational.Text{Text: "secret"}})}, "message 0 content 0: unknown content type"},
-		{"pointer content", conversational.Request{Messages: msg(&conversational.Text{Text: "secret"})}, "unknown content type"},
-		{"reasoning without signature", conversational.Request{Messages: msg(conversational.Reasoning{Text: "secret"})}, "no signature"},
-		{"signature not UTF-8", conversational.Request{Messages: msg(conversational.Reasoning{Text: "secret", Opaque: []byte{0xff}})}, "not UTF-8"},
-		{"image media type", conversational.Request{Messages: msg(conversational.Image{MediaType: "image/bmp", Data: []byte("secret")})}, "media type"},
-		{"tool result content", conversational.Request{Messages: msg(conversational.ToolResult{
-			ToolUseID: "a", Content: []conversational.Content{conversational.Reasoning{Text: "secret", Opaque: []byte("s")}},
+		{"unknown role", conversational.Request{Messages: []ai.Message{{Role: "system"}}}, "message 0: unknown role"},
+		{"unknown content", conversational.Request{Messages: msg(unknownContent{ai.Text{Text: "secret"}})}, "message 0 content 0: unknown content type"},
+		{"pointer content", conversational.Request{Messages: msg(&ai.Text{Text: "secret"})}, "unknown content type"},
+		{"reasoning without signature", conversational.Request{Messages: msg(ai.Reasoning{Text: "secret"})}, "no signature"},
+		{"signature not UTF-8", conversational.Request{Messages: msg(ai.Reasoning{Text: "secret", Opaque: []byte{0xff}})}, "not UTF-8"},
+		{"image media type", conversational.Request{Messages: msg(ai.Image{MediaType: "image/bmp", Data: []byte("secret")})}, "media type"},
+		{"tool result content", conversational.Request{Messages: msg(ai.ToolResult{
+			ToolUseID: "a", Content: []ai.Content{ai.Reasoning{Text: "secret", Opaque: []byte("s")}},
 		})}, "tool result content 0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := testSettings().params(tt.req)
-			var ce *conversational.Error
-			if !errors.As(err, &ce) || ce.Kind != conversational.InvalidRequest {
+			var ce *ai.Error
+			if !errors.As(err, &ce) || ce.Kind != ai.InvalidRequest {
 				t.Fatalf("err = %v, want an InvalidRequest", err)
 			}
 			cause := errors.Unwrap(err).Error()
@@ -343,17 +344,17 @@ func TestParamsInvalid(t *testing.T) {
 
 func TestParamsDropsEmptyText(t *testing.T) {
 	req := conversational.Request{
-		System: conversational.Prompt{{Text: ""}, {Text: " \t"}, {Text: "sys"}},
-		Messages: []conversational.Message{
+		System: ai.Prompt{{Text: ""}, {Text: " \t"}, {Text: "sys"}},
+		Messages: []ai.Message{
 			userText("hi"),
-			{Role: conversational.RoleAssistant, Content: []conversational.Content{
-				conversational.Text{},
-				conversational.Text{Text: "\n\n"},
-				conversational.ToolUse{ID: "a", Name: "weather", Input: json.RawMessage(`{}`)},
+			{Role: ai.RoleAssistant, Content: []ai.Content{
+				ai.Text{},
+				ai.Text{Text: "\n\n"},
+				ai.ToolUse{ID: "a", Name: "weather", Input: json.RawMessage(`{}`)},
 			}},
-			{Role: conversational.RoleUser, Content: []conversational.Content{
-				conversational.ToolResult{ToolUseID: "a", Content: []conversational.Content{
-					conversational.Text{}, conversational.Text{Text: "\n"}, conversational.Text{Text: "ok"},
+			{Role: ai.RoleUser, Content: []ai.Content{
+				ai.ToolResult{ToolUseID: "a", Content: []ai.Content{
+					ai.Text{}, ai.Text{Text: "\n"}, ai.Text{Text: "ok"},
 				}},
 			}},
 		},
@@ -373,9 +374,9 @@ func TestParamsDropsEmptyText(t *testing.T) {
 }
 
 func TestParamsRefusesMessageWithOnlyEmptyText(t *testing.T) {
-	_, err := testSettings().params(conversational.Request{Messages: []conversational.Message{userText("")}})
-	var ce *conversational.Error
-	if !errors.As(err, &ce) || ce.Kind != conversational.InvalidRequest {
+	_, err := testSettings().params(conversational.Request{Messages: []ai.Message{userText("")}})
+	var ce *ai.Error
+	if !errors.As(err, &ce) || ce.Kind != ai.InvalidRequest {
 		t.Fatalf("err = %v, want an InvalidRequest", err)
 	}
 	if !bytes.Contains([]byte(errors.Unwrap(err).Error()), []byte("message 0: no content")) {
@@ -384,25 +385,25 @@ func TestParamsRefusesMessageWithOnlyEmptyText(t *testing.T) {
 }
 
 // toolTurn is a request whose last user message, answering tool uses "a" and "b", holds content.
-func toolTurn(content ...conversational.Content) conversational.Request {
-	return conversational.Request{Messages: []conversational.Message{
+func toolTurn(content ...ai.Content) conversational.Request {
+	return conversational.Request{Messages: []ai.Message{
 		userText("hi"),
-		{Role: conversational.RoleAssistant, Content: []conversational.Content{
-			conversational.ToolUse{ID: "a", Name: "weather", Input: json.RawMessage(`{}`)},
-			conversational.ToolUse{ID: "b", Name: "weather", Input: json.RawMessage(`{}`)},
+		{Role: ai.RoleAssistant, Content: []ai.Content{
+			ai.ToolUse{ID: "a", Name: "weather", Input: json.RawMessage(`{}`)},
+			ai.ToolUse{ID: "b", Name: "weather", Input: json.RawMessage(`{}`)},
 		}},
-		{Role: conversational.RoleUser, Content: content},
+		{Role: ai.RoleUser, Content: content},
 	}}
 }
 
-func result(id, text string) conversational.ToolResult {
-	return conversational.ToolResult{ToolUseID: id, Content: []conversational.Content{conversational.Text{Text: text}}}
+func result(id, text string) ai.ToolResult {
+	return ai.ToolResult{ToolUseID: id, Content: []ai.Content{ai.Text{Text: text}}}
 }
 
 func TestParamsRefusesToolResultAfterOtherContent(t *testing.T) {
-	_, err := testSettings().params(toolTurn(conversational.Text{Text: "secret"}, result("a", "secret")))
-	var ce *conversational.Error
-	if !errors.As(err, &ce) || ce.Kind != conversational.InvalidRequest {
+	_, err := testSettings().params(toolTurn(ai.Text{Text: "secret"}, result("a", "secret")))
+	var ce *ai.Error
+	if !errors.As(err, &ce) || ce.Kind != ai.InvalidRequest {
 		t.Fatalf("err = %v, want an InvalidRequest", err)
 	}
 	cause := errors.Unwrap(err).Error()
@@ -417,12 +418,12 @@ func TestParamsRefusesToolResultAfterOtherContent(t *testing.T) {
 func TestParamsKeepsToolResultsFirst(t *testing.T) {
 	tests := []struct {
 		name    string
-		content []conversational.Content
+		content []ai.Content
 		want    []string
 	}{
-		{"result then text", []conversational.Content{result("a", "ok"), conversational.Text{Text: "more"}}, []string{"tool_result", "text"}},
-		{"blank text then result", []conversational.Content{conversational.Text{Text: " \n"}, result("a", "ok")}, []string{"tool_result"}},
-		{"results then text", []conversational.Content{result("a", "ok"), result("b", "ok"), conversational.Text{Text: "more"}}, []string{"tool_result", "tool_result", "text"}},
+		{"result then text", []ai.Content{result("a", "ok"), ai.Text{Text: "more"}}, []string{"tool_result", "text"}},
+		{"blank text then result", []ai.Content{ai.Text{Text: " \n"}, result("a", "ok")}, []string{"tool_result"}},
+		{"results then text", []ai.Content{result("a", "ok"), result("b", "ok"), ai.Text{Text: "more"}}, []string{"tool_result", "tool_result", "text"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

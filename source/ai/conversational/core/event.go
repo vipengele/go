@@ -1,5 +1,7 @@
 package conversational
 
+import "go.vipengele.org/ai/core"
+
 // Event is one step of a streamed response: MessageStart, BlockStart, BlockDelta, BlockStop or MessageStop.
 // The interface is sealed, so a consumer handles exactly these types.
 //
@@ -11,8 +13,8 @@ type Event interface {
 
 // MessageStart opens the stream with the role of the message and the usage known so far.
 type MessageStart struct {
-	Role  Role
-	Usage Usage
+	Role  ai.Role
+	Usage ai.Usage
 }
 
 // BlockStart opens the block at Index. Content is the block's initial value: Text, ToolUse or Reasoning.
@@ -20,7 +22,7 @@ type MessageStart struct {
 // adapter starts a block empty.
 type BlockStart struct {
 	Index   int
-	Content Content
+	Content ai.Content
 }
 
 // BlockDelta adds Delta to the block at Index. The delta type matches the block: TextDelta for Text,
@@ -40,7 +42,7 @@ type BlockStop struct {
 // MessageStop is incomplete.
 type MessageStop struct {
 	Stop  StopReason
-	Usage Usage
+	Usage ai.Usage
 }
 
 func (MessageStart) event() {}

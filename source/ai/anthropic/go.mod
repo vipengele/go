@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0
 	go.vipengele.org/ai/conversational/core v0.1.0
+	go.vipengele.org/ai/core v0.0.0
 	go.vipengele.org/httpclient v0.3.0
 )
 

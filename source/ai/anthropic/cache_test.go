@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 )
 
 // breakpointPaths lists the location of every cache_control in the serialized body, as "tools.1",
@@ -64,21 +65,21 @@ func cachedConversation(t *testing.T) conversational.Request {
 	t.Helper()
 	return conversational.Request{
 		Tools: toolSet(t, newTool(t, "first"), newTool(t, "second")),
-		System: conversational.Prompt{
+		System: ai.Prompt{
 			{Text: "stable 1", Cache: true}, {Text: "stable 2", Cache: true},
 		},
-		Messages: []conversational.Message{
-			{Role: conversational.RoleUser, Content: []conversational.Content{conversational.Text{Text: "q1", Cache: true}}},
-			{Role: conversational.RoleAssistant, Content: []conversational.Content{
-				conversational.Text{Text: "a1", Cache: true},
-				conversational.ToolUse{ID: "u", Name: "first", Input: json.RawMessage(`{}`), Cache: true},
+		Messages: []ai.Message{
+			{Role: ai.RoleUser, Content: []ai.Content{ai.Text{Text: "q1", Cache: true}}},
+			{Role: ai.RoleAssistant, Content: []ai.Content{
+				ai.Text{Text: "a1", Cache: true},
+				ai.ToolUse{ID: "u", Name: "first", Input: json.RawMessage(`{}`), Cache: true},
 			}},
-			{Role: conversational.RoleUser, Content: []conversational.Content{
-				conversational.ToolResult{ToolUseID: "u", Content: []conversational.Content{conversational.Text{Text: "r"}}, Cache: true},
+			{Role: ai.RoleUser, Content: []ai.Content{
+				ai.ToolResult{ToolUseID: "u", Content: []ai.Content{ai.Text{Text: "r"}}, Cache: true},
 			}},
-			{Role: conversational.RoleAssistant, Content: []conversational.Content{
-				conversational.Reasoning{Text: "hmm", Opaque: []byte("sig")},
-				conversational.Text{Text: "a2"},
+			{Role: ai.RoleAssistant, Content: []ai.Content{
+				ai.Reasoning{Text: "hmm", Opaque: []byte("sig")},
+				ai.Text{Text: "a2"},
 			}},
 			userText("q2"),
 		},
@@ -128,7 +129,7 @@ func TestUncachedToolLeavesLaterPrefixesUncached(t *testing.T) {
 
 func TestUnmarkedSystemBlockLeavesMessagesUncached(t *testing.T) {
 	req := cachedConversation(t)
-	req.System = append(req.System, conversational.Text{Text: "today is Friday"})
+	req.System = append(req.System, ai.Text{Text: "today is Friday"})
 	if err := req.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestUnmarkedSystemBlockLeavesMessagesUncached(t *testing.T) {
 
 func TestBlankUnmarkedSystemBlockKeepsMessageBreakpoint(t *testing.T) {
 	req := cachedConversation(t)
-	req.System = append(req.System, conversational.Text{Text: " \n"})
+	req.System = append(req.System, ai.Text{Text: " \n"})
 	if err := req.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -170,15 +171,15 @@ func TestBreakpointTTL(t *testing.T) {
 }
 
 func TestNoBreakpointOnReasoning(t *testing.T) {
-	req := conversational.Request{Messages: []conversational.Message{
-		{Role: conversational.RoleUser, Content: []conversational.Content{conversational.Text{Text: "q", Cache: true}}},
-		{Role: conversational.RoleAssistant, Content: []conversational.Content{
-			conversational.Reasoning{Text: "r1", Opaque: []byte("s1")},
-			conversational.Text{Text: "a", Cache: true},
-			conversational.Reasoning{Text: "r2", Opaque: []byte("s2")},
+	req := conversational.Request{Messages: []ai.Message{
+		{Role: ai.RoleUser, Content: []ai.Content{ai.Text{Text: "q", Cache: true}}},
+		{Role: ai.RoleAssistant, Content: []ai.Content{
+			ai.Reasoning{Text: "r1", Opaque: []byte("s1")},
+			ai.Text{Text: "a", Cache: true},
+			ai.Reasoning{Text: "r2", Opaque: []byte("s2")},
 		}},
-		{Role: conversational.RoleAssistant, Content: []conversational.Content{
-			conversational.Reasoning{Text: "r3", Opaque: []byte("s3")},
+		{Role: ai.RoleAssistant, Content: []ai.Content{
+			ai.Reasoning{Text: "r3", Opaque: []byte("s3")},
 		}},
 	}}
 	got := breakpointPaths(t, decoded(t, testSettings(), req), "5m")
@@ -190,8 +191,8 @@ func TestNoBreakpointOnReasoning(t *testing.T) {
 func TestNoBreakpointWithoutCacheableItems(t *testing.T) {
 	req := conversational.Request{
 		Tools:    toolSet(t, newTool(t, "a").Uncached()),
-		System:   conversational.Prompt{{Text: "s"}},
-		Messages: []conversational.Message{userText("q")},
+		System:   ai.Prompt{{Text: "s"}},
+		Messages: []ai.Message{userText("q")},
 	}
 	if got := breakpointPaths(t, decoded(t, testSettings(), req), "5m"); len(got) != 0 {
 		t.Errorf("breakpoints = %v, want none", got)
@@ -200,22 +201,22 @@ func TestNoBreakpointWithoutCacheableItems(t *testing.T) {
 
 func TestAtMostThreeBreakpoints(t *testing.T) {
 	var tools []conversational.Tool
-	var system conversational.Prompt
-	var content []conversational.Content
+	var system ai.Prompt
+	var content []ai.Content
 	for i := range 6 {
 		tools = append(tools, newTool(t, fmt.Sprintf("t%d", i)))
-		system = append(system, conversational.Text{Text: fmt.Sprintf("s%d", i), Cache: true})
+		system = append(system, ai.Text{Text: fmt.Sprintf("s%d", i), Cache: true})
 		content = append(content,
-			conversational.Text{Text: fmt.Sprintf("c%d", i), Cache: true},
-			conversational.Image{MediaType: "image/png", Data: []byte{byte(i)}, Cache: true})
+			ai.Text{Text: fmt.Sprintf("c%d", i), Cache: true},
+			ai.Image{MediaType: "image/png", Data: []byte{byte(i)}, Cache: true})
 	}
 	req := conversational.Request{
 		Tools:  toolSet(t, tools...),
 		System: system,
-		Messages: []conversational.Message{
-			{Role: conversational.RoleUser, Content: content},
-			{Role: conversational.RoleAssistant, Content: []conversational.Content{conversational.Text{Text: "a", Cache: true}}},
-			{Role: conversational.RoleUser, Content: content},
+		Messages: []ai.Message{
+			{Role: ai.RoleUser, Content: content},
+			{Role: ai.RoleAssistant, Content: []ai.Content{ai.Text{Text: "a", Cache: true}}},
+			{Role: ai.RoleUser, Content: content},
 		},
 	}
 	got := breakpointPaths(t, decoded(t, testSettings(), req), "5m")
@@ -244,12 +245,12 @@ func TestLastIndex(t *testing.T) {
 
 func TestBreakpointSkipsEmptyText(t *testing.T) {
 	req := conversational.Request{
-		System: conversational.Prompt{{Text: "stable", Cache: true}, {Text: "", Cache: true}, {Text: " \n", Cache: true}},
-		Messages: []conversational.Message{
-			{Role: conversational.RoleAssistant, Content: []conversational.Content{
-				conversational.Text{Text: "kept", Cache: true},
-				conversational.Text{Text: "", Cache: true},
-				conversational.Text{Text: "\n\n", Cache: true},
+		System: ai.Prompt{{Text: "stable", Cache: true}, {Text: "", Cache: true}, {Text: " \n", Cache: true}},
+		Messages: []ai.Message{
+			{Role: ai.RoleAssistant, Content: []ai.Content{
+				ai.Text{Text: "kept", Cache: true},
+				ai.Text{Text: "", Cache: true},
+				ai.Text{Text: "\n\n", Cache: true},
 			}},
 		},
 	}
@@ -263,22 +264,22 @@ func TestBreakpointSkipsEmptyText(t *testing.T) {
 func TestFullyMarkedRequestValidatesAndGetsEveryPrefixBreakpoint(t *testing.T) {
 	req := conversational.Request{
 		Tools: toolSet(t, newTool(t, "first"), newTool(t, "second")),
-		System: conversational.Prompt{
+		System: ai.Prompt{
 			{Text: "stable 1", Cache: true}, {Text: "stable 2", Cache: true},
 		},
-		Messages: []conversational.Message{
-			{Role: conversational.RoleUser, Content: []conversational.Content{
-				conversational.Text{Text: "q1", Cache: true},
-				conversational.Image{MediaType: "image/png", Data: []byte{1}, Cache: true},
+		Messages: []ai.Message{
+			{Role: ai.RoleUser, Content: []ai.Content{
+				ai.Text{Text: "q1", Cache: true},
+				ai.Image{MediaType: "image/png", Data: []byte{1}, Cache: true},
 			}},
-			{Role: conversational.RoleAssistant, Content: []conversational.Content{
-				conversational.Reasoning{Text: "hmm", Opaque: []byte("sig")},
-				conversational.Text{Text: "a1", Cache: true},
-				conversational.ToolUse{ID: "u", Name: "first", Input: json.RawMessage(`{}`), Cache: true},
+			{Role: ai.RoleAssistant, Content: []ai.Content{
+				ai.Reasoning{Text: "hmm", Opaque: []byte("sig")},
+				ai.Text{Text: "a1", Cache: true},
+				ai.ToolUse{ID: "u", Name: "first", Input: json.RawMessage(`{}`), Cache: true},
 			}},
-			{Role: conversational.RoleUser, Content: []conversational.Content{
-				conversational.ToolResult{ToolUseID: "u", Content: []conversational.Content{conversational.Text{Text: "r"}}, Cache: true},
-				conversational.Text{Text: "q2", Cache: true},
+			{Role: ai.RoleUser, Content: []ai.Content{
+				ai.ToolResult{ToolUseID: "u", Content: []ai.Content{ai.Text{Text: "r"}}, Cache: true},
+				ai.Text{Text: "q2", Cache: true},
 			}},
 		},
 	}

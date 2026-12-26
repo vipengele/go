@@ -11,10 +11,11 @@ import (
 	sdk "github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/packages/param"
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 )
 
 // params maps req and the model's settings to the SDK's message parameters, with the cache breakpoints of
-// placeBreakpoints. Input it cannot map is a conversational.Error of kind InvalidRequest whose cause names
+// placeBreakpoints. Input it cannot map is an ai.Error of kind InvalidRequest whose cause names
 // the position at fault and never the content.
 //
 // A Text with no text, or only whitespace, is dropped from the system prompt, the messages and the tool results: the provider
@@ -61,9 +62,9 @@ func (s settings) params(req conversational.Request) (sdk.MessageNewParams, erro
 	for i, m := range req.Messages {
 		var role sdk.MessageParamRole
 		switch m.Role {
-		case conversational.RoleUser:
+		case ai.RoleUser:
 			role = sdk.MessageParamRoleUser
-		case conversational.RoleAssistant:
+		case ai.RoleAssistant:
 			role = sdk.MessageParamRoleAssistant
 		default:
 			return sdk.MessageNewParams{}, invalid("message %d: unknown role", i)
@@ -71,10 +72,10 @@ func (s settings) params(req conversational.Request) (sdk.MessageNewParams, erro
 		blocks := make([]sdk.ContentBlockParamUnion, 0, len(m.Content))
 		other := false
 		for j, c := range m.Content {
-			if t, ok := c.(conversational.Text); ok && blank(t.Text) {
+			if t, ok := c.(ai.Text); ok && blank(t.Text) {
 				continue
 			}
-			if _, ok := c.(conversational.ToolResult); !ok {
+			if _, ok := c.(ai.ToolResult); !ok {
 				other = true
 			} else if other && role == sdk.MessageParamRoleUser {
 				return sdk.MessageNewParams{}, invalid("message %d content %d: a tool result follows other content", i, j)
@@ -129,11 +130,11 @@ func toolParam(spec conversational.ToolSpec) (sdk.ToolParam, error) {
 // A Reasoning whose Opaque starts with redactedPrefix stands for a redacted_thinking block: the rest of the
 // Opaque is its data, sent back unchanged. No signature starts with the prefix, whose colon is outside the
 // base64 alphabet.
-func contentBlock(c conversational.Content, cc sdk.CacheControlEphemeralParam) (sdk.ContentBlockParamUnion, error) {
+func contentBlock(c ai.Content, cc sdk.CacheControlEphemeralParam) (sdk.ContentBlockParamUnion, error) {
 	switch v := c.(type) {
-	case conversational.Text:
+	case ai.Text:
 		return sdk.ContentBlockParamUnion{OfText: &sdk.TextBlockParam{Text: v.Text, CacheControl: cc}}, nil
-	case conversational.ToolUse:
+	case ai.ToolUse:
 		input := v.Input
 		if len(input) == 0 {
 			input = json.RawMessage(`{}`)
@@ -141,19 +142,19 @@ func contentBlock(c conversational.Content, cc sdk.CacheControlEphemeralParam) (
 		return sdk.ContentBlockParamUnion{OfToolUse: &sdk.ToolUseBlockParam{
 			ID: v.ID, Name: v.Name, Input: input, CacheControl: cc,
 		}}, nil
-	case conversational.ToolResult:
+	case ai.ToolResult:
 		res := sdk.ToolResultBlockParam{ToolUseID: v.ToolUseID, CacheControl: cc}
 		if v.IsError {
 			res.IsError = sdk.Bool(true)
 		}
 		for k, n := range v.Content {
 			switch n := n.(type) {
-			case conversational.Text:
+			case ai.Text:
 				if blank(n.Text) {
 					continue
 				}
 				res.Content = append(res.Content, sdk.ToolResultBlockParamContentUnion{OfText: &sdk.TextBlockParam{Text: n.Text}})
-			case conversational.Image:
+			case ai.Image:
 				img, err := imageBlock(n, sdk.CacheControlEphemeralParam{})
 				if err != nil {
 					return sdk.ContentBlockParamUnion{}, fmt.Errorf("tool result content %d: %w", k, err)
@@ -164,13 +165,13 @@ func contentBlock(c conversational.Content, cc sdk.CacheControlEphemeralParam) (
 			}
 		}
 		return sdk.ContentBlockParamUnion{OfToolResult: &res}, nil
-	case conversational.Image:
+	case ai.Image:
 		img, err := imageBlock(v, cc)
 		if err != nil {
 			return sdk.ContentBlockParamUnion{}, err
 		}
 		return sdk.ContentBlockParamUnion{OfImage: &img}, nil
-	case conversational.Reasoning:
+	case ai.Reasoning:
 		if len(v.Opaque) == 0 {
 			return sdk.ContentBlockParamUnion{}, errors.New("reasoning has no signature")
 		}
@@ -188,7 +189,7 @@ func contentBlock(c conversational.Content, cc sdk.CacheControlEphemeralParam) (
 }
 
 // imageBlock maps an image to a base64 source. The media type is one the provider accepts.
-func imageBlock(img conversational.Image, cc sdk.CacheControlEphemeralParam) (sdk.ImageBlockParam, error) {
+func imageBlock(img ai.Image, cc sdk.CacheControlEphemeralParam) (sdk.ImageBlockParam, error) {
 	mt := sdk.Base64ImageSourceMediaType(img.MediaType)
 	switch mt {
 	case sdk.Base64ImageSourceMediaTypeImageJPEG, sdk.Base64ImageSourceMediaTypeImagePNG,
@@ -200,8 +201,8 @@ func imageBlock(img conversational.Image, cc sdk.CacheControlEphemeralParam) (sd
 	return sdk.ImageBlockParam{Source: sdk.ImageBlockParamSourceUnion{OfBase64: &src}, CacheControl: cc}, nil
 }
 
-// invalid returns a conversational.Error of kind InvalidRequest. Its cause is built from positions and fixed
+// invalid returns an ai.Error of kind InvalidRequest. Its cause is built from positions and fixed
 // text, never from the request's content.
 func invalid(format string, args ...any) error {
-	return &conversational.Error{Kind: conversational.InvalidRequest, Err: fmt.Errorf("anthropic: "+format, args...)}
+	return &ai.Error{Kind: ai.InvalidRequest, Err: fmt.Errorf("anthropic: "+format, args...)}
 }

@@ -4,13 +4,13 @@ import (
 	"strconv"
 	"strings"
 
-	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 )
 
 // Describe describes the model from its settings alone, never the client or the API key. The settings use
 // the keys of the settings string, sorted. cache_ttl and max_tokens carry their effective values, and
 // temperature and thinking are left out when not set.
-func (m *anthropicModel) Describe() conversational.ModelDescription {
+func (m *anthropicModel) Describe() ai.ModelDescription {
 	s := m.settings
 	var kv []string
 	if s.cacheTTL != 0 {
@@ -32,5 +32,5 @@ func (m *anthropicModel) Describe() conversational.ModelDescription {
 	case thinkingAdaptive:
 		kv = append(kv, "thinking=adaptive")
 	}
-	return conversational.ModelDescription{Provider: "anthropic", ID: s.model, Settings: strings.Join(kv, ";")}
+	return ai.ModelDescription{Provider: "anthropic", ID: s.model, Settings: strings.Join(kv, ";")}
 }

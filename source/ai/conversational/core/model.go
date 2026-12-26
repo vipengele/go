@@ -10,7 +10,7 @@ import (
 // Stream sends the request and yields the response as Events. A request that fails before any event, whether
 // by Request.Validate, the network or the provider, yields exactly one (nil, err). An error after events ends
 // the stream: the iterator yields (nil, err) and stops, and a provider's error event is surfaced the same
-// way. Every error is an *Error.
+// way. Every error is an *ai.Error.
 //
 // A MessageStop is terminal and means success: an adapter emits it only once the response is known to have
 // succeeded, and yields nothing after it, no error included.
@@ -35,7 +35,7 @@ func Complete(ctx context.Context, m Model, req Request) (*Response, error) {
 // When the stream fails after its MessageStart, or ends before its MessageStop, Collect returns the
 // Response assembled from the completed blocks together with the error, and a block still open is left out.
 // When the stream fails before any event, the Response is nil. A stream that ends with no MessageStop is an
-// *Error of kind Other.
+// *ai.Error of kind ai.Other.
 func Collect(seq iter.Seq2[Event, error]) (*Response, error) {
 	var acc Accumulator
 	var err error

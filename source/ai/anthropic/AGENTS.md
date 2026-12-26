@@ -2,7 +2,8 @@
 
 `go.vipengele.org/ai/anthropic`: the Anthropic adapter of `go.vipengele.org/ai/conversational/core`. It
 implements `conversational.Model` over the Messages API, streaming, through the official SDK, which sends
-through a caller-supplied `httpclient.Client`. Read `doc.go` first. The package is named `anthropic`; the
+through a caller-supplied `httpclient.Client`. Content, messages, usage, settings, the model description and
+the error are those of `go.vipengele.org/ai/core`, package `ai` (ADR-0062). Read `doc.go` first. The package is named `anthropic`; the
 SDK is imported as `sdk`.
 
 ## Commands (run from `source/ai/anthropic`)
@@ -20,7 +21,8 @@ ANTHROPIC_TEST_API_KEY=... go test -run Live -v ./...   # the live test, by hand
 ## Gotchas
 
 - `depguard` in `.golangci.yml` allows the standard library, this module,
-  `go.vipengele.org/ai/conversational/core`, `go.vipengele.org/httpclient` and the Anthropic SDK, nothing else.
+  `go.vipengele.org/ai/conversational/core`, `go.vipengele.org/ai/core`, `go.vipengele.org/httpclient` and the
+  Anthropic SDK, nothing else.
 - `gochecknoglobals` rejects any package-level `var`, test files included: tables and fixtures are
   functions or constants.
 - The SDK client is built with `WithoutEnvironmentDefaults` and `WithMaxRetries(0)`: no `ANTHROPIC_*`
@@ -48,11 +50,13 @@ ANTHROPIC_TEST_API_KEY=... go test -run Live -v ./...   # the live test, by hand
 - The cause of a classified error is a copy of the SDK's `*sdk.Error` whose request keeps only its method and
   URL and whose response has no body and no request. Its `Error()` text can carry the provider's message, so
   it is documented as unfit to log or show to an end user.
-- Errors name a position or a setting and never a value, the API key or the prompt.
+- Errors name a position or a setting and never a value, the API key or the prompt. Only a settings string's
+  errors, which `ai.ParseSettings` and `Unused` make, print their cause; the adapter marks none of its own with
+  `ai.Printable`, so a position is read from `Err`.
 - The `testdata/*.sse` fixtures are written by hand from the API's documented events, so they prove the
   mapping and not that the API still behaves so; `live_test.go` is that check. It is skipped without
   `ANTHROPIC_TEST_API_KEY` and has no CI job. Run it by hand after a change to the request mapping, the
   stream mapping or the error mapping, and attach its output to the pull request.
-- `Describe` builds the `ModelDescription` from the settings alone, with effective values for `cache_ttl`
+- `Describe` builds the `ai.ModelDescription` from the settings alone, with effective values for `cache_ttl`
   and `max_tokens`; a new setting that changes what the provider is asked must appear in it, or two
   differently configured models describe as one.

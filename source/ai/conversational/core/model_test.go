@@ -6,6 +6,8 @@ import (
 	"iter"
 	"reflect"
 	"testing"
+
+	"go.vipengele.org/ai/core"
 )
 
 // streamFunc is a Model that replays a fixed stream.
@@ -31,11 +33,11 @@ func replay(err error, evs ...Event) iter.Seq2[Event, error] {
 
 func textReply() []Event {
 	return []Event{
-		MessageStart{Role: RoleAssistant, Usage: Usage{Input: 4}},
-		BlockStart{0, Text{}},
+		MessageStart{Role: ai.RoleAssistant, Usage: ai.Usage{Input: 4}},
+		BlockStart{0, ai.Text{}},
 		BlockDelta{0, TextDelta{"hi"}},
 		BlockStop{0},
-		MessageStop{Stop: StopRefusal, Usage: Usage{Input: 4, Output: 1}},
+		MessageStop{Stop: StopRefusal, Usage: ai.Usage{Input: 4, Output: 1}},
 	}
 }
 
@@ -46,9 +48,9 @@ func TestCompleteTextReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := &Response{
-		Message: Message{Role: RoleAssistant, Content: []Content{Text{Text: "hi"}}},
+		Message: ai.Message{Role: ai.RoleAssistant, Content: []ai.Content{ai.Text{Text: "hi"}}},
 		Stop:    StopRefusal,
-		Usage:   Usage{Input: 4, Output: 1},
+		Usage:   ai.Usage{Input: 4, Output: 1},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -56,33 +58,33 @@ func TestCompleteTextReply(t *testing.T) {
 }
 
 func TestCollectErrorAfterEventsKeepsCompletedBlocks(t *testing.T) {
-	cause := &Error{Kind: Overloaded}
+	cause := &ai.Error{Kind: ai.Overloaded}
 	got, err := Collect(replay(cause,
-		MessageStart{Role: RoleAssistant},
-		BlockStart{0, Text{}},
+		MessageStart{Role: ai.RoleAssistant},
+		BlockStart{0, ai.Text{}},
 		BlockDelta{0, TextDelta{"done"}},
 		BlockStop{0},
-		BlockStart{1, Text{}},
+		BlockStart{1, ai.Text{}},
 		BlockDelta{1, TextDelta{"cut"}},
 	))
 	if err != cause {
 		t.Fatalf("err = %v", err)
 	}
-	if got == nil || !reflect.DeepEqual(got.Message.Content, []Content{Text{Text: "done"}}) {
+	if got == nil || !reflect.DeepEqual(got.Message.Content, []ai.Content{ai.Text{Text: "done"}}) {
 		t.Errorf("got %+v", got)
 	}
 }
 
 func TestCollectEndWithoutMessageStop(t *testing.T) {
 	got, err := Collect(replay(nil, textReply()[:3]...))
-	var e *Error
-	if !errors.As(err, &e) || e.Kind != Other || got == nil {
+	var e *ai.Error
+	if !errors.As(err, &e) || e.Kind != ai.Other || got == nil {
 		t.Errorf("got %+v, err %v", got, err)
 	}
 }
 
 func TestCollectFailureBeforeAnyEvent(t *testing.T) {
-	cause := &Error{Kind: InvalidRequest}
+	cause := &ai.Error{Kind: ai.InvalidRequest}
 	got, err := Complete(context.Background(),
 		streamFunc(func(context.Context, Request) iter.Seq2[Event, error] { return replay(cause) }), Request{})
 	if got != nil || err != cause {

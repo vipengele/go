@@ -5,6 +5,7 @@ import (
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 )
 
 // breakpoints are the positions of the cache breakpoints of a request, at most one in each of the three
@@ -42,8 +43,8 @@ func placeBreakpoints(req conversational.Request) breakpoints {
 	if slices.ContainsFunc(specs, func(s conversational.ToolSpec) bool { return s.Uncached }) {
 		return bp
 	}
-	bp.system = lastIndex(req.System, func(t conversational.Text) bool { return t.Cache && !blank(t.Text) })
-	if slices.ContainsFunc(req.System, func(t conversational.Text) bool { return !t.Cache && !blank(t.Text) }) {
+	bp.system = lastIndex(req.System, func(t ai.Text) bool { return t.Cache && !blank(t.Text) })
+	if slices.ContainsFunc(req.System, func(t ai.Text) bool { return !t.Cache && !blank(t.Text) }) {
 		return bp
 	}
 	for i := len(req.Messages) - 1; i >= 0; i-- {
@@ -57,15 +58,15 @@ func placeBreakpoints(req conversational.Request) breakpoints {
 
 // cacheable reports whether c carries the cacheable mark and is sent. Reasoning has no mark, and an empty
 // or whitespace-only Text is not sent.
-func cacheable(c conversational.Content) bool {
+func cacheable(c ai.Content) bool {
 	switch v := c.(type) {
-	case conversational.Text:
+	case ai.Text:
 		return v.Cache && !blank(v.Text)
-	case conversational.ToolUse:
+	case ai.ToolUse:
 		return v.Cache
-	case conversational.ToolResult:
+	case ai.ToolResult:
 		return v.Cache
-	case conversational.Image:
+	case ai.Image:
 		return v.Cache
 	}
 	return false
