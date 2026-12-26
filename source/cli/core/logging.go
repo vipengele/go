@@ -44,6 +44,9 @@ import (
 // The App also needs [WithVerbose] and [WithQuiet]: without either, every execution returns
 // [ExitError] after writing "<name>: invalid command tree" to env.Stderr, followed by a row naming
 // the options it lacks, and calls no run function.
+//
+// Under a Host, [App.Task] describes the logger a command gets, and [UseLogging] takes the place of
+// this option.
 func WithLogging() Option {
 	return func(s *settings) { s.logging = true }
 }
@@ -194,14 +197,15 @@ func LoggerFrom(ctx context.Context) (*logging.Logger, bool) {
 // LogWriterFrom returns the redacting writer beneath the logger the hook of [WithLogging]
 // built, its [logging.Logger.Writer], and whether the context carries one, from the same contexts
 // as [LoggerFrom]. It
-// reports false when the App has no [WithLogging]. Text written to it, raw or subprocess output
+// reports false when the App has no [WithLogging], and under a Host whose logger has no such writer,
+// as one of [logging.Default] or [logging.Wrap] has none. Text written to it, raw or subprocess output
 // included, is redacted like the records of the logger, each line read as JSON or as plain text by
 // its own shape whatever --log-format, and reaches the env.Stderr of the execution line by line; the
 // App flushes what it still holds, a line without its newline, when the run ends, which for a run
 // abandoned on a second interrupt is after the execution returns.
 func LogWriterFrom(ctx context.Context) (*redaction.Writer, bool) {
 	logger, ok := LoggerFrom(ctx)
-	if !ok {
+	if !ok || logger.Writer() == nil {
 		return nil, false
 	}
 	return logger.Writer(), true

@@ -1,0 +1,211 @@
+package cli_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	cli "go.vipengele.org/cli/core"
+	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/redaction"
+	"go.vipengele.org/host"
+)
+
+// logged are the standard flags [cli.UseLogging] needs.
+func logged(opts ...cli.Option) []cli.Option {
+	return append([]cli.Option{cli.WithVerbose(), cli.WithQuiet()}, opts...)
+}
+
+// writeRecords logs one record at each level through the logger of the command.
+func writeRecords(ctx context.Context) error {
+	logger, ok := cli.LoggerFrom(ctx)
+	if !ok {
+		return errors.New("no logger")
+	}
+	logger.DebugContext(ctx, "at-debug")
+	logger.InfoContext(ctx, "at-info")
+	logger.WarnContext(ctx, "at-warn")
+	logger.ErrorContext(ctx, "at-error")
+	return nil
+}
+
+func TestUseLoggingLevelAndFormat(t *testing.T) {
+	const fileError = "logging:\n  level: error\n  format: json\n"
+	levels := []string{"at-debug", "at-info", "at-warn", "at-error"}
+	tests := []struct {
+		name  string
+		file  string
+		args  []string
+		level int
+		json  bool
+	}{
+		{name: "defaults", level: 1},
+		{name: "configuration", file: fileError, level: 3, json: true},
+		{name: "level flag", file: fileError, args: []string{"--log-level", "warn"}, level: 2, json: true},
+		{name: "verbose", file: fileError, args: []string{"-v"}, json: true},
+		{name: "quiet", file: "logging:\n  level: debug\n", args: []string{"-q"}, level: 3},
+		{name: "format flag", file: fileError, args: []string{"--log-format=text"}, level: 3},
+		{name: "format flag without configuration", args: []string{"--log-format", "json"}, level: 1, json: true},
+		{name: "value of another flag", args: []string{"--note", "-v"}, level: 1},
+		{name: "after the end of the flags", args: []string{"--", "--log-level=debug"}, level: 1},
+	}
+	for _, tt := range tests {
+		for _, loggingFirst := range []bool{true, false} {
+			t.Run(tt.name+"/logging first "+strconv.FormatBool(loggingFirst), func(t *testing.T) {
+				f := newConfigured(t, tt.file, append([]string{"run"}, tt.args...), logged()...)
+				note := spec.StringFlag("note", "a note")
+				f.app.Add(&spec.Command{
+					Name: "run", Summary: "Run", Flags: []spec.Flag{note}, Args: spec.AnyArgs(),
+					Run: func(ctx context.Context, _ *spec.Invocation) error {
+						f.host.Add(host.NewService("server", func(ctx context.Context) error {
+							f.host.Logger().ErrorContext(ctx, "from-service")
+							f.signals <- os.Interrupt
+							return blocked(ctx)
+						}))
+						return writeRecords(ctx)
+					},
+				})
+				if loggingFirst {
+					cli.UseLogging(f.host, f.app)
+					cli.UseConfiguration(f.host, f.app, hostSettings{})
+				} else {
+					cli.UseConfiguration(f.host, f.app, hostSettings{})
+					cli.UseLogging(f.host, f.app)
+				}
+
+				got := f.run()
+				if got.code != cli.ExitOK {
+					t.Fatalf("code %d, stderr %q", got.code, got.stderr)
+				}
+				for i, record := range levels[:3] {
+					if strings.Contains(got.stderr, record) != (i >= tt.level) {
+						t.Errorf("record %q: stderr %q", record, got.stderr)
+					}
+				}
+				for _, record := range []string{"at-error", "from-service"} {
+					text, asJSON := "msg="+record, `"msg":"`+record+`"`
+					if strings.Contains(got.stderr, asJSON) != tt.json || strings.Contains(got.stderr, text) == tt.json {
+						t.Errorf("record %q in JSON %t: stderr %q", record, tt.json, got.stderr)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestUseLoggingRefusesTheCommandLine(t *testing.T) {
+	tests := []struct {
+		args   []string
+		stderr string
+	}{
+		{args: []string{"--log-level", "loud"}, stderr: "tool: run: --log-level must be debug, info, warn or error, not \"loud\"\n"},
+		{args: []string{"--log-level", "debug", "-v"}, stderr: "tool: run: --log-level and --verbose cannot be used together\n"},
+		{args: []string{"--log-format", "xml"}, stderr: "tool: run: --log-format must be text or json, not \"xml\"\n"},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			f := newConfigured(t, "", append([]string{"run"}, tt.args...), logged()...)
+			f.app.Add(runCommand(func(context.Context) error { return errors.New("ran") }))
+			cli.UseLogging(f.host, f.app)
+
+			got := f.run()
+			// The records of the Host come ahead of and after the error.
+			if got.code != cli.ExitUsage || strings.Count(got.stderr, tt.stderr) != 1 {
+				t.Errorf("code %d, stderr %q; want code 2 and %q once", got.code, got.stderr, tt.stderr)
+			}
+		})
+	}
+}
+
+func TestUseLoggingRefusesAConfiguredValue(t *testing.T) {
+	tests := map[string]string{
+		"logging:\n  level: loud\n": `logging.level must be debug, info, warn or error, not "loud"`,
+		"logging:\n  format: xml\n": `logging.format must be text or json, not "xml"`,
+	}
+	for file, want := range tests {
+		t.Run(want, func(t *testing.T) {
+			ran := false
+			f := newConfigured(t, file, []string{"run"}, logged()...)
+			f.app.Add(runCommand(func(context.Context) error { ran = true; return nil }))
+			cli.UseLogging(f.host, f.app)
+			cli.UseConfiguration(f.host, f.app, hostSettings{})
+
+			got := f.run()
+			if got.code != cli.ExitError || ran || strings.Count(got.stderr, want) != 1 {
+				t.Errorf("code %d, ran %t, stderr %q; want code 1 and %q once", got.code, ran, got.stderr, want)
+			}
+		})
+	}
+}
+
+func TestUseLoggingRedacts(t *testing.T) {
+	f := newConfigured(t, "", []string{"run"},
+		logged(cli.WithRedaction(redaction.NewRedaction().Prefixes("ghp_")))...)
+	f.app.Add(runCommand(func(ctx context.Context) error {
+		logger, _ := cli.LoggerFrom(ctx)
+		logger.InfoContext(ctx, "call", "Authorization", "Bearer abc123", "token", "ghp_def456")
+		w, ok := cli.LogWriterFrom(ctx)
+		if !ok {
+			return errors.New("no writer")
+		}
+		_, err := w.Write([]byte("raw ghp_ghi789\nunfinished ghp_jkl012"))
+		return err
+	}))
+	cli.UseLogging(f.host, f.app)
+
+	got := f.run()
+	for _, secret := range []string{"abc123", "def456", "ghi789", "jkl012"} {
+		if strings.Contains(got.stderr, secret) {
+			t.Errorf("stderr holds %q: %q", secret, got.stderr)
+		}
+	}
+	if got.code != cli.ExitOK || !strings.Contains(got.stderr, "unfinished ") {
+		t.Errorf("code %d, stderr %q; want the unfinished line written", got.code, got.stderr)
+	}
+}
+
+func TestReportHoldsTheUnfinishedLineOfAbandonedWork(t *testing.T) {
+	tests := []struct {
+		name    string
+		err     error
+		flushed bool
+	}{
+		{name: "nil", flushed: true},
+		{name: "failure", err: errors.New("boom"), flushed: true},
+		{name: "second interrupt", err: host.ErrInterrupted},
+		{name: "stop timed out", err: errors.Join(errors.New("boom"), host.ErrStopTimeout)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newConfigured(t, "", []string{"run"}, logged()...)
+			f.app.Add(runCommand(func(ctx context.Context) error {
+				w, _ := cli.LogWriterFrom(ctx)
+				_, err := w.Write([]byte("unfinished"))
+				return err
+			}))
+			cli.UseLogging(f.host, f.app)
+			if err := f.host.Run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.app.Report(tt.err)
+			if got := f.stderr.String(); strings.Contains(got, "unfinished") != tt.flushed {
+				t.Errorf("flushed %t, stderr %q", tt.flushed, got)
+			}
+		})
+	}
+}
+
+func TestLogWriterFromWithoutAWriter(t *testing.T) {
+	ok := true
+	f := newHostedRun(t, func(ctx context.Context) error {
+		_, ok = cli.LogWriterFrom(ctx)
+		return nil
+	})
+	f.want(cli.ExitOK, "")
+	if ok {
+		t.Error("LogWriterFrom reports a writer the logger of the Host does not have")
+	}
+}

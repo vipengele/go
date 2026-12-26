@@ -39,6 +39,11 @@ type App struct {
 	identity spec.Identity
 	settings settings
 	commands []*spec.Command
+	// hostedConfig is what [UseConfiguration] set up, and nil without it.
+	hostedConfig *hostedConfiguration
+	// hostedLogs is the redacting writer of the logger [UseLogging] built, and nil until it has
+	// built one.
+	hostedLogs *redaction.Writer
 }
 
 // settings holds what the [Option]s given to [New] set.
@@ -317,6 +322,9 @@ func (a *App) run(ctx context.Context, env *spec.Env, args []string, h *host.Hos
 	logFlags := newLoggingFlags(a.settings)
 	resolver := outputResolver{identity: &a.identity, flags: flags}
 	conf := a.configFor(env.Resolved().LookupEnv)
+	if c := a.hostedConfig; c != nil && c.host == h {
+		conf.hook = c.hook
+	}
 	logHook := logFlags.hook(flags.verbose, flags.quiet)
 	if h != nil {
 		logHook = logFlags.hostedHook(h, flags.verbose, flags.quiet)

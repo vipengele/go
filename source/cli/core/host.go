@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"go.vipengele.org/cli/core/internal/cobra"
 	"go.vipengele.org/cli/core/internal/errrender"
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/cli/spec/terminal"
 	"go.vipengele.org/host"
 )
 
@@ -39,7 +41,8 @@ const taskName = "command line"
 // starts anything, and [host.WithInitialiser] takes its place.
 //
 // The command logs through the logger of h, which [LoggerFrom] returns with or without
-// [WithLogging]. The flags of WithLogging are checked and leave that logger as it is.
+// [WithLogging]. The flags of WithLogging are checked and leave that logger as it is; [UseLogging]
+// has h build its logger from them.
 //
 // The error of a command is written to standard error as the command ends. The Task then exits with
 // an error that holds its exit code alone and unwraps to nothing.
@@ -76,7 +79,11 @@ func (a *App) Task(h *host.Host) host.Task {
 //
 // Those errors are written as ExecuteArgs writes one, without the ones that carry a
 // [spec.ReportedError].
+//
+// Ahead of them, Report writes what the logger of [UseLogging] holds of a line without its newline,
+// unless err holds [host.ErrInterrupted] or [host.ErrStopTimeout].
 func (a *App) Report(err error) int {
+	a.closeHostedLogs(err)
 	if err == nil {
 		return ExitOK
 	}
@@ -162,6 +169,65 @@ func (a *App) hostedStderr() io.Writer {
 		return a.settings.hostedEnv.Stderr
 	}
 	return os.Stderr
+}
+
+// parsedLine is a command line that names a command with a run function and that the tree accepts.
+type parsedLine struct {
+	inv            *spec.Invocation
+	cmd            spec.CommandInfo
+	logFlags       loggingFlags
+	verbose, quiet *spec.FlagOf[bool]
+}
+
+// errParsed stops a dry run ahead of the run function.
+var errParsed = errors.New("cli: command line parsed")
+
+// dryRun parses the command line of h without running any run function or hook, and writes nothing.
+// It reports false for a command line that runs no command, such as --help or a usage error, for an
+// invalid tree, and for a completion request, which would call the completion functions of the
+// commands a second time.
+func (a *App) dryRun(h *host.Host) (parsedLine, bool) {
+	var parsed parsedLine
+	args := h.Args()
+	if len(args) > 0 && (args[0] == "__complete" || args[0] == "__completeNoDesc") {
+		return parsed, false
+	}
+	if errors.Join(loggingProblem(a.settings), configProblem(a.settings), pathsProblem(a.settings)) != nil {
+		return parsed, false
+	}
+	hosted, err := a.hostedEnv(h)
+	if err != nil {
+		return parsed, false
+	}
+	env := hosted.Resolved()
+	env.Stdin, env.Stdout, env.Stderr = bytes.NewReader(nil), io.Discard, io.Discard
+	env.Terminal = terminal.Detect(env.Stdin, env.Stdout, env.Stderr)
+
+	flags := newStandardFlags(a.settings)
+	logFlags := newLoggingFlags(a.settings)
+	var group *spec.Command
+	if a.settings.config != nil {
+		group = a.configFor(env.LookupEnv).group
+	}
+	root := a.root(flags, logFlags, group)
+	if root.Validate() != nil {
+		return parsed, false
+	}
+	cfg := cobra.Config{
+		Output:     outputResolver{identity: &a.identity, flags: flags}.resolve,
+		Completion: a.settings.completion,
+		PreRun: []func(context.Context, *spec.Invocation, spec.CommandInfo) (context.Context, error){func(ctx context.Context, inv *spec.Invocation, cmd spec.CommandInfo) (context.Context, error) {
+			parsed = parsedLine{inv: inv, cmd: cmd, logFlags: logFlags, verbose: flags.verbose, quiet: flags.quiet}
+			return ctx, errParsed
+		}},
+	}
+	if completionAliasError(root, cfg) != nil {
+		return parsed, false
+	}
+	// The error is errParsed, or what the run of the command line reports.
+	//nolint:forbidigo // the dry run calls nothing that reads its context
+	_ = cobra.Run(context.Background(), env, root, args, cfg)
+	return parsed, parsed.inv != nil
 }
 
 // hostedHook returns the pre-run hook of a command run by h, which stores the logger of h in the
