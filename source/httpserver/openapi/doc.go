@@ -137,4 +137,7 @@
 //   - because a schema leads back to itself without going into a member, which makes it refuse every value.
 //
 // Nor are a header whose name HTTP does not allow, or a Content-Length that is not that of the body.
+//
+// The bounds of a request body, on how deeply it is nested and how large its numbers are, hold for that of a
+// case whatever its media type, while the server applies them only where the type has a schema.
 package openapi
