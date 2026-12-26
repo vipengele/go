@@ -268,16 +268,209 @@
       "path": "source/update/statedir.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:lost-behaviour",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/adr/0027-release-channels-come-from-the-tag-and-the-pre-release-flag-and-a-watermark-refuses-a-downgrade.md:51-53",
+        "source/update/downgrade.go:43-53"
+      ],
+      "finding": {
+        "category": "correctness:lost-behaviour",
+        "failure_scenario": "The tool is in /usr/local/bin at v1.4.0. The user runs `sudo -E tool update`, which installs v1.6.0. recordApplied calls r.Locker.Lock (apply.go:193), dirLocker calls makeStateDir, the user-owned home is refused, and the function returns without recording. The user later restores the v1.4.0 binary from a package or backup and runs `sudo -E tool update --to v1.5.0`. CheckDowngrade loads a state with no HighestApplied, so the floor is v1.4.0 and v1.5.0 is accepted without --allow-downgrade, although v1.6.0 had been applied. ADR-0027 says a rollback never lowers the watermark. At the base, root wrote the watermark in this case. A process running as root with a home owned by another uid also never completes a background check, because runCheck returns at the failed lock.",
+        "fingerprint": "19aeb23b1388",
+        "issue": "The unreadable-file problem under sudo -E is closed by dropping the record, not by making it usable. For any root run whose StateDir is under a non-root directory, recordApplied and the background check now always fail, and nothing tells the user. A tool in a root-owned path such as /usr/local/bin, updated with the user's home kept, never raises HighestApplied. The ADR-0027 downgrade watermark therefore does not work for that install, and only the running version is the floor. The review notes (proportionate-defenses) say that removing or disabling the behaviour a finding is about is not a fix and should be raised with the owner.",
+        "origin": "introduced",
+        "path": "source/update/statedir.go",
+        "roots": [
+          5059298083
+        ],
+        "severity": "AMBER",
+        "start_line": 21
+      },
+      "fingerprint": "19aeb23b1388",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 21,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "the installed binary is put back to an older one by hand, outside the tool",
+          "line": "source/update/downgrade.go:46"
+        },
+        {
+          "condition": "the user then names, with --to, a release between that one and the one applied as root",
+          "line": "docs/adr/0027-release-channels-come-from-the-tag-and-the-pre-release-flag-and-a-watermark-refuses-a-downgrade.md:55"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/update/statedir.go",
+      "reachable_by": null,
+      "reason": "The owner confirmed this trade-off when approving the design. ADR-0027 lets the record fail open, and the installed Version floors the next run. The downgrade needs the installed binary replaced by an older one outside the tool, and then a version between the two asked for by name.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:incomplete-permission-check",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/config.go:134-136",
+        "source/daemon/daemoncmd/update.go:86-92"
+      ],
+      "finding": {
+        "category": "security:incomplete-permission-check",
+        "failure_scenario": "An operator sets <PREFIX>_HOME or StateDir to a directory under a root-owned, group-writable, non-sticky directory such as /srv/shared (root:staff, 2775). The Linux protected_symlinks setting does not cover non-sticky directories. A member of staff creates the state directory's path as a symlink to a root-owned directory they can write in, or, where the StateDir itself is group-writable, creates update.lock as a symlink to /etc/nologin. Root runs the tool: every owner read is uid 0, the check passes, and dirLocker calls filelock.New(...).Lock, which reaches os.OpenFile(l.path, os.O_RDWR|os.O_CREATE, 0o600) at filelock.go:189. That creates /etc/nologin as root, which blocks non-root logins. I found no in-tree caller that sets such a directory; the value comes from the application or the operator's environment.",
+        "fingerprint": "f53be9bc0d40",
+        "issue": "checkStateDirOwner looks only at the uid and ignores mode bits. A root-owned directory that a group or everyone can write in passes as safe, so root goes on to create and open files by path where another account can plant links. filelock opens update.lock with O_RDWR|O_CREATE and follows symbolic links, so that account can make root create an empty root-owned file at a path of its choosing. It can also replace the state and cache files root trusts. docs/THREAT_MODEL.md says other accounts must not be able to replace state or a lock. The gap is documented in Config.StateDir, but nothing detects it at run time.",
+        "origin": "preexisting",
+        "path": "source/update/statedir.go",
+        "roots": [
+          5059298088
+        ],
+        "severity": "AMBER",
+        "start_line": 47
+      },
+      "fingerprint": "f53be9bc0d40",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 47,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "No caller in the tree sets such a directory, as the finding says, and no documentation shows one.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/update/statedir.go",
+      "reachable_by": null,
+      "reason": "The scenario needs a StateDir, or a parent, that root owns and another account can write in. The approved design judges owners alone, and StateDir and NewUpdate both say such a directory must not be used for root.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:untrusted-state-read-as-root",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update.go:86-92",
+        "docs/THREAT_MODEL.md:36-37",
+        "source/daemon/daemoncmd/example_test.go:70"
+      ],
+      "finding": {
+        "category": "security:untrusted-state-read-as-root",
+        "failure_scenario": "The tool sets AllowUnsigned and follows Beta or Edge (or Stable when the redirect lookup misses), with StateDir in a directory owned by an unprivileged service account. The new daemoncmd/update.go:89-91 comment says nothing refuses that setup. The service account fetches the public releases URL to learn its current ETag, then writes github-cache.json with that URL, that ETag, and a body listing a newer tag whose archive and checksums URLs point at its own server. Root runs the update command. apiGet (github.go:380-394) sends If-None-Match, GitHub answers 304, and cached.Body is decoded. release() (github.go:248) copies BrowserDownloadURL, and findAsset (select.go:94-95) picks the attacker's archive and checksums. The digest matches, and CheckStaged executes the binary as root and installs it. The writer held only the service account and gains root. The unconfirmed step is that the ETag the attacker sees matches the one for root's request, which can differ when root sends a token.",
+        "fingerprint": "4414e42638fd",
+        "issue": "The new ownership check guards only the writers of StateDir. As root, fileCache.read still loads github-cache.json from a directory the code itself judges to belong to another account, and GitHubSource uses the cached body, including its browser_download_url values, whenever the API answers 304. With AllowUnsigned nothing else authenticates the download, because the checksums file comes from the same forged body. The account that owns the directory therefore chooses the binary root runs and installs. docs/THREAT_MODEL.md says other accounts on the machine 'must not be able to read a secret or replace state, a lock or an update file'. The change documents that root 'still trusts what is there' but does not close the read. A tool with TrustedKeys is protected by the signature.",
+        "origin": "preexisting",
+        "path": "source/update/githubcache.go",
+        "roots": [
+          5059298191
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "4414e42638fd",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every update.Config and UpdateConfig outside the tests: none gives a root command such a directory. The finding says the same.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/update/githubcache.go",
+      "reachable_by": null,
+      "reason": "The read is unchanged by this pull request, whose approved design leaves reads as they are. Nothing in the tree or its documentation has root use a StateDir an untrusted account controls: under sudo -E it is that of the person running the update, whom the threat model trusts as the operator, and NewUpdate's documentation forbids one of the service's account.",
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness:test-coverage",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "ea2bf3d1b6b3",
+      "fix_files": [],
+      "line": 12,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/update/owner_unix.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "security:path-check-mismatch",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "3b67d51217d4",
+      "fix_files": [],
+      "line": 27,
+      "origin": "preexisting",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/update/statedir.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness:path-resolution",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "4b5bc16a1d51",
+      "fix_files": [],
+      "line": 37,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/update/statedir.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 2,
-  "open": {
-    "head": "3e41321603dbd28e78404fae5297c51b0170266f",
-    "pass": 2,
-    "review_base": "1343eda98c0281dc7ab2f70ccd80caa7a7ce0869",
-    "started": "2026-12-26T06:52:53Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
   "steps": [
@@ -303,6 +496,29 @@
       ],
       "pass": 1,
       "recorded": "2026-12-26T06:48:49Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "371cbc2e595a4557e8ed071b124ec889c17d47a1"
+      ],
+      "fingerprints": [
+        "19aeb23b1388",
+        "4414e42638fd",
+        "f53be9bc0d40"
+      ],
+      "head_after": "371cbc2e595a4557e8ed071b124ec889c17d47a1",
+      "head_before": "3e41321603dbd28e78404fae5297c51b0170266f",
+      "other_commits": [
+        {
+          "commit": "371cbc2e595a4557e8ed071b124ec889c17d47a1",
+          "reason": "lydite's mutation gate: the uid returned with an error is read by nobody"
+        }
+      ],
+      "pass": 2,
+      "recorded": "2026-12-26T06:53:00Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
