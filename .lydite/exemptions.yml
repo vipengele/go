@@ -24,6 +24,8 @@ exemptions:
       - source/ai/anthropic/go.sum
       - source/ai/conversational/core/go.mod
       - source/ai/conversational/core/go.sum
+      - source/ai/core/go.mod
+      - source/ai/core/go.sum
       - source/cli/core/go.mod
       - source/cli/core/go.sum
       - source/cli/spec/go.mod

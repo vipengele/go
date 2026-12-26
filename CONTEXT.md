@@ -413,9 +413,9 @@ _Avoid_: timeout, deadline, shutdown timeout
 
 **Reload**:
 A daemon reading its configuration again while it runs, on SIGHUP, and offering the new
-configuration to each **Runner** that accepts one. A configuration that fails validation is
-refused and every **Runner** keeps the one it holds; a **Runner** that cannot take an accepted one
-ends the run as a failed start does. Not available on Windows (ADR-0083).
+configuration to each **Runner**, or each member of a **Host**, that accepts one. A configuration
+that fails validation is refused and each keeps the one it holds; one that cannot take an accepted
+configuration ends the run as a failed start does. Not available on Windows (ADR-0083).
 _Avoid_: hot reload, refresh, restart (a restart replaces the process)
 
 **Service**:
@@ -536,8 +536,9 @@ _Avoid_: enum tag, value list
 ## Host vocabulary
 
 These name what the `host` project builds: the one object of a process that sets up what its work
-shares and runs that work. `httpserver`, `daemon` and `cli/core` are decided to run on it but do not
-depend on it (ADR-0065); a daemon runs **Runner**s under a **Supervisor**.
+shares and runs that work. `httpserver` serves on it and `daemon` adds **Companion**s to it; `cli/core`
+is decided to run on it but does not depend on it (ADR-0065). A daemon built without a **Host** runs
+**Runner**s under a **Supervisor**.
 
 **Host**:
 What sets up a process's configuration, logging and **Root context** and runs its **Hosted
@@ -988,8 +989,9 @@ _Avoid_: placeholder, tombstone
 
 These name what the `ai` projects build: a neutral way to use a language model, in a conversation with tool use
 and prompt caching or in a one-shot **Query**, over any provider an adapter exists for (ADR-0055,
-ADR-0062). The projects are `ai/conversational/core`, which holds every type of this section, and
-`ai/anthropic`; `ai/core`, which ADR-0062 decides, and the **Query** have no code.
+ADR-0062). The projects are `ai/core`, which holds the types every seam shares, `ai/conversational/core`,
+which holds every type of this section, and `ai/anthropic`. No project requires `ai/core`, and the
+**Query** has no code.
 
 **Model**:
 One configured language model: a provider's client bound to a model id and the settings that shape how it

@@ -51,7 +51,9 @@ const (
 // whose URL credentials it does not strip as it does in the log record, so a token in a URL query
 // that no Pattern rule names is exported in the span though not in the record. Without one the
 // status has no description and a span carries no error text, since nothing redacts it: the text
-// stays in the log record the Supervisor writes for the event.
+// stays in the log record the Supervisor writes for the event. A rejected reload has no description
+// with a redactor either: its error may quote a configuration value that no redaction rule
+// recognises, and the Supervisor's log record leaves that text out too.
 // An event that ends a span none started is dropped, as a started that follows the stopping which
 // ended its start span. Each span is a child of the span the context of
 // its first event holds, if any.
@@ -70,7 +72,7 @@ type observer struct {
 }
 
 // newObserver returns an observer emitting spans through tracer. A nil redactor keeps error text off
-// every span.
+// every span; that of a rejected reload is kept off with any redactor.
 func newObserver(tracer trace.Tracer, redactor *redaction.Redactor) *observer {
 	return &observer{tracer: tracer, redactor: redactor, starts: map[string]trace.Span{}, stops: map[string]trace.Span{}}
 }
@@ -135,8 +137,9 @@ func take(spans map[string]trace.Span, runner string) trace.Span {
 	return s
 }
 
-// end ends s at e.Time, recording e's kind, the errType of its error and, when o has a redactor, the
-// error text it redacts as the Error status description. A nil s is ignored.
+// end ends s at e.Time, recording e's kind, the errType of its error and, when o has a redactor and e
+// is not a rejected reload, the error text it redacts as the Error status description. A nil s is
+// ignored.
 func (o *observer) end(s trace.Span, e daemon.Event) {
 	if s == nil {
 		return
@@ -145,7 +148,7 @@ func (o *observer) end(s trace.Span, e daemon.Event) {
 	if e.Err != nil {
 		s.SetAttributes(attribute.String(attrErrType, errType(e.Err)))
 		var description string
-		if o.redactor != nil {
+		if o.redactor != nil && e.Kind != daemon.EventReloadRejected {
 			description = o.redactor.Text(e.Err.Error())
 		}
 		s.SetStatus(codes.Error, description)

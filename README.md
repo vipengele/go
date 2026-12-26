@@ -33,6 +33,7 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/resilience`](source/resilience) | `go.vipengele.org/resilience` |
 | [`source/telemetry/core`](source/telemetry/core) | `go.vipengele.org/telemetry/core` |
 | [`source/jobs/core`](source/jobs/core) | `go.vipengele.org/jobs/core` |
+| [`source/ai/core`](source/ai/core) | `go.vipengele.org/ai/core` |
 | [`source/ai/agent/core`](source/ai/agent/core) | `go.vipengele.org/ai/agent/core` |
 | [`source/ai/conversational/core`](source/ai/conversational/core) | `go.vipengele.org/ai/conversational/core` |
 | [`source/ai/anthropic`](source/ai/anthropic) | `go.vipengele.org/ai/anthropic` |

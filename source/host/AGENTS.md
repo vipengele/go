@@ -22,6 +22,8 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
   Observer is called.
 - Running Tasks are counted at any depth, in `tree`. A Task whose exit stops everything is not
   counted out, which is what keeps a held batch from starting while its failure travels up.
+- The reload and update `EventKind`s are given by the companions of `daemon`, through `Host.Observe`.
+  Their text matches that of `daemon`'s own kinds, which it converts to them.
 - Stopping everything is ending `tree.live`, never cancelling it with a failure as the cause: every
   Group would report that failure again.
 - Members run under a child of the static root (`execute`), never of the node `Run`'s context holds,
@@ -32,8 +34,8 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
   initialiser fails, it restores that default and the `log` package's output and flags there too,
   before the root is given up.
 - A `config.Load` error may quote a configuration value, a secret included, so the Host never logs its
-  text: the record carries only the key and origin of a `*config.FieldError`. `Run` returns the error
-  with its text intact.
+  text: the record carries only the key and origin of a `*config.FieldError`, as `FieldErrorAttrs`
+  gives them, which `daemon` uses for a rejected reload. `Run` returns the error with its text intact.
 - `slog.SetDefault` points the `log` package at the logger, which only a `logging.New` logger with no
   downstream handler keeps. A handler under a `logging.Wrap` logger, or a downstream one, may itself
   write through `log` and deadlock, so `log` then keeps its output, behind `Logger.RedactingWriter`,

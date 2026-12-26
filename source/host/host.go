@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
+	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 )
@@ -100,6 +102,21 @@ func (h *Host) Args() []string { return slices.Clone(h.tree.args) }
 // LookupEnv returns the value of the environment variable name and whether it is set, through the
 // function of WithLookupEnv, or else from the environment of the process.
 func (h *Host) LookupEnv(name string) (string, bool) { return h.tree.lookupEnv(name) }
+
+// Clock returns the clock of WithClock, or else the system clock.
+func (h *Host) Clock() clock.Clock { return h.tree.clock }
+
+// StartTimeout returns the start timeout of WithStartTimeout, or else the default.
+func (h *Host) StartTimeout() time.Duration { return h.tree.startTimeout }
+
+// Grace returns the grace period of WithGrace, or else the default.
+func (h *Host) Grace() time.Duration { return h.tree.grace }
+
+// Observe gives e, with the time of the Host's clock as its Time, to every Observer: those of
+// WithObserver, then the members that are one. It is for a member that reports what it does itself,
+// such as a reload, and calls each Observer synchronously, on the goroutine of the caller. The caller
+// holds no lock that its own Observe takes, since a member that is an Observer receives e too.
+func (h *Host) Observe(ctx context.Context, e Event) { h.tree.observe(ctx, e) }
 
 // Members returns the members in the order added, each Group followed by its own. Those held to be
 // started are left out until their batch starts, and those that have exited are kept.

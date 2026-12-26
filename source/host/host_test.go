@@ -9,6 +9,9 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/commons/clock/clocktest"
 )
 
 // count returns how many of the events seen are of kind.
@@ -605,4 +608,35 @@ func TestAddsRacingTheEnd(t *testing.T) {
 			b.stoppedOnce()
 		})
 	}
+}
+
+func TestTheHostReturnsItsClockAndTimeouts(t *testing.T) {
+	h := newHost(t, nil)
+	if !clock.IsSystem(h.Clock()) || h.StartTimeout() != 30*time.Second || h.Grace() != 10*time.Second {
+		t.Errorf("defaults = %v, %v, %v; want the system clock, 30s and 10s", h.Clock(), h.StartTimeout(), h.Grace())
+	}
+	clk := clocktest.New(time.Unix(0, 0))
+	h = newHost(t, []Option{WithClock(clk), WithStartTimeout(time.Minute), WithGrace(time.Hour)})
+	if h.Clock() != clk || h.StartTimeout() != time.Minute || h.Grace() != time.Hour {
+		t.Errorf("got %v, %v, %v; want what the Options set", h.Clock(), h.StartTimeout(), h.Grace())
+	}
+}
+
+func TestObserveGivesAnEventToEveryObserver(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		given, member := &observed{}, observingFake{b.fake("a"), &observed{}}
+		b.run([]Option{WithObserver(given)}, member)
+		b.clock.Advance(time.Second)
+		b.host.Observe(t.Context(), Event{Kind: EventReloadFailed, Member: "a", Err: errBoom, Time: b.begun})
+		for _, o := range []*observed{given, member.observed} {
+			got := o.events[len(o.events)-1]
+			if got.Kind != EventReloadFailed || got.Member != "a" || got.Err != errBoom || !got.Time.Equal(b.begun.Add(time.Second)) {
+				t.Errorf("event = %+v, want the one given at the time of the clock", got)
+			}
+		}
+		b.cancel()
+		if err := b.returned(); err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
+	})
 }

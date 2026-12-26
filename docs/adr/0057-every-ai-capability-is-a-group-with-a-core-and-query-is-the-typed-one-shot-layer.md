@@ -6,7 +6,7 @@ grouping directory `source/ai`; the rest of ADR-0055 stands. It follows ADR-0052
 `<group>/core` the first project of a group, and ADR-0004, which lets a project sit at any depth.
 `0062-what-every-ai-seam-shares-lives-in-ai-core.md` supersedes the statements that `query` reuses
 the **Prompt**, **Usage** and error of `conversational/core` and that the dependency order starts
-there: they are `ai/core`'s. The code follows this record: there is no `ai/core`.
+there: they are `ai/core`'s. The code follows this record: no project requires `ai/core`.
 
 `ai` is a grouping directory of capabilities. A capability is a grouping directory whose first project is
 `core`, the neutral model with no provider SDK, and whose later projects are siblings of it. A provider is

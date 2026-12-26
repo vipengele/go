@@ -25,6 +25,7 @@ flowchart LR
   update --> filelock
   daemon --> update
   daemon --> httpserver
+  daemon --> host
   daemon --> spec
   daemon --> state
   daemon --> filelock
@@ -46,7 +47,7 @@ flowchart LR
 | `cli/core` | the **App** that runs those commands | `cli/spec`, `cli/state`, `config`, `commons` |
 | `cli/state`, `filelock`, `config`, `jsonschema` | atomic state files, file locks, layered configuration, schemas from Go types | none |
 | `update` | self-update: find, verify, extract and install a release; render the install script | `cli/spec`, `cli/state`, `filelock`, `commons` |
-| `daemon` | runners and their supervisor, service managers, and a daemon's own self-update | `update`, `httpserver`, `cli/spec`, `cli/state`, `filelock`, `commons` |
+| `daemon` | runners and their supervisor, service managers, a daemon's own self-update, and each of these concerns for a `host` | `update`, `httpserver`, `host`, `cli/spec`, `cli/state`, `filelock`, `commons` |
 | `host` | one lifecycle for the services and tasks of a program | `commons`, `config` |
 | `httpserver` | the server kit, with health; runs alone or as a service of a `host` | `host`, `commons` |
 | `httpserver/openapi` | the operations of OpenAPI 3.1 documents, served through `httpserver` | `httpserver`, `commons` |
@@ -55,6 +56,7 @@ flowchart LR
 | `postgres` | pools for the pooled and direct endpoints, and forward migrations | none |
 | `filestore`, `filestore/s3` | named files kept current, and their S3 store | `commons`; the store also `filestore`, `httpclient` |
 | `jobs/core` | model, store and waker seams of the jobs group | `commons` |
+| `ai/core` | the types every `ai` seam shares: content, prompt, message and its stored form, usage, error, model settings | none |
 | `ai/conversational/core`, `ai/anthropic` | the provider-neutral conversation, and its first provider | `jsonschema`; the provider also `httpclient` |
 | `ai/agent/core` | the store contract of a durable agent session | none |
 | `telemetry/core` and each `<project>/telemetry` | OpenTelemetry, and the adapter of one project to it | the core `commons`; an adapter also its project and the core |

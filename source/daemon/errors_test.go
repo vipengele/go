@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"go.vipengele.org/host"
 )
 
 func TestSentinelMessages(t *testing.T) {
@@ -80,6 +82,8 @@ func TestRestartRequired(t *testing.T) {
 		{"panic wrapping a restart", &PanicError{Runner: "http", Value: ErrRestartRequired}, false},
 		{"panic joined with a restart", errors.Join(ErrRestartRequired, &PanicError{Runner: "http", Value: "oops"}), false},
 		{"wrapped panic wrapping a restart", fmt.Errorf("run: %w", &PanicError{Runner: "http", Value: ErrRestartRequired}), false},
+		{"panic of a member of a Host", &host.PanicError{Member: "http", Value: ErrRestartRequired}, false},
+		{"panic of a member joined with a restart", errors.Join(ErrRestartRequired, &host.PanicError{Member: "http", Value: "oops"}), false},
 		{"nil", nil, false},
 		{"unrelated", errors.New("other"), false},
 		{"wrapped unrelated", fmt.Errorf("run: %w", ErrRunnerExited), false},

@@ -30,7 +30,8 @@ Run from `source/daemon/telemetry`: `go build ./...`, `go vet ./...`, `go test -
   `Telemetry` down within what remains of the grace period.
 - `observer.go` — the `daemon.Observer` the Options install: one span per Runner, reload and update
   event sequence. A span carries `error.type`, and the error text redacted by the `WithRedaction`
-  Redaction as its Error status description, never unredacted text.
+  Redaction as its Error status description, never unredacted text; a rejected reload's span has no
+  description.
 - `metrics.go` — `startProcessMetrics`, the runtime and host instrumentation.
 
 ## Gotchas
@@ -62,7 +63,9 @@ Run from `source/daemon/telemetry`: `go build ./...`, `go vet ./...`, `go test -
   type (`errType`) alone, so no text is exported unredacted by default. The zero Redaction redacts
   nothing: passing it exports error text as written. The observer's error is the Supervisor's
   unstripped one, so a URL query token reaches the span description unless a `Pattern` rule of
-  that Redaction matches it. `redaction_test.go` guards this.
+  that Redaction matches it. `redaction_test.go` guards this. The span of an `EventReloadRejected`
+  never carries the text, with any Redaction: it may quote a configuration value no rule
+  recognises. `observer_test.go` guards this.
 - A collector that is down never fails the daemon: its errors go to the `WithErrorHandler` sink.
 - `.golangci.yml` enables `depguard` in strict mode, `gochecknoglobals` and `forbidigo`: a new
   import outside the allow list or a package-level variable fails lint.

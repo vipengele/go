@@ -103,35 +103,77 @@ func (s *Supervisor) runUnderSCM(ctx context.Context) error {
 	}
 }
 
-// serveSCM is the service handler: it runs run in its own goroutine under a context derived from
-// ctx and reports its progress to the SCM. It reports start-pending, accepting no control, with a
-// wait hint of the start timeout, the bound of the start phase, then running, accepting Stop and
-// Shutdown, once run reaches readiness. A Stop or Shutdown reports stop-pending with a wait hint
-// of the grace period plus windowsStopMargin and cancels run's context; readiness after it
-// reports nothing. Interrogate is answered with the current status.
+// serveSCM is the service handler: it reports start-pending, runs run in its own goroutine under a
+// context derived from ctx and serves the SCM until run returns, as scmSession.serve says. The
+// service is ready once run reaches readiness, and a Stop or Shutdown cancels run's context.
 // It returns the exit code, which windowsExitCode derives, and what run returned.
 func (s *Supervisor) serveSCM(ctx context.Context, requests <-chan scmRequest, report func(scmStatus)) (uint32, error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	ready := make(chan struct{})
+	// Buffered for the one scmReady and the one scmEnded, so neither send ever blocks.
+	events := make(chan scmEvent, 2)
 	var once sync.Once
-	s.serviceReady = func() { once.Do(func() { close(ready) }) }
+	s.serviceReady = func() { once.Do(func() { events <- scmReady }) }
 
-	current := scmStatus{State: scmStartPending, WaitHint: waitHint(s.startTimeout)}
-	report(current)
+	session := newSCMSession(s.startTimeout, s.grace, report)
+	var err error
+	go func() {
+		err = s.run(runCtx)
+		events <- scmEnded
+	}()
+	stopRequested := session.serve(requests, events, cancel)
+	return windowsExitCode(stopRequested, err), err
+}
 
-	done := make(chan error, 1)
-	go func() { done <- s.run(runCtx) }()
+// scmEvent is a step of the run that an scmSession reports to the SCM.
+type scmEvent int
 
-	stopRequested := false
+const (
+	// scmReady is that the service is to be reported running.
+	scmReady scmEvent = iota
+	// scmStopping is that the service stops, whether the SCM asked for it or not.
+	scmStopping
+	// scmEnded is that the service has stopped.
+	scmEnded
+
+	// scmEvents is the number of events.
+	scmEvents
+)
+
+// scmSession holds the status last reported to the SCM.
+type scmSession struct {
+	grace   time.Duration
+	report  func(scmStatus)
+	current scmStatus
+}
+
+// newSCMSession reports start-pending, accepting no control, with a wait hint of startTimeout, and
+// returns the session to serve. startTimeout bounds the start phase of a Supervisor. A Host may come
+// to host.EventReady later, so the companion of UseWindowsService sends scmReady by then.
+func newSCMSession(startTimeout, grace time.Duration, report func(scmStatus)) *scmSession {
+	s := &scmSession{grace: grace, report: report}
+	s.set(scmStatus{State: scmStartPending, WaitHint: waitHint(startTimeout)})
+	return s
+}
+
+// serve reports the events and answers the requests until scmEnded, and returns whether the SCM
+// asked for the stop. scmReady reports running, accepting Stop and Shutdown, and nothing once the
+// service stops. A Stop or Shutdown, or scmStopping when it comes first, reports stop-pending with a
+// wait hint of the grace period plus windowsStopMargin; the first Stop or Shutdown calls stop.
+// Interrogate, and any Stop or Shutdown once stop-pending, is answered with the current status.
+func (s *scmSession) serve(requests <-chan scmRequest, events <-chan scmEvent, stop func()) (stopRequested bool) {
+	stopPending := scmStatus{State: scmStopPending, WaitHint: waitHint(s.grace + windowsStopMargin)}
 	for {
 		select {
-		case <-ready:
-			ready = nil
-			if !stopRequested {
-				current = scmStatus{State: scmRunning, Accepts: scmAcceptStop | scmAcceptShutdown}
-				report(current)
+		case e := <-events:
+			switch {
+			case e == scmEnded:
+				return stopRequested
+			case e == scmReady && s.current.State == scmStartPending:
+				s.set(scmStatus{State: scmRunning, Accepts: scmAcceptStop | scmAcceptShutdown})
+			case e == scmStopping && s.current.State != scmStopPending:
+				s.set(stopPending)
 			}
 		case r, ok := <-requests:
 			if !ok {
@@ -140,21 +182,22 @@ func (s *Supervisor) serveSCM(ctx context.Context, requests <-chan scmRequest, r
 			}
 			switch r.Cmd {
 			case scmInterrogate:
-				report(current)
+				s.report(s.current)
 			case scmStop, scmShutdown:
-				if stopRequested {
-					report(current)
-					continue
+				s.set(stopPending)
+				if !stopRequested {
+					stopRequested = true
+					stop()
 				}
-				stopRequested = true
-				current = scmStatus{State: scmStopPending, WaitHint: waitHint(s.grace + windowsStopMargin)}
-				report(current)
-				cancel()
 			}
-		case err := <-done:
-			return windowsExitCode(stopRequested, err), err
 		}
 	}
+}
+
+// set makes st the current status and reports it.
+func (s *scmSession) set(st scmStatus) {
+	s.current = st
+	s.report(st)
 }
 
 // windowsExitCode is the service-specific exit code of a run that ended with err: 0 when the SCM

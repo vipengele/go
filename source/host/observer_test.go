@@ -103,6 +103,24 @@ func TestAMemberThatIsAnObserverReceivesTheEvents(t *testing.T) {
 	})
 }
 
+// reverser is an Observer that reverses the Members of every Event it is given.
+type reverser struct{}
+
+func (reverser) Observe(_ context.Context, e Event) { slices.Reverse(e.Members) }
+
+func TestAnObserverEditingMembersDoesNotReachTheNextNorTheCaller(t *testing.T) {
+	obs := &observed{}
+	h, err := New(Secondary(), WithObserver(reverser{}), WithObserver(obs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := []string{"a", "b"}
+	h.Observe(t.Context(), Event{Kind: EventReloadApplied, Members: members})
+	if got := obs.events[0].Members; !slices.Equal(got, []string{"a", "b"}) || !slices.Equal(members, got) {
+		t.Errorf("Members = %v and the caller's = %v, want [a b] for both", got, members)
+	}
+}
+
 type panickingObserver struct{}
 
 func (panickingObserver) Observe(context.Context, Event) { panic("observer boom") }

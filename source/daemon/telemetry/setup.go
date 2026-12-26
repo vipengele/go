@@ -52,8 +52,10 @@ func WithTelemetryOptions(opts ...telemetry.Option) Option {
 // tool adds a Redaction.Pattern rule for it: Redaction.Keys matches an attribute key, "Name:" in
 // text and a JSON key, never a name=value query parameter inside a string. The span's error is the
 // one the Supervisor gives its observers, with a URL's query values left in, which the Supervisor
-// strips only from the log record, so a URL query token needs that rule to stay out of the spans. The zero Redaction redacts nothing, so passing it exports every
-// error text as written.
+// strips only from the log record, so a URL query token needs that rule to stay out of the spans. The
+// zero Redaction redacts nothing, so passing it exports the error text as written. The span of a
+// rejected reload carries no error text whatever red is, since that text may quote a configuration
+// value no rule recognises.
 func WithRedaction(red redaction.Redaction) Option {
 	return func(o *options) {
 		o.redactor = redaction.New(red)
@@ -118,7 +120,8 @@ func (r *Result) Options() []daemon.Option { return r.options }
 // WithRedaction gives it the Redaction to redact it by; a tool passes the Redaction it builds logger
 // with. That Redaction is all a span's error text is redacted by, so a URL's query token, which the
 // Supervisor strips from the log record alone, needs a Redaction.Pattern rule to stay out of the
-// spans, as WithRedaction describes. The tool shuts the Telemetry down with
+// spans, as WithRedaction describes. The span of a rejected reload never carries error
+// text. The tool shuts the Telemetry down with
 // Result.Telemetry().Shutdown, under a bounded context, once Setup succeeds, whether or not
 // daemon.New or Run follow: a daemon.New error, and a Run that ends before it starts any Runner
 // (instance lock not acquired, update guard rollback or Boot error), have no stop phase. Shutdown is

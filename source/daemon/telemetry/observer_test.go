@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -139,6 +140,48 @@ func TestObserverStatusDescriptionIsTheRedactedErrorText(t *testing.T) {
 			}
 			if got := attrOf(ended[0], attrErrType).AsString(); got != "*errors.errorString" {
 				t.Errorf("%s = %q, want *errors.errorString", attrErrType, got)
+			}
+		})
+	}
+}
+
+// The error of a rejected reload may quote a configuration value the redactor has no rule for, so its
+// span has the Error status and error.type and never the text. A failed reload keeps its redacted text.
+func TestObserverKeepsTheErrorTextOfARejectedReloadOffItsSpan(t *testing.T) {
+	const secret = "s3cr3t"
+	err := fmt.Errorf("password %s is too short, Authorization: Bearer token-5678", secret)
+
+	tests := []struct {
+		kind daemon.EventKind
+		want string
+	}{
+		{daemon.EventReloadRejected, ""},
+		{daemon.EventReloadFailed, "password " + secret + " is too short, Authorization: [REDACTED:credential]"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.kind), func(t *testing.T) {
+			rec := tracetest.NewSpanRecorder()
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+			o := newObserver(tp.Tracer(scopeName), redaction.New(redaction.NewRedaction().HTTP()))
+			o.Observe(t.Context(), daemon.Event{Kind: daemon.EventReloadStarted, Time: time.Now()})
+			o.Observe(t.Context(), daemon.Event{Kind: tt.kind, Err: err, Time: time.Now()})
+
+			ended := rec.Ended()
+			if len(ended) != 1 {
+				t.Fatalf("%d spans ended, want 1", len(ended))
+			}
+			s := ended[0]
+			if st := s.Status(); st.Code != codes.Error || st.Description != tt.want {
+				t.Errorf("status = %v %q, want Error %q", st.Code, st.Description, tt.want)
+			}
+			if got := attrOf(s, attrErrType).AsString(); got != errType(err) {
+				t.Errorf("%s = %q, want %q", attrErrType, got, errType(err))
+			}
+			if len(s.Events()) != 0 {
+				t.Errorf("span events = %v, want none", s.Events())
+			}
+			if attrs := fmt.Sprint(s.Attributes()); strings.Contains(attrs, secret) {
+				t.Errorf("attributes = %s, want no error text", attrs)
 			}
 		})
 	}
