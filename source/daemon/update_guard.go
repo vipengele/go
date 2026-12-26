@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/daemon/internal/urlredact"
 )
 
 // UpdateGuard judges each boot of a self-updating binary and confirms the update it runs once the
@@ -47,7 +48,7 @@ func bootUpdate(ctx context.Context, g UpdateGuard, log *logging.Logger) error {
 		return nil
 	}
 	if err != nil {
-		log.LogAttrs(ctx, slog.LevelWarn, msgUpdateRollbackUnrecorded, slog.Any("err", redactURLs(err)))
+		log.LogAttrs(ctx, slog.LevelWarn, msgUpdateRollbackUnrecorded, slog.Any("err", urlredact.Error(err)))
 	}
 	return fmt.Errorf("daemon: update guard rolled the update back: %w", ErrRestartRequired)
 }
@@ -55,6 +56,6 @@ func bootUpdate(ctx context.Context, g UpdateGuard, log *logging.Logger) error {
 // confirmUpdate runs the Confirm of g and logs its error, which never ends the run.
 func confirmUpdate(ctx context.Context, g UpdateGuard, log *logging.Logger) {
 	if err := g.Confirm(ctx); err != nil {
-		log.LogAttrs(ctx, slog.LevelError, msgUpdateConfirmFailed, slog.Any("err", redactURLs(err)))
+		log.LogAttrs(ctx, slog.LevelError, msgUpdateConfirmFailed, slog.Any("err", urlredact.Error(err)))
 	}
 }

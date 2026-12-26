@@ -625,3 +625,19 @@ func TestAServiceReturningApplysErrorEndsRunWithARestart(t *testing.T) {
 		t.Errorf("Run error = %v, want one for which RestartRequested is true", err)
 	}
 }
+
+func TestApplyLogsAFailedPostUpdateHookWithoutURLCredentials(t *testing.T) {
+	f := newApplyFixture(t)
+	f.cfg.PostUpdate = []update.PostUpdate{func(string) error { return tokenURLError() }}
+	m, buf := newApplyMachine(t, NewFileStore(recordPath(t)))
+
+	if err := m.Apply(t.Context(), f.cfg, f.sel); !daemon.RestartRequested(err) {
+		t.Fatalf("Apply error = %v, want one for which RestartRequested is true", err)
+	}
+
+	log := buf.String()
+	if !strings.Contains(log, msgPostUpdateFailed) || strings.Contains(log, "s3cret") ||
+		!strings.Contains(log, "token=REDACTED") {
+		t.Errorf("log = %q, want %q with the token redacted", log, msgPostUpdateFailed)
+	}
+}

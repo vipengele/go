@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -845,4 +847,48 @@ func TestCycleInstallFailingAfterAnotherProcessSettledTheRecordWarns(t *testing.
 	if got := e.record(); got.Status != StatusRolledBack || got.Reason != "settled elsewhere" {
 		t.Errorf("record = %+v, want rolled_back by the other process", got)
 	}
+}
+
+// tokenURLError is the failure of a request whose URL carries a credential, as an HTTP client
+// reports it.
+func tokenURLError() error {
+	return &url.Error{Op: "Get", URL: "https://assets.example/tool?token=s3cret", Err: errors.New("connection refused")}
+}
+
+// wantRedacted fails t unless the error rec holds under "err" wraps cause and names its URL with
+// the token stripped.
+func wantRedacted(t *testing.T, rec record, cause error) {
+	t.Helper()
+	err := errAttr(rec.attrs["err"])
+	if !errors.Is(err, cause) {
+		t.Fatalf("%q err attr = %v, want one wrapping %v", rec.msg, rec.attrs["err"], cause)
+	}
+	if got := err.Error(); strings.Contains(got, "s3cret") || !strings.Contains(got, "token=REDACTED") {
+		t.Errorf("%q err attr = %q, want the token redacted", rec.msg, got)
+	}
+}
+
+func TestCycleLogsAFailedInstallWithoutURLCredentials(t *testing.T) {
+	t.Parallel()
+	e := newCycleEnv(t, envOptions{autoApply: true})
+	cause := tokenURLError()
+	e.s.check.install = func(context.Context, update.Config, update.Selection,
+		func(context.Context, update.InstallPlan) error, ...update.ApplyOption,
+	) (*update.Installed, error) {
+		return nil, fmt.Errorf("download: %w", cause)
+	}
+
+	e.runSwallowed()
+
+	wantRedacted(t, e.logged(slog.LevelWarn, msgApplyFailed), cause)
+}
+
+func TestCycleLogsAFailedCheckWithoutURLCredentials(t *testing.T) {
+	t.Parallel()
+	cause := tokenURLError()
+	e := newCycleEnv(t, envOptions{source: failingSource{err: cause}})
+
+	e.runSwallowed()
+
+	wantRedacted(t, e.logged(slog.LevelWarn, msgCheckFailed), cause)
 }

@@ -1,4 +1,4 @@
-package daemon
+package urlredact
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestRedactURLsStripsURLCredentialsFromTheText(t *testing.T) {
+func TestErrorStripsURLCredentialsFromTheText(t *testing.T) {
 	dial := errors.New("dial tcp 10.0.0.1:443: connection refused")
 	urlErr := func(raw string) error { return &url.Error{Op: "Get", URL: raw, Err: dial} }
 	line := func(shown string) string { return `Get "` + shown + `": ` + dial.Error() }
@@ -92,30 +92,30 @@ func TestRedactURLsStripsURLCredentialsFromTheText(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := redactURLs(tt.err)
+			got := Error(tt.err)
 			if got.Error() != tt.want {
-				t.Errorf("redactURLs = %q, want %q", got.Error(), tt.want)
+				t.Errorf("Error = %q, want %q", got.Error(), tt.want)
 			}
 			if strings.Contains(got.Error(), "s3cret") {
-				t.Errorf("redactURLs = %q, still holds the credential", got.Error())
+				t.Errorf("Error = %q, still holds the credential", got.Error())
 			}
 			if !errors.Is(got, tt.err) || !errors.Is(got, dial) {
-				t.Errorf("redactURLs = %v, want it to wrap %v and %v", got, tt.err, dial)
+				t.Errorf("Error = %v, want it to wrap %v and %v", got, tt.err, dial)
 			}
 		})
 	}
 }
 
-func TestRedactURLsReturnsAnErrorWithoutAURLAsItIs(t *testing.T) {
+func TestErrorReturnsAnErrorWithoutAURLAsItIs(t *testing.T) {
 	plain := fmt.Errorf("wrapped: %w", errors.New("boom"))
-	if got := redactURLs(plain); got != plain {
-		t.Errorf("redactURLs = %#v, want the error itself", got)
+	if got := Error(plain); got != plain {
+		t.Errorf("Error = %#v, want the error itself", got)
 	}
 	empty := &url.Error{Op: "Get", URL: "", Err: errors.New("boom")}
-	if got := redactURLs(empty); got != error(empty) {
-		t.Errorf("redactURLs = %#v, want a *url.Error with no URL as it is", got)
+	if got := Error(empty); got != error(empty) {
+		t.Errorf("Error = %#v, want a *url.Error with no URL as it is", got)
 	}
-	if got := redactURLs(nil); got != nil {
-		t.Errorf("redactURLs(nil) = %v, want nil", got)
+	if got := Error(nil); got != nil {
+		t.Errorf("Error(nil) = %v, want nil", got)
 	}
 }

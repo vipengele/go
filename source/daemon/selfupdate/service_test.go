@@ -1112,3 +1112,45 @@ func TestServiceUnderASynchronousClockFiringReturnsWhileTheCheckRunsAndStopWaits
 		t.Errorf("Err() = %v, want nil after Stop", err)
 	}
 }
+
+func TestServiceLogsACheckErrorWithoutURLCredentials(t *testing.T) {
+	t.Parallel()
+
+	cause := tokenURLError()
+	tests := []struct {
+		name     string
+		timedOut bool
+		err      error
+		level    slog.Level
+		msg      string
+	}{
+		{name: "failed check", err: cause, level: slog.LevelWarn, msg: msgCycleFailed},
+		{name: "timed out check", timedOut: true, err: cause, level: slog.LevelWarn, msg: msgCycleTimedOut},
+		{name: "restart required", err: errors.Join(daemon.ErrRestartRequired, cause), level: slog.LevelInfo, msg: msgRestartRequired},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t, DefaultSettings(), nil)
+			h.clock.Advance(h.begin())
+			c := h.call()
+			if tt.timedOut {
+				h.clock.Advance(testTimeout)
+				<-c.ctx.Done()
+			}
+			c.ret <- tt.err
+			if errors.Is(tt.err, daemon.ErrRestartRequired) {
+				waitDone(t, h.s)
+			} else {
+				h.armed()
+			}
+
+			got := h.logged(tt.level, tt.msg)
+			if len(got) != 1 {
+				t.Fatalf("logged %d %q records, want 1", len(got), tt.msg)
+			}
+			wantRedacted(t, got[0], cause)
+		})
+	}
+}

@@ -9,6 +9,7 @@ import (
 
 	"go.vipengele.org/cli/spec/version"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/daemon/internal/urlredact"
 	"go.vipengele.org/host"
 	"go.vipengele.org/update"
 )
@@ -57,6 +58,10 @@ var (
 // Every other failure, a refusal by Apply included, is logged at Warn and the next check is
 // scheduled as usual; a check ended by its timeout or by Stop is logged at Debug with the context's
 // cause, and the scheduler reports a timeout itself.
+//
+// The text of an error of a check or an install logged under "err" has the query values, fragment and
+// userinfo password of every *url.Error in its chain stripped; errors.Is and errors.As on the logged
+// error still see the original chain.
 //
 // A build whose running version is not a release version checks nothing: Start logs that at Info
 // and schedules no check, and the Service then runs until Stop.
@@ -224,7 +229,7 @@ func (c *cycle) run(ctx context.Context) error {
 // check's timeout or by Stop, which the scheduler handles.
 func (c *cycle) fail(ctx context.Context, msg string, err error, attrs ...slog.Attr) {
 	level := slog.LevelWarn
-	attrs = append(attrs, slog.Any("err", err))
+	attrs = append(attrs, slog.Any("err", urlredact.Error(err)))
 	if ctx.Err() != nil {
 		level = slog.LevelDebug
 		attrs = append(attrs, slog.Any("cause", context.Cause(ctx)))

@@ -37,6 +37,10 @@ golangci-lint run
   `ErrRestartRequired` alone (an error beside a rollback is logged, never joined, since a join
   makes `RestartRequested` false), and `confirmUpdate`, whose error is logged.
   Tests: `useupdate_test.go`, helpers in `update_guard_test.go`.
+- `internal/urlredact/` — `Error(err)`, the one rule for URL credentials in logged error text: it
+  strips the query values, fragment and userinfo password of every `*url.Error` in the chain and
+  wraps `err`. Every record of `daemon` and `selfupdate` that carries an error of a member, a
+  Reload, an update guard, a check, an install or a post-update hook logs it through this.
 - `restart.go` — `RestartRequested`, true only when every leaf of an error is `ErrRestartRequired`
   and none is a `*host.PanicError`.
 - `reload.go` — `Reloader[T]`, the optional interface of a member for applying a new
@@ -433,7 +437,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   platform; they are compared byte for byte or parsed line by line, so a CRLF checkout fails them.
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
-  `daemon`, `daemon/service` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`, `host`,
+  `daemon`, `daemon/service`, `daemon/systemd` and `daemon/internal/urlredact`, `cli/spec`, `cli/spec/paths`, `filelock`, `host`,
   `httpserver`, `httpserver/health`, `commons/clock`, `commons/envelope`, `commons/execctx` and
   `commons/logging`; in the root package's tests also `commons/clock/clocktest`, `commons/execctx/execctxtest` and `commons/logging/logtest` (rule
   `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.

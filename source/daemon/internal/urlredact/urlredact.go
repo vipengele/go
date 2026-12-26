@@ -1,4 +1,6 @@
-package daemon
+// Package urlredact strips the credentials URLs carry from the text of an error, so that daemon and
+// its selfupdate package log errors through one rule.
+package urlredact
 
 import (
 	"cmp"
@@ -11,12 +13,12 @@ import (
 // redactedValue replaces each query value, and the password, of a URL in logged error text.
 const redactedValue = "REDACTED"
 
-// redactURLs returns err with the text of every *url.Error in its chain, joined branches included,
+// Error returns err with the text of every *url.Error in its chain, joined branches included,
 // stripped of the URL's query values, fragment and userinfo password, so a credential an HTTP
-// client puts in a URL (?access_token=...) stays out of the records the companions log. The
+// client puts in a URL (?access_token=...) stays out of the records that carry it. The
 // result wraps err, so errors.Is and errors.As see the original chain; an err with no *url.Error
 // is returned as it is.
-func redactURLs(err error) error {
+func Error(err error) error {
 	urls := urlErrors(err, nil)
 	if len(urls) == 0 {
 		return err
