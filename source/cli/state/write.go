@@ -75,9 +75,10 @@ type Option func(*steps)
 
 // WithInheritedOwner makes a write by root keep the file usable by the account the state belongs
 // to. On Unix, when the effective uid is 0, the new file gets the uid and gid of the file it
-// replaces or, when there is none or root owns it, those of the directory. A symbolic link at the
-// path is judged by its own owner, never its target's. When the owner cannot be read or given, the
-// write fails and the path keeps its content. For any other account, and on other systems, the
+// replaces or, when there is none or root owns it, those of the directory. When root owns the
+// directory too, the file stays root's and does not take the directory's group. A symbolic link at
+// the path is judged by its own owner, never its target's. When the owner cannot be read or given,
+// the write fails and the path keeps its content. For any other account, and on other systems, the
 // option does nothing.
 //
 // Without it a file root writes belongs to root, and at mode 0600 no other account can read it.
