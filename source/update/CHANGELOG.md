@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.6 - 2026-12-26
+
+### Other changes
+
+- **deps:** bump golang.org/x/crypto from 0.61.0 to 0.62.0 in /source/update (#605) (97580e6)
+- **adr:** give every decision record a number of its own (#813) (c09203d)
+- align the documentation with the code and the decisions in force (#811) (7713aec)
+- Require go.vipengele.org/cli/spec v0.4.4
+- Require go.vipengele.org/cli/state v0.1.3
+- Require go.vipengele.org/commons v0.7.0
+- Require go.vipengele.org/filelock v0.1.3
+
 ## v0.2.5 - 2026-12-22
 
 ### Other changes

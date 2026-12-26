@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.1 - 2026-12-26
+
+### Fixes
+
+- **postgres:** poll for the migration lock instead of blocking on it (#829) (36a3dc4)
+
 ## v0.2.0 - 2026-12-22
 
 ### Features

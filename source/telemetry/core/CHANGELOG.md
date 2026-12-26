@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.0 - 2026-12-26
+
+### Breaking changes
+
+- **commons:** follow an operation across services with one correlation id (#599) (968cd08)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.7.0
+
 ## v0.1.0 - 2026-12-22
 
 ### Features

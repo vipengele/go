@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.1 - 2026-12-26
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.7.0
+- Require go.vipengele.org/postgres v0.2.1
+- Require go.vipengele.org/telemetry/core v0.2.0
+
 ## v0.1.0 - 2026-12-22
 
 ### Features

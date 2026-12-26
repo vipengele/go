@@ -120,6 +120,20 @@ type Config struct {
 	// Linux $XDG_STATE_HOME/<DirName> or ~/.local/state/<DirName>, and <PREFIX>_HOME/state when
 	// that variable is set. Only the state directory is resolved, so the home directory is needed
 	// only when the state directory itself falls back to it. An explicit StateDir is used as given.
+	//
+	// A process running as root on Unix creates and writes nothing in StateDir unless root owns it
+	// and every directory above it; those that do not exist are passed over. Files root left in a
+	// user's directory, as an update run with sudo -E would, are ones the user cannot read. Such a
+	// run still updates, and still reads the state there, but its HighestApplied is not recorded and
+	// its background check learns of no release.
+	//
+	// A tool that runs as root over such a directory and sets one of StateStore and Locker sets both:
+	// the default Locker fails before a StateStore is reached, and the default store records no
+	// attempt, so every check would query the Source.
+	//
+	// Owners alone are looked at, not permissions, and a symbolic link counts as the directory it
+	// leads to, whose own parents are not looked at: whoever sets StateDir for root keeps every other
+	// account from writing there.
 	StateDir string
 	// PathsLayout is the directory layout the default StateDir is resolved under, forwarded to
 	// [paths.Options].Layout. The zero value, [paths.LayoutDefault], chooses the layout from GOOS;
@@ -152,13 +166,15 @@ type Config struct {
 	// value or one under 1 hour is invalid.
 	CheckInterval time.Duration
 	// StateStore keeps the state of the update check between runs. Nil means a store of the file
-	// "update-state.json" in the resolved StateDir.
+	// "update-state.json" in the resolved StateDir, whose Save fails where StateDir says root writes
+	// nothing.
 	StateStore StateStore
 	// CheckWait is the longest the background check may delay the command's exit. Zero means 250
 	// milliseconds; a negative value or one over 2 seconds is invalid.
 	CheckWait time.Duration
 	// Locker serialises the check across processes. Nil means a lock on the file "update.lock" in
-	// the resolved StateDir, which is created when it does not exist.
+	// the resolved StateDir, which is created when it does not exist; taking it fails where StateDir
+	// says root writes nothing.
 	Locker filelock.Locker
 
 	// HTTPClient makes every HTTP request. Nil means a new [http.Client] of the Config's own,
@@ -323,7 +339,7 @@ func (l dirLocker) TryLock() (func(), error) {
 
 // locker creates the directory at 0700 and returns the Locker on the lock file in it.
 func (l dirLocker) locker() (filelock.Locker, error) {
-	if err := os.MkdirAll(l.dir, 0o700); err != nil {
+	if err := makeStateDir(l.dir); err != nil {
 		return nil, fmt.Errorf("update: creating %s: %w", l.dir, err)
 	}
 	return filelock.New(filepath.Join(l.dir, lockFileName)), nil

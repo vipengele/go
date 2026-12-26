@@ -3,7 +3,6 @@ package update
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -133,10 +132,10 @@ func (s *fileStore) Load(ctx context.Context) (State, error) {
 }
 
 // Save implements [StateStore]. It creates the directory with mode 0700 when it is missing and
-// writes LastAttempt in UTC. A done ctx returns ctx.Err() without touching the disk. A ctx done
-// during the write returns ctx.Err() while the write finishes or fails on its own; the write is
-// atomic (temporary file, then rename), so a reader sees the old file or the new one, never a
-// partial one.
+// writes LastAttempt in UTC. As root it fails and writes nothing where [Config.StateDir] says so. A
+// done ctx returns ctx.Err() without touching the disk. A ctx done during the write returns
+// ctx.Err() while the write finishes or fails on its own; the write is atomic (temporary file, then
+// rename), so a reader sees the old file or the new one, never a partial one.
 func (s *fileStore) Save(ctx context.Context, st State) error {
 	write := s.writeFile
 	if write == nil {
@@ -158,7 +157,7 @@ func (s *fileStore) read() (State, error) {
 }
 
 func (s *fileStore) write(st State) error {
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+	if err := makeStateDir(s.dir); err != nil {
 		return fmt.Errorf("update: save state: %w", err)
 	}
 
