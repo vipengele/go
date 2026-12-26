@@ -982,9 +982,10 @@ _Avoid_: placeholder, tombstone
 
 These name what the `ai` projects build: a neutral way to use a language model, in a conversation with tool use
 and prompt caching or in a one-shot **Query**, over any provider an adapter exists for (ADR-0055,
-ADR-0062). The projects are `ai/core`, which holds the types every seam shares, `ai/conversational/core`,
-which holds every type of this section, and `ai/anthropic`. No project requires `ai/core`, and the
-**Query** has no code.
+ADR-0062). The projects are `ai/core`, which holds the types every seam shares (**Model description**, the
+parsing of **Model settings**, **Message**, **Content**, **Prompt**, **Usage** and the error),
+`ai/conversational/core`, which holds what only a conversation has (**Request**, **Tool**, **Tool set**,
+**Event**, **Accumulator** and the response), and `ai/anthropic`. The **Query** has no code.
 
 **Model**:
 One configured language model: a provider's client bound to a model id and the settings that shape how it

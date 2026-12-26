@@ -37,6 +37,8 @@ flowchart LR
   s3 --> httpclient
   anthropic[ai/anthropic] --> conv[ai/conversational/core]
   anthropic --> httpclient
+  anthropic --> ai[ai/core]
+  conv --> ai
   conv --> jsonschema
 ```
 
@@ -57,7 +59,7 @@ flowchart LR
 | `filestore`, `filestore/s3` | named files kept current, and their S3 store | `commons`; the store also `filestore`, `httpclient` |
 | `jobs/core` | model, store and waker seams of the jobs group | `commons` |
 | `ai/core` | the types every `ai` seam shares: content, prompt, message and its stored form, usage, error, model settings | none |
-| `ai/conversational/core`, `ai/anthropic` | the provider-neutral conversation, and its first provider | `jsonschema`; the provider also `httpclient` |
+| `ai/conversational/core`, `ai/anthropic` | the provider-neutral conversation, and its first provider | `ai/core`, `jsonschema`; the provider also `httpclient` |
 | `ai/agent/core` | the store contract of a durable agent session | none |
 | `telemetry/core` and each `<project>/telemetry` | OpenTelemetry, and the adapter of one project to it | the core `commons`; an adapter also its project and the core, and `daemon`'s also `host` and `httpserver` |
 | `examples/greet` | the tool the [consumer guide](guide/consumer.md) quotes; never released | released versions only |

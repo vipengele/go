@@ -35,9 +35,9 @@
 // see the attributes the caller's context carries, and the caller cannot read back from its own set what
 // they record, such as httpclient.Attempts or the circuit state.
 //
-// A failed call is a *conversational.Error whose Err is the SDK's *sdk.Error, for errors.As, without the
-// request: the request headers, with the API key, and the body, with the prompt, are cleared. The cause's
-// Error text can carry the provider's message, so a caller does not log it or return it to an end user.
+// A failed call is an *ai.Error, of package [go.vipengele.org/ai/core], whose Err is the SDK's *sdk.Error,
+// for errors.As, without the request: the request headers, with the API key, and the body, with the
+// prompt, are cleared. The cause's Error text can carry the provider's message, so a caller does not log it or return it to an end user.
 //
 // The httpclient.Client given to the adapter must have no timeout or bulkhead filter that holds its
 // deadline until the response body closes, since it would cut a stream mid-response.
