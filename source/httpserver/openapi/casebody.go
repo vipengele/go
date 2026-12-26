@@ -46,7 +46,7 @@ func (l *caseLoader) body(checker *checker, c *mockCase) {
 			l.bodyProblem(c, location, "is out of range")
 			return
 		}
-		l.members(c, nil, object, schemas)
+		l.members(c, nil, object, schemas, schemas)
 	}
 }
 
@@ -58,43 +58,105 @@ func (l *caseLoader) bodyProblem(c *mockCase, location []string, message string)
 	l.report(ProblemInvalidCaseBody, c, c.body.line, "%s %s", place, message)
 }
 
-// members checks the members a case names of the object at location of a body that one of schemas judges. An
-// object among them is partial, as the body is: only its own members are judged, since what its schema
-// requires can be left out. Every other value is judged whole.
-func (l *caseLoader) members(c *mockCase, location []string, object map[string]any, schemas []*jsonschema.Schema) {
+// members checks the members a case names of the object at location of a body that one of schemas judges, where
+// applied are the schemas that can apply to the object itself. An object among the members is partial, as the
+// body is: only its own members are judged, since what its schema requires can be left out. Every other value is
+// judged whole.
+//
+// Whether a schema names a member and whether a request can hold its value are asked apart. The first is read
+// off the schemas alone: one can name a member of a value that another accepts, or that it refuses itself.
+func (l *caseLoader) members(c *mockCase, location []string, object map[string]any, schemas, applied []*jsonschema.Schema) {
 	if len(object) == 0 {
 		l.bodyProblem(c, location, "names no member")
 		return
 	}
+	applied = appliedInPlace(applied)
 	for _, name := range slices.Sorted(maps.Keys(object)) {
 		at := append(slices.Clip(location), name)
-		member := namedMember{location: at, value: object[name], rules: map[string]bool{}, known: map[place]outcome{}}
-		accepted := false
-		for _, schema := range schemas {
-			accepted = member.apply(schema, 0).possible() || accepted
-		}
-		nested, isObject := object[name].(map[string]any)
-		switch {
-		case !member.named:
+		naming := namingSchemas(applied, name)
+		if len(naming) == 0 {
 			l.bodyProblem(c, at, "is not named by the schema")
-		case isObject:
-			l.members(c, at, nested, schemas)
-		case !accepted:
-			message := "is refused by the schema"
-			if len(member.rules) > 0 {
-				message += ": " + strings.Join(slices.Sorted(maps.Keys(member.rules)), "; ")
-			}
-			l.bodyProblem(c, at, message)
+			continue
 		}
+		if nested, isObject := object[name].(map[string]any); isObject {
+			l.members(c, at, nested, schemas, naming)
+			continue
+		}
+		member := namedMember{location: at, value: object[name], rules: map[string]bool{}, known: map[place]outcome{}}
+		if slices.ContainsFunc(schemas, func(s *jsonschema.Schema) bool { return member.apply(s, 0).possible() }) {
+			continue
+		}
+		message := "is refused by the schema"
+		if len(member.rules) > 0 {
+			message += ": " + strings.Join(slices.Sorted(maps.Keys(member.rules)), "; ")
+		}
+		l.bodyProblem(c, at, message)
 	}
 }
 
-// namedMember is one member a case names, judged by what the schemas of the body can make of any request that
-// holds it.
+// appliedInPlace returns schemas and every schema they apply to the same value, each once, since a schema can
+// lead back to itself.
+func appliedInPlace(schemas []*jsonschema.Schema) []*jsonschema.Schema {
+	var found []*jsonschema.Schema
+	seen := map[*jsonschema.Schema]bool{nil: true}
+	var walk func(...*jsonschema.Schema)
+	walk = func(next ...*jsonschema.Schema) {
+		for _, s := range next {
+			if seen[s] {
+				continue
+			}
+			seen[s] = true
+			found = append(found, s)
+			walk(s.Ref, s.Not, s.If, s.Then, s.Else)
+			walk(slices.Concat(s.AllOf, s.AnyOf, s.OneOf)...)
+			walk(slices.Collect(maps.Values(s.DependentSchemas))...)
+		}
+	}
+	walk(schemas...)
+	return found
+}
+
+// namingSchemas returns the schemas that those of applied give the member called name. A boolean
+// additionalProperties or unevaluatedProperties names nothing, nor does an unevaluatedProperties of {}, which is
+// compiled as true. Any other unevaluatedProperties names each member that the keywords beside it leave, also one
+// that another schema may evaluate: that depends on the request.
+func namingSchemas(applied []*jsonschema.Schema, name string) []*jsonschema.Schema {
+	var naming []*jsonschema.Schema
+	for _, s := range applied {
+		judges := byName(s, name)
+		if len(judges) == 0 && s.AdditionalProperties == nil && s.UnevaluatedProperties != nil && s.UnevaluatedProperties.If.Bool == nil {
+			judges = append(judges, s.UnevaluatedProperties)
+		}
+		for _, judge := range judges {
+			naming = append(naming, judge.If)
+		}
+	}
+	return naming
+}
+
+// byName returns the schemas, made by judgeOf, that the properties and patternProperties of s give the member
+// called name, or else its additionalProperties when that is not a boolean.
+func byName(s *jsonschema.Schema, name string) []*jsonschema.Schema {
+	var judges []*jsonschema.Schema
+	if property, ok := s.Properties[name]; ok {
+		judges = append(judges, property)
+	}
+	for pattern, judge := range s.PatternProperties {
+		if pattern.MatchString(name) {
+			judges = append(judges, judge)
+		}
+	}
+	if additional, ok := s.AdditionalProperties.(*jsonschema.Schema); ok && len(judges) == 0 {
+		judges = append(judges, additional)
+	}
+	return judges
+}
+
+// namedMember is one member a case names, whose value is no object, judged by what the schemas of the body can
+// make of any request that holds it.
 type namedMember struct {
 	location []string
 	value    any
-	named    bool            // a schema names the member
 	rules    map[string]bool // those that value breaks
 	known    map[place]outcome
 }
@@ -125,8 +187,7 @@ func (o outcome) or(p outcome) outcome {
 	return outcome{evaluated: o.evaluated || p.evaluated, left: o.left || p.left}
 }
 
-// apply returns the outcome of s on the object that holds the name at depth. It applies every schema that s
-// applies to that object, also once one has refused, to find those that name the member.
+// apply returns the outcome of s on the object that holds the name at depth.
 func (m *namedMember) apply(s *jsonschema.Schema, depth int) outcome {
 	if s.Bool != nil {
 		return outcome{left: *s.Bool}
@@ -138,7 +199,7 @@ func (m *namedMember) apply(s *jsonschema.Schema, depth int) outcome {
 	m.known[at] = outcome{evaluated: true, left: true} // for a schema that leads back to itself
 
 	result := outcome{left: s.Types == nil || slices.Contains(s.Types.ToStrings(), "object")}
-	result = result.and(m.byName(s, depth))
+	result = result.and(m.own(s, depth))
 	if s.Ref != nil {
 		result = result.and(m.apply(s.Ref, depth))
 	}
@@ -172,50 +233,33 @@ func (m *namedMember) apply(s *jsonschema.Schema, depth int) outcome {
 		result = result.and(dependent)
 	}
 	if rest := s.UnevaluatedProperties; rest != nil {
-		result = outcome{evaluated: result.evaluated || result.left && m.accepts(rest, depth, rest.If.Bool == nil)}
+		result = outcome{evaluated: result.evaluated || result.left && m.accepts(rest, depth)}
 	}
 	m.known[at] = result
 	return result
 }
 
-// byName returns the outcome of the properties, patternProperties and additionalProperties of s.
-func (m *namedMember) byName(s *jsonschema.Schema, depth int) outcome {
-	name := m.location[depth]
-	var judges []*jsonschema.Schema
-	if property, ok := s.Properties[name]; ok {
-		judges = append(judges, property)
-	}
-	for pattern, judge := range s.PatternProperties {
-		if pattern.MatchString(name) {
-			judges = append(judges, judge)
-		}
-	}
+// own returns the outcome of the properties, patternProperties and additionalProperties of s.
+func (m *namedMember) own(s *jsonschema.Schema, depth int) outcome {
+	judges := byName(s, m.location[depth])
 	if len(judges) == 0 {
-		switch additional := s.AdditionalProperties.(type) {
-		case nil:
+		allowed, isBool := s.AdditionalProperties.(bool)
+		if !isBool {
 			return outcome{left: true}
-		case bool:
-			return outcome{evaluated: m.accepts(judgeOf(&jsonschema.Schema{Bool: &additional}), depth, false)}
-		case *jsonschema.Schema:
-			judges = append(judges, additional)
 		}
+		judges = append(judges, judgeOf(&jsonschema.Schema{Bool: &allowed}))
 	}
 	accepted := true
 	for _, judge := range judges {
-		accepted = m.accepts(judge, depth, true) && accepted
+		accepted = m.accepts(judge, depth) && accepted // each one, for the rules that value breaks
 	}
 	return outcome{evaluated: accepted}
 }
 
-// accepts reports whether judge, made by judgeOf, can accept the value of the name at depth. names says whether
-// judge names the member: a boolean additionalProperties or unevaluatedProperties does not.
-func (m *namedMember) accepts(judge *jsonschema.Schema, depth int, names bool) bool {
+// accepts reports whether judge, made by judgeOf, can accept the value of the name at depth.
+func (m *namedMember) accepts(judge *jsonschema.Schema, depth int) bool {
 	if depth+1 < len(m.location) {
 		return m.apply(judge.If, depth+1).possible()
-	}
-	m.named = m.named || names
-	if _, isObject := m.value.(map[string]any); isObject {
-		return true // its members are judged by themselves
 	}
 	var refused *jsonschema.ValidationError
 	if !errors.As(judge.If.Validate(m.value), &refused) {

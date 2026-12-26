@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -54,6 +55,19 @@ const bodyDocument = `{
             "falseRef": {"anyOf": [{"$ref": "#/components/schemas/Never"}, {"properties": {"count": {"type": "integer"}}}], "unevaluatedProperties": {"type": "string"}},
             "nullAny": {"anyOf": [{"type": "null"}, {"properties": {"count": {"type": "integer"}}}], "unevaluatedProperties": {"type": "string"}},
             "refusedAny": {"anyOf": [{"properties": {"count": {"type": "boolean"}}}, {"additionalProperties": false}, {}], "unevaluatedProperties": {"type": "integer"}}
+          }},
+          "either": {"type": "object", "properties": {
+            "free": {"type": "object", "anyOf": [{"additionalProperties": true}, {}], "unevaluatedProperties": {"type": "integer"}},
+            "freeKind": {"type": "object", "anyOf": [{"additionalProperties": true, "required": ["kind"]}, {}],
+              "unevaluatedProperties": {"type": "integer"}},
+            "within": {"anyOf": [{"properties": {"in": {"type": "object"}}}, {}],
+              "unevaluatedProperties": {"properties": {"count": {"type": "integer"}}}},
+            "withinKind": {"anyOf": [{"properties": {"in": {"type": "object"}}, "required": ["kind"]}, {}],
+              "unevaluatedProperties": {"properties": {"count": {"type": "integer"}}}},
+            "refused": {"anyOf": [{"properties": {"in": {"type": "string"}}}, {}],
+              "unevaluatedProperties": {"properties": {"count": {"type": "integer"}}}},
+            "always": {"allOf": [{"additionalProperties": true}], "unevaluatedProperties": {"type": "integer"}},
+            "not": {"not": {"properties": {"count": {"type": "integer"}}}}
           }},
           "alone": {"type": "object", "properties": {
             "free": {"anyOf": [{"properties": {"count": {"type": "integer"}}}, {}]},
@@ -150,6 +164,15 @@ func TestLoadCasesChecksTheNamedMembersOfABody(t *testing.T) {
 		{name: "unevaluatedProperties judges what then evaluates without else", body: "{evaluated: {then: {count: abc}}}"},
 		{name: "unevaluatedProperties judges what else does not evaluate", body: "{evaluated: {otherwise: {count: abc}}}"},
 		{name: "unevaluatedProperties judges what dependentSchemas of another member evaluates", body: "{evaluated: {dependent: {count: abc}}}"},
+		{name: "unevaluatedProperties names what a boolean of a branch may evaluate", body: "{either: {free: {x: 1}, freeKind: {x: 1}}}"},
+		{name: "unevaluatedProperties names within what a branch may evaluate",
+			body: "{either: {within: {in: {count: 1}}, withinKind: {in: {count: 1}}}}"},
+		{name: "unevaluatedProperties names within what a branch refuses", body: "{either: {refused: {in: {count: 1}}}}"},
+		{name: "unevaluatedProperties names nothing its own schema does not",
+			body: "{either: {within: {in: {cuont: 1}}, withinKind: {in: {cuont: 1}}}}",
+			want: []string{"/either/within/in/cuont is not named", "/either/withinKind/in/cuont is not named"}},
+		{name: "unevaluatedProperties names but does not judge what a boolean always evaluates", body: "{either: {always: {x: abc}}}"},
+		{name: "not names and does not judge", body: "{either: {not: {count: abc}}}"},
 		{name: "booleans name nothing", body: "{closed: {x: 1}, shut: {x: 1}}",
 			want: []string{"/closed/x is not named", "/shut/x is not named"}},
 		{name: "a schema within itself", body: "{node: {child: {child: {name: x}}}}"},
@@ -200,6 +223,25 @@ func TestLoadCasesChecksTheNamedMembersOfABody(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Each layer leads to the next one twice, so a check that goes along every path does not end.
+func TestLoadCasesChecksASchemaOnceHoweverManyLeadToIt(t *testing.T) {
+	const layers = 40
+	schemas := `"S0": {"properties": {"count": {"type": "integer"}}}`
+	for i := range layers {
+		schemas += strings.ReplaceAll(fmt.Sprintf(`, "S%d": {"allOf": [REF, REF]}`, i+1), "REF",
+			fmt.Sprintf(`{"$ref": "#/components/schemas/S%d"}`, i))
+	}
+	document := fmt.Sprintf(`{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "components": {"schemas": {%s}},
+		"paths": {"/body": {"post": {"operationId": "body", "responses": {"204": {"description": "d"}},
+			"requestBody": {"content": {"application/json": {"schema": {
+				"$ref": "#/components/schemas/S%d", "unevaluatedProperties": {"type": "string"}}}}}}}}}`, schemas, layers)
+	const file = "- {operation: body, request: {body: {count: abc, other: abc}}, response: {status: 204}}\n"
+	problems := caseErrors(t, map[string]string{"a.yaml": file}, document)
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, "/count is refused by the schema: must be integer") {
+		t.Fatalf("got %v, want the problem of count alone", problems)
 	}
 }
 

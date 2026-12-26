@@ -122,12 +122,16 @@
 //
 // The limits of what a case can say: it cannot say that a value must be absent, nor name a header or a
 // cookie. A body member can be named only when the schema names it, so a free-form object, one with a
-// boolean additionalProperties or no schema, has no member a case can name. Each named value of a body is
-// judged alone, by the schemas that apply to it and the type each object around it must have. Members that no
-// single request can hold together are not noticed, such as members of two different oneOf branches.
+// boolean additionalProperties or no schema, has no member a case can name. A boolean unevaluatedProperties
+// names nothing either, nor does {}, which is the same as true. Any other unevaluatedProperties names every
+// member that the properties, patternProperties and additionalProperties beside it leave, so a misspelt name
+// there is not noticed, even where another schema, such as one of an allOf, always evaluates the member.
+// What the schema of a not names counts as named. Each named value of a body is judged alone, by the schemas
+// that apply to it and the type each object around it must have. Members that no single request can hold
+// together are not noticed, such as members of two different oneOf branches.
 // Nor is a value that is impossible only
 //   - through another rule on the object around it, such as const, enum, required, propertyNames or
-//     maxProperties;
+//     maxProperties, or a rule on another of its members;
 //   - because a schema always accepts the object: that of a not, a second branch of a oneOf, or an if, whose
 //     else then never applies;
 //   - because a schema leads back to itself without going into a member, which makes it refuse every value.
