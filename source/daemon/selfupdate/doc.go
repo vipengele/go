@@ -54,7 +54,7 @@
 // the same version, counted in the Record: 1, 2, 4 and then 7 days, however many follow. Another
 // release does not wait, nor does an operator's own Machine.Apply or update command, and the Record
 // of another version replaces the count. A recorded rollback further ahead of the clock than the
-// wait itself is not waited on. An install that fails once its update is recorded pending adds no
+// wait itself is not waited on, and one recorded with the clock behind waits less. An install that fails once its update is recorded pending adds no
 // round, but restarts the wait of the rounds before it; one that fails earlier changes no Record. A
 // build that stops before it calls Boot counts no boot attempt, so putting the previous binary back
 // by hand adds no round, and the next check installs the release again unless auto_apply is off.

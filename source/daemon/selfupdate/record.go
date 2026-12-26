@@ -96,6 +96,8 @@ type Record struct {
 // holds no failed round, nor when the rollback lies further ahead of now than the wait itself: the
 // clock was then wrong when the record was written, and could hold the release back for years. A
 // smaller step back of the clock keeps the wait, which so never lasts more than twice its length.
+// A rollback recorded with the clock behind is not detected: once the clock is set right the wait
+// ends early.
 func (r Record) retryAt(now time.Time) (time.Time, bool) {
 	if r.Status != StatusRolledBack || r.FailedRounds == 0 {
 		return time.Time{}, false
