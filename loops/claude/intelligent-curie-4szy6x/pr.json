@@ -1626,16 +1626,253 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-exposure",
+      "commit": "fd325b2012504681132eaaaac25b9dc549160b61",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/feed.go:30",
+        "source/httpserver/health/health.go:713-716",
+        "source/httpserver/health/health.go:631-634",
+        "source/httpserver/health/health.go:643-647",
+        "source/daemon/selfupdate/report.go:38-61"
+      ],
+      "finding": {
+        "category": "security:secret-exposure",
+        "end_line": 30,
+        "failure_scenario": "A daemon member's CheckHealth calls a dependency at https://api.example/ping?access_token=TOKEN. Its helper panics with the client error (panic(err), a *url.Error), for example from a Must-style wrapper. The panic skips urlredact.Error in memberCheck, and health's bounded call recovers it with %v. GET /status then returns the check's error as: health: check \"b\" panicked: Get \"https://api.example/ping?access_token=TOKEN\": connection refused. Returning the same error instead yields \"https://api.example/ping[redacted]\". The entry point is the public HealthChecker interface, implemented by the application. No in-tree implementation that panics was found.",
+        "fingerprint": "ceb0137767e1",
+        "issue": "The new guard for /status covers only the error CheckHealth returns, not one it panics with. memberCheck applies urlredact.Error to the return value. A panic unwinds past that call and is recovered in httpserver/health (health.go:713-716) as fmt.Errorf(\"health: %s panicked: %v\", what(), v), and health.go:633 puts that text into the check result unredacted. A URL credential in the panic value is then served over HTTP to anyone who can read /status. The HealthChecker doc (usehealth.go:24-25) promises that such messages are withheld before /status reports them. selfupdate.Reporter has the same gap: a panic in the consumer's release func or in the Store becomes the update status error at health.go:646, unredacted.",
+        "origin": "preexisting",
+        "path": "source/daemon/feed.go",
+        "roots": [
+          5058590288
+        ],
+        "severity": "RED",
+        "start_line": 30
+      },
+      "fingerprint": "ceb0137767e1",
+      "fix_files": [
+        "source/daemon/feed.go",
+        "source/daemon/selfupdate/report.go",
+        "source/daemon/usehealth_test.go",
+        "source/daemon/selfupdate/report_test.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "96024d7f1494795086fa8d73a69cb3e1b93ace22",
+        "fingerprints": [
+          "e1adab4f810c"
+        ]
+      },
+      "line": 30,
+      "loses": "The application's operator loses a URL credential, such as an access token in a query, to anyone who can read /status.",
+      "needs": [
+        {
+          "condition": "The application's CheckHealth, Store or release function panics with a value whose text holds a URL credential",
+          "line": "source/httpserver/health/health.go:714"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/daemon/feed.go",
+      "reachable_by": "source/daemon/usehealth.go:24",
+      "reason": "memberCheck applies urlredact.Error only to the value CheckHealth returns (source/daemon/feed.go:30). A panic unwinds past it. health's join recovers it with %v (source/httpserver/health/health.go:713-715), and run copies err.Error() into the check result that /status serves (health.go:633). A *url.Error used as a panic value therefore shows its query. selfupdate.Reporter has the same gap: a panic in store.Load or release reaches UpdateStatus.Error at health.go:646. CheckHealth is a public interface that applications implement, Snapshot documents a panicking check as a supported failure (health.go:549-550), and the HealthChecker doc promises that messages which may hold a URL credential are withheld before /status reports them. No in-tree implementation panics, but the panic is the one unlikely condition and the harm is a credential leak. docs/THREAT_MODEL.md lists no accepted risk that covers it.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestUseHealthStripsURLCredentialsFromAHealthCheckerPanic",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "8f02cbce9124a8b0bc1d77a604bb985578a76a10",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/selfupdate/service.go:366-383",
+        "source/host/engine.go:331-336",
+        "source/daemon/uselifecyclelog.go:29-31"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 368,
+        "failure_scenario": "A daemon is wired as selfupdate/doc.go shows (UseInstanceLock, UseUpdateGuard, UseReload, h.Add(updates)) on a Host built with host.WithPanicPolicy(host.PanicIsolate). A scheduled check panics, for example in the consumer's Source or in a post-update hook. runCycle recovers it, and finishCycle takes the `panicked` case and calls s.end(err) without logging. The Host's engine.exit (source/host/engine.go:331) isolates the panic and only emits EventMemberFailed to Observers. No further check is ever scheduled, and no log record says so for the rest of the process's life.",
+        "fingerprint": "492ac36cdb1c",
+        "issue": "A check that panics ends the selfupdate Service with a *host.PanicError and writes no record. Every other ending of a cycle (restart, timeout, failure) is logged here. At the origin base the Supervisor always logged such an exit as \"runner panicked\". A Host writes no record about its members unless daemon.UseLifecycleLog is added, and the wiring example in selfupdate/doc.go does not add it. Under host.PanicIsolate the daemon keeps running with self-update permanently dead, and the operator is told nothing until Run returns.",
+        "origin": "introduced",
+        "path": "source/daemon/selfupdate/service.go",
+        "roots": [
+          5058590291
+        ],
+        "severity": "AMBER",
+        "start_line": 368
+      },
+      "fingerprint": "492ac36cdb1c",
+      "fix_files": [
+        "source/daemon/selfupdate/service.go",
+        "source/daemon/selfupdate/service_test.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 368,
+      "loses": "The operator of a daemon that isolates panics is not told that self-update has died, so the daemon stays on an old build, missing later security fixes, until it is restarted.",
+      "needs": [
+        {
+          "condition": "An update check panics, for example in the consumer's Source or a post-update hook",
+          "line": "source/daemon/selfupdate/service.go:340"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/daemon/selfupdate/service.go",
+      "reachable_by": "source/daemon/selfupdate/doc.go:41",
+      "reason": "finishCycle's panicked case only calls s.end(err), while the restart, timeout and failure cases each write a record. Under host.PanicIsolate, the engine keeps the error for Run's return and only gives Observers an EventMemberFailed (source/host/engine.go:331-336, 350-351). A Host writes no such record by itself (source/daemon/uselifecyclelog.go:30-31), and the wiring documented in selfupdate/doc.go does not add UseLifecycleLog. Self-update then stops for the rest of the process's life with no log record. PanicIsolate is a documented option, so the panic is the only unlikely condition.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestServiceCheckThatPanicsEndsTheServiceWithAPanicError",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:dependencies",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/adr/0053-projects-are-released-by-toleo.md:40-48",
+        "docs/adr/0053-projects-are-released-by-toleo.md:89-91",
+        "docs/adr/0053-projects-are-released-by-toleo.md:100-105",
+        ".github/workflows/toleo-validate.yml:47-52",
+        ".github/workflows/toleo-build.yml:131-145",
+        ".github/workflows/ci-build.yml:63"
+      ],
+      "finding": {
+        "category": "correctness:dependencies",
+        "end_line": 14,
+        "failure_scenario": "Someone runs `GOWORK=off go build ./...` or `GOWORK=off go mod tidy -diff` in source/daemon/telemetry, as the release workflows do (toleo-build.yml:144, toleo-validate.yml:51). Go reports a missing go.sum entry for go.vipengele.org/host, or tidy reports a diff. The gap I could not close: the release tool may rewrite go.mod and go.sum with planned versions before that step.",
+        "fingerprint": "cd940ccf6529",
+        "issue": "The module gains a direct require on go.vipengele.org/host v0.0.0, but source/daemon/telemetry/go.sum has no entry for that module. source/daemon/go.sum and source/httpserver/go.sum both carry the two hash lines for the same version. The committed module metadata is therefore incomplete outside workspace mode. CI builds this project with an empty GOWORK (ci-build.yml:63), so the workspace hides the gap.",
+        "origin": "introduced",
+        "path": "source/daemon/telemetry/go.mod",
+        "roots": [
+          5058590293
+        ],
+        "severity": "AMBER",
+        "start_line": 14
+      },
+      "fingerprint": "cd940ccf6529",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 14,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched .github for every use of GOWORK, go mod tidy and go.sum. Ordinary CI builds this project in the workspace. The only GOWORK=off builds and tidy checks of it are toleo-validate.yml and toleo-build.yml, which run on a release plan whose requires and go.sum lines the release pull request updates. ADR-0053 documents a standalone GOWORK=off failure on main as expected, so no developer, consumer or release loses anything.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/daemon/telemetry/go.mod",
+      "reachable_by": null,
+      "reason": "The go.sum lines for host v0.0.0 are missing, as the finding says, but nobody loses by it between releases. ADR-0053 states that nothing checks a go.mod's shape between releases, that CI builds in workspace mode without tidy, and that main can hold a project that fails with GOWORK=off until its siblings are released together. The release workflows the finding names do not run on this tree as it stands. They run on a release pull request, in which toleo has moved every sibling require to its planned version and which carries the matching go.sum lines. That also answers the gap the finding says it could not close.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:documentation",
+      "commit": "74984a9b44b47ad51ce5bf99ea2420d1b51c886c",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/ARCHITECTURE.md:62",
+        "source/daemon/telemetry/go.mod:14-15",
+        "source/daemon/telemetry/observer.go:16-17"
+      ],
+      "finding": {
+        "category": "correctness:documentation",
+        "end_line": 1,
+        "failure_scenario": "A maintainer changes an exported identifier of `host` or `httpserver`, such as host.EventKind or httpserver.ErrNoCertificate. They use the 'Requires, of its siblings' column to find the dependent projects and do not see daemon/telemetry listed. They miss the adapter that imports both, and its release order.",
+        "fingerprint": "4302969df2db",
+        "issue": "review-notes/architecture.md says a change that makes a statement of docs/ARCHITECTURE.md untrue and leaves the document as it was is a finding. The code map says a telemetry adapter requires, of its siblings, `commons`, its project and the core. This change makes daemon/telemetry directly require `host` and `httpserver` as well (go.mod lines 14 and 15, imported by observer.go, member.go and setup.go). The change edits the `daemon` row of the same table but not this one.",
+        "origin": "introduced",
+        "path": "docs/ARCHITECTURE.md",
+        "roots": [
+          5058590341
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "4302969df2db",
+      "fix_files": [
+        "docs/ARCHITECTURE.md"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": "A maintainer who uses the code map to find the dependents of host or httpserver misses daemon/telemetry; the map's accuracy is what the rule protects.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "docs/ARCHITECTURE.md",
+      "reachable_by": "source/daemon/telemetry/go.mod:14",
+      "reason": "The code map's column 'Requires, of its siblings' says an adapter requires commons, its project and the core. source/daemon/telemetry/go.mod directly requires host and httpserver too, and observer.go, member.go and setup.go import them. The row is therefore wrong for this adapter. The repository's instructions say that a change which makes a statement in this document untrue updates it in the same change.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "0c9ac96c5dd0",
+      "fix_files": [],
+      "line": 98,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/daemon/uselifecyclelog.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "7641bc1dbf20d842f05be8c13ac0a71bc0c94000",
-    "pass": 2,
-    "review_base": "c5e17f8f18eb80ef770cbefc5221459a9dd9018a",
-    "started": "2026-12-26T03:28:57Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
   "steps": [
@@ -1663,6 +1900,26 @@
       ],
       "pass": 1,
       "recorded": "2026-12-26T03:24:31Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "fd325b2012504681132eaaaac25b9dc549160b61",
+        "74984a9b44b47ad51ce5bf99ea2420d1b51c886c",
+        "8f02cbce9124a8b0bc1d77a604bb985578a76a10"
+      ],
+      "fingerprints": [
+        "4302969df2db",
+        "492ac36cdb1c",
+        "cd940ccf6529",
+        "ceb0137767e1"
+      ],
+      "head_after": "8f02cbce9124a8b0bc1d77a604bb985578a76a10",
+      "head_before": "7641bc1dbf20d842f05be8c13ac0a71bc0c94000",
+      "pass": 2,
+      "recorded": "2026-12-26T03:32:33Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
