@@ -198,6 +198,18 @@ func TestReporterErrorsCarryNoURLCredentials(t *testing.T) {
 	}
 }
 
+// MarkFailed and Abandon take any text as the reason, the text of an error included.
+func TestReporterReasonCarriesNoURLCredentials(t *testing.T) {
+	t.Parallel()
+
+	rec := Record{Status: StatusRolledBack, Reason: "health check: " + tokenURLError().Error()}
+	got := Reporter(loadStore{rec: rec}, nil)(t.Context()).Reason
+
+	if want := `health check: Get "https://assets.example/tool[redacted]": connection refused`; got != want {
+		t.Errorf("Reason = %q, want %q", got, want)
+	}
+}
+
 func TestReporterNilReleaseReportsNoChannel(t *testing.T) {
 	t.Parallel()
 

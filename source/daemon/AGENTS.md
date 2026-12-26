@@ -44,7 +44,7 @@ golangci-lint run
   cut `[redacted]`, and wraps `err`. A new way to print a URL needs no new case in it. Every
   record of `daemon` and `selfupdate` that carries an error of a member, a Reload, an update guard,
   a check, an install or a post-update hook logs it through this, and `selfupdate.Reporter` puts
-  its errors through it.
+  its errors through it, and the record's `Reason` through `Text`, the same rule on a string.
 - `restart.go` — `RestartRequested`, true only when every leaf of an error is `ErrRestartRequired`
   and none is a `*host.PanicError`.
 - `reload.go` — `Reloader[T]`, the optional interface of a member for applying a new
