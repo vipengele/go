@@ -9,6 +9,37 @@
 // New from a list of Runners and Options, starts them together and stops them together; Run
 // blocks until every Runner has been stopped.
 //
+// # Companions of a Host
+//
+// A program run by a host.Host of go.vipengele.org/host has no Supervisor and adds what a daemon
+// needs from the operating system as companions, each with one call before Run:
+//
+//	h, err := host.New()
+//	if err != nil {
+//		return err
+//	}
+//	daemon.UseWindowsService(h)
+//	daemon.UseInstanceLock(h, identity, paths.Options{})
+//	daemon.UseUpdateGuard(h, machine)
+//	daemon.UseHealth(h, registry)
+//	daemon.UseReload(h, load)
+//	daemon.UseSystemd(h)
+//	h.Add(members...)
+//	err = h.Run(ctx)
+//	if daemon.RestartRequested(err) {
+//		return nil
+//	}
+//	return err
+//
+// They do for the members of the Host, those of its Groups included, what WithInstanceLock,
+// WithReload and so on do for the Runners of a Supervisor: a member may be a Reloader or a
+// HealthChecker, and asks for a restart with ErrRestartRequired. UseWindowsService and
+// UseInstanceLock are called first, in that order; the others start in an order of their own,
+// wherever they are called. The start timeout, the grace period, the clock, the logger, the panic
+// policy and the Observers are the Host's. A Boot of the update guard counts against the start
+// timeout, and SIGHUP is taken once the lock is held, before that Boot. The sections below are
+// about a Supervisor; each Use function says what holds for a Host.
+//
 // # Order
 //
 // A Runner may have a method Order() int; one without it has Order 0. The Supervisor starts the
@@ -264,8 +295,8 @@
 // A Runner asks for the process to be restarted by exiting with an error wrapping
 // ErrRestartRequired. RestartRequested reports whether every leaf of the error Run returned is
 // such a restart; it is false when the restart is joined with any other problem or with a
-// *PanicError. A consumer turns a requested restart into exit status 0, so a service manager
-// that restarts the process does so without recording a failure:
+// *PanicError or *host.PanicError. A consumer turns a requested restart into exit status 0, so a
+// service manager that restarts the process does so without recording a failure:
 //
 //	err := sup.Run(ctx)
 //	if daemon.RestartRequested(err) {
@@ -318,7 +349,7 @@
 //
 // WithLogger sets the logger Run reports through. Without it Run's records go to logging.Default(),
 // which writes through slog.Default() as it is when each record is written. Every record about a Runner names it under the attribute "runner", and each error Run
-// returns is logged once, as it is found, under the attribute "err". The text of a Runner, reload or
+// returns is logged once, as it is found, under the attribute "err". The text of a Runner, Reload or
 // update guard error logged there has the query values, fragment and userinfo password of every
 // *url.Error in its chain stripped, so a credential an HTTP client puts in a URL stays out of the
 // record; errors.Is and errors.As on the logged error still see the original chain. Any other
@@ -333,21 +364,34 @@
 // belongs to. A panic exit isolated under PanicIsolate is logged when it happens.
 //
 // A reload round ends with one record, or none when the context passed to Run ends it:
-// "reload rejected" at Warn, with the load's error under "err" and no "runner"; "reload applied"
+// "reload rejected" at Warn, with no "runner"; "reload applied"
 // at Info, with the names of the Runners whose Reload took the configuration under "runners"; or
 // the Error record of the Reload failure that begins shutdown, naming its Runner. A deadline that
 // passes between two Reloads is logged as a reload failure of the Runner whose Reload is not
 // called, though the error Run returns names no Runner.
 //
+// The error of a load may quote a configuration value, a secret included, so "reload rejected"
+// carries neither it nor its text, nor the value of a panic. It says why under "cause":
+//
+//   - "timeout" for a load that overran the deadline of the round;
+//   - "panic" for one that panicked, with the type of the panic value under "panic_type";
+//   - "error" for one that returned an error, with the type of the first error in its chain that is
+//     not a generic wrapper under "error_type".
+//
+// An *fs.PathError a load returned adds its operation under "op" and the system's error under
+// "errno", and not its path, which can be a configuration value: that of a file the configuration
+// names. A *config.FieldError adds the "key" and "origin" that host.FieldErrorAttrs returns for it.
+// The error itself is the Err of the EventReloadRejected an Observer gets.
+//
 // # Signals
 //
 // The package never subscribes to SIGINT or SIGTERM: a program that stops on them cancels the
-// context passed to Run from its own signal handler. With WithReload, and only then, Run takes
-// SIGHUP, from once the instance lock is held until Run returns after the stop phase, so a SIGHUP
-// during start or shutdown never ends the process. On Windows the option is accepted and a reload
-// never fires. Under WithWindowsService, the Stop and Shutdown controls of the service control
-// manager take the place of a signal: each cancels the context the run uses, and the package
-// still handles only SIGHUP, under WithReload.
+// context passed to Run from its own signal handler, or calls UseSignals of its Host. With
+// WithReload, and only then, Run takes SIGHUP, from once the instance lock is held until Run
+// returns after the stop phase, so a SIGHUP during start or shutdown never ends the process. On
+// Windows the option is accepted and a reload never fires. Under WithWindowsService, the Stop and
+// Shutdown controls of the service control manager take the place of a signal: each cancels the
+// context the run uses, and the package still handles only SIGHUP, under WithReload or UseReload.
 //
 // # Running in a container
 //

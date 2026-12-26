@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -126,5 +127,39 @@ func TestAConfigurationStepAddedWhileRunningStopsTheHost(t *testing.T) {
 
 	if err := h.Run(t.Context()); err == nil {
 		t.Error("Run = nil, want the late step")
+	}
+}
+
+func TestFieldErrorAttrsNameTheKeyAndOriginAndNeverTheValueOrText(t *testing.T) {
+	const secret = "s3cr3t"
+	refused := errors.New(secret + " refused")
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{
+			name: "field error with an origin",
+			err:  fmt.Errorf(secret+": %w", &config.FieldError{Key: "db.password", Value: secret, Origin: "env APP_PASSWORD", Err: refused}),
+			want: "[key=db.password origin=env APP_PASSWORD]",
+		},
+		{
+			name: "field error without an origin",
+			err:  &config.FieldError{Key: "db.password", Value: secret, Err: refused},
+			want: "[key=db.password]",
+		},
+		{
+			name: "first of two field errors",
+			err:  errors.Join(&config.FieldError{Key: "a"}, &config.FieldError{Key: "b"}),
+			want: "[key=a]",
+		},
+		{name: "any other error", err: refused, want: "[]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fmt.Sprint(FieldErrorAttrs(tt.err)); got != tt.want {
+				t.Errorf("FieldErrorAttrs = %s, want %s", got, tt.want)
+			}
+		})
 	}
 }

@@ -25,6 +25,7 @@ flowchart LR
   update --> filelock
   daemon --> update
   daemon --> httpserver
+  daemon --> host
   daemon --> spec
   daemon --> state
   daemon --> filelock
@@ -45,7 +46,7 @@ flowchart LR
 | `cli/core` | the **App** that runs those commands | `cli/spec`, `cli/state`, `config`, `commons` |
 | `cli/state`, `filelock`, `config`, `jsonschema` | atomic state files, file locks, layered configuration, schemas from Go types | none |
 | `update` | self-update: find, verify, extract and install a release; render the install script | `cli/spec`, `cli/state`, `filelock`, `commons` |
-| `daemon` | runners and their supervisor, service managers, and a daemon's own self-update | `update`, `httpserver`, `cli/spec`, `cli/state`, `filelock`, `commons` |
+| `daemon` | runners and their supervisor, service managers, a daemon's own self-update, and each of these concerns for a `host` | `update`, `httpserver`, `host`, `cli/spec`, `cli/state`, `filelock`, `commons` |
 | `host` | one lifecycle for the services and tasks of a program | `commons`, `config` |
 | `httpserver` | the server kit, with health; runs alone or as a service of a `host` | `host`, `commons` |
 | `httpclient` | the client as a chain of **Filter**s | `resilience`, `commons` |

@@ -12,8 +12,7 @@ import (
 // with config.Load from defaults and the providers sources returns, which may read h.Args and
 // h.LookupEnv. Config reads what was loaded. h.Logger logs the load and its failure. The error Run
 // returns may quote a configuration value, so the failure is logged without its text: the record
-// names the key and the origin of the first *config.FieldError in the error, and no key for an
-// error holding none, such as a value that does not convert.
+// carries the attributes FieldErrorAttrs returns for it.
 //
 // A Host has one configuration: a second call replaces the step. A call once Run has passed the
 // step, from a Configure step for instance, is a failure of Run.
@@ -39,6 +38,22 @@ func Config[T any](h *Host) (config.Result[T], bool) {
 	return res, ok
 }
 
+// FieldErrorAttrs returns what a log record may say about err, the failure to load a configuration:
+// the key of the first *config.FieldError in it, under "key", and its origin, when it has one, under
+// "origin". It returns nil for an error holding none. The text of such an error may quote a
+// configuration value, a secret included, so a record carries these in place of the error.
+func FieldErrorAttrs(err error) []slog.Attr {
+	var fe *config.FieldError
+	if !errors.As(err, &fe) {
+		return nil
+	}
+	attrs := []slog.Attr{slog.String("key", fe.Key)}
+	if fe.Origin != "" {
+		attrs = append(attrs, slog.String("origin", fe.Origin))
+	}
+	return attrs
+}
+
 // loadConfiguration calls the configuration step, if there is one, and keeps what it loaded.
 func (h *Host) loadConfiguration(ctx context.Context) error {
 	h.mu.Lock()
@@ -52,15 +67,7 @@ func (h *Host) loadConfiguration(ctx context.Context) error {
 	loaded, err := step(h)
 	if err != nil {
 		// The value and the error text may hold a configuration value, so neither is logged.
-		var attrs []slog.Attr
-		var fe *config.FieldError
-		if errors.As(err, &fe) {
-			attrs = append(attrs, slog.String("key", fe.Key))
-			if fe.Origin != "" {
-				attrs = append(attrs, slog.String("origin", fe.Origin))
-			}
-		}
-		h.Logger().LogAttrs(ctx, slog.LevelError, "configuration failed to load", attrs...)
+		h.Logger().LogAttrs(ctx, slog.LevelError, "configuration failed to load", FieldErrorAttrs(err)...)
 		return err
 	}
 	h.mu.Lock()
