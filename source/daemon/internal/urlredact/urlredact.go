@@ -2,114 +2,73 @@
 // its selfupdate package log and report errors through one rule.
 package urlredact
 
-import (
-	"regexp"
-	"strconv"
-	"strings"
-)
+import "regexp"
 
-// redactedURL replaces a URL no part of which is known to be free of a credential.
-const redactedURL = "[URL redacted]"
+// redacted stands for the text a cut dropped.
+const redacted = "[redacted]"
 
-// quoted matches a string in the form %q prints, which holds no raw newline.
-const quoted = `"(?:[^"\\\n]|\\.)*"`
+// rest matches what a cut drops: all that is left of the clause but the quote and the separator that
+// end it, which its last group holds.
+const rest = `.*?("?(?:: |\n)?)$`
 
 var (
-	// serverText matches a value that net/http, net/textproto or net/url quotes, one or a list,
-	// after the words that say what it is: a header line, status line or header value the server
-	// sent, a GOAWAY's debug data, or the "port" that is the password of a URL that does not parse.
+	// serverText matches what a server sent, from where it starts: to the end of the line when
+	// net/http, net/textproto or net/url quotes it after the words that say what it is (a header line,
+	// status line or header value, a GOAWAY's debug data, or the "port" that is the password of a URL
+	// that does not parse), and to the end of the text for the body an update.StatusError prints,
+	// which can hold anything.
 	serverText = regexp.MustCompile(`((?:malformed MIME header[a-z :]*|malformed HTTP (?:response|status code|version)|` +
 		`Content-Length(?: headers; got)?|transfer encodings?|(?:trailer|Trailer) key|` +
-		`header field (?:name|value for)|pseudo-header|sent GOAWAY [^"\n]*debug|invalid port)[ :=]*)` +
-		`\[?` + quoted + `(?: ` + quoted + `)*\]?`)
+		`header field (?:name|value for)|pseudo-header|sent GOAWAY [^"\n]*debug|invalid port)[ :=]*)\[?\\*".*|` +
+		`(unexpected status \d+: )(?s:.*)`)
 
-	// token matches a quoted string, or a word that holds a URL.
-	token = regexp.MustCompile(quoted + `|[^\s"]*://\S*`)
+	// clause matches the text up to a ": " outside quotes, which wrapping puts between messages, or to
+	// the end of the line.
+	clause = regexp.MustCompile(`(?:"(?:[^"\\\n]|\\.)*"|[^\n])*?(?:: |\n|$)`)
 
-	// closing matches the punctuation that ends a word and belongs to the sentence around it.
-	closing = regexp.MustCompile(`[)\]}>"']?[:;,.]?$`)
+	// userinfo matches from the word that starts a URL with an @ after it: a "//", its slashes escaped
+	// or not, with an @ later in the clause, or a "name:secret@host" word.
+	userinfo = regexp.MustCompile(`[^\s"]*(?:(?:\\*/){2}\S.*|:\S*)@` + rest)
 
-	// special matches the scheme of a URL, or the start of a query or a fragment. A # after a space
-	// is text, as in "worker #2".
-	special = regexp.MustCompile(`(?:^|[a-zA-Z0-9+.-]*:)//|\?|(?:^|\S)#`)
+	// query matches from the ? or # that starts a query or a fragment. After a '/' that is any with a
+	// letter or digit behind it. Elsewhere those must be in the same word, and a # that starts a word
+	// needs a letter: "is it up?" and "worker #2" are prose.
+	query = regexp.MustCompile(`(?:(/[^?#]*)[?#].*[\pL\pN]|\?\S*[\pL\pN]|([^\s"'(\[])#\S*[\pL\pN]|#\S*\pL)` + rest)
 )
 
-// Error returns err with every URL in its text cut to scheme, host and path, whichever error printed
-// it: the userinfo, the query and the fragment, any of which can hold a credential, are dropped. A
-// URL with an @ after its host is replaced whole, since the @ can end a userinfo that holds a raw
-// '/', '?' or '#'. A quoted string that is no URL loses what follows a ? or #, as a relative URL
-// does, and the server's text net/http quotes from a malformed response is replaced.
-//
-// The result wraps err, so errors.Is and errors.As see the original chain. An err whose text holds
-// nothing to strip, nil included, is returned as it is.
+// Error returns err with its text as [Text] gives it. The result wraps err, so errors.Is and
+// errors.As see the original chain. An err whose text holds nothing to strip, nil included, is
+// returned as it is.
 func Error(err error) error {
 	if err == nil {
 		return nil
 	}
 	raw := err.Error()
-	text := redact(raw)
+	text := Text(raw)
 	if text == raw {
 		return err
 	}
 	return &redactedError{text: text, err: err}
 }
 
-// redact returns text with its URLs and the server's text stripped.
+// Text returns text without the userinfo, query and fragment of any URL in it, relative ones
+// included, and without the text a server sent.
 //
-// Limits: outside quotes a URL ends at its first space and a relative URL is not recognised, and an
-// unpaired quote earlier on a line makes the quoted strings after it read as unquoted.
-func redact(text string) string {
-	return token.ReplaceAllStringFunc(redactServerText(text), func(tok string) string {
-		if tok[0] != '"' {
-			end := closing.FindStringIndex(tok)[0]
-			return clean(tok[:end]) + tok[end:]
-		}
-		s, err := strconv.Unquote(tok)
-		if err != nil {
-			// Not Go's quoting, such as a JSON string with an escape Go lacks.
-			return `"` + clean(tok[1:len(tok)-1]) + `"`
-		}
-		if c := clean(redactServerText(s)); c != s {
-			return strconv.Quote(c)
-		}
-		return tok
+// It does not look for URLs. A credential in a URL needs an @ after it or a ? or # before it, however
+// the URL is quoted or escaped, so text without one of these is kept and any other is cut there: a
+// clause, the text up to the next ": " or line end, ends in "[redacted]" from its first ? or # on, or
+// from the start of the URL when an @ follows. Nothing after a cut is kept, since nothing says where
+// a URL ends. Only prose is exempt: "is it up?", "worker #2" and a "name@host" with no "//" or ':'
+// before it, such as a systemd unit.
+//
+// Limit: a URL holding a ": " outside quotes, or after an unpaired quote, is cut as two clauses.
+func Text(text string) string {
+	text = serverText.ReplaceAllString(text, "${1}${2}"+redacted)
+	return clause.ReplaceAllStringFunc(text, func(c string) string {
+		// A userinfo can hold a raw ? or #, so it goes first.
+		c = userinfo.ReplaceAllString(c, redacted+"${1}")
+		return query.ReplaceAllString(c, "${1}${2}"+redacted+"${3}")
 	})
-}
-
-// redactServerText returns text with each value serverText matches replaced.
-func redactServerText(text string) string {
-	return serverText.ReplaceAllString(text, "${1}[redacted]")
-}
-
-// clean returns s, a quoted string without its quotes or an unquoted word, stripped from its first
-// URL, query or fragment on. All that follows counts as part of that URL: a URL can hold a space, a
-// quote or another URL, so nothing in s says where it ends.
-func clean(s string) string {
-	loc := special.FindStringIndex(s)
-	if loc == nil {
-		return s
-	}
-	if s[loc[1]-1] == '/' {
-		return s[:loc[0]] + cleanURL(s[loc[0]:loc[1]], s[loc[1]:])
-	}
-	return s[:loc[1]-1]
-}
-
-// cleanURL returns the URL made of scheme, its "//" included, and rest without its userinfo, query
-// and fragment, or redactedURL when an @ follows the authority. It works on the text because a URL
-// that does not parse, or whose userinfo net/http masked, needs the same care.
-func cleanURL(scheme, rest string) string {
-	authority, path := rest, ""
-	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-		authority, path = rest[:i], rest[i:]
-	}
-	if strings.Contains(path, "@") {
-		return redactedURL
-	}
-	if i := strings.IndexAny(path, "?#"); i >= 0 {
-		path = path[:i]
-	}
-	return scheme + authority[strings.LastIndex(authority, "@")+1:] + path
 }
 
 // redactedError is an error whose text is its wrapped error's with the URLs stripped.

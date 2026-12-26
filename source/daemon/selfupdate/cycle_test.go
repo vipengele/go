@@ -872,7 +872,7 @@ func wantRedacted(t *testing.T, rec record, cause error) {
 	if !errors.Is(err, cause) {
 		t.Fatalf("%q err attr = %v, want one wrapping %v", rec.msg, rec.attrs["err"], cause)
 	}
-	if got := err.Error(); strings.Contains(got, "s3cret") || !strings.Contains(got, `"https://assets.example/tool"`) {
+	if got := err.Error(); strings.Contains(got, "s3cret") || !strings.Contains(got, `"https://assets.example/tool[redacted]"`) {
 		t.Errorf("%q err attr = %q, want the URL without its token", rec.msg, got)
 	}
 }
@@ -909,6 +909,12 @@ func TestCycleLogsTheErrorsOfUpdateWithoutURLCredentials(t *testing.T) {
 
 	isA := func(target any) func(error) bool { return func(err error) bool { return errors.As(err, target) } }
 	hang := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	refuse := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = fmt.Fprintf(w, body, r.RequestURI)
+		}
+	}
 	tests := []struct {
 		name    string
 		client  *http.Client
@@ -918,6 +924,13 @@ func TestCycleLogsTheErrorsOfUpdateWithoutURLCredentials(t *testing.T) {
 		{
 			name:    "refused with a 403",
 			handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
+			want:    isA(new(*update.StatusError)),
+		},
+		{name: "refused with a plain body", handler: refuse("Cannot GET %s"), want: isA(new(*update.StatusError))},
+		{name: "refused with a body of several lines", handler: refuse("denied\n\ntarget: %s\nid: s3cret\n"), want: isA(new(*update.StatusError))},
+		{
+			name:    "refused with a JSON body",
+			handler: refuse(`{"target":"%s","url":"https:\/\/user:s3cret@h\/p"}`),
 			want:    isA(new(*update.StatusError)),
 		},
 		{
@@ -962,6 +975,14 @@ func TestCycleLogsTheErrorsOfUpdateWithoutURLCredentials(t *testing.T) {
 			},
 			want: isA(new(*url.Error)),
 		},
+		{
+			name: "unparsable relative redirect with a fragment after a space",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Location", "/cb%zz #access_token=s3cret")
+				w.WriteHeader(http.StatusFound)
+			},
+			want: isA(new(*url.Error)),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -986,8 +1007,8 @@ func TestCycleLogsTheErrorsOfUpdateWithoutURLCredentials(t *testing.T) {
 			if !tt.want(err) {
 				t.Fatalf("err attr = %#v, not the failure the case is about", err)
 			}
-			if got := err.Error(); strings.Contains(got, "s3cret") || !strings.Contains(got, host) {
-				t.Errorf("err attr = %q, want the asset's URL without its credentials", got)
+			if got := err.Error(); strings.Contains(got, "s3cret") || !strings.Contains(got, "[redacted]") {
+				t.Errorf("err attr = %q, want the asset's URL replaced", got)
 			}
 		})
 	}

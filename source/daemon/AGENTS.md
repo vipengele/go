@@ -38,8 +38,10 @@ golangci-lint run
   makes `RestartRequested` false), and `confirmUpdate`, whose error is logged.
   Tests: `useupdate_test.go`, helpers in `update_guard_test.go`.
 - `internal/urlredact/` — `Error(err)`, the one rule for URL credentials in logged and reported error
-  text: it works on the text, so it cuts every URL to scheme, host and path whichever error printed
-  it, replaces the header text `net/http` quotes from a malformed response, and wraps `err`. Every
+  text: it recognises no URL, but cuts each message of the text at the `?`, `#` or userinfo `@` a URL
+  credential needs, whichever error printed it and however it is quoted; it drops the header text
+  `net/http` quotes from a malformed response and the body an `update.StatusError` prints, marks each
+  cut `[redacted]`, and wraps `err`. A new way to print a URL needs no new case in it. Every
   record of `daemon` and `selfupdate` that carries an error of a member, a Reload, an update guard,
   a check, an install or a post-update hook logs it through this, and `selfupdate.Reporter` puts
   its errors through it.

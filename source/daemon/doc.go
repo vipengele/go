@@ -89,9 +89,11 @@
 // "update-confirm", for a Confirm that panicked. UseSystemd logs "systemd notify failed", with the
 // state not sent under "state", and "systemd watchdog disabled", both at Warn.
 //
-// The text of a member, Reload or update guard error logged under "err" has the userinfo,
-// query and fragment of every URL in it stripped, and the header text net/http quotes from a
-// malformed response, so a credential in either stays out of the record; errors.Is and errors.As on
+// The text of a member, Reload or update guard error logged under "err" has the query
+// and fragment of a URL in it, a URL with a userinfo, the header text net/http quotes from a malformed
+// response and the response body an update.StatusError prints replaced by "[redacted]", so a
+// credential in any of them stays out of the record. The rest of the message, up to the next ": " or
+// line end, goes with a URL's part, and all that follows goes with a body; errors.Is and errors.As on
 // the logged error still see the original chain. Any other credential in error text is the logger's
 // Redaction to match. The Event an Observer is given carries the error unstripped.
 //

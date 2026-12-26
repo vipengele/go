@@ -179,11 +179,11 @@ func TestReporterErrorsCarryNoURLCredentials(t *testing.T) {
 	}{
 		{
 			"release", Reporter(loadStore{}, failing)(t.Context()),
-			`selfupdate: release info: Get "https://assets.example/tool": connection refused`,
+			`selfupdate: release info: Get "https://assets.example/tool[redacted]": connection refused`,
 		},
 		{
 			"store", Reporter(loadStore{err: tokenURLError()}, nil)(t.Context()),
-			`Get "https://assets.example/tool": connection refused`,
+			`Get "https://assets.example/tool[redacted]": connection refused`,
 		},
 	}
 

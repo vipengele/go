@@ -488,7 +488,7 @@ func TestUseReloadStripsURLCredentialsFromAReloadFailureRecord(t *testing.T) {
 			t.Fatalf("%q records = %v, want one", msgReloadFailed, records)
 		}
 		text := records[0].attrs["err"].String()
-		if strings.Contains(text, "s3cret") || !strings.Contains(text, `"https://h/p"`) {
+		if strings.Contains(text, "s3cret") || !strings.Contains(text, `"https://h/p[redacted]"`) {
 			t.Errorf("err = %q, want the URL without its query", text)
 		}
 		if !errors.Is(errAttr(records[0].attrs["err"]), cause) {

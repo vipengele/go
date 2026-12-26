@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -26,110 +27,130 @@ func TestErrorStripsURLCredentialsFromTheText(t *testing.T) {
 		err  error
 		want string
 	}{
-		// The URL of a *url.Error.
-		{"query token", urlErr("https://h/p?access_token=s3cret&b=2&flag"), line("https://h/p")},
-		{"bare query token", urlErr("https://h/p?s3cret"), line("https://h/p")},
-		{"userinfo password and fragment", urlErr("https://me:s3cret@h/p#access_token=s3cret"), line("https://h/p")},
-		{"username-only token", urlErr("https://s3cret@h/p"), line("https://h/p")},
-		{"port and escaped path", urlErr("https://h:8443/a%20b?s3cret"), line("https://h:8443/a%20b")},
-		{"nested wrap", fmt.Errorf("daemon: member %q: %w", "a", urlErr("https://h/p?token=s3cret")), `daemon: member "a": ` + line("https://h/p")},
+		// A query or a fragment: what is before it stays.
+		{"query token", urlErr("https://h/p?access_token=s3cret&b=2&flag"), line("https://h/p[redacted]")},
+		{"bare query token", urlErr("https://h/p?s3cret"), line("https://h/p[redacted]")},
+		{"port and escaped path", urlErr("https://h:8443/a%20b?s3cret"), line("https://h:8443/a%20b[redacted]")},
+		{"nested wrap", fmt.Errorf("daemon: member %q: %w", "a", urlErr("https://h/p?token=s3cret")), `daemon: member "a": ` + line("https://h/p[redacted]")},
 		{
 			"joined branches",
 			errors.Join(errors.New("first"), urlErr("https://h/a?k=s3cret"), urlErr("https://h/b?k=s3cret")),
-			"first\n" + line("https://h/a") + "\n" + line("https://h/b"),
+			"first\n" + line("https://h/a[redacted]") + "\n" + line("https://h/b[redacted]"),
 		},
-		{"quoted form of a URL holding a quote", urlErr(`https://h/p?k="s3cret"`), line("https://h/p")},
-		{"query holding a space", urlErr("https://h/p?k=a s3cret"), line("https://h/p")},
-		{"unparseable URL with userinfo", urlErr("https://me:s3cret@[::1/p?access_token=s3cret#f"), line("https://[::1/p")},
-		{"unparseable URL with an empty userinfo", urlErr("https://@[::1/p?access_token=s3cret"), line("https://[::1/p")},
-		{"unparseable URL without a scheme, query", urlErr("%zz/p?access_token=s3cret#f"), line("%zz/p")},
-		{"unparseable URL without a scheme, fragment", urlErr("%zz/p#access_token=s3cret"), line("%zz/p")},
+		{"query holding a quote", urlErr(`https://h/p?k="s3cret"`), line("https://h/p[redacted]")},
+		{"query holding a space", urlErr("https://h/p?k=a s3cret"), line("https://h/p[redacted]")},
+		{"query holding a colon and a space", urlErr("https://h/p?k=a: s3cret"), line("https://h/p[redacted]")},
+		{"no scheme, query", urlErr("%zz/p?access_token=s3cret#f"), line("%zz/p[redacted]")},
+		{"no scheme, fragment", urlErr("%zz/p#access_token=s3cret"), line("%zz/p[redacted]")},
+		{"no slash, query", quoted("cb%zz?s3cret"), inQuotes("cb%zz[redacted]")},
+		{"no slash, fragment", quoted("cb%zz#s3cret"), inQuotes("cb%zz[redacted]")},
+		{"fragment alone", quoted("#access_token=s3cret"), inQuotes("[redacted]")},
+		{"path with a hash", quoted("/data/c#/app.db"), inQuotes("/data/c[redacted]")},
 
 		// One URL that starts another.
 		{
 			"prefix of a later URL",
 			errors.Join(urlErr("https://h/leave?node=a"), urlErr("https://h/leave?node=a&access_token=s3cret")),
-			line("https://h/leave") + "\n" + line("https://h/leave"),
+			line("https://h/leave[redacted]") + "\n" + line("https://h/leave[redacted]"),
 		},
 		{
 			"prefix of an earlier URL",
 			errors.Join(urlErr("https://h/leave?node=a&access_token=s3cret"), urlErr("https://h/leave?node=a")),
-			line("https://h/leave") + "\n" + line("https://h/leave"),
+			line("https://h/leave[redacted]") + "\n" + line("https://h/leave[redacted]"),
 		},
 		{
 			"prefix with userinfo",
 			errors.Join(urlErr("https://u:s3cret@h/v1"), urlErr("https://u:s3cret@h/v1/x?token=s3cret")),
-			line("https://h/v1") + "\n" + line("https://h/v1/x"),
+			line("[redacted]") + "\n" + line("[redacted]"),
 		},
 		{
 			"prefix holding a quote, named both quoted and raw",
 			errors.Join(urlErr(`https://h/p?k="a"`),
 				fmt.Errorf(`sent %s: %w`, `https://h/p?k="a"&access_token=s3cret`, urlErr(`https://h/p?k="a"&access_token=s3cret`))),
-			line("https://h/p") + "\nsent https://h/p: " + line("https://h/p"),
+			line("https://h/p[redacted]") + "\nsent https://h/p[redacted]: " + line("https://h/p[redacted]"),
 		},
 
-		// A URL another error type prints as it is.
-		{"unquoted query", bare("https://h/p?token=s3cret"), inBare("https://h/p")},
-		{"unquoted userinfo", bare("https://u:s3cret@h/p"), inBare("https://h/p")},
-		{"unquoted URL in brackets", errors.New("no answer (https://h/p?token=s3cret), giving up"), "no answer (https://h/p), giving up"},
-		{"unquoted URL after a key", errors.New("dsn=postgres://u:s3cret@h/db is down"), "dsn=postgres://h/db is down"},
-		{"unquoted URL in the query of a path", bare("/cb?token=s3cret&next=https://h/p"), inBare("/cb")},
-		{"several unquoted URLs", errors.New("https://h/a?s3cret then https://s3cret@h/b"), "https://h/a then https://h/b"},
-		{"unquoted URLs joined by a comma", errors.New("tried https://h/a,https://u:s3cret@h/b"), "tried [URL redacted]"},
+		// A URL outside quotes, which ends no earlier than its clause.
+		{"unquoted query", bare("https://h/p?token=s3cret"), inBare("https://h/p[redacted]")},
+		{"unquoted query holding a space", bare("https://h/p?k=a s3cret"), inBare("https://h/p[redacted]")},
+		{"unquoted relative URL", bare("/tool.tar.gz?token=s3cret"), inBare("/tool.tar.gz[redacted]")},
+		{"unquoted userinfo", bare("https://u:s3cret@h/p"), inBare("[redacted]")},
+		{"unquoted URL in brackets", errors.New("no answer (https://h/p?token=s3cret), giving up"), "no answer (https://h/p[redacted]"},
+		{"unquoted URL after a key", errors.New("dsn=postgres://u:s3cret@h/db is down"), "[redacted]"},
+		{"unquoted URL in the query of a path", bare("/cb?token=s3cret&next=https://h/p"), inBare("/cb[redacted]")},
+		{"query before a URL with userinfo", bare("/cb?token=s3cret next https://u:s3cret@h/p"), inBare("/cb[redacted]")},
+		{"several unquoted URLs", errors.New("https://h/a?s3cret then https://h/b?s3cret"), "https://h/a[redacted]"},
+		{"unquoted URLs joined by a comma", errors.New("tried https://h/a,https://u:s3cret@h/b"), "tried [redacted]"},
 		{
 			"masked password beside the raw URL",
 			fmt.Errorf("update: GET %s: timed out: %w", "https://u:s3cret@h/x?token=s3cret", urlErr("https://u:***@h/x?token=s3cret")),
-			"update: GET https://h/x: timed out: " + line("https://h/x"),
+			"update: GET [redacted]: timed out: " + line("[redacted]"),
 		},
 
-		// A userinfo holding a reserved character ends in an @ past what reads as the host.
-		{"password holding a slash", bare("https://u:s3cret/x@h/p"), inBare("[URL redacted]")},
-		{"password holding a question mark", bare("https://u:s3cret?x@h/p"), inBare("[URL redacted]")},
-		{"password holding a hash", bare("https://u:s3cret#x@h/p"), inBare("[URL redacted]")},
-		{"password holding an at sign", bare("https://u:s3cret@s3cret@h/p"), inBare("https://h/p")},
-		{"username holding a slash", urlErr("https://s3cret/x@h/p"), line("[URL redacted]")},
-		{"masked username holding a slash", urlErr("https://s3cret/x:***@h/p"), line("[URL redacted]")},
-		{"masked username holding a question mark", urlErr("https://s3cret?x:***@h/p"), line("[URL redacted]")},
-		{"masked username holding an at sign", urlErr("https://s3cret@x:***@h/p"), line("https://h/p")},
+		// A userinfo: nothing in the URL is known to be free of it.
+		{"userinfo password and fragment", urlErr("https://me:s3cret@h/p#access_token=s3cret"), line("[redacted]")},
+		{"username-only token", urlErr("https://s3cret@h/p"), line("[redacted]")},
+		{"userinfo of an unparseable URL", urlErr("https://me:s3cret@[::1/p?access_token=s3cret#f"), line("[redacted]")},
+		{"password holding a slash", bare("https://u:s3cret/x@h/p"), inBare("[redacted]")},
+		{"password holding a question mark", bare("https://u:s3cret?x@h/p"), inBare("[redacted]")},
+		{"password holding a hash", bare("https://u:s3cret#x@h/p"), inBare("[redacted]")},
+		{"password holding an at sign", bare("https://u:s3cret@s3cret@h/p"), inBare("[redacted]")},
+		{"username holding a slash", urlErr("https://s3cret/x@h/p"), line("[redacted]")},
+		{"username holding a space", bare("https://s3cret x@h/p"), inBare("[redacted]")},
+		{"masked username holding a question mark", urlErr("https://s3cret?x:***@h/p"), line("[redacted]")},
+		{"scheme-relative URL", quoted("//s3cret@h/%zz"), inQuotes("[redacted]")},
+		{"URL without a scheme name", quoted("://u:s3cret@h/p"), inQuotes("[redacted]")},
 		{
-			"password the parse error quotes as a port",
-			portErr,
-			`parse "[URL redacted]": invalid port [redacted] after host`,
+			"proxy address without a scheme",
+			errors.New(`invalid proxy address "user_name:s3/s3cret@proxy:3128": parse "user_name:s3/s3cret@proxy:3128": first path segment in URL cannot contain colon`),
+			`invalid proxy address "[redacted]": parse "[redacted]": first path segment in URL cannot contain colon`,
 		},
+		{"password the parse error quotes as a port", portErr, `parse "[redacted]": invalid port [redacted]`},
 
 		// A quoted string that is not a URL alone.
 		{
 			"relative Location",
 			errors.New(`failed to parse Location header "/x%zz?sig=s3cret": parse "/x%zz?sig=s3cret": invalid URL escape "%zz"`),
-			`failed to parse Location header "/x%zz": parse "/x%zz": invalid URL escape "%zz"`,
+			`failed to parse Location header "/x%zz[redacted]": parse "/x%zz[redacted]": invalid URL escape "%zz"`,
 		},
-		{"relative URL with a fragment", quoted("/x y#access_token=s3cret"), inQuotes("/x y")},
-		{"relative URL holding quotes", quoted(`/x"y%zz?k="s3cret"`), inQuotes(`/x\"y%zz`)},
-		{"relative URL whose query holds a URL", quoted("/cb?token=s3cret&next=https://h/p"), inQuotes("/cb")},
-		{"scheme-relative URL", quoted("//u:s3cret@h/%zz"), inQuotes("//h/%zz")},
-		{"URL without a scheme name", quoted("://u:s3cret@h/p"), inQuotes("://h/p")},
-		{"text before the URL", quoted("Location: https://u:s3cret@h/p?sig=a s3cret"), inQuotes("Location: https://h/p")},
-		{"several quoted URLs", fmt.Errorf("%q", []string{"https://h/a?s3cret", "https://s3cret@h/b"}), `["https://h/a" "https://h/b"]`},
-		{"several URLs in one quoted string", quoted("https://h/a or https://u:s3cret@h/b"), inQuotes("[URL redacted]")},
+		{
+			"relative Location with a fragment after a space",
+			errors.New(`failed to parse Location header "/cb%zz #access_token=s3cret": parse "/cb%zz #access_token=s3cret": invalid URL escape "%zz"`),
+			`failed to parse Location header "/cb%zz [redacted]": parse "/cb%zz [redacted]": invalid URL escape "%zz"`,
+		},
+		{"numeric fragment after a space", quoted("/cb%zz #123456"), inQuotes("/cb%zz [redacted]")},
+		{"relative URL holding quotes", quoted(`/x"y%zz?k="s3cret"`), inQuotes(`/x\"y%zz[redacted]`)},
+		{"text before the URL", quoted("Location: https://u:s3cret@h/p?sig=a s3cret"), inQuotes("Location: [redacted]")},
+		{"several quoted URLs", fmt.Errorf("%q", []string{"https://h/a?s3cret", "https://s3cret@h/b"}), `["[redacted]`},
 		{
 			"quoted error text that quotes its URLs",
 			quoted(`Get "https://h/p?k=\"a\" s3cret": then "https://h/b?s3cret"`),
-			inQuotes(`Get \"https://h/p`),
+			inQuotes(`Get \"https://h/p[redacted]`),
 		},
 		{
 			"quoted error text that quotes a header line",
 			quoted(`malformed MIME header line: "Set-Cookie: id=s3cret"`),
-			inQuotes("malformed MIME header line: [redacted]"),
+			`in "malformed MIME header line: [redacted]`,
 		},
-		{
-			"JSON body",
-			errors.New(`status 403: {"url":"https://h/p?sig=s3cret","ok":false}`),
-			`status 403: {"url":"https://h/p","ok":false}`,
-		},
+		{"JSON", errors.New(`got {"url":"https://h/p?sig=s3cret","ok":false}`), `got {"url":"https://h/p[redacted]`},
+		{"JSON with escaped slashes", errors.New(`got {"url":"https:\/\/u:s3cret@h\/p"}`), `got {"url"[redacted]`},
 		{
 			"an unpaired quote on an earlier line",
 			errors.Join(errors.New(`body {"a`), urlErr("https://h/p?k=a s3cret")),
-			"body {\"a\n" + line("https://h/p"),
+			"body {\"a\n" + line("https://h/p[redacted]"),
+		},
+		{"an unpaired quote before the URL", errors.New(`5" disk "https://h/p?k=a s3cret": gone`), `5" disk "https://h/p[redacted]": gone`},
+
+		// The body of an update.StatusError, which has no end.
+		{
+			"plain body",
+			errors.New("update: GET https://h/p?token=s3cret: unexpected status 404: Cannot GET /p?token=s3cret"),
+			"update: GET https://h/p[redacted]: unexpected status 404: [redacted]",
+		},
+		{
+			"body of several lines",
+			errors.New("update: GET https://h/p: unexpected status 500: oops\n\nid: s3cret\n"),
+			"update: GET https://h/p: unexpected status 500: [redacted]",
 		},
 
 		// Text a server sent, which net/http and its HTTP/2 transport quote.
@@ -171,6 +192,41 @@ func TestErrorStripsURLCredentialsFromTheText(t *testing.T) {
 	}
 }
 
+// A credential is placed in every part of a URL that can hold one, printed in every way an error
+// prints a URL.
+func TestTextHoldsNoURLCredentialHoweverItIsPrinted(t *testing.T) {
+	urls := []string{
+		"https://s3cret@h/p", "https://u:s3cret@h:1/p", "https://s3cret:***@h/p", "//s3cret@h/p", "//u:s3cret@h/p", "u:s3cret@h:1",
+		"https://u:s3cret/x@h/p", "https://u:a s3cret@h/p", `https://u:a"s3cret@h/p`,
+		"https://h/p?s3cret", "https://h/p?k=s3cret&b=2", "https://h?k=s3cret", "https://h/p?k=a s3cret", `https://h/p?k="a" s3cret`,
+		"https://h/p?next=https://u:s3cret@h/", "/p?k=s3cret", "p?k=s3cret", "?s3cret", "/p x ? s3cret",
+		"https://h/p#s3cret", "https://h/p #k=s3cret", "/p%zz #k=s3cret", "p%zz #k=s3cret", "#s3cret", `https://h/p?k=\s3cret`,
+	}
+	escapeSlashes := func(s string) string { return strings.ReplaceAll(strconv.Quote(s), "/", `\/`) }
+	quotings := map[string]func(string) string{
+		"raw":            func(s string) string { return s },
+		"quoted":         strconv.Quote,
+		"quoted twice":   func(s string) string { return strconv.Quote("Get " + strconv.Quote(s) + ": refused") },
+		"escaped slash":  escapeSlashes,
+		"escaped, twice": func(s string) string { return strconv.Quote(escapeSlashes(s)) },
+	}
+	wrappers := []string{
+		"%s", "GET %s: refused", "no answer (%s), giving up", `{"url":%s,"ok":false}`, "first\nGET %s\nlast",
+		"key=%s is down", `5" disk %s: gone`, `member "worker #2" at /run/x: is it up? %s`, "tried https://h/a, %s",
+		"update: GET /p: unexpected status 403: a\n%s\nb",
+	}
+	for quoting, quote := range quotings {
+		for _, wrapper := range wrappers {
+			for _, u := range urls {
+				text := fmt.Sprintf(wrapper, quote(u))
+				if got := Text(text); strings.Contains(got, "s3cret") {
+					t.Errorf("%s: Text(%s) = %s, still holds the credential", quoting, text, got)
+				}
+			}
+		}
+	}
+}
+
 func TestErrorKeepsTheChain(t *testing.T) {
 	cause := &url.Error{Op: "Get", URL: "https://h/p?token=s3cret", Err: io.ErrUnexpectedEOF}
 	got := Error(fmt.Errorf("download: %w", cause))
@@ -191,6 +247,12 @@ func TestErrorReturnsAnErrorItLeavesUnchangedAsItIs(t *testing.T) {
 		errors.New("GET https://h/p: status 500; see file:///tmp/log."),
 		errors.New(`member "worker #2" failed: is it up?`),
 		errors.New(`open "C:\dir": 5" disk // "a\tb" me@example`),
+		errors.New(`daemon: worker #2 (#3) failed: "#4"`),
+		errors.New("lookup host: no such host"),
+		errors.New("dial tcp 10.0.0.1:443: connect: connection refused"),
+		errors.New("update: GET https://h/p: unexpected status 404"),
+		errors.New("open /etc/systemd/system/tool@a.service: no such file or directory"),
+		errors.New("no answer after 1m30s\nis /run/x.sock there?"),
 	} {
 		if got := Error(err); got != err {
 			t.Errorf("Error = %#v, want the error itself: %v", got, err)
@@ -204,8 +266,9 @@ func TestErrorStripsServerTextFromARealClientsError(t *testing.T) {
 	tests := []struct {
 		name, response, want string
 	}{
-		{"relative Location", "HTTP/1.1 302 Found\r\nLocation: /x%zz?sig=s3cret\r\n\r\n", `Location header "/x%zz"`},
-		{"absolute Location", "HTTP/1.1 302 Found\r\nLocation: https://u:s3cret@cdn.example/%zz?sig=s3cret\r\n\r\n", `Location header "https://cdn.example/%zz"`},
+		{"relative Location", "HTTP/1.1 302 Found\r\nLocation: /x%zz?sig=s3cret\r\n\r\n", `Location header "/x%zz[redacted]"`},
+		{"relative Location with a fragment after a space", "HTTP/1.1 302 Found\r\nLocation: /cb%zz #access_token=s3cret\r\n\r\n", `Location header "/cb%zz [redacted]"`},
+		{"absolute Location", "HTTP/1.1 302 Found\r\nLocation: https://u:s3cret@cdn.example/%zz?sig=s3cret\r\n\r\n", `Location header "[redacted]"`},
 		{"header line", "HTTP/1.1 200 OK\r\nSet-Cookie: id=s3cret\x01\r\n\r\n", "malformed MIME header line: [redacted]"},
 		{"header line without a colon", "HTTP/1.1 200 OK\r\ns3cret\r\n\r\n", "malformed MIME header: missing colon: [redacted]"},
 		{"status line", "Set-Cookie: id=s3cret\r\n\r\n", "malformed HTTP "},
@@ -237,7 +300,7 @@ func TestErrorStripsServerTextFromARealClientsError(t *testing.T) {
 				t.Fatalf("Do = %v, want an error that holds the credential", err)
 			}
 			got := Error(err).Error()
-			if strings.Contains(got, "s3cret") || !strings.Contains(got, tt.want) || !strings.Contains(got, `Get "`+srv.URL+`/start"`) {
+			if strings.Contains(got, "s3cret") || !strings.Contains(got, tt.want) || !strings.Contains(got, `Get "`+srv.URL+`/start[redacted]"`) {
 				t.Errorf("Error = %s\nwant the request's URL stripped and %s", got, tt.want)
 			}
 		})

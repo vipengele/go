@@ -363,7 +363,7 @@ func TestUseLifecycleLogStripsURLCredentials(t *testing.T) {
 		checkMembers(t, logs, wantMember{level: slog.LevelError, msg: "member start failed", member: "a", err: boom})
 		for _, r := range logs.Records() {
 			if err, ok := r.Attrs["err"].(error); ok &&
-				!strings.Contains(err.Error(), `Get "https://example.com/x": boom`) {
+				!strings.Contains(err.Error(), `Get "[redacted]": boom`) {
 				t.Errorf("err = %v, want the credentials stripped", err)
 			}
 		}
