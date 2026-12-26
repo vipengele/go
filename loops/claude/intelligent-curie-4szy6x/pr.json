@@ -2303,9 +2303,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:availability",
+      "check_reason": "render does call cause.Error() unguarded (source/commons/redaction/errortext.go:98-103), but I found nothing in the shipped code that supplies an error whose Error method panics. I searched source/ for panic calls, typed nil errors, Source implementations and PostUpdate hooks. No non-test panic call I found raises a typed nil error. The only hooks outside behaviour tests are the two documented examples (source/update/example_test.go:50-63, source/update/example_unix_test.go:102-108), which return ordinary errors. The only shipped Source is GitHubSource (source/update/github.go:150). The errors I found whose Error panics are commons/logging test fixtures. No documentation shows or recommends panicking with, or wrapping, a typed nil pointer error, so the scenario is only possible through a defect in an application's own code, not reached.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/update/hook.go:14-25",
@@ -2360,9 +2361,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "source/daemon/selfupdate/cycle.go:197-204 would reach the panic only if Source.Latest returned a non-nil interface holding a nil pointer whose Error dereferences it. The only non-test Source that returns errors is GitHubSource, whose traced returns are nil, constructed errors or errors passed on from its calls (source/update/github.go:150-349). source/examples/greet/app.go:190 only passes a Source through. The only non-test CheckHealth implementation is the wrapper at source/daemon/usehealth.go:246. I found no non-test code that returns a typed nil error. The interface documentation (source/update/source.go:8-11) asks for ErrNoRelease or another error when the source cannot be reached. An error that cannot print itself is not a documented use of it, so nothing reaches the scenario in the code as it ships.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/update/source.go:7-13",
@@ -2430,13 +2432,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-26T04:40:13Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
   "questions": [
@@ -2586,6 +2582,20 @@
       "pass": 5,
       "recorded": "2026-12-26T04:40:11Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "6f2fa5c217df",
+        "d412012fc193"
+      ],
+      "head_after": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
+      "head_before": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
+      "pass": 5,
+      "recorded": "2026-12-26T04:40:53Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
