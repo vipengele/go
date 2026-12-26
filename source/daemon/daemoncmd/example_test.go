@@ -92,7 +92,8 @@ func Example_selfUpdate() {
 	fmt.Println("command:", cmds[0].Name)
 
 	// The update guard judges the boot of an updated build before the member starts, rolling the
-	// update back when the build is out of attempts, and confirms the update once the Host is ready.
+	// update back when the build is out of attempts, and confirms the update once the Host is
+	// ready and every member runs or has completed.
 	// The member stands in for the in-process update, which would call Machine.Apply. A program's own
 	// Host is made without Secondary, which keeps this one from setting up the test process.
 	installed := func(context.Context) error {

@@ -163,7 +163,9 @@
 //     down. The update stays pending, supervisor.ready fails with the reason, and a stop of the daemon
 //     meanwhile uses up no attempt, but for a process that is killed or loses power. Nothing limits the
 //     wait, so a build that waits for what never comes, such as a database at a wrong address, is
-//     neither confirmed nor rolled back.
+//     neither confirmed nor rolled back. No other release is installed over it meanwhile, by a check
+//     or by the update command, and a restart changes nothing: Machine.MarkFailed, called by that
+//     build, puts the previous binary back, so a tool whose members wait offers it to its operator.
 //   - An error returned before host.Running() is a failed attempt. A member returns one for what the
 //     build itself has wrong, and to give up waiting.
 //
