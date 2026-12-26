@@ -1008,7 +1008,22 @@ func TestCycleWithAutoApplyOffReportsARolledBackReleaseWithinTheWait(t *testing.
 	e.noWarnings()
 }
 
-func TestCycleDoesNotWaitOnARollbackRecordedInTheFuture(t *testing.T) {
+func TestCycleWaitsWhenTheClockStepsBackAfterARollback(t *testing.T) {
+	t.Parallel()
+	e := newCycleEnv(t, envOptions{autoApply: true})
+	rec := e.rolledBackRecord(newerVersion)
+	rec.UpdatedAt = e.clock.Now().Add(3 * time.Hour)
+	if err := e.store.Update(t.Context(), put(rec)); err != nil {
+		t.Fatal(err)
+	}
+
+	e.runSwallowed()
+
+	e.logged(slog.LevelWarn, msgRetryLater)
+	e.wantTarget(oldBinary())
+}
+
+func TestCycleDoesNotWaitOnARollbackRecordedFarInTheFuture(t *testing.T) {
 	e := newCycleEnv(t, envOptions{autoApply: true})
 	rec := e.rolledBackRecord(newerVersion)
 	rec.UpdatedAt = e.clock.Now().AddDate(1, 0, 0)

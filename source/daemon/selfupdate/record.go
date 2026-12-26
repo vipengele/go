@@ -93,14 +93,20 @@ type Record struct {
 
 // retryAt returns when a Runner may install ToVersion again, retryWait after the record was rolled
 // back, and whether it still waits at now. It does not wait when the record is not rolled back or
-// holds no failed round, nor when now is before the rollback: the clock was ahead when the record
-// was written, and a wait measured from it could last for years.
+// holds no failed round, nor when the rollback lies further ahead of now than the wait itself: the
+// clock was then wrong when the record was written, and could hold the release back for years. A
+// smaller step back of the clock keeps the wait, which so never lasts more than twice its length.
 func (r Record) retryAt(now time.Time) (time.Time, bool) {
-	if r.Status != StatusRolledBack || r.FailedRounds == 0 || now.Before(r.UpdatedAt) {
+	if r.Status != StatusRolledBack || r.FailedRounds == 0 {
 		return time.Time{}, false
 	}
 
-	at := r.UpdatedAt.Add(retryWait(r.FailedRounds))
+	wait := retryWait(r.FailedRounds)
+	if r.UpdatedAt.Sub(now) > wait {
+		return time.Time{}, false
+	}
+
+	at := r.UpdatedAt.Add(wait)
 
 	return at, now.Before(at)
 }
