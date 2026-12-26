@@ -27,17 +27,155 @@
     }
   ],
   "created": "2026-12-26T07:27:10Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/service/launchd.go:345",
+        "source/daemon/daemoncmd/service.go:181"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A user runs the `uninstall` command (source/daemon/daemoncmd/service.go:180) on a loaded daemon that is slow to exit. `launchctl bootout` returns 0 or 36, `disable` succeeds, and os.Remove deletes the plist. waitUnloaded then polls. The user presses Ctrl-C during the wait of up to 30 s, or the job is still loaded at 30 s, so Uninstall returns \"plist removed, unloading failed: ...\". The user runs `uninstall` again. installed() calls installedPaths(), whose os.Stat finds no plist and returns ErrNotInstalled (launchd.go:123-125). service.go:181-183 prints \"not installed; nothing to remove\" and returns nil. No bootout or print is sent to launchd, although the job is still loaded.",
+        "fingerprint": "482b70cf4009",
+        "issue": "Uninstall deletes the plist before it waits up to 30 s for the unload, and it reports a timeout, a failed `launchctl print` or a cancelled context as an error. The plist is the driver's only record that the service is installed, so that error cannot be retried. The next Uninstall returns ErrNotInstalled, which the `uninstall` command turns into \"not installed; nothing to remove\" with exit 0. Status also says not_installed, and Stop refuses to act. The user is told the job is still loaded, and a second run then claims success without checking launchd, while the old process may still be running. A script that retries on failure accepts this as a completed uninstall.",
+        "origin": "introduced",
+        "path": "source/daemon/service/launchd.go",
+        "roots": [
+          5059426298
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "482b70cf4009",
+      "fix_files": [
+        "source/daemon/service/launchd.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "A person or script that retries a failed uninstall is told there is nothing to remove while the job may still be loaded",
+      "needs": [
+        {
+          "condition": "The unload wait fails: it is interrupted, or the job is still loaded after 30s",
+          "line": "source/daemon/service/launchd.go:350"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "unfixed",
+      "pass": 1,
+      "path": "source/daemon/service/launchd.go",
+      "reachable_by": "source/daemon/daemoncmd/service.go:180",
+      "reason": "The scenario is real. Closing it changes the approved Uninstall design, and the maintainer accepted the limit for this pull request, so no fix is made. The thread's reply and Uninstall's doc comment state the limit.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/service/launchd.go:345",
+        "source/daemon/daemoncmd/service.go:181"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "`uninstall` (source/daemon/daemoncmd/service.go:180) runs on a loaded job whose process does not go away within 30s, for example one stuck in uninterruptible I/O, or the user presses Ctrl-C during the wait. bootout returns 0 or 36, the plist is removed at launchd.go:345, and waitUnloaded returns 'still loaded' or context.Canceled, so the command exits non-zero. The user or a provisioning script reruns `uninstall`. installed() finds no plist and returns ErrNotInstalled with no launchctl call, and service.go:181-183 prints 'not installed; nothing to remove' and returns nil. The second run reports success while launchd still holds the job and its process is alive.",
+        "fingerprint": "9427f00fdea8",
+        "issue": "Uninstall now returns a new error, for an unload wait that timed out or was cancelled, only after it has deleted the plist, which is the driver's only record of the job. The natural reaction to that error, running uninstall again, cannot work: installedPaths returns ErrNotInstalled without asking launchd, and the uninstall command turns that into 'not installed; nothing to remove' with exit 0. Status reports StateNotInstalled as well. The operator, or a retrying script, is told the service is gone while its process may still be running, and nothing in the first error says a retry is useless or how to recover. The doc comment and the memory candidate describe this behaviour but do not prevent it. A failing bootout already led to the same dead end at the base; the wait adds a new way into it.",
+        "origin": "introduced",
+        "path": "source/daemon/service/launchd.go",
+        "roots": [
+          5059426333
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "9427f00fdea8",
+      "fix_files": [
+        "source/daemon/service/launchd.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "A person or script that retries a failed uninstall is told there is nothing to remove while the job may still be loaded",
+      "needs": [
+        {
+          "condition": "The unload wait fails: it is interrupted, or the job is still loaded after 30s",
+          "line": "source/daemon/service/launchd.go:350"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "unfixed",
+      "pass": 1,
+      "path": "source/daemon/service/launchd.go",
+      "reachable_by": "source/daemon/daemoncmd/service.go:180",
+      "reason": "The scenario is real. Closing it changes the approved Uninstall design, and the maintainer accepted the limit for this pull request, so no fix is made. The thread's reply and Uninstall's doc comment state the limit.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "a7063bb020e0",
+      "fix_files": [],
+      "line": 1,
+      "origin": "preexisting",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/daemon/service/launchd.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 2,
-  "open": {
-    "head": "08756ab07f2c802ca841edd35d126720e179a35f",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T07:27:10Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "9ae3f9bdfa42bcd50d5d71ed40f2c799b4d8aaba",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [],
+      "fingerprints": [
+        "482b70cf4009",
+        "9427f00fdea8"
+      ],
+      "head_after": "08756ab07f2c802ca841edd35d126720e179a35f",
+      "head_before": "08756ab07f2c802ca841edd35d126720e179a35f",
+      "pass": 1,
+      "recorded": "2026-12-26T07:27:13Z",
+      "step": "pass",
+      "unfixed": [
+        "482b70cf4009",
+        "9427f00fdea8"
+      ],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
