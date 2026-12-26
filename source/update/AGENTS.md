@@ -550,7 +550,7 @@ golangci-lint run
   `UpdateCheckHooks` pre-run hook passes to `removeStaleBackupOnHost`: it is the host's, which
   decides whether a backup can be removed while open, while `Config.GOOS` is the target platform's.
   The fifth is the effective uid and the directory owners `makeStateDir` reads, which
-  `checkStateDirOwner` takes as arguments for its test.
+  `makeStateDirAs` takes as arguments for its test.
 - A test that executes a staged file (any real `Apply` or `CheckStaged`, `updatecmd` tests included)
   does not call `t.Parallel()`: a process forked by a parallel test inherits the staged file's
   write descriptor until it execs, and the exec then fails with `ETXTBSY` ("text file busy").

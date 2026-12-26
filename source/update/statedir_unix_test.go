@@ -206,66 +206,115 @@ func TestRootRecordsInItsOwnHome(t *testing.T) {
 	}
 }
 
-func TestCheckStateDirOwner(t *testing.T) {
-	t.Parallel()
-
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	errStat := errors.New("stat failed")
-
+// TestMakeStateDirAs makes the directory state under a temporary directory, by a relative path when
+// relative is set, with an owner given to each directory.
+func TestMakeStateDirAs(t *testing.T) {
 	tests := []struct {
-		name string
-		euid int
-		dir  string
-		// owners is the uid of each directory that exists.
-		owners map[string]int
-		// refused is the directory the error names, empty when dir passes.
+		name     string
+		euid     int
+		relative bool
+		// parent and dir are the uids of the directory above the StateDir and of the StateDir. Every
+		// other directory is root's.
+		parent, dir int
+		// refused is the directory the error names, "parent" or "dir", empty when the StateDir is made.
 		refused string
 	}{
-		{name: "root's own", dir: "/h/state", owners: map[string]int{"/": 0, "/h": 0, "/h/state": 0}},
-		{name: "missing under root's own", dir: "/h/a/b", owners: map[string]int{"/": 0, "/h": 0}},
-		{name: "the user's", dir: "/h/state", owners: map[string]int{"/": 0, "/h": 0, "/h/state": userID}, refused: "/h/state"},
-		{name: "missing under the user's", dir: "/h/a/b", owners: map[string]int{"/": 0, "/h": userID}, refused: "/h"},
-		{name: "root's under the user's", dir: "/h/a/b", owners: map[string]int{"/": 0, "/h": userID, "/h/a": 0, "/h/a/b": 0}, refused: "/h"},
-		{name: "relative in the user's", dir: "state", owners: map[string]int{"/": 0, wd: userID}, refused: wd},
-		{name: "the user's as the user", euid: userID, dir: "/h/state", owners: map[string]int{"/h/state": userID}},
+		{name: "root's own"},
+		{name: "the user's", dir: userID, refused: "dir"},
+		{name: "root's under the user's", parent: userID, refused: "parent"},
+		{name: "relative under the user's", relative: true, parent: userID, refused: "parent"},
+		{name: "the user's as the user", euid: userID, parent: userID, dir: userID},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			parent := resolvedDir(t, t.TempDir())
+			dir := filepath.Join(parent, "state")
+			t.Chdir(parent)
 
-			err := checkStateDirOwner(tt.dir, tt.euid, func(path string) (int, error) {
-				uid, ok := tt.owners[path]
-				if !ok {
-					return 0, fs.ErrNotExist
+			arg := dir
+			if tt.relative {
+				arg = "state"
+			}
+
+			err := makeStateDirAs(arg, tt.euid, func(path string) (int, error) {
+				switch path {
+				case parent:
+					return tt.parent, nil
+				case dir:
+					return tt.dir, nil
+				default:
+					return 0, nil
 				}
-
-				return uid, nil
 			})
+			_, statErr := os.Stat(dir)
 
 			if tt.refused == "" {
-				if err != nil {
-					t.Errorf("error = %v, want nil", err)
+				if err != nil || statErr != nil {
+					t.Errorf("error = %v, directory: %v, want it made", err, statErr)
 				}
 
 				return
 			}
 
-			if want := fmt.Sprintf(" %s, which belongs to uid %d", tt.refused, userID); err == nil || !strings.HasSuffix(err.Error(), want) {
+			named := map[string]string{"parent": parent, "dir": dir}[tt.refused]
+			if want := fmt.Sprintf(" %s, which belongs to uid %d", named, userID); err == nil || !strings.HasSuffix(err.Error(), want) {
 				t.Errorf("error = %v, want one ending %q", err, want)
+			}
+
+			if !errors.Is(statErr, fs.ErrNotExist) {
+				t.Errorf("refused directory: %v, want it missing", statErr)
 			}
 		})
 	}
+}
 
+// TestMakeStateDirAsPassesOverAMissingDirectory reads the real owners, so the nearest existing
+// directory above the StateDir, which the test's account owns, decides.
+func TestMakeStateDirAsPassesOverAMissingDirectory(t *testing.T) {
+	t.Parallel()
+
+	parent := resolvedDir(t, t.TempDir())
+	if os.Geteuid() == 0 {
+		if err := os.Chown(parent, userID, userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := makeStateDirAs(filepath.Join(parent, "a", "b"), 0, ownerOf)
+	if err == nil || !strings.Contains(err.Error(), " "+parent+", ") {
+		t.Errorf("error = %v, want one naming %s", err, parent)
+	}
+
+	if _, err := os.Stat(filepath.Join(parent, "a")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("refused directory: %v, want it missing", err)
+	}
+}
+
+func TestMakeStateDirAsRefusesWhatItCannotJudge(t *testing.T) {
 	t.Run("an owner that cannot be read", func(t *testing.T) {
-		t.Parallel()
+		errStat := errors.New("stat failed")
 
-		if err := checkStateDirOwner("/h", 0, func(string) (int, error) { return 0, errStat }); !errors.Is(err, errStat) {
+		err := makeStateDirAs(t.TempDir(), 0, func(string) (int, error) { return 0, errStat })
+		if !errors.Is(err, errStat) {
 			t.Errorf("error = %v, want %v", err, errStat)
+		}
+	})
+
+	t.Run("a relative path in a working directory that is gone", func(t *testing.T) {
+		wd := filepath.Join(t.TempDir(), "gone")
+		if err := os.Mkdir(wd, 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Chdir(wd)
+
+		if err := os.Remove(wd); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := makeStateDirAs("state", 0, ownerOf); err == nil {
+			t.Error("error = nil, want the working directory's")
 		}
 	})
 }
