@@ -451,3 +451,40 @@ func TestUseSystemdWatchdogPingsOnlyWhileUseHealthIsLive(t *testing.T) {
 	r.check(t, nil)
 	sdReceive(t, conn, systemd.Stopping)
 }
+
+// wantHealth is the expected state of a snapshot: its overall status, and the error text each
+// named check fails with, or "" for a check that passes.
+type wantHealth struct {
+	status health.State
+	checks map[string]string
+}
+
+// checkHealth takes a snapshot of h and compares it with want. Every check of the snapshot must be
+// named in want.checks, and a failing check's error must contain the text want gives for it.
+func checkHealth(t *testing.T, phase string, h *health.Health, want wantHealth) {
+	t.Helper()
+	snap := h.Snapshot(context.Background())
+	if snap.Status != want.status {
+		t.Errorf("%s: status = %q, want %q (checks %+v)", phase, snap.Status, want.status, snap.Checks)
+	}
+	if snap.Live != (want.status != health.StateDown) {
+		t.Errorf("%s: live = %v with status %q", phase, snap.Live, want.status)
+	}
+	if snap.Ready != (want.status == health.StateOK) {
+		t.Errorf("%s: ready = %v with status %q", phase, snap.Ready, want.status)
+	}
+	if len(snap.Checks) != len(want.checks) {
+		t.Errorf("%s: %d checks, want %d: %+v", phase, len(snap.Checks), len(want.checks), snap.Checks)
+	}
+	for _, c := range snap.Checks {
+		msg, ok := want.checks[c.Name]
+		switch {
+		case !ok:
+			t.Errorf("%s: unexpected check %q", phase, c.Name)
+		case msg == "" && c.Status != health.CheckPass:
+			t.Errorf("%s: check %q = %s %q, want pass", phase, c.Name, c.Status, c.Error)
+		case msg != "" && (c.Status != health.CheckFail || !strings.Contains(c.Error, msg)):
+			t.Errorf("%s: check %q = %s %q, want fail with %q", phase, c.Name, c.Status, c.Error, msg)
+		}
+	}
+}

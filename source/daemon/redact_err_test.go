@@ -33,8 +33,8 @@ func TestRedactURLsStripsURLCredentialsFromTheText(t *testing.T) {
 		},
 		{
 			name: "nested wrap",
-			err:  fmt.Errorf("daemon: runner %q: %w", "a", urlErr("https://h/p?token=s3cret")),
-			want: `daemon: runner "a": Get "https://h/p?token=REDACTED": ` + dial.Error(),
+			err:  fmt.Errorf("daemon: member %q: %w", "a", urlErr("https://h/p?token=s3cret")),
+			want: `daemon: member "a": Get "https://h/p?token=REDACTED": ` + dial.Error(),
 		},
 		{
 			name: "joined branches",
@@ -95,32 +95,4 @@ func TestRedactURLsReturnsAnErrorWithoutAURLAsItIs(t *testing.T) {
 	if got := redactURLs(nil); got != nil {
 		t.Errorf("redactURLs(nil) = %v, want nil", got)
 	}
-}
-
-func TestRunLogsARunnerErrorWithoutItsURLCredentials(t *testing.T) {
-	logs, logger := newCapture()
-	urlErr := &url.Error{Op: "Get", URL: "https://h/p?access_token=s3cret", Err: errors.New("dial tcp: refused")}
-	a, b := newScripted("a"), newScripted("b")
-	b.startErr = urlErr
-	h := launchRun(t, []Option{WithLogger(logger)}, a, b)
-	if err := <-h.result; !errors.Is(err, urlErr) {
-		t.Errorf("Run = %v, want it to wrap %v", err, urlErr)
-	}
-	var failed *logged
-	for _, r := range logs.all() {
-		if r.msg == msgStartFailed {
-			failed = &r
-		}
-	}
-	if failed == nil {
-		t.Fatalf("no %q record in %v", msgStartFailed, logs.all())
-	}
-	text := failed.attrs["err"].String()
-	if strings.Contains(text, "s3cret") || !strings.Contains(text, "access_token=REDACTED") {
-		t.Errorf("err = %q, want the token's value stripped", text)
-	}
-	if !errors.Is(errAttr(failed.attrs["err"]), urlErr) {
-		t.Errorf("err = %v, want it to wrap %v", text, urlErr)
-	}
-	h.finish()
 }

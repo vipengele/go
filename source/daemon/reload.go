@@ -6,62 +6,51 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"runtime/debug"
 	"syscall"
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/host"
 )
 
-// Reloader is implemented by a Runner that applies a new configuration of type T without
-// restarting. Run offers it the configuration loaded by the function given to WithReload[T]; a
-// Runner that implements Reloader for another type is not offered it. A member of a Host, in a Group
-// or not, is offered it the same way by UseReload[T]; what follows holds for it as for a Runner.
+// Reloader is implemented by a member of a Host, in a Group or not, that applies a new
+// configuration of type T without restarting. UseReload[T] offers it the configuration its load
+// returns; a member that implements Reloader for another type is not offered it.
 //
-// Reload runs alongside the Runner's own work, between its Start and its Stop. It never runs at
-// the same time as that Runner's Start, Stop or another Reload, except that a Reload abandoned at
+// Reload runs alongside the member's own work, between its Start and its Stop. It never runs at
+// the same time as that member's Start, Stop or another Reload, except that a Reload abandoned at
 // the deadline, or because shutdown began, may still be running while Stop is called, as an abandoned
 // Start can.
 //
 // A Reload that returns an error, panics or is still running at the round's deadline is fatal to
-// the run, like a failed Start: the configuration is not rolled back, the Runner is not offered it
-// again and Run begins shutdown.
+// the run: the configuration is not rolled back, the member is not offered it again and the Host
+// stops.
 type Reloader[T any] interface {
 	Reload(ctx context.Context, cfg T) error
 }
 
-// WithReload makes Run reload its configuration when the process receives SIGHUP. Each time, Run
-// calls load once, even when no Runner implements Reloader[T], and offers the result to every
-// running Runner that does, in start order, one at a time. The load and every Reload of one round
-// share a single deadline: the start timeout, or the end of Run's context. A load that fails or
-// does not return before the deadline rejects the configuration: no Runner is called, a Warn is
-// logged, every Runner stays on the configuration it has and Run keeps running. The error may quote
-// a configuration value, so the Warn classifies the failure without its text, as "Logging" in the
-// package documentation lists, and the error itself is the Err of the EventReloadRejected an
-// Observer gets. A Reload that returns an error, panics (under either PanicPolicy) or is still
-// running at the deadline is fatal to the run like a failed Start: Run begins shutdown and returns
-// the failure naming the Runner, ErrReloadTimeout for a Reload that overran. A deadline that passes
-// between two Reloads is ErrReloadTimeout naming no Runner, logged against the Runner whose Reload
-// is not called.
-//
-// A nil load is rejected by New. Given more than once, the last WithReload wins. On Windows, where
-// there is no SIGHUP, a reload never fires. Without WithReload, Run subscribes to no signal.
-func WithReload[T any](load func(context.Context) (T, error)) Option {
-	return func(s *Supervisor) error {
-		hook, err := newReloadHook(load)
-		if err != nil {
-			return err
-		}
-		s.reload = hook
-		return nil
-	}
-}
+// The messages of the records about a reload. A round ends with one record, or none when a stop of
+// the Host ends it: msgReloadRejected at Warn, with no "member", for a configuration the load failed
+// to produce, carrying the attrs of loaded and what host.FieldErrorAttrs returns for the load's
+// error, and never the text of that error or a panic value, which may quote a configuration value;
+// msgReloadApplied at Info, with the names of the members whose Reload took it under "members", once
+// every member offered it has taken it; or the Error record of the Reload failure that stops the
+// Host, msgReloadFailed or msgMemberPanicked, naming its member under "member" with the error under
+// "err", its URL credentials stripped by redactURLs. msgReloadWaiting, at Warn with no attributes,
+// is for a SIGHUP received before host.EventReady.
+const (
+	msgReloadFailed   = "member reload failed"
+	msgReloadRejected = "reload rejected"
+	msgReloadApplied  = "reload applied"
+	msgReloadWaiting  = "reload waits until the host is ready"
+)
 
-// offerFunc offers one loaded configuration to a Runner or a member of a Host. It reports false,
+// offerFunc offers one loaded configuration to a member of a Host. It reports false,
 // without calling anything, when that does not implement Reloader for the configuration's type, and
 // otherwise true with what its Reload returned.
 type offerFunc func(ctx context.Context, r any) (offered bool, err error)
 
-// reloadHook is the load of WithReload or UseReload with its configuration type erased, so what runs
+// reloadHook is the load of UseReload with its configuration type erased, so what runs
 // it needs no type parameter. accepts reports whether r implements Reloader for the configuration's
 // type. load loads the configuration once and returns the function that offers it.
 type reloadHook struct {
@@ -95,7 +84,7 @@ func newReloadHook[T any](load func(context.Context) (T, error)) (*reloadHook, e
 	}, nil
 }
 
-// reloadTarget is what a reload round offers the configuration to: a Runner, or a member of a Host,
+// reloadTarget is what a reload round offers the configuration to: a member of a Host
 // that implements the configuration's Reloader. running reports whether it may still be offered one,
 // and reload calls its Reload through offer, in the goroutine of the caller, and recovers a panic.
 type reloadTarget struct {
@@ -110,7 +99,7 @@ type reloadRound struct {
 	hook       *reloadHook
 	log        *logging.Logger
 	newContext func(parent context.Context) (context.Context, context.CancelFunc)
-	observe    func(ctx context.Context, e Event)
+	observe    func(ctx context.Context, e host.Event)
 }
 
 // run loads the configuration once and offers it, in order, to each of targets that is still
@@ -123,13 +112,13 @@ func (r reloadRound) run(ctx context.Context, targets []reloadTarget) error {
 	roundCtx, cancel := r.newContext(ctx)
 	defer cancel()
 
-	r.observe(ctx, Event{Kind: EventReloadStarted})
+	r.observe(ctx, host.Event{Kind: host.EventReloadStarted})
 	l := r.load(roundCtx)
 	if l.err != nil {
 		if ctx.Err() == nil {
 			// The error text may hold a configuration value, so only the Observers get the error.
 			r.log.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected, append(l.attrs, host.FieldErrorAttrs(l.err)...)...)
-			r.observe(ctx, Event{Kind: EventReloadRejected, Err: l.err})
+			r.observe(ctx, host.Event{Kind: host.EventReloadRejected, Err: l.err})
 		}
 		return nil
 	}
@@ -161,15 +150,15 @@ func (r reloadRound) run(ctx context.Context, targets []reloadTarget) error {
 			return r.interrupted(ctx, t.name, t.name)
 		}
 	}
-	r.log.LogAttrs(ctx, slog.LevelInfo, msgReloadApplied, slog.Any("runners", reloaded))
-	r.observe(ctx, Event{Kind: EventReloadApplied, Runners: reloaded})
+	r.log.LogAttrs(ctx, slog.LevelInfo, msgReloadApplied, slog.Any("members", reloaded))
+	r.observe(ctx, host.Event{Kind: host.EventReloadApplied, Members: reloaded})
 	return nil
 }
 
-// failed logs err as a reload failure of the Runner called name, gives it to the Observers as one,
+// failed logs err as a reload failure of the member called name, gives it to the Observers as one,
 // and returns it.
 func (r reloadRound) failed(ctx context.Context, name string, err error) error {
-	r.observe(ctx, Event{Kind: EventReloadFailed, Runner: name, Err: logProblem(ctx, r.log, msgReloadFailed, name, err)})
+	r.observe(ctx, host.Event{Kind: host.EventReloadFailed, Member: name, Err: logProblem(ctx, r.log, msgReloadFailed, name, err)})
 	return err
 }
 
@@ -274,16 +263,75 @@ func errorType(err error) string {
 }
 
 // interrupted returns what ends a round whose context is done: nil when ctx, the context given to
-// run, is done, and otherwise ErrReloadTimeout, naming the Runner whose Reload was running when name
-// is not empty. The timeout is a failure of the Runner called runner: the one whose Reload was
+// run, is done, and otherwise ErrReloadTimeout, naming the member whose Reload was running when name
+// is not empty. The timeout is a failure of the member called member: the one whose Reload was
 // running or, when the round ended between two Reloads, the one whose Reload is not called.
-func (r reloadRound) interrupted(ctx context.Context, runner, name string) error {
+func (r reloadRound) interrupted(ctx context.Context, member, name string) error {
 	if ctx.Err() != nil {
 		return nil
 	}
 	err := fmt.Errorf("daemon: %w", ErrReloadTimeout)
 	if name != "" {
-		err = fmt.Errorf("daemon: runner %q: %w", name, ErrReloadTimeout)
+		err = fmt.Errorf("daemon: member %q: %w", name, ErrReloadTimeout)
 	}
-	return r.failed(ctx, runner, err)
+	return r.failed(ctx, member, err)
+}
+
+// outcome is what a call into code of the daemon came to: the error it returned, or, with panicked
+// set, the *host.PanicError recovered from it.
+type outcome struct {
+	err      error
+	panicked bool
+}
+
+// isPanic reports whether the outcome is a recovered panic or an error carrying a *host.PanicError.
+func (o outcome) isPanic() bool {
+	var pe *host.PanicError
+	return o.panicked || errors.As(o.err, &pe)
+}
+
+// named returns the error of the outcome naming the member called name. A panic, which already names
+// it, is returned as it is.
+func (o outcome) named(name string) error {
+	if o.isPanic() {
+		return o.err
+	}
+	return fmt.Errorf("daemon: member %q: %w", name, o.err)
+}
+
+// guard calls f, a method of the member called name, and returns its outcome. A panic in f is
+// recovered into a *host.PanicError carrying the panic value and the stack of the panicking goroutine,
+// so guard must run in the goroutine that calls f.
+func guard(name string, f func() error) (o outcome) {
+	defer func() {
+		if v := recover(); v != nil {
+			o = outcome{err: &host.PanicError{Member: name, Value: v, Stack: debug.Stack()}, panicked: true}
+		}
+	}()
+	return outcome{err: f()}
+}
+
+// isContextErr reports whether err only reports the end of a context.
+func isContextErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// logMember logs msg at level about the member called name, with err when it is not nil.
+func logMember(ctx context.Context, log *logging.Logger, level slog.Level, msg, name string, err error) {
+	if err == nil {
+		log.LogAttrs(ctx, level, msg, slog.String("member", name))
+		return
+	}
+	log.LogAttrs(ctx, level, msg, slog.String("member", name), slog.Any("err", redactURLs(err)))
+}
+
+// logProblem logs err, a problem of the member called name, at Error: as msgMemberPanicked when it
+// carries a *host.PanicError, and with msg otherwise. It returns err.
+func logProblem(ctx context.Context, log *logging.Logger, msg, name string, err error) error {
+	var pe *host.PanicError
+	if errors.As(err, &pe) {
+		msg = msgMemberPanicked
+	}
+	logMember(ctx, log, slog.LevelError, msg, name, err)
+	return err
 }

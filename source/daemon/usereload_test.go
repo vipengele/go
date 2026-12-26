@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -145,7 +146,7 @@ func (b *reloadBench) running(t *testing.T) {
 func (b *reloadBench) failedReload(t *testing.T, msg, member string, err error) {
 	t.Helper()
 	records := recordsNamed(b.logs, msg)
-	if len(records) != 1 || records[0].level != slog.LevelError || records[0].attrs["runner"].String() != member {
+	if len(records) != 1 || records[0].level != slog.LevelError || records[0].attrs["member"].String() != member {
 		t.Errorf("%q records = %v, want one Error naming %s", msg, records, member)
 	}
 	if got := roundRecords(b.logs); len(got) != 0 {
@@ -302,7 +303,7 @@ func TestUseReloadOffersTheConfigToEveryReloaderInStartOrder(t *testing.T) {
 			t.Fatalf("round records = %v, want two", records)
 		}
 		for _, r := range records {
-			if r.level != slog.LevelInfo || r.msg != msgReloadApplied || r.attrs["runners"].String() != fmt.Sprint(names) {
+			if r.level != slog.LevelInfo || r.msg != msgReloadApplied || r.attrs["members"].String() != fmt.Sprint(names) {
 				t.Errorf("round record = %v %q %v, want Info %q of %v", r.level, r.msg, r.attrs, msgReloadApplied, names)
 			}
 		}
@@ -338,12 +339,12 @@ func TestUseReloadListsTheMembersAsAJSONArray(t *testing.T) {
 		b.hangup()
 		var record struct {
 			Msg     string
-			Runners []string
+			Members []string
 		}
 		if err := json.Unmarshal([]byte(out.String()), &record); err != nil {
 			t.Fatalf("record %s: %v", out, err)
 		}
-		if record.Msg != msgReloadApplied || !slices.Equal(record.Runners, []string{"a", "b"}) {
+		if record.Msg != msgReloadApplied || !slices.Equal(record.Members, []string{"a", "b"}) {
 			t.Errorf("record = %+v, want %q of [a b]", record, msgReloadApplied)
 		}
 		b.cancel()
@@ -377,21 +378,31 @@ func TestUseReloadAReloadThatFailsStopsTheHostUnderEitherPolicy(t *testing.T) {
 		name     string
 		onReload func(context.Context) error
 		msg      string
-		value    any    // of the *PanicError Run returns, nil for none
+		value    any    // of the *host.PanicError Run returns, nil for none
 		stack    string // part of its Stack
 		is       error
 	}{
 		{name: "error", onReload: func(context.Context) error { return cause }, msg: msgReloadFailed, is: cause},
+		// A context error a Reload returns while neither the Host nor the round has ended is a failure
+		// of its member, not an overrun.
+		{
+			name: "its own cancellation", msg: msgReloadFailed, is: context.Canceled,
+			onReload: func(context.Context) error { return fmt.Errorf("fetching a secret: %w", context.Canceled) },
+		},
+		{
+			name: "its own deadline", msg: msgReloadFailed, is: context.DeadlineExceeded,
+			onReload: func(context.Context) error { return fmt.Errorf("fetching a secret: %w", context.DeadlineExceeded) },
+		},
 		{
 			name: "panic", onReload: func(context.Context) error { panic("oops") },
-			msg: msgPanicked, value: "oops", stack: ").Reload",
+			msg: msgMemberPanicked, value: "oops", stack: ").Reload",
 		},
 		{
 			name: "an error holding a host.PanicError", onReload: func(context.Context) error { return fmt.Errorf("a: %w", memberPanic) },
-			msg: msgPanicked, value: cause, stack: "inner stack", is: cause,
+			msg: msgMemberPanicked, value: cause, stack: "inner stack", is: cause,
 		},
 		{
-			name: "a panic holding a host.PanicError in another", msg: msgPanicked, value: cause, stack: "inner stack", is: cause,
+			name: "a panic holding a host.PanicError in another", msg: msgMemberPanicked, value: cause, stack: "inner stack", is: cause,
 			onReload: func(context.Context) error { panic(&host.PanicError{Member: "outer", Value: memberPanic}) },
 		},
 	}
@@ -406,18 +417,18 @@ func TestUseReloadAReloadThatFailsStopsTheHostUnderEitherPolicy(t *testing.T) {
 					b.start(t, newReloadMember("a", log), second, newReloadMember("c", log))
 					b.hangup()
 					err := b.wait(t)
-					if err == nil || !strings.Contains(err.Error(), `runner "b"`) || tt.is != nil && !errors.Is(err, tt.is) {
+					if err == nil || !strings.Contains(err.Error(), `"b"`) || tt.is != nil && !errors.Is(err, tt.is) {
 						t.Errorf("Run = %v, want the failure of b wrapping %v", err, tt.is)
 					}
-					var pe *PanicError
+					var pe *host.PanicError
 					switch {
 					case errors.As(err, &pe) != (tt.value != nil):
-						t.Errorf("Run = %v, want a *PanicError: %t", err, tt.value != nil)
-					case pe != nil && (pe.Runner != "b" || pe.Value != tt.value || !strings.Contains(string(pe.Stack), tt.stack)):
-						t.Errorf("PanicError = %q %v\n%s, want of b, %v and a stack with %q", pe.Runner, pe.Value, pe.Stack, tt.value, tt.stack)
+						t.Errorf("Run = %v, want a *host.PanicError: %t", err, tt.value != nil)
+					case pe != nil && (pe.Member != "b" || pe.Value != tt.value || !strings.Contains(string(pe.Stack), tt.stack)):
+						t.Errorf("PanicError = %q %v\n%s, want of b, %v and a stack with %q", pe.Member, pe.Value, pe.Stack, tt.value, tt.stack)
 					}
 					checkReloadCalls(t, log.all(), []reloadCall[int]{{"a", 7}, {"b", 7}})
-					checkOrder(t, "stop", b.events.stops(), []string{"c", "b", "a", "reload"})
+					checkOrder(t, "stop", b.events.stops(), []string{"c", "b", "a", "reload-halt", "reload"})
 					b.failedReload(t, tt.msg, "b", err)
 				})
 			})
@@ -452,7 +463,7 @@ func TestUseReloadAnOverrunStopsTheHostWithErrReloadTimeout(t *testing.T) {
 				b.hangup()
 				b.clock.Advance(testStartTimeout)
 				err := b.wait(t)
-				if !errors.Is(err, ErrReloadTimeout) || !strings.Contains(err.Error(), `runner "b"`) {
+				if !errors.Is(err, ErrReloadTimeout) || !strings.Contains(err.Error(), `"b"`) {
 					t.Errorf("Run = %v, want %v naming b", err, ErrReloadTimeout)
 				}
 				checkReloadCalls(t, log.all(), []reloadCall[int]{{"a", 7}, {"b", 7}})
@@ -461,6 +472,29 @@ func TestUseReloadAnOverrunStopsTheHostWithErrReloadTimeout(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestUseReloadStripsURLCredentialsFromAReloadFailureRecord(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cause := &url.Error{Op: "Get", URL: "https://h/p?access_token=s3cret", Err: errors.New("refused")}
+		b := newReloadBench(t, seven)
+		a := newReloadMember("a", &reloadLog[int]{})
+		a.onReload = func(context.Context) error { return cause }
+		b.start(t, a)
+		b.hangup()
+		b.check(t, cause)
+		records := recordsNamed(b.logs, msgReloadFailed)
+		if len(records) != 1 {
+			t.Fatalf("%q records = %v, want one", msgReloadFailed, records)
+		}
+		text := records[0].attrs["err"].String()
+		if strings.Contains(text, "s3cret") || !strings.Contains(text, "access_token=REDACTED") {
+			t.Errorf("err = %q, want the token's value stripped", text)
+		}
+		if !errors.Is(errAttr(records[0].attrs["err"]), cause) {
+			t.Errorf("err = %v, want it to wrap %v", text, cause)
+		}
+	})
 }
 
 // testStartTimeout is a start timeout that is not the default.
@@ -483,7 +517,7 @@ func TestUseReloadADeadlineBetweenTwoReloadsNamesNoMember(t *testing.T) {
 		b.start(t, a, second)
 		b.hangup()
 		err := b.wait(t)
-		if !errors.Is(err, ErrReloadTimeout) || strings.Contains(err.Error(), "runner \"") {
+		if !errors.Is(err, ErrReloadTimeout) || strings.Contains(err.Error(), "member \"") {
 			t.Errorf("Run = %v, want %v naming no member", err, ErrReloadTimeout)
 		}
 		checkReloadCalls(t, log.all(), []reloadCall[int]{{"a", 7}})
@@ -711,7 +745,7 @@ func TestUseReloadHoldsTheSubscriptionUntilTheOthersHaveStopped(t *testing.T) {
 		b.start(t, newHosted("a"), newHosted("b"))
 		b.cancel()
 		b.check(t, nil)
-		checkOrder(t, "stop before unsubscribing", <-b.unsubscribed, []string{"b", "a", "reload"})
+		checkOrder(t, "stop before unsubscribing", <-b.unsubscribed, []string{"b", "a", "reload-halt", "reload"})
 	})
 	synctest.Test(t, func(t *testing.T) {
 		b := newReloadBench(t, seven)
@@ -719,7 +753,7 @@ func TestUseReloadHoldsTheSubscriptionUntilTheOthersHaveStopped(t *testing.T) {
 		failing.onStart = func(context.Context) error { return boom }
 		b.start(t, newHosted("a"), failing)
 		b.check(t, boom)
-		checkOrder(t, "stop before unsubscribing", <-b.unsubscribed, []string{"b", "a", "reload"})
+		checkOrder(t, "stop before unsubscribing", <-b.unsubscribed, []string{"b", "a", "reload-halt", "reload"})
 	})
 	synctest.Test(t, func(t *testing.T) {
 		b := newReloadBench(t, seven)
@@ -728,7 +762,7 @@ func TestUseReloadHoldsTheSubscriptionUntilTheOthersHaveStopped(t *testing.T) {
 		b.start(t, a)
 		b.hangup()
 		b.check(t, boom)
-		checkOrder(t, "stop before unsubscribing", <-b.unsubscribed, []string{"a", "reload"})
+		checkOrder(t, "stop before unsubscribing", <-b.unsubscribed, []string{"a", "reload-halt", "reload"})
 	})
 }
 

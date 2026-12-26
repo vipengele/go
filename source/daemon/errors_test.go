@@ -14,11 +14,7 @@ func TestSentinelMessages(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"runner exited", ErrRunnerExited, "daemon: runner exited before shutdown"},
-		{"start timeout", ErrStartTimeout, "daemon: runner start timed out"},
-		{"reload timeout", ErrReloadTimeout, "daemon: runner reload timed out"},
-		{"stop timeout", ErrStopTimeout, "daemon: runner stop timed out"},
-		{"already ran", ErrAlreadyRan, "daemon: supervisor already ran"},
+		{"reload timeout", ErrReloadTimeout, "daemon: member reload timed out"},
 		{"restart required", ErrRestartRequired, "daemon: restart required"},
 	}
 	for _, tt := range tests {
@@ -35,11 +31,9 @@ func TestSentinelsMatchThroughWrapping(t *testing.T) {
 		name string
 		err  error
 	}{
-		{"runner exited", ErrRunnerExited},
-		{"start timeout", ErrStartTimeout},
 		{"reload timeout", ErrReloadTimeout},
-		{"stop timeout", ErrStopTimeout},
-		{"already ran", ErrAlreadyRan},
+		{"restart required", ErrRestartRequired},
+		{"already running", ErrAlreadyRunning},
 	}
 	for _, tt := range sentinels {
 		wrappers := []struct {
@@ -76,17 +70,15 @@ func TestRestartRequired(t *testing.T) {
 		{"wrapped twice", fmt.Errorf("outer: %w", restart), true},
 		{"joined restarts only", errors.Join(ErrRestartRequired, restart), true},
 		{"joined restarts inside a wrapper", fmt.Errorf("run: %w", errors.Join(ErrRestartRequired, restart)), true},
-		{"joined with stop timeout", errors.Join(ErrRestartRequired, ErrStopTimeout), false},
-		{"wrapped join with stop timeout", fmt.Errorf("run: %w", errors.Join(restart, ErrStopTimeout)), false},
-		{"panic", &PanicError{Runner: "http", Value: "oops"}, false},
-		{"panic wrapping a restart", &PanicError{Runner: "http", Value: ErrRestartRequired}, false},
-		{"panic joined with a restart", errors.Join(ErrRestartRequired, &PanicError{Runner: "http", Value: "oops"}), false},
-		{"wrapped panic wrapping a restart", fmt.Errorf("run: %w", &PanicError{Runner: "http", Value: ErrRestartRequired}), false},
-		{"panic of a member of a Host", &host.PanicError{Member: "http", Value: ErrRestartRequired}, false},
-		{"panic of a member joined with a restart", errors.Join(ErrRestartRequired, &host.PanicError{Member: "http", Value: "oops"}), false},
+		{"joined with stop timeout", errors.Join(ErrRestartRequired, host.ErrStopTimeout), false},
+		{"wrapped join with stop timeout", fmt.Errorf("run: %w", errors.Join(restart, host.ErrStopTimeout)), false},
+		{"panic", &host.PanicError{Member: "http", Value: "oops"}, false},
+		{"panic wrapping a restart", &host.PanicError{Member: "http", Value: ErrRestartRequired}, false},
+		{"panic joined with a restart", errors.Join(ErrRestartRequired, &host.PanicError{Member: "http", Value: "oops"}), false},
+		{"wrapped panic wrapping a restart", fmt.Errorf("run: %w", &host.PanicError{Member: "http", Value: ErrRestartRequired}), false},
 		{"nil", nil, false},
 		{"unrelated", errors.New("other"), false},
-		{"wrapped unrelated", fmt.Errorf("run: %w", ErrRunnerExited), false},
+		{"wrapped unrelated", fmt.Errorf("run: %w", host.ErrServiceExited), false},
 		{"joined with no members", emptyJoin{}, false},
 		{"wrapped join with no members", fmt.Errorf("run: %w", emptyJoin{}), false},
 	}
@@ -104,49 +96,3 @@ type emptyJoin struct{}
 
 func (emptyJoin) Error() string   { return "empty" }
 func (emptyJoin) Unwrap() []error { return nil }
-
-type valueError struct{}
-
-func (valueError) Error() string { return "boom" }
-
-func TestPanicError(t *testing.T) {
-	cause := valueError{}
-	tests := []struct {
-		name      string
-		value     any
-		wantMsg   string
-		wantCause error
-	}{
-		{"error value", cause, `daemon: runner "http" panicked: boom`, cause},
-		{"non-error value", "oops", `daemon: runner "http" panicked: oops`, nil},
-		{"nil value", nil, `daemon: runner "http" panicked: <nil>`, nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			pe := &PanicError{Runner: "http", Value: tt.value, Stack: []byte("stack")}
-			if got := pe.Error(); got != tt.wantMsg {
-				t.Errorf("Error() = %q, want %q", got, tt.wantMsg)
-			}
-			if got := pe.Unwrap(); got != tt.wantCause {
-				t.Errorf("Unwrap() = %v, want %v", got, tt.wantCause)
-			}
-
-			wrapped := fmt.Errorf("run: %w", pe)
-			var target *PanicError
-			if !errors.As(wrapped, &target) || target != pe {
-				t.Errorf("errors.As through %%w did not find the *PanicError")
-			}
-			joined := errors.Join(ErrRunnerExited, pe)
-			target = nil
-			if !errors.As(joined, &target) || target != pe {
-				t.Errorf("errors.As through Join did not find the *PanicError")
-			}
-			if tt.wantCause != nil && !errors.Is(wrapped, tt.wantCause) {
-				t.Errorf("errors.Is did not reach the panic value")
-			}
-			if tt.wantCause == nil && errors.Is(wrapped, valueError{}) {
-				t.Errorf("errors.Is reached a panic value that is not an error")
-			}
-		})
-	}
-}

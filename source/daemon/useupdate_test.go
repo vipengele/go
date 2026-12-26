@@ -311,11 +311,11 @@ func TestUseUpdateGuardAPanicInConfirmIsLoggedAndTheRunGoesOn(t *testing.T) {
 		r := runHost(t, h)
 		synctest.Wait()
 		a.checkCalls(t, "start")
-		records := recordsNamed(logs, msgPanicked)
-		if len(records) != 1 || records[0].level != slog.LevelError || records[0].attrs["runner"].String() != "update-confirm" {
+		records := recordsNamed(logs, msgMemberPanicked)
+		if len(records) != 1 || records[0].level != slog.LevelError || records[0].attrs["member"].String() != "update-confirm" {
 			t.Fatalf("panic records = %v, want one at Error for update-confirm", records)
 		}
-		var p *PanicError
+		var p *host.PanicError
 		if err := errAttr(records[0].attrs["err"]); !errors.As(err, &p) || p.Value != "oops" {
 			t.Errorf("err = %v, want the panic of Confirm", err)
 		}
@@ -534,7 +534,7 @@ func TestCompanionsAddedInAnyOrderStartInTheirs(t *testing.T) {
 	for _, e := range observed.of(host.EventMemberStarted) {
 		started = append(started, e.Member)
 	}
-	order := []string{"instance-lock", "reload", "update-guard", "health", "systemd", "a", "update-confirm"}
+	order := []string{"instance-lock", "reload", "reload-halt", "update-guard", "health", "systemd", "a", "update-confirm"}
 	checkOrder(t, "start", started, order)
 	slices.Reverse(order)
 	checkOrder(t, "stop", observed.stops(), order)

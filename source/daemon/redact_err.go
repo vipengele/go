@@ -11,7 +11,7 @@ const redactedValue = "REDACTED"
 
 // redactURLs returns err with the text of every *url.Error in its chain, joined branches included,
 // stripped of the URL's query values, fragment and userinfo password, so a credential an HTTP
-// client puts in a URL (?access_token=...) stays out of the records the Supervisor logs. The
+// client puts in a URL (?access_token=...) stays out of the records the companions log. The
 // result wraps err, so errors.Is and errors.As see the original chain; an err with no *url.Error
 // is returned as it is.
 func redactURLs(err error) error {

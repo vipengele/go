@@ -281,7 +281,7 @@ _Avoid_: track, ring, stream, pre-release (a **Channel** is followed, a pre-rele
 **Managed binary**:
 The installed executable of a tool, the file `update` replaces atomically with a verified staged
 binary. For a daemon it is also the file the **Service** starts, which makes pending, confirm and
-rollback states of the replacement visible to the **Supervisor**.
+rollback states of the replacement visible to the service supervisor.
 _Avoid_: executable, artifact, current binary
 
 **Externally managed install**:
@@ -314,7 +314,7 @@ _Avoid_: banner, nag, alert
 **Check wait**:
 The bound on how long the background **Update check** may delay a command's exit. When it passes,
 the check is cancelled and is not a **Check attempt**.
-_Avoid_: timeout, grace period (the **Supervisor**'s stop bound)
+_Avoid_: timeout, grace period (the **Host**'s stop bound)
 
 **Update state**:
 What `update` remembers between runs: the time of the last **Check attempt** and the latest release
@@ -370,19 +370,6 @@ pending, confirmed, rolled back, or unknown when the record cannot be read), the
 shown beside the **Health snapshot** and never changes it (ADR-0036).
 _Avoid_: update state (what `update` remembers between checks), update health, self-update report
 
-**Runner**:
-One unit of long-running work in a daemon (the HTTP server, a scheduled task, the update check)
-with a start that returns once it is ready, an exit it reports once its work has ended, and a stop
-that returns once it has released everything. It knows nothing of its siblings; it can ask for the
-process to be restarted only by the error it exits with.
-_Avoid_: worker, task, job, goroutine
-
-**Supervisor**:
-The `daemon` component that starts every **Runner** in turn, each once the one before is ready,
-stops them in reverse order on shutdown or when one fails, and owns the process lifecycle. It feeds
-the **Health check**s of a daemon with its own state; it does not own them. One per process.
-_Avoid_: manager (a **Service** manager is the operating system's), orchestrator, scheduler
-
 **Health check**:
 A named function that reports whether one thing the daemon depends on works, run when a **Health
 snapshot** is taken and never in the background. It belongs to **Liveness**, **Readiness** or both;
@@ -407,13 +394,13 @@ Taking one never fails.
 _Avoid_: health report, status (the name of the route and the command that show it)
 
 **Grace period**:
-The single time budget a shutdown shares: the **Runners** are stopped one after another within it,
-and a **Runner** that has not stopped when it ends is reported as timed out.
+The single time budget a shutdown shares: the members of a **Host** are stopped one after another
+within it, and one that has not stopped when it ends is reported as timed out.
 _Avoid_: timeout, deadline, shutdown timeout
 
 **Reload**:
 A daemon reading its configuration again while it runs, on SIGHUP, and offering the new
-configuration to each **Runner**, or each member of a **Host**, that accepts one. A configuration
+configuration to each member of a **Host** that accepts one. A configuration
 that fails validation is refused and each keeps the one it holds; one that cannot take an accepted
 configuration ends the run as a failed start does. Not available on Windows (ADR-0083).
 _Avoid_: hot reload, refresh, restart (a restart replaces the process)
@@ -484,8 +471,8 @@ The source of the current time and of the waits measured against it, behind the 
 package's `Clock` interface: `Now`, `Sleep` and `AfterFunc`. `clock.System()` is the clock of the
 operating system, and a test passes the manual clock of `commons/clock/clocktest`, which moves only
 when the test advances it (ADR-0040).
-_Avoid_: timer (one pending call of a **Clock**, not the clock), time source, scheduler (the
-**Supervisor** and the **Runner**s own that word), timeout (a bound a caller puts on a wait)
+_Avoid_: timer (one pending call of a **Clock**, not the clock), time source, scheduler (what runs
+work on a schedule, not what tells the time), timeout (a bound a caller puts on a wait)
 
 **Policy**:
 A named object that executes an operation under a `context.Context` and returns its result,
@@ -537,8 +524,8 @@ _Avoid_: enum tag, value list
 
 These name what the `host` project builds: the one object of a process that sets up what its work
 shares and runs that work. `httpserver` serves on it and `daemon` adds **Companion**s to it; `cli/core`
-is decided to run on it but does not depend on it (ADR-0065). A daemon built without a **Host** runs
-**Runner**s under a **Supervisor**.
+is decided to run on it but does not depend on it (ADR-0065). A daemon is a **Group** of members on a
+**Host**.
 
 **Host**:
 What sets up a process's configuration, logging and **Root context** and runs its **Hosted
@@ -564,14 +551,14 @@ _Avoid_: sidecar (a container), helper, plugin
 
 **Group**:
 Hosted services and tasks started in order, stopped in reverse and treated as one, itself a Hosted
-service or task. ADR-0065 decides that a daemon is a Group; `daemon` runs **Runner**s under a
-**Supervisor**.
+service or task. A daemon is a Group, and its members are the units of its long-running work
+(ADR-0065).
 _Avoid_: supervisor, module
 
 ## HTTP server vocabulary
 
 These name what the `httpserver` project builds: a hardened `*http.Server` that a service serves until
-its context ends, shared by a standalone service and by the **Runner** of a daemon (ADR-0049).
+its context ends, shared by a standalone service and by a daemon (ADR-0049).
 **Operation**, **Open operation** and **Controller** are decided (ADR-0067) and have no code.
 
 **Request ID**:
@@ -885,7 +872,7 @@ _Avoid_: scheduler (also avoided under **Clock**), orchestrator, queue
 A service, separate from the **Job service**, that hosts the handlers of one **Namespace**. A **Wake-up**
 calls it when a **Task** is due; it claims the **Task** from the **Job service**, runs the handler,
 lets the handler extend the **Lease** with a **Heartbeat** and reports the outcome.
-_Avoid_: runner (a **Runner** is a daemon unit), executor, consumer
+_Avoid_: runner, executor, consumer
 
 **Namespace**:
 The set of **Task** kinds one **Job worker** serves, together with the address a **Wake-up** for those

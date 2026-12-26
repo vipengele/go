@@ -13,8 +13,8 @@ and services that import it, with their privileges and their configuration. The 
 `.github/workflows/release-tool.yml`, the reusable workflow that builds and signs the releases of tools
 built on `update`.
 
-A library opens a port or sends a request only when the application asks it to: `httpserver`, and the
-HTTP Runner of `daemon`, listen; `httpclient`, `update`, `filestore/s3`, `postgres`, `ai/anthropic` and
+A library opens a port or sends a request only when the application asks it to: `httpserver`, which a
+daemon serves HTTP through, listens; `httpclient`, `update`, `filestore/s3`, `postgres`, `ai/anthropic` and
 `telemetry/core` connect out.
 
 ## What we protect

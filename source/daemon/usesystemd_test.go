@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"go.vipengele.org/cli/spec/paths"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon/systemd"
 	"go.vipengele.org/host"
+	"go.vipengele.org/httpserver/health"
 )
 
 // readiness is an Observer that closes itself at host.EventReady. Given to WithObserver, it is told
@@ -213,6 +215,70 @@ func TestUseSystemdLogsWhatItCannotDoAndFailsNothing(t *testing.T) {
 			for i, msg := range tt.want {
 				checkSystemdWarning(t, records[i:i+1], msg)
 			}
+			if tt.watchdog == "" {
+				for i, state := range []string{systemd.Ready, systemd.Stopping} {
+					if got := records[i].attrs["state"].String(); got != state {
+						t.Errorf("record %d state = %q, want %q", i, got, state)
+					}
+				}
+			}
 		})
 	}
+}
+
+func TestUseSystemdWatchdogChecksAndPingFailureCarryTheExecutionNode(t *testing.T) {
+	path, conn := sdNotifySocket(t)
+	clock, registry, ready := newManualClock(), health.New(), make(readiness)
+	capture, logger := newCapture()
+	checkID := make(chan string, 1)
+	err := registry.Add("heart", func(ctx context.Context) error {
+		select {
+		case checkID <- execctx.ID(ctx):
+		default:
+		}
+		return nil
+	}, health.Liveness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := sdEnv{"NOTIFY_SOCKET": path, "WATCHDOG_USEC": "2000000"}
+	h := systemdHost(t, env, host.WithClock(clock), host.WithLogger(logger))
+	UseHealth(h, registry)
+	a, startID := newHosted("a"), make(chan string, 1)
+	a.onStart = func(ctx context.Context) error { startID <- execctx.ID(ctx); return nil }
+	h.Add(a, observingMember{newHosted("ready"), ready})
+	r := runHost(t, h)
+	sdReceive(t, conn, systemd.Ready)
+	<-ready
+	id := <-startID
+	if id == "" {
+		t.Fatal("Start context holds no execution context")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	clock.Advance(0)
+	select {
+	case got := <-checkID:
+		if got != id {
+			t.Errorf("liveness check context ID = %q, want %q", got, id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("liveness check not called within 5s of the tick")
+	}
+	var failed []logged
+	for range 500 {
+		if failed = systemdRecords(capture); len(failed) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	checkSystemdWarning(t, failed, msgNotifyFailed)
+	if got := failed[0].execID; got != id {
+		t.Errorf("ping failure logged under ID %q, want %q", got, id)
+	}
+
+	r.cancel()
+	r.check(t, nil)
 }
