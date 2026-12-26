@@ -40,6 +40,18 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   refused response sends nothing.
 - `security.go` — `Authorizer`, which the application implements to decide who may run a secured operation,
   and the security in effect for an operation. The server itself gives schemes and scopes no meaning.
+- `casefile.go` — `readCases` reads the YAML files of mock cases (ADR-0098) into cases that hold their
+  file and line, and lists every problem of form. Values stay as written. A value reached through aliases
+  is converted once and shared between cases, so never mutate it.
+- `cases.go` — `LoadCases` and `Cases`: checks each case against its operation. Parameters are read by
+  `parameter.read` and responses written through `checker.response`, the code that serves, so the check at
+  start and the one while serving cannot disagree. Keep one code path for both.
+- `casebody.go` — the check of the body members a request case names: which compiled schemas name each
+  member, at every depth, and whether one of them accepts its value.
+- `mock.go` — `Answer`, which picks the function or the fitting case, the 501 and the ETag with its 304;
+  `Func`, which must not be called while serving; `WithoutGeneral`. Concurrent requests share the cases, so
+  `Answer` returns copies. `validate.go`'s `declaredFor` finds a declared response for the response check,
+  the check of a case and the ETag.
 - `contract_test.go` and `testdata/contract/` — the contract as JSON cases, and the runner that serves
   them. A TypeScript server runs the same files, so nothing in them is specific to Go; the format is
   in `testdata/contract/README.md`.
@@ -69,4 +81,5 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   typed body is decoded with the case of its names. A plain `json.Unmarshal` of a body ignores case
   and lets a member the schema did not judge fill a field.
 - Only this module depends on the OpenAPI libraries, `github.com/getkin/kin-openapi` and
-  `github.com/santhosh-tekuri/jsonschema/v6`.
+  `github.com/santhosh-tekuri/jsonschema/v6`. It also requires `go.yaml.in/yaml/v4` directly, to read the
+  files of mock cases.
