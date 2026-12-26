@@ -8,7 +8,8 @@ saw:
 chmods what it finds, because an editor may have replaced that file. When root writes into a directory
 another account owns, that account can swap the name for a link and make root chmod any file.
 `writeOwned` in the same file therefore writes, chowns, chmods and syncs through the handle it created and
-renames inside one `os.Root`; `openOwned` in `source/filelock/filelock.go` does the same for the lock file,
+renames inside one `os.Root`. The file takes the owner of the directory, never that of the file it
+replaces, or an account that lost the directory would keep a file root acts on; `openOwned` in `source/filelock/filelock.go` does the same for the lock file,
 which gets its owner under a temporary name and is hard-linked into place, so it is never seen unowned and
 never unlinked. `os.Root` refuses every absolute symbolic link, one that stays in the directory included.
 `source/update/state.go` and `source/update/githubcache.go` also write through `state.SaveJSON` and do not

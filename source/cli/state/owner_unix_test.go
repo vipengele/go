@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -14,12 +15,10 @@ import (
 	"go.vipengele.org/cli/state"
 )
 
-// Owners the tests give to a directory, a file and a symbolic link. No test needs the accounts to
-// exist.
+// Owners the tests give to a directory and to what is in it. No test needs the accounts to exist.
 const (
 	dirID  = 65531
 	fileID = 65532
-	linkID = 65533
 )
 
 // owner is the uid and gid of a file.
@@ -47,21 +46,18 @@ func needsRoot(t *testing.T) {
 }
 
 // asRoot returns the write path of WithInheritedOwner run by root, whoever runs the test: a
-// directory reads as owned by dirID, a link by linkID and a file by the account file, and the owner
-// the new file is given goes to given instead of to the file.
-func asRoot(file int, given *[]owner) state.Steps {
+// directory reads as owned by the account dir and anything else by fileID, and the owner the new
+// file is given goes to given instead of to the file.
+func asRoot(dir int, given *[]owner) state.Steps {
 	s := state.NewSteps()
 	s.InheritOwner = true
 	s.Geteuid = func() int { return 0 }
 	s.OwnerOf = func(info fs.FileInfo) (int, int) {
-		switch info.Mode().Type() {
-		case fs.ModeDir:
-			return dirID, dirID
-		case fs.ModeSymlink:
-			return linkID, linkID
-		default:
-			return file, file
+		if info.IsDir() {
+			return dir, dir
 		}
+
+		return fileID, fileID
 	}
 	s.Chown = func(_ *os.File, uid, gid int) error {
 		*given = append(*given, owner{uid, gid})
@@ -72,43 +68,32 @@ func asRoot(file int, given *[]owner) state.Steps {
 	return s
 }
 
-func TestInheritedOwnerRule(t *testing.T) {
+func TestInheritedOwnerIsTheDirectorys(t *testing.T) {
 	t.Parallel()
+
+	nothing := func(*testing.T, string) {}
+	file := func(t *testing.T, path string) { t.Helper(); writeAt(t, path, "old", 0o600) }
+	link := func(t *testing.T, path string) {
+		t.Helper()
+
+		target := filepath.Join(t.TempDir(), "target")
+		writeAt(t, target, "target", 0o600)
+
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	tests := []struct {
 		name  string
 		setUp func(t *testing.T, path string)
-		file  int
-		want  int
+		dir   int
+		want  []owner
 	}{
-		{name: "no file: the directory's", setUp: func(*testing.T, string) {}, want: dirID},
-		{
-			name:  "a file of an account: that account's",
-			setUp: func(t *testing.T, path string) { t.Helper(); writeAt(t, path, "old", 0o600) },
-			file:  fileID,
-			want:  fileID,
-		},
-		{
-			name:  "a file of root's: the directory's",
-			setUp: func(t *testing.T, path string) { t.Helper(); writeAt(t, path, "old", 0o600) },
-			file:  0,
-			want:  dirID,
-		},
-		{
-			name: "a link: the link's, not its target's",
-			setUp: func(t *testing.T, path string) {
-				t.Helper()
-
-				target := filepath.Join(t.TempDir(), "target")
-				writeAt(t, target, "target", 0o600)
-
-				if err := os.Symlink(target, path); err != nil {
-					t.Fatal(err)
-				}
-			},
-			file: fileID,
-			want: linkID,
-		},
+		{name: "no file", setUp: nothing, dir: dirID, want: []owner{{dirID, dirID}}},
+		{name: "over another account's file", setUp: file, dir: dirID, want: []owner{{dirID, dirID}}},
+		{name: "over another account's link", setUp: link, dir: dirID, want: []owner{{dirID, dirID}}},
+		{name: "over another account's file in a directory of root's", setUp: file, dir: 0},
 	}
 
 	for _, tt := range tests {
@@ -120,12 +105,12 @@ func TestInheritedOwnerRule(t *testing.T) {
 			tt.setUp(t, path)
 
 			var given []owner
-			if err := state.WriteFileWith(asRoot(tt.file, &given), path, []byte("new"), 0o600); err != nil {
+			if err := state.WriteFileWith(asRoot(tt.dir, &given), path, []byte("new"), 0o600); err != nil {
 				t.Fatalf("WriteFile: %v", err)
 			}
 
-			if len(given) != 1 || given[0] != (owner{tt.want, tt.want}) {
-				t.Errorf("owner given = %v, want %d once", given, tt.want)
+			if !slices.Equal(given, tt.want) {
+				t.Errorf("owner given = %v, want %v", given, tt.want)
 			}
 
 			assertFile(t, path, "new", 0o600)
@@ -213,7 +198,7 @@ func TestOwnerIsLeftAlone(t *testing.T) {
 
 			var given []owner
 
-			s := asRoot(fileID, &given)
+			s := asRoot(dirID, &given)
 			tt.change(&s)
 
 			path := filepath.Join(t.TempDir(), "up.json")
@@ -266,7 +251,7 @@ func TestFailedStepOfRootKeepsTheOldFile(t *testing.T) {
 
 			var given []owner
 
-			s := asRoot(fileID, &given)
+			s := asRoot(dirID, &given)
 			fail(&s)
 
 			if err := state.WriteFileWith(s, path, []byte("new"), 0o600); !errors.Is(err, errStep) {
@@ -285,7 +270,6 @@ func TestRootReportsWhatTheFileSystemRefuses(t *testing.T) {
 
 	tests := []struct{ name, path, want string }{
 		{name: "no directory", path: "missing/up.json", want: "state: open directory of "},
-		{name: "a name too long to look up", path: strings.Repeat("a", 300), want: "state: read owner for "},
 		{name: "a name too long for a temporary file", path: strings.Repeat("a", 240), want: "state: create temp for "},
 		{name: "a directory in the file's place", path: "taken", want: "state: replace "},
 	}
@@ -301,7 +285,7 @@ func TestRootReportsWhatTheFileSystemRefuses(t *testing.T) {
 
 			var given []owner
 
-			err := state.WriteFileWith(asRoot(fileID, &given), filepath.Join(dir, tt.path), []byte("new"), 0o600)
+			err := state.WriteFileWith(asRoot(dirID, &given), filepath.Join(dir, tt.path), []byte("new"), 0o600)
 			if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
 				t.Errorf("WriteFile = %v, want an error starting %q", err, tt.want)
 			}
@@ -344,7 +328,7 @@ func TestSwappedTemporaryFileIsNotFollowed(t *testing.T) {
 
 	var given []owner
 
-	s := asRoot(fileID, &given)
+	s := asRoot(dirID, &given)
 	s.Write = func(f *os.File, data []byte) (int, error) {
 		n, err := f.Write(data)
 
@@ -403,7 +387,7 @@ func TestSwappedDirectoryGetsNoFile(t *testing.T) {
 
 			var given []owner
 
-			s := asRoot(fileID, &given)
+			s := asRoot(dirID, &given)
 			s.OwnerOf = func(fs.FileInfo) (int, int) {
 				err := os.Rename(dir, dir+".moved")
 				if link {
@@ -440,7 +424,8 @@ func TestRootGivesTheFileAway(t *testing.T) {
 		want int
 	}{
 		{name: "first write", dir: dirID, file: -1, opts: []state.Option{state.WithInheritedOwner()}, want: dirID},
-		{name: "the service's file", dir: 0, file: fileID, opts: []state.Option{state.WithInheritedOwner()}, want: fileID},
+		{name: "another account's file", dir: dirID, file: fileID, opts: []state.Option{state.WithInheritedOwner()}, want: dirID},
+		{name: "another account's file, root's directory", dir: 0, file: fileID, opts: []state.Option{state.WithInheritedOwner()}, want: 0},
 		{name: "a file root left", dir: dirID, file: 0, opts: []state.Option{state.WithInheritedOwner()}, want: dirID},
 		{name: "without the option", dir: dirID, file: fileID, want: 0},
 	}
@@ -485,8 +470,10 @@ func TestRootLeavesTheTargetOfALinkAlone(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "target")
 	writeAt(t, target, "target", 0o600)
 
-	path := filepath.Join(t.TempDir(), "up.json")
-	if err := errors.Join(os.Symlink(target, path), os.Lchown(path, linkID, linkID)); err != nil {
+	dir := t.TempDir()
+
+	path := filepath.Join(dir, "up.json")
+	if err := errors.Join(os.Chown(dir, dirID, dirID), os.Symlink(target, path), os.Lchown(path, fileID, fileID)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -501,7 +488,7 @@ func TestRootLeavesTheTargetOfALinkAlone(t *testing.T) {
 	assertFile(t, target, "target", 0o600)
 	assertFile(t, path, "new", 0o600)
 
-	if got := ownerOf(t, path).uid; got != linkID {
-		t.Errorf("uid of the new file = %d, want %d, the link's", got, linkID)
+	if got := ownerOf(t, path).uid; got != dirID {
+		t.Errorf("uid of the new file = %d, want %d, the directory's", got, dirID)
 	}
 }
