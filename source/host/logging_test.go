@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 func recorder(t *testing.T) (*logging.Logger, func() string) {
 	t.Helper()
 	var out bytes.Buffer
-	log, err := logging.New(logging.Options{Writer: &out})
+	log, err := logging.New(logging.Options{Writer: &out, Level: slog.LevelDebug})
 	if err != nil {
 		t.Fatalf("logging.New: %v", err)
 	}

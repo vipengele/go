@@ -118,6 +118,22 @@ func TestQuietSilencesTheRecordsOfTheHost(t *testing.T) {
 	}
 }
 
+func TestTheConfigurationLoadIsRecordedOnlyWhenVerbose(t *testing.T) {
+	for args, want := range map[string]bool{"run": false, "run -v": true} {
+		t.Run(args, func(t *testing.T) {
+			f := newConfigured(t, "", strings.Fields(args), logged()...)
+			f.app.Add(runCommand(func(context.Context) error { return nil }))
+			cli.UseConfiguration(f.host, f.app, hostSettings{})
+			cli.UseLogging(f.host, f.app)
+
+			got := f.run()
+			if recorded := strings.Contains(got.stderr, "configuration loaded"); recorded != want || !want && got.stderr != "" {
+				t.Errorf("stderr %q; want the load recorded: %t", got.stderr, want)
+			}
+		})
+	}
+}
+
 func TestUseLoggingRefusesTheCommandLine(t *testing.T) {
 	tests := []struct {
 		args   []string

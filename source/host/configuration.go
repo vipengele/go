@@ -12,8 +12,8 @@ import (
 // with config.Load from defaults and the providers sources returns, which may read h.Args and
 // h.LookupEnv. Config reads what was loaded.
 //
-// The record of a load is written once the logging step has succeeded, to the logger it built, and
-// without a logging step to h.Logger. A logging step that fails leaves no record of the load. The
+// The record of a load is at debug level. It is written once the logging step has succeeded, to the
+// logger it built, and without a logging step to h.Logger. A logging step that fails leaves no record of the load. The
 // record of a failure to load comes before the logging step, so h.Logger writes it: the logger of
 // WithLogger, or else logging.Default(). The error Run returns may quote a configuration value, so
 // the failure is logged without its text: the record carries the attributes FieldErrorAttrs returns

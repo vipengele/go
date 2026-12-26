@@ -182,7 +182,7 @@ func (h *Host) Run(ctx context.Context) error {
 	loaded := h.loaded != nil
 	h.mu.Unlock()
 	if loaded {
-		h.Logger().LogAttrs(ctx, slog.LevelInfo, "configuration loaded")
+		h.Logger().LogAttrs(ctx, slog.LevelDebug, "configuration loaded")
 	}
 	if err := h.startRoot(); err != nil {
 		return fmt.Errorf("host: root execution context: %w", err)
