@@ -514,7 +514,7 @@ func TestBootOfAnotherVersionRecordsRolledBackWithoutFiles(t *testing.T) {
 	}{
 		"previous build running":              {running: oldVersion, attempts: 2, rounds: 1, reason: "did not install"},
 		"other build running":                 {running: "v9.0.0", attempts: 2, rounds: 1, reason: "replaced outside"},
-		"the updated build was never started": {running: oldVersion, reason: "did not install"},
+		"the updated build never called Boot": {running: oldVersion, rounds: 1, reason: "did not install"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

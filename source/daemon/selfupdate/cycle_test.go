@@ -1072,3 +1072,30 @@ func TestCycleRetryThatDoesNotInstallRestartsTheWaitWithoutAddingARound(t *testi
 	e.clock.Advance(time.Second)
 	e.runInstalls()
 }
+
+func TestCycleWaitsAfterABuildThatNeverBootedIsReplacedByHand(t *testing.T) {
+	e := newCycleEnv(t, envOptions{autoApply: true})
+
+	e.runInstalls()
+	if err := os.Rename(e.target+".old", e.target); err != nil {
+		t.Fatal(err)
+	}
+	if rolledBack, err := e.machine.Boot(t.Context()); err != nil || rolledBack {
+		t.Fatalf("Boot() of the restored build = %v, %v, want false, nil", rolledBack, err)
+	}
+	if rec := e.record(); rec.Status != StatusRolledBack || rec.BootAttempts != 0 {
+		t.Fatalf("record = %+v, want rolled_back with no boot attempt", rec)
+	}
+	restored := e.clock.Now()
+
+	e.clock.Advance(24*time.Hour - time.Second)
+	e.runSwallowed()
+
+	if got, want := e.logged(slog.LevelWarn, msgRetryLater).attrs["retry_at"].Time(), restored.Add(24*time.Hour); !got.Equal(want) {
+		t.Errorf("retry_at attr = %v, want %v", got, want)
+	}
+	e.wantTarget(oldBinary())
+
+	e.clock.Advance(time.Second)
+	e.runInstalls()
+}

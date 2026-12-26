@@ -41,12 +41,12 @@ var (
 //   - Asks the Source for the latest release of the Channel. No release (update.ErrNoRelease), or
 //     none newer than the running version, is logged at Debug.
 //   - With AutoApply off, logs "update available" at Info and downloads nothing.
-//   - With AutoApply on and the release rolled back after its build ran, installs it again only at
+//   - With AutoApply on and the release rolled back by Boot or MarkFailed, installs it again only at
 //     the first check once a wait since the rollback has passed: 1 day after the first such failed
 //     round, then 2 and 4 days, and 7 days after every later one. A check within the wait logs the
 //     release at Warn, with the reason the record holds under "reason" and the end of the wait under
-//     "retry_at". A retry whose install fails before its build runs is recorded rolled back too: it
-//     counts no round, but the wait starts again from it. The wait holds back neither another
+//     "retry_at". A retry whose install fails and is abandoned is recorded rolled back too: it counts
+//     no round, but the wait starts again from it. The wait holds back neither another
 //     release nor Machine.Apply and Machine.Begin.
 //   - With AutoApply on otherwise, applies the release with Machine.Apply. Once the staged binary
 //     has passed every check and before the executable is swapped, the Machine records the update

@@ -79,8 +79,8 @@ type Record struct {
 	Backup string `json:"backup,omitzero"`
 	// BootAttempts counts the boots of the updated build while the record is pending.
 	BootAttempts int `json:"boot_attempts,omitzero"`
-	// FailedRounds counts the updates to ToVersion in a row whose build ran and was rolled back. An
-	// install that failed before the build ran adds none. A Runner waits longer after each before
+	// FailedRounds counts the updates to ToVersion in a row that Boot or MarkFailed settled as rolled
+	// back. An install that failed and was settled by Abandon adds none. A Runner waits longer after each before
 	// it installs ToVersion again.
 	FailedRounds int `json:"failed_rounds,omitzero"`
 	// Reason says why the record reached its Status, such as the cause of a rollback.
