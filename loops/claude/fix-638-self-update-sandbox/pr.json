@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-638-self-update-sandbox",
+  "created": "2026-12-26T12:00:58Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "44e368fff0641bd5aac20c304cb58549110d8dec",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-26T12:00:58Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
