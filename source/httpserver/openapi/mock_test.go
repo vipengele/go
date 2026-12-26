@@ -299,6 +299,33 @@ func TestAFunctionAnswersInPlaceOfCases(t *testing.T) {
 	wantProblem(t, send(h, "GET", "/undeclared", false, nil), 500, httpserver.CodeInternal)
 }
 
+// A 304 would tell a client that the refused body is the one it holds, and leave the refusal unlogged.
+func TestA304StandsOnlyForA200TheServerSends(t *testing.T) {
+	doc := apiDocument(`{"/a":{"get":{"operationId":"a","parameters":[` + ifNoneHeader + `],"responses":{
+		"200":{"description":"ok","headers":{"ETag":{"schema":{"type":"string"}}},"content":{"application/json":{
+			"schema":{"properties":{"name":{}},"additionalProperties":false}}}},
+		"304":{"description":"same"}}}}}`)
+	cases := loadMock(t, `[]`, doc)
+	var body map[string]any
+	if err := cases.Func("a", func(context.Context, *Request[any]) (*Response[any], error) {
+		return &Response[any]{Body: body}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := mockServer(t, cases, doc)
+
+	body = map[string]any{"name": "n", "secret": "s"}
+	for _, headers := range [][]string{nil, {"If-None-Match", "*"}} {
+		w := send(h, "GET", "/a", false, nil, headers...)
+		wantProblem(t, w, 500, httpserver.CodeInternal)
+		if tag := w.Header().Get("ETag"); tag != "" {
+			t.Errorf("with %q: ETag = %q, want none", headers, tag)
+		}
+	}
+	body = map[string]any{"name": "n"}
+	wantAnswer(t, send(h, "GET", "/a", false, nil, "If-None-Match", "*"), 304, "")
+}
+
 func TestFuncRefuses(t *testing.T) {
 	one := apiDocument(`{"/a":{"get":{"operationId":"a",` + noContent + `}},"/b":{"get":{"operationId":"b",` + noContent + `}}}`)
 	two := apiDocument(`{"/c":{"get":{"operationId":"b",` + noContent + `}}}`)

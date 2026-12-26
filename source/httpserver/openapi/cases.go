@@ -24,6 +24,7 @@ type Cases struct {
 	cases      map[*operation][]*readyCase // in the order they are read
 	routes     map[string]*operation       // by operationKey
 	named      map[string][]*operation     // by operationId
+	checkers   map[*operation]*checker
 	functions  map[*operation]Handler[any, any]
 }
 
@@ -70,10 +71,10 @@ func LoadCases(ctx context.Context, files fs.FS, documents ...[]byte) (*Cases, e
 
 	read, problems := readCases(files)
 	l := &caseLoader{
-		checkers: checkers, problems: problems,
+		problems: problems,
 		result: &Cases{
 			operations: operations, cases: map[*operation][]*readyCase{}, routes: map[string]*operation{},
-			named: map[string][]*operation{}, functions: map[*operation]Handler[any, any]{},
+			named: map[string][]*operation{}, checkers: checkers, functions: map[*operation]Handler[any, any]{},
 		},
 	}
 	for _, op := range operations {
@@ -93,7 +94,6 @@ func LoadCases(ctx context.Context, files fs.FS, documents ...[]byte) (*Cases, e
 
 // caseLoader checks the cases against the operations they name.
 type caseLoader struct {
-	checkers map[*operation]*checker
 	result   *Cases
 	problems []Problem
 }
@@ -115,7 +115,7 @@ func (l *caseLoader) add(c *mockCase) {
 		return
 	}
 	op := found[0]
-	checker := l.checkers[op]
+	checker := l.result.checkers[op]
 	before := len(l.problems)
 	ready := &readyCase{file: c.file, line: c.line}
 	path, query := l.parameters(checker, c, "path", c.path), l.parameters(checker, c, "query", c.query)
@@ -276,6 +276,14 @@ func (d dropped) Header() http.Header         { return d.header }
 func (d dropped) Write(b []byte) (int, error) { return len(b), nil }
 func (d dropped) WriteHeader(int)             {}
 
+// refusalOf returns why the server would not send res, whose body is nil or bytes, in answer to a request
+// of method. It is nil when the server would send it.
+func (c *checker) refusalOf(method string, res *Response[any]) error {
+	out := c.response(dropped{http.Header{}}, &http.Request{Method: method})
+	_ = res.write(out) // the body is bytes, which are not encoded
+	return out.finish()
+}
+
 // response returns the response of c as it is served, and reports why the server would not send it.
 func (l *caseLoader) response(op *operation, c *mockCase) *Response[any] {
 	answer := c.response
@@ -289,7 +297,7 @@ func (l *caseLoader) response(op *operation, c *mockCase) *Response[any] {
 		return nil
 	}
 
-	checker := l.checkers[op]
+	checker := l.result.checkers[op]
 	content, _ := declaredFor(checker.answer, answer.status)
 	bodyless := answer.status == http.StatusNoContent || answer.status == http.StatusNotModified
 	if answer.header.Get("Content-Type") == "" && len(content) > 0 && (answer.body.present || !bodyless) {
@@ -326,10 +334,8 @@ func (l *caseLoader) response(op *operation, c *mockCase) *Response[any] {
 		result.Body = data
 	}
 
-	out := checker.response(dropped{http.Header{}}, &http.Request{Method: op.method})
-	_ = result.write(out) // the body is bytes, which are not encoded
 	var refused *refusal
-	if !errors.As(out.finish(), &refused) {
+	if !errors.As(checker.refusalOf(op.method, result), &refused) {
 		return result
 	}
 	switch refused.keyword {

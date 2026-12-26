@@ -35,7 +35,7 @@ func (c *Cases) Answer(ctx context.Context, req *Request[any]) (*Response[any], 
 		if err != nil || res == nil {
 			return res, err
 		}
-		return conditional(op, req, res)
+		return conditional(op, c.checkers[op], req, res)
 	}
 	var best *readyCase
 	compare := newComparer()
@@ -56,7 +56,7 @@ func (c *Cases) Answer(ctx context.Context, req *Request[any]) (*Response[any], 
 	if data, ok := best.response.Body.([]byte); ok {
 		res.Body = bytes.Clone(data)
 	}
-	return conditional(op, req, res)
+	return conditional(op, nil, req, res) // the response of a case is judged when it is loaded
 }
 
 // Func has handler answer the operation of operationID in place of its cases. It must not be called
@@ -146,8 +146,8 @@ func (c *comparer) includes(got any, want expected) bool {
 }
 
 // conditional returns res with the ETag the document asks of it, or the 304 that stands for it. It does
-// not change res.
-func conditional(op *operation, req *Request[any], res *Response[any]) (*Response[any], error) {
+// not change res. A 304 stands only for a 200 that unjudged, when it is not nil, does not refuse.
+func conditional(op *operation, unjudged *checker, req *Request[any], res *Response[any]) (*Response[any], error) {
 	if op.method != http.MethodGet || cmp.Or(res.Status, http.StatusOK) != http.StatusOK {
 		return res, nil
 	}
@@ -177,8 +177,20 @@ func conditional(op *operation, req *Request[any], res *Response[any]) (*Respons
 		header.Set("ETag", values[0])
 	}
 
+	// The bytes the tag is of are those sent.
+	body := res.Body
+	if data != nil {
+		body = data
+	}
+	whole := &Response[any]{Status: res.Status, Header: header, Body: body}
+
 	if _, declared := declaredFor(responses, http.StatusNotModified); declared &&
 		holdsTag(ifNoneMatch(req.Header), strings.Join(values, ", ")) {
+		// The server judges only what it sends, and a 304 carries nothing of a body it would refuse, so
+		// a refused 200 goes to the server whole.
+		if unjudged != nil && unjudged.refusalOf(op.method, whole) != nil {
+			return whole, nil
+		}
 		for name := range header {
 			switch http.CanonicalHeaderKey(name) {
 			case "Content-Type", "Content-Length", "Content-Encoding", "Content-Language", "Content-Range":
@@ -187,12 +199,7 @@ func conditional(op *operation, req *Request[any], res *Response[any]) (*Respons
 		}
 		return &Response[any]{Status: http.StatusNotModified, Header: header}, nil
 	}
-	// The bytes the tag is of are those sent.
-	body := res.Body
-	if data != nil {
-		body = data
-	}
-	return &Response[any]{Status: res.Status, Header: header, Body: body}, nil
+	return whole, nil
 }
 
 // lookupFold returns what values holds under name, case not told apart.
