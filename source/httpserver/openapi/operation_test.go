@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,7 +10,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/netip"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -389,4 +392,36 @@ func TestResponseVariants(t *testing.T) {
 // answering is GET /a answered with res.
 func answering[T any](res *Response[T]) Operation {
 	return GET("/a", func(context.Context, *Request[NoBody]) (*Response[T], error) { return res, nil })
+}
+
+func TestRawHandlerIsNotAskedToCompress(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			_, _ = io.WriteString(w, `{"n":1}`)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		z := gzip.NewWriter(w)
+		_, _ = io.WriteString(z, `{"n":1}`)
+		_ = z.Close()
+	}))
+	defer backend.Close()
+	target, err := url.Parse(backend.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := serverOf(t, apiOf(apiDocument(`{"/a":{"get":{`+integerAnswer+`}}}`)).
+		Handle(Raw("GET", "/a", httputil.NewSingleHostReverseProxy(target))), nil)
+	r := httptest.NewRequest("GET", "/a", nil)
+	r.Host = "127.0.0.1"
+	r.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Body.String() != `{"n":1}` || w.Header().Get("Content-Encoding") != "" {
+		t.Errorf("answer = %d %v %q, want the JSON as it is", w.Code, w.Header(), w.Body)
+	}
+	if r.Header.Get("Accept-Encoding") != "gzip" {
+		t.Error("the header of the server's own request changed")
+	}
 }
