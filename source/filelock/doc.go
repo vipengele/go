@@ -26,7 +26,7 @@
 //
 // The file belongs to the account that creates it. When root and an unprivileged account share a
 // lock, WithInheritedOwner gives a file root creates to the owner of the directory, so whichever
-// comes first, both can take the lock.
+// comes first, both can take the lock. A lock file that exists keeps its owner.
 //
 // A lock file left behind by a process that has exited never blocks a new process. The lock belongs
 // to the open descriptor, not to the file's existence, and the operating system releases it when

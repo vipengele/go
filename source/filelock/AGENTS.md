@@ -25,12 +25,12 @@ go mod tidy
   wrapping `ErrLocked`, and the file is closed on every failure. `Lock` opens the file at 0600,
   then tries every `pollInterval` until it holds the lock, an attempt fails or the context is
   done. The context is checked before every attempt, so a done context fails even a free lock. The
-  lock file is never removed, save by `createOwned` below, and the directory is never created.
+  lock file is never removed and the directory is never created.
 - `WithInheritedOwner()` (`filelock.go`, `owner_unix.go`, `owner_other.go`) — for euid 0, a lock
-  file this call creates gets the directory's owner. `createOwned` works inside one `os.Root` and
-  changes the owner only on the descriptor of its own `O_EXCL` create, because the directory belongs
-  to an account that may swap a file, a link or the directory meanwhile; keep it so. It removes the
-  file when the change of owner fails. A path that exists goes through the plain open.
+  file this call creates gets the directory's owner. `openOwned` works inside one `os.Root`, creates
+  the file under a temporary name, changes its owner through that handle and links it into place,
+  because the directory belongs to an account that may swap a file, a link or the directory
+  meanwhile; keep it so.
 - `lockCalls` (`filelock.go`) — the platform's part: `tryLock` (one non-blocking attempt) and
   `unlockFile`. Tests replace them with `withLockCalls`, reached through `export_test.go`
   (`WithLockCalls`, `NewWith`, `PollInterval`). The seam is a struct field and not a package

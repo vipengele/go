@@ -2,6 +2,7 @@ package filelock
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -57,9 +58,9 @@ type Option func(*fileLocker)
 
 // WithInheritedOwner makes the lock file root creates usable by the account the directory belongs
 // to. On Unix, when the effective uid is 0, a lock file that Lock or TryLock creates gets the uid
-// and gid of its directory; when that fails, the lock fails and the file is removed. A lock file
-// that exists keeps its owner. For any other account, and on other systems, the option does
-// nothing.
+// and gid of its directory; when that fails, the lock fails and no file is left. A lock file that
+// exists keeps its owner, and a symbolic link at the path that leaves the directory is an error.
+// For any other account, and on other systems, the option does nothing.
 func WithInheritedOwner() Option {
 	return func(l *fileLocker) { l.inheritOwner = true }
 }
@@ -174,23 +175,19 @@ func (l *fileLocker) TryLock() (func(), error) {
 // open opens the lock file, creating it when it is missing.
 func (l *fileLocker) open() (*os.File, error) {
 	if l.inheritOwner && l.geteuid() == 0 {
-		f, err := l.createOwned()
-		if !errors.Is(err, fs.ErrExist) {
-			return f, err
-		}
+		return l.openOwned()
 	}
 
 	return os.OpenFile(l.path, os.O_RDWR|os.O_CREATE, 0o600)
 }
 
-// createOwned creates the lock file and gives it the owner of its directory. When anything is at
-// the path already, a symbolic link included, it changes nothing and the error matches
-// fs.ErrExist.
+// openOwned opens the lock file as root, giving one it creates the owner of the directory.
 //
-// It opens the directory once and works inside it. An account that owns a parent of the directory
-// can put another one in its place at any moment; with the path resolved twice, a file created in a
-// directory of root's could be given to the owner of the other one.
-func (l *fileLocker) createOwned() (*os.File, error) {
+// The account the directory belongs to can put a link at the path at any moment, and one that owns
+// a parent can swap the directory itself. So the directory is opened once and every name is used
+// inside it, which also refuses a link that leaves it. By path, that account could make root create
+// or give away a file of its choosing.
+func (l *fileLocker) openOwned() (*os.File, error) {
 	dir, base := filepath.Split(l.path)
 	if dir == "" {
 		dir = "."
@@ -202,25 +199,46 @@ func (l *fileLocker) createOwned() (*os.File, error) {
 	}
 	defer func() { _ = root.Close() }()
 
+	f, err := root.OpenFile(base, os.O_RDWR, 0)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return f, err
+	}
+
+	if err := l.createOwned(root, base); err != nil {
+		return nil, err
+	}
+
+	return root.OpenFile(base, os.O_RDWR, 0)
+}
+
+// createOwned creates the file base in root with the owner of root, and leaves one that has appeared
+// there alone. The file gets its owner under a temporary name and is then linked to base: the
+// directory's owner never finds a lock file it cannot open, and a failure never removes one that
+// another process holds. The owner changes only through the handle of the file created here.
+func (l *fileLocker) createOwned(root *os.Root, base string) error {
 	info, err := root.Stat(".")
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	f, err := root.OpenFile(base, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	tmp := "." + base + ".tmp-" + rand.Text()
+
+	f, err := root.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	defer func() { _ = root.Remove(tmp) }()
 
 	uid, gid := ownerOf(info)
-	if err := l.chown(f, uid, gid); err != nil {
-		_ = f.Close()
-		_ = root.Remove(base)
-
-		return nil, err
+	if err := errors.Join(l.chown(f, uid, gid), f.Close()); err != nil {
+		return err
 	}
 
-	return f, nil
+	if err := root.Link(tmp, base); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+
+	return nil
 }
 
 // release returns the unlock function for f: it releases the lock and closes f once, however many

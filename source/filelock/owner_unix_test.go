@@ -50,16 +50,11 @@ func TestInheritedOwnerGivesACreatedFileToTheDirectorysOwner(t *testing.T) {
 			calls := 0
 
 			l := filelock.NewWith(path, filelock.WithInheritedOwner(),
-				filelock.WithRootCalls(root, func(f *os.File, uid, gid int) error {
+				filelock.WithRootCalls(root, func(_ *os.File, uid, gid int) error {
 					calls++
 
-					created, err := os.Stat(path)
-					if err != nil {
-						return err
-					}
-
-					if got, err := f.Stat(); err != nil || !os.SameFile(got, created) {
-						t.Errorf("the owner changes on another file than the one created (stat error %v)", err)
+					if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("stat of the lock path = %v, want nothing there before its owner is set", err)
 					}
 
 					if uid != wantUID || gid != wantGID {
@@ -106,20 +101,6 @@ func TestOwnerIsLeftAlone(t *testing.T) {
 			geteuid: root,
 			setUp:   func(path string) error { return os.WriteFile(path, nil, 0o600) },
 		},
-		{
-			name:    "a link to a file",
-			opts:    []filelock.Option{filelock.WithInheritedOwner()},
-			geteuid: root,
-			setUp: func(path string) error {
-				return errors.Join(os.WriteFile(path+".target", nil, 0o600), os.Symlink(path+".target", path))
-			},
-		},
-		{
-			name:    "a link to nothing",
-			opts:    []filelock.Option{filelock.WithInheritedOwner()},
-			geteuid: root,
-			setUp:   func(path string) error { return os.Symlink(path+".target", path) },
-		},
 	}
 
 	for _, tt := range tests {
@@ -146,23 +127,49 @@ func TestOwnerIsLeftAlone(t *testing.T) {
 	}
 }
 
-// TestFailedChownRemovesTheCreatedFile also puts another directory in the place of the lock's
-// before the change of owner fails: the file created is removed and the other directory's is not.
-func TestFailedChownRemovesTheCreatedFile(t *testing.T) {
+// TestRootFollowsNoLink puts a link at the lock path, as the account the directory belongs to can.
+func TestRootFollowsNoLink(t *testing.T) {
 	t.Parallel()
 
-	dir := filepath.Join(t.TempDir(), "state")
-	path, moved := filepath.Join(dir, "lock"), dir+".moved"
+	for name, exists := range map[string]bool{"to a file": true, "to nothing": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
+			path, target := lockPath(t), filepath.Join(t.TempDir(), "target")
+
+			if exists {
+				if err := os.WriteFile(target, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+
+			l := filelock.NewWith(path, filelock.WithInheritedOwner(),
+				filelock.WithRootCalls(root, func(*os.File, int, int) error { return nil }))
+
+			unlock, err := l.TryLock()
+			if err == nil {
+				unlock()
+				t.Error("TryLock succeeded through a link that leaves the directory, want an error")
+			}
+
+			if _, err := os.Lstat(target); (err == nil) != exists {
+				t.Errorf("stat of the link's target = %v, want it as it was", err)
+			}
+		})
 	}
+}
+
+func TestFailedChownLeavesNoFile(t *testing.T) {
+	t.Parallel()
+
+	path := lockPath(t)
 
 	l := filelock.NewWith(path, filelock.WithInheritedOwner(),
-		filelock.WithRootCalls(root, func(*os.File, int, int) error {
-			return errors.Join(syscall.EPERM, os.Rename(dir, moved), os.Mkdir(dir, 0o700),
-				os.WriteFile(path, nil, 0o600))
-		}))
+		filelock.WithRootCalls(root, func(*os.File, int, int) error { return syscall.EPERM }))
 
 	_, err := l.TryLock()
 	if !errors.Is(err, syscall.EPERM) {
@@ -171,13 +178,34 @@ func TestFailedChownRemovesTheCreatedFile(t *testing.T) {
 
 	assertPrefix(t, err, "filelock: open "+path+": ")
 
-	if _, err := os.Lstat(filepath.Join(moved, "lock")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stat of the created lock file = %v, want it removed", err)
+	if entries, err := os.ReadDir(filepath.Dir(path)); err != nil || len(entries) != 0 {
+		t.Errorf("entries of the directory = %v (%v), want none", entries, err)
+	}
+}
+
+// TestLockFileCreatedMeanwhileIsUsed lets another process create the lock file between the look for
+// it and its creation: its file stays, so both lock the same one.
+func TestLockFileCreatedMeanwhileIsUsed(t *testing.T) {
+	t.Parallel()
+
+	path := lockPath(t)
+
+	var other func()
+
+	l := filelock.NewWith(path, filelock.WithInheritedOwner(),
+		filelock.WithRootCalls(root, func(*os.File, int, int) error {
+			var err error
+			other, err = filelock.New(path).TryLock()
+
+			return err
+		}))
+
+	if _, err := l.TryLock(); !errors.Is(err, filelock.ErrLocked) {
+		t.Errorf("TryLock = %v, want %v", err, filelock.ErrLocked)
 	}
 
-	if _, err := os.Lstat(path); err != nil {
-		t.Errorf("the file of the other directory: %v", err)
-	}
+	other()
+	lockOrFatal(t, t.Context(), l)()
 }
 
 func TestRootGivesTheLockFileAway(t *testing.T) {
@@ -187,21 +215,13 @@ func TestRootGivesTheLockFileAway(t *testing.T) {
 		t.Skip("needs root, to give files to other accounts")
 	}
 
-	// target is a file of root's that a link at the lock path names.
-	target := filepath.Join(t.TempDir(), "target")
-	if err := os.WriteFile(target, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	tests := []struct {
 		name string
-		link bool
 		opts []filelock.Option
 		want int
 	}{
 		{name: "created", opts: []filelock.Option{filelock.WithInheritedOwner()}, want: serviceID},
 		{name: "without the option", want: 0},
-		{name: "a link", link: true, opts: []filelock.Option{filelock.WithInheritedOwner()}, want: serviceID},
 	}
 
 	for _, tt := range tests {
@@ -211,20 +231,10 @@ func TestRootGivesTheLockFileAway(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if tt.link {
-				if err := errors.Join(os.Symlink(target, path), os.Lchown(path, serviceID, serviceID)); err != nil {
-					t.Fatal(err)
-				}
-			}
-
 			lockOrFatal(t, t.Context(), filelock.New(path, tt.opts...))()
 
 			if uid, _ := ownerOf(t, path); uid != tt.want {
 				t.Errorf("uid = %d, want %d", uid, tt.want)
-			}
-
-			if uid, _ := ownerOf(t, target); uid != 0 {
-				t.Errorf("uid of the link's target = %d, want 0", uid)
 			}
 		})
 	}
