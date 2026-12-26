@@ -1429,9 +1429,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secrets-in-logs",
+      "check_reason": "The scenario cannot happen at HEAD, and nothing in the tree reaches it. source/daemon/internal/urlredact/urlredact.go no longer splits on ': '. render (lines 85-137) judges each error's own message whole. Text (lines 68-73) withholds a whole string. For 'update: GET https://h/p?k=a: s3cret: timed out: ...' the '[/%].*[?#].*' branch of suspect (line 28) matches, so all of TimeoutError's own message becomes '[redacted]' and only the separately rendered cause follows. StatusError and SizeLimitError are withheld the same way. The dismissal's reason describes the older clause split, but its search result holds. GitHubSource is the only non-test Source, and it path-escapes the tag and name with no query (source/update/github.go:164-166) or passes GitHub's browser_download_url through (line 248).",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/update/github.go:164-166",
@@ -1479,9 +1480,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-in-logs",
+      "check_reason": "At HEAD the StatusError text 'update: GET https://h/p?filter=name: x&token=s3cret: unexpected status 400' is matched by suspect as one message. It is rendered as its type, '[redacted]' and 'unexpected status 400' (source/daemon/internal/urlredact/urlredact.go:28-33, 75-81, 111-114), so 'x&token=s3cret' is not kept. The dismissal's reason describes an older clause split, but its conclusion stands. No shipped or documented Source yields such a URL either (source/update/github.go:164-166, 248).",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/update/github.go:164-166",
@@ -1529,9 +1531,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-in-logs",
+      "check_reason": "At HEAD renderCause (source/daemon/internal/urlredact/urlredact.go:170-178) withholds the cause of a *url.Error when its URL holds an '@', parses with no userinfo, and the cause names the parsed host. 'https://s3cret/x@h/p' with 'dial tcp: lookup s3cret: no such host' therefore gives 'Get \"[redacted]\": [redacted]'. A raw '?' or '#' in the username parses the same way. The dismissal's statement that the 'lookup s3cret' clause is kept is out of date, but its conclusion holds. I also found no non-test code or documentation in the tree that builds a URL with a token as an unescaped username.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/internal/urlredact/urlredact_test.go:98",
@@ -1580,9 +1583,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "source/daemon/telemetry/go.sum lacks the host v0.0.0 lines, but nobody loses by it. Pull-request build and test of this project run in workspace mode (.github/workflows/ci-build.yml:61-63, ci-test.yml:91-93). The only GOWORK=off tidy and build runs that cover it are toleo-validate.yml:47-52 and toleo-build.yml:131-145. Both run on a release plan whose pull request has moved every sibling require, with its go.sum lines, to the planned version (docs/adr/0053-projects-are-released-by-toleo.md:17-20, 32-34, 100-101). host and daemon/telemetry are both toleo modules (.toleo.yaml:47, 51). ADR-0053:40-48 and 102-105 accept that main can hold a project that does not build alone, and the change does not touch that ADR or those workflows. I read this from the ADR and workflows and did not run toleo or go.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "docs/adr/0053-projects-are-released-by-toleo.md:89-91",
@@ -1755,9 +1759,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:dependencies",
+      "check_reason": "Same defect as 54cb300f5c04, and the evidence holds. The release workflows the finding names run on a release plan, not on this tree as it stands. In that plan the host v0.0.0 require and its sums are replaced by the planned version (docs/adr/0053-projects-are-released-by-toleo.md:32-34, 100-101; .github/workflows/toleo-validate.yml:47-52; toleo-build.yml:131-145). Ordinary CI uses the workspace (.github/workflows/ci-build.yml:61-63). A standalone failure on main between releases is documented as expected (ADR-0053:89-91, 102-105), and consumers fetch tags, not main.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "docs/adr/0053-projects-are-released-by-toleo.md:40-48",
@@ -2020,9 +2025,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-at-rest",
+      "check_reason": "I followed every error that can reach abandon. source/daemon/selfupdate/apply.go:141-145 abandons only once guard.began is set. configApply appends the Begin hook after all hooks of opts (apply.go:56), and update.Config.Apply runs hooks in order and returns the first error (source/update/apply.go:163-168). A caller's BeforeInstall hook that fails with a signed URL therefore fails before Begin and records nothing. Download, extract and preflight are earlier still (source/update/apply.go:144-161). After Begin only installWithin can fail (source/update/install.go:79-152): resolve, target, stat, directory check, chmod and renames, whose errors name paths, plus the call's own guard, which returns false, nil once begun (selfupdate/apply.go:70-73). The Service uses the same configApply (selfupdate/service.go:169). Boot's own reasons hold versions and counts only (machine.go:206-207, 324-332). MarkFailed and a direct Abandon have no caller outside tests, and ADR-0033:29-32 documents MarkFailed for a failed migration or an unreadable configuration, not for an error holding a URL.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/selfupdate/apply.go:56",
@@ -2085,13 +2091,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "b2974cb0cf357fa9b7e62f22a456ee3bef0d3ea8",
-    "pass": 3,
-    "review_base": null,
-    "started": "2026-12-26T04:02:25Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
   "steps": [
@@ -2155,6 +2155,24 @@
       "pass": 3,
       "recorded": "2026-12-26T04:02:17Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "1be562487262",
+        "2524d5f0a889",
+        "54cb300f5c04",
+        "adbb1f6095fd",
+        "b3186aaf42dd",
+        "cd940ccf6529"
+      ],
+      "head_after": "b2974cb0cf357fa9b7e62f22a456ee3bef0d3ea8",
+      "head_before": "b2974cb0cf357fa9b7e62f22a456ee3bef0d3ea8",
+      "pass": 3,
+      "recorded": "2026-12-26T04:03:49Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
