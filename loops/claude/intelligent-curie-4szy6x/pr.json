@@ -2112,16 +2112,133 @@
       "path": "source/daemon/uselifecyclelog.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:duplicate-redaction-mechanism",
+      "commit": "6301ef7d4505925ec58843da704de638f3356213",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/internal/urlredact/urlredact.go:28-30",
+        "docs/adr/0054-redaction-rules-live-in-commons-redaction-and-logging-is-an-adapter.md:18",
+        "source/commons/redaction/rules.go:44-49",
+        "source/daemon/uselifecyclelog.go:88"
+      ],
+      "finding": {
+        "category": "security:duplicate-redaction-mechanism",
+        "end_line": 29,
+        "failure_scenario": "A member's Start fails with &url.Error{URL: \"https://h/p?access_token=T\"}. UseLifecycleLog writes the record through urlredact.Error, so T is withheld (uselifecyclelog.go:88). host.Host.Run returns the same error unstripped, and the tool logs it with its Redacting logger built with redaction.NewRedaction().HTTP(), as the package documentation recommends. commons/redaction has no rule for a URL query credential, so T is written to that log and exported by the log bridge. source/daemon/telemetry/AGENTS.md says as much: no Redaction has a rule for a URL credential.",
+        "fingerprint": "84bae7927b3c",
+        "issue": "The change adds a package that decides by itself what counts as a sensitive URL or server text, and routes daemon, daemon/selfupdate and daemon/telemetry through it. docs/ARCHITECTURE.md states \"**Invariant:** what is sensitive is decided in `commons/redaction` and nowhere else. (ADR-0054)\", and docs/THREAT_MODEL.md lists `commons/redaction` under \"Mechanisms to reuse\" as holding every rule on what is sensitive. The base had a smaller private helper, redact_err.go, that rewrote only *url.Error values. This change grows it into a general heuristic over all error text and exports it to a second module. The harm is that the protection exists only at the call sites that remember urlredact.Error, so the same error is clean in one record and leaks in the next.",
+        "origin": "introduced",
+        "path": "source/daemon/internal/urlredact/urlredact.go",
+        "roots": [
+          5058693623
+        ],
+        "severity": "AMBER",
+        "start_line": 27
+      },
+      "fingerprint": "84bae7927b3c",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "0a807f2bff956207fe07feab9ff218038f625330",
+        "fingerprints": [
+          "2f49314d19ad"
+        ]
+      },
+      "line": 27,
+      "loses": "The operator of a daemon whose member fails on a request with a credential in its URL: the credential reaches the tool's log and the telemetry collector when the tool logs the error Run returned, although the same error is clean in the lifecycle record.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/daemon/internal/urlredact/urlredact.go",
+      "reachable_by": "source/daemon/telemetry/doc.go:42",
+      "reason": "The owner directed the fix: https://github.com/vipengele/go/pull/828#discussion_r5058740578. The scenario follows from the code. urlredact.go decides by its own pattern (lines 28-30) and rendering rules what is sensitive in an error's text, while ADR-0054 line 18 says nothing outside commons/redaction decides that. ADR-0054 lines 65-67 exempt only httpclient's URL and error-text redaction, not daemon's. The rule applies only where a caller remembers it: uselifecyclelog.go:88 strips the error, but the error Host.Run returns is unstripped (telemetry/AGENTS.md:64), and the HTTP policy (commons/redaction/rules.go:44-49) covers only credential headers and the Bearer and Basic schemes. A tool wired as the telemetry package documentation shows, with a logger built on NewRedaction().HTTP(), therefore writes and exports a URL query token when it logs runErr. setup.go:109-113 tells the tool to add a Pattern rule for this. That documents the leak but does not stop it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/commons/logging/errors_test.go TestErrorAttributeHoldsNoURLCredentialUnderTheHTTPPolicy; source/daemon/telemetry/redaction_test.go TestTheErrorOfRunIsLoggedAndExportedWithNoURLCredential",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/commons/redaction/errortext.go:190-197"
+      ],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "end_line": 180,
+        "failure_scenario": "An operator configures a member's upstream as https://10.0.0.5:48213/x@api.example/p, where the username is an address or a resolvable name and the password is `48213/x`. url.Parse accepts it with Host \"10.0.0.5:48213\" and User nil. If the port refuses, the error is a *url.Error with cause `dial tcp 10.0.0.5:48213: connect: connection refused`. When the username is a name such as `localhost` that resolves to 127.0.0.1, the cause holds `127.0.0.1:48213` and not `localhost`, so strings.Contains is false. The text becomes `Get \"[redacted]\": dial tcp 127.0.0.1:48213: ...` and shows the numeric start of the password. Likewise for https://p\u00e4sswort/x@h/p: net/http dials the IDNA form, so the cause is `lookup xn--...: no such host`. That does not contain `p\u00e4sswort`, and the username token is logged in a reversible encoding. The error enters through any member's CheckHealth (feed.go:31, served by /status), Reload (reload.go:322), Start or exit (uselifecyclelog.go:88), or a span (telemetry/observer.go:161). I found no caller in the tree that builds such a URL; the value comes from the application's configuration. The step I did not run is the exact dial text of net/http.",
+        "fingerprint": "23d65dc708c1",
+        "issue": "renderCause withholds a dial error only when its text contains u.Hostname() verbatim. When a userinfo holds a raw '/', '?' or '#', net/url reads the first part of the userinfo as the authority. The dial error can then name that part in another form: as the port, or as the punycode of a non-ASCII name. The cause is then rendered in full and part of the credential reaches the log, the /status text or a span. docs/THREAT_MODEL.md says credentials are never in logs or telemetry.",
+        "origin": "preexisting",
+        "path": "source/daemon/internal/urlredact/urlredact.go",
+        "roots": [
+          5058693627
+        ],
+        "severity": "AMBER",
+        "start_line": 172
+      },
+      "fingerprint": "23d65dc708c1",
+      "fix_files": [],
+      "harm": "security",
+      "issue": "https://github.com/vipengele/go/issues/831",
+      "lands_on": {
+        "commit": "0a807f2bff956207fe07feab9ff218038f625330",
+        "fingerprints": [
+          "2f49314d19ad"
+        ]
+      },
+      "line": 172,
+      "loses": "The operator whose member's upstream URL carries the credential: part of the password, or a username token in punycode, is shown on /status, in the log or in a span.",
+      "needs": [
+        {
+          "condition": "The configured URL's userinfo holds an unescaped '/', '?' or '#', so net/url reads its start as the host",
+          "line": "source/commons/redaction/errortext.go:189"
+        },
+        {
+          "condition": "The dial error names that start in another form than u.Hostname(), as a numeric port beside a resolved address or as punycode",
+          "line": "source/commons/redaction/errortext.go:194"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "bgpy2he2fbk7",
+        "url": "https://github.com/vipengele/go/pull/828#discussion_r5058740624"
+      },
+      "pass": 4,
+      "path": "source/daemon/internal/urlredact/urlredact.go",
+      "reachable_by": "source/daemon/usehealth.go:24",
+      "reason": "The owner chose to defer it: https://github.com/vipengele/go/pull/828#discussion_r5058740624. renderCause withholds the cause only when its text contains u.Hostname() (urlredact.go:173). For https://localhost:48213/x@api.example/p, url.Parse gives Host localhost:48213 and a nil User. A refused dial names the resolved address, 127.0.0.1:48213, so the comparison fails, the cause is rendered in full and the numeric start of the password is shown. A non-ASCII name fails the comparison the same way when net/http dials its punycode form. The 10.0.0.5 variant in the finding is withheld, since that cause does contain the hostname; the localhost and punycode variants are not. The same function has a second gap: with a raw @ and a raw / in the password (https://me:p@ss/word@h/p), User is not nil and Host is ss, so the check is skipped and the dial error names a piece of the password. The function exists for a userinfo with a raw '/', '?' or '#' (lines 168-169), and a password holding a raw slash is an ordinary configuration mistake. I read this from the code and did not run it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "b2974cb0cf357fa9b7e62f22a456ee3bef0d3ea8",
-    "pass": 4,
-    "review_base": "b2974cb0cf357fa9b7e62f22a456ee3bef0d3ea8",
-    "started": "2026-12-26T04:14:49Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
   "questions": [
@@ -2233,6 +2350,29 @@
       "pass": 3,
       "recorded": "2026-12-26T04:03:49Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "6301ef7d4505925ec58843da704de638f3356213",
+        "4843c9a15636bfc12de0aa6566ce123eff7e951e"
+      ],
+      "fingerprints": [
+        "23d65dc708c1",
+        "84bae7927b3c"
+      ],
+      "head_after": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
+      "head_before": "b2974cb0cf357fa9b7e62f22a456ee3bef0d3ea8",
+      "other_commits": [
+        {
+          "commit": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
+          "reason": "tests for the lines the coverage gate reported"
+        }
+      ],
+      "pass": 4,
+      "recorded": "2026-12-26T04:34:45Z",
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
