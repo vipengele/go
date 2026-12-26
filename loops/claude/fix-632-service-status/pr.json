@@ -1,17 +1,166 @@
 {
   "branch": "claude/fix-632-service-status",
   "created": "2026-12-26T11:20:03Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "9b5f15177a3fc539dea454f6ae8044884062fd0e",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/useupdate.go:145"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "**Fails when:** A new build is pending. Member `db` reports host.Waiting because the database is down. Another member exits with daemon.ErrRestartRequired, the documented way to ask for a restart (source/daemon/doc.go:129-130; source/daemon/example_test.go:80 returns it). engine.exit returns it as a failure, because only ErrStop is exempt. shutdown then emits EventStopping with Err set and Status shows the requester as failed, so UncountBoot is not called. The supervisor restarts the process because the exit status is 0. Once such restarts during the outage exceed the boot-attempt limit, Machine.Boot restores the old binary, although nothing in the build failed. No in-tree production member other than the self-updater was found returning this error; the trigger is the public API's documented use.",
+        "fingerprint": "ed55bb7242ed",
+        "issue": "A requested restart (an exit wrapping ErrRestartRequired) counts as a failure when deciding whether to take the boot attempt back. The daemon package defines such a restart as clean, 'without recording a failure'. EventStopping.Err is non-nil for it and the requesting member is StateFailed, so both conditions here refuse UncountBoot. A good build that restarts on request while a dependency is down uses up its boot attempts and is rolled back, which is the outcome ADR-0099 sets out to prevent.",
+        "origin": "introduced",
+        "path": "source/daemon/useupdate.go",
+        "roots": [
+          5060209857
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "ed55bb7242ed",
+      "fix_files": [
+        "source/daemon/useupdate.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "The operator of a good build, which is rolled back after a few requested restarts during an outage.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/useupdate.go",
+      "reachable_by": "source/daemon/doc.go:129",
+      "reason": "A requested restart is a clean end by the documentation of the package, and used up the attempts of a good build during an outage.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUseUpdateGuardARequestedRestartDuringAWaitIsNoFailure",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:update-suppression",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/adr/0099-a-service-reports-its-status-and-an-update-is-confirmed-once-every-member-runs.md:43",
+        "source/daemon/selfupdate/cycle.go:179"
+      ],
+      "finding": {
+        "category": "security:update-suppression",
+        "failure_scenario": "**Fails when:** A daemon uses UseUpdateGuard, selfupdate.Service with AutoApply, and a member that reports host.Waiting while a remote peer does not answer, as the new docs recommend. Release N installs and boots. Someone who controls or can disrupt that peer or the network path (untrusted under the threat model) keeps it unreachable. The member stays waiting, allWork is false, and Confirm is never called. Release N+1 ships and fixes a vulnerability in N. Each check in selfupdate/cycle.go:179 sees StatusPending, logs at Info and returns. The update command is refused with ErrBackupInUse through Machine.BackupInUse (selfupdate/machine.go:93). A clean restart runs UncountBoot (selfupdate/machine.go:268), so the attempt limit is not reached and the vulnerable N stays installed for as long as the peer is held down. At the origin base Confirm ran at host.EventReady whatever the peer did, so a service that had started was confirmed and N+1 could install. No in-tree production member reports Waiting. The entry point is the documented public API, host.NewService with host.Waiting.",
+        "fingerprint": "491ed6da348f",
+        "issue": "Confirmation now depends on every member leaving StateWaiting, with no time limit, and a pending record makes the self-update cycle and the update command refuse every other release. An outside party who can keep one member's dependency unavailable therefore blocks every later release, security fixes included. UncountBoot gives the attempt back on each clean stop, so restarts never lead to the rollback that would clear the record. Nothing logs above Info that updates are blocked. The only exit is Machine.MarkFailed, which has no non-test caller or command in the tree, so a daemon wired as daemon/doc.go shows gives its operator no way out. The base docs/THREAT_MODEL.md does not list this as an accepted risk. Only ADR-0099, which this change adds, accepts it, so the owner should confirm it.",
+        "origin": "introduced",
+        "path": "source/daemon/useupdate.go",
+        "roots": [
+          5060209917
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "491ed6da348f",
+      "fix_files": [],
+      "harm": "none",
+      "issue": "https://github.com/vipengele/go/issues/843",
+      "line": 1,
+      "loses": "The operator of a daemon whose build waits, who cannot install a later release.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "deferred",
+      "pass": 1,
+      "path": "source/daemon/useupdate.go",
+      "reachable_by": "source/daemon/selfupdate/cycle.go:179",
+      "reason": "The approved design sets no limit on a wait and ADR-0099 states what follows. A way out for the operator is a new command or control, with a decision of its own.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": "9b5f15177a3fc539dea454f6ae8044884062fd0e",
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "9f23b62f082a",
+      "fix_files": [
+        "source/daemon/useupdate.go"
+      ],
+      "line": 1,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/useupdate.go",
+      "reason": "the attempt is taken back once a Boot still running has returned",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "8ade8c4da394",
+      "fix_files": [],
+      "line": 1,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/host/engine.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 2,
-  "open": {
-    "head": "3167c1f885175e3d6df37538dbbcbad24623a602",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T11:20:03Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "eee70d5f89e239fad67f8afd299e3ff30791da63",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "9b5f15177a3fc539dea454f6ae8044884062fd0e",
+        "28d4a5822ea6078b0ed577944c28e303ce804d4d"
+      ],
+      "fingerprints": [
+        "491ed6da348f",
+        "ed55bb7242ed"
+      ],
+      "head_after": "28d4a5822ea6078b0ed577944c28e303ce804d4d",
+      "head_before": "3167c1f885175e3d6df37538dbbcbad24623a602",
+      "other_commits": [
+        {
+          "commit": "28d4a5822ea6078b0ed577944c28e303ce804d4d",
+          "reason": "tests: a race at the end of the grace period, a read on Windows during a rename, and the coverage and surviving mutant lydite reports"
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-26T11:23:27Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
