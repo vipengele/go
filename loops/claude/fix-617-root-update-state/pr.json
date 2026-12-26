@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:insecure-directory-check",
+      "check_reason": "No in-tree StateDir is a root-owned directory another account can write in, and both cited comments forbid one.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/update/config.go:134-136",
@@ -53,9 +54,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:untrusted-state",
+      "check_reason": "No in-tree root command has a StateDir another account owns; the cited documentation forbids one and says what is trusted there, and the threat model trusts the operator's own account.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/daemoncmd/update.go:86-92",
@@ -101,9 +103,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security",
+      "check_reason": "No in-tree root command has a StateDir another account owns; the cited documentation forbids one and says what is trusted there, and the threat model trusts the operator's own account.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/daemoncmd/update.go:86-92",
@@ -273,9 +276,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:lost-behaviour",
+      "check_reason": "ADR-0027 states that the record fails open and that Version floors the next run; both conditions lie outside an ordinary run.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "docs/adr/0027-release-channels-come-from-the-tag-and-the-pre-release-flag-and-a-watermark-refuses-a-downgrade.md:51-53",
@@ -329,9 +333,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:incomplete-permission-check",
+      "check_reason": "No in-tree StateDir is a root-owned directory another account can write in, and both cited comments forbid one.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/update/config.go:134-136",
@@ -376,9 +381,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:untrusted-state-read-as-root",
+      "check_reason": "No in-tree root command has a StateDir another account owns; the cited documentation forbids one and says what is trusted there, and the threat model trusts the operator's own account.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/daemon/daemoncmd/update.go:86-92",
@@ -470,13 +476,7 @@
     }
   ],
   "max": 2,
-  "open": {
-    "head": "371cbc2e595a4557e8ed071b124ec889c17d47a1",
-    "pass": 2,
-    "review_base": null,
-    "started": "2026-12-26T06:53:18Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
   "steps": [
@@ -526,6 +526,24 @@
       "pass": 2,
       "recorded": "2026-12-26T06:53:00Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "19aeb23b1388",
+        "295f5fbec690",
+        "4414e42638fd",
+        "44ea8ab20974",
+        "99abcad7b71f",
+        "f53be9bc0d40"
+      ],
+      "head_after": "371cbc2e595a4557e8ed071b124ec889c17d47a1",
+      "head_before": "371cbc2e595a4557e8ed071b124ec889c17d47a1",
+      "pass": 2,
+      "recorded": "2026-12-26T06:53:20Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
