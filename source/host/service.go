@@ -15,8 +15,8 @@ type Service interface {
 	Name() string
 
 	// Start starts the Service and returns once it is ready to do its work, or waits for something
-	// outside the program before it can (see Waiting). An error, or a panic, means it failed to start. ctx is cancelled when the start phase ends, so work that outlives
-	// Start must not be bound to it.
+	// outside the program before it can (see Waiting). An error, or a panic, means it failed to start.
+	// ctx is cancelled when the start phase ends, so work that outlives Start must not be bound to it.
 	Start(ctx context.Context) error
 
 	// Done is closed once the Service has exited, whether Stop ended it or it ended by itself.
@@ -112,6 +112,10 @@ func WithOrder(order int) ServiceOption {
 // when it is nil. One that has reported nothing when the start timeout expires fails the start with
 // ErrStartTimeout. After the first report the Service exits when run returns, with the error run
 // returned or the *PanicError of its panic.
+//
+// The reports go to the member whose Start context the Service is started with, so a type that wraps the
+// Service reports as itself. Only one Service may be started with that context: of two, the last report
+// would stand for both, and hide that the other waits. A member made of several is a Group.
 //
 // run gets a context that carries the values of the Start context but not its cancellation or
 // deadline; Stop cancels it.
