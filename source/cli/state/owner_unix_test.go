@@ -134,6 +134,41 @@ func TestInheritedOwnerRule(t *testing.T) {
 	}
 }
 
+// TestRealOwnerCallsGiveTheDirectorysOwner replaces the effective uid alone. The directory is the
+// test's own, so any account may make the change of owner.
+func TestRealOwnerCallsGiveTheDirectorysOwner(t *testing.T) {
+	t.Parallel()
+
+	s := state.NewSteps()
+	s.InheritOwner = true
+	s.Geteuid = func() int { return 0 }
+
+	var given []owner
+
+	chown := s.Chown
+	s.Chown = func(f *os.File, uid, gid int) error {
+		given = append(given, owner{uid, gid})
+
+		return chown(f, uid, gid)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "up.json")
+
+	if err := state.WriteFileWith(s, path, []byte("new"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	want := ownerOf(t, dir)
+	if len(given) != 1 || given[0] != want || want.uid != os.Getuid() {
+		t.Errorf("owner given = %v, want %v once, the owner of the directory", given, want)
+	}
+
+	if got := ownerOf(t, path); got != want {
+		t.Errorf("owner of the file = %v, want %v", got, want)
+	}
+}
+
 func TestOwnerIsLeftAlone(t *testing.T) {
 	t.Parallel()
 
