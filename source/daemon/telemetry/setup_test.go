@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -56,6 +57,29 @@ func TestSetupRejectsInvalidSettings(t *testing.T) {
 				t.Errorf("Setup error = %q, want the Validate error %v", err, want)
 			}
 		})
+	}
+}
+
+// Settings that validate can still name exporters that cannot be built, such as a TLS certificate
+// file that does not exist.
+func TestSetupReturnsTheErrorOfTelemetryNew(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", filepath.Join(t.TempDir(), "missing.pem"))
+	s := stdoutSettings()
+	s.Exporter = telemetry.ExporterOTLPHTTP
+	if err := s.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	_, want := telemetry.New(t.Context(), s.Config())
+	if want == nil {
+		t.Fatal("telemetry.New = nil error, want one")
+	}
+
+	res, err := Setup(t.Context(), s, logging.Discard())
+	if res != nil {
+		t.Errorf("Setup Result = %v, want nil", res)
+	}
+	if err == nil || err.Error() != want.Error() {
+		t.Errorf("Setup error = %v, want %v", err, want)
 	}
 }
 
