@@ -34,9 +34,14 @@ func ExampleNew() {
 	}
 	fmt.Println(rec["token"], rec["Authorization"])
 
-	// Text written to the writer directly is redacted too.
+	// Raw output is redacted by the same rules, through a writer of its own.
 	out.Reset()
-	if _, err := fmt.Fprintln(logger.Writer(), `{"msg":"raw","Cookie":"session=abc"}`); err != nil {
+	raw := logger.RedactingWriter(&out)
+	if _, err := fmt.Fprintln(raw, `{"msg":"raw","Cookie":"session=abc"}`); err != nil {
+		fmt.Println(err)
+		return
+	}
+	if err := raw.Close(); err != nil {
 		fmt.Println(err)
 		return
 	}
