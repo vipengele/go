@@ -67,7 +67,8 @@ type UpdateConfig struct {
 //     [UpdateConfig.StartTimeout] fail the command, with an error naming the version and the
 //     state. Running means the process is up, not that the new build has confirmed itself: a
 //     build that starts and then crashes in a loop is the daemon's to catch, which restores the
-//     previous binary once the build reaches its boot-attempt limit.
+//     previous binary once the build reaches its boot-attempt limit, when its account can write
+//     in the directory of the binary.
 //   - stopped: it says the service runs the new version when next started.
 //   - starting: it says the next launch runs the new binary.
 //   - failed: it says the service must be started by hand.
@@ -252,7 +253,7 @@ func notRunning(version, what string, err error) error {
 	return &messageError{
 		msg: fmt.Sprintf("%s is installed, but the service does not run it: %s; when the new build "+
 			"keeps failing to start, the daemon restores the previous binary once it reaches its "+
-			"boot-attempt limit", version, what),
+			"boot-attempt limit, if its account can write in the directory of the binary", version, what),
 		err: err,
 	}
 }
