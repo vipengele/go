@@ -141,7 +141,7 @@ func TestRealOwnerCallsGiveTheDirectorysOwner(t *testing.T) {
 	t.Parallel()
 
 	s := state.NewSteps()
-	s.InheritOwner = true
+	state.WithInheritedOwner()(&s)
 	s.Geteuid = func() int { return 0 }
 
 	var given []owner
@@ -308,6 +308,25 @@ func TestRootReportsWhatTheFileSystemRefuses(t *testing.T) {
 
 			assertEntries(t, dir, "taken")
 		})
+	}
+}
+
+func TestDirectorySyncReportsItsFailure(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	d, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := state.SyncOpenDir(d, dir); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("sync of a closed directory = %v, want %v", err, os.ErrClosed)
 	}
 }
 
