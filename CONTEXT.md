@@ -615,6 +615,12 @@ _Avoid_: guard, policy, permission check
 A value that lists the **Operation**s it handles, each with its handler.
 _Avoid_: resource, router, service
 
+**Mock case**:
+A written answer for one **Operation**, with the values of the request it is for. The case that fits a
+request and names the most values answers it; one that names none is the general answer of its Operation
+(ADR-0098).
+_Avoid_: example (what a document shows its reader), stub, fixture
+
 **Drain**:
 The part of an HTTP server's stop in which requests already accepted finish within the **Grace
 period** before the remaining connections are closed (ADR-0021, ADR-0049).
