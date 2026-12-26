@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"cmp"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -19,13 +21,15 @@ func redactURLs(err error) error {
 	if len(urls) == 0 {
 		return err
 	}
-	text := err.Error()
+	// One pass with the longest URL first: a URL that is a prefix of another would otherwise
+	// rewrite the start of the longer one, leaving the rest of it, credentials included, in clear.
+	slices.SortFunc(urls, func(a, b *url.Error) int { return cmp.Compare(len(b.URL), len(a.URL)) })
+	pairs := make([]string, 0, 4*len(urls))
 	for _, ue := range urls {
 		clean := redactURL(ue.URL)
-		text = strings.ReplaceAll(text, strconv.Quote(ue.URL), strconv.Quote(clean))
-		text = strings.ReplaceAll(text, ue.URL, clean)
+		pairs = append(pairs, strconv.Quote(ue.URL), strconv.Quote(clean), ue.URL, clean)
 	}
-	return &urlRedactedError{text: text, err: err}
+	return &urlRedactedError{text: strings.NewReplacer(pairs...).Replace(err.Error()), err: err}
 }
 
 // urlErrors appends every *url.Error in the tree of err to found.

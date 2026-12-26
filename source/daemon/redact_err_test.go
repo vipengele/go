@@ -11,6 +11,7 @@ import (
 func TestRedactURLsStripsURLCredentialsFromTheText(t *testing.T) {
 	dial := errors.New("dial tcp 10.0.0.1:443: connection refused")
 	urlErr := func(raw string) error { return &url.Error{Op: "Get", URL: raw, Err: dial} }
+	line := func(shown string) string { return `Get "` + shown + `": ` + dial.Error() }
 	tests := []struct {
 		name string
 		err  error
@@ -45,6 +46,28 @@ func TestRedactURLsStripsURLCredentialsFromTheText(t *testing.T) {
 			name: "quoted form of a URL holding a quote",
 			err:  urlErr(`https://h/p?k="s3cret"`),
 			want: `Get "https://h/p?k=REDACTED": ` + dial.Error(),
+		},
+		{
+			name: "a URL that is a prefix of a later one",
+			err:  errors.Join(urlErr("https://h/leave?node=a"), urlErr("https://h/leave?node=a&access_token=s3cret")),
+			want: line("https://h/leave?node=REDACTED") + "\n" + line("https://h/leave?node=REDACTED&access_token=REDACTED"),
+		},
+		{
+			name: "a URL that is a prefix of an earlier one",
+			err:  errors.Join(urlErr("https://h/leave?node=a&access_token=s3cret"), urlErr("https://h/leave?node=a")),
+			want: line("https://h/leave?node=REDACTED&access_token=REDACTED") + "\n" + line("https://h/leave?node=REDACTED"),
+		},
+		{
+			name: "a URL with userinfo that is a prefix of another",
+			err:  errors.Join(urlErr("https://u:pw@h/v1"), urlErr("https://u:pw@h/v1/x?token=s3cret")),
+			want: line("https://u:REDACTED@h/v1") + "\n" + line("https://u:REDACTED@h/v1/x?token=REDACTED"),
+		},
+		{
+			name: "a URL holding a quote that is a prefix of another, named both quoted and raw",
+			err: errors.Join(urlErr(`https://h/p?k="a"`),
+				fmt.Errorf(`sent %s: %w`, `https://h/p?k="a"&access_token=s3cret`, urlErr(`https://h/p?k="a"&access_token=s3cret`))),
+			want: line("https://h/p?k=REDACTED") + "\n" + "sent https://h/p?k=REDACTED&access_token=REDACTED: " +
+				line("https://h/p?k=REDACTED&access_token=REDACTED"),
 		},
 		{
 			name: "unparseable URL drops its query and userinfo",
