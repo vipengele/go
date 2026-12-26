@@ -85,7 +85,8 @@
 //
 // Every .yaml and .yml file, at any depth, is one list of cases. A file or directory whose name begins
 // with a dot is not read, so a volume mounted from a Kubernetes ConfigMap or Secret gives each case once.
-// Nor is a directory that is a symbolic link, which is how such a volume holds a subdirectory:
+// A symbolic link to a directory is followed, which is how such a volume holds a subdirectory, but one
+// met inside a linked directory is a problem. A file of cases is written as:
 //
 //	# cases/pets.yaml
 //	- operation: getPet          # the operationId

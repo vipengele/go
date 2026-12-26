@@ -66,10 +66,15 @@ func caseProblem(kind ProblemKind, file string, line int, message string) Proble
 // every problem of form. A case with a problem is not among those returned. A file or directory below
 // the root whose name begins with a dot is not read: a volume mounted from a Kubernetes ConfigMap or
 // Secret holds a second copy of each file under such names.
+//
+// A symbolic link to a directory is walked under the name of the link, which is how such a volume holds a
+// subdirectory. One met inside such a walk is a problem and is not followed, so that links that form a
+// cycle end.
 func readCases(files fs.FS) ([]*mockCase, []Problem) {
 	r := &caseReader{}
-	// The function handles every error itself, so WalkDir returns none.
-	_ = fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
+	following := false
+	var visit fs.WalkDirFunc
+	visit = func(name string, entry fs.DirEntry, err error) error {
 		// SkipDir for what is not a directory would skip the rest of its parent. The root is named ".".
 		if name != "." && strings.HasPrefix(path.Base(name), ".") {
 			if entry.IsDir() {
@@ -78,9 +83,21 @@ func readCases(files fs.FS) ([]*mockCase, []Problem) {
 			return nil
 		}
 		r.file = name
+		var target fs.FileInfo // of a symbolic link
+		if err == nil && entry.Type()&fs.ModeSymlink != 0 {
+			target, err = fs.Stat(files, name)
+		}
 		switch extension := path.Ext(name); {
 		case err != nil:
 			r.report(0, "cannot be read: %v", err)
+		case target != nil && target.IsDir():
+			if following {
+				r.report(0, "cannot be read: a link to a directory inside a linked directory is not followed")
+				break
+			}
+			following = true
+			_ = fs.WalkDir(files, name, visit)
+			following = false
 		case !entry.IsDir() && (extension == ".yaml" || extension == ".yml"):
 			data, err := fs.ReadFile(files, name)
 			if err != nil {
@@ -90,7 +107,9 @@ func readCases(files fs.FS) ([]*mockCase, []Problem) {
 			r.read(data)
 		}
 		return nil
-	})
+	}
+	// visit handles every error itself, so WalkDir returns none.
+	_ = fs.WalkDir(files, ".", visit)
 	return r.cases, r.problems
 }
 

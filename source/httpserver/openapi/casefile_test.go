@@ -81,19 +81,58 @@ func TestEachFileOfAMountedVolumeIsReadOnce(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, data), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, data, "pets.yaml"), []byte("- {operation: x, response: {}}\n"), 0o600); err != nil {
+	if err := os.Mkdir(filepath.Join(root, data, "sub"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for link, target := range map[string]string{"..data": data, "pets.yaml": filepath.Join("..data", "pets.yaml")} {
+	for _, name := range []string{"pets.yaml", "sub/pets.yaml"} {
+		writeCase(t, filepath.Join(root, data, name))
+	}
+	symlinks(t, root, map[string]string{"..data": data, "pets.yaml": "..data/pets.yaml", "sub": "..data/sub"})
+	cases, problems := readCases(os.DirFS(root))
+	wantProblems(t, problems)
+	if got, want := filesOf(cases), []string{"pets.yaml", "sub/pets.yaml"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got the cases of %q, want %q", got, want)
+	}
+}
+
+func TestALinkThatCannotBeFollowedIsAProblem(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeCase(t, filepath.Join(root, "sub", "pets.yaml"))
+	writeCase(t, filepath.Join(root, "z.yaml"))
+	symlinks(t, root, map[string]string{"gone": "nowhere", "sub/self": "."})
+	cases, problems := readCases(os.DirFS(root))
+	wantProblems(t, problems, "gone: cannot be read:", "sub/self/self: cannot be read:")
+	if got, want := filesOf(cases), []string{"sub/pets.yaml", "sub/self/pets.yaml", "z.yaml"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got the cases of %q, want %q", got, want)
+	}
+}
+
+func writeCase(t *testing.T, name string) {
+	t.Helper()
+	if err := os.WriteFile(name, []byte("- {operation: x, response: {}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// symlinks makes each link below root, named by its key, to its target.
+func symlinks(t *testing.T, root string, links map[string]string) {
+	t.Helper()
+	for link, target := range links {
 		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	cases, problems := readCases(os.DirFS(root))
-	wantProblems(t, problems)
-	if len(cases) != 1 || cases[0].file != "pets.yaml" {
-		t.Errorf("want the case of pets.yaml alone, got %v", cases)
+}
+
+func filesOf(cases []*mockCase) []string {
+	var files []string
+	for _, c := range cases {
+		files = append(files, c.file)
 	}
+	return files
 }
 
 func TestACaseHoldsItsValuesAndTheirLines(t *testing.T) {

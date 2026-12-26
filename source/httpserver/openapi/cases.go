@@ -59,7 +59,8 @@ func expect(j *judge, value any) expected {
 }
 
 // LoadCases returns the mock cases of every .yaml and .yml file of files for the operations of the
-// documents, leaving out every file and directory below the root whose name begins with a dot. The
+// documents, leaving out every file and directory below the root whose name begins with a dot. A
+// symbolic link to a directory is followed, and one met inside a linked directory is a problem. The
 // error is a *ProblemsError listing every problem of the documents, or, when they have none, every
 // problem of the cases.
 func LoadCases(ctx context.Context, files fs.FS, documents ...[]byte) (*Cases, error) {
