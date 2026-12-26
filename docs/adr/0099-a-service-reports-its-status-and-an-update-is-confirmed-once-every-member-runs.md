@@ -31,7 +31,8 @@ So the service states its status, the Host keeps the latest one, and anything ca
   after a member failed and never when the stop came first.
 - **A stop during a wait is no boot attempt.** When the Host stops for no failure while a member waits and
   none has failed, the attempt counted for that boot is taken back, under the instance lock. Otherwise an
-  operator restarting a daemon during an outage would roll a good build back.
+  operator restarting a daemon during an outage would roll a good build back. A member that ends for a
+  restart (`daemon.ErrRestartRequired`) has not failed.
 - **Readiness fails while a member waits**, with its reason. Liveness does not: a restart does not bring the
   database back.
 

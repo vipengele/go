@@ -660,6 +660,49 @@ func TestUseUpdateGuardTakesTheAttemptBackWhenAStopComesWhileALaterMemberStarts(
 	})
 }
 
+func TestUseUpdateGuardARequestedRestartDuringAWaitIsNoFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, h, db, reload := newFakeGuard(nil), newTestHost(t), newReporting("db"), newReporting("reload")
+		h.Add(db, reload)
+		UseUpdateGuard(h, g)
+		r := runHost(t, h)
+		db.report <- host.Waiting("the database is down")
+		reload.report <- host.Running()
+		synctest.Wait()
+		reload.fail <- ErrRestartRequired
+		r.check(t, ErrRestartRequired)
+		checkCount(t, "UncountBoot", &g.uncounts, 1)
+	})
+}
+
+func TestUseUpdateGuardTakesBackTheAttemptOfABootTheStopFindsRunning(t *testing.T) {
+	for name, tt := range map[string]struct {
+		bootErr error
+		n       int32
+	}{"counted": {n: 1}, "not counted": {bootErr: errors.New("boom")}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g, release, h := newFakeGuard(nil), make(chan struct{}), newTestHost(t)
+				g.bootErr = tt.bootErr
+				h.Add(host.NewService("db", func(ctx context.Context, report func(host.Status)) error {
+					report(host.Waiting("the database is down"))
+					<-ctx.Done()
+					return nil
+				}, host.WithOrder(host.OrderFirst)))
+				UseUpdateGuard(h, checkedGuard{g, func() { <-release }})
+				r := runHost(t, h)
+				synctest.Wait()
+				r.cancel()
+				synctest.Wait()
+				checkCount(t, "UncountBoot before Boot returned", &g.uncounts, 0)
+				close(release)
+				_ = r.wait(t)
+				checkCount(t, "UncountBoot", &g.uncounts, tt.n)
+			})
+		})
+	}
+}
+
 // uncountFunc is a fakeGuard whose UncountBoot calls uncount.
 type uncountFunc struct {
 	*fakeGuard
@@ -732,6 +775,8 @@ func TestUseUpdateGuardKeepsTheLockWhileTheAttemptIsTakenBack(t *testing.T) {
 		checkHeldIn(t, opts, "UncountBoot")
 		close(release)
 		_ = r.wait(t)
+		// Past the grace period the Host does not wait for the Stop that releases the lock.
+		synctest.Wait()
 		checkFree(t, opts)
 	})
 }

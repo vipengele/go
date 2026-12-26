@@ -189,7 +189,8 @@ developed through the root `go.work`; it never imports this module. The Orders a
   report concurrently, and stops looking at `host.EventStopping`.
 - `UncountBoot` is called by `update-guard` at `host.EventStopping`, and not by `update-confirm`, which
   was never started when the stop comes while a later member starts. It is called when that event
-  carries no error, a member is waiting and none has failed, and is waited for as `Boot` is.
+  carries no error but a requested restart, a member is waiting and none has failed otherwise, once a
+  `Boot` still running has returned, and is waited for as `Boot` is.
 - `Confirm` runs in the goroutine of `update-confirm`, never in `Observe`: a guard may wait on its
   context, and `Observe` is called on the Host's goroutine, which would then see no stop. Once
   the update is proved, `Confirm` is called even when the stop has begun, since a Host left with

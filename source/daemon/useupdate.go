@@ -49,9 +49,10 @@ import (
 // period and is then abandoned, with host.ErrStopTimeout.
 //
 // "update-guard" calls g.UncountBoot when h stops for no failure while a member is waiting and none has
-// failed: a build that waits for something outside it, stopped by an operator, has proved nothing
-// either way, so its boot is no attempt. It is called as the stop phase begins, in a goroutine, after
-// a Boot that rolled nothing back, and its context is cancelled as that of a Confirm is. The instance
+// failed, a member that ends for a restart (RestartRequested) being no failure: a build that waits for something outside it, stopped by an operator, has proved nothing
+// either way, so its boot is no attempt. It is called as the stop phase begins, in a goroutine, once
+// Boot has returned without an error or a rollback, and its context is cancelled one second after it is
+// called, or at the end of the grace period when that comes first. The instance
 // lock is not released, and Run does not return, before it has returned, past the end of the grace
 // period too. An error or a panic of it is logged at Error. A process that is killed takes no attempt
 // back.
@@ -79,7 +80,7 @@ type bootCompanion struct {
 
 	// mu guards the fields below. booted is nil until Boot is about to be called, and closes once it
 	// has returned or panicked. counted is set once it has returned without an error or a rollback, and
-	// uncounted, nil until UncountBoot is about to be called, closes once that has returned.
+	// uncounted, nil until a stop is to take the attempt back, closes once that is over.
 	mu        sync.Mutex
 	stopping  bool
 	booted    chan struct{}
@@ -136,9 +137,8 @@ func (b *bootCompanion) boot(ctx context.Context) error {
 func (b *bootCompanion) Observe(ctx context.Context, e host.Event) {
 	switch {
 	case e.Kind == host.EventStopping:
-		b.refuse()
-		if e.Err == nil && onlyWaits(b.h.Status()) {
-			b.uncount(ctx)
+		if booted := b.refuse(); booted != nil && noFailure(e.Err) && onlyWaits(b.h.Status()) {
+			b.uncount(ctx, booted)
 		}
 	case e.Kind == host.EventMemberStopping && e.Member == b.Name():
 		b.mu.Lock()
@@ -153,13 +153,18 @@ func (b *bootCompanion) Observe(ctx context.Context, e host.Event) {
 	}
 }
 
+// noFailure reports whether err, why something ended, is nil or a requested restart.
+func noFailure(err error) bool { return err == nil || RestartRequested(err) }
+
 // onlyWaits reports whether a member is waiting and none has failed.
 func onlyWaits(members []host.MemberStatus) bool {
 	waits := false
 	for _, m := range members {
 		switch m.Status.State {
 		case host.StateFailed:
-			return false
+			if !noFailure(m.Status.Err) {
+				return false
+			}
 		case host.StateWaiting:
 			waits = true
 		}
@@ -167,18 +172,22 @@ func onlyWaits(members []host.MemberStatus) bool {
 	return waits
 }
 
-// uncount has the guard take the attempt of this boot back, if it counted one, under a context that
-// ends after updateStopMargin or with ctx, that of the grace period.
-func (b *bootCompanion) uncount(ctx context.Context) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.counted {
-		return
-	}
+// uncount has the guard take the attempt of this boot back once booted has closed, if it counted one,
+// under a context that ends after updateStopMargin or with ctx, that of the grace period.
+func (b *bootCompanion) uncount(ctx context.Context, booted <-chan struct{}) {
 	done := make(chan struct{})
+	b.mu.Lock()
 	b.uncounted = done
+	b.mu.Unlock()
 	go func() {
 		defer close(done)
+		<-booted
+		b.mu.Lock()
+		counted := b.counted
+		b.mu.Unlock()
+		if !counted {
+			return
+		}
 		ctx, cancel := withDeadline(b.h.Clock(), ctx, updateStopMargin)
 		defer cancel()
 		callGuard(ctx, b.h.Logger(), b.Name(), func(log *logging.Logger) { uncountBoot(ctx, b.g, log) })
@@ -197,11 +206,12 @@ func callGuard(ctx context.Context, log *logging.Logger, member string, call fun
 	}
 }
 
-// refuse keeps a Boot that has not begun from beginning.
-func (b *bootCompanion) refuse() {
+// refuse keeps a Boot that has not begun from beginning, and returns booted, nil when it has not.
+func (b *bootCompanion) refuse() (booted <-chan struct{}) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.stopping = true
+	return b.booted
 }
 
 // Stop ends the Companion. A Start that comes after it does not boot.
@@ -212,7 +222,7 @@ func (b *bootCompanion) Stop(ctx context.Context) error {
 
 // updateStopMargin is how long a stop lets a guard run before its context is cancelled: a Confirm from
 // when the Stop of the "update-confirm" Companion begins, whose return the members started before it
-// wait for to be stopped, and an UncountBoot from when the stop phase does.
+// wait for to be stopped, and an UncountBoot from when it is called.
 const updateStopMargin = time.Second
 
 // confirmCompanion is the Companion of UseUpdateGuard that confirms the update. The embedded Service
