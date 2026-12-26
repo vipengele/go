@@ -1,10 +1,11 @@
 ---
-about: "daemon's stop context is the run context without its cancellation, not context.Background"
+about: "the stop context is host's: the run context without its cancellation, bounded by one grace period, not context.Background; daemon has no Supervisor"
 saw:
-  - source/daemon/supervisor.go
+  - source/host/engine.go
 targets: supervisor-stop-context-not-from-run-context
 verdict: now-false
 ---
 
-supervisor.go:175-176: newStopContext returns withDeadline(clk, context.WithoutCancel(parent), grace). It keeps
-the run context's values and drops its cancellation.
+`engine.shutdown` (source/host/engine.go) stops every member under
+`withDeadline(clock, context.WithoutCancel(ctx), grace, context.DeadlineExceeded)`. It keeps the run
+context's values and drops its cancellation.
