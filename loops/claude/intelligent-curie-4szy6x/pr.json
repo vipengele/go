@@ -2443,7 +2443,13 @@
     }
   ],
   "max": 7,
-  "open": null,
+  "open": {
+    "head": "a5eb9c5a1948ad765ee5b1ba95401425b3589cac",
+    "pass": 6,
+    "review_base": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
+    "started": "2026-12-26T06:02:44Z",
+    "step": "pass"
+  },
   "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
   "questions": [
