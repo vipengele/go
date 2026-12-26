@@ -83,7 +83,8 @@ type Option func(*steps)
 // Without it a file root writes belongs to root, and at mode 0600 no other account can read it.
 // The option hands the content to that account, so give it only for a file that account may read.
 // Every directory above the file's own must belong to root: the owner of one could put another
-// directory in its place, and root would write there.
+// directory in its place, and root would write there. The file system must let root change the owner
+// of a file.
 func WithInheritedOwner() Option {
 	return func(s *steps) { s.InheritOwner = true }
 }
