@@ -186,6 +186,9 @@ golangci-lint run
   `options.go`, `RunnerOption`, with `WithRunnerLogger` and `WithRunnerClock`) and ends with an
   error matching `daemon.ErrRestartRequired` after an install, keeping the backup for the
   Machine's rollback.
+  A check installs a version rolled back after its build ran only once `Record.retryAt`
+  (`record.go`) has passed, a wait that grows with `FailedRounds`; `Begin` and `Machine.Apply` never
+  wait.
   `report.go` holds `Reporter`, which turns the `Store`'s record into a `health.UpdateReporter` and
   only reads it (`Load`), and `ReleaseInfo`, the channel and watermark as strings from the
   consumer's `release` func. The consumer wires it twice: `health.WithUpdateReporter(selfupdate.Reporter(store, release))` on the daemon side
