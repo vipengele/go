@@ -8,7 +8,7 @@ ADR-0049. Its Authenticator clause is amended by
 which has an authenticator name the Principal a request runs as. Its Unauthenticated paths clause is
 amended by ADR-0067, which lets the handler decide per request. It decides the HTTP hardening that
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` leaves out. The
-Runner contract of that ADR and the health endpoints of
+health endpoints of
 `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md` stand.
 
 A daemon that serves an API needs the same protections each time: a panic must not take the process

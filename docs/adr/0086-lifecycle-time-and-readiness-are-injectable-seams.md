@@ -7,6 +7,8 @@ timeout, grace period, per-check timeout and uptime it leaves unchanged and make
 outside the package.
 `0049-httpserver-is-a-project-of-its-own-and-owns-the-serve-lifecycle-and-health.md` places the Health
 model, and the option for its clock, in `go.vipengele.org/httpserver/health`.
+`0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
+puts the clock of `host.WithClock` and the event `host.EventReady` in place of the two seams of `daemon`.
 
 A Supervisor's deadlines and Health's timings are measured against a clock, and a Supervisor has a
 moment at which every Runner is up and it begins waiting. A test of a start timeout, a stop grace, a

@@ -4,7 +4,9 @@ Status: accepted; ADR-0049 amends its Boundary paragraph: the Health model lives
 `go.vipengele.org/httpserver/health`. It decides the health that
 `docs/adr/0071-the-supervisor-stops-runners-in-reverse-order-within-one-grace-period.md` and
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` leave out. The
-Runner contract and the shutdown order of those ADRs stand.
+shutdown order of those ADRs stands;
+`0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
+supersedes their Runner contract.
 
 An orchestrator asks a daemon two different questions: should this process be restarted, and
 should it receive traffic. A single "healthy" answer conflates them: a database outage that makes

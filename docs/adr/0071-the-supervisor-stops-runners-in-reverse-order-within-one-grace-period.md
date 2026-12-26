@@ -5,8 +5,8 @@ Status: accepted. Its Runner contract is superseded by
 and one grace period for the whole shutdown stand. Health is decided in
 `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md`.
 `0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
-supersedes the Supervisor with the `host` project; this record governs `daemon`, which runs on a
-Supervisor.
+supersedes the Supervisor with the `host` project, for `daemon` too; start-when-ready, reverse stop
+order and the single grace period carry over to `host`.
 
 A daemon runs several pieces of long-running work, and some depend on others: a server on the
 database it queries. `go.vipengele.org/daemon` starts them as **Runners** under a **Supervisor**

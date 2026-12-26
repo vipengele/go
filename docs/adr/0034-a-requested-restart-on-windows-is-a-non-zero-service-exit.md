@@ -7,6 +7,8 @@ Windows driver to the drivers of ADR-0082 (`0082-service-drivers-are-selected-at
 does not amend ADR-0082. The Windows tests that cover the driver are those of ADR-0030
 (`0030-windows-tests-run-for-projects-with-windows-files.md`), which supersedes ADR-0082's line
 that CI never runs Windows.
+`0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
+puts a companion of the Host, `daemon.UseWindowsService`, in place of the Supervisor's option.
 
 On systemd (`Restart=always`) and launchd (`KeepAlive=true`) a Runner that returns
 `ErrRestartRequired` ends the process with exit status 0, and the service manager starts it again.
