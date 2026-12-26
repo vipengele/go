@@ -25,18 +25,14 @@ func main() {
 	}
 }
 
-// replaceSelf writes a copy of the running binary beside it, moves the binary aside, the copy into
-// its place, and removes the old one.
+// replaceSelf creates a file beside the running binary, moves the binary aside and the file into its
+// place, and removes the old one. The file is a hard link to the binary, so no new build is needed.
 func replaceSelf() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(exe)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(exe+".new", data, 0o755); err != nil {
+	if err := os.Link(exe, exe+".new"); err != nil {
 		return err
 	}
 	if err := os.Rename(exe, exe+".old"); err != nil {
