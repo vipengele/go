@@ -52,8 +52,8 @@ a lock.
 
 - `filelock_test.go` — the shared loop against fake lock calls, on every platform.
 - `owner_unix_test.go` — the owner of a created lock file. `WithRootCalls` takes root's path as any
-  account; `TestRootGivesTheLockFileAway` changes real owners and skips unless it runs as root, which
-  no CI job does.
+  account; `TestRootGivesTheLockFileAway` changes real owners and skips unless it runs as root, as
+  the `test as root` step of `ci-test.yml` does, which names it.
 - `lock_unix_test.go` — real `flock` between lockers in one process.
 - `lock_process_test.go` — cross-process: `TestMain` re-executes the test binary as a lock holder
   when the `FILELOCK_TEST_CHILD` sentinel is set and runs no tests in that mode. It checks that a
