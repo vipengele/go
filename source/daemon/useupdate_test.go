@@ -611,15 +611,18 @@ func TestUseUpdateGuardNeverConfirmsOnceAMemberFailed(t *testing.T) {
 func TestUseUpdateGuardTakesTheAttemptBackOnlyWhenAStopEndsAWait(t *testing.T) {
 	boom := errors.New("boom")
 	for name, tt := range map[string]struct {
-		end  func(r *hostRun, h *host.Host, db *reporting)
+		end  func(r *hostRun, h *host.Host, db *reporting, _ *host.Group)
 		want error
 		n    int32
 	}{
-		"cancelled":           {end: func(r *hostRun, _ *host.Host, _ *reporting) { r.cancel() }, n: 1},
-		"asked for a stop":    {end: func(_ *hostRun, _ *host.Host, db *reporting) { db.fail <- host.ErrStop }, n: 1},
-		"gave up":             {end: func(_ *hostRun, _ *host.Host, db *reporting) { db.fail <- boom }, want: boom},
-		"failed by the build": {end: func(_ *hostRun, h *host.Host, _ *reporting) { h.Add(newHosted("late")) }, want: host.ErrLateAdd},
-		"runs": {end: func(r *hostRun, _ *host.Host, db *reporting) {
+		"cancelled":           {end: func(r *hostRun, _ *host.Host, _ *reporting, _ *host.Group) { r.cancel() }, n: 1},
+		"asked for a stop":    {end: func(_ *hostRun, _ *host.Host, db *reporting, _ *host.Group) { db.fail <- host.ErrStop }, n: 1},
+		"gave up":             {end: func(_ *hostRun, _ *host.Host, db *reporting, _ *host.Group) { db.fail <- boom }, want: boom},
+		"failed by the build": {end: func(_ *hostRun, h *host.Host, _ *reporting, _ *host.Group) { h.Add(newHosted("late")) }, want: host.ErrLateAdd},
+		"failed by a group of the build": {end: func(_ *hostRun, _ *host.Host, _ *reporting, done *host.Group) {
+			done.Add(newHosted("late"))
+		}, want: host.ErrGroupStarted},
+		"runs": {end: func(r *hostRun, _ *host.Host, db *reporting, _ *host.Group) {
 			db.report <- host.Running()
 			synctest.Wait()
 			r.cancel()
@@ -628,12 +631,13 @@ func TestUseUpdateGuardTakesTheAttemptBackOnlyWhenAStopEndsAWait(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				g, h, db := newFakeGuard(nil), newTestHost(t), newReporting("db")
-				h.Add(db)
+				done := host.NewGroup("done", host.NewTask("task", func(context.Context) error { return nil }))
+				h.Add(db, done)
 				UseUpdateGuard(h, g)
 				r := runHost(t, h)
 				db.report <- host.Waiting("the database is down")
 				synctest.Wait()
-				tt.end(r, h, db)
+				tt.end(r, h, db, done)
 				r.check(t, tt.want)
 				checkCount(t, "UncountBoot", &g.uncounts, tt.n)
 			})

@@ -141,13 +141,13 @@ func (e *engine) startWithin(ctx context.Context, members []Service) (complete b
 // request to stop is dropped.
 func (e *engine) shutdown(ctx context.Context, failure error) error {
 	e.tree.end()
-	late := e.tree.lateFailure()
+	late, groupProblem := e.tree.lateFailure()
 	ctx, cancel := withDeadline(e.tree.clock, context.WithoutCancel(ctx), e.tree.grace, context.DeadlineExceeded)
 	defer cancel()
 	if (outcome{err: failure}).isStop() {
 		failure = nil
 	}
-	e.tree.observe(ctx, Event{Kind: EventStopping, Err: errors.Join(late, failure)})
+	e.tree.observe(ctx, Event{Kind: EventStopping, Err: errors.Join(late, failure, groupProblem)})
 	return errors.Join(append([]error{late, failure}, e.stop(ctx)...)...)
 }
 

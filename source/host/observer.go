@@ -167,8 +167,9 @@ type tree struct {
 	// announced is set once EventReady is due.
 	announced bool
 
-	// late is the failure that fail recorded.
-	late error
+	// late is the failure that fail recorded, and groupProblem that of stopFor.
+	late         error
+	groupProblem error
 }
 
 // treeKey is the context key under which an engine gives its tree to the Groups it starts, however

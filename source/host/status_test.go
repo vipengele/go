@@ -325,6 +325,20 @@ func TestTheStoppingEventCarriesTheFailureThatStopsTheHost(t *testing.T) {
 	})
 }
 
+func TestTheStoppingEventCarriesTheFailureAGroupStopsTheHostFor(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		obs := &observed{}
+		setup := NewGroup("setup", NewTask("task", func(context.Context) error { return nil }))
+		b.run([]Option{WithObserver(obs)}, setup, b.fake("a"))
+		setup.Add(b.fake("late"))
+		wantErrors(t, b.returned(), ErrGroupStarted)
+		i := slices.IndexFunc(obs.events, func(e Event) bool { return e.Kind == EventStopping })
+		if got := obs.events[i].Err; !errors.Is(got, ErrGroupStarted) {
+			t.Errorf("Err = %v, want %v", got, ErrGroupStarted)
+		}
+	})
+}
+
 func TestStatusIsPolledWhileServicesReport(t *testing.T) {
 	h := newHost(t, nil)
 	const services = 4
