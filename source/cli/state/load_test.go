@@ -31,7 +31,7 @@ func formats() []format {
 		{
 			name:      "json",
 			load:      state.LoadJSON[record],
-			save:      state.SaveJSON[record],
+			save:      func(path string, v record) error { return state.SaveJSON(path, v) },
 			valid:     `{"name": "alpha", "count": 3}`,
 			malformed: `{"name": "alpha",`,
 		},

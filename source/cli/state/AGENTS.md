@@ -16,7 +16,7 @@ golangci-lint run
 
 ## Structure
 
-- `WriteFile(path, data, mode)` and `Replace(tmp, final, mode)` (`write.go`) — temp file in the
+- `WriteFile(path, data, mode, opts...)` and `Replace(tmp, final, mode)` (`write.go`) — temp file in the
   destination's directory, chmod, sync, rename, directory sync. `Replace` opens `tmp` by path when
   called, so it chmods and syncs whatever inode the path names then, not a handle the caller held.
   It opens `tmp` for reading and writing before the chmod, because Windows flushes a file only
@@ -25,9 +25,16 @@ golangci-lint run
   Windows, which cannot sync a directory and gets a no-op.
   The temp file is removed on every failure the package reports; a killed process can leave
   `.<base>.tmp-*` behind and nothing sweeps it.
+- `WithInheritedOwner()` (`write.go`, `owner_unix.go`, `owner_other.go`), an `Option` of `WriteFile`
+  and `SaveJSON` — for euid 0, the new file gets the owner of the file it replaces, or the
+  directory's when there is none or root owns it. The directory belongs to an account that may swap
+  a file, a link or the directory meanwhile, so `createOwned` creates the temp file and reads both
+  owners inside one `os.Root`, and the owner changes only on the handle it returned; keep it so.
 - `steps` (`write.go`) — one function field per filesystem operation, in write order. Tests swap a
   field to make that step fail and check the temp file and the destination afterwards
-  (`export_test.go`, `write_test.go`); `write_linux_test.go` holds the Linux-only cases, and
+  (`export_test.go`, `write_test.go`); `owner_unix_test.go` replaces `Geteuid`, `OwnerOf` and `Chown`
+  to take root's path as any account, and its `TestRoot*` tests change real owners and skip unless
+  they run as root, which no CI job does; `write_linux_test.go` holds the Linux-only cases, and
   `write_windows_test.go` the Windows-only ones, which also put the project on the gated
   `test-windows` CI job (ADR-0030).
 - `LoadJSON[T]`, `LoadYAML[T]` (`json.go`, `yaml.go`, shared `load` in `load.go`) — return the
