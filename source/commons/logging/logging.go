@@ -161,9 +161,12 @@ func build(next slog.Handler, r *redactor, format Format, downstream []slog.Hand
 // attributes of each record's context and redacts. A [slog.Logger] built over it does both as l does.
 func (l *Logger) Handler() slog.Handler { return l.logger.Handler() }
 
-// Writer returns the redacting writer beneath the handler of a Logger built by [New], for raw and
-// subprocess output written beside the records, and nil for any other Logger. It holds the bytes
-// after the last newline until a later write completes the line or until [redaction.Writer.Flush].
+// Writer returns the redacting writer beneath the handler of a Logger built by [New], and nil for
+// any other Logger. It holds the bytes after the last newline until a later write completes the
+// line or until [redaction.Writer.Flush]. Every record goes through it, so a record, a Flush or a
+// Close can end a line that another writer has not finished, and the rest of a secret in that line
+// is then written in clear. For raw or subprocess output, take one [Logger.RedactingWriter] for each
+// stream and close it when the stream ends.
 func (l *Logger) Writer() *redaction.Writer { return l.writer }
 
 // RedactingWriter returns a writer over dst that redacts each line as l redacts records, for output
