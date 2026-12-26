@@ -52,7 +52,10 @@
 // A release whose build ran and was rolled back is installed again by a check, since it may have
 // failed for a temporary reason, but only after a wait that grows with each such failed round of
 // the same version, counted in the Record: 1, 2, 4 and then 7 days, however many follow. Another
-// release does not wait, nor does an operator's own Machine.Apply or update command.
+// release does not wait, nor does an operator's own Machine.Apply or update command, and the Record
+// of another version replaces the count. An install that fails before the build runs adds no round,
+// but restarts the wait of the rounds before it. A build that stops before it calls Boot counts no
+// boot attempt, so putting the previous binary back by hand adds no round either.
 //
 // The Machine is the update.BackupGuard of the binary: every update.Config the consumer uses for it,
 // such as the one behind its update command and its update check hooks, must carry the Machine as
