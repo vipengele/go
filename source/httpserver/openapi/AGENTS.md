@@ -25,7 +25,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   question to the `Authorizer`, and the predicate that opens requests.
 - `document.go` — `load` reads the JSON documents, checks them and lists their operations; `inspect`
   refuses every null that is not a literal value, so later code needs no nil check of the model; the
-  exported `Problem`, its kinds and `ProblemsError`.
+  exported `Problem`, its kinds (two of the mock cases' are in `casefile.go` and `casebody.go`) and
+  `ProblemsError`.
 - `match.go` — path templates and the `matcher`, whose `match` alone decides which operation a request
   has. What skips authentication and what serves the request both ask it.
 - `schema.go` — `compile` builds the `checker` of each operation, compiling every schema once, in place
@@ -45,7 +46,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   is converted once and shared between cases, so never mutate it.
 - `cases.go` — `LoadCases` and `Cases`: checks each case against its operation. Parameters are read by
   `parameter.read` and responses written through `checker.response`, the code that serves, so the check at
-  start and the one while serving cannot disagree. Keep one code path for both.
+  start and the one while serving cannot disagree. Keep one code path for both. Its `comparer` matches a
+  request with the cases by the `judge`'s digests.
 - `casebody.go` — the check of the body members a request case names: whether a compiled schema names
   each member, at every depth, and whether the schemas together can accept its value. An error there may
   miss an impossible value, never refuse one a request can hold.
