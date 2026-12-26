@@ -93,16 +93,26 @@
       "severity": "AMBER",
       "test": "none: documentation",
       "tracked": null
+    },
+    {
+      "category": "correctness:documented-contract",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "fb8d8bb21527",
+      "fix_files": [],
+      "line": 85,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/daemon/service/doc.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 2,
-  "open": {
-    "head": "4c9d26b73a76f17525e53c22dbdcb3120ad94283",
-    "pass": 2,
-    "review_base": "44e368fff0641bd5aac20c304cb58549110d8dec",
-    "started": "2026-12-26T12:04:19Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "74c4b1a7e241b9209f80558a688a795b733afc78",
   "phase": "pr",
   "steps": [
@@ -119,6 +129,17 @@
       "head_before": "44e368fff0641bd5aac20c304cb58549110d8dec",
       "pass": 1,
       "recorded": "2026-12-26T12:01:25Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [],
+      "head_after": "4c9d26b73a76f17525e53c22dbdcb3120ad94283",
+      "head_before": "4c9d26b73a76f17525e53c22dbdcb3120ad94283",
+      "pass": 2,
+      "recorded": "2026-12-26T12:04:22Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
