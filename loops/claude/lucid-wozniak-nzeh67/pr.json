@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secrets",
+      "check_reason": "The cause is in the template toleo renders and in where the secret is stored; every module chain has it, dropping the ai/core chain would not close it, and issue 549 tracks it.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         ".github/workflows/toleo.yml:17",
@@ -60,9 +61,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-scope",
+      "check_reason": "Same root cause: a repository-level secret is readable from any pushed branch whatever the ai/core jobs do, and issue 549 tracks it.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         ".github/workflows/toleo.yml:17",
@@ -128,13 +130,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "b1664fea4a00edf6e8deda20b57b1353de7c3afa",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T02:09:12Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "69438eafcb6874cd6ab62daca11f1831b3c73408",
   "phase": "pr",
   "steps": [
@@ -149,6 +145,20 @@
       "pass": 1,
       "recorded": "2026-12-26T02:09:10Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "1801b36e21d2",
+        "bbfae416dd42"
+      ],
+      "head_after": "b1664fea4a00edf6e8deda20b57b1353de7c3afa",
+      "head_before": "b1664fea4a00edf6e8deda20b57b1353de7c3afa",
+      "pass": 1,
+      "recorded": "2026-12-26T02:09:46Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
