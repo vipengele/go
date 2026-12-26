@@ -195,9 +195,7 @@ func (l *fileLocker) open() (*os.File, error) {
 // a parent can swap the directory itself. So the directory is opened once and every name is used
 // inside it, which also refuses a link that leaves it. By path, that account could make root create
 // or give away a file of its choosing.
-func (l *fileLocker) openOwned() (*os.File, error) {
-	base := filepath.Base(l.path)
-
+func (l *fileLocker) openOwned() (f *os.File, err error) {
 	root, err := os.OpenRoot(filepath.Dir(l.path))
 	if err != nil {
 		return nil, err
@@ -205,11 +203,17 @@ func (l *fileLocker) openOwned() (*os.File, error) {
 	defer func() { _ = root.Close() }()
 
 	info, err := root.Stat(".")
-	if err != nil {
-		return nil, err
+	if err == nil {
+		uid, gid := l.ownerOf(info)
+		f, err = l.openIn(root, filepath.Base(l.path), uid, gid)
 	}
 
-	uid, gid := l.ownerOf(info)
+	return f, err
+}
+
+// openIn opens the lock file base in root, a directory of uid and gid, and creates it when there is
+// none. In a directory root owns there is no owner to give, so a plain create is enough.
+func (l *fileLocker) openIn(root *os.Root, base string, uid, gid int) (*os.File, error) {
 	if uid == 0 {
 		return root.OpenFile(base, os.O_RDWR|os.O_CREATE, 0o600)
 	}
