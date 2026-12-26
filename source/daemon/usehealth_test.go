@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -261,16 +262,17 @@ func TestUseHealthATaskThatFailedIsNotReadyBeforeTheHostDealsWithIt(t *testing.T
 	})
 }
 
+// /status serves the text of the error as it is, the URL it names included.
 func TestUseHealthReportsAFailingHealthChecker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, registry := healthHost(t)
 		b := newCheckingMember("b")
-		b.healthErr = errors.New("queue unreachable")
+		b.healthErr = &url.Error{Op: "Get", URL: "https://api.example/ping?zone=eu", Err: errors.New("connection refused")}
 		h.Add(b)
 		r := runHost(t, h)
 		synctest.Wait()
 		want := healthOK()
-		want.status, want.checks["b"] = health.StateUnready, "queue unreachable"
+		want.status, want.checks["b"] = health.StateUnready, `Get "https://api.example/ping?zone=eu": connection refused`
 		checkHealth(t, "running", registry, want)
 		r.cancel()
 		r.check(t, nil)
@@ -468,7 +470,7 @@ func TestUseSystemdWatchdogPingsOnlyWhileUseHealthIsLive(t *testing.T) {
 	UseHealth(h, registry)
 	// An unready member holds no ping back.
 	b := newCheckingMember("b")
-	b.healthErr = errors.New("queue unreachable")
+	b.healthErr = &url.Error{Op: "Get", URL: "https://api.example/ping?zone=eu", Err: errors.New("connection refused")}
 	h.Add(b, observingMember{newHosted("ready"), ready})
 	r := runHost(t, h)
 	sdReceive(t, conn, systemd.Ready)
