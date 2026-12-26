@@ -72,9 +72,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing in the tree writes or documents another version, and such a document would still end in an error with no data.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/ai/conversational/core/codec.go:12",
@@ -121,9 +122,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:test-coverage",
+      "check_reason": "The documented behaviour holds at HEAD; this is a case no test covers, not a defect.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/ai/conversational/core/codec.go:53",
@@ -167,13 +169,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "57e611670b45c9d3aada25f9142c8d2dae33aa64",
-    "pass": 2,
-    "review_base": null,
-    "started": "2026-12-26T07:34:16Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
   "steps": [
@@ -214,6 +210,20 @@
       "pass": 2,
       "recorded": "2026-12-26T07:34:14Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "74c20b5f82bb",
+        "a4986db56c09"
+      ],
+      "head_after": "57e611670b45c9d3aada25f9142c8d2dae33aa64",
+      "head_before": "57e611670b45c9d3aada25f9142c8d2dae33aa64",
+      "pass": 2,
+      "recorded": "2026-12-26T07:34:38Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
