@@ -94,10 +94,10 @@ func WithSystemdHardening(h Hardening) Option {
 // and, when watchdog is above zero, sets WatchdogSec= to watchdog. A
 // watchdog of 0 writes no WatchdogSec= line.
 //
-// The binary must then send READY=1, as daemon.WithSystemd does, or systemd
+// The binary must then send READY=1, as daemon.UseSystemd does, or systemd
 // fails the unit's start at its start timeout. With a watchdog it must also
 // send WATCHDOG=1 within every interval, or systemd restarts it;
-// daemon.WithSystemd sends it every half of WATCHDOG_USEC, which systemd sets
+// daemon.UseSystemd sends it every half of WATCHDOG_USEC, which systemd sets
 // from WatchdogSec=.
 //
 // New validates watchdog on every GOOS and returns an error wrapping

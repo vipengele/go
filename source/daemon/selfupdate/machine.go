@@ -102,7 +102,7 @@ func (m *Machine) BackupInUse(ctx context.Context) (bool, error) {
 // Begin records the update p as pending, with no boot attempts, started now. It keeps the
 // FailedRounds of a record rolled back for the same version and starts at zero for any other. It
 // returns ErrUpdatePending while another update is pending, and an error when p lacks ToVersion,
-// Target or Backup. The wait a Runner leaves after a failed round does not bind Begin, so an
+// Target or Backup. The wait a Service leaves after a failed round does not bind Begin, so an
 // operator can install a rolled-back release at once.
 func (m *Machine) Begin(ctx context.Context, p Pending) error {
 	switch {

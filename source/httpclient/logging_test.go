@@ -3,12 +3,12 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -285,7 +285,7 @@ func TestCallRecordAttributes(t *testing.T) {
 	ctx, done := execctx.NewUnitOfWork(t.Context())
 	defer done()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://user:hunter2@other.test:8080/a%2Fb?token=hunter2", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://other.test:8080/a%2Fb?page=2", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,6 +302,7 @@ func TestCallRecordAttributes(t *testing.T) {
 		"http.method":           "POST",
 		"http.host":             "other.test:8080",
 		"http.path":             "/a%2Fb",
+		"http.query":            "page=2",
 		"http.status":           int64(200),
 		"http.sends":            int64(1),
 		"downstream_request_id": "down-1",
@@ -479,19 +480,43 @@ func TestCallRecordOfAnEngineRefusal(t *testing.T) {
 	rec.RequireRecord(t, slog.LevelError, "http request not sent", map[string]any{"http.sends": int64(0)})
 }
 
-func TestCallRecordCutsTheURLOfAnError(t *testing.T) {
+func TestCallRecordKeepsTheURLAndTheTextOfAnError(t *testing.T) {
 	t.Parallel()
 
-	failed := &url.Error{Op: "Get", URL: logBase + "/items?token=hunter2", Err: io.ErrUnexpectedEOF}
+	failed := fmt.Errorf("attempt 2: %w", &url.Error{Op: "Get", URL: logBase + "/items?page=2", Err: io.ErrUnexpectedEOF})
 	c, rec := loggedClient(t, httpclienttest.New(t, httpclienttest.Fail(failed)))
 
-	if err := c.Get("/items").Do(t.Context()); !errors.Is(err, failed) || !strings.Contains(failed.URL, "hunter2") {
+	if err := c.Get("/items").Do(t.Context()); !errors.Is(err, failed) {
+		t.Fatalf("err = %v, want the Engine's error", err)
+	}
+
+	got := onlyRecord(t, rec)
+	if logged, _ := got.Attrs["err"].(error); logged != failed {
+		t.Errorf("err = %v, want %v", logged, failed)
+	}
+
+	if query, ok := got.Attrs["http.query"]; ok {
+		t.Errorf("http.query = %v, want none for a URL without a query", query)
+	}
+}
+
+// An http.Client used as the Engine reports a malformed response header in a cause that quotes it.
+func TestCallRecordReplacesACauseQuotingAHeader(t *testing.T) {
+	t.Parallel()
+
+	const target = logBase + "/items?page=2"
+
+	cause := errors.New("malformed MIME header line: Set-Cookie session=hunter2")
+	failed := &url.Error{Op: "Get", URL: target, Err: cause}
+	c, rec := loggedClient(t, httpclienttest.New(t, httpclienttest.Fail(fmt.Errorf("attempt 2: %w", failed))))
+
+	if err := c.Get("/items").Do(t.Context()); !errors.Is(err, failed) || failed.Err != cause {
 		t.Fatalf("err = %v, want the Engine's error unchanged", err)
 	}
 
 	logged, _ := onlyRecord(t, rec).Attrs["err"].(error)
-	if logged == nil || strings.Contains(logged.Error(), "hunter2") || !errors.Is(logged, io.ErrUnexpectedEOF) {
-		t.Errorf("err = %v, want the cause without the query", logged)
+	if want := fmt.Sprintf("Get %q: httpclient: the response carried a malformed header", target); logged == nil || logged.Error() != want {
+		t.Errorf("err = %v, want %s", logged, want)
 	}
 }
 

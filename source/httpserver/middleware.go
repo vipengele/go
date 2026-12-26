@@ -116,11 +116,11 @@ func (w *recoverWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 func (w *recoverWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // Log returns middleware that logs one Info line per request once the next handler returns: the
-// method, the cleaned path, the status, the duration and the request ID when the context holds
-// one. The status is 200 when the handler sets none, as the server sends it. Neither the query
-// string nor any header is logged, so neither can leak a credential such as the Authorization
-// value; the request ID is logged from the context, where only a well-formed value is kept. A
-// nil logger logs to logging.Default().
+// method, the cleaned path, the query when there is one, the status, the duration and the request
+// ID when the context holds one. The status is 200 when the handler sets none, as the server sends
+// it. No header is logged, so none can leak a credential such as the Authorization value; the
+// request ID is logged from the context, where only a well-formed value is kept. A nil logger logs
+// to logging.Default().
 func Log(logger *logging.Logger) func(http.Handler) http.Handler {
 	if logger == nil {
 		logger = logging.Default()
@@ -134,12 +134,12 @@ func Log(logger *logging.Logger) func(http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
-			logger.InfoContext(r.Context(), "http request",
-				slog.String("method", r.Method),
-				slog.String("path", cleanPath(r.URL.Path)),
-				slog.Int("status", status),
-				slog.Duration("duration", time.Since(start)),
-			)
+			attrs := []slog.Attr{slog.String("method", r.Method), slog.String("path", cleanPath(r.URL.Path))}
+			if r.URL.RawQuery != "" {
+				attrs = append(attrs, slog.String("query", r.URL.RawQuery))
+			}
+			attrs = append(attrs, slog.Int("status", status), slog.Duration("duration", time.Since(start)))
+			logger.LogAttrs(r.Context(), slog.LevelInfo, "http request", attrs...)
 		})
 	}
 }

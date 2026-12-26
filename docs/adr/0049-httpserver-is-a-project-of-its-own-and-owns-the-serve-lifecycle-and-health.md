@@ -8,12 +8,12 @@ unauthenticated paths, hosts and origins, TLS, the logger, the limits and the er
 the changes under "The rule". It amends the Boundary paragraph of
 `0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md`, whose Health model and
 wire contract stand but whose home moves, and the HTTP clause of
-`0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md`, whose Runner contract stands
-but whose serving mechanics move. It amends the `daemon` row of ADR-0003's table (the HTTP server
+`0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md`, whose serving mechanics
+move. It amends the `daemon` row of ADR-0003's table (the HTTP server
 kit and health are no longer `daemon`'s).
 `0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
 amends it: `httpserver` requires `host`, and the Runner that wraps it is a Service of `httpserver`.
-The code follows this record: that Runner is in `daemon`.
+It supersedes the Runner contract of ADR-0021.
 
 A service that is not a daemon, such as a web backend run in a container behind a proxy, needs the
 same hardened `*http.Server`, the same probes and the same graceful stop, and must not take

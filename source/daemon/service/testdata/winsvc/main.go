@@ -1,5 +1,5 @@
 // Command winsvc is the service the end-to-end test of the Windows driver
-// installs. It runs one Runner under daemon.WithWindowsService that waits until
+// installs. It runs one member on a Host with daemon.UseWindowsService that waits until
 // it is stopped or until the file named by WINSVC_MARKER appears; it then
 // removes the file and asks for a restart with daemon.ErrRestartRequired. It
 // logs to the file named by WINSVC_LOG, when set, which the test prints when it
@@ -21,6 +21,7 @@ import (
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
 )
 
 // markerPoll is the interval between two looks for the marker file.
@@ -60,15 +61,17 @@ func run() error {
 	}
 	defer func() { _ = markerDir.Close() }()
 
-	s, err := daemon.New([]daemon.Runner{daemon.Func("marker", func(ctx context.Context) error {
-		return waitForMarker(ctx, logger, markerDir, marker)
-	})}, daemon.WithWindowsService(), daemon.WithGrace(5*time.Second), daemon.WithLogger(logger))
+	h, err := host.New(host.WithGrace(5*time.Second), host.WithLogger(logger))
 	if err != nil {
 		return err
 	}
+	daemon.UseWindowsService(h)
+	h.Add(host.NewService("marker", func(ctx context.Context) error {
+		return waitForMarker(ctx, logger, markerDir, marker)
+	}))
 	ctx := context.Background()
 	logger.InfoContext(ctx, "winsvc: run")
-	err = s.Run(ctx)
+	err = h.Run(ctx)
 	logger.InfoContext(ctx, "winsvc: run returned", "err", err, "restart", daemon.RestartRequested(err))
 	if err != nil && !daemon.RestartRequested(err) {
 		return err

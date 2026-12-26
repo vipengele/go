@@ -15,8 +15,10 @@ import (
 	"go.vipengele.org/host"
 )
 
-// UseReload adds to h a Companion, called "reload", that reloads the configuration when the process
-// receives SIGHUP. It is called once for a Host, before Run or in a Configure step.
+// UseReload adds to h two Companions. "reload" reloads the configuration when the process
+// receives SIGHUP, and "reload-halt" stops h after a Reload that panicked, which under
+// host.PanicIsolate the exit of "reload" alone does not. It is called once for a Host, before Run or
+// in a Configure step.
 //
 // Each round calls load once and offers the result to every running member of h, those of Groups
 // included, that implements Reloader[T], in start order and one at a time. The load and every Reload
@@ -27,8 +29,8 @@ import (
 // classifies the failure without its text, as "Logging" in the package documentation lists, and the
 // error itself is the Err of the host.EventReloadRejected an Observer gets. A Reload that returns
 // an error, panics or overruns the deadline is fatal, a panic under host.PanicIsolate too: the
-// Companion exits with the failure, which stops h and names the member, as a *PanicError or with
-// ErrReloadTimeout. The stop of h interrupts a round, which is no failure, and no Reload begins
+// "reload" Companion exits with the failure, which stops h and names the member, as a
+// *host.PanicError or with ErrReloadTimeout. The stop of h interrupts a round, which is no failure, and no Reload begins
 // after it; one still running is abandoned, and may run alongside its member's Stop.
 //
 // The Observers get the reload events with a context that is never cancelled, in the stop phase too,
@@ -43,7 +45,8 @@ import (
 // A nil load is a start failure.
 func UseReload[T any](h *host.Host, load func(context.Context) (T, error)) {
 	hook, err := newReloadHook(load)
-	h.Add(newReloadCompanion(h, hook, err))
+	r := newReloadCompanion(h, hook, err)
+	h.Add(r, newReloadHalt(r))
 }
 
 // reloadCompanion is the Companion UseReload adds. The embedded Service runs watch.
@@ -261,15 +264,14 @@ func (r *reloadCompanion) target(ctx context.Context, m host.Service) reloadTarg
 			if o.err != nil && !o.isPanic() && ctx.Err() != nil {
 				return outcome{err: ctx.Err()}
 			}
-			return outcome{err: withoutHostPanic(name, o.err)}
+			return outcome{err: memberPanic(name, o.err)}
 		},
 	}
 }
 
-// withoutHostPanic returns err, or, when it holds a *host.PanicError, the innermost of those as a
-// *PanicError of the member called name. The Host takes an exit that holds a *host.PanicError
-// anywhere for a panic of the Companion, which host.PanicIsolate would keep from stopping anything.
-func withoutHostPanic(name string, err error) error {
+// memberPanic returns err, or, when it holds a *host.PanicError, the innermost of those as one of
+// the member called name, so the failure names the member whose Reload it is.
+func memberPanic(name string, err error) error {
 	var p *host.PanicError
 	for cause := err; errors.As(cause, &p); {
 		cause, _ = p.Value.(error)
@@ -277,17 +279,37 @@ func withoutHostPanic(name string, err error) error {
 	if p == nil {
 		return err
 	}
-	return &PanicError{Runner: name, Value: p.Value, Stack: p.Stack}
+	return &host.PanicError{Member: name, Value: p.Value, Stack: p.Stack}
 }
 
-// hostObserver returns a function that gives an Event to the Observers of h, as the host.Event of
-// the same kind. Outside the stop phase they are promised a context that is never cancelled, which
-// those of a start phase, a reload round and a Confirm are not. In the stop phase they get one too,
-// not the grace period's.
-func hostObserver(h *host.Host) func(context.Context, Event) {
-	return func(ctx context.Context, e Event) {
-		h.Observe(context.WithoutCancel(ctx), host.Event{
-			Kind: host.EventKind(e.Kind), Member: e.Runner, Members: e.Runners, Err: e.Err,
-		})
-	}
+// reloadHalt is the second Companion of UseReload. host.PanicIsolate keeps a member that exits with
+// a *host.PanicError from stopping anything, and a Reload panic is fatal under either policy, so
+// this one asks the Host to stop once the "reload" Companion has exited with one.
+type reloadHalt struct{ host.Service }
+
+func newReloadHalt(reload host.Service) reloadHalt {
+	return reloadHalt{host.NewService("reload-halt", func(ctx context.Context) error {
+		select {
+		case <-reload.Done():
+			if errors.As(reload.Err(), new(*host.PanicError)) {
+				return host.ErrStop
+			}
+			<-ctx.Done()
+		case <-ctx.Done():
+		}
+		return nil
+	})}
+}
+
+// Companion returns true.
+func (reloadHalt) Companion() bool { return true }
+
+// Order returns orderReload.
+func (reloadHalt) Order() int { return orderReload }
+
+// hostObserver returns a function that gives an Event to the Observers of h. Outside the stop phase
+// they are promised a context that is never cancelled, which those of a start phase, a reload round
+// and a Confirm are not. In the stop phase they get one too, not the grace period's.
+func hostObserver(h *host.Host) func(context.Context, host.Event) {
+	return func(ctx context.Context, e host.Event) { h.Observe(context.WithoutCancel(ctx), e) }
 }

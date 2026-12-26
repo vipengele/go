@@ -448,80 +448,17 @@ func TestEngineSendsTrailerValuesTheBodySetsAtEOF(t *testing.T) {
 	}
 }
 
-func TestEngineErrorCarriesNoRedirectPassword(t *testing.T) {
+func TestRedactSendErrorKeepsTheURLAndTheCause(t *testing.T) {
 	t.Parallel()
 
-	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://user:secret@other.invalid/", http.StatusFound)
-	}))
-
-	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
-	if resp != nil {
-		_ = resp.Body.Close()
-
-		t.Error("a response came back with the refusal")
-	}
-
-	if err == nil {
-		t.Fatal("the redirect to another host was followed")
-	}
-
-	if strings.Contains(err.Error(), "secret") {
-		t.Errorf("err = %q, carries the password of the redirect", err)
-	}
-
-	var refused *RedirectHostError
-	if !errors.As(err, &refused) {
-		t.Errorf("err = %v, want a *RedirectHostError", err)
-	}
-}
-
-func TestEngineTimeoutErrorCarriesNoRequestPassword(t *testing.T) {
-	t.Parallel()
-
-	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
-	}))
-
-	serverURL, err := url.Parse(server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	serverURL.User = url.UserPassword("user", "secret")
-
-	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
-
-	resp, err := engine.RoundTrip(newRequest(t.Context(), t, serverURL.String()))
-	if resp != nil {
-		_ = resp.Body.Close()
-
-		t.Error("a response came back with the timeout")
-	}
-
-	var netErr net.Error
-	if !errors.As(err, &netErr) || !netErr.Timeout() {
-		t.Fatalf("err = %v, want a timeout", err)
-	}
-
-	if strings.Contains(err.Error(), "secret") {
-		t.Errorf("err = %q, carries the password of the request", err)
-	}
-}
-
-func TestRedactURLErrorDropsThePasswordOfTheURL(t *testing.T) {
-	t.Parallel()
+	const target = "http://user@example.test/p?q=1#f"
 
 	cause := errors.New("cause")
-	err := redactURLError(&url.Error{Op: "Get", URL: "http://user:secret@example.test/p?q=1#f", Err: cause})
-
-	if strings.Contains(err.Error(), "secret") {
-		t.Errorf("err = %q, carries the password", err)
-	}
+	err := redactSendError(&url.Error{Op: "Get", URL: target, Err: cause})
 
 	var urlErr *url.Error
-	if !errors.As(err, &urlErr) || urlErr.URL != "http://example.test/p" {
-		t.Errorf("err = %v, want a *url.Error with the URL http://example.test/p", err)
+	if !errors.As(err, &urlErr) || urlErr.URL != target {
+		t.Errorf("err = %v, want a *url.Error with the URL %s", err, target)
 	}
 
 	if !errors.Is(err, cause) {
@@ -529,31 +466,7 @@ func TestRedactURLErrorDropsThePasswordOfTheURL(t *testing.T) {
 	}
 }
 
-func TestEngineErrorCarriesNoUnparsableLocation(t *testing.T) {
-	t.Parallel()
-
-	server := newServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Location", "http://user:secret@other.invalid/%zz")
-		w.WriteHeader(http.StatusFound)
-	}))
-
-	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
-	if resp != nil {
-		_ = resp.Body.Close()
-
-		t.Error("a response came back with the failure")
-	}
-
-	if err == nil {
-		t.Fatal("the unparsable Location was followed")
-	}
-
-	if strings.Contains(err.Error(), "secret") {
-		t.Errorf("err = %q, carries the password of the Location", err)
-	}
-}
-
-func TestEngineErrorCarriesNoRequestQuery(t *testing.T) {
+func TestEngineErrorNamesTheWholeRequestURL(t *testing.T) {
 	t.Parallel()
 
 	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -562,7 +475,9 @@ func TestEngineErrorCarriesNoRequestQuery(t *testing.T) {
 
 	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
 
-	resp, err := engine.RoundTrip(newRequest(t.Context(), t, server.URL+"/obj?X-Amz-Signature=SECRETSIG#frag"))
+	target := server.URL + "/obj?page=2#frag"
+
+	resp, err := engine.RoundTrip(newRequest(t.Context(), t, target))
 	if resp != nil {
 		_ = resp.Body.Close()
 
@@ -570,153 +485,12 @@ func TestEngineErrorCarriesNoRequestQuery(t *testing.T) {
 	}
 
 	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
-		t.Fatalf("err = %v, want a *url.Error", err)
+	if !errors.As(err, &urlErr) || !urlErr.Timeout() {
+		t.Fatalf("err = %v, want a *url.Error reporting a timeout", err)
 	}
 
-	if want := server.URL + "/obj"; urlErr.URL != want {
-		t.Errorf("URL = %q, want %q", urlErr.URL, want)
-	}
-}
-
-func TestEngineHTTP2PathErrorCarriesNoRequestQuery(t *testing.T) {
-	t.Parallel()
-
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-
-	roots := x509.NewCertPool()
-	roots.AddCert(server.Certificate())
-
-	transport := defaultTransport()
-	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-
-	req := newRequest(t.Context(), t, server.URL)
-	req.URL.Path = "invalid-target"
-	req.URL.RawQuery = "X-Amz-Signature=SECRETSIG"
-
-	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(req)
-	if resp != nil {
-		_ = resp.Body.Close()
-
-		t.Error("a response came back with the failure")
-	}
-
-	if err == nil {
-		t.Fatal("the request with an invalid HTTP/2 :path was sent")
-	}
-
-	if strings.Contains(err.Error(), "SECRETSIG") {
-		t.Errorf("err = %q, carries the query of the request", err)
-	}
-
-	if !strings.Contains(err.Error(), "not a valid HTTP/2 request target") {
-		t.Errorf("err = %q, want it to name the invalid request target", err)
-	}
-}
-
-func TestEngineErrorRedactsAURLWithAControlCharacter(t *testing.T) {
-	t.Parallel()
-
-	server := newServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-
-	req := newRequest(t.Context(), t, server.URL+"/obj")
-	req.URL.RawQuery = "X-Amz-Signature=SECRETSIG\x01"
-
-	resp, err := NewEngine(RedirectPolicy{}).RoundTrip(req)
-	if resp != nil {
-		_ = resp.Body.Close()
-
-		t.Error("a response came back with the failure")
-	}
-
-	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
-		t.Fatalf("err = %v, want a *url.Error", err)
-	}
-
-	if urlErr.URL != "[unparsable URL redacted]" {
-		t.Errorf("URL = %q, want the placeholder", urlErr.URL)
-	}
-
-	if strings.Contains(err.Error(), "SECRETSIG") {
-		t.Errorf("err = %q, carries the query of the request", err)
-	}
-}
-
-func TestEngineErrorRedactsAURLWhoseUsernameHoldsAPercentSign(t *testing.T) {
-	t.Parallel()
-
-	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
-	}))
-
-	serverURL, err := url.Parse(server.URL + "/obj?X-Amz-Signature=SECRETSIG")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	serverURL.User = url.UserPassword("us%er", "SECRETPASS")
-
-	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
-
-	resp, err := engine.RoundTrip(newRequest(t.Context(), t, serverURL.String()))
-	if resp != nil {
-		_ = resp.Body.Close()
-
-		t.Error("a response came back with the timeout")
-	}
-
-	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
-		t.Fatalf("err = %v, want a *url.Error", err)
-	}
-
-	for _, secret := range []string{"SECRETSIG", "SECRETPASS", "us%er"} {
-		if strings.Contains(err.Error(), secret) {
-			t.Errorf("err = %q, carries %s", err, secret)
-		}
-	}
-}
-
-func TestEngineErrorRedactsAURLWhoseUsernameHoldsASlash(t *testing.T) {
-	t.Parallel()
-
-	server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
-	}))
-
-	serverURL, err := url.Parse(server.URL + "/obj?X-Amz-Signature=SECRETSIG")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	serverURL.User = url.UserPassword("evil.example/SECRETUSER", "SECRETPASS")
-
-	engine := NewClientEngine(&http.Client{Timeout: 50 * time.Millisecond})
-
-	resp, err := engine.RoundTrip(newRequest(t.Context(), t, serverURL.String()))
-	if resp != nil {
-		_ = resp.Body.Close()
-
-		t.Error("a response came back with the timeout")
-	}
-
-	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
-		t.Fatalf("err = %v, want a *url.Error", err)
-	}
-
-	if urlErr.URL != "[unparsable URL redacted]" {
-		t.Errorf("URL = %q, want the placeholder", urlErr.URL)
-	}
-
-	for _, secret := range []string{"SECRETSIG", "SECRETPASS", "SECRETUSER"} {
-		if strings.Contains(err.Error(), secret) {
-			t.Errorf("err = %q, carries %s", err, secret)
-		}
+	if urlErr.URL != target {
+		t.Errorf("URL = %q, want %q", urlErr.URL, target)
 	}
 }
 
@@ -945,13 +719,13 @@ func TestEngineErrorCarriesNoConnectionSpecificRequestHeader(t *testing.T) {
 	}
 }
 
-func TestRedactURLErrorKeepsTheTimeoutOfAReplacedCause(t *testing.T) {
+func TestRedactSendErrorKeepsTheTimeoutOfAReplacedCause(t *testing.T) {
 	t.Parallel()
 
 	const secret = "secret-timeout-goaway-marker"
 
 	cause := &timeoutCause{text: "http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=" + secret}
-	err := redactURLError(&url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
+	err := redactSendError(&url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
 
 	if strings.Contains(err.Error(), secret) {
 		t.Errorf("err = %q, carries the GOAWAY debug data", err)
@@ -967,11 +741,11 @@ func TestRedactURLErrorKeepsTheTimeoutOfAReplacedCause(t *testing.T) {
 	}
 }
 
-func TestRedactURLErrorKeepsTheCancellationOfAReplacedCause(t *testing.T) {
+func TestRedactSendErrorKeepsTheCancellationOfAReplacedCause(t *testing.T) {
 	t.Parallel()
 
 	cause := fmt.Errorf("http2: server sent GOAWAY and closed the connection; debug=secret: %w", context.Canceled)
-	err := redactURLError(&url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
+	err := redactSendError(&url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
 
 	if strings.Contains(err.Error(), "secret") {
 		t.Errorf("err = %q, carries the GOAWAY debug data", err)

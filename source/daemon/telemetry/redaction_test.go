@@ -8,13 +8,12 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/redaction"
-	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
 	telemetry "go.vipengele.org/telemetry/core"
 )
 
@@ -78,8 +77,8 @@ func TestSetupExportsLogRecordsRedactedAndOnlyThoseWrittenAfterSetup(t *testing.
 	}
 }
 
-// runFailing runs a daemon whose Runner fails with err under the Telemetry Setup builds with opts
-// and logger, and returns everything the stdout exporter wrote.
+// runFailing runs a Host whose member fails with err, under the Telemetry Setup builds with opts and
+// logger, and returns everything the stdout exporter wrote.
 func runFailing(t *testing.T, logger *logging.Logger, err error, opts ...Option) []byte {
 	t.Helper()
 	out := &lockedBuffer{}
@@ -88,26 +87,27 @@ func runFailing(t *testing.T, logger *logging.Logger, err error, opts ...Option)
 	if setupErr != nil {
 		t.Fatalf("Setup: %v", setupErr)
 	}
-	failing := daemon.Func("failing", func(context.Context) error { return err })
-	sup, newErr := daemon.New(append(res.Runners(), failing), append(res.Options(), daemon.WithLogger(logger))...)
+	h, newErr := host.New(host.Secondary(), host.WithLogger(logger))
 	if newErr != nil {
-		t.Fatalf("daemon.New: %v", newErr)
+		t.Fatalf("host.New: %v", newErr)
 	}
-	if runErr := sup.Run(t.Context()); runErr == nil {
-		t.Fatal("Run = nil, want the failing Runner's error")
+	res.Use(h)
+	h.Add(host.NewService("failing", func(context.Context) error { return err }))
+	if runErr := h.Run(t.Context()); runErr == nil {
+		t.Fatal("Run = nil, want the failing member's error")
 	}
 	return out.Bytes()
 }
 
-// failedSpan returns the span of the failing Runner that has the Error status.
+// failedSpan returns the span of the failing member that has the Error status.
 func failedSpan(t *testing.T, raw []byte) stdoutSpan {
 	t.Helper()
 	for _, s := range decodeStdout(t, raw).spans {
-		if s.attr(attrRunner) == "failing" && s.Status.Code == "Error" {
+		if s.attr(attrMember) == "failing" && s.Status.Code == "Error" {
 			return s
 		}
 	}
-	t.Fatalf("no span of the failing Runner has the Error status:\n%s", raw)
+	t.Fatalf("no span of the failing member has the Error status:\n%s", raw)
 	return stdoutSpan{}
 }
 
@@ -122,36 +122,25 @@ func spanLines(raw []byte) [][]byte {
 	return lines
 }
 
-// queryTokenRedaction redacts HTTP credentials and an access_token query parameter, which Keys
-// never matches inside a string.
-func queryTokenRedaction() redaction.Redaction {
-	return redaction.NewRedaction().HTTP().Pattern("query-token", regexp.MustCompile(`access_token=[^&\s"]+`), nil)
-}
-
 // With WithRedaction given the logger's Redaction, the Error status description of a span is the
-// error text redacted by it, and no exported span, log record or metric holds the credentials.
+// error text redacted by it, and no exported span, log record or metric holds what it redacts.
 func TestSpansCarryErrorTextRedactedByTheLoggerRedaction(t *testing.T) {
-	const (
-		bearerSecret = "bearer-secret-token-5678"
-		querySecret  = "SECRET-access-token-9876"
-	)
-	red := queryTokenRedaction()
+	const bearerSecret = "bearer-secret-token-5678"
+	red := redaction.NewRedaction().HTTP()
 	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: red})
 	if err != nil {
 		t.Fatalf("logging.New: %v", err)
 	}
 
 	raw := runFailing(t, logger, fmt.Errorf("upstream rejected Bearer %s: %w", bearerSecret,
-		&url.Error{Op: "Get", URL: "https://api.example/v1?access_token=" + querySecret, Err: errors.New("connection refused")}),
+		&url.Error{Op: "Get", URL: "https://api.example/v1", Err: errors.New("connection refused")}),
 		WithRedaction(red))
 
-	for _, secret := range []string{bearerSecret, querySecret} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Errorf("exported output holds %q:\n%s", secret, raw)
-		}
+	if bytes.Contains(raw, []byte(bearerSecret)) {
+		t.Errorf("exported output holds %q:\n%s", bearerSecret, raw)
 	}
 	s := failedSpan(t, raw)
-	for _, want := range []string{"[REDACTED:credential]", "[REDACTED:query-token]", "connection refused"} {
+	for _, want := range []string{"[REDACTED:credential]", `Get "https://api.example/v1"`, "connection refused"} {
 		if !strings.Contains(s.Status.Description, want) {
 			t.Errorf("status description = %q, want it to hold %q", s.Status.Description, want)
 		}
@@ -162,11 +151,11 @@ func TestSpansCarryErrorTextRedactedByTheLoggerRedaction(t *testing.T) {
 }
 
 // Without WithRedaction a span carries the Error status and the type of a failure, never its text:
-// nothing redacts it, and only the log record of the Supervisor is redacted.
+// nothing redacts it.
 func TestSpansCarryNoErrorTextWithoutRedaction(t *testing.T) {
 	const marker = "connection refused by upstream"
 
-	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: queryTokenRedaction()})
+	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: redaction.NewRedaction().HTTP()})
 	if err != nil {
 		t.Fatalf("logging.New: %v", err)
 	}
@@ -193,7 +182,7 @@ func TestWithZeroRedactionExportsErrorTextAsWritten(t *testing.T) {
 	raw := runFailing(t, logging.Discard(), errors.New(text), WithRedaction(redaction.NewRedaction()))
 
 	if got := failedSpan(t, raw).Status.Description; !strings.HasSuffix(got, ": "+text) {
-		t.Errorf("status description = %q, want the Supervisor's error ending in %q", got, text)
+		t.Errorf("status description = %q, want the Host's error ending in %q", got, text)
 	}
 }
 
@@ -242,35 +231,5 @@ func TestSetupExportsDefaultLoggerRecordsWhenSlogDefaultIsTheLoggerHandler(t *te
 	}
 	if !bytes.Contains(raw, []byte("[REDACTED")) {
 		t.Errorf("exported output lacks the redaction marker:\n%s", raw)
-	}
-}
-
-// The log record of a Runner's failure carries the error text the Supervisor logs under "err", with
-// the query values of a URL in it stripped, so the HTTP preset alone, with no Pattern rule, keeps a
-// query token off the collector.
-func TestExportedLogsCarryNoURLQueryCredentialWithoutAPatternRule(t *testing.T) {
-	const secret = "SECRET-access-token-9876"
-
-	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: redaction.NewRedaction().HTTP()})
-	if err != nil {
-		t.Fatalf("logging.New: %v", err)
-	}
-	raw := runFailing(t, logger, &url.Error{Op: "Get", URL: "https://api.example/v1?access_token=" + secret,
-		Err: errors.New("connection refused")})
-
-	if bytes.Contains(raw, []byte(secret)) {
-		t.Errorf("exported output holds %q:\n%s", secret, raw)
-	}
-	var found bool
-	for _, body := range decodeStdout(t, raw).logs {
-		if strings.Contains(body, "runner exited") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("the failure record was not exported:\n%s", raw)
-	}
-	if !bytes.Contains(raw, []byte(`https://api.example/v1?access_token=REDACTED`)) {
-		t.Errorf("exported output lacks the stripped URL, so the error text was not exported:\n%s", raw)
 	}
 }

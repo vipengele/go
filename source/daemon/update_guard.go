@@ -12,8 +12,8 @@ import (
 // run has proved itself. *selfupdate.Machine of go.vipengele.org/daemon/selfupdate is one; the
 // interface keeps this package from importing it.
 type UpdateGuard interface {
-	// Boot judges the boot of the running build, before any Runner starts, or any member of a Host
-	// but the few UseUpdateGuard names, and reports whether the update it belongs to is rolled
+	// Boot judges the boot of the running build, before any member of a Host starts but the few
+	// UseUpdateGuard names, and reports whether the update it belongs to is rolled
 	// back, in which case the process exits so the restored binary is started. An error with false
 	// means the boot could not be judged. An error with true means the rollback took place and only
 	// its record failed to be stored.
@@ -24,8 +24,8 @@ type UpdateGuard interface {
 	Confirm(ctx context.Context) error
 }
 
-// The messages of the records about the update guard of WithUpdateGuard and UseUpdateGuard, both
-// with no "runner" and the error under "err": msgUpdateRollbackUnrecorded at Warn for a rollback
+// The messages of the records about the update guard of UseUpdateGuard, both
+// with no "member" and the error under "err": msgUpdateRollbackUnrecorded at Warn for a rollback
 // whose record Boot failed to store, which the next boot of the restored build records, and
 // msgUpdateConfirmFailed at Error for a Confirm that failed, which leaves the update pending, so
 // the next boot counts another attempt.
@@ -47,7 +47,7 @@ func bootUpdate(ctx context.Context, g UpdateGuard, log *logging.Logger) error {
 		return nil
 	}
 	if err != nil {
-		log.LogAttrs(ctx, slog.LevelWarn, msgUpdateRollbackUnrecorded, slog.Any("err", redactURLs(err)))
+		log.LogAttrs(ctx, slog.LevelWarn, msgUpdateRollbackUnrecorded, slog.Any("err", err))
 	}
 	return fmt.Errorf("daemon: update guard rolled the update back: %w", ErrRestartRequired)
 }
@@ -55,6 +55,6 @@ func bootUpdate(ctx context.Context, g UpdateGuard, log *logging.Logger) error {
 // confirmUpdate runs the Confirm of g and logs its error, which never ends the run.
 func confirmUpdate(ctx context.Context, g UpdateGuard, log *logging.Logger) {
 	if err := g.Confirm(ctx); err != nil {
-		log.LogAttrs(ctx, slog.LevelError, msgUpdateConfirmFailed, slog.Any("err", redactURLs(err)))
+		log.LogAttrs(ctx, slog.LevelError, msgUpdateConfirmFailed, slog.Any("err", err))
 	}
 }

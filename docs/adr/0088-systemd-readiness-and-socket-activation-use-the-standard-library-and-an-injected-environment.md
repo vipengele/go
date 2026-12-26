@@ -6,6 +6,8 @@ out of scope, and keeps to `0082-service-drivers-are-selected-at-runtime.md`
 (runtime `GOOS` selection, no build tags) and to
 `0028-driver-specific-settings-are-options-not-config-fields.md` (a driver setting is an option, not
 a `Config` field).
+`0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
+puts a companion of the Host, `daemon.UseSystemd`, in place of the Supervisor's `Option`.
 
 A daemon run as a systemd service can tell the manager when it is ready (`READY=1`), that it is
 stopping (`STOPPING=1`) and that it is alive (`WATCHDOG=1`) with datagrams on the socket named by

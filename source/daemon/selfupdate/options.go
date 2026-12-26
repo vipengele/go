@@ -19,7 +19,7 @@ const defaultMaxBootAttempts = 3
 type Option func(*Machine) error
 
 // WithClock sets the clock behind the times a Machine records, StartedAt and UpdatedAt, and against
-// which a Runner judges the wait after a rollback. The default is clock.System(). A nil clock is
+// which a Service judges the wait after a rollback. The default is clock.System(). A nil clock is
 // rejected by New.
 func WithClock(clk clock.Clock) Option {
 	return func(m *Machine) error {
@@ -82,71 +82,71 @@ func WithSupervisorCheck(label string, lookup func(string) (string, bool)) Optio
 	}
 }
 
-// defaultCycleTimeout bounds one update check of a runner when WithCycleTimeout is not given.
+// defaultCycleTimeout bounds one update check of a Service when WithCycleTimeout is not given.
 const defaultCycleTimeout = 10 * time.Minute
 
-// defaultRunnerName is the Name of a runner when WithName is not given.
-const defaultRunnerName = "selfupdate"
+// defaultName is the Name of a Service when WithName is not given.
+const defaultName = "selfupdate"
 
-// RunnerOption configures the runner that schedules a daemon's update checks. A RunnerOption that
-// rejects its argument returns an error, which the runner's constructor reports.
+// ServiceOption configures a Service in NewService. A ServiceOption that rejects its argument returns
+// an error, which NewService reports.
 //
-// The runner's clock is set with WithRunnerClock and its logger with WithRunnerLogger: WithClock and
+// The Service's clock is set with WithServiceClock and its logger with WithServiceLogger: WithClock and
 // WithLogger set a Machine's.
-type RunnerOption func(*runner) error
+type ServiceOption func(*scheduler) error
 
-// WithRunnerLogger sets the logger the runner reports its schedule and its failed checks through.
+// WithServiceLogger sets the logger the Service reports its schedule and its failed checks through.
 // Without it the records go to logging.Default(), which writes through slog.Default() as it is when
 // each record is written. A nil logger is rejected.
-func WithRunnerLogger(logger *logging.Logger) RunnerOption {
-	return func(r *runner) error {
+func WithServiceLogger(logger *logging.Logger) ServiceOption {
+	return func(s *scheduler) error {
 		if logger == nil {
 			return errors.New("selfupdate: nil logger")
 		}
 
-		r.logger = logger
+		s.logger = logger
 
 		return nil
 	}
 }
 
-// WithRunnerClock sets the clock the runner waits on, for the first check, the interval between
+// WithServiceClock sets the clock the Service waits on, for the first check, the interval between
 // checks and the timeout of each. The default is clock.System(). A nil clock is rejected.
-func WithRunnerClock(clk clock.Clock) RunnerOption {
-	return func(r *runner) error {
+func WithServiceClock(clk clock.Clock) ServiceOption {
+	return func(s *scheduler) error {
 		if clk == nil {
 			return errors.New("selfupdate: nil clock")
 		}
 
-		r.clock = clk
+		s.clock = clk
 
 		return nil
 	}
 }
 
-// WithName sets the runner's Name, which the Supervisor reports it under. The default is
+// WithName sets the Service's Name, which the Host reports it under. The default is
 // "selfupdate". A blank name is rejected.
-func WithName(name string) RunnerOption {
-	return func(r *runner) error {
+func WithName(name string) ServiceOption {
+	return func(s *scheduler) error {
 		if strings.TrimSpace(name) == "" {
-			return errors.New("selfupdate: blank runner name")
+			return errors.New("selfupdate: blank service name")
 		}
 
-		r.name = name
+		s.name = name
 
 		return nil
 	}
 }
 
-// WithCycleTimeout bounds one update check: its context ends once d has elapsed on the runner's
+// WithCycleTimeout bounds one update check: its context ends once d has elapsed on the Service's
 // clock. The default is 10 minutes. A d of zero or less is rejected.
-func WithCycleTimeout(d time.Duration) RunnerOption {
-	return func(r *runner) error {
+func WithCycleTimeout(d time.Duration) ServiceOption {
+	return func(s *scheduler) error {
 		if d <= 0 {
 			return fmt.Errorf("selfupdate: cycle timeout must be positive, got %v", d)
 		}
 
-		r.cycleTimeout = d
+		s.cycleTimeout = d
 
 		return nil
 	}

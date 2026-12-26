@@ -15,18 +15,19 @@ import (
 	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
 )
 
 const (
 	testPath    = "/usr/local/bin/tool"
 	testTimeout = 10 * time.Minute
-	// failAfter bounds every wait of a test on the runner, so that a broken runner fails the test
+	// failAfter bounds every wait of a test on the scheduler, so that a broken scheduler fails the test
 	// rather than hanging it.
 	failAfter = 10 * time.Second
 )
 
 // armingClock is a clocktest.Manual that reports the delay of every timer armed on it, so that a
-// test knows the runner has armed its next wait before it advances the clock, and keeps every
+// test knows the scheduler has armed its next wait before it advances the clock, and keeps every
 // timer, so that a test can tell whether it was stopped and run its callback itself.
 type armingClock struct {
 	*clocktest.Manual
@@ -124,22 +125,22 @@ func (h captureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 
 func (h captureHandler) WithGroup(string) slog.Handler { return h }
 
-// harness drives one runner over an armingClock and a fake cycle.
+// harness drives one scheduler over an armingClock and a fake cycle.
 type harness struct {
 	t     *testing.T
 	clock armingClock
 	start time.Time
 	calls chan cycleCall
 	quit  chan struct{}
-	r     *runner
+	s     *scheduler
 
 	logMu   sync.Mutex
 	records []record
 }
 
-// newHarness builds a runner over a fake cycle and an armingClock. path is what the runner's path
+// newHarness builds a scheduler over a fake cycle and an armingClock. path is what the scheduler's path
 // function returns, and pathErr makes it fail instead.
-func newHarness(t *testing.T, settings Settings, pathErr error, opts ...RunnerOption) *harness {
+func newHarness(t *testing.T, settings Settings, pathErr error, opts ...ServiceOption) *harness {
 	t.Helper()
 
 	h := &harness{
@@ -172,17 +173,17 @@ func newHarness(t *testing.T, settings Settings, pathErr error, opts ...RunnerOp
 		return testPath, nil
 	}
 
-	opts = append([]RunnerOption{WithRunnerClock(h.clock), WithRunnerLogger(logger), WithCycleTimeout(testTimeout)}, opts...)
-	r, err := newRunner(cycle, path, settings, opts...)
+	opts = append([]ServiceOption{WithServiceClock(h.clock), WithServiceLogger(logger), WithCycleTimeout(testTimeout)}, opts...)
+	s, err := newScheduler(cycle, path, settings, opts...)
 	if err != nil {
-		t.Fatalf("newRunner() error = %v", err)
+		t.Fatalf("newScheduler() error = %v", err)
 	}
-	h.r = r
+	h.s = s
 
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), failAfter)
 		defer cancel()
-		if err := r.Stop(ctx); err != nil {
+		if err := s.Stop(ctx); err != nil {
 			t.Errorf("cleanup Stop() = %v", err)
 		}
 	})
@@ -192,28 +193,28 @@ func newHarness(t *testing.T, settings Settings, pathErr error, opts ...RunnerOp
 	return h
 }
 
-// begin starts the runner and returns the delay it armed for the first check.
+// begin starts the scheduler and returns the delay it armed for the first check.
 func (h *harness) begin() time.Duration {
 	h.t.Helper()
-	if err := h.r.Start(h.t.Context()); err != nil {
+	if err := h.s.Start(h.t.Context()); err != nil {
 		h.t.Fatalf("Start() = %v", err)
 	}
 	return h.armed()
 }
 
-// armed returns the delay of the next timer the runner arms.
+// armed returns the delay of the next timer the scheduler arms.
 func (h *harness) armed() time.Duration {
 	h.t.Helper()
 	select {
 	case d := <-h.clock.armed:
 		return d
 	case <-time.After(failAfter):
-		h.t.Fatal("the runner armed no timer")
+		h.t.Fatal("the scheduler armed no timer")
 		return 0
 	}
 }
 
-// wantArmed fails unless the next timer the runner arms has delay want.
+// wantArmed fails unless the next timer the scheduler arms has delay want.
 func (h *harness) wantArmed(want time.Duration) {
 	h.t.Helper()
 	if got := h.armed(); got != want {
@@ -221,7 +222,7 @@ func (h *harness) wantArmed(want time.Duration) {
 	}
 }
 
-// wantNoArm fails if the runner has armed a timer not yet taken by armed.
+// wantNoArm fails if the scheduler has armed a timer not yet taken by armed.
 func (h *harness) wantNoArm() {
 	h.t.Helper()
 	select {
@@ -255,7 +256,7 @@ func (h *harness) wantNoCall() {
 }
 
 // check advances the clock by d, expects a cycle to begin exactly then, returns ret from it and
-// expects the runner to arm next for the check after it.
+// expects the scheduler to arm next for the check after it.
 func (h *harness) check(d time.Duration, ret error, next time.Duration) cycleCall {
 	h.t.Helper()
 	want := h.clock.Now().Add(d)
@@ -282,24 +283,24 @@ func (h *harness) logged(level slog.Level, msg string) []record {
 	return out
 }
 
-// waitDone fails unless the runner ends within failAfter.
-func waitDone(t *testing.T, r *runner) {
+// waitDone fails unless the scheduler ends within failAfter.
+func waitDone(t *testing.T, s *scheduler) {
 	t.Helper()
 	select {
-	case <-r.Done():
+	case <-s.Done():
 	case <-time.After(failAfter):
-		t.Fatal("the runner did not end")
+		t.Fatal("the scheduler did not end")
 	}
 }
 
 // stopAsync calls Stop in a goroutine and returns the channel its result arrives on.
-func stopAsync(r *runner) <-chan error {
+func stopAsync(s *scheduler) <-chan error {
 	stopped := make(chan error, 1)
-	go func() { stopped <- r.Stop(context.Background()) }()
+	go func() { stopped <- s.Stop(context.Background()) }()
 	return stopped
 }
 
-// timer returns the latest timer the runner armed with delay d.
+// timer returns the latest timer the scheduler armed with delay d.
 func (h *harness) timer(d time.Duration) *armedTimer {
 	h.t.Helper()
 	t := h.clock.timers.last(d)
@@ -309,7 +310,7 @@ func (h *harness) timer(d time.Duration) *armedTimer {
 	return t
 }
 
-// wantStopped fails unless the runner has called the stop function of t.
+// wantStopped fails unless the scheduler has called the stop function of t.
 func (h *harness) wantStopped(t *armedTimer) {
 	h.t.Helper()
 	if !t.stopped.Load() {
@@ -335,7 +336,7 @@ func (h *harness) wantCallbackRunsNoCycle(t *armedTimer) {
 	}
 }
 
-func TestRunnerFirstCheckIsAtTheJitter(t *testing.T) {
+func TestServiceFirstCheckIsAtTheJitter(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -352,7 +353,7 @@ func TestRunnerFirstCheckIsAtTheJitter(t *testing.T) {
 	h.check(time.Nanosecond, nil, DefaultInterval)
 }
 
-func TestRunnerStartLogsTheFirstCheckAtDebug(t *testing.T) {
+func TestServiceStartLogsTheFirstCheckAtDebug(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, Settings{Interval: 2 * time.Hour, AutoApply: true}, nil)
@@ -370,7 +371,7 @@ func TestRunnerStartLogsTheFirstCheckAtDebug(t *testing.T) {
 	}
 }
 
-func TestRunnerChecksEveryInterval(t *testing.T) {
+func TestServiceChecksEveryInterval(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, Settings{Interval: 2 * time.Hour, AutoApply: true}, nil)
@@ -383,18 +384,18 @@ func TestRunnerChecksEveryInterval(t *testing.T) {
 	}
 }
 
-func TestRunnerJitterUsesTheIntervalAtStart(t *testing.T) {
+func TestServiceJitterUsesTheIntervalAtStart(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, Settings{Interval: 5 * time.Hour}, nil)
-	h.r.reload(t.Context(), Settings{Interval: 3 * time.Hour})
+	h.s.reload(t.Context(), Settings{Interval: 3 * time.Hour})
 
 	if got, want := h.begin(), jitter(testPath, 3*time.Hour); got != want {
 		t.Errorf("first check armed for %v, want %v", got, want)
 	}
 }
 
-func TestRunnerUnresolvablePathChecksAtOnceAndWarns(t *testing.T) {
+func TestServiceUnresolvablePathChecksAtOnceAndWarns(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), errors.New("no executable"))
@@ -407,7 +408,7 @@ func TestRunnerUnresolvablePathChecksAtOnceAndWarns(t *testing.T) {
 	h.check(0, nil, DefaultInterval)
 }
 
-func TestRunnerReloadMovesAWaitingCheckToLastCheckPlusTheNewInterval(t *testing.T) {
+func TestServiceReloadMovesAWaitingCheckToLastCheckPlusTheNewInterval(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -415,7 +416,7 @@ func TestRunnerReloadMovesAWaitingCheckToLastCheckPlusTheNewInterval(t *testing.
 	first := h.check(j, nil, DefaultInterval)
 
 	h.clock.Advance(time.Hour)
-	h.r.reload(t.Context(), Settings{Interval: 3 * time.Hour, AutoApply: true})
+	h.s.reload(t.Context(), Settings{Interval: 3 * time.Hour, AutoApply: true})
 	h.wantArmed(2 * time.Hour)
 
 	c := h.check(2*time.Hour, nil, 3*time.Hour)
@@ -424,7 +425,7 @@ func TestRunnerReloadMovesAWaitingCheckToLastCheckPlusTheNewInterval(t *testing.
 	}
 }
 
-func TestRunnerReloadChecksAtOnceWhenTheNewIntervalHasPassed(t *testing.T) {
+func TestServiceReloadChecksAtOnceWhenTheNewIntervalHasPassed(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -432,23 +433,23 @@ func TestRunnerReloadChecksAtOnceWhenTheNewIntervalHasPassed(t *testing.T) {
 	h.check(j, nil, DefaultInterval)
 
 	h.clock.Advance(5 * time.Hour)
-	h.r.reload(t.Context(), Settings{Interval: 2 * time.Hour, AutoApply: true})
+	h.s.reload(t.Context(), Settings{Interval: 2 * time.Hour, AutoApply: true})
 	h.wantArmed(0)
 	h.check(0, nil, 2*time.Hour)
 }
 
-func TestRunnerReloadDoesNotMoveTheFirstCheck(t *testing.T) {
+func TestServiceReloadDoesNotMoveTheFirstCheck(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
 	j := h.begin()
 
-	h.r.reload(t.Context(), Settings{Interval: 2 * time.Hour, AutoApply: true})
+	h.s.reload(t.Context(), Settings{Interval: 2 * time.Hour, AutoApply: true})
 	h.wantNoArm()
 	h.check(j, nil, 2*time.Hour)
 }
 
-func TestRunnerReloadDuringACheckSchedulesTheNextWithTheNewInterval(t *testing.T) {
+func TestServiceReloadDuringACheckSchedulesTheNextWithTheNewInterval(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -456,50 +457,50 @@ func TestRunnerReloadDuringACheckSchedulesTheNextWithTheNewInterval(t *testing.T
 	h.clock.Advance(j)
 	c := h.call()
 
-	h.r.reload(t.Context(), Settings{Interval: 2 * time.Hour, AutoApply: true})
+	h.s.reload(t.Context(), Settings{Interval: 2 * time.Hour, AutoApply: true})
 	h.wantNoArm()
 	c.ret <- nil
 	h.wantArmed(2 * time.Hour)
 }
 
-func TestRunnerReloadOfTheSameIntervalKeepsTheSchedule(t *testing.T) {
+func TestServiceReloadOfTheSameIntervalKeepsTheSchedule(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
 	j := h.begin()
 	h.check(j, nil, DefaultInterval)
 
-	h.r.reload(t.Context(), Settings{AutoApply: true})
+	h.s.reload(t.Context(), Settings{AutoApply: true})
 	h.wantNoArm()
 }
 
-func TestRunnerReloadTogglesAutoApply(t *testing.T) {
+func TestServiceReloadTogglesAutoApply(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
-	if !h.r.autoApply() {
+	if !h.s.autoApply() {
 		t.Fatal("autoApply() = false, want true from DefaultSettings")
 	}
-	h.r.reload(t.Context(), Settings{Interval: DefaultInterval, AutoApply: false})
-	if h.r.autoApply() {
+	h.s.reload(t.Context(), Settings{Interval: DefaultInterval, AutoApply: false})
+	if h.s.autoApply() {
 		t.Error("autoApply() = true after a reload turning it off")
 	}
-	h.r.reload(t.Context(), Settings{Interval: DefaultInterval, AutoApply: true})
-	if !h.r.autoApply() {
+	h.s.reload(t.Context(), Settings{Interval: DefaultInterval, AutoApply: true})
+	if !h.s.autoApply() {
 		t.Error("autoApply() = false after a reload turning it on")
 	}
 }
 
-func TestRunnerReloadOfAnInvalidIntervalKeepsTheCurrentOneAndWarns(t *testing.T) {
+func TestServiceReloadOfAnInvalidIntervalKeepsTheCurrentOneAndWarns(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, Settings{Interval: 2 * time.Hour, AutoApply: true}, nil)
 	j := h.begin()
 	h.check(j, nil, 2*time.Hour)
 
-	h.r.reload(t.Context(), Settings{Interval: time.Minute, AutoApply: false})
+	h.s.reload(t.Context(), Settings{Interval: time.Minute, AutoApply: false})
 	h.wantNoArm()
-	if h.r.autoApply() {
+	if h.s.autoApply() {
 		t.Error("autoApply() = true, want the reload's false despite its invalid interval")
 	}
 	got := h.logged(slog.LevelWarn, msgReloadRejected)
@@ -515,18 +516,18 @@ func TestRunnerReloadOfAnInvalidIntervalKeepsTheCurrentOneAndWarns(t *testing.T)
 	h.check(time.Nanosecond, nil, 2*time.Hour)
 }
 
-func TestRunnerStopWhileWaitingForTheJitter(t *testing.T) {
+func TestServiceStopWhileWaitingForTheJitter(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
 	j := h.begin()
 	first := h.timer(j)
 
-	if err := h.r.Stop(context.Background()); err != nil {
+	if err := h.s.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop() = %v", err)
 	}
-	waitDone(t, h.r)
-	if err := h.r.Err(); err != nil {
+	waitDone(t, h.s)
+	if err := h.s.Err(); err != nil {
 		t.Errorf("Err() = %v, want nil after Stop", err)
 	}
 	h.wantStopped(first)
@@ -535,7 +536,7 @@ func TestRunnerStopWhileWaitingForTheJitter(t *testing.T) {
 	h.wantNoArm()
 }
 
-func TestRunnerStopBetweenChecks(t *testing.T) {
+func TestServiceStopBetweenChecks(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -543,21 +544,21 @@ func TestRunnerStopBetweenChecks(t *testing.T) {
 	h.check(j, nil, DefaultInterval)
 	next := h.timer(DefaultInterval)
 
-	if err := h.r.Stop(context.Background()); err != nil {
+	if err := h.s.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop() = %v", err)
 	}
-	waitDone(t, h.r)
-	if err := h.r.Err(); err != nil {
+	waitDone(t, h.s)
+	if err := h.s.Err(); err != nil {
 		t.Errorf("Err() = %v, want nil after Stop", err)
 	}
 	h.wantStopped(next)
-	h.r.reload(t.Context(), Settings{Interval: time.Hour, AutoApply: true})
+	h.s.reload(t.Context(), Settings{Interval: time.Hour, AutoApply: true})
 	h.clock.Advance(DefaultInterval)
 	h.wantNoCall()
 	h.wantNoArm()
 }
 
-func TestRunnerStopDuringACheckCancelsItAndWaitsForIt(t *testing.T) {
+func TestServiceStopDuringACheckCancelsItAndWaitsForIt(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -565,7 +566,7 @@ func TestRunnerStopDuringACheckCancelsItAndWaitsForIt(t *testing.T) {
 	h.clock.Advance(j)
 	c := h.call()
 
-	stopped := stopAsync(h.r)
+	stopped := stopAsync(h.s)
 	select {
 	case <-c.ctx.Done():
 	case <-time.After(failAfter):
@@ -574,7 +575,7 @@ func TestRunnerStopDuringACheckCancelsItAndWaitsForIt(t *testing.T) {
 	select {
 	case err := <-stopped:
 		t.Fatalf("Stop() = %v before the check returned, want it to wait", err)
-	case <-h.r.Done():
+	case <-h.s.Done():
 		t.Fatal("Done closed before the check returned")
 	default:
 	}
@@ -583,8 +584,8 @@ func TestRunnerStopDuringACheckCancelsItAndWaitsForIt(t *testing.T) {
 	if err := <-stopped; err != nil {
 		t.Fatalf("Stop() = %v", err)
 	}
-	waitDone(t, h.r)
-	if err := h.r.Err(); err != nil {
+	waitDone(t, h.s)
+	if err := h.s.Err(); err != nil {
 		t.Errorf("Err() = %v, want nil after Stop", err)
 	}
 	if got := h.logged(slog.LevelWarn, msgCycleFailed); len(got) != 0 {
@@ -593,7 +594,7 @@ func TestRunnerStopDuringACheckCancelsItAndWaitsForIt(t *testing.T) {
 	h.wantNoArm()
 }
 
-func TestRunnerStopReturnsTheContextErrorWhenACheckOutlastsIt(t *testing.T) {
+func TestServiceStopReturnsTheContextErrorWhenACheckOutlastsIt(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -603,14 +604,14 @@ func TestRunnerStopReturnsTheContextErrorWhenACheckOutlastsIt(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := h.r.Stop(ctx); !errors.Is(err, context.Canceled) {
+	if err := h.s.Stop(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("Stop() = %v, want context.Canceled", err)
 	}
 	c.ret <- nil
-	waitDone(t, h.r)
+	waitDone(t, h.s)
 }
 
-func TestRunnerCheckThatOverrunsTheTimeoutIsCancelledAndTheRunnerKeepsTicking(t *testing.T) {
+func TestServiceCheckThatOverrunsTheTimeoutIsCancelledAndTheServiceKeepsTicking(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -636,13 +637,13 @@ func TestRunnerCheckThatOverrunsTheTimeoutIsCancelledAndTheRunnerKeepsTicking(t 
 	h.check(DefaultInterval-testTimeout, nil, DefaultInterval)
 }
 
-func TestRunnerCheckContextOutlivesTheStartContextAndKeepsItsValues(t *testing.T) {
+func TestServiceCheckContextOutlivesTheStartContextAndKeepsItsValues(t *testing.T) {
 	t.Parallel()
 
 	type key struct{}
 	h := newHarness(t, DefaultSettings(), nil)
 	startCtx, cancel := context.WithCancel(context.WithValue(t.Context(), key{}, "v"))
-	if err := h.r.Start(startCtx); err != nil {
+	if err := h.s.Start(startCtx); err != nil {
 		t.Fatalf("Start() = %v", err)
 	}
 	cancel()
@@ -660,12 +661,12 @@ func TestRunnerCheckContextOutlivesTheStartContextAndKeepsItsValues(t *testing.T
 	h.wantArmed(DefaultInterval)
 }
 
-func TestRunnerCycleTimeoutRecordIsLoggedUnderTheStartContextsValues(t *testing.T) {
+func TestServiceCycleTimeoutRecordIsLoggedUnderTheStartContextsValues(t *testing.T) {
 	t.Parallel()
 
 	type key struct{}
 	h := newHarness(t, DefaultSettings(), nil)
-	if err := h.r.Start(context.WithValue(t.Context(), key{}, "v")); err != nil {
+	if err := h.s.Start(context.WithValue(t.Context(), key{}, "v")); err != nil {
 		t.Fatalf("Start() = %v", err)
 	}
 	h.clock.Advance(h.armed())
@@ -684,12 +685,12 @@ func TestRunnerCycleTimeoutRecordIsLoggedUnderTheStartContextsValues(t *testing.
 	}
 }
 
-func TestRunnerRejectedReloadIsLoggedUnderTheReloadContextsValues(t *testing.T) {
+func TestServiceRejectedReloadIsLoggedUnderTheReloadContextsValues(t *testing.T) {
 	t.Parallel()
 
 	type key struct{}
 	h := newHarness(t, Settings{Interval: 2 * time.Hour, AutoApply: true}, nil)
-	h.r.reload(context.WithValue(t.Context(), key{}, "v"), Settings{Interval: time.Minute})
+	h.s.reload(context.WithValue(t.Context(), key{}, "v"), Settings{Interval: time.Minute})
 
 	got := h.logged(slog.LevelWarn, msgReloadRejected)
 	if len(got) != 1 {
@@ -700,7 +701,7 @@ func TestRunnerRejectedReloadIsLoggedUnderTheReloadContextsValues(t *testing.T) 
 	}
 }
 
-func TestRunnerCheckRequiringARestartEndsTheRunner(t *testing.T) {
+func TestServiceCheckRequiringARestartEndsTheService(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -709,15 +710,15 @@ func TestRunnerCheckRequiringARestartEndsTheRunner(t *testing.T) {
 	c := h.call()
 	c.ret <- fmt.Errorf("installed v2: %w", daemon.ErrRestartRequired)
 
-	waitDone(t, h.r)
-	if err := h.r.Err(); !errors.Is(err, daemon.ErrRestartRequired) {
+	waitDone(t, h.s)
+	if err := h.s.Err(); !errors.Is(err, daemon.ErrRestartRequired) {
 		t.Errorf("Err() = %v, want daemon.ErrRestartRequired", err)
 	}
-	h.r.mu.Lock()
-	parent := h.r.ctx
-	h.r.mu.Unlock()
+	h.s.mu.Lock()
+	parent := h.s.ctx
+	h.s.mu.Unlock()
 	if parent.Err() == nil {
-		t.Error("the parent context of the checks is not done once the runner has ended")
+		t.Error("the parent context of the checks is not done once the scheduler has ended")
 	}
 	if got := h.logged(slog.LevelInfo, msgRestartRequired); len(got) != 1 {
 		t.Errorf("logged %d %q records, want 1", len(got), msgRestartRequired)
@@ -726,15 +727,15 @@ func TestRunnerCheckRequiringARestartEndsTheRunner(t *testing.T) {
 	h.clock.Advance(2 * DefaultInterval)
 	h.wantNoCall()
 
-	if err := h.r.Stop(context.Background()); err != nil {
+	if err := h.s.Stop(context.Background()); err != nil {
 		t.Errorf("Stop() = %v", err)
 	}
-	if err := h.r.Err(); !errors.Is(err, daemon.ErrRestartRequired) {
+	if err := h.s.Err(); !errors.Is(err, daemon.ErrRestartRequired) {
 		t.Errorf("Err() after Stop = %v, want daemon.ErrRestartRequired", err)
 	}
 }
 
-func TestRunnerCheckRequiringARestartWinsOverAConcurrentStop(t *testing.T) {
+func TestServiceCheckRequiringARestartWinsOverAConcurrentStop(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -742,21 +743,21 @@ func TestRunnerCheckRequiringARestartWinsOverAConcurrentStop(t *testing.T) {
 	h.clock.Advance(j)
 	c := h.call()
 
-	stopped := stopAsync(h.r)
+	stopped := stopAsync(h.s)
 	<-c.ctx.Done()
 	c.ret <- fmt.Errorf("installed v2: %w", daemon.ErrRestartRequired)
 
 	if err := <-stopped; err != nil {
 		t.Fatalf("Stop() = %v", err)
 	}
-	waitDone(t, h.r)
-	if err := h.r.Err(); !errors.Is(err, daemon.ErrRestartRequired) {
+	waitDone(t, h.s)
+	if err := h.s.Err(); !errors.Is(err, daemon.ErrRestartRequired) {
 		t.Errorf("Err() = %v, want daemon.ErrRestartRequired", err)
 	}
 	h.wantNoArm()
 }
 
-func TestRunnerKeepsTickingAfterAFailedCheck(t *testing.T) {
+func TestServiceKeepsTickingAfterAFailedCheck(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -771,98 +772,120 @@ func TestRunnerKeepsTickingAfterAFailedCheck(t *testing.T) {
 		t.Errorf("warning err = %q, want the check's error", err)
 	}
 	select {
-	case <-h.r.Done():
+	case <-h.s.Done():
 		t.Fatal("Done closed after a failed check")
 	default:
 	}
 	h.check(DefaultInterval, nil, DefaultInterval)
 }
 
-func TestRunnerCheckThatPanicsEndsTheRunnerWithAPanicError(t *testing.T) {
+func TestServiceCheckThatPanicsEndsTheServiceWithAPanicError(t *testing.T) {
 	t.Parallel()
 
+	var (
+		logMu   sync.Mutex
+		records []record
+	)
+	logger := logging.Wrap(captureHandler{mu: &logMu, records: &records}, logging.HandlerOptions{})
+	cause := errors.New("connection refused")
 	clock := newArmingClock(time.Unix(0, 0))
-	r, err := newRunner(
-		func(context.Context) error { panic("boom") },
+	s, err := newScheduler(
+		func(context.Context) error { panic(cause) },
 		func() (string, error) { return testPath, nil },
 		DefaultSettings(),
-		WithRunnerClock(clock), WithName("updater"),
+		WithServiceClock(clock), WithServiceLogger(logger), WithName("updater"),
 	)
 	if err != nil {
-		t.Fatalf("newRunner() error = %v", err)
+		t.Fatalf("newScheduler() error = %v", err)
 	}
-	if err := r.Start(t.Context()); err != nil {
+	if err := s.Start(t.Context()); err != nil {
 		t.Fatalf("Start() = %v", err)
 	}
 	clock.Advance(<-clock.armed)
 
-	waitDone(t, r)
-	var panicErr *daemon.PanicError
-	if err := r.Err(); !errors.As(err, &panicErr) || panicErr.Runner != "updater" || panicErr.Value != "boom" {
-		t.Errorf("Err() = %v, want a *daemon.PanicError of runner updater with value boom", err)
+	waitDone(t, s)
+	var panicErr *host.PanicError
+	if err := s.Err(); !errors.As(err, &panicErr) || panicErr.Member != "updater" || panicErr.Value != cause {
+		t.Errorf("Err() = %v, want a *host.PanicError of member updater with value %v", err, cause)
 	}
+
+	logMu.Lock()
+	defer logMu.Unlock()
+	var logged []record
+	for _, r := range records {
+		if r.level == slog.LevelError {
+			logged = append(logged, r)
+		}
+	}
+	if len(logged) != 1 || logged[0].msg != msgCheckPanicked {
+		t.Fatalf("logged %v at Error, want one %q record", logged, msgCheckPanicked)
+	}
+	if got := logged[0].attrs["service"].String(); got != "updater" {
+		t.Errorf("%q service attr = %q, want updater", msgCheckPanicked, got)
+	}
+	wantLogged(t, logged[0], cause)
 }
 
-func TestRunnerStartTwiceFails(t *testing.T) {
+func TestServiceStartTwiceFails(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
 	h.begin()
-	if err := h.r.Start(t.Context()); !errors.Is(err, errRunnerStarted) {
-		t.Errorf("second Start() = %v, want errRunnerStarted", err)
+	if err := h.s.Start(t.Context()); !errors.Is(err, errServiceStarted) {
+		t.Errorf("second Start() = %v, want errServiceStarted", err)
 	}
 	h.wantNoArm()
 }
 
-func TestRunnerStopBeforeStartLeavesItNeverStarted(t *testing.T) {
+func TestServiceStopBeforeStartLeavesItNeverStarted(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
-	if err := h.r.Stop(context.Background()); err != nil {
+	if err := h.s.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop() = %v", err)
 	}
-	if err := h.r.Start(t.Context()); !errors.Is(err, context.Canceled) {
+	if err := h.s.Start(t.Context()); !errors.Is(err, context.Canceled) {
 		t.Errorf("Start() after Stop = %v, want context.Canceled", err)
 	}
 	h.wantNoArm()
 	select {
-	case <-h.r.Done():
-		t.Error("Done closed for a runner never started")
+	case <-h.s.Done():
+		t.Error("Done closed for a scheduler never started")
 	default:
 	}
 }
 
-func TestNewRunnerDefaults(t *testing.T) {
+func TestNewServiceDefaults(t *testing.T) {
 	t.Parallel()
 
-	r, err := newRunner(func(context.Context) error { return nil }, func() (string, error) { return "", nil }, Settings{})
+	s, err := newScheduler(func(context.Context) error { return nil }, func() (string, error) { return "", nil }, Settings{})
 	if err != nil {
-		t.Fatalf("newRunner() error = %v", err)
+		t.Fatalf("newScheduler() error = %v", err)
 	}
-	if r.Name() != "selfupdate" {
-		t.Errorf("Name() = %q, want selfupdate", r.Name())
+	if s.Name() != "selfupdate" {
+		t.Errorf("Name() = %q, want selfupdate", s.Name())
 	}
-	if r.cycleTimeout != 10*time.Minute {
-		t.Errorf("cycle timeout = %v, want 10m", r.cycleTimeout)
+	if s.cycleTimeout != 10*time.Minute {
+		t.Errorf("cycle timeout = %v, want 10m", s.cycleTimeout)
 	}
-	if r.interval != DefaultInterval {
-		t.Errorf("interval = %v, want %v for a zero Interval", r.interval, DefaultInterval)
+	if s.interval != DefaultInterval {
+		t.Errorf("interval = %v, want %v for a zero Interval", s.interval, DefaultInterval)
 	}
-	if !clock.IsSystem(r.clock) {
-		t.Errorf("clock = %T, want the system clock", r.clock)
+	if !clock.IsSystem(s.clock) {
+		t.Errorf("clock = %T, want the system clock", s.clock)
 	}
 
-	named, err := newRunner(func(context.Context) error { return nil }, func() (string, error) { return "", nil },
+	named, err := newScheduler(func(context.Context) error { return nil }, func() (string, error) { return "", nil },
 		Settings{}, WithName("updater"))
 	if err != nil {
-		t.Fatalf("newRunner(WithName) error = %v", err)
+		t.Fatalf("newScheduler(WithName) error = %v", err)
 	}
 	if named.Name() != "updater" {
 		t.Errorf("Name() = %q, want updater", named.Name())
 	}
 }
 
-func TestNewRunnerRejects(t *testing.T) {
+func TestNewServiceRejects(t *testing.T) {
 	t.Parallel()
 
 	cycle := func(context.Context) error { return nil }
@@ -872,53 +895,53 @@ func TestNewRunnerRejects(t *testing.T) {
 		cycle    func(context.Context) error
 		path     func() (string, error)
 		settings Settings
-		opts     []RunnerOption
+		opts     []ServiceOption
 	}{
 		{name: "nil cycle", path: path},
 		{name: "nil path", cycle: cycle},
 		{name: "interval below the minimum", cycle: cycle, path: path, settings: Settings{Interval: 59 * time.Minute}},
 		{name: "negative interval", cycle: cycle, path: path, settings: Settings{Interval: -time.Hour}},
-		{name: "nil logger", cycle: cycle, path: path, opts: []RunnerOption{WithRunnerLogger(nil)}},
-		{name: "nil clock", cycle: cycle, path: path, opts: []RunnerOption{WithRunnerClock(nil)}},
-		{name: "blank name", cycle: cycle, path: path, opts: []RunnerOption{WithName(" ")}},
-		{name: "zero cycle timeout", cycle: cycle, path: path, opts: []RunnerOption{WithCycleTimeout(0)}},
-		{name: "negative cycle timeout", cycle: cycle, path: path, opts: []RunnerOption{WithCycleTimeout(-time.Second)}},
+		{name: "nil logger", cycle: cycle, path: path, opts: []ServiceOption{WithServiceLogger(nil)}},
+		{name: "nil clock", cycle: cycle, path: path, opts: []ServiceOption{WithServiceClock(nil)}},
+		{name: "blank name", cycle: cycle, path: path, opts: []ServiceOption{WithName(" ")}},
+		{name: "zero cycle timeout", cycle: cycle, path: path, opts: []ServiceOption{WithCycleTimeout(0)}},
+		{name: "negative cycle timeout", cycle: cycle, path: path, opts: []ServiceOption{WithCycleTimeout(-time.Second)}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if r, err := newRunner(tt.cycle, tt.path, tt.settings, tt.opts...); err == nil {
-				t.Errorf("newRunner() = %v, nil; want an error", r)
+			if s, err := newScheduler(tt.cycle, tt.path, tt.settings, tt.opts...); err == nil {
+				t.Errorf("newScheduler() = %v, nil; want an error", s)
 			}
 		})
 	}
 }
 
-func TestRunnerStopWhileStartResolvesThePathArmsNothing(t *testing.T) {
+func TestServiceStopWhileStartResolvesThePathArmsNothing(t *testing.T) {
 	t.Parallel()
 
 	clock := newArmingClock(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
-	var r *runner
+	var s *scheduler
 	stopErr := make(chan error, 1)
 	path := func() (string, error) {
-		stopErr <- r.Stop(context.Background())
+		stopErr <- s.Stop(context.Background())
 		return testPath, nil
 	}
-	r, err := newRunner(func(context.Context) error {
-		t.Error("cycle called on a runner stopped before it armed")
+	s, err := newScheduler(func(context.Context) error {
+		t.Error("cycle called on a scheduler stopped before it armed")
 		return nil
-	}, path, DefaultSettings(), WithRunnerClock(clock))
+	}, path, DefaultSettings(), WithServiceClock(clock))
 	if err != nil {
-		t.Fatalf("newRunner() error = %v", err)
+		t.Fatalf("newScheduler() error = %v", err)
 	}
 
-	if err := r.Start(t.Context()); !errors.Is(err, context.Canceled) {
+	if err := s.Start(t.Context()); !errors.Is(err, context.Canceled) {
 		t.Errorf("Start() = %v, want context.Canceled", err)
 	}
 	if err := <-stopErr; err != nil {
 		t.Errorf("Stop() = %v, want nil", err)
 	}
-	waitDone(t, r)
+	waitDone(t, s)
 	select {
 	case d := <-clock.armed:
 		t.Errorf("armed a timer for %v, want none", d)
@@ -926,7 +949,7 @@ func TestRunnerStopWhileStartResolvesThePathArmsNothing(t *testing.T) {
 	}
 }
 
-func TestRunnerReloadStopsTheTimerItReplacesAndItsFiredCallbackRunsNoCycle(t *testing.T) {
+func TestServiceReloadStopsTheTimerItReplacesAndItsFiredCallbackRunsNoCycle(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -935,7 +958,7 @@ func TestRunnerReloadStopsTheTimerItReplacesAndItsFiredCallbackRunsNoCycle(t *te
 	replaced := h.timer(DefaultInterval)
 
 	h.clock.Advance(time.Hour)
-	h.r.reload(t.Context(), Settings{Interval: 3 * time.Hour, AutoApply: true})
+	h.s.reload(t.Context(), Settings{Interval: 3 * time.Hour, AutoApply: true})
 	h.wantArmed(2 * time.Hour)
 	h.wantStopped(replaced)
 
@@ -944,7 +967,7 @@ func TestRunnerReloadStopsTheTimerItReplacesAndItsFiredCallbackRunsNoCycle(t *te
 	h.check(2*time.Hour, nil, 3*time.Hour)
 }
 
-func TestRunnerCheckContextEndsOnceTheCheckReturns(t *testing.T) {
+func TestServiceCheckContextEndsOnceTheCheckReturns(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, DefaultSettings(), nil)
@@ -1040,7 +1063,7 @@ func (c *syncClock) advance(d time.Duration) {
 	}
 }
 
-func TestRunnerUnderASynchronousClockFiringReturnsWhileTheCheckRunsAndStopWaitsForIt(t *testing.T) {
+func TestServiceUnderASynchronousClockFiringReturnsWhileTheCheckRunsAndStopWaitsForIt(t *testing.T) {
 	t.Parallel()
 
 	clock := &syncClock{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
@@ -1054,12 +1077,12 @@ func TestRunnerUnderASynchronousClockFiringReturnsWhileTheCheckRunsAndStopWaitsF
 	}
 	// A path that fails makes the first check due at once, at no delay.
 	path := func() (string, error) { return "", errors.New("no path") }
-	r, err := newRunner(cycle, path, DefaultSettings(),
-		WithRunnerClock(clock), WithRunnerLogger(logging.Discard()), WithCycleTimeout(testTimeout))
+	s, err := newScheduler(cycle, path, DefaultSettings(),
+		WithServiceClock(clock), WithServiceLogger(logging.Discard()), WithCycleTimeout(testTimeout))
 	if err != nil {
-		t.Fatalf("newRunner() error = %v", err)
+		t.Fatalf("newScheduler() error = %v", err)
 	}
-	if err := r.Start(t.Context()); err != nil {
+	if err := s.Start(t.Context()); err != nil {
 		t.Fatalf("Start() = %v", err)
 	}
 
@@ -1082,7 +1105,7 @@ func TestRunnerUnderASynchronousClockFiringReturnsWhileTheCheckRunsAndStopWaitsF
 		t.Fatal("the cycle was not called")
 	}
 
-	stopped := stopAsync(r)
+	stopped := stopAsync(s)
 	select {
 	case <-ctx.Done():
 	case <-time.After(failAfter):
@@ -1092,7 +1115,7 @@ func TestRunnerUnderASynchronousClockFiringReturnsWhileTheCheckRunsAndStopWaitsF
 	select {
 	case err := <-stopped:
 		t.Fatalf("Stop() = %v before the check returned, want it to wait", err)
-	case <-r.Done():
+	case <-s.Done():
 		t.Fatal("Done closed before the check returned")
 	default:
 	}
@@ -1106,8 +1129,50 @@ func TestRunnerUnderASynchronousClockFiringReturnsWhileTheCheckRunsAndStopWaitsF
 	case <-time.After(failAfter):
 		t.Fatal("Stop did not return once the check returned")
 	}
-	waitDone(t, r)
-	if err := r.Err(); err != nil {
+	waitDone(t, s)
+	if err := s.Err(); err != nil {
 		t.Errorf("Err() = %v, want nil after Stop", err)
+	}
+}
+
+func TestServiceLogsTheErrorOfACheck(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("connection refused")
+	tests := []struct {
+		name     string
+		timedOut bool
+		err      error
+		level    slog.Level
+		msg      string
+	}{
+		{name: "failed check", err: cause, level: slog.LevelWarn, msg: msgCycleFailed},
+		{name: "timed out check", timedOut: true, err: cause, level: slog.LevelWarn, msg: msgCycleTimedOut},
+		{name: "restart required", err: errors.Join(daemon.ErrRestartRequired, cause), level: slog.LevelInfo, msg: msgRestartRequired},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t, DefaultSettings(), nil)
+			h.clock.Advance(h.begin())
+			c := h.call()
+			if tt.timedOut {
+				h.clock.Advance(testTimeout)
+				<-c.ctx.Done()
+			}
+			c.ret <- tt.err
+			if errors.Is(tt.err, daemon.ErrRestartRequired) {
+				waitDone(t, h.s)
+			} else {
+				h.armed()
+			}
+
+			got := h.logged(tt.level, tt.msg)
+			if len(got) != 1 {
+				t.Fatalf("logged %d %q records, want 1", len(got), tt.msg)
+			}
+			wantLogged(t, got[0], cause)
+		})
 	}
 }

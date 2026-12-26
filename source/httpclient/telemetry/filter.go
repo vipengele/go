@@ -45,9 +45,8 @@ func WithBaggage() Option {
 // adds a Redaction.Pattern rule for it. The zero Redaction redacts nothing, so passing it exports
 // every error text as written.
 //
-// The error text is the text of the error the Transport the Filter wraps returns. httpclient's Engine
-// cuts the URL of a *url.Error to its scheme, host and path; an Engine of another kind whose errors
-// quote a URL's userinfo or query hands that text to red.
+// The error text is the text of the error the Transport the Filter wraps returns, the URL it names
+// included.
 //
 // It reaches the client span alone. A span a caller starts itself is redacted only when the service
 // builds telemetry/core with telemetry.WithSpanErrorText and the same Redaction:
@@ -80,9 +79,8 @@ func WithRedaction(red redaction.Redaction) Option {
 //		opts = append(opts, httpclient.WithFilter(f))
 //	}
 //
-// The span is named by the method. Neither a URL's query nor its userinfo reaches the span: otelhttp
-// records the URL attributes from a copy of the URL that keeps the scheme, host and path alone, and
-// the Transport the Filter wraps still sends the request's own URL. Headers are not recorded.
+// The span is named by the method. Its url.full is the request's URL, query included, as otelhttp
+// records it. Headers are not recorded.
 //
 // The span carries error text as WithRedaction describes; a Filter inside the chain finds that span
 // in the request's context and its error text is redacted the same way.
@@ -106,7 +104,11 @@ func Filter(t *telemetry.Telemetry, opts ...Option) (httpclient.Filter, bool) {
 	return httpclient.NewFilter(FilterName, httpclient.OrderObservability, func(next httpclient.Transport) httpclient.Transport {
 		instrumented := otelhttp.NewTransport(
 			httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
-				return sendOriginal(req, next)
+				// req is otelhttp's own clone, whose Trailer is a copy: the body sets the trailer
+				// values at EOF on the caller's map, so sending the copy would send empty trailers.
+				req.Trailer, _ = req.Context().Value(trailerKey{}).(http.Header)
+
+				return next.RoundTrip(req)
 			}),
 			otelhttp.WithTracerProvider(tracerProvider),
 			otelhttp.WithMeterProvider(meterProvider),
@@ -114,44 +116,11 @@ func Filter(t *telemetry.Telemetry, opts ...Option) (httpclient.Filter, bool) {
 		)
 
 		return httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
-			return sendStripped(req, instrumented)
+			return instrumented.RoundTrip(req.WithContext(context.WithValue(req.Context(), trailerKey{}, req.Trailer)))
 		})
 	}), true
 }
 
-// originalRequestKey is the context key under which sendStripped keeps the caller's request for
-// sendOriginal.
-type originalRequestKey struct{}
-
-// sendStripped sends a copy of req through instrumented whose URL has no userinfo, query or
-// fragment, since otelhttp records the span's URL attributes from it and redacts only the values of
-// a few query parameters it knows. The opaque text of an opaque URL, which can hold both, is dropped
-// too. req itself is left unchanged.
-func sendStripped(req *http.Request, instrumented http.RoundTripper) (*http.Response, error) {
-	u := *req.URL
-	u.Opaque = ""
-	u.User = nil
-	u.RawQuery = ""
-	u.ForceQuery = false
-	u.Fragment = ""
-	u.RawFragment = ""
-
-	stripped := req.WithContext(context.WithValue(req.Context(), originalRequestKey{}, req))
-	stripped.URL = &u
-
-	return instrumented.RoundTrip(stripped)
-}
-
-// sendOriginal sends req, the request otelhttp hands on with the traceparent in its headers, through
-// next with the URL and the Trailer map of the request sendStripped kept. otelhttp clones the
-// request, and the clone's Trailer is a copy: the body sets the trailer values at EOF on the
-// caller's map, so sending the copy would send empty trailers.
-func sendOriginal(req *http.Request, next httpclient.Transport) (*http.Response, error) {
-	if orig, ok := req.Context().Value(originalRequestKey{}).(*http.Request); ok {
-		req = req.WithContext(req.Context())
-		req.URL = orig.URL
-		req.Trailer = orig.Trailer
-	}
-
-	return next.RoundTrip(req)
-}
+// trailerKey is the context key under which the Filter hands the caller's Trailer map to the
+// Transport otelhttp wraps.
+type trailerKey struct{}

@@ -22,8 +22,9 @@ var (
 
 // The messages of the records Apply logs, both with the release's tag under "version":
 // msgPostUpdateFailed at Warn, with the error under "err", for post-update hooks that failed, which
-// never fail the update; and msgNotSupervised at Warn, with the label under "label", for a process
-// no service supervisor restarts, so the installed binary runs only once something starts it.
+// never fail the update; and
+// msgNotSupervised at Warn, with the label under "label", for a process no service supervisor
+// restarts, so the installed binary runs only once something starts it.
 const (
 	msgPostUpdateFailed = "self-update post-update hook failed"
 	msgNotSupervised    = "self-update installed, but no service supervisor restarts the process"
@@ -76,7 +77,7 @@ func (g *applyGuard) BackupInUse(ctx context.Context) (bool, error) {
 // Apply installs the release sel names through cfg, recording the update pending before the
 // executable is swapped, so that the next boots of the installed build are judged by Boot and
 // confirmed by Confirm. It returns an error wrapping daemon.ErrRestartRequired once the update is
-// installed: a Runner that returns it ends Supervisor.Run with an error for which
+// installed: a member of a Host that exits with it ends host.Host.Run with an error for which
 // daemon.RestartRequested is true, and the process exits so its supervisor starts the installed
 // binary.
 //

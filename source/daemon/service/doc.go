@@ -84,7 +84,7 @@
 // # Readiness
 //
 // WithSystemdNotify makes the unit Type=notify in place of Type=simple, so systemd waits for the
-// service to report READY=1 (daemon.WithSystemd sends it). Given a watchdog interval it also
+// service to report READY=1 (daemon.UseSystemd sends it). Given a watchdog interval it also
 // writes WatchdogSec= in whole milliseconds, and the service must ping within it or systemd
 // restarts it. New validates the option on every GOOS, wrapping ErrInvalidConfig, and the other
 // drivers ignore it.
@@ -164,7 +164,7 @@
 // self-update.
 //
 // windows: the SCM does not relaunch a service that stops with exit code 0,
-// so a restart requested by a Runner is a non-zero service exit, which the
+// so a restart requested by a member is a non-zero service exit, which the
 // recovery action restarts (ADR-0034,
 // a-requested-restart-on-windows-is-a-non-zero-service-exit.md). Stop stops
 // the service and waits until it is stopped; a service stopped on request

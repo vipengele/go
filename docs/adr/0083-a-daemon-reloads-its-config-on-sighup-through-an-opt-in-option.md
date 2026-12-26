@@ -8,6 +8,8 @@ asks for reload. It fills the reload item that
 scope. Reload needs no `*_windows.go` file; those `daemon` holds serve other work, such as the Windows
 service of `0034-a-requested-restart-on-windows-is-a-non-zero-service-exit.md`, and have CI
 run its tests on Windows (`0030-windows-tests-run-for-projects-with-windows-files.md`).
+`0065-a-host-runs-hosted-services-and-tasks-and-a-daemon-is-a-group-of-them.md`
+puts a companion of the Host, `daemon.UseReload`, in place of the Supervisor's `Option`.
 
 `daemon.WithReload[T](load)` is an `Option` of the Supervisor. Given it, `Run` subscribes to SIGHUP
 and, on each one, calls `load` and offers the result to every running Runner that implements

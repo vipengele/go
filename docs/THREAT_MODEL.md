@@ -13,8 +13,8 @@ and services that import it, with their privileges and their configuration. The 
 `.github/workflows/release-tool.yml`, the reusable workflow that builds and signs the releases of tools
 built on `update`.
 
-A library opens a port or sends a request only when the application asks it to: `httpserver`, and the
-HTTP Runner of `daemon`, listen; `httpclient`, `update`, `filestore/s3`, `postgres`, `ai/anthropic` and
+A library opens a port or sends a request only when the application asks it to: `httpserver`, which a
+daemon serves HTTP through, listens; `httpclient`, `update`, `filestore/s3`, `postgres`, `ai/anthropic` and
 `telemetry/core` connect out.
 
 ## What we protect
@@ -65,13 +65,21 @@ wrote it.
 | Data | In logs and telemetry |
 |---|---|
 | Opaque internal IDs | allowed |
+| Request URLs, query included | allowed: they carry nothing private, as said below |
 | Credentials, session tokens, reset tokens | never |
 | Contact details, email addresses included | never |
 | Whole request or user objects | only when redacted |
 | IP addresses | allowed in server logs and audit records |
 
+- **We assume, and trust, that the URL of a request carries no private information**: no credential, no
+  token and no personal data in its userinfo, path, query or fragment. So a URL is logged, named in an
+  error, served on `/status` and exported in a span as it is, and no library strips, masks or withholds
+  any part of it. Whoever puts private data in a URL has the defect, and the fix is to send that data in
+  a header or a body. A URL that shows up in a log, an error or a span is not a finding.
+- That covers the URLs of HTTP requests, sent and received. A connection string, such as a database URL or
+  a telemetry collector's endpoint, holds a credential by design and stays a secret.
 - **Library code never logs what the table forbids. The application's redaction rules cover what the
-  application passes in**, such as a credential in a URL path.
+  application passes in.**
 - **A function that takes an ID assumes it is opaque**, so the ID may be logged. Passing an email address, a
   name or another contact detail as an ID is the caller's error.
 - **An error must never quote the value of a setting marked secret.**
@@ -99,7 +107,7 @@ wrote it.
 - **Identity**: `commons/securityctx`. Only code that has just authenticated a caller calls `Establish`; a
   context with no security context grants nothing (ADR-0095).
 - **Serving HTTP**: `httpserver.New`, whose middleware order cannot be changed (ADR-0084).
-- **Calling out**: `httpclient`, for the redirect policy, the size caps and the cleaned error text.
+- **Calling out**: `httpclient`, for the redirect policy and the size caps.
 - **Files**: `cli/state` writes atomically with mode 0600; `cli/spec/paths` creates directories with 0700.
 - **Signatures**: `update/internal/minisign`.
 

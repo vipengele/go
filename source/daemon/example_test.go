@@ -7,8 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
-	"os/signal"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -17,12 +15,21 @@ import (
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
+	"go.vipengele.org/httpserver"
 	"go.vipengele.org/httpserver/health"
 )
 
-// serve runs a daemon of three Runners: a background worker at the default Order, an HTTP server
-// at DefaultHTTPOrder, and a client that starts once the server is ready, calls it, then asks for
-// a restart. A requested restart is a clean exit, so serve returns nil for it.
+// idle is the work of a member with nothing to do but wait to be stopped.
+func idle(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// serve runs a daemon that is a Group of three members: a background worker at the default Order,
+// an HTTP server at httpserver.DefaultHTTPOrder, and a client that starts once the server is ready,
+// calls it, then asks for a restart. A requested restart is a clean exit, so serve returns nil for
+// it. A main leaves out host.Secondary.
 func serve(ctx context.Context) error {
 	var lc net.ListenConfig
 	l, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
@@ -31,7 +38,7 @@ func serve(ctx context.Context) error {
 	}
 	url := "http://" + l.Addr().String() + "/"
 
-	worker := daemon.Func("worker", func(ctx context.Context) error {
+	worker := host.NewService("worker", func(ctx context.Context) error {
 		<-ctx.Done()
 		fmt.Println("worker stopped")
 		return ctx.Err()
@@ -44,9 +51,9 @@ func serve(ctx context.Context) error {
 			_, _ = io.WriteString(w, "hello")
 		}),
 	}
-	server := daemon.NewHTTPServerListener(srv, l)
+	server := httpserver.NewListenerService(srv, l)
 
-	client := daemon.Func("client", func(ctx context.Context) error {
+	client := host.NewService("client", func(ctx context.Context) error {
 		// The request is an operation of its own, so it runs as a unit of work with a Correlation ID.
 		ctx, done := execctx.NewUnitOfWork(ctx)
 		defer done()
@@ -68,14 +75,15 @@ func serve(ctx context.Context) error {
 		}
 		fmt.Println("client got:", string(body))
 		return daemon.ErrRestartRequired
-	}, daemon.WithOrder(daemon.DefaultHTTPOrder+1))
+	}, host.WithOrder(httpserver.DefaultHTTPOrder+1))
 
-	sup, err := daemon.New([]daemon.Runner{client, server, worker})
+	h, err := host.New(host.Secondary())
 	if err != nil {
 		return err
 	}
+	h.Add(host.NewGroup("daemon", client, server, worker))
 
-	err = sup.Run(ctx)
+	err = h.Run(ctx)
 	if daemon.RestartRequested(err) {
 		fmt.Println("restart requested")
 		return nil
@@ -83,9 +91,9 @@ func serve(ctx context.Context) error {
 	return err
 }
 
-func ExampleSupervisor() {
-	// A daemon passes a context its signal handler cancels; this one stops when the client asks
-	// for a restart.
+func Example() {
+	// A daemon calls host.UseSignals to stop on SIGINT or SIGTERM; this one stops when the client
+	// asks for a restart.
 	fmt.Println("serve:", serve(context.Background()))
 	// Output:
 	// handler: GET /
@@ -106,7 +114,7 @@ func exampleIdentity() spec.Identity {
 	}
 }
 
-// A program without a Supervisor holds the instance lock itself for as long as it works.
+// A program without a host.Host holds the instance lock itself for as long as it works.
 func ExampleAcquireInstance() {
 	in, err := daemon.AcquireInstance(exampleIdentity(), paths.Options{})
 	if err != nil {
@@ -123,99 +131,50 @@ func ExampleAcquireInstance() {
 	fmt.Println("running as the only instance; lock", in.Path())
 }
 
-// A program run by a Supervisor has Run hold the instance lock from before the first Start until
-// every Runner has been stopped. A main that is not run by cli/core starts the root execution context
-// once, before Run.
-func ExampleWithInstanceLock() {
-	if err := execctx.Start(nil, execctx.WithServiceName("demo")); err != nil {
-		fmt.Println("start:", err)
-		return
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
-	worker := daemon.Func("worker", func(ctx context.Context) error {
-		<-ctx.Done()
-		return ctx.Err()
-	})
-
-	sup, err := daemon.New([]daemon.Runner{worker},
-		daemon.WithInstanceLock(exampleIdentity(), paths.Options{}))
-	if err != nil {
-		fmt.Println("new:", err)
-		return
-	}
-
-	err = sup.Run(ctx)
-	if errors.Is(err, daemon.ErrAlreadyRunning) {
-		fmt.Println("already running:", err)
-		return
-	}
-	if err != nil {
-		fmt.Println("run:", err)
-	}
-}
-
-// A program run as a systemd service with Type=notify tells systemd when it is ready, that it is
-// stopping and, with WatchdogSec=, that its liveness checks pass. A program on cli/core passes the
-// LookupEnv of its spec.Env; os.LookupEnv stands in for it here. Outside systemd nothing is sent. A
-// main that is not run by cli/core also calls execctx.Start first, as ExampleWithInstanceLock does.
-func ExampleWithSystemd() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
-	registry := health.New()
-	worker := daemon.Func("worker", func(ctx context.Context) error {
-		<-ctx.Done()
-		return ctx.Err()
-	})
-
-	sup, err := daemon.New([]daemon.Runner{worker},
-		daemon.WithHealth(registry),
-		daemon.WithSystemd(os.LookupEnv))
-	if err != nil {
-		fmt.Println("new:", err)
-		return
-	}
-
-	if err := sup.Run(ctx); err != nil {
-		fmt.Println("run:", err)
-	}
-}
-
-// reloadable is a Runner that applies a new configuration without restarting.
-type reloadable struct {
-	daemon.Runner
-}
+// reloadable is a member that applies a new configuration without restarting.
+type reloadable struct{ host.Service }
 
 func (reloadable) Reload(_ context.Context, cfg string) error {
 	fmt.Println("reloaded:", cfg)
 	return nil
 }
 
-// A program reloads its configuration on SIGHUP: Run calls the load function and offers the result
-// to every running Runner that implements Reloader for its type. A program on cli/core passes a
-// closure over its loader; load stands in for it here. A main that is not run by cli/core also calls
-// execctx.Start first, as ExampleWithInstanceLock does.
-func ExampleWithReload() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
+// noUpdate is the UpdateGuard of a build that no update installed. A daemon that updates itself
+// passes a *selfupdate.Machine.
+type noUpdate struct{}
 
-	load := func(context.Context) (string, error) { return "config", nil }
+func (noUpdate) Boot(context.Context) (bool, error) { return false, nil }
 
-	worker := reloadable{daemon.Func("worker", func(ctx context.Context) error {
-		<-ctx.Done()
-		return ctx.Err()
-	})}
+func (noUpdate) Confirm(context.Context) error { return nil }
 
-	sup, err := daemon.New([]daemon.Runner{worker},
-		daemon.WithReload(func(ctx context.Context) (string, error) { return load(ctx) }))
+// A daemon adds the companions it needs and its members, as one Group. A program on cli/core passes
+// UseReload a closure over its loader; this one stands in for it.
+func Example_companions() {
+	h, err := host.New()
 	if err != nil {
 		fmt.Println("new:", err)
 		return
 	}
 
-	if err := sup.Run(ctx); err != nil {
+	// Under the Windows service control manager the process reports as a service. It comes first, so
+	// the service is stopped only once the lock is released.
+	daemon.UseWindowsService(h)
+	daemon.UseInstanceLock(h, exampleIdentity(), paths.Options{})
+	host.UseSignals(h)
+	daemon.UseReload(h, func(context.Context) (string, error) { return "config", nil })
+	daemon.UseLifecycleLog(h)
+	daemon.UseUpdateGuard(h, noUpdate{})
+	daemon.UseHealth(h, health.New())
+	// Under a Type=notify unit systemd is told when the daemon is ready and when it is stopping.
+	daemon.UseSystemd(h)
+
+	h.Add(host.NewGroup("daemon", reloadable{host.NewService("worker", idle)}))
+
+	err = h.Run(context.Background())
+	switch {
+	case errors.Is(err, daemon.ErrAlreadyRunning):
+		fmt.Println("already running:", err)
+	case err != nil && !daemon.RestartRequested(err):
 		fmt.Println("run:", err)
 	}
 }
@@ -238,8 +197,8 @@ func probe(ctx context.Context, base, path string) (int, string, error) {
 }
 
 // serveHealth runs a daemon whose HTTP server mounts the handler of its health.Health, probes it,
-// and stops the daemon. The supervisor.ready check passes once every Runner has started, so the
-// probe retries until /readyz answers 200.
+// and stops the daemon. The supervisor.ready check passes once the Host is ready, so the probe
+// retries until /readyz answers 200.
 func serveHealth(ctx context.Context) error {
 	var lc net.ListenConfig
 	l, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
@@ -263,15 +222,17 @@ func serveHealth(ctx context.Context) error {
 	}
 
 	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: registry.Handler()}
-	sup, err := daemon.New([]daemon.Runner{daemon.NewHTTPServerListener(srv, l)}, daemon.WithHealth(registry))
+	h, err := host.New(host.Secondary())
 	if err != nil {
 		return err
 	}
+	daemon.UseHealth(h, registry)
+	h.Add(host.NewGroup("daemon", httpserver.NewListenerService(srv, l)))
 
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	runErr := make(chan error, 1)
-	go func() { runErr <- sup.Run(runCtx) }()
+	go func() { runErr <- h.Run(runCtx) }()
 
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -298,8 +259,8 @@ func serveHealth(ctx context.Context) error {
 		}
 	}
 
-	paths := []string{"/livez", "/readyz"}
-	for _, path := range paths {
+	endpoints := []string{"/livez", "/readyz"}
+	for _, path := range endpoints {
 		if err := show(path); err != nil {
 			stop()
 			<-runErr
@@ -309,7 +270,7 @@ func serveHealth(ctx context.Context) error {
 
 	// A failing readiness check takes the daemon out of traffic without failing liveness.
 	dbUp.Store(false)
-	for _, path := range paths {
+	for _, path := range endpoints {
 		if err := show(path); err != nil {
 			stop()
 			<-runErr
@@ -321,7 +282,7 @@ func serveHealth(ctx context.Context) error {
 	return <-runErr
 }
 
-func ExampleWithHealth() {
+func ExampleUseHealth() {
 	fmt.Println("serveHealth:", serveHealth(context.Background()))
 	// Output:
 	// /livez 200 ok

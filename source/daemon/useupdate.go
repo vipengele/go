@@ -216,6 +216,28 @@ func (c *confirmCompanion) confirm(ctx context.Context) {
 		return nil
 	})
 	if o.err != nil {
-		logRunner(ctx, log, slog.LevelError, msgPanicked, c.Name(), o.err)
+		logMember(ctx, log, slog.LevelError, msgMemberPanicked, c.Name(), o.err)
 	}
+}
+
+// observedGuard is an UpdateGuard that gives the outcome of each Boot and Confirm of g to observe.
+type observedGuard struct {
+	g       UpdateGuard
+	observe func(ctx context.Context, e host.Event)
+}
+
+func (o observedGuard) Boot(ctx context.Context) (bool, error) {
+	rolledBack, err := o.g.Boot(ctx)
+	kind := host.EventUpdateBooted
+	if rolledBack {
+		kind = host.EventUpdateRolledBack
+	}
+	o.observe(ctx, host.Event{Kind: kind, Err: err})
+	return rolledBack, err
+}
+
+func (o observedGuard) Confirm(ctx context.Context) error {
+	err := o.g.Confirm(ctx)
+	o.observe(ctx, host.Event{Kind: host.EventUpdateConfirmed, Err: err})
+	return err
 }

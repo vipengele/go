@@ -3,17 +3,14 @@ package daemon
 import (
 	"context"
 	"errors"
-	"os"
 	"runtime"
 	"slices"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/commons/clock/clocktest"
-	"go.vipengele.org/commons/logging"
 )
 
 // manualClock is a clock.Clock that moves only when the test advances it. Advance runs each timer that
@@ -395,144 +392,10 @@ func TestWithDeadlineEndedBeforeItsWatchersAreRecordedStopsThem(t *testing.T) {
 	}
 }
 
-func TestNewRejectsANilClock(t *testing.T) {
-	if _, err := New([]Runner{&fakeRunner{"a"}}, WithClock(nil)); err == nil {
-		t.Fatal("New with a nil clock succeeded")
-	}
-}
-
-func TestNewDefaultsToTheSystemClock(t *testing.T) {
-	s, err := New([]Runner{&fakeRunner{"a"}})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if !clock.IsSystem(s.clock) {
-		t.Errorf("clock = %T, want the system clock", s.clock)
-	}
-}
-
-// clockRun is a Run of a Supervisor on a fake clock, whose start, stop and reload contexts are the
-// ones New builds. Its signal subscription is fake: the test sends a signal on the channel
-// subscribed delivers.
-type clockRun struct {
-	cancel     context.CancelFunc
-	result     chan error
-	waiting    chan struct{}
-	subscribed chan chan<- os.Signal
-}
-
-// runOnClock starts Run over list, whose Runners are scripted ones or types embedding one, with
-// WithClock(clk) and opts, and returns at once.
-func runOnClock(t *testing.T, clk clock.Clock, opts []Option, list ...Runner) *clockRun {
-	t.Helper()
-	for _, r := range list {
-		r.(interface{ script() *scriptedRunner }).script().rec = &recorder{}
-	}
-	opts = append([]Option{WithLogger(logging.Discard()), WithClock(clk)}, opts...)
-	s, err := New(list, opts...)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	run := &clockRun{result: make(chan error, 1), waiting: make(chan struct{}, 16), subscribed: make(chan chan<- os.Signal, 1)}
-	s.waiting = func() {
-		select {
-		case run.waiting <- struct{}{}:
-		default:
-		}
-	}
-	s.notify = func(c chan<- os.Signal, _ ...os.Signal) { run.subscribed <- c }
-	s.unnotify = func(chan<- os.Signal) {}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	run.cancel = cancel
-	go func() { run.result <- s.Run(ctx) }()
-	return run
-}
-
 // checkDeadline fails the test unless ctx has the deadline want.
 func checkDeadline(t *testing.T, ctx context.Context, want time.Time) {
 	t.Helper()
 	if got, ok := ctx.Deadline(); !ok || !got.Equal(want) {
 		t.Errorf("Deadline() = %v, %t, want %v", got, ok, want)
 	}
-}
-
-func TestStartTimeoutExpiresOnTheClock(t *testing.T) {
-	baseline := runtime.NumGoroutine()
-	clock := newManualClock()
-	r := newScripted("a")
-	r.hangStart = true
-	run := runOnClock(t, clock, []Option{WithStartTimeout(time.Minute)}, r)
-	defer run.cancel()
-
-	startCtx := <-r.started
-	checkDeadline(t, startCtx, clock.Now().Add(time.Minute))
-	clock.Advance(time.Minute - time.Nanosecond)
-	checkLive(t, startCtx)
-	clock.Advance(time.Nanosecond)
-
-	if err := <-run.result; !errors.Is(err, ErrStartTimeout) {
-		t.Errorf("Run = %v, want ErrStartTimeout", err)
-	}
-	checkDone(t, startCtx, context.DeadlineExceeded)
-	settle(t, baseline)
-}
-
-// stopCtxRunner is a scripted Runner that reports the context its Stop is given.
-type stopCtxRunner struct {
-	*scriptedRunner
-	stopCtx chan context.Context
-}
-
-func (r stopCtxRunner) Stop(ctx context.Context) error {
-	r.stopCtx <- ctx
-	return r.scriptedRunner.Stop(ctx)
-}
-
-func TestGraceExpiresOnTheClock(t *testing.T) {
-	baseline := runtime.NumGoroutine()
-	clock := newManualClock()
-	r := stopCtxRunner{scriptedRunner: newScripted("a"), stopCtx: make(chan context.Context, 1)}
-	r.hangStop = true
-	run := runOnClock(t, clock, []Option{WithGrace(time.Second)}, r)
-
-	<-r.started
-	<-run.waiting
-	run.cancel()
-	stopCtx := <-r.stopCtx
-	checkDeadline(t, stopCtx, clock.Now().Add(time.Second))
-	clock.Advance(time.Second)
-
-	if err := <-run.result; !errors.Is(err, ErrStopTimeout) {
-		t.Errorf("Run = %v, want ErrStopTimeout", err)
-	}
-	checkDone(t, stopCtx, context.DeadlineExceeded)
-	r.free()
-	settle(t, baseline)
-}
-
-func TestReloadRoundExpiresOnTheClock(t *testing.T) {
-	baseline := runtime.NumGoroutine()
-	clock := newManualClock()
-	r := newReloading("a", &reloadLog[int]{})
-	r.hang, r.honourCtx = true, true
-	load := func(context.Context) (int, error) { return 1, nil }
-	run := runOnClock(t, clock, []Option{WithStartTimeout(time.Minute), WithReload(load)}, r)
-	defer run.cancel()
-
-	hangup := <-run.subscribed
-	<-r.started
-	<-run.waiting
-	// The start phase has ended, so the reload round's timer is the only one Advance can fire.
-	awaitNoTimers(t, clock)
-	hangup <- syscall.SIGHUP
-	roundCtx := <-r.reloading
-	checkDeadline(t, roundCtx, clock.Now().Add(time.Minute))
-	clock.Advance(time.Minute)
-
-	if err := <-run.result; !errors.Is(err, ErrReloadTimeout) {
-		t.Errorf("Run = %v, want ErrReloadTimeout", err)
-	}
-	checkDone(t, roundCtx, context.DeadlineExceeded)
-	settle(t, baseline)
 }

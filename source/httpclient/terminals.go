@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -201,7 +200,7 @@ func (r *Request) capped(req *http.Request, resp *http.Response) (*http.Response
 
 // statusError closes resp's body after reading at most the Request's MaxResponseErrorBytes of it,
 // and returns the *StatusError that carries what was read. The method and the URL are req's, the
-// request that was sent, with the URL cut to its scheme, host and path.
+// request that was sent.
 //
 // A Content-Length above the cap already shows the body is longer, so exactly the cap is read and
 // the body is truncated once that much arrives: net/http frames the body it exposes to a known
@@ -255,8 +254,6 @@ func (r *Request) statusError(req *http.Request, resp *http.Response) *StatusErr
 
 	closeQuietly(resp.Body)
 
-	redacted := &url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host, Path: req.URL.Path, RawPath: req.URL.RawPath}
-
 	carried := *resp
 	carried.Body = io.NopCloser(bytes.NewReader(data))
 	carried.TransferEncoding = nil
@@ -269,12 +266,12 @@ func (r *Request) statusError(req *http.Request, resp *http.Response) *StatusErr
 		carried.Header.Set("Content-Length", strconv.Itoa(len(data)))
 	}
 	carried.Header.Del("Transfer-Encoding")
-	carried.Request = &http.Request{Method: req.Method, URL: redacted}
+	carried.Request = &http.Request{Method: req.Method, URL: req.URL}
 
 	return &StatusError{
 		Method:     req.Method,
 		StatusCode: resp.StatusCode,
-		URL:        redirectLocation(req.URL),
+		URL:        req.URL.String(),
 		Response:   &carried,
 		Truncated:  truncated,
 		BodyErr:    bodyErr,

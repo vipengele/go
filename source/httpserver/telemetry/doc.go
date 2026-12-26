@@ -15,5 +15,5 @@
 // itself, through telemetry.Span or any tracer, is redacted only when the service builds the core
 // Telemetry with telemetry.WithSpanErrorText over the same Redaction, as
 // telemetry.WithSpanErrorText(redaction.New(red).Text) beside WithRedaction(red); without it those
-// spans export their error text as written. The URL attributes of a span never carry a query value or the userinfo of a URL.
+// spans export their error text as written.
 package telemetry

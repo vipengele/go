@@ -34,12 +34,17 @@ func TestBodyFuncReturningNilReadCloserSendsNoBody(t *testing.T) {
 	}
 }
 
-func TestRedactURLErrorKeepsAnErrorWithoutAURLError(t *testing.T) {
+func TestRedactSendErrorKeepsAnErrorWithoutACause(t *testing.T) {
 	t.Parallel()
 
 	want := errors.New("plain")
-	if got := redactURLError(want); got != want {
-		t.Errorf("redactURLError = %v, want the error itself", got)
+	if got := redactSendError(want); got != want {
+		t.Errorf("redactSendError = %v, want the error itself", got)
+	}
+
+	noCause := &url.Error{Op: "Get", URL: "https://example.test/"}
+	if got := redactSendError(noCause); got != noCause || noCause.Err != nil {
+		t.Errorf("redactSendError left the cause %v, want the error itself with none", noCause.Err)
 	}
 }
 

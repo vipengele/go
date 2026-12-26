@@ -650,12 +650,12 @@ func TestSendPassesFilterError(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 
-	resp, req, err := c.Delete("/x?token=secret").send(context.Background())
+	resp, req, err := c.Delete("/x?page=2").send(context.Background())
 	if !errors.Is(err, errFilter) || resp != nil {
 		t.Fatalf("send = %v, %v; want nil and %v", resp, err, errFilter)
 	}
 
-	if req == nil || req.Method != http.MethodDelete || redirectLocation(req.URL) != "https://api.example.com/x" {
+	if req == nil || req.Method != http.MethodDelete || req.URL.String() != "https://api.example.com/x?page=2" {
 		t.Errorf("req = %v, want the DELETE it built", req)
 	}
 }

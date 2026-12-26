@@ -1083,7 +1083,7 @@ func TestStatusErrorIgnoresTheResponseCap(t *testing.T) {
 	}
 }
 
-func TestStatusErrorCarriesNoSecret(t *testing.T) {
+func TestStatusErrorCarriesTheURLAndNoRequestHeader(t *testing.T) {
 	t.Parallel()
 
 	auth := NewFilter("auth", 10, func(next Transport) Transport {
@@ -1107,7 +1107,7 @@ func TestStatusErrorCarriesNoSecret(t *testing.T) {
 
 	c := clientFor(t, e, WithFilter(auth), WithHeader("X-Api-Key", "header-secret"))
 
-	_, err := c.Get("https://alice:pass-secret@api.example.com/v1/items?token=query-secret#frag-secret").
+	_, err := c.Get("https://api.example.com/v1/items?page=2#frag").
 		Header("Cookie", "cookie-secret").
 		Text(context.Background())
 
@@ -1129,20 +1129,18 @@ func TestStatusErrorCarriesNoSecret(t *testing.T) {
 		"Error()":              err.Error(),
 		"%+v of the error":     fmt.Sprintf("%+v", err),
 		"%+v of the StatusErr": fmt.Sprintf("%+v", se),
-		"%#v of the URL":       fmt.Sprintf("%#v", se.URL),
-		"carried Request.URL":  carried.URL.String(),
 		"carried Request":      fmt.Sprintf("%+v", carried.Header),
 	}
 
 	for what, text := range texts {
-		for _, secret := range []string{"alice", "pass-secret", "query-secret", "frag-secret", "filter-secret", "header-secret", "cookie-secret"} {
+		for _, secret := range []string{"filter-secret", "header-secret", "cookie-secret"} {
 			if strings.Contains(text, secret) {
 				t.Errorf("%s holds %q: %s", what, secret, text)
 			}
 		}
 	}
 
-	if want := "https://api.example.com/v1/items"; se.URL != want || carried.URL.String() != want {
+	if want := "https://api.example.com/v1/items?page=2#frag"; se.URL != want || carried.URL.String() != want {
 		t.Errorf("URL = %q, carried URL = %q, want %q", se.URL, carried.URL, want)
 	}
 

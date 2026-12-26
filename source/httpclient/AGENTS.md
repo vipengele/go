@@ -45,9 +45,9 @@ go mod tidy
   are copied as they are read (`logbody.go`), never read ahead, so with `ResponseBody` the record
   waits for `Close` and a body never closed gets none. Redaction is the logger's alone: headers and
   bodies go through `logging.Headers` and `logging.Content`, and a logger with no rules writes them
-  as given. Every record also holds the escaped path in `http.path`, and `err` can quote the URL
-  with it, so a credential in a path is logged by default; a path rule on `$.http.path` does not
-  cover the text of `err`. `loggedError` cuts the URL of a `*url.Error` before it is written. `send` refuses a bad
+  as given. Every record holds the escaped path in `http.path` and the query, when
+  there is one, in `http.query`, and `err` names the URL whole. `loggedError` gives a `*url.Error` whose
+  cause quotes a header the cause the Engine gives it. `send` refuses a bad
   URL, a `Host` header or a request that fails to build before the chain, with no record. The
   `ClientCredentials` token request goes through its own `Transport`, logged only when that is a
   `Client` (`WithClientCredentialsTransport`).
@@ -94,10 +94,9 @@ go mod tidy
   replaying redirect the factory runs first and its error, wrapped in `*url.Error`, is returned
   instead of a `*RedirectBodyError`; it is called synchronously with no context, so the request's
   context does not interrupt it, and a `GetBody` that can block bounds its own work. Error
-  `Location`s and the Engine's `*url.Error` URL keep scheme, host and path only: no userinfo,
-  query or fragment; a URL that does not parse (a control character, or the unescaped username
-  net/http writes beside `:***@`, whatever it holds) becomes `[unparsable URL redacted]`, and
-  causes that quote a Location header, an invalid request header or trailer field
+  `Location`s, `StatusError.URL`, the token errors' `Endpoint` and the Engine's `*url.Error` name the URL
+  whole, since a request URL is trusted to carry nothing private (`docs/THREAT_MODEL.md`); net/http masks
+  a password in the last. In the Engine's `*url.Error` (`fixedCause`), causes that quote an invalid request header or trailer field
   (`net/http: invalid header field`/`invalid trailer field`, checked before the response cases,
   whose HTTP/2 texts it contains), a request `Upgrade`, `Transfer-Encoding` or `Connection` header
   HTTP/2 refuses (`invalid Upgrade`/`Transfer-Encoding`/`Connection request header`, with or
@@ -105,7 +104,7 @@ go mod tidy
   HTTP/2 a field name: `invalid header field name`/`value`, `invalid pseudo-header`), the status line
   (`malformed HTTP response`/`status code`/`version`), a Content-Length (`bad Content-Length`,
   `invalid empty Content-Length`, `multiple Content-Length headers`), a Transfer-Encoding (`unsupported transfer encoding`,
-  `too many transfer encodings`), an HTTP/2 `:path` or an HTTP/2 GOAWAY's debug data
+  `too many transfer encodings`) or an HTTP/2 GOAWAY's debug data
   (`server sent GOAWAY and closed the connection`) are replaced. A replacement keeps the cause's
   `Timeout()` and its match of `context.DeadlineExceeded` or `context.Canceled` (an unexported
   error type; `http.Client.Do` gives a request its `Timeout` ends both), so `url.Error.Timeout()`
@@ -121,10 +120,8 @@ go mod tidy
   name`/`value`, `invalid pseudo-header`), and the GOAWAY error become fixed errors). The text is
   checked before the context passthrough: net/http's client timeout wraps a read error in one that
   matches `context.DeadlineExceeded` and keeps its text, so a redacted error that matches
-  `context.DeadlineExceeded` or `context.Canceled` wraps that sentinel. The `*url.Error` an outer `http.Client` wraps around the `RoundTrip` error names
-  the URL the outer client was given, query included, and the body of `Response` is the caller's
-  to read, so its read error can quote a response line; a caller logging either redacts it
-  itself. For a caller's own client, set `CheckRedirect` to the policy's method before
+  `context.DeadlineExceeded` or `context.Canceled` wraps that sentinel. The body of `Response` is the caller's
+  to read, so its read error can quote a response line; a caller logging it redacts it itself. For a caller's own client, set `CheckRedirect` to the policy's method before
   `NewClientEngine`.
 - `Chain` places Filters by `Order`, the lower outermost (the `Order*` bands in `filter.go`). Two
   Filters on one order are refused with a `*DuplicateOrderError` unless each is an `OrderSharer`
@@ -158,8 +155,7 @@ go mod tidy
   deadline and the place are released when the response body is closed, or at once on an error or
   a discarded response.
 - A status error's `Response` is a copy: its body is buffered (at most the error-body cap) and its
-  `Request` is redacted to the method and a URL of scheme, host and path, with no headers and no
-  redirect chain. A body longer than the cap sets `Truncated` and keeps any Content-Encoding, so
+  `Request` holds the method and the URL alone, with no headers and no redirect chain. A body longer than the cap sets `Truncated` and keeps any Content-Encoding, so
   it is not decodable; a HEAD answer keeps the upstream Content-Length. A Content-Length above the
   cap is read only to the cap, and a body read error is kept as `BodyErr`.
 - An absolute request URL is accepted only with the base URL's scheme and authority (hostname and

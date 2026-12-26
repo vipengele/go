@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -17,11 +18,12 @@ import (
 )
 
 // checkingMember is a member that is a HealthChecker. CheckHealth counts its calls and returns
-// healthErr.
+// healthErr, or panics with panicWith when it is set.
 type checkingMember struct {
 	*hosted
 	checks    atomic.Int32
 	healthErr error
+	panicWith any
 
 	// onErr, when set, is called by Err.
 	onErr func()
@@ -31,6 +33,9 @@ func newCheckingMember(name string) *checkingMember { return &checkingMember{hos
 
 func (m *checkingMember) CheckHealth(context.Context) error {
 	m.checks.Add(1)
+	if m.panicWith != nil {
+		panic(m.panicWith)
+	}
 	return m.healthErr
 }
 
@@ -257,20 +262,50 @@ func TestUseHealthATaskThatFailedIsNotReadyBeforeTheHostDealsWithIt(t *testing.T
 	})
 }
 
+// /status serves the text of the error as it is, the URL it names included.
 func TestUseHealthReportsAFailingHealthChecker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, registry := healthHost(t)
 		b := newCheckingMember("b")
-		b.healthErr = errors.New("queue unreachable")
+		b.healthErr = &url.Error{Op: "Get", URL: "https://api.example/ping?zone=eu", Err: errors.New("connection refused")}
 		h.Add(b)
 		r := runHost(t, h)
 		synctest.Wait()
 		want := healthOK()
-		want.status, want.checks["b"] = health.StateUnready, "queue unreachable"
+		want.status, want.checks["b"] = health.StateUnready, `Get "https://api.example/ping?zone=eu": connection refused`
 		checkHealth(t, "running", registry, want)
 		r.cancel()
 		r.check(t, nil)
 	})
+}
+
+// A panic in CheckHealth fails the check, and /status serves its value.
+func TestUseHealthReportsAHealthCheckerPanic(t *testing.T) {
+	tests := []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"error", errors.New("connection refused"), `host: "b" panicked: connection refused`},
+		{"string", "connection refused", `host: "b" panicked: connection refused`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, registry := healthHost(t)
+				b := newCheckingMember("b")
+				b.panicWith = tt.value
+				h.Add(b)
+				r := runHost(t, h)
+				synctest.Wait()
+				want := healthOK()
+				want.status, want.checks["b"] = health.StateUnready, tt.want
+				checkHealth(t, "running", registry, want)
+				r.cancel()
+				r.check(t, nil)
+			})
+		})
+	}
 }
 
 func TestUseHealthIsDownOnceAStartFails(t *testing.T) {
@@ -435,7 +470,7 @@ func TestUseSystemdWatchdogPingsOnlyWhileUseHealthIsLive(t *testing.T) {
 	UseHealth(h, registry)
 	// An unready member holds no ping back.
 	b := newCheckingMember("b")
-	b.healthErr = errors.New("queue unreachable")
+	b.healthErr = &url.Error{Op: "Get", URL: "https://api.example/ping?zone=eu", Err: errors.New("connection refused")}
 	h.Add(b, observingMember{newHosted("ready"), ready})
 	r := runHost(t, h)
 	sdReceive(t, conn, systemd.Ready)
@@ -450,4 +485,41 @@ func TestUseSystemdWatchdogPingsOnlyWhileUseHealthIsLive(t *testing.T) {
 	r.cancel()
 	r.check(t, nil)
 	sdReceive(t, conn, systemd.Stopping)
+}
+
+// wantHealth is the expected state of a snapshot: its overall status, and the error text each
+// named check fails with, or "" for a check that passes.
+type wantHealth struct {
+	status health.State
+	checks map[string]string
+}
+
+// checkHealth takes a snapshot of h and compares it with want. Every check of the snapshot must be
+// named in want.checks, and a failing check's error must contain the text want gives for it.
+func checkHealth(t *testing.T, phase string, h *health.Health, want wantHealth) {
+	t.Helper()
+	snap := h.Snapshot(context.Background())
+	if snap.Status != want.status {
+		t.Errorf("%s: status = %q, want %q (checks %+v)", phase, snap.Status, want.status, snap.Checks)
+	}
+	if snap.Live != (want.status != health.StateDown) {
+		t.Errorf("%s: live = %v with status %q", phase, snap.Live, want.status)
+	}
+	if snap.Ready != (want.status == health.StateOK) {
+		t.Errorf("%s: ready = %v with status %q", phase, snap.Ready, want.status)
+	}
+	if len(snap.Checks) != len(want.checks) {
+		t.Errorf("%s: %d checks, want %d: %+v", phase, len(snap.Checks), len(want.checks), snap.Checks)
+	}
+	for _, c := range snap.Checks {
+		msg, ok := want.checks[c.Name]
+		switch {
+		case !ok:
+			t.Errorf("%s: unexpected check %q", phase, c.Name)
+		case msg == "" && c.Status != health.CheckPass:
+			t.Errorf("%s: check %q = %s %q, want pass", phase, c.Name, c.Status, c.Error)
+		case msg != "" && (c.Status != health.CheckFail || !strings.Contains(c.Error, msg)):
+			t.Errorf("%s: check %q = %s %q, want fail with %q", phase, c.Name, c.Status, c.Error, msg)
+		}
+	}
 }

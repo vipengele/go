@@ -80,7 +80,7 @@ type Record struct {
 	// BootAttempts counts the boots of the updated build while the record is pending.
 	BootAttempts int `json:"boot_attempts,omitzero"`
 	// FailedRounds counts the updates to ToVersion in a row that Boot or MarkFailed settled as rolled
-	// back. An install that failed and was settled by Abandon adds none. A Runner waits longer after each before
+	// back. An install that failed and was settled by Abandon adds none. A Service waits longer after each before
 	// it installs ToVersion again.
 	FailedRounds int `json:"failed_rounds,omitzero"`
 	// Reason says why the record reached its Status, such as the cause of a rollback.
@@ -91,7 +91,7 @@ type Record struct {
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
 }
 
-// retryAt returns when a Runner may install ToVersion again, retryWait after the record was rolled
+// retryAt returns when a Service may install ToVersion again, retryWait after the record was rolled
 // back, and whether it still waits at now. It does not wait when the record is not rolled back or
 // holds no failed round.
 //
@@ -116,7 +116,7 @@ func (r Record) retryAt(now time.Time) (time.Time, bool) {
 	return at, now.Before(at)
 }
 
-// retryWait returns how long a Runner leaves a release alone after its failedRounds-th failed
+// retryWait returns how long a Service leaves a release alone after its failedRounds-th failed
 // round. It never grows past a week, so a good release that failed for a temporary reason, such as
 // a database outage, is installed in the end.
 func retryWait(failedRounds int) time.Duration {

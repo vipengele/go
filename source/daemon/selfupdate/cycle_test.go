@@ -96,7 +96,7 @@ func (s *observingStore) observe(onWrite func(Record)) {
 	s.onWrite = onWrite
 }
 
-// cycleEnv is a Runner over a real update.Config, served by an updatetest.Server, whose
+// cycleEnv is a Service over a real update.Config, served by an updatetest.Server, whose
 // executable, state and lock all live in temporary directories of the test.
 type cycleEnv struct {
 	t         *testing.T
@@ -106,7 +106,7 @@ type cycleEnv struct {
 	cfg       update.Config
 	store     *observingStore
 	machine   *Machine
-	r         *Runner[Settings]
+	s         *Service[Settings]
 	clock     armingClock
 
 	exeMu sync.Mutex
@@ -175,7 +175,7 @@ func newCycleEnv(t *testing.T, o envOptions) *cycleEnv {
 		Preflight:   o.preflight,
 	}
 
-	// The Machine logs to the Runner's logger, so a check's records include those of Machine.Apply,
+	// The Machine logs to the Service's logger, so a check's records include those of Machine.Apply,
 	// and counts as supervised, so a successful install warns of nothing.
 	logger := logging.Wrap(captureHandler{mu: &e.logMu, records: &e.records}, logging.HandlerOptions{})
 	e.store = &observingStore{Store: NewFileStore(e.storePath)}
@@ -187,16 +187,16 @@ func newCycleEnv(t *testing.T, o envOptions) *cycleEnv {
 	e.machine = m
 
 	settings := Settings{AutoApply: o.autoApply}
-	r, err := NewRunner(e.cfg, m, settings, func(s Settings) Settings { return s },
-		WithRunnerLogger(logger), WithRunnerClock(e.clock))
+	s, err := NewService(e.cfg, m, settings, func(s Settings) Settings { return s },
+		WithServiceLogger(logger), WithServiceClock(e.clock))
 	if err != nil {
-		t.Fatalf("NewRunner() error = %v", err)
+		t.Fatalf("NewService() error = %v", err)
 	}
-	e.r = r
+	e.s = s
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), failAfter)
 		defer cancel()
-		if err := r.Stop(ctx); err != nil {
+		if err := s.Stop(ctx); err != nil {
 			t.Errorf("cleanup Stop() = %v", err)
 		}
 	})
@@ -221,7 +221,7 @@ func (e *cycleEnv) run() error {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(e.t.Context(), failAfter)
 	defer cancel()
-	return e.r.check.run(ctx)
+	return e.s.check.run(ctx)
 }
 
 // runSwallowed runs one check and fails the test unless it returned nil.
@@ -346,18 +346,18 @@ func (e *cycleEnv) wantNoBackup() {
 	}
 }
 
-func TestRunnerOfADevelopmentBuildSchedulesNothing(t *testing.T) {
+func TestServiceOfADevelopmentBuildSchedulesNothing(t *testing.T) {
 	t.Parallel()
 	e := newCycleEnv(t, envOptions{version: "dev", autoApply: true})
 
-	if err := e.r.Start(t.Context()); err != nil {
+	if err := e.s.Start(t.Context()); err != nil {
 		t.Fatalf("Start() = %v", err)
 	}
-	if err := e.r.Start(t.Context()); !errors.Is(err, errRunnerStarted) {
-		t.Fatalf("second Start() = %v, want errRunnerStarted", err)
+	if err := e.s.Start(t.Context()); !errors.Is(err, errServiceStarted) {
+		t.Fatalf("second Start() = %v, want errServiceStarted", err)
 	}
 	select {
-	case d := <-e.r.sched.clock.(armingClock).armed:
+	case d := <-e.s.sched.clock.(armingClock).armed:
 		t.Fatalf("armed a timer for %v, want none", d)
 	default:
 	}
@@ -366,20 +366,20 @@ func TestRunnerOfADevelopmentBuildSchedulesNothing(t *testing.T) {
 		t.Errorf("version attr = %q, want dev", got)
 	}
 	select {
-	case <-e.r.Done():
+	case <-e.s.Done():
 		t.Fatal("Done closed before Stop")
 	default:
 	}
 
-	if err := e.r.Stop(t.Context()); err != nil {
+	if err := e.s.Stop(t.Context()); err != nil {
 		t.Fatalf("Stop() = %v", err)
 	}
 	select {
-	case <-e.r.Done():
+	case <-e.s.Done():
 	default:
 		t.Fatal("Done open after Stop")
 	}
-	if err := e.r.Err(); err != nil {
+	if err := e.s.Err(); err != nil {
 		t.Errorf("Err() = %v, want nil", err)
 	}
 	if n := e.srv.Requests(updatetest.TargetLatest) + e.srv.Requests(updatetest.TargetLatestAPI); n != 0 {
@@ -387,29 +387,29 @@ func TestRunnerOfADevelopmentBuildSchedulesNothing(t *testing.T) {
 	}
 }
 
-func TestRunnerOfADevelopmentBuildStoppedBeforeStart(t *testing.T) {
+func TestServiceOfADevelopmentBuildStoppedBeforeStart(t *testing.T) {
 	t.Parallel()
 	e := newCycleEnv(t, envOptions{version: "dev"})
 
-	if err := e.r.Stop(t.Context()); err != nil {
+	if err := e.s.Stop(t.Context()); err != nil {
 		t.Fatalf("Stop() = %v", err)
 	}
-	if err := e.r.Start(t.Context()); !errors.Is(err, context.Canceled) {
+	if err := e.s.Start(t.Context()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Start() after Stop = %v, want context.Canceled", err)
 	}
 }
 
-func TestRunnerOfAReleaseSchedulesTheFirstCheck(t *testing.T) {
+func TestServiceOfAReleaseSchedulesTheFirstCheck(t *testing.T) {
 	t.Parallel()
 	e := newCycleEnv(t, envOptions{})
 
-	if err := e.r.Start(t.Context()); err != nil {
+	if err := e.s.Start(t.Context()); err != nil {
 		t.Fatalf("Start() = %v", err)
 	}
 	select {
-	case <-e.r.sched.clock.(armingClock).armed:
+	case <-e.s.sched.clock.(armingClock).armed:
 	case <-time.After(failAfter):
-		t.Fatal("the runner armed no timer")
+		t.Fatal("the service armed no timer")
 	}
 }
 
@@ -417,13 +417,13 @@ func TestReloadAppliesSettings(t *testing.T) {
 	t.Parallel()
 	e := newCycleEnv(t, envOptions{})
 
-	if err := e.r.Reload(t.Context(), Settings{AutoApply: true, Interval: 2 * time.Hour}); err != nil {
+	if err := e.s.Reload(t.Context(), Settings{AutoApply: true, Interval: 2 * time.Hour}); err != nil {
 		t.Fatalf("Reload() = %v", err)
 	}
-	if !e.r.sched.autoApply() {
+	if !e.s.sched.autoApply() {
 		t.Error("autoApply() = false after a reload turning it on")
 	}
-	if err := e.r.Reload(t.Context(), Settings{Interval: time.Minute}); err != nil {
+	if err := e.s.Reload(t.Context(), Settings{Interval: time.Minute}); err != nil {
 		t.Fatalf("Reload() of an invalid interval = %v, want nil", err)
 	}
 }
@@ -616,7 +616,7 @@ func TestCycleRestoreErrorLeavesTheUpdatePending(t *testing.T) {
 
 	// The executable's path may hold no binary after a *RestoreError, which no real install
 	// produces on demand; the install calls the hook and then fails with one.
-	e.r.check.install = failAfterBegin(func(_ context.Context, plan update.InstallPlan) error {
+	e.s.check.install = failAfterBegin(func(_ context.Context, plan update.InstallPlan) error {
 		return &update.RestoreError{
 			Path:       plan.Target,
 			Backup:     plan.Backup,
@@ -662,23 +662,23 @@ func TestCycleBeginRefusedByAPendingUpdateSkipsTheInstall(t *testing.T) {
 	e.wantNoBackup()
 }
 
-func TestNewRunnerSetsANilBackupGuardToTheMachine(t *testing.T) {
+func TestNewServiceSetsANilBackupGuardToTheMachine(t *testing.T) {
 	t.Parallel()
 	e := newCycleEnv(t, envOptions{})
 
 	if e.cfg.BackupGuard != nil {
 		t.Fatal("the test's Config carries a BackupGuard")
 	}
-	if got, ok := e.r.check.cfg.BackupGuard.(*Machine); !ok || got != e.machine {
-		t.Errorf("BackupGuard = %v, want the Machine", e.r.check.cfg.BackupGuard)
+	if got, ok := e.s.check.cfg.BackupGuard.(*Machine); !ok || got != e.machine {
+		t.Errorf("BackupGuard = %v, want the Machine", e.s.check.cfg.BackupGuard)
 	}
 
 	e.cfg.BackupGuard = e.machine
-	r, err := NewRunner(e.cfg, e.machine, Settings{}, func(s Settings) Settings { return s })
+	s, err := NewService(e.cfg, e.machine, Settings{}, func(s Settings) Settings { return s })
 	if err != nil {
-		t.Fatalf("NewRunner() with the Machine as BackupGuard = %v", err)
+		t.Fatalf("NewService() with the Machine as BackupGuard = %v", err)
 	}
-	if got := r.check.cfg.BackupGuard; got != e.machine {
+	if got := s.check.cfg.BackupGuard; got != e.machine {
 		t.Errorf("BackupGuard = %v, want the Machine", got)
 	}
 }
@@ -688,7 +688,7 @@ type otherGuard struct{}
 
 func (otherGuard) BackupInUse(context.Context) (bool, error) { return false, nil }
 
-func TestNewRunnerRefuses(t *testing.T) {
+func TestNewServiceRefuses(t *testing.T) {
 	t.Parallel()
 	e := newCycleEnv(t, envOptions{})
 	another, err := New(NewFileStore(e.storePath), runningVersion)
@@ -723,8 +723,8 @@ func TestNewRunnerRefuses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if r, err := NewRunner(tt.cfg(), tt.machine, tt.settings, tt.settingsOf); err == nil {
-				t.Fatalf("NewRunner() = %v, nil; want an error", r)
+			if s, err := NewService(tt.cfg(), tt.machine, tt.settings, tt.settingsOf); err == nil {
+				t.Fatalf("NewService() = %v, nil; want an error", s)
 			}
 		})
 	}
@@ -771,7 +771,7 @@ func TestCycleEndedByItsTimeoutLogsTheCauseAtDebug(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(context.DeadlineExceeded)
 
-	if err := e.r.check.run(ctx); err != nil {
+	if err := e.s.check.run(ctx); err != nil {
 		t.Fatalf("check = %v, want nil", err)
 	}
 
@@ -782,33 +782,33 @@ func TestCycleEndedByItsTimeoutLogsTheCauseAtDebug(t *testing.T) {
 	e.noWarnings()
 }
 
-func TestRunnerEndsWithARequiredRestartOnceItHasInstalled(t *testing.T) {
+func TestServiceEndsWithARequiredRestartOnceItHasInstalled(t *testing.T) {
 	e := newCycleEnv(t, envOptions{autoApply: true})
-	clock := e.r.sched.clock.(armingClock)
+	clock := e.s.sched.clock.(armingClock)
 
-	if got := e.r.Name(); got != defaultRunnerName {
-		t.Errorf("Name() = %q, want %q", got, defaultRunnerName)
+	if got := e.s.Name(); got != defaultName {
+		t.Errorf("Name() = %q, want %q", got, defaultName)
 	}
-	if err := e.r.Start(t.Context()); err != nil {
+	if err := e.s.Start(t.Context()); err != nil {
 		t.Fatalf("Start() = %v", err)
 	}
 	var delay time.Duration
 	select {
 	case delay = <-clock.armed:
 	case <-time.After(failAfter):
-		t.Fatal("the runner armed no timer")
+		t.Fatal("the service armed no timer")
 	}
-	if err := e.r.Err(); err != nil {
+	if err := e.s.Err(); err != nil {
 		t.Fatalf("Err() before the end = %v, want nil", err)
 	}
 	clock.Advance(delay)
 
 	select {
-	case <-e.r.Done():
+	case <-e.s.Done():
 	case <-time.After(failAfter):
-		t.Fatal("the runner did not end after installing")
+		t.Fatal("the service did not end after installing")
 	}
-	if err := e.r.Err(); !daemon.RestartRequested(err) {
+	if err := e.s.Err(); !daemon.RestartRequested(err) {
 		t.Fatalf("Err() = %v, want a requested restart", err)
 	}
 	e.wantTarget(updatetest.ReleaseExecutable(t, newerVersion))
@@ -824,13 +824,13 @@ func TestCycleWhoseConfigDoesNotResolveWarnsAndChecksNothing(t *testing.T) {
 	cfg.StateDir = ""
 	cfg.Getenv = func(string) string { return "" }
 	cfg.UserHomeDir = func() (string, error) { return "", errors.New("no home directory") }
-	r, err := NewRunner(cfg, e.machine, Settings{AutoApply: true}, func(s Settings) Settings { return s },
-		WithRunnerLogger(logging.Wrap(captureHandler{mu: &e.logMu, records: &e.records}, logging.HandlerOptions{})))
+	s, err := NewService(cfg, e.machine, Settings{AutoApply: true}, func(s Settings) Settings { return s },
+		WithServiceLogger(logging.Wrap(captureHandler{mu: &e.logMu, records: &e.records}, logging.HandlerOptions{})))
 	if err != nil {
-		t.Fatalf("NewRunner() error = %v", err)
+		t.Fatalf("NewService() error = %v", err)
 	}
 
-	if err := r.check.run(t.Context()); err != nil {
+	if err := s.check.run(t.Context()); err != nil {
 		t.Fatalf("check = %v, want nil", err)
 	}
 
@@ -875,7 +875,7 @@ func TestCycleInstallFailingAfterAnotherProcessSettledTheRecordWarns(t *testing.
 	// Another process settles the pending record between the hook and the failure of the install,
 	// so Machine.Apply finds nothing pending to abandon.
 	errRename := errors.New("rename staged: refused")
-	e.r.check.install = failAfterBegin(func(ctx context.Context, _ update.InstallPlan) error {
+	e.s.check.install = failAfterBegin(func(ctx context.Context, _ update.InstallPlan) error {
 		other, err := New(NewFileStore(e.storePath), runningVersion)
 		if err != nil {
 			return err
@@ -894,6 +894,14 @@ func TestCycleInstallFailingAfterAnotherProcessSettledTheRecordWarns(t *testing.
 	}
 	if got := e.record(); got.Status != StatusRolledBack || got.Reason != "settled elsewhere" {
 		t.Errorf("record = %+v, want rolled_back by the other process", got)
+	}
+}
+
+// wantLogged fails t unless the error rec holds under "err" wraps cause.
+func wantLogged(t *testing.T, rec record, cause error) {
+	t.Helper()
+	if !errors.Is(errAttr(rec.attrs["err"]), cause) {
+		t.Errorf("%q err attr = %v, want one wrapping %v", rec.msg, rec.attrs["err"], cause)
 	}
 }
 
@@ -1048,8 +1056,8 @@ func TestCycleRetryThatDoesNotInstallRestartsTheWaitWithoutAddingARound(t *testi
 		t.Fatal(err)
 	}
 	e.clock.Advance(24 * time.Hour)
-	install := e.r.check.install
-	e.r.check.install = failAfterBegin(func(context.Context, update.InstallPlan) error {
+	install := e.s.check.install
+	e.s.check.install = failAfterBegin(func(context.Context, update.InstallPlan) error {
 		return errors.New("rename staged: refused")
 	})
 
@@ -1060,7 +1068,7 @@ func TestCycleRetryThatDoesNotInstallRestartsTheWaitWithoutAddingARound(t *testi
 		t.Fatalf("record = %+v, want rolled_back with 1 failed round", rec)
 	}
 
-	e.r.check.install = install
+	e.s.check.install = install
 	failed := e.clock.Now()
 	e.clock.Advance(24*time.Hour - time.Second)
 	e.runSwallowed()

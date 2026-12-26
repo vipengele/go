@@ -167,6 +167,77 @@ func TestReporterReleaseErrorKeepsStatus(t *testing.T) {
 	}
 }
 
+// The status is served over HTTP with the text of either error as it is.
+func TestReporterErrorsCarryTheTextOfTheFailure(t *testing.T) {
+	t.Parallel()
+
+	failing := func(context.Context) (ReleaseInfo, error) { return ReleaseInfo{}, errors.New("connection refused") }
+	tests := []struct {
+		name string
+		got  health.UpdateStatus
+		want string
+	}{
+		{
+			"release", Reporter(loadStore{}, failing)(t.Context()),
+			"selfupdate: release info: connection refused",
+		},
+		{
+			"store", Reporter(loadStore{err: errors.New("connection refused")}, nil)(t.Context()),
+			"connection refused",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if tt.got.Error != tt.want {
+				t.Errorf("Error = %q, want %q", tt.got.Error, tt.want)
+			}
+		})
+	}
+}
+
+// panicStore is a Store whose Load panics with value.
+type panicStore struct {
+	loadStore
+	value any
+}
+
+func (s panicStore) Load(context.Context) (Record, error) { panic(s.value) }
+
+// A panic of the store or of release is a failure the status reports.
+func TestReporterReportsAPanicAsAFailure(t *testing.T) {
+	t.Parallel()
+
+	values := []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"error", errors.New("connection refused"), `host: "selfupdate" panicked: connection refused`},
+		{"string", "connection refused", `host: "selfupdate" panicked: connection refused`},
+	}
+
+	for _, tt := range values {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := Reporter(panicStore{value: tt.value}, nil)(t.Context())
+			if want := (health.UpdateStatus{State: health.UpdateUnknown, Error: tt.want}); got != want {
+				t.Errorf("store: status = %+v, want %+v", got, want)
+			}
+
+			release := func(context.Context) (ReleaseInfo, error) { panic(tt.value) }
+			got = Reporter(loadStore{rec: Record{Status: StatusPending}}, release)(t.Context())
+			want := health.UpdateStatus{State: health.UpdatePending, Error: "selfupdate: release info: " + tt.want}
+			if got != want {
+				t.Errorf("release: status = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
 func TestReporterNilReleaseReportsNoChannel(t *testing.T) {
 	t.Parallel()
 

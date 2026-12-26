@@ -131,9 +131,9 @@ func WithClientCredentialsClock(c clock.Clock) ClientCredentialsOption {
 // token_type other than Bearer, and an expires_in that is null or not a positive whole number of
 // seconds. The cause of a transport error or a failed
 // body read is a fixed text that keeps only the cause's Timeout() and its match of
-// context.DeadlineExceeded or context.Canceled, since its own text can quote a header, a URL or
+// context.DeadlineExceeded or context.Canceled, since its own text can quote a header or
 // the response. No error carries the client secret, the Authorization header, the request or
-// response body or a token; the endpoint is named by its scheme, host and path.
+// response body or a token; each names the endpoint.
 //
 // It returns a *ConfigError for an endpoint that is not an absolute http or https URL with a host
 // or that carries userinfo, for an empty clientID, and for an option refusing its value.
@@ -177,7 +177,6 @@ func ClientCredentials(endpoint, clientID, clientSecret string, opts ...ClientCr
 
 	return &clientCredentials{
 		endpoint: u.String(),
-		redacted: redirectLocation(u),
 		id:       clientID,
 		secret:   clientSecret,
 		cfg:      cfg,
@@ -187,7 +186,6 @@ func ClientCredentials(endpoint, clientID, clientSecret string, opts ...ClientCr
 // clientCredentials is the TokenSource ClientCredentials returns.
 type clientCredentials struct {
 	endpoint string
-	redacted string
 	id       string
 	secret   string
 	cfg      clientCredentialsConfig
@@ -269,7 +267,7 @@ func (c *clientCredentials) Token(ctx context.Context) (Token, error) {
 			code = oauthErrorCode(body)
 		}
 
-		return Token{}, &TokenRefusedError{Endpoint: c.redacted, StatusCode: resp.StatusCode, Code: code}
+		return Token{}, &TokenRefusedError{Endpoint: c.endpoint, StatusCode: resp.StatusCode, Code: code}
 	case readErr != nil:
 		return Token{}, c.failed(resp.StatusCode, replaceCause(readErr, "the token response body could not be read"))
 	case tooLarge:
@@ -324,12 +322,12 @@ func (c *clientCredentials) token(status int, body []byte, now time.Time) (Token
 
 // failed returns the *TokenEndpointError of status and cause.
 func (c *clientCredentials) failed(status int, cause error) error {
-	return &TokenEndpointError{Endpoint: c.redacted, StatusCode: status, Err: cause}
+	return &TokenEndpointError{Endpoint: c.endpoint, StatusCode: status, Err: cause}
 }
 
 // transportCause returns a fixed error in place of a Transport's error, keeping only its Timeout()
-// and its match of a context's end: the error's text can quote a request header, a redirect's
-// Location or what the server sent, none of which a redaction by pattern is sure to catch.
+// and its match of a context's end: the error's text can quote a request header or what the
+// server sent, none of which a redaction by pattern is sure to catch.
 func transportCause(err error) error {
 	return replaceCause(err, "the token request failed")
 }

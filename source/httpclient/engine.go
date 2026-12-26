@@ -37,15 +37,13 @@ import (
 //
 // An Engine meets the Transport obligations: it sends a clone of the request, because
 // http.Client.Do adds the cookie jar's cookies to the request it is given. On error, RoundTrip
-// returns a nil response, and the URL of a returned *url.Error carries no username, password, query or fragment.
+// returns a nil response. A returned *url.Error names the URL as net/http gives it, query included and
+// a password masked, and its cause quotes no header, trailer, status line or GOAWAY debug data.
 //
-// The redaction covers the error RoundTrip returns and nothing beyond it. An outer http.Client
-// with the Engine as its Transport wraps that error in a *url.Error of its own, which names the
-// URL the outer client was given, query included. An error a read of the response Body returns,
-// such as net/http's error for a malformed trailer or for an HTTP/2 GOAWAY, can quote what the
-// server sent; the owning terminals of Request redact it, and a caller reading the Body itself
-// redacts it. A caller who
-// logs the *url.Error of an outer client redacts that itself.
+// The redaction covers the error RoundTrip returns and nothing beyond it. An error a read of the
+// response Body returns, such as net/http's error for a malformed trailer or for an HTTP/2 GOAWAY,
+// can quote what the server sent; the owning terminals of Request redact it, and a caller reading
+// the Body itself redacts it.
 //
 // An Engine is safe for concurrent use.
 type Engine struct {
@@ -146,7 +144,7 @@ func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		// http.Client.Do returns the last response, its body already closed, when CheckRedirect
 		// refuses a redirect. A Transport returns no response with an error.
-		return nil, redactURLError(err)
+		return nil, redactSendError(err)
 	}
 
 	return resp, nil
@@ -168,88 +166,66 @@ func (e *Engine) CloseIdleConnections() {
 	e.client.CloseIdleConnections()
 }
 
-// redactURLError replaces the URL of the *url.Error in err's chain with its scheme, host and
-// path, so the error's text carries no userinfo, query or fragment, any of which can hold a
-// credential. A URL that does not parse, such as one holding a control character, and a URL
-// holding the unescaped username net/http writes beside a masked password, are replaced by a
-// placeholder. A cause that reports an unparsable Location header, an invalid request header or
-// trailer field, a request Upgrade, Transfer-Encoding or Connection header HTTP/2 refuses, a
-// malformed response header (a malformed line over HTTP/1, an invalid field name or value or an
-// invalid pseudo-header over HTTP/2), an unparsable status line, an unparsable or repeated
-// Content-Length, an unsupported or repeated Transfer-Encoding, an invalid HTTP/2 :path or an
-// HTTP/2 GOAWAY, whose text quotes the header, the line, the request target or the GOAWAY's debug
-// data, is replaced by one that does not. A replacement keeps the cause's Timeout() and its match
-// of context.DeadlineExceeded or context.Canceled, which http.Client.Do gives the error of a
-// request its Timeout ends. The *url.Error otherwise keeps its cause, which errors.As still finds.
-func redactURLError(err error) error {
+// redactSendError replaces the cause of the *url.Error in err's chain with the one fixedCause
+// gives, when its text quotes what a header, a trailer, a status line or a GOAWAY held, any of which
+// can hold a credential. The *url.Error otherwise keeps its cause, which errors.As still finds.
+func redactSendError(err error) error {
 	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
-		return err
-	}
-
-	// net/http puts the unparsable Location, userinfo included, and the invalid :path, query
-	// included, in the text of the error; its HTTP/2 transport may prefix the latter with "http2: ".
-	if urlErr.Err != nil {
-		var fixed string
-
-		switch cause := urlErr.Err.Error(); {
-		case strings.HasPrefix(cause, "failed to parse Location header"):
-			fixed = "httpclient: the redirect's Location header could not be parsed"
-		case strings.HasPrefix(strings.TrimPrefix(cause, "http2: "), "invalid request :path"):
-			fixed = "httpclient: the request URL is not a valid HTTP/2 request target"
-		case quotesConnectionHeader(strings.TrimPrefix(cause, "http2: ")):
-			fixed = "httpclient: the request carried a connection-specific header HTTP/2 does not allow"
-		case strings.HasPrefix(cause, "net/http: invalid header field"),
-			strings.HasPrefix(cause, "net/http: invalid trailer field"):
-			// net/http refuses an invalid field of the request before sending it, quoting its name,
-			// which the response checks below would report as the response's.
-			fixed = "httpclient: the request carried an invalid header field"
-		case reportsGoAway(cause):
-			fixed = goAwayText
-		case strings.Contains(cause, "malformed MIME header"), quotesHTTP2Field(cause):
-			// net/textproto quotes the malformed header line, which can be a Location carrying a
-			// query or a Set-Cookie carrying a session, and the HTTP/2 transport quotes the name
-			// of the invalid field, which is whatever text the server sent.
-			fixed = "httpclient: the response carried a malformed header"
-		case strings.Contains(cause, "malformed HTTP response "),
-			strings.Contains(cause, "malformed HTTP status code "),
-			strings.Contains(cause, "malformed HTTP version "):
-			// net/http quotes the status line, or the part of it that does not parse, and a server
-			// that sends a header first puts a Location or Set-Cookie value there.
-			fixed = "httpclient: the response's status line could not be parsed"
-		case strings.Contains(cause, "bad Content-Length "),
-			strings.Contains(cause, "invalid empty Content-Length "),
-			strings.Contains(cause, "multiple Content-Length headers"),
-			strings.Contains(cause, "unsupported transfer encoding"),
-			strings.Contains(cause, "too many transfer encodings"):
-			// net/http quotes the Content-Length or Transfer-Encoding value, which can hold any
-			// text the server sent.
-			fixed = "httpclient: the response's framing headers could not be parsed"
-		}
-
-		if fixed != "" {
-			urlErr.Err = replaceCause(urlErr.Err, fixed)
+	if errors.As(err, &urlErr) {
+		if fixed := fixedCause(urlErr.Err); fixed != nil {
+			urlErr.Err = fixed
 		}
 	}
-
-	// net/http masks a password by writing the decoded username beside ":***@", so a username
-	// holding '/', '?' or '#' parses into a host and path that are part of the userinfo.
-	if strings.Contains(urlErr.URL, ":***@") {
-		urlErr.URL = "[unparsable URL redacted]"
-
-		return err
-	}
-
-	parsed, parseErr := url.Parse(urlErr.URL)
-	if parseErr != nil {
-		urlErr.URL = "[unparsable URL redacted]"
-
-		return err
-	}
-
-	urlErr.URL = redirectLocation(parsed)
 
 	return err
+}
+
+// fixedCause returns the error that replaces cause, the cause of a *url.Error, or nil when cause is
+// kept. A cause is replaced when it reports an invalid request header or trailer field, a request
+// Upgrade, Transfer-Encoding or Connection header HTTP/2 refuses, a malformed response header (a
+// malformed line over HTTP/1, an invalid field name or value or an invalid pseudo-header over
+// HTTP/2), an unparsable status line, an unparsable or repeated Content-Length, an unsupported or
+// repeated Transfer-Encoding or an HTTP/2 GOAWAY: its text quotes the header, the line or the
+// GOAWAY's debug data. A replacement keeps the cause's Timeout() and its match of
+// context.DeadlineExceeded or context.Canceled, which http.Client.Do gives the error of a request
+// its Timeout ends.
+func fixedCause(cause error) error {
+	if cause == nil {
+		return nil
+	}
+
+	switch text := cause.Error(); {
+	case quotesConnectionHeader(strings.TrimPrefix(text, "http2: ")):
+		return replaceCause(cause, "httpclient: the request carried a connection-specific header HTTP/2 does not allow")
+	case strings.HasPrefix(text, "net/http: invalid header field"),
+		strings.HasPrefix(text, "net/http: invalid trailer field"):
+		// net/http refuses an invalid field of the request before sending it, quoting its name,
+		// which the response checks below would report as the response's.
+		return replaceCause(cause, "httpclient: the request carried an invalid header field")
+	case reportsGoAway(text):
+		return replaceCause(cause, goAwayText)
+	case strings.Contains(text, "malformed MIME header"), quotesHTTP2Field(text):
+		// net/textproto quotes the malformed header line, which can be a Set-Cookie carrying a
+		// session, and the HTTP/2 transport quotes the name of the invalid field, which is whatever
+		// text the server sent.
+		return replaceCause(cause, "httpclient: the response carried a malformed header")
+	case strings.Contains(text, "malformed HTTP response "),
+		strings.Contains(text, "malformed HTTP status code "),
+		strings.Contains(text, "malformed HTTP version "):
+		// net/http quotes the status line, or the part of it that does not parse, and a server
+		// that sends a header first puts a Set-Cookie value there.
+		return replaceCause(cause, "httpclient: the response's status line could not be parsed")
+	case strings.Contains(text, "bad Content-Length "),
+		strings.Contains(text, "invalid empty Content-Length "),
+		strings.Contains(text, "multiple Content-Length headers"),
+		strings.Contains(text, "unsupported transfer encoding"),
+		strings.Contains(text, "too many transfer encodings"):
+		// net/http quotes the Content-Length or Transfer-Encoding value, which can hold any
+		// text the server sent.
+		return replaceCause(cause, "httpclient: the response's framing headers could not be parsed")
+	}
+
+	return nil
 }
 
 // replaceCause returns an error with the text fixed in place of cause. http.Client.Do wraps the

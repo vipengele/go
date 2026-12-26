@@ -9,6 +9,25 @@ import (
 	"go.vipengele.org/httpserver/health"
 )
 
+// HealthChecker is the optional method through which a member of a Host reports whether it can
+// serve. UseHealth registers CheckHealth of every member that has it, those of Groups included, as a
+// Readiness check named after the member.
+//
+// The check calls CheckHealth only while the member is running: its Start has returned nil, Done
+// has not closed and the Host is not stopping. At any other time the check fails without calling
+// it, so CheckHealth never sees a member that is starting, has exited or is being stopped. The one
+// exception: the check of a member that is a host.Task and completed passes, without calling
+// CheckHealth, until the Host stops.
+// CheckHealth runs concurrently with the member's own work and with other calls of itself, and
+// ctx is cancelled when the check's timeout expires.
+//
+// /status serves the text of the error as it is. A panic in CheckHealth fails the check with a
+// *host.PanicError.
+type HealthChecker interface {
+	// CheckHealth returns nil when the member can serve and an error saying why otherwise.
+	CheckHealth(ctx context.Context) error
+}
+
 // UseHealth adds to h a Companion, called "health", that reports how h runs in health. It is called
 // once for a Host, before Run or in a Configure step.
 //
@@ -205,13 +224,13 @@ func (c *healthCompanion) keepCompleted(f *feed, members ...host.Service) {
 	for i, m := range members {
 		t, ok := m.(host.Task)
 		// Completes and Err are read only of a member that has started.
-		if !ok || f.runners[i].phase != runnerRunning || !t.Completes() {
+		if !ok || f.members[i].phase != memberRunning || !t.Completes() {
 			continue
 		}
-		if closed(f.runners[i].done) && t.Err() != nil {
+		if closed(f.members[i].done) && t.Err() != nil {
 			continue
 		}
-		f.runners[i].done = nil
+		f.members[i].done = nil
 	}
 }
 
@@ -242,19 +261,19 @@ func (c *healthCompanion) feed(members ...host.Service) *feed {
 	f := &feed{phase: c.phase, index: make(map[string]int)}
 	for i, m := range members {
 		name := m.Name()
-		r := runnerFeed{name: name}
+		r := memberFeed{name: name}
 		switch {
 		case c.starting[name] == 0:
 		case c.started[name] < named[name]:
 			// An event names a member only, so of members that share a name none is taken as started before
 			// all are.
-			r.phase = runnerStarting
+			r.phase = memberStarting
 		case c.failed[name]:
-			r.phase = runnerIsolated
+			r.phase = memberIsolated
 		default:
-			r.phase, r.done = runnerRunning, m.Done()
+			r.phase, r.done = memberRunning, m.Done()
 		}
-		f.runners = append(f.runners, r)
+		f.members = append(f.members, r)
 		f.index[name] = i
 	}
 	return f

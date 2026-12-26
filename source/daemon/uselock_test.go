@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -223,6 +224,21 @@ func TestUseInstanceLockKeepsNothingRunning(t *testing.T) {
 	checkFree(t, opts)
 }
 
+func TestUseInstanceLockAnInvalidIdentityIsAStartFailure(t *testing.T) {
+	id := lockIdentity()
+	id.DirName = ""
+	h := newTestHost(t)
+	UseInstanceLock(h, id, paths.Options{RuntimeDir: t.TempDir()})
+	m := newHosted("a")
+	m.onStart = func(context.Context) error { t.Error("a member started"); return nil }
+	h.Add(m)
+
+	err := runHost(t, h).wait(t)
+	if want := id.Validate().Error(); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Run = %v, want it to carry the identity's problem %q", err, want)
+	}
+}
+
 // A Host with nothing but what a Use function adds stops by itself: none of it keeps a Host running.
 func TestUsedCompanionsKeepNothingRunning(t *testing.T) {
 	tests := map[string]func(t *testing.T, h *host.Host){
@@ -230,6 +246,7 @@ func TestUsedCompanionsKeepNothingRunning(t *testing.T) {
 		"UseInstanceLock": func(t *testing.T, h *host.Host) {
 			UseInstanceLock(h, lockIdentity(), paths.Options{RuntimeDir: t.TempDir()})
 		},
+		"UseLifecycleLog":   func(_ *testing.T, h *host.Host) { UseLifecycleLog(h) },
 		"UseReload":         func(_ *testing.T, h *host.Host) { UseReload(h, seven) },
 		"UseSystemd":        func(_ *testing.T, h *host.Host) { UseSystemd(h) },
 		"UseUpdateGuard":    func(_ *testing.T, h *host.Host) { UseUpdateGuard(h, newFakeGuard(nil)) },

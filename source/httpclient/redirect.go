@@ -142,7 +142,7 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 
 	if !p.AllowInsecureDowngrade && strings.EqualFold(previous.Scheme, "https") &&
 		!strings.EqualFold(req.URL.Scheme, "https") {
-		return &RedirectSchemeError{From: previous.Scheme, To: req.URL.Scheme, Location: redirectLocation(req.URL)}
+		return &RedirectSchemeError{From: previous.Scheme, To: req.URL.Scheme, Location: req.URL.String()}
 	}
 
 	original := via[0]
@@ -152,7 +152,7 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 		to := req.URL.Hostname()
 
 		if !sameHost(from, to) {
-			return &RedirectHostError{From: from, To: to, Location: redirectLocation(req.URL)}
+			return &RedirectHostError{From: from, To: to, Location: req.URL.String()}
 		}
 	}
 
@@ -164,7 +164,7 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 	if replays && (declaresTrailers(original) || (crosses && !p.AllowOtherHosts)) {
 		from, to := differingAuthorities(original, req)
 
-		return &RedirectBodyError{From: from, To: to, Location: redirectLocation(req.URL)}
+		return &RedirectBodyError{From: from, To: to, Location: req.URL.String()}
 	}
 
 	// net/http keeps the previous hop's Host on a redirect to a Location with no scheme when that
@@ -342,15 +342,6 @@ func effectivePort(u *url.URL) string {
 	}
 }
 
-// redirectLocation returns u with its userinfo, query and fragment removed: its scheme, host and
-// path. A query or fragment can carry a credential, such as the signature of a presigned URL, and
-// an error's text reaches logs.
-func redirectLocation(u *url.URL) string {
-	stripped := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
-
-	return stripped.String()
-}
-
 // A RedirectHostError is the refusal of a redirect to a host other than that of the original
 // request, by a RedirectPolicy that does not allow other hosts. An Engine returns it wrapped in a
 // *url.Error, so a caller matches it with errors.As.
@@ -361,7 +352,7 @@ type RedirectHostError struct {
 	// To is the hostname the redirect names.
 	To string
 
-	// Location is the URL the redirect names, with its userinfo, query and fragment removed.
+	// Location is the URL the redirect names.
 	Location string
 }
 
@@ -380,7 +371,7 @@ type RedirectSchemeError struct {
 	// To is the scheme the redirect names.
 	To string
 
-	// Location is the URL the redirect names, with its userinfo, query and fragment removed.
+	// Location is the URL the redirect names.
 	Location string
 }
 
@@ -408,7 +399,7 @@ type RedirectBodyError struct {
 	// redirect's scheme in lowercase when From is.
 	To string
 
-	// Location is the URL the redirect names, with its userinfo, query and fragment removed.
+	// Location is the URL the redirect names.
 	Location string
 }
 

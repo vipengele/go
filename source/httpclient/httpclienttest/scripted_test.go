@@ -442,10 +442,11 @@ func TestFailedBodyReadConsumesNoStep(t *testing.T) {
 	}
 }
 
-func TestUnscriptedCallOmitsUserinfoQueryAndFragment(t *testing.T) {
+func TestUnscriptedCallNamesTheWholeURL(t *testing.T) {
 	ftb := &fakeTB{}
 	tr := httpclienttest.New(ftb)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://user:pass@example.test/p?token=abc#frag", nil)
+	const target = "http://example.test/p?page=2#frag"
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,32 +458,8 @@ func TestUnscriptedCallOmitsUserinfoQueryAndFragment(t *testing.T) {
 		t.Fatalf("Errorf calls = %d", len(ftb.errs))
 	}
 	for _, text := range []string{err.Error(), ftb.errs[0]} {
-		for _, secret := range []string{"user", "pass", "token", "abc", "frag"} {
-			if strings.Contains(text, secret) {
-				t.Errorf("%q contains %q", text, secret)
-			}
-		}
-		if !strings.Contains(text, "http://example.test/p") {
+		if !strings.Contains(text, "GET "+target+":") {
 			t.Errorf("%q does not name the call", text)
-		}
-	}
-}
-
-func TestUnscriptedCallOmitsTheOpaqueDataOfTheURL(t *testing.T) {
-	ftb := &fakeTB{}
-	tr := httpclienttest.New(ftb)
-	req := newReq(t, http.MethodGet, "")
-	req.URL.Scheme = "mailto"
-	req.URL.Host = ""
-	req.URL.Path = ""
-	req.URL.Opaque = "user:secret@example.test"
-	_, err := tr.RoundTrip(req)
-	if err == nil {
-		t.Fatal("want an error")
-	}
-	for _, text := range []string{err.Error(), ftb.errs[0]} {
-		if strings.Contains(text, "secret") {
-			t.Errorf("%q contains the opaque data", text)
 		}
 	}
 }

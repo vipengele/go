@@ -9,56 +9,58 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
+	"go.vipengele.org/httpserver"
 )
 
 // Span names and attribute keys of the observer.
 const (
-	spanRunnerStart = "daemon.runner.start"
-	spanRunnerStop  = "daemon.runner.stop"
-	spanRunnerFail  = "daemon.runner.failure"
+	spanMemberStart = "daemon.member.start"
+	spanMemberStop  = "daemon.member.stop"
+	spanMemberFail  = "daemon.member.failure"
 	spanReload      = "daemon.reload"
 	spanUpdate      = "daemon.update"
 
-	attrRunner  = "daemon.runner"
-	attrRunners = "daemon.reload.runners"
+	attrMember  = "daemon.member"
+	attrMembers = "daemon.reload.members"
 	attrEvent   = "daemon.event"
 	attrErrType = "error.type"
 )
 
-// observer is the daemon.Observer that turns a Supervisor's events into spans, each started and
-// ended at the time of its events:
+// observer turns a Host's events into spans, each started and ended at the time of its events:
 //
-//   - daemon.runner.start, from a Runner's starting to its started or failed, or to its stopping when
+//   - daemon.member.start, from a member's starting to its started or failed, or to its stopping when
 //     the stop phase begins while it is still starting;
-//   - daemon.runner.stop, from a Runner's stopping to the first stopped or failed event of the stop. A
+//   - daemon.member.stop, from a member's stopping to the first stopped or failed event of the stop. A
 //     Start failure the stop phase reads late is recorded on the stop span when Stop returned nil; when
 //     Stop failed or panicked first, that failure ends the stop span and the late Start failure gets a
-//     daemon.runner.failure span of its own;
-//   - daemon.runner.failure, a span of no duration for a failure with no start or stop under way,
-//     such as an exit before shutdown;
+//     daemon.member.failure span of its own;
+//   - daemon.member.failure, a span of no duration for a failure with no start or stop under way,
+//     such as an exit before the stop phase;
 //   - daemon.reload, from a reload's started to its applied, rejected or failed, or to the stop phase
 //     that interrupts it;
 //   - daemon.update, a span of no duration for each Boot and Confirm of the update guard.
 //
-// A span carries the Runner's name as daemon.runner and the kind of the event that ended it as
-// daemon.event. A failure, rejection or update error ends it with the Error status and, as error.type,
-// the name of the daemon sentinel, *daemon.PanicError or context error the error wraps, else the type of
-// the first error in its chain that is not a generic wrapper. With a redactor, the observer of a Setup
-// given WithRedaction, the Error status description is the error's text redacted by it, the
-// Redaction the tool's logger applies. The error is the one the Supervisor gives its observers,
-// whose URL credentials it does not strip as it does in the log record, so a token in a URL query
-// that no Pattern rule names is exported in the span though not in the record. Without one the
-// status has no description and a span carries no error text, since nothing redacts it: the text
-// stays in the log record the Supervisor writes for the event. A rejected reload has no description
-// with a redactor either: its error may quote a configuration value that no redaction rule
-// recognises, and the Supervisor's log record leaves that text out too.
-// An event that ends a span none started is dropped, as a started that follows the stopping which
-// ended its start span. Each span is a child of the span the context of
-// its first event holds, if any.
+// Members of a Group are observed as the Host's own are. A name is unique only within the Group or
+// Host that holds the member, so a member's events are told apart by the name together with the
+// execution context they carry, which each Group and Host has one of.
 //
-// The Supervisor calls Observe on several goroutines and waits for it, so every call holds the lock
+// A span carries the member's name as daemon.member and the kind of the event that ended it as
+// daemon.event. A failure, rejection or update error ends it with the Error status and, as
+// error.type, the name of the sentinel, *host.PanicError or context error the error wraps, else the
+// type of the first error in its chain that is not a generic wrapper. With a redactor, the observer
+// of a Setup given WithRedaction, the Error status description is the error's text, redacted by the
+// Redaction the tool's logger applies.
+// Without a redactor the status has no description and a span carries no error text, since nothing
+// redacts it. A rejected reload has no description with a redactor either: its error may quote a
+// configuration value that no redaction rule recognises. An event that ends a span none started is
+// dropped, as a started that follows the stopping which ended its start span. Each span is a child
+// of the span the context of its first event holds, if any.
+//
+// The Host calls Observe on several goroutines and waits for it, so every call holds the lock
 // only to update the open spans and never waits on an export: the tracer provider's batcher exports
 // in the background.
 type observer struct {
@@ -66,81 +68,86 @@ type observer struct {
 	redactor *redaction.Redactor
 
 	mu     sync.Mutex
-	starts map[string]trace.Span
-	stops  map[string]trace.Span
+	starts map[memberKey]trace.Span
+	stops  map[memberKey]trace.Span
 	reload trace.Span
 }
+
+// memberKey identifies a member across its events: node is the ID of the execution context of the
+// Group or Host that holds it.
+type memberKey struct{ node, name string }
 
 // newObserver returns an observer emitting spans through tracer. A nil redactor keeps error text off
 // every span; that of a rejected reload is kept off with any redactor.
 func newObserver(tracer trace.Tracer, redactor *redaction.Redactor) *observer {
-	return &observer{tracer: tracer, redactor: redactor, starts: map[string]trace.Span{}, stops: map[string]trace.Span{}}
+	return &observer{tracer: tracer, redactor: redactor, starts: map[memberKey]trace.Span{}, stops: map[memberKey]trace.Span{}}
 }
 
 // Observe starts or ends the span of e.
-func (o *observer) Observe(ctx context.Context, e daemon.Event) {
+func (o *observer) Observe(ctx context.Context, e host.Event) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
+	key := memberKey{execctx.ID(ctx), e.Member}
 	switch e.Kind {
-	case daemon.EventRunnerStarting:
-		o.starts[e.Runner] = o.start(ctx, spanRunnerStart, e)
-	case daemon.EventRunnerStarted:
-		o.end(take(o.starts, e.Runner), e)
-	case daemon.EventRunnerStopping:
-		o.end(take(o.starts, e.Runner), e)
+	case host.EventMemberStarting:
+		o.starts[key] = o.start(ctx, spanMemberStart, e)
+	case host.EventMemberStarted:
+		o.end(take(o.starts, key), e)
+	case host.EventMemberStopping:
+		o.end(take(o.starts, key), e)
 		o.end(o.reload, e)
 		o.reload = nil
-		o.stops[e.Runner] = o.start(ctx, spanRunnerStop, e)
-	case daemon.EventRunnerStopped:
-		o.end(take(o.stops, e.Runner), e)
-	case daemon.EventRunnerFailed:
-		s := take(o.stops, e.Runner)
+		o.stops[key] = o.start(ctx, spanMemberStop, e)
+	case host.EventMemberStopped:
+		o.end(take(o.stops, key), e)
+	case host.EventMemberFailed:
+		s := take(o.stops, key)
 		if s == nil {
-			s = take(o.starts, e.Runner)
+			s = take(o.starts, key)
 		}
 		if s == nil {
-			s = o.start(ctx, spanRunnerFail, e)
+			s = o.start(ctx, spanMemberFail, e)
 		}
 		o.end(s, e)
-	case daemon.EventReloadStarted:
+	case host.EventReloadStarted:
 		o.reload = o.start(ctx, spanReload, e)
-	case daemon.EventReloadApplied, daemon.EventReloadRejected, daemon.EventReloadFailed:
+	case host.EventReloadApplied, host.EventReloadRejected, host.EventReloadFailed:
 		s := o.reload
 		o.reload = nil
-		if s != nil && e.Runner != "" {
-			s.SetAttributes(attribute.String(attrRunner, e.Runner))
+		if s != nil && e.Member != "" {
+			s.SetAttributes(attribute.String(attrMember, e.Member))
 		}
-		if s != nil && e.Runners != nil {
-			s.SetAttributes(attribute.StringSlice(attrRunners, e.Runners))
+		if s != nil && e.Members != nil {
+			s.SetAttributes(attribute.StringSlice(attrMembers, e.Members))
 		}
 		o.end(s, e)
-	case daemon.EventUpdateBooted, daemon.EventUpdateRolledBack, daemon.EventUpdateConfirmed:
+	case host.EventUpdateBooted, host.EventUpdateRolledBack, host.EventUpdateConfirmed:
 		o.end(o.start(ctx, spanUpdate, e), e)
 	}
 }
 
 // start starts the span name for e at e.Time.
-func (o *observer) start(ctx context.Context, name string, e daemon.Event) trace.Span {
+func (o *observer) start(ctx context.Context, name string, e host.Event) trace.Span {
 	var attrs []attribute.KeyValue
-	if e.Runner != "" {
-		attrs = append(attrs, attribute.String(attrRunner, e.Runner))
+	if e.Member != "" {
+		attrs = append(attrs, attribute.String(attrMember, e.Member))
 	}
 	_, s := o.tracer.Start(ctx, name, trace.WithTimestamp(e.Time), trace.WithAttributes(attrs...))
 	return s
 }
 
-// take removes and returns the span of runner in spans, nil when it has none.
-func take(spans map[string]trace.Span, runner string) trace.Span {
-	s := spans[runner]
-	delete(spans, runner)
+// take removes and returns the span of key in spans, nil when it has none.
+func take(spans map[memberKey]trace.Span, key memberKey) trace.Span {
+	s := spans[key]
+	delete(spans, key)
 	return s
 }
 
-// end ends s at e.Time, recording e's kind, the errType of its error and, when o has a redactor and e
-// is not a rejected reload, the error text it redacts as the Error status description. A nil s is
-// ignored.
-func (o *observer) end(s trace.Span, e daemon.Event) {
+// end ends s at e.Time, recording e's kind, the errType of its error and, when o has a redactor and
+// e is not a rejected reload, the error text redacted by it, as the Error status description. A nil
+// s is ignored.
+func (o *observer) end(s trace.Span, e host.Event) {
 	if s == nil {
 		return
 	}
@@ -148,7 +155,7 @@ func (o *observer) end(s trace.Span, e daemon.Event) {
 	if e.Err != nil {
 		s.SetAttributes(attribute.String(attrErrType, errType(e.Err)))
 		var description string
-		if o.redactor != nil && e.Kind != daemon.EventReloadRejected {
+		if o.redactor != nil && e.Kind != host.EventReloadRejected {
 			description = o.redactor.Text(e.Err.Error())
 		}
 		s.SetStatus(codes.Error, description)
@@ -156,35 +163,35 @@ func (o *observer) end(s trace.Span, e daemon.Event) {
 	s.End(trace.WithTimestamp(e.Time))
 }
 
-// errType names err without its text. It returns the name of the first daemon sentinel err wraps, else
-// *daemon.PanicError, context.DeadlineExceeded or context.Canceled, else the type of the first error in
+// errType names err without its text. It returns the name of the first sentinel of daemon, host or
+// httpserver err wraps, else *host.PanicError, context.DeadlineExceeded or context.Canceled, else the type of the first error in
 // the chain that is not a generic wrapper (errors.New, fmt.Errorf and errors.Join results), following a
 // joined or multiply wrapped error through its first error only. A chain of generic errors only is named
-// by the type of err itself. ErrStopTimeout is checked first because the stop error also wraps the
-// Runner's own error.
+// by the type of err itself. host.ErrStopTimeout is checked first because the stop error also wraps
+// the member's own error.
 func errType(err error) string {
 	for _, s := range []struct {
 		err  error
 		name string
 	}{
-		{daemon.ErrStopTimeout, "daemon.ErrStopTimeout"},
-		{daemon.ErrStartTimeout, "daemon.ErrStartTimeout"},
+		{host.ErrStopTimeout, "host.ErrStopTimeout"},
+		{host.ErrStartTimeout, "host.ErrStartTimeout"},
 		{daemon.ErrReloadTimeout, "daemon.ErrReloadTimeout"},
-		{daemon.ErrRunnerExited, "daemon.ErrRunnerExited"},
+		{host.ErrServiceExited, "host.ErrServiceExited"},
 		{daemon.ErrRestartRequired, "daemon.ErrRestartRequired"},
-		{daemon.ErrAlreadyRan, "daemon.ErrAlreadyRan"},
+		{host.ErrGroupStarted, "host.ErrGroupStarted"},
 		{daemon.ErrAlreadyRunning, "daemon.ErrAlreadyRunning"},
-		{daemon.ErrNilFunc, "daemon.ErrNilFunc"},
-		{daemon.ErrNilServer, "daemon.ErrNilServer"},
-		{daemon.ErrNilListener, "daemon.ErrNilListener"},
-		{daemon.ErrNoCertificate, "daemon.ErrNoCertificate"},
+		{host.ErrNilFunc, "host.ErrNilFunc"},
+		{httpserver.ErrNilServer, "httpserver.ErrNilServer"},
+		{httpserver.ErrNilListener, "httpserver.ErrNilListener"},
+		{httpserver.ErrNoCertificate, "httpserver.ErrNoCertificate"},
 	} {
 		if errors.Is(err, s.err) {
 			return s.name
 		}
 	}
-	if errors.As(err, new(*daemon.PanicError)) {
-		return "*daemon.PanicError"
+	if errors.As(err, new(*host.PanicError)) {
+		return "*host.PanicError"
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "context.DeadlineExceeded"

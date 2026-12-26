@@ -97,6 +97,7 @@ linters:
             - go.vipengele.org/cli/spec/version$
             - go.vipengele.org/filelock$
             - go.vipengele.org/cli/state$
+            - go.vipengele.org/host$
             - go.vipengele.org/update$
             - go.vipengele.org/commons/clock$
             - go.vipengele.org/commons/logging$
@@ -104,7 +105,7 @@ linters:
             - go.vipengele.org/commons/envelope$
           deny:
             - pkg: go.vipengele.org/
-              desc: selfupdate imports only daemon, daemon/service, daemon/systemd, cli/spec, cli/spec/paths, cli/spec/version, cli/state, filelock, update, commons/clock, commons/logging, httpserver/health and commons/envelope among its siblings
+              desc: selfupdate imports only daemon, daemon/service, daemon/systemd, cli/spec, cli/spec/paths, cli/spec/version, cli/state, filelock, host, update, commons/clock, commons/logging, httpserver/health and commons/envelope among its siblings
         selfupdate-tests-also-import-the-test-kits:
           files:
             - "**/selfupdate/**_test.go"
@@ -118,6 +119,7 @@ linters:
             - go.vipengele.org/cli/spec/version$
             - go.vipengele.org/filelock$
             - go.vipengele.org/cli/state$
+            - go.vipengele.org/host$
             - go.vipengele.org/update$
             - go.vipengele.org/daemon/daemontest$
             - go.vipengele.org/update/updatetest$
@@ -160,6 +162,7 @@ linters:
             - go.vipengele.org/daemon/selfupdate$
             - go.vipengele.org/cli/spec$
             - go.vipengele.org/cli/spec/table$
+            - go.vipengele.org/host$
             - go.vipengele.org/update$
             - go.vipengele.org/update/updatecmd$
             - go.vipengele.org/daemon/daemoncmd$
@@ -174,4 +177,4 @@ linters:
             - go.vipengele.org/commons/logging/logtest$
           deny:
             - pkg: go.vipengele.org/
-              desc: daemoncmd's tests import only what daemoncmd may, daemoncmd itself, daemon/daemontest, cli/spec/speccheck, update/updatetest, commons/clock/clocktest, commons/logging and commons/logging/logtest
+              desc: daemoncmd's tests import only what daemoncmd may, host, daemoncmd itself, daemon/daemontest, cli/spec/speccheck, update/updatetest, commons/clock/clocktest, commons/logging and commons/logging/logtest
