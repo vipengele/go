@@ -1,0 +1,533 @@
+{
+  "documents": {
+    "secured": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "components": {
+        "securitySchemes": {
+          "oauth": {
+            "type": "oauth2",
+            "flows": {
+              "clientCredentials": {"tokenUrl": "https://auth.example/token", "scopes": {"a": "", "b": "", "c": ""}}
+            }
+          },
+          "other": {
+            "type": "oauth2",
+            "flows": {"clientCredentials": {"tokenUrl": "https://auth.example/token", "scopes": {"b": ""}}}
+          },
+          "key": {"type": "apiKey", "in": "header", "name": "X-Key"},
+          "queryKey": {"type": "apiKey", "in": "query", "name": "api_key"}
+        }
+      },
+      "security": [{"oauth": ["a"]}],
+      "paths": {
+        "/inherited": {"get": {"responses": {"204": {"description": "none"}}}},
+        "/replaced": {"get": {"security": [{"oauth": ["b"]}], "responses": {"204": {"description": "none"}}}},
+        "/public": {"get": {"security": [], "responses": {"204": {"description": "none"}}}},
+        "/or": {
+          "get": {"security": [{"oauth": ["a"]}, {"oauth": ["b"]}], "responses": {"204": {"description": "none"}}}
+        },
+        "/schemes": {
+          "get": {"security": [{"oauth": ["a", "b"], "other": ["b"]}], "responses": {"204": {"description": "none"}}}
+        },
+        "/empty-beside": {"get": {"security": [{}, {"oauth": ["a"]}], "responses": {"204": {"description": "none"}}}},
+        "/query-key": {"get": {"security": [{"queryKey": []}], "responses": {"204": {"description": "none"}}}},
+        "/key": {"get": {"security": [{"key": []}], "responses": {"204": {"description": "none"}}}},
+        "/body": {
+          "post": {
+            "security": [{"oauth": ["a"]}],
+            "requestBody": {
+              "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false}}}
+            },
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/public/{name}": {
+          "get": {
+            "security": [],
+            "parameters": [{"name": "name", "in": "path", "schema": {"type": "string"}, "required": true}],
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
+    "unsecured": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/open": {"get": {"responses": {"204": {"description": "none"}}}},
+        "/open/{name}": {
+          "get": {
+            "parameters": [{"name": "name", "in": "path", "schema": {"enum": ["a/b"]}, "required": true}],
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "a secured operation refuses a caller without credentials",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/inherited"},
+      "expect": {"status": 401, "code": "unauthorized"}
+    },
+    {
+      "name": "a secured operation refuses credentials the authenticator does not accept",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/inherited", "headers": {"Authorization": "Bearer nobody"}},
+      "expect": {"status": 401, "code": "unauthorized"}
+    },
+    {
+      "name": "an unknown path is unauthorized without credentials",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/nowhere"},
+      "expect": {"status": 401, "code": "unauthorized"}
+    },
+    {
+      "name": "an undeclared method is unauthorized without credentials",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "DELETE", "target": "/inherited"},
+      "expect": {"status": 401, "code": "unauthorized"}
+    },
+    {
+      "name": "an undeclared method of an open path is unauthorized without credentials",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "DELETE", "target": "/public"},
+      "expect": {"status": 401, "code": "unauthorized"}
+    },
+    {
+      "name": "HEAD of a secured operation is unauthorized without credentials",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "HEAD", "target": "/inherited"},
+      "expect": {"status": 401}
+    },
+    {
+      "name": "an operation with no security in effect is open",
+      "documents": ["unsecured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/open"},
+      "expect": {"status": 204, "operation": "GET /open", "catchAll": true}
+    },
+    {
+      "name": "an empty security list opens an operation",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/public"},
+      "expect": {"status": 204, "operation": "GET /public", "catchAll": true}
+    },
+    {
+      "name": "an open operation serves an escaped path value without credentials",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/public/a%2Fb"},
+      "expect": {"status": 204, "operation": "GET /public/{name}", "catchAll": true}
+    },
+    {
+      "name": "an open path value is percent-decoded after matching",
+      "documents": ["unsecured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/open/a%2Fb"},
+      "expect": {"status": 204, "operation": "GET /open/{name}", "catchAll": true}
+    },
+    {
+      "name": "credentials are checked before the body is validated",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/body",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"x\": 1}"
+      },
+      "expect": {"status": 401, "code": "unauthorized"}
+    },
+    {
+      "name": "credentials are checked before the body is limited",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"},
+        "maxBodyBytes": 16
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/body",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"x\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+      },
+      "expect": {"status": 401, "code": "unauthorized"}
+    },
+    {
+      "name": "an operation without security inherits that of the document",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/inherited", "headers": {"Authorization": "Bearer user"}},
+      "expect": {
+        "status": 204,
+        "operation": "GET /inherited",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /inherited", "security": [{"oauth": ["a"]}]}
+      }
+    },
+    {
+      "name": "the security of an operation replaces that of the document",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/replaced", "headers": {"Authorization": "Bearer user"}},
+      "expect": {
+        "status": 204,
+        "operation": "GET /replaced",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /replaced", "security": [{"oauth": ["b"]}]}
+      }
+    },
+    {
+      "name": "the authorizer is given every alternative in order",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/or", "headers": {"Authorization": "Bearer user"}},
+      "expect": {
+        "status": 204,
+        "operation": "GET /or",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /or", "security": [{"oauth": ["a"]}, {"oauth": ["b"]}]}
+      }
+    },
+    {
+      "name": "the authorizer is given every scheme and scope of an alternative",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/schemes", "headers": {"Authorization": "Bearer user"}},
+      "expect": {
+        "status": 204,
+        "operation": "GET /schemes",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /schemes", "security": [{"oauth": ["a", "b"], "other": ["b"]}]}
+      }
+    },
+    {
+      "name": "the authorizer is given a scheme without scopes",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/key", "headers": {"Authorization": "Bearer user"}},
+      "expect": {
+        "status": 204,
+        "operation": "GET /key",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /key", "security": [{"key": []}]}
+      }
+    },
+    {
+      "name": "the authorizer is given an empty alternative",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/empty-beside", "headers": {"Authorization": "Bearer user"}},
+      "expect": {
+        "status": 204,
+        "operation": "GET /empty-beside",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /empty-beside", "security": [{}, {"oauth": ["a"]}]}
+      }
+    },
+    {
+      "name": "the authorizer is given the GET operation for HEAD",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "HEAD", "target": "/inherited", "headers": {"Authorization": "Bearer user"}},
+      "expect": {
+        "status": 204,
+        "operation": "GET /inherited",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /inherited", "security": [{"oauth": ["a"]}]}
+      }
+    },
+    {
+      "name": "a caller the authorizer refuses is forbidden",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/inherited", "headers": {"Authorization": "Bearer other"}},
+      "expect": {
+        "status": 403,
+        "code": "forbidden",
+        "asked": {"caller": "other", "operation": "GET /inherited", "security": [{"oauth": ["a"]}]}
+      }
+    },
+    {
+      "name": "an empty alternative does not overrule the authorizer",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/empty-beside", "headers": {"Authorization": "Bearer other"}},
+      "expect": {
+        "status": 403,
+        "code": "forbidden",
+        "asked": {"caller": "other", "operation": "GET /empty-beside", "security": [{}, {"oauth": ["a"]}]}
+      }
+    },
+    {
+      "name": "without an authorizer a secured operation is unauthorized",
+      "documents": ["secured"],
+      "server": {"authenticator": ["user"]},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/inherited", "headers": {"Authorization": "Bearer user"}},
+      "expect": {"status": 401, "code": "unauthorized"}
+    },
+    {
+      "name": "without an authorizer an open operation is served",
+      "documents": ["secured"],
+      "server": {"authenticator": ["user"]},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/public"},
+      "expect": {"status": 204, "operation": "GET /public", "catchAll": true}
+    },
+    {
+      "name": "without an authenticator a secured operation is unauthorized",
+      "documents": ["secured"],
+      "server": {"authorizer": {"user": "allow"}},
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/inherited", "headers": {"Authorization": "Bearer user"}},
+      "expect": {"status": 401, "code": "unauthorized"}
+    },
+    {
+      "name": "without an authenticator an open operation is served",
+      "documents": ["secured"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/public"},
+      "expect": {"status": 204, "operation": "GET /public", "catchAll": true}
+    },
+    {
+      "name": "an open operation of a secured server checks the request",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/public?x=1"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "x"}]}
+    },
+    {
+      "name": "an empty alternative beside others does not open the operation",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/empty-beside"},
+      "expect": {"status": 401, "code": "unauthorized"}
+    },
+    {
+      "name": "a refused caller is forbidden when the body is invalid",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/body",
+        "headers": {"Content-Type": "application/json", "Authorization": "Bearer other"},
+        "body": "{\"x\": 1}"
+      },
+      "expect": {
+        "status": 403,
+        "code": "forbidden",
+        "asked": {"caller": "other", "operation": "POST /body", "security": [{"oauth": ["a"]}]}
+      }
+    },
+    {
+      "name": "a refused caller is forbidden when the body is too large",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"},
+        "maxBodyBytes": 16
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/body",
+        "headers": {"Content-Type": "application/json", "Authorization": "Bearer other"},
+        "body": "{\"x\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+      },
+      "expect": {
+        "status": 403,
+        "code": "forbidden",
+        "asked": {"caller": "other", "operation": "POST /body", "security": [{"oauth": ["a"]}]}
+      }
+    },
+    {
+      "name": "an authorizer that cannot tell is an internal error",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/inherited", "headers": {"Authorization": "Bearer broken"}},
+      "expect": {
+        "status": 500,
+        "code": "internal_error",
+        "asked": {"caller": "broken", "operation": "GET /inherited", "security": [{"oauth": ["a"]}]}
+      }
+    },
+    {
+      "name": "a handler refusing an authorized caller is forbidden",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"refuse": {"status": 403, "code": "forbidden"}},
+      "request": {"method": "GET", "target": "/inherited", "headers": {"Authorization": "Bearer user"}},
+      "expect": {
+        "status": 403,
+        "operation": "GET /inherited",
+        "code": "forbidden",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /inherited", "security": [{"oauth": ["a"]}]}
+      }
+    },
+    {
+      "name": "a query parameter that carries the key of a scheme is declared",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query-key?api_key=k", "headers": {"Authorization": "Bearer user"}},
+      "expect": {
+        "status": 204,
+        "operation": "GET /query-key",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /query-key", "security": [{"queryKey": []}]}
+      }
+    },
+    {
+      "name": "beside the key of a scheme an undeclared query parameter is refused",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "GET",
+        "target": "/query-key?api_key=k&other=1",
+        "headers": {"Authorization": "Bearer user"}
+      },
+      "expect": {
+        "status": 400,
+        "code": "bad_request",
+        "errors": [{"in": "query", "path": "other"}],
+        "asked": {"caller": "user", "operation": "GET /query-key", "security": [{"queryKey": []}]}
+      }
+    },
+    {
+      "name": "the key of a scheme the operation does not name is undeclared",
+      "documents": ["secured"],
+      "server": {
+        "authenticator": ["user", "other", "broken"],
+        "authorizer": {"user": "allow", "other": "refuse", "broken": "fail"}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/inherited?api_key=k", "headers": {"Authorization": "Bearer user"}},
+      "expect": {
+        "status": 400,
+        "code": "bad_request",
+        "errors": [{"in": "query", "path": "api_key"}],
+        "asked": {"caller": "user", "operation": "GET /inherited", "security": [{"oauth": ["a"]}]}
+      }
+    }
+  ]
+}

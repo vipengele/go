@@ -117,6 +117,8 @@ jobs:
       unfinished-source-httpclient-telemetry: ${{ steps.plan.outputs.unfinished-source-httpclient-telemetry }}
       pending-source-httpserver: ${{ steps.plan.outputs.pending-source-httpserver }}
       unfinished-source-httpserver: ${{ steps.plan.outputs.unfinished-source-httpserver }}
+      pending-source-httpserver-openapi: ${{ steps.plan.outputs.pending-source-httpserver-openapi }}
+      unfinished-source-httpserver-openapi: ${{ steps.plan.outputs.unfinished-source-httpserver-openapi }}
       pending-source-httpserver-telemetry: ${{ steps.plan.outputs.pending-source-httpserver-telemetry }}
       unfinished-source-httpserver-telemetry: ${{ steps.plan.outputs.unfinished-source-httpserver-telemetry }}
       pending-source-jobs-core: ${{ steps.plan.outputs.pending-source-jobs-core }}
@@ -168,7 +170,7 @@ jobs:
         name: Split the plan per module
         env:
           PLAN_FILE: ${{ steps.publish.outputs.file }}
-          CHAINS: '[{"id":"source-ai-agent-core","path":"source/ai/agent/core"},{"id":"source-ai-anthropic","path":"source/ai/anthropic"},{"id":"source-ai-conversational-core","path":"source/ai/conversational/core"},{"id":"source-ai-core","path":"source/ai/core"},{"id":"source-cli-core","path":"source/cli/core"},{"id":"source-cli-spec","path":"source/cli/spec"},{"id":"source-cli-state","path":"source/cli/state"},{"id":"source-commons","path":"source/commons"},{"id":"source-config","path":"source/config"},{"id":"source-daemon","path":"source/daemon"},{"id":"source-daemon-telemetry","path":"source/daemon/telemetry"},{"id":"source-filelock","path":"source/filelock"},{"id":"source-filestore","path":"source/filestore"},{"id":"source-filestore-s3","path":"source/filestore/s3"},{"id":"source-host","path":"source/host"},{"id":"source-httpclient","path":"source/httpclient"},{"id":"source-httpclient-telemetry","path":"source/httpclient/telemetry"},{"id":"source-httpserver","path":"source/httpserver"},{"id":"source-httpserver-telemetry","path":"source/httpserver/telemetry"},{"id":"source-jobs-core","path":"source/jobs/core"},{"id":"source-jsonschema","path":"source/jsonschema"},{"id":"source-postgres","path":"source/postgres"},{"id":"source-postgres-telemetry","path":"source/postgres/telemetry"},{"id":"source-resilience","path":"source/resilience"},{"id":"source-telemetry-core","path":"source/telemetry/core"},{"id":"source-update","path":"source/update"}]'
+          CHAINS: '[{"id":"source-ai-agent-core","path":"source/ai/agent/core"},{"id":"source-ai-anthropic","path":"source/ai/anthropic"},{"id":"source-ai-conversational-core","path":"source/ai/conversational/core"},{"id":"source-ai-core","path":"source/ai/core"},{"id":"source-cli-core","path":"source/cli/core"},{"id":"source-cli-spec","path":"source/cli/spec"},{"id":"source-cli-state","path":"source/cli/state"},{"id":"source-commons","path":"source/commons"},{"id":"source-config","path":"source/config"},{"id":"source-daemon","path":"source/daemon"},{"id":"source-daemon-telemetry","path":"source/daemon/telemetry"},{"id":"source-filelock","path":"source/filelock"},{"id":"source-filestore","path":"source/filestore"},{"id":"source-filestore-s3","path":"source/filestore/s3"},{"id":"source-host","path":"source/host"},{"id":"source-httpclient","path":"source/httpclient"},{"id":"source-httpclient-telemetry","path":"source/httpclient/telemetry"},{"id":"source-httpserver","path":"source/httpserver"},{"id":"source-httpserver-openapi","path":"source/httpserver/openapi"},{"id":"source-httpserver-telemetry","path":"source/httpserver/telemetry"},{"id":"source-jobs-core","path":"source/jobs/core"},{"id":"source-jsonschema","path":"source/jsonschema"},{"id":"source-postgres","path":"source/postgres"},{"id":"source-postgres-telemetry","path":"source/postgres/telemetry"},{"id":"source-resilience","path":"source/resilience"},{"id":"source-telemetry-core","path":"source/telemetry/core"},{"id":"source-update","path":"source/update"}]'
         run: |
           # The $names inside the single quotes are jq variables.
           # shellcheck disable=SC2016
@@ -2635,6 +2637,142 @@ jobs:
           GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
           DEFAULT_BRANCH: main
           MODULE: source/httpserver
+        run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  build-source-httpserver-openapi:
+    needs: [plan, build-source-commons, build-source-config, build-source-host, build-source-httpserver]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && (needs.build-source-host.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/host')) && (needs.build-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/openapi') }}
+    uses: ./.github/workflows/toleo-build.yml
+    permissions:
+      contents: read
+    with:
+      module: source/httpserver/openapi
+      pending: ${{ needs.plan.outputs.pending-source-httpserver-openapi }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-httpserver-openapi }}
+      artifact: toleo-assets-source-httpserver-openapi
+  tag-source-httpserver-openapi:
+    needs: [plan, build-source-httpserver-openapi, tag-source-commons, tag-source-config, tag-source-host, tag-source-httpserver]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-httpserver-openapi.result == 'success' && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && (needs.tag-source-host.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/host')) && (needs.tag-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/openapi') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - id: assets
+        name: Create the assets directory
+        run: |
+          dir="${RUNNER_TEMP}/toleo-assets"
+          mkdir -p "$dir"
+          echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: toleo-assets-source-httpserver-openapi
+          merge-multiple: true
+          path: ${{ steps.assets.outputs.dir }}
+      # A module whose build uploads nothing has no artifact, and a pattern that matches none
+      # downloads nothing without failing. The next step checks the build's result and its
+      # `assets` output, which lists the files it built, and nothing is tagged unless exactly
+      # those files arrived, so an artifact the build did not report fails it too.
+      - name: Check the built files arrived
+        env:
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          BUILD_RESULT: ${{ needs.build-source-httpserver-openapi.result }}
+          BUILT_ASSETS: ${{ needs.build-source-httpserver-openapi.outputs.assets }}
+          MODULE: source/httpserver/openapi
+        run: |
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::the build of ${MODULE} did not succeed (result: ${BUILD_RESULT:-none}), so nothing is tagged."
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(type == "string")' <<< "$BUILT_ASSETS" > /dev/null 2>&1; then
+            echo "::error::the build of ${MODULE} reports no valid assets output: toleo-build.yml must declare the output assets, a JSON array of the files it uploads, [] for none."
+            exit 1
+          fi
+          expected="$(jq -r '.[]' <<< "$BUILT_ASSETS" | LC_ALL=C sort)"
+          actual="$(cd "$ASSETS_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::the files that arrived for ${MODULE} differ from the files its build reported, so nothing is tagged."
+            echo "reported by the build:"
+            echo "${expected:-(none)}"
+            echo "downloaded:"
+            echo "${actual:-(none)}"
+            exit 1
+          fi
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      - name: Tag and attach the built files
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          DEFAULT_BRANCH: main
+          MODULE: source/httpserver/openapi
+        run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  ship-source-httpserver-openapi:
+    needs: [plan, tag-source-httpserver-openapi, ship-source-commons, ship-source-config, ship-source-host, ship-source-httpserver]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-httpserver-openapi.result == 'success' && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && (needs.ship-source-host.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/host')) && (needs.ship-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/openapi') }}
+    uses: ./.github/workflows/toleo-ship.yml
+    permissions:
+      contents: read
+    with:
+      module: source/httpserver/openapi
+      pending: ${{ needs.plan.outputs.pending-source-httpserver-openapi }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-httpserver-openapi }}
+    # `inherit` rather than an enumerated `secrets:` block: toleo-ship.yml is the repository's own
+    # extension point, which publishes with whatever credentials the repository holds (a registry
+    # token, say), and toleo cannot know their names. The callee is this repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
+    secrets: inherit
+  announce-source-httpserver-openapi:
+    needs: [plan, ship-source-httpserver-openapi, announce-source-commons, announce-source-config, announce-source-host, announce-source-httpserver]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-httpserver-openapi.result == 'success' && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && (needs.announce-source-host.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/host')) && (needs.announce-source-httpserver.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/httpserver/openapi') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      # publish moves floating major tags, which are annotated and need a tagger, and force-pushes
+      # them with git. The checkout keeps no credentials, so git asks gh for them, and gh answers
+      # with the GH_TOKEN of the step that publishes.
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      # --verify runs the Go command, so the job sets up the toolchain the module asks for. The
+      # version is the one the module's manifest declares at this commit, read when the job runs.
+      - id: toolchain
+        name: Read the Go version of the module
+        env:
+          MODULE: source/httpserver/openapi
+        run: |
+          version="$(toleo graph --json | jq -r --arg path "$MODULE" '.data.modules[] | select(.path == $path) | .toolchain.version // empty')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache: false
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          DEFAULT_BRANCH: main
+          MODULE: source/httpserver/openapi
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-httpserver-telemetry:
     needs: [plan, build-source-commons, build-source-config, build-source-host, build-source-httpserver, build-source-telemetry-core]

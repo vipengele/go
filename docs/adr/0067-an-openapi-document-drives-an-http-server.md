@@ -1,7 +1,9 @@
 # An OpenAPI document drives an HTTP server
 
 Status: accepted. It amends `0084-the-http-server-kit-has-a-fixed-middleware-order-and-pluggable-auth.md`:
-which requests skip authentication may also be decided per request. The order is unchanged.
+which requests skip authentication may also be decided per request. The order is unchanged. Amended by
+`0097-the-application-decides-who-may-run-an-operation.md`: the application's authorizer, not the
+Principal, decides who may run an operation.
 
 `httpserver/openapi` serves the operations of OpenAPI 3.1 documents and refuses everything else. Its
 behaviour is one contract with the TypeScript server (vipengele/typescript ADR-0044), checked in both
