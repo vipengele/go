@@ -3607,16 +3607,81 @@
       "path": "source/cli/core/host.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:redaction-bypass",
+      "commit": "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:redaction-bypass",
+        "failure_scenario": "A tool's main uses cli.New(id, WithVerbose(), WithQuiet(), WithLogging()), which redacts Authorization headers under Execute. It moves to a Host built with host.New(host.WithLogger(l)), where l comes from logging.New(logging.Options{Writer: os.Stderr}) and so has the zero Redaction. It then calls h.Add(app.Task(h)) without UseLogging. The guard sees redactionSet false, loggingProblem nil and FollowsDefault() false, so it returns nil. The handler runs LoggerFrom(ctx).ErrorContext(ctx, \"call\", \"Authorization\", \"Bearer abc123\") and the token reaches stderr or the log file unredacted. logger.RedactingWriter(env.Stderr) has no rules either, so raw subprocess output passes through as given. This exact configuration is accepted by the case 'with WithLogging' in source/cli/core/host_test.go (TestHostedCommandLogsThroughTheLoggerOfTheHost). No production main in the tree does this; it is documented use of the public API.",
+        "fingerprint": "0fbb307aa4a8",
+        "issue": "The Configure guard in App.Task fails the run when WithRedaction would be ignored. It lets a plain WithLogging through whenever the Host's logger does not follow the slog default. WithLogging is itself a redaction promise: its logger always redacts HTTP().Identity(), and the WithRedaction doc still says those rules 'apply whether or not the option is given' and that a tool 'cannot remove from them' (also ADR-0018). Under a Host with host.WithLogger, the App keeps --log-level and --log-format, but LoggerFrom returns a logger that may have no rules. Credentials the option promises to redact are then written in clear, with no error. The Task doc says the rules of WithRedaction do not apply, but does not say the built-in baseline is lost. docs/THREAT_MODEL.md puts credentials in logs at 'never'. It also lets the application choose its logger's Redaction, so the owner may judge this settled; the harm is that two contradictory choices are resolved silently towards no redaction.",
+        "origin": "introduced",
+        "path": "source/cli/core/host.go",
+        "roots": [
+          5059537584
+        ],
+        "severity": "AMBER",
+        "start_line": 80
+      },
+      "fingerprint": "0fbb307aa4a8",
+      "fix_files": [
+        "source/cli/core/host.go",
+        "source/cli/core/logging.go",
+        "source/cli/core/AGENTS.md",
+        "source/cli/core/host_logging_test.go",
+        "source/cli/core/host_test.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 80,
+      "loses": "The users of a tool that moves from Execute to a Host with host.WithLogger: credentials that WithLogging redacted are written in clear, with no error.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/cli/core/host.go",
+      "reachable_by": "source/cli/core/host.go:57",
+      "reason": "The guard let WithLogging run on a logger of host.WithLogger, which may have no redaction rules, while it refused WithRedaction there. It now refuses both unless UseLogging built the logger.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestHostedLoggingOptionsNeedUseLogging (WithLogging beside a logger of the Host)",
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33",
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "1514fd46edc3",
+      "fix_files": [
+        "source/cli/core/host.go",
+        "source/cli/core/host_logging.go",
+        "source/cli/core/app.go",
+        "source/cli/core/host_config_test.go"
+      ],
+      "line": 272,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/cli/core/host.go",
+      "reason": "The dry run refuses a command line whose logging flags are refused, and the hosted logging hook runs ahead of the configuration hook.",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "415bc00041130c383f36b06a8d85c98d6903bbab",
-    "pass": 4,
-    "review_base": "5f16abf0149fdd3bfa8cd1e4caaf070a9cec2996",
-    "started": "2026-12-26T07:59:27Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
   "steps": [
@@ -3686,6 +3751,21 @@
       ],
       "pass": 3,
       "recorded": "2026-12-26T07:55:07Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33"
+      ],
+      "fingerprints": [
+        "0fbb307aa4a8"
+      ],
+      "head_after": "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33",
+      "head_before": "415bc00041130c383f36b06a8d85c98d6903bbab",
+      "pass": 4,
+      "recorded": "2026-12-26T08:05:53Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
