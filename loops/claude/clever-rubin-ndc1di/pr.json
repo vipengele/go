@@ -188,6 +188,7 @@
   "phase": "pr",
   "questions": [
     {
+      "bot": "agtk-code-review[bot]",
       "closed": false,
       "finding": "0314743de589",
       "id": "juudc2cpic5s",
@@ -197,7 +198,8 @@
         "stop"
       ],
       "pass": 3,
-      "relay_run": 51885867110
+      "relay_run": 51885867110,
+      "thread": 5058447202
     }
   ],
   "steps": [
