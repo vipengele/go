@@ -329,7 +329,9 @@ func (l *launchd) Install(ctx context.Context) error {
 // Uninstall boots out and disables the job, removes its plist and waits until
 // launchd has unloaded the job, unless the bootout failed. A failing bootout,
 // disable or wait does not keep the plist, and Uninstall then returns an error
-// saying which failed. The log files, the service's data and its account stay.
+// saying which failed. After a failed wait the plist is gone, so a second
+// Uninstall returns an error wrapping ErrNotInstalled without asking launchd.
+// The log files, the service's data and its account stay.
 func (l *launchd) Uninstall(ctx context.Context) error {
 	p, err := l.installed(ctx, "Uninstall")
 	if err != nil {
