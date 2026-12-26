@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -386,7 +387,12 @@ type PermissionError struct {
 
 // Error implements error.
 func (e *PermissionError) Error() string {
-	msg := fmt.Sprintf("update: %s %s: permission denied", e.Op, e.Path)
+	msg := fmt.Sprintf("update: %s %s", e.Op, e.Path)
+	// Err itself says that the file system is read-only, which is no matter of permissions.
+	if !errors.Is(e.Err, syscall.EROFS) {
+		msg += ": permission denied"
+	}
+
 	if e.Err != nil {
 		msg = fmt.Sprintf("%s: %v", msg, e.Err)
 	}

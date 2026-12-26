@@ -229,8 +229,8 @@ func (i *Installed) Backup() string {
 // process holds it open, as Windows does for the file of a running executable such as the process
 // that ran the update, the error is a [*BackupLockedError]: the update has succeeded, the caller
 // may ignore it, and the next Install replaces the backup. Any other failure is a
-// [*PermissionError] for a lack of permission and a wrapped error otherwise. Once Discard or
-// Rollback has been called, Discard does nothing and returns nil.
+// [*PermissionError] for a lack of permission or a read-only file system, and a wrapped error
+// otherwise. Once Discard or Rollback has been called, Discard does nothing and returns nil.
 func (i *Installed) Discard() error {
 	if !i.settle() {
 		return nil
@@ -249,9 +249,9 @@ func (i *Installed) Discard() error {
 }
 
 // Rollback renames the backup back over Path, putting the previous binary in place and removing
-// the new one. A failure is a [*PermissionError] for a lack of permission and a wrapped error
-// otherwise; the backup then stays where Backup names it. Once Discard or Rollback has been
-// called, Rollback does nothing and returns nil.
+// the new one. A failure is a [*PermissionError] for a lack of permission or a read-only file
+// system, and a wrapped error otherwise; the backup then stays where Backup names it. Once Discard
+// or Rollback has been called, Rollback does nothing and returns nil.
 func (i *Installed) Rollback() error {
 	if !i.settle() {
 		return nil
