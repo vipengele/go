@@ -172,13 +172,15 @@ func (h *Host) Run(ctx context.Context) error {
 		return fmt.Errorf("host: run: %w", errStarted)
 	}
 
-	loaded, err := h.loadConfiguration(ctx)
-	if err != nil {
+	if err := h.loadConfiguration(ctx); err != nil {
 		return fmt.Errorf("host: configuration: %w", err)
 	}
 	if err := h.setUpLogging(); err != nil {
 		return fmt.Errorf("host: logging: %w", err)
 	}
+	h.mu.Lock()
+	loaded := h.loaded != nil
+	h.mu.Unlock()
 	if loaded {
 		h.Logger().LogAttrs(ctx, slog.LevelInfo, "configuration loaded")
 	}

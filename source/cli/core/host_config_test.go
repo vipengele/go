@@ -127,6 +127,20 @@ func TestUseConfigurationRunsWithoutAConfiguration(t *testing.T) {
 	}
 }
 
+func TestUseConfigurationWithoutArguments(t *testing.T) {
+	// WithConfig gives an App the "config" group that UseConfiguration does, so both write one help.
+	plain := newConfigured(t, "", nil, cli.WithConfig(hostSettings{}))
+	configured := newConfigured(t, "", nil)
+	for _, f := range []*hosted{plain, configured} {
+		f.app.Add(runCommand(func(context.Context) error { return nil }))
+	}
+	cli.UseConfiguration(configured.host, configured.app, hostSettings{})
+
+	if got, want := configured.run(), plain.run(); got != want || got.code != cli.ExitOK {
+		t.Errorf("with UseConfiguration %+v, with WithConfig %+v", got, want)
+	}
+}
+
 func TestUseConfigurationWithoutAConfigurationDirectory(t *testing.T) {
 	tests := []struct {
 		command string

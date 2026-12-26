@@ -389,6 +389,13 @@ func TestHostedCancelledCommandIsNotAFailedMember(t *testing.T) {
 	}
 }
 
+// hollow is an error with an Unwrap method that wraps nothing.
+type hollow struct{}
+
+func (hollow) Error() string { return "hollow" }
+
+func (hollow) Unwrap() error { return nil }
+
 // uncomparable is an error whose values panic when compared.
 type uncomparable []string
 
@@ -410,6 +417,11 @@ func TestReport(t *testing.T) {
 		{
 			name: "reported error beside another", err: errors.Join(spec.Reported(errors.New("shown")), errors.New("lost")),
 			code: cli.ExitError, stderr: "tool: lost\n",
+		},
+		{name: "error that unwraps to nil", err: hollow{}, code: cli.ExitError, stderr: "tool: hollow\n"},
+		{
+			name: "layer around a reported error and another", code: cli.ExitError, stderr: "tool: lost\n",
+			err: fmt.Errorf("layer: %w", errors.Join(spec.Reported(errors.New("shown")), errors.New("lost"))),
 		},
 		{
 			name: "panic with a reported error", code: cli.ExitError,

@@ -59,26 +59,26 @@ func FieldErrorAttrs(err error) []slog.Attr {
 	return attrs
 }
 
-// loadConfiguration calls the configuration step, if there is one, keeps what it loaded and reports
-// whether it loaded a configuration. It logs a failure only: the record of a load is for Run to
-// write, once the logger of the logging step exists.
-func (h *Host) loadConfiguration(ctx context.Context) (bool, error) {
+// loadConfiguration calls the configuration step, if there is one, and keeps what it loaded. It logs
+// a failure only: the record of a load is for Run to write, once the logger of the logging step
+// exists.
+func (h *Host) loadConfiguration(ctx context.Context) error {
 	h.mu.Lock()
 	step := h.configuration
 	h.configurationTaken = true
 	h.mu.Unlock()
 	if step == nil {
-		return false, nil
+		return nil
 	}
 
 	loaded, err := step(h)
 	if err != nil {
 		// The value and the error text may hold a configuration value, so neither is logged.
 		h.Logger().LogAttrs(ctx, slog.LevelError, "configuration failed to load", FieldErrorAttrs(err)...)
-		return false, err
+		return err
 	}
 	h.mu.Lock()
 	h.loaded = loaded
 	h.mu.Unlock()
-	return true, nil
+	return nil
 }
