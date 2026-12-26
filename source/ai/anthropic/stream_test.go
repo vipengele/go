@@ -592,6 +592,29 @@ func TestStreamErrorEvent(t *testing.T) {
 	}
 }
 
+func TestStreamErrorEventKinds(t *testing.T) {
+	for typ, kind := range map[string]ai.Kind{
+		"rate_limit_error":      ai.RateLimited,
+		"overloaded_error":      ai.Overloaded,
+		"authentication_error":  ai.Unauthenticated,
+		"permission_error":      ai.Unauthenticated,
+		"invalid_request_error": ai.InvalidRequest,
+		"api_error":             ai.Unavailable,
+		"timeout_error":         ai.Unavailable,
+		"not_found_error":       ai.Other,
+	} {
+		t.Run(typ, func(t *testing.T) {
+			c, _ := scriptedClient(t, nil, httpclienttest.Respond(200,
+				"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\""+typ+"\",\"message\":\"no\"}}\n\n",
+				httpclienttest.Header("Content-Type", "text/event-stream")))
+			_, err := drain(buildModel(t, c), hiRequest())
+			if ce := wantKind(t, err, kind); ce.Status != 0 {
+				t.Errorf("status %d", ce.Status)
+			}
+		})
+	}
+}
+
 func TestStreamHTTPErrors(t *testing.T) {
 	errBody := func(typ, msg string) string {
 		return `{"type":"error","error":{"type":"` + typ + `","message":"` + msg + `"}}`
@@ -605,6 +628,7 @@ func TestStreamHTTPErrors(t *testing.T) {
 		{400, errBody("invalid_request_error", "prompt is too long: 300000 tokens > 200000 maximum"), ai.ContextTooLong},
 		{400, errBody("invalid_request_error", "input length and `max_tokens` exceed context limit: 199000 + 8192 > 200000, decrease input length or `max_tokens` and try again"), ai.ContextTooLong},
 		{400, `{"type":"error","error":{"type":"invalid_request_error","message":"bad field"},"detail":"prompt is too long"}`, ai.InvalidRequest},
+		{400, `{"type":"error","error":{"type":"invalid_request_error","message":["prompt is too long"]}}`, ai.InvalidRequest},
 		{401, errBody("authentication_error", "invalid x-api-key"), ai.Unauthenticated},
 		{403, errBody("permission_error", "no"), ai.Unauthenticated},
 		{404, errBody("not_found_error", "no model"), ai.Other},
