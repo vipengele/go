@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -255,4 +256,54 @@ func post(c *checker, body string) error {
 	r.Header.Set("Content-Type", "application/json")
 	_, err := c.request(r, nil)
 	return err
+}
+
+func TestAllowedValues(t *testing.T) {
+	tests := []struct {
+		schema, value string
+		want          []string
+	}{
+		{`{"const":1}`, `1.0`, nil},
+		{`{"const":100}`, `1e2`, nil},
+		{`{"const":1e5000}`, `1`, []string{"body  must be the allowed value"}},
+		{`{"const":1}`, `"1"`, []string{"body  must be the allowed value"}},
+		{`{"const":null}`, `null`, nil},
+		{`{"const":null}`, `false`, []string{"body  must be the allowed value"}},
+		{`{"enum":["a",{"b":[1,{"c":2}]}]}`, `{"b":[1.0,{"c":2}]}`, nil},
+		{`{"enum":["a",{"b":[1,{"c":2}]}]}`, `{"b":[1,{"c":3}]}`, []string{"body  must be one of the allowed values"}},
+		{`{"enum":[[1,2]]}`, `[2,1]`, []string{"body  must be one of the allowed values"}},
+		{`{"enum":[1,2],"const":2}`, `1`, []string{"body  must be the allowed value"}},
+		{`{"enum":[1],"const":2}`, `2`, []string{"body  must be one of the allowed values"}},
+		{`{"items":{"enum":[1,2]}}`, `[1,3,2]`, []string{"body /1 must be one of the allowed values"}},
+		{`{"not":{"enum":[1]}}`, `1`, []string{"body  is invalid"}},
+	}
+	for _, test := range tests {
+		c := checkerOf(t, postSchema(test.schema))
+		r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.value))
+		r.Header.Set("Content-Type", "application/json")
+		_, err := c.request(r, nil)
+		if test.want == nil {
+			if err != nil {
+				t.Errorf("%s refuses %s: %v", test.schema, test.value, err)
+			}
+			continue
+		}
+		wantFields(t, err, test.want...)
+	}
+}
+
+// Compared one by one, 2000 numbers with 2000 allowed values take over a second.
+func TestAllowedValuesAreNotComparedOneByOne(t *testing.T) {
+	allowed := strings.TrimSuffix(strings.Repeat("2,", 1999), ",")
+	numbers := strings.TrimSuffix(strings.Repeat("1e999,", 2000), ",")
+	c := checkerOf(t, postSchema(`{"items":{"enum":[`+allowed+`,1e999]}}`))
+	r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader("["+numbers+"]"))
+	r.Header.Set("Content-Type", "application/json")
+	start := time.Now()
+	if _, err := c.request(r, nil); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("4 million pairs took %v", took)
+	}
 }

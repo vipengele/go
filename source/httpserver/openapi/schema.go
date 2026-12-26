@@ -131,8 +131,8 @@ func (n nameRule) Validate(ctx *jsonschema.ValidatorContext, value any) {
 	}
 }
 
-// prepare puts a nameRule in place of the propertyNames of each compiled schema that v leads to, and
-// the judge of each schema that applies to a member or an element in place of that schema. The library
+// prepare puts a nameRule in place of the propertyNames of each compiled schema that v leads to, an
+// allowedRule in place of its const and enum, and the judge of each schema that applies to a member or an element in place of that schema. The library
 // judges every element of an array and keeps an error for each branch of an anyOf that refuses one, even
 // for a verdict alone: a judge leaves one small error for the whole element.
 //
@@ -149,6 +149,14 @@ func (b *builder) prepare(v reflect.Value) {
 		}
 		b.prepared[schema] = true
 		b.prepare(v.Elem())
+		if schema.Const != nil {
+			schema.Extensions = append(schema.Extensions, allowOnly([]any{*schema.Const}, &kind.Const{Want: *schema.Const}))
+			schema.Const = nil
+		}
+		if schema.Enum != nil {
+			schema.Extensions = append(schema.Extensions, allowOnly(schema.Enum.Values, &kind.Enum{Want: schema.Enum.Values}))
+			schema.Enum = nil
+		}
 		if schema.PropertyNames != nil {
 			schema.Extensions = append(schema.Extensions, nameRule{schema.PropertyNames})
 			schema.PropertyNames = nil

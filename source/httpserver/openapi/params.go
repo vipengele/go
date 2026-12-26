@@ -189,14 +189,13 @@ func positionOf(judges []*jsonschema.Schema) position {
 	return p
 }
 
-// literals returns the values of the enum and const of a schema.
+// literals returns the values of the enum and const of a prepared schema.
 func literals(s *jsonschema.Schema) []any {
 	var values []any
-	if s.Enum != nil {
-		values = slices.Clone(s.Enum.Values)
-	}
-	if s.Const != nil {
-		values = append(values, *s.Const)
+	for _, extension := range s.Extensions {
+		if rule, ok := extension.(allowedRule); ok {
+			values = append(values, rule.values...)
+		}
 	}
 	return values
 }

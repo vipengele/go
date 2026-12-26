@@ -25,7 +25,7 @@ type judge struct {
 	rules    map[*jsonschema.Schema]*verdictRule
 	refused  *jsonschema.ValidationError // an error without causes, which has no failure to visit
 	verdicts memory
-	digests  map[uintptr]digest // of the objects and arrays compared for uniqueItems, by identity
+	digests  map[uintptr]digest // of the objects and arrays compared with others, by identity; nil keeps none
 }
 
 // judges is the pool of the judges of one server. It is an extension, which refuses nothing, of each
@@ -183,9 +183,16 @@ func (j *judge) replaceVerdicts(c *jsonschema.Schema) {
 	c.Not = replaceOne(c.Not, j.copyOf)
 	c.If = replaceOne(c.If, j.copyOf)
 	c.Contains = replaceOne(c.Contains, j.member)
+	c.Extensions = slices.Clone(c.Extensions)
+	for i, extension := range c.Extensions {
+		if rule, ok := extension.(allowedRule); ok {
+			rule.judge = j
+			c.Extensions[i] = rule
+		}
+	}
 	if c.UniqueItems {
 		c.UniqueItems = false
-		c.Extensions = append(slices.Clip(c.Extensions), uniqueRule{j})
+		c.Extensions = append(c.Extensions, uniqueRule{j})
 	}
 }
 
@@ -207,6 +214,32 @@ func (u uniqueRule) Validate(ctx *jsonschema.ValidatorContext, value any) {
 			return
 		}
 		seen[d] = struct{}{}
+	}
+}
+
+// allowedRule judges const or enum in place of the library, which parses both numbers anew for each value it
+// compares: a body of numbers takes a CPU second for a few million comparisons. The work here does not
+// depend on how many values are allowed.
+type allowedRule struct {
+	judge   *judge
+	values  []any
+	digests map[digest]struct{} // of values
+	failure jsonschema.ErrorKind
+}
+
+// allowOnly returns a rule that remembers nothing. Those of the copies a judge makes share its digests.
+func allowOnly(values []any, failure jsonschema.ErrorKind) allowedRule {
+	rule := allowedRule{judge: &judge{}, values: values, digests: map[digest]struct{}{}, failure: failure}
+	for _, value := range values {
+		rule.digests[rule.judge.digest(value)] = struct{}{}
+	}
+	return rule
+}
+
+// Validate implements jsonschema.SchemaExt.
+func (a allowedRule) Validate(ctx *jsonschema.ValidatorContext, value any) {
+	if _, found := a.digests[a.judge.digest(value)]; !found {
+		ctx.AddError(a.failure)
 	}
 }
 
@@ -249,15 +282,15 @@ func (j *judge) digest(value any) digest {
 		return text("number", plainNumber(fmt.Sprint(value)))
 	}
 	d := digest(hash.Sum(nil))
-	if holds {
+	if holds && j.digests != nil {
 		j.digests[id] = d
 	}
 	return d
 }
 
 // plainNumber returns the one text of every way to write a JSON number: its digits, without zeros around
-// them, and a power of ten. The exponent has at most three digits, since check refuses others before, and
-// is not expanded.
+// them, and a power of ten, which is not expanded. The exponent of a number judged has at most three
+// digits, since check refuses others before.
 func plainNumber(text string) string {
 	unsigned, negative := strings.CutPrefix(text, "-")
 	mantissa, exponent, _ := strings.Cut(strings.ToLower(unsigned), "e")
