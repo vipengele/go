@@ -201,6 +201,8 @@ func TestHostedLoggingOptionsNeedUseLogging(t *testing.T) {
 		{name: "WithLogging", opts: logged(cli.WithLogging())},
 		{name: "WithRedaction", opts: logged(cli.WithLogging(), redacting)},
 		{name: "WithRedaction beside a logger of the Host", opts: logged(cli.WithLogging(), redacting), own: true},
+		{name: "WithRedaction without WithLogging", opts: []cli.Option{redacting}},
+		{name: "WithRedaction without WithVerbose and WithQuiet", opts: []cli.Option{cli.WithLogging(), redacting}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -213,8 +215,12 @@ func TestHostedLoggingOptionsNeedUseLogging(t *testing.T) {
 				}
 				hostOpts = []host.Option{host.WithLogger(logger)}
 			}
-			ran := false
+			ran, started := false, false
 			f := newHosted(t, []string{"run"}, hostOpts, tt.opts...)
+			f.host.Add(host.NewService("server", func(ctx context.Context) error {
+				started = true
+				return blocked(ctx)
+			}))
 			f.app.Add(runCommand(func(ctx context.Context) error {
 				ran = true
 				logger, _ := cli.LoggerFrom(ctx)
@@ -223,8 +229,9 @@ func TestHostedLoggingOptionsNeedUseLogging(t *testing.T) {
 			}))
 
 			got := f.run()
-			if got.code != cli.ExitError || ran || !strings.Contains(got.stderr, "use cli.UseLogging") {
-				t.Errorf("code %d, ran %t, stderr %q; want code 1 and cli.UseLogging named", got.code, ran, got.stderr)
+			if got.code != cli.ExitError || ran || started || !strings.Contains(got.stderr, "use cli.UseLogging") {
+				t.Errorf("code %d, ran %t, started %t, stderr %q; want code 1 and cli.UseLogging named",
+					got.code, ran, started, got.stderr)
 			}
 			if written := got.stderr + records.String(); strings.Contains(written, "def456") {
 				t.Errorf("the secret is written: %q", written)

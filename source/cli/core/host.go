@@ -70,13 +70,14 @@ func (a *App) Task(h *host.Host) host.Task {
 			return errors.New("cli: WithInitialiser has no effect under a Host: use host.WithInitialiser")
 		})
 	}
-	if a.settings.logging {
+	if a.settings.logging || a.settings.redactionSet {
 		// The logging step, which UseLogging sets before or after this call, runs ahead of this one.
-		// A logging option without its companions is left to the command, which reports the tree.
+		// Without WithRedaction, a WithLogging that lacks its companions is left to the command,
+		// which reports the invalid tree. With it, no member starts on a logger without its rules.
 		h.Configure(func(h *host.Host) error {
 			logger := h.Logger()
 			built := a.hostedLogs != nil && a.hostedLogs == logger.Writer()
-			if built || loggingProblem(a.settings) != nil || !a.settings.redactionSet && !logger.FollowsDefault() {
+			if built || !a.settings.redactionSet && (loggingProblem(a.settings) != nil || !logger.FollowsDefault()) {
 				return nil
 			}
 			return errors.New("cli: WithLogging and WithRedaction do not configure the logger of the Host: use cli.UseLogging")
