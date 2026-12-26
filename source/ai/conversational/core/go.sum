@@ -1,2 +1,4 @@
+go.vipengele.org/ai/core v0.0.0 h1:mj4YXQ6jLovXtbTpqSrS5/L5g5J0Mt6UF7FWVLLcHyI=
+go.vipengele.org/ai/core v0.0.0/go.mod h1:OWSze1EzgzPd4kONK42rPRn8wfzQtZvEA/0Q2j1OvmI=
 go.vipengele.org/jsonschema v0.2.1 h1:urKAEUeJl7y0Gpi95wrqiy3MFZtfWznJ+XSfowHjd38=
 go.vipengele.org/jsonschema v0.2.1/go.mod h1:jIRORHbsrzeyEW++RuuezUEGXapU9vVjT2jhpVk6t7U=

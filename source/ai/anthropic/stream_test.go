@@ -17,6 +17,7 @@ import (
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 	"go.vipengele.org/httpclient"
 	"go.vipengele.org/httpclient/httpclienttest"
 )
@@ -35,7 +36,7 @@ func sseStep(t *testing.T, name string) httpclienttest.Step {
 }
 
 func hiRequest() conversational.Request {
-	return conversational.Request{Messages: []conversational.Message{userText("hi")}}
+	return conversational.Request{Messages: []ai.Message{userText("hi")}}
 }
 
 // drain collects the events of a stream and its error, if any.
@@ -66,13 +67,13 @@ func TestStreamText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ms, ok := evs[0].(conversational.MessageStart); !ok || ms.Role != conversational.RoleAssistant {
+	if ms, ok := evs[0].(conversational.MessageStart); !ok || ms.Role != ai.RoleAssistant {
 		t.Errorf("first event %#v", evs[0])
 	}
 	if d := evs[2].(conversational.BlockDelta); d.Delta != (conversational.TextDelta{Text: "Hello"}) {
 		t.Errorf("delta %#v", d)
 	}
-	want := conversational.Usage{Input: 25, Output: 15, CacheRead: 11, CacheWrite: 7}
+	want := ai.Usage{Input: 25, Output: 15, CacheRead: 11, CacheWrite: 7}
 	if stop := evs[len(evs)-1]; stop != (conversational.MessageStop{Stop: conversational.StopEndTurn, Usage: want}) {
 		t.Errorf("last event %#v", stop)
 	}
@@ -80,7 +81,7 @@ func TestStreamText(t *testing.T) {
 
 func TestStreamToolUseInputArrivesInParts(t *testing.T) {
 	resp := streamResponse(t, sseStep(t, "tooluse.sse"))
-	tu, ok := resp.Message.Content[0].(conversational.ToolUse)
+	tu, ok := resp.Message.Content[0].(ai.ToolUse)
 	if !ok || tu.ID != "toolu_1" || tu.Name != "weather" || resp.Stop != conversational.StopToolUse {
 		t.Fatalf("got %#v stop %q", resp.Message.Content, resp.Stop)
 	}
@@ -95,22 +96,22 @@ func TestStreamToolUseInputArrivesInParts(t *testing.T) {
 
 func TestStreamThinkingKeepsTheSignatureAndRedactedData(t *testing.T) {
 	resp := streamResponse(t, sseStep(t, "thinking.sse"))
-	r0 := resp.Message.Content[0].(conversational.Reasoning)
+	r0 := resp.Message.Content[0].(ai.Reasoning)
 	if r0.Text != "Let me think about it." || string(r0.Opaque) != "EqQB+/sig==" {
 		t.Errorf("thinking %#v", r0)
 	}
-	r1 := resp.Message.Content[1].(conversational.Reasoning)
+	r1 := resp.Message.Content[1].(ai.Reasoning)
 	if string(r1.Opaque) != "redacted_thinking:EmwKAhgB+opaque==" {
 		t.Errorf("redacted %q", r1.Opaque)
 	}
-	if resp.Message.Content[2] != (conversational.Text{Text: "Done."}) {
+	if resp.Message.Content[2] != (ai.Text{Text: "Done."}) {
 		t.Errorf("text %#v", resp.Message.Content[2])
 	}
 }
 
 func TestRedactedThinkingRoundTrips(t *testing.T) {
 	resp := streamResponse(t, sseStep(t, "thinking.sse"))
-	req := conversational.Request{Messages: []conversational.Message{userText("hi"), resp.Message, userText("again")}}
+	req := conversational.Request{Messages: []ai.Message{userText("hi"), resp.Message, userText("again")}}
 	c, tr := scriptedClient(t, nil, sseStep(t, "text.sse"))
 	if _, err := drain(buildModel(t, c), req); err != nil {
 		t.Fatal(err)
@@ -159,7 +160,7 @@ func TestStreamToolInputCutOffByTheOutputLimitIsMaxTokens(t *testing.T) {
 	if resp.Stop != conversational.StopMaxTokens {
 		t.Errorf("stop %q", resp.Stop)
 	}
-	if len(resp.Message.Content) != 1 || resp.Message.Content[0] != (conversational.Text{Text: "Checking the weather."}) {
+	if len(resp.Message.Content) != 1 || resp.Message.Content[0] != (ai.Text{Text: "Checking the weather."}) {
 		t.Errorf("content %#v", resp.Message.Content)
 	}
 }
@@ -168,7 +169,7 @@ func TestStreamMalformedToolInputIsOther(t *testing.T) {
 	body := strings.Replace(fixture(t, "truncatedtool.sse"), `"max_tokens"`, `"tool_use"`, 1)
 	c, _ := scriptedClient(t, nil, httpclienttest.Respond(200, body, httpclienttest.Header("Content-Type", "text/event-stream")))
 	resp, err := conversational.Complete(context.Background(), buildModel(t, c), hiRequest())
-	ce := wantKind(t, err, conversational.Other)
+	ce := wantKind(t, err, ai.Other)
 	if msg := ce.Err.Error(); !strings.Contains(msg, "block 1") || strings.Contains(msg, "Hel") {
 		t.Errorf("cause %q", msg)
 	}
@@ -177,9 +178,9 @@ func TestStreamMalformedToolInputIsOther(t *testing.T) {
 	}
 }
 
-func wantKind(t *testing.T, err error, kind conversational.Kind) *conversational.Error {
+func wantKind(t *testing.T, err error, kind ai.Kind) *ai.Error {
 	t.Helper()
-	var ce *conversational.Error
+	var ce *ai.Error
 	if !errors.As(err, &ce) || ce.Kind != kind {
 		t.Fatalf("got %v, want kind %s", err, kind)
 	}
@@ -192,7 +193,7 @@ func TestStreamCutOffMidReply(t *testing.T) {
 	if len(evs) != 3 {
 		t.Errorf("%d events before the failure", len(evs))
 	}
-	if ce := wantKind(t, err, conversational.Unavailable); !errors.Is(ce, io.ErrUnexpectedEOF) {
+	if ce := wantKind(t, err, ai.Unavailable); !errors.Is(ce, io.ErrUnexpectedEOF) {
 		t.Errorf("cause %v", ce.Err)
 	}
 }
@@ -230,7 +231,7 @@ func TestStreamIncompleteSequenceIsNotAStop(t *testing.T) {
 				t.Errorf("%s: MessageStop emitted", name)
 			}
 		}
-		if ce := wantKind(t, err, conversational.Unavailable); !errors.Is(ce, io.ErrUnexpectedEOF) {
+		if ce := wantKind(t, err, ai.Unavailable); !errors.Is(ce, io.ErrUnexpectedEOF) {
 			t.Errorf("%s: cause %v", name, ce.Err)
 		}
 	}
@@ -278,7 +279,7 @@ func TestStreamHeldToolInputIsBounded(t *testing.T) {
 		}
 	}
 	_, err := st.handle(toolDeltaEvent(0, partial))
-	ce := wantKind(t, err, conversational.Other)
+	ce := wantKind(t, err, ai.Other)
 	if !errors.Is(ce, heldTooLarge(0)) || strings.Contains(ce.Err.Error(), "secret") {
 		t.Errorf("cause %q", ce.Err)
 	}
@@ -294,7 +295,7 @@ func TestStreamHeldToolBlocksOpenTogetherShareTheBound(t *testing.T) {
 	st := streamState{limit: limit}
 	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolStartEvent(1), toolDeltaEvent(0, partial))
 	_, err := st.handle(toolDeltaEvent(1, partial))
-	ce := wantKind(t, err, conversational.Other)
+	ce := wantKind(t, err, ai.Other)
 	if !errors.Is(ce, heldTooLarge(1)) || strings.Contains(ce.Err.Error(), "sss") {
 		t.Errorf("cause %q", ce.Err)
 	}
@@ -316,7 +317,7 @@ func TestStreamHeldToolInputMayReachTheBound(t *testing.T) {
 	st := streamState{limit: toolStartCharge + len(partial) + 1}
 	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolDeltaEvent(0, partial))
 	_, err := st.handle(toolDeltaEvent(0, ""))
-	if ce := wantKind(t, err, conversational.Other); !errors.Is(ce, heldTooLarge(0)) {
+	if ce := wantKind(t, err, ai.Other); !errors.Is(ce, heldTooLarge(0)) {
 		t.Errorf("one byte past the bound: cause %q", ce.Err)
 	}
 }
@@ -327,11 +328,11 @@ func TestStreamToolBlockWithoutInput(t *testing.T) {
 		want   []conversational.Event
 	}{
 		"no delta": {nil, []conversational.Event{
-			conversational.BlockStart{Index: 0, Content: conversational.ToolUse{ID: "t", Name: "n"}},
+			conversational.BlockStart{Index: 0, Content: ai.ToolUse{ID: "t", Name: "n"}},
 			conversational.BlockStop{Index: 0},
 		}},
 		"whitespace only": {[]sdk.MessageStreamEventUnion{toolDeltaEvent(0, " \n")}, []conversational.Event{
-			conversational.BlockStart{Index: 0, Content: conversational.ToolUse{ID: "t", Name: "n"}},
+			conversational.BlockStart{Index: 0, Content: ai.ToolUse{ID: "t", Name: "n"}},
 			conversational.BlockDelta{Index: 0, Delta: conversational.ToolInputDelta{PartialJSON: " \n"}},
 			conversational.BlockStop{Index: 0},
 		}},
@@ -365,7 +366,7 @@ func TestStreamRedactedThinkingBlockTakesThinkingDeltas(t *testing.T) {
 	st := streamState{limit: maxHeldBytes}
 	handleAll(t, &st, decodeEvent(evMessageStart), decodeEvent(redactedStart))
 	_, err := st.handle(decodeEvent(evBlockDelta))
-	if ce := wantKind(t, err, conversational.Other); !strings.Contains(ce.Err.Error(), "delta of the wrong type for block 0") {
+	if ce := wantKind(t, err, ai.Other); !strings.Contains(ce.Err.Error(), "delta of the wrong type for block 0") {
 		t.Errorf("text_delta: cause %q", ce.Err)
 	}
 }
@@ -376,7 +377,7 @@ func TestStreamMessageDeltaUsageReachesTheStop(t *testing.T) {
 		decodeEvent(`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4}}}`),
 		decodeEvent(`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":30,"cache_creation_input_tokens":40}}`))
 	evs, err := st.handle(decodeEvent(evMessageStop))
-	want := conversational.MessageStop{Stop: conversational.StopEndTurn, Usage: conversational.Usage{Input: 10, Output: 20, CacheRead: 30, CacheWrite: 40}}
+	want := conversational.MessageStop{Stop: conversational.StopEndTurn, Usage: ai.Usage{Input: 10, Output: 20, CacheRead: 30, CacheWrite: 40}}
 	if err != nil || len(evs) != 1 || evs[0] != want {
 		t.Errorf("events %#v err %v, want %#v", evs, err, want)
 	}
@@ -387,14 +388,14 @@ func TestStopReasonUnknownIsEmpty(t *testing.T) {
 	if stop != "" {
 		t.Errorf("stop %q, want none", stop)
 	}
-	_ = wantKind(t, err, conversational.Other)
+	_ = wantKind(t, err, ai.Other)
 }
 
 func TestStreamHeldToolStartsAreBounded(t *testing.T) {
 	st := streamState{limit: toolStartCharge - 1}
 	handleAll(t, &st, decodeEvent(evMessageStart))
 	_, err := st.handle(toolStartEvent(0))
-	if ce := wantKind(t, err, conversational.Other); !errors.Is(ce, heldTooLarge(0)) {
+	if ce := wantKind(t, err, ai.Other); !errors.Is(ce, heldTooLarge(0)) {
 		t.Errorf("limit below one start: cause %q", ce.Err)
 	}
 	st = streamState{limit: toolStartCharge}
@@ -407,7 +408,7 @@ func TestStreamHeldToolStartsAreBounded(t *testing.T) {
 		handleAll(t, &st, toolStartEvent(idx))
 	}
 	_, err = st.handle(toolStartEvent(blocks))
-	if ce := wantKind(t, err, conversational.Other); !errors.Is(ce, heldTooLarge(blocks)) {
+	if ce := wantKind(t, err, ai.Other); !errors.Is(ce, heldTooLarge(blocks)) {
 		t.Errorf("cause %q", ce.Err)
 	}
 }
@@ -419,7 +420,7 @@ func TestStreamBlockCountIsBounded(t *testing.T) {
 		handleAll(t, &st, toolStartEvent(idx))
 	}
 	_, err := st.handle(toolStartEvent(maxBlocks))
-	ce := wantKind(t, err, conversational.Other)
+	ce := wantKind(t, err, ai.Other)
 	if msg := ce.Err.Error(); !strings.Contains(msg, fmt.Sprintf("block %d past the limit of %d blocks", maxBlocks, maxBlocks)) {
 		t.Errorf("cause %q", msg)
 	}
@@ -429,7 +430,7 @@ func TestStreamNonInputDeltaOnAToolBlockIsOther(t *testing.T) {
 	st := streamState{limit: maxHeldBytes}
 	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0))
 	_, err := st.handle(decodeEvent(evBlockDelta))
-	ce := wantKind(t, err, conversational.Other)
+	ce := wantKind(t, err, ai.Other)
 	if msg := ce.Err.Error(); !strings.Contains(msg, "non-input delta for tool_use block 0") || strings.Contains(msg, "text_delta") || strings.Contains(msg, "secret") {
 		t.Errorf("cause %q", msg)
 	}
@@ -442,7 +443,7 @@ func TestStreamToolStartWithInputIsOther(t *testing.T) {
 	st := streamState{limit: maxHeldBytes}
 	handleAll(t, &st, decodeEvent(evMessageStart))
 	_, err := st.handle(decodeEvent(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"n","input":{"city":"secret"}}}`))
-	ce := wantKind(t, err, conversational.Other)
+	ce := wantKind(t, err, ai.Other)
 	if msg := ce.Err.Error(); !strings.Contains(msg, "tool_use block 0 starts with input") || strings.Contains(msg, "secret") || strings.Contains(msg, "city") {
 		t.Errorf("cause %q", msg)
 	}
@@ -468,7 +469,7 @@ func TestStreamDeltaOfTheWrongTypeIsOther(t *testing.T) {
 		st := streamState{limit: maxHeldBytes}
 		handleAll(t, &st, decodeEvent(evMessageStart), decodeEvent(tc.start))
 		evs, err := st.handle(decodeEvent(tc.delta))
-		ce := wantKind(t, err, conversational.Other)
+		ce := wantKind(t, err, ai.Other)
 		if msg := ce.Err.Error(); !strings.Contains(msg, "delta of the wrong type for block 0") || strings.Contains(msg, "secret") || len(evs) != 0 {
 			t.Errorf("%s: cause %q events %#v", name, msg, evs)
 		}
@@ -480,7 +481,7 @@ func TestStreamMalformedToolInputAfterTheStopReasonIsOther(t *testing.T) {
 	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolDeltaEvent(0, `{"city":"secr`),
 		decodeEvent(evMessageDelta), toolStopEvent(0))
 	evs, err := st.handle(decodeEvent(evMessageStop))
-	ce := wantKind(t, err, conversational.Other)
+	ce := wantKind(t, err, ai.Other)
 	if !errors.Is(ce, malformedInput(0)) || strings.Contains(ce.Err.Error(), "secr") {
 		t.Errorf("cause %q", ce.Err)
 	}
@@ -510,7 +511,7 @@ func TestStreamMalformedToolInputIsDecidedByTheLastStopReason(t *testing.T) {
 	handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0), toolDeltaEvent(0, `{"city":"secr`),
 		toolStopEvent(0), decodeEvent(maxTokens), decodeEvent(evMessageDelta))
 	evs, err := st.handle(decodeEvent(evMessageStop))
-	ce := wantKind(t, err, conversational.Other)
+	ce := wantKind(t, err, ai.Other)
 	if !errors.Is(ce, malformedInput(0)) || len(evs) != 0 || st.done {
 		t.Errorf("cause %q events %#v done %v", ce.Err, evs, st.done)
 	}
@@ -520,7 +521,7 @@ func TestStreamToolUseStopWithNoToolBlockIsOther(t *testing.T) {
 	toolUse := strings.Replace(evMessageDelta, "end_turn", "tool_use", 1)
 	c, _ := scriptedClient(t, nil, sseEvents(evMessageStart, evBlockStart, evBlockDelta, evBlockStop, toolUse, evMessageStop))
 	evs, err := drain(buildModel(t, c), hiRequest())
-	ce := wantKind(t, err, conversational.Other)
+	ce := wantKind(t, err, ai.Other)
 	if msg := ce.Err.Error(); !strings.Contains(msg, "tool_use stop with no tool_use block") {
 		t.Errorf("cause %q", msg)
 	}
@@ -548,7 +549,7 @@ func TestStreamUnsupportedProviderValuesAreNotEchoed(t *testing.T) {
 	} {
 		c, _ := scriptedClient(t, nil, tc.step)
 		_, err := drain(buildModel(t, c), hiRequest())
-		ce := wantKind(t, err, conversational.Other)
+		ce := wantKind(t, err, ai.Other)
 		var u unsupported
 		if msg := ce.Err.Error(); !errors.As(ce, &u) || !strings.Contains(msg, tc.want) || strings.Contains(msg, tc.provider) {
 			t.Errorf("%s: cause %q", name, msg)
@@ -573,7 +574,7 @@ func TestStreamOutOfOrderBlockEventIsOther(t *testing.T) {
 	} {
 		c, _ := scriptedClient(t, nil, tc.step)
 		_, err := drain(buildModel(t, c), hiRequest())
-		ce := wantKind(t, err, conversational.Other)
+		ce := wantKind(t, err, ai.Other)
 		if msg := ce.Err.Error(); !strings.Contains(msg, tc.want) || strings.Contains(msg, "secret") {
 			t.Errorf("%s: cause %q", name, msg)
 		}
@@ -586,8 +587,31 @@ func TestStreamErrorEvent(t *testing.T) {
 	if len(evs) != 3 {
 		t.Errorf("%d events before the failure", len(evs))
 	}
-	if ce := wantKind(t, err, conversational.Overloaded); ce.Status != 0 {
+	if ce := wantKind(t, err, ai.Overloaded); ce.Status != 0 {
 		t.Errorf("status %d", ce.Status)
+	}
+}
+
+func TestStreamErrorEventKinds(t *testing.T) {
+	for typ, kind := range map[string]ai.Kind{
+		"rate_limit_error":      ai.RateLimited,
+		"overloaded_error":      ai.Overloaded,
+		"authentication_error":  ai.Unauthenticated,
+		"permission_error":      ai.Unauthenticated,
+		"invalid_request_error": ai.InvalidRequest,
+		"api_error":             ai.Unavailable,
+		"timeout_error":         ai.Unavailable,
+		"not_found_error":       ai.Other,
+	} {
+		t.Run(typ, func(t *testing.T) {
+			c, _ := scriptedClient(t, nil, httpclienttest.Respond(200,
+				"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\""+typ+"\",\"message\":\"no\"}}\n\n",
+				httpclienttest.Header("Content-Type", "text/event-stream")))
+			_, err := drain(buildModel(t, c), hiRequest())
+			if ce := wantKind(t, err, kind); ce.Status != 0 {
+				t.Errorf("status %d", ce.Status)
+			}
+		})
 	}
 }
 
@@ -598,19 +622,20 @@ func TestStreamHTTPErrors(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		body   string
-		kind   conversational.Kind
+		kind   ai.Kind
 	}{
-		{400, errBody("invalid_request_error", "bad field"), conversational.InvalidRequest},
-		{400, errBody("invalid_request_error", "prompt is too long: 300000 tokens > 200000 maximum"), conversational.ContextTooLong},
-		{400, errBody("invalid_request_error", "input length and `max_tokens` exceed context limit: 199000 + 8192 > 200000, decrease input length or `max_tokens` and try again"), conversational.ContextTooLong},
-		{400, `{"type":"error","error":{"type":"invalid_request_error","message":"bad field"},"detail":"prompt is too long"}`, conversational.InvalidRequest},
-		{401, errBody("authentication_error", "invalid x-api-key"), conversational.Unauthenticated},
-		{403, errBody("permission_error", "no"), conversational.Unauthenticated},
-		{404, errBody("not_found_error", "no model"), conversational.Other},
-		{429, errBody("rate_limit_error", "slow down"), conversational.RateLimited},
-		{500, errBody("api_error", "boom"), conversational.Unavailable},
-		{503, errBody("api_error", "down"), conversational.Unavailable},
-		{529, errBody("overloaded_error", "busy"), conversational.Overloaded},
+		{400, errBody("invalid_request_error", "bad field"), ai.InvalidRequest},
+		{400, errBody("invalid_request_error", "prompt is too long: 300000 tokens > 200000 maximum"), ai.ContextTooLong},
+		{400, errBody("invalid_request_error", "input length and `max_tokens` exceed context limit: 199000 + 8192 > 200000, decrease input length or `max_tokens` and try again"), ai.ContextTooLong},
+		{400, `{"type":"error","error":{"type":"invalid_request_error","message":"bad field"},"detail":"prompt is too long"}`, ai.InvalidRequest},
+		{400, `{"type":"error","error":{"type":"invalid_request_error","message":["prompt is too long"]}}`, ai.InvalidRequest},
+		{401, errBody("authentication_error", "invalid x-api-key"), ai.Unauthenticated},
+		{403, errBody("permission_error", "no"), ai.Unauthenticated},
+		{404, errBody("not_found_error", "no model"), ai.Other},
+		{429, errBody("rate_limit_error", "slow down"), ai.RateLimited},
+		{500, errBody("api_error", "boom"), ai.Unavailable},
+		{503, errBody("api_error", "down"), ai.Unavailable},
+		{529, errBody("overloaded_error", "busy"), ai.Overloaded},
 	} {
 		c, _ := scriptedClient(t, nil, httpclienttest.Respond(tc.status, tc.body,
 			httpclienttest.Header("Content-Type", "application/json"),
@@ -636,7 +661,7 @@ func TestStreamHTTPErrors(t *testing.T) {
 func TestStreamTransportFailureIsUnavailable(t *testing.T) {
 	c, _ := scriptedClient(t, nil, httpclienttest.Fail(errors.New("connection reset")))
 	_, err := drain(buildModel(t, c), hiRequest())
-	_ = wantKind(t, err, conversational.Unavailable)
+	_ = wantKind(t, err, ai.Unavailable)
 }
 
 func TestStreamContextCancellationIsOther(t *testing.T) {
@@ -651,7 +676,7 @@ func TestStreamContextCancellationIsOther(t *testing.T) {
 	for _, e := range buildModel(t, c).Stream(ctx, hiRequest()) {
 		err = e
 	}
-	if ce := wantKind(t, err, conversational.Other); !errors.Is(ce, context.Canceled) {
+	if ce := wantKind(t, err, ai.Other); !errors.Is(ce, context.Canceled) {
 		t.Errorf("cause %v", ce.Err)
 	}
 }
@@ -659,7 +684,7 @@ func TestStreamContextCancellationIsOther(t *testing.T) {
 func TestStreamInvalidRequestSendsNothing(t *testing.T) {
 	c, tr := scriptedClient(t, nil)
 	_, err := drain(buildModel(t, c), conversational.Request{})
-	_ = wantKind(t, err, conversational.InvalidRequest)
+	_ = wantKind(t, err, ai.InvalidRequest)
 	if tr.Calls() != 0 {
 		t.Errorf("%d calls", tr.Calls())
 	}
@@ -719,7 +744,7 @@ func TestClassifyStripsTheRequestFromTheCause(t *testing.T) {
 		httpclienttest.Header("Retry-After", "17")))
 	err := classify(send(t, buildModel(t, c)))
 
-	ce := wantKind(t, err, conversational.RateLimited)
+	ce := wantKind(t, err, ai.RateLimited)
 	if ce.Status != 429 || ce.RequestID != "req_9" || ce.RetryAfter != 17*time.Second {
 		t.Errorf("status %d request %q retry-after %v", ce.Status, ce.RequestID, ce.RetryAfter)
 	}

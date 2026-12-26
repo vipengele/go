@@ -102,3 +102,12 @@ func TestNewErrors(t *testing.T) {
 		})
 	}
 }
+
+// A settings error is printed in full, so a caller reads which key is at fault.
+func TestNewSettingsErrorText(t *testing.T) {
+	c, _ := scriptedClient(t, nil)
+	_, err := New(c, testKey, "model=m;max_tokens=10;nope=1")
+	if want := `ai: invalid_request: settings: unknown keys "nope"`; err == nil || err.Error() != want {
+		t.Fatalf("New() = %v, want %q", err, want)
+	}
+}

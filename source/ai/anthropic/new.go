@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 	"go.vipengele.org/httpclient"
 )
 
@@ -20,7 +21,7 @@ import (
 //
 // The API key is never part of the settings. An error names the key at fault and never its value.
 func New(client *httpclient.Client, apiKey, settings string) (conversational.Model, error) {
-	set, err := conversational.ParseSettings(settings)
+	set, err := ai.ParseSettings(settings)
 	if err != nil {
 		return nil, err
 	}

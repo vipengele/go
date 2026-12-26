@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 )
 
 // redactedPrefix tags the Opaque of a Reasoning that carries a redacted_thinking block: the prefix followed
@@ -29,7 +30,7 @@ const (
 )
 
 // Stream validates req, maps it to a Messages call and yields the reply as neutral events. A failure before
-// the first event is yielded as one *conversational.Error; one after it ends the iteration with that error.
+// the first event is yielded as one *ai.Error; one after it ends the iteration with that error.
 // Nothing is retried here. Leaving the iteration early closes the SDK stream and with it the response body.
 //
 // A tool_use block is released as one run of events when its content_block_stop arrives, so a caller that
@@ -102,7 +103,7 @@ type streamState struct {
 	started      bool
 	open         map[int]bool
 	seen         map[int]bool
-	usage        conversational.Usage
+	usage        ai.Usage
 	stop         conversational.StopReason
 	done         bool
 	tools        map[int]*toolBlock
@@ -132,47 +133,47 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 	switch ev.Type {
 	case "message_start":
 		u := ev.Message.Usage
-		s.usage = conversational.Usage{
+		s.usage = ai.Usage{
 			Input: int(u.InputTokens), Output: int(u.OutputTokens),
 			CacheRead: int(u.CacheReadInputTokens), CacheWrite: int(u.CacheCreationInputTokens),
 		}
-		return []conversational.Event{conversational.MessageStart{Role: conversational.RoleAssistant, Usage: s.usage}}, nil
+		return []conversational.Event{conversational.MessageStart{Role: ai.RoleAssistant, Usage: s.usage}}, nil
 	case "content_block_start":
 		b := ev.ContentBlock
 		switch b.Type {
 		case "text":
 			s.setKind(idx, "text")
-			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.Text{}}}, nil
+			return []conversational.Event{conversational.BlockStart{Index: idx, Content: ai.Text{}}}, nil
 		case "tool_use":
 			if in, ok := b.Input.(map[string]any); b.Input != nil && (!ok || len(in) > 0) {
-				return nil, &conversational.Error{Kind: conversational.Other, Err: protocolError("tool_use block " + strconv.Itoa(idx) + " starts with input")}
+				return nil, &ai.Error{Kind: ai.Other, Err: protocolError("tool_use block " + strconv.Itoa(idx) + " starts with input")}
 			}
 			n := blockOverhead + len(b.ID) + len(b.Name)
 			s.held += n
 			if s.held > s.limit {
-				return nil, &conversational.Error{Kind: conversational.Other, Err: heldTooLarge(idx)}
+				return nil, &ai.Error{Kind: ai.Other, Err: heldTooLarge(idx)}
 			}
 			if s.tools == nil {
 				s.tools = map[int]*toolBlock{}
 			}
-			s.tools[idx] = &toolBlock{start: conversational.BlockStart{Index: idx, Content: conversational.ToolUse{ID: b.ID, Name: b.Name}}, held: n}
+			s.tools[idx] = &toolBlock{start: conversational.BlockStart{Index: idx, Content: ai.ToolUse{ID: b.ID, Name: b.Name}}, held: n}
 			return nil, nil
 		case "thinking":
 			s.setKind(idx, "thinking")
-			return []conversational.Event{conversational.BlockStart{Index: idx, Content: conversational.Reasoning{}}}, nil
+			return []conversational.Event{conversational.BlockStart{Index: idx, Content: ai.Reasoning{}}}, nil
 		case "redacted_thinking":
 			s.setKind(idx, "thinking")
 			return []conversational.Event{
-				conversational.BlockStart{Index: idx, Content: conversational.Reasoning{}},
+				conversational.BlockStart{Index: idx, Content: ai.Reasoning{}},
 				conversational.BlockDelta{Index: idx, Delta: conversational.OpaqueDelta{Data: []byte(redactedPrefix + b.Data)}},
 			}, nil
 		}
-		return nil, &conversational.Error{Kind: conversational.Other, Err: unsupported("content block type of block " + strconv.Itoa(idx))}
+		return nil, &ai.Error{Kind: ai.Other, Err: unsupported("content block type of block " + strconv.Itoa(idx))}
 	case "content_block_delta":
 		d := ev.Delta
 		tb, held := s.tools[idx]
 		if held && d.Type != "input_json_delta" {
-			return nil, &conversational.Error{Kind: conversational.Other, Err: protocolError("non-input delta for tool_use block " + strconv.Itoa(idx))}
+			return nil, &ai.Error{Kind: ai.Other, Err: protocolError("non-input delta for tool_use block " + strconv.Itoa(idx))}
 		}
 		var delta conversational.Delta
 		var size int
@@ -190,14 +191,14 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 			return nil, nil
 		}
 		if !held && kind != s.kinds[idx] {
-			return nil, &conversational.Error{Kind: conversational.Other, Err: protocolError("delta of the wrong type for block " + strconv.Itoa(idx))}
+			return nil, &ai.Error{Kind: ai.Other, Err: protocolError("delta of the wrong type for block " + strconv.Itoa(idx))}
 		}
 		out := conversational.BlockDelta{Index: idx, Delta: delta}
 		if held {
 			s.held += size + 1
 			tb.held += size + 1
 			if s.held > s.limit {
-				return nil, &conversational.Error{Kind: conversational.Other, Err: heldTooLarge(idx)}
+				return nil, &ai.Error{Kind: ai.Other, Err: heldTooLarge(idx)}
 			}
 			tb.input = append(tb.input, d.PartialJSON...)
 			return nil, nil
@@ -242,13 +243,13 @@ func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.E
 		return nil, nil
 	case "message_stop":
 		if s.stop == "" || !s.started || len(s.open) > 0 {
-			return nil, &conversational.Error{Kind: conversational.Unavailable, Err: io.ErrUnexpectedEOF}
+			return nil, &ai.Error{Kind: ai.Unavailable, Err: io.ErrUnexpectedEOF}
 		}
 		if s.hasMalformed && s.stop != conversational.StopMaxTokens {
-			return nil, &conversational.Error{Kind: conversational.Other, Err: malformedInput(s.malformed)}
+			return nil, &ai.Error{Kind: ai.Other, Err: malformedInput(s.malformed)}
 		}
 		if s.stop == conversational.StopToolUse && !s.emittedTool {
-			return nil, &conversational.Error{Kind: conversational.Other, Err: protocolError("tool_use stop with no tool_use block")}
+			return nil, &ai.Error{Kind: ai.Other, Err: protocolError("tool_use stop with no tool_use block")}
 		}
 		s.done = true
 		return []conversational.Event{conversational.MessageStop{Stop: s.stop, Usage: s.usage}}, nil
@@ -269,7 +270,7 @@ func (s *streamState) track(typ string, idx int) error {
 	switch typ {
 	case "message_start":
 		if s.started {
-			return &conversational.Error{Kind: conversational.Other, Err: protocolError("second message_start")}
+			return &ai.Error{Kind: ai.Other, Err: protocolError("second message_start")}
 		}
 		s.started = true
 		return nil
@@ -290,7 +291,7 @@ func (s *streamState) track(typ string, idx int) error {
 		violation = typ + " for block " + strconv.Itoa(idx) + ", which is not open"
 	}
 	if violation != "" {
-		return &conversational.Error{Kind: conversational.Other, Err: protocolError(violation)}
+		return &ai.Error{Kind: ai.Other, Err: protocolError(violation)}
 	}
 	switch typ {
 	case "content_block_start":
@@ -320,7 +321,7 @@ func stopReason(r sdk.StopReason) (conversational.StopReason, error) {
 	case sdk.StopReasonPauseTurn:
 		return conversational.StopPause, nil
 	}
-	return "", &conversational.Error{Kind: conversational.Other, Err: unsupported("stop reason in message_delta")}
+	return "", &ai.Error{Kind: ai.Other, Err: unsupported("stop reason in message_delta")}
 }
 
 type unsupported string

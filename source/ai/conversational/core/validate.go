@@ -1,9 +1,13 @@
 package conversational
 
-import "fmt"
+import (
+	"fmt"
 
-// Validate checks the rules a conversation must satisfy before any provider sees it, and returns an *Error of
-// kind InvalidRequest naming the first one broken.
+	"go.vipengele.org/ai/core"
+)
+
+// Validate checks the rules a conversation must satisfy before any provider sees it, and returns an *ai.Error of
+// kind ai.InvalidRequest naming the first one broken.
 //
 //   - Messages holds at least one message, the first from the user, each with a known role. The last may be
 //     an assistant message, which continues a paused turn.
@@ -17,42 +21,39 @@ import "fmt"
 //   - Every content block is one of the five value types: a pointer, a nil or any other implementation of
 //     Content is invalid.
 func (r Request) Validate() error {
+	if err := r.System.Validate(); err != nil {
+		return err
+	}
 	if err := r.check(); err != nil {
-		return &Error{Kind: InvalidRequest, Err: invalidError(err.Error())}
+		return &ai.Error{Kind: ai.InvalidRequest, Err: ai.Printable(err)}
 	}
 	return nil
 }
 
 func (r Request) check() error {
-	run := leadingRun{}
-	for i, t := range r.System {
-		if err := run.next(t.Cache); err != nil {
-			return fmt.Errorf("system block %d: %w", i, err)
-		}
-	}
 	if err := r.checkTools(); err != nil {
 		return err
 	}
 	if len(r.Messages) == 0 {
 		return fmt.Errorf("no messages")
 	}
-	run = leadingRun{}
+	run := leadingRun{}
 	for i, m := range r.Messages {
 		switch m.Role {
-		case RoleUser, RoleAssistant:
+		case ai.RoleUser, ai.RoleAssistant:
 		default:
 			return fmt.Errorf("message %d: unknown role", i)
 		}
-		if i == 0 && m.Role != RoleUser {
+		if i == 0 && m.Role != ai.RoleUser {
 			return fmt.Errorf("message 0: the first message is not from the user")
 		}
 		ids := map[string]bool{}
 		for j, c := range m.Content {
 			switch c.(type) {
-			case Reasoning:
-			case Text, ToolUse, ToolResult, Image:
-				if u, ok := c.(ToolUse); ok {
-					if m.Role != RoleAssistant {
+			case ai.Reasoning:
+			case ai.Text, ai.ToolUse, ai.ToolResult, ai.Image:
+				if u, ok := c.(ai.ToolUse); ok {
+					if m.Role != ai.RoleAssistant {
 						return fmt.Errorf("message %d content %d: a tool use is outside an assistant message", i, j)
 					}
 					if ids[u.ID] {
@@ -60,14 +61,14 @@ func (r Request) check() error {
 					}
 					ids[u.ID] = true
 				}
-				if err := run.next(c.cached()); err != nil {
+				if err := run.next(ai.IsCacheable(c)); err != nil {
 					return fmt.Errorf("message %d content %d: %w", i, j, err)
 				}
 			default:
 				return fmt.Errorf("message %d content %d: unknown content type", i, j)
 			}
 		}
-		var prev *Message
+		var prev *ai.Message
 		if i > 0 {
 			prev = &r.Messages[i-1]
 		}
@@ -98,23 +99,23 @@ func (r Request) checkTools() error {
 
 // checkToolPairs checks m against the message before it: each ToolResult answers one ToolUse of prev, once,
 // in a user message, and a user message following an assistant one answers all of its ToolUse blocks.
-func checkToolPairs(prev *Message, m Message) error {
+func checkToolPairs(prev *ai.Message, m ai.Message) error {
 	uses := map[string]bool{}
-	if prev != nil && prev.Role == RoleAssistant {
+	if prev != nil && prev.Role == ai.RoleAssistant {
 		for _, c := range prev.Content {
-			if u, ok := c.(ToolUse); ok {
+			if u, ok := c.(ai.ToolUse); ok {
 				uses[u.ID] = true
 			}
 		}
 	}
 	answered := map[string]bool{}
 	for j, c := range m.Content {
-		res, ok := c.(ToolResult)
+		res, ok := c.(ai.ToolResult)
 		if !ok {
 			continue
 		}
 		switch {
-		case m.Role != RoleUser:
+		case m.Role != ai.RoleUser:
 			return fmt.Errorf("content %d: a tool result is outside a user message", j)
 		case !uses[res.ToolUseID]:
 			return fmt.Errorf("content %d: a tool result answers no tool use of the message before", j)
@@ -130,19 +131,19 @@ func checkToolPairs(prev *Message, m Message) error {
 }
 
 // checkNested checks that a ToolResult holds only unmarked Text and Image.
-func checkNested(m Message) error {
+func checkNested(m ai.Message) error {
 	for j, c := range m.Content {
-		res, ok := c.(ToolResult)
+		res, ok := c.(ai.ToolResult)
 		if !ok {
 			continue
 		}
 		for _, n := range res.Content {
 			switch n.(type) {
-			case Text, Image:
+			case ai.Text, ai.Image:
 			default:
 				return fmt.Errorf("content %d: a tool result holds content other than text and images", j)
 			}
-			if n.cached() {
+			if ai.IsCacheable(n) {
 				return fmt.Errorf("content %d: a tool result holds cacheable content", j)
 			}
 		}

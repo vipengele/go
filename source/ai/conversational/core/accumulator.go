@@ -3,7 +3,10 @@ package conversational
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strconv"
+
+	"go.vipengele.org/ai/core"
 )
 
 const (
@@ -19,15 +22,15 @@ const (
 	deltaOverhead = 1
 )
 
-// protocolError is the *Error of a stream that breaks the event order or carries a malformed block. Its
+// protocolError is the *ai.Error of a stream that breaks the event order or carries a malformed block. Its
 // text names the event and the index, never the content of a block.
 func protocolError(msg string) error {
-	return &Error{Kind: Other, Err: invalidError(msg)}
+	return &ai.Error{Kind: ai.Other, Err: ai.Printable(errors.New(msg))}
 }
 
 // Accumulator folds the Events of a stream into a Response. The zero value is ready to use.
 //
-// Add returns an *Error of kind Other for an event out of order: an event before MessageStart, a second
+// Add returns an *ai.Error of kind ai.Other for an event out of order: an event before MessageStart, a second
 // MessageStart, an event after MessageStop, a delta or stop for a block never started, a block started
 // twice, a delta that does not match its block, an unsupported block content, a tool use that starts with
 // input, or tool input that is not valid JSON. A MessageStop with no stop reason, or with the stop reason StopToolUse when no completed block
@@ -39,10 +42,10 @@ func protocolError(msg string) error {
 // The final usage is the MessageStop's when that event arrived, else the MessageStart's.
 type Accumulator struct {
 	started, done bool
-	role          Role
+	role          ai.Role
 	stop          StopReason
-	usage         Usage
-	content       []Content
+	usage         ai.Usage
+	content       []ai.Content
 	open          map[int]*openBlock
 	seen          map[int]bool
 	total, limit  int // bytes taken so far; limit is maxResponseBytes when zero
@@ -50,7 +53,7 @@ type Accumulator struct {
 
 // openBlock is a started block: its initial content and the bytes its deltas have added.
 type openBlock struct {
-	content Content
+	content ai.Content
 	text    []byte
 	opaque  []byte
 	input   []byte
@@ -96,7 +99,7 @@ func (a *Accumulator) Add(ev Event) error {
 
 func (a *Accumulator) hasToolUse() bool {
 	for _, c := range a.content {
-		if _, ok := c.(ToolUse); ok {
+		if _, ok := c.(ai.ToolUse); ok {
 			return true
 		}
 	}
@@ -121,11 +124,11 @@ func (a *Accumulator) start(ev BlockStart) error {
 		return protocolError("block " + strconv.Itoa(ev.Index) + " started twice")
 	}
 	switch ev.Content.(type) {
-	case Text, ToolUse, Reasoning:
+	case ai.Text, ai.ToolUse, ai.Reasoning:
 	default:
 		return protocolError("block " + strconv.Itoa(ev.Index) + " starts with content a response cannot hold")
 	}
-	if tu, ok := ev.Content.(ToolUse); ok && len(tu.Input) > 0 {
+	if tu, ok := ev.Content.(ai.ToolUse); ok && len(tu.Input) > 0 {
 		return protocolError("block " + strconv.Itoa(ev.Index) + " starts a tool use with input")
 	}
 	if len(a.seen) >= maxBlocks {
@@ -133,11 +136,11 @@ func (a *Accumulator) start(ev BlockStart) error {
 	}
 	n := blockOverhead
 	switch c := ev.Content.(type) {
-	case Text:
+	case ai.Text:
 		n += len(c.Text)
-	case ToolUse:
+	case ai.ToolUse:
 		n += len(c.ID) + len(c.Name)
-	case Reasoning:
+	case ai.Reasoning:
 		n += len(c.Text) + len(c.Opaque)
 	}
 	if err := a.take(ev.Index, n); err != nil {
@@ -158,7 +161,7 @@ func (a *Accumulator) delta(ev BlockDelta) error {
 	}
 	switch d := ev.Delta.(type) {
 	case TextDelta:
-		if _, ok := b.content.(Text); ok {
+		if _, ok := b.content.(ai.Text); ok {
 			if err := a.take(ev.Index, deltaOverhead+len(d.Text)); err != nil {
 				return err
 			}
@@ -166,7 +169,7 @@ func (a *Accumulator) delta(ev BlockDelta) error {
 			return nil
 		}
 	case ToolInputDelta:
-		if _, ok := b.content.(ToolUse); ok {
+		if _, ok := b.content.(ai.ToolUse); ok {
 			if err := a.take(ev.Index, deltaOverhead+len(d.PartialJSON)); err != nil {
 				return err
 			}
@@ -174,7 +177,7 @@ func (a *Accumulator) delta(ev BlockDelta) error {
 			return nil
 		}
 	case ReasoningDelta:
-		if _, ok := b.content.(Reasoning); ok {
+		if _, ok := b.content.(ai.Reasoning); ok {
 			if err := a.take(ev.Index, deltaOverhead+len(d.Text)); err != nil {
 				return err
 			}
@@ -182,7 +185,7 @@ func (a *Accumulator) delta(ev BlockDelta) error {
 			return nil
 		}
 	case OpaqueDelta:
-		if _, ok := b.content.(Reasoning); ok {
+		if _, ok := b.content.(ai.Reasoning); ok {
 			if err := a.take(ev.Index, deltaOverhead+len(d.Data)); err != nil {
 				return err
 			}
@@ -198,16 +201,16 @@ func (a *Accumulator) stopBlock(index int) error {
 	if !ok {
 		return protocolError("stop for block " + strconv.Itoa(index) + ", which is not open")
 	}
-	var c Content
+	var c ai.Content
 	switch v := b.content.(type) {
-	case Text:
+	case ai.Text:
 		v.Text += string(b.text)
 		c = v
-	case Reasoning:
+	case ai.Reasoning:
 		v.Text += string(b.text)
 		v.Opaque = append(v.Opaque[:len(v.Opaque):len(v.Opaque)], b.opaque...)
 		c = v
-	case ToolUse:
+	case ai.ToolUse:
 		in := bytes.Trim(b.input, " \t\r\n")
 		if len(in) == 0 {
 			in = []byte("{}")
@@ -227,7 +230,7 @@ func (a *Accumulator) stopBlock(index int) error {
 // reason and usage known so far. The stop reason is empty until MessageStop.
 func (a *Accumulator) Response() *Response {
 	return &Response{
-		Message: Message{Role: a.role, Content: append([]Content(nil), a.content...)},
+		Message: ai.Message{Role: a.role, Content: append([]ai.Content(nil), a.content...)},
 		Stop:    a.stop,
 		Usage:   a.usage,
 	}

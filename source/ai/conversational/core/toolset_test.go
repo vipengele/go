@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"go.vipengele.org/ai/core"
 )
 
 // newToolSet returns the specs as a set in the order given, unchecked, with no handlers.
@@ -76,7 +78,7 @@ func TestNewToolSetPartition(t *testing.T) {
 	if got := names(s); got != "c1,c2,u1,u2" {
 		t.Fatalf("order = %s, want c1,c2,u1,u2", got)
 	}
-	if err := (Request{Tools: s, Messages: []Message{{Role: RoleUser}}}).Validate(); err != nil {
+	if err := (Request{Tools: s, Messages: []ai.Message{{Role: ai.RoleUser}}}).Validate(); err != nil {
 		t.Fatalf("Validate() = %v", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"go.vipengele.org/ai/anthropic"
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 	"go.vipengele.org/httpclient"
 )
 
@@ -36,10 +37,10 @@ func Example() {
 	}
 
 	req := conversational.Request{
-		System: conversational.Prompt{{Text: "You are terse.", Cache: true}},
-		Messages: []conversational.Message{{
-			Role:    conversational.RoleUser,
-			Content: []conversational.Content{conversational.Text{Text: "Say hello."}},
+		System: ai.Prompt{{Text: "You are terse.", Cache: true}},
+		Messages: []ai.Message{{
+			Role:    ai.RoleUser,
+			Content: []ai.Content{ai.Text{Text: "Say hello."}},
 		}},
 	}
 	// The loop that runs tools between turns is the one of go.vipengele.org/ai/conversational/core's example.
@@ -54,7 +55,7 @@ func Example() {
 		return
 	}
 	for _, c := range resp.Message.Content {
-		if t, ok := c.(conversational.Text); ok {
+		if t, ok := c.(ai.Text); ok {
 			fmt.Println(t.Text)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 )
 
 func weatherTools(t testing.TB) conversational.ToolSet {
@@ -16,8 +17,8 @@ func weatherTools(t testing.TB) conversational.ToolSet {
 	}
 	weather, err := conversational.NewTool("weather", "Reports the weather of a city.",
 		func(_ context.Context, in lookup) (conversational.Result, error) {
-			return conversational.Result{Content: []conversational.Content{
-				conversational.Text{Text: "sunny in " + in.City},
+			return conversational.Result{Content: []ai.Content{
+				ai.Text{Text: "sunny in " + in.City},
 			}}, nil
 		})
 	if err != nil {
@@ -32,26 +33,26 @@ func weatherTools(t testing.TB) conversational.ToolSet {
 
 // markCached returns msgs with every block that has a mark marked cacheable, so the next request caches the
 // conversation so far. Reasoning has no mark and stays as it is.
-func markCached(msgs []conversational.Message) []conversational.Message {
-	out := make([]conversational.Message, len(msgs))
+func markCached(msgs []ai.Message) []ai.Message {
+	out := make([]ai.Message, len(msgs))
 	for i, m := range msgs {
-		content := make([]conversational.Content, len(m.Content))
+		content := make([]ai.Content, len(m.Content))
 		for j, c := range m.Content {
 			switch c := c.(type) {
-			case conversational.Text:
+			case ai.Text:
 				c.Cache = true
 				content[j] = c
-			case conversational.ToolUse:
+			case ai.ToolUse:
 				c.Cache = true
 				content[j] = c
-			case conversational.ToolResult:
+			case ai.ToolResult:
 				c.Cache = true
 				content[j] = c
 			default:
 				content[j] = c
 			}
 		}
-		out[i] = conversational.Message{Role: m.Role, Content: content}
+		out[i] = ai.Message{Role: m.Role, Content: content}
 	}
 	return out
 }
@@ -97,9 +98,9 @@ func TestConversationWithToolUse(t *testing.T) {
 	ctx := context.Background()
 
 	req := conversational.Request{
-		System:   conversational.Prompt{{Text: "You report the weather.", Cache: true}},
+		System:   ai.Prompt{{Text: "You report the weather.", Cache: true}},
 		Tools:    tools,
-		Messages: []conversational.Message{userText("What is the weather in Lisbon?")},
+		Messages: []ai.Message{userText("What is the weather in Lisbon?")},
 	}
 	var final *conversational.Response
 	for range 3 {
@@ -120,7 +121,7 @@ func TestConversationWithToolUse(t *testing.T) {
 	if final == nil {
 		t.Fatal("the conversation did not end")
 	}
-	if got := final.Message.Content[0].(conversational.Text).Text; got != "It is sunny in Lisbon." {
+	if got := final.Message.Content[0].(ai.Text).Text; got != "It is sunny in Lisbon." {
 		t.Errorf("final text = %q", got)
 	}
 

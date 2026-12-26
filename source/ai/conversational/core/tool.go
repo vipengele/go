@@ -9,6 +9,7 @@ import (
 	"maps"
 	"strings"
 
+	"go.vipengele.org/ai/core"
 	"go.vipengele.org/jsonschema"
 )
 
@@ -29,13 +30,13 @@ func (s ToolSpec) Schema() json.RawMessage { return bytes.Clone(s.schema) }
 // Result holding any other content into an error result, and drops the cacheable mark of every block, since
 // the mark belongs to the ToolResult.
 type Result struct {
-	Content []Content
+	Content []ai.Content
 }
 
 // Tool is a ToolSpec and the handler that runs it. Build one with NewTool; a Tool is immutable.
 type Tool struct {
 	spec ToolSpec
-	run  func(ctx context.Context, input json.RawMessage) ([]Content, bool)
+	run  func(ctx context.Context, input json.RawMessage) ([]ai.Content, bool)
 }
 
 // NewTool returns the tool name, whose input is the JSON of In. The schema is generated once, here, from
@@ -62,20 +63,20 @@ func NewTool[In any](name, description string, fn func(ctx context.Context, in I
 	if !ok {
 		return Tool{}, fmt.Errorf("conversational: tool %q: the input schema is not an object", name)
 	}
-	run := func(ctx context.Context, input json.RawMessage) ([]Content, bool) {
+	run := func(ctx context.Context, input json.RawMessage) ([]ai.Content, bool) {
 		var in In
 		if len(input) == 0 {
 			input = json.RawMessage(`{}`)
 		}
 		if trimmed := bytes.TrimLeft(input, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' {
-			return []Content{Text{Text: "invalid input: expected an object"}}, true
+			return []ai.Content{ai.Text{Text: "invalid input: expected an object"}}, true
 		}
 		if err := json.Unmarshal(input, &in); err != nil {
-			return []Content{Text{Text: decodeError(err)}}, true
+			return []ai.Content{ai.Text{Text: decodeError(err)}}, true
 		}
 		res, err := fn(ctx, in)
 		if err != nil {
-			return []Content{Text{Text: err.Error()}}, true
+			return []ai.Content{ai.Text{Text: err.Error()}}, true
 		}
 		return resultContent(res)
 	}
@@ -152,16 +153,16 @@ func decodeError(err error) string {
 
 // resultContent copies a handler's content without cacheable marks, or reports an error result when it
 // holds anything but Text and Image.
-func resultContent(res Result) ([]Content, bool) {
-	out := make([]Content, 0, len(res.Content))
+func resultContent(res Result) ([]ai.Content, bool) {
+	out := make([]ai.Content, 0, len(res.Content))
 	for _, c := range res.Content {
 		switch v := c.(type) {
-		case Text:
-			out = append(out, Text{Text: v.Text})
-		case Image:
-			out = append(out, Image{MediaType: v.MediaType, Data: v.Data})
+		case ai.Text:
+			out = append(out, ai.Text{Text: v.Text})
+		case ai.Image:
+			out = append(out, ai.Image{MediaType: v.MediaType, Data: v.Data})
 		default:
-			return []Content{Text{Text: "the tool returned content other than text and images"}}, true
+			return []ai.Content{ai.Text{Text: "the tool returned content other than text and images"}}, true
 		}
 	}
 	return out, false

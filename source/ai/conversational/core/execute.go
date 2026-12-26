@@ -2,7 +2,10 @@ package conversational
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"go.vipengele.org/ai/core"
 )
 
 // maxConcurrentTools is how many workers, and so handlers, one Execute runs at once.
@@ -24,37 +27,37 @@ const maxConcurrentTools = 16
 // worker ends when the handler does.
 //
 // A message that is not from the assistant, holds no ToolUse or holds two ToolUse blocks with one ID is an
-// *Error of kind InvalidRequest; no handler runs, and the error names the content positions, not the ID.
-func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error) {
-	var uses []ToolUse
+// *ai.Error of kind ai.InvalidRequest; no handler runs, and the error names the content positions, not the ID.
+func (s ToolSet) Execute(ctx context.Context, assistant ai.Message) (ai.Message, error) {
+	var uses []ai.ToolUse
 	ids := map[string]int{}
 	for j, c := range assistant.Content {
-		if u, ok := c.(ToolUse); ok {
+		if u, ok := c.(ai.ToolUse); ok {
 			if first, dup := ids[u.ID]; dup {
-				return Message{}, &Error{Kind: InvalidRequest, Err: invalidError(
-					fmt.Sprintf("content %d: a tool use repeats the ID of content %d", j, first))}
+				return ai.Message{}, invalidRequest(
+					fmt.Sprintf("content %d: a tool use repeats the ID of content %d", j, first))
 			}
 			ids[u.ID] = j
 			uses = append(uses, u)
 		}
 	}
 	switch {
-	case assistant.Role != RoleAssistant:
-		return Message{}, &Error{Kind: InvalidRequest, Err: invalidError("tools run from an assistant message only")}
+	case assistant.Role != ai.RoleAssistant:
+		return ai.Message{}, invalidRequest("tools run from an assistant message only")
 	case len(uses) == 0:
-		return Message{}, &Error{Kind: InvalidRequest, Err: invalidError("the message holds no tool use")}
+		return ai.Message{}, invalidRequest("the message holds no tool use")
 	}
 	if err := ctx.Err(); err != nil {
-		return Message{}, err
+		return ai.Message{}, err
 	}
 
 	type job struct {
 		index int
-		use   ToolUse
+		use   ai.ToolUse
 	}
 	type answer struct {
 		index  int
-		result ToolResult
+		result ai.ToolResult
 	}
 	// The workers share only the queue, never the slice of uses: a receive clears the slot it reads, and
 	// Execute drains the rest when ctx is done, so a handler still running after Execute returned keeps its
@@ -69,7 +72,7 @@ func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error
 	// running.
 	answers := make(chan answer)
 	run := func(j job) {
-		res := ToolResult{ToolUseID: j.use.ID, Content: []Content{Text{Text: "the tool panicked"}}, IsError: true}
+		res := ai.ToolResult{ToolUseID: j.use.ID, Content: []ai.Content{ai.Text{Text: "the tool panicked"}}, IsError: true}
 		defer func() {
 			_ = recover()
 			select {
@@ -103,7 +106,7 @@ func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error
 
 	// An answer and the cancellation can be ready together, and select picks either; the check after each
 	// receive keeps an answer that wins that race from completing the message once ctx is done.
-	results := make([]Content, len(uses))
+	results := make([]ai.Content, len(uses))
 	for range uses {
 		select {
 		case a := <-answers:
@@ -115,17 +118,23 @@ func (s ToolSet) Execute(ctx context.Context, assistant Message) (Message, error
 		}
 		for range queue {
 		}
-		return Message{}, ctx.Err()
+		return ai.Message{}, ctx.Err()
 	}
-	return Message{Role: RoleUser, Content: results}, nil
+	return ai.Message{Role: ai.RoleUser, Content: results}, nil
+}
+
+// invalidRequest is the *ai.Error of a message Execute refuses. Its text is printed, so msg carries no
+// message content.
+func invalidRequest(msg string) error {
+	return &ai.Error{Kind: ai.InvalidRequest, Err: ai.Printable(errors.New(msg))}
 }
 
 // call runs the tool u names and returns its answer to u.
-func (s ToolSet) call(ctx context.Context, u ToolUse) ToolResult {
+func (s ToolSet) call(ctx context.Context, u ai.ToolUse) ai.ToolResult {
 	t, ok := s.lookup(u.Name)
 	if !ok || t.run == nil {
-		return ToolResult{ToolUseID: u.ID, Content: []Content{Text{Text: "unknown tool"}}, IsError: true}
+		return ai.ToolResult{ToolUseID: u.ID, Content: []ai.Content{ai.Text{Text: "unknown tool"}}, IsError: true}
 	}
 	content, isError := t.run(ctx, u.Input)
-	return ToolResult{ToolUseID: u.ID, Content: content, IsError: isError}
+	return ai.ToolResult{ToolUseID: u.ID, Content: content, IsError: isError}
 }

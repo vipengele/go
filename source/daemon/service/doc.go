@@ -154,11 +154,13 @@
 //
 // launchd: Stop boots the job out, unloading it, because KeepAlive relaunches
 // a process that is merely killed; the job stays installed and enabled, so it
-// loads again at the next boot or login. Start kickstarts a loaded job and
-// bootstraps the property list of one that is not loaded. Restart runs
-// "launchctl kickstart -k", which kills and relaunches the process, on a
-// loaded job, and bootstraps a job that is not loaded as Start does: a job
-// Stop booted out is unloaded, and kickstart fails on it. The job is
+// loads again at the next boot or login. Install, Stop and Uninstall wait up
+// to 30 seconds for launchd to unload the job and report one still loaded
+// then; Uninstall has removed the property list by that time. Start kickstarts
+// a loaded job and bootstraps the property list of one that is not loaded.
+// Restart runs "launchctl kickstart -k", which kills and relaunches the
+// process, on a loaded job, and bootstraps a job that is not loaded as Start
+// does: a job Stop booted out is unloaded, and kickstart fails on it. The job is
 // KeepAlive=true with ThrottleInterval=5, the counterpart of RestartSec=5, so
 // launchd relaunches it on every exit, including the exit status 0 of a
 // self-update.

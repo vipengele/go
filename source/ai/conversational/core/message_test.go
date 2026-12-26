@@ -2,11 +2,8 @@ package conversational
 
 import "testing"
 
-func TestVocabulary(t *testing.T) {
-	// Every role and stop reason is distinct, and none is the empty value.
-	if RoleUser == "" || RoleAssistant == "" || RoleUser == RoleAssistant {
-		t.Fatal("roles must be distinct and non-empty")
-	}
+// A record stores the stop reason as it is, so every reason is distinct and none is the empty value.
+func TestStopReasons(t *testing.T) {
 	seen := map[StopReason]bool{}
 	for _, s := range []StopReason{StopEndTurn, StopToolUse, StopMaxTokens, StopRefusal, StopPause} {
 		if s == "" || seen[s] {

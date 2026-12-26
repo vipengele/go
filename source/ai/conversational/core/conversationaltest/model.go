@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 )
 
 // Script is the response to one Stream call: the events it yields and, when Err is not nil, the error it
@@ -26,7 +27,7 @@ type Model struct {
 	mu       sync.Mutex
 	scripts  []Script
 	requests []conversational.Request
-	desc     conversational.ModelDescription
+	desc     ai.ModelDescription
 }
 
 // New returns a Model that answers its n-th Stream call with scripts[n]. The test fails when Stream is
@@ -55,7 +56,7 @@ func New(t testing.TB, scripts ...Script) *Model {
 			break
 		}
 	}
-	m := &Model{t: t, scripts: scripts, desc: conversational.ModelDescription{Provider: "scripted", ID: "scripted"}}
+	m := &Model{t: t, scripts: scripts, desc: ai.ModelDescription{Provider: "scripted", ID: "scripted"}}
 	t.Cleanup(func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -80,7 +81,7 @@ func (m *Model) Stream(_ context.Context, req conversational.Request) iter.Seq2[
 		m.mu.Unlock()
 		m.t.Errorf("conversationaltest: Stream called more often than scripted")
 		return func(yield func(conversational.Event, error) bool) {
-			yield(nil, &conversational.Error{Kind: conversational.Other})
+			yield(nil, &ai.Error{Kind: ai.Other})
 		}
 	}
 	s := m.scripts[0]
@@ -101,7 +102,7 @@ func (m *Model) Stream(_ context.Context, req conversational.Request) iter.Seq2[
 
 // Describing sets the description Describe returns and returns m. The default is provider and id
 // "scripted" with no settings.
-func (m *Model) Describing(d conversational.ModelDescription) *Model {
+func (m *Model) Describing(d ai.ModelDescription) *Model {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.desc = d
@@ -109,7 +110,7 @@ func (m *Model) Describing(d conversational.ModelDescription) *Model {
 }
 
 // Describe returns the description set by Describing.
-func (m *Model) Describe() conversational.ModelDescription {
+func (m *Model) Describe() ai.ModelDescription {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.desc
@@ -126,7 +127,7 @@ func (m *Model) Requests() []conversational.Request {
 func TextReply(text string) Script {
 	return Script{Events: textBlock(0, text, conversational.MessageStop{
 		Stop:  conversational.StopEndTurn,
-		Usage: conversational.Usage{Input: 10, Output: 5},
+		Usage: ai.Usage{Input: 10, Output: 5},
 	})}
 }
 
@@ -143,8 +144,8 @@ func TextThenToolUseReply(text, id, name, inputJSON string) Script {
 
 func textBlock(index int, text string, stop conversational.Event) []conversational.Event {
 	evs := []conversational.Event{
-		conversational.MessageStart{Role: conversational.RoleAssistant, Usage: conversational.Usage{Input: 10}},
-		conversational.BlockStart{Index: index, Content: conversational.Text{}},
+		conversational.MessageStart{Role: ai.RoleAssistant, Usage: ai.Usage{Input: 10}},
+		conversational.BlockStart{Index: index, Content: ai.Text{}},
 		conversational.BlockDelta{Index: index, Delta: conversational.TextDelta{Text: text}},
 		conversational.BlockStop{Index: index},
 	}
@@ -159,18 +160,18 @@ func textBlock(index int, text string, stop conversational.Event) []conversation
 func toolUse(index int, id, name, inputJSON string, evs []conversational.Event) []conversational.Event {
 	if evs == nil {
 		evs = []conversational.Event{
-			conversational.MessageStart{Role: conversational.RoleAssistant, Usage: conversational.Usage{Input: 10}},
+			conversational.MessageStart{Role: ai.RoleAssistant, Usage: ai.Usage{Input: 10}},
 		}
 	}
 	half := len(inputJSON) / 2
 	return append(evs,
-		conversational.BlockStart{Index: index, Content: conversational.ToolUse{ID: id, Name: name}},
+		conversational.BlockStart{Index: index, Content: ai.ToolUse{ID: id, Name: name}},
 		conversational.BlockDelta{Index: index, Delta: conversational.ToolInputDelta{PartialJSON: inputJSON[:half]}},
 		conversational.BlockDelta{Index: index, Delta: conversational.ToolInputDelta{PartialJSON: inputJSON[half:]}},
 		conversational.BlockStop{Index: index},
 		conversational.MessageStop{
 			Stop:  conversational.StopToolUse,
-			Usage: conversational.Usage{Input: 10, Output: 8},
+			Usage: ai.Usage{Input: 10, Output: 8},
 		},
 	)
 }

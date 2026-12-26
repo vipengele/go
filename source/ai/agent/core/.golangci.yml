@@ -27,4 +27,5 @@ linters:
           allow:
             - $gostd
             - go.vipengele.org/ai/agent/core
+            - go.vipengele.org/ai/core
             - go.vipengele.org/ai/conversational/core
