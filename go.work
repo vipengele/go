@@ -42,6 +42,8 @@ use ./source/httpserver/telemetry
 
 use ./source/postgres/telemetry
 
+use ./source/ai/core
+
 use ./source/ai/agent/core
 
 use ./source/ai/conversational/core
