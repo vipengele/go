@@ -4,10 +4,9 @@ saw:
   - source/httpserver/openapi/validate.go
 ---
 
-`(*response).decide` (`validate.go:737-777`): status is looked up exact, then `NXX`, then `default`.
-A 400-599 `application/problem+json` passes when that lookup yields no content (`:758`), so an
-undeclared 501 passes only as problem+json. A 304 is below 400, so it needs a declared status,
-range or default (`:762`). With content declared, a 304 without Content-Type passes (`:768`); with a
-Content-Type it must match a declared media type, and `send` refuses a non-empty body (`:870-875`).
-Non-JSON matched types are streamed unchecked (`:776`). Response headers other than Content-Type
-are not checked (`doc.go:65`).
+`(*response).decide` (`validate.go`) looks the status up through `declaredFor`: exact, then `NXX`, then
+`default`. A 400-599 `application/problem+json` passes when that lookup yields no content, so an
+undeclared 501 passes only as problem+json. A 304 is below 400, so it needs a declared status, range or
+default. With content declared, a 304 without Content-Type passes; with a Content-Type it must match a
+declared media type, and `(*response).send` refuses a non-empty body. Non-JSON matched types are streamed
+unchecked. Response headers other than Content-Type are not checked (the package comment, `doc.go`).
