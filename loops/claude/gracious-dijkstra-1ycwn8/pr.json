@@ -3338,9 +3338,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-in-logs",
+      "check_reason": "Nothing that ships or is documented supplies the state the scenario needs: every documented hosting of an App either calls UseLogging or runs on the default logger, which the guard refuses. The logger in the scenario is the application's own, with a zero Redaction it chose; docs/THREAT_MODEL.md:86-87 gives that choice to the application.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/cli/core/doc.go:113-124",
@@ -3436,13 +3437,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "c76df6b2c221586e114416cba0ba9802b1ade43f",
-    "pass": 2,
-    "review_base": null,
-    "started": "2026-12-26T07:31:53Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
   "steps": [
@@ -3475,6 +3470,19 @@
       "pass": 2,
       "recorded": "2026-12-26T07:31:50Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "2c00cef8b213"
+      ],
+      "head_after": "c76df6b2c221586e114416cba0ba9802b1ade43f",
+      "head_before": "c76df6b2c221586e114416cba0ba9802b1ade43f",
+      "pass": 2,
+      "recorded": "2026-12-26T07:32:33Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
