@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-711-state-owner",
+  "created": "2026-12-26T04:31:40Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "d7e7ea4a75b644b731fe7635b0435ef2f1f7f209",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-26T04:31:40Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
