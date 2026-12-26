@@ -106,7 +106,7 @@ func (a *App) Task(h *host.Host) host.Task {
 //   - the code [App.ExecuteArgs] gives an error of a command, for the errors of the other members.
 //
 // Those errors are written as ExecuteArgs writes one, without the ones that carry a
-// [spec.ReportedError].
+// [spec.ReportedError]. The stack of every [host.PanicError] in err follows them.
 //
 // Ahead of them, Report writes what the logger of [UseLogging] holds of a line without its newline,
 // unless err holds [host.ErrInterrupted] or [host.ErrStopTimeout].
@@ -124,6 +124,7 @@ func (a *App) Report(err error) int {
 	failures, _ := prune(err, isA[*commandExit])
 	unwritten, _ := prune(failures, isA[*spec.ReportedError])
 	errrender.Render(a.hostedStderr(), a.identity.Name, unwritten, a.settings.errorRenderers)
+	writeStacks(a.hostedStderr(), failures)
 
 	var exit *commandExit
 	if errors.As(err, &exit) {
@@ -170,6 +171,21 @@ func prune(err error, drop func(error) bool) (kept error, dropped bool) {
 		}
 	}
 	return err, false
+}
+
+// writeStacks writes to w the stack of every [host.PanicError] in the tree of err.
+func writeStacks(w io.Writer, err error) {
+	if panicked, ok := err.(*host.PanicError); ok {
+		_, _ = w.Write(panicked.Stack)
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		writeStacks(w, e.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, child := range e.Unwrap() {
+			writeStacks(w, child)
+		}
+	}
 }
 
 // isA reports whether err itself, and not an error it wraps, is an E.

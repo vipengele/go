@@ -403,6 +403,15 @@ func TestReport(t *testing.T) {
 			err:    &host.PanicError{Member: "db", Value: spec.Reported(spec.Coded(5, errors.New("boom")))},
 			stderr: "tool: host: \"db\" panicked\n  → boom\n",
 		},
+		{
+			name: "two panics", code: cli.ExitError,
+			err: errors.Join(
+				&host.PanicError{Member: "db", Value: "boom", Stack: []byte("stack of db\n")},
+				fmt.Errorf("group: %w", &host.PanicError{Member: "web", Value: "bang", Stack: []byte("stack of web\n")}),
+			),
+			stderr: "tool: 2 errors\n  • host: \"db\" panicked: boom\n  • group\n    → host: \"web\" panicked: bang\n" +
+				"stack of db\nstack of web\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -432,9 +441,16 @@ func TestHostedCommandInAGroupIsWrittenOnce(t *testing.T) {
 }
 
 func TestHostedPanicIsWritten(t *testing.T) {
-	f := newHostedRun(t, func(context.Context) error { panic("boom") })
-	f.want(cli.ExitError, "tool: host: \"command line\" panicked: boom\n")
+	f := newHostedRun(t, panicking)
+	got := f.run()
+	stack, ok := strings.CutPrefix(got.stderr, "tool: host: \"command line\" panicked: boom\n")
+	if got.code != cli.ExitError || !ok || !strings.Contains(stack, "core_test.panicking(") ||
+		!strings.Contains(stack, "host_test.go:") {
+		t.Errorf("code %d, stderr %q; want code 1, the panic and the stack of panicking", got.code, got.stderr)
+	}
 }
+
+func panicking(context.Context) error { panic("boom") }
 
 func TestHostedAppRefusesAnInitialiser(t *testing.T) {
 	ran := false
