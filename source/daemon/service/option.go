@@ -21,6 +21,8 @@ type options struct {
 	// notify is the WithSystemdNotify setting; its zero value renders
 	// Type=simple.
 	notify notify
+	// selfUpdate is the WithSelfUpdate setting.
+	selfUpdate bool
 	// launchd is the WithLaunchdLogs setting; an empty path keeps the
 	// driver's default for that stream.
 	launchd launchdLogs
@@ -105,6 +107,30 @@ func WithSystemdHardening(h Hardening) Option {
 // milliseconds; drivers other than systemd ignore the option.
 func WithSystemdNotify(watchdog time.Duration) Option {
 	return func(o *options) { o.notify = notify{enabled: true, watchdog: watchdog} }
+}
+
+// WithSelfUpdate says that the service replaces its own binary, as one with a
+// selfupdate.Machine does. When the unit sets ProtectSystem or ProtectHome,
+// with the default hardening or that of WithSystemdHardening, the systemd
+// driver then adds the directory of Config.Binary to ReadWritePaths=. Without
+// the option, an update of a binary in a directory the hardening makes
+// read-only fails, as under /usr by default, and so does the rollback of one.
+//
+// The whole directory becomes writable to the service, because an update
+// creates the new binary beside the old one and renames both. Give the binary
+// a directory of its own, such as /opt/mytool, rather than /usr/local/bin.
+//
+// Install resolves the symbolic links of Config.Binary and uses the directory
+// of the file they lead to, which is the one an update replaces. It fails,
+// writing no unit, when that file does not exist. The unit names the directory
+// found then: install the service again when the link leads elsewhere, and to
+// give a service that is already installed the option.
+//
+// The option grants no file permission: a service with a Config.User still
+// needs one that lets it write to the directory. Drivers other than systemd
+// ignore the option.
+func WithSelfUpdate() Option {
+	return func(o *options) { o.selfUpdate = true }
 }
 
 // WithLaunchdLogs sets the files a launchd job writes its standard output and

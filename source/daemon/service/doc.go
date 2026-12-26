@@ -81,6 +81,15 @@
 // are unavailable, systemd may refuse to start the unit or skip the directive,
 // depending on its version.
 //
+// ProtectSystem=full makes /usr, /boot and /etc read-only, and
+// ProtectHome=read-only the home directories. A service that updates its own
+// binary sets WithSelfUpdate, which keeps the directory of the binary writable
+// under any hardening. All of that directory is then writable to the service,
+// so the binary belongs in one of its own, such as /opt/mytool, and not in
+// /usr/local/bin. The option is part of the unit, so a service that is already
+// installed gets it when it is installed again. The "Under systemd" section of
+// package selfupdate has the other settings such a service needs.
+//
 // # Readiness
 //
 // WithSystemdNotify makes the unit Type=notify in place of Type=simple, so systemd waits for the

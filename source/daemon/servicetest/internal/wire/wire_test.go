@@ -40,6 +40,7 @@ func fullRequest() wire.Request {
 			RestrictSUIDSGID:      true,
 			ReadWritePaths:        []string{"/var/lib/demo"},
 		},
+		SelfUpdate: true,
 		Identity: &spec.Identity{
 			Name: "demo", Owner: "acme", Repo: "demo", EnvPrefix: "DEMO", DirName: "demo",
 		},
@@ -106,8 +107,9 @@ func TestOptionsCountReflectsSetSettings(t *testing.T) {
 		{"none", func(*wire.Request) {}, 1},
 		{"notify", func(r *wire.Request) { r.Notify = &wire.Notify{} }, 2},
 		{"hardening", func(r *wire.Request) { r.Hardening = &service.Hardening{} }, 2},
+		{"self-update", func(r *wire.Request) { r.SelfUpdate = true }, 2},
 		{"identity", func(r *wire.Request) { r.Identity = &spec.Identity{} }, 2},
-		{"all", func(r *wire.Request) { *r = fullRequest() }, 4},
+		{"all", func(r *wire.Request) { *r = fullRequest() }, 5},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

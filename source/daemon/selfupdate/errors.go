@@ -35,7 +35,8 @@ func (e *NoBackupError) Error() string {
 }
 
 // BackupRemovalError reports that an update was recorded as confirmed but its backup at Path could
-// not be removed. The confirmation stands; the backup stays on disk.
+// not be removed. The confirmation stands; the backup stays on disk. Under systemd, a read-only file
+// system in Err means the unit lacks service.WithSelfUpdate.
 type BackupRemovalError struct {
 	// Path is the backup that was not removed.
 	Path string
@@ -54,7 +55,8 @@ func (e *BackupRemovalError) Unwrap() error {
 }
 
 // RestoreError reports that a rollback could not rename the backup at Backup over the target at
-// Target. The record is not marked rolled back.
+// Target. The record is not marked rolled back. Under systemd, a read-only file system in Err means
+// the unit lacks service.WithSelfUpdate.
 type RestoreError struct {
 	// Backup is the binary that was to be restored.
 	Backup string

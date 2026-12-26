@@ -133,7 +133,7 @@ func renderUnit(cfg Config, h Hardening, n notify) []byte {
 	yes("ProtectControlGroups", h.ProtectControlGroups)
 	yes("RestrictSUIDSGID", h.RestrictSUIDSGID)
 	paths := slices.Clone(h.ReadWritePaths)
-	if (h.ProtectSystem != "" || h.ProtectHome != "") && cfg.WorkingDir != "" &&
+	if h.protects() && cfg.WorkingDir != "" &&
 		!slices.Contains(paths, cfg.WorkingDir) {
 		paths = append(paths, cfg.WorkingDir)
 	}

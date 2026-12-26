@@ -73,7 +73,7 @@
 // renames are what let Windows replace a running executable, which it can rename but not overwrite.
 // Install owns the [*Staged] as Extract owns the archive. The returned [*Installed] keeps the
 // backup until [Installed.Discard] removes it or [Installed.Rollback] puts it back, and whichever is
-// called first decides. A lack of permission is a [*PermissionError] with a hint for the user, which
+// called first decides. A lack of permission or a read-only file system is a [*PermissionError] with a hint for the user, which
 // [Config.CheckWritable] can report before anything is downloaded. A [PostUpdate] hook receives
 // [Installed.Path]; Install runs none itself. [Config.RemoveStaleBackup] removes a backup left
 // beside the executable unless [Config.BackupGuard] reports it in use.

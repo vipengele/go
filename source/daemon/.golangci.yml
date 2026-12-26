@@ -112,6 +112,7 @@ linters:
           list-mode: lax
           allow:
             - go.vipengele.org/daemon$
+            - go.vipengele.org/daemon/selfupdate$
             - go.vipengele.org/daemon/service$
             - go.vipengele.org/daemon/systemd$
             - go.vipengele.org/cli/spec$
@@ -131,7 +132,7 @@ linters:
             - go.vipengele.org/commons/logging/logtest$
           deny:
             - pkg: go.vipengele.org/
-              desc: selfupdate's tests import only what selfupdate may, daemon/daemontest, update/updatetest, commons/clock/clocktest, commons/logging and commons/logging/logtest
+              desc: selfupdate's tests import only what selfupdate may, selfupdate itself, daemon/daemontest, update/updatetest, commons/clock/clocktest, commons/logging and commons/logging/logtest
         daemoncmd-imports-the-root-service-selfupdate-and-update:
           files:
             - "**/daemoncmd/**"

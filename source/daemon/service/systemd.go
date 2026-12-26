@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -64,6 +65,9 @@ type systemd struct {
 	cfg       Config
 	hardening Hardening
 	notify    notify
+	// selfUpdate keeps the directory of the binary writable, as WithSelfUpdate
+	// describes.
+	selfUpdate bool
 	// run starts every command the driver runs, systemctl and id. New sets
 	// execRunner, whose allowlist also holds the launchd driver's launchctl.
 	run runner
@@ -197,7 +201,35 @@ func (s *systemd) writeUnit() error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, "unit file", renderUnit(s.cfg, s.hardening, s.notify))
+	h, err := s.unitHardening()
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, "unit file", renderUnit(s.cfg, h, s.notify))
+}
+
+// unitHardening returns the hardening of the unit: that of the driver, with
+// the directory of the binary among its ReadWritePaths when selfUpdate is set
+// and the hardening protects directories. The binary is the file its symbolic
+// links lead to, which is the one an update replaces.
+func (s *systemd) unitHardening() (Hardening, error) {
+	h := s.hardening
+	if !s.selfUpdate || !h.protects() {
+		return h, nil
+	}
+	binary, err := filepath.EvalSymlinks(s.cfg.Binary)
+	if err != nil {
+		return h, fmt.Errorf("service: WithSelfUpdate: resolve the binary of %s: %w", s.unitName(), err)
+	}
+	dir := filepath.Dir(binary)
+	// Validate checked the path the links start from, not the one they lead to.
+	if p := textProblem(dir); p != "" {
+		return h, fmt.Errorf("service: WithSelfUpdate: the directory %q of the binary %s", dir, p)
+	}
+	if !slices.Contains(h.ReadWritePaths, dir) {
+		h.ReadWritePaths = append(slices.Clone(h.ReadWritePaths), dir)
+	}
+	return h, nil
 }
 
 // commitUnitFile is commitFile for a unit file.

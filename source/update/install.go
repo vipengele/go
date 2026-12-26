@@ -48,8 +48,8 @@ var errNoStaged = errors.New("update: no staged binary to install")
 //
 // Nothing at the executable's path or its backup changes before step 7. When step 8 fails, the backup is renamed
 // back first; when that fails too, the error is a [*RestoreError] whose Backup names the file
-// holding the previous binary. A failure the operating system reports as a lack of permission, at
-// any step that writes, is a [*PermissionError] carrying a hint for the user.
+// holding the previous binary. A failure the operating system reports as a lack of permission or a
+// read-only file system, at any step that writes, is a [*PermissionError] carrying a hint for the user.
 //
 // The two renames are load-bearing: Windows lets a running executable be renamed but not
 // overwritten or removed, so the old binary moves aside before the new one moves in, and a single

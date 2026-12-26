@@ -11,8 +11,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -47,6 +49,148 @@ func TestSystemdInstallWritesTheRenderedUnit(t *testing.T) {
 				t.Fatalf("unit directory holds %d entries, want only the unit file", len(entries))
 			}
 		})
+	}
+}
+
+// selfUpdatePaths installs s and returns the ReadWritePaths= lines of the unit.
+func selfUpdatePaths(t *testing.T, s *systemd, dir string) []string {
+	t.Helper()
+	if err := s.Install(context.Background()); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	unit, err := os.ReadFile(filepath.Join(dir, "demo.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return unitLines(unit, "ReadWritePaths")
+}
+
+// newSelfUpdateBinary writes the binary "demo" to a new directory called name
+// and returns its path, with no symbolic link in it.
+func newSelfUpdateBinary(t *testing.T, name string) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(root, name, "demo")
+	if err := os.Mkdir(filepath.Dir(binary), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binary
+}
+
+func TestSystemdSelfUpdateKeepsTheBinaryDirectoryWritable(t *testing.T) {
+	binary := newSelfUpdateBinary(t, "app")
+	dir := filepath.Dir(binary)
+	odd := newSelfUpdateBinary(t, `my app%$\"x`)
+	link := filepath.Join(t.TempDir(), "demo")
+	if err := os.Symlink(binary, link); err != nil {
+		t.Fatal(err)
+	}
+	line := func(paths ...string) []string {
+		for i, p := range paths {
+			paths[i] = quoteWord(p)
+		}
+		return []string{"ReadWritePaths=" + strings.Join(paths, " ")}
+	}
+
+	tests := []struct {
+		name       string
+		scope      Scope
+		binary     string
+		workingDir string
+		// h replaces the default hardening of scope when non-nil.
+		h    *Hardening
+		off  bool
+		want []string
+	}{
+		{name: "default hardening", binary: binary, want: line(dir)},
+		{name: "without the option", binary: binary, off: true},
+		{name: "custom hardening", binary: binary,
+			h: &Hardening{ProtectSystem: "strict", ReadWritePaths: []string{"/data"}}, want: line("/data", dir)},
+		{name: "ProtectHome alone", binary: binary, h: &Hardening{ProtectHome: "read-only"}, want: line(dir)},
+		{name: "no protection", binary: binary, h: &Hardening{NoNewPrivileges: true}},
+		{name: "directory already listed", binary: binary,
+			h: &Hardening{ProtectSystem: "full", ReadWritePaths: []string{dir}}, want: line(dir)},
+		{name: "user scope", scope: ScopeUser, binary: binary},
+		{name: "protected user scope", scope: ScopeUser, binary: binary,
+			h: &Hardening{ProtectHome: "read-only"}, want: line(dir)},
+		{name: "another working directory", binary: binary, workingDir: "/srv/demo", want: line(dir, "/srv/demo")},
+		{name: "working directory of the binary", binary: binary, workingDir: dir, want: line(dir)},
+		{name: "directory that needs quoting", binary: odd, want: line(filepath.Dir(odd))},
+		{name: "symbolic link", binary: link, want: line(dir)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _, unitDir := newTestSystemd(t, tt.scope, 0)
+			s.cfg.Binary, s.cfg.WorkingDir, s.selfUpdate = tt.binary, tt.workingDir, !tt.off
+			if tt.h != nil {
+				s.hardening = *tt.h
+			}
+			if got := selfUpdatePaths(t, s, unitDir); !slices.Equal(got, tt.want) {
+				t.Fatalf("ReadWritePaths = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// An upgrade may lead the link to another directory, which the next Install
+// has to read.
+func TestSystemdSelfUpdateResolvesTheBinaryAtEachInstall(t *testing.T) {
+	first, second := newSelfUpdateBinary(t, "first"), newSelfUpdateBinary(t, "second")
+	link := filepath.Join(t.TempDir(), "demo")
+	s, _, unitDir := newTestSystemd(t, ScopeSystem, 0)
+	s.cfg.Binary, s.selfUpdate = link, true
+	s.hardening.ReadWritePaths = make([]string, 0, 1)
+	for _, binary := range []string{first, second} {
+		_ = os.Remove(link)
+		if err := os.Symlink(binary, link); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"ReadWritePaths=" + quoteWord(filepath.Dir(binary))}
+		if got := selfUpdatePaths(t, s, unitDir); !slices.Equal(got, want) {
+			t.Fatalf("ReadWritePaths = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestSystemdSelfUpdateRefusesABinaryItCannotResolve(t *testing.T) {
+	control := newSelfUpdateBinary(t, "a\nb")
+	link := filepath.Join(t.TempDir(), "demo")
+	if err := os.Symlink(control, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, binary := range map[string]string{
+		"missing":           filepath.Join(t.TempDir(), "missing"),
+		"control character": link,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, run, unitDir := newTestSystemd(t, ScopeSystem, 0)
+			s.cfg.Binary, s.cfg.User, s.selfUpdate = binary, "", true
+			err := s.Install(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "WithSelfUpdate") {
+				t.Fatalf("Install = %v, want an error naming WithSelfUpdate", err)
+			}
+			if name == "missing" && !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("Install = %v, want one matching fs.ErrNotExist", err)
+			}
+			if entries, err := os.ReadDir(unitDir); err != nil || len(entries) != 0 {
+				t.Errorf("unit directory holds %v, %v, want nothing", entries, err)
+			}
+			if len(run.calls) != 0 {
+				t.Errorf("commands = %q, want none", run.calls)
+			}
+		})
+	}
+
+	s, _, unitDir := newTestSystemd(t, ScopeUser, 0)
+	s.cfg.Binary, s.selfUpdate = "/missing/demo", true
+	if got := selfUpdatePaths(t, s, unitDir); got != nil {
+		t.Errorf("ReadWritePaths = %q without a protection, want none", got)
 	}
 }
 
