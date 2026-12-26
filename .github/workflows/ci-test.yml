@@ -15,6 +15,9 @@
 # demonstrates the released projects and its go.mod resolves alone, against
 # their tags.
 #
+# The tests of cli/state, filelock and daemon that give files to other accounts run once more with
+# sudo in the same job, which fails when any of them skips.
+#
 # A project holding a `*_windows.go` or `*_windows_test.go` file also runs its
 # suite on windows-latest (ADR-0030). Every other project's suite exercises no
 # Windows-only code, so the Windows job is gated to the affected projects that
@@ -103,6 +106,32 @@ jobs:
           go-version-file: source/${{ matrix.project }}/go.mod
           cache-dependency-path: source/${{ matrix.project }}/go.sum
       - run: go test -race -shuffle=on ./...
+      # The tests that give files to other accounts skip for the runner's user. -exec runs only the
+      # test binary with sudo, so the build and its cache stay the user's. go test exits 0 when a
+      # test is skipped or nothing matched, so the log has to show a pass for each and no skip. The
+      # list names every test gated on the effective uid 0 and changes when one is added.
+      - name: test as root
+        if: contains(fromJSON('["cli/state", "filelock", "daemon"]'), matrix.project)
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: |
+          set -euo pipefail
+          case "$PROJECT" in
+            cli/state) pkg=. tests="TestRootGivesTheFileAway TestRootLeavesTheTargetOfALinkAlone" ;;
+            filelock) pkg=. tests=TestRootGivesTheLockFileAway ;;
+            daemon) pkg=./selfupdate tests=TestServiceBootsAfterAnUpdateRootRecorded ;;
+          esac
+          go test -race -v -exec sudo -run "^(${tests// /|})\$" "$pkg" 2>&1 | tee root.log
+          if grep -q -- '--- SKIP' root.log; then
+            echo "::error::a test skipped as root"
+            exit 1
+          fi
+          for name in $tests; do
+            if ! grep -q -- "--- PASS: ${name} " root.log; then
+              echo "::error::${name} did not pass as root"
+              exit 1
+            fi
+          done
 
   test-windows:
     name: test-windows (${{ matrix.project }})

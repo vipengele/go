@@ -67,7 +67,8 @@ type UpdateConfig struct {
 //     [UpdateConfig.StartTimeout] fail the command, with an error naming the version and the
 //     state. Running means the process is up, not that the new build has confirmed itself: a
 //     build that starts and then crashes in a loop is the daemon's to catch, which restores the
-//     previous binary once the build reaches its boot-attempt limit.
+//     previous binary once the build reaches its boot-attempt limit, when its account can write
+//     in the directory of the binary.
 //   - stopped: it says the service runs the new version when next started.
 //   - starting: it says the next launch runs the new binary.
 //   - failed: it says the service must be started by hand.
@@ -76,6 +77,16 @@ type UpdateConfig struct {
 //
 // Only a running service is restarted: in every other state the command calls neither Start nor
 // Restart, and succeeds.
+//
+// The command may run as root while the service runs as an unprivileged [service.Config.User]: a
+// [selfupdate.FileStore] then keeps the record readable by the account that owns its directory,
+// which must be the service's. Such a service cannot restore the backup by itself, because it cannot
+// write in the directory of the binary, and it must not be given that access while root runs the
+// command: an account that can replace the binary has its own code run as root at the next update.
+// The [update.Config] StateDir of a command root runs must be a directory of root's, not inside the
+// record's, and every directory above it must be root's too: what the command keeps there stays
+// root's, which the service could not read, and in a directory of the service's that account could
+// make root write to other files.
 //
 // The backup a pending update keeps is protected only through the BackupGuard of every
 // [update.Config] that can remove it. On Windows the pre-run hooks of
@@ -246,7 +257,7 @@ func notRunning(version, what string, err error) error {
 	return &messageError{
 		msg: fmt.Sprintf("%s is installed, but the service does not run it: %s; when the new build "+
 			"keeps failing to start, the daemon restores the previous binary once it reaches its "+
-			"boot-attempt limit", version, what),
+			"boot-attempt limit, if its account can write in the directory of the binary", version, what),
 		err: err,
 	}
 }

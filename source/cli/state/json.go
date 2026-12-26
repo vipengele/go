@@ -18,13 +18,13 @@ func LoadJSON[T any](path string) (T, LoadStatus, error) {
 }
 
 // SaveJSON writes v to path as JSON, indented by two spaces and ending in a newline, with
-// WriteFile at mode 0600. When v does not marshal, SaveJSON returns the error and leaves path
-// untouched. The directory must exist.
-func SaveJSON[T any](path string, v T) error {
+// WriteFile at mode 0600 and opts. When v does not marshal, SaveJSON returns the error and leaves
+// path untouched. The directory must exist.
+func SaveJSON[T any](path string, v T, opts ...Option) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return fmt.Errorf("state: encode %s: %w", path, err)
 	}
 
-	return WriteFile(path, append(data, '\n'), 0o600)
+	return WriteFile(path, append(data, '\n'), 0o600, opts...)
 }

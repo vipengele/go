@@ -325,7 +325,7 @@ func TestUpdateFailsWhenTheRestartedServiceDoesNotRun(t *testing.T) {
 			if r.err == nil {
 				t.Fatal("Run error = nil, want one")
 			}
-			assertContains(t, "error", r.err.Error(), toVersion+" is installed", tc.state, "boot-attempt limit")
+			assertContains(t, "error", r.err.Error(), toVersion+" is installed", tc.state, "boot-attempt limit, if its account can write in the directory")
 			if strings.Contains(r.stderr, "updated "+updateName) {
 				t.Errorf("stderr = %q, want no success line", r.stderr)
 			}

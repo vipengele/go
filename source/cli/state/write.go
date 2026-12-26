@@ -1,8 +1,10 @@
 package state
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,9 +16,16 @@ import (
 // starts at Open. Open names the temporary file by path, so Chmod, Sync and CloseSynced act on
 // the inode the path names when Replace is called, never on the handle Create returned. Open
 // returns a handle with write access, because Windows flushes a file only through such a handle.
+//
+// With InheritOwner set and Geteuid returning 0, writeOwned runs instead: Write, OwnerOf, Chown,
+// Chmod, Sync and CloseWritten, OwnerOf on the directory and the rest on the handle it created.
 type steps struct {
+	InheritOwner bool
+	Geteuid      func() int
+	OwnerOf      func(info fs.FileInfo) (uid, gid int)
 	Create       func(dir, pattern string) (*os.File, error)
 	Write        func(f *os.File, data []byte) (int, error)
+	Chown        func(f *os.File, uid, gid int) error
 	CloseWritten func(f *os.File) error
 	Open         func(name string) (*os.File, error)
 	Chmod        func(f *os.File, mode os.FileMode) error
@@ -29,8 +38,11 @@ type steps struct {
 // newSteps returns the write path that operates on the real filesystem.
 func newSteps() steps {
 	return steps{
+		Geteuid:      os.Geteuid,
+		OwnerOf:      ownerOf,
 		Create:       os.CreateTemp,
 		Write:        (*os.File).Write,
+		Chown:        (*os.File).Chown,
 		CloseWritten: (*os.File).Close,
 		Open:         openForSync,
 		Chmod:        (*os.File).Chmod,
@@ -58,6 +70,24 @@ func syncDirFor(goos string) func(dir string) error {
 	return syncDir
 }
 
+// Option changes how WriteFile and SaveJSON write a file.
+type Option func(*steps)
+
+// WithInheritedOwner makes a write by root keep the file usable by the account the state belongs
+// to. On Unix, when the effective uid is 0, the new file gets the uid and gid of the directory,
+// whoever owned the file it replaces. When root owns the directory, the file stays root's and does
+// not take the directory's group. When the owner cannot be read or given, the write fails and the
+// path keeps its content. For any other account, and on other systems, the option does nothing.
+//
+// Without it a file root writes belongs to root, and at mode 0600 no other account can read it.
+// The option hands the content to that account, so give it only for a file that account may read.
+// Every directory above the file's own must belong to root: the owner of one could put another
+// directory in its place, and root would write there. The file system must let root change the owner
+// of a file.
+func WithInheritedOwner() Option {
+	return func(s *steps) { s.InheritOwner = true }
+}
+
 // Replace moves tmp over final with the permission bits mode.
 //
 // It is called after every write to tmp has finished. The mode is applied then rather than when
@@ -81,15 +111,25 @@ func Replace(tmp, final string, mode os.FileMode) error {
 // WriteFile writes data to path with the permission bits mode, atomically: it writes a
 // temporary file in path's directory and moves it over path with Replace. The temporary file
 // never remains after WriteFile returns, whether it succeeds or fails. The directory must
-// exist.
-func WriteFile(path string, data []byte, mode os.FileMode) error {
-	return newSteps().writeFile(path, data, mode)
+// exist. The file belongs to the account that writes it, whoever owned the file it replaces,
+// unless WithInheritedOwner is given.
+func WriteFile(path string, data []byte, mode os.FileMode, opts ...Option) error {
+	s := newSteps()
+	for _, opt := range opts {
+		opt(&s)
+	}
+
+	return s.writeFile(path, data, mode)
 }
 
 func (s steps) writeFile(path string, data []byte, mode os.FileMode) error {
 	dir, base := filepath.Split(path)
 	if dir == "" {
 		dir = "."
+	}
+
+	if s.InheritOwner && s.Geteuid() == 0 {
+		return s.writeOwned(dir, base, data, mode)
 	}
 
 	f, err := s.Create(dir, "."+base+".tmp-*")
@@ -107,6 +147,66 @@ func (s steps) writeFile(path string, data []byte, mode os.FileMode) error {
 	}
 
 	return s.replace(tmp, path, mode)
+}
+
+// writeOwned writes base in dir as root and gives it the owner of dir.
+//
+// The account dir belongs to can swap a file for a link at any moment, and one that owns a parent
+// can swap dir itself. So dir is opened once and every name is used inside it, and the owner and
+// the mode change only through the handle of the file created here. By path, that account could make
+// root change a file of its choosing.
+func (s steps) writeOwned(dir, base string, data []byte, mode os.FileMode) error {
+	path := filepath.Join(dir, base)
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("state: open directory of %s: %w", path, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	tmp := "." + base + ".tmp-" + rand.Text()
+
+	f, err := root.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("state: create temp for %s: %w", path, err)
+	}
+
+	_, err = s.Write(f, data)
+	if err == nil {
+		err = s.giveToOwner(root, f)
+	}
+	if err == nil {
+		err = s.Chmod(f, mode)
+	}
+	if err == nil {
+		err = s.Sync(f)
+	}
+
+	if err := errors.Join(err, s.CloseWritten(f)); err != nil {
+		_ = root.Remove(tmp)
+
+		return fmt.Errorf("state: write temp for %s: %w", path, err)
+	}
+
+	if err := root.Rename(tmp, base); err != nil {
+		_ = root.Remove(tmp)
+
+		return fmt.Errorf("state: replace %s: %w", path, err)
+	}
+
+	return syncOpened(dir, func() (*os.File, error) { return root.Open(".") })
+}
+
+// giveToOwner gives f to the owner of root. A file root created for a directory of root's needs none.
+func (s steps) giveToOwner(root *os.Root, f *os.File) error {
+	info, err := root.Stat(".")
+	if err == nil {
+		if uid, gid := s.OwnerOf(info); uid != 0 {
+			err = s.Chown(f, uid, gid)
+		}
+	}
+
+	return err
 }
 
 func (s steps) replace(tmp, final string, mode os.FileMode) error {
@@ -160,7 +260,12 @@ func (s steps) prepare(tmp string, mode os.FileMode) error {
 // already in place, so reporting the replace as failed would be wrong and the error is ignored.
 // Any other error is returned.
 func syncDir(dir string) error {
-	d, err := os.Open(filepath.Clean(dir))
+	return syncOpened(dir, func() (*os.File, error) { return os.Open(filepath.Clean(dir)) })
+}
+
+// syncOpened does the work of syncDir on the directory open returns, named dir in an error.
+func syncOpened(dir string, open func() (*os.File, error)) error {
+	d, err := open()
 	if err != nil {
 		return fmt.Errorf("state: open directory %s: %w", dir, err)
 	}

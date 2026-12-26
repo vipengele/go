@@ -28,6 +28,29 @@ type Store interface {
 // Update locks the file <path>.lock with go.vipengele.org/filelock, which serialises Updates
 // across processes and across FileStores on the same path within one process. Load takes no lock.
 //
+// The command that installs an update may run as root and the service that judges it as an
+// unprivileged account, over one path. On Unix, a record root writes and a lock file root creates
+// therefore get the owner of the directory. The service's account must own the directory: in one of
+// root's, a record or lock that root creates stays root's, whatever the group may do there. A lock
+// file that exists keeps its owner: one that root owns, such as a file restored from a backup, has
+// to be given to the service's account by hand, and Boot fails until it is.
+//
+// A record that exists keeps its owner until root next writes it, and keeps the paths its account
+// put in it even then. When the service moves to root, settle a pending update and stop the service,
+// give root the directory, and delete the record and the lock file. A rollback by root would move
+// the files an old record names, and the old account can hold a lock file it has open, which blocks
+// every Update.
+//
+// Every directory above must belong to root, or its owner could make root write the record
+// elsewhere. Its file system must let root change owners and make hard links, or every Update by
+// root in another account's directory fails. A record holds paths and versions, no secret.
+//
+// Reading and writing the record is all this gives the service. A rollback at boot also moves files
+// in the directory of the binary, so an account that cannot write there cannot restore the backup:
+// Boot then returns the error, and an operator has to restore it by hand. Starting the service as
+// root to do it would move whatever files a record of the service's names. Confirm removes the backup
+// there too, so it stores the confirmation and returns a *BackupRemovalError, and the backup stays.
+//
 // The store creates no directory: the directory of path must exist. A missing file is idle. A
 // file that does not decode, an empty one included, is an error that matches state.ErrCorrupt,
 // and it stays an error until an operator deletes the file, which returns the store to idle. A
@@ -51,7 +74,7 @@ var _ Store = (*FileStore)(nil)
 // NewFileStore returns a FileStore over the file at path. It touches nothing: the lock file
 // <path>.lock is created by the first Update.
 func NewFileStore(path string) *FileStore {
-	return &FileStore{path: path, lock: filelock.New(path + ".lock")}
+	return &FileStore{path: path, lock: filelock.New(path+".lock", filelock.WithInheritedOwner())}
 }
 
 // result is what an I/O goroutine hands back.
@@ -186,7 +209,7 @@ func (s *FileStore) write(rec Record) error {
 	rec.StartedAt = rec.StartedAt.UTC()
 	rec.UpdatedAt = rec.UpdatedAt.UTC()
 
-	if err := state.SaveJSON(s.path, rec); err != nil {
+	if err := state.SaveJSON(s.path, rec, state.WithInheritedOwner()); err != nil {
 		return fmt.Errorf("selfupdate: save record: %w", err)
 	}
 

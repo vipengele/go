@@ -121,7 +121,11 @@ golangci-lint run
   the poll with `clocktest.Manual`.
 - `selfupdate/` — package `go.vipengele.org/daemon/selfupdate`, the state machine of a daemon's
   update of its own binary (idle, pending, confirmed, rolled_back) over a `Store`, with `FileStore`
-  as the locked JSON-file implementation; read its `doc.go` and ADR-0033. A rollback restores the
+  as the locked JSON-file implementation; read its `doc.go` and ADR-0033. `FileStore` passes
+  `WithInheritedOwner` to `state.SaveJSON` and to `filelock.New`, so a record or lock that an update
+  run as root creates stays usable by the unprivileged account of the service.
+  `store_owner_unix_test.go` boots as that account in a child process and skips unless it runs as
+  root, as the `test as root` step of `ci-test.yml` does, which names it. A rollback restores the
   backup binary before it records `rolled_back`; `rollback_windows.go` moves the running binary
   aside instead of overwriting it. Versions compare with a leading `v` ignored on both sides.
   `apply.go` holds `(*Machine).Apply`, the one apply path, which the Service's cycle calls too: it

@@ -10,6 +10,9 @@
 // requires to flush a file. Windows cannot sync a directory, and NTFS journals the rename itself,
 // so on Windows the directory sync is skipped.
 //
+// The new file belongs to the account that writes it. When root writes the state of an unprivileged
+// account, WithInheritedOwner gives the file to that account, the owner of the directory.
+//
 // The package takes paths and nothing more: it resolves no directories, takes no lock and creates
 // no directory, so writing into a directory that does not exist is an error.
 //
