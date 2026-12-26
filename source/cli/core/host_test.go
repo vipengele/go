@@ -161,7 +161,8 @@ func TestHostedHandlerAddsAServiceThatRunsUntilASignal(t *testing.T) {
 	var f *hosted
 	returned, served := false, false
 	f = newHostedRun(t, func(context.Context) error {
-		f.host.Add(host.NewService("server", func(ctx context.Context) error {
+		f.host.Add(host.NewService("server", func(ctx context.Context, report func(host.Status)) error {
+			report(host.Running())
 			served = returned
 			f.signals <- os.Interrupt
 			return blocked(ctx)
@@ -271,7 +272,7 @@ func TestHostedServiceFailureAfterTheCommandIsWritten(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var f *hosted
 			f = newHostedRun(t, func(context.Context) error {
-				f.host.Add(host.NewService("server", func(context.Context) error { return tt.err }))
+				f.host.Add(host.NewService("server", func(_ context.Context, report func(host.Status)) error { report(host.Running()); return tt.err }))
 				return nil
 			}, cli.WithExitCode(4, registered))
 			f.want(tt.code, tt.stderr)
@@ -284,7 +285,8 @@ func TestHostedCommandFailureBesideAServiceFailure(t *testing.T) {
 
 	t.Run("the code of the command wins and both are written", func(t *testing.T) {
 		f := newHostedRun(t, func(context.Context) error { return spec.Coded(5, errors.New("boom")) })
-		f.host.Add(host.NewService("server", func(ctx context.Context) error {
+		f.host.Add(host.NewService("server", func(ctx context.Context, report func(host.Status)) error {
+			report(host.Running())
 			<-ctx.Done()
 			return errors.New("lost")
 		}))
@@ -297,7 +299,8 @@ func TestHostedCommandFailureBesideAServiceFailure(t *testing.T) {
 			close(running)
 			return blocked(ctx)
 		})
-		f.host.Add(host.NewService("server", func(context.Context) error {
+		f.host.Add(host.NewService("server", func(_ context.Context, report func(host.Status)) error {
+			report(host.Running())
 			<-running
 			return errors.New("lost")
 		}))
