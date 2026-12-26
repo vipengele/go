@@ -377,11 +377,13 @@ func (e *engine) stop(ctx context.Context) []error {
 }
 
 // stopMember calls l's Stop and waits, under ctx, for it to return and then for the member to
-// finish: the return of Stop alone is never taken as the member having exited. It returns at most
-// one problem of the Stop, a timeout included, and one of the exit. Once ctx is done it still calls
-// Stop, but for a member other than a Group waits for nothing, so such Stops may overlap those
-// called after them, and their errors and panics are not reported. It reports a timeout only for a
-// member that had not already finished.
+// finish: the return of Stop alone is never taken as the member having exited. A member that did
+// not finish is always a timeout, beside the error or panic of its Stop and never repeating one
+// that already matches ErrStopTimeout: the caller of Run takes the absence of ErrStopTimeout to
+// mean that no member is still at work. Once ctx is done it still calls Stop, but for a member
+// other than a Group waits for nothing, so such Stops may overlap those called after them, and
+// their errors and panics are not reported. It reports no timeout for a member that had already
+// finished.
 func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 	e.tree.observe(ctx, Event{Kind: EventMemberStopping, Member: l.name})
 
@@ -417,8 +419,10 @@ func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 	}
 
 	switch {
-	case !finished && problems == nil:
-		problems = append(problems, e.failed(ctx, l, timeout))
+	case !finished:
+		if !errors.Is(errors.Join(problems...), ErrStopTimeout) {
+			problems = append(problems, e.failed(ctx, l, timeout))
+		}
 	case problem != nil:
 		problems = append(problems, e.failed(ctx, l, problem))
 	case finished:

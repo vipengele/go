@@ -8,9 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/host"
@@ -285,6 +288,44 @@ func TestReportHoldsTheUnfinishedLineOfAbandonedWork(t *testing.T) {
 			}
 		})
 	}
+}
+
+// stuck is a companion whose Stop fails and which never exits. It is stopped last, so that no other
+// member is cut short by the grace period it spends.
+type stuck struct{}
+
+func (stuck) Name() string                { return "stuck" }
+func (stuck) Companion() bool             { return true }
+func (stuck) Order() int                  { return host.OrderFirst }
+func (stuck) Start(context.Context) error { return nil }
+func (stuck) Done() <-chan struct{}       { return nil }
+func (stuck) Err() error                  { return nil }
+func (stuck) Stop(context.Context) error  { return errors.New("boom") }
+
+func TestReportHoldsTheUnfinishedLineBesideAFailedStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+		f := newUnadded(t, []string{"run"}, []host.Option{host.WithClock(clk), host.WithGrace(time.Minute)}, logged()...)
+		f.app.Add(runCommand(func(ctx context.Context) error {
+			w, _ := cli.LogWriterFrom(ctx)
+			_, err := w.Write([]byte("unfinished"))
+			return err
+		}))
+		cli.UseLogging(f.host, f.app)
+		// Before the Task, whose signals companion shares the Order of stuck.
+		f.host.Add(stuck{})
+		f.host.Add(f.app.Task(f.host))
+
+		result := make(chan error, 1)
+		go func() { result <- f.host.Run(t.Context()) }()
+		synctest.Wait()
+		clk.Advance(time.Minute)
+		f.app.Report(<-result)
+
+		if got := f.stderr.String(); strings.Contains(got, "unfinished") {
+			t.Errorf("the unfinished line is written: %q", got)
+		}
+	})
 }
 
 func TestLogWriterFromWithoutAWriter(t *testing.T) {

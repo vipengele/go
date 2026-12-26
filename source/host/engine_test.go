@@ -372,6 +372,37 @@ func TestStopTimeout(t *testing.T) {
 	}
 }
 
+func TestAStopProblemOfAMemberThatRunsOnComesWithAStopTimeout(t *testing.T) {
+	const timedOut = `host: "bad": host: stop timed out`
+	tests := []struct {
+		name string
+		stop func() error
+		want string
+	}{
+		{"stop error", func() error { return errBoom }, `host: stop "bad": boom` + "\n" + timedOut},
+		{"stop panic", func() error { panic("oh no") }, `host: "bad" panicked: oh no` + "\n" + timedOut},
+		{"stop error that is a timeout", func() error { return ErrStopTimeout }, `host: stop "bad": host: stop timed out`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, b *bench) {
+				bad := b.fake("bad")
+				bad.onStop = func(context.Context) error { return tt.stop() }
+				b.run(nil, bad)
+				b.cancel()
+				b.stillRunning()
+				b.clock.Advance(defaultGrace)
+				err := b.returned()
+				if !errors.Is(err, ErrStopTimeout) {
+					t.Errorf("run = %v, want %v", err, ErrStopTimeout)
+				}
+				wantMessage(t, err, tt.want)
+				b.stoppedOnce()
+			})
+		})
+	}
+}
+
 // spent is a context whose Err reports the deadline once expired is set, and whose Done never
 // closes, so a wait under it takes what the member returns.
 type spent struct {
