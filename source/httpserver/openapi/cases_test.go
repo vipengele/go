@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
@@ -35,6 +36,10 @@ const casesDocument = `{
         }
       }
     },
+    "/notes": {"post": {"operationId": "addNote",
+      "parameters": [{"name": "limit", "in": "query", "schema": {"type": "number"}}],
+      "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"a": {}}}}}},
+      "responses": {"204": {"description": "d"}}}},
     "/other": {"get": {"operationId": "other", "responses": {"default": {"description": "d"}}}},
     "/head": {"head": {"operationId": "head", "responses": {"200": {"description": "d", "content": {"application/json": {}}}}}}
   }
@@ -70,6 +75,10 @@ func TestLoadCasesChecksEachCase(t *testing.T) {
 		return get + "request: " + request + "\n  response: {body: {number: 1}}\n"
 	}
 	twice := func(first, second string) string { return request(first) + request(second) }
+	note := func(request string) string {
+		return "- operation: addNote\n  request: " + request + "\n  response: {status: 204}\n"
+	}
+	notes := func(first, second string) string { return note(first) + note(second) }
 	tests := []struct {
 		name, file string
 		kind       ProblemKind // empty when the file passes
@@ -101,14 +110,14 @@ func TestLoadCasesChecksEachCase(t *testing.T) {
 			kind: ProblemDuplicateCase},
 		{name: "one value is a list of one", file: twice("{query: {labels: a}}", "{query: {labels: [a]}}"),
 			kind: ProblemDuplicateCase},
-		{name: "equal numbers", file: twice("{query: {limit: 1}, body: {a: 1}}", "{query: {limit: 1.0}, body: {a: 1.0}}"),
-			kind: ProblemDuplicateCase},
-		{name: "huge numbers", file: twice("{body: {a: 1e999999999}}", "{body: {a: 1e999999999}}"),
+		{name: "equal numbers", file: notes("{query: {limit: 1}, body: {a: 1}}", "{query: {limit: 1.0}, body: {a: 1.0}}"),
 			kind: ProblemDuplicateCase},
 		{name: "two general cases", file: ok("{body: {number: 1}}") + ok("{body: {number: 2}}"), kind: ProblemDuplicateCase},
 		{name: "a list counts its entries", file: twice("{query: {labels: [a, a]}}", "{query: {labels: [a]}}")},
-		{name: "another value", file: twice("{body: {a: 1}}", `{body: {a: "1"}}`)},
-		{name: "a null body is a body", file: twice("{}", "{body: null}")},
+		{name: "another value", file: notes("{body: {a: 1}}", `{body: {a: "1"}}`)},
+		// A null body is one the case names, which is not an object, and not one it leaves out.
+		{name: "a null body is a body", file: notes("{}", "{body: null}"),
+			kind: ProblemInvalidCaseBody, want: []string{"a.yaml:5:", "request.body is not an object"}},
 
 		{name: "no status", file: ok("{status: 100}"),
 			kind: ProblemInvalidCaseResponse, want: []string{"100 is not the status"}},
@@ -163,6 +172,14 @@ func TestLoadCasesChecksEachCase(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Expanding the exponents of such numbers takes memory and time without bound.
+func TestHugeNumbersAreComparedAsWritten(t *testing.T) {
+	huge := json.Number("1e999999999")
+	if !sameValue(huge, huge) || sameValue(huge, json.Number("1e999999998")) {
+		t.Error("got a wrong comparison of huge numbers")
 	}
 }
 

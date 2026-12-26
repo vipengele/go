@@ -93,6 +93,7 @@ func (l *caseLoader) add(c *mockCase) {
 		file: c.file, line: c.line, body: c.body,
 		path: l.parameters(checker, c, "path", c.path), query: l.parameters(checker, c, "query", c.query),
 	}
+	l.body(checker, c)
 	// The values of a request that has a problem are not all read, so they are compared with none.
 	if len(l.problems) == before {
 		for _, other := range l.result.cases[op] {
