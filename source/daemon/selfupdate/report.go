@@ -3,8 +3,10 @@ package selfupdate
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 
 	"go.vipengele.org/daemon/internal/urlredact"
+	"go.vipengele.org/host"
 	"go.vipengele.org/httpserver/health"
 )
 
@@ -23,7 +25,8 @@ type ReleaseInfo struct {
 // reported as idle. The record's paths are not reported.
 //
 // release supplies the Channel and Watermark and may be nil, which reports neither. When release
-// fails, the status read from the record stands and Error carries the failure.
+// fails, the status read from the record stands and Error carries the failure. A panic in Load or in
+// release is a failure of that call, as a *host.PanicError.
 //
 // The status is served over HTTP, so an error in Error has the messages that may hold a URL
 // credential replaced by "[redacted]", as the logged errors have. Reason is a string, with no chain
@@ -35,7 +38,7 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 			return unreadable(err)
 		}
 
-		rec, err := store.Load(ctx)
+		rec, err := recovered(func() (Record, error) { return store.Load(ctx) })
 		if err != nil {
 			return unreadable(err)
 		}
@@ -54,7 +57,7 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 			return st
 		}
 
-		info, err := release(ctx)
+		info, err := recovered(func() (ReleaseInfo, error) { return release(ctx) })
 		if err != nil {
 			st.Error = fmt.Sprintf("selfupdate: release info: %v", urlredact.Error(err))
 
@@ -66,6 +69,18 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 
 		return st
 	}
+}
+
+// recovered returns what call returns, or a *host.PanicError when it panics. The panic must not
+// reach the caller of the reporter, which serves its value as written.
+func recovered[T any](call func() (T, error)) (v T, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = &host.PanicError{Member: "selfupdate", Value: p, Stack: debug.Stack()}
+		}
+	}()
+
+	return call()
 }
 
 // unreadable is the status of a record that could not be read.

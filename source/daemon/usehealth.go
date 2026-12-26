@@ -23,6 +23,7 @@ import (
 //
 // Each message of the error's chain that may hold a URL credential is withheld before /status reports
 // it, while the messages of its causes still show. Any other secret in the text is served as written.
+// A panic in CheckHealth fails the check with a *host.PanicError, redacted by the same rule.
 type HealthChecker interface {
 	// CheckHealth returns nil when the member can serve and an error saying why otherwise.
 	CheckHealth(ctx context.Context) error

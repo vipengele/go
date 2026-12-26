@@ -198,6 +198,47 @@ func TestReporterErrorsCarryNoURLCredentials(t *testing.T) {
 	}
 }
 
+// panicStore is a Store whose Load panics with value.
+type panicStore struct {
+	loadStore
+	value any
+}
+
+func (s panicStore) Load(context.Context) (Record, error) { panic(s.value) }
+
+// A panic of the store or of release is a failure the status reports, with no credential of a URL
+// its value holds.
+func TestReporterPanicsCarryNoURLCredentials(t *testing.T) {
+	t.Parallel()
+
+	values := []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"error", tokenURLError(), `host: "selfupdate" panicked: Get "https://assets.example/tool[redacted]": connection refused`},
+		{"string", tokenURLError().Error(), "*host.PanicError [redacted]"},
+	}
+
+	for _, tt := range values {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := Reporter(panicStore{value: tt.value}, nil)(t.Context())
+			if want := (health.UpdateStatus{State: health.UpdateUnknown, Error: tt.want}); got != want {
+				t.Errorf("store: status = %+v, want %+v", got, want)
+			}
+
+			release := func(context.Context) (ReleaseInfo, error) { panic(tt.value) }
+			got = Reporter(loadStore{rec: Record{Status: StatusPending}}, release)(t.Context())
+			want := health.UpdateStatus{State: health.UpdatePending, Error: "selfupdate: release info: " + tt.want}
+			if got != want {
+				t.Errorf("release: status = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
 // MarkFailed and Abandon take any text as the reason, the text of an error included. A string has no
 // chain, so one that may hold a credential is withheld whole.
 func TestReporterReasonCarriesNoURLCredentials(t *testing.T) {

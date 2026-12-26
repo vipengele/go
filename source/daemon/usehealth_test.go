@@ -18,11 +18,12 @@ import (
 )
 
 // checkingMember is a member that is a HealthChecker. CheckHealth counts its calls and returns
-// healthErr.
+// healthErr, or panics with panicWith when it is set.
 type checkingMember struct {
 	*hosted
 	checks    atomic.Int32
 	healthErr error
+	panicWith any
 
 	// onErr, when set, is called by Err.
 	onErr func()
@@ -32,6 +33,9 @@ func newCheckingMember(name string) *checkingMember { return &checkingMember{hos
 
 func (m *checkingMember) CheckHealth(context.Context) error {
 	m.checks.Add(1)
+	if m.panicWith != nil {
+		panic(m.panicWith)
+	}
 	return m.healthErr
 }
 
@@ -293,6 +297,41 @@ func TestUseHealthStripsURLCredentialsFromAHealthCheckerError(t *testing.T) {
 		r.cancel()
 		r.check(t, nil)
 	})
+}
+
+// The panic value is served by /status, so a credential in a URL it holds must not be in it.
+func TestUseHealthStripsURLCredentialsFromAHealthCheckerPanic(t *testing.T) {
+	urlErr := &url.Error{Op: "Get", URL: "https://api.example/ping?access_token=s3cret", Err: errors.New("connection refused")}
+	tests := []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"error", urlErr, `host: "b" panicked: Get "https://api.example/ping[redacted]": connection refused`},
+		{"string", urlErr.Error(), "*host.PanicError [redacted]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, registry := healthHost(t)
+				b := newCheckingMember("b")
+				b.panicWith = tt.value
+				h.Add(b)
+				r := runHost(t, h)
+				synctest.Wait()
+				want := healthOK()
+				want.status, want.checks["b"] = health.StateUnready, tt.want
+				checkHealth(t, "running", registry, want)
+				for _, c := range registry.Snapshot(t.Context()).Checks {
+					if strings.Contains(c.Error, "s3cret") {
+						t.Errorf("check %q = %q, which holds the token", c.Name, c.Error)
+					}
+				}
+				r.cancel()
+				r.check(t, nil)
+			})
+		})
+	}
 }
 
 func TestUseHealthIsDownOnceAStartFails(t *testing.T) {
