@@ -229,9 +229,9 @@ func (l *fileLocker) openOwned() (*os.File, error) {
 	return root.OpenFile(base, os.O_RDWR, 0)
 }
 
-// createOwned creates the file base in root with the owner uid and gid, and leaves one that has appeared
-// there alone. The file gets its owner under a temporary name and is then linked to base: the
-// directory's owner never finds a lock file it cannot open, and a failure never removes one that
+// createOwned creates the file base in root with the owner uid and gid, and leaves one that has
+// appeared there alone. The file gets its owner under a temporary name and is then linked to base:
+// the directory's owner never finds a lock file it cannot open, and a failure never removes one that
 // another process holds. The owner changes only through the handle of the file created here.
 func (l *fileLocker) createOwned(root *os.Root, base string, uid, gid int) error {
 	tmp := "." + base + ".tmp-" + rand.Text()
@@ -246,11 +246,12 @@ func (l *fileLocker) createOwned(root *os.Root, base string, uid, gid int) error
 		return err
 	}
 
-	if err := root.Link(tmp, base); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
+	err = root.Link(tmp, base)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
 	}
 
-	return nil
+	return err
 }
 
 // release returns the unlock function for f: it releases the lock and closes f once, however many
