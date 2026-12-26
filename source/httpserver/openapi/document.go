@@ -16,7 +16,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 )
 
-// ProblemKind names what is wrong with the documents or the operations listed for them.
+// ProblemKind names what is wrong with the documents, the operations listed for them or the mock cases.
 type ProblemKind string
 
 const (
@@ -37,13 +37,22 @@ const (
 	ProblemUnsupportedStyle ProblemKind = "unsupported_style"
 	// ProblemMissingHandler is a declared operation without a handler.
 	ProblemMissingHandler ProblemKind = "missing_handler"
-	// ProblemUnknownOperation is a handler for an operation no document declares.
+	// ProblemUnknownOperation is a handler or a mock case for an operation no document declares.
 	ProblemUnknownOperation ProblemKind = "unknown_operation"
 	// ProblemDuplicateHandler is a second handler for one operation.
 	ProblemDuplicateHandler ProblemKind = "duplicate_handler"
+	// ProblemSharedOperationID is a mock case for an operationId that two documents declare.
+	ProblemSharedOperationID ProblemKind = "shared_operation_id"
+	// ProblemInvalidCaseParameter is a parameter a mock case names that the operation does not declare,
+	// or a value of one that the server does not accept.
+	ProblemInvalidCaseParameter ProblemKind = "invalid_case_parameter"
+	// ProblemDuplicateCase is a mock case that names the same values as an earlier one of its operation.
+	ProblemDuplicateCase ProblemKind = "duplicate_case"
+	// ProblemInvalidCaseResponse is a response of a mock case that the server would not send.
+	ProblemInvalidCaseResponse ProblemKind = "invalid_case_response"
 )
 
-// Problem is one reason the documents cannot be served.
+// Problem is one reason the documents or the mock cases cannot be served.
 type Problem struct {
 	Kind ProblemKind
 	// Document is the index of the document at fault, or -1 when the problem is in none.

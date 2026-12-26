@@ -348,6 +348,13 @@ func TestRawResponsesAreChecked(t *testing.T) {
 	}
 }
 
+func TestABodyThatCannotBeEncodedHasNoBytesAndNoType(t *testing.T) {
+	data, contentType, err := (&Response[any]{Body: func() {}}).encode()
+	if data != nil || contentType != "" || err == nil {
+		t.Errorf("got %q, type %q, %v, want an error alone", data, contentType, err)
+	}
+}
+
 func TestResponseVariants(t *testing.T) {
 	doc := apiDocument(`{"/a":{"get":{"responses":{
 		"200":{"description":"ok","content":{"application/json":{"schema":{"type":["object","null"]}},"application/x+json":{},"image/png":{}}},
@@ -369,6 +376,7 @@ func TestResponseVariants(t *testing.T) {
 		{"bytes within any", answering(&Response[any]{Header: typeOf("image/png"), Body: []byte("png")}), `200 image/png png`},
 		{"bytes of json are checked", answering(&Response[[]byte]{Header: typeOf("application/json"), Body: []byte("[]")}), `500`},
 		{"bytes without a type", answering(&Response[[]byte]{Body: []byte("{}")}), `500`},
+		{"empty bytes", answering(&Response[[]byte]{Status: 204, Body: []byte{}}), `204  `},
 		{"no body", answering(&Response[NoBody]{Status: 204}), `204  `},
 		{"nil any", answering(&Response[any]{Status: 204}), `204  `},
 		{"no body within any", answering(&Response[any]{Status: 204, Body: NoBody{}}), `204  `},

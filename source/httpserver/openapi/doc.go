@@ -69,4 +69,75 @@
 // An operation declared as HEAD needs no body, whatever content the document lists for its response:
 // the status and the Content-Type are checked, and a body only when the handler writes one. Where a
 // GET operation serves HEAD, the body its handler writes is checked as for GET.
+//
+// # Mock cases
+//
+// A mock case is a written answer for one operation, with the values of the request it is for. LoadCases
+// reads cases from the files of an fs.FS and checks them against the documents, the same ones New is
+// given. Cases.Answer is the handler for CatchAll, so an operation with a handler of its own keeps it:
+//
+//	cases, err := openapi.LoadCases(ctx, os.DirFS("cases"), document)
+//	...
+//	api := openapi.New(document).CatchAll(cases.Answer)
+//
+// Cases.Func has code answer one operation in place of its cases, and Cases.WithoutGeneral lists the
+// operations that have neither such a function nor a general case.
+//
+// Every .yaml and .yml file, at any depth, is one list of cases. A file or directory whose name begins
+// with a dot is not read, so a volume mounted from a Kubernetes ConfigMap or Secret gives each case once.
+// A symbolic link to a directory is followed, which is how such a volume holds a subdirectory, but one
+// met inside a linked directory is a problem. A file of cases is written as:
+//
+//	# cases/pets.yaml
+//	- operation: getPet          # the operationId
+//	  response:                  # no request: the general case of the operation
+//	    body: {name: Any pet}
+//	- operation: getPet
+//	  request:
+//	    path: {id: 1}
+//	    query: {tag: [dog, old]}
+//	  response:
+//	    status: 200              # 200 when left out
+//	    headers: {Cache-Control: no-cache}
+//	    body: {name: Rex}
+//
+// A request names path, query and body values, each optional. An unknown or repeated key, a merge key
+// (<<) and a second YAML document in a file are refused. Values are taken as written: a date stays text,
+// null is a value, and numbers must be written as JSON writes them. The Content-Type can be left out when
+// the response declares one media type, or application/json among several, and that choice is not a range.
+// A body of a JSON type is written as YAML and sent as JSON; of any other type it is text, sent as it is.
+//
+// A case fits a request that holds every value it names; of those that fit, the one naming the most values
+// answers, and of equals the one read first. Query lists fit in any order, path lists only in theirs. A
+// body is named member by member, at every depth, and any other value in it, a list included, is equal as
+// JSON. A request that no case fits is answered 501 as problem details with the code "no_mock_case",
+// naming the operation.
+//
+// An answer with status 200 of a case or a function, to an operation declared as GET whose response names
+// an ETag header, gets one from the bytes of its body, unless it set its own. A request whose
+// If-None-Match holds the tag is answered 304, where the operation declares that header and a 304.
+//
+// A wrong case fails LoadCases, whose error lists the problems of all the cases, so a test can call it
+// alone. A case that is not written as one is checked against the documents only once it is.
+//
+// The limits of what a case can say: it cannot say that a value must be absent, nor name a header or a
+// cookie. A body member can be named only when the schema names it, so a free-form object, one with a
+// boolean additionalProperties or no schema, has no member a case can name. A boolean unevaluatedProperties
+// names nothing either, nor does {}, which is the same as true. Any other unevaluatedProperties names every
+// member that the properties, patternProperties and additionalProperties beside it leave, so a misspelt name
+// there is not noticed, even where another schema, such as one of an allOf, always evaluates the member.
+// What the schema of a not names counts as named. Each named value of a body is judged alone, by the schemas
+// that apply to it and the type each object around it must have. Members that no single request can hold
+// together are not noticed, such as members of two different oneOf branches.
+// Nor is a value that is impossible only
+//   - through another rule on the object around it, such as const, enum, required, propertyNames or
+//     maxProperties, or a rule on another of its members;
+//   - because a schema always accepts the object: that of a not, a second branch of a oneOf, or an if, whose
+//     else then never applies;
+//   - because a schema leads back to itself without going into a member, which makes it refuse every value.
+//
+// Nor are a header whose name HTTP does not allow, or a Content-Length that is not that of the body.
+//
+// The bounds of a request body, on how deeply it is nested and how large its numbers are, hold for that of a
+// case whatever its media type, while the server applies them only where the type has a schema.
 package openapi
