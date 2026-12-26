@@ -91,14 +91,18 @@ type Record struct {
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
 }
 
-// retryAt returns when a Runner may install ToVersion again: retryWait after the record was rolled
-// back, or the zero time when the record is not rolled back or holds no failed round.
-func (r Record) retryAt() time.Time {
-	if r.Status != StatusRolledBack || r.FailedRounds == 0 {
-		return time.Time{}
+// retryAt returns when a Runner may install ToVersion again, retryWait after the record was rolled
+// back, and whether it still waits at now. It does not wait when the record is not rolled back or
+// holds no failed round, nor when now is before the rollback: the clock was ahead when the record
+// was written, and a wait measured from it could last for years.
+func (r Record) retryAt(now time.Time) (time.Time, bool) {
+	if r.Status != StatusRolledBack || r.FailedRounds == 0 || now.Before(r.UpdatedAt) {
+		return time.Time{}, false
 	}
 
-	return r.UpdatedAt.Add(retryWait(r.FailedRounds))
+	at := r.UpdatedAt.Add(retryWait(r.FailedRounds))
+
+	return at, now.Before(at)
 }
 
 // retryWait returns how long a Runner leaves a release alone after its failedRounds-th failed

@@ -202,8 +202,7 @@ func (c *cycle) run(ctx context.Context) error {
 		return nil
 	}
 
-	retryAt := rec.retryAt()
-	if sameVersion(rec.ToVersion, rel.Tag) && c.machine.clock.Now().Before(retryAt) {
+	if retryAt, waits := rec.retryAt(c.machine.clock.Now()); waits && sameVersion(rec.ToVersion, rel.Tag) {
 		c.log(ctx, slog.LevelWarn, msgRetryLater, runnerAttr, currentAttr, latestAttr,
 			slog.String("reason", rec.Reason), slog.Time("retry_at", retryAt))
 		return nil

@@ -1007,3 +1007,14 @@ func TestCycleWithAutoApplyOffReportsARolledBackReleaseWithinTheWait(t *testing.
 	e.logged(slog.LevelInfo, msgAvailable)
 	e.noWarnings()
 }
+
+func TestCycleDoesNotWaitOnARollbackRecordedInTheFuture(t *testing.T) {
+	e := newCycleEnv(t, envOptions{autoApply: true})
+	rec := e.rolledBackRecord(newerVersion)
+	rec.UpdatedAt = e.clock.Now().AddDate(1, 0, 0)
+	if err := e.store.Update(t.Context(), put(rec)); err != nil {
+		t.Fatal(err)
+	}
+
+	e.runInstalls()
+}
