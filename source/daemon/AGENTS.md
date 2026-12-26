@@ -80,8 +80,9 @@ golangci-lint run
   against the exported API only. It holds no clock: a test drives time with `clocktest.Manual` of
   `go.vipengele.org/commons/clock/clocktest`, passed to `host.WithClock`. `NewService` returns a
   scripted `host.Service` (`FailStart`, `HangStart`, `IgnoreStop`, `StopErr`, `Order`) that records
-  its calls. `Start` runs a `host.Secondary` Host on `127.0.0.1:0`, with a `Configure` hook for the
-  daemon's companions, and registers a cleanup that releases every hang and then stops it.
+  its calls. `Start` runs a `host.Secondary` Host, serving `Config.Handler` on `127.0.0.1:0` when
+  set, with a `Configure` hook for the daemon's companions, and registers a cleanup that releases
+  every hang and then stops it.
 - `systemd/` — package `go.vipengele.org/daemon/systemd` (ADR-0088). `notify.go` holds `Notify`
   and the state constants, `watchdog.go` `WatchdogInterval`, `listeners.go` `Listeners` and
   `UnknownName`. The seams are parameters of the unexported functions (`goos`, the write timeout
@@ -457,7 +458,7 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   the service and cycle tests use `clocktest.Manual`.
 - `daemoncmd/` has its own depguard rule: the module's own `daemon`, `daemon/service` and
   `daemon/selfupdate`, `cli/spec`, `cli/spec/table`, `update`, `update/updatecmd`, `commons/clock`, `httpserver/health`, `commons/envelope` and `commons/logging`; its
-  tests also import `daemoncmd` itself, `daemontest`, `cli/spec/speccheck`, `update/updatetest`,
+  tests also import `host`, `daemoncmd` itself, `daemontest`, `cli/spec/speccheck`, `update/updatetest`,
   `commons/clock/clocktest` and `commons/logging/logtest`.
 - A consumer protects the backup of a pending update on Windows only by building one
   `update.Config` with `BackupGuard` set to the Machine and passing it both to `NewUpdate` and to
