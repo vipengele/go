@@ -571,7 +571,6 @@ _Avoid_: supervisor, module
 
 These name what the `httpserver` project builds: a hardened `*http.Server` that a service serves until
 its context ends, shared by a standalone service and by the **Runner** of a daemon (ADR-0049).
-**Operation**, **Open operation** and **Controller** are decided (ADR-0067) and have no code.
 
 **Request ID**:
 The identifier of one HTTP request, taken from a well-formed inbound `X-Request-Id` or generated, and
@@ -604,6 +603,12 @@ _Avoid_: route, endpoint
 **Open operation**:
 An **Operation** whose document asks for no security, so a caller without credentials reaches it.
 _Avoid_: public endpoint, anonymous operation
+
+**Authorizer**:
+What the application gives a server driven by documents to decide whether an authenticated **Principal**
+may run an **Operation**, from the Operation and the security its document declares. An authenticator says
+who is calling, an Authorizer what they may do (ADR-0097).
+_Avoid_: guard, policy, permission check
 
 **Controller**:
 A value that lists the **Operation**s it handles, each with its handler.
@@ -769,8 +774,8 @@ These name what `commons/securityctx` builds: who a piece of work runs as, carri
 What a piece of work runs as: a **Principal**, its own ID, the ID of the **Execution context** it was
 established in, when and where it was established, and the Security context it was run from, when it
 was. It begins where the work is authenticated, which can be later than where the work began, and a
-unit of work can hold several, in sequence or nested. It says who; what that identity may do is asked
-of its **Principal**. A `context.Context` that holds none grants nothing: absence is never read as a system actor.
+unit of work can hold several, in sequence or nested. It says who, not what that identity may do.
+A `context.Context` that holds none grants nothing: absence is never read as a system actor.
 _Avoid_: session (a user's sign-in, which is one way a user Principal is established), identity
 (the Principal alone), auth context, permission set
 
