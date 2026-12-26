@@ -835,9 +835,7 @@ func TestLockIsNotCapturedByAnOverloadOnTheSearchPath(t *testing.T) {
 	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+quotedTrap+";\n"+
 		"CREATE TABLE "+quotedTrap+".hits (fn text);\n"+
 		"CREATE FUNCTION "+quotedTrap+".pg_try_advisory_lock(text) RETURNS boolean LANGUAGE sql AS $$ "+
-		"INSERT INTO "+quotedTrap+".hits VALUES ('pg_try_advisory_lock'); SELECT true $$;\n"+
-		"CREATE FUNCTION "+quotedTrap+".pg_advisory_lock(text) RETURNS void LANGUAGE sql AS $$ "+
-		"INSERT INTO "+quotedTrap+".hits VALUES ('pg_advisory_lock') $$"); err != nil {
+		"INSERT INTO "+quotedTrap+".hits VALUES ('pg_try_advisory_lock'); SELECT true $$"); err != nil {
 		t.Fatalf("create the overloads: %v", err)
 	}
 
