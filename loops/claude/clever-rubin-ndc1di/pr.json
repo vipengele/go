@@ -71,16 +71,65 @@
       "path": "source/daemon/selfupdate/record.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/selfupdate/record.go:110"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "v1.1.0 is rolled back at a correct time T, so the record holds rolled_back, FailedRounds=1 and UpdatedAt=T. The host then restarts with its clock more than 1 day behind T, for example a machine without a battery-backed clock that resumes from an old saved time before NTP corrects it, still recent enough for TLS certificates to verify. The Runner's first check (cycle.run, source/daemon/selfupdate/cycle.go:207) calls retryAt with that clock. UpdatedAt.Sub(now) > 24h, so it returns false, no msgRetryLater is logged, and Machine.apply reinstalls v1.1.0 straight away. The build fails its boots again and is rolled back. The step rests on the first check running before the clock is corrected; the first check waits only for the path jitter, which can be near zero.",
+        "fingerprint": "bae9290994f4",
+        "issue": "retryAt treats a rollback time further ahead of now than the wait as proof that the clock was wrong when the record was written, and drops the wait entirely. The record cannot tell that case from a current clock that is behind. When the current clock is the wrong one, the wait is silently skipped and a release known to fail is installed at the first check. That costs another round of failed boots, and so daemon downtime, before the rollback. doc.go states the 'not waited on' behaviour, but the retryAt comment justifies it only by a wrong clock at write time.",
+        "origin": "introduced",
+        "path": "source/daemon/selfupdate/record.go",
+        "roots": [
+          5058425399
+        ],
+        "severity": "AMBER",
+        "start_line": 110
+      },
+      "fingerprint": "bae9290994f4",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 110,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "the clock of the host is behind the rollback by more than the whole wait",
+          "line": "source/daemon/selfupdate/record.go:110"
+        },
+        {
+          "condition": "a check runs before the clock is corrected",
+          "line": "source/daemon/selfupdate/cycle.go:207"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/daemon/selfupdate/record.go",
+      "reachable_by": null,
+      "reason": "needs two unlikely conditions, and costs one failed round that is rolled back; waiting instead could hold a good release back for years",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "fc9f8723d010a161346f697d86d54443d5ce6265",
-    "pass": 2,
-    "review_base": "05a71f58171f7334e8fadbd58466c979b8ed463f",
-    "started": "2026-12-26T02:40:51Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "69438eafcb6874cd6ab62daca11f1831b3c73408",
   "phase": "pr",
   "steps": [
@@ -95,6 +144,27 @@
       "head_before": "05a71f58171f7334e8fadbd58466c979b8ed463f",
       "pass": 1,
       "recorded": "2026-12-26T02:37:27Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "7be7ed10093ec76243b8a4c9dedbbb33a3c73ca6"
+      ],
+      "fingerprints": [
+        "bae9290994f4"
+      ],
+      "head_after": "7be7ed10093ec76243b8a4c9dedbbb33a3c73ca6",
+      "head_before": "fc9f8723d010a161346f697d86d54443d5ce6265",
+      "other_commits": [
+        {
+          "commit": "7be7ed10093ec76243b8a4c9dedbbb33a3c73ca6",
+          "reason": "the retryAt comment covers a clock that is behind now, as the finding asks when the behaviour is kept"
+        }
+      ],
+      "pass": 2,
+      "recorded": "2026-12-26T02:41:26Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
