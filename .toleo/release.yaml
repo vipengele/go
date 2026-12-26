@@ -1,123 +1,175 @@
 version: 1
 releases:
+  - path: source/ai/agent/core
+    module: go.vipengele.org/ai/agent/core
+    previous: v0.0.0
+    version: v0.0.1
+    level: 0
+    tree: 750946d7773d9dbcc271e54b4768b6a10e4e91bc
+    reason: changed
+  - path: source/cli/state
+    module: go.vipengele.org/cli/state
+    previous: v0.1.2
+    version: v0.1.3
+    level: 0
+    tree: ae7cb9bc1aa558e5a1e03b7cadce592c9c2ee0fc
+    reason: changed
   - path: source/commons
     module: go.vipengele.org/commons
-    previous: v0.5.0
-    version: v0.6.0
+    previous: v0.6.0
+    version: v0.7.0
     level: 0
-    tree: ab5f4cb14ad7f8bd644c30970124807dcfb77e70
+    tree: 9c0191547965f7b0c3cbeffefd823bae92adf5c3
+    reason: changed
+  - path: source/config
+    module: go.vipengele.org/config
+    previous: v0.2.2
+    version: v0.2.3
+    level: 0
+    tree: 5c8be52bcadede36c959da5936deefddb6c7cae3
+    reason: changed
+  - path: source/filelock
+    module: go.vipengele.org/filelock
+    previous: v0.1.2
+    version: v0.1.3
+    level: 0
+    tree: 125777cbed3ca1403b9bfdd2963d5edcb91c0225
     reason: changed
   - path: source/postgres
     module: go.vipengele.org/postgres
-    previous: v0.1.1
-    version: v0.2.0
+    previous: v0.2.0
+    version: v0.2.1
     level: 0
-    tree: ce426e1e7da6e326ddd0c6e6b0874a990d93e435
+    tree: d557fb003f2d8e843dbcd9a51ac4a486881af74c
     reason: changed
   - path: source/ai/conversational/core
     module: go.vipengele.org/ai/conversational/core
-    previous: v0.0.0
-    version: v0.1.0
+    previous: v0.1.0
+    version: v0.2.0
     level: 1
-    tree: 196eee2227cb786691cafc5eecf27edfc5ee2701
+    tree: 994b13344b1ec989215033dbc889b742fd9b2ae6
     reason: changed
   - path: source/cli/spec
     module: go.vipengele.org/cli/spec
-    previous: v0.4.2
-    version: v0.4.3
+    previous: v0.4.3
+    version: v0.4.4
     level: 1
-    tree: 2f891e6108c216bd6744a484b61e0735536bcff0
+    tree: 47b3c19c60c279770a215c2d9f0409064de4c6a3
     reason: changed
   - path: source/filestore
     module: go.vipengele.org/filestore
+    previous: v0.1.0
+    version: v0.2.0
+    level: 1
+    tree: 985d7be7c2cce231110a5061b2ffc04fd428e61f
+    reason: changed
+  - path: source/host
+    module: go.vipengele.org/host
+    previous: v0.0.0
     version: v0.1.0
     level: 1
-    tree: 7e7d682bd66ea8c101a6cee50f557c109a433e7a
-    reason: changed
-  - path: source/httpserver
-    module: go.vipengele.org/httpserver
-    previous: v0.2.0
-    version: v0.3.0
-    level: 1
-    tree: 21d9110d55f50fb0ee908c28eb9cd06a0da1e17f
+    tree: 9a8e27923fa0842369d30cad82eb7b6ead2c206b
     reason: changed
   - path: source/jobs/core
     module: go.vipengele.org/jobs/core
-    previous: v0.0.3
-    version: v0.1.0
+    previous: v0.1.0
+    version: v0.2.0
     level: 1
-    tree: 08f5f274e9ad5f108216fa5804e8b8014fc21904
+    tree: f3fef95db3c58c2b2a1b9bf3ccd8ece8e99d6aab
     reason: changed
   - path: source/resilience
     module: go.vipengele.org/resilience
-    previous: v0.3.1
-    version: v0.3.2
+    previous: v0.3.2
+    version: v0.3.3
     level: 1
-    tree: 5662b24543bed469f801dff60dff3f016e911c43
+    tree: 542b893d0760eeecb415bb7b8172f52b2507be5c
     reason: changed
   - path: source/telemetry/core
     module: go.vipengele.org/telemetry/core
-    previous: v0.0.2
-    version: v0.1.0
+    previous: v0.1.0
+    version: v0.2.0
     level: 1
-    tree: f9210546bc801b6151babff6adff12542f1e9465
+    tree: cb14dba92ef26ae0a813fed4e0215f5261c86124
     reason: changed
   - path: source/cli/core
     module: go.vipengele.org/cli/core
-    previous: v0.7.0
-    version: v0.8.0
+    previous: v0.8.0
+    version: v0.9.0
     level: 2
-    tree: 8b0b682906641fd917b44687d0321ebaf621fed3
+    tree: 2a3b24066068e5de5681d8e88fb3600aa3560394
     reason: changed
   - path: source/httpclient
     module: go.vipengele.org/httpclient
-    previous: v0.2.1
-    version: v0.3.0
+    previous: v0.3.0
+    version: v0.4.0
     level: 2
-    tree: d548c23c7c627d02520337b2633e9d1981a2225f
+    tree: 65e2c123cdd5cfe7e50631f524d035153b8a0520
     reason: changed
-  - path: source/httpserver/telemetry
-    module: go.vipengele.org/httpserver/telemetry
-    version: v0.1.0
+  - path: source/httpserver
+    module: go.vipengele.org/httpserver
+    previous: v0.3.0
+    version: v0.4.0
     level: 2
-    tree: c3e197ff2a88bb4bd4b508b4e1e7eb880ed6e778
+    tree: 3a76491db3b1877966ae054bd069a35ae15aa054
     reason: changed
   - path: source/postgres/telemetry
     module: go.vipengele.org/postgres/telemetry
-    version: v0.1.0
+    previous: v0.1.0
+    version: v0.1.1
     level: 2
-    tree: 6ea8552687d223d66bfabf621fef0417a2049d2a
-    reason: changed
+    tree: 6d9bd96472c6dca38998e565afff2d78cad3642b
+    reason: cascade
   - path: source/update
     module: go.vipengele.org/update
-    previous: v0.2.4
-    version: v0.2.5
+    previous: v0.2.5
+    version: v0.2.6
     level: 2
-    tree: ea35f46f6b171181760a785b9712be87ea4810a1
+    tree: cf5db1b333501c472b99494c1279f9a4102817ab
     reason: changed
   - path: source/ai/anthropic
     module: go.vipengele.org/ai/anthropic
-    version: v0.1.0
+    previous: v0.1.0
+    version: v0.1.1
     level: 3
-    tree: b2a6e1214591b23fde11f40a6914d5ccd9ea40f5
+    tree: d2001b235229b35eb576aad71df4f023735eefc2
     reason: changed
   - path: source/daemon
     module: go.vipengele.org/daemon
-    previous: v0.5.0
-    version: v0.6.0
+    previous: v0.6.0
+    version: v0.7.0
     level: 3
-    tree: 7dab1d409eeaa499bceddf8b4ad829519c81298c
+    tree: 7c3e064ba43e56363058c199835d2e865cfc3768
+    reason: changed
+  - path: source/filestore/s3
+    module: go.vipengele.org/filestore/s3
+    version: v0.1.0
+    level: 3
+    tree: 59a1099801f36a89f4bd85fc370f250add355855
     reason: changed
   - path: source/httpclient/telemetry
     module: go.vipengele.org/httpclient/telemetry
+    previous: v0.1.0
+    version: v0.2.0
+    level: 3
+    tree: bcdfbd25978fd3fe1bd5f54ab8e904091d20a5d0
+    reason: changed
+  - path: source/httpserver/openapi
+    module: go.vipengele.org/httpserver/openapi
     version: v0.1.0
     level: 3
-    tree: 2ae4ac8977fca15af40fb4d27adff562b8d932eb
+    tree: ff4645e23c55b50340cb2f56640629608825fb3d
+    reason: changed
+  - path: source/httpserver/telemetry
+    module: go.vipengele.org/httpserver/telemetry
+    previous: v0.1.0
+    version: v0.2.0
+    level: 3
+    tree: 331195fcb1bed338124401dbfc90162fc2bb5702
     reason: changed
   - path: source/daemon/telemetry
     module: go.vipengele.org/daemon/telemetry
-    previous: v0.0.0
-    version: v0.0.1
+    previous: v0.0.1
+    version: v0.1.0
     level: 4
-    tree: ff4d655935e338569ba3af3a456c5e12c201f00b
+    tree: 1f67c192861298b55036d99daa769633e4bc6724
     reason: changed

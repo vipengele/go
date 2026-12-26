@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.4.4 - 2026-12-26
+
+### Other changes
+
+- **adr:** give every decision record a number of its own (#813) (c09203d)
+- align the documentation with the code and the decisions in force (#811) (7713aec)
+- Require go.vipengele.org/commons v0.7.0
+
 ## v0.4.3 - 2026-12-22
 
 ### Other changes

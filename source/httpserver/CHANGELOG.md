@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.4.0 - 2026-12-26
+
+### Breaking changes
+
+- **daemon:** run daemons as groups of a host (#828) (5062681)
+- **commons:** a principal answers whether it has a claim (#814) (44384a7)
+- **commons:** follow an operation across services with one correlation id (#599) (968cd08)
+
+### Features
+
+- **httpserver/openapi:** serve the operations of openapi documents (#824) (ef9807d)
+- **httpserver:** let a handler configure the server that serves it (#823) (7ba639d)
+- **httpserver:** attach a server to a host (#812) (df4c1ca)
+
+### Fixes
+
+- **httpserver/health:** share a check's run so a dropped probe fails no other caller (#810) (78114cc)
+
+### Other changes
+
+- **adr:** give every decision record a number of its own (#813) (c09203d)
+- align the documentation with the code and the decisions in force (#811) (7713aec)
+- Require go.vipengele.org/commons v0.7.0
+- Require go.vipengele.org/config v0.2.3
+- Require go.vipengele.org/host v0.1.0
+
 ## v0.3.0 - 2026-12-22
 
 ### Breaking changes
