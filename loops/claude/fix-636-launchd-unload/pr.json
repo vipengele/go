@@ -1,0 +1,37 @@
+{
+  "branch": "claude/fix-636-launchd-unload",
+  "carried_in": [
+    {
+      "finding": {
+        "category": "correctness",
+        "confidence": "high",
+        "corroboration": 1,
+        "end_line": 352,
+        "evidence": "\tif err := os.Remove(p.plist); err != nil && !errors.Is(err, os.ErrNotExist) {\n\t\treturn errors.Join(fmt.Errorf(\"service: remove plist: %w\", err), bootoutErr, disableErr)\n\t}\n\tvar waitErr error\n\tif bootoutErr == nil {\n\t\twaitErr = l.waitUnloaded(ctx)\n\t}",
+        "failure_scenario": "A user runs the `uninstall` command (source/daemon/daemoncmd/service.go:180) on a loaded daemon that is slow to exit. `launchctl bootout` returns 0 or 36, `disable` succeeds, and os.Remove deletes the plist. waitUnloaded then polls. The user presses Ctrl-C during the wait of up to 30 s, or the job is still loaded at 30 s, so Uninstall returns \"plist removed, unloading failed: ...\". The user runs `uninstall` again. installed() calls installedPaths(), whose os.Stat finds no plist and returns ErrNotInstalled (launchd.go:123-125). service.go:181-183 prints \"not installed; nothing to remove\" and returns nil. No bootout or print is sent to launchd, although the job is still loaded.",
+        "fingerprint": "482b70cf4009",
+        "id": "f1",
+        "issue": "Uninstall deletes the plist before it waits up to 30 s for the unload, and it reports a timeout, a failed `launchctl print` or a cancelled context as an error. The plist is the driver's only record that the service is installed, so that error cannot be retried. The next Uninstall returns ErrNotInstalled, which the `uninstall` command turns into \"not installed; nothing to remove\" with exit 0. Status also says not_installed, and Stop refuses to act. The user is told the job is still loaded, and a second run then claims success without checking launchd, while the old process may still be running. A script that retries on failure accepts this as a completed uninstall.",
+        "origin": "introduced",
+        "path": "source/daemon/service/launchd.go",
+        "reviewer": "unified",
+        "severity": "AMBER",
+        "start_line": 343,
+        "suggestion": "Make a retry able to finish the job. When the plist is missing, have Uninstall ask loaded() before it returns ErrNotInstalled, and if the domain still holds the label, run bootout and waitUnloaded. Alternatively, wait before removing the plist but still remove it when the wait fails, which at least shortens the period in which an interrupted run has no plist. Add a test that calls Uninstall twice with the first wait failing.",
+        "unverified": false
+      },
+      "fingerprint": "482b70cf4009",
+      "outcome": "unfixed",
+      "reason": "The scenario follows from the code: once the plist is removed, a second Uninstall returns ErrNotInstalled and the command answers that there is nothing to remove, without asking launchd. Closing it needs either another order (wait before the removal) or an Uninstall that looks at the domain when the plist is missing. Both change the approved design, so the owner decides.",
+      "tried": []
+    }
+  ],
+  "created": "2026-12-26T07:25:47Z",
+  "entries": [],
+  "max": 5,
+  "open": null,
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
