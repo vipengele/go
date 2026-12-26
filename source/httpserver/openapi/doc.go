@@ -83,7 +83,9 @@
 // Cases.Func has code answer one operation in place of its cases, and Cases.WithoutGeneral lists the
 // operations that have neither such a function nor a general case.
 //
-// Every .yaml and .yml file, at any depth, is one list of cases:
+// Every .yaml and .yml file, at any depth, is one list of cases. A file or directory whose name begins
+// with a dot is not read, so a volume mounted from a Kubernetes ConfigMap or Secret gives each case once.
+// Nor is a directory that is a symbolic link, which is how such a volume holds a subdirectory:
 //
 //	# cases/pets.yaml
 //	- operation: getPet          # the operationId

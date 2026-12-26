@@ -36,8 +36,9 @@ type readyCase struct {
 }
 
 // LoadCases returns the mock cases of every .yaml and .yml file of files for the operations of the
-// documents. The error is a *ProblemsError listing every problem of the documents, or, when they have
-// none, every problem of the cases.
+// documents, leaving out every file and directory below the root whose name begins with a dot. The
+// error is a *ProblemsError listing every problem of the documents, or, when they have none, every
+// problem of the cases.
 func LoadCases(ctx context.Context, files fs.FS, documents ...[]byte) (*Cases, error) {
 	operations, _, problems := load(ctx, documents)
 	checkers, invalid := compile(operations)

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -55,6 +57,42 @@ func TestCaseFilesAreReadAtAnyDepthInWalkOrder(t *testing.T) {
 	want := []string{"a.yaml first", "b/c/d.yaml nested", "dir.yaml/e.yml inside", "z.yml last"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestHiddenFilesAndDirectoriesHoldNoCases(t *testing.T) {
+	one := "- {operation: x, response: {}}\n"
+	files := caseFiles(map[string]string{
+		"pets.yaml": one, ".pets.yaml": one, "..2026/pets.yaml": one,
+		"sub/.hidden.yml": one, "sub/.hidden/pets.yaml": one, ".denied/pets.yaml": one,
+	})
+	cases, problems := readCases(deniedFiles{files, map[string]bool{".denied": true}})
+	wantProblems(t, problems)
+	if len(cases) != 1 || cases[0].file != "pets.yaml" {
+		t.Errorf("want the case of pets.yaml alone, got %v", cases)
+	}
+}
+
+// A volume mounted from a Kubernetes ConfigMap or Secret holds each file in a hidden directory, and
+// names it through symbolic links.
+func TestEachFileOfAMountedVolumeIsReadOnce(t *testing.T) {
+	root := t.TempDir()
+	data := "..2026_12_26.123"
+	if err := os.Mkdir(filepath.Join(root, data), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, data, "pets.yaml"), []byte("- {operation: x, response: {}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"..data": data, "pets.yaml": filepath.Join("..data", "pets.yaml")} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases, problems := readCases(os.DirFS(root))
+	wantProblems(t, problems)
+	if len(cases) != 1 || cases[0].file != "pets.yaml" {
+		t.Errorf("want the case of pets.yaml alone, got %v", cases)
 	}
 }
 
