@@ -35,10 +35,11 @@ type Store interface {
 // the directory: in one of root's, a record or lock that root creates stays root's, whatever the
 // group may do there. A lock file that exists keeps its owner: one that root owns, such as a file
 // restored from a backup, has to be given to the service's account by hand, and Boot fails until it
-// is. Every directory above must belong to root, or its owner could make root
-// write the record elsewhere. Its file system must let root change owners and make hard links, or
-// every Update by root in another account's directory fails. A record holds paths and versions, no
-// secret.
+// is. A record keeps its owner as well, so when the service moves to root, give root the record with
+// the directory: an account that still owns it chooses which files a rollback by root moves. Every
+// directory above must belong to root, or its owner could make root write the record elsewhere. Its
+// file system must let root change owners and make hard links, or every Update by root in another
+// account's directory fails. A record holds paths and versions, no secret.
 //
 // Reading and writing the record is all this gives the service. A rollback at boot also moves files
 // in the directory of the binary, so an account that cannot write there cannot restore the backup:
