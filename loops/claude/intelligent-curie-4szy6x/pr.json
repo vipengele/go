@@ -2094,6 +2094,30 @@
   "open": null,
   "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
+  "questions": [
+    {
+      "closed": false,
+      "finding": "84bae7927b3c",
+      "id": "ycvgv3i3tbmi",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 3
+    },
+    {
+      "closed": false,
+      "finding": "23d65dc708c1",
+      "id": "bgpy2he2fbk7",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 3
+    }
+  ],
   "steps": [
     {
       "commits": [
