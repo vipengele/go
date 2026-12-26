@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -177,6 +178,27 @@ func TestRootFollowsNoLink(t *testing.T) {
 			if _, err := os.Lstat(target); (err == nil) != exists {
 				t.Errorf("stat of the link's target = %v, want it as it was", err)
 			}
+		})
+	}
+}
+
+func TestRootReportsWhatTheFileSystemRefuses(t *testing.T) {
+	t.Parallel()
+
+	for name, base := range map[string]string{
+		"no directory":                         "missing/lock",
+		"a name too long for a temporary file": strings.Repeat("a", 240),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), base)
+
+			l := filelock.NewWith(path, filelock.WithInheritedOwner(),
+				filelock.WithRootCalls(root, service, func(*os.File, int, int) error { return nil }))
+
+			_, err := l.TryLock()
+			assertPrefix(t, err, "filelock: open "+path+": ")
 		})
 	}
 }

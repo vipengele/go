@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -199,6 +200,38 @@ func TestFailedStepOfRootKeepsTheOldFile(t *testing.T) {
 
 			assertFile(t, path, "old", 0o600)
 			assertEntries(t, dir, "up.json")
+		})
+	}
+}
+
+// TestRootReportsWhatTheFileSystemRefuses covers the operations that have no step to replace.
+func TestRootReportsWhatTheFileSystemRefuses(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct{ name, path, want string }{
+		{name: "no directory", path: "missing/up.json", want: "state: open directory of "},
+		{name: "a name too long to look up", path: strings.Repeat("a", 300), want: "state: read owner for "},
+		{name: "a name too long for a temporary file", path: strings.Repeat("a", 240), want: "state: create temp for "},
+		{name: "a directory in the file's place", path: "taken", want: "state: replace "},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "taken"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			var given []owner
+
+			err := state.WriteFileWith(asRoot(fileID, &given), filepath.Join(dir, tt.path), []byte("new"), 0o600)
+			if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
+				t.Errorf("WriteFile = %v, want an error starting %q", err, tt.want)
+			}
+
+			assertEntries(t, dir, "taken")
 		})
 	}
 }
