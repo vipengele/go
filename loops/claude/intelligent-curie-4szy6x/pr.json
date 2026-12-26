@@ -1315,17 +1315,353 @@
     }
   ],
   "created": "2026-12-26T03:14:55Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-output",
+      "commit": "96024d7f1494795086fa8d73a69cb3e1b93ace22",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/feed.go:28",
+        "source/httpserver/health/health.go:633",
+        "source/daemon/selfupdate/report.go:72"
+      ],
+      "finding": {
+        "category": "security:secret-in-output",
+        "end_line": 27,
+        "failure_scenario": "A member implements CheckHealth by requesting `https://api.example/ping?access_token=s3cret` and returns the client's error, as Go code normally does. The upstream goes down and CheckHealth returns `Get \"https://api.example/ping?access_token=s3cret\": connection refused`. memberCheck returns it unchanged, and a monitoring client calling GET /status receives the token in checks[].error. The same error from that member's Start or exit would be redacted by UseLifecycleLog. The entry point is any HTTP client of /status; I found no in-tree CheckHealth that makes a request with a credential.",
+        "fingerprint": "e1adab4f810c",
+        "issue": "The error a member's CheckHealth returns goes to the Health unstripped, and /status serves it verbatim (source/httpserver/health/health.go:633, `result.Error = err.Error()`). This change routes the update Error and Reason of the same /status body through urlredact because \"The status is served over HTTP\" (source/daemon/selfupdate/report.go:28), but leaves the member checks beside them raw. A URL credential in a check error therefore reaches every client allowed to read /status, and the output of the status command. source/httpserver/health/doc.go:15 documents that check errors are raw and that /status belongs behind an Authenticator. That limits who sees it, but a status reader is not entitled to the member's upstream credential. The HealthChecker docs do not warn implementers.",
+        "origin": "preexisting",
+        "path": "source/daemon/feed.go",
+        "roots": [
+          5058542356
+        ],
+        "severity": "AMBER",
+        "start_line": 27
+      },
+      "fingerprint": "e1adab4f810c",
+      "fix_files": [
+        "source/daemon/feed.go",
+        "source/daemon/usehealth.go",
+        "source/daemon/usehealth_test.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 27,
+      "loses": "The operator of a daemon whose member checks an upstream through a URL carrying a credential: every client allowed to read /status, and the output of the status command, gets that credential.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/feed.go",
+      "reachable_by": "source/daemon/usehealth.go:24",
+      "reason": "The scenario follows from the code. memberCheck returns hc.CheckHealth(ctx) unchanged, and health.go:633 copies err.Error() into the /status body. HealthChecker tells implementers to return an error saying why the member cannot serve and gives no warning about its text. Returning an HTTP client's *url.Error from a check is therefore ordinary use of the public interface, although no in-tree member does it. httpserver/health/doc.go says /status is raw and belongs behind an Authenticator. That limits who reads it, but a status reader is not entitled to the member's upstream credential. The update fields of the same body are already stripped (selfupdate/report.go:47, 58, 72).",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUseHealthStripsURLCredentialsFromAHealthCheckerError",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:duplicate-redaction-mechanism",
+      "commit": "0a807f2bff956207fe07feab9ff218038f625330",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/telemetry/observer.go:161",
+        "docs/adr/0054-redaction-rules-live-in-commons-redaction-and-logging-is-an-adapter.md:65-67"
+      ],
+      "finding": {
+        "category": "security:duplicate-redaction-mechanism",
+        "end_line": 23,
+        "failure_scenario": "A daemon member fails with `Get \"https://h/p?token=s3cret\": connection refused`. The log record is cut by urlredact. The Host gives the same error unstripped to the daemon/telemetry observer, and a span built with WithRedaction applies only commons/redaction, which has no URL query or userinfo rule. The token is exported in the span description, as source/daemon/telemetry/doc.go:60-62 states: \"a URL credential reaches a span's description unless a Pattern rule of that Redaction matches it\".",
+        "fingerprint": "2f49314d19ad",
+        "issue": "The change grows a private set of rules on what is sensitive (URL parts, server header text, update response bodies) in daemon/internal/urlredact. The base docs/ARCHITECTURE.md states the invariant \"what is sensitive is decided in `commons/redaction` and nowhere else\" (ADR-0054), and docs/THREAT_MODEL.md says `commons/redaction` holds every rule on what is sensitive. Because the rules live in an internal package, other outputs that use the application's Redaction do not get them. This overlaps with an architecture axis. I could not read the origin base to confirm the package is new there.",
+        "origin": "introduced",
+        "path": "source/daemon/internal/urlredact/urlredact.go",
+        "roots": [
+          5058542360
+        ],
+        "severity": "AMBER",
+        "start_line": 20
+      },
+      "fingerprint": "2f49314d19ad",
+      "fix_files": [
+        "source/daemon/telemetry/observer.go",
+        "source/daemon/telemetry/doc.go",
+        "source/daemon/telemetry/setup.go",
+        "source/daemon/telemetry/AGENTS.md",
+        "source/daemon/telemetry/redaction_test.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 20,
+      "loses": "The operator of a daemon that exports spans with WithRedaction: a member's URL credential reaches the telemetry collector and everyone who can read its traces.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/internal/urlredact/urlredact.go",
+      "reachable_by": "source/daemon/telemetry/doc.go:17",
+      "reason": "The finding makes two claims. The placement claim does not hold: ADR-0054 (docs/adr/0054-redaction-rules-live-in-commons-redaction-and-logging-is-an-adapter.md:65-67) says structural URL redaction and redaction of error text by net/http's wording are not Rules and stay in the library that does them, so urlredact need not move. The failure scenario does hold. observer.end sets the span description to o.redactor.Text(e.Err.Error()) on the Host's unstripped error, and commons/redaction has no URL query or userinfo rule. With WithRedaction(redaction.NewRedaction().HTTP()), or with the documented access_token Pattern and a parameter named token, the credential is exported, while the log record of the same error is stripped. The package comments disclose this, but a comment does not stop the leak. Stripping the text first adds no rule to the application's Redaction, so it does not conflict with ADR-0051.",
+      "redesign": true,
+      "redesigned_chain": "8db0c9ee7ddf",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestSpansCarryErrorTextRedactedByTheLoggerRedaction",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secrets-in-logs",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/github.go:164-166",
+        "source/update/github.go:248",
+        "source/update/source.go:28-30",
+        "source/daemon/internal/urlredact/urlredact.go:64-71"
+      ],
+      "finding": {
+        "category": "security:secrets-in-logs",
+        "end_line": 27,
+        "failure_scenario": "update's TimeoutError, StatusError and SizeLimitError print the asset URL with %s, unquoted (source/update/errors.go:67, 135, 285). For an asset URL `https://h/p?k=a: s3cret`, whose raw space net/url accepts in a query, a timeout gives `update: GET https://h/p?k=a: s3cret: timed out: ...`. The clause `GET https://h/p?k=a: ` becomes `GET https://h/p[redacted]: `. The next clause `s3cret: ` has no ?, # or @ and is kept, so cycle.fail (source/daemon/selfupdate/cycle.go:233) logs `s3cret`. The URL comes from the release source. No caller in the tree was found that builds one with a raw ': '. At the base this path logged the whole URL unredacted.",
+        "fingerprint": "b3186aaf42dd",
+        "issue": "The redaction works clause by clause, and a clause ends at any ': ' outside quotes. An unquoted URL whose query or userinfo holds ': ' is therefore split. The part before it is cut, but the rest of the credential is taken for the next message and kept. docs/THREAT_MODEL.md says credentials are never in logs. The doc comment of Text admits the split as a limit, but not that it leaks. The same text also goes out over HTTP through selfupdate.Reporter.",
+        "origin": "preexisting",
+        "path": "source/daemon/internal/urlredact/urlredact.go",
+        "roots": [
+          5058542364
+        ],
+        "severity": "AMBER",
+        "start_line": 26
+      },
+      "fingerprint": "b3186aaf42dd",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 26,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched source/update, source/daemon, source/examples and docs/guide for every place that sets an asset or request URL, every Source, and every documented URL carrying a token. The only shipped Source is GitHubSource. It builds asset URLs with url.PathEscape and no query, or takes GitHub's browser_download_url as it comes. Every other Source found is a test or example stub, and none produces a raw ': '. The scenario needs a custom Source that puts an unencoded colon and space beside a secret in a query or userinfo. No documentation shows or recommends that, and an ordinary URL builder percent-encodes the space.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/daemon/internal/urlredact/urlredact.go",
+      "reachable_by": null,
+      "reason": "The clause split is real: an unquoted URL holding a raw ': ' is cut as two clauses and the second is kept. Nothing in the code as it ships supplies such a URL with a credential in it, so nothing reaches the scenario.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/github.go:164-166",
+        "source/update/github.go:248",
+        "source/update/source.go:28-30",
+        "source/daemon/internal/urlredact/urlredact.go:64-71"
+      ],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "end_line": 27,
+        "failure_scenario": "A custom update.Source returns an asset URL such as `https://h/p?filter=name: x&token=s3cret`. url.Parse accepts a raw space in a query. The server answers 400, and update returns StatusError `update: GET https://h/p?filter=name: x&token=s3cret: unexpected status 400`. cycle.fail (source/daemon/selfupdate/cycle.go:233) logs urlredact.Error(err). The clause `GET https://h/p?filter=name: ` is cut, but the next clause `x&token=s3cret: ` matches neither userinfo nor query. The Warn record reads `update: GET https://h/p[redacted]: x&token=s3cret: unexpected status 400`. The URL enters through the application's Source; I found no in-tree Source that produces such a URL.",
+        "fingerprint": "2524d5f0a889",
+        "issue": "Text splits the message into clauses at every \": \" outside quotes and redacts each clause on its own. A URL that `update` prints unquoted (`GET %s` in source/update/errors.go:67,70,91,135,285) and that holds a raw \": \" in its query is therefore cut only up to that point. The rest of the query, token included, becomes a new clause with no ?, # or @, and is logged in clear. The Limit comment on Text admits the split, but the package docs and source/daemon/doc.go promise that a credential in a URL query stays out of the record. The threat model says library code never logs credentials. The harm is a download credential in the log and in any exported telemetry logs.",
+        "origin": "preexisting",
+        "path": "source/daemon/internal/urlredact/urlredact.go",
+        "roots": [
+          5058542367
+        ],
+        "severity": "AMBER",
+        "start_line": 27
+      },
+      "fingerprint": "2524d5f0a889",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 27,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched for every Source implementation, every assignment of Asset.URL and every documented signed or token-bearing asset URL in source/update, source/daemon, source/examples and docs/guide. GitHubSource is the only shipped Source; it writes no query, path-escapes the tag and the name, or passes GitHub's own download address through. The rest are test or example stubs, and none has a raw ': ' in a query. The Source documentation shows no such URL. A query credential in a normally encoded URL is cut.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/daemon/internal/urlredact/urlredact.go",
+      "reachable_by": null,
+      "reason": "The code would keep 'x&token=s3cret' after the split, as the finding says. The URL it needs, an asset URL with an unencoded ': ' in its query followed by a token, is supplied by nothing that ships or is documented. A Source that would be accepted but that nobody ships is possible, not reached.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/internal/urlredact/urlredact_test.go:98",
+        "source/update/github.go:164-166",
+        "source/update/github.go:248",
+        "source/daemon/uselifecyclelog.go:87",
+        "source/daemon/selfupdate/cycle.go:233"
+      ],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "end_line": 72,
+        "failure_scenario": "An operator configures a member or update source with `https://s3cret/x@h/p`, a token whose '/' was not percent-encoded; this is the shape the change's own test covers. net/http takes `s3cret` as the host and returns `Get \"https://s3cret/x@h/p\": dial tcp: lookup s3cret: no such host`. Text cuts the quoted URL to `[redacted]`, but the clauses `dial tcp: ` and `lookup s3cret: ` hold no ?, # or @. UseLifecycleLog (source/daemon/uselifecyclelog.go:87) or cycle.fail (source/daemon/selfupdate/cycle.go:233) then logs `Get \"[redacted]\": dial tcp: lookup s3cret: no such host`. I could not run Go here to print the exact dial error. I found no in-tree caller that builds such a URL.",
+        "fingerprint": "1be562487262",
+        "issue": "The redactor handles a username-only token with an unescaped '/', '?' or '#' only where the URL itself is printed. Go parses the part before that delimiter as the host, so the dial error repeats it in a separate clause that Text leaves alone. The test case \"username holding a slash\" uses `https://s3cret/x@h/p` with a synthetic `connection refused` cause, so it passes while the error a real client returns still leaks. The harm is the leading part of an access token written to logs and exported telemetry.",
+        "origin": "preexisting",
+        "path": "source/daemon/internal/urlredact/urlredact.go",
+        "roots": [
+          5058542369
+        ],
+        "severity": "AMBER",
+        "start_line": 65
+      },
+      "fingerprint": "1be562487262",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 65,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched source/update, source/daemon, source/examples and docs/guide for URLs carrying a userinfo. They occur only in tests, and the unescaped-delimiter username only in the urlredact tests. The shipped GitHubSource builds asset URLs with no userinfo, and no documentation shows a token as a URL username. The value is a malformed URL that only the person configuring it could write, it fails on its first use, and the harm falls on their own token. No untrusted party supplies it.",
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/daemon/internal/urlredact/urlredact.go",
+      "reachable_by": null,
+      "reason": "Text does keep a clause such as 'lookup s3cret: ', which has no '@', '?' or '#'. The scenario needs a URL whose username is a token with an unescaped '/', '?' or '#' in it. Nothing in the tree builds or documents one, and such a URL can never work, because the client takes the start of the token as the host.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/adr/0053-projects-are-released-by-toleo.md:89-91",
+        "docs/adr/0053-projects-are-released-by-toleo.md:100-105",
+        ".toleo.yaml:47",
+        ".github/workflows/toleo-validate.yml:49-52",
+        ".github/workflows/ci-build.yml:61-63"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 14,
+        "failure_scenario": "Run `GOWORK=off go build ./...` or `GOWORK=off go mod tidy -diff` in source/daemon/telemetry. The latter is the 'go.mod and go.sum are tidy' step of .github/workflows/toleo-build.yml:144-145, and .github/workflows/toleo-validate.yml:51 runs it with GOWORK off. member.go, observer.go and setup.go import go.vipengele.org/host, required at v0.0.0. go.sum has no line for it, so the build stops with a missing go.sum entry and the tidy diff is non-empty. Not confirmed by running: the go command was not available to this review, and the release tool may rewrite the sums for planned versions.",
+        "fingerprint": "54cb300f5c04",
+        "issue": "The change adds a direct require of go.vipengele.org/host v0.0.0 to daemon/telemetry, but source/daemon/telemetry/go.sum (not in the change) has no go.vipengele.org/host entry. source/daemon/go.sum and source/httpserver/go.sum, which require the same version, both carry the h1 and /go.mod sums. Outside the workspace the module cannot be loaded. Pull-request build and test jobs run in workspace mode, so they do not show it. The failure lands on the release path or on anyone building the module alone.",
+        "origin": "introduced",
+        "path": "source/daemon/telemetry/go.mod",
+        "roots": [
+          5058542372
+        ],
+        "severity": "AMBER",
+        "start_line": 14
+      },
+      "fingerprint": "54cb300f5c04",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 14,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched .github, .lydite and .gt-repo.yaml for every GOWORK=off run. For library projects they are only the toleo validate and build stages, which run after the release pull request has replaced the v0.0.0 require and its sums. Build, test and coverage of daemon/telemetry run in the workspace, where source/daemon/go.sum and source/httpserver/go.sum already hold the host sums. A consumer gets the released tag, not main. Building this module alone on main is a state the repository documents as expected to fail between releases.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/daemon/telemetry/go.mod",
+      "reachable_by": null,
+      "reason": "The go.sum of daemon/telemetry does lack the go.vipengele.org/host v0.0.0 lines that daemon and httpserver carry, but nobody loses by it. ADR-0053 states that main can hold a project that does not build alone with GOWORK=off, and that ordinary CI runs no tidy for that reason. The release path never uses host v0.0.0 for this module: host is a toleo module, the release pull request moves every sibling require to its planned version together with the go.sum lines, and validation then runs tidy and build against those versions. I read this from the ADR and the workflows; I did not run toleo or the go command.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "c5e17f8f18eb80ef770cbefc5221459a9dd9018a",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T03:14:55Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "96024d7f1494795086fa8d73a69cb3e1b93ace22",
+        "0a807f2bff956207fe07feab9ff218038f625330",
+        "7641bc1dbf20d842f05be8c13ac0a71bc0c94000"
+      ],
+      "fingerprints": [
+        "1be562487262",
+        "2524d5f0a889",
+        "2f49314d19ad",
+        "54cb300f5c04",
+        "b3186aaf42dd",
+        "e1adab4f810c"
+      ],
+      "head_after": "7641bc1dbf20d842f05be8c13ac0a71bc0c94000",
+      "head_before": "c5e17f8f18eb80ef770cbefc5221459a9dd9018a",
+      "other_commits": [
+        {
+          "commit": "7641bc1dbf20d842f05be8c13ac0a71bc0c94000",
+          "reason": "memory candidate that describes the redesigned rule"
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-26T03:24:31Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
