@@ -176,6 +176,9 @@ func (l *caseLoader) parameters(checker *checker, c *mockCase, in string, named 
 			fail("is an empty list, which no request holds")
 		case !p.array && len(n.items) > 1:
 			fail("takes one value")
+		// A path parameter matches at least one character. An array of two empty items is a comma.
+		case in == "path" && len(n.items) == 1 && n.items[0] == "":
+			fail("is empty, which no request holds")
 		default:
 			value, messages := p.read(n.items)
 			for _, message := range messages {

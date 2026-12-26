@@ -177,6 +177,28 @@ func TestLoadCasesChecksEachCase(t *testing.T) {
 	}
 }
 
+func TestAPathParameterIsNeverEmpty(t *testing.T) {
+	doc := apiDocument(`{
+		"/a/{id}": {"get": {"operationId": "whole", "parameters": [
+			{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+			{"name": "q", "in": "query", "schema": {"type": "string"}}], ` + noContent + `}},
+		"/b/{id}.txt": {"get": {"operationId": "part", "parameters": [
+			{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}], ` + noContent + `}},
+		"/c/{id}": {"get": {"operationId": "list", "parameters": [
+			{"name": "id", "in": "path", "required": true, "schema": {"type": "array", "items": {"type": "string"}}}], ` + noContent + `}}}`)
+	for _, wrong := range []string{`whole, request: {path: {id: ""}}`, `part, request: {path: {id: ""}}`, `list, request: {path: {id: [""]}}`} {
+		problems := caseErrors(t, map[string]string{"a.yaml": "- {operation: " + wrong + ", response: {status: 204}}\n"}, doc)
+		if len(problems) != 1 || problems[0].Kind != ProblemInvalidCaseParameter || !strings.Contains(problems[0].Message, "id is empty") {
+			t.Errorf("%s: got %v, want one problem of an empty id", wrong, problems)
+		}
+	}
+	h := mockServer(t, loadMock(t, `[{operation: whole, request: {query: {q: ""}}, response: {status: 204}},
+		{operation: list, request: {path: {id: ["", ""]}}, response: {status: 204}}]`, doc), doc)
+	for _, target := range []string{"/a/x?q=", "/c/,"} {
+		wantAnswer(t, send(h, "GET", target, false, nil), 204, "")
+	}
+}
+
 func TestARequestValueEqualsOneOfTheSameKindAlone(t *testing.T) {
 	kinds := map[string]any{
 		"null": nil, "boolean": true, "text": "1", "number": json.Number("1"),
