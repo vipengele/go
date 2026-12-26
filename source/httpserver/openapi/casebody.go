@@ -139,12 +139,36 @@ func memberJudges(schemas []*jsonschema.Schema, name string) []*jsonschema.Schem
 		case *jsonschema.Schema:
 			judges = append(judges, additional)
 		case nil:
-			if rest := s.UnevaluatedProperties; rest != nil && rest.If.Bool == nil {
+			if rest := s.UnevaluatedProperties; rest != nil && rest.If.Bool == nil && !evaluatedInPlace(s, name) {
 				judges = append(judges, rest)
 			}
 		}
 	}
 	return judges
+}
+
+// evaluatedInPlace reports whether a schema that always applies with s, through $ref and allOf, evaluates the
+// member, which leaves it out of the unevaluatedProperties of s. A schema of any other keyword applies only
+// when its branch does.
+func evaluatedInPlace(s *jsonschema.Schema, name string) bool {
+	seen := map[*jsonschema.Schema]bool{s: true}
+	var walk func(*jsonschema.Schema) bool
+	walk = func(next *jsonschema.Schema) bool {
+		if next == nil || seen[next] {
+			return false
+		}
+		seen[next] = true
+		if _, named := next.Properties[name]; named || next.AdditionalProperties != nil || next.UnevaluatedProperties != nil {
+			return true
+		}
+		for pattern := range next.PatternProperties {
+			if pattern.MatchString(name) {
+				return true
+			}
+		}
+		return walk(next.Ref) || slices.ContainsFunc(next.AllOf, walk)
+	}
+	return walk(s.Ref) || slices.ContainsFunc(s.AllOf, walk)
 }
 
 // brokenRules returns the rules of the schemas of judges that value, which is no list or object, breaks.

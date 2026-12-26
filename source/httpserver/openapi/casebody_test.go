@@ -10,6 +10,7 @@ const bodyDocument = `{
   "components": {"schemas": {
     "Node": {"type": "object", "required": ["name"], "properties": {
       "name": {"type": "string"}, "child": {"$ref": "#/components/schemas/Node"}}},
+    "Counted": {"allOf": [{"properties": {"count": {"type": "integer"}}}]},
     "Loop": {"allOf": [{"$ref": "#/components/schemas/Loop"}], "properties": {"looped": {"type": "string"}}}
   }},
   "paths": {
@@ -27,7 +28,15 @@ const bodyDocument = `{
             "properties": {"own": {"type": "string"}}, "patternProperties": {"^p-": {"type": "boolean"}}},
           "closed": {"type": "object", "additionalProperties": true, "unevaluatedProperties": {}},
           "rest": {"type": "object", "unevaluatedProperties": {"type": "integer"}},
-          "shut": {"type": "object", "unevaluatedProperties": false}
+          "shut": {"type": "object", "unevaluatedProperties": false},
+          "evaluated": {"type": "object", "properties": {
+            "all": {"allOf": [{"properties": {"count": {"type": "integer"}}}], "unevaluatedProperties": {"type": "string"}},
+            "ref": {"$ref": "#/components/schemas/Counted", "unevaluatedProperties": {"type": "string"}},
+            "pattern": {"allOf": [{"patternProperties": {"^c": {"type": "integer"}}}], "unevaluatedProperties": {"type": "string"}},
+            "additional": {"allOf": [{"additionalProperties": {"type": "integer"}}], "unevaluatedProperties": {"type": "string"}},
+            "unevaluated": {"allOf": [{"unevaluatedProperties": {"type": "integer"}}], "unevaluatedProperties": {"type": "string"}},
+            "any": {"anyOf": [{"properties": {"count": {"type": "integer"}}}, {}], "unevaluatedProperties": {"type": "string"}}
+          }}
         },
         "allOf": [{"properties": {"all": {"type": "integer"}}}],
         "anyOf": [{"properties": {"any": {"type": "integer"}}}, {"properties": {"any": {"type": "string"}}}],
@@ -72,6 +81,11 @@ func TestLoadCasesChecksTheNamedMembersOfABody(t *testing.T) {
 			want: []string{"/extra/other ", "/extra/own ", "/extra/p-a "}},
 		{name: "unevaluatedProperties", body: "{rest: {x: 1}}"},
 		{name: "unevaluatedProperties refuses", body: "{rest: {x: a}}", want: []string{"/rest/x is refused"}},
+		{name: "unevaluatedProperties leaves what allOf and $ref evaluate alone",
+			body: "{evaluated: {all: {count: abc}, ref: {count: abc}, pattern: {count: abc}, additional: {count: abc}, unevaluated: {count: abc}}}",
+			want: []string{"/additional/count is refused", "/all/count is refused", "/pattern/count is refused",
+				"/ref/count is refused", "/unevaluated/count is refused"}},
+		{name: "unevaluatedProperties judges what a branch of anyOf may not evaluate", body: "{evaluated: {any: {count: abc}}}"},
 		{name: "booleans name nothing", body: "{closed: {x: 1}, shut: {x: 1}}",
 			want: []string{"/closed/x is not named", "/shut/x is not named"}},
 		{name: "a schema within itself", body: "{node: {child: {child: {name: x}}}}"},
