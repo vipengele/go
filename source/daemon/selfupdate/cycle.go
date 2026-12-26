@@ -46,8 +46,8 @@ var (
 //   - With AutoApply on and the release rolled back by Boot or MarkFailed, installs it again only at
 //     the first check once a wait since the rollback has passed: 1 day after the first such failed
 //     round, then 2 and 4 days, and 7 days after every later one. A check within the wait logs the
-//     release at Warn, with the reason the record holds under "reason" and the end of the wait under
-//     "retry_at". A retry whose install fails and is abandoned is recorded rolled back too: it counts
+//     release at Warn, with the reason the record holds under "reason", redacted as Reporter does, and
+//     the end of the wait under "retry_at". A retry whose install fails and is abandoned is recorded rolled back too: it counts
 //     no round, but the wait starts again from it. The wait holds back neither another
 //     release nor Machine.Apply and Machine.Begin.
 //   - With AutoApply on otherwise, applies the release with Machine.Apply. Once the staged binary
@@ -216,7 +216,7 @@ func (c *cycle) run(ctx context.Context) error {
 
 	if retryAt, waits := rec.retryAt(c.machine.clock.Now()); waits && sameVersion(rec.ToVersion, rel.Tag) {
 		c.log(ctx, slog.LevelWarn, msgRetryLater, serviceAttr, currentAttr, latestAttr,
-			slog.String("reason", rec.Reason), slog.Time("retry_at", retryAt))
+			slog.String("reason", urlredact.Text(rec.Reason)), slog.Time("retry_at", retryAt))
 		return nil
 	}
 

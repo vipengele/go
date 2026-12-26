@@ -952,6 +952,22 @@ func TestCycleLogsAFailedCheckWithoutURLCredentials(t *testing.T) {
 	wantRedacted(t, e.logged(slog.LevelWarn, msgCheckFailed), cause)
 }
 
+func TestCycleLogsTheReasonOfARollbackWithoutURLCredentials(t *testing.T) {
+	t.Parallel()
+	e := newCycleEnv(t, envOptions{autoApply: true})
+	rec := e.rolledBackRecord(newerVersion)
+	rec.Reason = "health check: " + tokenURLError().Error()
+	if err := e.store.Update(t.Context(), put(rec)); err != nil {
+		t.Fatal(err)
+	}
+
+	e.runSwallowed()
+
+	if got := e.logged(slog.LevelWarn, msgRetryLater).attrs["reason"].String(); got != "[redacted]" {
+		t.Errorf("reason attr = %q, want it withheld", got)
+	}
+}
+
 // update prints the asset's URL in error types of its own, so its real errors are what the record is
 // checked with. The checksums file is the first asset a download requests.
 func TestCycleLogsTheErrorsOfUpdateWithoutURLCredentials(t *testing.T) {
