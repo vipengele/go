@@ -63,5 +63,5 @@ describe what is sensitive and have nothing to do with `slog`, so they move to t
 ## Consequences
 
 `logging.Redaction` and the rule builders become `redaction.*`, a breaking change at v0 for every
-consumer of the logging package. `httpclient` redacts URLs structurally and error text by net/http's
-wording, which are not Rules and stay where they are.
+consumer of the logging package. `httpclient` redacts error text by net/http's wording, which is
+not a Rule and stays where it is.

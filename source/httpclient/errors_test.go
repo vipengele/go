@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 )
@@ -117,8 +116,9 @@ func TestStatusErrorNamesMethodURLAndStatusButNotTheBody(t *testing.T) {
 }
 
 func TestTokenRefusedErrorMatchesWhenWrapped(t *testing.T) {
-	u, _ := url.Parse("https://idp.example/oauth/token?client_secret=hunter2")
-	err := fmt.Errorf("auth: %w", &TokenRefusedError{Endpoint: redirectLocation(u), StatusCode: 400, Code: "invalid_grant"})
+	const endpoint = "https://idp.example/oauth/token?tenant=t1"
+
+	err := fmt.Errorf("auth: %w", &TokenRefusedError{Endpoint: endpoint, StatusCode: 400, Code: "invalid_grant"})
 
 	var re *TokenRefusedError
 	if !errors.As(err, &re) {
@@ -130,11 +130,7 @@ func TestTokenRefusedErrorMatchesWhenWrapped(t *testing.T) {
 	}
 
 	msg := re.Error()
-	if strings.Contains(msg, "hunter2") || strings.Contains(msg, "?") {
-		t.Errorf("Error() leaks: %q", msg)
-	}
-
-	if !strings.HasPrefix(msg, "httpclient: ") || !strings.Contains(msg, "https://idp.example/oauth/token") || !strings.Contains(msg, "invalid_grant") {
+	if !strings.HasPrefix(msg, "httpclient: ") || !strings.Contains(msg, endpoint) || !strings.Contains(msg, "invalid_grant") {
 		t.Errorf("Error() = %q", msg)
 	}
 
@@ -144,9 +140,10 @@ func TestTokenRefusedErrorMatchesWhenWrapped(t *testing.T) {
 }
 
 func TestTokenEndpointErrorMatchesWhenWrapped(t *testing.T) {
-	u, _ := url.Parse("https://idp.example/oauth/token?client_secret=hunter2")
+	const endpoint = "https://idp.example/oauth/token?tenant=t1"
+
 	cause := errors.New("missing access_token")
-	err := fmt.Errorf("auth: %w", &TokenEndpointError{Endpoint: redirectLocation(u), StatusCode: 200, Err: cause})
+	err := fmt.Errorf("auth: %w", &TokenEndpointError{Endpoint: endpoint, StatusCode: 200, Err: cause})
 
 	var ee *TokenEndpointError
 	if !errors.As(err, &ee) {
@@ -158,11 +155,7 @@ func TestTokenEndpointErrorMatchesWhenWrapped(t *testing.T) {
 	}
 
 	msg := ee.Error()
-	if strings.Contains(msg, "hunter2") || strings.Contains(msg, "?") {
-		t.Errorf("Error() leaks: %q", msg)
-	}
-
-	if !strings.HasPrefix(msg, "httpclient: ") || !strings.Contains(msg, "status 200") {
+	if !strings.HasPrefix(msg, "httpclient: ") || !strings.Contains(msg, endpoint) || !strings.Contains(msg, "status 200") {
 		t.Errorf("Error() = %q", msg)
 	}
 

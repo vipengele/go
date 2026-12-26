@@ -2,10 +2,8 @@ package telemetry
 
 import (
 	"bytes"
-	"errors"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -24,22 +22,6 @@ func redactionCases() map[string][]Option {
 	}
 }
 
-// leaks are the userinfo and query values of the URLs the tests send.
-func leaks() []string { return []string{"alice-userinfo", "pw-userinfo", "secret"} }
-
-// withCredentials returns base with userinfo and a query carrying the values leaks names.
-func withCredentials(t *testing.T, base string) string {
-	t.Helper()
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.User = url.UserPassword("alice-userinfo", "pw-userinfo")
-	u.Path = "/path"
-	u.RawQuery = "token=secret-query-value"
-	return u.String()
-}
-
 // closedAddr returns an address nothing listens on.
 func closedAddr(t *testing.T) string {
 	t.Helper()
@@ -54,85 +36,47 @@ func closedAddr(t *testing.T) string {
 	return addr
 }
 
-func assertNoLeak(t *testing.T, raw []byte) {
-	t.Helper()
-	for _, leak := range leaks() {
-		if bytes.Contains(raw, []byte(leak)) {
-			t.Errorf("export holds %q:\n%s", leak, raw)
-		}
+func TestFilterRecordsTheWholeURL(t *testing.T) {
+	rec := newRecorder(t)
+	srv := newHeaderServer(t, http.StatusOK)
+	target := srv.URL + "/path?page=2"
+
+	if err := send(t, chain(t, rec.filter()), target); err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+
+	_, s := rec.onlySpan()
+	if v, _ := attr(s.Attributes, "url.full"); v != target {
+		t.Errorf("url.full = %v, want %s", v, target)
 	}
 }
 
-// A URL's query and userinfo stay off the span with or without a Redaction: nothing redacts a
-// name=value parameter without a Pattern rule, so the Filter keeps the query off altogether.
-func TestFilterRecordsNoQueryValueOrUserinfo(t *testing.T) {
+// The span of a failed request carries the error's text, the URL included, only with WithRedaction.
+func TestFilterRecordsAFailedRequest(t *testing.T) {
 	for name, opts := range redactionCases() {
 		t.Run(name, func(t *testing.T) {
 			rec := newRecorder(t)
-			srv := newHeaderServer(t, http.StatusOK)
+			target := "https://" + closedAddr(t) + "/path?page=2"
 
-			if err := send(t, chain(t, rec.filter(opts...)), withCredentials(t, srv.URL)); err != nil {
-				t.Fatalf("RoundTrip: %v", err)
-			}
-
-			raw, s := rec.onlySpan()
-			assertNoLeak(t, raw)
-			if v, _ := attr(s.Attributes, "url.full"); v != srv.URL+"/path" {
-				t.Errorf("url.full = %v, want %s/path", v, srv.URL)
-			}
-		})
-	}
-}
-
-// A request that fails carries no userinfo or query value in any attribute, status description or
-// event, and its error text only with WithRedaction.
-func TestFilterRecordsAFailedRequestWithoutItsURLCredentials(t *testing.T) {
-	for name, opts := range redactionCases() {
-		t.Run(name, func(t *testing.T) {
-			rec := newRecorder(t)
-
-			err := send(t, chain(t, rec.filter(opts...)), withCredentials(t, "https://"+closedAddr(t)))
+			err := send(t, chain(t, rec.filter(opts...)), target)
 			if err == nil {
 				t.Fatal("RoundTrip to a closed port succeeded")
 			}
 
-			raw, s := rec.onlySpan()
-			assertNoLeak(t, raw)
+			_, s := rec.onlySpan()
 			if s.Status.Code != "Error" {
 				t.Errorf("status = %q, want Error", s.Status.Code)
 			}
 			if v, _ := attr(s.Attributes, "error.type"); v != "*url.Error" {
 				t.Errorf("error.type = %v, want *url.Error", v)
 			}
-			redacted := opts != nil
-			if got := s.Status.Description != ""; got != redacted {
-				t.Errorf("status description = %q, want text: %v", s.Status.Description, redacted)
+			if opts == nil && s.Status.Description != "" {
+				t.Errorf("status description = %q, want none", s.Status.Description)
+			}
+			if opts != nil && !strings.Contains(s.Status.Description, target) {
+				t.Errorf("status description = %q, want it to name %s", s.Status.Description, target)
 			}
 		})
-	}
-}
-
-// Without WithRedaction a Transport error quoting the whole URL reaches the span as its type alone.
-func TestFilterRecordsOnlyTheTypeOfAnErrorQuotingTheURL(t *testing.T) {
-	rec := newRecorder(t)
-	engine := httpclient.TransportFunc(func(req *http.Request) (*http.Response, error) {
-		return nil, &url.Error{Op: "Get", URL: req.URL.String(), Err: errors.New("refused")}
-	})
-	tr, err := httpclient.NewChain(engine, rec.filter())
-	if err != nil {
-		t.Fatalf("NewChain: %v", err)
-	}
-
-	if err := send(t, tr, withCredentials(t, "https://example.test")); err == nil {
-		t.Fatal("RoundTrip succeeded, want the engine's error")
-	} else if !strings.Contains(err.Error(), "secret") {
-		t.Fatalf("engine error %q does not quote the URL the engine received", err)
-	}
-
-	raw, s := rec.onlySpan()
-	assertNoLeak(t, raw)
-	if s.Status.Description != "" {
-		t.Errorf("status description = %q, want none", s.Status.Description)
 	}
 }
 

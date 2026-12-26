@@ -22,33 +22,19 @@ func redactionCases() map[string][]Option {
 	}
 }
 
-// A URL's query and userinfo stay off the span with or without a Redaction: nothing redacts a
-// name=value parameter without a Pattern rule, so the wrapper keeps the query off altogether.
-func TestWrapRecordsNoQueryValueOrUserinfo(t *testing.T) {
-	for name, opts := range redactionCases() {
-		t.Run(name, func(t *testing.T) {
-			rec := newRecorder(t)
-			srv := build(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusOK)
-			}))
-			Wrap(rec.tel, srv, opts...)
+func TestWrapRecordsTheQueryOfTheURL(t *testing.T) {
+	rec := newRecorder(t)
+	srv := build(t, http.NotFoundHandler())
+	Wrap(rec.tel, srv)
 
-			serve(srv, httptest.NewRequest(http.MethodGet,
-				"http://user:pass-userinfo@localhost/path?token=secret-query-value", nil))
+	serve(srv, httptest.NewRequest(http.MethodGet, "http://localhost/path?page=2", nil))
 
-			raw, s := rec.onlySpan()
-			for _, leak := range []string{"secret", "pass"} {
-				if bytes.Contains(raw, []byte(leak)) {
-					t.Errorf("export holds %q:\n%s", leak, raw)
-				}
-			}
-			if v, _ := attr(s.Attributes, "url.path"); v != "/path" {
-				t.Errorf("url.path = %v, want /path", v)
-			}
-			if _, ok := attr(s.Attributes, "url.query"); ok {
-				t.Errorf("span carries url.query: %+v", s.Attributes)
-			}
-		})
+	_, s := rec.onlySpan()
+	if v, _ := attr(s.Attributes, "url.path"); v != "/path" {
+		t.Errorf("url.path = %v, want /path", v)
+	}
+	if v, _ := attr(s.Attributes, "url.query"); v != "page=2" {
+		t.Errorf("url.query = %v, want page=2", v)
 	}
 }
 

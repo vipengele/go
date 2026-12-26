@@ -198,8 +198,11 @@ func (c *loggedCall) write(logger *logging.Logger, req *http.Request, outcome lo
 
 	fields := []slog.Attr{slog.String("method", cmp.Or(req.Method, http.MethodGet))}
 	if req.URL != nil {
-		// URL.Host holds no userinfo.
 		fields = append(fields, slog.String("host", req.URL.Host), slog.String("path", req.URL.EscapedPath()))
+
+		if req.URL.RawQuery != "" {
+			fields = append(fields, slog.String("query", req.URL.RawQuery))
+		}
 	}
 
 	if outcome.status != 0 {
@@ -264,16 +267,19 @@ func refusedByPolicy(err error) bool {
 }
 
 // loggedError returns err as a record carries it. An http.Client used as an Engine without
-// NewClientEngine names the whole URL in its *url.Error, query included, so a *url.Error is
-// written with its URL cut as the Engine cuts it, on a copy that leaves the caller's error as it
-// is. The text of an error wrapped around it can quote the URL too and is left out.
+// NewClientEngine keeps a cause that quotes a header in its *url.Error, so such a *url.Error is
+// written with the cause the Engine gives it, on a copy that leaves the caller's error as it is. The
+// text of an error wrapped around it can quote the cause too and is left out.
 func loggedError(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
 		return err
 	}
 
-	redacted := *urlErr
+	fixed := fixedCause(urlErr.Err)
+	if fixed == nil {
+		return err
+	}
 
-	return redactURLError(&redacted)
+	return &url.Error{Op: urlErr.Op, URL: urlErr.URL, Err: fixed}
 }

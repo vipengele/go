@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"sync"
 	"testing"
@@ -108,8 +107,8 @@ func New(tb testing.TB, steps ...Step) *Transport {
 // off the test goroutine, and returns an error describing the call so the caller does not panic;
 // the body is not read and the call is not recorded. Otherwise the request is recorded with its
 // body read in full and closed. A body read that fails, or a context that ends during the read,
-// returns an error and consumes no step; the error is the context's once the context has ended. The method and the URL's scheme, host and path are all the
-// error and the report say of the request: userinfo, query and fragment are left out.
+// returns an error and consumes no step; the error is the context's once the context has ended. The error and the
+// report name the method and the URL of the request.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	if err := ctx.Err(); err != nil {
@@ -178,19 +177,10 @@ func (t *Transport) exhausted(req *http.Request) error {
 
 // report fails the test for an unscripted call and returns the error that describes it.
 func (t *Transport) report(req *http.Request) error {
-	err := fmt.Errorf("httpclienttest: unscripted call to %s %s: the script has %d step(s), all used", req.Method, redactedURL(req.URL), len(t.steps))
+	err := fmt.Errorf("httpclienttest: unscripted call to %s %s: the script has %d step(s), all used", req.Method, req.URL, len(t.steps))
 	t.tb.Helper()
 	t.tb.Errorf("%v", err)
 	return err
-}
-
-// redactedURL formats the scheme, host and path of u and nothing else: userinfo, query, fragment
-// and opaque data may carry credentials.
-func redactedURL(u *url.URL) string {
-	if u == nil {
-		return ""
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }
 
 func closeBody(req *http.Request) {

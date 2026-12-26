@@ -56,9 +56,7 @@ func (e *ResponseTooLargeError) Error() string {
 // A StatusError is a status error: the response of status 400 or above that JSON, Text and Do
 // return as an error. A caller matches it with errors.As, also when it is wrapped.
 //
-// It names the method and the URL of the request that was sent, before any redirect, with the
-// URL cut to its scheme, host and path, so that no userinfo, query or fragment, any of which can
-// carry a credential, reaches the error text.
+// It names the method and the URL of the request that was sent, before any redirect.
 type StatusError struct {
 	// Method is the method of the request.
 	Method string
@@ -66,7 +64,7 @@ type StatusError struct {
 	// StatusCode is the status of the response.
 	StatusCode int
 
-	// URL is the URL of the request, with its userinfo, query and fragment removed.
+	// URL is the URL of the request.
 	URL string
 
 	// Response is a copy of the response whose Body holds the part of the body that was kept, at
@@ -79,7 +77,7 @@ type StatusError struct {
 	// upstream body, and the Header keeps any Content-Encoding, so a caller forwarding such a prefix
 	// that carries a Content-Encoding does not send a decodable body. The answer to a HEAD request has an empty Body, and its
 	// Content-Length header and ContentLength are the upstream's, which describe the representation
-	// a GET would return. Its Request holds only Method and a URL cut like URL: no header and no
+	// a GET would return. Its Request holds only Method and URL: no header and no
 	// redirect chain.
 	Response *http.Response
 
@@ -105,10 +103,10 @@ func (e *StatusError) Error() string {
 // 401, so the credentials or the grant are wrong and asking again with them changes nothing. A
 // caller matches it with errors.As, also when it is wrapped.
 //
-// It names the endpoint cut to its scheme, host and path and the OAuth error code, never the
-// client secret, a query string, a token or the response body.
+// It names the endpoint and the OAuth error code, never the client secret, a token or the response
+// body.
 type TokenRefusedError struct {
-	// Endpoint is the token endpoint URL, with its userinfo, query and fragment removed.
+	// Endpoint is the token endpoint URL.
 	Endpoint string
 
 	// StatusCode is the status of the response, 400 or 401.
@@ -135,10 +133,9 @@ func (e *TokenRefusedError) Error() string {
 // access_token or one with a token_type other than Bearer. A caller matches it with errors.As,
 // also when it is wrapped.
 //
-// It names the endpoint cut to its scheme, host and path, never the client secret, a query
-// string, a token or the response body; Err carries the cause under the same rule.
+// It names the endpoint, never the client secret, a token or the response body; Err carries the cause under the same rule.
 type TokenEndpointError struct {
-	// Endpoint is the token endpoint URL, with its userinfo, query and fragment removed.
+	// Endpoint is the token endpoint URL.
 	Endpoint string
 
 	// StatusCode is the status of the response, 0 when no response arrived.

@@ -671,7 +671,7 @@ _Avoid_: executor, send method
 **Status error**:
 The error a Terminal that owns the body returns for a status of 400 or above. It carries the
 method, the status, the response, with a capped part of the body buffered so it can still be read,
-and the request URL with its userinfo, query and fragment removed.
+and the request URL.
 _Avoid_: HTTP error, API error
 
 **Token source**:

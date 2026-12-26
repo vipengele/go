@@ -248,8 +248,7 @@ type requestBaseURLKey struct{}
 // nil response. The *http.Request is non-nil whenever the request was built, also when the chain
 // returns an error, so a caller can name its method and its URL; it is nil when the URL, a header,
 // the body or the method is refused, and then nothing is sent. The *http.Request belongs to the chain once
-// sent: a caller reads its Method and URL and changes nothing in it. Its URL can carry a
-// credential in its userinfo or query, so a caller quoting it in an error uses redirectLocation.
+// sent: a caller reads its Method and URL and changes nothing in it.
 func (r *Request) send(ctx context.Context) (*http.Response, *http.Request, error) {
 	if ctx == nil {
 		return nil, nil, errors.New("httpclient: nil Context")

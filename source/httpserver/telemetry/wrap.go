@@ -1,9 +1,7 @@
 package telemetry
 
 import (
-	"context"
 	"net/http"
-	"net/url"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/trace"
@@ -49,8 +47,8 @@ func WithRedaction(red redaction.Redaction) Option {
 // WithPublicEndpointFn makes the request fn reports true for a public endpoint: its span is a new
 // root linked to the incoming span context instead of a continuation of it, so the caller's sampled
 // flag and trace ID decide neither the sampling nor the trace ID. Baggage stays in the request
-// context, so a service that propagates outbound carries it on. fn sees the request as otelhttp does,
-// whose URL has no query, userinfo or fragment.
+// context, so a service that propagates outbound carries it on. fn sees the request as it
+// arrived.
 func WithPublicEndpointFn(fn func(*http.Request) bool) Option {
 	return func(o *options) {
 		o.publicEndpoint = fn
@@ -80,9 +78,7 @@ func WithPublicEndpoint() Option {
 // otelhttp records the http.route attribute only from a pattern the request carries when the span
 // starts, which a request reaching the outermost handler never does.
 //
-// Neither a URL's query nor its userinfo reaches the span: otelhttp records the URL attributes from
-// a copy of the URL that keeps the scheme, host and path alone, and the handler still sees the
-// request's own URL.
+// The span's url.path and url.query are those of the request's URL, as otelhttp records them.
 //
 // Three request headers reach the span as the client wrote them, neither validated nor redacted by
 // WithRedaction: Host as server.address and server.port, before AllowHosts checks it, User-Agent as
@@ -116,54 +112,17 @@ func Wrap(t *telemetry.Telemetry, srv *http.Server, opts ...Option) {
 	if o.publicEndpoint != nil {
 		handlerOpts = append(handlerOpts, otelhttp.WithPublicEndpointFn(o.publicEndpoint))
 	}
-	instrumented := otelhttp.NewHandler(
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveOriginal(w, r, next, o.redact) }),
+	srv.Handler = otelhttp.NewHandler(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveRedacting(w, r, next, o.redact) }),
 		"",
 		handlerOpts...,
 	)
-
-	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveStripped(w, r, instrumented)
-	})
 }
 
-// originalURLKey is the context key under which serveStripped keeps the request's URL for
-// serveOriginal.
-type originalURLKey struct{}
-
-// serveStripped serves r through instrumented with a copy of r whose URL has no userinfo, query or
-// fragment, since otelhttp records the request's span attributes from it and redacts only the values
-// of a few query parameters it knows. A multipart form parsed on the copy is handed back to r, where net/http removes its files.
-func serveStripped(w http.ResponseWriter, r *http.Request, instrumented http.Handler) {
-	u := *r.URL
-	u.User = nil
-	u.RawQuery = ""
-	u.ForceQuery = false
-	u.Fragment = ""
-	u.RawFragment = ""
-
-	stripped := r.WithContext(context.WithValue(r.Context(), originalURLKey{}, r.URL))
-	stripped.URL = &u
-
-	defer func() {
-		if stripped.MultipartForm != nil {
-			r.MultipartForm = stripped.MultipartForm
-		}
-	}()
-
-	instrumented.ServeHTTP(w, stripped)
-}
-
-// serveOriginal serves r, the request otelhttp hands on, through next with the URL serveStripped
-// kept and the span of r's context made to redact error text with redact, as telemetry.RedactingSpan
-// describes. The
-// Pattern next sets and a multipart form it parses are handed back to r, which otelhttp reads after
-// next returns.
-func serveOriginal(w http.ResponseWriter, r *http.Request, next http.Handler, redact func(string) string) {
-	if u, ok := r.Context().Value(originalURLKey{}).(*url.URL); ok {
-		r.URL = u
-	}
-
+// serveRedacting serves r, the request otelhttp hands on, through next with the span of r's context
+// made to redact error text with redact, as telemetry.RedactingSpan describes. The Pattern next sets
+// and a multipart form it parses are handed back to r, which otelhttp reads after next returns.
+func serveRedacting(w http.ResponseWriter, r *http.Request, next http.Handler, redact func(string) string) {
 	span := trace.SpanFromContext(r.Context())
 	inner := r.WithContext(trace.ContextWithSpan(r.Context(), telemetry.RedactingSpan(span, redact)))
 

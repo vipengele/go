@@ -189,24 +189,24 @@ func recoverServe(h http.Handler, w http.ResponseWriter, r *http.Request) (v any
 	return nil
 }
 
-func TestLogRecordsMethodPathStatusAndDuration(t *testing.T) {
+func TestLogRecordsMethodPathQueryStatusAndDuration(t *testing.T) {
 	logger, logs := newLogger()
 	h := httpserver.Log(logger)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/x/../jobs?token=querysecret", nil)
+	req := httptest.NewRequest(http.MethodPost, "/x/../jobs?page=2", nil)
 	req.Header.Set("Authorization", "Bearer "+secret)
 
 	h.ServeHTTP(httptest.NewRecorder(), req)
 
 	out := logs.String()
-	for _, want := range []string{"level=INFO", "method=POST", "path=/jobs ", "status=418", "duration="} {
+	for _, want := range []string{"level=INFO", "method=POST", "path=/jobs ", `query="page=2"`, "status=418", "duration="} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log %q lacks %q", out, want)
 		}
 	}
-	for _, leak := range []string{secret, "querysecret", "token", "Authorization", "?"} {
+	for _, leak := range []string{secret, "Authorization"} {
 		if strings.Contains(out, leak) {
 			t.Errorf("log %q contains %q", out, leak)
 		}
@@ -229,6 +229,9 @@ func TestLogStatusDefaultsTo200(t *testing.T) {
 			httpserver.Log(logger)(h).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 			if !strings.Contains(logs.String(), "status=200") {
 				t.Errorf("log %q lacks status=200", logs.String())
+			}
+			if strings.Contains(logs.String(), "query") {
+				t.Errorf("log %q has a query for a URL without one", logs.String())
 			}
 		})
 	}
