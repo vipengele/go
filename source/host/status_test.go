@@ -218,6 +218,20 @@ func TestTheFailureOfARunTheStartGaveUpOnIsReported(t *testing.T) {
 	})
 }
 
+func TestAStopEndsAStartThatStillWaitsForAReport(t *testing.T) {
+	running := make(chan struct{})
+	s := NewService("s", func(ctx context.Context, _ func(Status)) error { close(running); <-ctx.Done(); return nil })
+	started := make(chan error)
+	go func() { started <- s.Start(t.Context()) }()
+	<-running
+	if err := s.Stop(t.Context()); err != nil {
+		t.Errorf("Stop = %v, want nil", err)
+	}
+	if err := <-started; !errors.Is(err, context.Canceled) {
+		t.Errorf("Start = %v, want %v", err, context.Canceled)
+	}
+}
+
 func TestStopReturnsTheFailureOfARunTheStartGaveUpOn(t *testing.T) {
 	s := NewService("s", func(ctx context.Context, _ func(Status)) error { <-ctx.Done(); return errBoom })
 	ctx, cancel := context.WithCancel(t.Context())
