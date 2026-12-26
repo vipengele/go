@@ -436,6 +436,29 @@ func TestUseReloadAReloadThatFailsStopsTheHostUnderEitherPolicy(t *testing.T) {
 	}
 }
 
+// A "reload-halt" that exited too would be a second failure of the Host, reported beside the Reload
+// error or in its place.
+func TestTheReloadHaltCompanionRunsUntilItsStopOnceAReloadHasFailedWithoutAPanic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reload := newHosted("reload")
+		halt := newReloadHalt(reload)
+		if err := halt.Start(t.Context()); err != nil {
+			t.Fatalf("Start = %v", err)
+		}
+		reload.exit(errors.New("cannot apply"))
+		synctest.Wait()
+		if closed(halt.Done()) {
+			t.Error("reload-halt exited before its Stop")
+		}
+		if err := halt.Stop(t.Context()); err != nil {
+			t.Errorf("Stop = %v, want nil", err)
+		}
+		if err := halt.Err(); err != nil {
+			t.Errorf("Err = %v, want nil", err)
+		}
+	})
+}
+
 func TestUseReloadAnOverrunStopsTheHostWithErrReloadTimeout(t *testing.T) {
 	tests := []struct {
 		name     string

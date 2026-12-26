@@ -140,6 +140,9 @@ func TestUseSystemdWatchdogPingsEveryHalfIntervalUntilStopping(t *testing.T) {
 	r.cancel()
 	<-stopping
 	sdReceive(t, conn, systemd.Stopping)
+	if n := clock.pending(); n != 1 {
+		t.Errorf("%d timers pending once stopping, want the grace period's alone", n)
+	}
 	clock.Advance(time.Second)
 	sdSilent(t, conn)
 	close(release)

@@ -317,12 +317,8 @@ func isContextErr(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
-// logMember logs msg at level about the member called name, with err when it is not nil.
+// logMember logs msg at level about the member called name, with err.
 func logMember(ctx context.Context, log *logging.Logger, level slog.Level, msg, name string, err error) {
-	if err == nil {
-		log.LogAttrs(ctx, level, msg, slog.String("member", name))
-		return
-	}
 	log.LogAttrs(ctx, level, msg, slog.String("member", name), slog.Any("err", urlredact.Error(err)))
 }
 

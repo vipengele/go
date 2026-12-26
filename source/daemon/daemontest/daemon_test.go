@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.vipengele.org/commons/clock/clocktest"
@@ -134,6 +135,22 @@ func TestEarlyExitIsReportedByErr(t *testing.T) {
 	if err := d.Stop(); !errors.Is(err, boom) {
 		t.Fatalf("Stop = %v, want %v", err, boom)
 	}
+}
+
+func TestADaemonWhoseTasksHaveCompletedStopsByItself(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		job := host.NewTask("job", func(context.Context) error { return nil })
+		d := Start(t, Config{Services: []host.Service{job}})
+		synctest.Wait()
+		select {
+		case <-d.Done():
+		default:
+			t.Error("the daemon still runs, want it stopped once its last Task has completed")
+		}
+		if err := d.Err(); err != nil {
+			t.Errorf("Err = %v, want nil", err)
+		}
+	})
 }
 
 func TestStopObservesStopTimeout(t *testing.T) {

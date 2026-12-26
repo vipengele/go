@@ -92,7 +92,7 @@ func (c *lifecycleLogCompanion) Observe(ctx context.Context, e host.Event) {
 
 // record notes e for the member of key and returns the level and message of its record, the
 // message empty when it has none.
-func (c *lifecycleLogCompanion) record(key lifecycleKey, e host.Event) (slog.Level, string) {
+func (c *lifecycleLogCompanion) record(key lifecycleKey, e host.Event) (level slog.Level, msg string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m := c.members[key]
@@ -109,7 +109,7 @@ func (c *lifecycleLogCompanion) record(key lifecycleKey, e host.Event) (slog.Lev
 			return slog.LevelInfo, msgMemberStopped
 		}
 	case host.EventMemberFailed:
-		level, msg := slog.LevelError, msgMemberExited
+		level, msg = slog.LevelError, msgMemberExited
 		switch {
 		case m.stopping && errors.Is(e.Err, host.ErrStopTimeout):
 			level, msg = slog.LevelWarn, msgMemberStopTimedOut
@@ -126,5 +126,5 @@ func (c *lifecycleLogCompanion) record(key lifecycleKey, e host.Event) (slog.Lev
 		}
 		return level, msg
 	}
-	return 0, ""
+	return level, msg
 }

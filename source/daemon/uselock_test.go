@@ -246,6 +246,7 @@ func TestUsedCompanionsKeepNothingRunning(t *testing.T) {
 		"UseInstanceLock": func(t *testing.T, h *host.Host) {
 			UseInstanceLock(h, lockIdentity(), paths.Options{RuntimeDir: t.TempDir()})
 		},
+		"UseLifecycleLog":   func(_ *testing.T, h *host.Host) { UseLifecycleLog(h) },
 		"UseReload":         func(_ *testing.T, h *host.Host) { UseReload(h, seven) },
 		"UseSystemd":        func(_ *testing.T, h *host.Host) { UseSystemd(h) },
 		"UseUpdateGuard":    func(_ *testing.T, h *host.Host) { UseUpdateGuard(h, newFakeGuard(nil)) },

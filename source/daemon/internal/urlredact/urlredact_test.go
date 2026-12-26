@@ -14,6 +14,15 @@ import (
 	"testing"
 )
 
+// partialError is an error whose message may leave out some of the errors it wraps.
+type partialError struct {
+	message string
+	causes  []error
+}
+
+func (e *partialError) Error() string   { return e.message }
+func (e *partialError) Unwrap() []error { return e.causes }
+
 func TestErrorStripsURLCredentialsFromTheText(t *testing.T) {
 	const flat = "*errors.errorString [redacted]"
 	dial := errors.New("dial tcp 10.0.0.1:443: connection refused")
@@ -69,6 +78,11 @@ func TestErrorStripsURLCredentialsFromTheText(t *testing.T) {
 		},
 		{"message with a URL that holds separators", fmt.Errorf("GET %s: %w", "https://u:s3cret\n: x@h/p", dial), "[redacted]: " + dial.Error()},
 		{"message with a URL around two causes", fmt.Errorf("%w: /p?s3cret: %w", dial, io.EOF), "[redacted]: " + dial.Error() + ": EOF"},
+		{
+			"message with a URL that leaves out one of its causes",
+			&partialError{"GET https://h/p?s3cret: EOF", []error{dial, io.EOF}},
+			"[redacted]: EOF",
+		},
 		{"message after the cause", fmt.Errorf("(%w) at /p", urlErr("https://h/p?s3cret")), "(" + line("https://h/p[redacted]") + ") at /p"},
 
 		// A message with no cause is withheld whole.
