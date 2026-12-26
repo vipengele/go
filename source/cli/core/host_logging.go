@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 
@@ -83,16 +82,15 @@ func (a *App) hostedLogger(h *host.Host) (*logging.Logger, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.hostedLogs = logger.Writer()
+	a.hostedLogs, a.hostedLogsHost = logger.Writer(), h
 	return logger, nil
 }
 
-// closeHostedLogs writes what the logger of [UseLogging] holds after its last newline, err being
-// what [host.Host.Run] returned. After a second interrupt or a stop that timed out, abandoned work
-// may still be writing, and a flush in the middle of a line would split a secret past the redactor,
-// as [loggingFlags.flush] describes, so the held bytes stay.
-func (a *App) closeHostedLogs(err error) {
-	if a.hostedLogs == nil || errors.Is(err, host.ErrInterrupted) || errors.Is(err, host.ErrStopTimeout) {
+// closeHostedLogs writes what the logger of [UseLogging] holds after its last newline. While work its
+// Host did not wait for goes on, that work may still be writing, and a flush in the middle of a line
+// would split a secret past the redactor, as [loggingFlags.flush] describes, so the held bytes stay.
+func (a *App) closeHostedLogs() {
+	if a.hostedLogs == nil || a.hostedLogsHost.Abandoned() {
 		return
 	}
 	// The run is over and has nowhere to report an error of the destination.

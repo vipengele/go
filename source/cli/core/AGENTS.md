@@ -147,9 +147,9 @@ library. The `version --json` output is a contract owned by the `cli` project (A
     broken file. It also gives the logging step its flags.
   - The layers `host_config.go` builds restate those of `command/config`'s `Options.Load` and must
     match them.
-  - `Report` closes the writer of the `UseLogging` logger, except after `host.ErrInterrupted` or
-    `host.ErrStopTimeout`, when abandoned work may still write and a flush would split a secret past
-    the redactor.
+  - `Report` closes the writer of the `UseLogging` logger, except while `Abandoned()` of its Host is
+    true, when that work may still write and a flush would split a secret past the redactor. The error
+    of `Run` does not tell whether work goes on.
 - `internal/errrender` — `Render(w, tool, err, renderers)` prints the tree. The summary line is
   `<tool>: <outermost layer's own text>` (no prefix for an empty tool); each inner `%w` layer is a
   `→` row and each error of an `errors.Join` a `•` row, indented two spaces per depth; always UTF-8,

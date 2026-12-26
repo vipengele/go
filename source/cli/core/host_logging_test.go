@@ -266,33 +266,94 @@ func TestHostedLoggingOptionsWithUseLogging(t *testing.T) {
 	}
 }
 
+// held is a member whose Stop blocks until release closes.
+type held struct {
+	host.Service
+	completes bool
+	order     int
+	release   chan struct{}
+}
+
+func (h *held) Completes() bool { return h.completes }
+func (h *held) Order() int      { return h.order }
+
+func (h *held) Stop(ctx context.Context) error {
+	<-h.release
+	return h.Service.Stop(ctx)
+}
+
+// observerFunc is a host.Observer that calls itself.
+type observerFunc func(host.Event)
+
+func (f observerFunc) Observe(_ context.Context, e host.Event) { f(e) }
+
 func TestReportHoldsTheUnfinishedLineOfAbandonedWork(t *testing.T) {
+	boom := errors.New("boom")
+	service := func() *held { return &held{Service: host.NewService("held", blocked)} }
+	// It completes at once and is stopped last, after the signals companion.
+	task := func() *held {
+		nothing := func(context.Context) error { return nil }
+		return &held{Service: host.NewService("held", nothing), completes: true, order: host.OrderFirst}
+	}
+	interrupt := func(f *hosted) { f.signals <- os.Interrupt }
 	tests := []struct {
 		name    string
+		beside  func() *held
+		then    func(*hosted) // what the command does after its write
 		err     error
 		flushed bool
 	}{
-		{name: "nil", flushed: true},
-		{name: "failure", err: errors.New("boom"), flushed: true},
-		{name: "second interrupt", err: host.ErrInterrupted},
-		{name: "stop timed out", err: errors.Join(errors.New("boom"), host.ErrStopTimeout)},
+		{name: "clean run", flushed: true},
+		{name: "failure", then: func(f *hosted) {
+			f.host.Add(host.NewService("bad", func(context.Context) error { return boom }))
+		}, err: boom, flushed: true},
+		{name: "blocked Stop of a completed Task", beside: task},
+		{name: "stop timed out", beside: service, then: interrupt, err: host.ErrStopTimeout},
+		{name: "second interrupt", beside: service, then: func(f *hosted) { interrupt(f); interrupt(f) }, err: host.ErrInterrupted},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newConfigured(t, "", []string{"run"}, logged()...)
-			f.app.Add(runCommand(func(ctx context.Context) error {
-				w, _ := cli.LogWriterFrom(ctx)
-				_, err := w.Write([]byte("unfinished"))
-				return err
-			}))
-			cli.UseLogging(f.host, f.app)
-			if err := f.host.Run(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			f.app.Report(tt.err)
-			if got := f.stderr.String(); strings.Contains(got, "unfinished") != tt.flushed {
-				t.Errorf("flushed %t, stderr %q", tt.flushed, got)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				clk := clocktest.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+				// The grace period is spent once the signals companion has stopped, when only a held
+				// Task is left to stop.
+				spend := observerFunc(func(e host.Event) {
+					if e.Kind == host.EventMemberStopped && e.Member == "signals" {
+						clk.Advance(time.Minute)
+					}
+				})
+				f := newUnadded(t, []string{"run"},
+					[]host.Option{host.WithClock(clk), host.WithGrace(time.Minute), host.WithObserver(spend)}, logged()...)
+				f.app.Add(runCommand(func(ctx context.Context) error {
+					w, _ := cli.LogWriterFrom(ctx)
+					_, err := w.Write([]byte("unfinished"))
+					if tt.then != nil {
+						tt.then(f)
+					}
+					return err
+				}))
+				cli.UseLogging(f.host, f.app)
+				if tt.beside != nil {
+					member := tt.beside()
+					member.release = make(chan struct{})
+					defer close(member.release)
+					f.host.Add(member)
+				}
+				f.host.Add(f.app.Task(f.host))
+
+				result := make(chan error, 1)
+				go func() { result <- f.host.Run(t.Context()) }()
+				synctest.Wait()
+				clk.Advance(time.Minute)
+				err := <-result
+				if !errors.Is(err, tt.err) {
+					t.Fatalf("Run = %v, want %v", err, tt.err)
+				}
+				f.app.Report(err)
+				if got := f.stderr.String(); strings.Contains(got, "unfinished") != tt.flushed {
+					t.Errorf("stderr %q, want the unfinished line written: %t", got, tt.flushed)
+				}
+			})
 		})
 	}
 }

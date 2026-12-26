@@ -50,7 +50,8 @@ const (
 	failed
 )
 
-// launched is one member of an engine. Its fields other than result are the engine's owner's.
+// launched is one member of an engine. Its fields other than result and done are the engine's
+// owner's.
 type launched struct {
 	service Service
 	name    string
@@ -65,8 +66,11 @@ type launched struct {
 	// blocks on it, even once nobody listens.
 	result chan outcome
 
-	// done, completes and companion are read from the member once it is running.
-	done      <-chan struct{}
+	// done is the member's Done. The Start goroutine sets it, when Start returned nil, before it
+	// sends result, and it is read only after result was received.
+	done <-chan struct{}
+
+	// completes and companion are read from the member once it is running.
 	completes bool
 	companion bool
 
@@ -86,7 +90,6 @@ type launched struct {
 // itself no longer changes.
 func (l *launched) run() {
 	l.state = running
-	l.done = l.service.Done()
 	l.completes, l.companion = completes(l.service), isCompanion(l.service)
 	l.task = l.mayBeTask && l.completes && !l.companion
 }
@@ -218,7 +221,14 @@ func (e *engine) launch(ctx context.Context, l *launched) (ok bool, failure erro
 	if l.mayBeTask {
 		e.tree.taskStarting()
 	}
-	go func() { l.result <- guard(l.name, func() error { return l.service.Start(ctx) }) }()
+	launchCall(e.tree, l.result, func() outcome {
+		o := guard(l.name, func() error { return l.service.Start(ctx) })
+		if o.err == nil {
+			l.done = l.service.Done()
+			e.tree.memberStarted(l.done)
+		}
+		return o
+	})
 
 	for {
 		select {
@@ -377,13 +387,11 @@ func (e *engine) stop(ctx context.Context) []error {
 }
 
 // stopMember calls l's Stop and waits, under ctx, for it to return and then for the member to
-// finish: the return of Stop alone is never taken as the member having exited. A member that did
-// not finish is always a timeout, beside the error or panic of its Stop and never repeating one
-// that already matches ErrStopTimeout: the caller of Run takes the absence of ErrStopTimeout to
-// mean that no member is still at work. Once ctx is done it still calls Stop, but for a member
-// other than a Group waits for nothing, so such Stops may overlap those called after them, and
-// their errors and panics are not reported. It reports no timeout for a member that had already
-// finished.
+// finish: the return of Stop alone is never taken as the member having exited. It returns at most
+// one problem of the Stop, a timeout included, and one of the exit. Once ctx is done it still calls
+// Stop, but for a member other than a Group waits for nothing, so such Stops may overlap those
+// called after them, and their errors and panics are not reported. It reports a timeout only for a
+// member that had not already finished.
 func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 	e.tree.observe(ctx, Event{Kind: EventMemberStopping, Member: l.name})
 
@@ -397,7 +405,9 @@ func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 	}
 
 	stopped := make(chan outcome, 1)
-	go func() { stopped <- guard(l.name, func() error { return l.service.Stop(ctx) }) }()
+	launchCall(e.tree, stopped, func() outcome {
+		return guard(l.name, func() error { return l.service.Stop(ctx) })
+	})
 
 	timeout := fmt.Errorf("host: %q: %w", l.name, ErrStopTimeout)
 	var problems []error
@@ -419,10 +429,8 @@ func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 	}
 
 	switch {
-	case !finished:
-		if !errors.Is(errors.Join(problems...), ErrStopTimeout) {
-			problems = append(problems, e.failed(ctx, l, timeout))
-		}
+	case !finished && problems == nil:
+		problems = append(problems, e.failed(ctx, l, timeout))
 	case problem != nil:
 		problems = append(problems, e.failed(ctx, l, problem))
 	case finished:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -638,5 +639,174 @@ func TestObserveGivesAnEventToEveryObserver(t *testing.T) {
 		if err := b.returned(); err != nil {
 			t.Errorf("Run = %v, want nil", err)
 		}
+	})
+}
+
+// wantAbandoned fails the test unless, once every goroutine is blocked, Abandoned reports want.
+func (b *bench) wantAbandoned(when string, want bool) {
+	b.t.Helper()
+	synctest.Wait()
+	if got := b.host.Abandoned(); got != want {
+		b.t.Errorf("Abandoned %s = %t, want %t", when, got, want)
+	}
+}
+
+func TestNothingIsAbandonedByARunThatWaitedForEverything(t *testing.T) {
+	tests := []struct {
+		name string
+		// members builds the members, given one that asks for everything to stop once it has started.
+		members func(b *bench, asks Service) []Service
+		want    error
+	}{
+		{"no member", func(*bench, Service) []Service { return nil }, nil},
+		{"a service", func(b *bench, asks Service) []Service { return []Service{b.fake("a"), asks} }, nil},
+		{"a completed Task", func(b *bench, _ Service) []Service {
+			return []Service{fakeCompanion{b.fake("c")}, NewTask("task", func(context.Context) error { return nil })}
+		}, nil},
+		{"a Group", func(b *bench, asks Service) []Service {
+			return []Service{NewGroup("g", b.fake("a"), NewGroup("inner", b.fake("b"), asks))}
+		}, nil},
+		{"a failed Start", func(b *bench, _ Service) []Service {
+			bad := b.fake("bad")
+			bad.onStart = func(context.Context) error { return errBoom }
+			return []Service{b.fake("a"), NewGroup("g", bad)}
+		}, errBoom},
+		{"a failed Stop of a member that exited", func(b *bench, asks Service) []Service {
+			bad := b.fake("bad")
+			bad.onStop = func(context.Context) error { bad.exit(nil); return errBoom }
+			return []Service{bad, asks}
+		}, errBoom},
+		{"a Stop that panicked of a member that exited", func(b *bench, asks Service) []Service {
+			bad := b.fake("bad")
+			bad.onStop = func(context.Context) error { bad.exit(nil); panic(errBoom) }
+			return []Service{bad, asks}
+		}, errBoom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Abandoned is read with nothing between it and the return of Run, which the scheduler
+			// may interleave with the end of the calls Run waited for.
+			for range 50 {
+				inBubble(t, func(t *testing.T, b *bench) {
+					asks := NewService("asks", func(context.Context) error { return ErrStop })
+					h := newHost(t, []Option{WithClock(b.clock)}, tt.members(b, asks)...)
+					err := h.Run(t.Context())
+					if h.Abandoned() {
+						t.Error("Abandoned = true, want false")
+					}
+					if !errors.Is(err, tt.want) {
+						t.Errorf("Run = %v, want %v", err, tt.want)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestAStopNotWaitedForIsAbandonedUntilItReturns(t *testing.T) {
+	// The grace period is spent before the Stop of the Task, which has completed, is called.
+	tests := []struct {
+		name  string
+		spent EventKind // the event of z at which z has exited and the grace period ends
+	}{
+		{"an Observer outlasts the grace period", EventMemberStopped},
+		{"a member exits at the deadline", EventMemberStopping},
+	}
+	for _, tt := range tests {
+		for _, grouped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/grouped %t", tt.name, grouped), func(t *testing.T) {
+				inBubble(t, func(t *testing.T, b *bench) {
+					release := make(chan struct{})
+					task, z := b.fake("task"), b.fake("z")
+					task.onStop = func(context.Context) error { <-release; return nil }
+					spend := on{tt.spent, "z", func() { z.exit(nil); b.clock.Advance(defaultGrace) }}
+					members := []Service{fakeTask{task}, z}
+					if grouped {
+						members = []Service{NewGroup("g", members...)}
+					}
+					b.run([]Option{WithObserver(spend)}, members...)
+					task.exit(nil)
+					b.stillRunning()
+					b.cancel()
+					if err := b.returned(); err != nil {
+						t.Errorf("Run = %v, want nil", err)
+					}
+					b.wantAbandoned("while the Stop is blocked", true)
+					close(release)
+					b.wantAbandoned("once the Stop has returned", false)
+				})
+			})
+		}
+	}
+}
+
+func TestAMemberThatRunsOnIsAbandonedUntilItExits(t *testing.T) {
+	tests := []struct {
+		name string
+		stop error
+		in   func(Service) Service
+		want string
+	}{
+		{"failed Stop", errBoom, func(s Service) Service { return s }, `host: stop "bad": boom`},
+		{"Stop that returned nil", nil, func(s Service) Service { return s }, `host: "bad": host: stop timed out`},
+		{"failed Stop in a nested Group", errBoom,
+			func(s Service) Service { return NewGroup("g", NewGroup("inner", s)) },
+			`host: stop "g": host: stop "inner": host: stop "bad": boom`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T, b *bench) {
+				bad := b.fake("bad")
+				bad.onStop = func(context.Context) error { return tt.stop }
+				b.run(nil, tt.in(bad))
+				b.cancel()
+				b.stillRunning()
+				b.clock.Advance(defaultGrace)
+				wantMessage(t, b.returned(), tt.want)
+				b.wantAbandoned("while the member runs", true)
+				bad.exit(nil)
+				b.wantAbandoned("once the member has exited", false)
+			})
+		})
+	}
+}
+
+func TestAStartThatOutlastsRunIsAbandonedUntilItsMemberExits(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		release := make(chan struct{})
+		slow := b.fake("slow")
+		slow.onStart = func(context.Context) error { <-release; return nil }
+		slow.onStop = func(context.Context) error { return nil }
+		b.run(nil, slow)
+		b.cancel()
+		b.clock.Advance(defaultGrace)
+		wantErrors(t, b.returned(), ErrStopTimeout)
+		b.wantAbandoned("while the Start is blocked", true)
+		close(release)
+		b.wantAbandoned("while the member runs", true)
+		slow.exit(nil)
+		b.wantAbandoned("once the member has exited", false)
+	})
+}
+
+func TestTheStopIsAbandonedAfterASecondSignalUntilItEnds(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		signals := b.useSignals()
+		first, last := make(chan struct{}), make(chan struct{})
+		a, z := b.fake("a"), b.fake("z")
+		a.onStop = func(context.Context) error { <-last; a.exit(nil); return nil }
+		z.onStop = func(context.Context) error { <-first; z.exit(nil); return nil }
+		b.start(a, z)
+		signals <- os.Interrupt
+		signals <- os.Interrupt
+		if err := b.returned(); err != ErrInterrupted {
+			t.Errorf("Run = %v, want %v", err, ErrInterrupted)
+		}
+		b.wantAbandoned("while the first Stop is blocked", true)
+		close(first)
+		b.wantAbandoned("while the last Stop is blocked", true)
+		close(last)
+		b.wantAbandoned("once every member has stopped", false)
+		b.stoppedOnce()
 	})
 }

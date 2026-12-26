@@ -125,9 +125,9 @@ func (a *App) Task(h *host.Host) host.Task {
 // [spec.ReportedError]. The stack of every [host.PanicError] in err follows them.
 //
 // Ahead of them, Report writes what the logger of [UseLogging] holds of a line without its newline,
-// unless err holds [host.ErrInterrupted] or [host.ErrStopTimeout].
+// unless work the Host did not wait for is still going on ([host.Host.Abandoned]).
 func (a *App) Report(err error) int {
-	a.closeHostedLogs(err)
+	a.closeHostedLogs()
 	if err == nil {
 		if c := a.hostedCommand; c != nil && c.Load() != commandBegan {
 			return ExitInterrupted
