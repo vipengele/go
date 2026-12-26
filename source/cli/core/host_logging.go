@@ -24,13 +24,13 @@ const (
 //
 // The level and the format are each, first match wins: what --log-level, -v, -q and --log-format
 // set; the key "logging.level" or "logging.format" of the configuration [UseConfiguration] loads,
-// when it has one that is not empty; info and text. No other configuration of h is read. A value of
-// either key that its flag would refuse is a failure of [host.Host.Run] that names the key. A
-// command line that is refused sets nothing, and the command reports the usage error.
+// which must be a string field, when it has one that is not empty; info and text. No other
+// configuration of h is read. A value of either key that its flag would refuse is a failure of
+// [host.Host.Run] that names the key. A command line that is refused sets nothing, and the command
+// reports the usage error.
 //
-// Neither h nor [App.Report] flushes the logger: whoever writes raw output through [LogWriterFrom]
-// ends its last line. Call UseLogging before h runs, before or after UseConfiguration, and leave the
-// logging step of h to it.
+// Whoever takes a writer from [LogWriterFrom] closes it. Call UseLogging before h runs, before or
+// after UseConfiguration, and leave the logging step of h to it.
 func UseLogging(h *host.Host, app *App) {
 	WithLogging()(&app.settings)
 	h.ConfigureLogging(app.hostedLogger)

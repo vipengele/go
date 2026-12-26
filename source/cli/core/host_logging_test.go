@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -162,20 +163,29 @@ func TestUseLoggingRefusesAConfiguredValue(t *testing.T) {
 	}
 }
 
-func TestUseLoggingRedacts(t *testing.T) {
-	f := newConfigured(t, "", []string{"run"},
+// newQuietRun is a hosted "run" command with [cli.UseLogging], the prefix rule "ghp_" and fn as its
+// run function. Under -q the Host writes no record of its own, which would race with what fn writes
+// straight to the unsynchronised standard error.
+func newQuietRun(t *testing.T, fn func(context.Context) error) *hosted {
+	t.Helper()
+	f := newConfigured(t, "", []string{"run", "-q"},
 		logged(cli.WithRedaction(redaction.NewRedaction().Prefixes("ghp_")))...)
-	f.app.Add(runCommand(func(ctx context.Context) error {
+	f.app.Add(runCommand(fn))
+	cli.UseLogging(f.host, f.app)
+	return f
+}
+
+func TestUseLoggingRedacts(t *testing.T) {
+	f := newQuietRun(t, func(ctx context.Context) error {
 		logger, _ := cli.LoggerFrom(ctx)
-		logger.InfoContext(ctx, "call", "Authorization", "Bearer abc123", "token", "ghp_def456")
+		logger.ErrorContext(ctx, "call", "Authorization", "Bearer abc123", "token", "ghp_def456")
 		w, ok := cli.LogWriterFrom(ctx)
 		if !ok {
 			return errors.New("no writer")
 		}
 		_, err := w.Write([]byte("raw ghp_ghi789\n"))
 		return err
-	}))
-	cli.UseLogging(f.host, f.app)
+	})
 
 	got := f.run()
 	for _, secret := range []string{"abc123", "def456", "ghi789"} {
@@ -263,25 +273,91 @@ func TestHostedLoggingOptionsWithUseLogging(t *testing.T) {
 	}
 }
 
-func TestReportNeverSplitsASecretOfAnUnfinishedLine(t *testing.T) {
-	f := newConfigured(t, "", []string{"run"},
-		logged(cli.WithRedaction(redaction.NewRedaction().Prefixes("ghp_")))...)
-	var w *redaction.Writer
-	f.app.Add(runCommand(func(ctx context.Context) error {
-		w, _ = cli.LogWriterFrom(ctx)
-		_, err := w.Write([]byte("raw gh"))
-		return err
-	}))
-	cli.UseLogging(f.host, f.app)
-
-	if got := f.run(); got.code != cli.ExitOK || strings.Contains(got.stderr, "raw") {
-		t.Errorf("code %d, stderr %q; want code 0 and the unfinished line held", got.code, got.stderr)
+func TestHostedLogWriterKeepsItsUnfinishedLine(t *testing.T) {
+	lines := []struct{ name, chunk, rest, want string }{
+		{name: "inside a prefix", chunk: "raw gh", rest: "p_SECRETREST\n", want: "raw ghp_[REDACTED]\n"},
+		{name: "inside a token", chunk: "raw ghp_abc", rest: "SECRETREST\n", want: "raw ghp_[REDACTED]\n"},
+		{
+			name: "before the value of a key", chunk: "Authorization: Bearer ", rest: "SECRETREST\n",
+			want: "Authorization: [REDACTED:credential]\n",
+		},
 	}
-	if _, err := w.Write([]byte("p_def456\n")); err != nil {
+	// What else is written while the line is unfinished.
+	others := []struct {
+		name  string
+		write func(ctx context.Context, h *host.Host) error
+	}{
+		{name: "nothing", write: func(context.Context, *host.Host) error { return nil }},
+		{name: "a record", write: func(ctx context.Context, h *host.Host) error {
+			h.Logger().ErrorContext(ctx, "from-member")
+			return nil
+		}},
+		{name: "a stream that ends", write: func(ctx context.Context, _ *host.Host) error {
+			w, _ := cli.LogWriterFrom(ctx)
+			_, err := w.Write([]byte("other"))
+			return errors.Join(err, w.Close())
+		}},
+	}
+	for _, line := range lines {
+		for _, other := range others {
+			t.Run(line.name+"/"+other.name, func(t *testing.T) {
+				var f *hosted
+				var w *redaction.Writer
+				f = newQuietRun(t, func(ctx context.Context) error {
+					w, _ = cli.LogWriterFrom(ctx)
+					_, err := w.Write([]byte(line.chunk))
+					return errors.Join(err, other.write(ctx, f.host))
+				})
+
+				got := f.run()
+				if got.code != cli.ExitOK {
+					t.Fatalf("code %d, stderr %q; want code 0", got.code, got.stderr)
+				}
+				if _, err := w.Write([]byte(line.rest)); err != nil {
+					t.Fatal(err)
+				}
+				if raw := strings.TrimPrefix(f.stderr.String(), got.stderr); raw != line.want {
+					t.Errorf("the line is written as %q after %q; want %q", raw, got.stderr, line.want)
+				}
+			})
+		}
+	}
+}
+
+func TestHostedLogWriterWritesItsLastLineWhenClosed(t *testing.T) {
+	tests := map[string]string{
+		"fatal: cannot open repo": "fatal: cannot open repo",
+		"fatal: bad ghp_def456":   "fatal: bad ghp_[REDACTED]",
+	}
+	for tail, want := range tests {
+		t.Run(want, func(t *testing.T) {
+			f := newQuietRun(t, func(ctx context.Context) error {
+				w, _ := cli.LogWriterFrom(ctx)
+				_, err := w.Write([]byte(tail))
+				return errors.Join(err, w.Close())
+			})
+			f.want(cli.ExitOK, want)
+		})
+	}
+}
+
+func TestHostedLogWriterWritesToTheStandardErrorOfTheCommand(t *testing.T) {
+	var records bytes.Buffer
+	logger, err := logging.New(logging.Options{
+		Level: slog.LevelError, Writer: &records, Redaction: redaction.NewRedaction().Prefixes("ghp_"),
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.stderr.String(); strings.Contains(got, "def456") || !strings.Contains(got, "raw ghp_[REDACTED]\n") {
-		t.Errorf("stderr %q; want the line written redacted", got)
+	f := newHosted(t, []string{"run"}, []host.Option{host.WithLogger(logger)})
+	f.app.Add(runCommand(func(ctx context.Context) error {
+		w, _ := cli.LogWriterFrom(ctx)
+		_, err := w.Write([]byte("raw ghp_def456\n"))
+		return err
+	}))
+	f.want(cli.ExitOK, "raw ghp_[REDACTED]\n")
+	if records.Len() != 0 {
+		t.Errorf("the logger of the Host wrote %q; want nothing", records.String())
 	}
 }
 

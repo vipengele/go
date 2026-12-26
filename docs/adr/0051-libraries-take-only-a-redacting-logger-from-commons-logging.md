@@ -73,5 +73,6 @@ the gap a disclosure and not only a noisy terminal.
 ## Consequences
 
 - Request and body logging of the HTTP client and server (their own Features) log through this type.
-- `cli/core`'s `LoggerFrom` and `LogWriterFrom` return the Redacting logger and its writer.
+- `cli/core`'s `LoggerFrom` and `LogWriterFrom` return the Redacting logger and its writer, or, under a
+  `host.Host`, a writer with its rules for one stream.
 - Redaction of bodies is a separate library (the redaction Feature) that the request logging calls.

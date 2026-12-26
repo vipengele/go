@@ -123,9 +123,6 @@ func (a *App) Task(h *host.Host) host.Task {
 //
 // Those errors are written as ExecuteArgs writes one, without the ones that carry a
 // [spec.ReportedError]. The stack of every [host.PanicError] in err follows them.
-//
-// Report does not flush the logger of [UseLogging]: a line without its newline stays held, as
-// [LogWriterFrom] describes.
 func (a *App) Report(err error) int {
 	if err == nil {
 		if c := a.hostedCommand; c != nil && c.Load() != commandBegan {
@@ -293,9 +290,10 @@ func (a *App) dryRun(h *host.Host) (parsedLine, bool) {
 }
 
 // hostedHook returns the pre-run hook of a command run by h, which stores the logger of h in the
-// context, where [LoggerFrom] reads it, and refuses the values of the flags of [WithLogging] that
-// [loggingFlags.hook] refuses. It installs no logger and leaves the writer slot empty, so that
-// flush does not end the stream of a writer the other members of h log through.
+// context, where [LoggerFrom] reads it, beside the standard error of the command, which the writers
+// of [LogWriterFrom] write to, and refuses the values of the flags of [WithLogging] that
+// [loggingFlags.hook] refuses. It installs no logger and leaves the writer slot empty, as the owner
+// of each of those writers closes it.
 func (f loggingFlags) hostedHook(h *host.Host, verbose, quiet *spec.FlagOf[bool]) PreRunHook {
 	return func(ctx context.Context, inv *spec.Invocation, cmd spec.CommandInfo) (context.Context, error) {
 		if f.level != nil {
@@ -303,6 +301,7 @@ func (f loggingFlags) hostedHook(h *host.Host, verbose, quiet *spec.FlagOf[bool]
 				return ctx, &cobra.UsageError{Path: commandPath(cmd), Err: err}
 			}
 		}
+		ctx = context.WithValue(ctx, hostedStderrKey{}, inv.Env.Stderr)
 		return context.WithValue(ctx, loggerKey{}, h.Logger()), nil
 	}
 }

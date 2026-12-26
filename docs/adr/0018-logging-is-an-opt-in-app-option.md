@@ -104,8 +104,8 @@ public package `go.vipengele.org/cli/core/logging`.
   on overflow. A final line without a newline is held until `Flush` or `Close`, or until the run ends, when the
   App flushes it on the run's own goroutine. A run abandoned on a second interrupt flushes when
   that run ends, never earlier, so the flush cannot race a write. In a run hosted by a `host.Host`
-  the App flushes nothing, because other members, and work they leave behind, may be in the middle
-  of a line.
+  each call of `cli.LogWriterFrom(ctx)` returns a redacting writer of its own over the stderr of the
+  command, for one stream. Its caller closes it, because only the caller knows when the stream ends.
 - **One default per process.** The default is process-wide, so executions that overlap in one
   process, of one App or of two, share the logger installed last, and a record written through the
   default may go to the stderr of another execution. Code that needs the logger of its own

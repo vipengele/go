@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 
@@ -188,6 +189,10 @@ func (f loggingFlags) options(inv *spec.Invocation, verbose, quiet *spec.FlagOf[
 // it builds.
 type loggerKey struct{}
 
+// hostedStderrKey is the context key under which [loggingFlags.hostedHook] stores the standard error
+// of a command run by a Host, which the writers of [LogWriterFrom] write to.
+type hostedStderrKey struct{}
+
 // LoggerFrom returns the Redacting logger the hook of [WithLogging] built for the command that
 // runs, whose handler the installed [slog.Default] writes through, from the context its run
 // function, a later [PreRunHook] or a [PostRunHook] receives, and whether the context carries one.
@@ -207,18 +212,23 @@ func LoggerFrom(ctx context.Context) (*logging.Logger, bool) {
 // exactly when the logger of the Host has no such writer, as one of [logging.Default] or
 // [logging.Wrap] has none. Text written to it, raw or subprocess output
 // included, is redacted like the records of the logger, each line read as JSON or as plain text by
-// its own shape whatever --log-format, and reaches the env.Stderr of the execution line by line; the
-// App flushes what it still holds, a line without its newline, when the run ends, which for a run
-// abandoned on a second interrupt is after the execution returns.
+// its own shape whatever --log-format, and reaches the env.Stderr of the execution line by line.
+// Without a Host the App ends the writer itself: it flushes what the writer still holds, a line
+// without its newline, when the run ends, which for a run abandoned on a second interrupt is after
+// the execution returns.
 //
-// Under a Host the App flushes nothing, as the members of the Host share the writer and may write to
-// it for as long as the process lives. End raw output with a newline: an unfinished line is held, and
-// lost when the process exits. Do not call [redaction.Writer.Flush] on the shared writer: it writes
-// what any member left unfinished, and the rest of a secret that a flush splits is written in clear.
+// Under a Host every call returns a writer of its own, for one stream: take one for the standard
+// output and one for the standard error of a subprocess. It redacts by the rules of the logger of the
+// Host and writes to the standard error of the command, wherever that logger writes. Call
+// [redaction.Writer.Close] when the stream ends: the App closes no such writer, and a last line
+// without its newline is lost if nobody does.
 func LogWriterFrom(ctx context.Context) (*redaction.Writer, bool) {
 	logger, ok := LoggerFrom(ctx)
 	if !ok || logger.Writer() == nil {
 		return nil, false
+	}
+	if stderr, ok := ctx.Value(hostedStderrKey{}).(io.Writer); ok {
+		return logger.RedactingWriter(stderr), true
 	}
 	return logger.Writer(), true
 }
