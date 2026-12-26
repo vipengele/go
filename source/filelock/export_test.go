@@ -1,6 +1,9 @@
 package filelock
 
-import "os"
+import (
+	"io/fs"
+	"os"
+)
 
 // PollInterval exposes pollInterval to the external tests.
 const PollInterval = pollInterval
@@ -16,8 +19,8 @@ func NewWith(path string, opts ...Option) Locker {
 	return newLocker(path, opts...)
 }
 
-// WithRootCalls replaces the effective uid and the change of owner, so a test can take the path of
-// root's as any account.
-func WithRootCalls(geteuid func() int, chown func(f *os.File, uid, gid int) error) Option {
-	return func(l *fileLocker) { l.geteuid, l.chown = geteuid, chown }
+// WithRootCalls replaces the effective uid, the owner read from the directory and the change of
+// owner, so a test can take the path of root's as any account.
+func WithRootCalls(geteuid func() int, ownerOf func(fs.FileInfo) (uid, gid int), chown func(f *os.File, uid, gid int) error) Option {
+	return func(l *fileLocker) { l.geteuid, l.ownerOf, l.chown = geteuid, ownerOf, chown }
 }

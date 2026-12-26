@@ -57,10 +57,15 @@ type lockCalls struct {
 type Option func(*fileLocker)
 
 // WithInheritedOwner makes the lock file root creates usable by the account the directory belongs
-// to. On Unix, when the effective uid is 0, a lock file that Lock or TryLock creates gets the uid
-// and gid of its directory; when that fails, the lock fails and no file is left. A lock file that
-// exists keeps its owner, and a symbolic link at the path that leaves the directory is an error.
-// For any other account, and on other systems, the option does nothing.
+// to. On Unix, when the effective uid is 0, a lock file that Lock or TryLock creates in a directory
+// of another account gets the directory's uid and gid. The file system must have hard links, which
+// put the file in place with its owner already set. When any of it fails, the lock fails and no
+// file is left. A lock file that exists keeps its owner.
+//
+// For root, a symbolic link at the path that is absolute or leaves the directory is an error. Every
+// directory above the lock file's own must belong to root: the owner of one could put another
+// directory in its place, and root would lock there. For any other account, and on other systems,
+// the option does nothing.
 func WithInheritedOwner() Option {
 	return func(l *fileLocker) { l.inheritOwner = true }
 }
@@ -78,8 +83,10 @@ type fileLocker struct {
 	calls        lockCalls
 	inheritOwner bool
 
-	// geteuid and chown are os.Geteuid and (*os.File).Chown. Tests replace them.
+	// geteuid, ownerOf and chown are os.Geteuid, the package's ownerOf and (*os.File).Chown. Tests
+	// replace them.
 	geteuid func() int
+	ownerOf func(info fs.FileInfo) (uid, gid int)
 	chown   func(f *os.File, uid, gid int) error
 }
 
@@ -101,6 +108,7 @@ func newLocker(path string, opts ...Option) *fileLocker {
 		path:    path,
 		calls:   lockCalls{tryLock: tryLock, unlockFile: unlockFile},
 		geteuid: os.Geteuid,
+		ownerOf: ownerOf,
 		chown:   (*os.File).Chown,
 	}
 
@@ -199,28 +207,33 @@ func (l *fileLocker) openOwned() (*os.File, error) {
 	}
 	defer func() { _ = root.Close() }()
 
+	info, err := root.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+
+	uid, gid := l.ownerOf(info)
+	if uid == 0 {
+		return root.OpenFile(base, os.O_RDWR|os.O_CREATE, 0o600)
+	}
+
 	f, err := root.OpenFile(base, os.O_RDWR, 0)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return f, err
 	}
 
-	if err := l.createOwned(root, base); err != nil {
+	if err := l.createOwned(root, base, uid, gid); err != nil {
 		return nil, err
 	}
 
 	return root.OpenFile(base, os.O_RDWR, 0)
 }
 
-// createOwned creates the file base in root with the owner of root, and leaves one that has appeared
+// createOwned creates the file base in root with the owner uid and gid, and leaves one that has appeared
 // there alone. The file gets its owner under a temporary name and is then linked to base: the
 // directory's owner never finds a lock file it cannot open, and a failure never removes one that
 // another process holds. The owner changes only through the handle of the file created here.
-func (l *fileLocker) createOwned(root *os.Root, base string) error {
-	info, err := root.Stat(".")
-	if err != nil {
-		return err
-	}
-
+func (l *fileLocker) createOwned(root *os.Root, base string, uid, gid int) error {
 	tmp := "." + base + ".tmp-" + rand.Text()
 
 	f, err := root.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
@@ -229,7 +242,6 @@ func (l *fileLocker) createOwned(root *os.Root, base string) error {
 	}
 	defer func() { _ = root.Remove(tmp) }()
 
-	uid, gid := ownerOf(info)
 	if err := errors.Join(l.chown(f, uid, gid), f.Close()); err != nil {
 		return err
 	}

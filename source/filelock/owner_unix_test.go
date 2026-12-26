@@ -7,6 +7,7 @@ package filelock_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -33,6 +34,9 @@ func ownerOf(t *testing.T, path string) (uid, gid int) {
 
 func root() int { return 0 }
 
+// service is the owner the tests make a directory have, whoever runs them.
+func service(fs.FileInfo) (uid, gid int) { return serviceID, serviceID }
+
 func TestInheritedOwnerGivesACreatedFileToTheDirectorysOwner(t *testing.T) {
 	t.Parallel()
 
@@ -46,19 +50,18 @@ func TestInheritedOwnerGivesACreatedFileToTheDirectorysOwner(t *testing.T) {
 			t.Parallel()
 
 			path := lockPath(t)
-			wantUID, wantGID := ownerOf(t, filepath.Dir(path))
 			calls := 0
 
 			l := filelock.NewWith(path, filelock.WithInheritedOwner(),
-				filelock.WithRootCalls(root, func(_ *os.File, uid, gid int) error {
+				filelock.WithRootCalls(root, service, func(_ *os.File, uid, gid int) error {
 					calls++
 
 					if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 						t.Errorf("stat of the lock path = %v, want nothing there before its owner is set", err)
 					}
 
-					if uid != wantUID || gid != wantGID {
-						t.Errorf("owner given = %d:%d, want %d:%d", uid, gid, wantUID, wantGID)
+					if uid != serviceID || gid != serviceID {
+						t.Errorf("owner given = %d:%d, want %d:%d", uid, gid, serviceID, serviceID)
 					}
 
 					return nil
@@ -116,7 +119,7 @@ func TestOwnerIsLeftAlone(t *testing.T) {
 			}
 
 			l := filelock.NewWith(path, append(tt.opts,
-				filelock.WithRootCalls(tt.geteuid, func(*os.File, int, int) error {
+				filelock.WithRootCalls(tt.geteuid, service, func(*os.File, int, int) error {
 					t.Error("the owner changes, want it left alone")
 
 					return nil
@@ -125,6 +128,21 @@ func TestOwnerIsLeftAlone(t *testing.T) {
 			lockOrFatal(t, t.Context(), l)()
 		})
 	}
+}
+
+// TestDirectoryOfRootsNeedsNoHandOver takes no step a file system without owners or hard links
+// refuses.
+func TestDirectoryOfRootsNeedsNoHandOver(t *testing.T) {
+	t.Parallel()
+
+	path := lockPath(t)
+
+	l := filelock.NewWith(path, filelock.WithInheritedOwner(),
+		filelock.WithRootCalls(root, func(fs.FileInfo) (int, int) { return 0, 0 }, func(*os.File, int, int) error {
+			return syscall.EPERM
+		}))
+
+	lockOrFatal(t, t.Context(), l)()
 }
 
 // TestRootFollowsNoLink puts a link at the lock path, as the account the directory belongs to can.
@@ -148,7 +166,7 @@ func TestRootFollowsNoLink(t *testing.T) {
 			}
 
 			l := filelock.NewWith(path, filelock.WithInheritedOwner(),
-				filelock.WithRootCalls(root, func(*os.File, int, int) error { return nil }))
+				filelock.WithRootCalls(root, service, func(*os.File, int, int) error { return nil }))
 
 			unlock, err := l.TryLock()
 			if err == nil {
@@ -169,7 +187,7 @@ func TestFailedChownLeavesNoFile(t *testing.T) {
 	path := lockPath(t)
 
 	l := filelock.NewWith(path, filelock.WithInheritedOwner(),
-		filelock.WithRootCalls(root, func(*os.File, int, int) error { return syscall.EPERM }))
+		filelock.WithRootCalls(root, service, func(*os.File, int, int) error { return syscall.EPERM }))
 
 	_, err := l.TryLock()
 	if !errors.Is(err, syscall.EPERM) {
@@ -193,7 +211,7 @@ func TestLockFileCreatedMeanwhileIsUsed(t *testing.T) {
 	var other func()
 
 	l := filelock.NewWith(path, filelock.WithInheritedOwner(),
-		filelock.WithRootCalls(root, func(*os.File, int, int) error {
+		filelock.WithRootCalls(root, service, func(*os.File, int, int) error {
 			var err error
 			other, err = filelock.New(path).TryLock()
 
