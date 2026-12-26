@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -50,11 +52,20 @@ type lockCalls struct {
 	unlockFile func(f *os.File) error
 }
 
-// option configures a fileLocker in newLocker.
-type option func(*fileLocker)
+// Option configures the Locker New returns.
+type Option func(*fileLocker)
+
+// WithInheritedOwner makes the lock file root creates usable by the account the directory belongs
+// to. On Unix, when the effective uid is 0, a lock file that Lock or TryLock creates gets the uid
+// and gid of its directory; when that fails, the lock fails and the file is removed. A lock file
+// that exists keeps its owner. For any other account, and on other systems, the option does
+// nothing.
+func WithInheritedOwner() Option {
+	return func(l *fileLocker) { l.inheritOwner = true }
+}
 
 // withLockCalls replaces the platform's system calls with tryLock and unlockFile.
-func withLockCalls(tryLock func(f *os.File) (bool, error), unlockFile func(f *os.File) error) option {
+func withLockCalls(tryLock func(f *os.File) (bool, error), unlockFile func(f *os.File) error) Option {
 	return func(l *fileLocker) {
 		l.calls = lockCalls{tryLock: tryLock, unlockFile: unlockFile}
 	}
@@ -62,26 +73,34 @@ func withLockCalls(tryLock func(f *os.File) (bool, error), unlockFile func(f *os
 
 // fileLocker locks the file at path through calls.
 type fileLocker struct {
-	path  string
-	calls lockCalls
+	path         string
+	calls        lockCalls
+	inheritOwner bool
+
+	// geteuid and chown are os.Geteuid and (*os.File).Chown. Tests replace them.
+	geteuid func() int
+	chown   func(f *os.File, uid, gid int) error
 }
 
 // New returns a Locker on the file at path. New does not touch the file; Lock creates it when it
-// is missing.
+// is missing. The file it creates belongs to the account that locks, and is 0600, so no other
+// account but root can lock it afterwards, unless WithInheritedOwner is given.
 //
 // Lock fails, without opening the file, when ctx is already done, even when the lock is free. A
 // directory that does not exist is an error. Every error has the form
 // "filelock: <op> <path>: <cause>" and wraps its cause: the context's error when ctx is done while
 // waiting, ErrUnsupported on a platform without a lock. TryLock takes no context and makes a single
 // attempt; its error wraps ErrLocked when the lock is held.
-func New(path string) Locker {
-	return newLocker(path)
+func New(path string, opts ...Option) Locker {
+	return newLocker(path, opts...)
 }
 
-func newLocker(path string, opts ...option) *fileLocker {
+func newLocker(path string, opts ...Option) *fileLocker {
 	l := &fileLocker{
-		path:  path,
-		calls: lockCalls{tryLock: tryLock, unlockFile: unlockFile},
+		path:    path,
+		calls:   lockCalls{tryLock: tryLock, unlockFile: unlockFile},
+		geteuid: os.Geteuid,
+		chown:   (*os.File).Chown,
 	}
 
 	for _, opt := range opts {
@@ -99,7 +118,7 @@ func (l *fileLocker) Lock(ctx context.Context) (func(), error) {
 		return nil, l.wrap("lock", err)
 	}
 
-	f, err := os.OpenFile(l.path, os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := l.open()
 	if err != nil {
 		return nil, l.wrap("open", err)
 	}
@@ -131,7 +150,7 @@ func (l *fileLocker) Lock(ctx context.Context) (func(), error) {
 
 // TryLock opens the file and makes one attempt at the lock. It closes the file on every failure.
 func (l *fileLocker) TryLock() (func(), error) {
-	f, err := os.OpenFile(l.path, os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := l.open()
 	if err != nil {
 		return nil, l.wrap("open", err)
 	}
@@ -150,6 +169,58 @@ func (l *fileLocker) TryLock() (func(), error) {
 	}
 
 	return l.release(f), nil
+}
+
+// open opens the lock file, creating it when it is missing.
+func (l *fileLocker) open() (*os.File, error) {
+	if l.inheritOwner && l.geteuid() == 0 {
+		f, err := l.createOwned()
+		if !errors.Is(err, fs.ErrExist) {
+			return f, err
+		}
+	}
+
+	return os.OpenFile(l.path, os.O_RDWR|os.O_CREATE, 0o600)
+}
+
+// createOwned creates the lock file and gives it the owner of its directory. When anything is at
+// the path already, a symbolic link included, it changes nothing and the error matches
+// fs.ErrExist.
+//
+// It opens the directory once and works inside it. An account that owns a parent of the directory
+// can put another one in its place at any moment; with the path resolved twice, a file created in a
+// directory of root's could be given to the owner of the other one.
+func (l *fileLocker) createOwned() (*os.File, error) {
+	dir, base := filepath.Split(l.path)
+	if dir == "" {
+		dir = "."
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	info, err := root.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+
+	f, err := root.OpenFile(base, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+
+	uid, gid := ownerOf(info)
+	if err := l.chown(f, uid, gid); err != nil {
+		_ = f.Close()
+		_ = root.Remove(base)
+
+		return nil, err
+	}
+
+	return f, nil
 }
 
 // release returns the unlock function for f: it releases the lock and closes f once, however many
