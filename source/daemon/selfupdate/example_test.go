@@ -15,7 +15,8 @@ import (
 	"go.vipengele.org/update"
 )
 
-// buildVersion is the version of the running build, which a tool sets when it is linked.
+// buildVersion stands in for the version of the running build, which a tool reads from
+// go.vipengele.org/cli/core/buildinfo.
 const buildVersion = "v1.0.0"
 
 // mytool is the identity of the tool, whose EnvPrefix makes MYTOOL_HOME its home root.
