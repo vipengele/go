@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-632-service-status",
+  "created": "2026-12-26T11:20:03Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "3167c1f885175e3d6df37538dbbcbad24623a602",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-26T11:20:03Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
