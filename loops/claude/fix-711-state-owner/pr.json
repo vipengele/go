@@ -500,16 +500,322 @@
       "severity": "AMBER",
       "test": "none: a documentation statement; no test reads it",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:test-coverage",
+      "commit": "551f51646f9bf82884d736b2b6f1d2c0a43faca7",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:test-coverage",
+        "failure_scenario": "A later edit makes ownerOf in source/cli/state/owner_unix.go or source/filelock/owner_unix.go return the wrong fields, or drops the Chown wiring in newSteps for a no-op. CI runs as an unprivileged user. TestInheritedOwnerRule and the filelock tests inject their own OwnerOf and Chown, so they pass. TestRootGivesTheFileAway, TestRootGivesTheLockFileAway and TestServiceBootsAfterAnUpdateRootRecorded skip. The break ships, and after a root update the service's Boot fails with permission denied.",
+        "fingerprint": "1c7f309d233d",
+        "issue": "Every test that uses the real ownerOf and the real (*os.File).Chown with WithInheritedOwner skips unless it runs as root, and the change's own AGENTS.md files say no CI job does that. The tests that do run replace Geteuid, OwnerOf and Chown with fakes. The production wiring of the ownership hand-over is therefore unverified in CI in all three packages (state, filelock, selfupdate), and a regression would show as a green run with skips. The harm is a service that cannot read its record or lock after a root update.",
+        "origin": "introduced",
+        "path": "source/cli/state/owner_unix_test.go",
+        "roots": [
+          5058825060
+        ],
+        "severity": "AMBER",
+        "start_line": 45
+      },
+      "fingerprint": "1c7f309d233d",
+      "fix_files": [
+        "source/cli/state/owner_unix_test.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 45,
+      "loses": "a service that cannot read its record when the real calls break",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/cli/state/owner_unix_test.go",
+      "reachable_by": "source/cli/state/owner_unix_test.go:43",
+      "reason": "a test runs the real owner reading and the real change of owner with the effective uid alone replaced, so any account runs them in CI",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestRealOwnerCallsGiveTheDirectorysOwner",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:privilege-boundary",
+      "commit": "aa8f1414244c06a801a397e347cac9381398c427",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:privilege-boundary",
+        "failure_scenario": "A tool copies the example layout with dir=/var/lib/demo owned by the service account, the record at /var/lib/demo/update.json and StateDir=/var/lib/demo/update. An operator runs `demo update` as root, and dirLocker.locker (source/update/config.go:326) creates the StateDir as root 0700. The compromised service account owns /var/lib/demo, so it renames `update` away, creates its own `update` directory, and puts a symlink update.lock -> /etc/nologin in it. On the next root update, config.go:329 calls filelock.New without WithInheritedOwner. source/filelock/filelock.go:189 then opens the path with O_RDWR|O_CREATE, follows the link and creates /etc/nologin as root, which blocks non-root logins. The account can also swap the temporary file of the StateDir's state.SaveJSON (source/update/state.go:167) for a link between creation and openForSync (source/cli/state/write.go:59), so root chmods a file of its choosing to 0600. The service account could do neither by itself.",
+        "fingerprint": "44d990cd54c3",
+        "issue": "The example puts the update StateDir in a subdirectory of the directory that holds the self-update record. In the root-command/unprivileged-service setup this change documents, that parent directory belongs to the service account. Whoever owns the parent can rename the root-owned StateDir and substitute their own. The new NewUpdate documentation (source/daemon/daemoncmd/update.go:86-88) only asks for a directory of root's 'apart from the record's'. A root-owned subdirectory appears to satisfy that, and the parent-directory requirement stated for the record is never stated for StateDir. Following the example gives a compromised service account root file creation and chmod outside its directory, because the StateDir writers use plain paths, not one os.Root.",
+        "origin": "introduced",
+        "path": "source/daemon/daemoncmd/example_test.go",
+        "roots": [
+          5058825062
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "44d990cd54c3",
+      "fix_files": [
+        "source/daemon/daemoncmd/example_test.go",
+        "source/daemon/daemoncmd/update.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": "the host of a tool that copies the example",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/daemon/daemoncmd/example_test.go",
+      "reachable_by": "source/daemon/daemoncmd/example_test.go:42",
+      "reason": "the example keeps the two directories side by side, and NewUpdate says the StateDir is not inside the record's directory and that every directory above it is root's",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: an example layout and a documentation statement",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/update_guard.go:45-47"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "path>.lock is root:root 0600 in a directory owned by the service's account. That is what an update run as root with a release built before this option leaves, or a service that first ran as root and then got a service.Config.User. Root runs the update command, and Begin (source/daemon/daemoncmd/update.go:142) calls Lock. OpenFile(base, O_RDWR) succeeds as root, the record is written pending with the service's owner, and the service is restarted. As the unprivileged account, Boot calls FileStore.Update, and os.OpenFile on the 0600 root-owned lock returns EACCES. Boot fails on every start, before it can count an attempt.",
+        "fingerprint": "2e2b609bc6b0",
+        "issue": "When root finds an existing lock file it owns itself inside a directory another account owns, openOwned uses it silently. The record heals (a root-owned record gets the directory's owner), but the lock does not. The root update command therefore succeeds and restarts the service into a state where the service cannot open the lock. Boot then fails on every start and the service stays down. The FileStore comment tells the operator to chown by hand, but nothing reports the condition while root is present and the install could still be rolled back.",
+        "origin": "preexisting",
+        "path": "source/filelock/filelock.go",
+        "roots": [
+          5058825070
+        ],
+        "severity": "AMBER",
+        "start_line": 223
+      },
+      "fingerprint": "2e2b609bc6b0",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 223,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "root took the lock before the service ever booted with the guard, with a build that did not hand the lock over",
+          "line": "source/filelock/filelock.go:220"
+        },
+        {
+          "condition": "the operator leaves the lock as it is and runs another update, although every start of the service already fails with an error that names the file",
+          "line": "source/daemon/update_guard.go:46"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/filelock/filelock.go",
+      "reachable_by": null,
+      "reason": "the lock is left as it is on purpose, since the owner changes only on a file the call created, and the state needs two unlikely conditions",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/selfupdate/machine.go:118-119"
+      ],
+      "finding": {
+        "category": "security:denial-of-service",
+        "failure_scenario": "A compromised service process running as the unprivileged account opens <record>.lock, which it owns, and holds flock on it. It leaves the record idle. An operator or cron job runs the update as root. The BackupInUse checks pass because Load takes no lock (source/daemon/selfupdate/store.go:81), and the release is downloaded and installed. The installed hook then calls Begin with context.WithoutCancel, and FileStore.Update calls lock.Lock. The loop at source/filelock/filelock.go:135-157 polls every 15ms, and its ctx.Done() never fires. An unattended update never finishes: the service is not restarted onto the fixed version and no pending record is written. Interrupting it twice by hand ends the command in the same unrecorded state.",
+        "fingerprint": "2f7a3410a478",
+        "issue": "Root waits for a lock that the unprivileged service account can hold indefinitely, using a context that can never be cancelled or time out. The lock file is deliberately owned by the service account, so a compromised service can stall every root update after the binary is swapped but before the update is recorded and the service restarted. The old, compromised process therefore keeps running, and the installed build has no rollback record.",
+        "origin": "preexisting",
+        "path": "source/daemon/daemoncmd/update.go",
+        "roots": [
+          5058825131
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "2f7a3410a478",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": true,
+      "no_gain_because": "Only the account that owns the state directory, or root, can write there. Holding the lock stops root's update; a pending record, which that account can already write, stops it with ErrUpdatePending. Same host, same account, same store.",
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/daemon/daemoncmd/update.go",
+      "reachable_by": null,
+      "reason": "An account that holds the lock to block root already blocks every update root runs with a pending record of its own. A holder that is not hostile keeps the lock only for the read and write of one small local file.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/selfupdate/machine.go:118-119"
+      ],
+      "finding": {
+        "category": "security",
+        "failure_scenario": "A compromised service account owns the state directory. It leaves a valid idle record while root's update command runs its BackupGuard check, then replaces up.json with a FIFO or with a link to /dev/zero during the download. After the install, root calls Begin with context.WithoutCancel(ctx) (source/daemon/daemoncmd/update.go:142), then FileStore.Update, s.read, state.LoadJSON and os.ReadFile (source/cli/state/load.go). With the FIFO, the open blocks forever while the lock is held, and Update waits on `loaded` with a context that is never done. With /dev/zero, ReadFile grows its buffer until the root process or the host runs out of memory.",
+        "fingerprint": "bd0b96e06081",
+        "issue": "The write and lock paths are hardened against the account that owns the directory, but the read in the same Update is not. As root, LoadJSON calls os.ReadFile on the path: it follows any symbolic link, opens FIFOs and devices, and has no size bound. The service's account, which this change documents as the directory's owner, can make the root command block forever or read without limit. Begin runs under context.WithoutCancel after the binary has been swapped, so the hang cannot be cancelled through the context and leaves the new binary installed with no record and no rollback. The gain over what that account already has (it can corrupt its own record) is resource exhaustion in a root process, outside the service's own limits, and a wedged install.",
+        "origin": "preexisting",
+        "path": "source/daemon/selfupdate/store.go",
+        "roots": [
+          5058825174
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "bd0b96e06081",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": true,
+      "no_gain_because": "Only the account that owns the state directory, or root, can write there. That account can already refuse every update root runs, by leaving a pending record there, on the same host and for the same store, and can use memory on that host itself.",
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/daemon/selfupdate/store.go",
+      "reachable_by": null,
+      "reason": "A FIFO or an endless file at the record stops root's update command, which the same account can already stop with a pending record of its own. The memory it costs is memory a process of that account can take itself. The read predates this change, and nothing read reaches the account. An installed binary left without a record is a state that account can also produce at any time, by deleting the record it owns.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/filelock/filelock.go:216",
+        "source/filelock/filelock.go:249"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A daemon runs as root with its record on a vfat/exFAT mount using uid=1000, or on a bind mount that presents uid 1000 and refuses chown or link. NewFileStore(path) is followed by Machine.Boot, FileStore.Update, Lock and openOwned. The directory's uid is 1000, not 0, and no lock file exists, so createOwned runs. chown to 1000:1000 or root.Link returns EPERM, so Lock fails and Boot returns the error. The supervisor starts nothing. If the lock file already exists, the same happens at the first pending-record write, through s.Chown in writeOwned. At the origin base a plain O_CREATE open and CreateTemp plus rename worked there. Entry points: Machine.Boot (source/daemon/selfupdate/machine.go) and Machine.Begin called from source/daemon/daemoncmd/update.go:142.",
+        "fingerprint": "efeee5e29bcc",
+        "issue": "NewFileStore turns WithInheritedOwner on unconditionally. For any euid-0 process over a state directory owned by a non-root uid, both chown and hard links become mandatory. This also hits a daemon that itself runs as root and never needed a hand-over. On a file system without them, the lock or record write now fails, so Boot returns an error and the daemon does not start. The doc comment states the requirement, but there is no opt-out, and the chown is attempted even when the created file already has the wanted owner.",
+        "origin": "introduced",
+        "path": "source/daemon/selfupdate/store.go",
+        "roots": [
+          5058825069
+        ],
+        "severity": "AMBER",
+        "start_line": 72
+      },
+      "fingerprint": "efeee5e29bcc",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 72,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "the state directory is on a file system that refuses root a hard link or a change of owner",
+          "line": "source/filelock/filelock.go:249"
+        },
+        {
+          "condition": "a daemon that itself runs as root keeps its state in a directory another account owns",
+          "line": "source/filelock/filelock.go:216"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/daemon/selfupdate/store.go",
+      "reachable_by": null,
+      "reason": "Failing when root cannot give the file its owner is the intended behaviour, because the service could not read it, and the requirement is documented on FileStore. What is left needs two unlikely conditions.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness:api-compatibility",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "7c482dc2bec8",
+      "fix_files": [],
+      "line": 1,
+      "origin": "introduced",
+      "outcome": "noted",
+      "pass": 3,
+      "path": "source/cli/state/json.go",
+      "reason": "the pull request states that code holding one of the functions as a value of the old type does not compile",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "f41112fd75654dd3790b2ca2ab670b8bbf423a31",
-    "pass": 3,
-    "review_base": "5f40d9421c5010c26b077141544c7eff437243bd",
-    "started": "2026-12-26T04:39:56Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "36a3dc4ecd155d14b00e6144df91829029a34e73",
   "phase": "pr",
   "steps": [
@@ -554,6 +860,34 @@
       "head_before": "5f40d9421c5010c26b077141544c7eff437243bd",
       "pass": 2,
       "recorded": "2026-12-26T04:36:30Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "551f51646f9bf82884d736b2b6f1d2c0a43faca7",
+        "aa8f1414244c06a801a397e347cac9381398c427",
+        "efdc22feb0c2b7efd2aa21621cf89516ee3d541a"
+      ],
+      "fingerprints": [
+        "1c7f309d233d",
+        "2e2b609bc6b0",
+        "2f7a3410a478",
+        "44d990cd54c3",
+        "bd0b96e06081",
+        "efeee5e29bcc"
+      ],
+      "head_after": "efdc22feb0c2b7efd2aa21621cf89516ee3d541a",
+      "head_before": "f41112fd75654dd3790b2ca2ab670b8bbf423a31",
+      "other_commits": [
+        {
+          "commit": "efdc22feb0c2b7efd2aa21621cf89516ee3d541a",
+          "reason": "wraps the comment the fix of 44d990cd54c3 rewrote"
+        }
+      ],
+      "pass": 3,
+      "recorded": "2026-12-26T04:40:33Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
