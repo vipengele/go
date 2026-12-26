@@ -220,8 +220,10 @@ func (s *funcService) launch(ctx context.Context) error {
 		return stoppedBeforeStart(s.name)
 	}
 
-	// The reporter is the member's own, so a Service that run starts by itself gets none.
-	runCtx, cancel := context.WithCancel(context.WithValue(context.WithoutCancel(ctx), reportKey{}, nil))
+	// What a member gets from its engine is its own, so a Service or Group that run starts by itself
+	// neither reports as the member nor joins the Host.
+	own := context.WithValue(context.WithValue(context.WithoutCancel(ctx), reportKey{}, nil), treeKey{}, nil)
+	runCtx, cancel := context.WithCancel(own)
 	s.cancel = cancel
 	toHost := reporterOf(ctx)
 	report := func(status Status) {

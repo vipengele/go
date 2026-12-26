@@ -257,6 +257,27 @@ func TestAServiceStartedInTheRunOfAnotherDoesNotReportForIt(t *testing.T) {
 	})
 }
 
+func TestAGroupStartedInTheRunOfAServiceIsNoPartOfTheHost(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		b.run(nil, NewService("db", func(ctx context.Context, report func(Status)) error {
+			private := NewGroup("private", NewTask("probe", func(context.Context) error { return errBoom }))
+			// The failure may come within Start or after it, and is the service's own to handle.
+			if private.Start(ctx) == nil {
+				<-private.Done()
+			}
+			_ = private.Stop(ctx)
+			report(Running())
+			<-ctx.Done()
+			return nil
+		}))
+		equal(t, "statuses", statuses(b.host), []string{"db running"})
+		b.cancel()
+		if err := b.returned(); err != nil {
+			t.Errorf("run = %v, want nil", err)
+		}
+	})
+}
+
 func TestAReportAfterRunHasReturnedChangesNothing(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		var leaked func(Status)
