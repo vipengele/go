@@ -180,6 +180,40 @@ func TestCleanupReleasesIgnoreStopServices(t *testing.T) {
 	}
 }
 
+// The clock is never advanced, so the grace period never expires and only a Release lets the
+// cleanup return.
+func TestCleanupReleasesIgnoreStopMembersBeyondConfigServices(t *testing.T) {
+	stuck := func(t *testing.T) *Service { return NewService(t, "stuck", IgnoreStop()) }
+	for name, member := range map[string]func(*testing.T) Config{
+		"inside a Group": func(t *testing.T) Config {
+			return Config{Services: []host.Service{host.NewGroup("group", stuck(t))}}
+		},
+		"added in Configure": func(t *testing.T) Config {
+			s := stuck(t)
+			return Config{Configure: func(h *host.Host) { h.Add(s) }}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Not newRecordingTB: its own cleanup would race with a cleanup that is still held.
+			tb := &recordingTB{TB: t}
+			cfg := member(t)
+			cfg.Options = []host.Option{host.WithClock(clocktest.New(time.Unix(0, 0)))}
+			Start(tb, cfg)
+
+			cleaned := make(chan struct{})
+			go func() {
+				defer close(cleaned)
+				tb.runCleanups()
+			}()
+			select {
+			case <-cleaned:
+			case <-time.After(5 * time.Second):
+				t.Fatal("cleanup did not return: the service was not released")
+			}
+		})
+	}
+}
+
 // recordingTB is a testing.TB that counts its Helper calls and holds the functions passed to
 // Cleanup until runCleanups, which the test's own cleanup also calls.
 type recordingTB struct {

@@ -56,9 +56,10 @@ type Daemon struct {
 // which an Observer or Host.Members in the test sees too.
 //
 // A host.New error, or a failure to bind, fails the test. The test's cleanup calls [Service.Release]
-// on each [*Service] in cfg.Services, so an [IgnoreStop] Service does not hold the cleanup for the
-// grace period, and then [Daemon.Stop]. Calling Stop in the test does not release the Services, so
-// a test of the grace period observes [host.ErrStopTimeout].
+// on each [*Service] among the Host's Members, those inside a [host.Group] and those cfg.Configure
+// adds included, so an [IgnoreStop] Service does not hold the cleanup for the grace period, and then
+// [Daemon.Stop]. Calling Stop in the test does not release the Services, so a test of the grace
+// period observes [host.ErrStopTimeout].
 func Start(t testing.TB, cfg Config) *Daemon {
 	t.Helper()
 	return start(t, cfg, &net.ListenConfig{})
@@ -106,7 +107,7 @@ func start(t testing.TB, cfg Config, lc *net.ListenConfig) *Daemon {
 	}()
 
 	t.Cleanup(func() {
-		for _, s := range cfg.Services {
+		for _, s := range h.Members() {
 			if ts, ok := s.(*Service); ok {
 				ts.Release()
 			}
@@ -177,7 +178,7 @@ func (d *Daemon) Err() error {
 }
 
 // Stop cancels Run's context, waits for Run to return and returns Run's error. Every call returns
-// the same error. Stop does not release the [Service]s of the Config.
+// the same error. Stop does not release any [Service].
 func (d *Daemon) Stop() error {
 	d.cancelOnce.Do(d.cancel)
 	<-d.done
