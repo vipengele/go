@@ -15,6 +15,7 @@ import (
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
 	telemetry "go.vipengele.org/telemetry/core"
 )
 
@@ -78,8 +79,8 @@ func TestSetupExportsLogRecordsRedactedAndOnlyThoseWrittenAfterSetup(t *testing.
 	}
 }
 
-// runFailing runs a daemon whose Runner fails with err under the Telemetry Setup builds with opts
-// and logger, and returns everything the stdout exporter wrote.
+// runFailing runs a Host whose member fails with err, under the Telemetry Setup builds with opts and
+// logger, and returns everything the stdout exporter wrote.
 func runFailing(t *testing.T, logger *logging.Logger, err error, opts ...Option) []byte {
 	t.Helper()
 	out := &lockedBuffer{}
@@ -88,26 +89,27 @@ func runFailing(t *testing.T, logger *logging.Logger, err error, opts ...Option)
 	if setupErr != nil {
 		t.Fatalf("Setup: %v", setupErr)
 	}
-	failing := daemon.Func("failing", func(context.Context) error { return err })
-	sup, newErr := daemon.New(append(res.Runners(), failing), append(res.Options(), daemon.WithLogger(logger))...)
+	h, newErr := host.New(host.Secondary(), host.WithLogger(logger))
 	if newErr != nil {
-		t.Fatalf("daemon.New: %v", newErr)
+		t.Fatalf("host.New: %v", newErr)
 	}
-	if runErr := sup.Run(t.Context()); runErr == nil {
-		t.Fatal("Run = nil, want the failing Runner's error")
+	res.Use(h)
+	h.Add(host.NewService("failing", func(context.Context) error { return err }))
+	if runErr := h.Run(t.Context()); runErr == nil {
+		t.Fatal("Run = nil, want the failing member's error")
 	}
 	return out.Bytes()
 }
 
-// failedSpan returns the span of the failing Runner that has the Error status.
+// failedSpan returns the span of the failing member that has the Error status.
 func failedSpan(t *testing.T, raw []byte) stdoutSpan {
 	t.Helper()
 	for _, s := range decodeStdout(t, raw).spans {
-		if s.attr(attrRunner) == "failing" && s.Status.Code == "Error" {
+		if s.attr(attrMember) == "failing" && s.Status.Code == "Error" {
 			return s
 		}
 	}
-	t.Fatalf("no span of the failing Runner has the Error status:\n%s", raw)
+	t.Fatalf("no span of the failing member has the Error status:\n%s", raw)
 	return stdoutSpan{}
 }
 
@@ -162,7 +164,7 @@ func TestSpansCarryErrorTextRedactedByTheLoggerRedaction(t *testing.T) {
 }
 
 // Without WithRedaction a span carries the Error status and the type of a failure, never its text:
-// nothing redacts it, and only the log record of the Supervisor is redacted.
+// nothing redacts it.
 func TestSpansCarryNoErrorTextWithoutRedaction(t *testing.T) {
 	const marker = "connection refused by upstream"
 
@@ -193,7 +195,7 @@ func TestWithZeroRedactionExportsErrorTextAsWritten(t *testing.T) {
 	raw := runFailing(t, logging.Discard(), errors.New(text), WithRedaction(redaction.NewRedaction()))
 
 	if got := failedSpan(t, raw).Status.Description; !strings.HasSuffix(got, ": "+text) {
-		t.Errorf("status description = %q, want the Supervisor's error ending in %q", got, text)
+		t.Errorf("status description = %q, want the Host's error ending in %q", got, text)
 	}
 }
 
@@ -245,7 +247,13 @@ func TestSetupExportsDefaultLoggerRecordsWhenSlogDefaultIsTheLoggerHandler(t *te
 	}
 }
 
-// The log record of a Runner's failure carries the error text the Supervisor logs under "err", with
+// failingConfirm is an UpdateGuard whose Confirm fails with err.
+type failingConfirm struct{ err error }
+
+func (failingConfirm) Boot(context.Context) (bool, error) { return false, nil }
+func (g failingConfirm) Confirm(context.Context) error    { return g.err }
+
+// The log record a companion of daemon writes for a failure carries the error text under "err", with
 // the query values of a URL in it stripped, so the HTTP preset alone, with no Pattern rule, keeps a
 // query token off the collector.
 func TestExportedLogsCarryNoURLQueryCredentialWithoutAPatternRule(t *testing.T) {
@@ -255,15 +263,30 @@ func TestExportedLogsCarryNoURLQueryCredentialWithoutAPatternRule(t *testing.T) 
 	if err != nil {
 		t.Fatalf("logging.New: %v", err)
 	}
-	raw := runFailing(t, logger, &url.Error{Op: "Get", URL: "https://api.example/v1?access_token=" + secret,
-		Err: errors.New("connection refused")})
+	out := &lockedBuffer{}
+	res, err := Setup(t.Context(), stdoutSettings(), logger, WithTelemetryOptions(telemetry.WithWriter(out)))
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	h, err := host.New(host.Secondary(), host.WithLogger(logger))
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	res.Use(h)
+	daemon.UseUpdateGuard(h, failingConfirm{&url.Error{Op: "Get", URL: "https://api.example/v1?access_token=" + secret,
+		Err: errors.New("connection refused")}})
+	// With companions alone the Host stops as soon as it is ready, which still confirms the update.
+	if err := h.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	raw := out.Bytes()
 
 	if bytes.Contains(raw, []byte(secret)) {
 		t.Errorf("exported output holds %q:\n%s", secret, raw)
 	}
 	var found bool
 	for _, body := range decodeStdout(t, raw).logs {
-		if strings.Contains(body, "runner exited") {
+		if strings.Contains(body, "update confirm failed") {
 			found = true
 		}
 	}

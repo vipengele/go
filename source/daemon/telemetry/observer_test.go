@@ -16,8 +16,11 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
+	"go.vipengele.org/httpserver"
 )
 
 func newRecordedObserver() (*observer, *tracetest.SpanRecorder) {
@@ -41,38 +44,38 @@ func TestObserverTurnsEventsIntoSpans(t *testing.T) {
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
 	boom := errors.New("boom")
 
-	for _, e := range []daemon.Event{
-		{Kind: daemon.EventRunnerStarting, Runner: "a", Time: at(0)},
-		{Kind: daemon.EventRunnerStarted, Runner: "a", Time: at(1)},
-		{Kind: daemon.EventRunnerStarting, Runner: "b", Time: at(1)},
-		{Kind: daemon.EventRunnerFailed, Runner: "b", Err: boom, Time: at(2)},
-		{Kind: daemon.EventReloadStarted, Time: at(3)},
-		{Kind: daemon.EventReloadApplied, Runners: []string{"a"}, Time: at(4)},
-		{Kind: daemon.EventReloadStarted, Time: at(5)},
-		{Kind: daemon.EventReloadRejected, Err: boom, Time: at(6)},
-		{Kind: daemon.EventUpdateConfirmed, Time: at(7)},
-		{Kind: daemon.EventRunnerFailed, Runner: "a", Err: boom, Time: at(8)},
-		{Kind: daemon.EventRunnerStopping, Runner: "a", Time: at(9)},
-		{Kind: daemon.EventRunnerStopped, Runner: "a", Time: at(10)},
+	for _, e := range []host.Event{
+		{Kind: host.EventMemberStarting, Member: "a", Time: at(0)},
+		{Kind: host.EventMemberStarted, Member: "a", Time: at(1)},
+		{Kind: host.EventMemberStarting, Member: "b", Time: at(1)},
+		{Kind: host.EventMemberFailed, Member: "b", Err: boom, Time: at(2)},
+		{Kind: host.EventReloadStarted, Time: at(3)},
+		{Kind: host.EventReloadApplied, Members: []string{"a"}, Time: at(4)},
+		{Kind: host.EventReloadStarted, Time: at(5)},
+		{Kind: host.EventReloadRejected, Err: boom, Time: at(6)},
+		{Kind: host.EventUpdateConfirmed, Time: at(7)},
+		{Kind: host.EventMemberFailed, Member: "a", Err: boom, Time: at(8)},
+		{Kind: host.EventMemberStopping, Member: "a", Time: at(9)},
+		{Kind: host.EventMemberStopped, Member: "a", Time: at(10)},
 		// Ends no span: none was started for it.
-		{Kind: daemon.EventRunnerStopped, Runner: "c", Time: at(11)},
+		{Kind: host.EventMemberStopped, Member: "c", Time: at(11)},
 	} {
 		o.Observe(t.Context(), e)
 	}
 
 	type want struct {
-		name, runner, event string
+		name, member, event string
 		start, end          int
 		failed              bool
 	}
 	wants := []want{
-		{spanRunnerStart, "a", string(daemon.EventRunnerStarted), 0, 1, false},
-		{spanRunnerStart, "b", string(daemon.EventRunnerFailed), 1, 2, true},
-		{spanReload, "", string(daemon.EventReloadApplied), 3, 4, false},
-		{spanReload, "", string(daemon.EventReloadRejected), 5, 6, true},
-		{spanUpdate, "", string(daemon.EventUpdateConfirmed), 7, 7, false},
-		{spanRunnerFail, "a", string(daemon.EventRunnerFailed), 8, 8, true},
-		{spanRunnerStop, "a", string(daemon.EventRunnerStopped), 9, 10, false},
+		{spanMemberStart, "a", string(host.EventMemberStarted), 0, 1, false},
+		{spanMemberStart, "b", string(host.EventMemberFailed), 1, 2, true},
+		{spanReload, "", string(host.EventReloadApplied), 3, 4, false},
+		{spanReload, "", string(host.EventReloadRejected), 5, 6, true},
+		{spanUpdate, "", string(host.EventUpdateConfirmed), 7, 7, false},
+		{spanMemberFail, "a", string(host.EventMemberFailed), 8, 8, true},
+		{spanMemberStop, "a", string(host.EventMemberStopped), 9, 10, false},
 	}
 
 	ended := rec.Ended()
@@ -88,8 +91,8 @@ func TestObserverTurnsEventsIntoSpans(t *testing.T) {
 			if s.Name() != w.name {
 				t.Errorf("name = %q, want %q", s.Name(), w.name)
 			}
-			if got := attrOf(s, attrRunner).AsString(); got != w.runner {
-				t.Errorf("%s = %q, want %q", attrRunner, got, w.runner)
+			if got := attrOf(s, attrMember).AsString(); got != w.member {
+				t.Errorf("%s = %q, want %q", attrMember, got, w.member)
 			}
 			if got := attrOf(s, attrEvent).AsString(); got != w.event {
 				t.Errorf("%s = %q, want %q", attrEvent, got, w.event)
@@ -102,8 +105,8 @@ func TestObserverTurnsEventsIntoSpans(t *testing.T) {
 			}
 		})
 	}
-	if got := attrOf(ended[2], attrRunners).AsStringSlice(); len(got) != 1 || got[0] != "a" {
-		t.Errorf("%s = %q, want [a]", attrRunners, got)
+	if got := attrOf(ended[2], attrMembers).AsStringSlice(); len(got) != 1 || got[0] != "a" {
+		t.Errorf("%s = %q, want [a]", attrMembers, got)
 	}
 }
 
@@ -111,8 +114,8 @@ func TestObserverTurnsEventsIntoSpans(t *testing.T) {
 // observer has no redactor; error.type is set either way.
 func TestObserverStatusDescriptionIsTheRedactedErrorText(t *testing.T) {
 	const secret = "bearer-secret-token-5678"
-	failure := daemon.Event{
-		Kind: daemon.EventRunnerFailed, Runner: "a", Time: time.Now(),
+	failure := host.Event{
+		Kind: host.EventMemberFailed, Member: "a", Time: time.Now(),
 		Err: fmt.Errorf("call upstream: Authorization: Bearer %s", secret),
 	}
 
@@ -152,19 +155,19 @@ func TestObserverKeepsTheErrorTextOfARejectedReloadOffItsSpan(t *testing.T) {
 	err := fmt.Errorf("password %s is too short, Authorization: Bearer token-5678", secret)
 
 	tests := []struct {
-		kind daemon.EventKind
+		kind host.EventKind
 		want string
 	}{
-		{daemon.EventReloadRejected, ""},
-		{daemon.EventReloadFailed, "password " + secret + " is too short, Authorization: [REDACTED:credential]"},
+		{host.EventReloadRejected, ""},
+		{host.EventReloadFailed, "password " + secret + " is too short, Authorization: [REDACTED:credential]"},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.kind), func(t *testing.T) {
 			rec := tracetest.NewSpanRecorder()
 			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 			o := newObserver(tp.Tracer(scopeName), redaction.New(redaction.NewRedaction().HTTP()))
-			o.Observe(t.Context(), daemon.Event{Kind: daemon.EventReloadStarted, Time: time.Now()})
-			o.Observe(t.Context(), daemon.Event{Kind: tt.kind, Err: err, Time: time.Now()})
+			o.Observe(t.Context(), host.Event{Kind: host.EventReloadStarted, Time: time.Now()})
+			o.Observe(t.Context(), host.Event{Kind: tt.kind, Err: err, Time: time.Now()})
 
 			ended := rec.Ended()
 			if len(ended) != 1 {
@@ -187,16 +190,16 @@ func TestObserverKeepsTheErrorTextOfARejectedReloadOffItsSpan(t *testing.T) {
 	}
 }
 
-// A reload span carries the runner of the event that ends it, and no runner attribute when that event
+// A reload span carries the member of the event that ends it, and no member attribute when that event
 // names none.
-func TestObserverReloadSpanCarriesTheRunnerOfTheEndingEvent(t *testing.T) {
+func TestObserverReloadSpanCarriesTheMemberOfTheEndingEvent(t *testing.T) {
 	o, rec := newRecordedObserver()
 	now := time.Now()
-	for _, e := range []daemon.Event{
-		{Kind: daemon.EventReloadStarted, Time: now},
-		{Kind: daemon.EventReloadFailed, Runner: "a", Err: errors.New("boom"), Time: now},
-		{Kind: daemon.EventReloadStarted, Time: now},
-		{Kind: daemon.EventReloadApplied, Time: now},
+	for _, e := range []host.Event{
+		{Kind: host.EventReloadStarted, Time: now},
+		{Kind: host.EventReloadFailed, Member: "a", Err: errors.New("boom"), Time: now},
+		{Kind: host.EventReloadStarted, Time: now},
+		{Kind: host.EventReloadApplied, Time: now},
 	} {
 		o.Observe(t.Context(), e)
 	}
@@ -205,34 +208,34 @@ func TestObserverReloadSpanCarriesTheRunnerOfTheEndingEvent(t *testing.T) {
 	if len(ended) != 2 {
 		t.Fatalf("%d spans ended, want 2", len(ended))
 	}
-	if got := attrOf(ended[0], attrRunner); got.Type() != attribute.STRING || got.AsString() != "a" {
-		t.Errorf("failed reload %s = %v, want %q", attrRunner, got.String(), "a")
+	if got := attrOf(ended[0], attrMember); got.Type() != attribute.STRING || got.AsString() != "a" {
+		t.Errorf("failed reload %s = %v, want %q", attrMember, got.String(), "a")
 	}
-	if got := attrOf(ended[1], attrRunner); got.Type() != attribute.EMPTY {
-		t.Errorf("applied reload has %s = %q, want none", attrRunner, got.String())
+	if got := attrOf(ended[1], attrMember); got.Type() != attribute.EMPTY {
+		t.Errorf("applied reload has %s = %q, want none", attrMember, got.String())
 	}
 }
 
 func TestObserverIsSafeForConcurrentUse(t *testing.T) {
 	o, rec := newRecordedObserver()
-	const runners = 32
+	const members = 32
 
 	var wg sync.WaitGroup
-	for i := range runners {
+	for i := range members {
 		name := fmt.Sprintf("r%d", i)
 		wg.Go(func() {
-			for _, k := range []daemon.EventKind{
-				daemon.EventRunnerStarting, daemon.EventRunnerStarted,
-				daemon.EventRunnerStopping, daemon.EventRunnerStopped,
+			for _, k := range []host.EventKind{
+				host.EventMemberStarting, host.EventMemberStarted,
+				host.EventMemberStopping, host.EventMemberStopped,
 			} {
-				o.Observe(t.Context(), daemon.Event{Kind: k, Runner: name, Time: time.Now()})
+				o.Observe(t.Context(), host.Event{Kind: k, Member: name, Time: time.Now()})
 			}
 		})
 	}
 	wg.Wait()
 
-	if got := len(rec.Ended()); got != 2*runners {
-		t.Errorf("%d spans ended, want %d", got, 2*runners)
+	if got := len(rec.Ended()); got != 2*members {
+		t.Errorf("%d spans ended, want %d", got, 2*members)
 	}
 }
 
@@ -244,21 +247,21 @@ func TestErrType(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"stop timeout", fmt.Errorf("daemon: runner %q: %w: %w", "r", daemon.ErrStopTimeout, cause), "daemon.ErrStopTimeout"},
-		{"start timeout", fmt.Errorf("wrap: %w", daemon.ErrStartTimeout), "daemon.ErrStartTimeout"},
-		{"panic", fmt.Errorf("wrap: %w", &daemon.PanicError{Value: "boom"}), "*daemon.PanicError"},
+		{"stop timeout", fmt.Errorf("host: %q: %w: %w", "r", host.ErrStopTimeout, cause), "host.ErrStopTimeout"},
+		{"start timeout", fmt.Errorf("wrap: %w", host.ErrStartTimeout), "host.ErrStartTimeout"},
+		{"panic", fmt.Errorf("wrap: %w", &host.PanicError{Value: "boom"}), "*host.PanicError"},
 		{"wrapper type over a generic cause", fmt.Errorf("wrap: %w", &url.Error{Op: "Get", URL: "http://x", Err: cause}), "*url.Error"},
 		{"url error", fmt.Errorf("wrap: %w", &url.Error{Op: "Get", URL: "http://x"}), "*url.Error"},
-		{"reload timeout", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrReloadTimeout), "daemon.ErrReloadTimeout"},
-		{"runner exited", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrRunnerExited), "daemon.ErrRunnerExited"},
-		{"restart required", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrRestartRequired), "daemon.ErrRestartRequired"},
-		{"already ran", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrAlreadyRan), "daemon.ErrAlreadyRan"},
-		{"already running", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrAlreadyRunning), "daemon.ErrAlreadyRunning"},
-		{"nil func", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrNilFunc), "daemon.ErrNilFunc"},
-		{"nil server", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrNilServer), "daemon.ErrNilServer"},
-		{"nil listener", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrNilListener), "daemon.ErrNilListener"},
-		{"no certificate", fmt.Errorf("daemon: runner %q: %w", "r", daemon.ErrNoCertificate), "daemon.ErrNoCertificate"},
-		{"joined sentinels", errors.Join(daemon.ErrStopTimeout, daemon.ErrRestartRequired), "daemon.ErrStopTimeout"},
+		{"reload timeout", fmt.Errorf("host: %q: %w", "r", daemon.ErrReloadTimeout), "daemon.ErrReloadTimeout"},
+		{"service exited", fmt.Errorf("host: %q: %w", "r", host.ErrServiceExited), "host.ErrServiceExited"},
+		{"restart required", fmt.Errorf("host: %q: %w", "r", daemon.ErrRestartRequired), "daemon.ErrRestartRequired"},
+		{"group started", fmt.Errorf("host: %q: %w", "r", host.ErrGroupStarted), "host.ErrGroupStarted"},
+		{"already running", fmt.Errorf("host: %q: %w", "r", daemon.ErrAlreadyRunning), "daemon.ErrAlreadyRunning"},
+		{"nil func", fmt.Errorf("host: %q: %w", "r", host.ErrNilFunc), "host.ErrNilFunc"},
+		{"nil server", fmt.Errorf("host: %q: %w", "r", httpserver.ErrNilServer), "httpserver.ErrNilServer"},
+		{"nil listener", fmt.Errorf("host: %q: %w", "r", httpserver.ErrNilListener), "httpserver.ErrNilListener"},
+		{"no certificate", fmt.Errorf("host: %q: %w", "r", httpserver.ErrNoCertificate), "httpserver.ErrNoCertificate"},
+		{"joined sentinels", errors.Join(host.ErrStopTimeout, daemon.ErrRestartRequired), "host.ErrStopTimeout"},
 		{"canceled", fmt.Errorf("wrap: %w", context.Canceled), "context.Canceled"},
 		{"deadline exceeded", fmt.Errorf("wrap: %w", context.DeadlineExceeded), "context.DeadlineExceeded"},
 		{"op error", fmt.Errorf("x: %w", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}), "*net.OpError"},
@@ -283,11 +286,11 @@ func TestObserverGivesALateStartFailureItsOwnSpanWhenStopFailedFirst(t *testing.
 	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
 
-	for _, e := range []daemon.Event{
-		{Kind: daemon.EventRunnerStarting, Runner: "a", Time: at(0)},
-		{Kind: daemon.EventRunnerStopping, Runner: "a", Time: at(1)},
-		{Kind: daemon.EventRunnerFailed, Runner: "a", Time: at(2), Err: fmt.Errorf("stop: %w", daemon.ErrStopTimeout)},
-		{Kind: daemon.EventRunnerFailed, Runner: "a", Time: at(3), Err: &url.Error{Op: "Get", URL: "http://x"}},
+	for _, e := range []host.Event{
+		{Kind: host.EventMemberStarting, Member: "a", Time: at(0)},
+		{Kind: host.EventMemberStopping, Member: "a", Time: at(1)},
+		{Kind: host.EventMemberFailed, Member: "a", Time: at(2), Err: fmt.Errorf("stop: %w", host.ErrStopTimeout)},
+		{Kind: host.EventMemberFailed, Member: "a", Time: at(3), Err: &url.Error{Op: "Get", URL: "http://x"}},
 	} {
 		o.Observe(t.Context(), e)
 	}
@@ -298,9 +301,9 @@ func TestObserverGivesALateStartFailureItsOwnSpanWhenStopFailedFirst(t *testing.
 		errType string
 	}
 	wants := []want{
-		{spanRunnerStart, 1, ""},
-		{spanRunnerStop, 2, "daemon.ErrStopTimeout"},
-		{spanRunnerFail, 3, "*url.Error"},
+		{spanMemberStart, 1, ""},
+		{spanMemberStop, 2, "host.ErrStopTimeout"},
+		{spanMemberFail, 3, "*url.Error"},
 	}
 	ended := rec.Ended()
 	if len(ended) != len(wants) {
@@ -325,13 +328,13 @@ func TestObserverEndsSpansTheStopPhaseInterrupts(t *testing.T) {
 	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
 
-	for _, e := range []daemon.Event{
-		{Kind: daemon.EventRunnerStarting, Runner: "a", Time: at(0)},
-		{Kind: daemon.EventReloadStarted, Time: at(1)},
-		{Kind: daemon.EventRunnerStopping, Runner: "a", Time: at(2)},
+	for _, e := range []host.Event{
+		{Kind: host.EventMemberStarting, Member: "a", Time: at(0)},
+		{Kind: host.EventReloadStarted, Time: at(1)},
+		{Kind: host.EventMemberStopping, Member: "a", Time: at(2)},
 		// Ends no span: the stopping ended the start span.
-		{Kind: daemon.EventRunnerStarted, Runner: "a", Time: at(3)},
-		{Kind: daemon.EventRunnerStopped, Runner: "a", Time: at(4)},
+		{Kind: host.EventMemberStarted, Member: "a", Time: at(3)},
+		{Kind: host.EventMemberStopped, Member: "a", Time: at(4)},
 	} {
 		o.Observe(t.Context(), e)
 	}
@@ -341,9 +344,9 @@ func TestObserverEndsSpansTheStopPhaseInterrupts(t *testing.T) {
 		start, end  int
 	}
 	wants := []want{
-		{spanRunnerStart, string(daemon.EventRunnerStopping), 0, 2},
-		{spanReload, string(daemon.EventRunnerStopping), 1, 2},
-		{spanRunnerStop, string(daemon.EventRunnerStopped), 2, 4},
+		{spanMemberStart, string(host.EventMemberStopping), 0, 2},
+		{spanReload, string(host.EventMemberStopping), 1, 2},
+		{spanMemberStop, string(host.EventMemberStopped), 2, 4},
 	}
 	ended := rec.Ended()
 	if len(ended) != len(wants) || len(rec.Started()) != len(wants) {
@@ -355,6 +358,46 @@ func TestObserverEndsSpansTheStopPhaseInterrupts(t *testing.T) {
 			!s.StartTime().Equal(at(w.start)) || !s.EndTime().Equal(at(w.end)) {
 			t.Errorf("span %d = %s %q from %v to %v, want %s %q from %v to %v", i, s.Name(),
 				attrOf(s, attrEvent).AsString(), s.StartTime(), s.EndTime(), w.name, w.event, at(w.start), at(w.end))
+		}
+	}
+}
+
+// A name is unique only within a Group or Host, so events of members that share one are paired by the
+// execution context they carry, whatever order they interleave in.
+func TestObserverKeepsMembersThatShareANameApart(t *testing.T) {
+	o, rec := newRecordedObserver()
+	outer, done := execctx.Child(t.Context())
+	defer done()
+	inner, done := execctx.Child(outer)
+	defer done()
+	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+
+	for i, ev := range []struct {
+		ctx  context.Context
+		kind host.EventKind
+	}{
+		{outer, host.EventMemberStarting},
+		{inner, host.EventMemberStarting},
+		{outer, host.EventMemberStarted},
+		{inner, host.EventMemberStarted},
+		{outer, host.EventMemberStopping},
+		{inner, host.EventMemberStopping},
+		{outer, host.EventMemberStopped},
+		{inner, host.EventMemberStopped},
+	} {
+		o.Observe(ev.ctx, host.Event{Kind: ev.kind, Member: "a", Time: at(i)})
+	}
+
+	wants := [][2]int{{0, 2}, {1, 3}, {4, 6}, {5, 7}}
+	ended := rec.Ended()
+	if len(ended) != len(wants) {
+		t.Fatalf("%d spans ended, want %d", len(ended), len(wants))
+	}
+	for i, w := range wants {
+		s := ended[i]
+		if !s.StartTime().Equal(at(w[0])) || !s.EndTime().Equal(at(w[1])) {
+			t.Errorf("span %d = %s from %v to %v, want %v to %v", i, s.Name(), s.StartTime(), s.EndTime(), at(w[0]), at(w[1]))
 		}
 	}
 }

@@ -3,7 +3,6 @@ package telemetry
 import (
 	"context"
 	"errors"
-	"math"
 	"net"
 	"slices"
 	"sync"
@@ -12,7 +11,7 @@ import (
 	"time"
 
 	"go.vipengele.org/commons/logging"
-	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
 	telemetry "go.vipengele.org/telemetry/core"
 )
 
@@ -30,7 +29,7 @@ func unreachableEndpoint(t *testing.T) string {
 	return addr
 }
 
-func TestRunnerStartAndStopReturnNilWithAnUnreachableCollector(t *testing.T) {
+func TestMemberStartAndStopReturnNilWithAnUnreachableCollector(t *testing.T) {
 	for _, exporter := range []telemetry.Exporter{telemetry.ExporterOTLPGRPC, telemetry.ExporterOTLPHTTP} {
 		t.Run(string(exporter), func(t *testing.T) {
 			s := DefaultSettings()
@@ -50,7 +49,7 @@ func TestRunnerStartAndStopReturnNilWithAnUnreachableCollector(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Setup: %v", err)
 			}
-			r := res.Runners()[0]
+			r := res.member
 
 			if err := r.Start(t.Context()); err != nil {
 				t.Fatalf("Start = %v, want nil", err)
@@ -81,12 +80,18 @@ func TestRunnerStartAndStopReturnNilWithAnUnreachableCollector(t *testing.T) {
 	}
 }
 
-func TestRunnerIsOrderedBeforeEveryOtherRunner(t *testing.T) {
-	r := newRunner(nil, nil)
-	if got := r.Order(); got != math.MinInt {
-		t.Errorf("Order = %d, want math.MinInt", got)
+func TestMemberIsACompanionOrderedFirstThatObserves(t *testing.T) {
+	var m host.Service = newMember(nil, nil, nil)
+	if c, ok := m.(host.Companion); !ok || !c.Companion() {
+		t.Error("member is not a Companion")
 	}
-	if got := r.Name(); got != "telemetry" {
+	if o, ok := m.(host.Ordered); !ok || o.Order() != host.OrderFirst {
+		t.Error("member is not ordered host.OrderFirst")
+	}
+	if _, ok := m.(host.Observer); !ok {
+		t.Error("member is not an Observer")
+	}
+	if got := m.Name(); got != "telemetry" {
 		t.Errorf("Name = %q, want %q", got, "telemetry")
 	}
 }
@@ -100,7 +105,7 @@ func (w *blockingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func TestRunnerStopEndsBeforeTheGraceWhenTheFinalExportBlocks(t *testing.T) {
+func TestMemberStopEndsBeforeTheGraceWhenTheFinalExportBlocks(t *testing.T) {
 	w := &blockingWriter{release: make(chan struct{})}
 	var sinkMu sync.Mutex
 	var sunk []error
@@ -129,25 +134,25 @@ func TestRunnerStopEndsBeforeTheGraceWhenTheFinalExportBlocks(t *testing.T) {
 		}
 	})
 
-	ready := make(chan struct{})
-	sup, err := daemon.New(res.Runners(), append(res.Options(),
-		daemon.WithGrace(time.Second),
-		daemon.WithReady(func() { close(ready) }))...)
+	h, err := host.New(host.Secondary(), host.WithLogger(logging.Discard()), host.WithGrace(time.Second))
 	if err != nil {
-		t.Fatalf("daemon.New: %v", err)
+		t.Fatalf("host.New: %v", err)
 	}
+	res.Use(h)
+	ready := make(chan struct{})
+	h.Add(idle("work"), &recordingObserver{Service: idle("watch"), ready: ready})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	errc := make(chan error, 1)
-	go func() { errc <- sup.Run(ctx) }()
+	go func() { errc <- h.Run(ctx) }()
 
 	select {
 	case <-ready:
 	case err := <-errc:
 		t.Fatalf("Run returned before ready: %v", err)
 	case <-time.After(10 * time.Second):
-		t.Fatal("daemon not ready after 10s")
+		t.Fatal("host not ready after 10s")
 	}
 	_, span := res.Telemetry().TracerProvider().Tracer("test").Start(t.Context(), "blocked")
 	span.End()
