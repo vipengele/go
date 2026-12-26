@@ -150,6 +150,9 @@ golangci-lint run
   schedule (`jitter.go`; `settings.go`, the `interval` and `auto_apply` keys; `options.go`,
   `ServiceOption`, with `WithServiceLogger` and `WithServiceClock`) and ends with an error matching
   `daemon.ErrRestartRequired` after an install, keeping the backup for the Machine's rollback.
+  A check installs a version that `Boot` or `MarkFailed` settled as rolled back only once `Record.retryAt`
+  (`record.go`) has passed, a wait that grows with `FailedRounds`; `Begin` and `Machine.Apply` never
+  wait.
   `report.go` holds `Reporter`, which turns the `Store`'s record into a `health.UpdateReporter` and
   only reads it (`Load`), and `ReleaseInfo`, the channel and watermark as strings from the
   consumer's `release` func. The consumer wires it twice:

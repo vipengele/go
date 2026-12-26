@@ -53,6 +53,17 @@
 // server at once. On Windows there is no SIGHUP, so a change to interval or auto_apply does not
 // reload there; it takes effect at the next start.
 //
+// A release that Boot or MarkFailed settled as rolled back is installed again by a check, since it may
+// have failed for a temporary reason, but only after a wait that grows with each such failed round of
+// the same version, counted in the Record: 1, 2, 4 and then 7 days, however many follow. A build that
+// stops before it calls Boot is never rolled back by itself; once the previous binary is put back by
+// hand, its Boot counts the round. So does the Boot after a process that stopped between the pending
+// Record and the swap, which looks the same. Another release does not wait, nor does an operator's own
+// Machine.Apply or update command, and the Record of another version replaces the count. A recorded
+// rollback further ahead of the clock than the wait itself is not waited on, and one recorded with the
+// clock behind waits less. An install that fails and is abandoned adds no round, but restarts the wait
+// of the rounds before it; one that fails before its update is recorded pending changes no Record.
+//
 // The Machine is the update.BackupGuard of the binary: every update.Config the consumer uses for it,
 // such as the one behind its update command and its update check hooks, must carry the Machine as
 // its BackupGuard, or the check hook on Windows removes the backup of an update awaiting

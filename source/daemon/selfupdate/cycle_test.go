@@ -112,6 +112,7 @@ type cycleEnv struct {
 	store     *observingStore
 	machine   *Machine
 	s         *Service[Settings]
+	clock     armingClock
 
 	exeMu sync.Mutex
 	exe   string
@@ -189,16 +190,16 @@ func newCycleEnv(t *testing.T, o envOptions) *cycleEnv {
 	// and counts as supervised, so a successful install warns of nothing.
 	logger := logging.Wrap(captureHandler{mu: &e.logMu, records: &e.records}, logging.HandlerOptions{})
 	e.store = &observingStore{Store: NewFileStore(e.storePath)}
-	m, err := New(e.store, o.version, WithLogger(logger), WithSupervisorCheck("", supervised))
+	e.clock = newArmingClock(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	m, err := New(e.store, o.version, WithClock(e.clock), WithLogger(logger), WithSupervisorCheck("", supervised))
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.machine = m
 
-	clock := newArmingClock(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 	settings := Settings{AutoApply: o.autoApply}
 	s, err := NewService(e.cfg, m, settings, func(s Settings) Settings { return s },
-		WithServiceLogger(logger), WithServiceClock(clock))
+		WithServiceLogger(logger), WithServiceClock(e.clock))
 	if err != nil {
 		t.Fatalf("NewService() error = %v", err)
 	}
@@ -240,6 +241,52 @@ func (e *cycleEnv) runSwallowed() {
 	if err := e.run(); err != nil {
 		e.t.Fatalf("check = %v, want nil", err)
 	}
+}
+
+// runInstalls runs one check and fails the test unless it installed newerVersion.
+func (e *cycleEnv) runInstalls() {
+	e.t.Helper()
+	if err := e.run(); !daemon.RestartRequested(err) {
+		e.t.Fatalf("check = %v, want a requested restart", err)
+	}
+	if rec := e.record(); rec.Status != StatusPending || rec.ToVersion != newerVersion {
+		e.t.Fatalf("record = %+v, want pending for %s", rec, newerVersion)
+	}
+	e.wantTarget(updatetest.ReleaseExecutable(e.t, newerVersion))
+}
+
+// updatedMachine returns the Machine of the installed newerVersion build.
+func (e *cycleEnv) updatedMachine() *Machine {
+	e.t.Helper()
+	m, err := New(e.store, newerVersion, WithClock(e.clock))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return m
+}
+
+// failBoots boots the installed newerVersion until it is rolled back and then boots the restored
+// build.
+func (e *cycleEnv) failBoots() {
+	e.t.Helper()
+	updated := e.updatedMachine()
+	for boot := 1; boot <= defaultMaxBootAttempts+1; boot++ {
+		rolledBack, err := updated.Boot(e.t.Context())
+		if want := boot > defaultMaxBootAttempts; err != nil || rolledBack != want {
+			e.t.Fatalf("boot %d of the update = %v, %v, want %v, nil", boot, rolledBack, err, want)
+		}
+	}
+	if rolledBack, err := e.machine.Boot(e.t.Context()); err != nil || rolledBack {
+		e.t.Fatalf("boot of the restored build = %v, %v, want false, nil", rolledBack, err)
+	}
+	e.wantTarget(oldBinary())
+}
+
+// clearLogs forgets the records logged so far.
+func (e *cycleEnv) clearLogs() {
+	e.logMu.Lock()
+	defer e.logMu.Unlock()
+	e.records = nil
 }
 
 // logged fails the test unless exactly one record with msg was logged, at level, and returns it.
@@ -555,6 +602,9 @@ func TestCycleInstallFailingAfterTheHookAbandonsTheUpdate(t *testing.T) {
 	rec := e.record()
 	if rec.Status != StatusRolledBack || rec.ToVersion != newerVersion || rec.Reason == "" {
 		t.Errorf("record = %+v, want rolled_back for %s with a reason", rec, newerVersion)
+	}
+	if rec.FailedRounds != 0 {
+		t.Errorf("FailedRounds = %d, want 0: the build never ran", rec.FailedRounds)
 	}
 	e.wantTarget(oldBinary())
 	e.wantNoBackup()
@@ -1012,4 +1062,207 @@ func TestCycleLogsTheErrorsOfUpdateWithoutURLCredentials(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCycleRetriesARolledBackReleaseAfterGrowingWaits(t *testing.T) {
+	e := newCycleEnv(t, envOptions{autoApply: true})
+	const day = 24 * time.Hour
+
+	e.runInstalls()
+	for _, wait := range []time.Duration{day, 2 * day, 4 * day, 7 * day, 7 * day} {
+		e.failBoots()
+		rolledBack := e.clock.Now()
+		e.clearLogs()
+
+		e.clock.Advance(wait - time.Second)
+		e.runSwallowed()
+
+		rec := e.logged(slog.LevelWarn, msgRetryLater)
+		if got := rec.attrs["latest"].String(); got != newerVersion {
+			t.Errorf("latest attr = %q, want %q", got, newerVersion)
+		}
+		if got, want := rec.attrs["reason"].String(), e.record().Reason; got != want || got == "" {
+			t.Errorf("reason attr = %q, want the rollback's reason %q", got, want)
+		}
+		if got, want := rec.attrs["retry_at"].Time(), rolledBack.Add(wait); !got.Equal(want) {
+			t.Errorf("retry_at attr = %v, want %v", got, want)
+		}
+		if got := e.record().Status; got != StatusRolledBack {
+			t.Errorf("status = %v, want rolled_back", got)
+		}
+		e.wantTarget(oldBinary())
+
+		e.clock.Advance(time.Second)
+		e.runInstalls()
+	}
+}
+
+func TestCycleRetryThatConfirmsEndsConfirmed(t *testing.T) {
+	e := newCycleEnv(t, envOptions{autoApply: true})
+
+	e.runInstalls()
+	e.failBoots()
+	e.clock.Advance(24 * time.Hour)
+	e.runInstalls()
+
+	updated := e.updatedMachine()
+	if rolledBack, err := updated.Boot(t.Context()); err != nil || rolledBack {
+		t.Fatalf("Boot() of the retried build = %v, %v, want false, nil", rolledBack, err)
+	}
+	if err := updated.Confirm(t.Context()); err != nil {
+		t.Fatalf("Confirm() = %v", err)
+	}
+	if rec := e.record(); rec.Status != StatusConfirmed || rec.ToVersion != newerVersion {
+		t.Errorf("record = %+v, want confirmed for %s", rec, newerVersion)
+	}
+	e.wantTarget(updatetest.ReleaseExecutable(t, newerVersion))
+}
+
+// rolledBackRecord is the record of version rolled back just now after one failed round.
+func (e *cycleEnv) rolledBackRecord(version string) Record {
+	return Record{
+		Status:       StatusRolledBack,
+		FromVersion:  runningVersion,
+		ToVersion:    version,
+		Target:       e.target,
+		Backup:       e.target + ".old",
+		FailedRounds: 1,
+		Reason:       "database unreachable",
+		StartedAt:    e.clock.Now(),
+		UpdatedAt:    e.clock.Now(),
+	}
+}
+
+func TestCycleInstallsANewerReleaseWithinTheWait(t *testing.T) {
+	e := newCycleEnv(t, envOptions{autoApply: true})
+	if err := e.store.Update(t.Context(), put(e.rolledBackRecord("v1.0.5"))); err != nil {
+		t.Fatal(err)
+	}
+
+	e.runInstalls()
+
+	if got := e.record().FailedRounds; got != 0 {
+		t.Errorf("FailedRounds = %d, want 0 for another version", got)
+	}
+	e.noWarnings()
+}
+
+func TestApplyInstallsARolledBackReleaseWithinTheWait(t *testing.T) {
+	f := newApplyFixture(t)
+	store := storeWith(t, Record{
+		Status: StatusRolledBack, ToVersion: newVersion, FailedRounds: 1, UpdatedAt: testTime(),
+	})
+	m, _ := newApplyMachine(t, store)
+
+	if err := m.Apply(t.Context(), f.cfg, f.sel); !daemon.RestartRequested(err) {
+		t.Fatalf("Apply() = %v, want a requested restart", err)
+	}
+	if got := load(t, store); got.Status != StatusPending || got.FailedRounds != 1 {
+		t.Errorf("record = %+v, want pending with the failed round kept", got)
+	}
+}
+
+func TestCycleWithAutoApplyOffReportsARolledBackReleaseWithinTheWait(t *testing.T) {
+	t.Parallel()
+	e := newCycleEnv(t, envOptions{})
+	if err := e.store.Update(t.Context(), put(e.rolledBackRecord(newerVersion))); err != nil {
+		t.Fatal(err)
+	}
+
+	e.runSwallowed()
+
+	e.logged(slog.LevelInfo, msgAvailable)
+	e.noWarnings()
+}
+
+func TestCycleWaitsWhenTheClockStepsBackAfterARollback(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]time.Duration{
+		"by hours":               3 * time.Hour,
+		"by as much as the wait": 24 * time.Hour,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newCycleEnv(t, envOptions{autoApply: true})
+			rec := e.rolledBackRecord(newerVersion)
+			rec.UpdatedAt = e.clock.Now().Add(back)
+			if err := e.store.Update(t.Context(), put(rec)); err != nil {
+				t.Fatal(err)
+			}
+
+			e.runSwallowed()
+
+			e.logged(slog.LevelWarn, msgRetryLater)
+			e.wantTarget(oldBinary())
+		})
+	}
+}
+
+func TestCycleDoesNotWaitOnARollbackRecordedFarInTheFuture(t *testing.T) {
+	e := newCycleEnv(t, envOptions{autoApply: true})
+	rec := e.rolledBackRecord(newerVersion)
+	rec.UpdatedAt = e.clock.Now().AddDate(1, 0, 0)
+	if err := e.store.Update(t.Context(), put(rec)); err != nil {
+		t.Fatal(err)
+	}
+
+	e.runInstalls()
+}
+
+func TestCycleRetryThatDoesNotInstallRestartsTheWaitWithoutAddingARound(t *testing.T) {
+	e := newCycleEnv(t, envOptions{autoApply: true})
+	if err := e.store.Update(t.Context(), put(e.rolledBackRecord(newerVersion))); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(24 * time.Hour)
+	install := e.s.check.install
+	e.s.check.install = failAfterBegin(func(context.Context, update.InstallPlan) error {
+		return errors.New("rename staged: refused")
+	})
+
+	e.runSwallowed()
+
+	e.logged(slog.LevelWarn, msgApplyFailed)
+	if rec := e.record(); rec.Status != StatusRolledBack || rec.FailedRounds != 1 {
+		t.Fatalf("record = %+v, want rolled_back with 1 failed round", rec)
+	}
+
+	e.s.check.install = install
+	failed := e.clock.Now()
+	e.clock.Advance(24*time.Hour - time.Second)
+	e.runSwallowed()
+
+	if got, want := e.logged(slog.LevelWarn, msgRetryLater).attrs["retry_at"].Time(), failed.Add(24*time.Hour); !got.Equal(want) {
+		t.Errorf("retry_at attr = %v, want %v", got, want)
+	}
+
+	e.clock.Advance(time.Second)
+	e.runInstalls()
+}
+
+func TestCycleWaitsAfterABuildThatNeverBootedIsReplacedByHand(t *testing.T) {
+	e := newCycleEnv(t, envOptions{autoApply: true})
+
+	e.runInstalls()
+	if err := os.Rename(e.target+".old", e.target); err != nil {
+		t.Fatal(err)
+	}
+	if rolledBack, err := e.machine.Boot(t.Context()); err != nil || rolledBack {
+		t.Fatalf("Boot() of the restored build = %v, %v, want false, nil", rolledBack, err)
+	}
+	if rec := e.record(); rec.Status != StatusRolledBack || rec.BootAttempts != 0 {
+		t.Fatalf("record = %+v, want rolled_back with no boot attempt", rec)
+	}
+	restored := e.clock.Now()
+
+	e.clock.Advance(24*time.Hour - time.Second)
+	e.runSwallowed()
+
+	if got, want := e.logged(slog.LevelWarn, msgRetryLater).attrs["retry_at"].Time(), restored.Add(24*time.Hour); !got.Equal(want) {
+		t.Errorf("retry_at attr = %v, want %v", got, want)
+	}
+	e.wantTarget(oldBinary())
+
+	e.clock.Advance(time.Second)
+	e.runInstalls()
 }
