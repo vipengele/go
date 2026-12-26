@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "DecodeResponse is called only from tests, the only writer always writes version 1, and nothing defines a version 2 envelope. If one arrived, the call returns an error, never a wrong Response.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/ai/conversational/core/codec.go:12",
@@ -69,13 +70,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "9cc3f065782ea8f00753b22ebac0473bdf26429e",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T07:10:31Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
   "steps": [
@@ -89,6 +84,19 @@
       "pass": 1,
       "recorded": "2026-12-26T07:10:28Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "a4986db56c09"
+      ],
+      "head_after": "9cc3f065782ea8f00753b22ebac0473bdf26429e",
+      "head_before": "9cc3f065782ea8f00753b22ebac0473bdf26429e",
+      "pass": 1,
+      "recorded": "2026-12-26T07:10:55Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
