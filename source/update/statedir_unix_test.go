@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"go.vipengele.org/filelock"
 )
 
 // userStateDirEnv set to a state directory makes the test binary use it as the tool's user does
@@ -163,6 +165,13 @@ func TestRootLeavesTheUsersStateUsable(t *testing.T) {
 			asRoot: func(f applyFixture, t *testing.T) { f.checkLatest(t); f.apply(t) },
 		},
 		{name: "a check alone with no state directory", asRoot: applyFixture.checkLatest},
+		{
+			name: "an update under a Locker of the tool's own",
+			asRoot: func(f applyFixture, t *testing.T) {
+				f.cfg.Locker = filelock.New(filepath.Join(t.TempDir(), lockFileName))
+				f.apply(t)
+			},
+		},
 	}
 
 	for _, tt := range tests {
