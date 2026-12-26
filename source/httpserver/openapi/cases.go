@@ -223,7 +223,9 @@ func newComparer() *comparer {
 
 // equal reports whether got is equal to want as JSON, 1 and 1.0 being equal. Numbers are compared without
 // expanding their exponents; two whose exponents are outside int can count as equal. A difference of
-// kind or length is told without hashing, as is one of strings, which can be long.
+// kind or length is told without hashing, as is one of strings, which can be long. A number written with
+// more than maxNumberLength characters equals none, and is not hashed: a case names no such number, and a
+// request whose body the server does not check can hold one of any length.
 func (c *comparer) equal(got any, want expected) bool {
 	switch value := want.value.(type) {
 	case nil:
@@ -246,6 +248,9 @@ func (c *comparer) equal(got any, want expected) bool {
 		switch got.(type) {
 		case int64, float64, json.Number:
 		default:
+			return false
+		}
+		if number, ok := got.(json.Number); ok && len(number) > maxNumberLength {
 			return false
 		}
 	}

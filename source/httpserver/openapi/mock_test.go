@@ -191,6 +191,25 @@ func TestBodyMembersDecideTheCase(t *testing.T) {
 	}
 }
 
+// A body of a type whose schema is not the one that judges the cases is not checked, so its numbers can
+// be of any length. One longer than maxNumberLength fits no case, whatever its value.
+func TestANumberLongerThanACaseNamesFitsNone(t *testing.T) {
+	doc := apiDocument(`{"/a":{"post":{"operationId":"a","requestBody":{"content":{
+		"application/json":{"schema":{"properties":{"n":{"type":"integer"}}}},
+		"application/merge-patch+json":{},"*/*":{}}},` + noContent + `}}}`)
+	h := mockServer(t, loadMock(t, `[{operation: a, request: {body: {n: 1}}, response: {status: 204}}]`, doc), doc)
+	long := "1." + strings.Repeat("0", maxNumberLength)
+	for _, mediaType := range []string{"application/merge-patch+json", "application/x+json"} {
+		t.Run(mediaType, func(t *testing.T) {
+			post := func(number string) *httptest.ResponseRecorder {
+				return send(h, "POST", "/a", false, strings.NewReader(`{"n":`+number+`}`), "Content-Type", mediaType)
+			}
+			wantAnswer(t, post("1.0"), 204, "")
+			wantProblem(t, post(long), http.StatusNotImplemented, "no_mock_case")
+		})
+	}
+}
+
 func TestATextBodyIsSentAsWritten(t *testing.T) {
 	doc := apiDocument(`{"/text":{"get":{"operationId":"text",
 		"responses":{"200":{"description":"ok","content":{"text/plain":{}}}}}}}`)
