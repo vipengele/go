@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -123,6 +125,48 @@ func TestTheFittingCaseNamingTheMostValuesAnswers(t *testing.T) {
 	} {
 		t.Run(target, func(t *testing.T) {
 			wantAnswer(t, send(h, "GET", target, false, nil), 200, `{"name":"`+name+`"}`)
+		})
+	}
+}
+
+// A client chooses how long its lists and texts are, so hashing them for each case multiplies the two.
+// Every hash of an item allocates, so the allocations of an answer count them.
+func TestARequestIsHashedOnceHoweverManyCasesThereAre(t *testing.T) {
+	long := strings.Repeat("x", 100)
+	items := make([]any, 500)
+	for i := range items {
+		items[i] = long + strconv.Itoa(i)
+	}
+	allocations := func(method, path string, req Request[any], named string, count int) float64 {
+		var yaml strings.Builder
+		for i := range count {
+			// Each case has a list as long as that of the request, so only hashing tells them apart.
+			others := slices.Repeat([]string{"y" + strconv.Itoa(i)}, len(items))
+			fmt.Fprintf(&yaml, named, strings.Join(others, ","))
+		}
+		cases := loadMock(t, yaml.String(), mockDocument())
+		req.Operation = &Declaration{Method: method, Path: path}
+		return testing.AllocsPerRun(5, func() {
+			if _, err := cases.Answer(t.Context(), &req); err == nil {
+				t.Fatal("a case fits")
+			}
+		})
+	}
+	for name, test := range map[string]struct {
+		method, path, named string
+		req                 Request[any]
+	}{
+		"query": {"GET", "/items/{number}", "- {operation: getItem, request: {query: {status: [%s]}}, response: {body: {}}}\n",
+			Request[any]{Query: map[string]any{"status": items}}},
+		"body": {"POST", "/items", "- {operation: createItem, request: {body: {tags: [%s]}}, response: {body: {}}}\n",
+			Request[any]{Body: map[string]any{"tags": items}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			few := allocations(test.method, test.path, test.req, test.named, 1)
+			many := allocations(test.method, test.path, test.req, test.named, 20)
+			if many > few+float64(len(items)) {
+				t.Errorf("an answer allocates %.0f times with 1 case and %.0f with 20", few, many)
+			}
 		})
 	}
 }

@@ -178,7 +178,8 @@ func TestLoadCasesChecksEachCase(t *testing.T) {
 // Expanding the exponents of such numbers takes memory and time without bound.
 func TestHugeNumbersAreComparedAsWritten(t *testing.T) {
 	huge := json.Number("1e999999999")
-	if !sameValue(huge, huge) || sameValue(huge, json.Number("1e999999998")) {
+	equal := func(a, b any) bool { return newComparer().equal(a, expect(&judge{}, b)) }
+	if !equal(huge, huge) || equal(huge, json.Number("1e999999998")) {
 		t.Error("got a wrong comparison of huge numbers")
 	}
 }
@@ -226,8 +227,11 @@ func TestACaseIsKeptAsItIsServed(t *testing.T) {
 	}
 	want := []*readyCase{{
 		file: "a.yaml", line: 1,
-		path:  map[string]any{"number": int64(7)},
-		query: map[string]any{"labels": []any{"a"}, "limit": float64(2)},
+		path: map[string]expected{"number": expect(&judge{}, int64(7))},
+		query: map[string]expected{
+			"labels": {value: []any{"a"}, digest: (&judge{}).unordered([]any{"a"})},
+			"limit":  expect(&judge{}, float64(2)),
+		},
 		response: &Response[any]{
 			Status: http.StatusOK,
 			Header: http.Header{"Cache-Control": {"no-cache"}, "Content-Type": {"application/json"}},

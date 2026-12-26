@@ -38,8 +38,9 @@ func (c *Cases) Answer(ctx context.Context, req *Request[any]) (*Response[any], 
 		return conditional(op, req, res)
 	}
 	var best *readyCase
+	compare := newComparer()
 	for _, candidate := range c.cases[op] {
-		if (best == nil || candidate.specificity() > best.specificity()) && candidate.fits(req) {
+		if (best == nil || candidate.specificity() > best.specificity()) && compare.fits(candidate, req) {
 			best = candidate
 		}
 	}
@@ -93,54 +94,51 @@ func (c *Cases) WithoutGeneral() []*Declaration {
 // specificity returns the number of values the case names: each parameter, and each member of the body
 // that holds no object.
 func (c *readyCase) specificity() int {
-	var members func(value any) int
-	members = func(value any) int {
-		object, ok := value.(map[string]any)
-		if !ok {
+	var members func(want expected) int
+	members = func(want expected) int {
+		if want.members == nil {
 			return 1
 		}
 		count := 0
-		for _, member := range object {
+		for _, member := range want.members {
 			count += members(member)
 		}
 		return count
 	}
 	count := len(c.path) + len(c.query)
-	if c.body.present {
-		count += members(c.body.value)
+	if c.body != nil {
+		count += members(*c.body)
 	}
 	return count
 }
 
-// fits reports whether req has every value the case names.
-func (c *readyCase) fits(req *Request[any]) bool {
-	return holds(req.Path, c.path, sameValue) && holds(req.Query, c.query, sameEntries) &&
-		(!c.body.present || includes(req.Body, c.body.value))
-}
-
-// holds reports whether values has each named value, as same compares them.
-func holds(values, named map[string]any, same func(a, b any) bool) bool {
-	for name, want := range named {
-		if got, present := values[name]; !present || !same(got, want) {
+// fits reports whether req has every value ready names.
+func (c *comparer) fits(ready *readyCase, req *Request[any]) bool {
+	for name, want := range ready.path {
+		if got, present := req.Path[name]; !present || !c.equal(got, want) {
 			return false
 		}
 	}
-	return true
+	for name, want := range ready.query {
+		if got, present := req.Query[name]; !present || !c.sameEntries(name, got, want) {
+			return false
+		}
+	}
+	return ready.body == nil || c.includes(req.Body, *ready.body)
 }
 
 // includes reports whether got has what want names: of an object each of its members, at every depth,
 // and any other value whole.
-func includes(got, want any) bool {
-	named, ok := want.(map[string]any)
-	if !ok {
-		return sameValue(got, want)
+func (c *comparer) includes(got any, want expected) bool {
+	if want.members == nil {
+		return c.equal(got, want)
 	}
 	object, ok := got.(map[string]any)
 	if !ok {
 		return false
 	}
-	for name, value := range named {
-		if member, present := object[name]; !present || !includes(member, value) {
+	for name, value := range want.members {
+		if member, present := object[name]; !present || !c.includes(member, value) {
 			return false
 		}
 	}

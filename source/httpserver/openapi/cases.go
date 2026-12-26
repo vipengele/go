@@ -3,6 +3,7 @@ package openapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,9 +31,30 @@ type Cases struct {
 type readyCase struct {
 	file        string
 	line        int
-	path, query map[string]any // the named parameters, read as those of a Request
-	body        caseBody       // of the request
-	response    *Response[any] // its Body is nil or the bytes to send
+	path, query map[string]expected // the named parameters, read as those of a Request
+	body        *expected           // of the request; nil when the case names none
+	response    *Response[any]      // its Body is nil or the bytes to send
+}
+
+// expected is a value a case names, with what compares it with that of a request. It is not changed once
+// its case is loaded, since concurrent requests share the cases.
+type expected struct {
+	value   any
+	digest  digest              // of a list of a query parameter, the order of its items does not count
+	members map[string]expected // of an object, and nil for every other value
+}
+
+// expect returns value as a case names it. j remembers the digests of its lists and objects, so that
+// each is hashed once, however deep it is.
+func expect(j *judge, value any) expected {
+	want := expected{value: value, digest: j.digest(value)}
+	if object, ok := value.(map[string]any); ok {
+		want.members = make(map[string]expected, len(object))
+		for name, member := range object {
+			want.members[name] = expect(j, member)
+		}
+	}
+	return want
 }
 
 // LoadCases returns the mock cases of every .yaml and .yml file of files for the operations of the
@@ -95,13 +117,12 @@ func (l *caseLoader) add(c *mockCase) {
 	op := found[0]
 	checker := l.checkers[op]
 	before := len(l.problems)
-	ready := &readyCase{
-		file: c.file, line: c.line, body: c.body,
-		path: l.parameters(checker, c, "path", c.path), query: l.parameters(checker, c, "query", c.query),
-	}
+	ready := &readyCase{file: c.file, line: c.line}
+	path, query := l.parameters(checker, c, "path", c.path), l.parameters(checker, c, "query", c.query)
 	l.body(checker, c)
 	// The values of a request that has a problem are not all read, so they are compared with none.
 	if len(l.problems) == before {
+		ready.expect(path, query, c.body)
 		for _, other := range l.result.cases[op] {
 			if sameRequest(ready, other) {
 				l.report(ProblemDuplicateCase, c, c.line, "the case names the same values as the case at %s:%d",
@@ -112,6 +133,25 @@ func (l *caseLoader) add(c *mockCase) {
 		l.result.cases[op] = append(l.result.cases[op], ready)
 	}
 	ready.response = l.response(op, c)
+}
+
+// expect keeps the values the case names.
+func (c *readyCase) expect(path, query map[string]any, body caseBody) {
+	j := &judge{digests: map[uintptr]digest{}}
+	c.path, c.query = make(map[string]expected, len(path)), make(map[string]expected, len(query))
+	for name, value := range path {
+		c.path[name] = expect(j, value)
+	}
+	for name, value := range query {
+		want := expect(j, value)
+		if list, ok := value.([]any); ok {
+			want.digest = j.unordered(list)
+		}
+		c.query[name] = want
+	}
+	if body.present {
+		c.body = new(expect(j, body.value))
+	}
 }
 
 // parameters returns the values a case names for the parameters in one place, read as those of a
@@ -148,31 +188,85 @@ func (l *caseLoader) parameters(checker *checker, c *mockCase, in string, named 
 
 // sameRequest reports whether two cases of one operation name the same values.
 func sameRequest(a, b *readyCase) bool {
-	return maps.EqualFunc(a.path, b.path, sameValue) && maps.EqualFunc(a.query, b.query, sameEntries) &&
-		a.body.present == b.body.present && sameValue(a.body.value, b.body.value)
+	same := func(x, y expected) bool { return x.digest == y.digest }
+	return maps.EqualFunc(a.path, b.path, same) && maps.EqualFunc(a.query, b.query, same) &&
+		(a.body == nil) == (b.body == nil) && (a.body == nil || same(*a.body, *b.body))
 }
 
-// sameValue reports whether two values are equal as JSON, 1 and 1.0 being equal. Numbers are compared
-// without expanding their exponents; two whose exponents are outside int can count as equal.
-func sameValue(a, b any) bool {
-	var j judge
-	return j.digest(a) == j.digest(b)
-}
-
-// sameEntries is sameValue for the value of a query parameter, the order of whose list does not matter.
-func sameEntries(a, b any) bool {
-	sorted := func(value any) any {
-		list, ok := value.([]any)
-		if !ok {
-			return value
-		}
-		var j judge
-		return slices.SortedFunc(slices.Values(list), func(x, y any) int {
-			first, second := j.digest(x), j.digest(y)
-			return bytes.Compare(first[:], second[:])
-		})
+// unordered returns the same for two lists that hold equal items equally often, in any order.
+func (j *judge) unordered(list []any) digest {
+	items := make([]digest, len(list))
+	for i, item := range list {
+		items[i] = j.digest(item)
 	}
-	return sameValue(sorted(a), sorted(b))
+	slices.SortFunc(items, func(a, b digest) int { return bytes.Compare(a[:], b[:]) })
+	hash := sha256.New()
+	hash.Write([]byte("unordered"))
+	for _, item := range items {
+		hash.Write(item[:])
+	}
+	return digest(hash.Sum(nil))
+}
+
+// comparer compares the values of one request with those cases name, hashing each list and object of the
+// request once however many cases there are. It knows them by their identities, which are addresses, so
+// it does not outlive the request.
+type comparer struct {
+	judge     judge
+	unordered map[string]digest // of the lists of query parameters, by name
+}
+
+func newComparer() *comparer {
+	return &comparer{judge: judge{digests: map[uintptr]digest{}}, unordered: map[string]digest{}}
+}
+
+// equal reports whether got is equal to want as JSON, 1 and 1.0 being equal. Numbers are compared without
+// expanding their exponents; two whose exponents are outside int can count as equal. A difference of
+// kind or length is told without hashing, as is one of strings, which can be long.
+func (c *comparer) equal(got any, want expected) bool {
+	switch value := want.value.(type) {
+	case nil:
+		return got == nil
+	case bool:
+		other, ok := got.(bool)
+		return ok && other == value
+	case string:
+		other, ok := got.(string)
+		return ok && other == value
+	case []any:
+		if other, ok := got.([]any); !ok || len(other) != len(value) {
+			return false
+		}
+	case map[string]any:
+		if other, ok := got.(map[string]any); !ok || len(other) != len(value) {
+			return false
+		}
+	default:
+		switch got.(type) {
+		case int64, float64, json.Number:
+		default:
+			return false
+		}
+	}
+	return c.judge.digest(got) == want.digest
+}
+
+// sameEntries is equal for the value of the query parameter name, the order of whose list does not matter.
+func (c *comparer) sameEntries(name string, got any, want expected) bool {
+	list, isList := got.([]any)
+	wanted, wantsList := want.value.([]any)
+	if !isList || !wantsList {
+		return c.equal(got, want)
+	}
+	if len(list) != len(wanted) {
+		return false
+	}
+	found, known := c.unordered[name]
+	if !known {
+		found = c.judge.unordered(list)
+		c.unordered[name] = found
+	}
+	return found == want.digest
 }
 
 // dropped is a ResponseWriter that sends nothing.
