@@ -30,6 +30,10 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
   Service of `NewService` through any type that wraps it. Every other change of a status is the engine's:
   `failed`, `completed` and `startReturned`. A final status never changes, and two are compared by state
   and reason, since `==` panics on an error of an uncomparable type.
+- The context a Service of `NewService` gives its run holds neither its reporter nor the tree, so a
+  Service or Group that run starts by itself neither reports as the member nor joins the Host.
+- `EventStopping` carries the failure everything stops for, that of a Group whose `Done` closed before it
+  included (`tree.stopFor`). `UseUpdateGuard` takes a boot attempt back only when there is none.
 - A member that returned `ErrStop` keeps its status until it is stopped, so what reads the statuses at
   `EventStopping` sees whether it was waiting.
 - Stopping everything is ending `tree.live`, never cancelling it with a failure as the cause: every
