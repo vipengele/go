@@ -1,17 +1,123 @@
 {
   "branch": "claude/fix-638-self-update-sandbox",
   "created": "2026-12-26T12:00:58Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:privilege-escalation",
+      "commit": "3c42d3ec48b7166a2c21ba5851c8ca111791019b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:privilege-escalation",
+        "failure_scenario": "**AMBER \u2014 security:privilege-escalation**\n\nThe new setup guide tells the author of a service with an unprivileged User that the account needs write permission on the binary's directory. It also says the service gets its new unit by being installed again, which needs root. It never warns that the combination hands that account root. The package's sibling states the opposite rule: source/daemon/daemoncmd/update.go:83-85 says such a service \"must not be given that access while root runs the command: an account that can replace the binary has its own code run as root at the next update\". The WithSelfUpdate doc (source/daemon/service/option.go:132-133) repeats the unqualified advice. The harm is a local escalation from the service account to root. docs/THREAT_MODEL.md says other accounts on the machine must not be able to replace an update file. It is AMBER because the defect is in published guidance, not in executed code.\n\n**Fails when:** A tool author follows the \"Under systemd\" section with Config.User \"mytool\", WithSelfUpdate and Binary /opt/mytool/mytool, and gives the account write access to /opt/mytool as the text says. An attacker who compromises the network-facing daemon has only the mytool account. They rename their own executable over /opt/mytool/mytool, which the file permissions and the ReadWritePaths entry both allow. The operator later runs `sudo /opt/mytool/mytool install`, the reinstall this same paragraph and service/doc.go:89-90 call for, or the daemoncmd update command as root. The attacker's binary then runs as root, outside the unit's sandbox. Entry point: the root-run install shown in selfupdate/example_test.go (`install installs the system service, as root`) and the commands in daemoncmd.\n\nState the existing rule from daemoncmd.NewUpdate here and in the WithSelfUpdate doc. An account that can write to the binary's directory can have its code run as root whenever root runs that binary, for install, update or any other command. Give an unprivileged User that access only if root never executes the binary from that directory, for example by installing with a separate root-owned copy. Otherwise leave the directory root-owned and update through the root-run command. Link to daemoncmd.NewUpdate.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 7785ca93d854 -->\n",
+        "fingerprint": "7785ca93d854",
+        "issue": "**AMBER \u2014 security:privilege-escalation**\n\nThe new setup guide tells the author of a service with an unprivileged User that the account needs write permission on the binary's directory. It also says the service gets its new unit by being installed again, which needs root. It never warns that the combination hands that account root. The package's sibling states the opposite rule: source/daemon/daemoncmd/update.go:83-85 says such a service \"must not be given that access while root runs the command: an account that can replace the binary has its own code run as root at the next update\". The WithSelfUpdate doc (source/daemon/service/option.go:132-133) repeats the unqualified advice. The harm is a local escalation from the service account to root. docs/THREAT_MODEL.md says other accounts on the machine must not be able to replace an update file. It is AMBER because the defect is in published guidance, not in executed code.\n\n**Fails when:** A tool author follows the \"Under systemd\" section with Config.User \"mytool\", WithSelfUpdate and Binary /opt/mytool/mytool, and gives the account write access to /opt/mytool as the text says. An attacker who compromises the network-facing daemon has only the mytool account. They rename their own executable over /opt/mytool/mytool, which the file permissions and the ReadWritePaths entry both allow. The operator later runs `sudo /opt/mytool/mytool install`, the reinstall this same paragraph and service/doc.go:89-90 call for, or the daemoncmd update command as root. The attacker's binary then runs as root, outside the unit's sandbox. Entry point: the root-run install shown in selfupdate/example_test.go (`install installs the system service, as root`) and the commands in daemoncmd.\n\nState the existing rule from daemoncmd.NewUpdate here and in the WithSelfUpdate doc. An account that can write to the binary's directory can have its code run as root whenever root runs that binary, for install, update or any other command. Give an unprivileged User that access only if root never executes the binary from that directory, for example by installing with a separate root-owned copy. Otherwise leave the directory root-owned and update through the root-run command. Link to daemoncmd.NewUpdate.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 7785ca93d854 -->\n",
+        "origin": "introduced",
+        "path": "source/daemon/selfupdate/doc.go",
+        "roots": [
+          5060371616
+        ],
+        "severity": "AMBER",
+        "start_line": null
+      },
+      "fingerprint": "7785ca93d854",
+      "fix_files": [
+        "source/daemon/selfupdate/doc.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": null,
+      "loses": "the machine's root account, to whoever takes over the service's account",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/selfupdate/doc.go",
+      "reachable_by": "source/daemon/selfupdate/doc.go:79",
+      "reason": "State the rule daemoncmd.NewUpdate already has.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: documentation",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "4c9d26b73a76f17525e53c22dbdcb3120ad94283",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "**AMBER \u2014 correctness**\n\nThe published example says a tool sets buildVersion at link time, but declares it as a const. The Go linker's -X flag only sets package-level string variables and silently ignores a constant. A tool that follows the example therefore reports v1.0.0 in every release. That value feeds both selfupdate.New and update.Config.Version, so the self-update state machine misjudges which build is running. The harm falls on consumers who copy the example, whose updates never settle. The repository's own note buildinfo-ldflags-vars-must-stay-uninitialised-strings records the same silent-ignore trap.\n\n**Fails when:** A consumer copies Example_systemService, the documented reference for a self-updating system service (selfupdate/doc.go points to it), and releases v1.1.0 built with -ldflags '-X main.buildVersion=v1.1.0'. The linker ignores the flag without an error, so the v1.1.0 binary still passes \"v1.0.0\" to selfupdate.New and update.Config.Version. An installed v1.0.0 finds v1.1.0, and if its version preflight reads this value the update is refused. If the preflight reads another source and the swap happens, the new build boots as v1.0.0, does not match the pending record's ToVersion, and is not recognised as the updated build, so the update is not confirmed and v1.1.0 is offered again.\n\nEither declare it as a package-level string variable (`var buildVersion = \"v1.0.0\"`, with the gochecknoglobals exemption used for buildinfo), or keep the const and change the comment to say it stands in for the version a tool reads from cli/core/buildinfo, whose variables the linker sets.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 acbab2a359ff -->\n",
+        "fingerprint": "acbab2a359ff",
+        "issue": "**AMBER \u2014 correctness**\n\nThe published example says a tool sets buildVersion at link time, but declares it as a const. The Go linker's -X flag only sets package-level string variables and silently ignores a constant. A tool that follows the example therefore reports v1.0.0 in every release. That value feeds both selfupdate.New and update.Config.Version, so the self-update state machine misjudges which build is running. The harm falls on consumers who copy the example, whose updates never settle. The repository's own note buildinfo-ldflags-vars-must-stay-uninitialised-strings records the same silent-ignore trap.\n\n**Fails when:** A consumer copies Example_systemService, the documented reference for a self-updating system service (selfupdate/doc.go points to it), and releases v1.1.0 built with -ldflags '-X main.buildVersion=v1.1.0'. The linker ignores the flag without an error, so the v1.1.0 binary still passes \"v1.0.0\" to selfupdate.New and update.Config.Version. An installed v1.0.0 finds v1.1.0, and if its version preflight reads this value the update is refused. If the preflight reads another source and the swap happens, the new build boots as v1.0.0, does not match the pending record's ToVersion, and is not recognised as the updated build, so the update is not confirmed and v1.1.0 is offered again.\n\nEither declare it as a package-level string variable (`var buildVersion = \"v1.0.0\"`, with the gochecknoglobals exemption used for buildinfo), or keep the const and change the comment to say it stands in for the version a tool reads from cli/core/buildinfo, whose variables the linker sets.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 acbab2a359ff -->\n",
+        "origin": "introduced",
+        "path": "source/daemon/selfupdate/example_test.go",
+        "roots": [
+          5060371622
+        ],
+        "severity": "AMBER",
+        "start_line": null
+      },
+      "fingerprint": "acbab2a359ff",
+      "fix_files": [
+        "source/daemon/selfupdate/example_test.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": null,
+      "loses": "a tool that copies the example: its updates never settle",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/selfupdate/example_test.go",
+      "reachable_by": "source/daemon/selfupdate/example_test.go:19",
+      "reason": "Say that the constant stands in for the version buildinfo gives.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: documentation",
+      "tracked": null
+    }
+  ],
   "max": 2,
-  "open": {
-    "head": "44e368fff0641bd5aac20c304cb58549110d8dec",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T12:00:58Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "74c4b1a7e241b9209f80558a688a795b733afc78",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "3c42d3ec48b7166a2c21ba5851c8ca111791019b",
+        "4c9d26b73a76f17525e53c22dbdcb3120ad94283"
+      ],
+      "fingerprints": [
+        "7785ca93d854",
+        "acbab2a359ff"
+      ],
+      "head_after": "4c9d26b73a76f17525e53c22dbdcb3120ad94283",
+      "head_before": "44e368fff0641bd5aac20c304cb58549110d8dec",
+      "pass": 1,
+      "recorded": "2026-12-26T12:01:25Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
