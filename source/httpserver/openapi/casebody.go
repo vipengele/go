@@ -147,17 +147,17 @@ func memberJudges(schemas []*jsonschema.Schema, name string) []*jsonschema.Schem
 	return judges
 }
 
-// evaluatedInPlace reports whether a schema that always applies with s, through $ref and allOf, evaluates the
-// member, which leaves it out of the unevaluatedProperties of s. A schema of any other keyword applies only
-// when its branch does.
+// evaluatedInPlace reports whether the schemas that s applies to the same value evaluate the member in every
+// request that has it, which leaves it out of the unevaluatedProperties of s. What a schema that refuses the
+// value evaluates does not count: of anyOf and oneOf every branch must evaluate the member, and of a
+// conditional both else and one of if and then. A schema that leads back to itself evaluates nothing by that.
 func evaluatedInPlace(s *jsonschema.Schema, name string) bool {
-	seen := map[*jsonschema.Schema]bool{s: true}
-	var walk func(*jsonschema.Schema) bool
-	walk = func(next *jsonschema.Schema) bool {
-		if next == nil || seen[next] {
+	path := map[*jsonschema.Schema]bool{} // only those being walked: branches can share a schema
+	var applied func(*jsonschema.Schema) bool
+	evaluates := func(next *jsonschema.Schema) bool {
+		if next == nil || path[next] {
 			return false
 		}
-		seen[next] = true
 		if _, named := next.Properties[name]; named || next.AdditionalProperties != nil || next.UnevaluatedProperties != nil {
 			return true
 		}
@@ -166,9 +166,18 @@ func evaluatedInPlace(s *jsonschema.Schema, name string) bool {
 				return true
 			}
 		}
-		return walk(next.Ref) || slices.ContainsFunc(next.AllOf, walk)
+		return applied(next)
 	}
-	return walk(s.Ref) || slices.ContainsFunc(s.AllOf, walk)
+	every := func(branches []*jsonschema.Schema) bool {
+		return len(branches) > 0 && !slices.ContainsFunc(branches, func(b *jsonschema.Schema) bool { return !evaluates(b) })
+	}
+	applied = func(s *jsonschema.Schema) bool {
+		path[s] = true
+		defer delete(path, s)
+		return evaluates(s.Ref) || slices.ContainsFunc(s.AllOf, evaluates) || every(s.AnyOf) || every(s.OneOf) ||
+			evaluates(s.DependentSchemas[name]) || evaluates(s.Else) && (evaluates(s.If) || evaluates(s.Then))
+	}
+	return applied(s)
 }
 
 // brokenRules returns the rules of the schemas of judges that value, which is no list or object, breaks.
