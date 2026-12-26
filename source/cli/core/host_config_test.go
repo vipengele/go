@@ -133,6 +133,35 @@ func TestUseConfigurationRunsWithoutAConfiguration(t *testing.T) {
 	}
 }
 
+func TestUseConfigurationReportsAnInvalidTreeOverABrokenFile(t *testing.T) {
+	run := runCommand(func(context.Context) error { return nil })
+	aliased := *run
+	aliased.Aliases = []string{"completion"}
+	tests := []struct {
+		name     string
+		opts     []cli.Option
+		commands []*spec.Command
+	}{
+		{name: "WithLogging without its companions", opts: []cli.Option{cli.WithLogging()}, commands: []*spec.Command{run}},
+		{name: "duplicate command", commands: []*spec.Command{run, run}},
+		{name: "alias of the completion command", opts: []cli.Option{cli.WithCompletion()}, commands: []*spec.Command{&aliased}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newConfigured(t, "name: [\n", []string{"run"}, tt.opts...)
+			for _, c := range tt.commands {
+				f.app.Add(c)
+			}
+			cli.UseConfiguration(f.host, f.app, hostSettings{})
+
+			got := f.run()
+			if got.code != cli.ExitError || !strings.HasPrefix(got.stderr, "tool: invalid command tree\n") {
+				t.Errorf("code %d, stderr %q; want code 1 and the invalid tree", got.code, got.stderr)
+			}
+		})
+	}
+}
+
 func TestUseConfigurationWithoutArguments(t *testing.T) {
 	// WithConfig gives an App the "config" group that UseConfiguration does, so both write one help.
 	plain := newConfigured(t, "", nil, cli.WithConfig(hostSettings{}))

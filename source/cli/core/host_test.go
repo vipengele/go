@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -496,6 +498,48 @@ func TestHostedCommandLogsThroughTheLoggerOfTheHost(t *testing.T) {
 	f.want(cli.ExitOK, "")
 	if slog.Default() != before {
 		t.Error("the run replaced slog's default logger")
+	}
+}
+
+func TestHostedCommandWithoutWorkingDirectory(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("removing the working directory of a process is reported by os.Getwd on Linux")
+	}
+	dir := t.TempDir()
+	stderr, err := os.Create(filepath.Join(dir, "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stderr.Close() }()
+	process := os.Stderr
+	os.Stderr = stderr
+	defer func() { os.Stderr = process }()
+
+	h, err := host.New(host.Secondary(), host.WithArgs([]string{"run", "-q"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	app := cli.New(identity(), logged(cli.WithLogging())...)
+	app.Add(runCommand(func(context.Context) error { ran = true; return nil }))
+	cli.UseLogging(h, app)
+	h.Add(app.Task(h))
+	gone := filepath.Join(dir, "gone")
+	if err := os.Mkdir(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(gone)
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	code := app.Report(h.Run(t.Context()))
+	out, err := os.ReadFile(stderr.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != cli.ExitError || ran || !strings.Contains(string(out), "tool: getwd") {
+		t.Errorf("code %d, ran %t, stderr %q; want code 1 and the missing directory", code, ran, out)
 	}
 }
 

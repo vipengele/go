@@ -77,9 +77,8 @@ func (a *App) hostedLogger(h *host.Host) (*logging.Logger, error) {
 		}
 	}
 	logger, err := logging.New(opts)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		a.hostedLogs = logger.Writer()
 	}
-	a.hostedLogs = logger.Writer()
-	return logger, nil
+	return logger, err
 }
