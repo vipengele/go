@@ -376,48 +376,60 @@
       "path": "source/httpserver/openapi/cases.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": "5867adea55d15d94c54c4c58cde9483d083ed8dd",
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "003430ce4967",
+      "fix_files": [
+        "source/httpserver/openapi/doc.go"
+      ],
+      "line": 39,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/httpserver/openapi/casebody.go",
+      "reason": "The bounds stay unconditional and doc.go states them.",
+      "severity": "GREEN"
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "d878828d1984",
+      "fix_files": [],
+      "line": 337,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/httpserver/openapi/casefile.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "security:resource-exhaustion",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "89c422850d51",
+      "fix_files": [],
+      "line": 369,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/httpserver/openapi/cases.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "e6367c608fb331b58f51a7d6f82a69543817e72a",
-    "locks": {
-      "003430ce4967": {
-        "category": "correctness",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "GREEN"
-      },
-      "89c422850d51": {
-        "category": "security:resource-exhaustion",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "GREEN"
-      },
-      "d878828d1984": {
-        "category": "performance",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "GREEN"
-      }
-    },
-    "pass": 2,
-    "review_base": "ebb8a3e222453f68fa8603edc73a78dd640aa57b",
-    "started": "2026-12-26T05:37:47Z",
-    "step": "pass",
-    "violations": [
-      {
-        "at": "2026-12-26T05:52:56Z",
-        "errors": [
-          "commit 5867adea55d1 is in this step's range and neither a reported fix nor other_commits names it",
-          "commit 6086c4fca5bb is in this step's range and neither a reported fix nor other_commits names it",
-          "commit 7af91e4965fe is in this step's range and neither a reported fix nor other_commits names it",
-          "commit dc3ed666a0ac is in this step's range and neither a reported fix nor other_commits names it"
-        ],
-        "head": "dc3ed666a0acb279e1d24d74314e26c98df97b9e"
-      }
-    ]
-  },
+  "open": null,
   "origin_base": "4484cd0d420d5563d6ca66c913d02328dbc55d97",
   "phase": "pr",
   "steps": [
@@ -432,6 +444,36 @@
       "head_before": "ebb8a3e222453f68fa8603edc73a78dd640aa57b",
       "pass": 1,
       "recorded": "2026-12-26T05:33:19Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "5867adea55d15d94c54c4c58cde9483d083ed8dd",
+        "6086c4fca5bb3c7f7d729946af25343161b8de9e",
+        "7af91e4965fe08bb8cb69bf78a9808f11e104ac5",
+        "dc3ed666a0acb279e1d24d74314e26c98df97b9e"
+      ],
+      "fingerprints": [],
+      "head_after": "dc3ed666a0acb279e1d24d74314e26c98df97b9e",
+      "head_before": "e6367c608fb331b58f51a7d6f82a69543817e72a",
+      "other_commits": [
+        {
+          "commit": "6086c4fca5bb3c7f7d729946af25343161b8de9e",
+          "reason": "lydite: the comparison of a case value with a request value was half covered."
+        },
+        {
+          "commit": "7af91e4965fe08bb8cb69bf78a9808f11e104ac5",
+          "reason": "lydite: surviving mutants in code no answer depends on, removed."
+        },
+        {
+          "commit": "dc3ed666a0acb279e1d24d74314e26c98df97b9e",
+          "reason": "lydite: surviving mutants, killed by tests of the behaviour."
+        }
+      ],
+      "pass": 2,
+      "recorded": "2026-12-26T05:53:14Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
