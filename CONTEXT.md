@@ -527,8 +527,8 @@ _Avoid_: enum tag, value list
 ## Host vocabulary
 
 These name what the `host` project builds: the one object of a process that sets up what its work
-shares and runs that work. `httpserver` serves on it and `daemon` adds **Companion**s to it; `cli/core`
-is decided to run on it but does not depend on it (ADR-0065). A daemon is a **Group** of members on a
+shares and runs that work. `httpserver` serves on it, `daemon` adds **Companion**s to it and `cli/core`
+runs a command line on it as a **Hosted task** (ADR-0065). A daemon is a **Group** of members on a
 **Host**.
 
 **Host**:

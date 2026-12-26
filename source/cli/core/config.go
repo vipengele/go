@@ -57,6 +57,8 @@ type configOverlay struct {
 // The root holds the "config" group of the go.vipengele.org/cli/core/command/config package
 // after the added commands and before "version", so a tool does not add a command named "config":
 // one it adds makes the tree invalid.
+//
+// An App run by a Host takes [UseConfiguration] instead, so that the Host loads the configuration.
 func WithConfig[T any](defaults T) Option {
 	return func(s *settings) {
 		s.config = func(path, envPrefix string, overlay *configOverlay) configBinding {

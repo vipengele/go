@@ -60,3 +60,9 @@ func NewUsageError(err error) error {
 func ChainHooks(hs ...PreRunHook) PreRunHook {
 	return chainHooks(hs...)
 }
+
+// WithHostedEnv makes the commands a Host runs, and [App.Report], use the streams and the working
+// directory of env instead of those of the process.
+func WithHostedEnv(env *spec.Env) Option {
+	return func(s *settings) { s.hostedEnv = env }
+}

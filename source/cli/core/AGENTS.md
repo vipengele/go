@@ -44,8 +44,9 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   that builds the Redacting logger with `logging.Setup` on `inv.Env.Stderr`, installs a plain
   `slog.Logger` over its handler as the process-wide `slog.Default` (overlapping executions share
   the last one installed) and stores it in the context for `LoggerFrom(ctx)`, which returns the
-  `*commons/logging.Logger`, with its redacting writer for `LogWriterFrom(ctx)` (raw or
-  subprocess output; the App flushes it on the run's own goroutine when the run ends). Redaction starts from
+  `*commons/logging.Logger`. The App flushes the logger's `Writer()` on the run's own goroutine when
+  the run ends. Raw or subprocess output goes through a `logger.RedactingWriter(inv.Env.Stderr)` of
+  its own per stream, which its owner closes, never through `Writer()`. Redaction starts from
   `redaction.NewRedaction().HTTP().Identity()` (`commons/redaction`; HTTP credentials, marker
   `[REDACTED:credential]`, and identity data such as SSNs and email addresses) under `WithLogging()`
   alone; `WithRedaction(r)` merges a tool's rules on top with `Redaction.With`, every call
@@ -119,6 +120,37 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   cancellable context still carries interrupts. `report` reads that cancellable context for rule
   130. The node closes when `cobra.Run` returns or panics, before `ended`; an abandoned run closes
   it when it ends.
+- Under a `host.Host` (`host.go`, `host_config.go`, `host_logging.go`, ADR-0065): `app.Task(h)` is
+  an `OrderLast` Task named `command line` that runs the command line of `h.Args()` with
+  `h.LookupEnv` and the process's streams and working directory; a handler that serves adds
+  services to `h`, which start once it returns. `app.Report(h.Run(ctx))` writes what no command has
+  written and returns the exit code: for nil, 130 when the command never began or a stop of `h`
+  cancelled it (any stop, not only a signal), else 0; 130 for `host.ErrInterrupted`; else the
+  command's own code, 1 for a member panic, else as `ExecuteArgs` maps an error. `UseConfiguration[T](h, app, defaults)` is `WithConfig` as the configuration step of `h`,
+  called after every command is added; `UseLogging(h, app)` is `WithLogging` as its logging step,
+  where level and format are the flags, else `logging.level` / `logging.format` of that
+  configuration, else info and text. `WithInitialiser` makes `Run` fail; use
+  `host.WithInitialiser`. A hosted command logs through the Host's logger, which the options of
+  `WithLogging` / `WithRedaction` configure only through `UseLogging`, so `Run` fails (a `Configure`
+  step) when the App has either and `UseLogging` did not build that logger. A tool with its own
+  `host.WithLogger` logger omits `WithLogging` and gives that logger its own Redaction. Invariants:
+  - There is one signal path: `Task` calls `host.UseSignals` and the hosted `Env.Interrupts` is
+    nil.
+  - `commandExit` is opaque (no `Unwrap`), so the Host cannot drop the exit code as a context end
+    or `host.ErrStop`.
+  - A cancelled command is the exception: the Task exits with `context.Canceled`, which the Host
+    takes as a clean stop (no `EventMemberFailed`), and `App.hostedCommand` keeps the 130. It is
+    atomic, as an abandoned run may outlive `Run`. A run gives 130 only once the Task's context is
+    done, which only the Task's `Stop` causes.
+  - A hosted run never sets `slog`'s default (the Host decides) and never closes the Host's logger.
+  - `dryRun` parses the command line without running it and decides whether a configuration step is
+    registered: none for `SkipConfig`, `--help`, completion or a usage error, so these work with a
+    broken file. It also gives the logging step its flags. The hosted logging hook runs ahead of the
+    configuration hook, so a refused logging flag is reported although no configuration is loaded.
+  - The layers `host_config.go` builds restate those of `command/config`'s `Options.Load` and must
+    match them.
+  - Raw output goes through a `RedactingWriter` of its own per stream, never through the logger's
+    `Writer()`: a shared line buffer lets one stream end another's unfinished line and split a secret.
 - `internal/errrender` — `Render(w, tool, err, renderers)` prints the tree. The summary line is
   `<tool>: <outermost layer's own text>` (no prefix for an empty tool); each inner `%w` layer is a
   `→` row and each error of an `errors.Join` a `•` row, indented two spaces per depth; always UTF-8,
@@ -194,7 +226,7 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   the command's constructor: `gochecknoglobals` is on, so there are no package-level handles, and a
   package-level variable needs a justified `//nolint`.
 - Sibling edges: `go.mod` requires `go.vipengele.org/cli/spec`, `go.vipengele.org/cli/state`,
-  `go.vipengele.org/config` and `go.vipengele.org/commons`, each at its last tag and developed
+  `go.vipengele.org/config`, `go.vipengele.org/commons` and `go.vipengele.org/host`, each at its last tag and developed
   through the root `go.work` (ADR-0053).
 - Error output is pinned by golden files under `testdata/render/*.golden` (`render_golden_test.go`).
   Regenerate with `go test -update`; the `-update` flag is registered in `TestMain`

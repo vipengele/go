@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -176,6 +177,12 @@ func (h *Host) Run(ctx context.Context) error {
 	}
 	if err := h.setUpLogging(); err != nil {
 		return fmt.Errorf("host: logging: %w", err)
+	}
+	h.mu.Lock()
+	loaded := h.loaded != nil
+	h.mu.Unlock()
+	if loaded {
+		h.Logger().LogAttrs(ctx, slog.LevelDebug, "configuration loaded")
 	}
 	if err := h.startRoot(); err != nil {
 		return fmt.Errorf("host: root execution context: %w", err)

@@ -358,13 +358,14 @@ const toolTokenRun = "fakefakefake"
 
 // secretApp returns an App taking WithLogging, -v and -q and opts, with a "run" command that logs
 // a "tkn_" token and a bearer token of the default redaction, and writes tail, a line without its newline, to the
-// writer LogWriterFrom returns.
+// logger's own writer.
 func secretApp(tail string, opts ...cli.Option) *cli.App {
 	app := cli.New(identity(), append([]cli.Option{cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging()}, opts...)...)
 	app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
 		slog.InfoContext(ctx, "token tkn_"+toolTokenRun+" auth Bearer basesecret99")
 		if tail != "" {
-			w, _ := cli.LogWriterFrom(ctx)
+			logger, _ := cli.LoggerFrom(ctx)
+			w := logger.Writer()
 			_, _ = w.Write([]byte(tail))
 		}
 		return nil
@@ -400,7 +401,8 @@ func TestWithLoggingWritesHeldMarkerStartAtEnd(t *testing.T) {
 	app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging(),
 		cli.WithRedaction(redaction.NewRedaction().Prefixes("ghp_")))
 	app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
-		w, _ := cli.LogWriterFrom(ctx)
+		logger, _ := cli.LoggerFrom(ctx)
+		w := logger.Writer()
 		_, _ = w.Write([]byte("x ghp_abc[REDACTED:foo"))
 		return nil
 	}})
@@ -441,12 +443,13 @@ func TestWithRedactionAccumulates(t *testing.T) {
 func TestDefaultRedactionWithoutWithRedaction(t *testing.T) {
 	restoreDefaultLogger(t)
 	app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging())
-	app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
+	app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, inv *spec.Invocation) error {
 		slog.InfoContext(ctx, "token tkn_"+toolTokenRun, "Authorization", "Bearer basesecret99",
 			"applicant", "ssn 123-45-6789", "card", "4111 1111 1111 1111")
-		w, _ := cli.LogWriterFrom(ctx)
+		logger, _ := cli.LoggerFrom(ctx)
+		w := logger.RedactingWriter(inv.Env.Stderr)
 		_, _ = w.Write([]byte("Proxy-Authorization: rawsecret\nemail bob@example.org\n"))
-		return nil
+		return w.Close()
 	}})
 	got := runApp(t, app, "run")
 	for _, secret := range []string{"basesecret99", "6789", "rawsecret", "bob@example.org"} {
@@ -475,39 +478,6 @@ func TestWithRedactionRequiresWithLogging(t *testing.T) {
 	}
 	if ran {
 		t.Error("run function called, want none")
-	}
-}
-
-func TestLogWriterFrom(t *testing.T) {
-	if w, ok := cli.LogWriterFrom(t.Context()); ok || w != nil {
-		t.Errorf("LogWriterFrom = %v, %t on a bare context; want nil and false", w, ok)
-	}
-	restoreDefaultLogger(t)
-	var (
-		with, without     *redaction.Writer
-		okWith, okWithout bool
-	)
-	app := loggingApp(new(bool), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging())
-	app.Add(&spec.Command{Name: "probe", Run: func(ctx context.Context, _ *spec.Invocation) error {
-		with, okWith = cli.LogWriterFrom(ctx)
-		return nil
-	}})
-	plain := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet())
-	plain.Add(&spec.Command{Name: "probe", Run: func(ctx context.Context, _ *spec.Invocation) error {
-		without, okWithout = cli.LogWriterFrom(ctx)
-		return nil
-	}})
-	if res := runApp(t, app, "probe"); res.code != cli.ExitOK {
-		t.Fatalf("result %+v, want 0", res)
-	}
-	if res := runApp(t, plain, "probe"); res.code != cli.ExitOK {
-		t.Fatalf("result %+v, want 0", res)
-	}
-	if !okWith || with == nil {
-		t.Errorf("LogWriterFrom = %v, %t under WithLogging; want a writer and true", with, okWith)
-	}
-	if okWithout || without != nil {
-		t.Errorf("LogWriterFrom = %v, %t without WithLogging; want nil and false", without, okWithout)
 	}
 }
 
@@ -546,7 +516,8 @@ func TestExecuteFlushesTheLogWriterWhenTheRunPanics(t *testing.T) {
 			app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging(),
 				cli.WithRedaction(redaction.NewRedaction().Prefixes("tkn_")))
 			app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
-				w, _ := cli.LogWriterFrom(ctx)
+				logger, _ := cli.LoggerFrom(ctx)
+				w := logger.Writer()
 				_, _ = w.Write([]byte("partial tkn_" + toolTokenRun))
 				panic(want)
 			}})
@@ -596,7 +567,8 @@ func TestAbandonedRunIsFlushedWhenItEnds(t *testing.T) {
 	started, resume := make(chan struct{}), make(chan struct{})
 	app := cli.New(identity(), cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging())
 	app.Add(&spec.Command{Name: "run", Run: func(ctx context.Context, _ *spec.Invocation) error {
-		w, _ := cli.LogWriterFrom(ctx)
+		logger, _ := cli.LoggerFrom(ctx)
+		w := logger.Writer()
 		_, _ = w.Write([]byte("Author"))
 		close(started)
 		<-resume
