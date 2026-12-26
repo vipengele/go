@@ -3032,17 +3032,334 @@
     }
   ],
   "created": "2026-12-26T07:20:23Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": "c76df6b2c221586e114416cba0ba9802b1ade43f",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "failure_scenario": "An app uses cli.UseLogging(h, app) with WithRedaction(Prefixes(\"ghp_\")). A service of h is already running and logs through h.Logger(); services added before Run without OrderLast start before the command line Task. The handler runs a subprocess with cmd.Stdout set to the writer from LogWriterFrom(ctx), a use the doc names. os/exec copies the pipe in arbitrary chunks, so one Write ends inside a token: \"raw ghp_abc\". Writer.Write finds no newline and holds it in w.buf. The service then logs a record, which reaches the same Writer as \"time=... msg=from-service\\n\". Write appends it to w.buf, finds the newline, redacts and emits \"raw ghp_[REDACTED]...\", and empties the buffer with cont == continueNone. The next chunk, \"SECRETREST\\n\", is a new line with no ghp_ prefix, so it is written to stderr in clear. The same happens to a chunk ending after \"Authorization: Bearer \": the whole token arrives on the next line without its key. The subprocess does end its output with a newline, so following the documented advice does not prevent it. No in-tree production caller of LogWriterFrom was found; the entry point is the public API's documented use for raw and subprocess output. Traced through source/commons/redaction/writer.go:139-165; not executed.",
+        "fingerprint": "01c4a32ceb26",
+        "issue": "Under a Host, LogWriterFrom hands every command the one line buffer that the records of all Host members also go through. redaction.Writer keeps a single `buf` with no notion of who wrote the held bytes. A record from another member therefore completes a raw line that is still in progress. The rest of that raw line then starts a fresh line with no prefix or key in front of it, so no rule matches and it is written in clear. The change avoids this split for Flush (Report flushes nothing), but any member's log record causes the same split. The new doc only warns about unfinished last lines and Flush, and still says raw and subprocess output is redacted like the records. The harm is a credential in stderr or the journal, which docs/THREAT_MODEL.md says must never happen ('Credentials, session tokens, reset tokens | never'). Overlap: correctness, because raw lines and records are also garbled together.",
+        "origin": "introduced",
+        "path": "source/cli/core/logging.go",
+        "roots": [
+          5059400859
+        ],
+        "severity": "RED",
+        "start_line": 214
+      },
+      "fingerprint": "01c4a32ceb26",
+      "fix_files": [
+        "source/cli/core/host.go",
+        "source/cli/core/host_logging.go",
+        "source/cli/core/logging.go",
+        "source/cli/core/host_logging_test.go",
+        "source/cli/core/AGENTS.md",
+        "docs/adr/0018-logging-is-an-opt-in-app-option.md",
+        "docs/adr/0051-libraries-take-only-a-redacting-logger-from-commons-logging.md"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 214,
+      "loses": "The user of a hosted tool: the rest of a credential in subprocess output reaches stderr or the journal in clear.",
+      "needs": [
+        {
+          "condition": "a chunk of the raw output ends inside a secret, so the writer holds part of it",
+          "line": "source/commons/redaction/writer.go:144"
+        },
+        {
+          "condition": "another member logs a record before the next chunk arrives",
+          "line": "source/commons/redaction/writer.go:146"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/cli/core/logging.go",
+      "reachable_by": "source/cli/core/logging.go:208",
+      "reason": "Under a Host LogWriterFrom handed out the one line buffer every member writes through. It now returns a redacting writer of its own per call, which the owner of the stream closes.",
+      "redesign": true,
+      "redesigned_chain": "f1d4e4232b76",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestHostedLogWriterKeepsItsUnfinishedLine (a record)",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "c76df6b2c221586e114416cba0ba9802b1ade43f",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A tool follows the documented pattern: UseLogging(h, app), then os.Exit(app.Report(h.Run(ctx))). Its handler obtains w from LogWriterFrom(ctx), which is documented for \"raw or subprocess output\", and sets exec.Cmd.Stderr = w. The child prints \"fatal: cannot open repo\" with no trailing newline and exits. redaction.Writer.Write keeps those bytes in buf because no newline arrived. The handler returns, every member stops cleanly, and Run returns. Report never touches a.hostedLogs, os.Exit ends the process, and the message never reaches stderr. Under App.Execute the same handler prints it. No non-test caller in the tree pipes a subprocess this way; the trigger is the documented use of the public API at source/cli/core/logging.go:208-216.",
+        "fingerprint": "53ccc921c525",
+        "issue": "The change prevents a flush from splitting a secret by removing the end-of-run flush for every hosted run, clean ones included. Any final line without a newline in the UseLogging writer is now silently dropped when the process exits. The same command run through App.Execute still writes that line, because loggingFlags.flush closes the writer. The lost text is typically the last diagnostic of a subprocess. No error or marker shows that anything was held back. The behaviour lost is the write of the unfinished line at the end of a run that left nothing behind.",
+        "origin": "introduced",
+        "path": "source/cli/core/host.go",
+        "roots": [
+          5059400865
+        ],
+        "severity": "AMBER",
+        "start_line": 127
+      },
+      "fingerprint": "53ccc921c525",
+      "fix_files": [
+        "source/cli/core/host.go",
+        "source/cli/core/host_logging.go",
+        "source/cli/core/logging.go",
+        "source/cli/core/host_logging_test.go",
+        "source/cli/core/AGENTS.md",
+        "docs/adr/0018-logging-is-an-opt-in-app-option.md",
+        "docs/adr/0051-libraries-take-only-a-redacting-logger-from-commons-logging.md"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 127,
+      "loses": "The user of a hosted tool silently loses the last line of a subprocess's output, often its error message.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/cli/core/host.go",
+      "reachable_by": "source/cli/core/logging.go:208",
+      "reason": "Under a Host LogWriterFrom handed out the one line buffer every member writes through. It now returns a redacting writer of its own per call, which the owner of the stream closes.",
+      "redesign": true,
+      "redesigned_chain": "f1d4e4232b76",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestHostedLogWriterWritesItsLastLineWhenClosed",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:lost-log-output",
+      "commit": "c76df6b2c221586e114416cba0ba9802b1ade43f",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:lost-log-output",
+        "failure_scenario": "A hosted command with UseLogging pipes a subprocess's stderr to LogWriterFrom(ctx), the documented use. The subprocess ends with a diagnostic that has no trailing newline, such as \"fatal: signature check failed\". commons/redaction/writer.go:144-151 holds the bytes. host.Run returns with every member stopped, and Report flushes nothing. main calls os.Exit(app.Report(...)), so the message is lost silently. The same command run through App.Execute writes the line, redacted. The author of the handler does not control whether the subprocess ends its output with a newline.",
+        "fingerprint": "84272af2a878",
+        "issue": "The change closes the split-secret leak by removing the end-of-run flush for every hosted run, including clean runs where every member has stopped and nothing can still write. The behaviour lost is the redacted write of the last line without a newline, which a run without a Host still does through loggingFlags.flush. The line disappears with no error and no marker. This overlaps with the correctness axis.",
+        "origin": "introduced",
+        "path": "source/cli/core/host.go",
+        "roots": [
+          5059400868
+        ],
+        "severity": "AMBER",
+        "start_line": 127
+      },
+      "fingerprint": "84272af2a878",
+      "fix_files": [
+        "source/cli/core/host.go",
+        "source/cli/core/host_logging.go",
+        "source/cli/core/logging.go",
+        "source/cli/core/host_logging_test.go",
+        "source/cli/core/AGENTS.md",
+        "docs/adr/0018-logging-is-an-opt-in-app-option.md",
+        "docs/adr/0051-libraries-take-only-a-redacting-logger-from-commons-logging.md"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 127,
+      "loses": "The user of a hosted tool silently loses the last line of a subprocess's output, often its error message.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/cli/core/host.go",
+      "reachable_by": "source/cli/core/logging.go:208",
+      "reason": "Under a Host LogWriterFrom handed out the one line buffer every member writes through. It now returns a redacting writer of its own per call, which the owner of the stream closes.",
+      "redesign": true,
+      "redesigned_chain": "f1d4e4232b76",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestHostedLogWriterWritesItsLastLineWhenClosed",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "c76df6b2c221586e114416cba0ba9802b1ade43f",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A tool's main calls UseLogging(h, app), h.Add(app.Task(h)) and os.Exit(app.Report(h.Run(ctx))), the documented main in doc.go. A handler takes the writer from cli.LogWriterFrom(ctx), gives it to a subprocess as stderr, and the subprocess ends with \"fatal: disk full\" and no newline. redaction.Writer holds the bytes after the last newline. hostedHook (host.go) never sets loggingFlags.writer.w, so flush returns early, and Report flushes nothing. os.Exit then discards the text and nothing reports it. TestReportNeverSplitsASecretOfAnUnfinishedLine confirms that the unfinished line is absent from stderr after Report.",
+        "fingerprint": "f0748411792f",
+        "issue": "Under a Host with UseLogging, the last line written through LogWriterFrom is silently lost when it has no trailing newline. The same command run by App.Execute writes it, because run's end closes the writer. The hosted hook leaves the writer slot empty, and neither the Host nor Report closes or flushes the redacting writer. The user loses output, possibly the final error line of a subprocess, while the exit code can still be 0. The change documents this as deliberate (ADR-0018, Report's doc), justified by other members sharing the writer. The loss also applies where no other member or abandoned work exists, such as a plain command that adds no service.",
+        "origin": "introduced",
+        "path": "source/cli/core/host_logging.go",
+        "roots": [
+          5059400874
+        ],
+        "severity": "AMBER",
+        "start_line": 30
+      },
+      "fingerprint": "f0748411792f",
+      "fix_files": [
+        "source/cli/core/host.go",
+        "source/cli/core/host_logging.go",
+        "source/cli/core/logging.go",
+        "source/cli/core/host_logging_test.go",
+        "source/cli/core/AGENTS.md",
+        "docs/adr/0018-logging-is-an-opt-in-app-option.md",
+        "docs/adr/0051-libraries-take-only-a-redacting-logger-from-commons-logging.md"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 30,
+      "loses": "The user of a hosted tool silently loses the last line of a subprocess's output, often its error message.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/cli/core/host_logging.go",
+      "reachable_by": "source/cli/core/logging.go:208",
+      "reason": "Under a Host LogWriterFrom handed out the one line buffer every member writes through. It now returns a redacting writer of its own per call, which the owner of the stream closes.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestHostedLogWriterWritesItsLastLineWhenClosed",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security",
+      "commit": "c76df6b2c221586e114416cba0ba9802b1ade43f",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security",
+        "failure_scenario": "Under a Host with UseLogging and WithRedaction(Prefixes(\"ghp_\")), a service has written \"raw gh\" to the shared writer and is about to write \"p_def456\\n\". The command handler finishes its own output and calls w.Close(), which the comment does not forbid. Writer.Close calls w.flush(), which emits \"raw gh\" as a piece. The next Write is then redacted as a later piece starting at \"p_def456\", which matches no prefix, so def456 reaches stderr unredacted. No caller in the tree calls Close on this writer under a Host; the trigger is use of the public API returned by LogWriterFrom.",
+        "fingerprint": "930cd5fc8108",
+        "issue": "The new contract makes the caller responsible for ending raw output on a writer shared by all Host members, and it warns only against Flush. LogWriterFrom returns a *redaction.Writer that also has Close, which runs the same flush and additionally releases held marker prefixes. Close is the conventional way to say \"I am done writing\". A handler that calls it, for example to avoid losing its last line now that the App no longer flushes, splits another member's half-written secret, and the rest is then written in clear. The documentation does not name this hazard.",
+        "origin": "introduced",
+        "path": "source/cli/core/logging.go",
+        "roots": [
+          5059400880
+        ],
+        "severity": "AMBER",
+        "start_line": 216
+      },
+      "fingerprint": "930cd5fc8108",
+      "fix_files": [
+        "source/cli/core/host.go",
+        "source/cli/core/host_logging.go",
+        "source/cli/core/logging.go",
+        "source/cli/core/host_logging_test.go",
+        "source/cli/core/AGENTS.md",
+        "docs/adr/0018-logging-is-an-opt-in-app-option.md",
+        "docs/adr/0051-libraries-take-only-a-redacting-logger-from-commons-logging.md"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 216,
+      "loses": "The user of a hosted tool: the rest of a secret another member was writing reaches stderr or the journal in clear.",
+      "needs": [
+        {
+          "condition": "another member has raw output that ends inside a secret held in the shared writer when a handler calls Close",
+          "line": "source/commons/redaction/writer.go:144"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/cli/core/logging.go",
+      "reachable_by": "source/cli/core/logging.go:208",
+      "reason": "Under a Host LogWriterFrom handed out the one line buffer every member writes through. It now returns a redacting writer of its own per call, which the owner of the stream closes.",
+      "redesign": true,
+      "redesigned_chain": "f1d4e4232b76",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestHostedLogWriterKeepsItsUnfinishedLine (a stream that ends)",
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": "c76df6b2c221586e114416cba0ba9802b1ade43f",
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "f89497376df1",
+      "fix_files": [
+        "source/cli/core/host_logging.go"
+      ],
+      "line": 52,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/cli/core/host_logging.go",
+      "reason": "The documentation of UseLogging says that both keys must be string fields. The error message is unchanged.",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "088a38289cf8e36bc46c07ab228ff19b23cc6e1c",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T07:20:23Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "c76df6b2c221586e114416cba0ba9802b1ade43f"
+      ],
+      "fingerprints": [
+        "01c4a32ceb26",
+        "53ccc921c525",
+        "84272af2a878",
+        "930cd5fc8108",
+        "f0748411792f"
+      ],
+      "head_after": "c76df6b2c221586e114416cba0ba9802b1ade43f",
+      "head_before": "088a38289cf8e36bc46c07ab228ff19b23cc6e1c",
+      "pass": 1,
+      "recorded": "2026-12-26T07:25:56Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
