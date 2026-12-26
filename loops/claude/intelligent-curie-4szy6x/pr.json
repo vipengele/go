@@ -2440,12 +2440,19 @@
       "path": "source/daemon/uselifecyclelog.go",
       "reason": "",
       "severity": "GREEN"
-    }
-  ],
-  "max": 7,
-  "open": {
-    "findings": {
-      "c8c3592b7d01": {
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": "1286ec589258494b8572ea1cf9bd27b268bc9dc6",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/feed.go:30"
+      ],
+      "finding": {
         "category": "security:secret-in-logs",
         "end_line": 181,
         "failure_scenario": "An operator configures an upstream URL with an unescaped password, `https://me:pa@s3cret/x@h/p`. url.Parse cuts the authority at the first '/', giving `me:pa@s3cret`, then splits it at the last '@': User is `me:pa` and Host is `s3cret`. net/http dials that host and fails with `Get \"https://me:***@s3cret/x@h/p\": dial tcp: lookup s3cret: no such host`. A HealthChecker member returns this error, and feed.go's memberCheck passes it through redaction.Error. showURL withholds the URL because of the '@'. In renderCause u.User != nil, so render(ue.Err, true) runs. `dial tcp: lookup s3cret: no such host` has no '@', '?', '#' or quote, so it is kept. /status then serves `Get \"[redacted]\": dial tcp: lookup s3cret: no such host` to its HTTP clients. The same text goes to the records of logMember and UseLifecycleLog, to any logger under the HTTP Policy, and to span descriptions. The input enters through operator configuration; I found no in-repo caller that sets such a URL. The readers of /status and of the log collector do not otherwise hold that password. The existing test covers only the single-userinfo form `https://s3cret/x@h/p`.",
@@ -2458,35 +2465,37 @@
         ],
         "severity": "RED",
         "start_line": 179
-      }
-    },
-    "head": "a5eb9c5a1948ad765ee5b1ba95401425b3589cac",
-    "locks": {
-      "c8c3592b7d01": {
-        "category": "security:secret-in-logs",
-        "finding": "yes",
-        "harm": "security",
-        "needs": "the configured URL holds an unescaped password with a raw '@' followed by a raw '/', '?' or '#' (source/daemon/feed.go:30)",
-        "not_dismissed": "yes",
-        "origin": "preexisting",
-        "severity": "RED"
-      }
-    },
-    "pass": 6,
-    "review_base": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
-    "started": "2026-12-26T06:02:44Z",
-    "step": "pass",
-    "violations": [
-      {
-        "at": "2026-12-26T06:02:56Z",
-        "errors": [
-          "c8c3592b7d01: fixed by 5d62fca86d03, which is not in this step's range",
-          "other_commits: a5eb9c5a1948 is not in this step's range"
-        ],
-        "head": "a5eb9c5a1948ad765ee5b1ba95401425b3589cac"
-      }
-    ]
-  },
+      },
+      "fingerprint": "c8c3592b7d01",
+      "fix_files": [],
+      "harm": "security",
+      "issue": null,
+      "line": 179,
+      "loses": "The operator loses the secrecy of part of an upstream password: readers of /status, of the log collector and of exported spans, who do not otherwise hold it, can read it.",
+      "needs": [
+        {
+          "condition": "the configured URL holds an unescaped password with a raw '@' followed by a raw '/', '?' or '#'",
+          "line": "source/daemon/feed.go:30"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 6,
+      "path": "source/commons/redaction/errortext.go",
+      "reachable_by": "source/daemon/usehealth.go:24",
+      "reason": "The removal landed in 5d62fca, before this pass was opened, so it is outside the step's range; the commit named here adds the test that holds it. The owner directed it: https://github.com/vipengele/go/pull/828#discussion_r5059095964. The rule the finding is about is removed: the URL of a request is assumed to carry nothing private (docs/THREAT_MODEL.md), so an error is logged and served as it is and no contract promises otherwise. Found as: The scenario follows from the code. For https://me:pa@s3cret/x@h/p, url.Parse ends the authority at the first '/', so User is me:pa and Host is s3cret. The guard in renderCause requires u.User == nil, so it is skipped and render(ue.Err, true) keeps 'dial tcp: lookup s3cret: no such host', which has no '@', '?', '#' or quote for suspect or quotesPeer to match. memberCheck then serves that text on /status, although HealthChecker's documentation promises that a message that may hold a URL credential is withheld. Returning the error of an HTTP call from CheckHealth is the ordinary use of that interface, and pasting an unescaped password into a URL is an ordinary operator mistake; the single-userinfo form of it is already guarded and tested.",
+      "risk": null,
+      "severity": "RED",
+      "test": "source/daemon/usehealth_test.go TestUseHealthReportsAFailingHealthChecker",
+      "tracked": null
+    }
+  ],
+  "max": 7,
+  "open": null,
   "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
   "questions": [
@@ -2674,6 +2683,23 @@
       "step": "check",
       "unfixed": [],
       "warnings": []
+    },
+    {
+      "commits": [
+        "1286ec589258494b8572ea1cf9bd27b268bc9dc6"
+      ],
+      "fingerprints": [
+        "c8c3592b7d01"
+      ],
+      "head_after": "1286ec589258494b8572ea1cf9bd27b268bc9dc6",
+      "head_before": "a5eb9c5a1948ad765ee5b1ba95401425b3589cac",
+      "pass": 6,
+      "recorded": "2026-12-26T06:04:11Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": [
+        "c8c3592b7d01: fixed by 1286ec589258, which touches none of source/commons/redaction/errortext.go"
+      ]
     }
   ],
   "unreliable": null,
