@@ -22,6 +22,7 @@ const bodyDocument = `{
         "properties": {
           "title": {"type": "string"},
           "kind": {"enum": ["a", "b"]},
+          "code": {"type": "string", "minLength": 3, "pattern": "^[0-9]+$"},
           "none": false,
           "tags": {"type": "array", "items": {"type": "object", "required": ["name"],
             "properties": {"name": {"type": "string"}}}},
@@ -110,7 +111,7 @@ func TestLoadCasesChecksTheNamedMembersOfABody(t *testing.T) {
 		name      string
 		operation string // "body" when empty
 		body      string
-		want      []string // a part of each message, in order; none when the case passes
+		want      []string // a part of each message and the line break after it, in order; none when the case passes
 	}{
 		{name: "properties, without the required ones", body: "{kind: a}"},
 		{name: "allOf, anyOf and oneOf", body: "{all: 1, any: x, one: 1}"},
@@ -183,9 +184,10 @@ func TestLoadCasesChecksTheNamedMembersOfABody(t *testing.T) {
 		{name: "wrong type", body: "{title: 1}",
 			want: []string{"a.yaml:2: request.body /title is refused by the schema: must be string"}},
 		{name: "outside an enum", body: "{kind: c}", want: []string{"must be one of the allowed values"}},
+		{name: "two rules of one schema", body: "{code: ab}", want: []string{"/code is refused by the schema: does not match the required pattern; must have at least 3 characters\n"}},
 		{name: "a property that is false", body: "{none: 1}", want: []string{"/none is refused"}},
 		{name: "a list is whole", body: "{tags: [{name: x}]}"},
-		{name: "a list with a partial object", body: "{tags: [{}]}", want: []string{"/tags is refused by the schema"}},
+		{name: "a list with a partial object", body: "{tags: [{}]}", want: []string{"/tags is refused by the schema\n"}},
 		{name: "every problem in order", body: "{zz: 1, title: 1, aa: 1}",
 			want: []string{"/aa ", "/title ", "/zz "}},
 		{name: "an empty body", body: "{}", want: []string{"request.body names no member"}},
@@ -218,7 +220,7 @@ func TestLoadCasesChecksTheNamedMembersOfABody(t *testing.T) {
 				t.Fatalf("got %v, want %d problems", problems, len(test.want))
 			}
 			for i, problem := range problems {
-				if problem.Kind != ProblemInvalidCaseBody || !strings.Contains(problem.Message, test.want[i]) {
+				if problem.Kind != ProblemInvalidCaseBody || !strings.Contains(problem.Message+"\n", test.want[i]) {
 					t.Errorf("got %v, want a %s holding %q", problem, ProblemInvalidCaseBody, test.want[i])
 				}
 			}

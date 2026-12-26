@@ -123,6 +123,8 @@ func TestLoadCasesChecksEachCase(t *testing.T) {
 			kind: ProblemInvalidCaseResponse, want: []string{"100 is not the status"}},
 		{name: "status of four digits", file: ok("{status: 1000}"),
 			kind: ProblemInvalidCaseResponse, want: []string{"1000 is not the status"}},
+		{name: "the highest status", file: ok("{status: 999}"),
+			kind: ProblemInvalidCaseResponse, want: []string{"declares no 999 response"}},
 		{name: "undeclared status", file: ok("{status: 205}"),
 			kind: ProblemInvalidCaseResponse, want: []string{"declares no 205 response"}},
 		{name: "undeclared error status as a problem",

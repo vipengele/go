@@ -3,6 +3,7 @@ package openapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -198,14 +199,15 @@ func TestANumberLongerThanACaseNamesFitsNone(t *testing.T) {
 		"application/json":{"schema":{"properties":{"n":{"type":"integer"}}}},
 		"application/merge-patch+json":{},"*/*":{}}},` + noContent + `}}}`)
 	h := mockServer(t, loadMock(t, `[{operation: a, request: {body: {n: 1}}, response: {status: 204}}]`, doc), doc)
-	long := "1." + strings.Repeat("0", maxNumberLength)
+	longest := "1." + strings.Repeat("0", maxNumberLength-len("1."))
 	for _, mediaType := range []string{"application/merge-patch+json", "application/x+json"} {
 		t.Run(mediaType, func(t *testing.T) {
 			post := func(number string) *httptest.ResponseRecorder {
 				return send(h, "POST", "/a", false, strings.NewReader(`{"n":`+number+`}`), "Content-Type", mediaType)
 			}
 			wantAnswer(t, post("1.0"), 204, "")
-			wantProblem(t, post(long), http.StatusNotImplemented, "no_mock_case")
+			wantAnswer(t, post(longest), 204, "")
+			wantProblem(t, post(longest+"0"), http.StatusNotImplemented, "no_mock_case")
 		})
 	}
 }
@@ -259,6 +261,7 @@ func TestIfNoneMatchIsAnswered304WhereTheDocumentAllowsIt(t *testing.T) {
 		for field, status := range map[string]int{
 			tag: 304, "W/" + tag: 304, "*": 304, `"x", ` + tag: 304, `"a,b" , W/"c",` + tag + `,`: 304,
 			`"x"`: 200, strings.Trim(tag, `"`): 200, tag + `, x`: 200, `"x" ` + tag: 200, `"` + tag: 200,
+			`"a b", ` + tag: 200,
 		} {
 			w := send(h, "GET", target, false, nil, "If-None-Match", field)
 			if w.Code != status || w.Header().Get("ETag") != tag || (w.Body.Len() == 0) != (status == 304) {
@@ -316,6 +319,27 @@ func TestAFunctionAnswersInPlaceOfCases(t *testing.T) {
 	wantProblem(t, send(h, "GET", "/list", false, nil), 409, "busy")
 	wantProblem(t, send(h, "GET", "/untagged", false, nil), 500, httpserver.CodeInternal)
 	wantProblem(t, send(h, "GET", "/undeclared", false, nil), 500, httpserver.CodeInternal)
+}
+
+// counted is encoded as the number of times it has been.
+type counted struct{ times int }
+
+func (c *counted) MarshalJSON() ([]byte, error) {
+	c.times++
+	return []byte(strconv.Itoa(c.times)), nil
+}
+
+func TestAnETagIsOfTheBytesSent(t *testing.T) {
+	cases := loadMock(t, `[]`, mockDocument())
+	if err := cases.Func("getItem", func(context.Context, *Request[any]) (*Response[any], error) {
+		return &Response[any]{Body: &counted{}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := send(mockServer(t, cases, mockDocument()), "GET", "/items/1", false, nil)
+	if want := fmt.Sprintf(`"%x"`, sha256.Sum256(w.Body.Bytes())); w.Code != 200 || w.Header().Get("ETag") != want {
+		t.Errorf("answer = %d %s with ETag %s, want 200 with %s", w.Code, w.Body, w.Header().Get("ETag"), want)
+	}
 }
 
 // A 304 would tell a client that the refused body is the one it holds, and leave the refusal unlogged.
