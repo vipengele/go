@@ -275,17 +275,130 @@
     }
   ],
   "created": "2026-12-26T05:24:42Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "81d97747231483dc168409ac94b53f4a840be1ed",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/cases.go:90-91"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 175,
+        "failure_scenario": "The entry point is a mock case file read by LoadCases, which reaches caseLoader.body, then members, then apply. Case 1: the request schema is {\"type\":\"object\",\"anyOf\":[{\"additionalProperties\":true},{}],\"unevaluatedProperties\":{\"type\":\"integer\"}} and the case body is {x: 1}. The first anyOf branch gives evaluated=true through the boolean additionalProperties, which passes names=false. The second branch gives left=true. So result is {evaluated:true,left:true}, line 174 short-circuits, member.named stays false, and the case fails with \"/x is not named by the schema\". The request {\"x\":1} is valid and unevaluatedProperties names x. Case 2 (nested): {\"anyOf\":[{\"properties\":{\"in\":{\"type\":\"object\"}}},{}],\"unevaluatedProperties\":{\"properties\":{\"count\":{\"type\":\"integer\"}}}} with body {in: {count: 1}}. At depth 0 `in` is already evaluated, so the unevaluatedProperties schema that names `count` is never entered, and \"/in/count is not named\" is reported. The code before this diff added `rest` to the judges in both cases, because not every anyOf branch evaluates the member. No test combines an evaluating branch that does not name the member with a schema-valued unevaluatedProperties.",
+        "fingerprint": "ade85d78693b",
+        "issue": "The `||` short-circuit skips `m.accepts(rest, ...)` whenever some branch may already have evaluated the member. That call is also the only thing that records that unevaluatedProperties names the member (`m.named`), and the only descent into its schema for nested members. A member named only by unevaluatedProperties is then reported as \"is not named by the schema\", although a valid request can hold it. LoadCases fails as a whole on that problem, so a valid mock case cannot be loaded. This breaks the contract the change states in AGENTS.md: \"never refuse one a request can hold\". It also contradicts apply's own comment that it applies every schema to find those that name the member.",
+        "origin": "introduced",
+        "path": "source/httpserver/openapi/casebody.go",
+        "roots": [
+          5058989452
+        ],
+        "severity": "RED",
+        "start_line": 175
+      },
+      "fingerprint": "ade85d78693b",
+      "fix_files": [
+        "source/httpserver/openapi/casebody.go",
+        "source/httpserver/openapi/casebody_test.go",
+        "source/httpserver/openapi/doc.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 175,
+      "loses": "An application author who writes a mock case for a member the document names only through a schema-valued unevaluatedProperties beside a branch: a valid case is refused with a false message, and LoadCases returns no cases at all.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/httpserver/openapi/casebody.go",
+      "reachable_by": "source/httpserver/openapi/doc.go:124",
+      "reason": "The scenario follows from the code: when one branch may evaluate the member and another may leave it, accepts is never called on unevaluatedProperties, and accepts is the only place that records that a schema names the member and the only descent into that schema. A correct case is then refused as not named, and LoadCases returns no cases.",
+      "redesign": true,
+      "redesigned_chain": "80546b3b6efa",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestLoadCasesChecksTheNamedMembersOfABody",
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "750899f5ddd8",
+      "fix_files": [],
+      "line": 253,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/httpserver/openapi/cases.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "25f814cc2c58",
+      "fix_files": [],
+      "line": 371,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/httpserver/openapi/cases.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "security:resource-exhaustion",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "89c422850d51",
+      "fix_files": [],
+      "line": 371,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/httpserver/openapi/cases.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "ebb8a3e222453f68fa8603edc73a78dd640aa57b",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-26T05:24:42Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "4484cd0d420d5563d6ca66c913d02328dbc55d97",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "81d97747231483dc168409ac94b53f4a840be1ed"
+      ],
+      "fingerprints": [
+        "ade85d78693b"
+      ],
+      "head_after": "81d97747231483dc168409ac94b53f4a840be1ed",
+      "head_before": "ebb8a3e222453f68fa8603edc73a78dd640aa57b",
+      "pass": 1,
+      "recorded": "2026-12-26T05:33:19Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
