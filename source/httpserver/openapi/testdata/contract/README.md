@@ -171,7 +171,7 @@ duplicates.
 
 | Kind | Problem |
 |---|---|
-| `invalid_document` | A document that is not valid OpenAPI 3.1. |
+| `invalid_document` | A document that is not valid OpenAPI 3.1, or has a response key other than `100` to `599`, `1XX` to `5XX` and `default`. |
 | `duplicate_operation` | One method and path in two documents. |
 | `dynamic_ref` | A use of `$dynamicRef`. |
 | `external_ref` | A `$ref` that leaves its document. |

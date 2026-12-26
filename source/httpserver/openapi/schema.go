@@ -357,6 +357,12 @@ func statesRule(raw any, pointer string) bool {
 	return true
 }
 
+// statusKey reports whether a response can be declared under key. One under any other is never found.
+func statusKey(key string) bool {
+	return key == "default" || len(key) == 3 && '1' <= key[0] && key[0] <= '5' &&
+		(key[1:] == "XX" || strings.Trim(key[1:], "0123456789") == "")
+}
+
 func (b *builder) responses(op *operation) map[string]map[string]*jsonschema.Schema {
 	result := map[string]map[string]*jsonschema.Schema{}
 	if op.spec.Responses == nil {
@@ -371,6 +377,11 @@ func (b *builder) responses(op *operation) map[string]map[string]*jsonschema.Sch
 		declared := map[string]bool{}
 		for key, media := range specs[status].Value.Content {
 			declared[key] = media.Schema != nil
+		}
+		if at := (schemaKey{op.document, responses + "/" + escapePointer(status)}); !statusKey(status) && !b.schemas[at] {
+			b.schemas[at] = true
+			b.report(ProblemInvalidDocument, op, at.pointer,
+				"response key "+strconv.Quote(status)+` is not a status from 100 to 599, a range from "1XX" to "5XX", or "default"`)
 		}
 		pointer, _ := locate(op.raw, responses, status)
 		result[status] = b.content(op, pointer, declared)

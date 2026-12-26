@@ -15,6 +15,11 @@
       "info": {"title": "contract", "version": "1"},
       "paths": {"/a": {"get": {"responses": {"204": {"description": "none"}}}}}
     },
+    "responseKey": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {"/a": {"get": {"responses": {"2xx": {"description": "ok"}}}}}
+    },
     "noInfo": {"openapi": "3.1.0", "paths": {}},
     "secured": {
       "openapi": "3.1.0",
@@ -159,6 +164,12 @@
       "documents": ["plain", "plainAgain"],
       "catchAll": {"respond": {"status": 204}},
       "startup": {"problems": ["duplicate_operation"]}
+    },
+    {
+      "name": "a response key that no status matches fails",
+      "documents": ["responseKey"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["invalid_document"]}
     },
     {
       "name": "$dynamicRef fails",

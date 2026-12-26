@@ -222,3 +222,23 @@ func TestMembersBesideAReference(t *testing.T) {
 		})
 	}
 }
+
+func TestCompileRefusesUnknownResponseKeys(t *testing.T) {
+	for key, valid := range map[string]bool{
+		"100": true, "200": true, "599": true, "1XX": true, "5XX": true, "default": true, "x-note": true,
+		"2xx": false, "20X": false, "2X0": false, "0XX": false, "6XX": false, "099": false, "600": false,
+		"99": false, "2000": false, "Default": false, "foo": false,
+	} {
+		responses := `{"204":{"description":""},"` + key + `":{"description":""}}`
+		shared := document(`"components":{"pathItems":{"I":{"get":{"responses":` + responses + `}}}},` +
+			`"paths":{"/a":{"$ref":"#/components/pathItems/I"},"/b":{"$ref":"#/components/pathItems/I"}}`)
+		_, _, problems := compileStrings(t, shared)
+		var want []string
+		if !valid {
+			want = []string{"invalid_document 0 /components/pathItems/I/get/responses/" + key}
+		}
+		if got := places(problems); !slices.Equal(got, want) {
+			t.Errorf("%s: problems = %q, want %q", key, got, want)
+		}
+	}
+}
