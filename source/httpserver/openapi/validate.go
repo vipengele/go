@@ -158,6 +158,18 @@ func isJSON(mediaType string) bool {
 	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
 }
 
+// answersJSON reports whether a declared response can be JSON.
+func (c *checker) answersJSON() bool {
+	for _, content := range c.answer {
+		for mediaType := range content {
+			if isJSON(mediaType) || strings.HasSuffix(mediaType, "/*") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // readParams fills result with the parameters of r and returns what is wrong with them, in the order
 // of their declaration, undeclared query parameters last.
 func (c *checker) readParams(r *http.Request, pathParams map[string]string, result *input) []httpserver.FieldError {

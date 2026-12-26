@@ -427,3 +427,20 @@ func TestRawHandlerIsNotAskedToCompress(t *testing.T) {
 		t.Error("the header of the server's own request changed")
 	}
 }
+
+func TestAcceptEncodingReachesOperationsWithoutAJSONResponse(t *testing.T) {
+	for content, want := range map[string]string{
+		`"text/csv":{}`: "gzip", `"application/json":{}`: "", `"text/csv":{},"application/a+json":{}`: "", `"*/*":{}`: "",
+	} {
+		got := "not called"
+		doc := apiDocument(`{"/a":{"get":{"responses":{"200":{"description":"","content":{` + content + `}},"204":{"description":""}}}}}`)
+		h, _ := serverOf(t, apiOf(doc).Handle(Raw("GET", "/a", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("Accept-Encoding")
+			w.WriteHeader(http.StatusNoContent)
+		}))), nil)
+		send(h, "GET", "/a", false, nil, "Accept-Encoding", "gzip")
+		if got != want {
+			t.Errorf("%s: Accept-Encoding = %q, want %q", content, got, want)
+		}
+	}
+}

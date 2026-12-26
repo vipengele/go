@@ -70,6 +70,11 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) error {
 	// body to check, and the response to r then leaves it out.
 	inner := r.WithContext(r.Context())
 	inner.Method = op.declaration.Method
+	if op.checker.answersJSON() {
+		// A compressed response cannot be checked, so the handler does not see that the client takes one.
+		inner.Header = r.Header.Clone()
+		inner.Header.Del("Accept-Encoding")
+	}
 	in, err := op.checker.request(inner, found.params)
 	if err != nil {
 		return err

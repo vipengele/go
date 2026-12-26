@@ -154,9 +154,10 @@ func Typed[In, Out any](method, path string, handler Handler[In, Out]) Operation
 // sent as it is written. Flushing a response that is refused, through http.ResponseController, returns an
 // error: a handler that streams should then return.
 //
-// A JSON response must not be compressed, or it is refused. The request handler gets has no
-// Accept-Encoding, so a handler that compresses only on request, such as httputil.ReverseProxy, sends
-// none compressed: compress in front of the server instead.
+// A JSON response must not be compressed, or it is refused. Where the document allows an operation a JSON
+// response, by a range too, the request has no Accept-Encoding, so a handler that compresses only on
+// request, such as httputil.ReverseProxy, compresses none of its responses: compress in front of the server
+// instead.
 //
 // An Operation of a nil handler fails Build.
 func Raw(method, path string, handler http.Handler) Operation {
@@ -171,9 +172,6 @@ func Raw(method, path string, handler http.Handler) Operation {
 			}
 		}
 		inner := r.WithContext(context.WithValue(r.Context(), requestKey{}, req))
-		// A compressed JSON response cannot be checked, so the handler does not see that the client takes one.
-		inner.Header = r.Header.Clone()
-		inner.Header.Del("Accept-Encoding")
 		// net/http removes the files of a multipart form only from the request it made itself.
 		defer func() {
 			if inner.MultipartForm != nil {
