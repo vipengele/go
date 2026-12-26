@@ -15,8 +15,8 @@
 # demonstrates the released projects and its go.mod resolves alone, against
 # their tags.
 #
-# The tests of cli/state, filelock and daemon that give files to other accounts run once more with
-# sudo in the same job, which fails when any of them skips.
+# The tests of cli/state, filelock, daemon and update that need root run once more with sudo in the
+# same job, which fails when any of them skips.
 #
 # A project holding a `*_windows.go` or `*_windows_test.go` file also runs its
 # suite on windows-latest (ADR-0030). Every other project's suite exercises no
