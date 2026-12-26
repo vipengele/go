@@ -60,7 +60,7 @@ func Example_selfUpdate() {
 		// its minisign.pub. This example verifies no release with it.
 		TrustedKeys: []string{"RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3"},
 		Version:     "v1.0.0",
-		StateDir:    dir,
+		StateDir:    filepath.Join(dir, "update"),
 		BackupGuard: machine,
 	}
 	if _, _, err := cfg.UpdateCheckHooks(); err != nil {
