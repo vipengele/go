@@ -82,12 +82,21 @@ func newTimeWindow(clk clock.Clock, span time.Duration) *timeWindow {
 
 // index returns the slice of time the clock is in now.
 func (w *timeWindow) index() int64 {
-	return w.clk.Now().UnixNano() / w.width
+	now := w.clk.Now().UnixNano()
+	slice := now / w.width
+	if now%w.width < 0 {
+		slice-- // round down so the bucket before the Unix epoch has the same width
+	}
+	return slice
 }
 
 func (w *timeWindow) record(failure bool) {
 	idx := w.index()
-	b := &w.buckets[idx%timeBuckets]
+	slot := idx % timeBuckets
+	if slot < 0 {
+		slot += timeBuckets
+	}
+	b := &w.buckets[slot]
 	if b.index != idx {
 		*b = timeBucket{index: idx}
 	}

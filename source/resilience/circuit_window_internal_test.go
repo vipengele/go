@@ -95,6 +95,30 @@ func TestTimeWindowExpiresBucketsAsTheClockAdvances(t *testing.T) {
 	assertCounts(t, w, 0, 0)
 }
 
+func TestTimeWindowBeforeUnixEpoch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("negative slice number", func(t *testing.T) {
+		clk := clocktest.New(time.Unix(-2, 0))
+		w := newTimeWindow(clk, 10*time.Second)
+		w.record(true)
+		assertCounts(t, w, 1, 1)
+		clk.Advance(10 * time.Second)
+		w.record(false)
+		assertCounts(t, w, 1, 0)
+	})
+
+	t.Run("fractional second before epoch", func(t *testing.T) {
+		clk := clocktest.New(time.Unix(-1, int64(999*time.Millisecond)))
+		w := newTimeWindow(clk, 10*time.Second)
+		w.record(true)
+		clk.Advance(9 * time.Second)
+		assertCounts(t, w, 1, 1)
+		clk.Advance(time.Millisecond)
+		assertCounts(t, w, 0, 0)
+	})
+}
+
 func TestTimeWindowReusesASlotAfterAFullTurn(t *testing.T) {
 	t.Parallel()
 
