@@ -132,7 +132,8 @@ func ExampleApp_Task() {
 					return errors.New("no configuration")
 				}
 				// The Host starts the service once this handler has returned.
-				h.Add(host.NewService("greetings", func(ctx context.Context) error {
+				h.Add(host.NewService("greetings", func(ctx context.Context, report func(host.Status)) error {
+					report(host.Running())
 					fmt.Println("serving", res.Value().Greeting)
 					signals <- os.Interrupt // stands in for Ctrl-C
 					<-ctx.Done()

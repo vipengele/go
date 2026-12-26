@@ -62,7 +62,8 @@ func TestUseLoggingLevelAndFormat(t *testing.T) {
 				f.app.Add(&spec.Command{
 					Name: "run", Summary: "Run", Flags: []spec.Flag{note}, Args: spec.AnyArgs(),
 					Run: func(ctx context.Context, _ *spec.Invocation) error {
-						f.host.Add(host.NewService("server", func(ctx context.Context) error {
+						f.host.Add(host.NewService("server", func(ctx context.Context, report func(host.Status)) error {
+							report(host.Running())
 							f.host.Logger().ErrorContext(ctx, "from-service")
 							f.signals <- os.Interrupt
 							return blocked(ctx)
@@ -259,7 +260,8 @@ func TestHostedLoggingOptionsNeedUseLogging(t *testing.T) {
 			}
 			ran, started := false, false
 			f := newHosted(t, []string{"run"}, hostOpts, tt.opts...)
-			f.host.Add(host.NewService("server", func(ctx context.Context) error {
+			f.host.Add(host.NewService("server", func(ctx context.Context, report func(host.Status)) error {
+				report(host.Running())
 				started = true
 				return blocked(ctx)
 			}))
