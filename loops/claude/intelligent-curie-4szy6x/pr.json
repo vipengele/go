@@ -2444,11 +2444,48 @@
   ],
   "max": 7,
   "open": {
+    "findings": {
+      "c8c3592b7d01": {
+        "category": "security:secret-in-logs",
+        "end_line": 181,
+        "failure_scenario": "An operator configures an upstream URL with an unescaped password, `https://me:pa@s3cret/x@h/p`. url.Parse cuts the authority at the first '/', giving `me:pa@s3cret`, then splits it at the last '@': User is `me:pa` and Host is `s3cret`. net/http dials that host and fails with `Get \"https://me:***@s3cret/x@h/p\": dial tcp: lookup s3cret: no such host`. A HealthChecker member returns this error, and feed.go's memberCheck passes it through redaction.Error. showURL withholds the URL because of the '@'. In renderCause u.User != nil, so render(ue.Err, true) runs. `dial tcp: lookup s3cret: no such host` has no '@', '?', '#' or quote, so it is kept. /status then serves `Get \"[redacted]\": dial tcp: lookup s3cret: no such host` to its HTTP clients. The same text goes to the records of logMember and UseLifecycleLog, to any logger under the HTTP Policy, and to span descriptions. The input enters through operator configuration; I found no in-repo caller that sets such a URL. The readers of /status and of the log collector do not otherwise hold that password. The existing test covers only the single-userinfo form `https://s3cret/x@h/p`.",
+        "fingerprint": "c8c3592b7d01",
+        "issue": "renderCause withholds a cause that names the misparsed userinfo only when url.Parse finds no userinfo at all (u.User == nil). A password that holds a raw '@' followed by a raw '/', '?' or '#' parses with a non-nil User, and the rest of the password becomes the Host. The guard is then skipped, and the dial or DNS error that names that Host is rendered as written. Part of the password reaches the log, the exported span or log record, and /status, although Error's contract is a text that holds no URL credential. The change makes this function the single rule for logging, daemon, selfupdate and telemetry.",
+        "origin": "preexisting",
+        "path": "source/commons/redaction/errortext.go",
+        "roots": [
+          5058822415
+        ],
+        "severity": "RED",
+        "start_line": 179
+      }
+    },
     "head": "a5eb9c5a1948ad765ee5b1ba95401425b3589cac",
+    "locks": {
+      "c8c3592b7d01": {
+        "category": "security:secret-in-logs",
+        "finding": "yes",
+        "harm": "security",
+        "needs": "the configured URL holds an unescaped password with a raw '@' followed by a raw '/', '?' or '#' (source/daemon/feed.go:30)",
+        "not_dismissed": "yes",
+        "origin": "preexisting",
+        "severity": "RED"
+      }
+    },
     "pass": 6,
     "review_base": "4843c9a15636bfc12de0aa6566ce123eff7e951e",
     "started": "2026-12-26T06:02:44Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-26T06:02:56Z",
+        "errors": [
+          "c8c3592b7d01: fixed by 5d62fca86d03, which is not in this step's range",
+          "other_commits: a5eb9c5a1948 is not in this step's range"
+        ],
+        "head": "a5eb9c5a1948ad765ee5b1ba95401425b3589cac"
+      }
+    ]
   },
   "origin_base": "ef9807dbf6d294ad3b45766d9a4e612340a97c33",
   "phase": "pr",
