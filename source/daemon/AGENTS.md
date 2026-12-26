@@ -370,7 +370,7 @@ The launchd driver:
 - `Install` is: privileges, account check (`id -u -- <user>` for a daemon with a `User`), the gui
   domain check for an agent, `Prepare` (the plist directory and the log directories, 0750), atomic
   plist write (0644), `launchctl enable`, `bootout`, a poll of `launchctl print` every 250 ms for up
-  to 5 s until the job is unloaded, `bootstrap`. Booting out and bootstrapping again is the launchd
+  to 30 s until the job is unloaded, `bootstrap`. Booting out and bootstrapping again is the launchd
   form of systemd's enable-then-restart: a changed plist or binary takes effect. A failing
   `bootstrap` leaves the plist installed and the job unloaded; `Start` loads it. Nothing is rolled
   back.
@@ -378,12 +378,15 @@ The launchd driver:
   stays installed and enabled. `Start` is `kickstart` when the job is loaded and `bootstrap` when it
   is not; `Restart` is `kickstart -k` when it is loaded and the same `bootstrap` when it is not,
   since a job `Stop` booted out is unloaded and `kickstart -k` fails on it. `Uninstall` is
-  `bootout`, `disable` and the plist removal; a failing `bootout` or `disable` does not keep the
-  plist, and the logs stay. `Start`, `Stop`, `Restart` and `Uninstall` without a plist are
+  `bootout`, `disable`, the plist removal and, unless `bootout` failed, the unload wait; a failing
+  `bootout`, `disable` or wait does not keep the plist, and the logs stay. The 30 s outlast
+  launchd's own kill timeout (documented as 20 s in older man pages, system-defined in newer ones);
+  the plist sets no `ExitTimeOut`. `Start`, `Stop`, `Restart` and `Uninstall` without a plist are
   `ErrNotInstalled`; a missing `launchctl` is `ErrUnsupported`.
 - Exit codes: 113 is a service the domain does not hold, 3 (`ESRCH`) the same from `bootout` and
   older releases, and both count as not loaded; 5 (`EIO`) from `bootstrap` names a race with an
-  unfinished bootout. These come from public reports and are not checked on hardware: there is no
+  unfinished bootout; 36 (`EINPROGRESS`) from `bootout` is an unload under way, which the unload
+  wait settles. These come from public reports and are not checked on hardware: there is no
   macOS runner.
 - `Status` reads `launchctl print <domain>/<label>` and `launchctl print-disabled <domain>`. No
   plist is `StateNotInstalled` with no command run; exit 113 or 3 is `StateStopped`;
