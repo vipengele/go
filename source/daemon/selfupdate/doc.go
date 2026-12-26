@@ -49,6 +49,11 @@
 // server at once. On Windows there is no SIGHUP, so a change to interval or auto_apply does not
 // reload there; it takes effect at the next start.
 //
+// A release whose build ran and was rolled back is installed again by a check, since it may have
+// failed for a temporary reason, but only after a wait that grows with each such failed round of
+// the same version, counted in the Record: 1, 2, 4 and then 7 days, however many follow. Another
+// release does not wait, nor does an operator's own Machine.Apply or update command.
+//
 // The Machine is the update.BackupGuard of the binary: every update.Config the consumer uses for it,
 // such as the one behind its update command and its update check hooks, must carry the Machine as
 // its BackupGuard, or the check hook on Windows removes the backup of an update awaiting

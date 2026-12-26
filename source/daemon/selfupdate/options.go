@@ -18,8 +18,9 @@ const defaultMaxBootAttempts = 3
 // New reports.
 type Option func(*Machine) error
 
-// WithClock sets the clock behind the times a Machine records: StartedAt and UpdatedAt. The default
-// is clock.System(). A nil clock is rejected by New.
+// WithClock sets the clock behind the times a Machine records, StartedAt and UpdatedAt, and against
+// which a Runner judges the wait after a rollback. The default is clock.System(). A nil clock is
+// rejected by New.
 func WithClock(clk clock.Clock) Option {
 	return func(m *Machine) error {
 		if clk == nil {

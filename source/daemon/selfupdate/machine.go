@@ -99,9 +99,11 @@ func (m *Machine) BackupInUse(ctx context.Context) (bool, error) {
 	return rec.Status == StatusPending, nil
 }
 
-// Begin records the update p as pending, with no boot attempts, started now. It returns
-// ErrUpdatePending while another update is pending, and an error when p lacks ToVersion, Target
-// or Backup.
+// Begin records the update p as pending, with no boot attempts, started now. It keeps the
+// FailedRounds of a record rolled back for the same version and starts at zero for any other. It
+// returns ErrUpdatePending while another update is pending, and an error when p lacks ToVersion,
+// Target or Backup. The wait a Runner leaves after a failed round does not bind Begin, so an
+// operator can install a rolled-back release at once.
 func (m *Machine) Begin(ctx context.Context, p Pending) error {
 	switch {
 	case p.ToVersion == "":
@@ -117,16 +119,22 @@ func (m *Machine) Begin(ctx context.Context, p Pending) error {
 			return nil, ErrUpdatePending
 		}
 
+		failedRounds := 0
+		if rec.Status == StatusRolledBack && sameVersion(rec.ToVersion, p.ToVersion) {
+			failedRounds = rec.FailedRounds
+		}
+
 		now := m.clock.Now()
 
 		return &Record{
-			Status:      StatusPending,
-			FromVersion: p.FromVersion,
-			ToVersion:   p.ToVersion,
-			Target:      p.Target,
-			Backup:      p.Backup,
-			StartedAt:   now,
-			UpdatedAt:   now,
+			Status:       StatusPending,
+			FromVersion:  p.FromVersion,
+			ToVersion:    p.ToVersion,
+			Target:       p.Target,
+			Backup:       p.Backup,
+			FailedRounds: failedRounds,
+			StartedAt:    now,
+			UpdatedAt:    now,
 		}, nil
 	})
 }
@@ -138,7 +146,8 @@ func (m *Machine) Begin(ctx context.Context, p Pending) error {
 // With no update pending, it removes a leftover <target>.failed, ignoring any error, and changes
 // nothing. With an update pending for another version than the running one, the update is not
 // what runs (it never installed, its rollback was not recorded, or the binary was replaced), so
-// Boot records rolled_back without touching a file or counting an attempt. With the running
+// Boot records rolled_back without touching a file or counting an attempt, and counts a failed
+// round when the record holds boot attempts, since the updated build then ran. With the running
 // version pending, Boot counts and stores the attempt first, so that a build that crashes before
 // confirming still uses it up, and rolls back once the count passes the limit of
 // WithMaxBootAttempts. A failed store of the attempt is an error and never rolls back. When the
@@ -164,6 +173,9 @@ func (m *Machine) Boot(ctx context.Context) (bool, error) {
 		case !sameVersion(rec.ToVersion, m.running):
 			rec.Status = StatusRolledBack
 			rec.Reason = m.notRunningReason(rec)
+			if rec.BootAttempts > 0 {
+				rec.FailedRounds++
+			}
 			rec.UpdatedAt = m.clock.Now()
 
 			return &rec, nil
@@ -248,7 +260,7 @@ func (m *Machine) Confirm(ctx context.Context) error {
 // with reason, as Boot would on the next start, and touches no file but the record: no backup is
 // restored or removed. A caller uses it when installing the update failed after Begin recorded it
 // pending and the binary was not swapped, so the record is settled at once and a later Begin may
-// retry. When the executable may not be as it was, the caller leaves the record pending for Boot,
+// retry. The updated build never ran, so no failed round is counted. When the executable may not be as it was, the caller leaves the record pending for Boot,
 // which judges the binary that actually starts.
 //
 // Abandon refuses, writing nothing, a record that is not pending with ErrNoPendingUpdate and an
@@ -272,7 +284,7 @@ func (m *Machine) Abandon(ctx context.Context, reason string) error {
 }
 
 // rollBack restores the backup of the update pending for the running version and records it
-// rolled_back with reason, both under one Store.Update, and reports whether the update the running
+// rolled_back with reason and one more failed round, both under one Store.Update, and reports whether the update the running
 // build belongs to is rolled back, by this call or by another caller before it. A record already
 // rolled_back for the running version is reported true with nothing restored or written. Any other
 // record that is not pending is reported false with a nil error; an update pending for another
@@ -297,6 +309,7 @@ func (m *Machine) rollBack(ctx context.Context, op, reason string) (bool, error)
 
 		rolledBack = true
 		rec.Status = StatusRolledBack
+		rec.FailedRounds++
 		rec.Reason = reason
 		rec.UpdatedAt = m.clock.Now()
 

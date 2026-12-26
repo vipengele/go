@@ -507,17 +507,20 @@ func TestBootOfAnotherVersionRecordsRolledBackWithoutFiles(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
-		running string
-		reason  string
+		running  string
+		attempts int
+		rounds   int
+		reason   string
 	}{
-		"previous build running": {running: oldVersion, reason: "did not install"},
-		"other build running":    {running: "v9.0.0", reason: "replaced outside"},
+		"previous build running":              {running: oldVersion, attempts: 2, rounds: 1, reason: "did not install"},
+		"other build running":                 {running: "v9.0.0", attempts: 2, rounds: 1, reason: "replaced outside"},
+		"the updated build was never started": {running: oldVersion, reason: "did not install"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			rec := pendingRecord()
-			rec.BootAttempts = 2
+			rec.BootAttempts = tc.attempts
 			store := storeWith(t, rec)
 			m, ops := newMachine(t, store, tc.running)
 
@@ -531,8 +534,12 @@ func TestBootOfAnotherVersionRecordsRolledBackWithoutFiles(t *testing.T) {
 				t.Errorf("record = %+v, want rolled_back with a reason containing %q", got, tc.reason)
 			}
 
-			if got.BootAttempts != 2 {
-				t.Errorf("BootAttempts = %d, want 2: no attempt counted", got.BootAttempts)
+			if got.BootAttempts != tc.attempts {
+				t.Errorf("BootAttempts = %d, want %d: no attempt counted", got.BootAttempts, tc.attempts)
+			}
+
+			if got.FailedRounds != tc.rounds {
+				t.Errorf("FailedRounds = %d, want %d", got.FailedRounds, tc.rounds)
 			}
 
 			if n, removed := ops.restoreCount(), ops.removedPaths(); n != 0 || len(removed) != 0 {
@@ -734,6 +741,9 @@ func TestMarkFailed(t *testing.T) {
 		got := load(t, store)
 		if got.Status != StatusRolledBack || got.Reason != "health check failed" || got.BootAttempts != 0 {
 			t.Errorf("record = %+v, want rolled_back with the reason and no attempt counted", got)
+		}
+		if got.FailedRounds != 1 {
+			t.Errorf("FailedRounds = %d, want 1", got.FailedRounds)
 		}
 	})
 
@@ -986,6 +996,37 @@ func TestBeginAfterAbandon(t *testing.T) {
 
 	if got := load(t, store); got.Status != StatusPending || got.Reason != "" || got.Target != "/t" {
 		t.Errorf("record = %+v, want the new update pending", got)
+	}
+}
+
+func TestBeginCarriesFailedRoundsForTheSameVersionOnly(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		status    Status
+		toVersion string
+		want      int
+	}{
+		"rolled back for the same version":              {status: StatusRolledBack, toVersion: newVersion, want: 2},
+		"rolled back for the same version without a v":  {status: StatusRolledBack, toVersion: "1.1.0", want: 2},
+		"rolled back for another version":               {status: StatusRolledBack, toVersion: "v1.0.5"},
+		"the same version confirmed in the last update": {status: StatusConfirmed, toVersion: newVersion},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := storeWith(t, Record{Status: tc.status, ToVersion: tc.toVersion, FailedRounds: 2})
+			m, _ := newMachine(t, store, oldVersion)
+
+			p := Pending{FromVersion: oldVersion, ToVersion: newVersion, Target: "/t", Backup: "/t.old"}
+			if err := m.Begin(t.Context(), p); err != nil {
+				t.Fatalf("Begin: %v", err)
+			}
+
+			if got := load(t, store).FailedRounds; got != tc.want {
+				t.Errorf("FailedRounds = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }
 

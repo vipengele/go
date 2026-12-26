@@ -63,8 +63,8 @@ func (s *Status) UnmarshalText(text []byte) error {
 // Record is the stored state of a self-update. The zero Record is idle.
 //
 // It is stored as JSON with the keys "status", always written, and "from_version", "to_version",
-// "target", "backup", "boot_attempts", "reason", "started_at" and "updated_at", each omitted when
-// zero.
+// "target", "backup", "boot_attempts", "failed_rounds", "reason", "started_at" and "updated_at",
+// each omitted when zero.
 type Record struct {
 	// Status is the update's stage.
 	Status Status `json:"status"`
@@ -79,10 +79,42 @@ type Record struct {
 	Backup string `json:"backup,omitzero"`
 	// BootAttempts counts the boots of the updated build while the record is pending.
 	BootAttempts int `json:"boot_attempts,omitzero"`
+	// FailedRounds counts the updates to ToVersion in a row whose build ran and was rolled back. An
+	// install that failed before the build ran adds none. A Runner waits longer after each before
+	// it installs ToVersion again.
+	FailedRounds int `json:"failed_rounds,omitzero"`
 	// Reason says why the record reached its Status, such as the cause of a rollback.
 	Reason string `json:"reason,omitzero"`
 	// StartedAt is when the update began.
 	StartedAt time.Time `json:"started_at,omitzero"`
 	// UpdatedAt is when the record last changed.
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
+}
+
+// retryAt returns when a Runner may install ToVersion again: retryWait after the record was rolled
+// back, or the zero time when the record is not rolled back or holds no failed round.
+func (r Record) retryAt() time.Time {
+	if r.Status != StatusRolledBack || r.FailedRounds == 0 {
+		return time.Time{}
+	}
+
+	return r.UpdatedAt.Add(retryWait(r.FailedRounds))
+}
+
+// retryWait returns how long a Runner leaves a release alone after its failedRounds-th failed
+// round. It never grows past a week, so a good release that failed for a temporary reason, such as
+// a database outage, is installed in the end.
+func retryWait(failedRounds int) time.Duration {
+	const day = 24 * time.Hour
+
+	switch failedRounds {
+	case 1:
+		return day
+	case 2:
+		return 2 * day
+	case 3:
+		return 4 * day
+	default:
+		return 7 * day
+	}
 }

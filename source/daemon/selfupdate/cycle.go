@@ -19,6 +19,7 @@ const (
 	msgNoRelease        = "self-update found no release"
 	msgUpToDate         = "self-update found no newer release"
 	msgAvailable        = "update available"
+	msgRetryLater       = "self-update not installed: the release was rolled back and is retried later"
 	msgBeginPending     = "self-update not installed: another update is pending"
 	msgCheckFailed      = "self-update check failed"
 	msgApplyFailed      = "self-update install failed"
@@ -40,7 +41,12 @@ var (
 //   - Asks the Source for the latest release of the Channel. No release (update.ErrNoRelease), or
 //     none newer than the running version, is logged at Debug.
 //   - With AutoApply off, logs "update available" at Info and downloads nothing.
-//   - With AutoApply on, applies the release with Machine.Apply. Once the staged binary has passed
+//   - With AutoApply on and the release rolled back after its build ran, installs it again only at
+//     the first check once a wait since the rollback has passed: 1 day after the first such failed
+//     round, then 2 and 4 days, and 7 days after every later one. A check within the wait logs the
+//     release at Warn, with the reason of the rollback under "reason" and the end of the wait under
+//     "retry_at". The wait holds back neither another release nor Machine.Apply and Machine.Begin.
+//   - With AutoApply on otherwise, applies the release with Machine.Apply. Once the staged binary has passed
 //     every check and before the executable is swapped, the Machine records the update pending,
 //     from the running version to the release, with the target and its backup; when another update
 //     is pending by then, the install is skipped and logged at Info. A successful install keeps the
@@ -48,7 +54,7 @@ var (
 //     matches daemon.ErrRestartRequired; the post-update hooks and the supervisor check of
 //     Machine.Apply log through the Machine's logger.
 //   - An install that fails after the pending record was written is abandoned by Machine.Apply, so
-//     a later check may retry it, and logged at Warn with any failure of the abandon joined on,
+//     a later check may retry it, the next one unless a failed round came before it, and logged at Warn with any failure of the abandon joined on,
 //     unless it failed with an *update.RestoreError: the executable may then hold no binary, the
 //     record stays pending for the next boot to judge, and the failure is logged at Warn with the
 //     backup under "backup".
@@ -193,6 +199,13 @@ func (c *cycle) run(ctx context.Context) error {
 	}
 	if !c.sched.autoApply() {
 		c.log(ctx, slog.LevelInfo, msgAvailable, runnerAttr, currentAttr, latestAttr)
+		return nil
+	}
+
+	retryAt := rec.retryAt()
+	if sameVersion(rec.ToVersion, rel.Tag) && c.machine.clock.Now().Before(retryAt) {
+		c.log(ctx, slog.LevelWarn, msgRetryLater, runnerAttr, currentAttr, latestAttr,
+			slog.String("reason", rec.Reason), slog.Time("retry_at", retryAt))
 		return nil
 	}
 

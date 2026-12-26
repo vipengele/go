@@ -56,6 +56,7 @@ func TestFileStoreRoundTrip(t *testing.T) {
 		Target:       "/usr/local/bin/tool",
 		Backup:       "/usr/local/bin/tool.old",
 		BootAttempts: 2,
+		FailedRounds: 1,
 		Reason:       "boot",
 		StartedAt:    started,
 		UpdatedAt:    started.Add(time.Minute),
