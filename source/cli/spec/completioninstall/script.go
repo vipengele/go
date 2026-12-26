@@ -71,6 +71,24 @@ _ci_clean() {
 	_ci_clean_out=${_ci_out:-.}
 }
 
+# Escape each apostrophe in $1 with $2 for the single-quoted example in the note.
+_ci_escape() {
+	_ci_rest=$1
+	_ci_escaped=
+	while :; do
+		case $_ci_rest in
+		*"'"*)
+			_ci_escaped=$_ci_escaped${_ci_rest%%"'"*}$2
+			_ci_rest=${_ci_rest#*"'"}
+			;;
+		*)
+			_ci_escaped=$_ci_escaped$_ci_rest
+			break
+			;;
+		esac
+	done
+}
+
 completion_target() {
 	COMPLETION_PATH=
 	COMPLETION_NOTE=
@@ -95,7 +113,8 @@ completion_target() {
 			_ci_dir=$_ci_clean_out
 			_ci_clean "$_ci_home/.zsh/completions/_$_ci_name"
 			COMPLETION_PATH=$_ci_clean_out
-			COMPLETION_NOTE="add $_ci_dir to fpath before compinit runs, as in fpath=($_ci_dir \$fpath) in ~/.zshrc"
+			_ci_escape "$_ci_dir" "'\\''"
+			COMPLETION_NOTE="add $_ci_dir to fpath before compinit runs, as in fpath=('$_ci_escaped' \$fpath) in ~/.zshrc"
 		fi
 		;;
 	bash)
@@ -123,7 +142,8 @@ completion_target() {
 		else
 			_ci_clean "$_ci_base/powershell/Completions/$_ci_name.ps1"
 			COMPLETION_PATH=$_ci_clean_out
-			COMPLETION_NOTE="dot-source $COMPLETION_PATH from \$PROFILE, as in . '$COMPLETION_PATH'"
+			_ci_escape "$COMPLETION_PATH" "''"
+			COMPLETION_NOTE="dot-source $COMPLETION_PATH from \$PROFILE, as in . '$_ci_escaped'"
 		fi
 		;;
 	*)

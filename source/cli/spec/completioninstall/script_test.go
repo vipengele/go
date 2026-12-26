@@ -175,6 +175,18 @@ func TestSnippetSelectsTheTargetPath(t *testing.T) {
 	}
 }
 
+func TestSnippetQuotesPathsInNotes(t *testing.T) {
+	script := snippetRun(t)
+	env := completioninstall.Env{GOOS: "darwin", Home: "/Users/Pat O'Brien's Home"}
+	vars := map[string]string{"HOME": env.Home}
+	assertSnippetMatches(t, script, completioninstall.Zsh, vars, env)
+	assertSnippetMatches(t, script, completioninstall.PowerShell, vars, env)
+
+	env.XDGConfigHome = "/Pat's config"
+	vars["XDG_CONFIG_HOME"] = env.XDGConfigHome
+	assertSnippetMatches(t, script, completioninstall.PowerShell, vars, env)
+}
+
 // assertSnippetMatches runs the snippet for shell with vars and checks it against
 // Target(shell, snippetTool, env).
 func assertSnippetMatches(t *testing.T, script string, shell completioninstall.Shell, vars map[string]string, env completioninstall.Env) {

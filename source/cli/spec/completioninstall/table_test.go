@@ -14,7 +14,7 @@ const (
 func TestTarget(t *testing.T) {
 	const (
 		zshHomeNote = "add /home/u/.zsh/completions to fpath before compinit runs, as in " +
-			"fpath=(/home/u/.zsh/completions $fpath) in ~/.zshrc"
+			"fpath=('/home/u/.zsh/completions' $fpath) in ~/.zshrc"
 		psUnix    = "/home/u/.config/powershell/Completions/atk.ps1"
 		psXDG     = "/xdg/config/powershell/Completions/atk.ps1"
 		psWindows = "C:/Users/u/Documents/PowerShell/Completions/atk.ps1"
@@ -52,6 +52,16 @@ func TestTarget(t *testing.T) {
 			shell: completioninstall.Zsh,
 			env:   completioninstall.Env{GOOS: "linux", Home: home, BrewDirUsable: true},
 			want:  completioninstall.Location{Path: "/home/u/.zsh/completions/_atk", Note: zshHomeNote},
+		},
+		{
+			name:  "zsh quotes the home directory in the fpath example",
+			shell: completioninstall.Zsh,
+			env:   completioninstall.Env{GOOS: "darwin", Home: "/Users/Pat O'Brien"},
+			want: completioninstall.Location{
+				Path: "/Users/Pat O'Brien/.zsh/completions/_atk",
+				Note: "add /Users/Pat O'Brien/.zsh/completions to fpath before compinit runs, as in " +
+					`fpath=('/Users/Pat O'\''Brien/.zsh/completions' $fpath) in ~/.zshrc`,
+			},
 		},
 		{
 			name:   "zsh without a usable Homebrew directory needs a home",
@@ -114,6 +124,16 @@ func TestTarget(t *testing.T) {
 			want:  completioninstall.Location{Path: psXDG, Note: psNote(psXDG)},
 		},
 		{
+			name:  "powershell doubles apostrophes in the XDG_CONFIG_HOME example",
+			shell: completioninstall.PowerShell,
+			env:   completioninstall.Env{GOOS: "linux", XDGConfigHome: "/Pat's config"},
+			want: completioninstall.Location{
+				Path: "/Pat's config/powershell/Completions/atk.ps1",
+				Note: "dot-source /Pat's config/powershell/Completions/atk.ps1 from $PROFILE, " +
+					"as in . '/Pat''s config/powershell/Completions/atk.ps1'",
+			},
+		},
+		{
 			name:   "powershell on Unix without XDG_CONFIG_HOME needs a home",
 			shell:  completioninstall.PowerShell,
 			env:    completioninstall.Env{GOOS: "linux"},
@@ -124,6 +144,16 @@ func TestTarget(t *testing.T) {
 			shell: completioninstall.PowerShell,
 			env:   completioninstall.Env{GOOS: "windows", Home: "C:/Users/u", XDGConfigHome: "/xdg/config"},
 			want:  completioninstall.Location{Path: psWindows, Note: psNote(psWindows)},
+		},
+		{
+			name:  "powershell doubles apostrophes in the Windows profile example",
+			shell: completioninstall.PowerShell,
+			env:   completioninstall.Env{GOOS: "windows", Home: "C:/Users/O'Brien"},
+			want: completioninstall.Location{
+				Path: "C:/Users/O'Brien/Documents/PowerShell/Completions/atk.ps1",
+				Note: "dot-source C:/Users/O'Brien/Documents/PowerShell/Completions/atk.ps1 from $PROFILE, " +
+					"as in . 'C:/Users/O''Brien/Documents/PowerShell/Completions/atk.ps1'",
+			},
 		},
 		{
 			name:   "powershell on Windows needs a home even with XDG_CONFIG_HOME",
