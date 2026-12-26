@@ -12,7 +12,6 @@ import (
 	"mime"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -22,6 +21,9 @@ import (
 type Cases struct {
 	operations []*operation                // in the order of the documents
 	cases      map[*operation][]*readyCase // in the order they are read
+	routes     map[string]*operation       // by operationKey
+	named      map[string][]*operation     // by operationId
+	functions  map[*operation]Handler[any, any]
 }
 
 // readyCase is a case that passed the checks of its operation.
@@ -45,12 +47,16 @@ func LoadCases(ctx context.Context, files fs.FS, documents ...[]byte) (*Cases, e
 
 	read, problems := readCases(files)
 	l := &caseLoader{
-		checkers: checkers, named: map[string][]*operation{}, problems: problems,
-		result: &Cases{operations: operations, cases: map[*operation][]*readyCase{}},
+		checkers: checkers, problems: problems,
+		result: &Cases{
+			operations: operations, cases: map[*operation][]*readyCase{}, routes: map[string]*operation{},
+			named: map[string][]*operation{}, functions: map[*operation]Handler[any, any]{},
+		},
 	}
 	for _, op := range operations {
+		l.result.routes[operationKey(op.method, op.template.path)] = op
 		if id := op.spec.OperationID; id != "" {
-			l.named[id] = append(l.named[id], op)
+			l.result.named[id] = append(l.result.named[id], op)
 		}
 	}
 	for _, c := range read {
@@ -65,7 +71,6 @@ func LoadCases(ctx context.Context, files fs.FS, documents ...[]byte) (*Cases, e
 // caseLoader checks the cases against the operations they name.
 type caseLoader struct {
 	checkers map[*operation]*checker
-	named    map[string][]*operation // by operationId
 	result   *Cases
 	problems []Problem
 }
@@ -76,7 +81,7 @@ func (l *caseLoader) report(kind ProblemKind, c *mockCase, line int, format stri
 
 // add checks c and keeps it for its operation.
 func (l *caseLoader) add(c *mockCase) {
-	found := l.named[c.operation]
+	found := l.result.named[c.operation]
 	switch {
 	case len(found) == 0:
 		l.report(ProblemUnknownOperation, c, c.operationLine, "no document declares the operation %q", c.operation)
@@ -190,7 +195,7 @@ func (l *caseLoader) response(op *operation, c *mockCase) *Response[any] {
 	}
 
 	checker := l.checkers[op]
-	content := declaredContent(checker, answer.status)
+	content, _ := declaredFor(checker.answer, answer.status)
 	bodyless := answer.status == http.StatusNoContent || answer.status == http.StatusNotModified
 	if answer.header.Get("Content-Type") == "" && len(content) > 0 && (answer.body.present || !bodyless) {
 		mediaTypes := slices.Sorted(maps.Keys(content))
@@ -247,17 +252,6 @@ func (l *caseLoader) response(op *operation, c *mockCase) *Response[any] {
 	default:
 		fail(answer.body.line, "the body is refused by its schema: %s",
 			strings.Join(brokenPlaces(content[matchMedia(content, mediaType)], data), "; "))
-	}
-	return nil
-}
-
-// declaredContent returns the content of the response declared for status, found as the response check
-// finds it, or nil.
-func declaredContent(c *checker, status int) map[string]*jsonschema.Schema {
-	for _, key := range []string{strconv.Itoa(status), strconv.Itoa(status/100) + "XX", "default"} {
-		if content, declared := c.answer[key]; declared {
-			return content
-		}
 	}
 	return nil
 }
