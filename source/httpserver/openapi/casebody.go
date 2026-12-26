@@ -46,7 +46,7 @@ func (l *caseLoader) body(checker *checker, c *mockCase) {
 			l.bodyProblem(c, location, "is out of range")
 			return
 		}
-		l.members(c, nil, object, schemas, schemas)
+		l.members(c, (&judges{}).get(), nil, object, schemas, schemas)
 	}
 }
 
@@ -65,7 +65,7 @@ func (l *caseLoader) bodyProblem(c *mockCase, location []string, message string)
 //
 // Whether a schema names a member and whether a request can hold its value are asked apart. The first is read
 // off the schemas alone: one can name a member of a value that another accepts, or that it refuses itself.
-func (l *caseLoader) members(c *mockCase, location []string, object map[string]any, schemas, applied []*jsonschema.Schema) {
+func (l *caseLoader) members(c *mockCase, judge *judge, location []string, object map[string]any, schemas, applied []*jsonschema.Schema) {
 	if len(object) == 0 {
 		l.bodyProblem(c, location, "names no member")
 		return
@@ -79,10 +79,10 @@ func (l *caseLoader) members(c *mockCase, location []string, object map[string]a
 			continue
 		}
 		if nested, isObject := object[name].(map[string]any); isObject {
-			l.members(c, at, nested, schemas, naming)
+			l.members(c, judge, at, nested, schemas, naming)
 			continue
 		}
-		member := namedMember{location: at, value: object[name], rules: map[string]bool{}, known: map[place]outcome{}}
+		member := namedMember{judge: judge, location: at, value: object[name], rules: map[string]bool{}, known: map[place]outcome{}}
 		if slices.ContainsFunc(schemas, func(s *jsonschema.Schema) bool { return member.apply(s, 0).possible() }) {
 			continue
 		}
@@ -155,6 +155,7 @@ func byName(s *jsonschema.Schema, name string) []*jsonschema.Schema {
 // namedMember is one member a case names, whose value is no object, judged by what the schemas of the body can
 // make of any request that holds it.
 type namedMember struct {
+	judge    *judge // of this one body, since it knows values by their addresses
 	location []string
 	value    any
 	rules    map[string]bool // those that value breaks
@@ -261,16 +262,18 @@ func (m *namedMember) accepts(judge *jsonschema.Schema, depth int) bool {
 	if depth+1 < len(m.location) {
 		return m.apply(judge.If, depth+1).possible()
 	}
+	// The errors of the elements of a list say only that one is refused, which reads as the list being so. The
+	// judge of the body gives the verdict alone, since a recursive schema can lead to one element along many paths.
+	if list, isList := m.value.([]any); isList {
+		return m.judge.rule(judge.If).accepts(list)
+	}
 	var refused *jsonschema.ValidationError
 	if !errors.As(judge.If.Validate(m.value), &refused) {
 		return true
 	}
-	// The errors of the elements of a list say only that one is refused, which reads as the list being so.
-	if _, isList := m.value.([]any); !isList {
-		eachFailure(refused, func(f failure) bool {
-			m.rules[f.text()] = true
-			return true
-		})
-	}
+	eachFailure(refused, func(f failure) bool {
+		m.rules[f.text()] = true
+		return true
+	})
 	return false
 }

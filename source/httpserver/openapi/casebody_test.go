@@ -188,6 +188,7 @@ func TestLoadCasesChecksTheNamedMembersOfABody(t *testing.T) {
 		{name: "a property that is false", body: "{none: 1}", want: []string{"/none is refused"}},
 		{name: "a list is whole", body: "{tags: [{name: x}]}"},
 		{name: "a list with a partial object", body: "{tags: [{}]}", want: []string{"/tags is refused by the schema\n"}},
+		{name: "a list in an object", body: "{extra: {list: [1]}}", want: []string{"/extra/list is refused by the schema\n"}},
 		{name: "every problem in order", body: "{zz: 1, title: 1, aa: 1}",
 			want: []string{"/aa ", "/title ", "/zz "}},
 		{name: "an empty body", body: "{}", want: []string{"request.body names no member"}},
@@ -244,6 +245,55 @@ func TestLoadCasesChecksASchemaOnceHoweverManyLeadToIt(t *testing.T) {
 	problems := caseErrors(t, map[string]string{"a.yaml": file}, document)
 	if len(problems) != 1 || !strings.Contains(problems[0].Message, "/count is refused by the schema: must be integer") {
 		t.Fatalf("got %v, want the problem of count alone", problems)
+	}
+}
+
+// A schema leads to the children of a Node along several paths at each level, so a check that judges a list anew
+// along each path does not end.
+func TestLoadCasesJudgesANestedListOnceHoweverManyPathsLeadToIt(t *testing.T) {
+	const levels = 40 // each is an object and a list, so the body stays within maxDepth
+	const twice = `"Node": {"allOf": [{"$ref": "#/components/schemas/Base"}, {"$ref": "#/components/schemas/Named"}]},
+		"Base": {"properties": {"children": {"type": "array", "items": {"$ref": "#/components/schemas/Node"}}}},
+		"Named": {"properties": {"name": {"type": "string"},
+			"children": {"type": "array", "items": {"$ref": "#/components/schemas/Node"}}}}`
+	var variants, tagged []string
+	for _, tag := range []string{"a", "b", "c", "d", "e", "f"} {
+		variants = append(variants, fmt.Sprintf(`{"$ref": "#/components/schemas/%s"}`, tag))
+		tagged = append(tagged, fmt.Sprintf(`"%s": {"type": "object", "required": ["type"], "properties": {
+			"children": {"type": "array", "items": {"$ref": "#/components/schemas/Node"}}, "type": {"const": "%[1]s"}}}`, tag))
+	}
+	oneOf := fmt.Sprintf(`"Node": {"oneOf": [%s]}, %s`, strings.Join(variants, ", "), strings.Join(tagged, ", "))
+	tests := []struct {
+		name, schemas, node, leaf string
+		want                      []string
+	}{
+		{name: "allOf with a right leaf", schemas: twice, node: "{children: [%s]}", leaf: "{name: abc}"},
+		{name: "allOf with a wrong leaf", schemas: twice, node: "{children: [%s]}", leaf: "{name: 1}",
+			want: []string{"/children is refused by the schema"}},
+		{name: "tagged oneOf with a right leaf", schemas: oneOf, node: "{children: [%s], type: f}", leaf: "{type: f}"},
+		{name: "tagged oneOf with a wrong leaf", schemas: oneOf, node: "{children: [%s], type: f}", leaf: "{type: g}",
+			want: []string{"/children is refused by the schema"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			document := fmt.Sprintf(`{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "components": {"schemas": {%s}},
+				"paths": {"/body": {"post": {"operationId": "body", "responses": {"204": {"description": "d"}},
+					"requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Node"}}}}}}}}`, test.schemas)
+			body := test.leaf
+			for range levels {
+				body = fmt.Sprintf(test.node, body)
+			}
+			file := "- {operation: body, request: {body: " + body + "}, response: {status: 204}}\n"
+			problems := caseErrors(t, map[string]string{"a.yaml": file}, document)
+			if len(problems) != len(test.want) {
+				t.Fatalf("got %v, want %d problems", problems, len(test.want))
+			}
+			for i, problem := range problems {
+				if !strings.HasSuffix(problem.Message, test.want[i]) {
+					t.Errorf("got %v, want it to end in %q", problem, test.want[i])
+				}
+			}
+		})
 	}
 }
 
