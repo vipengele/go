@@ -161,12 +161,6 @@
       "startup": {"problems": ["duplicate_operation"]}
     },
     {
-      "name": "declared security without an authenticator fails",
-      "documents": ["secured"],
-      "catchAll": {"respond": {"status": 204}},
-      "startup": {"problems": ["missing_authenticator"]}
-    },
-    {
       "name": "$dynamicRef fails",
       "documents": ["dynamicRef"],
       "catchAll": {"respond": {"status": 204}},
@@ -227,7 +221,6 @@
         "problems": [
           "duplicate_handler",
           "invalid_schema",
-          "missing_authenticator",
           "missing_handler",
           "unknown_operation",
           "unsupported_style"

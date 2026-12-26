@@ -128,7 +128,7 @@ func TestMatch(t *testing.T) {
 			if got != test.want {
 				t.Errorf("match = %s, want %s", got, test.want)
 			}
-			if open := result.operation != nil && result.operation.security.open; open != test.open {
+			if open := result.operation != nil && result.operation.open; open != test.open {
 				t.Errorf("open = %t, want %t", open, test.open)
 			}
 			if !maps.Equal(result.params, test.params) {

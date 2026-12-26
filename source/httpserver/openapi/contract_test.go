@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -37,20 +38,17 @@ type contractCase struct {
 }
 
 type serverSetup struct {
-	// Authenticator holds the principal of each accepted bearer token. Nil is no authenticator.
-	Authenticator  map[string]principalSetup `json:"authenticator"`
-	AllowedHosts   []string                  `json:"allowedHosts"`
-	AllowedOrigins []string                  `json:"allowedOrigins"`
+	// Authenticator holds the accepted bearer tokens. Nil is no authenticator.
+	Authenticator []string `json:"authenticator"`
+	// Authorizer holds what is decided about each token: "allow", "refuse" or "fail". Nil is no authorizer.
+	Authorizer     map[string]string `json:"authorizer"`
+	AllowedHosts   []string          `json:"allowedHosts"`
+	AllowedOrigins []string          `json:"allowedOrigins"`
 	CORS           *struct {
 		Methods []string `json:"methods"`
 		Headers []string `json:"headers"`
 	} `json:"cors"`
 	MaxBodyBytes int64 `json:"maxBodyBytes"`
-}
-
-type principalSetup struct {
-	Scopes     []string `json:"scopes"`
-	ClaimsFail bool     `json:"claimsFail"`
 }
 
 type behaviour struct {
@@ -86,6 +84,14 @@ type expectation struct {
 	CatchAll         bool         `json:"catchAll"`
 	Body             *string      `json:"body"`
 	PreflightGranted bool         `json:"preflightGranted"`
+	Asked            *question    `json:"asked"`
+}
+
+// question is what the authorizer is asked.
+type question struct {
+	Caller    string                `json:"caller"`
+	Operation string                `json:"operation"`
+	Security  []map[string][]string `json:"security"`
 }
 
 type errorPlace struct {
@@ -134,6 +140,10 @@ func runCase(t *testing.T, documents map[string]json.RawMessage, c contractCase)
 	}
 	var calls []called
 	api := apiOfCase(t, documents, c, &calls)
+	var asked []question
+	if c.Server.Authorizer != nil {
+		api.Authorizer(decisions{c.Server.Authorizer, &asked})
+	}
 	server, err := builderOf(api, c.Server).Build(t.Context())
 	if c.Startup != nil {
 		wantProblems(t, err, c.Startup.Problems)
@@ -159,6 +169,13 @@ func runCase(t *testing.T, documents map[string]json.RawMessage, c contractCase)
 	w := httptest.NewRecorder()
 	server.Handler.ServeHTTP(w, r)
 	wantAnswer(t, c.Request, c.Expect, w, calls)
+	var wantAsked []question
+	if c.Expect.Asked != nil {
+		wantAsked = []question{*c.Expect.Asked}
+	}
+	if !reflect.DeepEqual(asked, wantAsked) {
+		t.Errorf("the authorizer was asked %v, want %v", asked, wantAsked)
+	}
 }
 
 func apiOfCase(t *testing.T, documents map[string]json.RawMessage, c contractCase, calls *[]called) *openapi.API {
@@ -217,30 +234,31 @@ func builderOf(api *openapi.API, setup serverSetup) *httpserver.Builder {
 	return b
 }
 
-// tokens authenticates "Authorization: Bearer <token>" for each token it holds.
-type tokens map[string]principalSetup
+// tokens authenticates "Authorization: Bearer <token>" for each token it holds, as the user of that name.
+type tokens []string
 
 func (tokens) Challenge() string { return "Bearer" }
 
 func (a tokens) Authenticate(r *http.Request) (securityctx.Principal, error) {
 	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	setup, known := a[token]
-	if !bearer || !known {
+	if !bearer || !slices.Contains(a, token) {
 		return nil, errors.New("no accepted credentials")
 	}
-	return principal{securityctx.User(token), setup}, nil
+	return securityctx.User(token), nil
 }
 
-type principal struct {
-	securityctx.Principal
-	setup principalSetup
+// decisions is an Authorizer that records what it is asked.
+type decisions struct {
+	of    map[string]string
+	asked *[]question
 }
 
-func (p principal) HasClaim(_ context.Context, claim securityctx.Claim) (bool, error) {
-	if p.setup.ClaimsFail {
-		return false, errors.New("claims cannot be read")
+func (d decisions) Authorize(_ context.Context, caller securityctx.Principal, op *openapi.Declaration) (bool, error) {
+	*d.asked = append(*d.asked, question{caller.ID(), op.Method + " " + op.Path, op.Security})
+	if d.of[caller.ID()] == "fail" {
+		return true, errors.New("the store is down")
 	}
-	return slices.Contains(p.setup.Scopes, claim.Value()), nil
+	return d.of[caller.ID()] == "allow", nil
 }
 
 func wantProblems(t *testing.T, err error, want []openapi.ProblemKind) {

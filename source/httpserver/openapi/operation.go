@@ -297,11 +297,7 @@ func (res *Response[T]) write(w http.ResponseWriter) error {
 
 func declarationOf(op *operation) *Declaration {
 	declared := &Declaration{ID: op.spec.OperationID, Method: op.method, Path: op.template.path, Examples: examplesOf(op)}
-	requirements := op.doc.Security
-	if op.spec.Security != nil {
-		requirements = *op.spec.Security
-	}
-	for _, requirement := range requirements {
+	for _, requirement := range requirementsOf(op.doc, op.spec) {
 		declared.Security = append(declared.Security, requirement)
 	}
 	return declared

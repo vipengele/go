@@ -1,33 +1,26 @@
 package openapi
 
-import (
-	"reflect"
-	"testing"
-)
+import "testing"
 
-func TestSecurityOf(t *testing.T) {
+func TestOnlyAnAbsentOrEmptySecurityListOpens(t *testing.T) {
 	const schemes = `"components":{"securitySchemes":{
-		"oauth":{"type":"oauth2","flows":{"clientCredentials":{"tokenUrl":"https://example.com","scopes":{"a":"","b":"","c":""}}}},
+		"oauth":{"type":"oauth2","flows":{"clientCredentials":{"tokenUrl":"https://example.com","scopes":{"a":""}}}},
 		"key":{"type":"apiKey","in":"header","name":"K"}}}`
-	secured := security{alternatives: [][]string{{"a"}}}
 	tests := []struct {
 		name          string
 		document, own string // the security members, or empty for none
-		want          security
+		open          bool
 	}{
-		{"none", ``, ``, security{open: true}},
-		{"inherited", `[{"oauth":["a"]}]`, ``, secured},
-		{"own only", ``, `[{"oauth":["a"]}]`, secured},
-		{"own replaces the document's", `[{"oauth":["b"]}]`, `[{"oauth":["a"]}]`, secured},
-		{"own empty list opens", `[{"oauth":["a"]}]`, `[]`, security{open: true}},
-		{"empty list of the document opens", `[]`, ``, security{open: true}},
-		{"empty alternative alone", ``, `[{}]`, security{alternatives: [][]string{nil}}},
-		{"empty alternative beside another", ``, `[{},{"oauth":["a"]}]`, security{alternatives: [][]string{nil, {"a"}}}},
-		{"inherited empty alternative", `[{}]`, ``, security{alternatives: [][]string{nil}}},
-		{"no scopes", ``, `[{"key":[]}]`, security{alternatives: [][]string{nil}}},
-		{"schemes and scopes are all needed", ``, `[{"oauth":["b","a"],"key":["c","a"]}]`,
-			security{alternatives: [][]string{{"a", "b", "c"}}}},
-		{"alternatives", ``, `[{"oauth":["a"]},{"oauth":["b"]}]`, security{alternatives: [][]string{{"a"}, {"b"}}}},
+		{"none", ``, ``, true},
+		{"inherited", `[{"oauth":["a"]}]`, ``, false},
+		{"own only", ``, `[{"oauth":["a"]}]`, false},
+		{"own empty list opens", `[{"oauth":["a"]}]`, `[]`, true},
+		{"own secures beside an empty list of the document", `[]`, `[{"oauth":["a"]}]`, false},
+		{"empty list of the document opens", `[]`, ``, true},
+		{"empty alternative alone", ``, `[{}]`, false},
+		{"empty alternative beside another", ``, `[{},{"oauth":["a"]}]`, false},
+		{"inherited empty alternative", `[{}]`, ``, false},
+		{"no scopes", ``, `[{"key":[]}]`, false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -42,8 +35,8 @@ func TestSecurityOf(t *testing.T) {
 			if len(problems) != 0 {
 				t.Fatal(problems)
 			}
-			if got := operations[0].security; !reflect.DeepEqual(got, test.want) {
-				t.Errorf("security = %+v, want %+v", got, test.want)
+			if got := operations[0].open; got != test.open {
+				t.Errorf("open = %t, want %t", got, test.open)
 			}
 		})
 	}

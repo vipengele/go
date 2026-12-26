@@ -31,7 +31,7 @@
     {
       "name": "an authenticated caller gets not found for an undeclared path",
       "documents": ["pets"],
-      "server": {"authenticator": {"user": {"scopes": []}}},
+      "server": {"authenticator": ["user"]},
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "GET", "target": "/nowhere", "headers": {"Authorization": "Bearer user"}},
       "expect": {"status": 404, "code": "not_found"}
@@ -46,7 +46,7 @@
     {
       "name": "an authenticated caller gets method not allowed for an undeclared method",
       "documents": ["pets"],
-      "server": {"authenticator": {"user": {"scopes": []}}},
+      "server": {"authenticator": ["user"]},
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "DELETE", "target": "/pets", "headers": {"Authorization": "Bearer user"}},
       "expect": {"status": 405, "code": "method_not_allowed", "allow": ["GET", "HEAD", "PUT"]}
@@ -141,7 +141,7 @@
     {
       "name": "the liveness probe needs no credentials",
       "documents": ["pets"],
-      "server": {"authenticator": {"user": {"scopes": []}}},
+      "server": {"authenticator": ["user"]},
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "GET", "target": "/livez"},
       "expect": {"status": 200}
@@ -149,7 +149,7 @@
     {
       "name": "the readiness probe needs no credentials",
       "documents": ["pets"],
-      "server": {"authenticator": {"user": {"scopes": []}}},
+      "server": {"authenticator": ["user"]},
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "GET", "target": "/readyz"},
       "expect": {"status": 200}
@@ -157,7 +157,7 @@
     {
       "name": "the status endpoint is an undeclared path to an authenticated caller",
       "documents": ["pets"],
-      "server": {"authenticator": {"user": {"scopes": []}}},
+      "server": {"authenticator": ["user"]},
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "GET", "target": "/status", "headers": {"Authorization": "Bearer user"}},
       "expect": {"status": 404, "code": "not_found"}
@@ -165,7 +165,7 @@
     {
       "name": "the status endpoint needs credentials",
       "documents": ["pets"],
-      "server": {"authenticator": {"user": {"scopes": []}}},
+      "server": {"authenticator": ["user"]},
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "GET", "target": "/status"},
       "expect": {"status": 401, "code": "unauthorized"}

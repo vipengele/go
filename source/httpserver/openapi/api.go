@@ -2,8 +2,8 @@ package openapi
 
 import (
 	"context"
-	"fmt"
 	"net/http"
+	"slices"
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/httpserver"
@@ -21,6 +21,7 @@ type API struct {
 	operations []Operation
 	catchAll   endpoint
 	health     *health.Health
+	authorizer Authorizer
 }
 
 // Controller groups the operations of one part of an API.
@@ -61,6 +62,13 @@ func (a *API) Health(h *health.Health) *API {
 	return a
 }
 
+// Authorizer has authorizer decide which callers may run the secured operations. Without it, or on a
+// server without an authenticator, those operations answer every request 401, and Build logs a Warn.
+func (a *API) Authorizer(authorizer Authorizer) *API {
+	a.authorizer = authorizer
+	return a
+}
+
 // ServeHTTP answers every request 500: only the handler ConfigureServer returns serves the operations.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	logging.Default().ErrorContext(r.Context(),
@@ -76,16 +84,6 @@ func (a *API) ConfigureServer(ctx context.Context, info httpserver.ServerInfo) (
 	problems = append(problems, invalid...)
 	endpoints, unmatched := a.endpoints(operations, known)
 	problems = append(problems, unmatched...)
-	if !info.Authenticated {
-		for _, op := range operations {
-			if !op.security.open {
-				problems = append(problems, Problem{
-					Kind: ProblemMissingAuthenticator, Document: op.document, Pointer: op.pointer,
-					Message: fmt.Sprintf("%s %s is secured and the server has no authenticator", op.method, op.template.path),
-				})
-			}
-		}
-	}
 	if len(problems) > 0 {
 		return httpserver.HandlerConfig{}, &ProblemsError{Problems: problems}
 	}
@@ -99,6 +97,14 @@ func (a *API) ConfigureServer(ctx context.Context, info httpserver.ServerInfo) (
 		probes = health.New()
 	}
 	s := &server{matcher: matcher, operations: map[*operation]*served{}, probes: probes.Handler(), logger: info.Logger}
+	if info.Authenticated {
+		s.authorizer = a.authorizer
+	}
+	secured := func(op *operation) bool { return !op.open }
+	if s.authorizer == nil && slices.ContainsFunc(operations, secured) {
+		s.logger.WarnContext(ctx, "openapi: every request to a secured operation is answered 401: "+
+			"the server needs an authenticator and an authorizer")
+	}
 	for _, op := range operations {
 		s.operations[op] = &served{checker: checkers[op], endpoint: endpoints[op], declaration: declarationOf(op)}
 	}

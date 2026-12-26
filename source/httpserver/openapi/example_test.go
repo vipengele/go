@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 
 	"go.vipengele.org/commons/securityctx"
@@ -66,9 +67,16 @@ func (p *Pets) create(_ context.Context, req *openapi.Request[Pet]) (*openapi.Re
 	return &openapi.Response[openapi.NoBody]{Status: http.StatusCreated}, nil
 }
 
+// grants says which operations each service may run, whatever scheme the document names.
+type grants map[string][]string
+
+func (g grants) Authorize(_ context.Context, caller securityctx.Principal, op *openapi.Declaration) (bool, error) {
+	return slices.Contains(g[caller.ID()], op.Method+" "+op.Path), nil
+}
+
 func Example() {
 	api := openapi.New([]byte(petsDocument))
-	api.Controller(&Pets{byID: map[int64]Pet{1: {Name: "Rex"}}})
+	api.Controller(&Pets{byID: map[int64]Pet{1: {Name: "Rex"}}}).Authorizer(grants{"shop": {"POST /pets"}})
 	srv, err := httpserver.New(api).
 		BearerTokenFunc(func() string { return "s3cret" }, securityctx.System("shop")).
 		Build(context.Background())

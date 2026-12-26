@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -18,28 +19,16 @@ import (
 	"go.vipengele.org/httpserver"
 )
 
-// caller is a Principal with scopes, whose answer about the scope named by fails comes with an error.
-type caller struct {
-	securityctx.Principal
-	scopes []string
-	fails  string
-	asked  *[]string
+// authorize is an Authorizer.
+type authorize func(context.Context, securityctx.Principal, *Declaration) (bool, error)
+
+func (f authorize) Authorize(ctx context.Context, caller securityctx.Principal, op *Declaration) (bool, error) {
+	return f(ctx, caller, op)
 }
 
-func (c caller) HasClaim(_ context.Context, claim securityctx.Claim) (bool, error) {
-	if c.asked != nil {
-		*c.asked = append(*c.asked, claim.Type()+" "+claim.Value())
-	}
-	has := slices.Contains(c.scopes, claim.Value())
-	if claim.Value() == c.fails {
-		return has, errors.New("store is down")
-	}
-	return has, nil
-}
+func allow(context.Context, securityctx.Principal, *Declaration) (bool, error) { return true, nil }
 
-func scoped(scopes ...string) caller {
-	return caller{Principal: securityctx.User("alice"), scopes: scopes}
-}
+func alice() securityctx.Principal { return securityctx.User("alice") }
 
 // authenticator authenticates each request with an Authorization header as its principal.
 type authenticator struct{ principal securityctx.Principal }
@@ -124,68 +113,107 @@ func counting(calls *int) Handler[any, any] {
 
 const noContent = `"responses":{"204":{"description":"none"}}`
 
-func TestScopesAreAskedBeforeTheBodyIsRead(t *testing.T) {
-	failing := func(scopes ...string) caller {
-		c := scoped(scopes...)
-		c.fails = "a"
-		return c
-	}
-	tests := []struct {
-		name, security string
-		principal      securityctx.Principal
-		status         int
-		asked          []string
-	}{
-		{"scope held", `[{"oauth":["a"]}]`, scoped("a"), 204, []string{"scope a"}},
-		{"scope missing", `[{"oauth":["a"]}]`, scoped("b"), 403, []string{"scope a"}},
-		{"no claims at all", `[{"oauth":["a"]}]`, securityctx.User("bob"), 403, nil},
-		{"every scope of one alternative", `[{"oauth":["a","b"]}]`, scoped("a", "b"), 204, []string{"scope a", "scope b"}},
-		{"one scope of two", `[{"oauth":["a","b"]}]`, scoped("a"), 403, []string{"scope a", "scope b"}},
-		{"second alternative", `[{"oauth":["a"]},{"oauth":["b"]}]`, scoped("b"), 204, []string{"scope a", "scope b"}},
-		{"scopes spread over alternatives", `[{"oauth":["a","b"]},{"oauth":["b","c"]}]`, scoped("a", "c"), 403, []string{"scope a", "scope b", "scope b"}},
-		{"alternative without scopes", `[{"key":[]}]`, scoped(), 204, nil},
-		{"empty alternative", `[{}]`, scoped(), 204, nil},
-		{"empty alternative last", `[{"oauth":["a"]},{}]`, scoped(), 204, []string{"scope a"}},
-		{"error and no", `[{"oauth":["a"]}]`, failing(), 500, []string{"scope a"}},
-		{"error and yes", `[{"oauth":["a"]}]`, failing("a"), 500, []string{"scope a"}},
-		{"error before a satisfied alternative", `[{"oauth":["a"]},{}]`, failing("a"), 500, []string{"scope a"}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			var asked []string
-			principal := test.principal
-			if c, ok := principal.(caller); ok {
-				c.asked = &asked
-				principal = c
-			}
-			var calls int
-			doc := secured(`{"/a":{"post":{"security":` + test.security + `,"requestBody":{"content":{"application/json":{}}},` + noContent + `}}}`)
-			h, logs := serverOf(t, apiOf(doc).CatchAll(counting(&calls)), principal)
-			body := &unread{}
-			w := send(h, http.MethodPost, "/a", true, body, "Content-Type", "application/json")
+// member is a Principal of the application's own type.
+type member struct {
+	securityctx.Principal
+	scopes []string
+}
 
-			if !slices.Equal(asked, test.asked) {
-				t.Errorf("asked %q, want %q", asked, test.asked)
+func TestAuthorizerDecidesBeforeTheBodyIsRead(t *testing.T) {
+	doc := secured(`{"/a":{"post":{"operationId":"postA","security":[{"oauth":["a"]},{"key":[]}],
+		"requestBody":{"content":{"application/json":{}}},` + noContent + `}}}`)
+	caller := member{alice(), []string{"a"}}
+	for _, test := range []struct {
+		name    string
+		allowed bool
+		err     error
+		status  int
+		code    httpserver.Code
+	}{
+		{"allowed", true, nil, 204, ""},
+		{"refused", false, nil, 403, httpserver.CodeUnauthorized},
+		{"error and no", false, errors.New("store is down"), 500, httpserver.CodeInternal},
+		{"error and yes", true, errors.New("store is down"), 500, httpserver.CodeInternal},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var calls, asked int
+			body := &unread{}
+			api := apiOf(doc).CatchAll(counting(&calls)).Authorizer(authorize(
+				func(ctx context.Context, p securityctx.Principal, op *Declaration) (bool, error) {
+					asked++
+					if current, ok := securityctx.From(ctx); !ok || !reflect.DeepEqual(current.Principal(), p) {
+						t.Error("the context does not name the caller")
+					}
+					if !reflect.DeepEqual(p, caller) {
+						t.Errorf("caller = %#v, want the value of the authenticator, %#v", p, caller)
+					}
+					want := &Declaration{ID: "postA", Method: "POST", Path: "/a",
+						Security: []map[string][]string{{"oauth": {"a"}}, {"key": {}}}}
+					if !reflect.DeepEqual(op, want) {
+						t.Errorf("operation = %+v, want %+v", op, want)
+					}
+					if body.read {
+						t.Error("the body is read before the authorizer is asked")
+					}
+					return test.allowed, test.err
+				}))
+			h, logs := serverOf(t, api, caller)
+			w := send(h, http.MethodPost, "/a", true, body, "Content-Type", "application/json")
+			if asked != 1 {
+				t.Errorf("asked %d times, want once", asked)
 			}
-			switch test.status {
-			case http.StatusNoContent:
+			if test.status == http.StatusNoContent {
 				if w.Code != test.status || calls != 1 {
 					t.Errorf("answer = %d after %d calls, want 204 after 1", w.Code, calls)
 				}
 				return
-			case http.StatusForbidden:
-				wantProblem(t, w, test.status, httpserver.CodeUnauthorized)
-				logs.RequireNone(t, slog.LevelError)
-			default:
-				wantProblem(t, w, test.status, httpserver.CodeInternal)
-				logs.RequireRecord(t, slog.LevelError, "openapi: scope not determined",
-					map[string]any{"scope": "a", "error": "store is down", "method": "POST", "path": "/a"})
 			}
+			wantProblem(t, w, test.status, test.code)
 			if body.read || calls != 0 {
 				t.Errorf("body read %t, handler calls %d, want neither", body.read, calls)
 			}
+			if test.err == nil {
+				logs.RequireNone(t, slog.LevelError)
+				return
+			}
+			logs.RequireRecord(t, slog.LevelError, "openapi: authorization not determined",
+				map[string]any{"error": "store is down", "method": "POST", "path": "/a", "operation_id": "postA"})
 		})
 	}
+}
+
+func TestSecuredOperationsWithoutAnAuthenticatorOrAuthorizerAreUnauthorized(t *testing.T) {
+	const warning = "openapi: every request to a secured operation is answered 401: the server needs an authenticator and an authorizer"
+	for _, security := range []string{`[{"oauth":["a"]}]`, `[{}]`} {
+		doc := secured(`{"/a":{"post":{"security":` + security + `,` + noContent + `},"get":{` + noContent + `}}}`)
+		for name, server := range map[string]struct {
+			principal  securityctx.Principal
+			authorizer Authorizer
+		}{
+			"neither": {}, "no authenticator": {nil, authorize(allow)}, "no authorizer": {alice(), nil},
+		} {
+			t.Run(name+" "+security, func(t *testing.T) {
+				var calls int
+				h, logs := serverOf(t, apiOf(doc).CatchAll(counting(&calls)).Authorizer(server.authorizer), server.principal)
+				logs.RequireRecord(t, slog.LevelWarn, warning, nil)
+				body := &unread{}
+				wantProblem(t, send(h, "POST", "/a", true, body), http.StatusUnauthorized, httpserver.CodeUnauthenticated)
+				if body.read || calls != 0 {
+					t.Errorf("body read %t, handler calls %d, want neither", body.read, calls)
+				}
+				if w := send(h, "GET", "/a", false, nil); w.Code != http.StatusNoContent {
+					t.Errorf("open operation = %d, want 204", w.Code)
+				}
+			})
+		}
+	}
+
+	open := apiOf(apiDocument(`{"/a":{"get":{` + noContent + `}}}`)).CatchAll(counting(new(int)))
+	_, logs := serverOf(t, open, nil)
+	logs.RequireNone(t, slog.LevelWarn)
+	complete := apiOf(secured(`{"/a":{"get":{"security":[{}],` + noContent + `}}}`)).CatchAll(counting(new(int)))
+	_, logs = serverOf(t, complete.Authorizer(authorize(allow)), alice())
+	logs.RequireNone(t, slog.LevelWarn)
 }
 
 // zeroSecurity is a context holding the zero SecurityContext, whose Principal is nil.
@@ -198,7 +226,7 @@ func (c zeroSecurity) Value(key any) any {
 	return c.Context.Value(key)
 }
 
-func TestSecuredOperationWithoutAPrincipalFailsClosed(t *testing.T) {
+func TestSecuredOperationWithoutAPrincipalIsUnauthorized(t *testing.T) {
 	if current, ok := securityctx.From(zeroSecurity{t.Context()}); !ok || current.Principal() != nil {
 		t.Fatal("zeroSecurity does not hold a security context without a principal")
 	}
@@ -208,17 +236,16 @@ func TestSecuredOperationWithoutAPrincipalFailsClosed(t *testing.T) {
 				var calls int
 				logs := logtest.New()
 				config, err := apiOf(secured(`{"/a":{"post":{"security":`+security+`,`+noContent+`}}}`)).CatchAll(counting(&calls)).
-					ConfigureServer(t.Context(), httpserver.ServerInfo{Authenticated: true, Logger: logging.Wrap(logs, logging.HandlerOptions{})})
+					Authorizer(authorize(allow)).ConfigureServer(t.Context(), httpserver.ServerInfo{Authenticated: true, Logger: logging.Wrap(logs, logging.HandlerOptions{})})
 				if err != nil {
 					t.Fatal(err)
 				}
 				body := &unread{}
 				w := httptest.NewRecorder()
 				config.Handler.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/a", body))
-				if w.Code != http.StatusInternalServerError || body.read || calls != 0 {
-					t.Errorf("answer = %d, body read %t, handler calls %d, want 500 and neither", w.Code, body.read, calls)
+				if w.Code != http.StatusUnauthorized || body.read || calls != 0 {
+					t.Errorf("answer = %d, body read %t, handler calls %d, want 401 and neither", w.Code, body.read, calls)
 				}
-				logs.RequireRecord(t, slog.LevelError, "openapi: secured operation reached without a principal", nil)
 			})
 		}
 	}
@@ -264,7 +291,7 @@ func TestOnlyOpenOperationsAndProbesSkipAuthentication(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.method+" "+test.target, func(t *testing.T) {
 			var calls int
-			h, _ := serverOf(t, apiOf(routed()).CatchAll(counting(&calls)), scoped("a"))
+			h, _ := serverOf(t, apiOf(routed()).CatchAll(counting(&calls)).Authorizer(authorize(allow)), alice())
 			if w := send(h, test.method, test.target, false, nil); w.Code != test.without {
 				t.Errorf("without credentials = %d, want %d", w.Code, test.without)
 			}
@@ -283,8 +310,8 @@ func TestOnlyOpenOperationsAndProbesSkipAuthentication(t *testing.T) {
 
 func TestListedUnauthenticatedPathsOpenNothing(t *testing.T) {
 	var calls int
-	srv, err := httpserver.New(apiOf(routed()).CatchAll(counting(&calls))).
-		UnauthenticatedPaths("/secret/", "/none").Authenticator(httpserver.Static(authenticator{scoped("a")})).Build(t.Context())
+	srv, err := httpserver.New(apiOf(routed()).CatchAll(counting(&calls)).Authorizer(authorize(allow))).
+		UnauthenticatedPaths("/secret/", "/none").Authenticator(httpserver.Static(authenticator{alice()})).Build(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +325,7 @@ func TestListedUnauthenticatedPathsOpenNothing(t *testing.T) {
 
 func TestUndeclaredRequestsAreRefused(t *testing.T) {
 	var calls int
-	h, _ := serverOf(t, apiOf(routed()).CatchAll(counting(&calls)), scoped("a"))
+	h, _ := serverOf(t, apiOf(routed()).CatchAll(counting(&calls)).Authorizer(authorize(allow)), alice())
 	wantProblem(t, send(h, "GET", "/none", true, nil), http.StatusNotFound, httpserver.CodeNotFound)
 	w := send(h, "POST", "/secret/1", true, nil)
 	wantProblem(t, w, http.StatusMethodNotAllowed, httpserver.CodeMethodNotAllowed)

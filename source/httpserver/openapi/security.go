@@ -1,35 +1,30 @@
 package openapi
 
 import (
-	"maps"
-	"slices"
+	"context"
 
 	"github.com/getkin/kin-openapi/openapi3"
+
+	"go.vipengele.org/commons/securityctx"
 )
 
-// security is what an operation asks of its caller.
-type security struct {
-	// open reports that the operation is served without credentials.
-	open bool
-	// alternatives lists the scopes of each security requirement. A caller with credentials needs
-	// every scope of any one alternative, and an alternative without scopes asks for none.
-	alternatives [][]string
+// Authorizer decides whether an authenticated caller may run an operation. The application writes it: of
+// the security a document declares, the server itself reads only whether there is any.
+type Authorizer interface {
+	// Authorize reports whether caller may run operation. It is asked before the parameters and the body
+	// are read. False is answered 403. An error means that it cannot be told, which is logged and
+	// answered 500.
+	//
+	// caller is the value the server's authenticator returned, so it can say which kind of credential it
+	// came with. operation.Security holds what the document declares: meeting every scheme and scope of
+	// any one of its elements is enough. An element that names a scheme without scopes still asks for
+	// that scheme. Every request shares operation, so it must not be changed. Authorize may be called
+	// concurrently.
+	Authorize(ctx context.Context, caller securityctx.Principal, operation *Declaration) (bool, error)
 }
 
-// securityOf returns the security in effect for op: its own, or else that of doc. Only an absent or
-// empty list opens the operation. An empty requirement in the list, `{}`, asks for credentials.
-func securityOf(doc *openapi3.T, op *openapi3.Operation) security {
-	requirements := requirementsOf(doc, op)
-	result := security{open: len(requirements) == 0}
-	for _, requirement := range requirements {
-		scopes := slices.Concat(slices.Collect(maps.Values(requirement))...)
-		slices.Sort(scopes)
-		result.alternatives = append(result.alternatives, slices.Compact(scopes))
-	}
-	return result
-}
-
-// requirementsOf returns the security requirements in effect for op.
+// requirementsOf returns the security requirements in effect for op: its own, or else those of doc. Only an
+// absent or empty list opens the operation. An empty requirement in the list, `{}`, asks for credentials.
 func requirementsOf(doc *openapi3.T, op *openapi3.Operation) openapi3.SecurityRequirements {
 	if op.Security != nil {
 		return *op.Security

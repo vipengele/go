@@ -321,7 +321,7 @@ func TestBuildNeverPanicsOnADocument(t *testing.T) {
 			}()
 			var calls int
 			_, err := httpserver.New(New(data).CatchAll(counting(&calls))).
-				Authenticator(httpserver.Static(authenticator{scoped()})).Build(t.Context())
+				Authenticator(httpserver.Static(authenticator{alice()})).Build(t.Context())
 			done <- err
 		}()
 		select {

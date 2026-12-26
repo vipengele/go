@@ -32,20 +32,21 @@ writes it, such as `"GET /pets/{id}"`.
 
 | Member | Meaning | When absent |
 |---|---|---|
-| `authenticator` | The accepted bearer tokens, each with its principal. | The server has no authenticator. |
+| `authenticator` | A list of the accepted bearer tokens. | The server has no authenticator. |
+| `authorizer` | What the authorizer decides about the caller of each token: `allow`, `refuse` or `fail`. | The server has no authorizer. |
 | `allowedHosts` | Hosts served in addition to `localhost`. | None. |
 | `allowedOrigins` | Origins served. | A request with an `Origin` header is refused. |
 | `cors` | `methods` and `headers` a preflight from an allowed origin is granted. | CORS is not configured. |
 | `maxBodyBytes` | The largest request body, in bytes. | The server's default, which is larger than any body here. |
 
 The authenticator accepts a request with `Authorization: Bearer <token>` for a listed token, whatever
-security scheme a document names, and refuses every other. A principal has `scopes`, the scopes it
-holds, or `claimsFail: true`: asking it whether it holds a scope fails. An absent member is empty or
-false. The server has no health checks registered.
+security scheme a document names, and refuses every other. The caller is the user whose ID is the token.
+The server has no health checks registered.
 
-A server does not check which scheme a credential belongs to. An alternative that names no scope, `{}` or a
-named scheme with an empty list, therefore admits every authenticated caller, whatever scopes the
-alternatives beside it name.
+The authorizer is the application's: the server asks it whether the caller may run a secured operation,
+and gives the schemes and scopes of the document no meaning of its own. `fail` is an authorizer that
+cannot tell. A secured operation is a 401 on a server without an authenticator or without an authorizer;
+building such a server succeeds.
 
 ### Handlers
 
@@ -75,6 +76,7 @@ No other header that changes the answer is sent; in particular no `Content-Type`
 | `errors` | A list of `{in, path}`: exactly where the errors of the refusal are. Absent is not checked. |
 | `allow` | The methods of the `Allow` header, in any order. |
 | `body` | The whole body of the response; `""` is none. Not given with `code` or `errors`. |
+| `asked` | What the authorizer is asked, once: the `caller`, the `operation` and its `security`, as the document writes it. When absent, it is not asked. |
 | `preflightGranted` | The status is 2xx and `Access-Control-Allow-Origin` is the request's `Origin`. |
 
 A request served by the `GET` operation of its path, a `HEAD` request included, reports that
@@ -179,7 +181,6 @@ duplicates.
 | `missing_handler` | A declared operation without a handler, with no `catchAll`. |
 | `unknown_operation` | A handler naming no declared operation. |
 | `duplicate_handler` | A second handler for one operation. |
-| `missing_authenticator` | Declared security on a server without an authenticator. |
 
 ## What these files leave to each language
 
@@ -187,7 +188,7 @@ Behaviour that JSON cannot express is tested by each server in its own language:
 caller's body is not read, what is logged and that no value of a request or response is in it, that
 part of a response is discarded when its handler fails, and how the server is put together in code.
 The Go server covers these in the tests beside its sources, such as
-`TestScopesAreAskedBeforeTheBodyIsRead`, `TestRefusedResponseIsLoggedOnceWithoutItsValue`,
+`TestAuthorizerDecidesBeforeTheBodyIsRead`, `TestRefusedResponseIsLoggedOnceWithoutItsValue`,
 `TestHeldResponseIsDiscarded`, `TestAPIServedDirectlyRefusesEverything`,
-`TestSecuredOperationWithoutAPrincipalFailsClosed`, `TestListedUnauthenticatedPathsOpenNothing` and
+`TestSecuredOperationWithoutAPrincipalIsUnauthorized`, `TestListedUnauthenticatedPathsOpenNothing` and
 `TestEachBuildStandsAlone`.

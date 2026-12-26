@@ -167,7 +167,7 @@ func TestRequestCarriesParametersAndDeclaration(t *testing.T) {
 	h, _ := serverOf(t, apiOf(doc).Handle(GET("/a/{id}", func(_ context.Context, req *Request[NoBody]) (*Response[NoBody], error) {
 		got = *req
 		return &Response[NoBody]{Status: http.StatusNoContent}, nil
-	})), scoped())
+	})).Authorizer(authorize(allow)), alice())
 	send(h, "HEAD", "/a/x%2Fy?n=7", true, nil, "X-Flag", "true", "Cookie", "c=v")
 	want := Request[NoBody]{
 		Path: map[string]any{"id": "x/y"}, Query: map[string]any{"n": int64(7)},

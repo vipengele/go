@@ -16,6 +16,7 @@ import (
 type server struct {
 	matcher    *matcher
 	operations map[*operation]*served
+	authorizer Authorizer // nil refuses every request to a secured operation
 	probes     http.Handler
 	logger     *logging.Logger
 }
@@ -39,7 +40,7 @@ func (s *server) route(r *http.Request) (probe bool, found matched) {
 // open reports whether r is served without credentials: only a probe or an open operation is.
 func (s *server) open(r *http.Request) bool {
 	probe, found := s.route(r)
-	return probe || found.operation != nil && found.operation.security.open
+	return probe || found.operation != nil && found.operation.open
 }
 
 // serve answers r, or returns the error that answers it. The caller is authorised before any of the
@@ -59,8 +60,8 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	op := s.operations[found.operation]
-	if !found.operation.security.open {
-		if err := s.authorize(r.Context(), found.operation.security.alternatives, op.declaration); err != nil {
+	if !found.operation.open {
+		if err := s.authorize(r.Context(), op.declaration); err != nil {
 			return err
 		}
 	}
@@ -85,35 +86,22 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) error {
 	return err
 }
 
-// authorize asks the Principal for the scopes: all of any one alternative. It grants nothing when the
-// context names no Principal or when the Principal cannot tell.
-func (s *server) authorize(ctx context.Context, alternatives [][]string, declared *Declaration) error {
+// authorize asks the authorizer about the caller. Where either is missing, nobody is let in.
+func (s *server) authorize(ctx context.Context, declared *Declaration) error {
 	current, ok := securityctx.From(ctx)
-	if !ok || current.Principal() == nil {
-		// A log record written under a security context names its Principal, so none can be written under
-		// one that has no Principal.
-		return s.fail(securityctx.Detach(ctx), declared, "openapi: secured operation reached without a principal")
-	}
-	for _, scopes := range alternatives {
-		granted := true
-		for _, scope := range scopes {
-			has, err := current.Principal().HasClaim(ctx, securityctx.ScopeClaim(scope))
-			if err != nil {
-				return s.fail(ctx, declared, "openapi: scope not determined",
-					slog.String("scope", scope), slog.String("error", err.Error()))
-			}
-			if !has {
-				granted = false
-				break
-			}
-		}
-		if granted {
-			return nil
+	if s.authorizer == nil || !ok || current.Principal() == nil {
+		return &httpserver.Rejection{
+			Status: http.StatusUnauthorized, Code: httpserver.CodeUnauthenticated, Message: "authentication required",
 		}
 	}
-	return &httpserver.Rejection{
-		Status: http.StatusForbidden, Code: httpserver.CodeUnauthorized, Message: "insufficient scope",
+	allowed, err := s.authorizer.Authorize(ctx, current.Principal(), declared)
+	if err != nil {
+		return s.fail(ctx, declared, "openapi: authorization not determined", slog.String("error", err.Error()))
 	}
+	if !allowed {
+		return &httpserver.Rejection{Status: http.StatusForbidden, Code: httpserver.CodeUnauthorized, Message: "forbidden"}
+	}
+	return nil
 }
 
 // fail logs why a request to an operation is answered 500 and returns that answer. The answer carries

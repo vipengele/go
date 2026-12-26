@@ -3,7 +3,7 @@
 Module `go.vipengele.org/httpserver/openapi`, directory `source/httpserver/openapi`, tag
 `source/httpserver/openapi/vX.Y.Z`: a project nested inside `httpserver` (ADR-0060), whose module
 leaves this directory out. It serves the operations of OpenAPI 3.1 documents through `httpserver`
-and refuses everything else (ADR-0067).
+and refuses everything else (ADR-0067). The application decides who may run what (ADR-0097).
 
 It requires `go.vipengele.org/httpserver` and `go.vipengele.org/commons` at their tags, built against
 their directories through `go.work`; neither requires it, so `httpserver` stays free of the OpenAPI
@@ -21,8 +21,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   everything for one server and lists every problem at once.
 - `operation.go` — `Operation`, `Request` and `Response`: how a typed or raw handler reads the checked
   request and writes its response, and the `Declaration` with the examples it is given.
-- `handler.go` — `server`, what one built server serves: the order of the checks of a request, the scopes
-  asked of the Principal, and the predicate that opens requests.
+- `handler.go` — `server`, what one built server serves: the order of the checks of a request, the
+  question to the `Authorizer`, and the predicate that opens requests.
 - `document.go` — `load` reads the JSON documents, checks them and lists their operations; `inspect`
   refuses every null that is not a literal value, so later code needs no nil check of the model; the
   exported `Problem`, its kinds and `ProblemsError`.
@@ -38,7 +38,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   schema accepts; the rule is in `testdata/contract/README.md`.
 - `validate.go` — `checker.request` and `checker.response` check what comes in and what goes out; a
   refused response sends nothing.
-- `security.go` — the security in effect for an operation: open, or alternatives of scopes.
+- `security.go` — `Authorizer`, which the application implements to decide who may run a secured operation,
+  and the security in effect for an operation. The server itself gives schemes and scopes no meaning.
 - `contract_test.go` and `testdata/contract/` — the contract as JSON cases, and the runner that serves
   them. A TypeScript server runs the same files, so nothing in them is specific to Go; the format is
   in `testdata/contract/README.md`.

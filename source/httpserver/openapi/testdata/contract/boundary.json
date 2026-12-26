@@ -17,20 +17,27 @@
       "name": "an allowed host is served",
       "documents": ["api"],
       "server": {
-        "authenticator": {"user": {"scopes": []}},
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
         "allowedHosts": ["api.example"],
         "allowedOrigins": ["https://app.example"],
         "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
       },
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "GET", "target": "/a", "headers": {"Host": "api.example", "Authorization": "Bearer user"}},
-      "expect": {"status": 204, "operation": "GET /a", "catchAll": true}
+      "expect": {
+        "status": 204,
+        "operation": "GET /a",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /a", "security": [{"key": []}]}
+      }
     },
     {
       "name": "a host that is not allowed is misdirected",
       "documents": ["api"],
       "server": {
-        "authenticator": {"user": {"scopes": []}},
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
         "allowedHosts": ["api.example"],
         "allowedOrigins": ["https://app.example"],
         "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
@@ -47,7 +54,8 @@
       "name": "an allowed origin is served",
       "documents": ["api"],
       "server": {
-        "authenticator": {"user": {"scopes": []}},
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
         "allowedHosts": ["api.example"],
         "allowedOrigins": ["https://app.example"],
         "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
@@ -58,13 +66,19 @@
         "target": "/a",
         "headers": {"Origin": "https://app.example", "Authorization": "Bearer user"}
       },
-      "expect": {"status": 204, "operation": "GET /a", "catchAll": true}
+      "expect": {
+        "status": 204,
+        "operation": "GET /a",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /a", "security": [{"key": []}]}
+      }
     },
     {
       "name": "an origin that is not allowed is forbidden",
       "documents": ["api"],
       "server": {
-        "authenticator": {"user": {"scopes": []}},
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
         "allowedHosts": ["api.example"],
         "allowedOrigins": ["https://app.example"],
         "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
@@ -81,7 +95,8 @@
       "name": "a preflight of a secured operation needs no credentials",
       "documents": ["api"],
       "server": {
-        "authenticator": {"user": {"scopes": []}},
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
         "allowedHosts": ["api.example"],
         "allowedOrigins": ["https://app.example"],
         "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
@@ -98,7 +113,8 @@
       "name": "OPTIONS without the preflight headers needs credentials",
       "documents": ["api"],
       "server": {
-        "authenticator": {"user": {"scopes": []}},
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
         "allowedHosts": ["api.example"],
         "allowedOrigins": ["https://app.example"],
         "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}

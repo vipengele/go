@@ -45,7 +45,6 @@ func TestBuildListsEveryProblemTogether(t *testing.T) {
 		"duplicate_handler -1 ",
 		"unknown_operation -1 ",
 		"missing_handler 0 /paths/~1a/put",
-		"missing_authenticator 0 /paths/~1a/get",
 	}
 	if got := buildProblems(t, httpserver.New(api)); !slices.Equal(got, want) {
 		t.Errorf("problems = %q, want %q", got, want)
@@ -104,25 +103,14 @@ func TestNilHandlersFailBuild(t *testing.T) {
 	}
 }
 
-func TestSecuredOperationsNeedAnAuthenticator(t *testing.T) {
-	for security, want := range map[string][]string{
-		`[{"oauth":["a"]}]`: {"missing_authenticator 0 /paths/~1a/get"},
-		`[{}]`:              {"missing_authenticator 0 /paths/~1a/get"},
-	} {
-		api := apiOf(secured(`{"/a":{"get":{"security":` + security + `}}}`)).Handle(GET("/a", none))
-		if got := buildProblems(t, httpserver.New(api)); !slices.Equal(got, want) {
-			t.Errorf("%s: problems = %q, want %q", security, got, want)
-		}
-	}
-}
-
 func TestEachBuildStandsAlone(t *testing.T) {
-	api := apiOf(secured(`{"/a":{"get":{"security":[{"oauth":["a"]}],` + noContent + `}}}`)).Handle(GET("/a", none))
-	withAuthentication, _ := serverOf(t, api, scoped("a"))
-	if got := buildProblems(t, httpserver.New(api)); !slices.Equal(got, []string{"missing_authenticator 0 /paths/~1a/get"}) {
-		t.Errorf("problems without authentication = %q", got)
+	api := apiOf(secured(`{"/a":{"get":{"security":[{"oauth":["a"]}],` + noContent + `}}}`)).Handle(GET("/a", none)).Authorizer(authorize(allow))
+	withAuthentication, _ := serverOf(t, api, alice())
+	without, _ := serverOf(t, api, nil)
+	if w := send(without, "GET", "/a", true, nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("without an authenticator = %d, want 401", w.Code)
 	}
-	api.Handle(GET("/a", none), GET("/late", none)).CatchAll(nil)
+	api.Handle(GET("/a", none), GET("/late", none)).CatchAll(nil).Authorizer(nil)
 	for credentials, status := range map[bool]int{true: http.StatusNoContent, false: http.StatusUnauthorized} {
 		if w := send(withAuthentication, "GET", "/a", credentials, nil); w.Code != status {
 			t.Errorf("credentials %t = %d, want %d", credentials, w.Code, status)
@@ -166,7 +154,7 @@ func TestHealth(t *testing.T) {
 	if err := h.Add("store", func(context.Context) error { return errors.New("down") }, health.Readiness); err != nil {
 		t.Fatal(err)
 	}
-	server, _ := serverOf(t, apiOf().Health(h), scoped())
+	server, _ := serverOf(t, apiOf().Health(h), alice())
 	for target, status := range map[string]int{"/livez": http.StatusOK, "/readyz": http.StatusServiceUnavailable, "/status": http.StatusUnauthorized} {
 		if w := send(server, "GET", target, false, nil); w.Code != status {
 			t.Errorf("GET %s = %d, want %d", target, w.Code, status)
@@ -177,13 +165,13 @@ func TestHealth(t *testing.T) {
 func TestCatchAllServesOnlyWhatHasNoHandler(t *testing.T) {
 	var calls int
 	doc := secured(`{"/a":{"get":{` + noContent + `},"put":{` + noContent + `},"delete":{"security":[{"oauth":["a"]}],` + noContent + `}}}`)
-	h, _ := serverOf(t, apiOf(doc).Handle(GET("/a", none)).CatchAll(counting(&calls)), scoped())
+	h, _ := serverOf(t, apiOf(doc).Handle(GET("/a", none)).CatchAll(counting(&calls)).Authorizer(authorize(allow)), alice())
 	for _, step := range []struct {
 		method        string
 		credentials   bool
 		status, calls int
 	}{
-		{"GET", false, 204, 0}, {"PUT", false, 204, 1}, {"DELETE", false, 401, 1}, {"DELETE", true, 403, 1},
+		{"GET", false, 204, 0}, {"PUT", false, 204, 1}, {"DELETE", false, 401, 1}, {"DELETE", true, 204, 2},
 	} {
 		if w := send(h, step.method, "/a", step.credentials, nil); w.Code != step.status || calls != step.calls {
 			t.Errorf("%s = %d after %d calls, want %d after %d", step.method, w.Code, calls, step.status, step.calls)

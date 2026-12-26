@@ -5,7 +5,7 @@
 // through Raw, any http.Handler:
 //
 //	api := openapi.New(document)
-//	api.Controller(&Pets{store}).Health(checks)
+//	api.Controller(&Pets{store}).Authorizer(rules).Health(checks)
 //	srv, err := httpserver.New(api).Authenticator(auth).Build(ctx)
 //
 // Give the API itself to httpserver.New, not a wrapper of it: Build configures the server through it.
@@ -24,14 +24,15 @@
 // Everything is denied unless a document declares it. Only an operation without security, and the
 // health probes /livez and /readyz, are served without credentials, whatever UnauthenticatedPaths
 // lists. On a server that authenticates, an unknown path or method is therefore a 401 to a caller without
-// credentials, and a 404 or 405 to one with them. A secured operation on a server without an
-// authenticator fails Build.
+// credentials, and a 404 or 405 to one with them.
 //
-// The Principal is asked for the scopes of the operation, with securityctx.ScopeClaim, before the body
-// is read. It needs all scopes of any one alternative, or else the answer is a 403. Which security scheme
-// the credentials belong to is not checked, so an alternative without scopes, {} or the {"key":[]} of an
-// API key, admits every authenticated caller, whatever scopes the alternatives beside it ask for. An error
-// from HasClaim is a 500. The parameters and the body are then checked, and a request the document does not allow never
+// The Authorizer the application gives the API decides whether the authenticated caller may run a secured
+// operation, before the parameters and the body are read. It is given the caller and the Declaration of
+// the operation with its security: which schemes, scopes or other rules count is its decision alone, and
+// a refusal is a 403. Every request to a secured operation is a 401 on a server that has no authenticator
+// or no Authorizer.
+//
+// The parameters and the body are then checked, and a request the document does not allow never
 // reaches a handler, but for what a body that is not JSON holds, as said below. Its 400 lists at most
 // 100 errors, those of the parameters first and those of the body ordered by path, token by token. The
 // JSON Pointer of a body error has at most 1024 bytes: a longer one names the innermost

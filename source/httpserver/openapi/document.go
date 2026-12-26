@@ -41,8 +41,6 @@ const (
 	ProblemUnknownOperation ProblemKind = "unknown_operation"
 	// ProblemDuplicateHandler is a second handler for one operation.
 	ProblemDuplicateHandler ProblemKind = "duplicate_handler"
-	// ProblemMissingAuthenticator is a secured operation on a server that does not authenticate.
-	ProblemMissingAuthenticator ProblemKind = "missing_authenticator"
 )
 
 // Problem is one reason the documents cannot be served.
@@ -92,7 +90,7 @@ type operation struct {
 	template pathTemplate
 	spec     *openapi3.Operation
 	item     *openapi3.PathItem
-	security security
+	open     bool // served without credentials
 }
 
 // load returns the operations of the documents that can be read, and every problem of all documents.
@@ -215,7 +213,7 @@ func loadDocument(ctx context.Context, index int, data []byte) ([]*operation, []
 			operations = append(operations, &operation{
 				document: index, raw: raw, doc: doc, pointer: pointer,
 				method: method, template: template, spec: specs[method], item: item,
-				security: securityOf(doc, specs[method]),
+				open: len(requirementsOf(doc, specs[method])) == 0,
 			})
 		}
 	}
