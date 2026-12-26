@@ -285,13 +285,25 @@ func TestABuildWhoseWorkFailsIsRolledBackAfterItsBootAttempts(t *testing.T) {
 	}
 }
 
+// confirmWatcher is a member that closes confirmed once the update guard has tried to confirm.
+type confirmWatcher struct {
+	host.Service
+	confirmed chan struct{}
+}
+
+func (w confirmWatcher) Observe(_ context.Context, e host.Event) {
+	if e.Kind == host.EventUpdateConfirmed {
+		close(w.confirmed)
+	}
+}
+
 func TestABuildIsConfirmedOnceItsWorkRuns(t *testing.T) {
 	for name, waits := range map[string]bool{"at once": false, "after waiting": true} {
 		t.Run(name, func(t *testing.T) {
 			i := newInstallation(t)
 			i.install()
-			up := make(chan struct{})
-			d := i.boot(newVersion, host.NewService("worker", func(ctx context.Context, report func(host.Status)) error {
+			up, confirmed := make(chan struct{}), make(chan struct{})
+			d := i.boot(newVersion, confirmWatcher{host.NewService("worker", func(ctx context.Context, report func(host.Status)) error {
 				if waits {
 					report(host.Waiting("the database is down"))
 					<-up
@@ -299,17 +311,15 @@ func TestABuildIsConfirmedOnceItsWorkRuns(t *testing.T) {
 				report(host.Running())
 				<-ctx.Done()
 				return nil
-			}))
+			}), confirmed})
 			if waits {
 				i.wantRecord(StatusPending, 1)
 			}
 			close(up)
-			// The wait for the confirmation is one for a goroutine of the Host.
-			for deadline := time.Now().Add(10 * time.Second); load(t, i.store).Status == StatusPending; {
-				if time.Now().After(deadline) {
-					t.Fatal("the update is still pending, want it confirmed while the build runs")
-				}
-				time.Sleep(time.Millisecond)
+			select {
+			case <-confirmed:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the update is still pending, want it confirmed while the build runs")
 			}
 			if err := d.Stop(); err != nil {
 				t.Errorf("Run = %v, want nil", err)

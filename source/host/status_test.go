@@ -97,6 +97,8 @@ func TestAWaitingServiceHoldsUpNeitherTheNextMemberNorReady(t *testing.T) {
 		b.stillRunning()
 		db.report <- Waiting("down")
 		db.report <- Waiting("still down")
+		synctest.Wait()
+		equal(t, "statuses", statuses(b.host), []string{"db waiting: still down", "health running"})
 		db.report <- Running()
 		synctest.Wait()
 		equal(t, "events", obs.kinds(), []string{
@@ -214,6 +216,18 @@ func TestTheFailureOfARunTheStartGaveUpOnIsReported(t *testing.T) {
 		b.clock.Advance(defaultStartTimeout)
 		wantErrors(t, b.returned(), ErrStartTimeout, errBoom)
 	})
+}
+
+func TestStopReturnsTheFailureOfARunTheStartGaveUpOn(t *testing.T) {
+	s := NewService("s", func(ctx context.Context, _ func(Status)) error { <-ctx.Done(); return errBoom })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.Start(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Start = %v, want %v", err, context.Canceled)
+	}
+	if err := s.Stop(t.Context()); !errors.Is(err, errBoom) {
+		t.Errorf("Stop = %v, want %v", err, errBoom)
+	}
 }
 
 func TestAWrappedServiceReportsAsTheMemberItIs(t *testing.T) {
