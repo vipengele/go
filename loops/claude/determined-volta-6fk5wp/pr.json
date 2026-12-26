@@ -1149,6 +1149,14 @@
           "other_commits 2 is a str, not an object"
         ],
         "head": "be8951e6790d6f7f4a4f4ca07178f7459de756f4"
+      },
+      {
+        "at": "2026-12-26T01:43:39Z",
+        "errors": [
+          "daad7d807d41: needs is 'A raw handler sets a trailer on a JSON response (source/httpserver/openapi/operation.go:151)', and a rejected report gave 'A raw handler sets a trailer on a JSON response (source/httpserver/openapi/operation.go:143)'; it stays as first given",
+          "dc5b7f5d067d: needs is 'A raw handler streams a status or content type the document does not declare (source/httpserver/openapi/operation.go:151)', and a rejected report gave 'A raw handler streams a status or content type the document does not declare (source/httpserver/openapi/operation.go:143)'; it stays as first given"
+        ],
+        "head": "be8951e6790d6f7f4a4f4ca07178f7459de756f4"
       }
     ]
   },
