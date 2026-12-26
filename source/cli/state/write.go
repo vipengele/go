@@ -18,7 +18,7 @@ import (
 // returns a handle with write access, because Windows flushes a file only through such a handle.
 //
 // With InheritOwner set and Geteuid returning 0, writeOwned runs instead: OwnerOf, Write, Chown,
-// Chmod, Sync and CloseWritten, all on the handle it created, then SyncDir.
+// Chmod, Sync and CloseWritten, all on the handle it created.
 type steps struct {
 	InheritOwner bool
 	Geteuid      func() int
@@ -82,6 +82,8 @@ type Option func(*steps)
 //
 // Without it a file root writes belongs to root, and at mode 0600 no other account can read it.
 // The option hands the content to that account, so give it only for a file that account may read.
+// Every directory above the file's own must belong to root: the owner of one could put another
+// directory in its place, and root would write there.
 func WithInheritedOwner() Option {
 	return func(s *steps) { s.InheritOwner = true }
 }
@@ -198,7 +200,12 @@ func (s steps) writeOwned(dir, base string, data []byte, mode os.FileMode) error
 		return fmt.Errorf("state: replace %s: %w", path, err)
 	}
 
-	return s.SyncDir(dir)
+	d, err := root.Open(".")
+	if err != nil {
+		return fmt.Errorf("state: open directory %s: %w", dir, err)
+	}
+
+	return syncOpenDir(d, dir)
 }
 
 // inheritedOwner returns the owner of the file base names in root, or that of root when there is
@@ -281,6 +288,11 @@ func syncDir(dir string) error {
 		return fmt.Errorf("state: open directory %s: %w", dir, err)
 	}
 
+	return syncOpenDir(d, dir)
+}
+
+// syncOpenDir syncs and closes d, the open directory dir, for syncDir.
+func syncOpenDir(d *os.File, dir string) error {
 	syncErr := d.Sync()
 	closeErr := d.Close()
 

@@ -257,35 +257,47 @@ func TestSwappedTemporaryFileIsNotFollowed(t *testing.T) {
 	assertFile(t, created, "new", 0o600)
 }
 
-// TestSwappedDirectoryGetsNoFile puts a link to another directory in the place of the state
-// directory once its owner is read: the write stays in the directory that owner belongs to.
+// TestSwappedDirectoryGetsNoFile takes the state directory away once its owner is read, and puts a
+// link to another directory or nothing in its place: the write stays in the directory that owner
+// belongs to, and nothing it does afterwards goes through the path.
 func TestSwappedDirectoryGetsNoFile(t *testing.T) {
 	t.Parallel()
 
-	parent, other := t.TempDir(), t.TempDir()
-	dir := filepath.Join(parent, "state")
+	for name, link := range map[string]bool{"for a link": true, "for nothing": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
+			parent, other := t.TempDir(), t.TempDir()
+			dir := filepath.Join(parent, "state")
+
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			var given []owner
+
+			s := asRoot(fileID, &given)
+			s.OwnerOf = func(fs.FileInfo) (int, int) {
+				err := os.Rename(dir, dir+".moved")
+				if link {
+					err = errors.Join(err, os.Symlink(other, dir))
+				}
+
+				if err != nil {
+					t.Error(err)
+				}
+
+				return dirID, dirID
+			}
+
+			if err := state.WriteFileWith(s, filepath.Join(dir, "up.json"), []byte("new"), 0o600); err != nil {
+				t.Errorf("WriteFile: %v", err)
+			}
+
+			assertEntries(t, other)
+			assertEntries(t, dir+".moved", "up.json")
+		})
 	}
-
-	var given []owner
-
-	s := asRoot(fileID, &given)
-	s.OwnerOf = func(fs.FileInfo) (int, int) {
-		if err := errors.Join(os.Rename(dir, dir+".moved"), os.Symlink(other, dir)); err != nil {
-			t.Error(err)
-		}
-
-		return dirID, dirID
-	}
-
-	if err := state.WriteFileWith(s, filepath.Join(dir, "up.json"), []byte("new"), 0o600); err != nil {
-		t.Errorf("WriteFile: %v", err)
-	}
-
-	assertEntries(t, other)
-	assertEntries(t, dir+".moved", "up.json")
 }
 
 func TestRootGivesTheFileAway(t *testing.T) {
