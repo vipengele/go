@@ -89,14 +89,6 @@ pieces (over 64 KiB held before its newline, or flushed part way). `Redactor.Tex
 the attributes, reading a record as the JSON object `slog.JSONHandler` writes (`logging/paths.go`,
 through `Redactor.HasPathRules` and `PathMarker`; `logging/doc.go` lists what they miss).
 `HasRules` does not count path Rules.
-`Error(err)` (`errortext.go`) is the one rule for URL credentials in the text of an error. It renders the chain one error
-at a time and keeps each error's own message whole or replaces it whole by `[redacted]`, so nothing
-depends on where a URL starts or ends in a text; `suspect` only answers whether a message may hold a URL
-credential, and only a `*url.Error`, whose URL is a field, is shown in part. A message that quotes what a
-server sent goes too, by the error's place in the chain or its type, not by its wording. The result wraps
-`err`, and a second pass changes nothing. A wrap with `%v` loses the chain, so its whole text is withheld;
-`ErrorText` is the same rule on a string. Both apply whatever the `Redaction`; `Redactor.Error` applies
-`Error` only when the `Redaction` holds the HTTP Policy.
 
 ## Logging
 
@@ -109,10 +101,7 @@ writer over any `dst` with the rules of the Logger, and of a Logger it wraps, fo
 enter the handler, such as that of the `log` package. `Default()` writes
 through whatever `slog.Default()` is when a record is written, with the zero `redaction.Redaction`; `Logger.FollowsDefault` tells such a Logger, those derived from it and one
 wrapping slog's initial handler, which must not be made that default;
-`Discard()` writes nothing. An attribute value that is an error goes through `Redactor.Error` before
-every other rule (`withoutURLCredentials` in `logging/redact.go`), so under the HTTP Policy an error a
-tool logs itself holds no URL credential in the line or downstream; a string, the message and an error
-inside a struct, map or slice are not read by it. `Content(key, mediaType, body)` and `Headers(key, h)` (`content.go`)
+`Discard()` writes nothing. `Content(key, mediaType, body)` and `Headers(key, h)` (`content.go`)
 return attributes that carry a body and headers unredacted until a `Logger`'s redactor meets them,
 so only a `Logger` or a `slog.Logger` over `Logger.Handler` redacts them. With rules, content that
 `Redactor.Content` refuses becomes `<key>_size`, and a header that cannot be redacted reliably

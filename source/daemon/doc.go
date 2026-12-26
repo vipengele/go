@@ -89,18 +89,8 @@
 // "update-confirm", for a Confirm that panicked. UseSystemd logs "systemd notify failed", with the
 // state not sent under "state", and "systemd watchdog disabled", both at Warn.
 //
-// The text of a member, Reload or update guard error logged under "err" is built from its chain.
-// The URL of a *url.Error loses its query and fragment, or all of it when it holds an @. The
-// message of any other error in the chain is replaced by "[redacted]" as a whole when it may hold a
-// URL credential or the response body an update.StatusError prints, and what net/http quotes from a
-// malformed response goes too, while the messages of the causes stay. An error whose message is
-// withheld and that wraps nothing is named by its type. An error formatted with %v, not %w, is part
-// of the message around it, and is withheld with it. errors.Is and errors.As on the logged error still see the
-// original chain. Any other credential in error text is the logger's Redaction to match. The rule is
-// redaction.Error of go.vipengele.org/commons/redaction, applied whatever the logger's Redaction is. The
-// Event an Observer is given and the error Run returns carry the error unstripped: a logger whose
-// Redaction holds the HTTP Policy strips it when a tool logs it as an attribute, and a tool that writes
-// its text elsewhere calls redaction.Error.
+// A member, Reload or update guard error is logged under "err" as it is, so a URL in it is written
+// whole: the logger's Redaction decides what is redacted from a record.
 //
 // The error of a load may quote a configuration value, a secret included, so "reload rejected"
 // carries neither it nor its text, nor the value of a panic. It says why under "cause":

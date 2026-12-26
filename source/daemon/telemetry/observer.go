@@ -52,9 +52,8 @@ const (
 // daemon.event. A failure, rejection or update error ends it with the Error status and, as
 // error.type, the name of the sentinel, *host.PanicError or context error the error wraps, else the
 // type of the first error in its chain that is not a generic wrapper. With a redactor, the observer
-// of a Setup given WithRedaction, the Error status description is the error's text as
-// redaction.Error gives it, redacted by the Redaction the tool's logger applies: the Host gives its
-// observers the error with any URL credentials left in, and redaction.Redactor.Text has no rule for those.
+// of a Setup given WithRedaction, the Error status description is the error's text, redacted by the
+// Redaction the tool's logger applies.
 // Without a redactor the status has no description and a span carries no error text, since nothing
 // redacts it. A rejected reload has no description with a redactor either: its error may quote a
 // configuration value that no redaction rule recognises. An event that ends a span none started is
@@ -146,8 +145,8 @@ func take(spans map[memberKey]trace.Span, key memberKey) trace.Span {
 }
 
 // end ends s at e.Time, recording e's kind, the errType of its error and, when o has a redactor and
-// e is not a rejected reload, the error text without URL credentials, redacted by it, as the Error
-// status description. A nil s is ignored.
+// e is not a rejected reload, the error text redacted by it, as the Error status description. A nil
+// s is ignored.
 func (o *observer) end(s trace.Span, e host.Event) {
 	if s == nil {
 		return
@@ -157,7 +156,7 @@ func (o *observer) end(s trace.Span, e host.Event) {
 		s.SetAttributes(attribute.String(attrErrType, errType(e.Err)))
 		var description string
 		if o.redactor != nil && e.Kind != host.EventReloadRejected {
-			description = o.redactor.Text(redaction.Error(e.Err).Error())
+			description = o.redactor.Text(e.Err.Error())
 		}
 		s.SetStatus(codes.Error, description)
 	}

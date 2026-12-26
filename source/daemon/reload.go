@@ -10,7 +10,6 @@ import (
 	"syscall"
 
 	"go.vipengele.org/commons/logging"
-	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/host"
 )
 
@@ -37,8 +36,8 @@ type Reloader[T any] interface {
 // msgReloadApplied at Info, with the names of the members whose Reload took it under "members", once
 // every member offered it has taken it; or the Error record of the Reload failure that stops the
 // Host, msgReloadFailed or msgMemberPanicked, naming its member under "member" with the error under
-// "err", its URL credentials stripped by redaction.Error. msgReloadWaiting, at Warn with no
-// attributes, is for a SIGHUP received before host.EventReady.
+// "err". msgReloadWaiting, at Warn with no attributes, is for a SIGHUP received before
+// host.EventReady.
 const (
 	msgReloadFailed   = "member reload failed"
 	msgReloadRejected = "reload rejected"
@@ -319,7 +318,7 @@ func isContextErr(err error) bool {
 
 // logMember logs msg at level about the member called name, with err.
 func logMember(ctx context.Context, log *logging.Logger, level slog.Level, msg, name string, err error) {
-	log.LogAttrs(ctx, level, msg, slog.String("member", name), slog.Any("err", redaction.Error(err)))
+	log.LogAttrs(ctx, level, msg, slog.String("member", name), slog.Any("err", err))
 }
 
 // logProblem logs err, a problem of the member called name, at Error: as msgMemberPanicked when it

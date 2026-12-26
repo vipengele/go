@@ -47,9 +47,8 @@ func WithTelemetryOptions(opts ...telemetry.Option) Option {
 
 // WithRedaction gives the observer red, the Redaction the tool builds its logger with, so spans and
 // log records are redacted by one rule: the Error status description of a span is then the text of
-// its error, with each message that may hold a URL credential withheld, redacted by red. Without it
-// a span carries the error's type and no error text. red redacts text as the logger does, so a
-// credential it does not match reaches the collector, and a tool adds a Redaction.Pattern rule for
+// its error, redacted by red. Without it a span carries the error's type and no error text. red
+// redacts text as the logger does, so a credential it does not match reaches the collector, and a tool adds a Redaction.Pattern rule for
 // it: Redaction.Keys matches an attribute key, "Name:" in text and a JSON key, never a name=value
 // parameter inside a string. The zero Redaction redacts nothing, so passing it exports the rest of
 // the error text as written. The span of a rejected reload carries no error text whatever red is,
@@ -105,13 +104,10 @@ func (r *Result) Use(h *host.Host) {
 // a JSON line, is exported unredacted: a tool logs a secret as an attribute whose key the Redaction
 // names, never as the child of a group so named. A Host writes no record of a member starting,
 // stopping or failing unless daemon.UseLifecycleLog is used, whose records are exported like any
-// other; without it the spans are what tells of those, and Run returns the errors. Error text the
-// companions of go.vipengele.org/daemon log under "err" has each message that may hold a
-// URL credential withheld whatever the Redaction is, and so has an error a tool logs itself as an
-// attribute, Run's included, when the Redaction holds the HTTP Policy (Redaction.HTTP). Any other
-// credential in error text that the Redaction does not match reaches the collector, so a tool that
-// exports logs adds a Redaction.Pattern rule for it: Redaction.Keys matches an attribute key, "Name:"
-// in text and a JSON key, never a name=value parameter inside a string.
+// other; without it the spans are what tells of those, and Run returns the errors. An error is logged
+// as it is, and logger's Redaction decides what is redacted from it; a tool that exports logs adds a
+// Redaction.Pattern rule for a credential error text may hold: Redaction.Keys matches an attribute
+// key, "Name:" in text and a JSON key, never a name=value parameter inside a string.
 //
 // Only records that reach logger's handler from then on are exported, whoever writes them: a record
 // written before Setup is not, and a record of a library given no logger, written through
@@ -122,8 +118,7 @@ func (r *Result) Use(h *host.Host) {
 // The member Result.Use adds starts the runtime and host process metrics, turns the Host's events
 // into spans and shuts the Telemetry down in the stop phase. The spans carry error text only when
 // WithRedaction gives the Redaction to redact it by; a tool passes the Redaction it builds logger
-// with, and the messages that may hold a URL credential are withheld whatever it is. The span of a
-// rejected reload never carries error text. The tool shuts the Telemetry down with
+// with. The span of a rejected reload never carries error text. The tool shuts the Telemetry down with
 // Result.Telemetry().Shutdown, under a bounded context, once Setup succeeds, whether or not
 // host.New or Run follow: a host.New error, and a Run that ends before it starts the member (a
 // Configure step fails, the instance lock is not acquired), have no stop phase to flush in. Shutdown

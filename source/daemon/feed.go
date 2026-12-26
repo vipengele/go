@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/httpserver/health"
 )
 
@@ -26,9 +25,9 @@ func memberCheck(name string, running func() error, hc HealthChecker) health.Nam
 			if err := running(); err != nil {
 				return err
 			}
-			// /status serves the text of the error. A panic is recovered here, since health would
-			// serve its value as written.
-			return redaction.Error(guard(name, func() error { return hc.CheckHealth(ctx) }).err)
+			// A panic is recovered here, so that it fails the check as a *host.PanicError naming the
+			// member.
+			return guard(name, func() error { return hc.CheckHealth(ctx) }).err
 		},
 		Kinds: []health.Kind{health.Readiness},
 	}

@@ -37,15 +37,9 @@ golangci-lint run
   `ErrRestartRequired` alone (an error beside a rollback is logged, never joined, since a join
   makes `RestartRequested` false), and `confirmUpdate`, whose error is logged.
   Tests: `useupdate_test.go`, helpers in `update_guard_test.go`.
-- URL credentials in error text are withheld by `redaction.Error` of `commons` (ADR-0054), which a
-  logger applies to an error attribute only when its `Redaction` holds the HTTP Policy. `daemon` calls it
-  itself where that is not enough.
-  Every record of `daemon` and `selfupdate` that carries an error of a member, a Reload, an update
-  guard, a check, an install or a post-update hook logs it through this, and `selfupdate.Reporter`
-  puts its errors through it, and the record's `Reason` through `ErrorText`, the same rule on a string.
-  The check of a `HealthChecker` member (`feed.go`) puts the error of `CheckHealth`, or the
-  `*host.PanicError` of its panic, through `redaction.Error`, since `/status` serves its text.
-  The error `Host.Run` returns and the Event of an Observer are unstripped.
+- An error is logged, served on `/status` and returned as it is, URLs included; the logger's
+  `Redaction` decides what is redacted from a record. The check of a `HealthChecker` member
+  (`feed.go`) recovers a panic of `CheckHealth` as a `*host.PanicError` naming the member.
 - `restart.go` — `RestartRequested`, true only when every leaf of an error is `ErrRestartRequired`
   and none is a `*host.PanicError`.
 - `reload.go` — `Reloader[T]`, the optional interface of a member for applying a new
@@ -447,8 +441,8 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
   `daemon`, `daemon/service` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`, `host`,
-  `httpserver`, `httpserver/health`, `commons/clock`, `commons/envelope`, `commons/execctx`,
-  `commons/logging` and `commons/redaction`; in the root package's tests also `commons/clock/clocktest`, `commons/execctx/execctxtest` and `commons/logging/logtest` (rule
+  `httpserver`, `httpserver/health`, `commons/clock`, `commons/envelope`, `commons/execctx`
+  and `commons/logging`; in the root package's tests also `commons/clock/clocktest`, `commons/execctx/execctxtest` and `commons/logging/logtest` (rule
   `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
 - `selfupdate/` has its own depguard rule: the same list plus `go.vipengele.org/cli/spec/version`,
   `go.vipengele.org/cli/state`, which its file store writes through, and `go.vipengele.org/update`,

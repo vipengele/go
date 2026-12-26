@@ -787,7 +787,7 @@ func TestServiceCheckThatPanicsEndsTheServiceWithAPanicError(t *testing.T) {
 		records []record
 	)
 	logger := logging.Wrap(captureHandler{mu: &logMu, records: &records}, logging.HandlerOptions{})
-	cause := tokenURLError()
+	cause := errors.New("connection refused")
 	clock := newArmingClock(time.Unix(0, 0))
 	s, err := newScheduler(
 		func(context.Context) error { panic(cause) },
@@ -823,7 +823,7 @@ func TestServiceCheckThatPanicsEndsTheServiceWithAPanicError(t *testing.T) {
 	if got := logged[0].attrs["service"].String(); got != "updater" {
 		t.Errorf("%q service attr = %q, want updater", msgCheckPanicked, got)
 	}
-	wantRedacted(t, logged[0], cause)
+	wantLogged(t, logged[0], cause)
 }
 
 func TestServiceStartTwiceFails(t *testing.T) {
@@ -1135,10 +1135,10 @@ func TestServiceUnderASynchronousClockFiringReturnsWhileTheCheckRunsAndStopWaits
 	}
 }
 
-func TestServiceLogsACheckErrorWithoutURLCredentials(t *testing.T) {
+func TestServiceLogsTheErrorOfACheck(t *testing.T) {
 	t.Parallel()
 
-	cause := tokenURLError()
+	cause := errors.New("connection refused")
 	tests := []struct {
 		name     string
 		timedOut bool
@@ -1172,7 +1172,7 @@ func TestServiceLogsACheckErrorWithoutURLCredentials(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("logged %d %q records, want 1", len(got), tt.msg)
 			}
-			wantRedacted(t, got[0], cause)
+			wantLogged(t, got[0], cause)
 		})
 	}
 }

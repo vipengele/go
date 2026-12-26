@@ -5,15 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -128,7 +123,6 @@ type envOptions struct {
 	autoApply bool
 	source    update.Source
 	server    []updatetest.Option
-	client    *http.Client
 	preflight []update.Preflight
 }
 
@@ -163,17 +157,12 @@ func newCycleEnv(t *testing.T, o envOptions) *cycleEnv {
 		source = gh
 	}
 
-	client := o.client
-	if client == nil {
-		client = e.srv.Client()
-	}
-
 	e.cfg = update.Config{
 		Identity:    identity,
 		TrustedKeys: []string{e.srv.PublicKey()},
 		Version:     o.version,
 		Source:      source,
-		HTTPClient:  client,
+		HTTPClient:  e.srv.Client(),
 		GOOS:        runtime.GOOS,
 		GOARCH:      runtime.GOARCH,
 		TempDir:     t.TempDir(),
@@ -908,175 +897,11 @@ func TestCycleInstallFailingAfterAnotherProcessSettledTheRecordWarns(t *testing.
 	}
 }
 
-// tokenURLError is the failure of a request whose URL carries a credential, as an HTTP client
-// reports it.
-func tokenURLError() error {
-	return &url.Error{Op: "Get", URL: "https://assets.example/tool?token=s3cret", Err: errors.New("connection refused")}
-}
-
-// wantRedacted fails t unless the error rec holds under "err" wraps cause and names its URL with
-// the token stripped.
-func wantRedacted(t *testing.T, rec record, cause error) {
+// wantLogged fails t unless the error rec holds under "err" wraps cause.
+func wantLogged(t *testing.T, rec record, cause error) {
 	t.Helper()
-	err := errAttr(rec.attrs["err"])
-	if !errors.Is(err, cause) {
-		t.Fatalf("%q err attr = %v, want one wrapping %v", rec.msg, rec.attrs["err"], cause)
-	}
-	if got := err.Error(); strings.Contains(got, "s3cret") || !strings.Contains(got, `"https://assets.example/tool[redacted]"`) {
-		t.Errorf("%q err attr = %q, want the URL without its token", rec.msg, got)
-	}
-}
-
-func TestCycleLogsAFailedInstallWithoutURLCredentials(t *testing.T) {
-	t.Parallel()
-	e := newCycleEnv(t, envOptions{autoApply: true})
-	cause := tokenURLError()
-	e.s.check.install = func(context.Context, update.Config, update.Selection,
-		func(context.Context, update.InstallPlan) error, ...update.ApplyOption,
-	) (*update.Installed, error) {
-		return nil, fmt.Errorf("download: %w", cause)
-	}
-
-	e.runSwallowed()
-
-	wantRedacted(t, e.logged(slog.LevelWarn, msgApplyFailed), cause)
-}
-
-func TestCycleLogsAFailedCheckWithoutURLCredentials(t *testing.T) {
-	t.Parallel()
-	cause := tokenURLError()
-	e := newCycleEnv(t, envOptions{source: failingSource{err: cause}})
-
-	e.runSwallowed()
-
-	wantRedacted(t, e.logged(slog.LevelWarn, msgCheckFailed), cause)
-}
-
-func TestCycleLogsTheReasonOfARollbackWithoutURLCredentials(t *testing.T) {
-	t.Parallel()
-	e := newCycleEnv(t, envOptions{autoApply: true})
-	rec := e.rolledBackRecord(newerVersion)
-	rec.Reason = "health check: " + tokenURLError().Error()
-	if err := e.store.Update(t.Context(), put(rec)); err != nil {
-		t.Fatal(err)
-	}
-
-	e.runSwallowed()
-
-	if got := e.logged(slog.LevelWarn, msgRetryLater).attrs["reason"].String(); got != "[redacted]" {
-		t.Errorf("reason attr = %q, want it withheld", got)
-	}
-}
-
-// update prints the asset's URL in error types of its own, so its real errors are what the record is
-// checked with. The checksums file is the first asset a download requests.
-func TestCycleLogsTheErrorsOfUpdateWithoutURLCredentials(t *testing.T) {
-	t.Parallel()
-
-	isA := func(target any) func(error) bool { return func(err error) bool { return errors.As(err, target) } }
-	hang := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
-	refuse := func(body string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = fmt.Fprintf(w, body, r.RequestURI)
-		}
-	}
-	tests := []struct {
-		name    string
-		client  *http.Client
-		handler http.HandlerFunc
-		want    func(error) bool
-	}{
-		{
-			name:    "refused with a 403",
-			handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
-			want:    isA(new(*update.StatusError)),
-		},
-		{name: "refused with a plain body", handler: refuse("Cannot GET %s"), want: isA(new(*update.StatusError))},
-		{name: "refused with a body of several lines", handler: refuse("denied\n\ntarget: %s\nid: s3cret\n"), want: isA(new(*update.StatusError))},
-		{
-			name:    "refused with a JSON body",
-			handler: refuse(`{"target":"%s","url":"https:\/\/user:s3cret@h\/p"}`),
-			want:    isA(new(*update.StatusError)),
-		},
-		{
-			name: "truncated body",
-			handler: func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Length", "100")
-				_, _ = w.Write([]byte("short"))
-			},
-			want: func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) },
-		},
-		{
-			name: "size limit",
-			handler: func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Length", "1099511627776")
-				w.WriteHeader(http.StatusOK)
-			},
-			want: isA(new(*update.SizeLimitError)),
-		},
-		{
-			name:    "timeout",
-			client:  &http.Client{Timeout: 100 * time.Millisecond},
-			handler: hang,
-			want:    isA(new(*update.TimeoutError)),
-		},
-		{
-			name:   "timeout after a redirect",
-			client: &http.Client{Timeout: 100 * time.Millisecond},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/signed" {
-					hang(w, r)
-					return
-				}
-				http.Redirect(w, r, "/signed?sig=s3cret", http.StatusFound)
-			},
-			want: isA(new(*update.TimeoutError)),
-		},
-		{
-			name: "unparsable redirect",
-			handler: func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Location", "https://cdn.example/%zz?sig=s3cret")
-				w.WriteHeader(http.StatusFound)
-			},
-			want: isA(new(*url.Error)),
-		},
-		{
-			name: "unparsable relative redirect with a fragment after a space",
-			handler: func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Location", "/cb%zz #access_token=s3cret")
-				w.WriteHeader(http.StatusFound)
-			},
-			want: isA(new(*url.Error)),
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assets := httptest.NewServer(tt.handler)
-			t.Cleanup(assets.Close)
-
-			host := strings.TrimPrefix(assets.URL, "http://")
-			rel := update.Release{Tag: newerVersion}
-			for _, name := range []string{
-				updatetest.ArchiveName("tool", runtime.GOOS, runtime.GOARCH, "tar.gz"),
-				updatetest.ArchiveName("tool", runtime.GOOS, runtime.GOARCH, "zip"),
-				"checksums.txt", "checksums.txt.minisig",
-			} {
-				rel.Assets = append(rel.Assets, update.Asset{Name: name, URL: "http://user:s3cret@" + host + "/" + name + "?token=s3cret"})
-			}
-			e := newCycleEnv(t, envOptions{autoApply: true, source: fixedSource{rel: rel}, client: tt.client})
-
-			e.runSwallowed()
-
-			err := errAttr(e.logged(slog.LevelWarn, msgApplyFailed).attrs["err"])
-			if !tt.want(err) {
-				t.Fatalf("err attr = %#v, not the failure the case is about", err)
-			}
-			if got := err.Error(); strings.Contains(got, "s3cret") || !strings.Contains(got, "[redacted]") {
-				t.Errorf("err attr = %q, want the asset's URL replaced", got)
-			}
-		})
+	if !errors.Is(errAttr(rec.attrs["err"]), cause) {
+		t.Errorf("%q err attr = %v, want one wrapping %v", rec.msg, rec.attrs["err"], cause)
 	}
 }
 

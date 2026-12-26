@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -278,37 +277,15 @@ func TestUseHealthReportsAFailingHealthChecker(t *testing.T) {
 	})
 }
 
-func TestUseHealthStripsURLCredentialsFromAHealthCheckerError(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h, registry := healthHost(t)
-		b := newCheckingMember("b")
-		b.healthErr = &url.Error{Op: "Get", URL: "https://api.example/ping?access_token=s3cret", Err: errors.New("connection refused")}
-		h.Add(b)
-		r := runHost(t, h)
-		synctest.Wait()
-		want := healthOK()
-		want.status, want.checks["b"] = health.StateUnready, `Get "https://api.example/ping[redacted]": connection refused`
-		checkHealth(t, "running", registry, want)
-		for _, c := range registry.Snapshot(t.Context()).Checks {
-			if strings.Contains(c.Error, "s3cret") {
-				t.Errorf("check %q = %q, which holds the token", c.Name, c.Error)
-			}
-		}
-		r.cancel()
-		r.check(t, nil)
-	})
-}
-
-// The panic value is served by /status, so a credential in a URL it holds must not be in it.
-func TestUseHealthStripsURLCredentialsFromAHealthCheckerPanic(t *testing.T) {
-	urlErr := &url.Error{Op: "Get", URL: "https://api.example/ping?access_token=s3cret", Err: errors.New("connection refused")}
+// A panic in CheckHealth fails the check, and /status serves its value.
+func TestUseHealthReportsAHealthCheckerPanic(t *testing.T) {
 	tests := []struct {
 		name  string
 		value any
 		want  string
 	}{
-		{"error", urlErr, `host: "b" panicked: Get "https://api.example/ping[redacted]": connection refused`},
-		{"string", urlErr.Error(), "*host.PanicError [redacted]"},
+		{"error", errors.New("connection refused"), `host: "b" panicked: connection refused`},
+		{"string", "connection refused", `host: "b" panicked: connection refused`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -322,11 +299,6 @@ func TestUseHealthStripsURLCredentialsFromAHealthCheckerPanic(t *testing.T) {
 				want := healthOK()
 				want.status, want.checks["b"] = health.StateUnready, tt.want
 				checkHealth(t, "running", registry, want)
-				for _, c := range registry.Snapshot(t.Context()).Checks {
-					if strings.Contains(c.Error, "s3cret") {
-						t.Errorf("check %q = %q, which holds the token", c.Name, c.Error)
-					}
-				}
 				r.cancel()
 				r.check(t, nil)
 			})

@@ -50,15 +50,12 @@
 // written, and what only the RedactingWriter redacts in the written line, such as the object of a
 // WithGroup group under a sensitive key name, is exported unredacted: a tool logs a secret as an
 // attribute whose key the Redaction names, never as the child of such a group. A Host writes no
-// record of a member starting, stopping or failing. Error text the companions of
-// go.vipengele.org/daemon log under "err" has each message that may hold a URL credential withheld
-// whatever the logger's Redaction is, and so has an error the tool logs itself as an attribute, such as
-// the one Run returns, when that Redaction holds the HTTP Policy, as it does above. Any other credential in
-// error text that the Redaction does not match reaches the collector, and so does a URL credential in a
-// message or a string: a tool that exports logs adds a Redaction.Pattern rule for it, since
-// Redaction.Keys never matches a name=value parameter inside a string.
-// The spans carry the error text only when Setup is given WithRedaction, withheld in the same way
-// and then redacted by that Redaction. Without WithRedaction the spans carry the error's type alone, as the span of a rejected reload always does:
+// record of a member starting, stopping or failing. An error is logged as it is, and the logger's
+// Redaction decides what is redacted from it; a tool that exports logs adds a Redaction.Pattern rule
+// for a credential error text may hold, since Redaction.Keys never matches a name=value parameter
+// inside a string.
+// The spans carry the error text only when Setup is given WithRedaction, redacted by that Redaction.
+// Without WithRedaction the spans carry the error's type alone, as the span of a rejected reload always does:
 // its error may quote a configuration value no rule recognises.
 // Every record that reaches the logger's handler is exported, including those of libraries given no
 // logger that write through logging.Default while slog.Default writes through that handler; a tool

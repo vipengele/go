@@ -13,7 +13,6 @@ import (
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/redaction"
-	"go.vipengele.org/daemon"
 	"go.vipengele.org/host"
 	telemetry "go.vipengele.org/telemetry/core"
 )
@@ -124,13 +123,9 @@ func spanLines(raw []byte) [][]byte {
 }
 
 // With WithRedaction given the logger's Redaction, the Error status description of a span is the
-// error text redacted by it, with the URL credentials no rule of it names withheld, and no exported
-// span, log record or metric holds the credentials.
+// error text redacted by it, and no exported span, log record or metric holds what it redacts.
 func TestSpansCarryErrorTextRedactedByTheLoggerRedaction(t *testing.T) {
-	const (
-		bearerSecret = "bearer-secret-token-5678"
-		querySecret  = "SECRET-access-token-9876"
-	)
+	const bearerSecret = "bearer-secret-token-5678"
 	red := redaction.NewRedaction().HTTP()
 	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: red})
 	if err != nil {
@@ -138,16 +133,14 @@ func TestSpansCarryErrorTextRedactedByTheLoggerRedaction(t *testing.T) {
 	}
 
 	raw := runFailing(t, logger, fmt.Errorf("upstream rejected Bearer %s: %w", bearerSecret,
-		&url.Error{Op: "Get", URL: "https://api.example/v1?access_token=" + querySecret, Err: errors.New("connection refused")}),
+		&url.Error{Op: "Get", URL: "https://api.example/v1", Err: errors.New("connection refused")}),
 		WithRedaction(red))
 
-	for _, secret := range []string{bearerSecret, querySecret} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Errorf("exported output holds %q:\n%s", secret, raw)
-		}
+	if bytes.Contains(raw, []byte(bearerSecret)) {
+		t.Errorf("exported output holds %q:\n%s", bearerSecret, raw)
 	}
 	s := failedSpan(t, raw)
-	for _, want := range []string{"[REDACTED:credential]", `Get "https://api.example/v1[redacted]"`, "connection refused"} {
+	for _, want := range []string{"[REDACTED:credential]", `Get "https://api.example/v1"`, "connection refused"} {
 		if !strings.Contains(s.Status.Description, want) {
 			t.Errorf("status description = %q, want it to hold %q", s.Status.Description, want)
 		}
@@ -238,93 +231,5 @@ func TestSetupExportsDefaultLoggerRecordsWhenSlogDefaultIsTheLoggerHandler(t *te
 	}
 	if !bytes.Contains(raw, []byte("[REDACTED")) {
 		t.Errorf("exported output lacks the redaction marker:\n%s", raw)
-	}
-}
-
-// failingConfirm is an UpdateGuard whose Confirm fails with err.
-type failingConfirm struct{ err error }
-
-func (failingConfirm) Boot(context.Context) (bool, error) { return false, nil }
-func (g failingConfirm) Confirm(context.Context) error    { return g.err }
-
-// The log record a companion of daemon writes for a failure carries the error text under "err", with
-// the query of a URL in it withheld, so the HTTP preset alone, with no Pattern rule, keeps a
-// query token off the collector.
-func TestExportedLogsCarryNoURLQueryCredentialWithoutAPatternRule(t *testing.T) {
-	const secret = "SECRET-access-token-9876"
-
-	logger, err := logging.New(logging.Options{Writer: io.Discard, Redaction: redaction.NewRedaction().HTTP()})
-	if err != nil {
-		t.Fatalf("logging.New: %v", err)
-	}
-	out := &lockedBuffer{}
-	res, err := Setup(t.Context(), stdoutSettings(), logger, WithTelemetryOptions(telemetry.WithWriter(out)))
-	if err != nil {
-		t.Fatalf("Setup: %v", err)
-	}
-	h, err := host.New(host.Secondary(), host.WithLogger(logger))
-	if err != nil {
-		t.Fatalf("host.New: %v", err)
-	}
-	res.Use(h)
-	daemon.UseUpdateGuard(h, failingConfirm{&url.Error{Op: "Get", URL: "https://api.example/v1?access_token=" + secret,
-		Err: errors.New("connection refused")}})
-	// With companions alone the Host stops as soon as it is ready, which still confirms the update.
-	if err := h.Run(t.Context()); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	raw := out.Bytes()
-
-	if bytes.Contains(raw, []byte(secret)) {
-		t.Errorf("exported output holds %q:\n%s", secret, raw)
-	}
-	var found bool
-	for _, body := range decodeStdout(t, raw).logs {
-		if strings.Contains(body, "update confirm failed") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("the failure record was not exported:\n%s", raw)
-	}
-	if !bytes.Contains(raw, []byte(`https://api.example/v1`)) {
-		t.Errorf("exported output lacks the stripped URL, so the error text was not exported:\n%s", raw)
-	}
-}
-
-// The error Run returns holds the URL credentials of a member's failure, so the record a tool logs it in
-// has them withheld by the logger's HTTP Policy, in the written line and in what is exported.
-func TestTheErrorOfRunIsLoggedAndExportedWithNoURLCredential(t *testing.T) {
-	const secret = "SECRET-access-token-9876"
-
-	var written bytes.Buffer
-	logger, err := logging.New(logging.Options{Writer: &written, Redaction: redaction.NewRedaction().HTTP()})
-	if err != nil {
-		t.Fatalf("logging.New: %v", err)
-	}
-	out := &lockedBuffer{}
-	res, err := Setup(t.Context(), stdoutSettings(), logger, WithTelemetryOptions(telemetry.WithWriter(out)))
-	if err != nil {
-		t.Fatalf("Setup: %v", err)
-	}
-	h, err := host.New(host.Secondary(), host.WithLogger(logger))
-	if err != nil {
-		t.Fatalf("host.New: %v", err)
-	}
-	h.Add(host.NewService("failing", func(context.Context) error {
-		return &url.Error{Op: "Get", URL: "https://h/p?access_token=" + secret, Err: errors.New("connection refused")}
-	}))
-	runErr := h.Run(t.Context())
-	if runErr == nil || !strings.Contains(runErr.Error(), secret) {
-		t.Fatalf("Run = %v, want an error that holds the credential", runErr)
-	}
-	logger.ErrorContext(t.Context(), "daemon ended", "err", runErr)
-	if err := res.Telemetry().Shutdown(t.Context()); err != nil {
-		t.Fatalf("Shutdown: %v", err)
-	}
-	for where, raw := range map[string][]byte{"written": written.Bytes(), "exported": out.Bytes()} {
-		if bytes.Contains(raw, []byte(secret)) || !bytes.Contains(raw, []byte("connection refused")) {
-			t.Errorf("%s output holds the credential or lacks the cause:\n%s", where, raw)
-		}
 	}
 }

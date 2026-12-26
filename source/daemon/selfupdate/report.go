@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"runtime/debug"
 
-	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/host"
 	"go.vipengele.org/httpserver/health"
 )
@@ -28,10 +27,8 @@ type ReleaseInfo struct {
 // fails, the status read from the record stands and Error carries the failure. A panic in Load or in
 // release is a failure of that call, as a *host.PanicError.
 //
-// The status is served over HTTP, so an error in Error has the messages that may hold a URL
-// credential replaced by "[redacted]", as the logged errors have. Reason is a string, with no chain
-// to keep the cause of, so all of it is replaced when it may hold one. The record keeps the Reason
-// it was given.
+// The status is served over HTTP, with the text of an error in Error and the record's Reason as they
+// are.
 func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error)) health.UpdateReporter {
 	return func(ctx context.Context) health.UpdateStatus {
 		if err := ctx.Err(); err != nil {
@@ -48,7 +45,7 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 			FromVersion:  rec.FromVersion,
 			ToVersion:    rec.ToVersion,
 			BootAttempts: rec.BootAttempts,
-			Reason:       redaction.ErrorText(rec.Reason),
+			Reason:       rec.Reason,
 			StartedAt:    rec.StartedAt,
 			UpdatedAt:    rec.UpdatedAt,
 		}
@@ -59,7 +56,7 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 
 		info, err := recovered(func() (ReleaseInfo, error) { return release(ctx) })
 		if err != nil {
-			st.Error = fmt.Sprintf("selfupdate: release info: %v", redaction.Error(err))
+			st.Error = fmt.Sprintf("selfupdate: release info: %v", err)
 
 			return st
 		}
@@ -85,7 +82,7 @@ func recovered[T any](call func() (T, error)) (v T, err error) {
 
 // unreadable is the status of a record that could not be read.
 func unreadable(err error) health.UpdateStatus {
-	return health.UpdateStatus{State: health.UpdateUnknown, Error: redaction.Error(err).Error()}
+	return health.UpdateStatus{State: health.UpdateUnknown, Error: err.Error()}
 }
 
 // updateState maps a Status to its health.UpdateState. A Status outside the four, which a decoded

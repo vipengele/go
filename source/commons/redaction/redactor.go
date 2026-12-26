@@ -147,8 +147,6 @@ type Redactor struct {
 	// rules is set when r holds any key, prefix or value pattern. A Redactor with no rule changes
 	// nothing, which [Redactor.HasRules] reports.
 	rules bool
-	// http is set when r holds a Rule of the Policy [Redaction.HTTP], which [Redactor.Error] applies to.
-	http bool
 	// rewrites is set when a Rule of r has a Strategy that rewrites the text it replaces.
 	rewrites bool
 	// names holds the names [Redactor.Name] returned unchanged, each by itself, and named how many
@@ -335,7 +333,6 @@ func New(red Redaction) *Redactor {
 	for i, rule := range red.rules {
 		r.tags[rule.strategy.tag] = true
 		r.rewrites = r.rewrites || rule.strategy.rewritesText()
-		r.http = r.http || strings.HasPrefix(rule.id, httpName+"/")
 		f := rule.finder
 		switch f.kind {
 		case findName:
@@ -1882,15 +1879,6 @@ func (r *Redactor) name(s string) string {
 		return marker("")
 	}
 	return name
-}
-
-// Error returns what [Error] gives for err when r holds the Policy [Redaction.HTTP], and err itself
-// otherwise. It applies no Rule to the text, which [Redactor.Text] does.
-func (r *Redactor) Error(err error) error {
-	if !r.http {
-		return err
-	}
-	return Error(err)
 }
 
 // HasRules reports whether r holds any key, prefix or value pattern. A Redactor with no rule

@@ -74,14 +74,6 @@
 // prefixes and value patterns are replaced in the text of messages and values. A secret under any
 // other key, with no known prefix and matching no pattern, is written as it is.
 //
-// Under [redaction.Redaction.HTTP], an attribute value that is an error, in a group, given to
-// [Logger.With] or resolved from a [slog.LogValuer] too, is first replaced by what [redaction.Error]
-// gives for it, so a URL in its text is written without its userinfo, query and fragment, for the
-// Logger's handler and every downstream handler. An error whose text that changes is written as text,
-// whatever other form it has. These are not read by that rule: a URL in the message or in a string, an
-// error inside a slice, a map or a struct, and what the JSON, text or %+v form of an error holds beyond
-// its Error text.
-//
 // A Redaction with no rule hands every value on as it is, so a handler beneath it still receives
 // an error of its own type. Once a Redaction holds any rule, a value of kind [slog.KindAny] reaches
 // the next and every downstream handler as rendered text, a string or a [encoding/json.RawMessage],

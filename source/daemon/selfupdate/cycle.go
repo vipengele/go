@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"go.vipengele.org/cli/spec/version"
-	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
 	"go.vipengele.org/host"
 	"go.vipengele.org/update"
@@ -46,8 +45,8 @@ var (
 //   - With AutoApply on and the release rolled back by Boot or MarkFailed, installs it again only at
 //     the first check once a wait since the rollback has passed: 1 day after the first such failed
 //     round, then 2 and 4 days, and 7 days after every later one. A check within the wait logs the
-//     release at Warn, with the reason the record holds under "reason", redacted as Reporter does, and
-//     the end of the wait under "retry_at". A retry whose install fails and is abandoned is recorded rolled back too: it counts
+//     release at Warn, with the reason the record holds under "reason" and the end of the wait under
+//     "retry_at". A retry whose install fails and is abandoned is recorded rolled back too: it counts
 //     no round, but the wait starts again from it. The wait holds back neither another
 //     release nor Machine.Apply and Machine.Begin.
 //   - With AutoApply on otherwise, applies the release with Machine.Apply. Once the staged binary
@@ -69,11 +68,6 @@ var (
 //
 // A check that panics is logged at Error and ends the Service with a *host.PanicError; no further
 // check runs.
-//
-// The text of an error or panic of a check or an install logged under "err" has the query and fragment of
-// the URL of a *url.Error, and each other message of the chain that may hold a URL credential or
-// the response body of an *update.StatusError, replaced by "[redacted]"; a status code is kept.
-// errors.Is and errors.As on the logged error still see the original chain, the body included.
 //
 // A build whose running version is not a release version checks nothing: Start logs that at Info
 // and schedules no check, and the Service then runs until Stop.
@@ -216,7 +210,7 @@ func (c *cycle) run(ctx context.Context) error {
 
 	if retryAt, waits := rec.retryAt(c.machine.clock.Now()); waits && sameVersion(rec.ToVersion, rel.Tag) {
 		c.log(ctx, slog.LevelWarn, msgRetryLater, serviceAttr, currentAttr, latestAttr,
-			slog.String("reason", redaction.ErrorText(rec.Reason)), slog.Time("retry_at", retryAt))
+			slog.String("reason", rec.Reason), slog.Time("retry_at", retryAt))
 		return nil
 	}
 
@@ -247,7 +241,7 @@ func (c *cycle) run(ctx context.Context) error {
 // check's timeout or by Stop, which the scheduler handles.
 func (c *cycle) fail(ctx context.Context, msg string, err error, attrs ...slog.Attr) {
 	level := slog.LevelWarn
-	attrs = append(attrs, slog.Any("err", redaction.Error(err)))
+	attrs = append(attrs, slog.Any("err", err))
 	if ctx.Err() != nil {
 		level = slog.LevelDebug
 		attrs = append(attrs, slog.Any("cause", context.Cause(ctx)))

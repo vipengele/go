@@ -41,8 +41,6 @@ func newRedactor(red redaction.Redaction) *redactor { return &redactor{redaction
 // A redactor with no rule returns a with its value resolved, at any group depth, and otherwise as it
 // is, so a value of kind [slog.KindAny], an error included, keeps its type.
 // A value of [Content] or [Headers] is redacted by [redactor.exchangeAttr].
-// An error is first replaced by what [redactor.withoutURLCredentials] returns for it, so every other rule
-// and the rendering for format read the replacement.
 func (r *redactor) attr(path []string, a slog.Attr, format Format) slog.Attr {
 	if a.Value.Kind() == slog.KindLogValuer {
 		if g, ok := a.Value.Any().(asGiven); ok {
@@ -51,11 +49,8 @@ func (r *redactor) attr(path []string, a slog.Attr, format Format) slog.Attr {
 	}
 	a.Value = a.Value.Resolve()
 	if a.Value.Kind() == slog.KindAny {
-		switch v := a.Value.Any().(type) {
-		case exchange:
-			return r.exchangeAttr(path, a, v, format)
-		case error:
-			a.Value = slog.AnyValue(r.withoutURLCredentials(v))
+		if x, ok := a.Value.Any().(exchange); ok {
+			return r.exchangeAttr(path, a, x, format)
 		}
 	}
 	if r.HasPathRules() {
@@ -99,21 +94,6 @@ func (r *redactor) attr(path []string, a slog.Attr, format Format) slog.Attr {
 	default:
 	}
 	return a
-}
-
-// withoutURLCredentials returns what [redaction.Redactor.Error] gives for err. When that panics, as an
-// error err wraps does, the text err itself prints is judged as one message; when err's own Error panics
-// too, err is returned, and the handler writes its own text for the panic.
-func (r *redactor) withoutURLCredentials(err error) error {
-	clean := err
-	if _, failed := render(func() (string, error) { clean = r.Error(err); return "", nil }); failed == nil {
-		return clean
-	}
-	text, failed := render(func() (string, error) { return err.Error(), nil })
-	if failed != nil {
-		return err
-	}
-	return r.Error(errors.New(text))
 }
 
 // keyValue returns what replaces v, the resolved value of an attribute whose key is key, a key of

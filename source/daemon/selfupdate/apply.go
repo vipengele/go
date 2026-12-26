@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"go.vipengele.org/commons/logging"
-	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
 	"go.vipengele.org/update"
 )
@@ -22,8 +21,8 @@ var (
 )
 
 // The messages of the records Apply logs, both with the release's tag under "version":
-// msgPostUpdateFailed at Warn, with the error under "err", its URL credentials stripped by
-// redaction.Error, for post-update hooks that failed, which never fail the update; and
+// msgPostUpdateFailed at Warn, with the error under "err", for post-update hooks that failed, which
+// never fail the update; and
 // msgNotSupervised at Warn, with the label under "label", for a process no service supervisor
 // restarts, so the installed binary runs only once something starts it.
 const (
@@ -147,7 +146,7 @@ func (m *Machine) apply(
 
 	if err := update.RunPostUpdate(cfg.PostUpdate, installed.Path()); err != nil {
 		log.LogAttrs(ctx, slog.LevelWarn, msgPostUpdateFailed,
-			slog.String("version", sel.Tag), slog.Any("err", redaction.Error(err)))
+			slog.String("version", sel.Tag), slog.Any("err", err))
 	}
 
 	if !daemon.UnderSupervisor(m.lookupEnv, os.Getpid(), m.label) {

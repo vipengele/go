@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/url"
 	"slices"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -347,26 +345,6 @@ func TestUseLifecycleLogWritesAStartTimeoutOfARunningMemberAndItsStop(t *testing
 			memberStarted("b"),
 			wantMember{level: slog.LevelError, msg: "member start failed", member: "b", err: host.ErrStartTimeout},
 			memberStopped("b"))
-	})
-}
-
-func TestUseLifecycleLogStripsURLCredentials(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h, logs := lifecycleHost(t)
-		boom := errors.New("boom")
-		a := newHosted("a")
-		a.onStart = func(context.Context) error {
-			return &url.Error{Op: "Get", URL: "https://user:s3cret@example.com/x?access_token=t0ken", Err: boom}
-		}
-		h.Add(a)
-		runHost(t, h).check(t, boom)
-		checkMembers(t, logs, wantMember{level: slog.LevelError, msg: "member start failed", member: "a", err: boom})
-		for _, r := range logs.Records() {
-			if err, ok := r.Attrs["err"].(error); ok &&
-				!strings.Contains(err.Error(), `Get "[redacted]": boom`) {
-				t.Errorf("err = %v, want the credentials stripped", err)
-			}
-		}
 	})
 }
 

@@ -167,11 +167,11 @@ func TestReporterReleaseErrorKeepsStatus(t *testing.T) {
 	}
 }
 
-// The status is served over HTTP, so a credential in a URL either error names must not be in it.
-func TestReporterErrorsCarryNoURLCredentials(t *testing.T) {
+// The status is served over HTTP with the text of either error as it is.
+func TestReporterErrorsCarryTheTextOfTheFailure(t *testing.T) {
 	t.Parallel()
 
-	failing := func(context.Context) (ReleaseInfo, error) { return ReleaseInfo{}, tokenURLError() }
+	failing := func(context.Context) (ReleaseInfo, error) { return ReleaseInfo{}, errors.New("connection refused") }
 	tests := []struct {
 		name string
 		got  health.UpdateStatus
@@ -179,11 +179,11 @@ func TestReporterErrorsCarryNoURLCredentials(t *testing.T) {
 	}{
 		{
 			"release", Reporter(loadStore{}, failing)(t.Context()),
-			`selfupdate: release info: Get "https://assets.example/tool[redacted]": connection refused`,
+			"selfupdate: release info: connection refused",
 		},
 		{
-			"store", Reporter(loadStore{err: tokenURLError()}, nil)(t.Context()),
-			`Get "https://assets.example/tool[redacted]": connection refused`,
+			"store", Reporter(loadStore{err: errors.New("connection refused")}, nil)(t.Context()),
+			"connection refused",
 		},
 	}
 
@@ -206,9 +206,8 @@ type panicStore struct {
 
 func (s panicStore) Load(context.Context) (Record, error) { panic(s.value) }
 
-// A panic of the store or of release is a failure the status reports, with no credential of a URL
-// its value holds.
-func TestReporterPanicsCarryNoURLCredentials(t *testing.T) {
+// A panic of the store or of release is a failure the status reports.
+func TestReporterReportsAPanicAsAFailure(t *testing.T) {
 	t.Parallel()
 
 	values := []struct {
@@ -216,8 +215,8 @@ func TestReporterPanicsCarryNoURLCredentials(t *testing.T) {
 		value any
 		want  string
 	}{
-		{"error", tokenURLError(), `host: "selfupdate" panicked: Get "https://assets.example/tool[redacted]": connection refused`},
-		{"string", tokenURLError().Error(), "*host.PanicError [redacted]"},
+		{"error", errors.New("connection refused"), `host: "selfupdate" panicked: connection refused`},
+		{"string", "connection refused", `host: "selfupdate" panicked: connection refused`},
 	}
 
 	for _, tt := range values {
@@ -236,19 +235,6 @@ func TestReporterPanicsCarryNoURLCredentials(t *testing.T) {
 				t.Errorf("release: status = %+v, want %+v", got, want)
 			}
 		})
-	}
-}
-
-// MarkFailed and Abandon take any text as the reason, the text of an error included. A string has no
-// chain, so one that may hold a credential is withheld whole.
-func TestReporterReasonCarriesNoURLCredentials(t *testing.T) {
-	t.Parallel()
-
-	rec := Record{Status: StatusRolledBack, Reason: "health check: " + tokenURLError().Error()}
-	got := Reporter(loadStore{rec: rec}, nil)(t.Context()).Reason
-
-	if want := "[redacted]"; got != want {
-		t.Errorf("Reason = %q, want %q", got, want)
 	}
 }
 

@@ -39,13 +39,10 @@ func wordRule(tag string, words []string, names ...string) Rule {
 	return NewRule(Finder{kind: findName, names: names, words: words}, Marker(tag))
 }
 
-// httpName is the name of the Policy [Redaction.HTTP].
-const httpName = "http"
-
 // httpPolicy returns the Rules of [Redaction.HTTP]: the credential headers, then the
 // authentication schemes, which match in any letter case.
 func httpPolicy() []Rule {
-	return policy(httpName,
+	return policy("http",
 		nameRule(credentialTag, "Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie"),
 		NewRule(Finder{kind: findPrefix, prefixes: []string{"Bearer ", "Basic "}, fold: true}, Marker(credentialTag)),
 	)

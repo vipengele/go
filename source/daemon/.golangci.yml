@@ -51,12 +51,11 @@ linters:
             - go.vipengele.org/commons/clock$
             - go.vipengele.org/commons/execctx$
             - go.vipengele.org/commons/logging$
-            - go.vipengele.org/commons/redaction$
             - go.vipengele.org/commons/envelope$
             - go.vipengele.org/daemon/servicetest/internal/wire$
           deny:
             - pkg: go.vipengele.org/
-              desc: outside daemoncmd and selfupdate, daemon's non-test files import only daemon, daemon/service, daemon/systemd, cli/spec, cli/spec/paths, filelock, host, httpserver, httpserver/health, commons/clock, commons/execctx, commons/logging, commons/redaction, commons/envelope and daemon/servicetest/internal/wire among its siblings
+              desc: outside daemoncmd and selfupdate, daemon's non-test files import only daemon, daemon/service, daemon/systemd, cli/spec, cli/spec/paths, filelock, host, httpserver, httpserver/health, commons/clock, commons/execctx, commons/logging, commons/envelope and daemon/servicetest/internal/wire among its siblings
         root-tests-also-import-the-test-kits:
           files:
             - "$test"
@@ -76,7 +75,6 @@ linters:
             - go.vipengele.org/commons/clock$
             - go.vipengele.org/commons/execctx$
             - go.vipengele.org/commons/logging$
-            - go.vipengele.org/commons/redaction$
             - go.vipengele.org/commons/envelope$
             - go.vipengele.org/daemon/servicetest/internal/wire$
             - go.vipengele.org/commons/clock/clocktest$
@@ -103,12 +101,11 @@ linters:
             - go.vipengele.org/update$
             - go.vipengele.org/commons/clock$
             - go.vipengele.org/commons/logging$
-            - go.vipengele.org/commons/redaction$
             - go.vipengele.org/httpserver/health$
             - go.vipengele.org/commons/envelope$
           deny:
             - pkg: go.vipengele.org/
-              desc: selfupdate imports only daemon, daemon/service, daemon/systemd, cli/spec, cli/spec/paths, cli/spec/version, cli/state, filelock, host, update, commons/clock, commons/logging, commons/redaction, httpserver/health and commons/envelope among its siblings
+              desc: selfupdate imports only daemon, daemon/service, daemon/systemd, cli/spec, cli/spec/paths, cli/spec/version, cli/state, filelock, host, update, commons/clock, commons/logging, httpserver/health and commons/envelope among its siblings
         selfupdate-tests-also-import-the-test-kits:
           files:
             - "**/selfupdate/**_test.go"
@@ -128,7 +125,6 @@ linters:
             - go.vipengele.org/update/updatetest$
             - go.vipengele.org/commons/clock$
             - go.vipengele.org/commons/logging$
-            - go.vipengele.org/commons/redaction$
             - go.vipengele.org/httpserver/health$
             - go.vipengele.org/commons/envelope$
             - go.vipengele.org/commons/clock/clocktest$
