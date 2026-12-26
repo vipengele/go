@@ -46,8 +46,9 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 - `cases.go` — `LoadCases` and `Cases`: checks each case against its operation. Parameters are read by
   `parameter.read` and responses written through `checker.response`, the code that serves, so the check at
   start and the one while serving cannot disagree. Keep one code path for both.
-- `casebody.go` — the check of the body members a request case names: which compiled schemas name each
-  member, at every depth, and whether one of them accepts its value.
+- `casebody.go` — the check of the body members a request case names: whether a compiled schema names
+  each member, at every depth, and whether the schemas together can accept its value. An error there may
+  miss an impossible value, never refuse one a request can hold.
 - `mock.go` — `Answer`, which picks the function or the fitting case, the 501 and the ETag with its 304;
   `Func`, which must not be called while serving; `WithoutGeneral`. Concurrent requests share the cases, so
   `Answer` returns copies. `validate.go`'s `declaredFor` finds a declared response for the response check,

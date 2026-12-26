@@ -122,9 +122,15 @@
 //
 // The limits of what a case can say: it cannot say that a value must be absent, nor name a header or a
 // cookie. A body member can be named only when the schema names it, so a free-form object, one with a
-// boolean additionalProperties or no schema, has no member a case can name. Members or values that no
-// single request can hold together are not noticed, such as members of two different oneOf branches, or a
-// value that one allOf branch accepts and another refuses.
-// Nor are a member whose name propertyNames refuses, a header whose name HTTP does not allow, or
-// a Content-Length that is not that of the body.
+// boolean additionalProperties or no schema, has no member a case can name. Each named value of a body is
+// judged alone, by the schemas that apply to it and the type each object around it must have. Members that no
+// single request can hold together are not noticed, such as members of two different oneOf branches.
+// Nor is a value that is impossible only
+//   - through another rule on the object around it, such as const, enum, required, propertyNames or
+//     maxProperties;
+//   - because a schema always accepts the object: that of a not, a second branch of a oneOf, or an if, whose
+//     else then never applies;
+//   - because a schema leads back to itself without going into a member, which makes it refuse every value.
+//
+// Nor are a header whose name HTTP does not allow, or a Content-Length that is not that of the body.
 package openapi
