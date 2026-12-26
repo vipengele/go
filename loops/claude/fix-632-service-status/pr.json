@@ -54,9 +54,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:update-suppression",
+      "check_reason": "The scenario is real and the ADR states it as a consequence of a wait without a limit. An operator command or a superseding release is a new surface; the issue is open, holds the scenario and names what is to be decided, the threat model included.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "docs/adr/0099-a-service-reports-its-status-and-an-update-is-confirmed-once-every-member-runs.md:43",
@@ -188,9 +189,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:update-denial",
+      "check_reason": "The scenario is real and the ADR states it as a consequence of a wait without a limit. An operator command or a superseding release is a new surface; the issue is open, holds the scenario and names what is to be decided, the threat model included.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "docs/adr/0099-a-service-reports-its-status-and-an-update-is-confirmed-once-every-member-runs.md:43",
@@ -249,13 +251,7 @@
     }
   ],
   "max": 2,
-  "open": {
-    "head": "ec5cc003dc2a10a657fede4b2405c6c25702e714",
-    "pass": 2,
-    "review_base": null,
-    "started": "2026-12-26T11:30:35Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "eee70d5f89e239fad67f8afd299e3ff30791da63",
   "phase": "pr",
   "steps": [
@@ -302,6 +298,20 @@
       "pass": 2,
       "recorded": "2026-12-26T11:30:13Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "178f2ce050bb",
+        "491ed6da348f"
+      ],
+      "head_after": "ec5cc003dc2a10a657fede4b2405c6c25702e714",
+      "head_before": "ec5cc003dc2a10a657fede4b2405c6c25702e714",
+      "pass": 2,
+      "recorded": "2026-12-26T11:30:37Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
