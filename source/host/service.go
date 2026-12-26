@@ -220,7 +220,8 @@ func (s *funcService) launch(ctx context.Context) error {
 		return stoppedBeforeStart(s.name)
 	}
 
-	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	// The reporter is the member's own, so a Service that run starts by itself gets none.
+	runCtx, cancel := context.WithCancel(context.WithValue(context.WithoutCancel(ctx), reportKey{}, nil))
 	s.cancel = cancel
 	toHost := reporterOf(ctx)
 	report := func(status Status) {

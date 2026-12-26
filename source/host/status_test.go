@@ -239,6 +239,24 @@ func TestReportingAStatusTheHostSetsIsAPanicOfTheService(t *testing.T) {
 	}
 }
 
+func TestAServiceStartedInTheRunOfAnotherDoesNotReportForIt(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		b.run(nil, NewService("db", func(ctx context.Context, report func(Status)) error {
+			report(Waiting("down"))
+			if err := NewTask("probe", func(context.Context) error { return nil }).Start(ctx); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return nil
+		}))
+		equal(t, "statuses", statuses(b.host), []string{"db waiting: down"})
+		b.cancel()
+		if err := b.returned(); err != nil {
+			t.Errorf("run = %v, want nil", err)
+		}
+	})
+}
+
 func TestAReportAfterRunHasReturnedChangesNothing(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		var leaked func(Status)
