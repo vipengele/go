@@ -91,9 +91,10 @@ func TestUseConfigurationShow(t *testing.T) {
 func TestUseConfigurationRunsWithoutAConfiguration(t *testing.T) {
 	const broken = "name: [\n"
 	tests := []struct {
-		args []string
-		file string
-		code int
+		args   []string
+		file   string
+		code   int
+		stderr string
 	}{
 		{args: []string{"version"}, file: broken},
 		{args: []string{"--help"}, file: broken},
@@ -105,6 +106,10 @@ func TestUseConfigurationRunsWithoutAConfiguration(t *testing.T) {
 		{args: []string{"completion", "bash"}, file: broken},
 		{args: []string{"run", "--bogus"}, file: broken, code: cli.ExitUsage},
 		{args: []string{"run", "-v", "-q"}, file: broken, code: cli.ExitUsage},
+		{
+			args: []string{"run", "--log-level", "loud"}, file: broken, code: cli.ExitUsage,
+			stderr: "tool: run: --log-level must be debug, info, warn or error",
+		},
 		{args: []string{"config", "validate"}, file: broken, code: cli.ExitError},
 	}
 	for _, tt := range tests {
@@ -120,8 +125,9 @@ func TestUseConfigurationRunsWithoutAConfiguration(t *testing.T) {
 			if tt.file == "" && tt.args[len(tt.args)-1] == "validate" {
 				want = cli.ExitError
 			}
-			if got.code != want || strings.Contains(got.stderr, "host: configuration") {
-				t.Errorf("code %d, stderr %q; want code %d and no configuration step", got.code, got.stderr, want)
+			if got.code != want || strings.Contains(got.stderr, "host: configuration") || !strings.Contains(got.stderr, tt.stderr) {
+				t.Errorf("code %d, stderr %q; want code %d, %q and no configuration step",
+					got.code, got.stderr, want, tt.stderr)
 			}
 		})
 	}

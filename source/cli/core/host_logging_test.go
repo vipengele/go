@@ -240,6 +240,7 @@ func TestHostedLoggingOptionsNeedUseLogging(t *testing.T) {
 		own  bool // the Host has a logger of host.WithLogger
 	}{
 		{name: "WithLogging", opts: logged(cli.WithLogging())},
+		{name: "WithLogging beside a logger of the Host", opts: logged(cli.WithLogging()), own: true},
 		{name: "WithRedaction", opts: logged(cli.WithLogging(), redacting)},
 		{name: "WithRedaction beside a logger of the Host", opts: logged(cli.WithLogging(), redacting), own: true},
 		{name: "WithRedaction without WithLogging", opts: []cli.Option{redacting}},

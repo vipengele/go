@@ -65,17 +65,14 @@ func (a *App) hostedLogger(h *host.Host) (*logging.Logger, error) {
 		}
 	}
 	if parsed, ok := a.dryRun(h); ok {
-		f := parsed.logFlags
-		// The hook of the command reports the error.
-		if flagged, err := f.options(parsed.inv, parsed.verbose, parsed.quiet); err == nil {
-			if f.level.IsSet(parsed.inv) || isSet(parsed.verbose, parsed.inv) || isSet(parsed.quiet, parsed.inv) {
-				opts.Level = flagged.Level
-			}
-			if f.format.IsSet(parsed.inv) {
-				opts.Format = logging.FormatText
-				if flagged.Format == spec.FormatJSON {
-					opts.Format = logging.FormatJSON
-				}
+		f, flagged := parsed.logFlags, parsed.logOptions
+		if f.level.IsSet(parsed.inv) || isSet(parsed.verbose, parsed.inv) || isSet(parsed.quiet, parsed.inv) {
+			opts.Level = flagged.Level
+		}
+		if f.format.IsSet(parsed.inv) {
+			opts.Format = logging.FormatText
+			if flagged.Format == spec.FormatJSON {
+				opts.Format = logging.FormatJSON
 			}
 		}
 	}

@@ -44,8 +44,9 @@ import (
 // [ExitError] after writing "<name>: invalid command tree" to env.Stderr, followed by a row naming
 // the options it lacks, and calls no run function.
 //
-// Under a Host, [UseLogging] takes the place of this option. Without it the command gets the logger
-// of the Host, and [App.Task] fails the run when that logger writes through the [slog] default.
+// Under a Host, [UseLogging] takes the place of this option, and [App.Task] fails the run of an App
+// that has the option without it. A tool that gives its Host a logger of its own with
+// [host.WithLogger] omits this option and gives that logger its own Redaction.
 func WithLogging() Option {
 	return func(s *settings) { s.logging = true }
 }
@@ -192,8 +193,8 @@ type loggerKey struct{}
 // function, a later [PreRunHook] or a [PostRunHook] receives, and whether the context carries one.
 // It reports false when the App has no [WithLogging].
 //
-// Under a Host ([App.Task]) it returns the logger of the Host, with or without WithLogging, which
-// redacts what it was built to redact.
+// Under a Host ([App.Task]) it returns the logger of the Host, which redacts what it was built to
+// redact.
 //
 // For raw or subprocess output, take one [logging.Logger.RedactingWriter] over env.Stderr per stream
 // and close it when the stream ends, which writes a last line without its newline. Streams that

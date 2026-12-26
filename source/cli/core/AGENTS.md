@@ -131,9 +131,9 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   where level and format are the flags, else `logging.level` / `logging.format` of that
   configuration, else info and text. `WithInitialiser` makes `Run` fail; use
   `host.WithInitialiser`. A hosted command logs through the Host's logger, which the options of
-  `WithLogging` / `WithRedaction` do not configure, so without `UseLogging` for that Host `Run` fails
-  (a `Configure` step) when the App has `WithRedaction`, or `WithLogging` while the Host's logger
-  `FollowsDefault()`; `WithLogging` beside an explicit `host.WithLogger` runs. Invariants:
+  `WithLogging` / `WithRedaction` configure only through `UseLogging`, so `Run` fails (a `Configure`
+  step) when the App has either and `UseLogging` did not build that logger. A tool with its own
+  `host.WithLogger` logger omits `WithLogging` and gives that logger its own Redaction. Invariants:
   - There is one signal path: `Task` calls `host.UseSignals` and the hosted `Env.Interrupts` is
     nil.
   - `commandExit` is opaque (no `Unwrap`), so the Host cannot drop the exit code as a context end
@@ -145,7 +145,8 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   - A hosted run never sets `slog`'s default (the Host decides) and never closes the Host's logger.
   - `dryRun` parses the command line without running it and decides whether a configuration step is
     registered: none for `SkipConfig`, `--help`, completion or a usage error, so these work with a
-    broken file. It also gives the logging step its flags.
+    broken file. It also gives the logging step its flags. The hosted logging hook runs ahead of the
+    configuration hook, so a refused logging flag is reported although no configuration is loaded.
   - The layers `host_config.go` builds restate those of `command/config`'s `Options.Load` and must
     match them.
   - Raw output goes through a `RedactingWriter` of its own per stream, never through the logger's

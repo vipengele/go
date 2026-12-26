@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -107,12 +106,10 @@ func blocked(ctx context.Context) error {
 
 func TestHostedCommandLineBehavesAsExecuteArgs(t *testing.T) {
 	tests := []struct {
-		name     string
-		args     []string
-		hostOpts []host.Option
-		opts     []cli.Option
-		add      []*spec.Command
-		code     int
+		name string
+		args []string
+		add  []*spec.Command
+		code int
 	}{
 		{name: "version", args: []string{"version"}},
 		{name: "help", args: []string{"--help"}},
@@ -124,16 +121,11 @@ func TestHostedCommandLineBehavesAsExecuteArgs(t *testing.T) {
 			name: "invalid tree", args: []string{"greet"},
 			add: []*spec.Command{{Name: "version", Summary: "Taken"}}, code: cli.ExitError,
 		},
-		{
-			name: "logging flag with an unknown value", args: []string{"greet", "--log-level", "loud"},
-			hostOpts: []host.Option{host.WithLogger(discardLogger(t))},
-			opts:     []cli.Option{cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging()}, code: cli.ExitUsage,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newHosted(t, tt.args, tt.hostOpts, tt.opts...)
-			plain := cli.New(identity(), tt.opts...)
+			f := newHosted(t, tt.args, nil)
+			plain := cli.New(identity())
 			for _, cmd := range append(newRoot().Commands[:1:1], tt.add...) {
 				f.app.Add(cmd)
 				plain.Add(cmd)
@@ -148,16 +140,6 @@ func TestHostedCommandLineBehavesAsExecuteArgs(t *testing.T) {
 			}
 		})
 	}
-}
-
-// discardLogger returns a logger of its own for a Host, which does not follow the slog default.
-func discardLogger(t *testing.T) *logging.Logger {
-	t.Helper()
-	logger, err := logging.New(logging.Options{Writer: io.Discard})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return logger
 }
 
 func TestHostedCommandReadsTheEnvironmentOfTheHost(t *testing.T) {
@@ -491,40 +473,29 @@ func TestHostedAppRefusesAnInitialiser(t *testing.T) {
 }
 
 func TestHostedCommandLogsThroughTheLoggerOfTheHost(t *testing.T) {
-	tests := []struct {
-		name string
-		opts []cli.Option
-	}{
-		{name: "without WithLogging"},
-		{name: "with WithLogging", opts: []cli.Option{cli.WithVerbose(), cli.WithQuiet(), cli.WithLogging()}},
+	var logs bytes.Buffer
+	logger, err := logging.New(logging.Options{Writer: &logs})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var logs bytes.Buffer
-			logger, err := logging.New(logging.Options{Writer: &logs})
-			if err != nil {
-				t.Fatal(err)
+	before := slog.Default()
+	f := newHosted(t, []string{"run"}, []host.Option{host.WithLogger(logger)})
+	f.app.Add(runCommand(func(ctx context.Context) error {
+		if got, ok := cli.LoggerFrom(ctx); !ok || got != logger {
+			t.Errorf("LoggerFrom = %p, %t; want the logger of the Host", got, ok)
+		}
+		f.host.Add(host.NewTask("after", func(context.Context) error {
+			if logs.Len() > 0 {
+				t.Errorf("logs %q; want the unfinished line held once the command has ended", logs.String())
 			}
-			before := slog.Default()
-			f := newHosted(t, []string{"run"}, []host.Option{host.WithLogger(logger)}, tt.opts...)
-			f.app.Add(runCommand(func(ctx context.Context) error {
-				if got, ok := cli.LoggerFrom(ctx); !ok || got != logger {
-					t.Errorf("LoggerFrom = %p, %t; want the logger of the Host", got, ok)
-				}
-				f.host.Add(host.NewTask("after", func(context.Context) error {
-					if logs.Len() > 0 {
-						t.Errorf("logs %q; want the unfinished line held once the command has ended", logs.String())
-					}
-					return nil
-				}))
-				_, err := logger.Writer().Write([]byte("unfinished"))
-				return err
-			}))
-			f.want(cli.ExitOK, "")
-			if slog.Default() != before {
-				t.Error("the run replaced slog's default logger")
-			}
-		})
+			return nil
+		}))
+		_, err := logger.Writer().Write([]byte("unfinished"))
+		return err
+	}))
+	f.want(cli.ExitOK, "")
+	if slog.Default() != before {
+		t.Error("the run replaced slog's default logger")
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"go.vipengele.org/cli/core/internal/cobra"
 	"go.vipengele.org/cli/core/internal/errrender"
+	clilogging "go.vipengele.org/cli/core/logging"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/terminal"
 	"go.vipengele.org/host"
@@ -50,12 +51,11 @@ const (
 // h starts the static root, so [WithInitialiser] does not apply: with one, Run fails before it
 // starts anything, and [host.WithInitialiser] takes its place.
 //
-// The command logs through the logger of h, which [LoggerFrom] returns with or without
-// [WithLogging]. The flags of WithLogging are checked and leave that logger as it is, and the rules
-// of [WithRedaction] do not apply to it; [UseLogging] has h build its logger from both. So, without
-// UseLogging for h, Run fails before it starts anything when the App has WithRedaction, or has
-// WithLogging while the logger of h writes through the [slog] default
-// (see [logging.Logger.FollowsDefault]), as that of a Host without [host.WithLogger] does.
+// The command logs through the logger of h, which [LoggerFrom] returns. The flags of [WithLogging]
+// and the rules of [WithRedaction] apply to that logger only when [UseLogging] has h build it from
+// them, so Run fails before it starts anything when the App has either option and UseLogging did not
+// build the logger of h. A tool with a logger of its own, given to h with [host.WithLogger], omits
+// WithLogging and gives that logger its own Redaction.
 //
 // The error of a command is written to standard error as the command ends. The Task then exits with
 // an error that holds its exit code alone and unwraps to nothing. A command that the stop of h
@@ -77,7 +77,7 @@ func (a *App) Task(h *host.Host) host.Task {
 		h.Configure(func(h *host.Host) error {
 			logger := h.Logger()
 			built := a.hostedLogs != nil && a.hostedLogs == logger.Writer()
-			if built || !a.settings.redactionSet && (loggingProblem(a.settings) != nil || !logger.FollowsDefault()) {
+			if built || !a.settings.redactionSet && loggingProblem(a.settings) != nil {
 				return nil
 			}
 			return errors.New("cli: WithLogging and WithRedaction do not configure the logger of the Host: use cli.UseLogging")
@@ -230,11 +230,14 @@ func (a *App) hostedStderr() io.Writer {
 	return os.Stderr
 }
 
-// parsedLine is a command line that names a command with a run function and that the tree accepts.
+// parsedLine is a command line that names a command with a run function and that the tree and the
+// flags of [WithLogging] accept.
 type parsedLine struct {
-	inv            *spec.Invocation
-	cmd            spec.CommandInfo
-	logFlags       loggingFlags
+	inv      *spec.Invocation
+	cmd      spec.CommandInfo
+	logFlags loggingFlags
+	// logOptions is what logFlags select, and zero when the App does not take [WithLogging].
+	logOptions     clilogging.Options
 	verbose, quiet *spec.FlagOf[bool]
 }
 
@@ -276,7 +279,17 @@ func (a *App) dryRun(h *host.Host) (parsedLine, bool) {
 		Output:     outputResolver{identity: &a.identity, flags: flags}.resolve,
 		Completion: a.settings.completion,
 		PreRun: []func(context.Context, *spec.Invocation, spec.CommandInfo) (context.Context, error){func(ctx context.Context, inv *spec.Invocation, cmd spec.CommandInfo) (context.Context, error) {
-			parsed = parsedLine{inv: inv, cmd: cmd, logFlags: logFlags, verbose: flags.verbose, quiet: flags.quiet}
+			var opts clilogging.Options
+			if logFlags.level != nil {
+				var err error
+				if opts, err = logFlags.options(inv, flags.verbose, flags.quiet); err != nil {
+					return ctx, errParsed
+				}
+			}
+			parsed = parsedLine{
+				inv: inv, cmd: cmd, logFlags: logFlags, logOptions: opts,
+				verbose: flags.verbose, quiet: flags.quiet,
+			}
 			return ctx, errParsed
 		}},
 	}

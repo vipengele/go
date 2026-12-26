@@ -329,11 +329,13 @@ func (a *App) run(ctx context.Context, env *spec.Env, args []string, h *host.Hos
 	if c := a.hostedConfig; c != nil && c.host == h {
 		conf.hook = c.hook
 	}
-	logHook := logFlags.hook(flags.verbose, flags.quiet)
+	hook := chainHooks(a.settings.layoutHook(), conf.hook, logFlags.hook(flags.verbose, flags.quiet))
 	if h != nil {
-		logHook = logFlags.hostedHook(h, flags.verbose, flags.quiet)
+		// A Host loads no configuration for a command line whose logging flags are refused, so the
+		// refusal runs ahead of the configuration hook, which fails without one.
+		hook = chainHooks(a.settings.layoutHook(), logFlags.hostedHook(h, flags.verbose, flags.quiet), conf.hook)
 	}
-	pre, post := a.settings.hookFuncs(chainHooks(a.settings.layoutHook(), conf.hook, logHook))
+	pre, post := a.settings.hookFuncs(hook)
 	cfg := cobra.Config{Output: resolver.resolve, PreRun: pre, PostRun: post, Completion: a.settings.completion}
 	return executeArgsEnded(ctx, env, a.root(flags, logFlags, conf.group), args, cfg,
 		logFlags.flush, a.settings.exitMatchers, a.settings.errorRenderers...)
