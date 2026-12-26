@@ -1,7 +1,4 @@
-// Package urlredact withholds the messages that may hold a URL credential from the text of an error,
-// so that daemon, its selfupdate package and daemon/telemetry log, report and export errors through
-// one rule.
-package urlredact
+package redaction
 
 import (
 	"fmt"
@@ -12,8 +9,9 @@ import (
 	"strings"
 )
 
-// redacted stands for a withheld message, or for the withheld part of a *url.Error's URL.
-const redacted = "[redacted]"
+// withheldText stands for a withheld message, or for the withheld part of a *url.Error's URL. It is no
+// marker, as no Rule writes it.
+const withheldText = "[redacted]"
 
 var (
 	// suspect matches a message that may hold a URL credential or text a server sent. It answers only
@@ -33,9 +31,10 @@ var (
 	status = regexp.MustCompile(`unexpected status \d+`)
 )
 
-// Error returns err with a text that holds no URL credential. The result wraps err, so errors.Is and
-// errors.As see the original chain. An err whose text holds nothing to withhold, nil included, is
-// returned as it is.
+// Error returns err with a text that holds no URL credential, whatever [Redaction] the application
+// uses; [Redactor.Error] applies it under [Redaction.HTTP] only. The result wraps err, so errors.Is and
+// errors.As see the original chain. An err whose text holds nothing to withhold, nil and a result of
+// Error included, is returned as it is, so a second pass changes nothing.
 //
 // The text is built from the chain, one error at a time, and each error's own message, its text
 // without that of the errors it wraps, is kept whole or withheld whole. So nothing depends on where
@@ -63,9 +62,10 @@ func Error(err error) error {
 	return &redactedError{text: text, err: err}
 }
 
-// Text returns text, or what [Error] gives for an error with that message and no cause: a string has
-// no chain to tell a URL from what follows it, so all of it is withheld.
-func Text(text string) string {
+// ErrorText returns text, the text of an error whose chain is lost, or "[redacted]" and the status of an
+// update.StatusError when text may hold a URL credential: a string has no chain to tell a URL from what
+// follows it, so all of it is withheld.
+func ErrorText(text string) string {
 	if !suspect.MatchString(text) {
 		return text
 	}
@@ -75,16 +75,22 @@ func Text(text string) string {
 // withhold returns what stands for message, with the status of an update.StatusError kept.
 func withhold(message string) string {
 	if s := status.FindString(message); s != "" {
-		return redacted + ": " + s
+		return withheldText + ": " + s
 	}
-	return redacted
+	return withheldText
 }
 
 // render returns the text of err as Error describes it. fromPeer says that an error around err names a
 // URL, so that what err quotes may be what a server sent.
 func render(err error, fromPeer bool) string {
-	if ue, ok := err.(*url.Error); ok && ue.Err != nil { //nolint:errorlint // each error of the chain is rendered by itself
-		return fmt.Sprintf("%s %s: %s", ue.Op, strconv.Quote(showURL(ue.URL)), renderCause(ue))
+	switch e := err.(type) { //nolint:errorlint // each error of the chain is rendered by itself
+	case *redactedError:
+		// Its text, judged as a message, would lose the causes it shows.
+		return render(e.err, fromPeer)
+	case *url.Error:
+		if e.Err != nil {
+			return fmt.Sprintf("%s %s: %s", e.Op, strconv.Quote(showURL(e.URL)), renderCause(e))
+		}
 	}
 
 	// own is the message of err without the texts of its causes. A cause whose text err does not print
@@ -113,7 +119,7 @@ func render(err error, fromPeer bool) string {
 		case withheld:
 			return fmt.Sprintf("%T %s", err, withhold(message))
 		case quotesPeer && quotes:
-			return before + redacted
+			return before + withheldText
 		}
 		return raw
 	}
@@ -157,10 +163,10 @@ func causes(err error) []error {
 // showURL returns the part of raw, a URL and nothing else, that holds no credential.
 func showURL(raw string) string {
 	if strings.Contains(raw, "@") {
-		return redacted
+		return withheldText
 	}
 	if i := strings.IndexAny(raw, "?#"); i >= 0 {
-		return raw[:i] + redacted
+		return raw[:i] + withheldText
 	}
 	return raw
 }
@@ -171,7 +177,7 @@ func renderCause(ue *url.Error) string {
 	if strings.Contains(ue.URL, "@") {
 		u, err := url.Parse(ue.URL)
 		if err == nil && u.User == nil && u.Host != "" && strings.Contains(ue.Err.Error(), u.Hostname()) {
-			return redacted
+			return withheldText
 		}
 	}
 	return render(ue.Err, true)

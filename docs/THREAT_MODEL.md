@@ -95,7 +95,8 @@ wrote it.
 ## Mechanisms to reuse
 
 - **Redaction**: `commons/redaction` holds every rule on what is sensitive; `commons/logging` applies it
-  to records (ADR-0054).
+  to records (ADR-0054). A URL credential in the text of an error is withheld in a record when the
+  `Redaction` holds the HTTP Policy; code whose error text leaves by another way calls `redaction.Error`.
 - **Identity**: `commons/securityctx`. Only code that has just authenticated a caller calls `Establish`; a
   context with no security context grants nothing (ADR-0095).
 - **Serving HTTP**: `httpserver.New`, whose middleware order cannot be changed (ADR-0084).

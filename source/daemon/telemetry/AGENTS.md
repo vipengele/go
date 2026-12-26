@@ -32,7 +32,7 @@ Run from `source/daemon/telemetry`: `go build ./...`, `go vet ./...`, `go test -
 - `observer.go` — the spans, one per member start, stop, failure, reload and update event sequence:
   `daemon.member.start`, `daemon.member.stop`, `daemon.member.failure`, `daemon.reload` and
   `daemon.update`, with the attributes `daemon.member`, `daemon.reload.members` and `daemon.event`.
-  A span carries `error.type`, and the error text, through `urlredact.Error` and then the
+  A span carries `error.type`, and the error text, through `redaction.Error` and then the
   `WithRedaction` Redaction, as its Error status description, never unredacted text; a rejected reload's span has
   no description.
 - `metrics.go` — `startProcessMetrics`, the runtime and host instrumentation.
@@ -51,7 +51,8 @@ Run from `source/daemon/telemetry`: `go build ./...`, `go vet ./...`, `go test -
   written line (the object of a `WithGroup` group under a sensitive key name) is exported
   unredacted; a secret is logged as an attribute whose key the `Redaction` names. Error text the
   companions of `daemon` log under `"err"` has each message that may hold a URL credential
-  withheld (`daemon/internal/urlredact`); any other credential the `Redaction` does not match
+  withheld (`redaction.Error`) whatever the `Redaction` is, and so has an error the tool logs itself
+  as an attribute, `Host.Run`'s included, when the `Redaction` holds the HTTP Policy; any other credential the `Redaction` does not match
   reaches the collector, and the tool adds a `Pattern` rule, since `Keys` never matches a
   `name=value` parameter inside a string. `redaction_test.go` guards the query case with the HTTP
   preset and no `Pattern` rule. A nil logger attaches no bridge,
@@ -61,7 +62,7 @@ Run from `source/daemon/telemetry`: `go build ./...`, `go vet ./...`, `go test -
   `logger.Handler()` (cli core's `WithLogging`); a tool keeps those off the collector by passing
   `Setup` a Logger that is not the slog default. Records written before `Setup` are not exported.
 - A span carries error text only with `WithRedaction`, as the Error status description, put
-  through `urlredact.Error`, since the Host's error is unstripped and no Redaction has a rule for a
+  through `redaction.Error`, since the Host's error is unstripped and `Redactor.Text` has no rule for a
   URL credential, and then redacted by the Redaction the tool builds its logger with (one
   `redaction.Redactor`, never one reached through a logger). Without it a failure is labelled by a sentinel of `daemon`, `host` or `httpserver`, or the innermost error
   type (`errType`) alone, so no text is exported unredacted by default. The zero Redaction redacts

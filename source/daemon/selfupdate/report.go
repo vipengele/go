@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"runtime/debug"
 
-	"go.vipengele.org/daemon/internal/urlredact"
+	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/host"
 	"go.vipengele.org/httpserver/health"
 )
@@ -48,7 +48,7 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 			FromVersion:  rec.FromVersion,
 			ToVersion:    rec.ToVersion,
 			BootAttempts: rec.BootAttempts,
-			Reason:       urlredact.Text(rec.Reason),
+			Reason:       redaction.ErrorText(rec.Reason),
 			StartedAt:    rec.StartedAt,
 			UpdatedAt:    rec.UpdatedAt,
 		}
@@ -59,7 +59,7 @@ func Reporter(store Store, release func(ctx context.Context) (ReleaseInfo, error
 
 		info, err := recovered(func() (ReleaseInfo, error) { return release(ctx) })
 		if err != nil {
-			st.Error = fmt.Sprintf("selfupdate: release info: %v", urlredact.Error(err))
+			st.Error = fmt.Sprintf("selfupdate: release info: %v", redaction.Error(err))
 
 			return st
 		}
@@ -85,7 +85,7 @@ func recovered[T any](call func() (T, error)) (v T, err error) {
 
 // unreadable is the status of a record that could not be read.
 func unreadable(err error) health.UpdateStatus {
-	return health.UpdateStatus{State: health.UpdateUnknown, Error: urlredact.Error(err).Error()}
+	return health.UpdateStatus{State: health.UpdateUnknown, Error: redaction.Error(err).Error()}
 }
 
 // updateState maps a Status to its health.UpdateState. A Status outside the four, which a decoded

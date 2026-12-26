@@ -1,4 +1,4 @@
-package urlredact
+package redaction
 
 import (
 	"errors"
@@ -137,13 +137,60 @@ func TestErrorStripsURLCredentialsFromTheText(t *testing.T) {
 			if !errors.Is(got, tt.err) {
 				t.Errorf("Error = %v, want it to wrap %v", got, tt.err)
 			}
+			requireStable(t, got)
+		})
+	}
+}
+
+// requireStable fails t unless a second pass over err, a result of Error, changes nothing.
+func requireStable(t *testing.T, err error) {
+	t.Helper()
+	if again := Error(err); again != err {
+		t.Errorf("Error of %q = %q, want the error itself", err, again)
+	}
+	if wrapped := fmt.Errorf("daemon: %w", err); Error(wrapped) != wrapped {
+		t.Errorf("Error of %q = %q, want the error itself", wrapped, Error(wrapped))
+	}
+}
+
+// An error redacted by itself is judged again below a message with a URL, where what it quotes may be
+// what a server sent.
+func TestErrorJudgesARedactedErrorBelowAURL(t *testing.T) {
+	token := &url.Error{Op: "Get", URL: "https://h/p?s3cret", Err: io.EOF}
+	inner := Error(errors.Join(errors.New(`malformed line: "s3cret"`), token))
+	got := Error(fmt.Errorf("GET https://h/p: %w", inner)).Error()
+	if want := "GET https://h/p: malformed line: [redacted]\nGet \"https://h/p[redacted]\": EOF"; got != want {
+		t.Errorf("Error = %s\nwant    %s", got, want)
+	}
+}
+
+func TestRedactorErrorAppliesTheHTTPPolicyOnly(t *testing.T) {
+	err := &url.Error{Op: "Get", URL: "https://h/p?access_token=s3cret", Err: io.EOF}
+	const clean = `Get "https://h/p[redacted]": EOF`
+	tests := []struct {
+		name string
+		red  Redaction
+		want string
+	}{
+		{"zero", NewRedaction(), err.Error()},
+		{"every other rule", NewRedaction().Identity().Health().Payment().Keys("token").Prefixes("ghp_"), err.Error()},
+		{"HTTP", NewRedaction().HTTP(), clean},
+		{"HTTP before another rule", NewRedaction().HTTP().Keys("token"), clean},
+		{"HTTP merged in", NewRedaction().Identity().With(NewRedaction().HTTP()), clean},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := New(tt.red).Error(err)
+			if got.Error() != tt.want || !errors.Is(got, err) {
+				t.Errorf("Error = %v, want %s, wrapping the error", got, tt.want)
+			}
 		})
 	}
 }
 
 // A credential is placed in every part of a URL that can hold one, printed in every way an error
 // prints a URL.
-func TestTextHoldsNoURLCredentialHoweverItIsPrinted(t *testing.T) {
+func TestErrorTextHoldsNoURLCredentialHoweverItIsPrinted(t *testing.T) {
 	urls := []string{
 		"https://s3cret@h/p", "https://u:s3cret@h:1/p", "https://s3cret:***@h/p", "//s3cret@h/p", "//u:s3cret@h/p", "u:s3cret@h:1",
 		"https://u:s3cret/x@h/p", "https://u:a s3cret@h/p", "u:a s3cret@h:1", "https:// s3cret@h/p",
@@ -170,13 +217,19 @@ func TestTextHoldsNoURLCredentialHoweverItIsPrinted(t *testing.T) {
 			for _, u := range urls {
 				text := fmt.Sprintf(wrapper, quote(u))
 				cause := errors.New("boom")
-				for _, got := range []string{
-					Text(text), Error(errors.New(text)).Error(), Error(fmt.Errorf("%s: %w", text, cause)).Error(),
-					Error(&url.Error{Op: "Get", URL: u, Err: errors.New(text)}).Error(),
+				clean := ErrorText(text)
+				if again := ErrorText(clean); again != clean {
+					t.Errorf("ErrorText of %q = %q, want it unchanged", clean, again)
+				}
+				for _, got := range []error{
+					errors.New(clean), Error(errors.New(text)), Error(fmt.Errorf("%s: %w", text, cause)),
+					Error(&url.Error{Op: "Get", URL: u, Err: errors.New(text)}),
+					Error(&url.Error{Op: "Get", URL: "https://h/a", Err: &url.Error{Op: "Get", URL: u, Err: cause}}),
 				} {
-					if strings.Contains(got, "s3cret") {
+					if strings.Contains(got.Error(), "s3cret") {
 						t.Errorf("%s: %s gives %s, still holds the credential", quoting, text, got)
 					}
+					requireStable(t, got)
 				}
 			}
 		}

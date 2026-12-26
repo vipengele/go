@@ -291,3 +291,40 @@ func TestExportedLogsCarryNoURLQueryCredentialWithoutAPatternRule(t *testing.T) 
 		t.Errorf("exported output lacks the stripped URL, so the error text was not exported:\n%s", raw)
 	}
 }
+
+// The error Run returns holds the URL credentials of a member's failure, so the record a tool logs it in
+// has them withheld by the logger's HTTP Policy, in the written line and in what is exported.
+func TestTheErrorOfRunIsLoggedAndExportedWithNoURLCredential(t *testing.T) {
+	const secret = "SECRET-access-token-9876"
+
+	var written bytes.Buffer
+	logger, err := logging.New(logging.Options{Writer: &written, Redaction: redaction.NewRedaction().HTTP()})
+	if err != nil {
+		t.Fatalf("logging.New: %v", err)
+	}
+	out := &lockedBuffer{}
+	res, err := Setup(t.Context(), stdoutSettings(), logger, WithTelemetryOptions(telemetry.WithWriter(out)))
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	h, err := host.New(host.Secondary(), host.WithLogger(logger))
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	h.Add(host.NewService("failing", func(context.Context) error {
+		return &url.Error{Op: "Get", URL: "https://h/p?access_token=" + secret, Err: errors.New("connection refused")}
+	}))
+	runErr := h.Run(t.Context())
+	if runErr == nil || !strings.Contains(runErr.Error(), secret) {
+		t.Fatalf("Run = %v, want an error that holds the credential", runErr)
+	}
+	logger.ErrorContext(t.Context(), "daemon ended", "err", runErr)
+	if err := res.Telemetry().Shutdown(t.Context()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	for where, raw := range map[string][]byte{"written": written.Bytes(), "exported": out.Bytes()} {
+		if bytes.Contains(raw, []byte(secret)) || !bytes.Contains(raw, []byte("connection refused")) {
+			t.Errorf("%s output holds the credential or lacks the cause:\n%s", where, raw)
+		}
+	}
+}

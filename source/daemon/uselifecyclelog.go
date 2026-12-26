@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"go.vipengele.org/commons/execctx"
-	"go.vipengele.org/daemon/internal/urlredact"
+	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/host"
 )
 
@@ -45,7 +45,7 @@ const orderLifecycleLog = host.OrderFirst + 1
 //   - "member panicked", at Error, in place of any of the failures when it carries a *host.PanicError.
 //
 // A failure carries its error under "err", with the messages that may hold a URL credential withheld as
-// urlredact.Error says.
+// redaction.Error says.
 // A failure in a Group is reported for the member and again for each Group around it, and each is
 // written. The events of a reload and of the update guard are left to UseReload and UseUpdateGuard,
 // which log them.
@@ -85,7 +85,7 @@ func (c *lifecycleLogCompanion) Observe(ctx context.Context, e host.Event) {
 	}
 	attrs := []slog.Attr{slog.String("member", e.Member)}
 	if e.Err != nil {
-		attrs = append(attrs, slog.Any("err", urlredact.Error(e.Err)))
+		attrs = append(attrs, slog.Any("err", redaction.Error(e.Err)))
 	}
 	c.h.Logger().LogAttrs(ctx, level, msg, attrs...)
 }

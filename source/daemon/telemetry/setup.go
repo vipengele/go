@@ -107,8 +107,9 @@ func (r *Result) Use(h *host.Host) {
 // stopping or failing unless daemon.UseLifecycleLog is used, whose records are exported like any
 // other; without it the spans are what tells of those, and Run returns the errors. Error text the
 // companions of go.vipengele.org/daemon log under "err" has each message that may hold a
-// URL credential withheld; any other credential in it, or in an error a tool logs
-// itself, Run's included, that the Redaction does not match reaches the collector, so a tool that
+// URL credential withheld whatever the Redaction is, and so has an error a tool logs itself as an
+// attribute, Run's included, when the Redaction holds the HTTP Policy (Redaction.HTTP). Any other
+// credential in error text that the Redaction does not match reaches the collector, so a tool that
 // exports logs adds a Redaction.Pattern rule for it: Redaction.Keys matches an attribute key, "Name:"
 // in text and a JSON key, never a name=value parameter inside a string.
 //

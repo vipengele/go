@@ -35,6 +35,12 @@
 // Content return an error wrapping [ErrCannotRedact] for input they cannot judge, and a Writer
 // replaces such a line whole by a marker.
 //
+// The text of an error can hold a credential in a URL, such as the query of a [net/url.Error]'s URL, where
+// no key or prefix names it. [Error] returns the error with each message of its chain that may hold one
+// withheld, and [ErrorText] does so for an error that is a string; both write "[redacted]". They need no
+// Redaction, so a program calls them where the text of an error leaves by another way than a logger.
+// [Redactor.Error] applies [Error] under [Redaction.HTTP].
+//
 // [Redaction.Identity] narrows two of its rules in free text, so ordinary diagnostics survive it.
 // Its keys that are ordinary words, address, zip, phone, mobile and telephone, match as "Name:" only
 // after the start of the text, a line break or a delimiter, so "Address: 1 Main St" is redacted and

@@ -33,6 +33,17 @@ describe what is sensitive and have nothing to do with `slog`, so they move to t
   when that is 2 or fewer and otherwise `ceil` at the front and `floor` at the end, and the rest
   become `*`. A value of 3 runes or fewer is fully masked. Where a text writer cuts a value across
   its pieces, `partial` falls back to the typed marker.
+- **URL credentials in error text are a rule of the HTTP Policy that reads the chain.** The text of an
+  error can print a URL whose userinfo, query or fragment is a credential, and no key, prefix or pattern
+  tells where such a URL ends. `redaction.Error` renders the chain one error at a time: a `*url.Error`
+  keeps its URL up to the query, and any other message that may hold a URL credential, or that quotes
+  what a server sent, is withheld whole as `[redacted]`, its causes still shown. The result wraps the
+  error, and a second pass changes nothing. It is no Finder and Strategy, since a Finder reads one text
+  and has no chain. `commons/logging` applies it to every attribute value that is an error when the
+  `Redaction` holds the HTTP Policy, before every other Rule, so the application still decides (ADR-0051)
+  and an error a tool logs itself is covered like one a library logs. Code whose error text leaves by
+  another way than such a logger, such as `daemon`'s `/status`, rollback reason and spans, calls
+  `redaction.Error`, or `redaction.ErrorText` for a string, itself.
 - **A path Rule applies wherever the Redaction goes.** `commons/logging` applies it to slog
   attributes, with groups and attribute names as the path, and to each complete JSON line. A line too
   long for the writer's buffer falls back to the name, prefix and pattern Finders, and the
@@ -63,5 +74,14 @@ describe what is sensitive and have nothing to do with `slog`, so they move to t
 ## Consequences
 
 `logging.Redaction` and the rule builders become `redaction.*`, a breaking change at v0 for every
-consumer of the logging package. `httpclient` redacts URLs structurally and error text by net/http's
-wording, which are not Rules and stay where they are.
+consumer of the logging package.
+
+`httpclient`'s own cleaning of a URL and of an error's text stays where it is, beside `redaction.Error`.
+`httpclient` cleans the error of a request it sent itself: it knows the request's URL and the wording
+of net/http, so it cuts only what holds a credential, and does so for every caller, with a logger or
+without. `redaction.Error` is given an error of unknown origin, knows neither, and withholds each
+message that may hold a URL credential.
+
+An error that prints an `@`, `?` or `#` in a message with a URL or a path loses that message in a log
+under the HTTP Policy, credential or not. The cost is accepted because each attempt to cut only the
+credential out of a text misses a form of URL.

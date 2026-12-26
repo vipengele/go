@@ -37,18 +37,15 @@ golangci-lint run
   `ErrRestartRequired` alone (an error beside a rollback is logged, never joined, since a join
   makes `RestartRequested` false), and `confirmUpdate`, whose error is logged.
   Tests: `useupdate_test.go`, helpers in `update_guard_test.go`.
-- `internal/urlredact/` — `Error(err)`, the one rule for URL credentials in logged and reported
-  error text: it renders the chain one error at a time and keeps each error's own message whole or
-  replaces it whole by `[redacted]`, so nothing depends on where a URL starts or ends in a text;
-  `suspect` only answers whether a message may hold a URL credential, and only a `*url.Error`, whose
-  URL is a field, is shown in part. A message that quotes what a server sent goes too, by the
-  error's place in the chain or its type, not by its wording. The result wraps `err`. A wrap with
-  `%v` loses the chain, so its whole text is withheld. `daemon/telemetry`'s observer uses it too.
+- URL credentials in error text are withheld by `redaction.Error` of `commons` (ADR-0054), which a
+  logger applies to an error attribute only when its `Redaction` holds the HTTP Policy. `daemon` calls it
+  itself where that is not enough.
   Every record of `daemon` and `selfupdate` that carries an error of a member, a Reload, an update
   guard, a check, an install or a post-update hook logs it through this, and `selfupdate.Reporter`
-  puts its errors through it, and the record's `Reason` through `Text`, the same rule on a string.
+  puts its errors through it, and the record's `Reason` through `ErrorText`, the same rule on a string.
   The check of a `HealthChecker` member (`feed.go`) puts the error of `CheckHealth`, or the
-  `*host.PanicError` of its panic, through `Error`, since `/status` serves its text.
+  `*host.PanicError` of its panic, through `redaction.Error`, since `/status` serves its text.
+  The error `Host.Run` returns and the Event of an Observer are unstripped.
 - `restart.go` — `RestartRequested`, true only when every leaf of an error is `ErrRestartRequired`
   and none is a `*host.PanicError`.
 - `reload.go` — `Reloader[T]`, the optional interface of a member for applying a new
@@ -449,9 +446,9 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   platform; they are compared byte for byte or parsed line by line, so a CRLF checkout fails them.
 - `depguard` forbids importing `github.com/spf13/cobra` and `go.vipengele.org/cli/core` anywhere,
   and, in every file outside `daemoncmd/`, any `go.vipengele.org/` package but the module's own
-  `daemon`, `daemon/service`, `daemon/systemd` and `daemon/internal/urlredact`, `cli/spec`, `cli/spec/paths`, `filelock`, `host`,
-  `httpserver`, `httpserver/health`, `commons/clock`, `commons/envelope`, `commons/execctx` and
-  `commons/logging`; in the root package's tests also `commons/clock/clocktest`, `commons/execctx/execctxtest` and `commons/logging/logtest` (rule
+  `daemon`, `daemon/service` and `daemon/systemd`, `cli/spec`, `cli/spec/paths`, `filelock`, `host`,
+  `httpserver`, `httpserver/health`, `commons/clock`, `commons/envelope`, `commons/execctx`,
+  `commons/logging` and `commons/redaction`; in the root package's tests also `commons/clock/clocktest`, `commons/execctx/execctxtest` and `commons/logging/logtest` (rule
   `root-tests-also-import-the-test-kits`). A depguard `pkg` entry matches by prefix, so a `/**` suffix matches nothing.
 - `selfupdate/` has its own depguard rule: the same list plus `go.vipengele.org/cli/spec/version`,
   `go.vipengele.org/cli/state`, which its file store writes through, and `go.vipengele.org/update`,

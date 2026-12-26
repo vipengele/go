@@ -12,7 +12,6 @@ import (
 	"go.vipengele.org/commons/execctx"
 	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
-	"go.vipengele.org/daemon/internal/urlredact"
 	"go.vipengele.org/host"
 	"go.vipengele.org/httpserver"
 )
@@ -54,8 +53,8 @@ const (
 // error.type, the name of the sentinel, *host.PanicError or context error the error wraps, else the
 // type of the first error in its chain that is not a generic wrapper. With a redactor, the observer
 // of a Setup given WithRedaction, the Error status description is the error's text as
-// urlredact.Error gives it, redacted by the Redaction the tool's logger applies: the Host gives its
-// observers the error with any URL credentials left in, and a Redaction has no rule for those.
+// redaction.Error gives it, redacted by the Redaction the tool's logger applies: the Host gives its
+// observers the error with any URL credentials left in, and redaction.Redactor.Text has no rule for those.
 // Without a redactor the status has no description and a span carries no error text, since nothing
 // redacts it. A rejected reload has no description with a redactor either: its error may quote a
 // configuration value that no redaction rule recognises. An event that ends a span none started is
@@ -158,7 +157,7 @@ func (o *observer) end(s trace.Span, e host.Event) {
 		s.SetAttributes(attribute.String(attrErrType, errType(e.Err)))
 		var description string
 		if o.redactor != nil && e.Kind != host.EventReloadRejected {
-			description = o.redactor.Text(urlredact.Error(e.Err).Error())
+			description = o.redactor.Text(redaction.Error(e.Err).Error())
 		}
 		s.SetStatus(codes.Error, description)
 	}

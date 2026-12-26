@@ -952,7 +952,9 @@ _Avoid_: filter, matcher
 
 **Policy**:
 A named, ordered bundle of **Rule**s for one kind of sensitive data (HTTP credentials, identity,
-health, payment), added to a **Redaction** as a unit. No Policy is always on.
+health, payment), added to a **Redaction** as a unit. No Policy is always on. The HTTP Policy also
+withholds the URL credentials in the text of an error, a rule that reads the error's chain and so is no
+**Rule** (ADR-0054).
 _Avoid_: rule set, baseline
 
 **Finder**:

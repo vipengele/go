@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"go.vipengele.org/daemon/internal/urlredact"
+	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/httpserver/health"
 )
 
@@ -28,7 +28,7 @@ func memberCheck(name string, running func() error, hc HealthChecker) health.Nam
 			}
 			// /status serves the text of the error. A panic is recovered here, since health would
 			// serve its value as written.
-			return urlredact.Error(guard(name, func() error { return hc.CheckHealth(ctx) }).err)
+			return redaction.Error(guard(name, func() error { return hc.CheckHealth(ctx) }).err)
 		},
 		Kinds: []health.Kind{health.Readiness},
 	}

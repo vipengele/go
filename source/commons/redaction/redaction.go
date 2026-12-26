@@ -101,6 +101,12 @@ func (r Redaction) add(rules ...Rule) Redaction {
 // HTTP returns r with the HTTP credentials added: the keys Authorization, Proxy-Authorization,
 // Cookie and Set-Cookie, and the prefixes "Bearer " and "Basic ", the scheme in any letter case, as
 // HTTP reads it. Their Strategy is Marker, with the marker "[REDACTED:credential]".
+//
+// It also holds the rule for a URL credential in the text of an error, a userinfo, query or fragment,
+// which [Redactor.Error] applies as [Error] describes and a logger of
+// go.vipengele.org/commons/logging to each attribute value that is an error. That rule is no Rule of
+// the list: it reads the chain of an error, which text has none of, so a URL credential in a string is
+// left as it is.
 func (r Redaction) HTTP() Redaction { return r.add(httpPolicy()...) }
 
 // Identity returns r with personal identity data added: the keys of a social security number

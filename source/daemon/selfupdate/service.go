@@ -12,8 +12,8 @@ import (
 	"go.vipengele.org/cli/spec/version"
 	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
-	"go.vipengele.org/daemon/internal/urlredact"
 	"go.vipengele.org/host"
 	"go.vipengele.org/update"
 )
@@ -366,10 +366,10 @@ func (s *scheduler) finishCycle(ctx context.Context, timedOut bool, err error) {
 	serviceAttr := slog.String("service", s.name)
 	switch {
 	case panicked:
-		s.logger.LogAttrs(ctx, slog.LevelError, msgCheckPanicked, serviceAttr, slog.Any("err", urlredact.Error(err)))
+		s.logger.LogAttrs(ctx, slog.LevelError, msgCheckPanicked, serviceAttr, slog.Any("err", redaction.Error(err)))
 		s.end(err)
 	case restart:
-		s.logger.LogAttrs(ctx, slog.LevelInfo, msgRestartRequired, serviceAttr, slog.Any("err", urlredact.Error(err)))
+		s.logger.LogAttrs(ctx, slog.LevelInfo, msgRestartRequired, serviceAttr, slog.Any("err", redaction.Error(err)))
 		s.end(err)
 	case s.stopped:
 		s.end(nil)
@@ -377,9 +377,9 @@ func (s *scheduler) finishCycle(ctx context.Context, timedOut bool, err error) {
 		switch {
 		case timedOut:
 			s.logger.LogAttrs(ctx, slog.LevelWarn, msgCycleTimedOut,
-				serviceAttr, slog.Duration("timeout", s.cycleTimeout), slog.Any("err", urlredact.Error(err)))
+				serviceAttr, slog.Duration("timeout", s.cycleTimeout), slog.Any("err", redaction.Error(err)))
 		case err != nil:
-			s.logger.LogAttrs(ctx, slog.LevelWarn, msgCycleFailed, serviceAttr, slog.Any("err", urlredact.Error(err)))
+			s.logger.LogAttrs(ctx, slog.LevelWarn, msgCycleFailed, serviceAttr, slog.Any("err", redaction.Error(err)))
 		}
 		s.arm(s.untilNext())
 	}

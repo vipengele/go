@@ -8,8 +8,8 @@ import (
 	"sync"
 
 	"go.vipengele.org/cli/spec/version"
+	"go.vipengele.org/commons/redaction"
 	"go.vipengele.org/daemon"
-	"go.vipengele.org/daemon/internal/urlredact"
 	"go.vipengele.org/host"
 	"go.vipengele.org/update"
 )
@@ -216,7 +216,7 @@ func (c *cycle) run(ctx context.Context) error {
 
 	if retryAt, waits := rec.retryAt(c.machine.clock.Now()); waits && sameVersion(rec.ToVersion, rel.Tag) {
 		c.log(ctx, slog.LevelWarn, msgRetryLater, serviceAttr, currentAttr, latestAttr,
-			slog.String("reason", urlredact.Text(rec.Reason)), slog.Time("retry_at", retryAt))
+			slog.String("reason", redaction.ErrorText(rec.Reason)), slog.Time("retry_at", retryAt))
 		return nil
 	}
 
@@ -247,7 +247,7 @@ func (c *cycle) run(ctx context.Context) error {
 // check's timeout or by Stop, which the scheduler handles.
 func (c *cycle) fail(ctx context.Context, msg string, err error, attrs ...slog.Attr) {
 	level := slog.LevelWarn
-	attrs = append(attrs, slog.Any("err", urlredact.Error(err)))
+	attrs = append(attrs, slog.Any("err", redaction.Error(err)))
 	if ctx.Err() != nil {
 		level = slog.LevelDebug
 		attrs = append(attrs, slog.Any("cause", context.Cause(ctx)))
