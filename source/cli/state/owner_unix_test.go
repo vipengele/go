@@ -135,7 +135,8 @@ func TestInheritedOwnerRule(t *testing.T) {
 }
 
 // TestRealOwnerCallsGiveTheDirectorysOwner replaces the effective uid alone. The directory is the
-// test's own, so any account may make the change of owner.
+// test's own, so any account may make the change of owner. Root, whose own files need none, gives the
+// directory to another account first.
 func TestRealOwnerCallsGiveTheDirectorysOwner(t *testing.T) {
 	t.Parallel()
 
@@ -154,18 +155,44 @@ func TestRealOwnerCallsGiveTheDirectorysOwner(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "up.json")
+	uid := os.Getuid()
+
+	if uid == 0 {
+		uid = dirID
+		if err := os.Chown(dir, uid, dirID); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if err := state.WriteFileWith(s, path, []byte("new"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
 	want := ownerOf(t, dir)
-	if len(given) != 1 || given[0] != want || want.uid != os.Getuid() {
+	if len(given) != 1 || given[0] != want || want.uid != uid {
 		t.Errorf("owner given = %v, want %v once, the owner of the directory", given, want)
 	}
 
 	if got := ownerOf(t, path); got != want {
 		t.Errorf("owner of the file = %v, want %v", got, want)
+	}
+}
+
+// TestDirectoryOfRootsNeedsNoChangeOfOwner writes where changing an owner is refused, as it is for a
+// root without CAP_CHOWN.
+func TestDirectoryOfRootsNeedsNoChangeOfOwner(t *testing.T) {
+	t.Parallel()
+
+	s := state.NewSteps()
+	s.InheritOwner = true
+	s.Geteuid = func() int { return 0 }
+	s.OwnerOf = func(fs.FileInfo) (int, int) { return 0, 1000 }
+	s.Chown = func(*os.File, int, int) error { return syscall.EPERM }
+
+	path := filepath.Join(t.TempDir(), "up.json")
+
+	if err := state.WriteFileWith(s, path, []byte("new"), 0o600); err != nil {
+		t.Errorf("WriteFile: %v", err)
 	}
 }
 
@@ -199,6 +226,19 @@ func TestOwnerIsLeftAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestOptionWritesForAnyAccount gives the option as a caller does.
+func TestOptionWritesForAnyAccount(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "up.json")
+
+	if err := state.WriteFile(path, []byte("new"), 0o600, state.WithInheritedOwner()); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	assertFile(t, path, "new", 0o600)
 }
 
 func TestFailedStepOfRootKeepsTheOldFile(t *testing.T) {

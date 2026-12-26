@@ -151,7 +151,8 @@ func (s steps) writeFile(path string, data []byte, mode os.FileMode) error {
 }
 
 // writeOwned writes base in dir as root and gives it the owner of the file it replaces, a symbolic
-// link not followed, or that of dir when there is none or root owns it.
+// link not followed, or that of dir when there is none or root owns it. When that is root too, the
+// file stays as root created it and no change of owner is needed.
 //
 // The account dir belongs to can swap a file for a link at any moment, and one that owns a parent
 // can swap dir itself. So dir is opened once and every name is used inside it, and the owner and
@@ -179,7 +180,7 @@ func (s steps) writeOwned(dir, base string, data []byte, mode os.FileMode) error
 	}
 
 	_, err = s.Write(f, data)
-	if err == nil {
+	if err == nil && uid != 0 {
 		err = s.Chown(f, uid, gid)
 	}
 	if err == nil {
@@ -216,7 +217,7 @@ func (s steps) inheritedOwner(root *os.Root, base string) (uid, gid int, err err
 	if err == nil {
 		uid, gid = s.OwnerOf(info)
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return 0, 0, err
+		return uid, gid, err
 	}
 
 	if uid != 0 {
@@ -224,13 +225,11 @@ func (s steps) inheritedOwner(root *os.Root, base string) (uid, gid int, err err
 	}
 
 	info, err = root.Stat(".")
-	if err != nil {
-		return 0, 0, err
+	if err == nil {
+		uid, gid = s.OwnerOf(info)
 	}
 
-	uid, gid = s.OwnerOf(info)
-
-	return uid, gid, nil
+	return uid, gid, err
 }
 
 func (s steps) replace(tmp, final string, mode os.FileMode) error {
