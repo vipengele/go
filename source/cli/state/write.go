@@ -17,8 +17,8 @@ import (
 // the inode the path names when Replace is called, never on the handle Create returned. Open
 // returns a handle with write access, because Windows flushes a file only through such a handle.
 //
-// With InheritOwner set and Geteuid returning 0, createOwned, which reads owners with OwnerOf, takes
-// the place of Create, and Chown runs between Write and CloseWritten, on the handle createOwned returned.
+// With InheritOwner set and Geteuid returning 0, writeOwned runs instead: OwnerOf, Write, Chown,
+// Chmod, Sync and CloseWritten, all on the handle it created, then SyncDir.
 type steps struct {
 	InheritOwner bool
 	Geteuid      func() int
@@ -126,20 +126,11 @@ func (s steps) writeFile(path string, data []byte, mode os.FileMode) error {
 		dir = "."
 	}
 
-	inherit := s.InheritOwner && s.Geteuid() == 0
-
-	var (
-		f        *os.File
-		uid, gid int
-		err      error
-	)
-
-	if inherit {
-		f, uid, gid, err = s.createOwned(dir, base)
-	} else {
-		f, err = s.Create(dir, "."+base+".tmp-*")
+	if s.InheritOwner && s.Geteuid() == 0 {
+		return s.writeOwned(dir, base, data, mode)
 	}
 
+	f, err := s.Create(dir, "."+base+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("state: create temp for %s: %w", path, err)
 	}
@@ -147,10 +138,6 @@ func (s steps) writeFile(path string, data []byte, mode os.FileMode) error {
 	tmp := f.Name()
 
 	_, writeErr := s.Write(f, data)
-	if writeErr == nil && inherit {
-		writeErr = s.Chown(f, uid, gid)
-	}
-
 	if err := errors.Join(writeErr, s.CloseWritten(f)); err != nil {
 		_ = os.Remove(tmp)
 
@@ -160,39 +147,82 @@ func (s steps) writeFile(path string, data []byte, mode os.FileMode) error {
 	return s.replace(tmp, path, mode)
 }
 
-// createOwned creates the temporary file for base in dir and returns the owner to give it: that of
-// the file base names, a symbolic link not followed, or that of dir when there is none or root owns
-// it.
+// writeOwned writes base in dir as root and gives it the owner of the file it replaces, a symbolic
+// link not followed, or that of dir when there is none or root owns it.
 //
-// It opens dir once and works inside it. An account that owns a parent of dir can put another
-// directory in its place at any moment; with the path resolved twice, a file created in a directory
-// of root's could be given to the owner of the other one.
-func (s steps) createOwned(dir, base string) (f *os.File, uid, gid int, err error) {
+// The account dir belongs to can swap a file for a link at any moment, and one that owns a parent
+// can swap dir itself. So dir is opened once and every name is used inside it, and the owner and
+// the mode change only through the handle of the file created here. By path, that account could make
+// root change a file of its choosing.
+func (s steps) writeOwned(dir, base string, data []byte, mode os.FileMode) error {
+	path := filepath.Join(dir, base)
+
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, 0, 0, err
+		return fmt.Errorf("state: open directory of %s: %w", path, err)
 	}
 	defer func() { _ = root.Close() }()
 
+	uid, gid, err := s.inheritedOwner(root, base)
+	if err != nil {
+		return fmt.Errorf("state: read owner for %s: %w", path, err)
+	}
+
+	tmp := "." + base + ".tmp-" + rand.Text()
+
+	f, err := root.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("state: create temp for %s: %w", path, err)
+	}
+
+	_, err = s.Write(f, data)
+	if err == nil {
+		err = s.Chown(f, uid, gid)
+	}
+	if err == nil {
+		err = s.Chmod(f, mode)
+	}
+	if err == nil {
+		err = s.Sync(f)
+	}
+
+	if err := errors.Join(err, s.CloseWritten(f)); err != nil {
+		_ = root.Remove(tmp)
+
+		return fmt.Errorf("state: write temp for %s: %w", path, err)
+	}
+
+	if err := root.Rename(tmp, base); err != nil {
+		_ = root.Remove(tmp)
+
+		return fmt.Errorf("state: replace %s: %w", path, err)
+	}
+
+	return s.SyncDir(dir)
+}
+
+// inheritedOwner returns the owner of the file base names in root, or that of root when there is
+// none or uid 0 owns it.
+func (s steps) inheritedOwner(root *os.Root, base string) (uid, gid int, err error) {
 	info, err := root.Lstat(base)
 	if err == nil {
 		uid, gid = s.OwnerOf(info)
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, 0, 0, err
+		return 0, 0, err
 	}
 
-	if uid == 0 {
-		info, err = root.Stat(".")
-		if err != nil {
-			return nil, 0, 0, err
-		}
-
-		uid, gid = s.OwnerOf(info)
+	if uid != 0 {
+		return uid, gid, nil
 	}
 
-	f, err = root.OpenFile("."+base+".tmp-"+rand.Text(), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	info, err = root.Stat(".")
+	if err != nil {
+		return 0, 0, err
+	}
 
-	return f, uid, gid, err
+	uid, gid = s.OwnerOf(info)
+
+	return uid, gid, nil
 }
 
 func (s steps) replace(tmp, final string, mode os.FileMode) error {

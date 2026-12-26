@@ -28,8 +28,9 @@ golangci-lint run
 - `WithInheritedOwner()` (`write.go`, `owner_unix.go`, `owner_other.go`), an `Option` of `WriteFile`
   and `SaveJSON` — for euid 0, the new file gets the owner of the file it replaces, or the
   directory's when there is none or root owns it. The directory belongs to an account that may swap
-  a file, a link or the directory meanwhile, so `createOwned` creates the temp file and reads both
-  owners inside one `os.Root`, and the owner changes only on the handle it returned; keep it so.
+  a file, a link or the directory meanwhile, so `writeOwned` uses every name inside one `os.Root` and
+  changes the owner and the mode only through the handle of the file it created, never through
+  `Replace`; keep it so.
 - `steps` (`write.go`) — one function field per filesystem operation, in write order. Tests swap a
   field to make that step fail and check the temp file and the destination afterwards
   (`export_test.go`, `write_test.go`); `owner_unix_test.go` replaces `Geteuid`, `OwnerOf` and `Chown`

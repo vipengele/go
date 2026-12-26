@@ -165,35 +165,53 @@ func TestOwnerIsLeftAlone(t *testing.T) {
 	}
 }
 
-func TestFailedChownKeepsTheOldFile(t *testing.T) {
+func TestFailedStepOfRootKeepsTheOldFile(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	path := filepath.Join(dir, "up.json")
-	writeAt(t, path, "old", 0o600)
+	errStep := errors.New("step failed")
 
-	var given []owner
-
-	s := asRoot(fileID, &given)
-	s.Chown = func(*os.File, int, int) error { return syscall.EPERM }
-
-	if err := state.WriteFileWith(s, path, []byte("new"), 0o600); !errors.Is(err, syscall.EPERM) {
-		t.Fatalf("WriteFile = %v, want an error matching EPERM", err)
+	tests := map[string]func(s *state.Steps){
+		"write": func(s *state.Steps) { s.Write = func(*os.File, []byte) (int, error) { return 0, errStep } },
+		"chown": func(s *state.Steps) { s.Chown = func(*os.File, int, int) error { return errStep } },
+		"chmod": func(s *state.Steps) { s.Chmod = func(*os.File, os.FileMode) error { return errStep } },
+		"sync":  func(s *state.Steps) { s.Sync = func(*os.File) error { return errStep } },
+		"close": func(s *state.Steps) {
+			s.CloseWritten = func(f *os.File) error { return errors.Join(f.Close(), errStep) }
+		},
 	}
 
-	assertFile(t, path, "old", 0o600)
-	assertEntries(t, dir, "up.json")
+	for name, fail := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, "up.json")
+			writeAt(t, path, "old", 0o600)
+
+			var given []owner
+
+			s := asRoot(fileID, &given)
+			fail(&s)
+
+			if err := state.WriteFileWith(s, path, []byte("new"), 0o600); !errors.Is(err, errStep) {
+				t.Fatalf("WriteFile = %v, want an error matching %v", err, errStep)
+			}
+
+			assertFile(t, path, "old", 0o600)
+			assertEntries(t, dir, "up.json")
+		})
+	}
 }
 
-// TestChownActsOnTheCreatedFile puts a link to another file at the temporary path before the owner
-// changes, as the account the directory belongs to can.
-func TestChownActsOnTheCreatedFile(t *testing.T) {
+// TestSwappedTemporaryFileIsNotFollowed puts a link to another file at the temporary path before the
+// owner and the mode change, as the account the directory belongs to can.
+func TestSwappedTemporaryFileIsNotFollowed(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	created := filepath.Join(dir, "created")
 	victim := filepath.Join(t.TempDir(), "victim")
-	writeAt(t, victim, "victim", 0o600)
+	writeAt(t, victim, "victim", 0o644)
 
 	before := ownerOf(t, victim)
 
@@ -234,10 +252,13 @@ func TestChownActsOnTheCreatedFile(t *testing.T) {
 	if got := ownerOf(t, victim); got != before {
 		t.Errorf("owner of the link's target = %v, want it still %v", got, before)
 	}
+
+	assertFile(t, victim, "victim", 0o644)
+	assertFile(t, created, "new", 0o600)
 }
 
 // TestSwappedDirectoryGetsNoFile puts a link to another directory in the place of the state
-// directory between the reading of its owner and the creation of the file.
+// directory once its owner is read: the write stays in the directory that owner belongs to.
 func TestSwappedDirectoryGetsNoFile(t *testing.T) {
 	t.Parallel()
 
@@ -258,17 +279,13 @@ func TestSwappedDirectoryGetsNoFile(t *testing.T) {
 
 		return dirID, dirID
 	}
-	s.Chown = func(*os.File, int, int) error {
-		assertEntries(t, other)
 
-		return nil
-	}
-
-	if err := state.WriteFileWith(s, filepath.Join(dir, "up.json"), []byte("new"), 0o600); err == nil {
-		t.Error("WriteFile succeeded, want an error: the file is not in the directory the path names")
+	if err := state.WriteFileWith(s, filepath.Join(dir, "up.json"), []byte("new"), 0o600); err != nil {
+		t.Errorf("WriteFile: %v", err)
 	}
 
 	assertEntries(t, other)
+	assertEntries(t, dir+".moved", "up.json")
 }
 
 func TestRootGivesTheFileAway(t *testing.T) {
