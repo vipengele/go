@@ -1,0 +1,17 @@
+{
+  "branch": "claude/busy-cori-7esz7p",
+  "created": "2026-12-26T07:09:48Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "9cc3f065782ea8f00753b22ebac0473bdf26429e",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-26T07:09:48Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
