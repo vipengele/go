@@ -15,6 +15,8 @@ import (
 
 	"go.vipengele.org/commons/clock/clocktest"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
+	"go.vipengele.org/httpserver/health"
 )
 
 func ok() http.Handler {
@@ -50,9 +52,51 @@ func TestStartServesHandlerOnReturn(t *testing.T) {
 }
 
 func TestStartWithoutHandlerHasNoAddress(t *testing.T) {
-	d := Start(t, Config{Runners: []daemon.Runner{NewRunner(t, "a")}})
+	d := Start(t, Config{Services: []host.Service{NewService(t, "a")}})
 	if d.Addr() != "" || d.URL() != "" {
 		t.Fatalf("Addr = %q, URL = %q, want empty", d.Addr(), d.URL())
+	}
+}
+
+// health turns ready on being told of host.EventReady, so a Start that returned before the companions
+// were told would find /readyz failing.
+func TestStartReturnsOnceTheCompanionsKnowTheHostIsReady(t *testing.T) {
+	hl := health.New()
+	d := Start(t, Config{
+		Handler:   hl.Handler(),
+		Configure: func(h *host.Host) { daemon.UseHealth(h, hl) },
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.URL()+"/readyz", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/readyz = %d as Start returns, want 200", resp.StatusCode)
+	}
+}
+
+func TestMembersOfConfigureAreAddedBeforeTheServices(t *testing.T) {
+	boom := errors.New("boom")
+	worker := NewService(t, "worker", Order(host.OrderFirst))
+	d := Start(t, Config{
+		Services: []host.Service{worker},
+		Configure: func(h *host.Host) {
+			h.Add(NewService(t, "first", Order(host.OrderFirst), FailStart(boom)))
+		},
+	})
+	if err := d.Stop(); !errors.Is(err, boom) {
+		t.Fatalf("Stop = %v, want %v", err, boom)
+	}
+	if got := worker.Calls(); len(got) != 0 {
+		t.Errorf("Calls = %v, want none: the member of Configure starts first", got)
 	}
 }
 
@@ -78,7 +122,7 @@ func TestStopIsIdempotent(t *testing.T) {
 
 func TestEarlyExitIsReportedByErr(t *testing.T) {
 	boom := errors.New("boom")
-	d := Start(t, Config{Runners: []daemon.Runner{NewRunner(t, "bad", FailStart(boom))}})
+	d := Start(t, Config{Services: []host.Service{NewService(t, "bad", FailStart(boom))}})
 	select {
 	case <-d.Done():
 	default:
@@ -95,10 +139,10 @@ func TestEarlyExitIsReportedByErr(t *testing.T) {
 func TestStopObservesStopTimeout(t *testing.T) {
 	const grace = 30 * time.Second
 	clock := clocktest.New(time.Unix(0, 0))
-	r := NewRunner(t, "stuck", IgnoreStop())
+	r := NewService(t, "stuck", IgnoreStop())
 	d := Start(t, Config{
-		Runners: []daemon.Runner{r},
-		Options: []daemon.Option{daemon.WithClock(clock), daemon.WithGrace(grace)},
+		Services: []host.Service{r},
+		Options:  []host.Option{host.WithClock(clock), host.WithGrace(grace)},
 	})
 
 	stopped := make(chan error, 1)
@@ -109,7 +153,7 @@ func TestStopObservesStopTimeout(t *testing.T) {
 	select {
 	case <-r.Stopped():
 	case <-ctx.Done():
-		t.Fatal("Stop never reached the runner")
+		t.Fatal("Stop never reached the service")
 	}
 	if err := awaitTimers(ctx, clock, 1); err != nil {
 		t.Fatal(err)
@@ -118,7 +162,7 @@ func TestStopObservesStopTimeout(t *testing.T) {
 
 	select {
 	case err := <-stopped:
-		if !errors.Is(err, daemon.ErrStopTimeout) {
+		if !errors.Is(err, host.ErrStopTimeout) {
 			t.Fatalf("Stop = %v, want ErrStopTimeout", err)
 		}
 	case <-ctx.Done():
@@ -126,10 +170,10 @@ func TestStopObservesStopTimeout(t *testing.T) {
 	}
 }
 
-func TestCleanupReleasesIgnoreStopRunners(t *testing.T) {
+func TestCleanupReleasesIgnoreStopServices(t *testing.T) {
 	begin := time.Now()
 	t.Run("sub", func(t *testing.T) {
-		Start(t, Config{Runners: []daemon.Runner{NewRunner(t, "stuck", IgnoreStop())}})
+		Start(t, Config{Services: []host.Service{NewService(t, "stuck", IgnoreStop())}})
 	})
 	if elapsed := time.Since(begin); elapsed > 5*time.Second {
 		t.Fatalf("cleanup took %v, want far under the default grace", elapsed)
@@ -223,12 +267,28 @@ func TestStartClosesTheListenerAndFailsTheTestWhenNewFails(t *testing.T) {
 		conn = c
 		return nil
 	}}
-	msg := startFatal(t, Config{Handler: ok(), Options: []daemon.Option{daemon.WithClock(nil)}}, lc)
-	if !strings.HasPrefix(msg, "daemontest: daemon.New: ") {
-		t.Errorf("Fatalf message = %q, want a daemon.New failure", msg)
+	msg := startFatal(t, Config{Handler: ok(), Options: []host.Option{host.WithClock(nil)}}, lc)
+	if !strings.HasPrefix(msg, "daemontest: host.New: ") {
+		t.Errorf("Fatalf message = %q, want a host.New failure", msg)
 	}
 	// The listener's descriptor refuses every use once the listener is closed.
 	if err := conn.Control(func(uintptr) {}); err == nil {
-		t.Error("the listener is open after daemon.New failed, want it closed")
+		t.Error("the listener is open after host.New failed, want it closed")
+	}
+}
+
+func TestTheListenerIsClosedWhenTheServerNeverStarted(t *testing.T) {
+	var conn syscall.RawConn
+	lc := &net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
+		conn = c
+		return nil
+	}}
+	boom := errors.New("boom")
+	d := start(t, Config{Handler: ok(), Services: []host.Service{NewService(t, "bad", FailStart(boom))}}, lc)
+	if err := d.Stop(); !errors.Is(err, boom) {
+		t.Fatalf("Stop = %v, want %v", err, boom)
+	}
+	if err := conn.Control(func(uintptr) {}); err == nil {
+		t.Error("the listener is open after Run returned, want it closed")
 	}
 }

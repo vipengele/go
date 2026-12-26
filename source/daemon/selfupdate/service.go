@@ -13,10 +13,11 @@ import (
 	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
 	"go.vipengele.org/update"
 )
 
-// The messages a runner logs.
+// The messages a scheduler logs.
 const (
 	msgScheduled       = "self-update first check scheduled"
 	msgPathUnresolved  = "self-update cannot resolve the binary path; the first check is not delayed"
@@ -26,24 +27,24 @@ const (
 	msgReloadRejected  = "self-update interval rejected; keeping the current one"
 )
 
-// errRunnerStarted is what a second Start returns on a runner.
-var errRunnerStarted = errors.New("selfupdate: runner already started")
+// errServiceStarted is what a second Start returns on a scheduler.
+var errServiceStarted = errors.New("selfupdate: service already started")
 
-var _ daemon.Runner = (*runner)(nil)
+var _ host.Service = (*scheduler)(nil)
 
-// runner is the daemon.Runner that schedules a daemon's update checks: it calls cycle once after a
+// scheduler is the host.Service that schedules a daemon's update checks: it calls cycle once after a
 // jitter derived from the binary's path, and then once every interval, one call at a time.
 //
 // Every wait is a timer on the clock, re-armed from the callback of the one before it; there is no
-// goroutine of the runner's own between checks. A cycle runs on a goroutine the timer's callback
+// goroutine of the scheduler's own between checks. A cycle runs on a goroutine the timer's callback
 // starts, on a context derived from the Start context without its cancellation, which Stop
 // cancels, and bounded by the cycle timeout.
 //
 // A cycle that returns an error matching daemon.ErrRestartRequired has installed a new binary: the
-// runner ends with that error, even when Stop was called while it ran, and schedules nothing more.
-// A cycle that panics ends the runner with a *daemon.PanicError. Any other error is logged and the
+// scheduler ends with that error, even when Stop was called while it ran, and schedules nothing more.
+// A cycle that panics ends the scheduler with a *host.PanicError. Any other error is logged and the
 // next check is scheduled as usual.
-type runner struct {
+type scheduler struct {
 	cycle func(ctx context.Context) error
 	path  func() (string, error)
 
@@ -52,7 +53,7 @@ type runner struct {
 	clock        clock.Clock
 	cycleTimeout time.Duration
 
-	// done closes once the runner has ended; err is written before it closes and read only after.
+	// done closes once the scheduler has ended; err is written before it closes and read only after.
 	done chan struct{}
 	err  error
 
@@ -80,15 +81,15 @@ type runner struct {
 	cancel context.CancelFunc
 }
 
-// newRunner returns a runner that calls cycle on the schedule settings describe. path names the
+// newScheduler returns a scheduler that calls cycle on the schedule settings describe. path names the
 // running binary, whose jitter delays the first check. settings is rejected when its Validate
 // fails; a zero Interval means DefaultInterval.
-func newRunner(
+func newScheduler(
 	cycle func(ctx context.Context) error,
 	path func() (string, error),
 	settings Settings,
-	opts ...RunnerOption,
-) (*runner, error) {
+	opts ...ServiceOption,
+) (*scheduler, error) {
 	if cycle == nil {
 		return nil, errors.New("selfupdate: nil cycle")
 	}
@@ -100,10 +101,10 @@ func newRunner(
 	}
 	settings = settings.withDefaults()
 
-	r := &runner{
+	s := &scheduler{
 		cycle:        cycle,
 		path:         path,
-		name:         defaultRunnerName,
+		name:         defaultName,
 		logger:       logging.Default(),
 		clock:        clock.System(),
 		cycleTimeout: defaultCycleTimeout,
@@ -112,37 +113,37 @@ func newRunner(
 		autoApplyOn:  settings.AutoApply,
 	}
 	for _, opt := range opts {
-		if err := opt(r); err != nil {
+		if err := opt(s); err != nil {
 			return nil, err
 		}
 	}
 
-	return r, nil
+	return s, nil
 }
 
-// NewRunner returns the Runner that keeps the binary cfg describes up to date on the schedule
+// NewService returns the Service that keeps the binary cfg describes up to date on the schedule
 // settings describes, recording each update it installs in machine. settingsOf maps the
-// configuration a reload delivers to the Settings the Runner takes from it. NewRunner refuses a nil
+// configuration a reload delivers to the Settings the Service takes from it. NewService refuses a nil
 // machine or settingsOf, a cfg that fails Validate, Settings that fail Validate, and the error of any
-// RunnerOption that rejects its argument.
+// ServiceOption that rejects its argument.
 //
 // The first check waits for the jitter of the path cfg's Target resolves, and each check after it
 // for the Interval. A check asks cfg's Source for the latest release of cfg's Channel, without the
-// throttle of update's own background check, whose state the Runner neither reads nor writes. What a
-// check does is described on Runner.
+// throttle of update's own background check, whose state the Service neither reads nor writes. What a
+// check does is described on Service.
 //
-// cfg's BackupGuard must be machine: a nil BackupGuard is set to machine on the Runner's own copy,
+// cfg's BackupGuard must be machine: a nil BackupGuard is set to machine on the Service's own copy,
 // and any other is refused. Every other update.Config the consumer uses for the same binary, such
 // as the one behind its update command and its update check hooks, must carry machine as its
 // BackupGuard too; without it, the check hook on Windows removes the backup of an update awaiting
 // confirmation, and a rollback finds nothing to restore (ADR-0033).
-func NewRunner[T any](
+func NewService[T any](
 	cfg update.Config,
 	machine *Machine,
 	settings Settings,
 	settingsOf func(T) Settings,
-	opts ...RunnerOption,
-) (*Runner[T], error) {
+	opts ...ServiceOption,
+) (*Service[T], error) {
 	if machine == nil {
 		return nil, errors.New("selfupdate: nil machine")
 	}
@@ -164,13 +165,13 @@ func NewRunner[T any](
 	}
 
 	c := &cycle{cfg: cfg, machine: machine, install: configApply}
-	sched, err := newRunner(c.run, cfg.Target, settings, opts...)
+	sched, err := newScheduler(c.run, cfg.Target, settings, opts...)
 	if err != nil {
 		return nil, err
 	}
 	c.sched = sched
 
-	return &Runner[T]{
+	return &Service[T]{
 		sched:      sched,
 		check:      c,
 		settingsOf: settingsOf,
@@ -180,52 +181,52 @@ func NewRunner[T any](
 	}, nil
 }
 
-// Name returns the runner's name, "selfupdate" unless WithName set another.
-func (r *runner) Name() string { return r.name }
+// Name returns the scheduler's name, "selfupdate" unless WithName set another.
+func (s *scheduler) Name() string { return s.name }
 
 // Start schedules the first check after the jitter of the binary's path and returns. A path that
 // cannot be resolved is logged and the first check is not delayed. Start returns an error when the
-// runner was already started, and one wrapping context.Canceled when Stop came first.
-func (r *runner) Start(ctx context.Context) error {
-	r.mu.Lock()
-	if r.started {
-		r.mu.Unlock()
-		return fmt.Errorf("selfupdate: runner %q: %w", r.name, errRunnerStarted)
+// scheduler was already started, and one wrapping context.Canceled when Stop came first.
+func (s *scheduler) Start(ctx context.Context) error {
+	s.mu.Lock()
+	if s.started {
+		s.mu.Unlock()
+		return fmt.Errorf("selfupdate: %q: %w", s.name, errServiceStarted)
 	}
-	r.started = true
-	if r.stopped {
-		r.mu.Unlock()
-		return r.stoppedBeforeStart()
+	s.started = true
+	if s.stopped {
+		s.mu.Unlock()
+		return s.stoppedBeforeStart()
 	}
-	r.ctx, r.cancel = context.WithCancel(context.WithoutCancel(ctx))
-	interval := r.interval
-	r.mu.Unlock()
+	s.ctx, s.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	interval := s.interval
+	s.mu.Unlock()
 
-	delay := r.firstDelay(ctx, interval)
+	delay := s.firstDelay(ctx, interval)
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.stopped {
-		return r.stoppedBeforeStart()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return s.stoppedBeforeStart()
 	}
-	r.arm(delay)
-	r.logger.LogAttrs(ctx, slog.LevelDebug, msgScheduled,
-		slog.String("runner", r.name), slog.Duration("delay", delay), slog.Duration("interval", interval))
+	s.arm(delay)
+	s.logger.LogAttrs(ctx, slog.LevelDebug, msgScheduled,
+		slog.String("service", s.name), slog.Duration("delay", delay), slog.Duration("interval", interval))
 
 	return nil
 }
 
-// Done is closed once the runner has ended: after Stop, once an in-flight cycle has returned, or
+// Done is closed once the scheduler has ended: after Stop, once an in-flight cycle has returned, or
 // after a cycle that requires a restart or panicked.
-func (r *runner) Done() <-chan struct{} { return r.done }
+func (s *scheduler) Done() <-chan struct{} { return s.done }
 
-// Err returns, once Done is closed, the error of the cycle that ended the runner: one matching
-// daemon.ErrRestartRequired, or a *daemon.PanicError. It is nil for a runner Stop ended, and nil
+// Err returns, once Done is closed, the error of the cycle that ended the scheduler: one matching
+// daemon.ErrRestartRequired, or a *host.PanicError. It is nil for a scheduler Stop ended, and nil
 // before Done closes.
-func (r *runner) Err() error {
+func (s *scheduler) Err() error {
 	select {
-	case <-r.done:
-		return r.err
+	case <-s.done:
+		return s.err
 	default:
 		return nil
 	}
@@ -233,24 +234,24 @@ func (r *runner) Err() error {
 
 // Stop cancels the armed timer and the context of every cycle, and waits for an in-flight cycle to
 // return. It returns ctx's error when ctx is done first, leaving the cycle to finish on its own.
-// Stop before Start returns nil and leaves the runner never started.
-func (r *runner) Stop(ctx context.Context) error {
-	r.mu.Lock()
-	r.stopped = true
-	if !r.started {
-		r.mu.Unlock()
+// Stop before Start returns nil and leaves the scheduler never started.
+func (s *scheduler) Stop(ctx context.Context) error {
+	s.mu.Lock()
+	s.stopped = true
+	if !s.started {
+		s.mu.Unlock()
 		return nil
 	}
-	if r.cancel != nil {
-		r.cancel()
+	if s.cancel != nil {
+		s.cancel()
 	}
-	if !r.running {
-		r.end(nil)
+	if !s.running {
+		s.end(nil)
 	}
-	r.mu.Unlock()
+	s.mu.Unlock()
 
 	select {
-	case <-r.done:
+	case <-s.done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -262,40 +263,40 @@ func (r *runner) Stop(ctx context.Context) error {
 // check, which waits for the jitter, does not move, and a check in flight schedules the next with
 // the new Interval when it returns. An Interval that fails Validate is logged and the current one
 // kept. reload never fails.
-func (r *runner) reload(ctx context.Context, settings Settings) {
+func (s *scheduler) reload(ctx context.Context, settings Settings) {
 	invalid := settings.Validate()
 	interval := settings.withDefaults().Interval
 
-	r.mu.Lock()
-	r.autoApplyOn = settings.AutoApply
-	current := r.interval
-	if invalid == nil && interval != r.interval {
-		r.interval = interval
-		if r.started && r.checked && !r.running && !r.stopped && !r.ended {
-			r.disarm()
-			r.arm(r.untilNext())
+	s.mu.Lock()
+	s.autoApplyOn = settings.AutoApply
+	current := s.interval
+	if invalid == nil && interval != s.interval {
+		s.interval = interval
+		if s.started && s.checked && !s.running && !s.stopped && !s.ended {
+			s.disarm()
+			s.arm(s.untilNext())
 		}
 	}
-	r.mu.Unlock()
+	s.mu.Unlock()
 
 	if invalid != nil {
-		r.logger.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected,
-			slog.String("runner", r.name), slog.Duration("interval", current), slog.Any("err", invalid))
+		s.logger.LogAttrs(ctx, slog.LevelWarn, msgReloadRejected,
+			slog.String("service", s.name), slog.Duration("interval", current), slog.Any("err", invalid))
 	}
 }
 
 // autoApply reports whether a check that finds a newer release installs it.
-func (r *runner) autoApply() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.autoApplyOn
+func (s *scheduler) autoApply() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.autoApplyOn
 }
 
 // firstDelay returns the jitter of the binary's path for interval, or 0 when path fails.
-func (r *runner) firstDelay(ctx context.Context, interval time.Duration) time.Duration {
-	p, err := r.path()
+func (s *scheduler) firstDelay(ctx context.Context, interval time.Duration) time.Duration {
+	p, err := s.path()
 	if err != nil {
-		r.logger.LogAttrs(ctx, slog.LevelWarn, msgPathUnresolved, slog.String("runner", r.name), slog.Any("err", err))
+		s.logger.LogAttrs(ctx, slog.LevelWarn, msgPathUnresolved, slog.String("service", s.name), slog.Any("err", err))
 		return 0
 	}
 	return jitter(p, interval)
@@ -308,121 +309,121 @@ func (r *runner) firstDelay(ctx context.Context, interval time.Duration) time.Du
 // fire returns without waiting for the cycle, so a clock whose AfterFunc runs its callback
 // synchronously, inside the call that moves its time, is not held by a cycle that waits on that
 // same clock, on Stop or on reload. The cycle is marked running before fire returns, so a Stop
-// that follows the callback finds it running and waits for it instead of ending the runner under
+// that follows the callback finds it running and waits for it instead of ending the scheduler under
 // it, and lastCheck reads the clock while the callback runs, at the timer's deadline.
-func (r *runner) fire(gen uint64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if gen != r.gen || r.running || r.stopped || r.ended {
+func (s *scheduler) fire(gen uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gen != s.gen || s.running || s.stopped || s.ended {
 		return
 	}
-	r.stopTimer = nil
-	r.running = true
-	r.checked = true
-	r.lastCheck = r.clock.Now()
-	parent := r.ctx
+	s.stopTimer = nil
+	s.running = true
+	s.checked = true
+	s.lastCheck = s.clock.Now()
+	parent := s.ctx
 
 	go func() {
-		timedOut, err := r.runCycle(parent)
-		r.finishCycle(context.WithoutCancel(parent), timedOut, err)
+		timedOut, err := s.runCycle(parent)
+		s.finishCycle(context.WithoutCancel(parent), timedOut, err)
 	}()
 }
 
 // runCycle calls cycle on a context derived from parent that ends once the cycle timeout has
 // elapsed on the clock, with context.DeadlineExceeded as its cause. It reports whether that
-// timeout ended the context, and what cycle returned, or a *daemon.PanicError when it panicked.
-func (r *runner) runCycle(parent context.Context) (timedOut bool, err error) {
+// timeout ended the context, and what cycle returned, or a *host.PanicError when it panicked.
+func (s *scheduler) runCycle(parent context.Context) (timedOut bool, err error) {
 	ctx, cancel := context.WithCancelCause(parent)
-	stopTimeout := r.clock.AfterFunc(r.cycleTimeout, func() { cancel(context.DeadlineExceeded) })
+	stopTimeout := s.clock.AfterFunc(s.cycleTimeout, func() { cancel(context.DeadlineExceeded) })
 	defer func() {
 		if v := recover(); v != nil {
-			err = &daemon.PanicError{Runner: r.name, Value: v, Stack: debug.Stack()}
+			err = &host.PanicError{Member: s.name, Value: v, Stack: debug.Stack()}
 		}
 		stopTimeout()
 		timedOut = errors.Is(context.Cause(ctx), context.DeadlineExceeded)
 		cancel(context.Canceled)
 	}()
 
-	err = r.cycle(ctx)
+	err = s.cycle(ctx)
 	return timedOut, err
 }
 
-// finishCycle ends the runner after a cycle that requires a restart or panicked, or that ran while
+// finishCycle ends the scheduler after a cycle that requires a restart or panicked, or that ran while
 // Stop was called, and otherwise logs a failed cycle and schedules the next. It logs before it
-// ends the runner or arms the timer, so the record precedes whatever the runner does next. ctx
+// ends the scheduler or arms the timer, so the record precedes whatever the scheduler does next. ctx
 // carries the values the records are written under.
-func (r *runner) finishCycle(ctx context.Context, timedOut bool, err error) {
-	var panicErr *daemon.PanicError
+func (s *scheduler) finishCycle(ctx context.Context, timedOut bool, err error) {
+	var panicErr *host.PanicError
 	restart := errors.Is(err, daemon.ErrRestartRequired)
 	panicked := errors.As(err, &panicErr)
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.running = false
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.running = false
 
-	runnerAttr := slog.String("runner", r.name)
+	serviceAttr := slog.String("service", s.name)
 	switch {
 	case panicked:
-		r.end(err)
+		s.end(err)
 	case restart:
-		r.logger.LogAttrs(ctx, slog.LevelInfo, msgRestartRequired, runnerAttr, slog.Any("err", err))
-		r.end(err)
-	case r.stopped:
-		r.end(nil)
+		s.logger.LogAttrs(ctx, slog.LevelInfo, msgRestartRequired, serviceAttr, slog.Any("err", err))
+		s.end(err)
+	case s.stopped:
+		s.end(nil)
 	default:
 		switch {
 		case timedOut:
-			r.logger.LogAttrs(ctx, slog.LevelWarn, msgCycleTimedOut,
-				runnerAttr, slog.Duration("timeout", r.cycleTimeout), slog.Any("err", err))
+			s.logger.LogAttrs(ctx, slog.LevelWarn, msgCycleTimedOut,
+				serviceAttr, slog.Duration("timeout", s.cycleTimeout), slog.Any("err", err))
 		case err != nil:
-			r.logger.LogAttrs(ctx, slog.LevelWarn, msgCycleFailed, runnerAttr, slog.Any("err", err))
+			s.logger.LogAttrs(ctx, slog.LevelWarn, msgCycleFailed, serviceAttr, slog.Any("err", err))
 		}
-		r.arm(r.untilNext())
+		s.arm(s.untilNext())
 	}
 }
 
 // untilNext returns the time from now to the last check plus the interval, or 0 when that has
 // passed. The caller holds mu.
-func (r *runner) untilNext() time.Duration {
-	return max(r.lastCheck.Add(r.interval).Sub(r.clock.Now()), 0)
+func (s *scheduler) untilNext() time.Duration {
+	return max(s.lastCheck.Add(s.interval).Sub(s.clock.Now()), 0)
 }
 
 // arm arms the timer that fires the next check after d; its callback carries the current gen. The
 // caller holds mu, and no timer is armed: arm is called at Start, after disarm, or once the cycle the
 // last timer fired has returned. Timers armed between two disarms share a gen, and every one of them
 // but the last has already fired.
-func (r *runner) arm(d time.Duration) {
-	gen := r.gen
-	r.stopTimer = r.clock.AfterFunc(d, func() { r.fire(gen) })
+func (s *scheduler) arm(d time.Duration) {
+	gen := s.gen
+	s.stopTimer = s.clock.AfterFunc(d, func() { s.fire(gen) })
 }
 
 // disarm stops the armed timer, if any, and moves gen on, so that a callback of it that has
 // already fired does nothing. The caller holds mu.
-func (r *runner) disarm() {
-	r.gen++
-	if r.stopTimer != nil {
-		r.stopTimer()
-		r.stopTimer = nil
+func (s *scheduler) disarm() {
+	s.gen++
+	if s.stopTimer != nil {
+		s.stopTimer()
+		s.stopTimer = nil
 	}
 }
 
-// end ends the runner with err, unless it has already ended: it disarms the timer, cancels the
+// end ends the scheduler with err, unless it has already ended: it disarms the timer, cancels the
 // context of every cycle and closes done. The caller holds mu.
-func (r *runner) end(err error) {
-	if r.ended {
+func (s *scheduler) end(err error) {
+	if s.ended {
 		return
 	}
-	r.ended = true
-	r.disarm()
-	if r.cancel != nil {
-		r.cancel()
+	s.ended = true
+	s.disarm()
+	if s.cancel != nil {
+		s.cancel()
 	}
-	r.err = err
-	close(r.done)
+	s.err = err
+	close(s.done)
 }
 
-// stoppedBeforeStart is what Start returns on a runner Stop reached first. It wraps
-// context.Canceled, which the Supervisor takes as the end of the start phase, not a start failure.
-func (r *runner) stoppedBeforeStart() error {
-	return fmt.Errorf("selfupdate: runner %q: stopped before it started: %w", r.name, context.Canceled)
+// stoppedBeforeStart is what Start returns on a scheduler Stop reached first. It wraps
+// context.Canceled, which the Host takes as the end of the start phase, not a start failure.
+func (s *scheduler) stoppedBeforeStart() error {
+	return fmt.Errorf("selfupdate: %q: stopped before it started: %w", s.name, context.Canceled)
 }

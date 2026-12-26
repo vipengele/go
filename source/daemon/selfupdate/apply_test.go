@@ -16,6 +16,7 @@ import (
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
 	"go.vipengele.org/update"
 	"go.vipengele.org/update/updatetest"
 )
@@ -609,56 +610,18 @@ func TestApplyLogsThroughTheDefaultLoggerWithoutWithLogger(t *testing.T) {
 	}
 }
 
-// applyRunner is a daemon.Runner whose work is one Machine.Apply, after which it exits with
-// Apply's error.
-type applyRunner struct {
-	apply func(context.Context) error
-
-	done chan struct{}
-	err  error
-}
-
-func (r *applyRunner) Name() string { return "update" }
-
-func (r *applyRunner) Start(context.Context) error {
-	go func() {
-		defer close(r.done)
-		r.err = r.apply(context.Background())
-	}()
-
-	return nil
-}
-
-func (r *applyRunner) Done() <-chan struct{} { return r.done }
-
-func (r *applyRunner) Err() error { return r.err }
-
-func (r *applyRunner) Stop(ctx context.Context) error {
-	select {
-	case <-r.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func TestARunnerReturningApplysErrorEndsRunWithARestart(t *testing.T) {
+func TestAServiceReturningApplysErrorEndsRunWithARestart(t *testing.T) {
 	f := newApplyFixture(t)
 	m, _ := newApplyMachine(t, NewFileStore(recordPath(t)))
-
-	runner := &applyRunner{
-		apply: func(ctx context.Context) error { return m.Apply(ctx, f.cfg, f.sel) },
-		done:  make(chan struct{}),
-	}
-
 	logger, _ := textLogger()
 
-	sup, err := daemon.New([]daemon.Runner{runner}, daemon.WithLogger(logger))
+	h, err := host.New(host.Secondary(), host.WithLogger(logger))
 	if err != nil {
-		t.Fatalf("daemon.New: %v", err)
+		t.Fatalf("host.New: %v", err)
 	}
+	h.Add(host.NewService("update", func(ctx context.Context) error { return m.Apply(ctx, f.cfg, f.sel) }))
 
-	if err := sup.Run(t.Context()); !daemon.RestartRequested(err) {
+	if err := h.Run(t.Context()); !daemon.RestartRequested(err) {
 		t.Errorf("Run error = %v, want one for which RestartRequested is true", err)
 	}
 }

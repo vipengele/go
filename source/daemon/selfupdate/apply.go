@@ -76,7 +76,7 @@ func (g *applyGuard) BackupInUse(ctx context.Context) (bool, error) {
 // Apply installs the release sel names through cfg, recording the update pending before the
 // executable is swapped, so that the next boots of the installed build are judged by Boot and
 // confirmed by Confirm. It returns an error wrapping daemon.ErrRestartRequired once the update is
-// installed: a Runner that returns it ends Supervisor.Run with an error for which
+// installed: a member of a Host that exits with it ends host.Host.Run with an error for which
 // daemon.RestartRequested is true, and the process exits so its supervisor starts the installed
 // binary.
 //

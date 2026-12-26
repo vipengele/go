@@ -9,6 +9,7 @@ import (
 
 	"go.vipengele.org/cli/spec/version"
 	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
 	"go.vipengele.org/update"
 )
 
@@ -27,12 +28,12 @@ const (
 
 var (
 	_ update.BackupGuard   = (*Machine)(nil)
-	_ daemon.Runner        = (*Runner[struct{}])(nil)
-	_ daemon.Reloader[int] = (*Runner[int])(nil)
+	_ host.Service         = (*Service[struct{}])(nil)
+	_ daemon.Reloader[int] = (*Service[int])(nil)
 )
 
-// Runner is the daemon.Runner that keeps a daemon's binary up to date, and the daemon.Reloader[T]
-// that applies the Settings a reloaded configuration of type T carries. NewRunner builds it.
+// Service is the host.Service that keeps a daemon's binary up to date, and the daemon.Reloader[T]
+// that applies the Settings a reloaded configuration of type T carries. NewService builds it.
 //
 // Each check, once the jitter of the binary's path and then each Interval has passed:
 //
@@ -44,7 +45,7 @@ var (
 //     every check and before the executable is swapped, the Machine records the update pending,
 //     from the running version to the release, with the target and its backup; when another update
 //     is pending by then, the install is skipped and logged at Info. A successful install keeps the
-//     backup for the Machine's rollback and ends the Runner with the error of Machine.Apply, which
+//     backup for the Machine's rollback and ends the Service with the error of Machine.Apply, which
 //     matches daemon.ErrRestartRequired; the post-update hooks and the supervisor check of
 //     Machine.Apply log through the Machine's logger.
 //   - An install that fails after the pending record was written is abandoned by Machine.Apply, so
@@ -58,15 +59,15 @@ var (
 // cause, and the scheduler reports a timeout itself.
 //
 // A build whose running version is not a release version checks nothing: Start logs that at Info
-// and schedules no check, and the Runner then runs until Stop.
-type Runner[T any] struct {
-	sched      *runner
+// and schedules no check, and the Service then runs until Stop.
+type Service[T any] struct {
+	sched      *scheduler
 	check      *cycle
 	settingsOf func(T) Settings
 	release    bool
 	version    string
 
-	// idleDone closes when Stop ends a Runner that schedules no check, under mu with idleStarted
+	// idleDone closes when Stop ends a Service that schedules no check, under mu with idleStarted
 	// and idleStopped.
 	idleDone    chan struct{}
 	mu          sync.Mutex
@@ -74,63 +75,63 @@ type Runner[T any] struct {
 	idleStopped bool
 }
 
-// Name returns the Runner's name, "selfupdate" unless WithName set another.
-func (r *Runner[T]) Name() string { return r.sched.Name() }
+// Name returns the Service's name, "selfupdate" unless WithName set another.
+func (s *Service[T]) Name() string { return s.sched.Name() }
 
 // Start schedules the first check and returns, or, for a build that is not a release version,
-// logs that no check runs and returns. It returns an error when the Runner was already started,
+// logs that no check runs and returns. It returns an error when the Service was already started,
 // and one wrapping context.Canceled when Stop came first.
-func (r *Runner[T]) Start(ctx context.Context) error {
-	if r.release {
-		return r.sched.Start(ctx)
+func (s *Service[T]) Start(ctx context.Context) error {
+	if s.release {
+		return s.sched.Start(ctx)
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.idleStarted {
-		return fmt.Errorf("selfupdate: runner %q: %w", r.sched.name, errRunnerStarted)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.idleStarted {
+		return fmt.Errorf("selfupdate: %q: %w", s.sched.name, errServiceStarted)
 	}
-	r.idleStarted = true
-	if r.idleStopped {
-		return r.sched.stoppedBeforeStart()
+	s.idleStarted = true
+	if s.idleStopped {
+		return s.sched.stoppedBeforeStart()
 	}
-	r.sched.logger.LogAttrs(ctx, slog.LevelInfo, msgDevelopmentBuild,
-		slog.String("runner", r.sched.name), slog.String("version", r.version))
+	s.sched.logger.LogAttrs(ctx, slog.LevelInfo, msgDevelopmentBuild,
+		slog.String("service", s.sched.name), slog.String("version", s.version))
 
 	return nil
 }
 
-// Done is closed once the Runner has ended: after Stop, or after a check that installed an update
+// Done is closed once the Service has ended: after Stop, or after a check that installed an update
 // or panicked.
-func (r *Runner[T]) Done() <-chan struct{} {
-	if r.release {
-		return r.sched.Done()
+func (s *Service[T]) Done() <-chan struct{} {
+	if s.release {
+		return s.sched.Done()
 	}
-	return r.idleDone
+	return s.idleDone
 }
 
-// Err returns, once Done is closed, the error of the check that ended the Runner: one matching
-// daemon.ErrRestartRequired, or a *daemon.PanicError. It is nil for a Runner Stop ended.
-func (r *Runner[T]) Err() error {
-	if r.release {
-		return r.sched.Err()
+// Err returns, once Done is closed, the error of the check that ended the Service: one matching
+// daemon.ErrRestartRequired, or a *host.PanicError. It is nil for a Service Stop ended.
+func (s *Service[T]) Err() error {
+	if s.release {
+		return s.sched.Err()
 	}
 	return nil
 }
 
 // Stop cancels the next check and the context of a check in flight, and waits for that check to
 // return, or for ctx to be done, whose error it then returns. Stop before Start returns nil.
-func (r *Runner[T]) Stop(ctx context.Context) error {
-	if r.release {
-		return r.sched.Stop(ctx)
+func (s *Service[T]) Stop(ctx context.Context) error {
+	if s.release {
+		return s.sched.Stop(ctx)
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.idleStarted && !r.idleStopped {
-		close(r.idleDone)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.idleStarted && !s.idleStopped {
+		close(s.idleDone)
 	}
-	r.idleStopped = true
+	s.idleStopped = true
 
 	return nil
 }
@@ -138,67 +139,67 @@ func (r *Runner[T]) Stop(ctx context.Context) error {
 // Reload applies the Settings settingsOf takes from cfg: AutoApply at once, and a new valid
 // Interval to the next check that is waiting. An invalid Interval is logged and the current one
 // kept. Reload never returns an error.
-func (r *Runner[T]) Reload(ctx context.Context, cfg T) error {
-	r.sched.reload(ctx, r.settingsOf(cfg))
+func (s *Service[T]) Reload(ctx context.Context, cfg T) error {
+	s.sched.reload(ctx, s.settingsOf(cfg))
 	return nil
 }
 
-// cycle is one check of a Runner, over the Config of the binary and the Machine that records its
+// cycle is one check of a Service, over the Config of the binary and the Machine that records its
 // updates. sched is the scheduler that calls it, which holds its logger and the current Settings.
 type cycle struct {
 	cfg     update.Config
 	machine *Machine
-	sched   *runner
+	sched   *scheduler
 	// install is the installFunc the Machine's Apply runs.
 	install installFunc
 }
 
-// run checks for a newer release and, when AutoApply is on, installs it, as Runner describes. It
+// run checks for a newer release and, when AutoApply is on, installs it, as Service describes. It
 // returns an error wrapping daemon.ErrRestartRequired after an install, and nil otherwise.
 func (c *cycle) run(ctx context.Context) error {
-	runnerAttr := slog.String("runner", c.sched.name)
+	serviceAttr := slog.String("service", c.sched.name)
 	currentAttr := slog.String("version", c.cfg.Version)
 
 	rec, err := c.machine.State(ctx)
 	if err != nil {
-		c.fail(ctx, msgCheckFailed, err, runnerAttr)
+		c.fail(ctx, msgCheckFailed, err, serviceAttr)
 		return nil
 	}
 	if rec.Status == StatusPending {
-		c.log(ctx, slog.LevelInfo, msgPendingSkipped, runnerAttr, currentAttr,
+		c.log(ctx, slog.LevelInfo, msgPendingSkipped, serviceAttr, currentAttr,
 			slog.String("pending_version", rec.ToVersion))
 		return nil
 	}
 
 	r, err := c.cfg.Resolved()
 	if err != nil {
-		c.fail(ctx, msgCheckFailed, err, runnerAttr)
+		c.fail(ctx, msgCheckFailed, err, serviceAttr)
 		return nil
 	}
 
 	rel, err := r.Source.Latest(ctx, r.Channel)
 	switch {
 	case errors.Is(err, update.ErrNoRelease):
-		c.log(ctx, slog.LevelDebug, msgNoRelease, runnerAttr, currentAttr, slog.String("channel", r.Channel.String()))
+		c.log(ctx, slog.LevelDebug, msgNoRelease, serviceAttr, currentAttr, slog.String("channel", r.Channel.String()))
 		return nil
 	case err != nil:
-		c.fail(ctx, msgCheckFailed, err, runnerAttr)
+		c.fail(ctx, msgCheckFailed, err, serviceAttr)
 		return nil
 	}
 
 	latestAttr := slog.String("latest", rel.Tag)
 	if !version.Newer(r.Version, rel.Tag) {
-		c.log(ctx, slog.LevelDebug, msgUpToDate, runnerAttr, currentAttr, latestAttr)
+		c.log(ctx, slog.LevelDebug, msgUpToDate, serviceAttr, currentAttr, latestAttr)
 		return nil
 	}
 	if !c.sched.autoApply() {
-		c.log(ctx, slog.LevelInfo, msgAvailable, runnerAttr, currentAttr, latestAttr)
+		c.log(ctx, slog.LevelInfo, msgAvailable, serviceAttr, currentAttr, latestAttr)
 		return nil
 	}
 
 	sel, err := r.Select(rel)
 	if err != nil {
-		c.fail(ctx, msgApplyFailed, err, runnerAttr, latestAttr)
+		c.fail(ctx, msgApplyFailed, err, serviceAttr, latestAttr)
 		return nil
 	}
 
@@ -209,11 +210,11 @@ func (c *cycle) run(ctx context.Context) error {
 	case daemon.RestartRequested(err):
 		return err
 	case errors.Is(err, ErrUpdatePending):
-		c.log(ctx, slog.LevelInfo, msgBeginPending, runnerAttr, currentAttr, latestAttr)
+		c.log(ctx, slog.LevelInfo, msgBeginPending, serviceAttr, currentAttr, latestAttr)
 	case errors.As(err, &restoreErr):
-		c.fail(ctx, msgRestorePending, err, runnerAttr, latestAttr, slog.String("backup", restoreErr.Backup))
+		c.fail(ctx, msgRestorePending, err, serviceAttr, latestAttr, slog.String("backup", restoreErr.Backup))
 	default:
-		c.fail(ctx, msgApplyFailed, err, runnerAttr, latestAttr)
+		c.fail(ctx, msgApplyFailed, err, serviceAttr, latestAttr)
 	}
 
 	return nil

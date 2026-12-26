@@ -11,25 +11,26 @@ import (
 	"go.vipengele.org/daemon/daemoncmd"
 	"go.vipengele.org/daemon/selfupdate"
 	"go.vipengele.org/daemon/service"
+	"go.vipengele.org/host"
 	"go.vipengele.org/update"
 )
 
-// selfUpdater is the Runner of a daemon that updates itself in process. It calls apply once, and
+// selfUpdater is the member of a daemon that updates itself in process. It calls apply once, and
 // a daemon passes
 //
 //	func(ctx context.Context) error { return machine.Apply(ctx, cfg, selection) }
 //
 // Machine.Apply installs the release, records the update as pending and returns an error wrapping
-// daemon.ErrRestartRequired. Returning that error from the Runner ends Supervisor.Run with an
+// daemon.ErrRestartRequired. Returning that error from the member ends host.Host.Run with an
 // error for which daemon.RestartRequested is true, so the process exits 0 (a Windows service
 // exits with daemon.WindowsRestartExitCode) and its service supervisor starts the installed
 // binary. An update that fails any other way is returned as it is and fails the run.
-func selfUpdater(apply func(context.Context) error) daemon.Runner {
-	return daemon.Func("self-updater", apply)
+func selfUpdater(apply func(context.Context) error) host.Service {
+	return host.NewService("self-updater", apply)
 }
 
 // A daemon that updates itself shares one update.Config and one selfupdate.Machine between the
-// update command, the pre-run hooks of the command line and the Supervisor.
+// update command, the pre-run hooks of the command line and the Host of the daemon.
 func Example_selfUpdate() {
 	dir, err := os.MkdirTemp("", "selfupdate-example")
 	if err != nil {
@@ -81,22 +82,22 @@ func Example_selfUpdate() {
 	})
 	fmt.Println("command:", cmds[0].Name)
 
-	// The Supervisor judges the boot of an updated build before it starts a Runner, rolling the
-	// update back when the build is out of attempts, and confirms the update once the run is up.
-	// The Runner stands in for the in-process update, which would call Machine.Apply.
+	// The update guard judges the boot of an updated build before the member starts, rolling the
+	// update back when the build is out of attempts, and confirms the update once the Host is ready.
+	// The member stands in for the in-process update, which would call Machine.Apply. A program's own
+	// Host is made without Secondary, which keeps this one from setting up the test process.
 	installed := func(context.Context) error {
 		return fmt.Errorf("v1.1.0 installed: %w", daemon.ErrRestartRequired)
 	}
-	sup, err := daemon.New(
-		[]daemon.Runner{selfUpdater(installed)},
-		daemon.WithUpdateGuard(machine),
-	)
+	h, err := host.New(host.Secondary())
 	if err != nil {
-		fmt.Println("supervisor:", err)
+		fmt.Println("host:", err)
 		return
 	}
+	daemon.UseUpdateGuard(h, machine)
+	h.Add(selfUpdater(installed))
 
-	err = sup.Run(context.Background())
+	err = h.Run(context.Background())
 	fmt.Println("restart requested:", daemon.RestartRequested(err))
 	// Output:
 	// command: update

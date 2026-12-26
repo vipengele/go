@@ -1,24 +1,33 @@
-// Command sampled is a minimal daemon: it reports READY=1 when systemd listens for it, then
+// Command sampled is a minimal daemon on a Host: it reports READY=1 when systemd listens for it, then
 // blocks until SIGTERM or SIGINT and exits 0.
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
-	"go.vipengele.org/daemon/systemd"
+	"go.vipengele.org/daemon"
+	"go.vipengele.org/host"
 )
 
 func main() {
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-
-	if _, err := systemd.Notify(os.LookupEnv, systemd.Ready); err != nil {
+	if err := run(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, "sampled:", err)
 		os.Exit(1)
 	}
+}
 
-	<-stop
+func run(ctx context.Context) error {
+	h, err := host.New()
+	if err != nil {
+		return err
+	}
+	host.UseSignals(h)
+	daemon.UseSystemd(h)
+	h.Add(host.NewService("sampled", func(ctx context.Context) error {
+		<-ctx.Done()
+		return nil
+	}))
+	return h.Run(ctx)
 }
