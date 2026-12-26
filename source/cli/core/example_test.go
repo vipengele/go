@@ -2,12 +2,14 @@ package cli_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
 	cli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/core/buildinfo"
 	"go.vipengele.org/cli/spec"
+	"go.vipengele.org/host"
 )
 
 func Example() {
@@ -93,5 +95,65 @@ func ExampleExecuteArgs() {
 	fmt.Println("exit", cli.ExecuteArgs(env, root, []string{"world"}))
 	// Output:
 	// hello, world
+	// exit 0
+}
+
+// greeterConfig is the configuration of the tool of ExampleApp_Task.
+type greeterConfig struct {
+	Greeting string `config:"greeting" doc:"what serve says"`
+}
+
+func ExampleApp_Task() {
+	// run stands in for the main of a tool, which ends with os.Exit of the code. A real main
+	// omits Secondary, WithArgs and WithSignalSource: they keep the example off what the process
+	// has one of, its command line and its signals.
+	run := func(args ...string) int {
+		signals := make(chan os.Signal, 1)
+		h, err := host.New(host.WithServiceName("greeter"),
+			host.Secondary(), host.WithArgs(args), host.WithSignalSource(signals))
+		if err != nil {
+			fmt.Println(err)
+			return cli.ExitError
+		}
+		app := cli.New(spec.Identity{
+			Name:      "greeter",
+			Owner:     "vipengele",
+			Repo:      "greeter",
+			EnvPrefix: "GREETER",
+			DirName:   "greeter",
+		}, cli.WithVerbose(), cli.WithQuiet(),
+			cli.WithBuildInfo(buildinfo.Info{Version: "v1.0.0", Commit: "0123abcdef0123abcdef"}))
+		app.Add(&spec.Command{
+			Name:    "serve",
+			Summary: "Serve greetings until interrupted",
+			Run: func(ctx context.Context, _ *spec.Invocation) error {
+				res, ok := cli.ConfigFrom[greeterConfig](ctx)
+				if !ok {
+					return errors.New("no configuration")
+				}
+				// The Host starts the service once this handler has returned.
+				h.Add(host.NewService("greetings", func(ctx context.Context) error {
+					fmt.Println("serving", res.Value().Greeting)
+					signals <- os.Interrupt // stands in for Ctrl-C
+					<-ctx.Done()
+					fmt.Println("stopped")
+					return nil
+				}))
+				return nil
+			},
+		})
+		cli.UseConfiguration(h, app, greeterConfig{Greeting: "hello"})
+		cli.UseLogging(h, app)
+		h.Add(app.Task(h))
+		return app.Report(h.Run(context.Background()))
+	}
+
+	fmt.Println("exit", run("version"))
+	fmt.Println("exit", run("serve"))
+	// Output:
+	// v1.0.0 build 0123abcdef01
+	// exit 0
+	// serving hello
+	// stopped
 	// exit 0
 }

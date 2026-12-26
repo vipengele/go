@@ -25,7 +25,8 @@ the gap a disclosure and not only a noisy terminal.
   `spec.Format` it resolves from `--log-format` onto it. The test recorder `logtest` moves with it.
 - **A redacting logger type.** `commons/logging` builds a **Redacting logger** from a destination
   writer, a format, a level and a `redaction.Redaction`. It keeps both layers of ADR-0018, the redacting handler and the
-  `redaction.Writer` beneath it, and exposes the writer for raw and subprocess output. Its `*slog.Logger`
+  `redaction.Writer` beneath it. Raw and subprocess output goes through a `RedactingWriter` with the
+  rules of the logger, one per stream. Its `*slog.Logger`
   is not exported: nothing returns the plain logger, so nothing that holds a Redacting logger can write
   unredacted.
 - **A handler form has one layer.** A Redacting logger can also be built around an existing
@@ -73,5 +74,6 @@ the gap a disclosure and not only a noisy terminal.
 ## Consequences
 
 - Request and body logging of the HTTP client and server (their own Features) log through this type.
-- `cli/core`'s `LoggerFrom` and `LogWriterFrom` return the Redacting logger and its writer.
+- `cli/core`'s `LoggerFrom` returns the Redacting logger. Raw output uses its `Logger.RedactingWriter`
+  over `env.Stderr`, one per stream, closed by its owner.
 - Redaction of bodies is a separate library (the redaction Feature) that the request logging calls.

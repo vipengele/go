@@ -20,6 +20,7 @@ flowchart LR
   core[cli/core] --> spec[cli/spec]
   core --> state[cli/state]
   core --> config
+  core --> host
   update --> spec
   update --> state
   update --> filelock
@@ -46,7 +47,7 @@ flowchart LR
 |---|---|---|
 | `commons` | what any project may use: clock, execution and security contexts, redaction, logging, the JSON envelope | none |
 | `cli/spec` | commands, flags and output as plain data; platform paths | `commons` |
-| `cli/core` | the **App** that runs those commands | `cli/spec`, `cli/state`, `config`, `commons` |
+| `cli/core` | the **App** that runs those commands, alone or as a task of a `host` | `cli/spec`, `cli/state`, `config`, `host`, `commons` |
 | `cli/state`, `filelock`, `config`, `jsonschema` | atomic state files, file locks, layered configuration, schemas from Go types | none |
 | `update` | self-update: find, verify, extract and install a release; render the install script | `cli/spec`, `cli/state`, `filelock`, `commons` |
 | `daemon` | what a daemon adds to a `host`, service managers, and a daemon's own self-update | `update`, `httpserver`, `host`, `cli/spec`, `cli/state`, `filelock`, `commons` |
