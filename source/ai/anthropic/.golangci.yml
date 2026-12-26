@@ -15,5 +15,6 @@ linters:
             - $gostd
             - go.vipengele.org/ai/anthropic
             - go.vipengele.org/ai/conversational/core
+            - go.vipengele.org/ai/core
             - go.vipengele.org/httpclient
             - github.com/anthropics/anthropic-sdk-go

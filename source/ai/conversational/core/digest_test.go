@@ -4,6 +4,8 @@ import (
 	"context"
 	"regexp"
 	"testing"
+
+	"go.vipengele.org/ai/core"
 )
 
 type digestIn struct {
@@ -34,20 +36,20 @@ func digestSet(t *testing.T, tools ...Tool) ToolSet {
 
 func TestPromptDigest(t *testing.T) {
 	format := regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	base := PromptDigest(Prompt{{Text: "be brief"}, {Text: "be kind"}})
+	base := PromptDigest(ai.Prompt{{Text: "be brief"}, {Text: "be kind"}})
 	if !format.MatchString(base) {
 		t.Fatalf("digest %q is not sha256:<64 hex>", base)
 	}
-	if got := PromptDigest(Prompt{{Text: "be brief"}, {Text: "be kind"}}); got != base {
+	if got := PromptDigest(ai.Prompt{{Text: "be brief"}, {Text: "be kind"}}); got != base {
 		t.Errorf("equal prompts digest differently: %q vs %q", got, base)
 	}
-	if got := PromptDigest(Prompt{{Text: "be brief", Cache: true}, {Text: "be kind", Cache: true}}); got != base {
+	if got := PromptDigest(ai.Prompt{{Text: "be brief", Cache: true}, {Text: "be kind", Cache: true}}); got != base {
 		t.Error("the Cache mark changes the digest")
 	}
-	if got := PromptDigest(Prompt{{Text: "be brief"}, {Text: "be wise"}}); got == base {
+	if got := PromptDigest(ai.Prompt{{Text: "be brief"}, {Text: "be wise"}}); got == base {
 		t.Error("a changed word keeps the digest")
 	}
-	split := map[string]Prompt{
+	split := map[string]ai.Prompt{
 		"ab,c": {{Text: "ab"}, {Text: "c"}},
 		"a,bc": {{Text: "a"}, {Text: "bc"}},
 		"abc":  {{Text: "abc"}},

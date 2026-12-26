@@ -327,8 +327,8 @@ jobs:
           MODULE: source/ai/agent/core
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-ai-anthropic:
-    needs: [plan, build-source-ai-conversational-core, build-source-commons, build-source-httpclient, build-source-jsonschema, build-source-resilience]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.build-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.build-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
+    needs: [plan, build-source-ai-conversational-core, build-source-ai-core, build-source-commons, build-source-httpclient, build-source-jsonschema, build-source-resilience]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.build-source-ai-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/core')) && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.build-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.build-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
@@ -338,8 +338,8 @@ jobs:
       unfinished: ${{ needs.plan.outputs.unfinished-source-ai-anthropic }}
       artifact: toleo-assets-source-ai-anthropic
   tag-source-ai-anthropic:
-    needs: [plan, build-source-ai-anthropic, tag-source-ai-conversational-core, tag-source-commons, tag-source-httpclient, tag-source-jsonschema, tag-source-resilience]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-ai-anthropic.result == 'success' && (needs.tag-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.tag-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.tag-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
+    needs: [plan, build-source-ai-anthropic, tag-source-ai-conversational-core, tag-source-ai-core, tag-source-commons, tag-source-httpclient, tag-source-jsonschema, tag-source-resilience]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-ai-anthropic.result == 'success' && (needs.tag-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.tag-source-ai-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/core')) && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.tag-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.tag-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -405,8 +405,8 @@ jobs:
           MODULE: source/ai/anthropic
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-source-ai-anthropic:
-    needs: [plan, tag-source-ai-anthropic, ship-source-ai-conversational-core, ship-source-commons, ship-source-httpclient, ship-source-jsonschema, ship-source-resilience]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-ai-anthropic.result == 'success' && (needs.ship-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.ship-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.ship-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
+    needs: [plan, tag-source-ai-anthropic, ship-source-ai-conversational-core, ship-source-ai-core, ship-source-commons, ship-source-httpclient, ship-source-jsonschema, ship-source-resilience]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-ai-anthropic.result == 'success' && (needs.ship-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.ship-source-ai-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/core')) && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.ship-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.ship-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: read
@@ -421,8 +421,8 @@ jobs:
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
   announce-source-ai-anthropic:
-    needs: [plan, ship-source-ai-anthropic, announce-source-ai-conversational-core, announce-source-commons, announce-source-httpclient, announce-source-jsonschema, announce-source-resilience]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-ai-anthropic.result == 'success' && (needs.announce-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.announce-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.announce-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
+    needs: [plan, ship-source-ai-anthropic, announce-source-ai-conversational-core, announce-source-ai-core, announce-source-commons, announce-source-httpclient, announce-source-jsonschema, announce-source-resilience]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-ai-anthropic.result == 'success' && (needs.announce-source-ai-conversational-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core')) && (needs.announce-source-ai-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/core')) && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-httpclient.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/httpclient')) && (needs.announce-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && (needs.announce-source-resilience.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/resilience')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/anthropic') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -463,8 +463,8 @@ jobs:
           MODULE: source/ai/anthropic
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-ai-conversational-core:
-    needs: [plan, build-source-jsonschema]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
+    needs: [plan, build-source-ai-core, build-source-jsonschema]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-ai-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/core')) && (needs.build-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
@@ -474,8 +474,8 @@ jobs:
       unfinished: ${{ needs.plan.outputs.unfinished-source-ai-conversational-core }}
       artifact: toleo-assets-source-ai-conversational-core
   tag-source-ai-conversational-core:
-    needs: [plan, build-source-ai-conversational-core, tag-source-jsonschema]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-ai-conversational-core.result == 'success' && (needs.tag-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
+    needs: [plan, build-source-ai-conversational-core, tag-source-ai-core, tag-source-jsonschema]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-ai-conversational-core.result == 'success' && (needs.tag-source-ai-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/core')) && (needs.tag-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -541,8 +541,8 @@ jobs:
           MODULE: source/ai/conversational/core
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-source-ai-conversational-core:
-    needs: [plan, tag-source-ai-conversational-core, ship-source-jsonschema]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-ai-conversational-core.result == 'success' && (needs.ship-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
+    needs: [plan, tag-source-ai-conversational-core, ship-source-ai-core, ship-source-jsonschema]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-ai-conversational-core.result == 'success' && (needs.ship-source-ai-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/core')) && (needs.ship-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: read
@@ -557,8 +557,8 @@ jobs:
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
   announce-source-ai-conversational-core:
-    needs: [plan, ship-source-ai-conversational-core, announce-source-jsonschema]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-ai-conversational-core.result == 'success' && (needs.announce-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
+    needs: [plan, ship-source-ai-conversational-core, announce-source-ai-core, announce-source-jsonschema]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-ai-conversational-core.result == 'success' && (needs.announce-source-ai-core.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/ai/core')) && (needs.announce-source-jsonschema.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/jsonschema')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/ai/conversational/core') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

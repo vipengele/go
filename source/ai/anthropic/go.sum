@@ -109,6 +109,8 @@ go.opentelemetry.io/otel/trace v1.33.0 h1:cCJuF7LRjUFso9LPnEAHJDB2pqzp+hbO8eu1qq
 go.opentelemetry.io/otel/trace v1.33.0/go.mod h1:uIcdVUZMpTAmz0tI1z04GoVSezK37CbGV4fr1f2nBck=
 go.vipengele.org/ai/conversational/core v0.2.0 h1:jHZIFmQs0aSBe/xvU2rJ/gem+jKQqvAFdK/cNu2chaE=
 go.vipengele.org/ai/conversational/core v0.2.0/go.mod h1:tevTNfOWS5LaaoiGUkD+7JQb/L/HthfCxKO4xy+1G4M=
+go.vipengele.org/ai/core v0.0.0 h1:mj4YXQ6jLovXtbTpqSrS5/L5g5J0Mt6UF7FWVLLcHyI=
+go.vipengele.org/ai/core v0.0.0/go.mod h1:OWSze1EzgzPd4kONK42rPRn8wfzQtZvEA/0Q2j1OvmI=
 go.vipengele.org/commons v0.7.0 h1:OME6NSXpzgaEFoM7Rbe2DgHFl7DCSjV5QDYIf1FOCsc=
 go.vipengele.org/commons v0.7.0/go.mod h1:67kfSOi2Ii6u/qGtwerv1/WdaOmZyo7NDxFmQr4Xyzs=
 go.vipengele.org/httpclient v0.4.0 h1:dAGMKldxawWmiycDuN90fEzkCVLcFeBzxSMCFfj1qHU=

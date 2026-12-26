@@ -3,6 +3,8 @@ package conversational
 import (
 	"reflect"
 	"testing"
+
+	"go.vipengele.org/ai/core"
 )
 
 type foreignEvent struct{}
@@ -19,7 +21,7 @@ func TestEventsAreSealed(t *testing.T) {
 
 func TestAccumulatorRejectsUnknownEvent(t *testing.T) {
 	var acc Accumulator
-	if err := acc.Add(MessageStart{Role: RoleAssistant}); err != nil {
+	if err := acc.Add(MessageStart{Role: ai.RoleAssistant}); err != nil {
 		t.Fatal(err)
 	}
 	if err := acc.Add(foreignEvent{}); err == nil {

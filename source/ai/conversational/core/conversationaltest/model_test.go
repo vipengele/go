@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 )
 
 // recorder is a testing.TB that records failures instead of failing the test.
@@ -26,8 +27,8 @@ func (r *recorder) finish() {
 }
 
 func userRequest() conversational.Request {
-	return conversational.Request{Messages: []conversational.Message{
-		{Role: conversational.RoleUser, Content: []conversational.Content{conversational.Text{Text: "hi"}}},
+	return conversational.Request{Messages: []ai.Message{
+		{Role: ai.RoleUser, Content: []ai.Content{ai.Text{Text: "hi"}}},
 	}}
 }
 
@@ -38,7 +39,7 @@ func TestScriptsAnswerInOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := resp.Message.Content[0].(conversational.Text).Text; got != want {
+		if got := resp.Message.Content[0].(ai.Text).Text; got != want {
 			t.Errorf("text = %q, want %q", got, want)
 		}
 	}
@@ -53,7 +54,7 @@ func TestToolUseReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	use, ok := resp.Message.Content[1].(conversational.ToolUse)
+	use, ok := resp.Message.Content[1].(ai.ToolUse)
 	if !ok || use.ID != "t1" || use.Name != "lookup" || string(use.Input) != `{"q":"x"}` {
 		t.Errorf("content = %#v", resp.Message.Content)
 	}
@@ -63,7 +64,7 @@ func TestToolUseReply(t *testing.T) {
 }
 
 func TestScriptError(t *testing.T) {
-	boom := &conversational.Error{Kind: conversational.Overloaded}
+	boom := &ai.Error{Kind: ai.Overloaded}
 	s := TextReply("partial")
 	s.Events = s.Events[:3]
 	s.Err = boom
@@ -79,8 +80,8 @@ func TestInvalidRequestYieldsOnlyTheError(t *testing.T) {
 	n := 0
 	for ev, err := range m.Stream(context.Background(), conversational.Request{}) {
 		n++
-		var ce *conversational.Error
-		if ev != nil || !errors.As(err, &ce) || ce.Kind != conversational.InvalidRequest {
+		var ce *ai.Error
+		if ev != nil || !errors.As(err, &ce) || ce.Kind != ai.InvalidRequest {
 			t.Errorf("got (%v, %v)", ev, err)
 		}
 	}
@@ -111,8 +112,8 @@ func TestCallsBeyondTheScriptsFail(t *testing.T) {
 		for _, err := range m.Stream(context.Background(), userRequest()) {
 			got = err
 		}
-		var ce *conversational.Error
-		if !errors.As(got, &ce) || ce.Kind != conversational.Other {
+		var ce *ai.Error
+		if !errors.As(got, &ce) || ce.Kind != ai.Other {
 			t.Errorf("error = %v, want an Error of kind Other", got)
 		}
 	}
@@ -141,7 +142,7 @@ func TestUnrangedCallBeyondTheScriptsFails(t *testing.T) {
 }
 
 func TestScriptsMustEndAtTheirMessageStop(t *testing.T) {
-	boom := &conversational.Error{Kind: conversational.Overloaded}
+	boom := &ai.Error{Kind: ai.Overloaded}
 	withErr := TextReply("x")
 	withErr.Err = boom
 	trailing := TextReply("y")
@@ -178,7 +179,7 @@ func TestScriptIsTakenAtStreamNotAtIteration(t *testing.T) {
 	m := New(t, TextReply("first"), TextReply("second"))
 	a := userRequest()
 	b := userRequest()
-	b.System = conversational.Prompt{{Text: "b"}}
+	b.System = ai.Prompt{{Text: "b"}}
 	seqA := m.Stream(context.Background(), a)
 	seqB := m.Stream(context.Background(), b)
 
@@ -192,7 +193,7 @@ func TestScriptIsTakenAtStreamNotAtIteration(t *testing.T) {
 		}
 	}
 	resp := acc.Response()
-	if got := resp.Message.Content[0].(conversational.Text).Text; got != "second" {
+	if got := resp.Message.Content[0].(ai.Text).Text; got != "second" {
 		t.Errorf("B text = %q, want second", got)
 	}
 	for _, e := range seqA {
@@ -209,13 +210,13 @@ func TestScriptIsTakenAtStreamNotAtIteration(t *testing.T) {
 func TestNewCopiesItsScripts(t *testing.T) {
 	scripts := []Script{TextReply("one")}
 	m := New(t, scripts...)
-	scripts[0].Events[1] = conversational.BlockStart{Index: 0, Content: conversational.Image{}}
+	scripts[0].Events[1] = conversational.BlockStart{Index: 0, Content: ai.Image{}}
 	scripts[0] = TextReply("two")
 	resp, err := conversational.Complete(context.Background(), m, userRequest())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := resp.Message.Content[0].(conversational.Text).Text; got != "one" {
+	if got := resp.Message.Content[0].(ai.Text).Text; got != "one" {
 		t.Errorf("text = %q, want %q", got, "one")
 	}
 }
@@ -226,7 +227,7 @@ func TestToolUseReplyAsksForTheTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	use, ok := resp.Message.Content[0].(conversational.ToolUse)
+	use, ok := resp.Message.Content[0].(ai.ToolUse)
 	if !ok || use.ID != "t1" || use.Name != "lookup" || string(use.Input) != `{"q":"x"}` || resp.Stop != conversational.StopToolUse {
 		t.Errorf("response = %#v", resp)
 	}
@@ -234,11 +235,11 @@ func TestToolUseReplyAsksForTheTool(t *testing.T) {
 
 func TestDescribing(t *testing.T) {
 	m := New(t)
-	want := conversational.ModelDescription{Provider: "p", ID: "i", Settings: "a=1"}
+	want := ai.ModelDescription{Provider: "p", ID: "i", Settings: "a=1"}
 	if got := m.Describing(want).Describe(); got != want {
 		t.Errorf("Describe() = %+v, want %+v", got, want)
 	}
-	if got, ok := conversational.Describe(m); !ok || got != want {
-		t.Errorf("conversational.Describe(m) = %+v, %v", got, ok)
+	if got, ok := ai.Describe(m); !ok || got != want {
+		t.Errorf("ai.Describe(m) = %+v, %v", got, ok)
 	}
 }

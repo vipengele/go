@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"go.vipengele.org/ai/core"
 )
 
 type weatherIn struct {
@@ -94,9 +96,9 @@ func TestToolRun(t *testing.T) {
 		case "fail":
 			return Result{}, errString("no forecast")
 		case "reasoning":
-			return Result{Content: []Content{Reasoning{Text: "x"}}}, nil
+			return Result{Content: []ai.Content{ai.Reasoning{Text: "x"}}}, nil
 		}
-		return Result{Content: []Content{Text{Text: in.City, Cache: true}, Image{MediaType: "image/png", Cache: true}}}, nil
+		return Result{Content: []ai.Content{ai.Text{Text: in.City, Cache: true}, ai.Image{MediaType: "image/png", Cache: true}}}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +125,7 @@ func TestToolRun(t *testing.T) {
 			if isError != tc.isError {
 				t.Fatalf("isError = %v, want %v (%+v)", isError, tc.isError, content)
 			}
-			text := content[0].(Text).Text
+			text := content[0].(ai.Text).Text
 			if !strings.Contains(text, tc.want) {
 				t.Fatalf("text = %q, want it to contain %q", text, tc.want)
 			}
@@ -131,7 +133,7 @@ func TestToolRun(t *testing.T) {
 				t.Fatalf("text %q quotes the input", text)
 			}
 			for _, c := range content {
-				if c.cached() {
+				if ai.IsCacheable(c) {
 					t.Fatalf("content %+v keeps its cacheable mark", c)
 				}
 			}
@@ -144,7 +146,7 @@ func TestExecuteTruncatedInput(t *testing.T) {
 		t.Error("handler called")
 		return Result{}, nil
 	}))
-	msg := Message{Role: RoleAssistant, Content: []Content{callOf("1", "ok", `{`), callOf("2", "ok", `{"n":`)}}
+	msg := ai.Message{Role: ai.RoleAssistant, Content: []ai.Content{callOf("1", "ok", `{`), callOf("2", "ok", `{"n":`)}}
 	got, err := s.Execute(t.Context(), msg)
 	if err != nil {
 		t.Fatal(err)

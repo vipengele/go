@@ -40,6 +40,8 @@ The path rules (module path, `go` directive, siblings, nothing at the repo root,
   from `.gt-repo.yaml` by `gt repo sync` (the file's stages: preflight, build, test); edit
   the source and re-sync, never the output. `toleo-validate.yml`, `toleo-build.yml` and
   `toleo-ship.yml` are hand-written.
+- The job edges of `toleo.yml` follow the sibling `require`s of the released projects: after adding
+  or removing one in a `go.mod`, run `toleo repo sync`, or `toleo repo check` fails the next release.
 - CI builds only the projects a change affects, dependents included
   (`.github/actions/changed-projects`, logic in `detect.sh`, tested by `detect_test.sh`). A change to a
   shared CI file (`ci-*.yml`, `toleo*.yml`, the actions, `.lydite/`, `.toleo.yaml`, `go.work`,

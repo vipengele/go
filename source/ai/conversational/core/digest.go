@@ -5,12 +5,14 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"hash"
+
+	"go.vipengele.org/ai/core"
 )
 
 // PromptDigest returns "sha256:" and the hex SHA-256 of the text of the prompt's blocks, in order. Each
 // block is length-prefixed, so the same text split differently across blocks digests differently. The Cache
 // marks are not part of the digest.
-func PromptDigest(p Prompt) string {
+func PromptDigest(p ai.Prompt) string {
 	h := sha256.New()
 	for _, t := range p {
 		writeString(h, t.Text)

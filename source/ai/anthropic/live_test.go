@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go.vipengele.org/ai/conversational/core"
+	"go.vipengele.org/ai/core"
 	"go.vipengele.org/httpclient"
 )
 
@@ -34,10 +35,10 @@ func TestLiveCacheRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := conversational.Request{
-		System:   conversational.Prompt{{Text: longPrefix(), Cache: true}},
-		Messages: []conversational.Message{userText("Reply with one word.")},
+		System:   ai.Prompt{{Text: longPrefix(), Cache: true}},
+		Messages: []ai.Message{userText("Reply with one word.")},
 	}
-	var usage conversational.Usage
+	var usage ai.Usage
 	for i := range 2 {
 		resp, err := conversational.Complete(context.Background(), model, req)
 		if err != nil {

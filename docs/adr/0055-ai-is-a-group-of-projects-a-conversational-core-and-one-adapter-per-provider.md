@@ -6,8 +6,8 @@ and ADR-0050
 (`0050-postgres-is-a-project-of-its-own-on-pgx-with-pooled-and-direct-endpoints-and-a-forward-migration-runner.md`)
 (postgres is a project of its own, so the SDK's graph reaches only the consumers that choose it).
 `0062-what-every-ai-seam-shares-lives-in-ai-core.md` supersedes the statement that a failure is a
-`conversational.Error`: the error every seam shares is `ai/core`'s. The code follows this record:
-no project requires `ai/core`.
+`conversational.Error`: the error every seam shares is `ai/core`'s. It also supersedes the statement of what
+`conversational` and an adapter require: each also requires `ai/core`.
 
 `go.vipengele.org/ai/conversational`, the project `source/ai/conversational`, is the neutral model of a
 conversation with a language model, with tool use and prompt caching. `go.vipengele.org/ai/anthropic`,
