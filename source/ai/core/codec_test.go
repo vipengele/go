@@ -92,8 +92,17 @@ func TestMarksAreNotEncoded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := clearMarks(m); !reflect.DeepEqual(got, want) {
+	want := clearMarks(m)
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %#v, want %#v", got, want)
+	}
+	// Decoding drops unknown fields, so only the bytes show a mark the encoder writes.
+	unmarked, err := EncodeMessage(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(unmarked) {
+		t.Errorf("marks change the encoding\n got %s\nwant %s", data, unmarked)
 	}
 }
 
