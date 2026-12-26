@@ -223,14 +223,19 @@ func (u uniqueRule) Validate(ctx *jsonschema.ValidatorContext, value any) {
 type allowedRule struct {
 	judge   *judge
 	values  []any
-	digests map[digest]struct{} // of values
+	texts   map[string]struct{} // the strings of values, since a digest reads all of a long one each time
+	digests map[digest]struct{} // of the others
 	failure jsonschema.ErrorKind
 }
 
 // allowOnly returns a rule that remembers nothing. Those of the copies a judge makes share its digests.
 func allowOnly(values []any, failure jsonschema.ErrorKind) allowedRule {
-	rule := allowedRule{judge: &judge{}, values: values, digests: map[digest]struct{}{}, failure: failure}
+	rule := allowedRule{judge: &judge{}, values: values, texts: map[string]struct{}{}, digests: map[digest]struct{}{}, failure: failure}
 	for _, value := range values {
+		if text, ok := value.(string); ok {
+			rule.texts[text] = struct{}{}
+			continue
+		}
 		rule.digests[rule.judge.digest(value)] = struct{}{}
 	}
 	return rule
@@ -238,7 +243,13 @@ func allowOnly(values []any, failure jsonschema.ErrorKind) allowedRule {
 
 // Validate implements jsonschema.SchemaExt.
 func (a allowedRule) Validate(ctx *jsonschema.ValidatorContext, value any) {
-	if _, found := a.digests[a.judge.digest(value)]; !found {
+	var found bool
+	if text, ok := value.(string); ok {
+		_, found = a.texts[text]
+	} else {
+		_, found = a.digests[a.judge.digest(value)]
+	}
+	if !found {
 		ctx.AddError(a.failure)
 	}
 }

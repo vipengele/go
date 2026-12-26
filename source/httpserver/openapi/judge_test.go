@@ -271,6 +271,8 @@ func TestAllowedValues(t *testing.T) {
 		{`{"const":null}`, `false`, []string{"body  must be the allowed value"}},
 		{`{"enum":["a",{"b":[1,{"c":2}]}]}`, `{"b":[1.0,{"c":2}]}`, nil},
 		{`{"enum":["a",{"b":[1,{"c":2}]}]}`, `{"b":[1,{"c":3}]}`, []string{"body  must be one of the allowed values"}},
+		{`{"enum":["a",1]}`, `"a"`, nil},
+		{`{"enum":["a",1]}`, `"b"`, []string{"body  must be one of the allowed values"}},
 		{`{"enum":[[1,2]]}`, `[2,1]`, []string{"body  must be one of the allowed values"}},
 		{`{"enum":[1,2],"const":2}`, `1`, []string{"body  must be the allowed value"}},
 		{`{"enum":[1],"const":2}`, `2`, []string{"body  must be one of the allowed values"}},
