@@ -175,6 +175,36 @@ func TestLoadCasesChecksEachCase(t *testing.T) {
 	}
 }
 
+func TestARequestValueEqualsOneOfTheSameKindAlone(t *testing.T) {
+	kinds := map[string]any{
+		"null": nil, "boolean": true, "text": "1", "number": json.Number("1"),
+		"list": []any{json.Number("1")}, "object": map[string]any{"a": json.Number("1")},
+	}
+	for name, want := range kinds {
+		for other, got := range kinds {
+			if equal := newComparer().equal(got, expect(&judge{}, want)); equal != (name == other) {
+				t.Errorf("a request's %s equals a case's %s: %t", other, name, equal)
+			}
+		}
+	}
+	for name, pair := range map[string][2]any{
+		"boolean": {true, false}, "text": {"a", "b"}, "number": {json.Number("1"), json.Number("2")},
+		"list":             {[]any{"a"}, []any{"b"}},
+		"list by length":   {[]any{"a"}, []any{"a", "a"}},
+		"object":           {map[string]any{"a": "a"}, map[string]any{"a": "b"}},
+		"object by length": {map[string]any{"a": "a"}, map[string]any{"a": "a", "b": "b"}},
+	} {
+		if newComparer().equal(pair[0], expect(&judge{}, pair[1])) {
+			t.Errorf("%s: two different values are equal", name)
+		}
+	}
+	for _, number := range []any{int64(1), float64(1), json.Number("1.0")} {
+		if !newComparer().equal(number, expect(&judge{}, int64(1))) {
+			t.Errorf("%T: 1 is not equal to 1", number)
+		}
+	}
+}
+
 // Expanding the exponents of such numbers takes memory and time without bound.
 func TestHugeNumbersAreComparedAsWritten(t *testing.T) {
 	huge := json.Number("1e999999999")
