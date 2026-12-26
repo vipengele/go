@@ -5,10 +5,13 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // The tests in this file need the database of ../testdata/compose.yaml and skip without it.
@@ -184,5 +187,147 @@ func TestMigrateLogsThatItWaitsForTheLock(t *testing.T) {
 
 	if err := <-done; err != nil {
 		t.Fatalf("Migrate: %v", err)
+	}
+}
+
+// holdAfterFirst is a slog handler that, when the runner logs its first applied Migration, closes
+// applied and holds the run there, with the lock taken, until release is closed or the run's
+// context ends.
+type holdAfterFirst struct {
+	slog.Handler
+
+	once    *sync.Once
+	applied chan struct{}
+	release chan struct{}
+}
+
+func (h holdAfterFirst) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h holdAfterFirst) Handle(ctx context.Context, rec slog.Record) error {
+	if rec.Message == "migrate: applied" {
+		h.once.Do(func() {
+			close(h.applied)
+
+			select {
+			case <-h.release:
+			case <-ctx.Done():
+			}
+		})
+	}
+
+	return nil
+}
+
+// A run waiting for the lock does not hold up CREATE INDEX CONCURRENTLY in the run that holds it,
+// which waits for every older snapshot in the database: both runs succeed and the index is valid.
+func TestMigrateBuildsAnIndexConcurrentlyWhileAnotherRunWaits(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+	ctx := t.Context()
+	conn := dial(ctx, t, cfg)
+	fsys := files(schema, map[string]string{
+		"001_a.sql": "CREATE TABLE {s}.a (id int);",
+		"002_i.sql": "-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY a_i ON {s}.a (id);",
+	})
+
+	type result struct {
+		applied []Migration
+		err     error
+	}
+
+	start := func(r *Runner) <-chan result {
+		done := make(chan result, 1)
+
+		go func() {
+			applied, err := r.Migrate(ctx)
+			done <- result{applied: applied, err: err}
+		}()
+
+		return done
+	}
+
+	hold := holdAfterFirst{
+		Handler: slog.DiscardHandler,
+		once:    &sync.Once{},
+		applied: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	cfg.Logger = slog.New(hold)
+	builder := start(runner(t, cfg, schema, fsys))
+
+	select {
+	case <-hold.applied:
+	case res := <-builder:
+		t.Fatalf("the first run returned %v before it applied a Migration", res)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first run applied no Migration within ten seconds")
+	}
+
+	cfg.Logger = nil
+	r := runner(t, cfg, schema, fsys)
+	tries := &lockTries{}
+	r.conn.Tracer = tries
+	waiter := start(r)
+
+	awaitLockWait(t, conn, schema, tries, waiter)
+	close(hold.release)
+
+	built, waited := <-builder, <-waiter
+	if built.err != nil || waited.err != nil {
+		t.Fatalf("Migrate: the run building the index got %v, the waiting run %v, want no error", built.err, waited.err)
+	}
+
+	if got := versions(built.applied); !slices.Equal(got, []int64{1, 2}) || len(waited.applied) != 0 {
+		t.Fatalf("the runs applied %v and %v, want [1 2] and none", got, versions(waited.applied))
+	}
+
+	if got := ledgerVersions(t, conn, schema); !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("ledger holds %v, want [1 2]", got)
+	}
+
+	var valid bool
+	if err := conn.QueryRow(ctx, "SELECT indisvalid FROM pg_catalog.pg_index WHERE indexrelid = to_regclass($1)",
+		pgx.Identifier{schema, "a_i"}.Sanitize()).Scan(&valid); err != nil {
+		t.Fatalf("read pg_index: %v", err)
+	}
+
+	if !valid {
+		t.Fatal("the index is not valid")
+	}
+}
+
+// awaitLockWait returns once the run traced by tries is waiting for the lock of schema: blocked in
+// a lock statement, or past one it sent after finding the lock held. It fails t when the run sends
+// on done first or ten seconds pass.
+func awaitLockWait[T any](t *testing.T, conn *pgx.Conn, schema string, tries *lockTries, done <-chan T) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	for {
+		var blocked bool
+
+		// A bigint key is held as its high half in classid and its low half in objid, with objsubid 1.
+		err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' "+
+			"AND (classid::bigint << 32) | objid::bigint = $1 AND objsubid = 1 AND NOT granted)",
+			lockKey(schema)).Scan(&blocked)
+		if err != nil {
+			t.Fatalf("read pg_locks: %v", err)
+		}
+
+		// The third lock statement starts only after the second has ended.
+		if blocked || tries.started.Load() >= 3 {
+			return
+		}
+
+		select {
+		case res := <-done:
+			t.Fatalf("Migrate returned %v before waiting for the lock", res)
+		case <-ctx.Done():
+			t.Fatal("the run did not wait for the lock within ten seconds")
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 }

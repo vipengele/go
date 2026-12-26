@@ -28,6 +28,9 @@ const maxIdentifierLength = 63
 // caller's so a cancelled run still ends its session and releases its lock.
 const closeTimeout = 5 * time.Second
 
+// lockPollInterval is how long a run waiting for the lock sleeps between two tries.
+const lockPollInterval = 250 * time.Millisecond
+
 // pinSearchPath is the search_path the runner's own statements run with. pg_catalog comes first,
 // so no operator, function or type in another schema resolves in them, and pg_temp is searched
 // last, so a temporary table cannot shadow a catalog. Operators and functions are never looked up
@@ -103,7 +106,9 @@ func New(cfg postgres.Config, files fs.FS, opts ...Option) (*Runner, error) {
 // It holds a session advisory lock for the whole run, so runs against the same schema started
 // together apply one after the other and the later ones find nothing pending. It waits for the
 // lock as long as ctx allows, logging at info level that it waits, so a caller bounds the wait with
-// a deadline on ctx. It then creates the schema and the ledger when they are missing, and refuses
+// a deadline on ctx: the wait tries for the lock at a short interval, so lock_timeout and
+// statement_timeout do not end it, and runs waiting together take the lock in no particular order.
+// It then creates the schema and the ledger when they are missing, and refuses
 // with a *DriftError, applying nothing, when the ledger and the files disagree.
 //
 // The lock's key derives from the schema name alone, so any session allowed to take a bigint
@@ -358,14 +363,17 @@ func closeConn(ctx context.Context, conn *pgx.Conn) {
 }
 
 // lock takes the run's session advisory lock on conn, waiting as long as ctx allows. The lock is
-// released when the session ends. It runs with the search_path pinned, and the calls also name
-// pg_catalog and cast the key, so an overload in a schema on the configured search_path cannot
-// capture them and run as the migrating role.
+// released when the session ends.
+//
+// The wait polls instead of calling pg_advisory_lock, whose statement holds a snapshot for as long
+// as it blocks. CREATE INDEX CONCURRENTLY in the run holding the lock waits for every older
+// snapshot, so the two runs would deadlock, and Postgres could cancel the build and leave the index
+// invalid. Between two tries this session holds no snapshot.
 func (r *Runner) lock(ctx context.Context, conn *pgx.Conn) error {
 	key := lockKey(r.schema)
 
-	var taken bool
-	if err := conn.QueryRow(ctx, "SELECT pg_catalog.pg_try_advisory_lock($1::pg_catalog.int8)", key).Scan(&taken); err != nil {
+	taken, err := tryLock(ctx, conn, key)
+	if err != nil {
 		return fmt.Errorf("migrate: take the migration lock: %w", err)
 	}
 
@@ -377,11 +385,31 @@ func (r *Runner) lock(ctx context.Context, conn *pgx.Conn) error {
 		slog.String("schema", r.schema),
 	)
 
-	if _, err := conn.Exec(ctx, "SELECT pg_catalog.pg_advisory_lock($1::pg_catalog.int8)", key); err != nil {
-		return fmt.Errorf("migrate: wait for the migration lock: %w", err)
+	for !taken {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("migrate: wait for the migration lock: %w", ctx.Err())
+		case <-time.After(lockPollInterval):
+		}
+
+		if taken, err = tryLock(ctx, conn, key); err != nil {
+			return fmt.Errorf("migrate: wait for the migration lock: %w", err)
+		}
 	}
 
 	return nil
+}
+
+// tryLock takes the session advisory lock key on conn if no other session holds it, and reports
+// whether it did. It runs with the search_path pinned, and the call also names pg_catalog and casts
+// the key, so an overload in a schema on the configured search_path cannot capture it and run as
+// the migrating role.
+func tryLock(ctx context.Context, conn *pgx.Conn, key int64) (bool, error) {
+	var taken bool
+
+	err := conn.QueryRow(ctx, "SELECT pg_catalog.pg_try_advisory_lock($1::pg_catalog.int8)", key).Scan(&taken)
+
+	return taken, err
 }
 
 // lockKey is the advisory lock key of the ledger in schema: the 64-bit FNV-1a hash of

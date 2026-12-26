@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -35,6 +36,24 @@ func (f failOn) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.Trace
 }
 
 func (failOn) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// lockTries is a query tracer that counts the advisory lock statements the runner sends and, when
+// failSecond is set, cancels the context of the second, the first of the wait for a lock found held.
+type lockTries struct {
+	started    atomic.Int32
+	failSecond bool
+}
+
+func (l *lockTries) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	const sql = "advisory_lock("
+	if strings.Contains(data.SQL, sql) && l.started.Add(1) == 2 && l.failSecond {
+		return failOn(sql).TraceQueryStart(ctx, conn, data)
+	}
+
+	return ctx
+}
+
+func (*lockTries) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // unreachable is a configuration whose direct endpoint refuses every connection.
 func unreachable() postgres.Config {
@@ -126,10 +145,56 @@ func TestMigrateStopsWhenTheLockWaitFails(t *testing.T) {
 	}
 
 	r := runner(t, cfg, schema, threeTables(schema))
-	r.conn.Tracer = failOn("pg_advisory_lock($1")
+	r.conn.Tracer = &lockTries{failSecond: true}
 
 	if _, err := r.Migrate(ctx); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "wait for the migration lock") {
 		t.Fatalf("Migrate: got %v, want a failed wait for the lock", err)
+	}
+}
+
+// cancelOnWait is a slog handler that calls cancel when the runner logs that it waits for the lock.
+type cancelOnWait struct {
+	slog.Handler
+
+	cancel context.CancelFunc
+}
+
+func (h cancelOnWait) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h cancelOnWait) Handle(_ context.Context, rec slog.Record) error {
+	if strings.Contains(rec.Message, "waiting for the migration lock") {
+		h.cancel()
+	}
+
+	return nil
+}
+
+// A run whose context ends while it waits for the lock returns the context's error at once,
+// without trying for the lock again.
+func TestMigrateStopsWaitingForTheLockWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+
+	cfg, schema := database(t)
+
+	holder := dial(t.Context(), t, cfg)
+	if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_lock($1)", lockKey(schema)); err != nil {
+		t.Fatalf("take the lock: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	cfg.Logger = slog.New(cancelOnWait{Handler: slog.DiscardHandler, cancel: cancel})
+	r := runner(t, cfg, schema, threeTables(schema))
+	tries := &lockTries{}
+	r.conn.Tracer = tries
+
+	if _, err := r.Migrate(ctx); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "wait for the migration lock") {
+		t.Fatalf("Migrate: got %v, want the cancellation from the wait for the lock", err)
+	}
+
+	if got := tries.started.Load(); got != 1 {
+		t.Fatalf("the run sent %d lock statements, want 1: none after its context ended", got)
 	}
 }
 
