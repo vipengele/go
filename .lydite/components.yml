@@ -136,6 +136,10 @@ components:
     dir: source/httpserver/telemetry
     runner: go-test
     args: ["-race", "./..."]
+  - name: httpserver-openapi
+    dir: source/httpserver/openapi
+    runner: go-test
+    args: ["-race", "./..."]
   - name: postgres-telemetry
     dir: source/postgres/telemetry
     runner: go-test
@@ -147,6 +151,10 @@ components:
     env:
       POSTGRES_TEST_DIRECT_URL: "postgres://pgtest:pgtest@127.0.0.1:15432/pgtest?sslmode=disable"
       POSTGRES_TEST_POOLED_URL: "postgres://pgtest:pgtest@127.0.0.1:16432/pgtest?sslmode=disable"
+  - name: ai-core
+    dir: source/ai/core
+    runner: go-test
+    args: ["-race", "./..."]
   - name: ai-agent-core
     dir: source/ai/agent/core
     runner: go-test

@@ -30,6 +30,7 @@ flowchart LR
   daemon --> state
   daemon --> filelock
   httpserver --> host
+  openapi[httpserver/openapi] --> httpserver
   host --> config
   httpclient --> resilience
   s3[filestore/s3] --> filestore
@@ -49,11 +50,13 @@ flowchart LR
 | `daemon` | what a daemon adds to a `host`, service managers, and a daemon's own self-update | `update`, `httpserver`, `host`, `cli/spec`, `cli/state`, `filelock`, `commons` |
 | `host` | one lifecycle for the services and tasks of a program | `commons`, `config` |
 | `httpserver` | the server kit, with health; runs alone or as a service of a `host` | `host`, `commons` |
+| `httpserver/openapi` | the operations of OpenAPI 3.1 documents, served through `httpserver` | `httpserver`, `commons` |
 | `httpclient` | the client as a chain of **Filter**s | `resilience`, `commons` |
 | `resilience` | retry, circuit breaker, rate limiter, bulkhead, timeout | `commons` |
 | `postgres` | pools for the pooled and direct endpoints, and forward migrations | none |
 | `filestore`, `filestore/s3` | named files kept current, and their S3 store | `commons`; the store also `filestore`, `httpclient` |
 | `jobs/core` | model, store and waker seams of the jobs group | `commons` |
+| `ai/core` | the types every `ai` seam shares: content, prompt, message and its stored form, usage, error, model settings | none |
 | `ai/conversational/core`, `ai/anthropic` | the provider-neutral conversation, and its first provider | `jsonschema`; the provider also `httpclient` |
 | `ai/agent/core` | the store contract of a durable agent session | none |
 | `telemetry/core` and each `<project>/telemetry` | OpenTelemetry, and the adapter of one project to it | the core `commons`; an adapter also its project and the core |

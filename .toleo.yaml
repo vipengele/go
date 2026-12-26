@@ -36,6 +36,8 @@ modules:
     language: go
   - path: source/jobs/core
     language: go
+  - path: source/ai/core
+    language: go
   - path: source/ai/agent/core
     language: go
   - path: source/ai/conversational/core
@@ -51,6 +53,8 @@ modules:
   - path: source/httpclient/telemetry
     language: go
   - path: source/httpserver/telemetry
+    language: go
+  - path: source/httpserver/openapi
     language: go
   - path: source/postgres/telemetry
     language: go

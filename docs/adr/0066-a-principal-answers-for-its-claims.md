@@ -1,6 +1,7 @@
 # A principal answers for its claims
 
-Status: accepted. It supersedes these parts of
+Status: partly superseded by `0097-the-application-decides-who-may-run-an-operation.md`: a Principal
+answers for no claims. The rest stands. It supersedes these parts of
 `0095-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`:
 "no claim, role, permission", "only these constructors make one", the zero value and the `Validate()`
 method, and the rejected option "Claims, roles or permissions on the Principal". The rest stands.

@@ -1,0 +1,254 @@
+{
+  "documents": {
+    "formats": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/date-time": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "date-time"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/date": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "date"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/time": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "time"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/email": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "email"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/uuid": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "uuid"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/uri": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "uri"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/ipv4": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "ipv4"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/ipv6": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "ipv6"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/hostname": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "hostname"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/duration": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "duration"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/made-up": {
+          "get": {
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "made-up"}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/annotated": {
+          "post": {
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "readOnly": true,
+                        "deprecated": true,
+                        "title": "Identifier",
+                        "default": "x",
+                        "examples": ["y"]
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "the format date-time accepts a value of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/date-time?v=2024-02-29T10:20:30Z"},
+      "expect": {"status": 204, "operation": "GET /date-time", "catchAll": true}
+    },
+    {
+      "name": "the format date-time refuses a value that is not of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/date-time?v=2024-02-29"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the format date accepts a value of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/date?v=2024-02-29"},
+      "expect": {"status": 204, "operation": "GET /date", "catchAll": true}
+    },
+    {
+      "name": "the format date refuses a value that is not of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/date?v=2023-02-29"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the format time accepts a value of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/time?v=10:20:30Z"},
+      "expect": {"status": 204, "operation": "GET /time", "catchAll": true}
+    },
+    {
+      "name": "the format time refuses a value that is not of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/time?v=25:00:00Z"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the format email accepts a value of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/email?v=someone@example.com"},
+      "expect": {"status": 204, "operation": "GET /email", "catchAll": true}
+    },
+    {
+      "name": "the format email refuses a value that is not of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/email?v=someone"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the format uuid accepts a value of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/uuid?v=123e4567-e89b-12d3-a456-426614174000"},
+      "expect": {"status": 204, "operation": "GET /uuid", "catchAll": true}
+    },
+    {
+      "name": "the format uuid refuses a value that is not of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/uuid?v=123e4567"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the format uri accepts a value of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/uri?v=https://example.com/a"},
+      "expect": {"status": 204, "operation": "GET /uri", "catchAll": true}
+    },
+    {
+      "name": "the format uri refuses a value that is not of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/uri?v=relative/path"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the format ipv4 accepts a value of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/ipv4?v=192.0.2.1"},
+      "expect": {"status": 204, "operation": "GET /ipv4", "catchAll": true}
+    },
+    {
+      "name": "the format ipv4 refuses a value that is not of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/ipv4?v=192.0.2.256"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the format ipv6 accepts a value of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/ipv6?v=2001:db8::1"},
+      "expect": {"status": 204, "operation": "GET /ipv6", "catchAll": true}
+    },
+    {
+      "name": "the format ipv6 refuses a value that is not of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/ipv6?v=192.0.2.1"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the format hostname accepts a value of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/hostname?v=api.example.com"},
+      "expect": {"status": 204, "operation": "GET /hostname", "catchAll": true}
+    },
+    {
+      "name": "the format hostname refuses a value that is not of it",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/hostname?v=-api.example.com"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the format duration is ignored",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/duration?v=nope"},
+      "expect": {"status": 204, "operation": "GET /duration", "catchAll": true}
+    },
+    {
+      "name": "an unknown format is ignored",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/made-up?v=nope"},
+      "expect": {"status": 204, "operation": "GET /made-up", "catchAll": true}
+    },
+    {
+      "name": "annotation keywords refuse nothing",
+      "documents": ["formats"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/annotated",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"id\": \"a\"}"
+      },
+      "expect": {"status": 204, "operation": "POST /annotated", "catchAll": true}
+    }
+  ]
+}

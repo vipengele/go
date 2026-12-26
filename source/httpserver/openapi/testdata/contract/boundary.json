@@ -1,0 +1,127 @@
+{
+  "documents": {
+    "api": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "components": {"securitySchemes": {"key": {"type": "apiKey", "in": "header", "name": "X-Key"}}},
+      "paths": {
+        "/a": {
+          "get": {"security": [{"key": []}], "responses": {"204": {"description": "none"}}},
+          "put": {"security": [{"key": []}], "responses": {"204": {"description": "none"}}}
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "an allowed host is served",
+      "documents": ["api"],
+      "server": {
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
+        "allowedHosts": ["api.example"],
+        "allowedOrigins": ["https://app.example"],
+        "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/a", "headers": {"Host": "api.example", "Authorization": "Bearer user"}},
+      "expect": {
+        "status": 204,
+        "operation": "GET /a",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /a", "security": [{"key": []}]}
+      }
+    },
+    {
+      "name": "a host that is not allowed is misdirected",
+      "documents": ["api"],
+      "server": {
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
+        "allowedHosts": ["api.example"],
+        "allowedOrigins": ["https://app.example"],
+        "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "GET",
+        "target": "/a",
+        "headers": {"Host": "other.example", "Authorization": "Bearer user"}
+      },
+      "expect": {"status": 421, "code": "misdirected_request"}
+    },
+    {
+      "name": "an allowed origin is served",
+      "documents": ["api"],
+      "server": {
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
+        "allowedHosts": ["api.example"],
+        "allowedOrigins": ["https://app.example"],
+        "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "GET",
+        "target": "/a",
+        "headers": {"Origin": "https://app.example", "Authorization": "Bearer user"}
+      },
+      "expect": {
+        "status": 204,
+        "operation": "GET /a",
+        "catchAll": true,
+        "asked": {"caller": "user", "operation": "GET /a", "security": [{"key": []}]}
+      }
+    },
+    {
+      "name": "an origin that is not allowed is forbidden",
+      "documents": ["api"],
+      "server": {
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
+        "allowedHosts": ["api.example"],
+        "allowedOrigins": ["https://app.example"],
+        "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "GET",
+        "target": "/a",
+        "headers": {"Origin": "https://other.example", "Authorization": "Bearer user"}
+      },
+      "expect": {"status": 403, "code": "forbidden_origin"}
+    },
+    {
+      "name": "a preflight of a secured operation needs no credentials",
+      "documents": ["api"],
+      "server": {
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
+        "allowedHosts": ["api.example"],
+        "allowedOrigins": ["https://app.example"],
+        "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "OPTIONS",
+        "target": "/a",
+        "headers": {"Origin": "https://app.example", "Access-Control-Request-Method": "PUT"}
+      },
+      "expect": {"preflightGranted": true}
+    },
+    {
+      "name": "OPTIONS without the preflight headers needs credentials",
+      "documents": ["api"],
+      "server": {
+        "authenticator": ["user"],
+        "authorizer": {"user": "allow"},
+        "allowedHosts": ["api.example"],
+        "allowedOrigins": ["https://app.example"],
+        "cors": {"methods": ["GET", "PUT"], "headers": ["Authorization"]}
+      },
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "OPTIONS", "target": "/a", "headers": {"Origin": "https://app.example"}},
+      "expect": {"status": 401, "code": "unauthorized"}
+    }
+  ]
+}

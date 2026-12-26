@@ -111,3 +111,8 @@ go mod tidy
   adapts the server `Build` returns to `telemetry/core` through `otelhttp` and requires this module;
   this module never imports it, so it stays free of the OpenTelemetry SDK. `./...` run here leaves it
   out: build, test and lint it from `source/httpserver/telemetry`.
+- `openapi/` — not a package of this module: the nested project `go.vipengele.org/httpserver/openapi`
+  (ADR-0060), with its own `go.mod`, tags `source/httpserver/openapi/vX.Y.Z` and `AGENTS.md`. It
+  serves the operations of OpenAPI 3.1 documents through this module (ADR-0067); this module never
+  imports it, so it stays free of the OpenAPI libraries. `./...` run here leaves it out: build, test
+  and lint it from `source/httpserver/openapi`.

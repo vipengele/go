@@ -40,7 +40,11 @@ use ./source/httpclient/telemetry
 
 use ./source/httpserver/telemetry
 
+use ./source/httpserver/openapi
+
 use ./source/postgres/telemetry
+
+use ./source/ai/core
 
 use ./source/ai/agent/core
 

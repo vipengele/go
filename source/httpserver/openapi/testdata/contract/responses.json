@@ -1,0 +1,151 @@
+{
+  "documents": {
+    "thing": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/thing": {
+          "get": {
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"type": "object", "required": ["n"], "properties": {"n": {"type": "integer"}}}
+                  }
+                }
+              },
+              "410": {"description": "gone"}
+            }
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "a response that matches the document is sent",
+      "documents": ["thing"],
+      "catchAll": {"respond": {"status": 200, "contentType": "application/json", "body": "{\"n\":1}"}},
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {"status": 200, "operation": "GET /thing", "body": "{\"n\":1}", "catchAll": true}
+    },
+    {
+      "name": "a JSON response that does not match its schema is an internal error",
+      "documents": ["thing"],
+      "catchAll": {"respond": {"status": 200, "contentType": "application/json", "body": "{\"n\":\"one\"}"}},
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {"status": 500, "operation": "GET /thing", "code": "internal_error", "catchAll": true}
+    },
+    {
+      "name": "a JSON response that repeats a name is an internal error",
+      "documents": ["thing"],
+      "catchAll": {"respond": {"status": 200, "contentType": "application/json", "body": "{\"n\":1,\"n\":2}"}},
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {"status": 500, "operation": "GET /thing", "code": "internal_error", "catchAll": true}
+    },
+    {
+      "name": "an undeclared success status is an internal error",
+      "documents": ["thing"],
+      "catchAll": {"respond": {"status": 201, "contentType": "application/json", "body": "{\"n\":1}"}},
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {"status": 500, "operation": "GET /thing", "code": "internal_error", "catchAll": true}
+    },
+    {
+      "name": "an undeclared redirect status is an internal error",
+      "documents": ["thing"],
+      "catchAll": {"respond": {"status": 302}},
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {"status": 500, "operation": "GET /thing", "code": "internal_error", "catchAll": true}
+    },
+    {
+      "name": "an undeclared content type is an internal error",
+      "documents": ["thing"],
+      "catchAll": {"respond": {"status": 200, "contentType": "text/plain", "body": "one"}},
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {"status": 500, "operation": "GET /thing", "code": "internal_error", "catchAll": true}
+    },
+    {
+      "name": "an undeclared client error in problem+json is sent as it is",
+      "documents": ["thing"],
+      "catchAll": {
+        "respond": {
+          "status": 409,
+          "contentType": "application/problem+json",
+          "body": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\"}"
+        }
+      },
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {
+        "status": 409,
+        "operation": "GET /thing",
+        "body": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\"}",
+        "catchAll": true
+      }
+    },
+    {
+      "name": "a client error declared without content is sent as it is in problem+json",
+      "documents": ["thing"],
+      "catchAll": {
+        "respond": {
+          "status": 410,
+          "contentType": "application/problem+json",
+          "body": "{\"type\":\"about:blank\",\"title\":\"Gone\",\"status\":410,\"code\":\"gone\"}"
+        }
+      },
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {
+        "status": 410,
+        "operation": "GET /thing",
+        "body": "{\"type\":\"about:blank\",\"title\":\"Gone\",\"status\":410,\"code\":\"gone\"}",
+        "catchAll": true
+      }
+    },
+    {
+      "name": "an undeclared server error in problem+json is sent as it is",
+      "documents": ["thing"],
+      "catchAll": {
+        "respond": {
+          "status": 503,
+          "contentType": "application/problem+json",
+          "body": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\"}"
+        }
+      },
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {
+        "status": 503,
+        "operation": "GET /thing",
+        "body": "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"code\":\"conflict\"}",
+        "catchAll": true
+      }
+    },
+    {
+      "name": "an undeclared client error in another content type is an internal error",
+      "documents": ["thing"],
+      "catchAll": {"respond": {"status": 409, "contentType": "application/json", "body": "{\"n\":1}"}},
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {"status": 500, "operation": "GET /thing", "code": "internal_error", "catchAll": true}
+    },
+    {
+      "name": "an undeclared server error in another content type is an internal error",
+      "documents": ["thing"],
+      "catchAll": {"respond": {"status": 503, "contentType": "text/plain", "body": "down"}},
+      "request": {"method": "GET", "target": "/thing"},
+      "expect": {"status": 500, "operation": "GET /thing", "code": "internal_error", "catchAll": true}
+    },
+    {
+      "name": "HEAD is sent without the body",
+      "documents": ["thing"],
+      "catchAll": {"respond": {"status": 200, "contentType": "application/json", "body": "{\"n\":1}"}},
+      "request": {"method": "HEAD", "target": "/thing"},
+      "expect": {"status": 200, "operation": "GET /thing", "body": "", "catchAll": true}
+    },
+    {
+      "name": "HEAD is checked as its GET",
+      "documents": ["thing"],
+      "catchAll": {"respond": {"status": 200, "contentType": "application/json", "body": "{\"n\":\"one\"}"}},
+      "request": {"method": "HEAD", "target": "/thing"},
+      "expect": {"status": 500, "operation": "GET /thing", "catchAll": true}
+    }
+  ]
+}

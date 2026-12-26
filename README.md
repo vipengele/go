@@ -27,11 +27,13 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/httpclient/telemetry`](source/httpclient/telemetry) | `go.vipengele.org/httpclient/telemetry` |
 | [`source/httpserver`](source/httpserver) | `go.vipengele.org/httpserver` |
 | [`source/httpserver/telemetry`](source/httpserver/telemetry) | `go.vipengele.org/httpserver/telemetry` |
+| [`source/httpserver/openapi`](source/httpserver/openapi) | `go.vipengele.org/httpserver/openapi` |
 | [`source/postgres`](source/postgres) | `go.vipengele.org/postgres` |
 | [`source/postgres/telemetry`](source/postgres/telemetry) | `go.vipengele.org/postgres/telemetry` |
 | [`source/resilience`](source/resilience) | `go.vipengele.org/resilience` |
 | [`source/telemetry/core`](source/telemetry/core) | `go.vipengele.org/telemetry/core` |
 | [`source/jobs/core`](source/jobs/core) | `go.vipengele.org/jobs/core` |
+| [`source/ai/core`](source/ai/core) | `go.vipengele.org/ai/core` |
 | [`source/ai/agent/core`](source/ai/agent/core) | `go.vipengele.org/ai/agent/core` |
 | [`source/ai/conversational/core`](source/ai/conversational/core) | `go.vipengele.org/ai/conversational/core` |
 | [`source/ai/anthropic`](source/ai/anthropic) | `go.vipengele.org/ai/anthropic` |

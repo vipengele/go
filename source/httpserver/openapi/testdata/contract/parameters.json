@@ -1,0 +1,386 @@
+{
+  "documents": {
+    "values": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/path/{n}": {
+          "get": {
+            "parameters": [{"name": "n", "in": "path", "schema": {"type": "integer", "minimum": 5}, "required": true}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/query": {
+          "get": {
+            "parameters": [
+              {"name": "n", "in": "query", "schema": {"type": "integer", "minimum": 5}},
+              {"name": "x", "in": "query", "schema": {"type": "number", "maximum": 2}},
+              {"name": "b", "in": "query", "schema": {"type": "boolean"}},
+              {"name": "t", "in": "query", "schema": {"type": "array", "items": {"type": "integer", "minimum": 5}}},
+              {
+                "name": "c",
+                "in": "query",
+                "schema": {"type": "array", "items": {"type": "integer", "minimum": 5}},
+                "explode": false
+              }
+            ],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/either": {
+          "get": {
+            "parameters": [
+              {"name": "v", "in": "query", "schema": {"anyOf": [{"type": "boolean"}, {"enum": [10, 20]}]}}
+            ],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/nullable": {
+          "get": {
+            "parameters": [
+              {
+                "name": "v",
+                "in": "query",
+                "schema": {
+                  "anyOf": [
+                    {"type": "array", "items": {"anyOf": [{"type": "string", "pattern": "^[0-9]{3}$"}, {"const": 0}]}},
+                    {"type": "null"}
+                  ]
+                }
+              }
+            ],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/arrays": {
+          "get": {
+            "parameters": [
+              {
+                "name": "either",
+                "in": "query",
+                "schema": {
+                  "anyOf": [
+                    {"type": "array", "items": {"type": "integer"}},
+                    {"type": "array", "items": {"type": "string", "maxLength": 1}},
+                    {"const": "all"}
+                  ]
+                }
+              },
+              {
+                "name": "tuple",
+                "in": "query",
+                "schema": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "string"}]}
+              }
+            ],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/header": {
+          "get": {
+            "parameters": [
+              {"name": "X-Count", "in": "header", "schema": {"type": "integer", "minimum": 5}},
+              {
+                "name": "X-List",
+                "in": "header",
+                "schema": {"type": "array", "items": {"type": "integer", "minimum": 5}}
+              }
+            ],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/host": {
+          "get": {
+            "parameters": [{"name": "host", "in": "header", "schema": {"const": "localhost"}, "required": true}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/cookie": {
+          "get": {
+            "parameters": [{"name": "count", "in": "cookie", "schema": {"type": "integer", "minimum": 5}}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/required": {
+          "get": {
+            "parameters": [{"name": "q", "in": "query", "schema": {"type": "string"}, "required": true}],
+            "responses": {"204": {"description": "none"}}
+          }
+        },
+        "/several/{n}": {
+          "post": {
+            "parameters": [
+              {"name": "n", "in": "path", "schema": {"type": "integer", "minimum": 5}, "required": true},
+              {"name": "q", "in": "query", "schema": {"type": "integer", "minimum": 5}},
+              {"name": "X-Count", "in": "header", "schema": {"type": "integer", "minimum": 5}},
+              {"name": "count", "in": "cookie", "schema": {"type": "integer", "minimum": 5}}
+            ],
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["name"],
+                    "properties": {"name": {"type": "string"}, "age": {"type": "integer"}}
+                  }
+                }
+              }
+            },
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "a path value converts to an integer",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/path/10"},
+      "expect": {"status": 204, "operation": "GET /path/{n}", "catchAll": true}
+    },
+    {
+      "name": "a path value that is no integer is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/path/ten"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "path", "path": "n"}]}
+    },
+    {
+      "name": "a path value is judged as a number",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/path/4"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "path", "path": "n"}]}
+    },
+    {
+      "name": "query values convert to integer, number and boolean",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query?n=10&x=1.5&b=true"},
+      "expect": {"status": 204, "operation": "GET /query", "catchAll": true}
+    },
+    {
+      "name": "a query value that is no integer is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query?n=1.5"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "n"}]}
+    },
+    {
+      "name": "a query value is no integer by a fraction a float64 cannot hold",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query?n=10.00000000000000000001"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "n"}]}
+    },
+    {
+      "name": "a query value is judged as a number",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query?x=2.5"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "x"}]}
+    },
+    {
+      "name": "a query value that is no boolean is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query?b=yes"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "b"}]}
+    },
+    {
+      "name": "a query value is read as a type its schema implies where the named one is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/either?v=10"},
+      "expect": {"status": 204, "operation": "GET /either", "catchAll": true}
+    },
+    {
+      "name": "a query value that no reading satisfies is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/either?v=30"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "each item of a nullable array is read on its own",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/nullable?v=123&v=0"},
+      "expect": {"status": 204, "operation": "GET /nullable", "catchAll": true}
+    },
+    {
+      "name": "an item of a nullable array that no reading satisfies is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/nullable?v=123&v=5"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "v"}]}
+    },
+    {
+      "name": "the items of an array that is one of two are read by the first that allows them",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/arrays?either=1&either=20"},
+      "expect": {"status": 204, "operation": "GET /arrays", "catchAll": true}
+    },
+    {
+      "name": "the items of an array that is one of two are read by the second where the first refuses",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/arrays?either=1&either=a"},
+      "expect": {"status": 204, "operation": "GET /arrays", "catchAll": true}
+    },
+    {
+      "name": "the items of an array that is one of two are refused by both",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/arrays?either=20&either=a"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "either"}]}
+    },
+    {
+      "name": "a single text is read as a value where no array is allowed",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/arrays?either=all"},
+      "expect": {"status": 204, "operation": "GET /arrays", "catchAll": true}
+    },
+    {
+      "name": "an item is read by the schema of its position",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/arrays?tuple=1&tuple=42"},
+      "expect": {"status": 204, "operation": "GET /arrays", "catchAll": true}
+    },
+    {
+      "name": "the items of a repeated query array convert",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query?t=10&t=11"},
+      "expect": {"status": 204, "operation": "GET /query", "catchAll": true}
+    },
+    {
+      "name": "an item of a repeated query array is judged",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query?t=10&t=ten"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "t"}]}
+    },
+    {
+      "name": "the items of a comma separated query array convert",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query?c=10,11"},
+      "expect": {"status": 204, "operation": "GET /query", "catchAll": true}
+    },
+    {
+      "name": "an item of a comma separated query array is judged",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/query?c=10,4"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "c"}]}
+    },
+    {
+      "name": "header values convert",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/header", "headers": {"X-Count": "10", "X-List": "10,11"}},
+      "expect": {"status": 204, "operation": "GET /header", "catchAll": true}
+    },
+    {
+      "name": "a header name matches in any case and is reported as declared",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/header", "headers": {"x-count": "ten"}},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "header", "path": "X-Count"}]}
+    },
+    {
+      "name": "an item of a header array is judged",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/header", "headers": {"X-List": "10,ten"}},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "header", "path": "X-List"}]}
+    },
+    {
+      "name": "a declared Host header is read from the request",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/host", "headers": {"Host": "localhost"}},
+      "expect": {"status": 204, "operation": "GET /host", "catchAll": true}
+    },
+    {
+      "name": "a declared Host header is judged",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/host", "headers": {"Host": "localhost:8080"}},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "header", "path": "host"}]}
+    },
+    {
+      "name": "a cookie value converts",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/cookie", "headers": {"Cookie": "count=10"}},
+      "expect": {"status": 204, "operation": "GET /cookie", "catchAll": true}
+    },
+    {
+      "name": "a cookie value that is no integer is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/cookie", "headers": {"Cookie": "count=ten"}},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "cookie", "path": "count"}]}
+    },
+    {
+      "name": "a missing required parameter is reported by its name",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/required"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "q"}]}
+    },
+    {
+      "name": "an undeclared query parameter is refused",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/required?q=a&extra=1"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "extra"}]}
+    },
+    {
+      "name": "an undeclared header is ignored",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/required?q=a", "headers": {"X-Extra": "1"}},
+      "expect": {"status": 204, "operation": "GET /required", "catchAll": true}
+    },
+    {
+      "name": "an undeclared cookie is ignored",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/required?q=a", "headers": {"Cookie": "extra=1"}},
+      "expect": {"status": 204, "operation": "GET /required", "catchAll": true}
+    },
+    {
+      "name": "every failure of a request is listed at once",
+      "documents": ["values"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/several/x?q=x&extra=1",
+        "headers": {"Content-Type": "application/json", "X-Count": "x", "Cookie": "count=x"},
+        "body": "{\"age\": \"old\", \"nick\": \"n\"}"
+      },
+      "expect": {
+        "status": 400,
+        "code": "bad_request",
+        "errors": [
+          {"in": "path", "path": "n"},
+          {"in": "query", "path": "q"},
+          {"in": "query", "path": "extra"},
+          {"in": "header", "path": "X-Count"},
+          {"in": "cookie", "path": "count"},
+          {"in": "body", "path": ""},
+          {"in": "body", "path": "/age"},
+          {"in": "body", "path": "/nick"}
+        ]
+      }
+    }
+  ]
+}
