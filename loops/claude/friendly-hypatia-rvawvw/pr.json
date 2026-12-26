@@ -381,10 +381,42 @@
   "max": 5,
   "open": {
     "head": "e6367c608fb331b58f51a7d6f82a69543817e72a",
+    "locks": {
+      "003430ce4967": {
+        "category": "correctness",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "89c422850d51": {
+        "category": "security:resource-exhaustion",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "d878828d1984": {
+        "category": "performance",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      }
+    },
     "pass": 2,
     "review_base": "ebb8a3e222453f68fa8603edc73a78dd640aa57b",
     "started": "2026-12-26T05:37:47Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-26T05:52:56Z",
+        "errors": [
+          "commit 5867adea55d1 is in this step's range and neither a reported fix nor other_commits names it",
+          "commit 6086c4fca5bb is in this step's range and neither a reported fix nor other_commits names it",
+          "commit 7af91e4965fe is in this step's range and neither a reported fix nor other_commits names it",
+          "commit dc3ed666a0ac is in this step's range and neither a reported fix nor other_commits names it"
+        ],
+        "head": "dc3ed666a0acb279e1d24d74314e26c98df97b9e"
+      }
+    ]
   },
   "origin_base": "4484cd0d420d5563d6ca66c913d02328dbc55d97",
   "phase": "pr",
