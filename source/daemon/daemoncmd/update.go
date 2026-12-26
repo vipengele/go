@@ -77,6 +77,11 @@ type UpdateConfig struct {
 // Only a running service is restarted: in every other state the command calls neither Start nor
 // Restart, and succeeds.
 //
+// The command may run as root while the service runs as an unprivileged [service.Config.User]: a
+// [selfupdate.FileStore] then keeps the record readable by the account that owns its directory,
+// which must be the service's. For the service to roll a build back itself, that account also needs
+// write access to the directory of the binary.
+//
 // The backup a pending update keeps is protected only through the BackupGuard of every
 // [update.Config] that can remove it. On Windows the pre-run hooks of
 // [update.Config.UpdateCheckHooks] remove a stale backup with [update.Config.RemoveStaleBackup],

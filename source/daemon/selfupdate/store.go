@@ -28,6 +28,16 @@ type Store interface {
 // Update locks the file <path>.lock with go.vipengele.org/filelock, which serialises Updates
 // across processes and across FileStores on the same path within one process. Load takes no lock.
 //
+// The command that installs an update may run as root and the service that judges it as an
+// unprivileged account, over one path. On Unix, a record root writes therefore gets the owner of
+// the record it replaces or, when there is none or root owns it, the owner of the directory, and a
+// lock file root creates gets the owner of the directory. The directory, or the files in it, must
+// belong to the service's account. A record holds paths and versions, no secret.
+//
+// Reading and writing the record is all this gives the service. A rollback at boot also moves files
+// in the directory of the binary, so an account that cannot write there cannot restore the backup:
+// Boot then returns the error, and an operator has to restore it.
+//
 // The store creates no directory: the directory of path must exist. A missing file is idle. A
 // file that does not decode, an empty one included, is an error that matches state.ErrCorrupt,
 // and it stays an error until an operator deletes the file, which returns the store to idle. A
@@ -51,7 +61,7 @@ var _ Store = (*FileStore)(nil)
 // NewFileStore returns a FileStore over the file at path. It touches nothing: the lock file
 // <path>.lock is created by the first Update.
 func NewFileStore(path string) *FileStore {
-	return &FileStore{path: path, lock: filelock.New(path + ".lock")}
+	return &FileStore{path: path, lock: filelock.New(path+".lock", filelock.WithInheritedOwner())}
 }
 
 // result is what an I/O goroutine hands back.
@@ -186,7 +196,7 @@ func (s *FileStore) write(rec Record) error {
 	rec.StartedAt = rec.StartedAt.UTC()
 	rec.UpdatedAt = rec.UpdatedAt.UTC()
 
-	if err := state.SaveJSON(s.path, rec); err != nil {
+	if err := state.SaveJSON(s.path, rec, state.WithInheritedOwner()); err != nil {
 		return fmt.Errorf("selfupdate: save record: %w", err)
 	}
 
