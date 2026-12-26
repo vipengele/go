@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-617-root-update-state",
+  "created": "2026-12-26T06:47:28Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "1343eda98c0281dc7ab2f70ccd80caa7a7ce0869",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-26T06:47:28Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
