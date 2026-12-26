@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -53,7 +54,9 @@ type Request[T any] struct {
 	// A body the document accepts and T cannot hold is a mismatch between the two: the request is
 	// answered 500, and what is logged does not quote the body. A whole number is instead refused with
 	// a 400 where its field cannot hold it, or is an integer and the number is written as 1.0 or 1e2: a
-	// schema of integers accepts both.
+	// schema of integers accepts both. So is text that is not base64 for a []byte field, and a value whose
+	// type refuses it in its own UnmarshalJSON or UnmarshalText, as time.Time refuses the leap second that
+	// the format date-time allows. That error is neither sent nor logged.
 	Body T
 	// Path, Query, Header and Cookie hold the declared parameters that are present, by the name the
 	// document gives them. A value is an int64, float64, bool or string, or an []any of those.
@@ -253,9 +256,13 @@ func (req *Request[T]) decode(data []byte, isJSON bool) error {
 					})
 				}
 			}
+			if invalid := base64.CorruptInputError(0); errors.As(wrong, &invalid) {
+				return invalidRequest(httpserver.FieldError{In: "body", Message: "holds text that is not base64"})
+			}
 			return mismatch(fmt.Sprintf("decoding a value of type %v failed at byte offset %d", wrong.Type, wrong.Offset))
 		}
-		return mismatch(fmt.Sprintf("decoding failed with a %T", err))
+		// The error of a type that decodes itself, such as the leap second time.Time does not take.
+		return invalidRequest(httpserver.FieldError{In: "body", Message: "holds a value that cannot be read"})
 	}
 	return nil
 }
