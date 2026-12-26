@@ -33,7 +33,9 @@ type Store interface {
 // the record it replaces or, when there is none or root owns it, the owner of the directory, and a
 // lock file root creates gets the owner of the directory. The service's account must be able to
 // write in the directory, because every write creates a file there: it owns the directory or, when
-// root does, it owns the record and the lock. A record holds paths and versions, no secret.
+// root does, it owns the record and the lock. A lock file that exists keeps its owner: one that root
+// owns, such as a file restored from a backup, has to be given to the service's account by hand, and
+// Boot fails until it is. A record holds paths and versions, no secret.
 //
 // Reading and writing the record is all this gives the service. A rollback at boot also moves files
 // in the directory of the binary, so an account that cannot write there cannot restore the backup:
