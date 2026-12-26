@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.7.0 - 2026-12-26
+
+### Breaking changes
+
+- **commons:** a principal answers whether it has a claim (#814) (44384a7)
+- **commons:** follow an operation across services with one correlation id (#599) (968cd08)
+
+### Features
+
+- **host:** own configuration, logging and the root context (#611) (14842a5)
+- **httpclient:** log every request through the redacting logger (#600) (fa0dc94)
+- **commons:** redact content by media type (#588) (506ccbf)
+- **commons:** apply path rules in the redacting logger (#585) (7718162)
+
+### Other changes
+
+- **adr:** give every decision record a number of its own (#813) (c09203d)
+- align the documentation with the code and the decisions in force (#811) (7713aec)
+- **adr:** an openapi document drives an http server and a principal answers for its claims (#616) (4388cbd)
+
 ## v0.6.0 - 2026-12-22
 
 ### Breaking changes

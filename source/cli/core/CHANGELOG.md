@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.9.0 - 2026-12-26
+
+### Breaking changes
+
+- **commons:** follow an operation across services with one correlation id (#599) (968cd08)
+
+### Other changes
+
+- **adr:** give every decision record a number of its own (#813) (c09203d)
+- align the documentation with the code and the decisions in force (#811) (7713aec)
+- Require go.vipengele.org/cli/spec v0.4.4
+- Require go.vipengele.org/cli/state v0.1.3
+- Require go.vipengele.org/commons v0.7.0
+- Require go.vipengele.org/config v0.2.3
+
 ## v0.8.0 - 2026-12-22
 
 ### Breaking changes

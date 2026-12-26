@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.4.0 - 2026-12-26
+
+### Breaking changes
+
+- **daemon:** run daemons as groups of a host (#828) (5062681)
+- **commons:** follow an operation across services with one correlation id (#599) (968cd08)
+
+### Features
+
+- **httpclient:** log every request through the redacting logger (#600) (fa0dc94)
+- **filestore/s3:** add an S3-compatible store signed with SigV4 (#586) (eb33c6c)
+
+### Other changes
+
+- **adr:** give every decision record a number of its own (#813) (c09203d)
+- Require go.vipengele.org/commons v0.7.0
+- Require go.vipengele.org/resilience v0.3.3
+
 ## v0.3.0 - 2026-12-22
 
 ### Features

@@ -742,13 +742,7 @@ func (w *response) decide(status int) {
 		mediaType = ""
 	}
 
-	content, declared := w.declared[strconv.Itoa(status)]
-	if !declared {
-		content, declared = w.declared[strconv.Itoa(status/100)+"XX"]
-	}
-	if !declared {
-		content, declared = w.declared["default"]
-	}
+	content, declared := declaredFor(w.declared, status)
 	if len(content) == 0 && status >= 400 && status <= 599 && mediaType == "application/problem+json" {
 		w.stream()
 		return
@@ -774,6 +768,17 @@ func (w *response) decide(status int) {
 	default:
 		w.stream()
 	}
+}
+
+// declaredFor returns what byKey holds for the response declared for status: that of the status, else
+// that of its range, else that of the default.
+func declaredFor[T any](byKey map[string]T, status int) (found T, declared bool) {
+	for _, key := range []string{strconv.Itoa(status), strconv.Itoa(status/100) + "XX", "default"} {
+		if found, declared = byKey[key]; declared {
+			break
+		}
+	}
+	return found, declared
 }
 
 func (w *response) stream() {

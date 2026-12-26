@@ -95,7 +95,8 @@ func BeforeInstall(hook func(ctx context.Context, plan InstallPlan) error) Apply
 // guard fails closed: a State that cannot be loaded refuses the install with the StateStore's
 // error, rather than guess at the floor. The record fails open: a failed lock, load or save is
 // ignored and Apply still returns the [*Installed], since the installed binary's Version floors
-// the next update as the watermark would. Nothing at the executable's path changes before step 10,
+// the next update as the watermark would. The record always fails for root in a [Config.StateDir]
+// it does not write in. Nothing at the executable's path changes before step 10,
 // so a binary CheckStaged refuses, or an install a BeforeInstall hook refuses, leaves the installed
 // executable as it was and HighestApplied unchanged; [errors.Is] matches a hook's error through
 // its wrapping. No file Apply creates is left behind by a failure: Extract closes the archive and

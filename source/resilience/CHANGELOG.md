@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.3 - 2026-12-26
+
+### Other changes
+
+- align the documentation with the code and the decisions in force (#811) (7713aec)
+- Require go.vipengele.org/commons v0.7.0
+
 ## v0.3.2 - 2026-12-22
 
 ### Other changes

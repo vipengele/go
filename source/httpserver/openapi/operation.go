@@ -303,18 +303,12 @@ func (e *exactly) UnmarshalJSONFrom(decoder *jsontext.Decoder) error {
 }
 
 func (res *Response[T]) write(w http.ResponseWriter) error {
-	var data []byte
-	switch body := any(res.Body).(type) {
-	case nil, NoBody:
-	case []byte:
-		data = body
-	default:
-		var err error
-		if data, err = json.Marshal(body); err != nil {
-			// The text of an encoding error can quote the body.
-			return fmt.Errorf("openapi: the response body of type %T cannot be written as JSON: %T", body, err)
-		}
-		w.Header().Set("Content-Type", "application/json")
+	data, contentType, err := res.encode()
+	if err != nil {
+		return err
+	}
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
 	}
 	for name, values := range res.Header {
 		w.Header()[http.CanonicalHeaderKey(name)] = slices.Clone(values)
@@ -323,6 +317,23 @@ func (res *Response[T]) write(w http.ResponseWriter) error {
 	// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- the body is JSON, or bytes the handler supplied, under a Content-Type the document declares
 	_, _ = w.Write(data) // a client that has gone cannot be told
 	return nil
+}
+
+// encode returns the body of res as it is sent, and the Content-Type it has where Header sets none,
+// or "" where it has none of its own.
+func (res *Response[T]) encode() (data []byte, contentType string, err error) {
+	switch body := any(res.Body).(type) {
+	case nil, NoBody:
+		return nil, "", nil
+	case []byte:
+		return body, "", nil
+	default:
+		if data, err = json.Marshal(body); err != nil {
+			// The text of an encoding error can quote the body.
+			return nil, "", fmt.Errorf("openapi: the response body of type %T cannot be written as JSON: %T", body, err)
+		}
+		return data, "application/json", nil
+	}
 }
 
 func declarationOf(op *operation) *Declaration {

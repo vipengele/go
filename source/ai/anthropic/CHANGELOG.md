@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.1 - 2026-12-26
+
+### Other changes
+
+- align the documentation with the code and the decisions in force (#811) (7713aec)
+- Require go.vipengele.org/ai/conversational/core v0.2.0
+- Require go.vipengele.org/commons v0.7.0
+- Require go.vipengele.org/httpclient v0.4.0
+- Require go.vipengele.org/resilience v0.3.3
+
 ## v0.1.0 - 2026-12-22
 
 ### Features

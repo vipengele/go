@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"testing/fstest"
 
 	"go.vipengele.org/commons/securityctx"
 	"go.vipengele.org/httpserver"
@@ -109,4 +110,50 @@ func Example() {
 	// POST /pets 201
 	// POST /pets 400
 	// GET /shops 404
+}
+
+const mockDocument = `{
+	"openapi": "3.1.0",
+	"info": {"title": "Pets", "version": "1"},
+	"paths": {"/pets/{id}": {"get": {
+		"operationId": "getPet",
+		"parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
+		"responses": {"200": {"description": "The pet", "content": {
+			"application/json": {"schema": {"type": "object", "properties": {"name": {"type": "string"}}}}}}}
+	}}}
+}`
+
+const mockCases = `
+- operation: getPet
+  response:
+    body: {name: Any pet}
+- operation: getPet
+  request:
+    path: {id: 1}
+  response:
+    body: {name: Rex}
+`
+
+func ExampleLoadCases() {
+	files := fstest.MapFS{"pets.yaml": {Data: []byte(mockCases)}}
+	cases, err := openapi.LoadCases(context.Background(), files, []byte(mockDocument))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	api := openapi.New([]byte(mockDocument)).CatchAll(cases.Answer)
+	srv, err := httpserver.New(api).Build(context.Background())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	for _, path := range []string{"/pets/1", "/pets/2"} {
+		w := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost"+path, nil))
+		fmt.Println(path, w.Code, w.Body)
+	}
+	// Output:
+	// /pets/1 200 {"name":"Rex"}
+	// /pets/2 200 {"name":"Any pet"}
 }
