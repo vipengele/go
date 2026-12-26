@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.3 - 2026-12-26
+
+### Fixes
+
+- **daemon:** keep an update root records readable by the service's account (#832) (2fef67c)
+
 ## v0.1.2 - 2026-12-19
 
 ### Other changes

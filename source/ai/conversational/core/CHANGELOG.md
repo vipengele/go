@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.0 - 2026-12-26
+
+### Breaking changes
+
+- **commons:** follow an operation across services with one correlation id (#599) (968cd08)
+
+### Other changes
+
+- align the documentation with the code and the decisions in force (#811) (7713aec)
+
 ## v0.1.0 - 2026-12-22
 
 ### Features

@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.0 - 2026-12-26
+
+### Breaking changes
+
+- **daemon:** run daemons as groups of a host (#828) (5062681)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.7.0
+- Require go.vipengele.org/httpclient v0.4.0
+- Require go.vipengele.org/resilience v0.3.3
+- Require go.vipengele.org/telemetry/core v0.2.0
+
 ## v0.1.0 - 2026-12-22
 
 ### Features

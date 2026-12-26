@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.7.0 - 2026-12-26
+
+### Breaking changes
+
+- **daemon:** run daemons as groups of a host (#828) (5062681)
+- **commons:** follow an operation across services with one correlation id (#599) (968cd08)
+
+### Features
+
+- **daemon:** offer process concerns as companions of a host (#818) (69438ea)
+
+### Fixes
+
+- **daemon:** keep an update root records readable by the service's account (#832) (2fef67c)
+- **daemon:** wait longer after each rollback before reinstalling the release (#827) (93fabd9)
+
+### Other changes
+
+- **adr:** give every decision record a number of its own (#813) (c09203d)
+- align the documentation with the code and the decisions in force (#811) (7713aec)
+- Require go.vipengele.org/cli/spec v0.4.4
+- Require go.vipengele.org/cli/state v0.1.3
+- Require go.vipengele.org/commons v0.7.0
+- Require go.vipengele.org/config v0.2.3
+- Require go.vipengele.org/filelock v0.1.3
+- Require go.vipengele.org/host v0.1.0
+- Require go.vipengele.org/httpserver v0.4.0
+- Require go.vipengele.org/update v0.2.6
+
 ## v0.6.0 - 2026-12-22
 
 ### Breaking changes

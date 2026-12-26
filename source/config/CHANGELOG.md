@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.3 - 2026-12-26
+
+### Other changes
+
+- **adr:** give every decision record a number of its own (#813) (c09203d)
+- align the documentation with the code and the decisions in force (#811) (7713aec)
+
 ## v0.2.2 - 2026-12-19
 
 ### Other changes
