@@ -2463,6 +2463,17 @@
       "pass": 3,
       "relay_run": 51894220202,
       "thread": 5058710719
+    },
+    {
+      "closed": false,
+      "finding": "c8c3592b7d01",
+      "id": "5a3vawchld57",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 5
     }
   ],
   "steps": [
