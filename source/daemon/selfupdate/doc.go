@@ -88,10 +88,12 @@
 //     leaves the update pending, and Confirm cannot remove it, which is a *BackupRemovalError.
 //   - A binary in a directory of its own, such as /opt/mytool, and not in /usr/local/bin: the option
 //     makes the whole directory writable to the service.
-//   - A state directory that needs no HOME, which systemd does not set for a system service without a
-//     User: update.Config.StateDir, for example below /var/lib/mytool, or the <PREFIX>_HOME variable in
-//     service.Config.Env, which moves every directory paths.Resolve gives, that of the instance lock
-//     included. With neither, resolving the update.Config fails and nothing is installed.
+//   - A state directory the service can resolve and write to: update.Config.StateDir, for example below
+//     /var/lib/mytool, or the <PREFIX>_HOME variable in service.Config.Env, which moves every directory
+//     paths.Resolve gives, that of the instance lock included. With neither, the directory is below the
+//     home directory. systemd sets no HOME for a system service without a User, so resolving the
+//     update.Config fails; with a User the default hardening makes /home read-only, so the state cannot
+//     be written. Under ProtectSystem=strict the directory also goes in Hardening.ReadWritePaths.
 //
 // A service that is already installed gets the new unit when it is installed again. A service with an
 // unprivileged User also needs file permissions that let it write to the directory of the binary,
