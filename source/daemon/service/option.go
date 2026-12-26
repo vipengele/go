@@ -129,9 +129,12 @@ func WithSystemdNotify(watchdog time.Duration) Option {
 // option. A service that is already installed gets the option when it is
 // installed again too.
 //
-// The option grants no file permission: a service with a Config.User still
-// needs one that lets it write to the directory. Drivers other than systemd
-// ignore the option.
+// The option grants no file permission, so a service with a Config.User still
+// cannot write to a directory of root's. Do not give its account that access
+// while root runs the binary, to install or update the service among others:
+// an account that can replace the binary has its own code run as root.
+//
+// Drivers other than systemd ignore the option.
 func WithSelfUpdate() Option {
 	return func(o *options) { o.selfUpdate = true }
 }

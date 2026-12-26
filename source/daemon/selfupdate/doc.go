@@ -97,9 +97,12 @@
 //     Hardening.ReadWritePaths, and has to be created before the service is installed: systemd starts no
 //     unit that lists a directory there which does not exist.
 //
-// A service that is already installed gets the new unit when it is installed again. A service with an
-// unprivileged User also needs file permissions that let it write to the directory of the binary,
-// which the option does not give.
+// A service that is already installed gets the new unit when it is installed again.
+//
+// The option gives no file permission, so a service with an unprivileged User cannot replace a binary
+// in a directory of root's. Do not give its account write access there while root runs that binary, be
+// it to install or to update the service: whoever can replace the binary has its own code run as root.
+// Update such a service with a command root runs, as daemoncmd.NewUpdate describes.
 //
 // # Record and report
 //
