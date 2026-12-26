@@ -20,6 +20,10 @@ import (
 // CheckHealth, until the Host stops.
 // CheckHealth runs concurrently with the member's own work and with other calls of itself, and
 // ctx is cancelled when the check's timeout expires.
+//
+// The userinfo, query and fragment of URLs in the error are stripped before /status reports it, and
+// with them the rest of that part of the message, up to the next ": " or line end. Any other secret
+// in the text is served as written.
 type HealthChecker interface {
 	// CheckHealth returns nil when the member can serve and an error saying why otherwise.
 	CheckHealth(ctx context.Context) error

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"go.vipengele.org/daemon/internal/urlredact"
 	"go.vipengele.org/httpserver/health"
 )
 
@@ -25,7 +26,8 @@ func memberCheck(name string, running func() error, hc HealthChecker) health.Nam
 			if err := running(); err != nil {
 				return err
 			}
-			return hc.CheckHealth(ctx)
+			// /status serves the text of the error.
+			return urlredact.Error(hc.CheckHealth(ctx))
 		},
 		Kinds: []health.Kind{health.Readiness},
 	}

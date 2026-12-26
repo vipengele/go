@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -268,6 +269,27 @@ func TestUseHealthReportsAFailingHealthChecker(t *testing.T) {
 		want := healthOK()
 		want.status, want.checks["b"] = health.StateUnready, "queue unreachable"
 		checkHealth(t, "running", registry, want)
+		r.cancel()
+		r.check(t, nil)
+	})
+}
+
+func TestUseHealthStripsURLCredentialsFromAHealthCheckerError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, registry := healthHost(t)
+		b := newCheckingMember("b")
+		b.healthErr = &url.Error{Op: "Get", URL: "https://api.example/ping?access_token=s3cret", Err: errors.New("connection refused")}
+		h.Add(b)
+		r := runHost(t, h)
+		synctest.Wait()
+		want := healthOK()
+		want.status, want.checks["b"] = health.StateUnready, `Get "https://api.example/ping[redacted]": connection refused`
+		checkHealth(t, "running", registry, want)
+		for _, c := range registry.Snapshot(t.Context()).Checks {
+			if strings.Contains(c.Error, "s3cret") {
+				t.Errorf("check %q = %q, which holds the token", c.Name, c.Error)
+			}
+		}
 		r.cancel()
 		r.check(t, nil)
 	})
