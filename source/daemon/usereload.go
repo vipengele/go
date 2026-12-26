@@ -157,7 +157,8 @@ func (r *reloadCompanion) Observe(_ context.Context, e host.Event) {
 }
 
 // watch is the run of the Companion: a round for each SIGHUP, until one fails.
-func (r *reloadCompanion) watch(ctx context.Context) error {
+func (r *reloadCompanion) watch(ctx context.Context, report func(host.Status)) error {
+	report(host.Running())
 	r.awaitReady(ctx)
 	for {
 		select {
@@ -288,7 +289,8 @@ func memberPanic(name string, err error) error {
 type reloadHalt struct{ host.Service }
 
 func newReloadHalt(reload host.Service) reloadHalt {
-	return reloadHalt{host.NewService("reload-halt", func(ctx context.Context) error {
+	return reloadHalt{host.NewService("reload-halt", func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
 		select {
 		case <-reload.Done():
 			if errors.As(reload.Err(), new(*host.PanicError)) {

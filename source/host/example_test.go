@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"go.vipengele.org/host"
 )
 
-// idle is the work of a service with nothing to do but wait to be stopped.
-func idle(ctx context.Context) error {
+// idle is the work of a service with nothing to prepare, and nothing to do but wait to be stopped.
+func idle(ctx context.Context, report func(host.Status)) error {
+	report(host.Running())
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -28,7 +30,8 @@ func Example() {
 	h.Configure(func(h *host.Host) error {
 		h.Add(host.NewTask("command line", func(context.Context) error {
 			fmt.Println("handling the command")
-			h.Add(host.NewService("server", func(context.Context) error {
+			h.Add(host.NewService("server", func(_ context.Context, report func(host.Status)) error {
+				report(host.Running())
 				fmt.Println("serving")
 				return host.ErrStop // stands in for a signal
 			}))
@@ -73,4 +76,46 @@ func ExampleNewGroup() {
 	// Output:
 	// imported
 	// <nil>
+}
+
+// A service that needs something outside the build, here a database, reports Waiting while that is
+// down, and the members after it start meanwhile. It returns an error for what is wrong with the
+// build itself, or to give up.
+func ExampleNewService() {
+	pings := []error{errors.New("connection refused"), nil} // stands in for the database
+	h, err := host.New(host.Secondary(), host.WithObserver(statusPrinter{}))
+	if err != nil {
+		fmt.Println("new:", err)
+		return
+	}
+	h.Add(host.NewService("worker", func(ctx context.Context, report func(host.Status)) error {
+		for _, down := range pings {
+			if down == nil {
+				break
+			}
+			report(host.Waiting("the database is down"))
+			select {
+			case <-time.After(time.Millisecond):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		report(host.Running())
+		return host.ErrStop // stands in for the work
+	}))
+	fmt.Println(h.Run(context.Background()))
+	// Output:
+	// worker waiting: the database is down
+	// worker running
+	// worker completed
+	// <nil>
+}
+
+// statusPrinter is an Observer that prints each change of a Status.
+type statusPrinter struct{}
+
+func (statusPrinter) Observe(_ context.Context, e host.Event) {
+	if e.Kind == host.EventMemberStatus {
+		fmt.Println(e.Member, e.Status)
+	}
 }

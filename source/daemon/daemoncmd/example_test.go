@@ -26,7 +26,10 @@ import (
 // exits with daemon.WindowsRestartExitCode) and its service supervisor starts the installed
 // binary. An update that fails any other way is returned as it is and fails the run.
 func selfUpdater(apply func(context.Context) error) host.Service {
-	return host.NewService("self-updater", apply)
+	return host.NewService("self-updater", func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
+		return apply(ctx)
+	})
 }
 
 // A daemon that updates itself shares one update.Config and one selfupdate.Machine between the
@@ -89,7 +92,8 @@ func Example_selfUpdate() {
 	fmt.Println("command:", cmds[0].Name)
 
 	// The update guard judges the boot of an updated build before the member starts, rolling the
-	// update back when the build is out of attempts, and confirms the update once the Host is ready.
+	// update back when the build is out of attempts, and confirms the update once the Host is
+	// ready and every member runs or has completed.
 	// The member stands in for the in-process update, which would call Machine.Apply. A program's own
 	// Host is made without Secondary, which keeps this one from setting up the test process.
 	installed := func(context.Context) error {

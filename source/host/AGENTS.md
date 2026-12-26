@@ -14,6 +14,8 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
   sets up for the process, and the Execution context members run under.
 - `engine.go`: starts, watches and stops one level of members. A `Group` (`group.go`) has an engine
   and so does the `Host`; all of them share one `tree` (`observer.go`).
+- `status.go`: `Status`, what a member reports and `Host.Status` (ADR-0099). `service.go`: `NewService`,
+  whose `Start` returns at the first report.
 
 ## Rules the code rests on
 
@@ -24,6 +26,16 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
   counted out, which is what keeps a held batch from starting while its failure travels up.
 - The reload and update `EventKind`s are given by the companions of `daemon`, through `Host.Observe`.
   Their text matches that of `daemon`'s own kinds, which it converts to them.
+- `engine.launch` gives each member its reporter in the context of `Start` (`reportKey`), which reaches a
+  Service of `NewService` through any type that wraps it. Every other change of a status is the engine's:
+  `failed`, `completed` and `startReturned`. A final status never changes, and two are compared by state
+  and reason, since `==` panics on an error of an uncomparable type.
+- The context a Service of `NewService` gives its run holds neither its reporter nor the tree, so a
+  Service or Group that run starts by itself neither reports as the member nor joins the Host.
+- `EventStopping` carries the failure everything stops for, that of a Group whose `Done` closed before it
+  included (`tree.stopFor`). `UseUpdateGuard` takes a boot attempt back only when there is none.
+- A member that returned `ErrStop` keeps its status until it is stopped, so what reads the statuses at
+  `EventStopping` sees whether it was waiting.
 - Stopping everything is ending `tree.live`, never cancelling it with a failure as the cause: every
   Group would report that failure again.
 - Members run under a child of the static root (`execute`), never of the node `Run`'s context holds,

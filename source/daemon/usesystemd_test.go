@@ -285,3 +285,14 @@ func TestUseSystemdWatchdogChecksAndPingFailureCarryTheExecutionNode(t *testing.
 	r.cancel()
 	r.check(t, nil)
 }
+
+func TestUseSystemdSendsReadyWhileAMemberWaits(t *testing.T) {
+	path, conn := sdNotifySocket(t)
+	h, db := systemdHost(t, sdEnv{"NOTIFY_SOCKET": path}), newReporting("db")
+	h.Add(db)
+	r := runHost(t, h)
+	db.report <- host.Waiting("the database is down")
+	sdReceive(t, conn, systemd.Ready)
+	r.cancel()
+	r.check(t, nil)
+}

@@ -7,7 +7,8 @@ import (
 	"runtime/debug"
 )
 
-// ErrServiceExited reports that a Service exited, with a nil Err, before it was told to stop.
+// ErrServiceExited reports that a Service exited, with a nil Err, before it was told to stop. It is
+// a start failure for a Service of NewService that had reported nothing yet.
 var ErrServiceExited = errors.New("host: service exited before it was stopped")
 
 // ErrStartTimeout reports that the members did not all start within the start timeout.
@@ -29,8 +30,8 @@ var ErrInterrupted = errors.New("host: interrupted by a second signal")
 // begins is not a failure: the error is not reported. A panic with ErrStop is a panic.
 var ErrStop = errors.New("host: stop requested")
 
-// ErrNilFunc is the exit of a Service or Task built with a nil function: it starts, then exits at
-// once with this error.
+// ErrNilFunc is the failure of a Service or Task built with a nil function: the Service fails to
+// start, and the Task starts, then exits at once with this error.
 var ErrNilFunc = errors.New("host: nil run function")
 
 // errStarted is what a second Start returns.

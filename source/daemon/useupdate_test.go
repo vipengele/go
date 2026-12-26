@@ -220,7 +220,7 @@ func TestUseUpdateGuardAStopEndsAConfirmStillRunning(t *testing.T) {
 		synctest.Wait()
 		r.cancel()
 		synctest.Wait()
-		clock.Advance(confirmStopMargin - 1)
+		clock.Advance(updateStopMargin - 1)
 		synctest.Wait()
 		a.checkCalls(t, "start")
 		clock.Advance(1)
@@ -232,7 +232,7 @@ func TestUseUpdateGuardAStopEndsAConfirmStillRunning(t *testing.T) {
 
 func TestUseUpdateGuardAConfirmThatIgnoresItsContextIsAbandonedAtTheEndOfTheGracePeriod(t *testing.T) {
 	for name, grace := range map[string]time.Duration{
-		"after the margin": 2 * confirmStopMargin, "before the margin": confirmStopMargin / 2,
+		"after the margin": 2 * updateStopMargin, "before the margin": updateStopMargin / 2,
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -293,7 +293,7 @@ func TestTheUpdateConfirmCompanionPrefersReadinessToAStop(t *testing.T) {
 				if want > 0 {
 					c.Observe(stopped, host.Event{Kind: host.EventReady})
 				}
-				if err := c.watch(stopped); err != nil {
+				if err := c.watch(stopped, func(host.Status) {}); err != nil {
 					t.Errorf("watch = %v, want nil", err)
 				}
 			}
@@ -558,4 +558,225 @@ func TestCompanionsDoNothingWhileTheInstanceLockIsHeld(t *testing.T) {
 	checkCount(t, "Confirm", &g.confirms, 0)
 	a.checkCalls(t)
 	sdSilent(t, conn)
+}
+
+func TestUseUpdateGuardConfirmsOnceEveryMemberRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, h := newFakeGuard(nil), newTestHost(t)
+		db, cache := newReporting("db"), newReporting("cache")
+		h.Add(host.NewGroup("group", db), cache, host.NewTask("task", func(context.Context) error { return nil }))
+		UseUpdateGuard(h, g)
+		r := runHost(t, h)
+		db.report <- host.Waiting("the database is down")
+		cache.report <- host.Waiting("the cache is down")
+		cache.report <- host.Running()
+		synctest.Wait()
+		checkCount(t, "Confirm while a member waits", &g.confirms, 0)
+		db.report <- host.Running()
+		synctest.Wait()
+		checkCount(t, "Confirm", &g.confirms, 1)
+		// A later wait changes nothing about an update that has been judged.
+		db.report <- host.Waiting("the database is down again")
+		db.report <- host.Running()
+		synctest.Wait()
+		checkCount(t, "Confirm", &g.confirms, 1)
+		r.cancel()
+		r.check(t, nil)
+		checkCount(t, "UncountBoot", &g.uncounts, 0)
+	})
+}
+
+func TestUseUpdateGuardNeverConfirmsOnceAMemberFailed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		boom := errors.New("boom")
+		g, h := newFakeGuard(nil), newTestHost(t, host.WithPanicPolicy(host.PanicIsolate))
+		db, bad := newReporting("db"), newReporting("bad")
+		h.Add(db, bad)
+		UseUpdateGuard(h, g)
+		r := runHost(t, h)
+		db.report <- host.Waiting("the database is down")
+		bad.report <- host.Running()
+		bad.fail <- &host.PanicError{Member: "bad", Value: boom}
+		synctest.Wait()
+		db.report <- host.Running()
+		synctest.Wait()
+		db.report <- host.Waiting("the database is down again")
+		r.cancel()
+		r.check(t, boom)
+		checkCount(t, "Confirm", &g.confirms, 0)
+		checkCount(t, "UncountBoot", &g.uncounts, 0)
+	})
+}
+
+func TestUseUpdateGuardTakesTheAttemptBackOnlyWhenAStopEndsAWait(t *testing.T) {
+	boom := errors.New("boom")
+	for name, tt := range map[string]struct {
+		end  func(r *hostRun, h *host.Host, db *reporting, _ *host.Group)
+		want error
+		n    int32
+	}{
+		"cancelled":           {end: func(r *hostRun, _ *host.Host, _ *reporting, _ *host.Group) { r.cancel() }, n: 1},
+		"asked for a stop":    {end: func(_ *hostRun, _ *host.Host, db *reporting, _ *host.Group) { db.fail <- host.ErrStop }, n: 1},
+		"gave up":             {end: func(_ *hostRun, _ *host.Host, db *reporting, _ *host.Group) { db.fail <- boom }, want: boom},
+		"failed by the build": {end: func(_ *hostRun, h *host.Host, _ *reporting, _ *host.Group) { h.Add(newHosted("late")) }, want: host.ErrLateAdd},
+		"failed by a group of the build": {end: func(_ *hostRun, _ *host.Host, _ *reporting, done *host.Group) {
+			done.Add(newHosted("late"))
+		}, want: host.ErrGroupStarted},
+		"runs": {end: func(r *hostRun, _ *host.Host, db *reporting, _ *host.Group) {
+			db.report <- host.Running()
+			synctest.Wait()
+			r.cancel()
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g, h, db := newFakeGuard(nil), newTestHost(t), newReporting("db")
+				done := host.NewGroup("done", host.NewTask("task", func(context.Context) error { return nil }))
+				h.Add(db, done)
+				UseUpdateGuard(h, g)
+				r := runHost(t, h)
+				db.report <- host.Waiting("the database is down")
+				synctest.Wait()
+				tt.end(r, h, db, done)
+				r.check(t, tt.want)
+				checkCount(t, "UncountBoot", &g.uncounts, tt.n)
+			})
+		})
+	}
+}
+
+func TestUseUpdateGuardTakesTheAttemptBackWhenAStopComesWhileALaterMemberStarts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, h, db, slow := newFakeGuard(nil), newTestHost(t), newReporting("db"), newReporting("slow")
+		h.Add(db, slow)
+		UseUpdateGuard(h, g)
+		r := runHost(t, h)
+		db.report <- host.Waiting("the database is down")
+		synctest.Wait()
+		r.cancel()
+		r.check(t, nil)
+		checkCount(t, "UncountBoot", &g.uncounts, 1)
+		checkCount(t, "Confirm", &g.confirms, 0)
+	})
+}
+
+func TestUseUpdateGuardARequestedRestartDuringAWaitIsNoFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, h, db, reload := newFakeGuard(nil), newTestHost(t), newReporting("db"), newReporting("reload")
+		h.Add(db, reload)
+		UseUpdateGuard(h, g)
+		r := runHost(t, h)
+		db.report <- host.Waiting("the database is down")
+		reload.report <- host.Running()
+		synctest.Wait()
+		reload.fail <- ErrRestartRequired
+		r.check(t, ErrRestartRequired)
+		checkCount(t, "UncountBoot", &g.uncounts, 1)
+	})
+}
+
+func TestUseUpdateGuardTakesBackTheAttemptOfABootTheStopFindsRunning(t *testing.T) {
+	for name, tt := range map[string]struct {
+		bootErr error
+		n       int32
+	}{"counted": {n: 1}, "not counted": {bootErr: errors.New("boom")}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g, release, h := newFakeGuard(nil), make(chan struct{}), newTestHost(t)
+				g.bootErr = tt.bootErr
+				h.Add(host.NewService("db", func(ctx context.Context, report func(host.Status)) error {
+					report(host.Waiting("the database is down"))
+					<-ctx.Done()
+					return nil
+				}, host.WithOrder(host.OrderFirst)))
+				UseUpdateGuard(h, checkedGuard{g, func() { <-release }})
+				r := runHost(t, h)
+				synctest.Wait()
+				r.cancel()
+				synctest.Wait()
+				checkCount(t, "UncountBoot before Boot returned", &g.uncounts, 0)
+				close(release)
+				_ = r.wait(t)
+				checkCount(t, "UncountBoot", &g.uncounts, tt.n)
+			})
+		})
+	}
+}
+
+// uncountFunc is a fakeGuard whose UncountBoot calls uncount.
+type uncountFunc struct {
+	*fakeGuard
+	uncount func(ctx context.Context) error
+}
+
+func (g uncountFunc) UncountBoot(ctx context.Context) error { return g.uncount(ctx) }
+
+// waitingHost returns a Host with UseUpdateGuard of a guard whose UncountBoot is uncount, run up to
+// where its one member waits.
+func waitingHost(t *testing.T, uncount func(context.Context) error, configure func(*host.Host), opts ...host.Option) *hostRun {
+	t.Helper()
+	h, db := newTestHost(t, opts...), newReporting("db")
+	h.Add(db)
+	configure(h)
+	UseUpdateGuard(h, uncountFunc{newFakeGuard(nil), uncount})
+	r := runHost(t, h)
+	db.report <- host.Waiting("the database is down")
+	synctest.Wait()
+	return r
+}
+
+func TestUseUpdateGuardAProblemTakingTheAttemptBackIsLogged(t *testing.T) {
+	boom := errors.New("boom")
+	t.Run("error", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			logs, logger := newCapture()
+			r := waitingHost(t, func(context.Context) error { return boom }, func(*host.Host) {}, host.WithLogger(logger))
+			r.cancel()
+			r.check(t, nil)
+			checkGuardRecord(t, guardRecords(logs), slog.LevelError, msgUpdateUncountFailed, boom)
+		})
+	})
+	t.Run("panic", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			logs, logger := newCapture()
+			r := waitingHost(t, func(context.Context) error { panic(boom) }, func(*host.Host) {}, host.WithLogger(logger))
+			r.cancel()
+			r.check(t, nil)
+			records := recordsNamed(logs, msgMemberPanicked)
+			if len(records) != 1 || records[0].level != slog.LevelError || records[0].attrs["member"].String() != "update-guard" {
+				t.Errorf("panic records = %v, want one at Error for update-guard", records)
+			}
+		})
+	})
+}
+
+func TestUseUpdateGuardKeepsTheLockWhileTheAttemptIsTakenBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock, release, opts := newManualClock(), make(chan struct{}), paths.Options{RuntimeDir: t.TempDir()}
+		var uncountCtx context.Context
+		r := waitingHost(t, func(ctx context.Context) error {
+			uncountCtx = ctx
+			<-release
+			return nil
+		}, func(h *host.Host) { UseInstanceLock(h, lockIdentity(), opts) }, host.WithClock(clock))
+		r.cancel()
+		synctest.Wait()
+		clock.Advance(updateStopMargin - 1)
+		if err := uncountCtx.Err(); err != nil {
+			t.Errorf("context of UncountBoot within the margin = %v, want it live", err)
+		}
+		clock.Advance(1)
+		if uncountCtx.Err() == nil {
+			t.Error("context of UncountBoot is live after the margin")
+		}
+		// Not even the end of the grace period releases the lock under a guard that ignores its context.
+		clock.Advance(defaultGrace)
+		synctest.Wait()
+		checkHeldIn(t, opts, "UncountBoot")
+		close(release)
+		_ = r.wait(t)
+		// Past the grace period the Host does not wait for the Stop that releases the lock.
+		synctest.Wait()
+		checkFree(t, opts)
+	})
 }

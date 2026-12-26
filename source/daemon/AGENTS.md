@@ -31,11 +31,11 @@ golangci-lint run
   `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md`, and the
   update state is reported outside the check model
   (`docs/adr/0036-daemon-update-status-is-reported-outside-the-check-model.md`).
-- `update_guard.go` — `UpdateGuard` (`Boot`, `Confirm`), the interface `*selfupdate.Machine`
+- `update_guard.go` — `UpdateGuard` (`Boot`, `Confirm`, `UncountBoot`), the interface `*selfupdate.Machine`
   satisfies, so the root `daemon` never imports `selfupdate`, and the steps of `useupdate.go`:
   `bootUpdate`, which returns Boot's error or, for a rollback, an error wrapping
   `ErrRestartRequired` alone (an error beside a rollback is logged, never joined, since a join
-  makes `RestartRequested` false), and `confirmUpdate`, whose error is logged.
+  makes `RestartRequested` false), and `confirmUpdate` and `uncountBoot`, whose errors are logged.
   Tests: `useupdate_test.go`, helpers in `update_guard_test.go`.
 - An error is logged, served on `/status` and returned as it is, URLs included; the logger's
   `Redaction` decides what is redacted from a record. The check of a `HealthChecker` member
@@ -51,7 +51,7 @@ golangci-lint run
   and update Events to the Host's Observers. Tests: `usereload_test.go`, `reload_test.go` (the load
   classification) and `reload_signal_test.go` (the real SIGHUP).
 - `feed.go` — the state behind the health checks of `usehealth.go`, where `HealthChecker` is:
-  `supervisor.live`, `supervisor.ready` and one Readiness check per `HealthChecker` member,
+  `supervisor.live`, `supervisor.ready`, which also fails with the reason of a member that waits, and one Readiness check per `HealthChecker` member,
   registered as `health.NamedCheck`s through `AddAll`, all or none. The names and error strings
   are public output of `/status`. Tests: `usehealth_test.go`, `feed_test.go`.
 - `windows_service.go` — `scmSession`, the status protocol of the Windows service handler, and the
@@ -171,7 +171,7 @@ developed through the root `go.work`; it never imports this module. The Orders a
 | `OrderFirst`, as added | `windows-service`, `instance-lock` | `usewindows.go`, `uselock.go` |
 | `OrderFirst+1` | `reload` (takes SIGHUP), `reload-halt` | `usereload.go` |
 | `OrderFirst+1` | `lifecycle-log` | `uselifecyclelog.go` |
-| `OrderFirst+2` | `update-guard`: `Boot` | `useupdate.go` |
+| `OrderFirst+2` | `update-guard`: `Boot`, `UncountBoot` | `useupdate.go` |
 | `OrderFirst+3` | `health` | `usehealth.go` |
 | `OrderFirst+4` | `systemd` | `usesystemd.go` |
 | `OrderLast` | `update-confirm`: `Confirm` | `useupdate.go` |
@@ -184,11 +184,18 @@ developed through the root `go.work`; it never imports this module. The Orders a
   `Host.Observe` during that wait, so an `Observe` must never need the Host's goroutine to go on.
 - The Host calls the members that are Observers in start order. That puts health up to date before
   `READY=1`, and `Confirm` after it and the running status.
+- The update is proved once `host.EventReady` came and every member of `Host.Status` is running or
+  completed (ADR-0099). `update-confirm` reads them all at each `host.EventMemberStatus`, since members
+  report concurrently, and stops looking at `host.EventStopping`.
+- `UncountBoot` is called by `update-guard` at `host.EventStopping`, and not by `update-confirm`, which
+  was never started when the stop comes while a later member starts. It is called when that event
+  carries no error but a requested restart, a member is waiting and none has failed otherwise, once a
+  `Boot` still running has returned, and is waited for as `Boot` is.
 - `Confirm` runs in the goroutine of `update-confirm`, never in `Observe`: a guard may wait on its
   context, and `Observe` is called on the Host's goroutine, which would then see no stop. Once
-  `host.EventReady` came, `Confirm` is called even when the stop has begun, since a Host left with
+  the update is proved, `Confirm` is called even when the stop has begun, since a Host left with
   only companions stops at once and an unconfirmed update is rolled back in the end. `Stop` ends its
-  context after `confirmStopMargin`, or with the grace period.
+  context after `updateStopMargin`, or with the grace period.
 - Every member observes from the beginning of the start phase, so `Observe` may come before the
   companion's own `Start`, or with no `Start` at all when an earlier member fails. `Stop` may overtake
   a `Start` that was given up on, so `Start` acquires nothing once `Stop` was called.

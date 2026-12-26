@@ -66,7 +66,8 @@ func run() error {
 		return err
 	}
 	daemon.UseWindowsService(h)
-	h.Add(host.NewService("marker", func(ctx context.Context) error {
+	h.Add(host.NewService("marker", func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
 		return waitForMarker(ctx, logger, markerDir, marker)
 	}))
 	ctx := context.Background()

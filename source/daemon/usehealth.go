@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"go.vipengele.org/host"
@@ -13,8 +14,8 @@ import (
 // serve. UseHealth registers CheckHealth of every member that has it, those of Groups included, as a
 // Readiness check named after the member.
 //
-// The check calls CheckHealth only while the member is running: its Start has returned nil, Done
-// has not closed and the Host is not stopping. At any other time the check fails without calling
+// The check calls CheckHealth only while the member is running, a waiting one (host.Waiting)
+// included: its Start has returned nil, Done has not closed and the Host is not stopping. At any other time the check fails without calling
 // it, so CheckHealth never sees a member that is starting, has exited or is being stopped. The one
 // exception: the check of a member that is a host.Task and completed passes, without calling
 // CheckHealth, until the Host stops.
@@ -35,8 +36,8 @@ type HealthChecker interface {
 //     Companion is stopped, after the other members but those of UseInstanceLock, UseReload,
 //     UseUpdateGuard and UseWindowsService. An isolated panic does not fail it.
 //   - supervisor.ready, a Readiness check, passes from host.EventReady until h stops, while no
-//     member has failed, an isolated panic included, or exited. A host.Task that completed keeps it
-//     passing.
+//     member has failed, an isolated panic included, exited, or is waiting (host.Waiting), whose reason
+//     it then gives and /status serves as it is. A host.Task that completed keeps it passing.
 //   - Each member that is a HealthChecker, in a Group or not, gets a Readiness check named after it,
 //     which calls CheckHealth only while the member runs and h is not stopping. The check of a
 //     host.Task that completed passes without calling it, until h stops.
@@ -117,7 +118,8 @@ func (c *healthCompanion) Start(ctx context.Context) error {
 }
 
 // watch is the run of the Companion: it exits when a registration is rejected.
-func (c *healthCompanion) watch(ctx context.Context) error {
+func (c *healthCompanion) watch(ctx context.Context, report func(host.Status)) error {
+	report(host.Running())
 	select {
 	case err := <-c.rejected:
 		return err
@@ -215,7 +217,15 @@ func (c *healthCompanion) ready() error {
 	members := c.h.Members()
 	f := c.feed(members...)
 	c.keepCompleted(f, members...)
-	return f.ready()
+	if err := f.ready(); err != nil {
+		return err
+	}
+	for _, m := range c.h.Status() {
+		if m.Status.State == host.StateWaiting {
+			return fmt.Errorf("daemon: runner %q is waiting: %s", m.Name, m.Status.Reason)
+		}
+	}
+	return nil
 }
 
 // keepCompleted has f, the feed of members, take each Task that completed as running. A Task that

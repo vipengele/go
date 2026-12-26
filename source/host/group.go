@@ -91,19 +91,19 @@ func (g *Group) Add(members ...Service) {
 		g.cancel(&halt{g.late})
 		select {
 		case <-g.done:
-			g.stopAll()
+			g.stopAll(g.late)
 		default:
 		}
 	}
 }
 
-// stopAll ends the tree's live context, for a problem that no exit of the Group reports, as Done has
+// stopAll ends the tree's live context, for a problem, nil when it is none, that no exit of the Group reports, as Done has
 // closed without it: a late, or a companion that ended after the work. The problem stops nothing by
 // itself and is left for Stop to return. A Group started by itself has nothing around it to stop. It
 // is called once done is closed, which is what makes engine safe to read from Add.
-func (g *Group) stopAll() {
-	if end := g.engine.tree.end; end != nil {
-		end()
+func (g *Group) stopAll(problem error) {
+	if t := g.engine.tree; t.end != nil {
+		t.stopFor(problem)
 	}
 }
 
@@ -223,7 +223,7 @@ func (g *Group) companionFailed(failure error) {
 	if !(outcome{err: failure}).isStop() {
 		g.companionFailure = failure
 	}
-	g.stopAll()
+	g.stopAll(g.companionFailure)
 }
 
 // end closes Done with err. An Add that came too late for watch to see is in late but not in err. It
@@ -234,7 +234,7 @@ func (g *Group) end(err error) {
 	g.err, g.failure = err, err
 	close(g.done)
 	if g.late != nil && !errors.Is(err, g.late) {
-		g.stopAll()
+		g.stopAll(g.late)
 	}
 }
 

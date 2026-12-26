@@ -873,6 +873,55 @@ func TestMarkFailed(t *testing.T) {
 	})
 }
 
+func TestUncountBootTakesBackAnAttemptOfTheRunningBuildAlone(t *testing.T) {
+	t.Parallel()
+
+	booted := pendingRecord()
+	booted.BootAttempts = 2
+	unbooted := pendingRecord()
+	confirmed := booted
+	confirmed.Status = StatusConfirmed
+	rolledBack := booted
+	rolledBack.Status = StatusRolledBack
+
+	for name, tc := range map[string]struct {
+		rec     Record
+		running string
+		want    int
+		writes  int
+	}{
+		"booted":                {rec: booted, running: newVersion, want: 1, writes: 1},
+		"never below zero":      {rec: unbooted, running: newVersion},
+		"another build running": {rec: booted, running: oldVersion, want: 2},
+		"confirmed":             {rec: confirmed, running: newVersion, want: 2},
+		"rolled back":           {rec: rolledBack, running: newVersion, want: 2},
+		"idle":                  {rec: Record{}, running: newVersion},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := &fakeStore{rec: tc.rec}
+			m, ops := newMachine(t, store, tc.running)
+
+			if err := m.UncountBoot(t.Context()); err != nil {
+				t.Fatalf("UncountBoot = %v, want nil", err)
+			}
+
+			if store.rec.BootAttempts != tc.want || store.rec.Status != tc.rec.Status {
+				t.Errorf("record = %+v, want %v after %d boots", store.rec, tc.rec.Status, tc.want)
+			}
+
+			if n := store.writeCount(); n != tc.writes {
+				t.Errorf("store wrote %d times, want %d", n, tc.writes)
+			}
+
+			if n, removed := ops.restoreCount(), ops.removedPaths(); n != 0 || len(removed) != 0 {
+				t.Errorf("file operations: %d restores, removed %v, want none", n, removed)
+			}
+		})
+	}
+}
+
 func TestAbandonRecordsRolledBackWithoutFiles(t *testing.T) {
 	t.Parallel()
 

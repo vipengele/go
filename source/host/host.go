@@ -284,6 +284,17 @@ func (t *tree) fail(err error) {
 	}
 }
 
+// stopFor ends live because of problem, which a Group returns from Stop and so is no failure of its
+// own to report, only one for EventStopping to carry.
+func (t *tree) stopFor(problem error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.live.Err() == nil {
+		t.groupProblem = problem
+		t.end()
+	}
+}
+
 // list returns the members added, without those held.
 func (t *tree) list() []Service {
 	t.mu.Lock()
@@ -351,9 +362,9 @@ func (t *tree) taskExited(panicked bool) {
 	}
 }
 
-// lateFailure returns the error fail recorded. Once end was called it no longer changes.
-func (t *tree) lateFailure() error {
+// lateFailure returns the errors fail and stopFor recorded. Once end was called they no longer change.
+func (t *tree) lateFailure() (late, groupProblem error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.late
+	return t.late, t.groupProblem
 }

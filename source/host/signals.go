@@ -43,8 +43,9 @@ func newSignals(h *Host) *signals {
 		s.notified = make(chan os.Signal, 2)
 		source = s.notified
 	}
-	s.funcService = newFunc("signals", func(ctx context.Context) error {
+	s.funcService = newFunc("signals", func(ctx context.Context, report func(Status)) error {
 		defer s.unregister()
+		report(Running())
 		for _, react := range []func(){h.tree.end, func() { close(h.forced) }} {
 			select {
 			case <-source:

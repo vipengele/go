@@ -5,7 +5,8 @@ Status: accepted. It places the daemon's own update flow, which ADR-0003
 `go.vipengele.org/daemon/selfupdate`. It rolls back with the backup that ADR-0022
 (`0022-install-replaces-the-executable-with-two-renames-and-keeps-a-backup.md`) keeps, and on
 Windows works around the running-executable rules that ADR-0031 (`0031-update-on-windows.md`)
-describes.
+describes. `0099-a-service-reports-its-status-and-an-update-is-confirmed-once-every-member-runs.md`
+decides when a build is confirmed and which boots count as an attempt.
 
 A daemon replaces its own binary and the service manager restarts it into the new build. If the new
 build cannot start, nobody is there to undo the update. `selfupdate` records the update in a
@@ -26,6 +27,9 @@ then to `confirmed` or `rolled_back`.
   deleting the file. The store is the only memory of
   a pending update, so a corrupt pending record read as idle would turn rollback off while a
   possibly broken build runs.
+- **A build confirms itself once its work runs**, not once it has started: every member of its Host
+  runs or has completed. A boot stopped while a member waits for something outside the build is not
+  counted (ADR-0099).
 - **`MarkFailed` rolls back at once.** A build that knows it cannot serve, such as a failed
   migration or an unreadable configuration, says so and the rollback follows without waiting for
   further boots. Without the call, such a build is rolled back only after it has been started more

@@ -92,7 +92,10 @@ func runFailing(t *testing.T, logger *logging.Logger, err error, opts ...Option)
 		t.Fatalf("host.New: %v", newErr)
 	}
 	res.Use(h)
-	h.Add(host.NewService("failing", func(context.Context) error { return err }))
+	h.Add(host.NewService("failing", func(_ context.Context, report func(host.Status)) error {
+		report(host.Running())
+		return err
+	}))
 	if runErr := h.Run(t.Context()); runErr == nil {
 		t.Fatal("Run = nil, want the failing member's error")
 	}

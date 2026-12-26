@@ -182,7 +182,8 @@ func (r *recordingObserver) index(kind host.EventKind, member string) int {
 
 // idle returns a Service that does nothing until it is stopped.
 func idle(name string) host.Service {
-	return host.NewService(name, func(ctx context.Context) error {
+	return host.NewService(name, func(ctx context.Context, report func(host.Status)) error {
+		report(host.Running())
 		<-ctx.Done()
 		return ctx.Err()
 	})
@@ -382,6 +383,7 @@ type rollbackGuard struct{}
 
 func (rollbackGuard) Boot(context.Context) (bool, error) { return true, nil }
 func (rollbackGuard) Confirm(context.Context) error      { return nil }
+func (rollbackGuard) UncountBoot(context.Context) error  { return nil }
 
 // A Run that ends in the update guard's Boot has started the telemetry member, and the tool's own
 // Shutdown after it is safe and leaves the update span exported.

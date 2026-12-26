@@ -132,7 +132,8 @@ type readiness struct {
 
 func newReadiness() *readiness {
 	return &readiness{
-		Service: host.NewService("daemontest", func(ctx context.Context) error {
+		Service: host.NewService("daemontest", func(ctx context.Context, report func(host.Status)) error {
+			report(host.Running())
 			<-ctx.Done()
 			return nil
 		}),

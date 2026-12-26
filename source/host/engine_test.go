@@ -142,12 +142,29 @@ func TestAStartThatReturnsWhileStoppingIsWaitedFor(t *testing.T) {
 		late.exit(errBoom)
 		wantErrors(t, b.returned(), errBoom)
 		equal(t, "events", obs.kinds(), []string{
-			"member starting a", "member started a", "member starting late",
+			"member starting a", "member status a running", "member started a", "member starting late",
 			"stopping",
-			"member stopping late", "member started late", "member failed late",
-			"member stopping a", "member stopped a",
+			"member stopping late", "member status late running", "member started late",
+			"member status late failed", "member failed late",
+			"member stopping a", "member status a completed", "member stopped a",
 		})
 		b.stoppedOnce()
+	})
+}
+
+func TestAHostRunInTheStartOfAnotherStopsWithItsStartTimeout(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		inner, outer := make(chan error, 1), b.fake("outer")
+		outer.onStart = func(ctx context.Context) error {
+			err := newHost(t, []Option{WithClock(b.clock)}, b.fake("a")).Run(ctx)
+			inner <- err
+			return err
+		}
+		b.run(nil, outer)
+		b.clock.Advance(defaultStartTimeout)
+		// The timeout, then what the late Start came to.
+		wantErrors(t, b.returned(), ErrStartTimeout, ErrStartTimeout)
+		wantErrors(t, <-inner, ErrStartTimeout)
 	})
 }
 
@@ -304,7 +321,7 @@ func TestErrStopStopsEverythingWithoutAnError(t *testing.T) {
 	})
 	t.Run("a panic is a panic", func(t *testing.T) {
 		inBubble(t, func(t *testing.T, b *bench) {
-			b.run(nil, NewService("f", func(context.Context) error { panic(ErrStop) }))
+			b.run(nil, NewService("f", func(_ context.Context, report func(Status)) error { report(Running()); panic(ErrStop) }))
 			var pe *PanicError
 			if err := b.returned(); !errors.As(err, &pe) {
 				t.Errorf("run = %v, want a *PanicError", err)
@@ -460,7 +477,7 @@ func TestPanicPolicies(t *testing.T) {
 	for _, grouped := range []bool{false, true} {
 		scene := func(b *bench, policy PanicPolicy) chan struct{} {
 			fire := make(chan struct{})
-			p := NewService("p", func(context.Context) error { <-fire; panic(errBoom) })
+			p := NewService("p", func(_ context.Context, report func(Status)) error { report(Running()); <-fire; panic(errBoom) })
 			if grouped {
 				p = NewGroup("g", p, b.fake("sibling"))
 			}
@@ -499,7 +516,7 @@ func TestAnIsolatedPanicOfTheLastMemberEndsTheRun(t *testing.T) {
 	inBubble(t, func(t *testing.T, b *bench) {
 		b.run([]Option{WithPanicPolicy(PanicIsolate)},
 			fakeCompanion{b.fake("c")},
-			NewGroup("g", NewService("p", func(context.Context) error { panic(errBoom) })))
+			NewGroup("g", NewService("p", func(_ context.Context, report func(Status)) error { report(Running()); panic(errBoom) })))
 		wantErrors(t, b.returned(), errBoom)
 		b.stoppedOnce()
 	})
@@ -522,7 +539,12 @@ func TestTheContextsOfStartRunAndStop(t *testing.T) {
 			f.exit(nil)
 			return nil
 		}
-		work := NewService("work", func(ctx context.Context) error { runCtx = ctx; <-ctx.Done(); return ctx.Err() })
+		work := NewService("work", func(ctx context.Context, report func(Status)) error {
+			report(Running())
+			runCtx = ctx
+			<-ctx.Done()
+			return ctx.Err()
+		})
 
 		h := newHost(t, []Option{WithClock(b.clock)}, f, work)
 		go func() { b.result <- h.Run(ctx) }()
