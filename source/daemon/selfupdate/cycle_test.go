@@ -1033,3 +1033,34 @@ func TestCycleDoesNotWaitOnARollbackRecordedFarInTheFuture(t *testing.T) {
 
 	e.runInstalls()
 }
+
+func TestCycleRetryThatDoesNotInstallRestartsTheWaitWithoutAddingARound(t *testing.T) {
+	e := newCycleEnv(t, envOptions{autoApply: true})
+	if err := e.store.Update(t.Context(), put(e.rolledBackRecord(newerVersion))); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(24 * time.Hour)
+	install := e.r.check.install
+	e.r.check.install = failAfterBegin(func(context.Context, update.InstallPlan) error {
+		return errors.New("rename staged: refused")
+	})
+
+	e.runSwallowed()
+
+	e.logged(slog.LevelWarn, msgApplyFailed)
+	if rec := e.record(); rec.Status != StatusRolledBack || rec.FailedRounds != 1 {
+		t.Fatalf("record = %+v, want rolled_back with 1 failed round", rec)
+	}
+
+	e.r.check.install = install
+	failed := e.clock.Now()
+	e.clock.Advance(24*time.Hour - time.Second)
+	e.runSwallowed()
+
+	if got, want := e.logged(slog.LevelWarn, msgRetryLater).attrs["retry_at"].Time(), failed.Add(24*time.Hour); !got.Equal(want) {
+		t.Errorf("retry_at attr = %v, want %v", got, want)
+	}
+
+	e.clock.Advance(time.Second)
+	e.runInstalls()
+}
