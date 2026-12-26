@@ -3439,9 +3439,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-redaction",
+      "check_reason": "The guard at HEAD makes the scenario impossible: source/cli/core/host.go:77-84 fails Run when the App has WithLogging and UseLogging did not build the Host's logger.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/cli/core/doc.go:113-124",
@@ -3683,9 +3684,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-in-logs",
+      "check_reason": "Nothing shipped or documented hosts an App with WithLogging and without its companions, and such an App exits 1 on every command line (source/cli/core/app.go:320-324).",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/cli/core/app.go:320-324",
@@ -3740,9 +3742,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-in-logs",
+      "check_reason": "No shipped or documented use reads ok as proof of rules, and an application that configured no Redaction was promised none (source/cli/core/logging.go:196-197, source/commons/logging/logging.go:169-173).",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/cli/core/logging.go:196-197",
@@ -3804,13 +3807,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-26T08:11:00Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "2fef67c2bd5c9d06c9774cd3976ae26c55398037",
   "phase": "pr",
   "steps": [
@@ -3910,6 +3907,21 @@
       "pass": 5,
       "recorded": "2026-12-26T08:10:57Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "17be86509d1a",
+        "ae6fe76675e3",
+        "df1ac55d0d8c"
+      ],
+      "head_after": "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33",
+      "head_before": "a54e38b9da958a05a9fc63cfa1d1c3bfeb9b7e33",
+      "pass": 5,
+      "recorded": "2026-12-26T08:11:46Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
