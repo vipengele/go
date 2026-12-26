@@ -130,16 +130,126 @@
       "path": "source/host/engine.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "bdd0a71789d6a2d28926457185723675f73ca610",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/host/service.go:234"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "**Fails when:** A member type embeds a host.NewService(\"db\", ...) and has its own Start(ctx), as bootCompanion.Start and lockCompanion.Start do (source/daemon/useupdate.go:99, source/daemon/uselock.go:74). Its Start calls inner.Start(ctx), and db reports Waiting(\"the database is down\"). It then starts a helper with the same ctx, host.NewTask(\"probe\", ...).Start(ctx). NewTask reports Running() at once through reporterOf(ctx), which is the member's reporter, so the engine moves the member from waiting to running. At EventReady, allWork(h.Status()) is true and Confirm runs while the database wait is unresolved. If the build then fails, the update is already confirmed and its backup is gone. I found no member in the tree that starts two inner services in its Start. The trigger is the public API: Service is an interface applications implement, and Start hands them this ctx.",
+        "fingerprint": "f0b5b3bfecfa",
+        "issue": "Every Service of NewService or NewTask that is started with a member's Start context takes that member's reporter, not only the one the member wraps. Nothing claims the reporter, so two inner services overwrite each other's status and the last report wins. A member that is still waiting can then read as running. If it does, UseUpdateGuard confirms an unproved build and Confirm deletes its backup, so it can never be rolled back, and supervisor.ready passes during the outage. launch clears reportKey only from the context given to run, not from the one a wrapper's own Start passes on.",
+        "origin": "introduced",
+        "path": "source/host/service.go",
+        "roots": [
+          5060254885
+        ],
+        "severity": "AMBER",
+        "start_line": 238
+      },
+      "fingerprint": "f0b5b3bfecfa",
+      "fix_files": [
+        "source/host/service.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 238,
+      "loses": "An operator whose update is confirmed though one of two services inside a member still waits.",
+      "needs": [
+        {
+          "condition": "a member type starts two Services by itself with its own Start context",
+          "line": "source/host/service.go:22"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/host/service.go",
+      "reachable_by": "source/host/service.go:19",
+      "reason": "The Start context is how a wrapped Service reports as the member, and nothing said that only one may use it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: a documented rule, no behaviour changed",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:update-denial",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/adr/0099-a-service-reports-its-status-and-an-update-is-confirmed-once-every-member-runs.md:43",
+        "source/daemon/selfupdate/cycle.go:179"
+      ],
+      "finding": {
+        "category": "security:update-denial",
+        "failure_scenario": "**Fails when:** 1. A daemon uses UseUpdateGuard and selfupdate.Service with AutoApply, plus a host.NewService member that reports host.Waiting while a remote peer or database does not answer. 2. It installs v2 and restarts; Boot counts attempt 1. 3. The peer is unreachable, because a network party who controls or can flood it keeps it down, or because v2 has the address wrong. EventReady comes, but allWork is false, so Confirm is never called. 4. v3 ships with a security fix. Every scheduled check hits `if rec.Status == StatusPending` (source/daemon/selfupdate/cycle.go:179) and returns nil. A manual install through Machine.Apply gets ErrUpdatePending from Begin (source/daemon/selfupdate/machine.go:118). 5. The operator restarts the daemon. UncountBoot takes the attempt back, so the rollback limit is never reached. The daemon stays on vulnerable v2 for as long as the peer is away. At the base, Confirm ran at EventReady, so the same outage did not block v3.",
+        "fingerprint": "178f2ce050bb",
+        "issue": "Confirmation now depends on every member leaving StateWaiting, with no limit on the wait. While the record stays pending, the self-update cycle returns before it even looks for a release, and Machine.Begin refuses any other install with ErrUpdatePending. UncountBoot also cancels the boot attempts of clean restarts, so neither a confirmation nor an automatic rollback clears the state. A daemon in this state cannot receive a security release. Whoever can keep one of its dependencies unreachable, or a build with a wrong address, holds it on its current version. Nothing outside tests calls the only escape, Machine.MarkFailed, and no command in daemoncmd exposes it. ADR-0099 calls this accepted, but that text is part of this change, and docs/THREAT_MODEL.md at the base does not list it among accepted risks, so the owner needs to confirm it. Overlaps the correctness axis (update liveness).",
+        "origin": "introduced",
+        "path": "source/daemon/useupdate.go",
+        "roots": [
+          5060254941
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "178f2ce050bb",
+      "fix_files": [],
+      "harm": "none",
+      "issue": "https://github.com/vipengele/go/issues/843",
+      "line": 1,
+      "loses": "The operator of a daemon whose build waits, who cannot install a later release.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "deferred",
+      "pass": 2,
+      "path": "source/daemon/useupdate.go",
+      "reachable_by": "source/daemon/selfupdate/cycle.go:179",
+      "reason": "The same limit as 491ed6da348f of pass 1: the approved design sets no limit on a wait, and a way out for the operator is a new command or control with a decision of its own.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness:documentation",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "b38f04f9e773",
+      "fix_files": [],
+      "line": 37,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/daemon/update_guard.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 2,
-  "open": {
-    "head": "28d4a5822ea6078b0ed577944c28e303ce804d4d",
-    "pass": 2,
-    "review_base": "3167c1f885175e3d6df37538dbbcbad24623a602",
-    "started": "2026-12-26T11:27:22Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "eee70d5f89e239fad67f8afd299e3ff30791da63",
   "phase": "pr",
   "steps": [
@@ -162,6 +272,29 @@
       ],
       "pass": 1,
       "recorded": "2026-12-26T11:23:27Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "bdd0a71789d6a2d28926457185723675f73ca610",
+        "ec5cc003dc2a10a657fede4b2405c6c25702e714"
+      ],
+      "fingerprints": [
+        "178f2ce050bb",
+        "f0b5b3bfecfa"
+      ],
+      "head_after": "ec5cc003dc2a10a657fede4b2405c6c25702e714",
+      "head_before": "28d4a5822ea6078b0ed577944c28e303ce804d4d",
+      "other_commits": [
+        {
+          "commit": "ec5cc003dc2a10a657fede4b2405c6c25702e714",
+          "reason": "test: the branch that lydite reports as not covered"
+        }
+      ],
+      "pass": 2,
+      "recorded": "2026-12-26T11:30:13Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
