@@ -48,8 +48,8 @@ var errNoStaged = errors.New("update: no staged binary to install")
 //
 // Nothing at the executable's path or its backup changes before step 7. When step 8 fails, the backup is renamed
 // back first; when that fails too, the error is a [*RestoreError] whose Backup names the file
-// holding the previous binary. A failure the operating system reports as a lack of permission, at
-// any step that writes, is a [*PermissionError] carrying a hint for the user.
+// holding the previous binary. A failure the operating system reports as a lack of permission or a
+// read-only file system, at any step that writes, is a [*PermissionError] carrying a hint for the user.
 //
 // The two renames are load-bearing: Windows lets a running executable be renamed but not
 // overwritten or removed, so the old binary moves aside before the new one moves in, and a single
@@ -229,8 +229,8 @@ func (i *Installed) Backup() string {
 // process holds it open, as Windows does for the file of a running executable such as the process
 // that ran the update, the error is a [*BackupLockedError]: the update has succeeded, the caller
 // may ignore it, and the next Install replaces the backup. Any other failure is a
-// [*PermissionError] for a lack of permission and a wrapped error otherwise. Once Discard or
-// Rollback has been called, Discard does nothing and returns nil.
+// [*PermissionError] for a lack of permission or a read-only file system, and a wrapped error
+// otherwise. Once Discard or Rollback has been called, Discard does nothing and returns nil.
 func (i *Installed) Discard() error {
 	if !i.settle() {
 		return nil
@@ -249,9 +249,9 @@ func (i *Installed) Discard() error {
 }
 
 // Rollback renames the backup back over Path, putting the previous binary in place and removing
-// the new one. A failure is a [*PermissionError] for a lack of permission and a wrapped error
-// otherwise; the backup then stays where Backup names it. Once Discard or Rollback has been
-// called, Rollback does nothing and returns nil.
+// the new one. A failure is a [*PermissionError] for a lack of permission or a read-only file
+// system, and a wrapped error otherwise; the backup then stays where Backup names it. Once Discard
+// or Rollback has been called, Rollback does nothing and returns nil.
 func (i *Installed) Rollback() error {
 	if !i.settle() {
 		return nil

@@ -309,7 +309,8 @@ golangci-lint run
 - `target.go` — `Config.Target` (the executable with symlinks resolved, absolute), `Config.CheckWritable`
   (create and remove a temp file in the target's directory), `fsSteps` (the unexported filesystem
   seam: createTemp, remove, chmod, rename, evalSymlinks, stat, abs, run), `defaultSteps` and `fsError`,
-  which maps a permission failure to `*PermissionError`.
+  which maps a permission failure and a read-only file system (EROFS), each with its own hint, to
+  `*PermissionError`.
 - `install.go` — `Config.Install`, `Installed` (`Path`, `Backup`, `Discard`, `Rollback`),
   `checkBackupGuard` (shared by `Apply` and `Install`) and `backupLocked`. `install_windows_test.go` replaces a running executable on Windows.
 - `release.go` — `Config.CheckRelease`: refuses a development build with a `*DevBuildError`.

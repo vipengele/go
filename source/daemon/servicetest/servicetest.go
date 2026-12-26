@@ -72,6 +72,8 @@ type Target struct {
 	// Hardening, when non-nil, installs the service with
 	// service.WithSystemdHardening.
 	Hardening *service.Hardening
+	// SelfUpdate installs the service with service.WithSelfUpdate.
+	SelfUpdate bool
 	// Identity, when non-nil, installs the service with service.WithIdentity.
 	Identity *spec.Identity
 	// BaseImage replaces the Debian base image the container is built from.
@@ -342,7 +344,9 @@ func (s *suite) place(ctx context.Context, driver string) error {
 // It fails when the response is unreadable, carries an error, or the driver
 // exits non-zero.
 func (s *suite) call(ctx context.Context, op wire.Op, cfg service.Config) (wire.Response, error) {
-	req := wire.Request{Op: op, Config: cfg, Hardening: s.target.Hardening, Identity: s.target.Identity}
+	req := wire.Request{
+		Op: op, Config: cfg, Hardening: s.target.Hardening, SelfUpdate: s.target.SelfUpdate, Identity: s.target.Identity,
+	}
 	if n := s.target.Notify; n != nil {
 		req.Notify = &wire.Notify{Watchdog: n.Watchdog}
 	}

@@ -14,7 +14,7 @@ import (
 //
 // A backup that cannot be removed because a process holds it open is a [*BackupLockedError], and
 // the backup stays on disk. Any other failure to remove it is a [*PermissionError] for a lack of
-// permission and a wrapped error otherwise, and so is every error of Target.
+// permission or a read-only file system, and a wrapped error otherwise, and so is every error of Target.
 //
 // RemoveStaleBackup removes whatever backup is there, on every operating system, unless
 // [Config.BackupGuard] says it is in use: then the backup stays and the result is nil. A guard

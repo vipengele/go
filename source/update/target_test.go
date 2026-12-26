@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -391,6 +392,32 @@ func TestCheckWritablePermission(t *testing.T) {
 				t.Errorf("Hint = %q, want %q", perr.Hint, permissionHint)
 			}
 		})
+	}
+}
+
+// A read-only file system refuses root too, so neither elevated privileges nor permission bits help.
+func TestCheckWritableReadOnlyFileSystem(t *testing.T) {
+	t.Parallel()
+
+	dir := resolvedDir(t, t.TempDir())
+	steps := defaultSteps()
+	steps.createTemp = func(dir, _ string) (*os.File, error) {
+		return nil, &fs.PathError{Op: "open", Path: dir, Err: syscall.EROFS}
+	}
+
+	err := executableConfig(t, writeExecutable(t, dir, "atk")).checkWritable(steps)
+
+	var perr *PermissionError
+	if !errors.As(err, &perr) {
+		t.Fatalf("checkWritable error = %v, want a *PermissionError", err)
+	}
+
+	if perr.Op != "create" || perr.Path != dir || perr.Hint != readOnlyHint {
+		t.Errorf("PermissionError = %+v, want Op create, Path %q and Hint %q", perr, dir, readOnlyHint)
+	}
+
+	if !errors.Is(err, fs.ErrPermission) || !errors.Is(err, syscall.EROFS) {
+		t.Errorf("checkWritable error = %v, want one matching fs.ErrPermission and EROFS", err)
 	}
 }
 

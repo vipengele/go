@@ -140,11 +140,12 @@ func response(r wire.Response) string {
 // testTarget is a Target for scope with every option set.
 func testTarget(scope service.Scope) Target {
 	return Target{
-		Binary:    "/host/sampled",
-		Config:    service.Config{Name: "sampled", Binary: "/opt/sampled/bin/sampled", Scope: scope},
-		Notify:    &Notify{Watchdog: time.Second},
-		Hardening: &service.Hardening{NoNewPrivileges: true},
-		Identity:  &spec.Identity{Name: "sampled"},
+		Binary:     "/host/sampled",
+		Config:     service.Config{Name: "sampled", Binary: "/opt/sampled/bin/sampled", Scope: scope},
+		Notify:     &Notify{Watchdog: time.Second},
+		Hardening:  &service.Hardening{NoNewPrivileges: true},
+		SelfUpdate: true,
+		Identity:   &spec.Identity{Name: "sampled"},
 	}
 }
 
@@ -220,7 +221,7 @@ func TestRunProvesAServiceInEachScope(t *testing.T) {
 			}
 			r := f.reqs[0]
 			if r.Config.Name != "sampled" || r.Config.Scope != scope || r.Notify == nil || r.Notify.Watchdog != time.Second ||
-				r.Hardening == nil || !r.Hardening.NoNewPrivileges || r.Identity == nil || r.Identity.Name != "sampled" {
+				r.Hardening == nil || !r.Hardening.NoNewPrivileges || !r.SelfUpdate || r.Identity == nil || r.Identity.Name != "sampled" {
 				t.Errorf("first request = %+v, want the target's config and options", r)
 			}
 			crash := slices.IndexFunc(f.reqs, func(r wire.Request) bool { return r.Config.Binary == crashBinary })

@@ -77,6 +77,35 @@
 // Machine's rollback, so the caller never calls Installed.Discard: that would remove the backup a
 // failed boot of the new build restores.
 //
+// # Under systemd
+//
+// A system service installed through go.vipengele.org/daemon/service that updates itself needs three
+// settings, which the systemService example shows together:
+//
+//   - service.WithSelfUpdate. The unit's sandbox makes /usr and the home directories read-only, and
+//     the option keeps the directory of the binary writable. Without it, an update there fails with an
+//     *update.PermissionError. A Boot cannot restore the backup either, which is a *RestoreError and
+//     leaves the update pending, and Confirm cannot remove it, which is a *BackupRemovalError.
+//   - A binary in a directory of its own, such as /opt/mytool, and not in /usr/local/bin: the option
+//     makes the whole directory writable to the service.
+//   - A state directory the service can resolve and write to: update.Config.StateDir, for example below
+//     /var/lib/mytool, or the <PREFIX>_HOME variable in service.Config.Env, which moves every directory
+//     paths.Resolve gives, that of the instance lock included. With neither, the directory is below the
+//     home directory. systemd sets no HOME for a system service without a User, so resolving the
+//     update.Config fails; with a User whose home is below /home, the default hardening makes it
+//     read-only, so the state cannot be written. Under ProtectSystem=strict the directory also goes in
+//     Hardening.ReadWritePaths, and has to be created before the service is installed: systemd starts no
+//     unit that lists a directory there which does not exist.
+//
+// A service that is already installed gets the new unit when it is installed again.
+//
+// The option gives no file permission, so a service with an unprivileged User cannot replace a binary
+// in a directory of root's. Do not give its account write access there while root runs that binary, be
+// it to install or to update the service: whoever can replace the binary has its own code run as root.
+// Update such a service with a command root runs, as daemoncmd.NewUpdate describes.
+//
+// # Record and report
+//
 // FileStore is the Store over one JSON file. It creates no directory, and a missing file is idle.
 // A corrupt file is an error rather than idle, so that a pending update is never forgotten; an
 // operator clears it by deleting the file.

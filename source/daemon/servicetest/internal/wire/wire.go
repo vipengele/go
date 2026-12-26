@@ -26,7 +26,7 @@ const (
 
 // Request is one driver invocation: the operation, the service Config and the
 // settings a consumer would otherwise pass to service.New as Options. A nil
-// pointer means the option is not applied.
+// pointer or false means the option is not applied.
 type Request struct {
 	Op     Op
 	Config service.Config
@@ -34,6 +34,8 @@ type Request struct {
 	Notify *Notify
 	// Hardening is the WithSystemdHardening setting.
 	Hardening *service.Hardening
+	// SelfUpdate applies WithSelfUpdate.
+	SelfUpdate bool
 	// Identity is the WithIdentity setting.
 	Identity *spec.Identity
 }
@@ -56,6 +58,9 @@ func (r Request) Options() []service.Option {
 	}
 	if r.Hardening != nil {
 		opts = append(opts, service.WithSystemdHardening(*r.Hardening))
+	}
+	if r.SelfUpdate {
+		opts = append(opts, service.WithSelfUpdate())
 	}
 	if r.Notify != nil {
 		opts = append(opts, service.WithSystemdNotify(r.Notify.Watchdog))

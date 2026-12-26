@@ -77,4 +77,8 @@ func (h Hardening) validate() error {
 	return errors.Join(errs...)
 }
 
+// protects reports whether h makes directories read-only that ReadWritePaths
+// keeps writable.
+func (h Hardening) protects() bool { return h.ProtectSystem != "" || h.ProtectHome != "" }
+
 func isControl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) }

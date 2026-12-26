@@ -419,6 +419,49 @@ func TestNewPassesSystemdNotifyToTheDriver(t *testing.T) {
 	}
 }
 
+// The binary does not exist: New reads no file, so the unit of another host can
+// be described.
+func TestNewPassesSelfUpdateToTheSystemdDriver(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		opts := []Option{WithGOOS("linux"), notInContainer()}
+		if on {
+			opts = append(opts, WithSelfUpdate())
+		}
+		m, err := New(validConfig("linux"), opts...)
+		assertNotRefused(t, m, err)
+		s, ok := m.(*systemd)
+		if !ok {
+			t.Fatalf("Manager = %T, want *systemd", m)
+		}
+		if s.selfUpdate != on {
+			t.Errorf("selfUpdate = %t, want %t", s.selfUpdate, on)
+		}
+	}
+}
+
+func TestNewOtherDriversIgnoreSelfUpdate(t *testing.T) {
+	for _, goos := range []string{"darwin", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			// settings are the fields New sets from its arguments.
+			settings := func(opts ...Option) any {
+				m, err := New(driverConfig(goos), append(opts, WithGOOS(goos), notInContainer())...)
+				assertNotRefused(t, m, err)
+				switch d := m.(type) {
+				case *launchd:
+					return []any{d.cfg, d.logs}
+				case *windowsDriver:
+					return d.cfg
+				}
+				t.Fatalf("Manager = %T, want the driver of %s", m, goos)
+				return nil
+			}
+			if got, want := settings(WithSelfUpdate()), settings(); !reflect.DeepEqual(got, want) {
+				t.Errorf("with WithSelfUpdate = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
 func TestNewInvalidIdentity(t *testing.T) {
 	id := testIdentity()
 	id.EnvPrefix = "1bad"

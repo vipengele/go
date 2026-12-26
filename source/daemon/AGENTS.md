@@ -243,7 +243,7 @@ launchd on darwin, the service control manager on windows; no other GOOS has a d
   watchdog and the `WithLaunchdLogs` paths (`ErrInvalidConfig`), and then switches on the GOOS to
   select the driver: systemd on linux, launchd on darwin, the SCM on windows, `ErrUnsupported` on every other GOOS. `sleepContext`, the launchd driver's `sleep`, waits on a timer or the context.
 - `option.go` — `Option`, `WithGOOS`, `WithIdentity`, `WithContainer`,
-  `WithSystemdHardening`, `WithSystemdNotify` and `WithLaunchdLogs`; `""` means `runtime.GOOS`,
+  `WithSystemdHardening`, `WithSystemdNotify`, `WithSelfUpdate` and `WithLaunchdLogs`; `""` means `runtime.GOOS`,
   `"windows"` applies the Windows rules and every other value the POSIX rules. `WithLaunchdLogs`
   paths are validated on every GOOS (POSIX absolute, no control characters, valid UTF-8) and the
   systemd driver ignores them.
@@ -335,7 +335,14 @@ The systemd driver:
   `ProtectHome=read-only`, `ProtectKernelTunables`, `ProtectControlGroups` and `RestrictSUIDSGID`; a
   user unit gets `NoNewPrivileges` only, because sandboxing directives in a user unit need
   unprivileged user namespaces. When `ProtectSystem` or `ProtectHome` is set, `WorkingDir` is
-  appended to `ReadWritePaths`.
+  appended to `ReadWritePaths`, and so is, with `WithSelfUpdate`, the directory of `Binary` with its
+  symbolic links resolved, written as `-<dir>` so that a unit whose link has moved on still starts
+  when the old directory is gone. `Install` resolves them, never `New`, which may target another host; a
+  binary that does not resolve fails `Install` before a unit is written. The whole directory has to
+  be writable, since an update creates and renames files beside the binary: an exception for the
+  file alone does not work. systemd sets no `HOME` for a system service without `User`, so a
+  self-updating one also needs `update.Config.StateDir` or `<PREFIX>_HOME`, outside `/home`
+  (`Example_systemService` in `selfupdate`).
 - `Status` is one `systemctl show --property=...`. `ActiveState` maps to a `State`; `Result=success`
   passes `restarts=0` to `resolve`, so a restart after a clean exit (an update, or a requested
   restart that `restart.go` turns into exit 0) reads Starting, not Failed, while a crash loop reads
@@ -423,7 +430,8 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   command (`SERVICETEST_PODMAN`) and container lifecycle; `image.go` and `Containerfile` the image.
 - `driver/` — `package main`, the program the harness runs in the container: it calls `service.New`
   with the options rebuilt from the request, then `Install`, `Uninstall` or `Status`.
-  `internal/wire` holds the request and response both sides import.
+  `internal/wire` holds the request and response both sides import; a new `service.Option` that shapes
+  the unit gets a field in `Target` and in `wire.Request`.
 - Environment: `SERVICETEST=1` runs the containers, otherwise `Run` skips; with it set, an unusable
   podman fails, never skips. `SERVICETEST_PODMAN` is `podman` (the default) or `sudo podman`, which runs it
   rootful; any other value fails the test, because each `exec` call names a constant program.
@@ -466,8 +474,8 @@ install, kill, reinstall, crash loop and uninstall through `service.New`. Read i
   `go.vipengele.org/daemon/daemontest`, `go.vipengele.org/update/updatetest`,
   `go.vipengele.org/commons/clock/clocktest` and `go.vipengele.org/commons/logging/logtest`. It imports the root
   `daemon` for `Reloader` and its sentinels (ADR-0086); the root rule allows neither `selfupdate` nor
-  `update`, so the root `daemon` never imports them. Its tests are internal (`package selfupdate`);
-  the service and cycle tests use `clocktest.Manual`.
+  `update`, so the root `daemon` never imports them. Its tests are internal (`package selfupdate`) but
+  for the example, which imports `selfupdate` itself; the service and cycle tests use `clocktest.Manual`.
 - `daemoncmd/` has its own depguard rule: the module's own `daemon`, `daemon/service` and
   `daemon/selfupdate`, `cli/spec`, `cli/spec/table`, `update`, `update/updatecmd`, `commons/clock`, `httpserver/health`, `commons/envelope` and `commons/logging`; its
   tests also import `host`, `daemoncmd` itself, `daemontest`, `cli/spec/speccheck`, `update/updatetest`,

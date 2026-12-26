@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"strings"
+	"syscall"
 	"testing"
 
 	"go.vipengele.org/update/internal/minisign"
@@ -359,6 +360,12 @@ func TestPermissionError(t *testing.T) {
 			name: "bare",
 			err:  &PermissionError{Path: "/usr/bin/atk", Op: "rename"},
 			want: "update: rename /usr/bin/atk: permission denied",
+		},
+		{
+			name:   "read-only file system",
+			err:    &PermissionError{Path: "/usr/bin/atk", Op: "create", Hint: "make it writable", Err: syscall.EROFS},
+			want:   "update: create /usr/bin/atk: " + syscall.EROFS.Error() + " (make it writable)",
+			wantIs: syscall.EROFS,
 		},
 	}
 

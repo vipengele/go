@@ -8,11 +8,17 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // permissionHint is the [PermissionError.Hint] of a write to the executable's directory that the
 // operating system refused.
 const permissionHint = "reinstall the tool into a directory you can write to, or rerun the update with elevated privileges"
+
+// readOnlyHint is the [PermissionError.Hint] of a write to the executable's directory that failed
+// because the file system is read-only there, which elevated privileges do not change.
+const readOnlyHint = "the directory is read-only to this process: when a service runs the tool, make the directory " +
+	"writable in the service's sandbox, and otherwise install the tool into a directory that is writable"
 
 // fsSteps are the filesystem operations of resolving, probing and replacing the installed
 // executable, one field each, and run, the exec seam through which [Config.CheckStaged] runs the
@@ -87,8 +93,8 @@ func (c Config) resolveTarget(s fsSteps) (string, error) {
 
 // CheckWritable reports whether an update can write to the directory of [Config.Target], by
 // creating a file named TempPrefix followed by a random suffix there and removing it again. A
-// refusal for lack of permission, creating or removing the file, is a [*PermissionError] whose
-// Hint tells the user how to get write access; any other failure is returned wrapped, and so is
+// refusal for lack of permission or by a read-only file system, creating or removing the file, is a
+// [*PermissionError] whose Hint tells the user how to get write access; any other failure is returned wrapped, and so is
 // every error of Target.
 //
 // The check is best-effort, meant to run before a download so that an update which cannot be
@@ -128,9 +134,13 @@ func (c Config) checkWritable(s fsSteps) error {
 }
 
 // fsError is the error a caller sees for op on path failing with err: a [*PermissionError]
-// carrying [permissionHint] when err is a permission failure, and err wrapped with op and path
-// otherwise.
+// carrying [readOnlyHint] when err is that of a read-only file system and [permissionHint] when it
+// is a permission failure, and err wrapped with op and path otherwise.
 func fsError(op, path string, err error) error {
+	if errors.Is(err, syscall.EROFS) {
+		return &PermissionError{Path: path, Op: op, Hint: readOnlyHint, Err: err}
+	}
+
 	if errors.Is(err, fs.ErrPermission) {
 		return &PermissionError{Path: path, Op: op, Hint: permissionHint, Err: err}
 	}

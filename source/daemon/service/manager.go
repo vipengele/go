@@ -100,13 +100,14 @@ func New(cfg Config, opts ...Option) (Manager, error) {
 			h = *o.hardening
 		}
 		return &systemd{
-			cfg:       cfg,
-			hardening: h,
-			notify:    o.notify,
-			run:       execRunner,
-			euid:      os.Geteuid(),
-			lookupEnv: os.LookupEnv,
-			lingerDir: "/var/lib/systemd/linger",
+			cfg:        cfg,
+			hardening:  h,
+			notify:     o.notify,
+			selfUpdate: o.selfUpdate,
+			run:        execRunner,
+			euid:       os.Geteuid(),
+			lookupEnv:  os.LookupEnv,
+			lingerDir:  "/var/lib/systemd/linger",
 		}, nil
 	case "darwin":
 		return &launchd{

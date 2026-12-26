@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -369,14 +370,16 @@ func (e *UnsupportedFormatError) Error() string {
 }
 
 // PermissionError reports a filesystem operation on the installed executable's path that the
-// operating system refused for lack of permission.
+// operating system refused for lack of permission, or because the file system is read-only there, as
+// the sandbox of a service can make it.
 type PermissionError struct {
 	// Path is the file or directory the operation was refused on.
 	Path string
 	// Op names the operation that was refused, such as "create" or "rename".
 	Op string
 	// Hint is a sentence for the user on how to get write access, such as reinstalling into a
-	// directory they own or rerunning with elevated privileges.
+	// directory they own, rerunning with elevated privileges or making a read-only directory
+	// writable in the service's sandbox.
 	Hint string
 	// Err is the underlying cause.
 	Err error
@@ -384,7 +387,12 @@ type PermissionError struct {
 
 // Error implements error.
 func (e *PermissionError) Error() string {
-	msg := fmt.Sprintf("update: %s %s: permission denied", e.Op, e.Path)
+	msg := fmt.Sprintf("update: %s %s", e.Op, e.Path)
+	// Err itself says that the file system is read-only, which is no matter of permissions.
+	if !errors.Is(e.Err, syscall.EROFS) {
+		msg += ": permission denied"
+	}
+
 	if e.Err != nil {
 		msg = fmt.Sprintf("%s: %v", msg, e.Err)
 	}
