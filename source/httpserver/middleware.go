@@ -86,7 +86,8 @@ func isFinal(code int) bool {
 }
 
 // mayHaveFlushed reports whether a flush that returned err may have sent part of the response. Only an
-// unsupported one certainly sent nothing.
+// unsupported one certainly sent nothing: a writer that sends the status before it finds that it cannot
+// flush returns another error.
 func mayHaveFlushed(err error) bool {
 	return !errors.Is(err, http.ErrNotSupported)
 }
