@@ -25,9 +25,11 @@ type Token struct {
 // never returns stops every later refresh. A source that rotates refresh tokens can then
 // redeem, in that second call, a refresh token the hung call already used, and an authorization
 // server that detects the reuse may revoke the whole token family. A call can also outlive every
-// request, because a request whose token still works does not wait for it, and the Filter has no way
-// to wait for it. A program that exits during a call can lose the refresh token the endpoint has just
-// issued, so a source that rotates refresh tokens tells its program when no call is running.
+// request, because a request whose token still works does not wait for it, and one can start after the
+// last request returned. A program that exits during a call can lose the refresh token the endpoint
+// has just issued, so a source that rotates refresh tokens gives its program a way to stop it before
+// the program exits: from then on Token fails without calling the endpoint, and stopping waits for a
+// call already running.
 type TokenSource interface {
 	// Token requests a fresh token. A refusal is a *TokenRefusedError and any other failure a
 	// *TokenEndpointError.
