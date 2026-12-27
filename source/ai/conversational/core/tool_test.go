@@ -3,6 +3,7 @@ package conversational
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -148,7 +149,7 @@ type version string
 
 func (v *version) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, (*string)(v)); err != nil {
-		return err
+		return fmt.Errorf("version: %w", err)
 	}
 	return refuse(string(*v))
 }
@@ -216,6 +217,7 @@ func TestToolRunNamesTheFieldOfARefusedValue(t *testing.T) {
 	}{
 		{"time.Time", booking, `{"ticket":"a","when":"secret-value"}`, field("when")},
 		{"UnmarshalJSON", booking, `{"when":` + ok + `,"version":"secret-value"}`, field("version")},
+		{"UnmarshalJSON wrapping a type error", booking, `{"version":["secret-value"]}`, field("version")},
 		{"UnmarshalText", booking, `{"when":` + ok + `,"ticket":"secret-value"}`, field("ticket")},
 		{"two refused values", booking, `{"when":"secret-value","ticket":"secret-value"}`, field("ticket")},
 		{"nested object", booking, `{"when":` + ok + `,"leg":{"at":"secret-value"}}`, field("leg")},

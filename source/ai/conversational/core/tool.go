@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -142,8 +141,8 @@ func validToolName(name string) bool {
 // decodeError describes why input did not decode into In by the field at fault and, when known, the type it
 // expects. It never holds a value of the input or the text of err, which may quote one.
 func decodeError[In any](input json.RawMessage, err error) string {
-	var typ *json.UnmarshalTypeError
-	if errors.As(err, &typ) {
+	// A type error inside err is one a field's own decoder wrapped, and says nothing of where the field is.
+	if typ, ok := err.(*json.UnmarshalTypeError); ok {
 		if typ.Field == "" {
 			return fmt.Sprintf("invalid input: expected %s", typ.Type)
 		}
