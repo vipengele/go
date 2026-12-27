@@ -386,6 +386,87 @@ func TestClientEngineAppliesTheClientJar(t *testing.T) {
 	}
 }
 
+func TestNewEngineWithRedirectsFollowsTheRule(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.Handle("/", http.RedirectHandler("/target", http.StatusFound))
+	mux.HandleFunc("/target", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "target")
+	})
+
+	server := newServer(t, mux)
+
+	ruleErr := errors.New("refused by the rule")
+
+	for name, verdict := range map[string]error{
+		"follow":   nil,
+		"error":    ruleErr,
+		"unfollow": http.ErrUseLastResponse,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var checked atomic.Int32
+
+			engine := NewEngineWithRedirects(func(*http.Request, []*http.Request) error {
+				checked.Add(1)
+
+				return verdict
+			})
+			t.Cleanup(engine.CloseIdleConnections)
+
+			resp, err := engine.RoundTrip(newRequest(t.Context(), t, server.URL+"/"))
+
+			if n := checked.Load(); n != 1 {
+				t.Errorf("the rule ran %d times, want 1", n)
+			}
+
+			if errors.Is(verdict, ruleErr) {
+				var urlErr *url.Error
+				if !errors.Is(err, ruleErr) || !errors.As(err, &urlErr) {
+					t.Errorf("err = %v, want the rule's error in a *url.Error", err)
+				}
+
+				if resp != nil {
+					_ = resp.Body.Close()
+
+					t.Error("a response came back with the failure")
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			readAndClose(t, resp)
+
+			want := http.StatusOK
+			if verdict != nil {
+				want = http.StatusFound
+			}
+
+			if resp.StatusCode != want {
+				t.Errorf("status = %d, want %d", resp.StatusCode, want)
+			}
+		})
+	}
+}
+
+func TestNewEngineWithRedirectsPanicsOnANilRule(t *testing.T) {
+	t.Parallel()
+
+	defer func() {
+		if recover() == nil {
+			t.Error("NewEngineWithRedirects(nil) did not panic")
+		}
+	}()
+
+	NewEngineWithRedirects(nil)
+}
+
 func TestNewClientEnginePanicsOnANilClient(t *testing.T) {
 	t.Parallel()
 
@@ -774,29 +855,39 @@ func TestEngineErrorCarriesNoProxyReasonPhrase(t *testing.T) {
 
 	const secret = "SECRET-PROXY-REASON-MARKER"
 
-	addr := serveRawResponse(t, "HTTP/1.1 407 Denied "+secret+"\r\nContent-Length: 0\r\n\r\n")
-
-	transport := defaultTransport()
-	transport.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: addr})
-	t.Cleanup(transport.CloseIdleConnections)
-
-	resp, err := newEngine(transport, RedirectPolicy{}).RoundTrip(newRequest(t.Context(), t, "https://origin.example/x"))
-	if resp != nil {
-		_ = resp.Body.Close()
-
-		t.Error("a response came back with the failure")
+	engines := map[string]*Engine{
+		"NewEngine":              NewEngine(RedirectPolicy{}),
+		"NewEngineWithRedirects": NewEngineWithRedirects(RedirectPolicy{}.CheckRedirect),
 	}
 
-	if err == nil {
-		t.Fatal("the request through a proxy refusing CONNECT succeeded")
-	}
+	for name, engine := range engines {
+		transport, ok := engine.client.Transport.(*http.Transport)
+		if !ok {
+			t.Fatalf("%s: transport is a %T", name, engine.client.Transport)
+		}
 
-	if strings.Contains(err.Error(), secret) {
-		t.Errorf("err = %q, carries the proxy's reason phrase", err)
-	}
+		transport.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: serveRawResponse(t,
+			"HTTP/1.1 407 Denied "+secret+"\r\nContent-Length: 0\r\n\r\n")})
+		t.Cleanup(transport.CloseIdleConnections)
 
-	if !strings.Contains(err.Error(), "the proxy refused CONNECT with status 407") {
-		t.Errorf("err = %q, want it to name the proxy's status", err)
+		resp, err := engine.RoundTrip(newRequest(t.Context(), t, "https://origin.example/x"))
+		if resp != nil {
+			_ = resp.Body.Close()
+
+			t.Errorf("%s: a response came back with the failure", name)
+		}
+
+		if err == nil {
+			t.Fatalf("%s: the request through a proxy refusing CONNECT succeeded", name)
+		}
+
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: err = %q, carries the proxy's reason phrase", name, err)
+		}
+
+		if !strings.Contains(err.Error(), "the proxy refused CONNECT with status 407") {
+			t.Errorf("%s: err = %q, want it to name the proxy's status", name, err)
+		}
 	}
 }
 

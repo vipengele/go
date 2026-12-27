@@ -16,12 +16,13 @@ import (
 // Timeout apply beneath every Filter.
 //
 // An Engine is a whole client exchange, not a single hop. Installed as the Transport of another
-// http.Client, it follows redirects under its own policy, and the outer client's CheckRedirect
-// never sees them. A caller who wants the outer client to decide uses NewClientEngine with a client
-// whose CheckRedirect returns http.ErrUseLastResponse: the Engine then returns the 3xx response
-// itself, and the outer client follows it under its own CheckRedirect. That CheckRedirect closes
-// the request body, because net/http builds the replay body of a 307 or 308 before it calls
-// CheckRedirect and returns the last response without closing that body:
+// http.Client, it follows redirects under its own rule, and the outer client's CheckRedirect
+// never sees them. A caller who wants the outer client to decide uses NewEngineWithRedirects, or
+// NewClientEngine with a client, with a CheckRedirect that returns http.ErrUseLastResponse: the
+// Engine then returns the 3xx response itself, and the outer client follows it under its own
+// CheckRedirect. The CheckRedirect that returns http.ErrUseLastResponse closes the request body,
+// because net/http builds the replay body of a 307 or 308 before it calls CheckRedirect and returns
+// the last response without closing that body:
 //
 //	func(req *http.Request, _ []*http.Request) error {
 //		if req.Body != nil {
@@ -64,6 +65,46 @@ type Engine struct {
 // http.DefaultTransport.
 func NewEngine(policy RedirectPolicy) *Engine {
 	return newEngine(defaultTransport(), policy)
+}
+
+// NewEngineWithRedirects returns the Engine NewEngine returns, with its transport, limits and proxy
+// redaction, that follows redirects as check decides. check has the signature and the meaning of
+// http.Client's CheckRedirect field, and is called concurrently when requests are sent
+// concurrently.
+//
+// check replaces RedirectPolicy whole: the removal of credential headers and of the Referer, the
+// emptying of Host, the refusals of another host, of a downgrade from https and of a replayed body,
+// trailers included, and the limit on the number of redirects. net/http sets no limit of its own
+// under a CheckRedirect, and forwards credential headers to a subdomain and to another port. A rule
+// that does not end by calling RedirectPolicy.CheckRedirect takes all of that on itself. This one
+// follows redirects within the original request's scheme and host, and leaves the rest of the
+// decision to the policy:
+//
+//	func(req *http.Request, via []*http.Request) error {
+//		if from := via[0].URL; req.URL.Scheme != from.Scheme || req.URL.Host != from.Host {
+//			if req.Body != nil {
+//				_ = req.Body.Close()
+//			}
+//
+//			return http.ErrUseLastResponse
+//		}
+//
+//		return httpclient.RedirectPolicy{}.CheckRedirect(req, via)
+//	}
+//
+// http.ErrUseLastResponse returns the 3xx response unfollowed. A rule that returns it closes
+// req.Body first when there is one, as the Engine type describes. Any other error fails the request,
+// wrapped in a *url.Error. The retry Filter knows only RedirectPolicy's errors as refusals of a
+// redirect, so it may send again, by its usual rules, a request an error of check's own failed.
+//
+// NewEngineWithRedirects panics when check is nil: net/http would apply its own rule, which
+// forwards credentials more widely than RedirectPolicy does.
+func NewEngineWithRedirects(check func(req *http.Request, via []*http.Request) error) *Engine {
+	if check == nil {
+		panic("httpclient: NewEngineWithRedirects called with a nil check")
+	}
+
+	return NewClientEngine(&http.Client{Transport: defaultTransport(), CheckRedirect: check})
 }
 
 // NewClientEngine returns an Engine that sends each request through client.Do. The behaviour is
