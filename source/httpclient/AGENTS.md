@@ -115,7 +115,7 @@ go mod tidy
   a `NewClientEngine` client's Transport reports it unless its own `OnProxyConnectResponse` fails
   the CONNECT first.
   The redaction covers only the
-  error `RoundTrip` returns, and the owning terminals (`Text`, `Do`, `JSON`) and a status error's
+  error `RoundTrip` returns, and the owning terminals (`Text`, `Do`, `JSON`), `RetryOutcome.Body` and a status error's
   `BodyErr` redact the error of reading the body the same way (net/http's malformed trailer error,
   which quotes the line over HTTP/1 and the field name over HTTP/2 (`invalid header field
   name`/`value`, `invalid pseudo-header`), and the GOAWAY error become fixed errors). The text is

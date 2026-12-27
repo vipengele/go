@@ -1935,6 +1935,22 @@ func TestRetryOutcomeBodyKeepsAReadErrorTheWriteSideAndTheClose(t *testing.T) {
 	}
 }
 
+func TestRetryOutcomeBodyErrorQuotesNothingTheServerSent(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("malformed MIME header line: Set-Cookie session=hunter2")
+	resp := &http.Response{Body: io.NopCloser(&failOnceReader{err: cause})}
+	outcome := RetryOutcome{Response: resp}
+
+	if _, err := outcome.Body(100); err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("Body error = %v; want one that quotes nothing the server sent", err)
+	}
+
+	if _, err := io.ReadAll(resp.Body); !errors.Is(err, cause) {
+		t.Errorf("read afterwards = %v; want the read error", err)
+	}
+}
+
 func TestRetryFilterByAppliesAClassifier(t *testing.T) {
 	t.Parallel()
 

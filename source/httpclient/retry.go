@@ -73,9 +73,9 @@ type RetryOutcome struct {
 // Body returns the first limit bytes of the response body, or all of it when it is shorter. It
 // reads them when called and joins them back in front of the rest, so whoever reads the body
 // afterwards gets it whole, and a further call starts again at the first byte. When reading fails
-// it returns the bytes read before the error and the error, which the body yields again after
-// those bytes. It returns nothing when there is no response, the response has no body, or limit is
-// 0 or less.
+// it returns the bytes read before the error and an error that quotes nothing the server sent; the
+// body yields the original error after those bytes. It returns nothing when there is no response,
+// the response has no body, or limit is 0 or less.
 func (o RetryOutcome) Body(limit int64) ([]byte, error) {
 	if o.Response == nil || o.Response.Body == nil {
 		return nil, nil
@@ -84,7 +84,7 @@ func (o RetryOutcome) Body(limit int64) ([]byte, error) {
 	head, body, err := peekBody(o.Response.Body, limit)
 	o.Response.Body = body
 
-	return head, err
+	return head, redactBodyError(err)
 }
 
 // A RetryDecision says whether an attempt is followed by another, and after which wait. RetryAfter,
