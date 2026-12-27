@@ -37,6 +37,8 @@ type Staged struct {
 	// pin is a read-only handle to the file f created, nil until [Staged.pinFile] opens it. While it
 	// is open the file's inode number is given to no other file.
 	pin *os.File
+	// pinned describes the file pin was opened on.
+	pinned os.FileInfo
 }
 
 // Name is the path of the staged binary.
@@ -87,6 +89,10 @@ func (s *Staged) pinFile() error {
 	}
 
 	if err == nil {
+		s.pinned, err = s.pin.Stat()
+	}
+
+	if err == nil {
 		err = s.checkPinned(created)
 	}
 
@@ -97,14 +103,9 @@ func (s *Staged) pinFile() error {
 	return errors.Join(wrapNonNil("update: reopening staged binary", err), s.closeFile())
 }
 
-// checkPinned returns nil when info describes the file pin is open on.
+// checkPinned returns nil when info describes the file pin was opened on.
 func (s *Staged) checkPinned(info os.FileInfo) error {
-	pinned, err := s.pin.Stat()
-	if err != nil {
-		return err
-	}
-
-	if !os.SameFile(pinned, info) {
+	if !os.SameFile(s.pinned, info) {
 		return errStagedReplaced
 	}
 

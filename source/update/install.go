@@ -232,9 +232,9 @@ func changeOwner(f *os.File, uid, gid int, s fsSteps) (bool, error) {
 	case s.geteuid() != 0 || errors.Is(err, syscall.EINVAL):
 		return false, nil
 	case errors.Is(err, fs.ErrPermission):
-		return false, &PermissionError{Path: f.Name(), Op: "chown", Hint: ownerHint, Err: err}
+		return false, &PermissionError{Path: f.Name(), Op: "chown", Hint: ownerHint, Err: err} // [lydite:exclude_from_mutation][the caller reads no answer beside an error]
 	default:
-		return false, fsError("chown", f.Name(), err)
+		return false, fsError("chown", f.Name(), err) // [lydite:exclude_from_mutation][the caller reads no answer beside an error]
 	}
 }
 
