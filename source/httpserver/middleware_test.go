@@ -649,3 +649,220 @@ func TestRecoverAddsNoRequestIDWhenNoneWasSet(t *testing.T) {
 		t.Errorf("X-Request-Id = %q, want no such key", v)
 	}
 }
+
+// fetch serves h on an httptest server, over HTTP/2 when http2 is set, and returns the response to one
+// GET of / and its body.
+func fetch(t *testing.T, h http.Handler, http2 bool) (*http.Response, string) {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
+	if http2 {
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+	} else {
+		srv.Start()
+	}
+	defer srv.Close()
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	resp, err := srv.Client().Do(r)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read the body: %v", err)
+	}
+	if http2 != (resp.ProtoMajor == 2) {
+		t.Fatalf("protocol = %s, want HTTP/2 to be %t", resp.Proto, http2)
+	}
+	return resp, string(body)
+}
+
+// flushScript is a writer whose next flushes return errs in turn; a nil one flushes.
+type flushScript struct {
+	http.ResponseWriter
+	errs []error
+}
+
+func (w *flushScript) FlushError() error {
+	err := w.errs[0]
+	w.errs = w.errs[1:]
+	if err != nil {
+		return err
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func TestAFailedHijackLeavesTheResponseToBeAnswered(t *testing.T) {
+	// The connection of an HTTP/2 request cannot be hijacked.
+	hijack := func(w http.ResponseWriter) error {
+		_, _, err := http.NewResponseController(w).Hijack()
+		if !errors.Is(err, http.ErrNotSupported) {
+			t.Errorf("Hijack() = %v, want http.ErrNotSupported", err)
+		}
+		return err
+	}
+	for name, tt := range map[string]struct {
+		handler   http.Handler
+		status    int
+		code      string
+		challenge string
+	}{
+		"Handler": {
+			handler: httpserver.Handler(func(w http.ResponseWriter, _ *http.Request) error {
+				return &httpserver.Rejection{Status: http.StatusNotImplemented, Code: "no_upgrade", Message: "no upgrade", Err: hijack(w)}
+			}),
+			status: http.StatusNotImplemented,
+			code:   "no_upgrade",
+		},
+		"Recover": {
+			handler: httpserver.Recover(logging.Discard())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				panic(hijack(w))
+			})),
+			status: http.StatusInternalServerError,
+			code:   "internal_error",
+		},
+		"RequireAuth": {
+			handler: httpserver.RequireAuth(responding(func(w http.ResponseWriter, _ *http.Request, _ error) bool {
+				return hijack(w) == nil
+			}))(okHandler()),
+			status:    http.StatusUnauthorized,
+			code:      "unauthorized",
+			challenge: "Bearer",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp, body := fetch(t, tt.handler, true)
+
+			if resp.StatusCode != tt.status || !strings.Contains(body, `"code": "`+tt.code+`"`) {
+				t.Errorf("got %d %q, want %d with the code %q", resp.StatusCode, body, tt.status, tt.code)
+			}
+			if got := resp.Header.Get("WWW-Authenticate"); got != tt.challenge {
+				t.Errorf("WWW-Authenticate = %q, want %q", got, tt.challenge)
+			}
+		})
+	}
+}
+
+func TestAnUnsupportedFlushLeavesTheResponseToBeAnswered(t *testing.T) {
+	logger, logs := newLogger()
+	h := httpserver.Log(logger)(httpserver.Handler(func(w http.ResponseWriter, _ *http.Request) error {
+		err := http.NewResponseController(w).Flush()
+		if !errors.Is(err, http.ErrNotSupported) {
+			t.Errorf("Flush() = %v, want http.ErrNotSupported", err)
+		}
+		return err
+	}))
+
+	// The writer http.TimeoutHandler passes on supports no flush.
+	resp, body := fetch(t, http.TimeoutHandler(h, time.Minute, ""), false)
+
+	if resp.StatusCode != http.StatusInternalServerError || !strings.Contains(body, "internal_error") {
+		t.Errorf("got %d %q, want the 500 envelope", resp.StatusCode, body)
+	}
+	if !strings.Contains(logs.String(), "status=500") {
+		t.Errorf("log %q lacks status=500", logs)
+	}
+}
+
+func TestAnInvalidStatusLeavesTheResponseToBeAnswered(t *testing.T) {
+	logger, logs := newLogger()
+	h := httpserver.Log(logger)(httpserver.Recover(logging.Discard())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(1000)
+	})))
+
+	resp, body := fetch(t, h, false)
+
+	if resp.StatusCode != http.StatusInternalServerError || !strings.Contains(body, "internal_error") {
+		t.Errorf("got %d %q, want the 500 envelope", resp.StatusCode, body)
+	}
+	if !strings.Contains(logs.String(), "status=500") {
+		t.Errorf("log %q lacks status=500", logs)
+	}
+}
+
+func TestAFlushThatMayHaveSentBytesBeginsTheResponse(t *testing.T) {
+	for name, errs := range map[string][]error{
+		"flushed":                            {nil},
+		"flushed, then an unsupported flush": {nil, http.ErrNotSupported},
+		"failed":                             {errors.New("broken pipe")},
+		"failed, then an unsupported flush":  {errors.New("broken pipe"), http.ErrNotSupported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := httpserver.Handler(func(w http.ResponseWriter, _ *http.Request) error {
+				for _, want := range errs {
+					if err := http.NewResponseController(w).Flush(); !errors.Is(err, want) {
+						t.Errorf("Flush() = %v, want %v", err, want)
+					}
+				}
+				return errors.New("stream broke")
+			})
+
+			resp, body := fetch(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h.ServeHTTP(&flushScript{ResponseWriter: w, errs: errs}, r)
+			}), false)
+
+			if resp.StatusCode != http.StatusOK || body != "" {
+				t.Errorf("got %d %q, want the 200 the flush began and no error", resp.StatusCode, body)
+			}
+		})
+	}
+}
+
+func TestLogKeepsTheStatusAFlushBegan(t *testing.T) {
+	for name, errs := range map[string][]error{
+		"flushed, then an unsupported flush": {nil, http.ErrNotSupported},
+		"failed":                             {errors.New("broken pipe")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logger, logs := newLogger()
+			h := httpserver.Log(logger)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for range errs {
+					_ = http.NewResponseController(w).Flush()
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+
+			fetch(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h.ServeHTTP(&flushScript{ResponseWriter: w, errs: errs}, r)
+			}), false)
+
+			if !strings.Contains(logs.String(), "status=200") {
+				t.Errorf("log %q lacks status=200", logs)
+			}
+		})
+	}
+}
+
+func TestAHijackBeginsTheResponseThoughASecondOneFails(t *testing.T) {
+	recovered := make(chan any, 1)
+	h := httpserver.Recover(logging.Discard())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("Hijack() = %v, want nil", err)
+			return
+		}
+		_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+		_ = rw.Flush()
+		_ = conn.Close()
+		if _, _, err := http.NewResponseController(w).Hijack(); !errors.Is(err, http.ErrHijacked) {
+			t.Errorf("second Hijack() = %v, want http.ErrHijacked", err)
+		}
+		panic("after hijack")
+	}))
+
+	_, body := fetch(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recovered <- recoverServe(h, w, r)
+	}), false)
+
+	if body != "ok" {
+		t.Errorf("body = %q, want only the hijacked response", body)
+	}
+	if got := <-recovered; got != http.ErrAbortHandler {
+		t.Errorf("panic = %v, want http.ErrAbortHandler", got)
+	}
+}

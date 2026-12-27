@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -84,18 +85,25 @@ func isFinal(code int) bool {
 	return code >= 200 || code == http.StatusSwitchingProtocols
 }
 
-// recoverWriter records whether any of the response has been sent. Flushing and hijacking count as
-// sent; both go through the wrapper, so http.NewResponseController reaches them through it.
+// mayHaveFlushed reports whether a flush that returned err may have sent part of the response. Only an
+// unsupported one certainly sent nothing.
+func mayHaveFlushed(err error) bool {
+	return !errors.Is(err, http.ErrNotSupported)
+}
+
+// recoverWriter records whether any of the response has been sent. A flush that may have sent some of
+// it and a successful hijack count as sent; both go through the wrapper, so
+// http.NewResponseController reaches them through it.
 type recoverWriter struct {
 	http.ResponseWriter
 	written bool
 }
 
 func (w *recoverWriter) WriteHeader(code int) {
+	w.ResponseWriter.WriteHeader(code) // panics on an invalid code, with nothing sent
 	if isFinal(code) {
 		w.written = true
 	}
-	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *recoverWriter) Write(p []byte) (int, error) {
@@ -104,13 +112,19 @@ func (w *recoverWriter) Write(p []byte) (int, error) {
 }
 
 func (w *recoverWriter) FlushError() error {
-	w.written = true
-	return http.NewResponseController(w.ResponseWriter).Flush()
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if mayHaveFlushed(err) {
+		w.written = true
+	}
+	return err
 }
 
 func (w *recoverWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	w.written = true
-	return http.NewResponseController(w.ResponseWriter).Hijack()
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil {
+		w.written = true
+	}
+	return conn, rw, err
 }
 
 func (w *recoverWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -151,10 +165,10 @@ type statusWriter struct {
 }
 
 func (w *statusWriter) WriteHeader(code int) {
+	w.ResponseWriter.WriteHeader(code)
 	if w.status == 0 && isFinal(code) {
 		w.status = code
 	}
-	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *statusWriter) Write(p []byte) (int, error) {
@@ -165,10 +179,11 @@ func (w *statusWriter) Write(p []byte) (int, error) {
 }
 
 func (w *statusWriter) FlushError() error {
-	if w.status == 0 {
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if w.status == 0 && mayHaveFlushed(err) {
 		w.status = http.StatusOK
 	}
-	return http.NewResponseController(w.ResponseWriter).Flush()
+	return err
 }
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
