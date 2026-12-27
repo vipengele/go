@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "replay answers the 401 with a forced refresh and one more send unless the body cannot be reopened or trailers are declared (oauth2.go:327), and refreshAt starts the refresh at the first request of the margin, so both listed conditions are needed. The Client's body methods all give replayable bodies (doc.go:197). Harm is a returned 401, which a request sent just before the margin with a long upload meets too.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/httpclient/oauth2.go:329-333",
@@ -159,9 +160,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "replay answers the 401 with a forced refresh and one more send unless the body cannot be reopened or trailers are declared (oauth2.go:327), and refreshAt starts the refresh at the first request of the margin, so both listed conditions are needed. The Client's body methods all give replayable bodies (doc.go:197). Harm is a returned 401, which a request sent just before the margin with a long upload meets too.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/httpclient/oauth2.go:329-333",
@@ -213,13 +215,7 @@
     }
   ],
   "max": 2,
-  "open": {
-    "head": "b2a4dc715a26ba955a3df7269c5af10d7a1ff92d",
-    "pass": 2,
-    "review_base": null,
-    "started": "2026-12-27T16:18:22Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "b7b55c7063577e52a74e41fb4a84aadccf955f31",
   "phase": "pr",
   "steps": [
@@ -263,6 +259,19 @@
       "pass": 2,
       "recorded": "2026-12-27T16:18:10Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "5bbef739a005"
+      ],
+      "head_after": "b2a4dc715a26ba955a3df7269c5af10d7a1ff92d",
+      "head_before": "b2a4dc715a26ba955a3df7269c5af10d7a1ff92d",
+      "pass": 2,
+      "recorded": "2026-12-27T16:18:25Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
