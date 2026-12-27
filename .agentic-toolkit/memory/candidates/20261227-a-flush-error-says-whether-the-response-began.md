@@ -1,18 +1,20 @@
 ---
-about: "http.ErrNotSupported from a flush means to httpserver that nothing was sent, which the openapi writer does not hold to"
+about: "a flush error matching http.ErrNotSupported means to httpserver that nothing was sent, unless it has a ResponseBegun method"
 saw:
   - source/httpserver/middleware.go
   - source/httpserver/openapi/validate.go
 ---
 
 `mayHaveFlushed` (`source/httpserver/middleware.go`) takes a flush error matching
-`http.ErrNotSupported` as proof that nothing of the response was sent; `Handler`, `Recover` and
-`RequireAuth` then still answer the error, and `Log` records no status.
+`http.ErrNotSupported` as proof that nothing of the response was sent, so `Handler`, `Recover` and
+`RequireAuth` still answer their error and `Log` records no status. An error in whose chain
+`errors.As` finds a `ResponseBegun()` method says the opposite.
 
-`response.FlushError` (`source/httpserver/openapi/validate.go`) sends the status before it flushes the
-writer below, so under one that cannot flush, such as `http.TimeoutHandler`'s, an `httpserver.Handler`
-or `Recover` inside a `Raw` operation writes its error envelope into the body of the 200.
+A writer that sends the status before the writer below it refuses the flush has to return such an
+error. `response.FlushError` (`source/httpserver/openapi/validate.go`) does, with `begunError`; without
+it a `Handler` inside a `Raw` operation behind `http.TimeoutHandler` writes its error envelope into the
+body of the 200. No exported identifier states the contract: the method name is the link between the
+two modules.
 
-Dead end: having `FlushError` return an error that does not match `http.ErrNotSupported`. A handler
-that goes on writing when flushing is unsupported then stops, and the client gets a truncated 200.
-Telling both apart needs an error that matches and also says that the response has begun.
+Dead end: returning an error that does not match `http.ErrNotSupported`. A handler that goes on
+writing when flushing is unsupported then stops, and the client gets a truncated 200.
