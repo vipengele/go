@@ -110,7 +110,7 @@ golangci-lint run
   `service.ErrContainer` becomes one error carrying `ContainerError.Instead`; other errors are
   returned unchanged. `testdata/service-status.keys` pins the status JSON keys; the tests run
   against a fake `service.Manager` in `service_test.go`. `update.go` holds `NewUpdate(UpdateConfig)`:
-  `updatecmd.Commands` with the `Machine` as the Config's `BackupGuard` and an
+  `updatecmd.Commands` with the `Machine`, held to the time limit, as the Config's `BackupGuard` and an
   `updatecmd.WithInstalled` hook that records the update with `Machine.Begin` (rolling the install
   back when that fails), then, when the installed path and `ServiceBinary` resolve to the same file
   and the service is running, calls `Restart` and reads the record every 500ms on `UpdateConfig.Clock`
@@ -120,7 +120,7 @@ golangci-lint run
   `Machine.Restore` with the paths of the install and starts it; a running, unconfirmed one stays
   pending with a warning. `update-rollback`, the second command it returns, does that restore for a
   pending update. Neither uses a path of the record, which the service's account can write, and
-  every read of it has the time limit. Every other state, an unmanaged binary
+  every read of it has the time limit; `FileStore` takes 1 MiB of it at most. Every other state, an unmanaged binary
   (`ErrNotInstalled`, `ErrContainer`, `ErrUnsupported`, not installed, another path) and a
   `ManagerFunc` error are messages with exit 0. Its tests (`update_test.go`, the symlink case in
   `update_unix_test.go`) run a real update against `updatetest`, never with `t.Parallel`, and drive
