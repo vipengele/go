@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "downgradeFloor takes the running Version when the State is zero; every CheckDowngrade caller goes through it, so nothing below the installed binary passes.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/update/downgrade.go:47",
@@ -66,9 +67,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:downgrade-protection",
+      "check_reason": "Same path; Download verifies the signature whatever the floor is.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/update/downgrade.go:47",
@@ -126,9 +128,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:denial-of-service",
+      "check_reason": "Only a home that denies root a stat ends the walk with every readable directory root's; the error is returned to the operator, and the base failed the same way.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/update/statedir.go:93",
@@ -196,13 +199,7 @@
     }
   ],
   "max": 2,
-  "open": {
-    "head": "cf4f54032c162e64f2388bed6e9a69f6232fc588",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T07:31:03Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "843b90f30b66dfef0cfe0ca1a2ee25c1d7742a2d",
   "phase": "pr",
   "steps": [
@@ -218,6 +215,21 @@
       "pass": 1,
       "recorded": "2026-12-27T07:31:01Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "833312ec3531",
+        "8b3f649e57b1",
+        "97f472298122"
+      ],
+      "head_after": "cf4f54032c162e64f2388bed6e9a69f6232fc588",
+      "head_before": "cf4f54032c162e64f2388bed6e9a69f6232fc588",
+      "pass": 1,
+      "recorded": "2026-12-27T07:31:05Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
