@@ -197,10 +197,11 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   is present and lists each file it covered on stderr on success, `show` prints a header naming each
   layer (defaults, file, overlay, env) and key / value / origin of the full stack from the context
   (`ErrNotLoaded` without one; JSON keeps `path` and adds `layers [{name, path}]`), `edit` edits a
-  copy in a `.edit-*` directory beside the file and replaces the file at 0600 only when the copy
+  copy in a 0700 directory under `os.TempDir()`, never beside the file, where an account that can write
+  there could swap it, and replaces the file at 0600 only when the copy
   validates (user file only, so it cannot see a problem that appears only once the overlay is
   merged; `path` is the user file too), writing the file a symbolic link leads to and keeping the
-  link (one that leads to no file is an error), with a `re-edit? [Y/n]` prompt; editor `$VISUAL` then
+  link (one that leads to no file, or anything but a regular file, is an error), with a `re-edit? [Y/n]` prompt; editor `$VISUAL` then
   `$EDITOR`, via `Options.Editor` in tests, else the default launcher, which needs `*os.File` stdio
   and holds the run's interrupts while the editor runs; an `Options.Editor` holds nothing.
   `path`, `validate` and `edit` carry `SkipConfig`; `show` does not. JSON follows
@@ -217,8 +218,8 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   code is in `cli/core`. `ParseLevel(s)` reads `debug|info|warn|error` in any letter case. A leaf
   package that never imports `cli`; `cli.WithLogging` drives it from the flags. Redaction is
   asserted through `Setup`'s writer (`Options.Writer`), not through a `logtest` recorder.
-- `edit` replaces the file with `Replace` from `go.vipengele.org/cli/state`, which chmods, syncs and
-  renames the validated copy and syncs the directory.
+- `edit` replaces the file with `WriteFile` and `WithInheritedOwner` from `go.vipengele.org/cli/state`,
+  given exactly the bytes that were checked.
 
 ## Gotchas
 

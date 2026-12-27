@@ -15,7 +15,7 @@
 //     key with its value and its origin: "default", the file and line, or the environment variable
 //     that set it. It reads the configuration the context carries, stored by [With], so the code
 //     that runs before it loads it.
-//   - "edit" opens a copy of the file in an editor and moves it over the file only once the copy
+//   - "edit" opens a copy of the file in an editor and replaces the file only once the copy
 //     is valid, checked as "validate" checks the file; the file it writes has mode 0600. A
 //     symbolic link stays, and the file it leads to is written. It needs a terminal on the
 //     standard input and carries [spec.SkipConfig], so it repairs a broken file.

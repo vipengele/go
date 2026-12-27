@@ -38,15 +38,18 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
   and line, or the environment variable.
 - **`edit`.** The editor is `$VISUAL`, then `$EDITOR`, read through `inv.Env.LookupEnv` and split on
   whitespace so `code -w` works; with neither, it fails. It needs a terminal on the standard input.
-  It makes a temporary directory beside the file and edits a copy there, named `config.yaml` so
-  problems read `config.yaml:3`; a missing file is seeded with the commented default. An invalid
+  It makes a directory of mode 0700 in the system's temporary directory and edits a copy there, named
+  `config.yaml` so problems read `config.yaml:3`; a missing file is seeded with the commented default. An invalid
   result prints its problems and prompts `re-edit? [Y/n]` on the same copy; declining, or leaving
-  the copy unchanged, leaves the original untouched. A valid result is chmodded 0600 and renamed
-  over the file by `state.Replace` of `go.vipengele.org/cli/state`, which syncs the file and its
-  directory; the chmod follows the editor because an editor that saves by rename leaves a new inode
-  at the umask default. When `config.yaml` is a symbolic link, as a dotfile manager makes it, "the
-  file" is the one the link leads to: the temporary directory is made beside that file, the rename
-  lands on it and the link stays. A link that leads to no file is an error before any editor opens.
+  the copy unchanged, leaves the original untouched. The bytes that were checked
+  replace the file at 0600 by `state.WriteFile` of `go.vipengele.org/cli/state`, which syncs the file
+  and its directory. For root it writes inside the opened directory and gives the file to that
+  directory's owner (`WithInheritedOwner`), so the account the file belongs to can still read it.
+  When `config.yaml` is a symbolic link, as a dotfile manager makes it, "the file" is the one the link
+  leads to, and the link stays. A link that leads to no file, and anything but a regular file, is an
+  error before any editor opens. An account that owns a parent of the target's directory can choose
+  where the link leads, so a link into another account's tree trusts that account with the
+  configuration.
   The temporary directory is removed on every exit. The default launcher hands
   the editor the invocation's standard streams as they are and so requires all three to be
   `*os.File`, because `exec.Cmd` copies any other reader or writer through a pipe and the editor
@@ -105,6 +108,9 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
 - **Validating the full stack, environment included, in `validate` and `edit`.** A variable set in
   the shell would make a file look broken, or hide that it is, and `edit` would refuse a valid file
   because of the environment of whoever runs it.
+- **Editing the copy beside the file and renaming it over the file.** An account that can write to that
+  directory can put a directory of its own in the place of the copy's while the editor is open, and
+  the editor and the rename then follow its links to other files of the user.
 - **Running the editor under `context.WithoutCancel`.** A second Ctrl-C would still abandon the run and
   leave the editor on a terminal the shell has taken back.
 - **Running the editor in a process group of its own.** Ctrl-Z would no longer suspend the tool with

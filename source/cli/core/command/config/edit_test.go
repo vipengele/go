@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -50,7 +49,9 @@ func (f *fakeEditor) edit(_ context.Context, _ *spec.Env, path string) error {
 	return nil
 }
 
-// runEdit runs "config edit" for opts against env, with colour off, and returns what it wrote.
+// runEdit runs "config edit" for opts against env, with colour off, and returns what it wrote. The
+// system's temporary directory is a new one until t ends, and runEdit fails t unless the run leaves
+// it empty.
 func runEdit(t *testing.T, opts config.Options[testConfig], env *spec.Env) result {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -62,8 +63,20 @@ func runEdit(t *testing.T, opts config.Options[testConfig], env *spec.Env) resul
 	}
 	inv := spec.NewInvocation(env, nil, nil)
 	inv.Output = spec.NewOutput(spec.OutputOptions{NoColorStdout: true, NoColorStderr: true})
+	system := t.TempDir()
+	setTempDir(t, system)
 	err := subcommand(t, config.New(opts), "edit").Run(context.Background(), inv)
+	if left, readErr := os.ReadDir(system); readErr != nil || len(left) != 0 {
+		t.Errorf("temporary directory after the run holds %v, %v; want nothing", left, readErr)
+	}
 	return result{stdout: out.String(), stderr: errOut.String(), err: err}
+}
+
+// setTempDir makes dir what os.TempDir returns until t ends.
+func setTempDir(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("TMP", dir)
 }
 
 // editWith returns the Options of a file holding content, or no file when content is "", edited
@@ -526,27 +539,15 @@ func TestEditFailsWhenTheDirectoryCannotBeCreated(t *testing.T) {
 	assertContent(t, parent, "x")
 }
 
-// TestEditFailsWhenNoTemporaryDirectoryCanBeMade uses /proc/self, a directory that exists and in
-// which no directory can be created, whoever runs the test.
 func TestEditFailsWhenNoTemporaryDirectoryCanBeMade(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("needs the Linux /proc filesystem")
+	opts := options(t, "name: tool\n")
+	opts.Editor = neverCalled(t)
+	setTempDir(t, filepath.Join(t.TempDir(), "missing"))
+	err := subcommand(t, config.New(opts), "edit").Run(context.Background(), spec.NewInvocation(terminalEnv(""), nil, nil))
+	if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "config edit: ") {
+		t.Errorf("Run = %v, want the temporary directory error, starting with %q", err, "config edit: ")
 	}
-	if info, err := os.Stat("/proc/self"); err != nil || !info.IsDir() {
-		t.Skip("no /proc/self directory")
-	}
-	opts := config.Options[testConfig]{
-		Path:     "/proc/self/config.yaml",
-		Defaults: defaults(),
-		Editor:   neverCalled(t),
-	}
-	r := runEdit(t, opts, terminalEnv(""))
-	if r.err == nil {
-		t.Fatal("Run succeeded, want the temporary directory error")
-	}
-	if !strings.HasPrefix(r.err.Error(), "config edit: ") {
-		t.Errorf("error %q does not start with %q", r.err, "config edit: ")
-	}
+	assertContent(t, opts.Path, "name: tool\n")
 }
 
 func TestEditFailsWhenTheFileCannotBeRead(t *testing.T) {
@@ -612,7 +613,7 @@ func TestEditFailsWhenTheEditorRemovesTheCopy(t *testing.T) {
 }
 
 // TestEditReportsAFailedReplace has the editor turn the configuration file into a non-empty
-// directory, which a valid copy cannot be renamed over.
+// directory, which a valid copy cannot replace.
 func TestEditReportsAFailedReplace(t *testing.T) {
 	opts := options(t, "name: tool\n")
 	opts.Editor = func(_ context.Context, _ *spec.Env, path string) error {
@@ -631,7 +632,7 @@ func TestEditReportsAFailedReplace(t *testing.T) {
 	if r.err == nil {
 		t.Fatal("Run succeeded, want the replace error")
 	}
-	if want := "config edit: state: rename "; !strings.HasPrefix(r.err.Error(), want) {
+	if want := "config edit: state: "; !strings.HasPrefix(r.err.Error(), want) {
 		t.Errorf("error %q does not start with %q", r.err, want)
 	}
 	if strings.Contains(r.stderr, "updated") {
@@ -733,12 +734,8 @@ func TestEditWritesTheFileALinkLeadsTo(t *testing.T) {
 			if got, want := filepath.Base(opened), filepath.Base(opts.Path); got != want {
 				t.Errorf("editor opened a copy named %q, want %q", got, want)
 			}
-			dir, err := filepath.EvalSymlinks(filepath.Dir(target))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := filepath.Dir(filepath.Dir(opened)); got != dir {
-				t.Errorf("temporary directory made in %q, want %q, beside the target", got, dir)
+			if got, want := filepath.Dir(filepath.Dir(opened)), filepath.Clean(os.TempDir()); got != want {
+				t.Errorf("temporary directory made in %q, want %q", got, want)
 			}
 			if want := opts.Path + " updated"; !strings.Contains(r.stderr, want) {
 				t.Errorf("stderr = %q, want %q", r.stderr, want)
@@ -768,4 +765,63 @@ func TestEditRefusesALinkToAMissingFile(t *testing.T) {
 	}
 	assertNoTempDir(t, opts.Path)
 	assertNoTempDir(t, target)
+}
+
+func TestEditRefusesALinkToADirectory(t *testing.T) {
+	opts := options(t, "")
+	opts.Editor = neverCalled(t)
+	target := t.TempDir()
+	if err := os.Symlink(target, opts.Path); err != nil {
+		t.Skipf("cannot link: %v", err)
+	}
+	r := runEdit(t, opts, terminalEnv(""))
+	if r.err == nil || !strings.Contains(r.err.Error(), "is not a regular file") {
+		t.Errorf("Run = %v, want the refusal of what is not a regular file", r.err)
+	}
+}
+
+// lateSave is a configuration whose check saves the content of late over the file at path, once, as
+// an editor still running does.
+type lateSave struct {
+	Name string
+	Port int
+}
+
+var late struct{ path, content string } //nolint:gochecknoglobals // cfg.Load hands Validate nothing but the values of the configuration
+
+func (lateSave) Validate() error {
+	path := late.path
+	if path == "" {
+		return nil
+	}
+	late.path = ""
+	return os.WriteFile(path, []byte(late.content), 0o600)
+}
+
+func TestEditChecksACopyThatChangesDuringTheCheckAgain(t *testing.T) {
+	tests := []struct {
+		name, content, want string
+		fails               bool
+	}{
+		{"valid", "name: late\n", "name: late\n", false},
+		{"invalid", "bogus: 1\n", "name: tool\n", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte("name: tool\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			late.content = tt.content
+			opts := config.Options[lateSave]{Path: path, Editor: func(_ context.Context, _ *spec.Env, copied string) error {
+				late.path = copied
+				return os.WriteFile(copied, []byte(validEdit), 0o600)
+			}}
+			err := subcommand(t, config.New(opts), "edit").Run(context.Background(), spec.NewInvocation(terminalEnv("n\n"), nil, nil))
+			if tt.fails != errors.Is(err, config.ErrEditAbandoned) || (!tt.fails && err != nil) {
+				t.Errorf("Run = %v, want the edit abandoned: %t", err, tt.fails)
+			}
+			assertContent(t, path, tt.want)
+		})
+	}
 }
