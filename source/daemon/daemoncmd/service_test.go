@@ -326,6 +326,18 @@ func TestInstallAbortsAtTheFirstFailure(t *testing.T) {
 	}
 }
 
+func TestAnInterruptedAfterInstallHookSaysTheServiceIsInstalled(t *testing.T) {
+	f := &fakeManager{status: runningStatus()}
+	cmd := daemoncmd.NewInstall(f.managerFunc(), daemoncmd.WithAfterInstall(f.hook("after", context.Canceled)))
+
+	_, _, err := runOutput(t, cmd, spec.OutputOptions{}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run error = %v, want one matching context.Canceled", err)
+	}
+	assertContains(t, "error", err.Error(), "the service is installed")
+	assertNotOnlyCancelled(t, err)
+}
+
 func TestInstallWithAnUnreadableStatusWarnsAndSucceeds(t *testing.T) {
 	for _, asJSON := range []bool{false, true} {
 		f := &fakeManager{errs: map[string]error{"Status": service.ErrManagerUnreachable}}
