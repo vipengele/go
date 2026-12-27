@@ -427,6 +427,29 @@ func TestFileGroupOfRemovedKeys(t *testing.T) {
 	}
 }
 
+func TestFileProblemBelowAMapKeyHoldingAPercent(t *testing.T) {
+	t.Parallel()
+	type config struct {
+		Templates map[string]struct {
+			A string
+			N int
+		}
+	}
+	schema, err := NewSchema(config{}, "APP")
+	if err != nil {
+		t.Fatalf("NewSchema: %v", err)
+	}
+	for body, want := range map[string]string{
+		"templates:\n  \"50% off\":\n    b: 1\n":       `config.yaml:3: templates["50% off"]: unknown key "b"`,
+		"templates:\n  \"x%s\":\n    a: q\n    a: r\n": `config.yaml:4: templates["x%s"]: key "a" sets the same key as "a" at line 3`,
+	} {
+		_, err := File(writeFile(t, "config.yaml", body)).Load(schema)
+		if got := fileProblems(err); !reflect.DeepEqual(got, []string{want}) {
+			t.Errorf("Load(%q) problems = %q, want %q", body, got, want)
+		}
+	}
+}
+
 func TestFileLiveKeysBesideRemovedKeysLoad(t *testing.T) {
 	t.Parallel()
 	got, err := Load(fileRemovedGroups{}, File(writeFile(t, "config.yaml", "log: debug\nenv:\n  path: a\n")))

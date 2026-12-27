@@ -264,10 +264,11 @@ func (l *fileLoader) fail(line int, format string, args ...any) {
 // failIn reports a problem with a key of the element or map at path, which the problem starts with.
 // A problem at the top level of the file, where path is nil, names no path.
 func (l *fileLoader) failIn(path []pathStep, line int, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
 	if path != nil {
-		format = formatPath(path) + ": " + format
+		msg = formatPath(path) + ": " + msg
 	}
-	l.fail(line, format, args...)
+	l.fail(line, "%s", msg)
 }
 
 func (l *fileLoader) origin(n *yaml.Node) string {
