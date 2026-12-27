@@ -6,6 +6,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -2025,5 +2027,71 @@ func TestRetryCallAttemptWhoseOperationEndsDuringClassificationFailsWithItsCause
 
 	if err := call.attempt(opCtx); err != stopped || call.held != nil || !engine.closed()[0] {
 		t.Errorf("attempt = %v, held %v, closed %v; want the cause and the response closed", err, call.held, engine.closed())
+	}
+}
+
+func TestRetryFilterSendsARefusedRedirectOnce(t *testing.T) {
+	t.Parallel()
+
+	var handled atomic.Int64
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handled.Add(1)
+		http.Redirect(w, r, "http://other.invalid/", http.StatusFound)
+	}))
+	t.Cleanup(server.Close)
+
+	_, p := newRetryHarness(t, 3, 0)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := retryChain(t, p, NewEngine(RedirectPolicy{})).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+
+	var refused *RedirectHostError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v; want a *RedirectHostError", err)
+	}
+
+	if got := handled.Load(); got != 1 {
+		t.Errorf("server handled %d requests; want 1", got)
+	}
+}
+
+func TestRetryFilterDoesNotRetryARefusedRedirect(t *testing.T) {
+	t.Parallel()
+
+	causes := map[string]error{
+		"host":   &RedirectHostError{},
+		"scheme": &RedirectSchemeError{},
+		"body":   &RedirectBodyError{},
+		"limit":  &RedirectLimitError{},
+	}
+	classifiers := map[string][]RetryOption{
+		"by the rules":    nil,
+		"by a classifier": {decide(RetryAfter(0))},
+	}
+
+	for name, cause := range causes {
+		for by, opts := range classifiers {
+			t.Run(name+" "+by, func(t *testing.T) {
+				t.Parallel()
+
+				_, p := newRetryHarness(t, 3, 0)
+				wrapped := &url.Error{Op: "Get", URL: "http://example.test/", Err: cause}
+				engine := httpclienttest.New(t, httpclienttest.Fail(wrapped))
+
+				resp, err := retryChain(t, p, engine, opts...).
+					RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+				if !errors.Is(err, cause) || resp != nil || engine.Calls() != 1 {
+					t.Errorf("RoundTrip = %v, %v after %d calls; want %v after 1", resp, err, engine.Calls(), cause)
+				}
+			})
+		}
 	}
 }

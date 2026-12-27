@@ -122,7 +122,8 @@ func DoNotRetry() RetryDecision {
 // have carried out must not get one.
 //
 // A decision cannot cause a retry after a *resilience.RefusalError other than a timeout, a
-// *resilience.ConfigError or a *ConfigError, once the request's context has ended, for a request
+// *resilience.ConfigError, a *ConfigError, a *RedirectHostError, a *RedirectSchemeError, a
+// *RedirectBodyError or a *RedirectLimitError, once the request's context has ended, for a request
 // whose body cannot be opened again or that declares trailers, or beyond the policy's attempts.
 //
 // The Filter does not wait for a RetryAfter longer than the ceiling (WithRetryAfterCeiling), or
@@ -171,6 +172,8 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 //   - the request declares no trailers: its Trailer field is nil;
 //   - the error is not a *resilience.RefusalError other than a timeout, a *resilience.ConfigError
 //     or a *ConfigError;
+//   - the error is not a redirect a RedirectPolicy refuses: a *RedirectHostError,
+//     *RedirectSchemeError, *RedirectBodyError or *RedirectLimitError;
 //   - the request's context has not ended;
 //   - the response asks, with Retry-After, for no wait longer than the ceiling
 //     (WithRetryAfterCeiling).
@@ -505,6 +508,10 @@ func (c *retryCall) retry(a resilience.Attempt) bool {
 		policyCfg  *resilience.ConfigError
 		clientCfg  *ConfigError
 		status     attemptStatusError
+		host       *RedirectHostError
+		scheme     *RedirectSchemeError
+		body       *RedirectBodyError
+		limit      *RedirectLimitError
 	)
 
 	retryable := c.retryable
@@ -520,6 +527,8 @@ func (c *retryCall) retry(a resilience.Attempt) bool {
 	case errors.As(a.Err, &refusal) && refusal.Reason != resilience.ReasonTimeout:
 		return false
 	case errors.As(a.Err, &policyCfg), errors.As(a.Err, &clientCfg):
+		return false
+	case errors.As(a.Err, &host), errors.As(a.Err, &scheme), errors.As(a.Err, &body), errors.As(a.Err, &limit):
 		return false
 	case classified != nil:
 		return c.follows(classified.decision)

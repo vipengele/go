@@ -172,6 +172,11 @@ func TestEngineStopsAfterMaxRedirects(t *testing.T) {
 		t.Errorf("err = %v, want the redirect limit of 3", err)
 	}
 
+	var limit *httpclient.RedirectLimitError
+	if !errors.As(err, &limit) || limit.Limit != 3 || limit.Location != server.URL+"/" {
+		t.Errorf("err = %v, want a *RedirectLimitError of 3 naming %s/", err, server.URL)
+	}
+
 	// The original request and the 3 redirects followed reach the server; the fourth redirect is
 	// refused before it is sent.
 	if got := handled.Load(); got != 4 {

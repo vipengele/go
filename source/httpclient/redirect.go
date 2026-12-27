@@ -115,7 +115,7 @@ type RedirectPolicy struct {
 // requests in via, oldest first: via[0] is the original request and each later one a redirect
 // already followed. Its signature is that of http.Client's CheckRedirect field.
 //
-// It returns an error naming the limit when via already holds the original request and
+// It returns a *RedirectLimitError when via already holds the original request and
 // MaxRedirects redirects, then a *RedirectSchemeError for a downgrade from https the policy does
 // not allow, then a *RedirectHostError for a redirect to another host the policy does not allow,
 // then a *RedirectBodyError for a body replayed when via[0] declares trailers, or replayed to
@@ -131,7 +131,7 @@ func (p RedirectPolicy) CheckRedirect(req *http.Request, via []*http.Request) er
 	}
 
 	if len(via) > limit {
-		return fmt.Errorf("httpclient: stopped after %d redirects", limit)
+		return &RedirectLimitError{Limit: limit, Location: req.URL.String()}
 	}
 
 	if len(via) == 0 {
@@ -406,4 +406,20 @@ type RedirectBodyError struct {
 // Error describes the refused redirect.
 func (e *RedirectBodyError) Error() string {
 	return fmt.Sprintf("httpclient: redirect replaying the request body from %q to %q refused: %s", e.From, e.To, e.Location)
+}
+
+// A RedirectLimitError is the refusal of the redirect that follows the MaxRedirects redirects of a
+// RedirectPolicy. An Engine returns it wrapped in a *url.Error, so a caller matches it with
+// errors.As.
+type RedirectLimitError struct {
+	// Limit is the number of redirects the policy follows for one request.
+	Limit int
+
+	// Location is the URL the refused redirect names.
+	Location string
+}
+
+// Error describes the refused redirect.
+func (e *RedirectLimitError) Error() string {
+	return fmt.Sprintf("httpclient: stopped after %d redirects", e.Limit)
 }
