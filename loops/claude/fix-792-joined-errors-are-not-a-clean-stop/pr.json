@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-792-joined-errors-are-not-a-clean-stop",
+  "created": "2026-12-27T14:12:26Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "9ee120f0d5a30e93631aa7023b2d1ad8672b277f",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T14:12:27Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
