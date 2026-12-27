@@ -1,17 +1,41 @@
 {
   "branch": "claude/fix-651-timeout-filter-body-and-trailers",
   "created": "2026-12-27T15:52:57Z",
-  "entries": [],
+  "entries": [
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "79294b512880",
+      "fix_files": [],
+      "line": 397,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/httpclient/terminals.go",
+      "reason": "The fix changes behaviour, so it is not swept, and it would reopen a clean phase. The caller has closed the connection itself, and a read it leaves blocked fails or ends whatever its error says.",
+      "severity": "GREEN"
+    }
+  ],
   "max": 2,
-  "open": {
-    "head": "b7b55c7063577e52a74e41fb4a84aadccf955f31",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T15:52:57Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "1c12438a31feb53a2cd3ea5913b30caeb6689fbc",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [],
+      "fingerprints": [],
+      "head_after": "b7b55c7063577e52a74e41fb4a84aadccf955f31",
+      "head_before": "b7b55c7063577e52a74e41fb4a84aadccf955f31",
+      "pass": 1,
+      "recorded": "2026-12-27T15:53:00Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
