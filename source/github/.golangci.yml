@@ -1,0 +1,47 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - depguard
+    - forbidigo
+    - gochecknoglobals
+    - noctx
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - forbidigo
+          - noctx
+  settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^context\.(Background|TODO)$
+          msg: start an execution context only at an entry point; take a ctx from the caller
+    depguard:
+      rules:
+        # An allow entry matches by prefix; the trailing $ makes it name one package.
+        allowed-imports:
+          files:
+            - "**"
+          list-mode: strict
+          allow:
+            - $gostd
+            - go.vipengele.org/github$
+            - go.vipengele.org/github/internal/rest$
+            - go.vipengele.org/httpclient$
+            - go.vipengele.org/httpclient/httpclienttest$
+            - go.vipengele.org/resilience$
+            - go.vipengele.org/commons/clock$
+            - go.vipengele.org/commons/clock/clocktest$
+            - go.vipengele.org/commons/logging$
+            - go.vipengele.org/commons/logging/logtest$
+        # App authentication holds a private key: a package's import graph proves
+        # it cannot reach the key only while github/app alone imports itself.
+        no-app:
+          files:
+            - "!**/source/github/app/**"
+          list-mode: lax
+          deny:
+            - pkg: go.vipengele.org/github/app
+              desc: only the files of github/app may import it

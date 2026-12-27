@@ -48,6 +48,8 @@ exemptions:
       - source/filestore/go.sum
       - source/filestore/s3/go.mod
       - source/filestore/s3/go.sum
+      - source/github/go.mod
+      - source/github/go.sum
       - source/host/go.mod
       - source/host/go.sum
       - source/httpclient/go.mod

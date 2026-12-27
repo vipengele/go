@@ -735,8 +735,8 @@ jobs:
           MODULE: source/ai/core
         run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"
   build-source-cli-core:
-    needs: [plan, build-source-cli-spec, build-source-cli-state, build-source-commons, build-source-config]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.build-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/cli/core') }}
+    needs: [plan, build-source-cli-spec, build-source-cli-state, build-source-commons, build-source-config, build-source-host]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.build-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.build-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.build-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && (needs.build-source-host.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/host')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/cli/core') }}
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
@@ -746,8 +746,8 @@ jobs:
       unfinished: ${{ needs.plan.outputs.unfinished-source-cli-core }}
       artifact: toleo-assets-source-cli-core
   tag-source-cli-core:
-    needs: [plan, build-source-cli-core, tag-source-cli-spec, tag-source-cli-state, tag-source-commons, tag-source-config]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-cli-core.result == 'success' && (needs.tag-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.tag-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/cli/core') }}
+    needs: [plan, build-source-cli-core, tag-source-cli-spec, tag-source-cli-state, tag-source-commons, tag-source-config, tag-source-host]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-cli-core.result == 'success' && (needs.tag-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.tag-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.tag-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.tag-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && (needs.tag-source-host.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/host')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/cli/core') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -813,8 +813,8 @@ jobs:
           MODULE: source/cli/core
         run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
   ship-source-cli-core:
-    needs: [plan, tag-source-cli-core, ship-source-cli-spec, ship-source-cli-state, ship-source-commons, ship-source-config]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-cli-core.result == 'success' && (needs.ship-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.ship-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/cli/core') }}
+    needs: [plan, tag-source-cli-core, ship-source-cli-spec, ship-source-cli-state, ship-source-commons, ship-source-config, ship-source-host]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-cli-core.result == 'success' && (needs.ship-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.ship-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.ship-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.ship-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && (needs.ship-source-host.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/host')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/cli/core') }}
     uses: ./.github/workflows/toleo-ship.yml
     permissions:
       contents: read
@@ -829,8 +829,8 @@ jobs:
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     secrets: inherit
   announce-source-cli-core:
-    needs: [plan, ship-source-cli-core, announce-source-cli-spec, announce-source-cli-state, announce-source-commons, announce-source-config]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-cli-core.result == 'success' && (needs.announce-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.announce-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/cli/core') }}
+    needs: [plan, ship-source-cli-core, announce-source-cli-spec, announce-source-cli-state, announce-source-commons, announce-source-config, announce-source-host]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-cli-core.result == 'success' && (needs.announce-source-cli-spec.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/spec')) && (needs.announce-source-cli-state.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/cli/state')) && (needs.announce-source-commons.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/commons')) && (needs.announce-source-config.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/config')) && (needs.announce-source-host.result == 'success' || !contains(fromJSON(needs.plan.outputs.modules), 'source/host')) && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/cli/core') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -97,6 +97,10 @@ components:
     dir: source/httpclient
     runner: go-test
     args: ["-race", "./..."]
+  - name: github
+    dir: source/github
+    runner: go-test
+    args: ["-race", "./..."]
   - name: httpserver
     dir: source/httpserver
     runner: go-test

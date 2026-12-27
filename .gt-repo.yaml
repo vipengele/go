@@ -44,6 +44,8 @@ dependabot:
   - ecosystem: gomod
     directory: /source/httpclient
   - ecosystem: gomod
+    directory: /source/github
+  - ecosystem: gomod
     directory: /source/httpserver
   - ecosystem: gomod
     directory: /source/postgres

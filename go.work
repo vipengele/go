@@ -54,6 +54,8 @@ use ./source/ai/anthropic
 
 use ./source/host
 
+use ./source/github
+
 use ./source/examples/greet
 
 replace (

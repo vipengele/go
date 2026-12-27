@@ -3,6 +3,8 @@ defaults:
   bump_on: all
 exclude:
   - source/examples
+  # source/github has no endpoints, and a tag is permanent, so no release may tag it.
+  - source/github
 modules:
   - path: source/cli/core
     language: go
