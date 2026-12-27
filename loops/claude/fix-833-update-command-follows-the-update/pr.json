@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-833-update-command-follows-the-update",
+  "created": "2026-12-27T07:59:44Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "1fcf8985e19b0011f5c538defa6c2cb235f10709",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T07:59:44Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
