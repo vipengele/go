@@ -771,6 +771,240 @@ func TestRetryClassifierDecisionIsDroppedWithTheErrorATimeoutReplaces(t *testing
 	}
 }
 
+// composeRetriesTimeout returns a policy whose outer retry runs an inner one, which bounds
+// each of its attempts by a timeout of a second and then by the members.
+// Each member is built from the harness whose clock the timeout runs on.
+func composeRetriesTimeout(t *testing.T, members ...func(*retryHarness) resilience.Policy) resilience.Policy {
+	t.Helper()
+
+	_, outer := newRetryHarness(t, 2, 0)
+	h, inner := composeRetryTimeout(t, 2, time.Second)
+
+	policies := []resilience.Policy{outer, inner}
+	for _, member := range members {
+		policies = append(policies, member(h))
+	}
+
+	composed, err := resilience.Compose(policies...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return composed
+}
+
+func TestRetryFilterHoldsItsRulesOnASuccessATimeoutReplaced(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		method  string
+		body    io.Reader
+		getBody bool
+		closed  []bool
+	}{
+		"POST":                {method: http.MethodPost, body: strings.NewReader("x"), getBody: true, closed: []bool{false}},
+		"PUT without GetBody": {method: http.MethodPut, body: strings.NewReader("x"), closed: []bool{false}},
+		"GET":                 {method: http.MethodGet, getBody: true, closed: []bool{true, false}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// The first deadline passes between the end of the attempt and the timeout's own check.
+			p := composeRetriesTimeout(t, func(h *retryHarness) resilience.Policy {
+				var once sync.Once
+
+				return policyFunc(func(ctx context.Context, op func(context.Context) error) error {
+					err := op(ctx)
+
+					once.Do(func() { h.clock.Advance(2 * time.Second) })
+
+					return err
+				})
+			})
+
+			engine := &closeTrackedEngine{statuses: slices.Repeat([]int{http.StatusCreated}, 4)}
+			req := newRetryRequest(t, t.Context(), tc.method, tc.body)
+
+			if !tc.getBody {
+				req.GetBody = nil
+			}
+
+			resp, err := retryChain(t, p, engine).RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if closed := engine.closed(); !slices.Equal(closed, tc.closed) {
+				t.Errorf("closed = %v; want %v", closed, tc.closed)
+			}
+
+			body, err := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusCreated || string(body) != "body" || err != nil {
+				t.Errorf("status %d, body %q, %v; want 201, %q", resp.StatusCode, body, err, "body")
+			}
+		})
+	}
+}
+
+func TestRetryFilterSendsAPostOnceWhenTheDeadlinePassesBeforeItsResponse(t *testing.T) {
+	t.Parallel()
+
+	var clk *clocktest.Manual
+
+	p := composeRetriesTimeout(t, func(h *retryHarness) resilience.Policy {
+		clk = h.clock
+
+		return policyFunc(func(ctx context.Context, op func(context.Context) error) error { return op(ctx) })
+	})
+
+	tracked := &closeTrackedEngine{statuses: slices.Repeat([]int{http.StatusCreated}, 4)}
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		clk.Advance(2 * time.Second)
+
+		return tracked.RoundTrip(req)
+	})
+
+	resp, err := retryChain(t, p, engine).
+		RoundTrip(newRetryRequest(t, t.Context(), http.MethodPost, strings.NewReader("x")))
+
+	var refusal *resilience.RefusalError
+	if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want a timeout refusal", resp, err)
+	}
+
+	if closed := tracked.closed(); !slices.Equal(closed, []bool{true}) {
+		t.Errorf("closed = %v; want the one response closed", closed)
+	}
+}
+
+func TestRetryFilterSendsAPostOnceThroughConcurrentAttempts(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	sending, release := make(chan struct{}), make(chan struct{})
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			close(sending)
+			<-release
+		}
+
+		return &http.Response{StatusCode: http.StatusCreated, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+	})
+
+	p := policyFunc(func(ctx context.Context, op func(context.Context) error) error {
+		first := make(chan error, 1)
+
+		go func() { first <- op(ctx) }()
+
+		<-sending
+
+		if err := op(ctx); err == nil {
+			t.Error("an attempt refused while another is in flight = nil; want an error")
+		}
+
+		close(release)
+
+		return <-first
+	})
+
+	resp, err := retryChain(t, p, engine).
+		RoundTrip(newRetryRequest(t, t.Context(), http.MethodPost, strings.NewReader("x")))
+	if err != nil || resp == nil || resp.StatusCode != http.StatusCreated || calls.Load() != 1 {
+		t.Errorf("RoundTrip = %v, %v after %d calls; want the 201 after 1", resp, err, calls.Load())
+	}
+}
+
+func TestRetryCallADecisionToRetryAPostSendsItOnceMore(t *testing.T) {
+	t.Parallel()
+
+	for name, asked := range map[string]bool{"approved by the policy": true, "asked by the attempt": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var cfg retryConfig
+			decideStatus(http.StatusServiceUnavailable, RetryAfter(0))(&cfg)
+
+			engine := &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable, http.StatusCreated, http.StatusCreated}}
+			call := &retryCall{cfg: cfg, next: engine, req: newRetryRequest(t, t.Context(), http.MethodPost, nil)}
+
+			err := call.attempt(t.Context())
+			if asked && !call.retry(resilience.Attempt{Err: err}) {
+				t.Fatal("retry = false for a decision to retry; want true")
+			}
+
+			for range 2 {
+				if err := call.attempt(t.Context()); err != nil {
+					t.Errorf("attempt = %v; want nil", err)
+				}
+			}
+
+			if closed := engine.closed(); !slices.Equal(closed, []bool{true, false}) {
+				t.Errorf("closed = %v; want the 503 closed and one 201 open", closed)
+			}
+		})
+	}
+}
+
+func TestRetryCallAttemptAfterARefusalOfAnotherPolicySendsNothing(t *testing.T) {
+	t.Parallel()
+
+	refused := &resilience.RefusalError{Reason: resilience.ReasonCircuitOpen}
+	engine := httpclienttest.New(t, httpclienttest.Fail(refused))
+	call := &retryCall{next: engine, req: newRetryRequest(t, t.Context(), http.MethodGet, nil), retryable: true}
+
+	for range 2 {
+		if err := call.attempt(t.Context()); !errors.Is(err, refused) {
+			t.Errorf("attempt = %v; want the refusal", err)
+		}
+	}
+
+	if engine.Calls() != 1 {
+		t.Errorf("sent %d times; want 1", engine.Calls())
+	}
+}
+
+// hookedContext is a context whose Err first runs hook, once, when it is set.
+type hookedContext struct {
+	context.Context
+
+	hook func()
+}
+
+func (c *hookedContext) Err() error {
+	if hook := c.hook; hook != nil {
+		c.hook = nil
+
+		hook()
+	}
+
+	return c.Context.Err()
+}
+
+func TestRetryCallAttemptOvertakenWhileItAsksTheRulesAsksThemAgain(t *testing.T) {
+	t.Parallel()
+
+	var cfg retryConfig
+	decideStatus(http.StatusServiceUnavailable, RetryAfter(0))(&cfg)
+
+	engine := &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable, http.StatusCreated, http.StatusCreated}}
+	ctx := &hookedContext{Context: t.Context()}
+	call := &retryCall{cfg: cfg, next: engine, req: newRetryRequest(t, ctx, http.MethodPost, nil)}
+
+	_ = call.attempt(t.Context())
+
+	// The rules read the request's context, so the hook runs an attempt while they are asked.
+	ctx.hook = func() { _ = call.attempt(t.Context()) }
+
+	if err := call.attempt(t.Context()); err != nil {
+		t.Errorf("attempt = %v; want nil, the result of the attempt that overtook it", err)
+	}
+
+	if closed := engine.closed(); !slices.Equal(closed, []bool{true, false}) {
+		t.Errorf("closed = %v; want the 503 closed and one 201 open", closed)
+	}
+}
+
 func TestRetryFilterSendsARequestDeclaringTrailersOnceDuringAnAttemptAndAfterASuccess(t *testing.T) {
 	t.Parallel()
 
@@ -793,11 +1027,13 @@ func TestRetryFilterSendsARequestDeclaringTrailersOnceDuringAnAttemptAndAfterASu
 
 		<-sending
 
-		during := op(ctx)
+		if err := op(ctx); err == nil {
+			t.Error("an attempt refused while another is in flight = nil; want an error")
+		}
 
 		close(release)
 
-		return errors.Join(during, <-first, op(ctx))
+		return errors.Join(<-first, op(ctx))
 	})
 
 	resp, err := retryChain(t, p, engine).RoundTrip(newRetryTrailerRequest(t, t.Context()))
@@ -1510,7 +1746,7 @@ func TestRetryCallAttemptReleasesTheRequestAndOperationContexts(t *testing.T) {
 			call := &retryCall{next: tc.next, req: newRetryRequest(t, reqCtx, http.MethodPut, nil)}
 
 			if tc.getBody {
-				call.attempts = 1
+				call.attempts, call.approved = 1, true
 				call.req.GetBody = func() (io.ReadCloser, error) { return nil, errors.New("reopen") }
 			}
 
@@ -1582,6 +1818,32 @@ func TestRetryCallAttemptEndedBeforeTheRequestContextFailsWithThePlainCause(t *t
 
 	if err := call.attempt(opCtx); err != stopped {
 		t.Errorf("attempt = %v; want the operation context's cause itself", err)
+	}
+}
+
+// The context of a request sent within an attempt of another retry Filter ends with that Filter's
+// attemptEnd, which leaves this call's operation context live.
+func TestRetryCallAttemptEndedByAnEnclosingRetryFilterReleasesTheOperationContext(t *testing.T) {
+	t.Parallel()
+
+	stopped := errors.New("enclosing operation ended")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	opCtx := newAfterFuncContext()
+	call := &retryCall{
+		next: TransportFunc(func(req *http.Request) (*http.Response, error) {
+			cancel(&attemptEnd{cause: stopped})
+
+			return nil, context.Cause(req.Context())
+		}),
+		req: newRetryRequest(t, ctx, http.MethodGet, nil),
+	}
+
+	if err := call.attempt(opCtx); err != stopped {
+		t.Errorf("attempt = %v; want the enclosing operation's cause itself", err)
+	}
+
+	if opCtx.registered.Load() != 1 || liveCallbacks(opCtx) != 0 {
+		t.Errorf("operation context: %d registered, %d live; want 1, 0", opCtx.registered.Load(), liveCallbacks(opCtx))
 	}
 }
 
@@ -2413,6 +2675,95 @@ func TestRetryCallAttemptWhoseRequestEndsDuringClassificationFailsWithItsError(t
 	// The operation's context has not heard of the end of the request's.
 	if err := call.attempt(t.Context()); err != context.Canceled || call.held != nil || !engine.closed()[0] {
 		t.Errorf("attempt = %v, held %v, closed %v; want context.Canceled and the response closed", err, call.held, engine.closed())
+	}
+}
+
+func TestRetryCallAttemptWithoutAResponseWhoseContextEndsDuringClassification(t *testing.T) {
+	t.Parallel()
+
+	stopped := errors.New("operation ended")
+	left := fmt.Errorf("send: %w", context.Canceled)
+
+	for name, tc := range map[string]struct {
+		sendErr error
+		request bool
+		want    error
+	}{
+		"failed send, operation ends":                        {sendErr: errors.New("reset"), want: stopped},
+		"nil response, operation ends":                       {want: stopped},
+		"failed send, request ends":                          {sendErr: errors.New("reset"), request: true, want: context.Canceled},
+		"nil response, request ends":                         {request: true, want: context.Canceled},
+		"failed send with the request's error, request ends": {sendErr: left, request: true, want: left},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			opCtx, cancelOp := context.WithCancelCause(t.Context())
+			defer cancelOp(nil)
+
+			call := &retryCall{
+				cfg: retryConfig{classify: func(RetryOutcome) (RetryDecision, bool) {
+					if tc.request {
+						cancel()
+					} else {
+						cancelOp(stopped)
+					}
+
+					return RetryAfter(0), true
+				}},
+				next: TransportFunc(func(*http.Request) (*http.Response, error) { return nil, tc.sendErr }),
+				req:  newRetryRequest(t, ctx, http.MethodGet, nil),
+			}
+
+			if err := call.attempt(opCtx); err != tc.want {
+				t.Errorf("attempt = %#v; want %#v itself", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRetryCallAttemptWhoseOperationEndsBeforeItsResponseFailsWithItsCause(t *testing.T) {
+	t.Parallel()
+
+	stopped := errors.New("operation ended")
+
+	for name, request := range map[string]bool{"operation alone": false, "with the request": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+
+			opCtx, cancelOp := context.WithCancelCause(ctx)
+			defer cancelOp(nil)
+
+			engine := &closeTrackedEngine{statuses: []int{http.StatusOK}}
+			call := &retryCall{
+				next: TransportFunc(func(req *http.Request) (*http.Response, error) {
+					if request {
+						cancel(stopped)
+					} else {
+						cancelOp(stopped)
+					}
+
+					return engine.RoundTrip(req)
+				}),
+				req: newRetryRequest(t, ctx, http.MethodGet, nil),
+			}
+
+			err := call.attempt(opCtx)
+			if !errors.Is(err, stopped) || call.held != nil || !engine.closed()[0] {
+				t.Errorf("attempt = %v, held %v, closed %v; want the cause and the response closed", err, call.held, engine.closed())
+			}
+
+			// A composed breaker leaves a caller's cancellation uncounted by the context's own error.
+			if errors.Is(err, context.Canceled) != request {
+				t.Errorf("attempt = %v; matches context.Canceled %t, want %t", err, !request, request)
+			}
+		})
 	}
 }
 
