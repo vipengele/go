@@ -280,15 +280,22 @@ func TestOAuth2RefreshesAShortLivedTokenAtHalfItsLifetime(t *testing.T) {
 func TestOAuth2NeverRefreshesATokenWithoutExpiryBeforeA401(t *testing.T) {
 	t.Parallel()
 
-	clk := clocktest.New(retryStart())
-	src := &fakeSource{clock: clk}
-	tr, wire := newAuth(t, src, clk, nil, httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		src := &fakeSource{clock: clk}
+		tr, wire := newAuth(t, src, clk, nil, httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
 
-	roundTripStatus(t, tr, authOrigin+"/a")
-	clk.Advance(1000 * time.Hour)
-	roundTripStatus(t, tr, authOrigin+"/b")
+		roundTripStatus(t, tr, authOrigin+"/a")
+		clk.Advance(1000 * time.Hour)
+		roundTripStatus(t, tr, authOrigin+"/b")
+		synctest.Wait()
 
-	assertSent(t, wire, "Bearer tok-1", "Bearer tok-1")
+		if src.count() != 1 {
+			t.Fatalf("token calls = %d, want 1", src.count())
+		}
+
+		assertSent(t, wire, "Bearer tok-1", "Bearer tok-1")
+	})
 }
 
 func TestOAuth2ConcurrentRequestsMakeOneTokenCall(t *testing.T) {
@@ -1047,15 +1054,22 @@ func TestOAuth2SendsTheRefreshedTokenWhenTheStoreDoesNotKeepIt(t *testing.T) {
 func TestOAuth2MaximalMarginDoesNotRefreshEveryRequest(t *testing.T) {
 	t.Parallel()
 
-	clk := clocktest.New(retryStart())
-	src := &fakeSource{clock: clk, lifetime: time.Hour}
-	tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2RefreshMargin(math.MaxInt64)},
-		httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		src := &fakeSource{clock: clk, lifetime: time.Hour}
+		tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2RefreshMargin(math.MaxInt64)},
+			httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
 
-	roundTripStatus(t, tr, authOrigin+"/a")
-	roundTripStatus(t, tr, authOrigin+"/b")
+		roundTripStatus(t, tr, authOrigin+"/a")
+		roundTripStatus(t, tr, authOrigin+"/b")
+		synctest.Wait()
 
-	assertSent(t, wire, "Bearer tok-1", "Bearer tok-1")
+		if src.count() != 1 {
+			t.Fatalf("token calls = %d, want 1", src.count())
+		}
+
+		assertSent(t, wire, "Bearer tok-1", "Bearer tok-1")
+	})
 }
 
 func TestOAuth2FailedRefreshInsideTheMarginLeavesRequestsTheValidToken(t *testing.T) {
