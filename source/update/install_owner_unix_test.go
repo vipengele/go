@@ -38,12 +38,13 @@ func TestInstallKeepsTheOwner(t *testing.T) {
 		{name: "root, the uid alone differs", gid: 1000, chown: "1000:1000"},
 		{name: "root, the same owner", uid: 1000, gid: 1000},
 		{name: "root refused", chownErr: refused, chown: "1000:1000", want: refused},
+		{name: "root, another failure", chownErr: errOther, chown: "1000:1000", want: errOther},
 		{name: "a user, the group differs", euid: 1001, uid: 1001, gid: 1001, chown: "1001:1000"},
 		{name: "a user, the uid alone differs", euid: 1001, uid: 1001, gid: 1000},
 		{name: "a user refused", euid: 1001, uid: 1001, gid: 1001, chownErr: refused, chown: "1001:1000"},
 		{
-			name: "a user, another failure", euid: 1001, uid: 1001, gid: 1001,
-			chownErr: errOther, chown: "1001:1000", want: errOther,
+			name: "a user, a group the user namespace does not map", euid: 1001, uid: 1001, gid: 1001,
+			chownErr: syscall.EINVAL, chown: "1001:1000",
 		},
 	}
 

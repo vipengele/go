@@ -21,9 +21,9 @@ back if the replacement fails.
   root's could not be run by the account it was installed for. When they differ, the staged file takes
   the executable's uid and gid before the chmod and the first rename. For effective uid 0 a refusal
   fails the install. Any other user can update an executable they do not own when they can write to
-  its directory, and only root can give a file away, so they keep the group alone and a refusal for
-  lack of permission is ignored; any other error fails the install. A rollback renames the old
-  binary, which keeps its owner.
+  its directory, and only root can give a file away, so they keep the group alone and a failure to
+  change it is ignored, whatever the error: a user namespace that does not map the group answers
+  EINVAL, not a permission refusal. A rollback renames the old binary, which keeps its owner.
 - **The staged file's owner and mode change through a handle.** Another account may be able to write to
   the directory, and could put a symbolic or hard link at the staged path to make root change a file of
   its choosing. The staged file is closed for writing before the preflight, which could not run it

@@ -463,7 +463,7 @@ golangci-lint run
   its inode number; `takeAttributes` refuses another file at the staged path (another account may
   write to the directory) and through that handle gives the staged file the target's uid
   and gid where they differ (Unix only: as root a refusal fails the install; any other user tries
-  the group alone and a permission refusal is ignored) and then the target's `Mode().Perm()` (setuid,
+  the group alone and a failure is ignored) and then the target's `Mode().Perm()` (setuid,
   setgid and sticky are dropped); `Keep` it; ask `Config.BackupGuard`, when set, and
   refuse with `ErrBackupInUse` when it reports the backup in use (a failing guard refuses with its
   error wrapped); rename the target to `<target>.old`; rename the staged file to the target.

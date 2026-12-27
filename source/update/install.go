@@ -44,7 +44,7 @@ var errStagedReplaced = errors.New("another file took the staged binary's place"
 //  5. On Unix the staged file takes the executable's owner and group where they differ, so an
 //     account that could run the executable still can after an update run as root, for which a
 //     refusal fails the install. Any other user keeps the group alone, and only where the system
-//     lets them: a refusal for lack of permission is ignored. The staged file then takes the
+//     lets them: a failure to change it is ignored. The staged file then takes the
 //     executable's permission bits; setuid, setgid and sticky are not copied. This happens before
 //     any rename, so the binary never sits at the executable's path with the staged owner or mode.
 //     Another file or a symbolic link in the staged file's place fails the install: it is removed,
@@ -191,7 +191,8 @@ func takeAttributes(staged *Staged, exe fs.FileInfo, s fsSteps) error {
 
 // keepOwner gives the staged file f, which info describes, the uid and gid of the executable exe
 // describes, where they differ. Only root can give a file to another account, so any other user
-// changes the group alone, and is not failed when the system refuses that.
+// changes the group alone, and is not failed when that fails, whatever the error: a user namespace
+// that does not map the group answers EINVAL, not a permission refusal.
 func keepOwner(f *os.File, info, exe fs.FileInfo, s fsSteps) error {
 	root := s.geteuid() == 0
 	uid, gid := s.ownerIDs(exe)
@@ -208,14 +209,12 @@ func keepOwner(f *os.File, info, exe fs.FileInfo, s fsSteps) error {
 	err := s.chown(f, uid, gid)
 
 	switch {
-	case err == nil:
+	case err == nil || !root:
 		return nil
-	case !errors.Is(err, fs.ErrPermission):
-		return fsError("chown", f.Name(), err)
-	case root:
+	case errors.Is(err, fs.ErrPermission):
 		return &PermissionError{Path: f.Name(), Op: "chown", Hint: ownerHint, Err: err}
 	default:
-		return nil
+		return fsError("chown", f.Name(), err)
 	}
 }
 
