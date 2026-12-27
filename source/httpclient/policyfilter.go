@@ -217,12 +217,16 @@ func attemptRequest(ctx context.Context, req *http.Request, n int) (*http.Reques
 }
 
 // discard reads a bounded part of resp's body and closes it, so the connection can be reused. It
-// does nothing for a nil resp or one without a body.
+// does nothing for a nil resp or one without a body. The body of a 101 Switching Protocols response
+// is closed unread: an upgraded connection is never reused, and reading it blocks on a silent peer.
 func discard(resp *http.Response) {
 	if resp == nil || resp.Body == nil {
 		return
 	}
 
-	_, _ = io.CopyN(io.Discard, resp.Body, drainLimit)
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		_, _ = io.CopyN(io.Discard, resp.Body, drainLimit)
+	}
+
 	_ = resp.Body.Close()
 }

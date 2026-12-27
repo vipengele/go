@@ -440,6 +440,12 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 	if resp.Body == nil {
 		cancel(nil)
 	} else {
+		// net/http stops watching actx once it hands over an upgraded connection, so without this
+		// RetryOutcome.Body blocks on a silent peer past the request's deadline and opCtx's end.
+		if c.cfg.classify != nil && resp.StatusCode == http.StatusSwitchingProtocols {
+			resp.Body = closeWhenDone(actx, resp.Body)
+		}
+
 		resp.Body = onClose(resp.Body, func() { cancel(nil) })
 	}
 
@@ -451,10 +457,11 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 	if c.cfg.classify != nil {
 		failure = c.classified(resp, failure, n)
 
-		// opCtx ended before the classifier returned, which cut off the response body. An ended
+		// opCtx or the request's context, which reaches opCtx in no set order, ended before the
+		// classifier returned, which cut off the response body. An ended
 		// request context is reported as its own error, which a composed policy tells apart from a
 		// failure; otherwise the cause, a timeout's refusal, is the attempt's error.
-		if !stop() {
+		if !stop() || c.req.Context().Err() != nil {
 			discard(resp)
 
 			if err := c.req.Context().Err(); err != nil {

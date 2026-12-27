@@ -2084,6 +2084,167 @@ func TestRetryClassifierCallerCancellationIsNotAFailureToAComposedBreaker(t *tes
 	}
 }
 
+// roundTripUpgrade sends a GET of url under ctx through the retry Filter of p over net/http, and
+// fails the test when that takes longer than a silent peer can excuse.
+func roundTripUpgrade(t *testing.T, ctx context.Context, p resilience.Policy, url string, opt RetryOption) (*http.Response, error) {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tr := retryChain(t, p, NewClientEngine(&http.Client{}), opt)
+
+	var resp *http.Response
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		resp, err = tr.RoundTrip(req)
+	}()
+
+	select {
+	case <-done:
+		return resp, err
+	case <-time.After(2 * time.Second):
+		t.Fatal("RoundTrip blocked on a silent upgraded connection")
+
+		return nil, nil
+	}
+}
+
+// awaitClosed fails the test unless the client closes a connection of an upgradeServer.
+func awaitClosed(t *testing.T, closed <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Error("the upgraded connection was not closed")
+	}
+}
+
+func TestRetryClassifierBodyOfASilentUpgradeEndsAtTheRequestDeadline(t *testing.T) {
+	t.Parallel()
+
+	url, closed := upgradeServer(t)
+	_, p := newRetryHarness(t, 3, 0)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	var readErr error
+
+	resp, err := roundTripUpgrade(t, ctx, p, url, WithRetryClassifier(func(o RetryOutcome) (RetryDecision, bool) {
+		_, readErr = o.Body(10)
+
+		return RetryAfter(0), true
+	}))
+	if !errors.Is(err, context.DeadlineExceeded) || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want context.DeadlineExceeded", resp, err)
+	}
+
+	if readErr == nil {
+		t.Error("Body of a silent upgraded connection returned no error")
+	}
+
+	awaitClosed(t, closed)
+}
+
+func TestRetryClassifierBodyOfASilentUpgradeEndsAtATimeoutComposedIntoThePolicy(t *testing.T) {
+	t.Parallel()
+
+	url, closed := upgradeServer(t)
+	h, p := composeRetryTimeout(t, 1, time.Second)
+
+	var readErr error
+
+	resp, err := roundTripUpgrade(t, t.Context(), p, url, WithRetryClassifier(func(o RetryOutcome) (RetryDecision, bool) {
+		time.AfterFunc(20*time.Millisecond, func() { h.clock.Advance(time.Second) })
+
+		_, readErr = o.Body(10)
+
+		return DoNotRetry(), true
+	}))
+
+	var refusal *resilience.RefusalError
+	if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want a timeout refusal", resp, err)
+	}
+
+	if readErr == nil {
+		t.Error("Body of a silent upgraded connection returned no error")
+	}
+
+	awaitClosed(t, closed)
+}
+
+func TestRetryClassifierRetriesASilentUpgradeItDidNotRead(t *testing.T) {
+	t.Parallel()
+
+	url, closed := upgradeServer(t)
+	_, p := newRetryHarness(t, 2, 0)
+
+	resp, err := roundTripUpgrade(t, t.Context(), p, url, decide(RetryAfter(0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Errorf("status = %d; want the 101 of the last attempt", resp.StatusCode)
+	}
+
+	awaitClosed(t, closed)
+}
+
+func TestRetryClassifierLeavesAnUpgradeUsableAfterThePolicyReturns(t *testing.T) {
+	t.Parallel()
+
+	// The timeout ends the operation's context as the policy returns.
+	_, p := composeRetryTimeout(t, 2, time.Second)
+
+	// The deadline bounds the reads below.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	resp, err := roundTripUpgrade(t, ctx, p, halfCloseServer(t), WithRetryClassifier(func(RetryOutcome) (RetryDecision, bool) {
+		return RetryDecision{}, false
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	body, ok := resp.Body.(interface {
+		io.ReadWriteCloser
+		CloseWrite() error
+	})
+	if !ok {
+		t.Fatalf("body %T does not implement io.ReadWriteCloser and CloseWrite", resp.Body)
+	}
+
+	// A context's AfterFunc runs in its own goroutine; give a close it wrongly starts time to land.
+	time.Sleep(20 * time.Millisecond)
+
+	if _, err := io.WriteString(body, "ping"); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+
+	if err := body.CloseWrite(); err != nil {
+		t.Fatalf("CloseWrite: %v", err)
+	}
+
+	if got, err := io.ReadAll(body); err != nil || string(got) != "got ping" {
+		t.Errorf("read %q, %v; want %q", got, err, "got ping")
+	}
+}
+
 func TestRetryFilterSendsARefusedRedirectOnce(t *testing.T) {
 	t.Parallel()
 
