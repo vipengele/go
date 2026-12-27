@@ -124,7 +124,8 @@ type UpdateConfig struct {
 // service also when it was stopped before.
 //
 // When either command cannot put the previous binary back, it starts the service again and the error
-// names the backup and the binary, so that an operator can move the file by hand. When it was the stop
+// names the backup and the binary, so that an operator can move the file by hand, or says that there is
+// no backup. When it was the stop
 // that failed, the error also says to check that the service runs: a service manager may finish that
 // stop after the start.
 //
@@ -445,6 +446,11 @@ func (u *updater) restore(ctx context.Context, mgr service.Manager, target, back
 		case restored && err != nil:
 			err = &messageError{
 				msg: fmt.Sprintf("the previous binary is back at %s, and its next start records the rollback, which could not be recorded: %v", target, err),
+				err: err,
+			}
+		case errors.As(err, new(*selfupdate.NoBackupError)):
+			err = &messageError{
+				msg: fmt.Sprintf("putting the previous binary back failed: %v; the binary at %s may already be the previous one", err, target),
 				err: err,
 			}
 		case err != nil:

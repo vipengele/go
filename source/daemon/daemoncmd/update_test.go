@@ -728,20 +728,27 @@ func TestUpdateNamesTheFilesWhenItCannotRestore(t *testing.T) {
 		errs   map[string]error
 		on     func(f updateFixture) map[string]func()
 		wantIs []error
+		want   func(exe string) []string
 		calls  []string
 	}{
 		"stop fails": {
 			errs:   map[string]error{"Stop": errStop},
 			wantIs: []error{errStop},
-			calls:  []string{"manager", "Status", "Restart", "Status", "Stop", "Start"},
+			want: func(exe string) []string {
+				return []string{"kept at " + exe + ".old", "move that file to " + exe + " "}
+			},
+			calls: []string{"manager", "Status", "Restart", "Status", "Stop", "Start"},
 		},
-		"the start fails too": {
+		"no backup, and the start fails": {
 			errs: map[string]error{"Start": errStart},
 			on: func(f updateFixture) map[string]func() {
 				return map[string]func(){"Stop": func() { _ = os.Remove(f.exe + ".old") }}
 			},
 			wantIs: []error{errStart},
-			calls:  []string{"manager", "Status", "Restart", "Status", "Stop", "Start"},
+			want: func(exe string) []string {
+				return []string{"the binary at " + exe + " may already be the previous one"}
+			},
+			calls: []string{"manager", "Status", "Restart", "Status", "Stop", "Start"},
 		},
 	}
 	for name, tc := range tests {
@@ -760,7 +767,7 @@ func TestUpdateNamesTheFilesWhenItCannotRestore(t *testing.T) {
 					t.Fatalf("Run error = %v, want one matching %v", r.err, want)
 				}
 			}
-			assertContains(t, "error", r.err.Error(), toVersion+" does not work", "kept at "+f.exe+".old", "move that file to "+f.exe+" ")
+			assertContains(t, "error", r.err.Error(), append(tc.want(f.exe), toVersion+" does not work")...)
 			assertCalls(t, mgr.fakeManager, tc.calls...)
 			f.assertInstalled(t)
 			assertPending(t, f)
