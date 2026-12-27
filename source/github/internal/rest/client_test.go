@@ -302,6 +302,36 @@ func TestResend(t *testing.T) {
 	}
 }
 
+// bodyReadSignal is a Transport that sends to it when a body is first read. The headers have then
+// passed through every Filter.
+type bodyReadSignal chan struct{}
+
+func (s bodyReadSignal) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil {
+		resp.Body = &signalBody{ReadCloser: resp.Body, signal: s}
+	}
+
+	return resp, err
+}
+
+type signalBody struct {
+	io.ReadCloser
+	signal bodyReadSignal
+	once   sync.Once
+}
+
+func (b *signalBody) Read(p []byte) (int, error) {
+	b.once.Do(func() {
+		select {
+		case b.signal <- struct{}{}:
+		default:
+		}
+	})
+
+	return b.ReadCloser.Read(p)
+}
+
 func TestTimeoutBoundsHeadersAndBody(t *testing.T) {
 	stallHeaders := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 	stallBody := func(w http.ResponseWriter, r *http.Request) {
@@ -312,18 +342,25 @@ func TestTimeoutBoundsHeadersAndBody(t *testing.T) {
 
 	for name, tt := range map[string]struct {
 		stall http.HandlerFunc
+		body  bool
 		reads bool
 		want  int
 	}{
-		"headers of a read":  {stallHeaders, true, 2},
-		"body of a read":     {stallBody, true, 2},
-		"headers of a write": {stallHeaders, false, 1},
-		"body of a write":    {stallBody, false, 1},
+		"headers of a read":  {stallHeaders, false, true, 2},
+		"body of a read":     {stallBody, true, true, 2},
+		"headers of a write": {stallHeaders, false, false, 1},
+		"body of a write":    {stallBody, true, false, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newServer(t, tt.stall, answer(200, `{}`))
 			clk := newSleepClock()
-			c := newClient(t, s.URL, WithClock(clk), WithTimeout(time.Minute))
+			reading := make(bodyReadSignal, 1)
+			c := newClient(t, s.URL, WithClock(clk), WithTimeout(time.Minute),
+				WithHTTPClient(&http.Client{Transport: reading}))
+
+			// The bound of the system clock turns an attempt that never ends into a failure.
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
 
 			call := c.Write
 			if tt.reads {
@@ -333,12 +370,20 @@ func TestTimeoutBoundsHeadersAndBody(t *testing.T) {
 			done := make(chan error, 1)
 
 			go func() {
-				_, err := call(t.Context(), Request{Method: "PUT", Path: "/x"})
+				_, err := call(ctx, Request{Method: "PUT", Path: "/x"})
 				done <- err
 			}()
 
 			for len(s.received()) < 1 {
 				runtime.Gosched()
+			}
+
+			if tt.body {
+				select {
+				case <-reading:
+				case <-ctx.Done():
+					t.Fatal("the body was never read")
+				}
 			}
 
 			clk.Advance(time.Minute)
