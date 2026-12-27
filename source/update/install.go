@@ -208,11 +208,17 @@ func keepOwner(f *os.File, info, exe fs.FileInfo, s fsSteps) error {
 	}
 
 	err := s.chown(f, uid, gid)
-	if err == nil || !root && errors.Is(err, fs.ErrPermission) {
+
+	switch {
+	case err == nil:
+		return nil
+	case !errors.Is(err, fs.ErrPermission):
+		return fsError("chown", f.Name(), err)
+	case root:
+		return &PermissionError{Path: f.Name(), Op: "chown", Hint: ownerHint, Err: err}
+	default:
 		return nil
 	}
-
-	return fsError("chown", f.Name(), err)
 }
 
 // checkBackupGuard returns nil when c has no [Config.BackupGuard] or the guard reports the backup

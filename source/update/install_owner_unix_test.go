@@ -102,6 +102,8 @@ func TestInstallKeepsTheOwner(t *testing.T) {
 
 			if perr := (*PermissionError)(nil); errors.As(err, &perr) != (tt.want == refused) {
 				t.Errorf("install = %v, want a *PermissionError only for a refusal", err)
+			} else if perr != nil && perr.Hint != ownerHint {
+				t.Errorf("Hint = %q, want %q", perr.Hint, ownerHint)
 			}
 
 			if got := readFile(t, fx.exe); got != "old" {

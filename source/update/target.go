@@ -20,6 +20,11 @@ const permissionHint = "reinstall the tool into a directory you can write to, or
 const readOnlyHint = "the directory is read-only to this process: when a service runs the tool, make the directory " +
 	"writable in the service's sandbox, and otherwise install the tool into a directory that is writable"
 
+// ownerHint is the [PermissionError.Hint] of root being refused to give the new binary the owner or
+// group of the executable, which more privileges of the user's do not change.
+const ownerHint = "this process may not change a file's owner (on Linux it lacks CAP_CHOWN, or the file system refuses it): " +
+	"run the update as the account that owns the tool, or with that right"
+
 // fsSteps are the filesystem operations of resolving, probing and replacing the installed
 // executable, one field each, and run, the exec seam through which [Config.CheckStaged] runs the
 // staged binary. [defaultSteps] returns the ones that act on the real filesystem and start a real
