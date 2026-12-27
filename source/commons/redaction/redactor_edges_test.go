@@ -97,6 +97,7 @@ func TestEscapeEnd(t *testing.T) {
 }
 
 func TestRedactingWriterOverflowValueMatchStartingAtTheCut(t *testing.T) {
+	t.Parallel()
 	r := New(NewRedaction().Identity())
 	cut := maxBuffered + 1 - overflowWindow
 	const email = "alice@example.com"
