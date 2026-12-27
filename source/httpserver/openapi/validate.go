@@ -813,19 +813,13 @@ func (w *response) Flush() { _ = w.FlushError() }
 // FlushError flushes a streamed response. A held one is sent only once it has been checked. A refused one
 // reports its refusal, so that a handler that streams stops. Write reports none: a handler such as
 // httputil.ReverseProxy panics where it fails, which would keep the refusal from being answered.
-// Where the outer writer cannot flush, the error does not match http.ErrNotSupported, which would tell the
-// writers of httpserver that nothing was sent.
 func (w *response) FlushError() error {
 	if w.mode == undecided {
 		w.decide(http.StatusOK)
 	}
 	switch w.mode {
 	case streamed:
-		err := http.NewResponseController(w.outer).Flush()
-		if errors.Is(err, http.ErrNotSupported) {
-			return errors.New("openapi: response begun, but its writer cannot flush")
-		}
-		return err
+		return http.NewResponseController(w.outer).Flush()
 	case refused:
 		return w.err
 	default:

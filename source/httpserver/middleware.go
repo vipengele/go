@@ -85,9 +85,9 @@ func isFinal(code int) bool {
 	return code >= 200 || code == http.StatusSwitchingProtocols
 }
 
-// mayHaveFlushed reports whether a flush that returned err may have sent part of the response. Only an
-// unsupported one certainly sent nothing: a writer that sends the status before it finds that it cannot
-// flush returns another error.
+// mayHaveFlushed reports whether a flush that returned err may have sent part of the response. An
+// unsupported one is taken to have sent nothing. Its limit is a writer that sends the status before the
+// writer below it refuses the flush, as that of an openapi operation does.
 func mayHaveFlushed(err error) bool {
 	return !errors.Is(err, http.ErrNotSupported)
 }

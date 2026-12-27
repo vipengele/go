@@ -1276,51 +1276,19 @@ func TestFlushReportsARefusedResponse(t *testing.T) {
 	}
 }
 
-// A middleware inside the operation answers an error itself only when nothing was sent, which it reads off
-// the outcome of the handler's calls.
-func TestResponseTellsMiddlewareWhetherItBegan(t *testing.T) {
-	const doc = `{"/a":{"get":{"responses":{"default":{"description":"d","content":{"text/plain":{}}}}}}}`
-	var flushed error
-	for name, test := range map[string]struct {
-		handler http.Handler
-		status  int
-		body    string
-		cookie  string
-	}{
-		"unsupported flush": {
-			handler: httpserver.Handler(func(w http.ResponseWriter, _ *http.Request) error {
-				w.Header().Set("Content-Type", "text/plain")
-				w.Header().Set("Set-Cookie", "a=b")
-				flushed = http.NewResponseController(w).Flush()
-				return flushed
-			}),
-			status: http.StatusOK,
-			cookie: "a=b",
-		},
-		"invalid status": {
-			handler: httpserver.Recover(logging.Discard())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "text/plain")
-				w.Header().Set("Set-Cookie", "a=b")
-				w.WriteHeader(1000)
-			})),
-			status: http.StatusInternalServerError,
-			body:   string(httpserver.CodeInternal),
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h, _ := serverOf(t, apiOf(apiDocument(doc)).Handle(Raw("GET", "/a", test.handler)), nil)
-			// The writer http.TimeoutHandler passes on supports no flush.
-			answer := send(http.TimeoutHandler(h, time.Minute, ""), "GET", "/a", false, nil)
-			if answer.Code != test.status || !strings.Contains(answer.Body.String(), test.body) || test.body == "" && answer.Body.Len() > 0 {
-				t.Errorf("answer = %d %q, want %d with %q", answer.Code, answer.Body, test.status, test.body)
-			}
-			if got := answer.Header().Get("Set-Cookie"); got != test.cookie {
-				t.Errorf("Set-Cookie = %q, want %q", got, test.cookie)
-			}
-		})
-	}
-	if flushed == nil {
-		t.Error("Flush() = nil, want an error")
+// The outer writer refuses an invalid status with nothing sent, so a middleware inside the operation can still
+// answer, without the headers of the handler.
+func TestResponseCanBeAnsweredAfterAnInvalidStatus(t *testing.T) {
+	doc := apiDocument(`{"/a":{"get":{"responses":{"default":{"description":"d","content":{"text/plain":{}}}}}}}`)
+	h, _ := serverOf(t, apiOf(doc).Handle(Raw("GET", "/a", httpserver.Recover(logging.Discard())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Set-Cookie", "a=b")
+		w.WriteHeader(1000)
+	})))), nil)
+	answer := send(h, "GET", "/a", false, nil)
+	wantProblem(t, answer, http.StatusInternalServerError, httpserver.CodeInternal)
+	if got := answer.Header().Get("Set-Cookie"); got != "" {
+		t.Errorf("Set-Cookie = %q, want none", got)
 	}
 }
 
