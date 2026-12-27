@@ -708,6 +708,37 @@ The origin (scheme, host and port) an access token may be sent to: the one the c
 base URL of the client the Filter sits in. A request to any other origin carries no token.
 _Avoid_: audience, token scope (OAuth2 scopes name permissions, not hosts)
 
+## GitHub client vocabulary
+
+These name what the `github` project builds: a client for GitHub's API on `httpclient` (ADR-0101).
+
+**API origin**:
+The origin (scheme, host and port) of the GitHub API a client is built for. A GitHub credential goes
+there and nowhere else, and an API request redirected to any other origin is refused. The web host
+that serves release pages and downloads is not the API origin.
+_Avoid_: API host (the scheme and the port count too), GitHub host
+
+**Read client**:
+The GitHub client that has no method that writes, so code that holds one cannot post, whatever its
+token allows. It is built from a token or from none, never from an **App credential**.
+_Avoid_: read-only token (the token may well be able to write), public client
+
+**Write client**:
+The GitHub client that has every read of the **Read client** and the writes. It is built, by name,
+from a token or an **App credential**.
+_Avoid_: admin client, full client
+
+**App credential**:
+What a GitHub App authenticates with: its private key, exchanged for an **Installation token**. It
+lives in a package of its own, so that code which must not reach the key is kept from it by its
+imports.
+_Avoid_: App token, machine token
+
+**Installation token**:
+The short-lived token GitHub gives for one installation of an App, narrowed, when the caller asks, to
+named repositories and permissions.
+_Avoid_: App token, session token
+
 ## Execution context vocabulary
 
 These name what `commons/execctx` builds: values that every piece of work in a service runs under,
