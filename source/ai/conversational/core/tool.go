@@ -166,20 +166,20 @@ func decodeError[In any](input json.RawMessage) string {
 // into an In by itself, with the error of decoding it, or a nil error when there is none. A type that decodes
 // itself may refuse a member only because the others are missing, so an In that does has none, and a nested
 // object is decoded whole.
-func refusedMember[In any](input json.RawMessage) (string, error) {
+func refusedMember[In any](input json.RawMessage) (name string, err error) {
 	var in In
 	if decodesItself(in) || decodesItself(&in) {
-		return "", nil
+		return
 	}
 	var members map[string]json.RawMessage
 	_ = json.Unmarshal(input, &members) // input is a valid object, so it always decodes
-	for _, name := range slices.Sorted(maps.Keys(members)) {
-		key, _ := json.Marshal(name) // a string always encodes
-		if err := json.Unmarshal(fmt.Appendf(nil, "{%s:%s}", key, members[name]), new(In)); err != nil {
-			return name, err
+	for _, member := range slices.Sorted(maps.Keys(members)) {
+		key, _ := json.Marshal(member) // a string always encodes
+		if err := json.Unmarshal(fmt.Appendf(nil, "{%s:%s}", key, members[member]), new(In)); err != nil {
+			return member, err
 		}
 	}
-	return "", nil
+	return
 }
 
 // decodesItself reports whether encoding/json hands v its JSON to decode.
