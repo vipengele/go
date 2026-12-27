@@ -1,0 +1,17 @@
+{
+  "branch": "claude/eager-keller-pe1kqr",
+  "created": "2026-12-27T14:23:52Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "46939b2b781cf12946fb311eecfa9405adb553fa",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T14:23:52Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
