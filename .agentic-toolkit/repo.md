@@ -34,8 +34,8 @@ The path rules (module path, `go` directive, siblings, nothing at the repo root,
 - `go.work` is committed and lists every project; local work and CI build every project but the
   examples through it (ADR-0053).
 - `.toleo.yaml` sets `defaults.bump_on: all` (a sibling's release patches every project requiring
-  it) and `exclude: [source/examples]`. `.toleo/release.yaml` and each `CHANGELOG.md` are written
-  by toleo.
+  it), and its `exclude` list names `source/examples` and `source/github`, which no release tags.
+  `.toleo/release.yaml` and each `CHANGELOG.md` are written by toleo.
 - `.github/workflows/toleo.yml` is rendered from `.toleo.yaml` by `toleo repo sync` and `ci-orchestration.yml`
   from `.gt-repo.yaml` by `gt repo sync` (the file's stages: preflight, build, test); edit
   the source and re-sync, never the output. `toleo-validate.yml`, `toleo-build.yml` and
