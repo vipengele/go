@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-692-config-seed-and-removed-groups",
+  "created": "2026-12-27T20:50:18Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "4e3987bce94e2520046ad5f57aa976ee6c56eaff",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T20:50:18Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
