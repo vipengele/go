@@ -430,3 +430,18 @@ func TestNoTokenInErrorsOrLogs(t *testing.T) {
 		t.Errorf("records = %s", log.String())
 	}
 }
+
+func TestAPIURLIsTheOneRequestPathsAreAppendedTo(t *testing.T) {
+	for _, tc := range []struct {
+		opts []Option
+		want string
+	}{
+		{nil, "https://api.github.com"},
+		{[]Option{WithAPIURL("")}, "https://api.github.com"},
+		{[]Option{WithAPIURL("https://github.example.com/api/v3/")}, "https://github.example.com/api/v3"},
+	} {
+		if got := APIURL(tc.opts...); got != tc.want {
+			t.Errorf("APIURL() = %q, want %q", got, tc.want)
+		}
+	}
+}

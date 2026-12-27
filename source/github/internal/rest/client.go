@@ -64,14 +64,28 @@ type Response struct {
 	Body       []byte
 }
 
-// New returns a Client that names itself userAgent, which GitHub requires and New refuses empty.
-// credentials is the Filter that authenticates each request; nil sends requests without credentials.
-// It reads no environment variable.
-func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Client, error) {
+// APIURL returns the URL a Client built with opts appends request paths to, without a trailing
+// slash.
+func APIURL(opts ...Option) string {
+	return resolve(opts).apiURL
+}
+
+func resolve(opts []Option) options {
 	o := defaultOptions()
 	for _, opt := range opts {
 		opt(&o)
 	}
+
+	o.apiURL = strings.TrimRight(o.apiURL, "/")
+
+	return o
+}
+
+// New returns a Client that names itself userAgent, which GitHub requires and New refuses empty.
+// credentials is the Filter that authenticates each request; nil sends requests without credentials.
+// It reads no environment variable.
+func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Client, error) {
+	o := resolve(opts)
 
 	switch {
 	case userAgent == "":
@@ -81,7 +95,7 @@ func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Clie
 	}
 
 	c := &Client{
-		apiURL:           strings.TrimRight(o.apiURL, "/"),
+		apiURL:           o.apiURL,
 		authenticated:    credentials != nil,
 		clock:            o.clock,
 		rateLimitCeiling: o.rateLimitCeiling,
