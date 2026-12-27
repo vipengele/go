@@ -1,17 +1,130 @@
 {
   "branch": "claude/ecstatic-clarke-fdhm81",
   "created": "2026-12-27T21:53:35Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:test-coverage",
+      "commit": "353eec4e1b7933ed7579d1088e5b8483347b70ed",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:test-coverage",
+        "end_line": 341,
+        "failure_scenario": "Trigger: the test itself. newServer appends to s.requests, unlocks, and only then calls stallBody, which writes and flushes '{'. The test goroutine spins on len(s.received()) < 1 and calls clk.Advance(time.Minute) at once, typically before the flushed headers cross the socket and RoundTrip returns. Suppose the timeout were changed to end once headers arrive, for example by releasing the deadline when RoundTrip returns. In this ordering the deadline still fires in the header phase, the write still returns a RefusalError, and the read is still sent twice. Both body cases stay green while a real server that stalls mid-body would hang the call for ever.",
+        "fingerprint": "dc660ebd16ad",
+        "issue": "The two body cases of TestTimeoutBoundsHeadersAndBody do not establish that the response headers have arrived before the timeout fires. The server records the request before it runs the handler, and the test advances the manual clock as soon as the request is recorded. The deadline therefore usually passes while the client is still waiting for headers. The cases 'body of a read' and 'body of a write' then repeat the header cases, and pass even if the timeout does not bound the body. That hides a regression of the documented promise of WithTimeout ('the reading of the response body included').",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/client_test.go",
+        "reviewed_head": "7c723a4ef1a58251c69a67c5a516e06eb7d8c7f4",
+        "roots": [
+          5068663909
+        ],
+        "severity": "AMBER",
+        "start_line": 337
+      },
+      "fingerprint": "dc660ebd16ad",
+      "fix_files": [
+        "source/github/internal/rest/client_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 337,
+      "loses": "The maintainers, whose test would pass with the bound on the body broken.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/github/internal/rest/client_test.go",
+      "reachable_by": "source/github/internal/rest/client_test.go:340",
+      "reason": "The body cases advance the clock only once the client reads the body, so the headers have arrived.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestTimeoutBoundsHeadersAndBody/body of a write",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:contract",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/client.go:9-28",
+        "source/github/client.go:55-66",
+        "source/github/internal/rest/client.go:173-183"
+      ],
+      "finding": {
+        "category": "correctness:contract",
+        "end_line": 76,
+        "failure_scenario": "Client.Read is called with POST /graphql. GitHub answers 200 with X-RateLimit-Remaining: 0 and the body {\"errors\":[{\"type\":\"RATE_LIMITED\",...}]}. decide takes the code < 300 branch, sets call.err = nil and returns DoNotRetry, so send returns a Response with a nil error. ADR-0101 requires a wait or a *RateLimitError. I found no caller in the tree that sends a GraphQL query: the package exports no endpoint yet.",
+        "fingerprint": "8d7f9b1d4190",
+        "issue": "ADR-0101, whose rate-limit rule this change edits, states that 'A GraphQL answer of 200 that reports a rate limit in its `errors` follows the same rule.' The classifier returns every status below 300 as a success without looking at the body or at X-RateLimit-Remaining, so that rule is not implemented. Read is nevertheless documented as the way to send a GraphQL query ('a GraphQL query is a read sent by POST'). A rate-limited query would be reported as a successful response: no wait, no RateLimitError, and a silent failure for a caller that relies on the error.",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/ratelimit.go",
+        "reviewed_head": "7c723a4ef1a58251c69a67c5a516e06eb7d8c7f4",
+        "roots": [
+          5068663916
+        ],
+        "severity": "AMBER",
+        "start_line": 61
+      },
+      "fingerprint": "8d7f9b1d4190",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 61,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "The rest package is internal and only its tests call Read and Write, none to /graphql. The exported ReadClient and Client declare no method that sends a request, and only source/github imports the package. The query of ADR-0101 that the rule is for does not exist in the tree.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/github/internal/rest/ratelimit.go",
+      "reachable_by": null,
+      "reason": "A GraphQL 200 is returned as a success, but nothing in the code as it ships sends a GraphQL query, so no such answer reaches the classifier.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "7c723a4ef1a58251c69a67c5a516e06eb7d8c7f4",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T21:53:35Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "14152ca171716c2e5cd6102f22f937e47d6033e3",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "353eec4e1b7933ed7579d1088e5b8483347b70ed"
+      ],
+      "fingerprints": [
+        "8d7f9b1d4190",
+        "dc660ebd16ad"
+      ],
+      "head_after": "353eec4e1b7933ed7579d1088e5b8483347b70ed",
+      "head_before": "7c723a4ef1a58251c69a67c5a516e06eb7d8c7f4",
+      "pass": 1,
+      "recorded": "2026-12-27T21:55:06Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
