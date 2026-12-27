@@ -431,7 +431,7 @@ func TestUpdateRestoresWhenTheServiceKeepsFailingToRun(t *testing.T) {
 	}
 }
 
-func TestUpdateLeavesAnUpdateTheRunningServiceHasNotConfirmed(t *testing.T) {
+func TestUpdateLeavesAnUnconfirmedUpdatePending(t *testing.T) {
 	restartErr := errors.New("systemctl: exit 1")
 	tests := map[string]struct {
 		restart error
