@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -183,10 +185,9 @@ func (c *Client) Write(ctx context.Context, r Request) (*Response, error) {
 }
 
 func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, error) {
-	path, _, _ := strings.Cut(r.Path, "?")
 	call := &call{
 		method:             r.Method,
-		path:               strings.TrimPrefix(path, c.apiURL),
+		path:               requestPath(c.apiURL, r.Path),
 		reads:              reads,
 		handlesNotModified: r.HandlesNotModified,
 	}
@@ -200,7 +201,13 @@ func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, er
 	}
 
 	// httpclient's Header replaces the value of a name, so the values of one go in a single call.
-	for key, values := range r.Header {
+	header := http.Header{}
+	for _, key := range slices.Sorted(maps.Keys(r.Header)) {
+		name := http.CanonicalHeaderKey(key)
+		header[name] = append(header[name], r.Header[key]...)
+	}
+
+	for key, values := range header {
 		req = req.Header(key, strings.Join(values, ", "))
 	}
 
@@ -221,6 +228,24 @@ func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, er
 	}
 
 	return &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: call.body}, nil
+}
+
+// requestPath returns the path of a request below apiURL, without its query. raw is a Request.Path.
+func requestPath(apiURL, raw string) string {
+	path, _, _ := strings.Cut(raw, "?")
+
+	// An absolute URL can spell the origin of apiURL in another way, so only the paths are compared.
+	u, err := url.Parse(path)
+	if err != nil || u.Host == "" {
+		return path
+	}
+
+	path = u.EscapedPath()
+	if base, err := url.Parse(apiURL); err == nil {
+		path = strings.TrimPrefix(path, base.EscapedPath())
+	}
+
+	return path
 }
 
 // failed returns err, which left the call without a usable answer, named by the request.

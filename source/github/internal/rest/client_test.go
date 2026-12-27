@@ -183,13 +183,13 @@ func TestHeaderNameInAnyCaseSendsEveryValue(t *testing.T) {
 	_, err := c.Read(t.Context(), Request{
 		Method: http.MethodGet,
 		Path:   "/user",
-		Header: http.Header{"if-none-match": {`"a"`, `"b"`}},
+		Header: http.Header{"if-none-match": {`"b"`, `"c"`}, "If-None-Match": {`"a"`}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if got, want := s.received()[0].header.Values("If-None-Match"), []string{`"a", "b"`}; !slices.Equal(got, want) {
+	if got, want := s.received()[0].header.Values("If-None-Match"), []string{`"a", "b", "c"`}; !slices.Equal(got, want) {
 		t.Errorf("If-None-Match = %q, want %q", got, want)
 	}
 }
@@ -492,6 +492,26 @@ func TestNoTokenInErrorsOrLogs(t *testing.T) {
 
 	if strings.Count(log.String(), "http request") != 5 || strings.Contains(log.String(), testToken) {
 		t.Errorf("records = %s", log.String())
+	}
+}
+
+func TestErrorsNameThePathBelowTheAPIURL(t *testing.T) {
+	s := newServer(t, answer(404, ""))
+	c := newClient(t, s.URL+"/api/v3")
+	otherCase := strings.Replace(s.URL, "http://", "HTTP://", 1)
+
+	for path, want := range map[string]string{
+		"/repos/o/r?q=1":                       "/repos/o/r",
+		s.URL + "/api/v3/repos/o/r?page=2":     "/repos/o/r",
+		otherCase + "/api/v3/repos/o/r?page=2": "/repos/o/r",
+		s.URL + "/api/graphql":                 "/api/graphql",
+	} {
+		_, err := c.Read(t.Context(), Request{Method: "GET", Path: path})
+
+		var status *StatusError
+		if !errors.As(err, &status) || status.Path != want {
+			t.Errorf("%s: err = %v, want the path %s", path, err, want)
+		}
 	}
 }
 
