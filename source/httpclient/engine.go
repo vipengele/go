@@ -75,10 +75,11 @@ func NewEngine(policy RedirectPolicy) *Engine {
 // check replaces RedirectPolicy whole: the removal of credential headers and of the Referer, the
 // emptying of Host, the refusals of another host, of a downgrade from https and of a replayed body,
 // trailers included, and the limit on the number of redirects. net/http sets no limit of its own
-// under a CheckRedirect, and forwards credential headers to a subdomain and to another port. A rule
-// that does not end by calling RedirectPolicy.CheckRedirect takes all of that on itself. This one
-// follows redirects within the original request's scheme and host, and leaves the rest of the
-// decision to the policy:
+// under a CheckRedirect. It forwards credential headers, such as Authorization and Cookie, to a
+// subdomain, to another port and from https to http on the same hostname, and X-Amz-Security-Token
+// to every host. A rule that does not end by calling RedirectPolicy.CheckRedirect takes all of that
+// on itself. This one follows redirects within the original request's scheme and host, and leaves
+// the rest of the decision to the policy:
 //
 //	func(req *http.Request, via []*http.Request) error {
 //		if from := via[0].URL; req.URL.Scheme != from.Scheme || req.URL.Host != from.Host {
