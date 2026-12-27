@@ -910,7 +910,7 @@ func TestUpdateRollbackRefuses(t *testing.T) {
 		"service not installed": {
 			errs:  map[string]error{"Stop": service.ErrNotInstalled},
 			is:    service.ErrNotInstalled,
-			want:  "kept at",
+			want:  "check that the service runs",
 			calls: []string{"manager", "CheckPrivileges", "Stop", "Start"},
 		},
 	}

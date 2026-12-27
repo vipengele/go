@@ -122,7 +122,9 @@ type UpdateConfig struct {
 // service also when it was stopped before.
 //
 // When either command cannot put the previous binary back, it starts the service again and the error
-// names the backup and the binary, so that an operator can move the file by hand.
+// names the backup and the binary, so that an operator can move the file by hand. When it was the stop
+// that failed, the error also says to check that the service runs: a service manager may finish that
+// stop after the start.
 //
 // # A service that runs as another account
 //
@@ -419,7 +421,7 @@ func (u *updater) restore(ctx context.Context, mgr service.Manager, target, back
 		after    string
 	)
 	if err = u.bounded(ctx, mgr.Stop); err != nil {
-		err = &messageError{msg: fmt.Sprintf("stopping the service failed: %v; %s", err, byHand), err: err}
+		err = &messageError{msg: fmt.Sprintf("stopping the service failed: %v; check that the service runs, since it may stop later; %s", err, byHand), err: err}
 	} else {
 		err = u.bounded(ctx, func(ctx context.Context) (err error) {
 			restored, err = u.machine.Restore(ctx, target, backup, reason)
@@ -440,7 +442,8 @@ func (u *updater) restore(ctx context.Context, mgr service.Manager, target, back
 		}
 	}
 
-	// A stop that failed or was given up on may still have stopped the service.
+	// A stop that failed or was given up on may still have stopped the service. One still under way can
+	// outlast this start, hence the advice in its error.
 	if startErr := u.bounded(ctx, mgr.Start); startErr != nil {
 		err = errors.Join(err, fmt.Errorf("%sstarting the service failed: %w", after, startErr))
 	}
