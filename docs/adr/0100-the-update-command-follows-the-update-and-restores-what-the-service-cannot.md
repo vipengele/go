@@ -33,7 +33,8 @@ somebody moves the file.
   account, which can write anything in it. The update command restores the paths of its own install.
   `update-rollback` resolves the service's binary, adds `.old`, and refuses a record that names other
   paths. What the account can cause is that root puts the previous binary of its own service back. Every
-  read of the record has a time limit, so a pipe in its place hangs neither command.
+  read of the record is limited in time and in size, so neither a pipe nor a file without end in its
+  place holds up a command or fills its memory.
 - **The restore comes before the record**, as in ADR-0033, with the service stopped and under the lock of
   the record. When the record cannot be written afterwards, the first boot of the restored build settles
   it.

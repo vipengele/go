@@ -2,7 +2,12 @@ package selfupdate
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
 
 	"go.vipengele.org/cli/state"
 	"go.vipengele.org/filelock"
@@ -54,7 +59,7 @@ type Store interface {
 // while it waits for the confirmation, and otherwise it stays until the next update replaces it.
 //
 // The store creates no directory: the directory of path must exist. A missing file is idle. A
-// file that does not decode, an empty one included, is an error that matches state.ErrCorrupt,
+// file that does not decode, an empty one and one over 1 MiB included, is an error that matches state.ErrCorrupt,
 // and it stays an error until an operator deletes the file, which returns the store to idle. A
 // corrupt record never reads as idle, because a pending update read as idle is never rolled back.
 //
@@ -198,10 +203,29 @@ func (s *FileStore) writer() func(Record) error {
 	return s.write
 }
 
+// maxRecordBytes is how much of the file a read takes. A longer one does not decode.
+const maxRecordBytes = 1 << 20
+
+// read reads the record. The file belongs to the service's account, which could link it to one that
+// never ends and so fill the memory of a command root runs, hence the limit.
 func (s *FileStore) read() (Record, error) {
-	rec, _, err := state.LoadJSON[Record](s.path)
+	f, err := os.Open(s.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Record{}, nil
+	}
+
 	if err != nil {
 		return Record{}, fmt.Errorf("selfupdate: load record: %w", err)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, maxRecordBytes))
+	if err := errors.Join(err, f.Close()); err != nil {
+		return Record{}, fmt.Errorf("selfupdate: load record: %w", err)
+	}
+
+	var rec Record
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return Record{}, fmt.Errorf("selfupdate: load record: %w: %s: %w", state.ErrCorrupt, s.path, err)
 	}
 
 	return rec, nil
