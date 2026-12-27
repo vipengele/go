@@ -357,15 +357,16 @@ func outcome(inv *spec.Invocation, a updatecmd.Applied, rec selfupdate.Record) (
 // fails with. An update the service settles before it is stopped is left as the service settled it.
 func (u *updater) restoreUpdate(ctx context.Context, inv *spec.Invocation, mgr service.Manager, a updatecmd.Applied, reason string) error {
 	settled, err := u.restore(ctx, mgr, a.Installed.Path(), a.Installed.Backup(), reason)
-	if err != nil {
-		return &messageError{msg: fmt.Sprintf("%s does not work: %s; %v", a.To, reason, err), err: err}
-	}
 	if settled {
 		rec, _ := u.state(ctx)
-		if done, err := outcome(inv, a, rec); done {
-			return err
+		done, outcomeErr := outcome(inv, a, rec)
+		if !done {
+			outcomeErr = fmt.Errorf("%s is installed, but the record no longer says what became of it", a.To)
 		}
-		return fmt.Errorf("%s is installed, but the record no longer says what became of it", a.To)
+		return errors.Join(outcomeErr, err)
+	}
+	if err != nil {
+		return &messageError{msg: fmt.Sprintf("%s does not work: %s; %v", a.To, reason, err), err: err}
 	}
 	return fmt.Errorf("%s does not work, and the previous version is back: %s", a.To, reason)
 }
@@ -393,46 +394,52 @@ func (u *updater) rollback(ctx context.Context, inv *spec.Invocation) error {
 	}
 
 	settled, err := u.restore(ctx, mgr, target, backup, "rolled back by an operator with "+rollbackName)
+	if settled {
+		return errors.Join(selfupdate.ErrNoPendingUpdate, err)
+	}
 	if err != nil {
 		return err
-	}
-	if settled {
-		return selfupdate.ErrNoPendingUpdate
 	}
 	inv.Success("the previous binary is back at %s, and the service is started", target)
 	return nil
 }
 
 // restore stops the service, puts backup back over target, records the pending update rolled back
-// with reason and starts the service, whatever became of the steps after the stop. A cancelled ctx
-// does not cut it short, which would leave the service stopped. It reports whether the service had
-// settled the update by the time it stopped, so that nothing was put back.
+// with reason and starts the service, whatever became of the steps before. A cancelled ctx does not cut
+// it short, which would leave the service stopped. It reports whether the service had settled the update
+// by the time it stopped, so that nothing was put back; an error beside it is then that of the start.
 func (u *updater) restore(ctx context.Context, mgr service.Manager, target, backup, reason string) (settled bool, err error) {
 	ctx = context.WithoutCancel(ctx)
 	byHand := fmt.Sprintf("the previous binary is kept at %s: stop the service, move that file to %s and start the service", backup, target)
-	if err := u.bounded(ctx, mgr.Stop); err != nil {
-		return false, &messageError{msg: fmt.Sprintf("stopping the service failed: %v; %s", err, byHand), err: err}
-	}
-
-	var restored bool
-	err = u.bounded(ctx, func(ctx context.Context) (err error) {
-		restored, err = u.machine.Restore(ctx, target, backup, reason)
-		return err
-	})
-	switch {
-	case errors.Is(err, selfupdate.ErrNoPendingUpdate):
-		settled, err = true, nil
-	case restored && err != nil:
-		err = &messageError{
-			msg: fmt.Sprintf("the previous binary is back at %s, and its next start records the rollback, which could not be recorded: %v", target, err),
-			err: err,
+	var (
+		restored bool
+		after    string
+	)
+	if err = u.bounded(ctx, mgr.Stop); err != nil {
+		err = &messageError{msg: fmt.Sprintf("stopping the service failed: %v; %s", err, byHand), err: err}
+	} else {
+		err = u.bounded(ctx, func(ctx context.Context) (err error) {
+			restored, err = u.machine.Restore(ctx, target, backup, reason)
+			return err
+		})
+		switch {
+		case errors.Is(err, selfupdate.ErrNoPendingUpdate):
+			settled, err = true, nil
+		case restored && err != nil:
+			err = &messageError{
+				msg: fmt.Sprintf("the previous binary is back at %s, and its next start records the rollback, which could not be recorded: %v", target, err),
+				err: err,
+			}
+		case err != nil:
+			err = &messageError{msg: fmt.Sprintf("putting the previous binary back failed: %v; %s", err, byHand), err: err}
+		default:
+			after = fmt.Sprintf("the previous binary is back at %s, but ", target)
 		}
-	case err != nil:
-		err = &messageError{msg: fmt.Sprintf("putting the previous binary back failed: %v; %s", err, byHand), err: err}
 	}
 
+	// A stop that failed or was given up on may still have stopped the service.
 	if startErr := u.bounded(ctx, mgr.Start); startErr != nil {
-		err = errors.Join(err, fmt.Errorf("starting the service failed: %w", startErr))
+		err = errors.Join(err, fmt.Errorf("%sstarting the service failed: %w", after, startErr))
 	}
 	return settled, err
 }

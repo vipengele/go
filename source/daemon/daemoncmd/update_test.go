@@ -656,9 +656,9 @@ func TestUpdateNamesTheFilesWhenItCannotRestore(t *testing.T) {
 		"stop fails": {
 			errs:   map[string]error{"Stop": errStop},
 			wantIs: []error{errStop},
-			calls:  []string{"manager", "Status", "Restart", "Status", "Stop"},
+			calls:  []string{"manager", "Status", "Restart", "Status", "Stop", "Start"},
 		},
-		"no backup, and the start fails": {
+		"the start fails too": {
 			errs: map[string]error{"Start": errStart},
 			on: func(f updateFixture) map[string]func() {
 				return map[string]func(){"Stop": func() { _ = os.Remove(f.exe + ".old") }}
@@ -687,6 +687,36 @@ func TestUpdateNamesTheFilesWhenItCannotRestore(t *testing.T) {
 			assertCalls(t, mgr.fakeManager, tc.calls...)
 			f.assertInstalled(t)
 			assertPending(t, f)
+		})
+	}
+}
+
+func TestAFailedStartSaysWhatBecameOfTheUpdate(t *testing.T) {
+	tests := map[string]struct {
+		settle func(*selfupdate.Record)
+		want   string
+		not    string
+	}{
+		"restored":  {settle: func(*selfupdate.Record) {}, want: "the previous binary is back at ", not: "kept at"},
+		"confirmed": {settle: func(rec *selfupdate.Record) { rec.Status = selfupdate.StatusConfirmed }, not: "does not work"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			errStart := errors.New("start: exit 1")
+			f := newUpdateFixture(t)
+			mgr := newSequence(map[string]error{"Start": errStart}, service.StateRunning, service.StateFailed)
+			mgr.on = map[string]func(){"Stop": f.record(t, tc.settle)}
+			cfg := f.config(mgr.managerFunc())
+			cfg.ConfirmTimeout = time.Second
+
+			r := runUpdate(t, cfg, f.clock)
+			if !errors.Is(r.err, errStart) {
+				t.Fatalf("Run error = %v, want one matching the start's", r.err)
+			}
+			assertContains(t, "error", r.err.Error(), tc.want, "starting the service failed: start: exit 1")
+			if strings.Contains(r.err.Error(), tc.not) {
+				t.Errorf("error = %q, want it without %q", r.err, tc.not)
+			}
 		})
 	}
 }
@@ -863,7 +893,7 @@ func TestUpdateRollbackRefuses(t *testing.T) {
 			errs:  map[string]error{"Stop": service.ErrNotInstalled},
 			is:    service.ErrNotInstalled,
 			want:  "kept at",
-			calls: []string{"manager", "CheckPrivileges", "Stop"},
+			calls: []string{"manager", "CheckPrivileges", "Stop", "Start"},
 		},
 	}
 	for name, tc := range tests {
