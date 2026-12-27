@@ -266,6 +266,20 @@ func TestRootReadsNoStateOfTheUser(t *testing.T) {
 		}
 	})
 
+	t.Run("a link to itself", func(t *testing.T) {
+		f, asUser := rootFixture(t, userID)
+		asUser()
+
+		dir := f.stateDir(t)
+		if err := errors.Join(os.RemoveAll(dir), os.Symlink(dir, dir)); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := f.cfg.CheckDowngrade(t.Context(), dlTag); err != nil {
+			t.Errorf("CheckDowngrade = %v, want nil", err)
+		}
+	})
+
 	t.Run("a release to announce", func(t *testing.T) {
 		f, asUser := rootFixture(t, userID)
 		asUser()
@@ -395,26 +409,33 @@ func TestLoadStateFileAs(t *testing.T) {
 	tests := []struct {
 		name string
 		euid int
-		// owner and ownerErr are what the owner of every directory reads as.
-		owner    int
-		ownerErr error
-		want     State
+		// dirErr is the error reading the owner of the StateDir, and above the owner of every directory
+		// above it. The StateDir is root's.
+		dirErr  error
+		above   int
+		want    State
+		wantErr error
 	}{
 		{name: "root's own", want: want},
-		{name: "the user's", owner: userID},
-		{name: "the user's as the user", euid: userID, owner: userID, want: want},
-		{name: "an owner that cannot be read", ownerErr: errStat},
+		{name: "under the user's", above: userID},
+		{name: "under the user's as the user", euid: userID, above: userID, want: want},
+		{name: "an owner that cannot be read", dirErr: errStat, wantErr: errStat},
+		{name: "an owner that cannot be read under the user's", dirErr: errStat, above: userID},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := loadStateFileAs[State](dir, stateFileName, tt.euid, func(string) (int, error) {
-				return tt.owner, tt.ownerErr
+			got, err := loadStateFileAs[State](dir, stateFileName, tt.euid, func(path string) (int, error) {
+				if path == dir {
+					return 0, tt.dirErr
+				}
+
+				return tt.above, nil
 			})
-			if got != tt.want || !errors.Is(err, tt.ownerErr) {
-				t.Errorf("loadStateFileAs = %+v, %v, want %+v, %v", got, err, tt.want, tt.ownerErr)
+			if got != tt.want || !errors.Is(err, tt.wantErr) {
+				t.Errorf("loadStateFileAs = %+v, %v, want %+v, %v", got, err, tt.want, tt.wantErr)
 			}
 		})
 	}

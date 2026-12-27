@@ -74,10 +74,11 @@ golangci-lint run
   creates nothing and returns an error every caller ignores; a refused `loadStateFile` opens nothing
   and returns the zero value. So such a run updates but records no `HighestApplied`, takes the running
   `Version` as the downgrade floor, sends unconditional requests and abandons its background check at
-  the lock. An owner that cannot be found is an error for both. `state.WithInheritedOwner` and
-  `filelock.WithInheritedOwner` do not fit here: they are safe only where every directory above is
-  root's. `ownerOf` (`owner_unix.go`, `owner_other.go`) reads the owner. The tests gated on uid 0 run
-  in the `test as root` step of `ci-test.yml`, whose list names each.
+  the lock. An owner that cannot be found is an error for both, unless a directory above is another
+  account's. `state.WithInheritedOwner` and `filelock.WithInheritedOwner` do not fit here: they are
+  safe only where every directory above is root's. `ownerOf` (`owner_unix.go`, `owner_other.go`) reads
+  the owner. The tests gated on uid 0 run in the `test as root` step of `ci-test.yml`, whose list names
+  each.
 - `check.go` — `checkInputs` and `checkInputsFrom` (everything the gates read, through the `Config`
   seams, from a resolved `Config` and the stored `State`), `eligibility` and its `checkReason`: the
   gates in order are dev build, CI, no terminal, disabled, opted out
