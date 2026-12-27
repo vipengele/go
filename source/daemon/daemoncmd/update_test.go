@@ -713,7 +713,7 @@ func TestAFailedStartSaysWhatBecameOfTheUpdate(t *testing.T) {
 		not    string
 	}{
 		"restored":  {settle: func(*selfupdate.Record) {}, want: "the previous binary is back at ", not: "kept at"},
-		"confirmed": {settle: func(rec *selfupdate.Record) { rec.Status = selfupdate.StatusConfirmed }, not: "does not work"},
+		"confirmed": {settle: func(rec *selfupdate.Record) { rec.Status = selfupdate.StatusConfirmed }, want: `recorded as "confirmed"`, not: "does not work"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -731,6 +731,9 @@ func TestAFailedStartSaysWhatBecameOfTheUpdate(t *testing.T) {
 			assertContains(t, "error", r.err.Error(), tc.want, "starting the service failed: start: exit 1")
 			if strings.Contains(r.err.Error(), tc.not) {
 				t.Errorf("error = %q, want it without %q", r.err, tc.not)
+			}
+			if strings.Contains(r.stderr, "is restarted and runs") {
+				t.Errorf("stderr = %q, which says a service that did not start runs", r.stderr)
 			}
 		})
 	}

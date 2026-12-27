@@ -360,11 +360,13 @@ func (u *updater) restoreUpdate(ctx context.Context, inv *spec.Invocation, mgr s
 	settled, err := u.restore(ctx, mgr, a.Installed.Path(), a.Installed.Backup(), reason)
 	if settled {
 		rec, _ := u.state(ctx)
-		done, outcomeErr := outcome(inv, a, rec)
-		if !done {
-			outcomeErr = fmt.Errorf("%s is installed, but the record no longer says what became of it", a.To)
+		if err != nil {
+			return fmt.Errorf("the service has settled the update to %s, recorded as %q, but %w", a.To, rec.Status, err)
 		}
-		return errors.Join(outcomeErr, err)
+		if done, err := outcome(inv, a, rec); done {
+			return err
+		}
+		return fmt.Errorf("%s is installed, but the record no longer says what became of it", a.To)
 	}
 	if err != nil {
 		return &messageError{msg: fmt.Sprintf("%s does not work: %s; %v", a.To, reason, err), err: err}
