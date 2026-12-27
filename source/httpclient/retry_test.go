@@ -771,6 +771,76 @@ func TestRetryClassifierDecisionIsDroppedWithTheErrorATimeoutReplaces(t *testing
 	}
 }
 
+func TestRetryClassifierIsNotAskedAboutASendThePolicyEnded(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		beneath     bool
+		sent, asked int32
+	}{
+		"a timeout composed into the policy": {sent: 2, asked: 0},
+		"a TimeoutFilter beneath the Filter": {beneath: true, sent: 1, asked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h, p := composeRetryTimeout(t, 2, time.Second)
+
+			var sent, asked atomic.Int32
+
+			engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+				sent.Add(1)
+				<-req.Context().Done()
+
+				return nil, req.Context().Err()
+			})
+
+			var beneath []Filter
+
+			if tc.beneath {
+				h, p = newRetryHarness(t, 2, 0)
+
+				timeout, err := resilience.NewTimeout("api", time.Second, resilience.WithClock(h.clock))
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				f, err := TimeoutFilter(timeout)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				beneath = []Filter{f}
+			}
+
+			retry, err := RetryFilter(p, WithRetryClassifier(func(RetryOutcome) (RetryDecision, bool) {
+				asked.Add(1)
+
+				return DoNotRetry(), true
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			tr, err := NewChain(engine, append(beneath, retry)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			resp, err := h.roundTrip(tr, newRetryRequest(t, t.Context(), http.MethodGet, nil), 2*time.Second)
+
+			var refusal *resilience.RefusalError
+			if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout || resp != nil {
+				t.Fatalf("RoundTrip = %v, %v; want a timeout refusal", resp, err)
+			}
+
+			if sent.Load() != tc.sent || asked.Load() != tc.asked {
+				t.Errorf("sent %d times, classifier asked %d times; want %d, %d", sent.Load(), asked.Load(), tc.sent, tc.asked)
+			}
+		})
+	}
+}
+
 // composeRetriesTimeout returns a policy whose outer retry runs an inner one, which bounds
 // each of its attempts by a timeout of a second and then by the members.
 // Each member is built from the harness whose clock the timeout runs on.

@@ -110,17 +110,21 @@ func RetryWithBackoff() RetryDecision {
 	return RetryDecision{retry: true, backoff: true}
 }
 
-// DoNotRetry returns the decision to send the request no more, whatever the attempt ended with.
+// DoNotRetry returns the decision to send the request no more. It decides only an attempt the
+// classifier is asked about (WithRetryClassifier).
 func DoNotRetry() RetryDecision {
 	return RetryDecision{}
 }
 
 // WithRetryClassifier sets the function that decides whether an attempt is followed by another. The
 // Filter asks classify about every response, one of status 200 included, and about every error of
-// the Transport it wraps. A decision returned with true replaces the Filter's rules on the status,
-// on the method and on Retry-After for that attempt; false keeps them. The last
-// WithRetryClassifier given is the one that applies, and a nil classify selects the Filter's own
-// rules. Requests sent at once call classify concurrently.
+// the Transport it wraps, except the error of a send the policy ended, such as by a timeout composed
+// into it: that attempt fails with the policy's error, and the Filter's own rules decide on it. A
+// caller who wants to decide on timeouts puts a TimeoutFilter in the chain, whose order places it
+// beneath the retry Filter, in place of composing the timeout into the policy. A decision returned
+// with true replaces the Filter's rules on the status, on the method and on Retry-After for that
+// attempt; false keeps them. The last WithRetryClassifier given is the one that applies, and a nil
+// classify selects the Filter's own rules. Requests sent at once call classify concurrently.
 //
 // A decision to retry also overrides the rule that only an idempotent request is sent again: it is
 // the caller's statement that the server did nothing with the request, so a POST the server may
@@ -185,8 +189,8 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 //   - the response asks, with Retry-After, for no wait longer than the ceiling
 //     (WithRetryAfterCeiling).
 //
-// WithRetryClassifier lets the caller decide for an attempt in place of the rules on the status, the
-// method and Retry-After.
+// WithRetryClassifier lets the caller decide for an attempt, except one the policy ended, in place of
+// the rules on the status, the method and Retry-After.
 //
 // The wait before a retry is the failed response's Retry-After, in seconds or as an HTTP date on
 // the Filter's clock (WithRetryClock), a date in the past counting as no wait; without one it is
