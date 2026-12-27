@@ -29,7 +29,9 @@
 // it refuses calls with a *RefusalError for ReasonCircuitOpen whose RetryAfter is the time left;
 // half-open, it admits a few trial calls that close it or open it again. It owns no timer: the move
 // from open to half-open is read from the clock on the next call or state read. A caller's context
-// that ended is not a failure. WithFailurePredicate replaces the predicate for one call.
+// that ended is not a failure. A refusal of a policy inside the breaker, a timeout apart, counts as
+// neither a failure nor a success unless the failure predicate counts it as a failure.
+// WithFailurePredicate replaces the predicate for one call.
 //
 // # The rate limiter
 //

@@ -99,6 +99,7 @@ func TestCircuitBreakerRejectsABadConfig(t *testing.T) {
 		{"negative window time", "b", func(c *resilience.CircuitConfig) { c.WindowTime = -1 }, "WindowTime"},
 		{"no window", "b", func(c *resilience.CircuitConfig) { c.WindowCalls = 0 }, "WindowCalls"},
 		{"no min calls", "b", func(c *resilience.CircuitConfig) { c.MinCalls = 0 }, "MinCalls"},
+		{"min calls above window calls", "b", func(c *resilience.CircuitConfig) { c.MinCalls = 5 }, "MinCalls"},
 		{"no open for", "b", func(c *resilience.CircuitConfig) { c.OpenFor = 0 }, "OpenFor"},
 		{"no half-open calls", "b", func(c *resilience.CircuitConfig) { c.HalfOpenCalls = 0 }, "HalfOpenCalls"},
 	}
@@ -134,6 +135,17 @@ func TestCircuitBreakerRejectsABadConfig(t *testing.T) {
 
 		cfg := good
 		cfg.WindowCalls = 0
+		cfg.WindowTime = time.Minute
+		if _, err := resilience.NewCircuitBreaker("b", cfg); err != nil {
+			t.Fatalf("err = %v, want nil", err)
+		}
+	})
+
+	t.Run("a time window takes min calls above window calls", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := good
+		cfg.MinCalls = 1000
 		cfg.WindowTime = time.Minute
 		if _, err := resilience.NewCircuitBreaker("b", cfg); err != nil {
 			t.Fatalf("err = %v, want nil", err)
@@ -564,6 +576,105 @@ func TestCircuitBreakerDefaultPredicateIgnoresRefusalsButCountsTimeouts(t *testi
 			_ = f.cb.Do(context.Background(), func(context.Context) error { return tt.err })
 			f.wantState(tt.wantState)
 		})
+	}
+}
+
+func TestCircuitBreakerOpensWithMinCallsEqualToWindowCalls(t *testing.T) {
+	t.Parallel()
+
+	f := newCircuit(t, func(c *resilience.CircuitConfig) { c.MinCalls = 4 })
+	for range 3 {
+		_ = f.fail()
+	}
+	f.wantState(resilience.StateClosed)
+	_ = f.fail()
+	f.wantState(resilience.StateOpen)
+}
+
+func TestCircuitBreakerIgnoresARefusalThePredicateRejects(t *testing.T) {
+	t.Parallel()
+
+	always := func(verdict bool) func(resilience.Attempt) bool {
+		return func(resilience.Attempt) bool { return verdict }
+	}
+	predicates := []struct {
+		name             string
+		configured, call func(resilience.Attempt) bool
+		refusal          string // how a refusal other than a timeout counts
+		timeout          string // how a timeout counts
+	}{
+		{"default", nil, nil, "ignored", "failure"},
+		{"configured false", always(false), nil, "ignored", "success"},
+		{"configured true", always(true), nil, "failure", "failure"},
+		{"call false", always(true), always(false), "ignored", "success"},
+		{"call true", always(false), always(true), "failure", "failure"},
+	}
+	errs := []struct {
+		name    string
+		err     error
+		timeout bool
+	}{
+		{"circuit open", resilience.NewRefusal("inner", resilience.ReasonCircuitOpen), false},
+		{"rate limit", resilience.NewRefusal("inner", resilience.ReasonRateLimit), false},
+		{"bulkhead full", resilience.NewRefusal("inner", resilience.ReasonBulkheadFull), false},
+		{"wrapped", fmt.Errorf("w: %w", resilience.NewRefusal("inner", resilience.ReasonBulkheadWait)), false},
+		{"timeout", resilience.NewRefusal("inner", resilience.ReasonTimeout), true},
+	}
+	closed := map[string]resilience.CircuitSnapshot{
+		"ignored": {State: resilience.StateClosed},
+		"success": {State: resilience.StateClosed, Calls: 1},
+		"failure": {State: resilience.StateClosed, Calls: 1, Failures: 1, FailureRate: 1},
+	}
+	trial := map[string]resilience.State{
+		"ignored": resilience.StateHalfOpen,
+		"success": resilience.StateClosed,
+		"failure": resilience.StateOpen,
+	}
+
+	for _, p := range predicates {
+		for _, e := range errs {
+			t.Run(p.name+"/"+e.name, func(t *testing.T) {
+				t.Parallel()
+
+				want := p.refusal
+				if e.timeout {
+					want = p.timeout
+				}
+				ctx := context.Background()
+				if p.call != nil {
+					ctx = resilience.WithFailurePredicate(ctx, p.call)
+				}
+				op := func(context.Context) error { return e.err }
+
+				f := newCircuit(t, func(c *resilience.CircuitConfig) {
+					c.HalfOpenCalls = 1
+					c.FailurePredicate = p.configured
+				})
+				if err := f.cb.Do(ctx, op); !errors.Is(err, e.err) {
+					t.Errorf("err = %v, want %v unchanged", err, e.err)
+				}
+				if got := f.cb.Snapshot(); got != closed[want] {
+					t.Errorf("closed: snapshot = %+v, want %+v", got, closed[want])
+				}
+
+				f.cb.Reset()
+				for range 2 {
+					_ = f.cb.Do(resilience.WithFailurePredicate(ctx, always(true)), op)
+				}
+				f.wantState(resilience.StateOpen)
+				f.clock.Advance(time.Minute)
+
+				_ = f.cb.Do(ctx, op)
+				f.wantState(trial[want])
+				if want != "ignored" {
+					return
+				}
+				if err := f.succeed(); err != nil {
+					t.Errorf("next trial: err = %v, want nil: the slot was given back", err)
+				}
+				f.wantState(resilience.StateClosed)
+			})
+		}
 	}
 }
 

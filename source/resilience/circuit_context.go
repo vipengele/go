@@ -10,8 +10,8 @@ type circuitPredicateKey struct{}
 // circuit breaker that runs under it, as if CircuitConfig.FailurePredicate were fn. The breaker
 // itself is unchanged. Only the outermost circuit breaker under the context reads it; the
 // operation and the policies it calls receive a context without it. A nil fn removes an override
-// set earlier. Like the configured predicate, fn runs only for an attempt that failed and whose
-// outcome the breaker does not ignore.
+// set earlier. Like the configured predicate, fn never sees a success or the error of a caller's
+// ended context, and a refusal it rejects is ignored rather than counted as a success.
 func WithFailurePredicate(ctx context.Context, fn func(Attempt) bool) context.Context {
 	return context.WithValue(ctx, circuitPredicateKey{}, fn)
 }
