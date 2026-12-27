@@ -52,10 +52,11 @@ go mod tidy
   `ClientCredentials` token request goes through its own `Transport`, logged only when that is a
   `Client` (`WithClientCredentialsTransport`).
 - `Engine` sends `req.Clone(...)` through an `*http.Client`, so the client's `CheckRedirect`, `Jar`
-  and `Timeout` apply beneath every Filter. `NewEngine` builds its own `http.Transport` with
+  and `Timeout` apply beneath every Filter. `NewEngineWithRedirects` is the default Engine under the
+  caller's `CheckRedirect`, which replaces `RedirectPolicy` whole (a nil one panics). `NewEngine` builds its own `http.Transport` with
   `http.DefaultTransport`'s settings rather than cloning the global, which any package can replace.
 - `RedirectPolicy.CheckRedirect` gets `via` with the original request at `via[0]`, so
-  `MaxRedirects` is exceeded when `len(via) > MaxRedirects`. It compares a redirect's host and
+  `MaxRedirects` is exceeded when `len(via) > MaxRedirects`, a `*RedirectLimitError`. It compares a redirect's host and
   authority with the original request, and its scheme with the previous hop: an https hop to a
   non-https URL is refused unless `AllowInsecureDowngrade`, whether or not `AllowOtherHosts` is
   set. Hostnames fold case only when both are ASCII; an IPv6 zone compares exactly. A redirect is
@@ -149,7 +150,14 @@ go mod tidy
   `Retry-After` (seconds or a date) exceeds the 30 s ceiling. It returns the last response when
   the attempts run out and records `Attempts`; the breaker records `CircuitState`. A request
   whose `Trailer` field is non-nil is sent once, its one attempt sharing the caller's map: the body
-  writes the trailer values to it at EOF, while a further attempt's `Clone` would iterate it.
+  writes the trailer values to it at EOF, while a further attempt's `Clone` would iterate it. A
+  refused redirect (`RedirectHostError`, `RedirectSchemeError`, `RedirectBodyError`,
+  `RedirectLimitError`) is never retried. `WithRetryClassifier` decides per attempt in place of the
+  status, method and `Retry-After` rules, but cannot override those refusals, policy and config
+  errors, an ended context, replayability, trailers or the attempt limit. It runs inside the attempt
+  under the policy's context, and its decision travels in the attempt's error (`classifiedError`).
+  An answer it retries is a failure to a breaker composed into the retry policy; a
+  `CircuitBreakerFilter` beneath judges the response by itself, without the decision.
 - The timeout and bulkhead Filters use `Deadline` and `Acquire` rather than `Do`, because `Do`
   ends the context or frees the place when the call returns, with the body still unread. The
   deadline and the place are released when the response body is closed, or at once on an error or

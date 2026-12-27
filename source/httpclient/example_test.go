@@ -181,6 +181,128 @@ func ExampleWithPolicySet() {
 	// Output: in stock 2
 }
 
+// A classifier decides which answers are retried, here a 403 whose body names a rate limit. A policy
+// set option builds its retry Filter without one, so the Filter is added after the option, under the
+// same name, and replaces the set's.
+func ExampleWithRetryClassifier() {
+	var served atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if served.Add(1) == 1 {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = fmt.Fprint(w, "rate limit exceeded")
+
+			return
+		}
+
+		_, _ = fmt.Fprint(w, "in stock")
+	}))
+	defer server.Close()
+
+	backoff, err := resilience.FixedBackoff(time.Millisecond)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	set, err := resilience.NewPolicySet(resilience.WithNameConfig("inventory", func(c *resilience.RetryConfig) {
+		c.MaxAttempts = 3
+		c.Backoff = backoff
+	}))
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	policy, err := resilience.Get[resilience.RetryConfig](set, "inventory")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	retry, err := httpclient.RetryFilter(policy, httpclient.WithRetryClassifier(
+		func(o httpclient.RetryOutcome) (httpclient.RetryDecision, bool) {
+			if o.Response == nil || o.Response.StatusCode != http.StatusForbidden {
+				return httpclient.DoNotRetry(), false // keep the Filter's rules
+			}
+
+			head, err := o.Body(1024)
+			if err != nil || !bytes.Contains(head, []byte("rate limit")) {
+				return httpclient.DoNotRetry(), false
+			}
+
+			return httpclient.RetryWithBackoff(), true
+		}))
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	client, err := httpclient.New(
+		httpclient.WithBaseURL(server.URL),
+		httpclient.WithPolicySet(set, "inventory"),
+		httpclient.WithFilter(retry),
+	)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	body, err := client.Get("/stock").Text(ctx)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println(body)
+	// Output: in stock
+}
+
+// NewEngineWithRedirects follows redirects under the caller's rule. This one returns a redirect to
+// /login unfollowed, and leaves every other one to RedirectPolicy.
+func ExampleNewEngineWithRedirects() {
+	server := httptest.NewServer(http.RedirectHandler("/login", http.StatusFound))
+	defer server.Close()
+
+	engine := httpclient.NewEngineWithRedirects(func(req *http.Request, via []*http.Request) error {
+		if req.URL.Path == "/login" {
+			return http.ErrUseLastResponse
+		}
+
+		return httpclient.RedirectPolicy{}.CheckRedirect(req, via)
+	})
+
+	client, err := httpclient.New(httpclient.WithBaseURL(server.URL), httpclient.WithEngine(engine))
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	resp, err := client.Get("/account").Response(ctx)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	fmt.Println(resp.StatusCode, resp.Header.Get("Location"))
+	// Output: 302 /login
+}
+
 // WithPolicySetBy resolves the policies per request, here by host, so each host has its own
 // circuit breaker. The base URL bounds the hosts, so the namer names a bounded set of values; the
 // host is lower-cased and loses its port so one host has one name.

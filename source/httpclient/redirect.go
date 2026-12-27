@@ -89,7 +89,7 @@ const defaultMaxRedirects = 10
 // synchronously and is given no context, so the request's context does not interrupt it: a
 // GetBody that can block bounds its own work.
 //
-// NewEngine applies a RedirectPolicy itself. For a caller's own *http.Client, set the client's
+// NewEngine applies a RedirectPolicy itself, and NewEngineWithRedirects takes the caller's own rule. For a caller's own *http.Client, set the client's
 // CheckRedirect to the policy's CheckRedirect method before passing it to NewClientEngine.
 type RedirectPolicy struct {
 	// AllowOtherHosts lets a redirect reach a host other than that of the original request, and

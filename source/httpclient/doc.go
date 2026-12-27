@@ -132,11 +132,19 @@
 // Idempotency-Key header or the Idempotent attribute set to true, and its body is absent or
 // replayable. A request declaring trailers is sent once: its body writes the trailer values to
 // the request's Trailer map as it ends, which a further attempt would read. A refusal of a policy
-// and a configuration error are never retried. The wait is the response's Retry-After, in seconds
+// and a configuration error are never retried, nor is a redirect a RedirectPolicy refuses
+// (RedirectHostError, RedirectSchemeError, RedirectBodyError or RedirectLimitError). The wait is the response's Retry-After, in seconds
 // or as an HTTP date, and a response asking for more than the ceiling, 30 seconds by default
 // (WithRetryAfterCeiling), is not retried. When the attempts run out the last response is returned,
 // so the terminals report its status. The Attempts attribute holds the number of attempts made, and
 // CircuitState the state of the circuit the breaker consulted.
+//
+// WithRetryClassifier lets the caller decide for each attempt, in place of the rules on the status,
+// the method and Retry-After: RetryAfter, RetryWithBackoff or DoNotRetry. A policy set option builds
+// its retry Filter with no options, so a caller who wants a classifier adds the Filter with
+// WithFilter after that option, which replaces the set's Filter of the same name. For
+// WithPolicySet(set, name) it is RetryFilter on the policy resilience.Get[resilience.RetryConfig]
+// returns for name, named "<name>/retry"; for WithPolicySetBy it is RetryFilterBy, named "retry".
 //
 // The timeout and bulkhead Filters hold their deadline and their place for as long as the response
 // body is open: both are released when the body is closed, or at once when the send fails or the
@@ -182,9 +190,10 @@
 // The Filter sees one request and one response: a redirect is followed by the Engine beneath it, so
 // the Filter never sees a hop, and the token is not sent along by the Filter itself. The default
 // Engine's redirect policy (RedirectPolicy) deletes credentials, Authorization included, from a
-// redirect to another authority. An Engine over a caller's *http.Client does so only when the
-// caller has set that client's CheckRedirect to the policy's CheckRedirect method; otherwise
-// net/http's own rule applies.
+// redirect to another authority. A caller's own rule, given to NewEngineWithRedirects or set as the
+// CheckRedirect of a NewClientEngine client, replaces the default one whole, and removes them only
+// when it ends by calling RedirectPolicy.CheckRedirect. A NewClientEngine client with no
+// CheckRedirect follows net/http's own rule.
 //
 // A failed token request is a *TokenRefusedError when the token endpoint refuses it with a 400 or
 // a 401, and a *TokenEndpointError for any other failure. Neither carries the client secret or a
