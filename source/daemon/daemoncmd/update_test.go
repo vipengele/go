@@ -654,9 +654,9 @@ func TestUpdateReportsWhatTheServiceSettledBeforeItStopped(t *testing.T) {
 		settle func(*selfupdate.Record)
 		want   string
 	}{
-		"confirmed":   {settle: func(rec *selfupdate.Record) { rec.Status = selfupdate.StatusConfirmed }},
-		"rolled back": {settle: func(rec *selfupdate.Record) { rec.Status = selfupdate.StatusRolledBack }, want: "the service has put the previous version back"},
-		"forgotten":   {settle: func(rec *selfupdate.Record) { *rec = selfupdate.Record{} }, want: "no longer says what became of it"},
+		"confirmed":               {settle: func(rec *selfupdate.Record) { rec.Status = selfupdate.StatusConfirmed }},
+		"recorded as rolled back": {settle: func(rec *selfupdate.Record) { rec.Status = selfupdate.StatusRolledBack }, want: "but " + toVersion + " is still installed"},
+		"forgotten":               {settle: func(rec *selfupdate.Record) { *rec = selfupdate.Record{} }, want: "no longer says what became of it"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

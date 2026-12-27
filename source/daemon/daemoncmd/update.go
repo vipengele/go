@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -356,6 +357,11 @@ func outcome(inv *spec.Invocation, a updatecmd.Applied, rec selfupdate.Record) (
 		inv.Info("the service is restarted and runs %s", a.To)
 		return true, nil
 	case selfupdate.StatusRolledBack:
+		// A build of another version records a rollback without moving a file.
+		if _, err := os.Lstat(a.Installed.Backup()); err == nil {
+			return true, fmt.Errorf("the update to %s is recorded as rolled back, but %s is still installed: %q; "+
+				"the previous binary is kept at %s", a.To, a.To, rec.Reason, a.Installed.Backup())
+		}
 		return true, fmt.Errorf("%s does not work, and the service has put the previous version back: %q", a.To, rec.Reason)
 	default:
 		return false, nil
