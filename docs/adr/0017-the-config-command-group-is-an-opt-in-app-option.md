@@ -44,7 +44,10 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
   the copy unchanged, leaves the original untouched. A valid result is chmodded 0600 and renamed
   over the file by `state.Replace` of `go.vipengele.org/cli/state`, which syncs the file and its
   directory; the chmod follows the editor because an editor that saves by rename leaves a new inode
-  at the umask default. The temporary directory is removed on every exit. The default launcher hands
+  at the umask default. When `config.yaml` is a symbolic link, as a dotfile manager makes it, "the
+  file" is the one the link leads to: the temporary directory is made beside that file, the rename
+  lands on it and the link stays. A link that leads to no file is an error before any editor opens.
+  The temporary directory is removed on every exit. The default launcher hands
   the editor the invocation's standard streams as they are and so requires all three to be
   `*os.File`, because `exec.Cmd` copies any other reader or writer through a pipe and the editor
   then has no terminal; tests inject an `Editor` instead.

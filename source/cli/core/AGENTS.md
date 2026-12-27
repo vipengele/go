@@ -199,7 +199,8 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   (`ErrNotLoaded` without one; JSON keeps `path` and adds `layers [{name, path}]`), `edit` edits a
   copy in a `.edit-*` directory beside the file and replaces the file at 0600 only when the copy
   validates (user file only, so it cannot see a problem that appears only once the overlay is
-  merged; `path` is the user file too), with a `re-edit? [Y/n]` prompt; editor `$VISUAL` then
+  merged; `path` is the user file too), writing the file a symbolic link leads to and keeping the
+  link (one that leads to no file is an error), with a `re-edit? [Y/n]` prompt; editor `$VISUAL` then
   `$EDITOR`, via `Options.Editor` in tests, else the default launcher, which needs `*os.File` stdio
   and holds the run's interrupts while the editor runs; an `Options.Editor` holds nothing.
   `path`, `validate` and `edit` carry `SkipConfig`; `show` does not. JSON follows

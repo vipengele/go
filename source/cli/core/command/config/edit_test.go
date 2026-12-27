@@ -682,3 +682,90 @@ func TestEditReportsAnAnswerItCannotRead(t *testing.T) {
 	assertContent(t, opts.Path, original)
 	assertNoTempDir(t, opts.Path)
 }
+
+func TestEditWritesTheFileALinkLeadsTo(t *testing.T) {
+	tests := []struct {
+		name string
+		// link makes a link at path that leads to target.
+		link func(path, target string) error
+	}{
+		{"absolute", func(path, target string) error { return os.Symlink(target, path) }},
+		{"relative", func(path, target string) error {
+			rel, err := filepath.Rel(filepath.Dir(path), target)
+			return errors.Join(err, os.Symlink(rel, path))
+		}},
+		{"through a link", func(path, target string) error {
+			second := path + ".link"
+			return errors.Join(os.Symlink(target, second), os.Symlink(second, path))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, fake := editWith(t, "", validEdit)
+			target := filepath.Join(t.TempDir(), "dot.yaml")
+			if err := os.WriteFile(target, []byte("name: tool\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.link(opts.Path, target); err != nil {
+				t.Skipf("cannot link: %v", err)
+			}
+			link, err := os.Readlink(opts.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var opened string
+			opts.Editor = func(ctx context.Context, env *spec.Env, path string) error {
+				opened = path
+				return fake.edit(ctx, env, path)
+			}
+			r := runEdit(t, opts, terminalEnv(""))
+			if r.err != nil {
+				t.Fatalf("Run: %v", r.err)
+			}
+			if got, err := os.Readlink(opts.Path); err != nil || got != link {
+				t.Errorf("link after the edit = %q, %v; want %q", got, err, link)
+			}
+			assertFile(t, target, validEdit)
+			assertNoTempDir(t, target)
+			if got := fake.seen[0]; got != "name: tool\n" {
+				t.Errorf("editor opened %q, want the target's content", got)
+			}
+			if got, want := filepath.Base(opened), filepath.Base(opts.Path); got != want {
+				t.Errorf("editor opened a copy named %q, want %q", got, want)
+			}
+			dir, err := filepath.EvalSymlinks(filepath.Dir(target))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := filepath.Dir(filepath.Dir(opened)); got != dir {
+				t.Errorf("temporary directory made in %q, want %q, beside the target", got, dir)
+			}
+			if want := opts.Path + " updated"; !strings.Contains(r.stderr, want) {
+				t.Errorf("stderr = %q, want %q", r.stderr, want)
+			}
+		})
+	}
+}
+
+func TestEditRefusesALinkToAMissingFile(t *testing.T) {
+	opts := options(t, "")
+	opts.Editor = neverCalled(t)
+	target := filepath.Join(t.TempDir(), "missing.yaml")
+	if err := os.Symlink(target, opts.Path); err != nil {
+		t.Skipf("cannot link: %v", err)
+	}
+	r := runEdit(t, opts, terminalEnv(""))
+	if !errors.Is(r.err, fs.ErrNotExist) {
+		t.Fatalf("Run = %v, want an error matching fs.ErrNotExist", r.err)
+	}
+	for _, want := range []string{opts.Path, filepath.Base(target)} {
+		if !strings.Contains(r.err.Error(), want) {
+			t.Errorf("error %q does not name %q", r.err, want)
+		}
+	}
+	if got, err := os.Readlink(opts.Path); err != nil || got != target {
+		t.Errorf("link after the refusal = %q, %v; want %q", got, err, target)
+	}
+	assertNoTempDir(t, opts.Path)
+	assertNoTempDir(t, target)
+}

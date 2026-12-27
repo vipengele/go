@@ -99,7 +99,8 @@ func WithInheritedOwner() Option {
 // is opened for both before it takes mode.
 //
 // tmp and final must be in the same directory, or at least on the same filesystem; a rename
-// across filesystems fails and that failure is returned.
+// across filesystems fails and that failure is returned. A symbolic link at final is itself
+// replaced, and the file it leads to keeps its content.
 //
 // On any failure before the rename, tmp is removed (best effort) and the error returned. Once
 // the rename has succeeded tmp no longer exists, so a failure to sync the directory leaves
@@ -112,7 +113,8 @@ func Replace(tmp, final string, mode os.FileMode) error {
 // temporary file in path's directory and moves it over path with Replace. The temporary file
 // never remains after WriteFile returns, whether it succeeds or fails. The directory must
 // exist. The file belongs to the account that writes it, whoever owned the file it replaces,
-// unless WithInheritedOwner is given.
+// unless WithInheritedOwner is given. A symbolic link at path is itself replaced, and the file it
+// leads to keeps its content.
 func WriteFile(path string, data []byte, mode os.FileMode, opts ...Option) error {
 	s := newSteps()
 	for _, opt := range opts {

@@ -40,7 +40,10 @@ var ErrNotFileStdio = errors.New("the editor needs the standard streams to be fi
 const editMode = 0o600
 
 // newEdit returns "config edit", which opens a copy of the file at opts.Path in an editor and
-// moves it over opts.Path once the editor leaves it valid.
+// moves it over that file once the editor leaves it valid.
+//
+// The file is the one opts.Path leads to when it is a symbolic link, which stays as it is. A link
+// that leads to no file is an error, and no editor is opened.
 //
 // The standard input must be a terminal, as [spec.Env.IsTerminal] reports it; otherwise the
 // command returns an error matching [ErrNoTerminal] and creates nothing. The editor is
@@ -48,7 +51,7 @@ const editMode = 0o600
 // invocation's Env looks them up; with neither the error matches [ErrNoEditor].
 //
 // The copy is a file with the base name of opts.Path, so that problems name "config.yaml:3", in a
-// new directory ".edit-*" beside opts.Path. The directory of opts.Path is created with mode 0700
+// new directory ".edit-*" beside the file. The directory of opts.Path is created with mode 0700
 // when it is missing, and the temporary directory is removed however the command ends. The copy
 // holds the bytes of the file, or the commented default [cfg.Seed] writes when there is no file.
 //
@@ -56,7 +59,7 @@ const editMode = 0o600
 // under the copy, parsed strictly, and the result checked by T's Validator; the environment is not
 // read. A copy whose bytes equal what it started with is no change: the command writes "no
 // changes" on stderr and leaves opts.Path as it is, which for a missing file means no file is
-// created. A valid changed copy is given mode 0600 and renamed over opts.Path. An invalid copy has
+// created. A valid changed copy is given mode 0600 and renamed over the file. An invalid copy has
 // its problems written on stderr, followed by the prompt "re-edit? [Y/n]" answered by a line of
 // the standard input: an empty answer, "y" or "yes" opens the same copy again, and "n", "no" or
 // the end of the input declines, returning an error matching [ErrEditAbandoned] with opts.Path
@@ -90,7 +93,11 @@ func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], edi
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("config edit: %w", err)
 	}
-	tempDir, err := os.MkdirTemp(dir, ".edit-*")
+	file, err := resolve(opts.Path)
+	if err != nil {
+		return fmt.Errorf("config edit: %s: %w", opts.Path, err)
+	}
+	tempDir, err := os.MkdirTemp(filepath.Dir(file), ".edit-*")
 	if err != nil {
 		return fmt.Errorf("config edit: %w", err)
 	}
@@ -117,7 +124,7 @@ func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], edi
 		}
 		_, loadErr := cfg.Load(opts.Defaults, cfg.File(temp))
 		if loadErr == nil {
-			if err := state.Replace(temp, opts.Path, editMode); err != nil {
+			if err := state.Replace(temp, file, editMode); err != nil {
 				return fmt.Errorf("config edit: %w", err)
 			}
 			inv.Success("%s updated", opts.Path)
@@ -132,6 +139,15 @@ func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], edi
 			return fmt.Errorf("config edit: %w: %s unchanged", ErrEditAbandoned, opts.Path)
 		}
 	}
+}
+
+// resolve returns the file path leads to through symbolic links, and path itself when nothing is
+// there. A link that leads to no file is an error.
+func resolve(path string) (string, error) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return path, nil
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 // prepareCopy writes the copy the editor opens at temp, which does not exist yet: the bytes of the

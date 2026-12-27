@@ -16,8 +16,9 @@
 //     that set it. It reads the configuration the context carries, stored by [With], so the code
 //     that runs before it loads it.
 //   - "edit" opens a copy of the file in an editor and moves it over the file only once the copy
-//     is valid, checked as "validate" checks the file; the file it writes has mode 0600. It needs
-//     a terminal on the standard input and carries [spec.SkipConfig], so it repairs a broken file.
+//     is valid, checked as "validate" checks the file; the file it writes has mode 0600. A
+//     symbolic link stays, and the file it leads to is written. It needs a terminal on the
+//     standard input and carries [spec.SkipConfig], so it repairs a broken file.
 //
 // "path" and "show" write JSON when [spec.Output.Format] is [spec.FormatJSON], as it is under
 // the standard --json or --output json of a cli.App; neither declares a flag of its own.
