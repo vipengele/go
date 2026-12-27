@@ -154,8 +154,11 @@
 //
 // The exit code of an error is, first match wins:
 //  1. 130, with nothing written, when the run's context is cancelled and the error is
-//     [context.Canceled]. A run function that cancels or times out a context it derived itself
-//     while the run's context is live is not interrupted;
+//     [context.Canceled], itself or wrapped. One that joins it with any other error is not an
+//     interruption, whether [errors.Join] or a [fmt.Errorf] with several %w joined them: rules 2
+//     to 5 give its code and it is written whole, so a failed cleanup is not lost. A run function
+//     that cancels or times out a context it derived itself while the run's context is live is not
+//     interrupted;
 //  2. the code of the first [spec.CodedError] the error carries, when it is 1 or 3 through 125,
 //     or 2 on a command annotated [spec.ExitsTwo]; any other code is ignored;
 //  3. the code of the first match among the [WithExitCode] and [WithExitCodeAs] registrations, in

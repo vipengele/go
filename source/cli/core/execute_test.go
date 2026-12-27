@@ -598,9 +598,22 @@ func TestExecuteArgsInterrupts(t *testing.T) {
 	}
 }
 
+// netCancelled is an error that says it is a cancellation through its Is method, as those of the net
+// package do.
+type netCancelled struct{}
+
+func (netCancelled) Error() string        { return "operation was canceled" }
+func (netCancelled) Is(target error) bool { return target == context.Canceled }
+
+// emptyJoin is a joined error that holds none.
+type emptyJoin struct{}
+
+func (emptyJoin) Error() string   { return "empty" }
+func (emptyJoin) Unwrap() []error { return nil }
+
 // TestExecuteArgsErrorAfterAnInterruptKeepsItsCode pins that an interrupt changes the code of
-// context.Canceled alone: every other error the run returns once its context is cancelled is
-// written and keeps the code it has without an interrupt.
+// context.Canceled alone: every other error the run returns once its context is cancelled, one
+// joined to a cancellation included, is written and keeps the code it has without an interrupt.
 func TestExecuteArgsErrorAfterAnInterruptKeepsItsCode(t *testing.T) {
 	boom := errors.New("boom")
 	tests := []struct {
@@ -616,6 +629,22 @@ func TestExecuteArgsErrorAfterAnInterruptKeepsItsCode(t *testing.T) {
 			want: result{code: cli.ExitError, stderr: "tool: context deadline exceeded\n"}},
 		{name: "wrapped context canceled", err: fmt.Errorf("fetch: %w", context.Canceled),
 			want: result{code: cli.ExitInterrupted}},
+		{name: "cancellations joined", err: errors.Join(context.Canceled, fmt.Errorf("fetch: %w", context.Canceled)),
+			want: result{code: cli.ExitInterrupted}},
+		{name: "cancellation of an Is method", err: fmt.Errorf("dial: %w", errors.Join(netCancelled{})),
+			want: result{code: cli.ExitInterrupted}},
+		{name: "plain error joined", err: errors.Join(context.Canceled, boom),
+			want: result{code: cli.ExitError, stderr: "tool: 2 errors\n  • context canceled\n  • boom\n"}},
+		{name: "coded error joined", err: errors.Join(context.Canceled, spec.Coded(7, boom)),
+			want: result{code: 7, stderr: "tool: 2 errors\n  • context canceled\n  • boom\n"}},
+		{name: "reported error joined", err: errors.Join(context.Canceled, spec.Reported(boom)),
+			want: result{code: cli.ExitError}},
+		{name: "error joined below a wrap", err: fmt.Errorf("fetch: %w", errors.Join(context.Canceled, boom)),
+			want: result{code: cli.ExitError, stderr: "tool: fetch\n  • context canceled\n  • boom\n"}},
+		{name: "error in one wrap", err: fmt.Errorf("%w: %w", boom, context.Canceled),
+			want: result{code: cli.ExitError, stderr: "tool: boom: context canceled\n"}},
+		{name: "nothing joined", err: emptyJoin{},
+			want: result{code: cli.ExitError, stderr: "tool: empty\n"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -200,7 +200,7 @@ func processEnv() (*spec.Env, error) {
 // as "<name>: <error>". An [App] can render an error of its own type in its own way with
 // [WithErrorRenderer]. The exit code of an error is, first match wins:
 //   - [ExitInterrupted], written nowhere, when an interrupt cancelled the run's context and the
-//     error is [context.Canceled];
+//     error is [context.Canceled], itself or wrapped, joined with no other error;
 //   - the code of a [spec.CodedError] the error carries, when it is 1 or 3 through 125; a code
 //     outside that range is ignored, except 2 on a command annotated [spec.ExitsTwo], which that
 //     annotation describes;
@@ -233,8 +233,9 @@ func executeArgs(ctx context.Context, env *spec.Env, root *spec.Command, args []
 // cancels, the matchers of registry giving exit codes to errors, and renderers offered each error
 // of the tree it writes, in order. The exit code of an error is, first match wins:
 //  1. [ExitInterrupted], written nowhere, when the run's context is done, because ctx is done or
-//     an interrupt cancelled it, and the error is [context.Canceled]. A run function that cancels
-//     or times out a context of its own while the run's context is not done is not interrupted;
+//     an interrupt cancelled it, and the error is [context.Canceled], by the rule of
+//     [isCancellation]. A run function that cancels or times out a context of its own while the
+//     run's context is not done is not interrupted;
 //  2. the code of a [spec.CodedError] the error carries, when [registrableExitCode] accepts it,
 //     and [ExitUsage] for a [*cobra.ExitTwoError]: the error of a command annotated
 //     [spec.ExitsTwo], from its run function or a PreRun, whose first [spec.CodedError] has code 2;
@@ -348,7 +349,7 @@ func report(runCtx context.Context, env *spec.Env, root *spec.Command, err error
 	if err == nil {
 		return ExitOK
 	}
-	if runCtx.Err() != nil && errors.Is(err, context.Canceled) {
+	if runCtx.Err() != nil && isCancellation(err) {
 		return ExitInterrupted
 	}
 	var reported *spec.ReportedError
@@ -356,6 +357,19 @@ func report(runCtx context.Context, env *spec.Env, root *spec.Command, err error
 		errrender.Render(env.Stderr, name(root), err, renderers)
 	}
 	return exitCode(err, registry)
+}
+
+// isCancellation reports whether every leaf of err, which may be joined, is [context.Canceled]. An
+// error that joins nothing is a leaf together with what it wraps, so the Is method of any of them
+// counts.
+func isCancellation(err error) bool {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if joined, ok := e.(interface{ Unwrap() []error }); ok {
+			errs := joined.Unwrap()
+			return len(errs) > 0 && !slices.ContainsFunc(errs, func(err error) bool { return !isCancellation(err) })
+		}
+	}
+	return errors.Is(err, context.Canceled)
 }
 
 // exitCode returns the exit code of err, which is not an interruption, by rules 2 to 5 of

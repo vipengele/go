@@ -98,7 +98,8 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   `spec.Env.Interrupts` drives interruption (`execute.go`): the first value only cancels the run's
   context, which every hook and run function receives, and the error the run then returns is mapped
   by the order above (rule 1 reads the run's context, so a run returning `context.Canceled` exits
-  130 silently; any other error keeps its code and is printed). The second returns 130 at once and
+  130 silently; any other error, one joined to a cancellation included, keeps its code and is
+  printed, so a label joined to it, `fmt.Errorf("%w: %w", ErrLabel, ctx.Err())`, is an error too). The second returns 130 at once and
   abandons the run, which may still run its PostRun hooks and write to the Env's streams. Nil runs `cobra.Run` inline with
   no goroutine; otherwise one watcher goroutine and one run goroutine, both joined on every path
   but the abandoning one. `ExecuteArgs` registers no OS signal handler; `Execute` and
