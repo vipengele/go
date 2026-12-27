@@ -889,16 +889,234 @@
       "severity": "AMBER",
       "test": "the tests of a context ending during classification of a failed send and of a nil response",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpclient/engine.go:75-94",
+        "source/httpclient/engine.go:103-109",
+        "source/httpclient/example_test.go:276-286",
+        "source/filestore/s3/store.go:63-68",
+        "source/httpclient/clientcredentials.go:82-87"
+      ],
+      "finding": {
+        "category": "security",
+        "end_line": 56,
+        "failure_scenario": "An application passes NewEngineWithRedirects a rule that returns nil to follow a redirect, without ending in RedirectPolicy.CheckRedirect. No caller outside tests and examples was found in the tree. A server it calls with an Authorization or X-Amz-Security-Token header answers 302 to another port, a subdomain or, for X-Amz-Security-Token, any host. net/http forwards the header to that authority with no error. The base threat model says this cannot happen in httpclient; the edited one accepts it.\n\nHave the owner confirm the exemption. If it is not wanted, have NewEngineWithRedirects apply RedirectPolicy's credential removal after the caller's rule allows a redirect, and keep the base wording for that constructor.",
+        "fingerprint": "82be9c6bfdd9",
+        "issue": "The change edits the threat model's rule for redirects. The base document says without exception that for `httpclient` 'credentials are removed when it leaves the authority'. The edit adds an exemption for any caller-supplied redirect rule, matching the new NewEngineWithRedirects constructor. The review note review-notes/threat-model.md requires such a loosening to be raised so the owner confirms it. The rule is written by the importing application, which the model already trusts and which already holds the credentials. The question for the owner is whether the guarantee should become opt-in for this constructor.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "92ebff43105b6c6f3c29069778bb612a7f8c01c7",
+        "roots": [
+          5066981686
+        ],
+        "severity": "AMBER",
+        "start_line": 56
+      },
+      "fingerprint": "82be9c6bfdd9",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 56,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Outside tests NewEngineWithRedirects is called only by the example, whose rule ends in RedirectPolicy.CheckRedirect, and every document that mentions it says to end the rule that way.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The leak needs an application rule that follows a redirect to another authority without RedirectPolicy.CheckRedirect. Nothing in the tree supplies one, and the constructor's documentation names the consequence and shows a rule that ends in the policy. Whether the threat model's new wording stands is the owner's to confirm, and this dismissal does not decide it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpclient/engine.go:75-94",
+        "source/httpclient/engine.go:103-109",
+        "source/httpclient/example_test.go:276-286",
+        "source/filestore/s3/store.go:63-68",
+        "source/httpclient/clientcredentials.go:82-87"
+      ],
+      "finding": {
+        "category": "security:threat-model",
+        "end_line": 56,
+        "failure_scenario": "An application builds NewEngineWithRedirects with a rule that returns nil for the redirects it wants followed and does not call RedirectPolicy.CheckRedirect. I found no such caller in the tree; the trigger is the documented use of the public API. A server it calls answers 302 with a Location on a subdomain, on another port, or on http instead of https. engine.go:108 installs the rule as the only CheckRedirect, so no credential header is deleted and net/http forwards Authorization and Cookie to that authority. For any host it also forwards X-Amz-Security-Token. Under the base wording this was a violation of the threat model; under the new wording it is permitted behaviour.\n\nHave the owner confirm the loosened rule explicitly. To keep the original guarantee for the new constructor, have NewEngineWithRedirects run RedirectPolicy's existing header removal (deleteHeaders with credentialHeaders, and the Referer handling) after the caller's rule returns nil, so the caller decides only whether to follow.",
+        "fingerprint": "97a6e4805e94",
+        "issue": "The change rewrites the threat model's rule on redirects, an untrusted input. At the base the row stated without exception that httpclient removes credentials when a redirect leaves the authority. The row now exempts any caller-supplied redirect rule, including the one taken by the new public constructor NewEngineWithRedirects. That loosens the documented guarantee, so review-notes/threat-model.md asks for the owner to confirm it. The access needed is the importing application's own, which is already trusted and could already do this through NewClientEngine, so this is AMBER. The harm if a rule gets it wrong is an Authorization, Cookie or X-Amz-Security-Token value sent to an authority the remote server picked, with no error or log.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "92ebff43105b6c6f3c29069778bb612a7f8c01c7",
+        "roots": [
+          5066981691
+        ],
+        "severity": "AMBER",
+        "start_line": 56
+      },
+      "fingerprint": "97a6e4805e94",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 56,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Outside tests NewEngineWithRedirects is called only by the example, whose rule ends in RedirectPolicy.CheckRedirect, and every document that mentions it says to end the rule that way.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The leak needs an application rule that follows a redirect to another authority without RedirectPolicy.CheckRedirect. Nothing in the tree supplies one, and the constructor's documentation names the consequence and shows a rule that ends in the policy. Whether the threat model's new wording stands is the owner's to confirm, and this dismissal does not decide it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": "79b3631f2d2e6e3a3c096bf7a101d6284707e02b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:denial-of-service",
+        "end_line": 52,
+        "failure_scenario": "An application fans out requests to hosts A and B under one context cancelled with the first error as its cause, as errgroup.WithContext does and as the change's own test comment describes (circuitbreaker_test.go, 'as an errgroup cancels one'). No in-tree caller was found; the trigger is documented use of the public Client with a CircuitBreakerFilter.\n1. Host A, untrusted, sends an HTTP/2 GOAWAY and closes. A's error becomes a *url.Error whose text is '...httpclient: the server sent GOAWAY and closed the connection' (engine.go:338).\n2. That error becomes the shared context's cause, and the in-flight send to B fails with a *url.Error wrapping it.\n3. In B's Engine.RoundTrip, fixedCause (engine.go:247) finds 'server sent GOAWAY and closed the connection' in the text. replaceCause finds no Timeout() of true and no context sentinel, so it returns errors.New(goAwayText).\n4. The breaker Filter (circuitbreaker.go:104) calls withContextError. The error matches neither ctx.Err() nor context.Cause(ctx), so it is returned unchanged.\n5. CircuitBreaker.Do (resilience/circuit.go:263) does not ignore it and counts a failure for B.\nRepeated fan-outs open B's breaker and refuse legitimate requests to B. In half-open state a single one reopens it. The retry attempt has the same gap at retry.go:498 for a breaker composed into its policy.\n\nKeep the cancellation visible through redaction. In Engine.RoundTrip, test whether the client's error matches context.Cause(ctx) before calling redactSendError, and carry the match on the existing redactedError, for example by setting its sentinel to ctx.Err() unless the cause is an *attemptEnd. Add a breaker test whose cancel cause is an error with goAwayText.",
+        "fingerprint": "d21eea0e9371",
+        "issue": "withContextError recognises a caller's cancellation by finding context.Cause(ctx) in the send error's chain. The Engine beneath may already have removed that cause. redactSendError replaces the *url.Error's cause with a plain errors.New whenever its text matches a server-quoting pattern, and the repository's own redacted text goAwayText matches the reportsGoAway pattern. A cancellation caused by a sibling request's GOAWAY error is therefore still counted as a failure of the host this request was sent to. One untrusted host can then help open the circuit breaker of another, healthy host. This overlaps with the correctness axis.",
+        "origin": "preexisting",
+        "path": "source/httpclient/policyfilter.go",
+        "reviewed_head": "92ebff43105b6c6f3c29069778bb612a7f8c01c7",
+        "roots": [
+          5066981694
+        ],
+        "severity": "AMBER",
+        "start_line": 50
+      },
+      "fingerprint": "d21eea0e9371",
+      "fix_files": [
+        "source/httpclient/engine.go",
+        "source/httpclient/policyfilter.go",
+        "source/httpclient/circuitbreaker_test.go",
+        "source/httpclient/engine_test.go",
+        "source/httpclient/edge_test.go",
+        "source/httpclient/AGENTS.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 50,
+      "loses": "The breaker of a healthy host counts cancellations caused by another host as failures and can refuse legitimate requests.",
+      "needs": [
+        {
+          "condition": "A sibling request fails with an error whose text fixedCause replaces, in practice a GOAWAY",
+          "line": "source/httpclient/engine.go:256"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/httpclient/policyfilter.go",
+      "reachable_by": "source/httpclient/circuitbreaker.go:28",
+      "reason": "redactSendError decides, before it replaces the cause, whether the caller ended the context with it, and makes the replacement match the context's error.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "the breaker tests of a cancellation whose cause the Engine redacts, in circuitbreaker_test.go",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "9e55d2ec1bd56d55b541a0cb9ff271c14b182935",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "end_line": 496,
+        "failure_scenario": "An application builds RetryFilter(Compose(retry MaxAttempts 3, timeout 1s), WithRetryClassifier(func(o) { return DoNotRetry(), true })) and sends a GET or PUT to a slow server. This uses only the documented public API; the only callers found in the tree are tests and the example. The 1s timeout fires while RoundTrip is in flight, RoundTrip returns an error and context.Cause(actx) is an *attemptEnd. `send` returns end.cause without calling classify. retryCall.allows sees a RefusalError with ReasonTimeout, no classifiedError, and c.retryable true, so it returns true and the request is sent up to 3 times. With a TimeoutFilter beneath the retry Filter instead of a composed timeout, the same timeout does reach the classifier and is not retried.\n\nEither ask the classifier about the timeout refusal and carry its DoNotRetry decision in the returned error, or state in the WithRetryClassifier and DoNotRetry docs that an attempt ended by the policy's own timeout is never shown to the classifier and is retried by the Filter's default rules.",
+        "fingerprint": "35f71d5a9176",
+        "issue": "When a timeout composed into the retry policy ends the send, `send` returns before `c.classified(...)` is called, so the classifier is never asked about that error. WithRetryClassifier documents that the Filter 'asks classify about every response ... and about every error of the Transport it wraps', and DoNotRetry documents 'send the request no more, whatever the attempt ended with'. The default rules decide instead, so an idempotent request the classifier would have stopped is sent again, putting duplicate load on a host that is already timing out.",
+        "origin": "introduced",
+        "path": "source/httpclient/retry.go",
+        "reviewed_head": "92ebff43105b6c6f3c29069778bb612a7f8c01c7",
+        "roots": [
+          5066981801
+        ],
+        "severity": "AMBER",
+        "start_line": 492
+      },
+      "fingerprint": "35f71d5a9176",
+      "fix_files": [
+        "source/httpclient/retry.go",
+        "source/httpclient/doc.go",
+        "source/httpclient/retry_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "92ebff43105b6c6f3c29069778bb612a7f8c01c7",
+        "fingerprints": [
+          "5f66e2d303b1",
+          "9ab405bcb257"
+        ]
+      },
+      "line": 492,
+      "loses": "A caller who relies on the documented DoNotRetry has timed-out idempotent requests sent again.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/httpclient/retry.go",
+      "reachable_by": "source/httpclient/retry.go:202",
+      "reason": "Each attempt settles one verdict on the call from what it ended with, and attempt obeys it whichever policy asks. The classifier is asked about a send the policy ended too.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestRetryClassifierIsAskedAboutASendATimeoutEnded",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "92ebff43105b6c6f3c29069778bb612a7f8c01c7",
-    "pass": 5,
-    "review_base": "881d8ffde6cf0bb14d1cd5abd18cc2f317a3a40a",
-    "started": "2026-12-27T15:12:33Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "14cd1669a8af2c3b76a68787d8a24d2ea16ba219",
   "phase": "pr",
   "steps": [
@@ -977,6 +1195,32 @@
       "head_before": "881d8ffde6cf0bb14d1cd5abd18cc2f317a3a40a",
       "pass": 4,
       "recorded": "2026-12-27T15:12:21Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "79b3631f2d2e6e3a3c096bf7a101d6284707e02b",
+        "03574f547f880019e3d76c4f062d58890ca299d6",
+        "9e55d2ec1bd56d55b541a0cb9ff271c14b182935"
+      ],
+      "fingerprints": [
+        "35f71d5a9176",
+        "82be9c6bfdd9",
+        "97a6e4805e94",
+        "d21eea0e9371"
+      ],
+      "head_after": "9e55d2ec1bd56d55b541a0cb9ff271c14b182935",
+      "head_before": "92ebff43105b6c6f3c29069778bb612a7f8c01c7",
+      "other_commits": [
+        {
+          "commit": "03574f547f880019e3d76c4f062d58890ca299d6",
+          "reason": "The plain documentation fix of 35f71d5a9176, which the redesign replaces."
+        }
+      ],
+      "pass": 5,
+      "recorded": "2026-12-27T16:49:31Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
