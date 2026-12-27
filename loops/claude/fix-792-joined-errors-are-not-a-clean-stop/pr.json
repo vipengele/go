@@ -3,15 +3,35 @@
   "created": "2026-12-27T14:12:26Z",
   "entries": [],
   "max": 2,
-  "open": {
-    "head": "9ee120f0d5a30e93631aa7023b2d1ad8672b277f",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T14:12:27Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "ff5871bb4778086992f357197b7acf19b9ef8102",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "222a53991c4abc9ab9ffc8031ccbcbeeadf0c2e6",
+        "e0a05c9c15360c13aec6196f3af9b7a90a1d54ab"
+      ],
+      "fingerprints": [],
+      "head_after": "e0a05c9c15360c13aec6196f3af9b7a90a1d54ab",
+      "head_before": "9ee120f0d5a30e93631aa7023b2d1ad8672b277f",
+      "other_commits": [
+        {
+          "commit": "222a53991c4abc9ab9ffc8031ccbcbeeadf0c2e6",
+          "reason": "GREEN 67b22ecdff8b, stated in the review's body with no thread: the comment on commandExit"
+        },
+        {
+          "commit": "e0a05c9c15360c13aec6196f3af9b7a90a1d54ab",
+          "reason": "AMBER 0369eda960cb, stated in the review's body with no thread: an interrupted step after an install is reported"
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-27T14:13:15Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
