@@ -408,8 +408,8 @@ func TestUpdateRestoresForAServiceThatAsksForIt(t *testing.T) {
 	assertRestored(t, f, "boot attempt 4")
 }
 
-func TestUpdateRestoresWhenTheServiceKeepsFailingToRun(t *testing.T) {
-	for _, state := range []service.State{service.StateFailed, service.StateStarting} {
+func TestUpdateRestoresWhenTheServiceDoesNotRunAtTheTimeLimit(t *testing.T) {
+	for _, state := range []service.State{service.StateFailed, service.StateStarting, service.StateStopped} {
 		t.Run(state.String(), func(t *testing.T) {
 			f := newUpdateFixture(t)
 			// systemctl reports the first failed start of a notifying service as a failed restart.
@@ -420,7 +420,7 @@ func TestUpdateRestoresWhenTheServiceKeepsFailingToRun(t *testing.T) {
 			if r.err == nil {
 				t.Fatal("Run error = nil, want one")
 			}
-			want := "the service is " + state.String() + " 2m0s after the restart"
+			want := "the service is " + state.String() + " 2m0s after the restart, which failed: systemctl: exit 1"
 			assertContains(t, "error", r.err.Error(), toVersion+" does not work, and the previous version is back", want)
 			if waited := f.clock.Now().Sub(start); waited != 2*time.Minute {
 				t.Errorf("waited %s, want 2m", waited)
@@ -441,8 +441,6 @@ func TestUpdateLeavesAnUnconfirmedUpdatePending(t *testing.T) {
 	}{
 		"waiting":        {state: service.StateRunning, want: "the service runs but has not confirmed the update 1s after the restart"},
 		"restart failed": {restart: restartErr, state: service.StateRunning, want: "restarting the service failed: systemctl: exit 1", fails: true},
-		"stopped":        {state: service.StateStopped, want: "the state of the service is stopped", fails: true},
-		"not installed":  {state: service.StateNotInstalled, want: "the state of the service is not_installed", fails: true},
 		"unknown":        {state: service.StateUnknown, want: "the state of the service is unknown", fails: true},
 	}
 	for name, tc := range tests {

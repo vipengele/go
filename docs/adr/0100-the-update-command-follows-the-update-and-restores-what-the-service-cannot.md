@@ -20,13 +20,14 @@ somebody moves the file.
   the next start tries again.
 - **The update command stays until the outcome is known**, for every service it restarts, whatever
   account runs it, so nothing guesses who is able to restore. It restores the backup when the record
-  asks for it, and when the time limit passes and the service is failed or still starting, which covers
-  a build that crashes before it can record anything. Before the limit it does not act on a failed state, which a
+  asks for it, and when the time limit passes and the service does not run, which covers a build that
+  crashes before it can record anything. Before the limit it does not act on a failed state, which a
   crashing service passes through between two starts.
+- **A service somebody stops during the wait counts as one that does not run**, so its update is restored
+  and it is started. One reading of the state cannot tell that stop from a restart that ended halfway or
+  a broken build on its way down, and leaving either alone would leave the service down or crashing.
 - **A running service that has not confirmed by then is left alone.** It may wait for a database, and
   ADR-0099 sets no limit on that. The command succeeds with a warning, and the update stays pending.
-- **A stopped service is left alone too.** The service manager starts a build that ends by itself again,
-  so a stop is somebody's choice and says nothing of the build. The command fails, and starts nothing.
 - **`update-rollback` restores a pending update on an operator's word**, from any build of the tool. It is
   the way out of a wait that never ends.
 - **Root takes only the outcome from the record, never a path.** The record belongs to the service's
