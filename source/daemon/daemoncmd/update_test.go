@@ -672,9 +672,14 @@ func TestARecordThatCannotBeReadHangsNoCommand(t *testing.T) {
 		want  string
 		calls []string
 	}{
+		"guarding the backup": {
+			run:   update,
+			stuck: func(updateFixture, []string) bool { return true },
+			want:  "whether the backup is in use: gave up after 1s",
+		},
 		"recording the update": {
 			run: update,
-			// The guard of the backup reads the record before the install.
+			// Before the install it is the guard of the backup that reads the record.
 			stuck: func(f updateFixture, _ []string) bool {
 				_, err := os.Lstat(f.exe + ".old")
 				return err == nil

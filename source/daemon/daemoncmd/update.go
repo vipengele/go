@@ -177,7 +177,7 @@ func NewUpdate(cfg UpdateConfig) []*spec.Command {
 	}
 
 	ucfg := cfg.Update
-	ucfg.BackupGuard = cfg.Machine
+	ucfg.BackupGuard = backupGuard{u}
 	return append(updatecmd.Commands(ucfg, updatecmd.WithInstalled(u.installed)), &spec.Command{
 		Name:    rollbackName,
 		Summary: "Put the previous binary back while an update is not confirmed",
@@ -196,6 +196,19 @@ type updater struct {
 	binary  string
 	timeout time.Duration
 	clock   clock.Clock
+}
+
+// backupGuard is the Machine as the [update.BackupGuard] of the update command, its reads of the record
+// held to the time limit.
+type backupGuard struct{ u *updater }
+
+// BackupInUse implements [update.BackupGuard].
+func (g backupGuard) BackupInUse(ctx context.Context) (inUse bool, err error) {
+	err = g.u.bounded(ctx, func(ctx context.Context) (err error) {
+		inUse, err = g.u.machine.BackupInUse(ctx)
+		return err
+	})
+	return inUse, err
 }
 
 // installed records a as pending and brings the service onto the installed binary.
