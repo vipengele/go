@@ -1,0 +1,17 @@
+{
+  "branch": "claude/ecstatic-clarke-fdhm81",
+  "created": "2026-12-27T21:53:35Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "7c723a4ef1a58251c69a67c5a516e06eb7d8c7f4",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T21:53:35Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
