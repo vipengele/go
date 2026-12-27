@@ -2159,6 +2159,37 @@ func TestOAuth2RefreshEndsItsContextWhenItCompletes(t *testing.T) {
 	}
 }
 
+func TestOAuth2RefreshKeepsTheContextsValuesButNotItsAttributes(t *testing.T) {
+	t.Parallel()
+
+	type traceKey struct{}
+
+	src := &contextSource{}
+	tr, _ := newAuth(t, src, clocktest.New(retryStart()), nil, httpclienttest.Respond(200, ""))
+
+	ctx := WithAttributes(context.WithValue(context.Background(), traceKey{}, "trace"))
+
+	resp, err := tr.RoundTrip(newAuthRequest(t, ctx, http.MethodGet, authOrigin+"/a", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	src.mu.Lock()
+	defer src.mu.Unlock()
+
+	if got := src.ctx.Value(traceKey{}); got != "trace" {
+		t.Errorf("context value in the refresh = %v, want trace", got)
+	}
+
+	// A Client the source sends through records its attempts and circuit state on the Attributes of
+	// its context, which on the request's own set would pass for the request's.
+	if got := AttributesFrom(src.ctx); got == nil || got == AttributesFrom(ctx) {
+		t.Errorf("Attributes in the refresh = %p, want a set other than the request's %p", got, AttributesFrom(ctx))
+	}
+}
+
 func TestOAuth2ReturnsA401FromARedirectedHopToTheBoundOrigin(t *testing.T) {
 	t.Parallel()
 

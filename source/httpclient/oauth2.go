@@ -156,7 +156,7 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // refresh runs apart from the request that starts it, bounded by the refresh timeout
 // (WithOAuth2RefreshTimeout) on the Filter's clock and not by any request's context: its context is
 // detached from the starting request's cancellation and keeps that context's values, for tracing
-// only, while the token it obtains serves every request through the Filter. Each waiting request returns its own context's error when its
+// only, except its Attributes, in place of which it has a set of its own, while the token it obtains serves every request through the Filter. Each waiting request returns its own context's error when its
 // context ends first, and the refresh goes on for the others. A source or Save error fails the
 // refresh. A refresh still running when the timeout elapses fails at that moment, even when the
 // source or Save ignores its context, with a *TokenEndpointError whose Err is the timeout's cause,
@@ -517,7 +517,9 @@ func (a *oauth2Auth) join(ctx context.Context, generation uint64) *tokenRefresh 
 	flight := &tokenRefresh{done: make(chan struct{})}
 	a.flight = flight
 
-	go a.refresh(context.WithoutCancel(ctx), flight)
+	// The refresh can run while the request is sent, so it has Attributes of its own: a Client the
+	// source sends through would otherwise record its attempts and circuit state as the request's.
+	go a.refresh(context.WithValue(context.WithoutCancel(ctx), attributesKey{}, &Attributes{}), flight)
 
 	return flight
 }
