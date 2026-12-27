@@ -118,8 +118,9 @@ func DoNotRetry() RetryDecision {
 // WithRetryClassifier sets the function that decides whether an attempt is followed by another. The
 // Filter asks classify about every response, one of status 200 included, and about every error of
 // the Transport it wraps. A decision returned with true replaces the Filter's rules on the status,
-// on the method and on Retry-After for that attempt; false keeps them. A nil classify leaves the
-// Filter unchanged. Requests sent at once call classify concurrently.
+// on the method and on Retry-After for that attempt; false keeps them. The last
+// WithRetryClassifier given is the one that applies, and a nil classify selects the Filter's own
+// rules. Requests sent at once call classify concurrently.
 //
 // A decision to retry also overrides the rule that only an idempotent request is sent again: it is
 // the caller's statement that the server did nothing with the request, so a POST the server may
