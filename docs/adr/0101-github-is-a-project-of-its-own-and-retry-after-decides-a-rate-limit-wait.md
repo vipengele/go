@@ -15,8 +15,9 @@ reasons to change and its release cadence are GitHub's, not HTTP's (the test of 
 - **`Retry-After` decides the wait.** A 403 or 429 is a rate limit when it carries `Retry-After`, or
   `X-RateLimit-Remaining: 0`, or a message naming a secondary rate limit, and every 429 is one. The
   wait is `Retry-After` when present, else the time to `X-RateLimit-Reset` when nothing remains, else
-  one minute, doubled on each further attempt. That is the order GitHub documents. A GraphQL answer
-  of 200 that reports a rate limit in its `errors` follows the same rule.
+  one minute, doubled for each further rate limit of the call. That is the order GitHub documents. A
+  time GitHub names is measured against the `Date` of its answer. A GraphQL answer of 200 that reports
+  a rate limit in its `errors` follows the same rule.
 - **A call waits up to one minute by default, all its waits together.** When the next wait would pass
   that, the call returns the typed error at once, with the time to come back. The caller moves the
   ceiling or turns waiting off.
