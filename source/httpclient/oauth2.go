@@ -152,7 +152,8 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // source.Token, whose token is then saved to the store, however many requests need it at once. A
 // request that finds a token due for replacement that has neither expired nor been rejected by a 401
 // is sent with that token at once, and the refresh's outcome does not reach it. A request waits for
-// the refresh only when the store holds no such token. The
+// the refresh only when the store holds no such token. A refresh can therefore still be running once
+// every request has returned, and a process that exits then ends it (see TokenSource). The
 // refresh runs apart from the request that starts it, bounded by the refresh timeout
 // (WithOAuth2RefreshTimeout) on the Filter's clock and not by any request's context: its context is
 // detached from the starting request's cancellation and keeps that context's values, for tracing
