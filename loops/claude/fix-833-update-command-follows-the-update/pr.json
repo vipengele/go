@@ -1,17 +1,436 @@
 {
   "branch": "claude/fix-833-update-command-follows-the-update",
   "created": "2026-12-27T07:59:44Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "conventions:comment-hygiene",
+      "commit": "a9bd428ccf1c682ca751ba29726adfef5d645df3",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".agentic-toolkit/memory/candidates/20261227-stopped-does-not-mean-somebody-stopped-the-service.md:15"
+      ],
+      "finding": {
+        "category": "conventions:comment-hygiene",
+        "failure_scenario": "Someone who changes how `follow` treats StateStopped reads this note, looks for the version that 'was tried there', finds none in the tree, and cannot tell whether the failure still applies to the present code. That is the stale narration the rule exists to prevent.",
+        "fingerprint": "3814ac534444",
+        "issue": "review-notes/comments.md (instructions/comments-describe-code-not-its-history) covers markdown and says to state the rule or failure mode in the present tense, not what the code used to do. This sentence tells the history of an earlier attempt in the follow function. A reader who never saw that version cannot check it, and it does not state the failure mode as a property of the code.",
+        "origin": "introduced",
+        "path": ".agentic-toolkit/memory/candidates/20261227-stopped-does-not-mean-somebody-stopped-the-service.md",
+        "roots": [
+          5065186986
+        ],
+        "severity": "AMBER",
+        "start_line": 14
+      },
+      "fingerprint": "3814ac534444",
+      "fix_files": [
+        ".agentic-toolkit/memory/candidates/20261227-stopped-does-not-mean-somebody-stopped-the-service.md"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 14,
+      "loses": "a reader of the note cannot check the claim",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": ".agentic-toolkit/memory/candidates/20261227-stopped-does-not-mean-somebody-stopped-the-service.md",
+      "reachable_by": ".agentic-toolkit/memory/candidates/20261227-stopped-does-not-mean-somebody-stopped-the-service.md:15",
+      "reason": "The sentence states what leaving a stopped service alone does, in the present tense",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: prose",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:information-disclosure",
+      "commit": "875b685a62433f7b6d3310395980c8b32c958f0a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update.go:314"
+      ],
+      "finding": {
+        "category": "security:information-disclosure",
+        "failure_scenario": "An operator runs `update` for a macOS LaunchAgent, or a systemd user unit with lingering off, and the new build crashes before it records anything. At the limit, follow() reads the status. launchd_status.go:116 sets Detail to '... failed (...); see /Users/<name>/Library/Logs/...log'. For systemd, lingerNote (systemd_status.go:139) adds 'lingering is off for <name>: ...'. describe(st) and restartErr (command line plus stderr, systemd.go:44) go into reason, then through restoreUpdate, restore and Machine.Restore into Record.Reason. The restored daemon starts, and selfupdate.Reporter (report.go:48) copies rec.Reason unchanged into the /status response, where it stays until the next update.",
+        "fingerprint": "4990578cb6ba",
+        "issue": "When the service is not running at the time limit, the update command builds the rollback reason from the raw service-manager status detail and the raw restart error. It stores that reason in Record.Reason, which the daemon serves over HTTP at /status. The text can hold absolute log paths under a home directory, the OS account name, and the stderr of systemctl or launchctl. ADR-0036 keeps the record's paths off that endpoint, and noWriteAccess in this same change strips paths because 'a Record's Reason is served over HTTP, where the paths are not reported'. This path bypasses that rule. Whoever may read /status, including a remote monitoring principal, learns host paths and a local account name. /status sits behind the Authenticator or loopback by default, which limits the audience.",
+        "origin": "introduced",
+        "path": "source/daemon/daemoncmd/update.go",
+        "roots": [
+          5065186988
+        ],
+        "severity": "AMBER",
+        "start_line": 312
+      },
+      "fingerprint": "4990578cb6ba",
+      "fix_files": [
+        "source/daemon/daemoncmd/update.go",
+        "source/daemon/daemoncmd/update_test.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 312,
+      "loses": "a reader of /status learns paths and account names of the host",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/daemoncmd/update.go",
+      "reachable_by": "source/daemon/daemoncmd/update.go:314",
+      "reason": "The record takes the name of the state alone; the details go to the operator's terminal",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUpdateRestoresWhenTheServiceDoesNotRunAtTheTimeLimit",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "6b85a1284ff213dec460a02a807a1646f1b378a0",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update.go:298"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "After Begin, the record becomes unreadable to the command while the new build stays up: the service's account, which owns the directory, replaces it with a pipe, or it is truncated or corrupted after the service has passed Boot. Each State call fails with state.ErrCorrupt or blocks until the limit. await returns the zero Record after two minutes, Status says running, and `update` prints 'the service runs but has not confirmed the update 2m0s after the restart' and returns nil. The operator is told to use update-rollback, which returns the read error that `update` saw and suppressed.",
+        "fingerprint": "daaec3f0dca3",
+        "issue": "await drops every error of reading the record, and follow never reports it. When the record cannot be read for the whole wait and the service runs, the command exits 0 and says the service has not confirmed the update. The real cause, an unreadable or corrupt record, is hidden from the operator, and update-rollback, which the warning recommends, then fails on the same record.",
+        "origin": "introduced",
+        "path": "source/daemon/daemoncmd/update.go",
+        "roots": [
+          5065186991
+        ],
+        "severity": "AMBER",
+        "start_line": 331
+      },
+      "fingerprint": "daaec3f0dca3",
+      "fix_files": [
+        "source/daemon/daemoncmd/update.go",
+        "source/daemon/daemoncmd/update_test.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 331,
+      "loses": "the operator does not learn why the update is unconfirmed",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/daemoncmd/update.go",
+      "reachable_by": "source/daemon/daemoncmd/update.go:298",
+      "reason": "The command fails with the error of the last read while the service runs",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUpdateReadsTheRecordOnceMoreAtTheTimeLimit/unreadable",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "6b85a1284ff213dec460a02a807a1646f1b378a0",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update.go:343"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "An operator runs `update` as root for a service whose account cannot write in the binary's directory (NewUpdate -> installed -> restart -> follow). The last State read is at about 119.6s and says pending. At 119.8s the new build calls Machine.MarkFailed, or its fourth Boot runs, and rollBack stores RestoreNeeded=true. The limit fires at 120s, Sleep returns an error and await returns the zero Record. The process is still up, which a Type=simple unit reports as active, so readStatus says running. follow prints 'the service runs but has not confirmed the update' and returns nil. Nothing restores the backup once the command has ended, although the record asked for it before the command decided.",
+        "fingerprint": "ca54c6dccb7c",
+        "issue": "await discards the record when the time limit fires during its sleep and never reads it a last time, and follow then decides from the service state alone. An outcome recorded in the last poll interval is lost. If the service set RestoreNeeded in that interval and is seen running, the command exits 0 with a warning and leaves a build the service has already judged broken installed. If the service confirmed in that interval, the command warns that the update is unconfirmed and leaves the backup, which an unprivileged service cannot remove.",
+        "origin": "introduced",
+        "path": "source/daemon/daemoncmd/update.go",
+        "roots": [
+          5065186994
+        ],
+        "severity": "AMBER",
+        "start_line": 335
+      },
+      "fingerprint": "ca54c6dccb7c",
+      "fix_files": [
+        "source/daemon/daemoncmd/update.go",
+        "source/daemon/daemoncmd/update_test.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 335,
+      "loses": "an outcome recorded in the last poll interval is ignored",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/daemoncmd/update.go",
+      "reachable_by": "source/daemon/daemoncmd/update.go:343",
+      "reason": "The record is read once more when the time limit passes",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUpdateReadsTheRecordOnceMoreAtTheTimeLimit/confirmed_since_the_last_poll",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "eef961be2d6d8c89ec1f6e558e8c3cbe7b22e51d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update.go:359"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The service process was started moments before `update` runs, so a Type=simple unit reports it running although the old build has not reached Machine.Boot yet. `update` swaps the binary and Begin records pending. The old build then calls Boot, finds a pending update for another version (machine.go:178-179) and records rolled_back without a restore. The command restarts the service onto the new binary, whose Boot sees nothing pending and runs unguarded. await reads rolled_back and the command fails with 'vX does not work, and the service has put the previous version back', while vX is what runs. The same false message appears when the installed unit still starts an older binary than UpdateConfig.ServiceBinary names.",
+        "fingerprint": "e02b3c604322",
+        "issue": "outcome treats every rolled_back record as 'the service has put the previous version back'. Machine.Boot also records rolled_back without touching any file, when a build of another version than the pending one boots. The command then states that the previous binary is back while the new one is still installed at the target and the backup is still at .old. The update is no longer pending, so update-rollback refuses with ErrNoPendingUpdate and the operator has no command left to restore it.",
+        "origin": "introduced",
+        "path": "source/daemon/daemoncmd/update.go",
+        "roots": [
+          5065186997
+        ],
+        "severity": "AMBER",
+        "start_line": 352
+      },
+      "fingerprint": "e02b3c604322",
+      "fix_files": [
+        "source/daemon/daemoncmd/update.go",
+        "source/daemon/daemoncmd/update_test.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 352,
+      "loses": "the operator reads that the previous version is back while the new one runs",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/daemoncmd/update.go",
+      "reachable_by": "source/daemon/daemoncmd/update.go:359",
+      "reason": "A backup that still exists shows that nothing was restored, and the error then says so",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUpdateReportsWhatTheServiceSettledBeforeItStopped/recorded_as_rolled_back",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "ce0745e10de70ada24c77a9b54cd77190df3d8ab",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update.go:440"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "update-rollback renames the backup into place, but storing the record fails because the state file system is full, and the restored build does not get to Boot, for example because the start fails too. The record stays pending. The operator runs update-rollback again (NewUpdate's second command -> rollback -> restore). Machine.Restore returns NoBackupError because the .old file has already been moved. The command prints 'putting the previous binary back failed: selfupdate: no backup at X.old; the previous binary is kept at X.old: stop the service, move that file to X and start the service', although X already is the previous binary and X.old does not exist.",
+        "fingerprint": "1bc0bb4b1343",
+        "issue": "Every failed restore, a missing backup included, gets the byHand advice that 'the previous binary is kept at <backup>' and should be moved over the target. When the failure is *selfupdate.NoBackupError there is no such file, so the error contradicts itself and gives the operator a recovery step that cannot work. The case 'the start fails too' in TestUpdateNamesTheFilesWhenItCannotRestore removes the backup and then asserts that the message says 'kept at', so the test locks the false claim in.",
+        "origin": "introduced",
+        "path": "source/daemon/daemoncmd/update.go",
+        "roots": [
+          5065187000
+        ],
+        "severity": "AMBER",
+        "start_line": 438
+      },
+      "fingerprint": "1bc0bb4b1343",
+      "fix_files": [
+        "source/daemon/daemoncmd/update.go",
+        "source/daemon/daemoncmd/update_test.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 438,
+      "loses": "the operator is sent to a file that does not exist",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/daemoncmd/update.go",
+      "reachable_by": "source/daemon/daemoncmd/update.go:440",
+      "reason": "A missing backup has a message of its own",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestUpdateNamesTheFilesWhenItCannotRestore/no_backup,_and_the_start_fails",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:symlink-following",
+      "commit": "f32d70cd4f1d238fad3105e1829955b0caa3e04f",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/selfupdate/store.go:222"
+      ],
+      "finding": {
+        "category": "security:symlink-following",
+        "failure_scenario": "A compromised service account owns the state directory, as FileStore's documentation requires, and replaces update.json with a symlink to /dev/watchdog. Root runs `update` or `update-rollback`; backupGuard.BackupInUse or updater.state calls Machine, then FileStore.Load, then read(). os.Open follows the link as root and arms the watchdog. The read fails and f.Close() closes it without the magic character, so the timer keeps running and the host resets. The 1 MiB and two-minute limits do not help, because the effect comes from the open.",
+        "fingerprint": "a22c9666055a",
+        "issue": "The record lives in a directory the unprivileged service account owns, and root opens it by path, following any symbolic link. The change adds a time and size limit for a hostile record but still opens whatever the link names, with root's rights. Opening a device can itself have an effect, so the account can make root open a device node it could not open itself. The lock file and the write of the same record already guard against this by working inside os.OpenRoot (filelock.openOwned, state.writeOwned); this read does not. The harm is that an unprivileged account can trigger root-only device side effects, up to a host reboot. The confirmation wait (update.go:331) and the new update-rollback (update.go:385) add more root reads through this path. The unconfirmed step is the device: it must exist, not be held by another process, and reset the host when closed without the magic character.",
+        "origin": "preexisting",
+        "path": "source/daemon/selfupdate/store.go",
+        "roots": [
+          5065187005
+        ],
+        "severity": "AMBER",
+        "start_line": 212
+      },
+      "fingerprint": "a22c9666055a",
+      "fix_files": [
+        "source/daemon/selfupdate/store.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 212,
+      "loses": "the service's account has root open a file it could not open itself",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/selfupdate/store.go",
+      "reachable_by": "source/daemon/selfupdate/store.go:222",
+      "reason": "The record is opened within its directory with os.OpenInRoot, as cli/state writes it",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestFileStoreFollowsNoLinkOutOfItsDirectory",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "b1555541d8c8abd0240f1d8a423ba152fd3c4cd2",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/selfupdate/store.go:248"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A tool calls the public Machine.MarkFailed(ctx, reason) with a reason that carries a captured migration or health-check output of more than 1 MiB. No caller in this tree outside tests does so; the entry point is the documented public API. rollBack stores the record, with the backup restored or with RestoreNeeded set, and state.SaveJSON writes it in full. The next load reads 1 MiB, json.Unmarshal fails on the cut-off text and Load returns ErrCorrupt. UseUpdateGuard's Boot then fails every start of the service, so the restored previous build does not come up either, and `update` and update-rollback both fail on the same record.",
+        "fingerprint": "1241a2c92a24",
+        "issue": "read now refuses a record over 1 MiB as corrupt, but write has no matching limit, so FileStore can store a record that it can never load again. Record.Reason is free text from the application (Machine.MarkFailed's reason), and JSON escaping makes it longer on disk. Once that happens every Boot, Begin and update-rollback fails with state.ErrCorrupt until an operator deletes the file. The unlimited read it replaces loaded such a record.",
+        "origin": "introduced",
+        "path": "source/daemon/selfupdate/store.go",
+        "roots": [
+          5065187010
+        ],
+        "severity": "AMBER",
+        "start_line": 221
+      },
+      "fingerprint": "1241a2c92a24",
+      "fix_files": [
+        "source/daemon/selfupdate/store.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 221,
+      "loses": "a record that is written and never loads keeps the service from booting",
+      "needs": [
+        {
+          "condition": "a tool marks an update failed with a reason of more than 1 MiB",
+          "line": "source/daemon/selfupdate/machine.go:218"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/daemon/selfupdate/store.go",
+      "reachable_by": "source/daemon/selfupdate/store.go:248",
+      "reason": "A write keeps the first 4 KiB of the reason, the only text of a record without a bound",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestFileStoreCutsAReasonThatWouldNotLoad",
+      "tracked": null
+    }
+  ],
   "max": 2,
-  "open": {
-    "head": "1fcf8985e19b0011f5c538defa6c2cb235f10709",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T07:59:44Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "cf4f54032c162e64f2388bed6e9a69f6232fc588",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "a9bd428ccf1c682ca751ba29726adfef5d645df3",
+        "875b685a62433f7b6d3310395980c8b32c958f0a",
+        "6b85a1284ff213dec460a02a807a1646f1b378a0",
+        "eef961be2d6d8c89ec1f6e558e8c3cbe7b22e51d",
+        "ce0745e10de70ada24c77a9b54cd77190df3d8ab",
+        "f32d70cd4f1d238fad3105e1829955b0caa3e04f",
+        "b1555541d8c8abd0240f1d8a423ba152fd3c4cd2"
+      ],
+      "fingerprints": [
+        "1241a2c92a24",
+        "1bc0bb4b1343",
+        "3814ac534444",
+        "4990578cb6ba",
+        "a22c9666055a",
+        "ca54c6dccb7c",
+        "daaec3f0dca3",
+        "e02b3c604322"
+      ],
+      "head_after": "b1555541d8c8abd0240f1d8a423ba152fd3c4cd2",
+      "head_before": "1fcf8985e19b0011f5c538defa6c2cb235f10709",
+      "pass": 1,
+      "recorded": "2026-12-27T08:03:52Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
