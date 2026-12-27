@@ -164,6 +164,11 @@ go mod tidy
   stalled peer with no deadline to end it, and net/http reads a short remainder in the background
   after the close, so an HTTP/1 connection is still reused, though a retry sent with no wait can
   start before the connection is back in the pool.
+- A circuit breaker leaves a caller's cancellation uncounted only when the error matches
+  `ctx.Err()`, and net/http fails a send whose context has a cause with the cause alone. So the
+  breaker Filter and the retry attempt pass a send's error through `withContextError`, which adds
+  `ctx.Err()` to it, except on an error carrying a timeout's refusal, which a breaker judges by
+  itself.
 - The timeout and bulkhead Filters use `Deadline` and `Acquire` rather than `Do`, because `Do`
   ends the context or frees the place when the call returns, with the body still unread. The
   deadline and the place are released when the response body is closed, or at once on an error or

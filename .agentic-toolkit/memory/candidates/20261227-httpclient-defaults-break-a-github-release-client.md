@@ -15,7 +15,7 @@ saw:
   (`github.go`, `maxListResponseBody`) and a 256 MiB archive.
 - The zero `RedirectPolicy` refuses another hostname (`redirect.go`, `CheckRedirect`); release
   assets redirect to a CDN. It compares hostnames only, so another port is followed with the
-  credential stripped, where update's `apiClient` refuses it. It has no "do not follow" mode for
-  the `releases/latest` probe.
+  credential stripped, where update's `apiClient` refuses it. Not following, for the
+  `releases/latest` probe, takes a rule through `NewEngineWithRedirects`.
 - `receive` treats every status below 400 as success (`terminals.go`), so `JSON` on a 304
   decodes an empty body; conditional requests need `Response`.
