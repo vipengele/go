@@ -106,10 +106,46 @@
   "max": 5,
   "open": {
     "head": "353eec4e1b7933ed7579d1088e5b8483347b70ed",
+    "locks": {
+      "472f8f49a298": {
+        "category": "correctness",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "73bddd7826f5": {
+        "category": "performance",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "87e133769ba9": {
+        "category": "conventions:architecture",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "ee75e666698a": {
+        "category": "correctness",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      }
+    },
     "pass": 2,
     "review_base": "7c723a4ef1a58251c69a67c5a516e06eb7d8c7f4",
     "started": "2026-12-27T21:59:25Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-27T22:01:07Z",
+        "errors": [
+          "other_commits 0 is a str, not an object",
+          "other_commits 1 is a str, not an object"
+        ],
+        "head": "bdd59bcc19362aefe0f941d5f2d434ea8a5aa887"
+      }
+    ]
   },
   "origin_base": "14152ca171716c2e5cd6102f22f937e47d6033e3",
   "phase": "pr",
