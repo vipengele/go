@@ -48,7 +48,8 @@ func canBeNull(t reflect.Type) bool {
 
 // canBeNull reports whether encoding/json can write the field as null.
 // omitempty and omitzero omit a nil, but not a pointer to one, and omitzero
-// alone writes a nil slice or map that its own IsZero does not call zero.
+// alone leaves a nil slice or map with its own IsZero to that method, whose
+// answer is not known from the type.
 func (f field) canBeNull() bool {
 	switch {
 	case !f.omitEmpty && !f.omitZero:

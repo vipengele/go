@@ -29,10 +29,10 @@ decides from a Go struct, so this project writes them once and tests them.
   or map without `omitempty` is required and nullable. `omitempty` and `omitzero` withhold `null`
   where they omit every nil. A pointer whose element can itself be `null` still accepts it, since a
   pointer to a nil is written, and so does a slice or map with its own `IsZero` under `omitzero`
-  alone, since `encoding/json` then asks `IsZero` in place of looking for a nil. The rule holds at
-  every position, not only at a field: an element or a map value of pointer, slice or map type
-  accepts `null`. A field promoted through an embedded pointer is optional, since a nil pointer
-  omits all of them.
+  alone: `encoding/json` then asks `IsZero` in place of looking for a nil, and the schema allows for
+  either answer, since it is not part of the type. The rule holds at every position, not only at a
+  field: an element or a map value of pointer, slice or map type accepts `null`. A field promoted
+  through an embedded pointer is optional, since a nil pointer omits all of them.
 - **A map with dynamic keys becomes `additionalProperties`** carrying its value's schema. A struct
   object is open: it carries no `additionalProperties`, so a writer that adds an optional field does
   not break a reader validating against the older schema.

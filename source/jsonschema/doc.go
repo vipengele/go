@@ -47,10 +47,11 @@
 // optional and nullable; a slice or map without omitempty is required and nullable. omitempty and
 // omitzero withhold null where they omit every nil. A pointer to a nil slice, map or pointer is not
 // nil itself, so it is written as null and stays nullable, and so does a slice or map with its own
-// IsZero under omitzero alone, since encoding/json then asks IsZero in place of looking for a nil.
-// An empty non-nil slice under omitzero alone is still written, as []. A nullable named type is an
-// anyOf of its $ref and null, a nullable unnamed struct with a promoted JSONSchema an anyOf of that
-// schema and null, and a nullable scalar is a type array.
+// IsZero under omitzero alone: encoding/json then asks IsZero in place of looking for a nil, and
+// the schema allows for either answer, since it is not part of the type. An empty non-nil slice
+// under omitzero alone is still written, as []. A nullable named type is an anyOf of its $ref and
+// null, a nullable unnamed struct with a promoted JSONSchema an anyOf of that schema and null, and
+// a nullable scalar is a type array.
 //
 // # Scalars and containers
 //
