@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-709-name-the-field-of-a-bad-value",
+  "created": "2026-12-27T19:14:48Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "75851941b0b66ca89a5f74bd57d4dfca3e67b339",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T19:14:48Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
