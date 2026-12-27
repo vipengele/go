@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-697-schema-accepts-every-written-null",
+  "created": "2026-12-27T21:25:51Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "2ebea5c9846a04ea2cf27295a64aaf1b2a898388",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T21:25:51Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
