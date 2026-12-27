@@ -203,9 +203,11 @@ func TestAStopThatHangsKeepsTheFailureOfTheStart(t *testing.T) {
 		defer close(release)
 		f := b.fake("f")
 		f.onStart = func(ctx context.Context) error { <-ctx.Done(); return errors.Join(ctx.Err(), errBoom) }
-		f.onStop = func(context.Context) error { b.clock.Advance(time.Minute); <-release; return nil }
+		f.onStop = func(context.Context) error { <-release; return nil }
 		b.run([]Option{WithGrace(time.Minute)}, f)
 		b.cancel()
+		b.stillRunning() // Start has returned by now
+		b.clock.Advance(time.Minute)
 		wantErrors(t, b.returned(), ErrStopTimeout, errBoom)
 	})
 }
