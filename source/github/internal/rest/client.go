@@ -1,0 +1,209 @@
+// Package rest sends requests to GitHub's REST API: it sets the headers GitHub asks for, waits out
+// rate limits, sends again what may be sent again, and returns a refusal as a typed error (ADR-0101).
+//
+// It holds what the packages github and github/app share, and is where every request of both is sent.
+package rest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"go.vipengele.org/commons/clock"
+	"go.vipengele.org/httpclient"
+	"go.vipengele.org/resilience"
+)
+
+const (
+	accept     = "application/vnd.github+json"
+	apiVersion = "2022-11-28"
+
+	// maxErrorBytes is how much of the body of an error answer is read.
+	maxErrorBytes = 64 << 10
+
+	maxAttempts    = 3
+	initialBackoff = 500 * time.Millisecond
+	maxBackoff     = 5 * time.Second
+)
+
+// A Client sends requests to one API URL with one set of credentials. It is safe for concurrent use.
+type Client struct {
+	http             *httpclient.Client
+	apiURL           string
+	authenticated    bool
+	clock            clock.Clock
+	rateLimitCeiling time.Duration
+	maxResponseBytes int64
+}
+
+// A Request is one request to the API. It does not say whether it reads or writes: Read and Write do.
+type Request struct {
+	Method string
+	// Path is a path below the API URL, or an absolute URL on its origin such as a Link header names.
+	// Either may hold a query.
+	Path string
+	// Query is added to the query of Path.
+	Query url.Values
+	// Header is added to the headers every request carries, replacing one of the same name.
+	Header http.Header
+	// Body is sent as JSON. Nil sends no body.
+	Body any
+	// HandlesNotModified makes a 304 a Response. Without it a 304 is a *StatusError.
+	HandlesNotModified bool
+}
+
+// A Response is an answer with a status below 300, or a 304 the Request handles, read whole.
+type Response struct {
+	StatusCode int
+	Header     http.Header
+	Body       []byte
+}
+
+// New returns a Client that names itself userAgent, which GitHub requires and New refuses empty.
+// credentials is the Filter that authenticates each request; nil sends requests without credentials.
+// It reads no environment variable.
+func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Client, error) {
+	o := defaultOptions()
+	for _, opt := range opts {
+		opt(&o)
+	}
+
+	switch {
+	case userAgent == "":
+		return nil, errors.New("github: the user agent is empty")
+	case o.maxResponseBytes <= 0:
+		return nil, fmt.Errorf("github: the response cap of %d bytes is not positive", o.maxResponseBytes)
+	}
+
+	c := &Client{
+		apiURL:           strings.TrimRight(o.apiURL, "/"),
+		authenticated:    credentials != nil,
+		clock:            o.clock,
+		rateLimitCeiling: o.rateLimitCeiling,
+		// One byte past the cap is read, to tell a body that passes it.
+		maxResponseBytes: min(o.maxResponseBytes, math.MaxInt64-1),
+	}
+
+	retry, err := c.retryFilter()
+	if err != nil {
+		return nil, fmt.Errorf("github: %w", err)
+	}
+
+	timeout, err := timeoutFilter(o)
+	if err != nil {
+		return nil, fmt.Errorf("github: %w", err)
+	}
+
+	httpOpts := []httpclient.Option{
+		httpclient.WithBaseURL(o.apiURL),
+		httpclient.WithHeader("User-Agent", userAgent),
+		httpclient.WithHeader("Accept", accept),
+		httpclient.WithHeader("X-GitHub-Api-Version", apiVersion),
+		httpclient.WithEngine(newEngine(o.httpClient)),
+		httpclient.WithFilter(retry),
+		httpclient.WithFilter(timeout),
+		// classify caps what it reads, by the status.
+		httpclient.WithMaxResponseBytes(-1),
+	}
+	if o.logger != nil {
+		httpOpts = append(httpOpts, httpclient.WithLogger(o.logger))
+	}
+
+	if credentials != nil {
+		httpOpts = append(httpOpts, httpclient.WithFilter(credentials))
+	}
+
+	c.http, err = httpclient.New(httpOpts...)
+	if err != nil {
+		return nil, fmt.Errorf("github: %w", err)
+	}
+
+	return c, nil
+}
+
+func (c *Client) retryFilter() (httpclient.Filter, error) {
+	backoff, err := resilience.ExponentialBackoff(initialBackoff, 2, maxBackoff)
+	if err != nil {
+		return nil, err
+	}
+
+	policy, err := resilience.NewRetry("github", resilience.RetryConfig{MaxAttempts: maxAttempts, Backoff: backoff},
+		resilience.WithClock(c.clock))
+	if err != nil {
+		return nil, err
+	}
+
+	// The ceiling of the Filter bounds each wait alone; c.wait bounds the sum.
+	return httpclient.RetryFilter(policy, httpclient.WithRetryClassifier(c.classify), httpclient.WithRetryAfterCeiling(-1))
+}
+
+func timeoutFilter(o options) (httpclient.Filter, error) {
+	policy, err := resilience.NewTimeout("github", o.timeout, resilience.WithClock(o.clock))
+	if err != nil {
+		return nil, err
+	}
+
+	return httpclient.TimeoutFilter(policy)
+}
+
+// Read sends r, a request that changes nothing at GitHub whatever its method: a GraphQL query is a
+// read sent by POST. It is sent again after a rate limit, a 5xx, a 408, a timeout or a lost connection.
+func (c *Client) Read(ctx context.Context, r Request) (*Response, error) {
+	return c.send(ctx, r, true)
+}
+
+// Write sends r, a request that may change something at GitHub. It is sent again only after a rate
+// limit: after any other failure the change may have been made.
+func (c *Client) Write(ctx context.Context, r Request) (*Response, error) {
+	return c.send(ctx, r, false)
+}
+
+func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, error) {
+	path, _, _ := strings.Cut(r.Path, "?")
+	call := &call{
+		method:             r.Method,
+		path:               strings.TrimPrefix(path, c.apiURL),
+		reads:              reads,
+		handlesNotModified: r.HandlesNotModified,
+	}
+
+	req := c.http.Request(r.Method, r.Path)
+
+	for key, values := range r.Query {
+		for _, value := range values {
+			req = req.Query(key, value)
+		}
+	}
+
+	for key := range r.Header {
+		req = req.Header(key, r.Header.Get(key))
+	}
+
+	if r.Body != nil {
+		req = req.BodyJSON(r.Body)
+	}
+
+	resp, err := req.Response(context.WithValue(ctx, callKey{}, call))
+	if err != nil {
+		return nil, call.failed(err)
+	}
+
+	// classify has read the body and settled what the answer comes to.
+	_ = resp.Body.Close()
+
+	if call.err != nil {
+		return nil, call.err
+	}
+
+	return &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: call.body}, nil
+}
+
+// failed returns err, which left the call without a usable answer, named by the request.
+func (c *call) failed(err error) error {
+	return fmt.Errorf("github: %s %s: %w", c.method, c.path, err)
+}
