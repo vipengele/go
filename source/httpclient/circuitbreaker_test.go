@@ -159,6 +159,43 @@ func TestCircuitBreakerFilterReturnsATransportErrorAndCountsIt(t *testing.T) {
 	}
 }
 
+func TestCircuitBreakerFilterDoesNotCountACallerCancellationInFlight(t *testing.T) {
+	t.Parallel()
+
+	b := newBreaker(t, breakerConfig())
+	tr := breakerChain(t, b, NewEngine(RedirectPolicy{}))
+	userLeft := errors.New("user left")
+
+	for range 2 {
+		checkCancelledBy(t, cancelInFlight(t, tr, userLeft), userLeft)
+	}
+
+	if s := b.State(); s != resilience.StateClosed {
+		t.Errorf("State = %s; want closed after cancelled requests", s)
+	}
+}
+
+// An outer timeout on a clock other than the system's cancels the request's context with its refusal
+// as the cause.
+func TestCircuitBreakerFilterCountsAnOuterTimeoutInFlight(t *testing.T) {
+	t.Parallel()
+
+	b := newBreaker(t, breakerConfig())
+	tr := breakerChain(t, b, NewEngine(RedirectPolicy{}))
+	timedOut := resilience.NewRefusal("outer", resilience.ReasonTimeout)
+
+	for range 2 {
+		var refusal *resilience.RefusalError
+		if err := cancelInFlight(t, tr, timedOut); !errors.As(err, &refusal) || errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v; want the timeout refusal alone", err)
+		}
+	}
+
+	if s := b.State(); s != resilience.StateOpen {
+		t.Errorf("State = %s; want open after two timeouts", s)
+	}
+}
+
 func TestCircuitBreakerFilterRecordsTheStateForAnOuterFilter(t *testing.T) {
 	t.Parallel()
 

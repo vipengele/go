@@ -421,18 +421,16 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 	}
 
 	if err != nil {
-		// The send ended because opCtx did: its cause, a timeout's refusal, is the attempt's error,
-		// which is the policy's and not the classifier's to decide on.
-		if actx.Err() != nil && c.req.Context().Err() == nil {
-			err = context.Cause(actx)
-			cancel(nil)
-
-			return err
-		}
-
+		cause := context.Cause(actx)
 		cancel(nil)
 
-		return c.classified(nil, err, n)
+		// The send ended because opCtx did: its cause, a timeout's refusal, is the attempt's error,
+		// which is the policy's and not the classifier's to decide on.
+		if cause != nil && c.req.Context().Err() == nil {
+			return cause
+		}
+
+		return c.classified(nil, withContextError(c.req.Context(), err), n)
 	}
 
 	if resp == nil {

@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -19,6 +20,32 @@ func TestFailedStatus(t *testing.T) {
 	} {
 		if got := failedStatus(code); got != want {
 			t.Errorf("failedStatus(%d) = %t; want %t", code, got, want)
+		}
+	}
+}
+
+func TestWithContextErrorReturnsAnyOtherErrorUnchanged(t *testing.T) {
+	t.Parallel()
+
+	userLeft := errors.New("user left")
+
+	plain, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	caused, cancelCause := context.WithCancelCause(t.Context())
+	cancelCause(userLeft)
+
+	for name, tc := range map[string]struct {
+		ctx context.Context
+		err error
+	}{
+		"live context":                {t.Context(), userLeft},
+		"cancelled without a cause":   {plain, context.Canceled},
+		"unrelated to the cause":      {caused, errors.New("reset")},
+		"already the context's error": {caused, context.Canceled},
+	} {
+		if got := withContextError(tc.ctx, tc.err); got != tc.err {
+			t.Errorf("%s: withContextError = %v; want %v itself", name, got, tc.err)
 		}
 	}
 }

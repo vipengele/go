@@ -2106,6 +2106,72 @@ func TestRetryClassifierCallerCancellationIsNotAFailureToAComposedBreaker(t *tes
 	}
 }
 
+// cancelInFlight sends a GET through tr to a server that is still answering when the request's context
+// ends with cause, and returns the error. tr's innermost Transport is an Engine.
+func cancelInFlight(t *testing.T, tr Transport, cause error) error {
+	t.Helper()
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		cancel(cause)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	resp, err := roundTripPromptly(t, ctx, tr, srv.URL)
+	if resp != nil {
+		t.Errorf("response = %v; want none for a request ended in flight", resp)
+	}
+
+	return err
+}
+
+// checkCancelledBy fails the test unless err is the *url.Error of a send its caller cancelled with
+// cause.
+func checkCancelledBy(t *testing.T, err, cause error) {
+	t.Helper()
+
+	var urlErr *url.Error
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, cause) || !errors.As(err, &urlErr) {
+		t.Errorf("err = %v; want a *url.Error matching context.Canceled and %q", err, cause)
+	}
+}
+
+func TestRetryFilterCallerCancellationInFlightIsNotAFailureToAComposedBreaker(t *testing.T) {
+	t.Parallel()
+
+	for name, opts := range map[string][]RetryOption{
+		"no classifier": nil,
+		"classifier":    {decide(RetryAfter(0))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, retry := newRetryHarness(t, 3, 0)
+			breaker := newBreaker(t, breakerConfig())
+
+			composed, err := resilience.Compose(retry, breaker)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			tr := retryChain(t, composed, NewEngine(RedirectPolicy{}), opts...)
+			userLeft := errors.New("user left")
+
+			// As many cancelled requests as the breaker needs to open, were they counted as failures.
+			for range 2 {
+				checkCancelledBy(t, cancelInFlight(t, tr, userLeft), userLeft)
+			}
+
+			if s := breaker.State(); s != resilience.StateClosed {
+				t.Errorf("circuit = %v; want closed after cancelled requests", s)
+			}
+		})
+	}
+}
+
 // roundTripPromptly sends a GET of url under ctx through tr, and fails the test when that takes longer
 // than a silent peer can excuse.
 func roundTripPromptly(t *testing.T, ctx context.Context, tr Transport, url string) (*http.Response, error) {

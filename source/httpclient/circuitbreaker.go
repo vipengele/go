@@ -101,7 +101,7 @@ func newCircuitBreakerFilter(name string, breaker breakerPolicy) Filter {
 
 				r, err := next.RoundTrip(req)
 				if err != nil {
-					return err
+					return withContextError(req.Context(), err)
 				}
 
 				if r == nil {

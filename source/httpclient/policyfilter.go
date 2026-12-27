@@ -3,6 +3,7 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -36,6 +37,25 @@ func filterName(policyName, kind string) string {
 // the Transport contract forbids and a Filter must not dereference.
 func errNilResponse() error {
 	return errors.New("httpclient: transport returned a nil response and a nil error")
+}
+
+// withContextError returns err, the error of a send under ctx, wrapped so that it also matches
+// ctx.Err() when it reports the cause ctx ended with: net/http fails such a send with the cause
+// alone, and a circuit breaker leaves a caller's cancellation uncounted only by ctx.Err(). Any other
+// err is returned unchanged, and so is one carrying a *resilience.RefusalError, since an outer
+// timeout's refusal that ended ctx is a failure to a breaker.
+func withContextError(ctx context.Context, err error) error {
+	ended := ctx.Err()
+	if ended == nil || errors.Is(err, ended) || !errors.Is(err, context.Cause(ctx)) {
+		return err
+	}
+
+	var refusal *resilience.RefusalError
+	if errors.As(err, &refusal) {
+		return err
+	}
+
+	return fmt.Errorf("%w: %w", ended, err)
 }
 
 func attemptsKey() Key[int] {
