@@ -35,6 +35,17 @@ func TestSchemerPointerIsNullable(t *testing.T) {
 	wantSchema[struct{ P *schemerPoint }](t, `{"type":"object","properties":{"P":{"anyOf":[{"$ref":"#/$defs/schemerPoint"},{"type":"null"}]}},"$defs":{`+schemerPointDef+`}}`)
 }
 
+func TestSchemerPromotedToAnUnnamedStructIsNullableBehindAPointer(t *testing.T) {
+	const point = `{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}`
+	const nullable = `"anyOf":[` + point + `,{"type":"null"}]`
+	wantSchema[struct{ P struct{ schemerPoint } }](t, `{"type":"object","properties":{"P":`+point+`},"required":["P"]}`)
+	wantSchema[struct {
+		P *struct{ schemerPoint } `description:"d"`
+	}](t, `{"type":"object","properties":{"P":{"description":"d",`+nullable+`}}}`)
+	wantSchema[[]*struct{ schemerPoint }](t, `{"type":"array","items":{`+nullable+`}}`)
+	wantSchema[map[string]*struct{ schemerPoint }](t, `{"type":"object","additionalProperties":{`+nullable+`}}`)
+}
+
 func TestSchemerConformance(t *testing.T) {
 	p := schemerPoint{1, 2}
 	conforms(t, schemerPoint{}, p)

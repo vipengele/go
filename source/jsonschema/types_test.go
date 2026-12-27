@@ -204,3 +204,40 @@ func TestIsIntegerCoversEveryIntegerKind(t *testing.T) {
 		}
 	}
 }
+
+func TestNullUnderOmitOptions(t *testing.T) {
+	const (
+		array    = `{"type":"array","items":{"type":"integer"}}`
+		nullable = `{"type":["array","null"],"items":{"type":"integer"}}`
+	)
+	field := func(schema string) string { return `{"type":"object","properties":{"F":` + schema + `}}` }
+	wantSchema[struct {
+		F *[]int `json:",omitempty"`
+	}](t, field(nullable))
+	wantSchema[struct {
+		F *[]int `json:",omitzero"`
+	}](t, field(nullable))
+	wantSchema[struct {
+		F *map[string]int `json:",omitempty"`
+	}](t, field(`{"type":["object","null"],"additionalProperties":{"type":"integer"}}`))
+	wantSchema[struct {
+		F **int `json:",omitempty,omitzero"`
+	}](t, field(`{"type":["integer","null"]}`))
+	wantSchema[struct {
+		F *int `json:",omitzero"`
+	}](t, field(`{"type":"integer"}`))
+
+	const ref = `{"$ref":"#/$defs/zeroSlice"}`
+	zero := func(schema string) string {
+		return `{"type":"object","properties":{"F":` + schema + `},"$defs":{"zeroSlice":` + array + `}}`
+	}
+	wantSchema[struct {
+		F zeroSlice `json:",omitzero"`
+	}](t, zero(`{"anyOf":[`+ref+`,{"type":"null"}]}`))
+	wantSchema[struct {
+		F zeroSlice `json:",omitempty"`
+	}](t, zero(ref))
+	wantSchema[struct {
+		F zeroSlice `json:",omitempty,omitzero"`
+	}](t, zero(ref))
+}
