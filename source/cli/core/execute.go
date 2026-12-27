@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"slices"
 	"syscall"
 
@@ -171,8 +172,10 @@ func processEnv() (*spec.Env, error) {
 //
 // A panic in a run function or a hook propagates to the caller of ExecuteArgs with the same
 // value, whether env.Interrupts is nil or not, after ExecuteArgs has stopped watching
-// env.Interrupts. The panic of a run abandoned on a second interrupt is recovered and dropped:
-// nothing waits for that run any more.
+// env.Interrupts. With a non-nil env.Interrupts the run has a goroutine of its own, which the trace
+// of that panic does not show, so ExecuteArgs first writes the stack the run panicked with to
+// env.Stderr. The panic of a run abandoned on a second interrupt is recovered and dropped, and its
+// stack written nowhere: nothing waits for that run any more.
 //
 // It checks root with [spec.Command.Validate] on every call, and returns [ExitError] after
 // writing "<name>: invalid command tree" to env.Stderr, followed by one row per problem found,
@@ -298,7 +301,7 @@ func executeArgsEnded(ctx context.Context, env *spec.Env, root *spec.Command, ar
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
-				done <- outcome{panicked: true, value: v}
+				done <- outcome{panicked: true, value: v, stack: debug.Stack()}
 			}
 		}()
 		done <- outcome{err: runThenEnd(runCtx, env, root, args, cfg, ended)}
@@ -307,6 +310,7 @@ func executeArgsEnded(ctx context.Context, env *spec.Env, root *spec.Command, ar
 	case out := <-done:
 		stop()
 		if out.panicked {
+			_, _ = fmt.Fprintf(env.Stderr, "cli: the command panicked with this stack:\n%s\n", out.stack)
 			panic(out.value)
 		}
 		return report(runCtx, env, root, out.err, registry, renderers)
@@ -333,11 +337,13 @@ func runThenEnd(ctx context.Context, env *spec.Env, root *spec.Command, args []s
 	}, execctx.WithServiceName(name(root)))
 }
 
-// outcome is how a run on its own goroutine ended: it returned err, or it panicked with value.
+// outcome is how a run on its own goroutine ended: it returned err, or it panicked with value on
+// stack.
 type outcome struct {
 	err      error
 	panicked bool
 	value    any
+	stack    []byte
 }
 
 // report writes err to env.Stderr and returns its exit code by the rules of [executeArgsCtx],

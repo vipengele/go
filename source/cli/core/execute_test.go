@@ -769,22 +769,32 @@ func TestExecuteArgsWithoutInterrupts(t *testing.T) {
 	}
 }
 
+// panicStackLine is the line above the stack of a command that panicked on a goroutine of its own.
+const panicStackLine = "cli: the command panicked with this stack:\n"
+
+// panicSite is the function that fails in the tests of a panic, whose name its stack holds.
+func panicSite(value any) error { panic(value) }
+
+// TestExecuteArgsPanicReachesTheCaller pins that the caller receives the value a run panicked with,
+// and that stderr names the function that panicked when the run has a goroutine of its own, whose
+// stack the caller's trace lacks.
 func TestExecuteArgsPanicReachesTheCaller(t *testing.T) {
 	type panicValue struct{ msg string }
 	want := &panicValue{msg: "run panicked"}
 	root := &spec.Command{
 		Name: "tool",
 		Run: func(context.Context, *spec.Invocation) error {
-			panic(want)
+			return panicSite(want)
 		},
 	}
 	tests := []struct {
 		name       string
 		interrupts chan struct{}
+		stack      bool
 	}{
 		{name: "without interrupts"},
-		{name: "with interrupts", interrupts: make(chan struct{})},
-		{name: "after an interrupt", interrupts: interrupts(1)},
+		{name: "with interrupts", interrupts: make(chan struct{}), stack: true},
+		{name: "after an interrupt", interrupts: interrupts(1), stack: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -799,11 +809,36 @@ func TestExecuteArgsPanicReachesTheCaller(t *testing.T) {
 			if got != want {
 				t.Errorf("recovered %v, want %v", got, want)
 			}
-			if stderr.Len() != 0 {
+			stack, labelled := strings.CutPrefix(stderr.String(), panicStackLine)
+			if labelled != tt.stack || strings.Contains(stack, "core_test.panicSite(") != tt.stack {
+				t.Errorf("stderr %q, want the stack of panicSite: %t", stderr.String(), tt.stack)
+			}
+			if !tt.stack && stderr.Len() != 0 {
 				t.Errorf("stderr %q, want none", stderr.String())
 			}
 			waitGoroutines(t, baseline)
 		})
+	}
+}
+
+// TestExecuteArgsAbandonedPanicIsDropped pins that a run which panics after a second interrupt
+// abandoned it neither panics in the caller nor writes its stack.
+func TestExecuteArgsAbandonedPanicIsDropped(t *testing.T) {
+	baseline := runtime.NumGoroutine()
+	gate := make(chan struct{})
+	root := &spec.Command{
+		Name: "tool",
+		Run: func(context.Context, *spec.Invocation) error {
+			<-gate
+			return panicSite("abandoned")
+		},
+	}
+	var stderr lockedBuffer
+	code := cli.ExecuteArgs(&spec.Env{Stderr: &stderr, Interrupts: interrupts(2)}, root, nil)
+	close(gate)
+	waitGoroutines(t, baseline)
+	if code != cli.ExitInterrupted || stderr.String() != "" {
+		t.Errorf("code %d, stderr %q; want code %d and no stderr", code, stderr.String(), cli.ExitInterrupted)
 	}
 }
 
@@ -926,6 +961,11 @@ func TestMain(m *testing.M) {
 	case "signal":
 		os.Args = []string{os.Args[0], os.Getenv("CLI_CORE_EXECUTE_ARGS")}
 		os.Exit(cli.Execute(signalRoot()))
+	case "panic":
+		os.Args = os.Args[:1]
+		os.Exit(cli.Execute(&spec.Command{Name: "tool", Run: func(context.Context, *spec.Invocation) error {
+			return panicSite("boom")
+		}}))
 	case "root":
 		os.Exit(rootChild(os.Getenv("CLI_CORE_EXECUTE_ARGS")))
 	case "raise":
@@ -1292,6 +1332,20 @@ func TestExecuteUsesTheProcess(t *testing.T) {
 	want = result{code: cli.ExitUsage, stderr: "tool: greet: unknown flag: --bogus\n"}
 	if got != want {
 		t.Errorf("child with a usage error\n got: %+v\nwant: %+v", got, want)
+	}
+}
+
+// TestExecutePanicNamesTheFailingFunction pins that the output of a tool that crashes says where:
+// the trace the runtime prints is that of the goroutine that called Execute.
+func TestExecutePanicNamesTheFailingFunction(t *testing.T) {
+	got := runChild(t, "panic", t.TempDir())
+	stack, crash, crashed := strings.Cut(got.stderr, "panic: boom")
+	if got.code != 2 || !crashed || !strings.HasPrefix(stack, panicStackLine) ||
+		!strings.Contains(stack, "core_test.panicSite(") {
+		t.Errorf("child: %+v; want code 2, the stack of panicSite and the panic", got)
+	}
+	if !strings.Contains(crash, "core.Execute(") {
+		t.Errorf("trace of the crash %q, want the caller of Execute", crash)
 	}
 }
 

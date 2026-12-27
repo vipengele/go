@@ -94,7 +94,9 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   is ignored. The renderers are per-`App`, read-only after `New`; the package-level `Execute` /
   `ExecuteArgs` have none. Three sites write to stderr: the run error and the invalid-tree error
   (both with the App's renderers), and a failed `os.Getwd` in `Execute` before any run (default
-  rendering only). Errors are always written on the calling goroutine.
+  rendering only). Errors are always written on the calling goroutine. So is the stack of a run that
+  panicked with `Interrupts` set, just before its panic is raised again there: the run's goroutine has
+  ended, and the crash trace does not name the function that failed.
   `spec.Env.Interrupts` drives interruption (`execute.go`): the first value only cancels the run's
   context, which every hook and run function receives, and the error the run then returns is mapped
   by the order above (rule 1 reads the run's context, so a run returning `context.Canceled` exits
