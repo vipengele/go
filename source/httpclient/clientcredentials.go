@@ -82,6 +82,9 @@ func WithClientCredentialsAuthStyle(style ClientAuthStyle) ClientCredentialsOpti
 // secret, on a 307 or 308: net/http returns the redirect unfollowed, and Token reports it as an
 // unexpected status. An Engine over a caller's *http.Client still follows other redirects under
 // that client's CheckRedirect, so the client sets CheckRedirect to RedirectPolicy{}.CheckRedirect.
+// An Engine from NewEngineWithRedirects follows them under its rule, so the rule ends by calling
+// RedirectPolicy{}.CheckRedirect, or returns http.ErrUseLastResponse for every redirect. Otherwise
+// the client secret in the Authorization header can reach another host.
 func WithClientCredentialsTransport(t Transport) ClientCredentialsOption {
 	return func(cfg *clientCredentialsConfig) {
 		if t == nil {
@@ -117,7 +120,8 @@ func WithClientCredentialsClock(c clock.Clock) ClientCredentialsOption {
 // Transport follows no redirect: every 3xx comes back unfollowed and is an unexpected status. A
 // redirect never replays the token request's body under any Transport: a 307 or 308 comes back
 // unfollowed. A caller's *http.Client under the Transport sets CheckRedirect to
-// RedirectPolicy{}.CheckRedirect. The response body is read, under a cap of 1 MiB, only for a 2xx,
+// RedirectPolicy{}.CheckRedirect, and the rule of an Engine from NewEngineWithRedirects ends by
+// calling it or returns http.ErrUseLastResponse for every redirect. The response body is read, under a cap of 1 MiB, only for a 2xx,
 // 400 or 401, and always closed; any other status closes it unread.
 //
 // A 2xx response holding a JSON access_token with token_type Bearer, in any case, gives the Token;

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.vipengele.org/commons/clock/clocktest"
@@ -1464,6 +1465,26 @@ func TestRetryCallWithAZeroCeilingDoesNotRetryAnyWait(t *testing.T) {
 	if call.retry(resilience.Attempt{Number: 1, Err: attemptStatusError{code: http.StatusServiceUnavailable}}) {
 		t.Error("retry = true for a Retry-After of 1s under a ceiling of 0; want false")
 	}
+
+	if call.follows(RetryAfter(time.Second)) {
+		t.Error("follows = true for a decided wait of 1s under a ceiling of 0; want false")
+	}
+}
+
+// The bubble's clock stands still while the test runs, so the wait is exactly the time left.
+func TestRetryCallFollowsAWaitOfExactlyTheTimeLeft(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+
+		call := &retryCall{cfg: retryConfig{ceiling: -1}, req: newRetryRequest(t, ctx, http.MethodGet, nil)}
+
+		if !call.follows(RetryAfter(time.Second)) {
+			t.Error("follows = false for a wait of exactly the time left; want true")
+		}
+	})
 }
 
 func TestRetryCallDelayWithoutAHeldResponseIsNoWait(t *testing.T) {
@@ -1664,6 +1685,38 @@ func TestRetryClassifierIsAskedAboutEveryOutcome(t *testing.T) {
 
 	if b, err := asked[0].Body(10); b != nil || err != nil {
 		t.Errorf("Body of an error = %q, %v; want nothing", b, err)
+	}
+}
+
+func TestRetryClassifierDecidedErrorReadsAsTheTransportsToThePolicy(t *testing.T) {
+	t.Parallel()
+
+	b, err := resilience.FixedBackoff(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var seen []string
+
+	p, err := resilience.NewRetry("api", resilience.RetryConfig{MaxAttempts: 2, Backoff: b},
+		resilience.WithListener(func(e resilience.Event) {
+			if e.Kind == resilience.EventAttemptFinished && e.Err != nil {
+				seen = append(seen, e.Err.Error())
+			}
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	engine := httpclienttest.New(t, httpclienttest.Fail(errors.New("reset")))
+
+	if _, err := retryChain(t, p, engine, decide(DoNotRetry())).
+		RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil)); err == nil {
+		t.Fatal("RoundTrip succeeded; want the transport's error")
+	}
+
+	if len(seen) != 1 || seen[0] != "reset" {
+		t.Errorf("errors seen by the listener = %q; want the transport's text", seen)
 	}
 }
 
