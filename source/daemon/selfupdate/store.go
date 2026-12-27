@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"go.vipengele.org/cli/state"
 	"go.vipengele.org/filelock"
@@ -58,7 +59,8 @@ type Store interface {
 // stores the confirmation and returns a *BackupRemovalError; the update command removes the backup
 // while it waits for the confirmation, and otherwise it stays until the next update replaces it.
 //
-// The store creates no directory: the directory of path must exist. A missing file is idle. A
+// The store creates no directory: the directory of path must exist. A symbolic link at path that leads
+// out of it is an error. A missing file is idle. A
 // file that does not decode, an empty one and one over 1 MiB included, is an error that matches state.ErrCorrupt,
 // and it stays an error until an operator deletes the file, which returns the store to idle. A
 // corrupt record never reads as idle, because a pending update read as idle is never rolled back.
@@ -206,10 +208,11 @@ func (s *FileStore) writer() func(Record) error {
 // maxRecordBytes is how much of the file a read takes. A longer one does not decode.
 const maxRecordBytes = 1 << 20
 
-// read reads the record. The file belongs to the service's account, which could link it to one that
-// never ends and so fill the memory of a command root runs, hence the limit.
+// read reads the record. The file belongs to the service's account, which could put a link or a file
+// that never ends in its place for a command root runs, so a link out of the directory is refused and
+// the size is limited.
 func (s *FileStore) read() (Record, error) {
-	f, err := os.Open(s.path)
+	f, err := os.OpenInRoot(filepath.Dir(s.path), filepath.Base(s.path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return Record{}, nil
 	}

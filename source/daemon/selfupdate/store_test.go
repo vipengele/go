@@ -206,6 +206,21 @@ func TestFileStoreCorruptRecordIsAnError(t *testing.T) {
 	}
 }
 
+func TestFileStoreFollowsNoLinkOutOfItsDirectory(t *testing.T) {
+	t.Parallel()
+
+	outside, path := recordPath(t), recordPath(t)
+	writeRaw(t, outside, `{"status":"pending"}`)
+
+	if err := os.Symlink(outside, path); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+
+	if rec, err := NewFileStore(path).Load(t.Context()); err == nil || errors.Is(err, state.ErrCorrupt) {
+		t.Errorf("Load = %+v, %v, want an error of opening the file", rec, err)
+	}
+}
+
 func TestFileStoreReadsNoMoreThanTheLimit(t *testing.T) {
 	t.Parallel()
 

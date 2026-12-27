@@ -105,10 +105,10 @@ type UpdateConfig struct {
 //
 // An interrupted wait also leaves the update pending, and fails. So do a wait that ends with the state
 // of the service unknown, one that ends with a record that cannot be read while the service runs, and a
-// restart the command has no privileges for. Any other restart that fails
-// is followed like one that did not, since a service manager may report the first failed start of a
-// build that comes up at the next; when the service runs at the end without a confirmation, the
-// command fails with the error of the restart.
+// restart the command has no privileges for. Any other restart that fails is followed like one that did
+// not, since a service manager may report the first failed start of a build that comes up at the next;
+// when the service runs at the end without a confirmation, the command fails with the error of the
+// restart.
 //
 // A service that confirms after the command has stopped waiting removes the backup itself. When its
 // account may not, the backup stays until the next update replaces it, and the daemon logs that the
@@ -125,9 +125,8 @@ type UpdateConfig struct {
 //
 // When either command cannot put the previous binary back, it starts the service again and the error
 // names the backup and the binary, so that an operator can move the file by hand, or says that there is
-// no backup. When it was the stop
-// that failed, the error also says to check that the service runs: a service manager may finish that
-// stop after the start.
+// no backup. When it was the stop that failed, the error also says to check that the service runs: a
+// service manager may finish that stop after the start.
 //
 // # A service that runs as another account
 //
@@ -370,7 +369,8 @@ func outcome(inv *spec.Invocation, a updatecmd.Applied, rec selfupdate.Record) (
 }
 
 // restoreUpdate puts the binary a replaced back, records reason, and returns the error the command then
-// fails with, which gives detail in its place. An update the service settles before it is stopped is left as the service settled it.
+// fails with, which gives detail in its place. An update the service settles before it is stopped is
+// left as the service settled it.
 func (u *updater) restoreUpdate(ctx context.Context, inv *spec.Invocation, mgr service.Manager, a updatecmd.Applied, reason, detail string) error {
 	settled, err := u.restore(ctx, mgr, a.Installed.Path(), a.Installed.Backup(), reason)
 	if settled {
