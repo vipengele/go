@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-651-timeout-filter-body-and-trailers",
+  "created": "2026-12-27T15:52:57Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "b7b55c7063577e52a74e41fb4a84aadccf955f31",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T15:52:57Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
