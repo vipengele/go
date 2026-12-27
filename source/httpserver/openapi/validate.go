@@ -834,8 +834,8 @@ func (w *response) FlushError() error {
 // middleware of httpserver, which takes http.ErrNotSupported alone to mean that nothing was sent.
 type begunError struct{ error }
 
-func (e begunError) Unwrap() error { return e.error }
-func (begunError) ResponseBegun()  {}
+func (e begunError) Unwrap() error     { return e.error }
+func (begunError) ResponseBegun() bool { return true }
 
 // SetReadDeadline sets the read deadline of the request, as http.ResponseController does.
 func (w *response) SetReadDeadline(deadline time.Time) error {

@@ -785,12 +785,19 @@ func TestAnInvalidStatusLeavesTheResponseToBeAnswered(t *testing.T) {
 	}
 }
 
+// begunFlush is the error of a writer that sent the status before the writer below it refused the flush.
+type begunFlush struct{ error }
+
+func (e begunFlush) Unwrap() error     { return e.error }
+func (begunFlush) ResponseBegun() bool { return true }
+
 func TestAFlushThatMayHaveSentBytesBeginsTheResponse(t *testing.T) {
 	for name, errs := range map[string][]error{
-		"flushed":                            {nil},
-		"flushed, then an unsupported flush": {nil, http.ErrNotSupported},
-		"failed":                             {errors.New("broken pipe")},
-		"failed, then an unsupported flush":  {errors.New("broken pipe"), http.ErrNotSupported},
+		"flushed":                               {nil},
+		"flushed, then an unsupported flush":    {nil, http.ErrNotSupported},
+		"failed":                                {errors.New("broken pipe")},
+		"failed, then an unsupported flush":     {errors.New("broken pipe"), http.ErrNotSupported},
+		"unsupported, once the status was sent": {begunFlush{http.ErrNotSupported}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := httpserver.Handler(func(w http.ResponseWriter, _ *http.Request) error {
