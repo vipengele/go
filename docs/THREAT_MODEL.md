@@ -14,8 +14,8 @@ and services that import it, with their privileges and their configuration. The 
 built on `update`.
 
 A library opens a port or sends a request only when the application asks it to: `httpserver`, which a
-daemon serves HTTP through, listens; `httpclient`, `update`, `filestore/s3`, `postgres`, `ai/anthropic` and
-`telemetry/core` connect out.
+daemon serves HTTP through, listens; `httpclient`, `github`, `update`, `filestore/s3`, `postgres`,
+`ai/anthropic` and `telemetry/core` connect out.
 
 ## What we protect
 
@@ -53,8 +53,8 @@ wrote it.
 | An HTTP request | `httpserver` | the fixed chain: host and origin checks, then authentication, then the body limit (ADR-0084) |
 | A request path that skips authentication | `httpserver/auth.go` | with listed paths, only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084); a handler whose `ServerConfigurer` returns an `Unauthenticated` predicate decides alone, on the path as sent, and has to match exactly as it routes (ADR-0067) |
 | `X-Correlation-Id`, `X-Upstream-Id`, `X-Upstream-Service` and `X-Request-Id` | `httpserver/requestid.go` | well-formed values only, and only as labels: they never decide access (ADRs 0056 and 0064) |
-| A redirect | `httpclient`, `update/githubauth.go` | credentials are removed when it leaves the authority; the GitHub token is sent to the API host only (ADR-0085). A caller's own redirect rule in `httpclient` (`NewEngineWithRedirects`, or a `NewClientEngine` client's `CheckRedirect`) replaces the default one whole, its removal of credentials included, unless that rule ends by calling `RedirectPolicy.CheckRedirect` |
-| A response body | `httpclient`, `update`, `ai/anthropic` | its size is capped; `httpclient` leaves the body to the caller in `RoundTrip`, so an adapter that uses it sets its own cap, as `ai/anthropic` does |
+| A redirect | `httpclient`, `update/githubauth.go`, `github/internal/rest/redirect.go` | credentials are removed when it leaves the authority; the GitHub token is sent to the API host only (ADR-0085). A caller's own redirect rule in `httpclient` (`NewEngineWithRedirects`, or a `NewClientEngine` client's `CheckRedirect`) replaces the default one whole, its removal of credentials included, unless that rule ends by calling `RedirectPolicy.CheckRedirect`. `github` refuses a redirect off the origin (scheme, host and port) of the request, a caller's own `http.Client` included, and follows none that changes the method; its `Token` serves only the anonymous `Token("")`, and a caller's `Credential` is bound by contract to send to the API origin alone |
+| A response body | `httpclient`, `github`, `update`, `ai/anthropic` | its size is capped; `httpclient` leaves the body to the caller in `RoundTrip`, so an adapter that uses it sets its own cap, as `ai/anthropic` does; `github` caps a success body at 32 MiB unless `WithMaxResponseBytes` sets another cap, and reads at most 64 KiB of an error body |
 | A file name from a bucket | `filestore/disk.go` | the disk copy is named by a hash, so the name never becomes a path (ADR-0061) |
 | Names and values in a service definition | `daemon/service` | validated, then escaped for systemd or launchd; programs start from an argument list, never a shell |
 | Values rendered into an install script or a GoReleaser config | `update/installscript`, `update/goreleaser` | quoted for the target language, in one replacement pass |
