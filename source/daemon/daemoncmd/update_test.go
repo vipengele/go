@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -506,6 +507,63 @@ func (m *stuckManager) hang(ctx context.Context, method string) error {
 	m.elapse()
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+// loadStore is a Store whose Load goes through load.
+type loadStore struct {
+	selfupdate.Store
+	load func(rec selfupdate.Record, err error) (selfupdate.Record, error)
+}
+
+func (s loadStore) Load(ctx context.Context) (selfupdate.Record, error) {
+	return s.load(s.Store.Load(ctx))
+}
+
+func TestUpdateReadsTheRecordOnceMoreAtTheTimeLimit(t *testing.T) {
+	errRead := errors.New("read: input/output error")
+	tests := map[string]struct {
+		readErr error
+		want    string
+	}{
+		"confirmed since the last poll": {},
+		"unreadable":                    {readErr: errRead, want: "its record cannot be read: selfupdate: state: read: input/output error"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newUpdateFixture(t)
+			mgr := newSequence(nil, service.StateRunning)
+			settle := sync.OnceFunc(func() {
+				f.record(t, func(rec *selfupdate.Record) { rec.Status = selfupdate.StatusConfirmed })()
+				f.clock.Advance(time.Second)
+			})
+			m, err := selfupdate.New(loadStore{Store: f.store, load: func(rec selfupdate.Record, err error) (selfupdate.Record, error) {
+				if !slices.Contains(mgr.calls, "Restart") {
+					return rec, err
+				}
+				settle()
+				if tc.readErr != nil {
+					return selfupdate.Record{}, tc.readErr
+				}
+				return rec, err
+			}}, fromVersion)
+			if err != nil {
+				t.Fatalf("selfupdate.New: %v", err)
+			}
+			cfg := f.config(mgr.managerFunc())
+			cfg.Machine, cfg.ConfirmTimeout = m, time.Second
+
+			r := runUpdate(t, cfg, f.clock)
+			if !errors.Is(r.err, tc.readErr) {
+				t.Fatalf("Run error = %v, want one matching %v", r.err, tc.readErr)
+			}
+			if tc.want != "" {
+				assertContains(t, "error", r.err.Error(), tc.want)
+			}
+			if strings.Contains(r.stderr, "has not confirmed the update") {
+				t.Errorf("stderr = %q, want no word of a missing confirmation", r.stderr)
+			}
+		})
+	}
 }
 
 func TestAServiceManagerThatDoesNotAnswerHangsNoUpdate(t *testing.T) {

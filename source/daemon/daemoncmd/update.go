@@ -103,7 +103,8 @@ type UpdateConfig struct {
 //     and its backup stay as they are, for the service to settle.
 //
 // An interrupted wait also leaves the update pending, and fails. So do a wait that ends with the state
-// of the service unknown and a restart the command has no privileges for. Any other restart that fails
+// of the service unknown, one that ends with a record that cannot be read while the service runs, and a
+// restart the command has no privileges for. Any other restart that fails
 // is followed like one that did not, since a service manager may report the first failed start of a
 // build that comes up at the next; when the service runs at the end without a confirmation, the
 // command fails with the error of the restart.
@@ -293,7 +294,7 @@ func (u *updater) restart(ctx context.Context, inv *spec.Invocation, a updatecmd
 // follow waits until the outcome of the update a is known and acts on it, as [NewUpdate] describes.
 // restartErr is the error of the restart, which may be nil.
 func (u *updater) follow(ctx context.Context, inv *spec.Invocation, mgr service.Manager, a updatecmd.Applied, restartErr error) error {
-	rec := u.await(ctx)
+	rec, recErr := u.await(ctx)
 	if done, err := outcome(inv, a, rec); done {
 		return err
 	}
@@ -318,6 +319,8 @@ func (u *updater) follow(ctx context.Context, inv *spec.Invocation, mgr service.
 			detail += fmt.Sprintf(", which failed: %v", restartErr)
 		}
 		return u.restoreUpdate(ctx, inv, mgr, a, reason, detail)
+	case recErr != nil:
+		return u.unconfirmed(a, fmt.Sprintf("its record cannot be read: %v", recErr), recErr)
 	case restartErr != nil:
 		return u.unconfirmed(a, fmt.Sprintf("restarting the service failed: %v", restartErr), restartErr)
 	}
@@ -326,18 +329,17 @@ func (u *updater) follow(ctx context.Context, inv *spec.Invocation, mgr service.
 }
 
 // await reads the record until it says what became of the update or that a restore is needed, and
-// returns it. It returns the zero Record when ctx ends or the time limit passes first. A record that
-// cannot be read says nothing.
-func (u *updater) await(ctx context.Context) selfupdate.Record {
-	ctx, stop := u.limit(ctx)
+// returns it. When ctx ends or the time limit passes first, it returns what a last read finds.
+func (u *updater) await(ctx context.Context) (selfupdate.Record, error) {
+	limited, stop := u.limit(ctx)
 	defer stop()
 	for {
-		rec, _ := u.machine.State(ctx)
+		rec, _ := u.machine.State(limited)
 		if rec.Status == selfupdate.StatusConfirmed || rec.Status == selfupdate.StatusRolledBack || rec.RestoreNeeded {
-			return rec
+			return rec, nil
 		}
-		if u.clock.Sleep(ctx, pollInterval) != nil {
-			return selfupdate.Record{}
+		if u.clock.Sleep(limited, pollInterval) != nil {
+			return u.state(ctx)
 		}
 	}
 }
