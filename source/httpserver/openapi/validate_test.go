@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"iter"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"go.vipengele.org/commons/logging"
+	"go.vipengele.org/commons/logging/logtest"
+	"go.vipengele.org/commons/securityctx"
 	"go.vipengele.org/httpserver"
 )
 
@@ -1290,6 +1293,78 @@ func TestResponseCanBeAnsweredAfterAnInvalidStatus(t *testing.T) {
 	if got := answer.Header().Get("Set-Cookie"); got != "" {
 		t.Errorf("Set-Cookie = %q, want none", got)
 	}
+}
+
+// A streamed response has begun though the writer below cannot flush, so a middleware inside the operation
+// answers nothing more, while the handler still sees that flushing is unsupported.
+func TestResponseBeginsWithAnUnsupportedFlush(t *testing.T) {
+	doc := apiDocument(`{"/a":{"get":{"responses":{"200":{"description":"d","content":{"text/event-stream":{}}}}}}}`)
+	flush := func(w http.ResponseWriter) error {
+		w.Header().Set("Content-Type", "text/event-stream")
+		err := http.NewResponseController(w).Flush()
+		if !errors.Is(err, http.ErrNotSupported) {
+			t.Errorf("Flush() = %v, want http.ErrNotSupported", err)
+		}
+		return err
+	}
+	logs := logtest.New()
+	for name, test := range map[string]struct {
+		handler http.Handler
+		body    string
+		aborts  any
+	}{
+		"Handler": {handler: httpserver.Handler(func(w http.ResponseWriter, _ *http.Request) error { return flush(w) })},
+		"Recover": {
+			handler: httpserver.Recover(logging.Discard())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { panic(flush(w)) })),
+			aborts:  http.ErrAbortHandler,
+		},
+		"RequireAuth": {handler: httpserver.RequireAuth(flushingResponder(flush))(http.NotFoundHandler())},
+		"Log": {handler: httpserver.Log(logging.Wrap(logs, logging.HandlerOptions{}))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = flush(w)
+			w.WriteHeader(http.StatusInternalServerError)
+		}))},
+		"a handler that goes on": {
+			handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				for _, event := range []string{"1", "2", "3"} {
+					_, _ = io.WriteString(w, event)
+					if err := flush(w); err != nil && !errors.Is(err, http.ErrNotSupported) {
+						return
+					}
+				}
+			}),
+			body: "123",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := serverOf(t, apiOf(doc).Handle(Raw("GET", "/a", test.handler)), nil)
+			defer func() {
+				if v := recover(); v != test.aborts {
+					t.Errorf("panic = %v, want %v", v, test.aborts)
+				}
+			}()
+			// The writer http.TimeoutHandler passes on supports no flush.
+			answer := send(http.TimeoutHandler(h, time.Minute, ""), "GET", "/a", false, nil)
+			if answer.Code != http.StatusOK || answer.Body.String() != test.body {
+				t.Errorf("answer = %d %q, want 200 with %q", answer.Code, answer.Body, test.body)
+			}
+		})
+	}
+	logs.RequireRecord(t, slog.LevelInfo, "http request", map[string]any{"status": int64(http.StatusOK)})
+}
+
+// flushingResponder refuses every request, flushes and leaves the answer to the middleware.
+type flushingResponder func(http.ResponseWriter) error
+
+func (flushingResponder) Authenticate(*http.Request) (securityctx.Principal, error) {
+	return nil, errors.New("no credentials")
+}
+
+func (flushingResponder) Challenge() string { return "Bearer" }
+
+func (f flushingResponder) RespondUnauthenticated(w http.ResponseWriter, _ *http.Request, _ error) bool {
+	_ = f(w)
+	return false
 }
 
 // An informational response carries the handler's headers and leaves them out of the final one.

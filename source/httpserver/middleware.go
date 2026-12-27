@@ -86,10 +86,12 @@ func isFinal(code int) bool {
 }
 
 // mayHaveFlushed reports whether a flush that returned err may have sent part of the response. An
-// unsupported one is taken to have sent nothing. Its limit is a writer that sends the status before the
-// writer below it refuses the flush, as that of an openapi operation does.
+// unsupported one is taken to have sent nothing. A writer that sends the status and is then refused the flush
+// by the writer below it must therefore return an error with a ResponseBegun method; the error may
+// still match http.ErrNotSupported, for a handler that goes on without flushing.
 func mayHaveFlushed(err error) bool {
-	return !errors.Is(err, http.ErrNotSupported)
+	var begun interface{ ResponseBegun() }
+	return errors.As(err, &begun) || !errors.Is(err, http.ErrNotSupported)
 }
 
 // recoverWriter records whether any of the response has been sent. A flush that may have sent some of

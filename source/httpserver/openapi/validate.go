@@ -819,13 +819,23 @@ func (w *response) FlushError() error {
 	}
 	switch w.mode {
 	case streamed:
-		return http.NewResponseController(w.outer).Flush()
+		if err := http.NewResponseController(w.outer).Flush(); err != nil {
+			return begunError{err}
+		}
+		return nil
 	case refused:
 		return w.err
 	default:
 		return nil
 	}
 }
+
+// begunError is the error of a flush that failed once the status was sent. ResponseBegun tells that to the
+// middleware of httpserver, which takes http.ErrNotSupported alone to mean that nothing was sent.
+type begunError struct{ error }
+
+func (e begunError) Unwrap() error { return e.error }
+func (begunError) ResponseBegun()  {}
 
 // SetReadDeadline sets the read deadline of the request, as http.ResponseController does.
 func (w *response) SetReadDeadline(deadline time.Time) error {
