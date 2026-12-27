@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -341,8 +342,74 @@ func TestStreamToolBlockWithoutInput(t *testing.T) {
 		handleAll(t, &st, decodeEvent(evMessageStart), toolStartEvent(0))
 		handleAll(t, &st, tc.deltas...)
 		evs, err := st.handle(toolStopEvent(0))
-		if err != nil || fmt.Sprint(evs) != fmt.Sprint(tc.want) {
-			t.Errorf("%s: events %#v err %v, want %#v", name, evs, err, tc.want)
+		if err != nil || len(evs) != 0 {
+			t.Errorf("%s: events %#v err %v at the block's stop, want it held", name, evs, err)
+		}
+		handleAll(t, &st, decodeEvent(evMessageDelta))
+		evs, err = st.handle(decodeEvent(evMessageStop))
+		if err != nil || len(evs) == 0 || fmt.Sprint(evs[:len(evs)-1]) != fmt.Sprint(tc.want) {
+			t.Fatalf("%s: events %#v err %v, want %#v before the MessageStop", name, evs, err, tc.want)
+		}
+		if _, ok := evs[len(evs)-1].(conversational.MessageStop); !ok {
+			t.Errorf("%s: last event %#v, want the MessageStop", name, evs[len(evs)-1])
+		}
+	}
+}
+
+const (
+	evToolStart = `{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"t%[1]d","name":"n","input":{}}}`
+	evToolInput = `{"type":"content_block_delta","index":%d,"delta":{"type":"input_json_delta","partial_json":%q}}`
+	evToolStop  = `{"type":"content_block_stop","index":%d}`
+)
+
+// toolBlockEvents is a whole tool_use block with the ID t<idx> and the given input in one delta.
+func toolBlockEvents(idx int, input string) []string {
+	return []string{fmt.Sprintf(evToolStart, idx), fmt.Sprintf(evToolInput, idx, input), fmt.Sprintf(evToolStop, idx)}
+}
+
+// TestStreamToolBlockWithoutInputIsDecidedByWhatFollows covers a call the output limit may have cut off
+// before its first input: it is dropped only when the reply ends in it.
+func TestStreamToolBlockWithoutInputIsDecidedByWhatFollows(t *testing.T) {
+	call := func(id, input string) ai.Content {
+		return ai.ToolUse{ID: id, Name: "n", Input: json.RawMessage(input)}
+	}
+	text := []string{
+		`{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"hi"}}`,
+		`{"type":"content_block_stop","index":1}`,
+	}
+	for _, input := range []string{"", " \n"} {
+		empty := toolBlockEvents(0, input)
+		for name, tc := range map[string]struct {
+			stop   string
+			blocks []string
+			want   []ai.Content
+		}{
+			"last at max_tokens":         {"max_tokens", empty, nil},
+			"last at the context window": {"model_context_window_exceeded", empty, nil},
+			"last at tool_use":           {"tool_use", empty, []ai.Content{call("t0", "{}")}},
+			"last at end_turn":           {"end_turn", empty, []ai.Content{call("t0", "{}")}},
+			"before a text block": {"max_tokens", slices.Concat(empty, text),
+				[]ai.Content{call("t0", "{}"), ai.Text{Text: "hi"}}},
+			"before a complete call": {"max_tokens", slices.Concat(empty, toolBlockEvents(1, `{"a":1}`)),
+				[]ai.Content{call("t0", "{}"), call("t1", `{"a":1}`)}},
+			"before a call without input": {"max_tokens", slices.Concat(empty, toolBlockEvents(1, input)),
+				[]ai.Content{call("t0", "{}")}},
+			"before a call with partial input": {"max_tokens", slices.Concat(empty, toolBlockEvents(1, `{"a":`)),
+				[]ai.Content{call("t0", "{}")}},
+			"stopped inside a text block": {"max_tokens", slices.Concat(text[:1], empty, text[1:]),
+				[]ai.Content{call("t0", "{}"), ai.Text{Text: "hi"}}},
+			"stopped before an open block's stop": {"max_tokens", slices.Concat(text[:2], empty, text[2:]),
+				[]ai.Content{call("t0", "{}"), ai.Text{Text: "hi"}}},
+		} {
+			delta := strings.Replace(evMessageDelta, "end_turn", tc.stop, 1)
+			resp := streamResponse(t, sseEvents(slices.Concat([]string{evMessageStart}, tc.blocks, []string{delta, evMessageStop})...))
+			if fmt.Sprintf("%#v", resp.Message.Content) != fmt.Sprintf("%#v", tc.want) {
+				t.Errorf("%s, input %q: content %#v, want %#v", name, input, resp.Message.Content, tc.want)
+			}
+			if want, _ := stopReason(sdk.StopReason(tc.stop)); resp.Stop != want {
+				t.Errorf("%s, input %q: stop %q, want %q", name, input, resp.Stop, want)
+			}
 		}
 	}
 }
