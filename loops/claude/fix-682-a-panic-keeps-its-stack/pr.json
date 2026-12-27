@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-682-a-panic-keeps-its-stack",
+  "created": "2026-12-27T18:32:48Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "eec27b9673b24f865385c3a389964151bca42ab4",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T18:32:48Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
