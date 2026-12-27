@@ -696,7 +696,8 @@ _Avoid_: HTTP error, API error
 **Token source**:
 What obtains an OAuth2 access token for `httpclient`'s authentication **Filter**, by calling a token
 endpoint. The one that ships authenticates with a client's credentials. The Filter asks it for a
-token only when the **Token store** holds none that is usable.
+token when the **Token store** holds none, or one that is due for replacement, expired or rejected; a
+token that is only due is still sent in the meantime.
 _Avoid_: token provider, authenticator (an `httpserver` term)
 
 **Token store**:
