@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-708-cut-off-tool-call",
+  "created": "2026-12-27T14:55:31Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "9a299198770598f9d2287f260043d5394750c469",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T14:55:31Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
