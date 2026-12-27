@@ -11,7 +11,7 @@ import (
 	"go.vipengele.org/httpclient"
 )
 
-// unnamedWait is the wait after a first attempt that met a rate limit naming no time still to come.
+// unnamedWait is the wait after the first rate limit of a call when it names no time still to come.
 const unnamedWait = time.Minute
 
 // call is the state of one call. The retry Filter hands the classifier nothing of a call but its
@@ -23,6 +23,8 @@ type call struct {
 	// handlesNotModified makes a 304 a response rather than an error.
 	handlesNotModified bool
 
+	// rateLimits is how many rate limits the call has met, whether or not they named a time.
+	rateLimits int
 	// waited is the sum of the waits counted against the ceiling.
 	waited time.Duration
 	// body and err are what the latest answer comes to: its body, or the error the call returns.
@@ -72,7 +74,8 @@ func (c *Client) classify(o httpclient.RetryOutcome) (httpclient.RetryDecision, 
 	status := newStatusError(call.method, call.path, code, body)
 	call.err = status
 
-	if limit := rateLimit(status, header, now, o.Attempt); limit != nil {
+	if limit := rateLimit(status, header, now, call.rateLimits); limit != nil {
+		call.rateLimits++
 		limit.Authenticated = c.authenticated
 		call.err = limit
 
@@ -115,9 +118,10 @@ func (c *Client) wait(call *call, d time.Duration) httpclient.RetryDecision {
 	return httpclient.RetryAfter(d)
 }
 
-// rateLimit returns the rate limit the answer to attempt, counted from 1, reports, or nil when it
-// reports none. A 5xx is never one, whatever its Retry-After: the work may have been done.
-func rateLimit(status *StatusError, header http.Header, now time.Time, attempt int) *RateLimitError {
+// rateLimit returns the rate limit an answer reports, or nil when it reports none. met is how many
+// rate limits the call met before this one: unnamedWait doubles with each. A 5xx is never one,
+// whatever its Retry-After: the work may have been done.
+func rateLimit(status *StatusError, header http.Header, now time.Time, met int) *RateLimitError {
 	if status.StatusCode != http.StatusForbidden && status.StatusCode != http.StatusTooManyRequests {
 		return nil
 	}
@@ -141,7 +145,7 @@ func rateLimit(status *StatusError, header http.Header, now time.Time, attempt i
 	// A named time is on GitHub's clock. One before now, as on a host whose clock runs ahead, would
 	// spend every attempt at once on the limit.
 	if !timed || at.Before(now) {
-		at = now.Add(unnamedWait << (attempt - 1))
+		at = now.Add(unnamedWait << met)
 	}
 
 	status.rateLimited = true

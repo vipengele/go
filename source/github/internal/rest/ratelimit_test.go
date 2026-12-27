@@ -102,6 +102,7 @@ func TestRateLimitWaits(t *testing.T) {
 	}{
 		"no time named":                {time.Minute, []http.HandlerFunc{unnamed}, []time.Duration{time.Minute}, 2 * time.Minute},
 		"no time named, doubled":       {3 * time.Minute, []http.HandlerFunc{unnamed, unnamed, ok}, []time.Duration{time.Minute, 2 * time.Minute}, 0},
+		"a 502, then no time named":    {time.Minute, []http.HandlerFunc{answer(502, ""), unnamed, ok}, []time.Duration{second / 2, time.Minute}, 0},
 		"a reset already past":         {time.Minute, []http.HandlerFunc{pastReset, ok}, []time.Duration{time.Minute}, 0},
 		"together at the ceiling":      {time.Minute, []http.HandlerFunc{after("20"), after("40"), ok}, []time.Duration{20 * second, 40 * second}, 0},
 		"together past the ceiling":    {time.Minute, []http.HandlerFunc{after("20"), after("41")}, []time.Duration{20 * second}, 41 * second},
