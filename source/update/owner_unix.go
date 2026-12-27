@@ -5,6 +5,7 @@ package update
 import (
 	"io/fs"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -30,7 +31,7 @@ func ownerIDs(info fs.FileInfo) (uid, gid int) {
 // openStaged opens the file at name, and not one a symbolic link there leads to. It never waits, as
 // opening a named pipe would.
 func openStaged(name string) (*os.File, error) {
-	return os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	return os.OpenFile(filepath.Clean(name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 }
 
 // chmodStaged sets the mode of f, whatever its name leads to by now.

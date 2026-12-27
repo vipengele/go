@@ -5,6 +5,7 @@ package update
 import (
 	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 // ownerOf is never called: only the effective uid 0 asks for an owner, and no process has it here.
@@ -19,7 +20,7 @@ func ownerIDs(fs.FileInfo) (uid, gid int) {
 
 // openStaged opens the file at name for reading.
 func openStaged(name string) (*os.File, error) {
-	return os.Open(name)
+	return os.Open(filepath.Clean(name))
 }
 
 // chmodStaged sets the mode of the file f by its name: Windows changes none through a handle opened
