@@ -395,16 +395,171 @@
       "severity": "AMBER",
       "test": "TestFileStoreCutsAReasonThatWouldNotLoad",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "9a5de239f9fc5a0236cd5b64b4445425ba1d802b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update.go:231"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "An operator runs `update` (update.go:221, the installed hook) with the record on a slow or stalled file system, or with a short ConfirmTimeout such as 1s. Begin takes the lock, reads the record and sends the pending record to the writer goroutine (store.go:184). The limit fires while SaveJSON is in its fsync, and Update returns ctx.Err() (store.go:189-190). `installed` calls a.Installed.Rollback(), which succeeds, and starts to report 'recording the update failed, and it is rolled back'. Before the process exits, the write goroutine completes its rename, so the record says pending with ToVersion set to the new version while the old binary is in place. The old service keeps running, and BackupInUse returns true for every later `update` until somebody restarts the service.",
+        "fingerprint": "663fbc7535ee",
+        "issue": "Begin now runs under a time limit. FileStore.Update returns ctx.Err() when its context ends during the write, while the write itself finishes on its goroutine. `installed` takes any Begin error to mean that nothing was recorded and renames the backup back. The record can then land as pending for an update whose binary is no longer installed. The running service has already booted and nothing restarts it, so every later update is refused with ErrBackupInUse until the service next starts. That start also counts a failed round against a release that never ran, which holds back the automatic install of that version for a day. Without the time limit, Begin always waited for the write, so its error and the record agreed.",
+        "origin": "introduced",
+        "path": "source/daemon/daemoncmd/update.go",
+        "roots": [
+          5065219042
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "663fbc7535ee",
+      "fix_files": [
+        "source/daemon/daemoncmd/update.go",
+        "source/daemon/daemoncmd/update_test.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": "every later update is refused until the service next starts",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/daemon/daemoncmd/update.go",
+      "reachable_by": "source/daemon/daemoncmd/update.go:231",
+      "reason": "When Begin runs out of time, the command calls Abandon once the install is rolled back; it takes the store's lock, so it waits for the late write and settles it",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestARecordStoredTooLateIsSettled",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:test-coverage",
+      "commit": "9a5de239f9fc5a0236cd5b64b4445425ba1d802b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update_test.go:861"
+      ],
+      "finding": {
+        "category": "correctness:test-coverage",
+        "failure_scenario": "With a store that returns ctx.Err() from Update after the pending record has been handed to the writer, as FileStore.Update does at store.go:184-190, `installed` rolls the binary back and the record ends up pending. This test still passes, because its fake never writes and nothing asserts the state of the record.",
+        "fingerprint": "2a47bb159c69",
+        "issue": "The 'recording the update' case for a Begin that hits the time limit uses a stuckStore whose Update returns ctx.Err() without ever running fn or writing. The real FileStore can return the same error while its write still completes. The case asserts only the error text and the manager calls, and never checks that the record and the installed binary agree afterwards. It therefore passes although the rollback path can leave a pending record for a binary that was rolled back.",
+        "origin": "introduced",
+        "path": "source/daemon/daemoncmd/update_test.go",
+        "roots": [
+          5065218963
+        ],
+        "severity": "AMBER",
+        "start_line": 853
+      },
+      "fingerprint": "2a47bb159c69",
+      "fix_files": [
+        "source/daemon/daemoncmd/update_test.go"
+      ],
+      "harm": "none",
+      "issue": null,
+      "line": 853,
+      "loses": "the test passes while a rolled back update stays pending",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/daemon/daemoncmd/update_test.go",
+      "reachable_by": "source/daemon/daemoncmd/update_test.go:861",
+      "reason": "A new test stores the record and then reports the end of the context, and checks the binary and the record",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestARecordStoredTooLateIsSettled",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:trust-boundary",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/daemon/daemoncmd/update.go:411"
+      ],
+      "finding": {
+        "category": "security:trust-boundary",
+        "failure_scenario": "A system service runs as an unprivileged account that owns the record directory. Root runs `update` from v1 to v2, where v2 fixes a vulnerability. The service waits longer than ConfirmTimeout, so `follow` returns with a warning and leaves <binary>.old (v1) in place. The service later confirms. Machine.Confirm stores confirmed, but removing the backup fails with BackupRemovalError, so v1 stays on disk until the next update. Somebody who has compromised the service account rewrites the record as {\"status\":\"pending\",\"to_version\":\"v2\",\"target\":\"<binary>\",\"backup\":\"<binary>.old\"}. The next `update` is refused with ErrBackupInUse because the record is pending, and the documentation names update-rollback as the way out. The operator runs update-rollback as root (entry point: the command registered at source/daemon/daemoncmd/update.go:187-195). The status check and the path comparison both pass, and Machine.Restore renames v1 over v2. The operator is told the rollback succeeded, and nothing says that v2 had been confirmed. The trigger needs an operator to run the command; I found no automatic path to this stale backup.",
+        "fingerprint": "5ab1767c7aa7",
+        "issue": "update-rollback decides that an update is still unconfirmed only from the record, which the service's unprivileged account can write. The path comparison stops the account from naming another file, but nothing checks that the .old file belongs to an unsettled update. After a late confirmation the backup stays on disk, because the service may not remove it. The account can then set the record back to pending, and root will install the outdated binary over a confirmed one. The command's stated refusal ('Refused once the update is confirmed or rolled back') therefore does not hold against that account. The harm is a downgrade, possibly to a build with a known vulnerability, of a root-owned binary that root itself runs for updates. The account cannot write that binary directly. ADR-0100 in this same change says the account can cause a restore of the previous binary, but it does not mention a confirmed update being reopened, so the owner should confirm this is accepted. The threat model does not list it as an accepted risk.",
+        "origin": "introduced",
+        "path": "source/daemon/daemoncmd/update.go",
+        "roots": [
+          5065218959
+        ],
+        "severity": "AMBER",
+        "start_line": 402
+      },
+      "fingerprint": "5ab1767c7aa7",
+      "fix_files": [
+        "source/daemon/daemoncmd/update.go"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 402,
+      "loses": "an operator who runs update-rollback can bring back the build before a confirmed one",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "unfixed",
+      "pass": 2,
+      "path": "source/daemon/daemoncmd/update.go",
+      "reachable_by": "source/daemon/daemoncmd/update.go:411",
+      "reason": "Closing it needs evidence of an unsettled update that the service's account cannot write, such as a marker root owns, which is a change of the agreed design, or the owner's acceptance. ADR-0100 states the case; nothing in the code prevents it",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "7d7e15402638",
+      "fix_files": [],
+      "line": 69,
+      "origin": "preexisting",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/daemon/update_guard.go",
+      "reason": "it changes what another project exports, and no pass is left to review it",
+      "severity": "GREEN"
     }
   ],
   "max": 2,
-  "open": {
-    "head": "b1555541d8c8abd0240f1d8a423ba152fd3c4cd2",
-    "pass": 2,
-    "review_base": "1fcf8985e19b0011f5c538defa6c2cb235f10709",
-    "started": "2026-12-27T08:08:26Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "cf4f54032c162e64f2388bed6e9a69f6232fc588",
   "phase": "pr",
   "steps": [
@@ -434,6 +589,37 @@
       "recorded": "2026-12-27T08:03:52Z",
       "step": "pass",
       "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "9a5de239f9fc5a0236cd5b64b4445425ba1d802b",
+        "37a8f654337123a99666e7ed7c2a19b458fe02d5",
+        "b64a90a4f4c4330b47fe8fd64cc329d1574cb34c"
+      ],
+      "fingerprints": [
+        "2a47bb159c69",
+        "5ab1767c7aa7",
+        "663fbc7535ee"
+      ],
+      "head_after": "b64a90a4f4c4330b47fe8fd64cc329d1574cb34c",
+      "head_before": "b1555541d8c8abd0240f1d8a423ba152fd3c4cd2",
+      "other_commits": [
+        {
+          "commit": "37a8f654337123a99666e7ed7c2a19b458fe02d5",
+          "reason": "ADR-0100 states what a backup left by a late confirmation allows, for the finding left to the owner"
+        },
+        {
+          "commit": "b64a90a4f4c4330b47fe8fd64cc329d1574cb34c",
+          "reason": "the glossary names every cause of a rollback: a remark of the review that has no thread, on a statement this change makes untrue"
+        }
+      ],
+      "pass": 2,
+      "recorded": "2026-12-27T08:10:59Z",
+      "step": "pass",
+      "unfixed": [
+        "5ab1767c7aa7"
+      ],
       "warnings": []
     }
   ],
