@@ -226,16 +226,171 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpclient/engine.go:75-94",
+        "source/httpclient/engine.go:103-109",
+        "source/httpclient/engine.go:347-352",
+        "source/httpclient/example_test.go:276-286",
+        "source/filestore/s3/store.go:64-67"
+      ],
+      "finding": {
+        "category": "security:threat-model",
+        "end_line": 56,
+        "failure_scenario": "An application builds a client with NewEngineWithRedirects and a rule that returns nil without calling RedirectPolicy.CheckRedirect. A server it calls answers 302 to a sibling subdomain or another port, and net/http forwards Authorization and Cookie there. The base threat model calls that a broken rule; the edited row makes it permitted behaviour. No non-test caller of NewEngineWithRedirects was found in the tree.\n\nHave the owner confirm the exemption explicitly, or have NewEngineWithRedirects always strip credential headers on a cross-authority hop after the caller's rule allows it, so the base statement stays true for that constructor.",
+        "fingerprint": "97a6e4805e94",
+        "issue": "The change edits the threat model and loosens its redirect rule. The base says without exception that httpclient removes credentials when a redirect leaves the authority. The new text exempts any caller-supplied rule, through the new NewEngineWithRedirects or a NewClientEngine client. review-notes/threat-model.md requires such a loosening to be filed so the owner confirms it. Only the importing application, already trusted with the credentials it passes in, can set the rule, so it gains no access it lacks. The question for the owner is whether the exemption should be accepted where it starts, in the new constructor.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "d818355e3c7f4652cd9e06ec3817ec76e1329d8c",
+        "roots": [
+          5066814288
+        ],
+        "severity": "AMBER",
+        "start_line": 56
+      },
+      "fingerprint": "97a6e4805e94",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 56,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "NewEngineWithRedirects has no non-test caller, and no documentation shows or recommends a rule that follows a cross-authority redirect without RedirectPolicy.CheckRedirect.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Only a rule that disregards the constructor's documentation leaks: the documented rules end by calling RedirectPolicy.CheckRedirect, a remote server cannot choose the rule, and the default Engine keeps the credential removal. Whether the threat model's new wording stands is the owner's to confirm, and this dismissal does not decide it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model-loosened",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpclient/engine.go:75-94",
+        "source/httpclient/engine.go:103-109",
+        "source/httpclient/engine.go:347-352",
+        "source/httpclient/example_test.go:276-286",
+        "source/filestore/s3/store.go:64-67"
+      ],
+      "finding": {
+        "category": "security:threat-model-loosened",
+        "end_line": 56,
+        "failure_scenario": "An application follows the documented public API and calls `NewEngineWithRedirects(func(*http.Request, []*http.Request) error { return nil })`, or a rule that only checks a path. It then sends a request with an Authorization or X-Amz-Security-Token header. The remote server (untrusted per the model) answers 302 to a subdomain, another port, or http on the same hostname. `RedirectPolicy.CheckRedirect` never runs, so net/http forwards Authorization there, and forwards X-Amz-Security-Token to any host. No error is returned. At the base, the row said this could not happen. I found no non-test caller of `NewEngineWithRedirects` in the tree; the trigger is the public API's documented use (source/httpclient/engine.go:103).\n\nHave the owner confirm the loosened row. To keep the base guarantee for the new constructor instead, have `NewEngineWithRedirects` apply RedirectPolicy's existing credential and Referer removal (`deleteHeaders` with `credentialHeaders`, and the Host emptying in redirect.go) after the caller's rule returns nil. The caller then decides only whether to follow.",
+        "fingerprint": "f0ffd070c8d6",
+        "issue": "The change edits the threat model's handling of the untrusted input \"A redirect\". The base states without condition that `httpclient` removes credentials when a redirect leaves the authority. The new text makes that conditional: a caller's own rule replaces the default whole, credential removal included. The same change adds a public constructor, `NewEngineWithRedirects`, that builds the default Engine without that protection. review-notes/threat-model.md requires a loosened guarantee to be filed for the owner to confirm. The rule can only be set by the importing application, which the model already trusts with its own credentials, and `NewClientEngine` already allowed the same at the base. So nobody untrusted gains the setting. The question is whether the owner accepts this guarantee becoming opt-in on the new constructor. If a rule omits the call, credentials leak silently.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "d818355e3c7f4652cd9e06ec3817ec76e1329d8c",
+        "roots": [
+          5066814290
+        ],
+        "severity": "AMBER",
+        "start_line": 56
+      },
+      "fingerprint": "f0ffd070c8d6",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 56,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "NewEngineWithRedirects has no non-test caller, and no documentation shows or recommends a rule that follows a cross-authority redirect without RedirectPolicy.CheckRedirect.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Only a rule that disregards the constructor's documentation leaks: the documented rules end by calling RedirectPolicy.CheckRedirect, a remote server cannot choose the rule, and the default Engine keeps the credential removal. Whether the threat model's new wording stands is the owner's to confirm, and this dismissal does not decide it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "e10c3c0377488ef2acb8ed9ecc50317e35182abb",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "end_line": 620,
+        "failure_scenario": "Use RetryFilter(resilience.Compose(retry, timeout)), a composition the package documents. A GET receives a 503 with `Retry-After: 86400` just as the timeout expires. attempt (retry.go:502-504) stores the response in c.held and returns attemptStatusError, or a *classifiedError. timeout.Do (resilience/timeout.go:77-80) then finds the deadline passed and returns its *RefusalError in place of that error. retryCall.retry sees ReasonTimeout, no classifiedError and no attemptStatusError, so it returns true without checking the ceiling. retryCall.delay finds c.held non-nil and returns 24h. The retry policy sleeps 24h, or until the request's context ends, and a context without a deadline never ends it. The remote server picks the header; the timing window is between the response headers arriving and timeout's finish().\n\nIn delay, read Retry-After only when a.Err is an attemptStatusError; otherwise discard the held response and return (0, false) so the policy's backoff applies.",
+        "fingerprint": "ac293d1a2b91",
+        "issue": "The delay hook uses the Retry-After of whatever response is held, even when the attempt's error is a composed timeout's refusal and not that response's status. The predicate applies the ceiling only in its attemptStatusError case, and a timeout refusal falls to `default: return true`. A server-chosen wait of any length is then slept, which breaks the documented contract that a wait above the ceiling is not retried. A classifier's decision for that response is lost in the same way: even a DoNotRetry answer is retried after the server's Retry-After.",
+        "origin": "preexisting",
+        "path": "source/httpclient/retry.go",
+        "reviewed_head": "d818355e3c7f4652cd9e06ec3817ec76e1329d8c",
+        "roots": [
+          5066814387
+        ],
+        "severity": "AMBER",
+        "start_line": 616
+      },
+      "fingerprint": "ac293d1a2b91",
+      "fix_files": [
+        "source/httpclient/retry.go",
+        "source/httpclient/retry_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 616,
+      "loses": "The application whose retry policy has a timeout composed into it: its request sleeps for whatever Retry-After the server named, past the documented ceiling.",
+      "needs": [
+        {
+          "condition": "The composed timeout's deadline passes after the response headers arrive and before its finish runs",
+          "line": "source/resilience/timeout.go:127"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/httpclient/retry.go",
+      "reachable_by": "source/httpclient/retry.go:193",
+      "reason": "delay reads Retry-After only when the attempt's error is the response's status, the test retry uses for the ceiling.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestRetryFilterWaitsTheBackoffForAResponseATimeoutRefused, TestRetryCallDelayTakesRetryAfterOnlyFromAFailedStatus",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "d818355e3c7f4652cd9e06ec3817ec76e1329d8c",
-    "pass": 2,
-    "review_base": "46939b2b781cf12946fb311eecfa9405adb553fa",
-    "started": "2026-12-27T14:39:05Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "14cd1669a8af2c3b76a68787d8a24d2ea16ba219",
   "phase": "pr",
   "steps": [
@@ -260,6 +415,23 @@
       ],
       "pass": 1,
       "recorded": "2026-12-27T14:35:08Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "e10c3c0377488ef2acb8ed9ecc50317e35182abb"
+      ],
+      "fingerprints": [
+        "97a6e4805e94",
+        "ac293d1a2b91",
+        "f0ffd070c8d6"
+      ],
+      "head_after": "e10c3c0377488ef2acb8ed9ecc50317e35182abb",
+      "head_before": "d818355e3c7f4652cd9e06ec3817ec76e1329d8c",
+      "pass": 2,
+      "recorded": "2026-12-27T14:42:07Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
