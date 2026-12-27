@@ -414,6 +414,34 @@ func TestStreamToolBlockWithoutInputIsDecidedByWhatFollows(t *testing.T) {
 	}
 }
 
+// TestStreamFailureKeepsAnUndecidedToolBlock covers a stream that fails while a stopped call without input
+// waits: the partial response holds it unless the reply is known to be cut off by the output limit.
+func TestStreamFailureKeepsAnUndecidedToolBlock(t *testing.T) {
+	empty := toolBlockEvents(0, "")
+	maxTokens := strings.Replace(evMessageDelta, "end_turn", "max_tokens", 1)
+	for name, tc := range map[string]struct {
+		events []string
+		kind   ai.Kind
+		want   int
+	}{
+		"cut off":                       {empty, ai.Unavailable, 1},
+		"cut off after max_tokens":      {slices.Concat(empty, []string{maxTokens}), ai.Unavailable, 0},
+		"error event":                   {slices.Concat(empty, []string{`{"type":"error","error":{"type":"overloaded_error","message":"m"}}`}), ai.Overloaded, 1},
+		"message_stop without a reason": {slices.Concat(empty, []string{evMessageStop}), ai.Unavailable, 1},
+		"malformed input before it":     {slices.Concat(toolBlockEvents(1, `{"a":`), empty, []string{evMessageDelta, evMessageStop}), ai.Other, 1},
+		"unsupported stop reason":       {slices.Concat(empty, []string{strings.Replace(evMessageDelta, "end_turn", "x", 1)}), ai.Other, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := scriptedClient(t, nil, sseEvents(slices.Concat([]string{evMessageStart}, tc.events)...))
+			resp, err := conversational.Complete(context.Background(), buildModel(t, c), hiRequest())
+			_ = wantKind(t, err, tc.kind)
+			if resp == nil || len(resp.Message.Content) != tc.want {
+				t.Errorf("response %#v, want %d calls", resp, tc.want)
+			}
+		})
+	}
+}
+
 func TestStreamRedactedThinkingBlockTakesThinkingDeltas(t *testing.T) {
 	const redactedStart = `{"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"x"}}`
 	for name, tc := range map[string]struct {

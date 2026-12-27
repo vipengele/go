@@ -36,8 +36,8 @@ const (
 //
 // A tool_use block is released as one run of events when its content_block_stop arrives, so a caller that
 // renders a tool call while it is produced sees nothing of that block until it ends. A block without input is
-// released only by the next content block event or the end of the reply, and is dropped when it is the last
-// one of a reply cut off by the output limit.
+// released only by the next content block event or the end of the stream, failed or not, and is dropped when
+// it is the last one of a reply cut off by the output limit.
 func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request) iter.Seq2[conversational.Event, error] {
 	return func(yield func(conversational.Event, error) bool) {
 		if err := req.Validate(); err != nil {
@@ -53,8 +53,17 @@ func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request)
 		defer func() { _ = stream.Close() }()
 
 		st := streamState{limit: maxHeldBytes}
-		for stream.Next() {
-			evs, err := st.handle(stream.Current())
+		for !st.done {
+			var evs []conversational.Event
+			var err error
+			if stream.Next() {
+				evs, err = st.handle(stream.Current())
+			} else {
+				if err = stream.Err(); err == nil {
+					err = io.ErrUnexpectedEOF
+				}
+				evs, err = st.settle(), classify(err)
+			}
 			for _, ev := range evs {
 				if !yield(ev, nil) {
 					return
@@ -64,15 +73,7 @@ func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request)
 				yield(nil, err)
 				return
 			}
-			if st.done {
-				return
-			}
 		}
-		err = stream.Err()
-		if err == nil {
-			err = io.ErrUnexpectedEOF
-		}
-		yield(nil, classify(err))
 	}
 }
 
@@ -80,9 +81,9 @@ func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request)
 // full only at the end.
 //
 // A tool_use block's events are held back until its content_block_stop and yielded together only when its
-// input is empty or valid JSON, since the Accumulator fails on a malformed input before the stop reason arrives. The
-// first block whose input is malformed is recorded in malformed and decided at message_stop by the last stop
-// reason a message_delta carried: a reply cut off by the output limit drops the block and still ends with
+// input is empty or valid JSON, since the Accumulator fails on a malformed input before the stop reason
+// arrives. The first block whose input is malformed is recorded in malformed and decided at message_stop by
+// the last stop reason a message_delta carried: a reply cut off by the output limit drops the block and still ends with
 // StopMaxTokens, and any other stop reason fails the stream as Other. A delta other than input_json_delta on
 // a held block fails the stream as Other, since the Accumulator takes only tool input for a tool use. A
 // tool_use start whose input is anything but absent, null or an empty object fails it as Other too: the
@@ -91,8 +92,8 @@ func (m *anthropicModel) Stream(ctx context.Context, req conversational.Request)
 // A tool_use block that stops with empty or whitespace-only input is either a finished call to a tool without
 // parameters or one the output limit cut off before its first input. Only the block a reply ends in can have
 // been cut off, so its events wait in undecided: the next content block event releases them ahead of its own,
-// and message_stop releases them unless the last stop reason is StopMaxTokens, which drops them. A finished
-// call without input that is the last block before that stop looks the same and is dropped too.
+// and message_stop or a failure releases them unless the last stop reason is StopMaxTokens, which drops them.
+// A finished call without input that is the last block before that stop looks the same and is dropped too.
 //
 // The kind of every open block that is not held is recorded in kinds, "text" or "thinking" (redacted_thinking
 // included). A recognised delta whose type does not match its block's kind fails the stream as Other:
@@ -134,14 +135,25 @@ type toolBlock struct {
 }
 
 // handle maps one SDK event to zero or more neutral events, preceded by the undecided ones when ev is a
-// content block event.
+// content block event or fails the stream.
 func (s *streamState) handle(ev sdk.MessageStreamEventUnion) ([]conversational.Event, error) {
 	var released []conversational.Event
 	if strings.HasPrefix(ev.Type, "content_block_") {
 		released = s.release()
 	}
 	evs, err := s.translate(ev)
+	if err != nil {
+		evs = s.settle()
+	}
 	return append(released, evs...), err
+}
+
+// settle returns the undecided events of a stream that has ended, or none when the output limit cut it off.
+func (s *streamState) settle() []conversational.Event {
+	if s.stop == conversational.StopMaxTokens {
+		return nil
+	}
+	return s.release()
 }
 
 // release returns the undecided events and holds them no longer.
@@ -285,10 +297,7 @@ func (s *streamState) translate(ev sdk.MessageStreamEventUnion) ([]conversationa
 		if s.hasMalformed && s.stop != conversational.StopMaxTokens {
 			return nil, &ai.Error{Kind: ai.Other, Err: malformedInput(s.malformed)}
 		}
-		var evs []conversational.Event
-		if s.stop != conversational.StopMaxTokens {
-			evs = s.release()
-		}
+		evs := s.settle()
 		if s.stop == conversational.StopToolUse && !s.emittedTool {
 			return nil, &ai.Error{Kind: ai.Other, Err: protocolError("tool_use stop with no tool_use block")}
 		}
