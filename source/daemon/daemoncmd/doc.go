@@ -131,7 +131,7 @@
 // the new build and confirm it or restore the previous binary. The command then restarts the
 // service when it runs the installed binary and is running, and waits until the update is confirmed
 // or rolled back, for two minutes by default. It restores the previous binary itself, and fails, when
-// the service says it may not, or does not run at the end of the wait; an update a running service has
+// the service says it may not, or keeps failing to run until the end of the wait; an update a running service has
 // not confirmed by then stays pending, with a warning. A stopped, starting, failed or unknown service
 // is left alone with a message, and a binary no service manager runs is reported as one nothing
 // restarts.

@@ -94,15 +94,16 @@ type UpdateConfig struct {
 //   - pending, and the service may not put the previous binary back
 //     ([selfupdate.Record.RestoreNeeded]): it stops the service, puts the previous binary back with
 //     [selfupdate.Machine.Restore], starts the service and fails with the reason.
-//   - still pending at the end of the wait, and the service does not run, as with a build that
-//     crashes before it can record anything: the same. A service that fails before then is left to its
+//   - still pending at the end of the wait, and the service is failed or still starting, as with a
+//     build that crashes before it can record anything: the same. A service that fails before then is left to its
 //     service manager, which starts it again.
 //   - still pending at the end of the wait, and the service runs, as while it waits for a database:
 //     it warns that the update is not confirmed and names update-rollback, and succeeds. The update
 //     and its backup stay as they are, for the service to settle.
 //
 // An interrupted wait also leaves the update pending, and fails. So do a wait that ends with the state
-// of the service unknown and a restart the command has no privileges for. Any other restart that fails
+// of the service unknown, stopped or not installed, since a stop is somebody's choice and says nothing
+// of the build, and a restart the command has no privileges for. Any other restart that fails
 // is followed like one that did not, since a service manager may report the first failed start of a
 // build that comes up at the next; when the service runs at the end without a confirmation, the
 // command fails with the error of the restart.
@@ -302,12 +303,15 @@ func (u *updater) follow(ctx context.Context, inv *spec.Invocation, mgr service.
 	}
 
 	st, err := u.readStatus(ctx, mgr)
-	switch {
-	case st.State == service.StateUnknown:
-		return u.unconfirmed(a, "the state of the service is "+describe(st), err)
-	case st.State != service.StateRunning:
+	switch st.State {
+	case service.StateFailed, service.StateStarting:
 		return u.restoreUpdate(ctx, inv, mgr, a, fmt.Sprintf("the service is %s %s after the restart", describe(st), u.timeout))
-	case restartErr != nil:
+	case service.StateRunning:
+	default:
+		// A stop is somebody's choice, and says nothing of the build.
+		return u.unconfirmed(a, "the state of the service is "+describe(st), err)
+	}
+	if restartErr != nil {
 		return u.unconfirmed(a, fmt.Sprintf("restarting the service failed: %v", restartErr), restartErr)
 	}
 	inv.Warning("%v", u.unconfirmed(a, fmt.Sprintf("the service runs but has not confirmed the update %s after the restart", u.timeout), nil))
