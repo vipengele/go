@@ -1,15 +1,107 @@
 {
   "branch": "claude/fix-792-joined-errors-are-not-a-clean-stop",
   "created": "2026-12-27T14:12:26Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "478d8ab802331eeaf4fa0db0fdc46ca8479f8c1e",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/cli/core/internal/errrender/render.go:167-176"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A tool registers cli.WithErrorRenderer for its *HealthError and passes daemoncmd.WithAfterInstall(hook) to NewInstall (public API; I found no in-tree production caller). `tool install` runs without any interrupt and the hook returns a *HealthError, or errors.Join(errA, errB). At the origin base, messageError unwrapped straight to the hook's error, so ownText matched and the renderer ran, or the two errors printed as bullets. Now chain compares the message with the two-line text of the join, ownText returns false, and the raw message is printed: the renderer is skipped, and a joined hook error spills as unindented lines.",
+        "fingerprint": "98e3cf4074a7",
+        "issue": "Joining errAfterInstall to every after-install failure, not only to cancellations, breaks how the CLI prints those failures. The messageError text ends in \": \" + err.Error(), but its Unwrap now returns a join whose text is \"step after installing the service failed\\n<err>\". errrender.ownText (source/cli/core/internal/errrender/render.go:167-176) then finds no suffix match, so chain (render.go:116-119) prints the message whole and never descends. The hook's error loses its tree layout, and a renderer registered with cli.WithErrorRenderer is never offered it, although app.go:282-283 documents that each error of the tree is offered. The operator loses the tool's own explanation of why the step failed.",
+        "origin": "introduced",
+        "path": "source/daemon/daemoncmd/service.go",
+        "roots": [
+          5066717918
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "98e3cf4074a7",
+      "fix_files": [
+        "source/daemon/daemoncmd/service.go",
+        "source/daemon/daemoncmd/update.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "The tool's own rendering of a failed step after the install.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/daemon/daemoncmd/service.go",
+      "reachable_by": "source/daemon/daemoncmd/service.go:144",
+      "reason": "The marker joined to every failure changes the text of what messageError unwraps to, so the renderer cannot descend into it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAFailedAfterInstallHookIsWrappedAsItIs",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "7d8cabb58ba486e291c43f6deb85d951525f1588",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/host/doc.go:27-29"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The context of Host.Run is cancelled while member m is starting. m's Start returns errors.Join(ctx.Err(), errFlush). launch takes the `ctx.Err() != nil && o.holdsContextEnd()` branch, re-queues the outcome on l.result and returns without an event for it. Shutdown calls m.Stop, which blocks past the grace period. receive(stopped, l.expiry(ctx)) returns ok=false, and stopMember returns only the timeout. The outcome holding errFlush is still buffered in l.result, is never read, and reaches neither Run's error nor any Observer. At the origin base the same joined Start error was also dropped, by launch itself.",
+        "fingerprint": "7c407012d31a",
+        "issue": "The new launch path puts a Start error that joins a context end with a real failure back on l.result and relies on finish to report it. stopMember returns before calling finish when the member's Stop outlasts the grace period, so the real failure is dropped and only ErrStopTimeout is reported. This misses the change's documented goal that a failed flush or close joined to a cancellation is reported (source/host/doc.go:27-29). The operator sees a stop timeout and never learns the underlying cause.",
+        "origin": "preexisting",
+        "path": "source/host/engine.go",
+        "roots": [
+          5066717975
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "7c407012d31a",
+      "fix_files": [
+        "source/host/engine.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "The failure of the Start; only the stop timeout is reported.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/host/engine.go",
+      "reachable_by": "source/host/engine.go:242",
+      "reason": "A Start that joined a failure to the cancellation leaves it in l.result, which a Stop timeout never reads. One cause, such as a backend that is down, can produce both.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAStopThatHangsKeepsTheFailureOfTheStart",
+      "tracked": null
+    }
+  ],
   "max": 2,
-  "open": {
-    "head": "e0a05c9c15360c13aec6196f3af9b7a90a1d54ab",
-    "pass": 2,
-    "review_base": "9ee120f0d5a30e93631aa7023b2d1ad8672b277f",
-    "started": "2026-12-27T14:13:22Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "ff5871bb4778086992f357197b7acf19b9ef8102",
   "phase": "pr",
   "steps": [
@@ -33,6 +125,23 @@
       ],
       "pass": 1,
       "recorded": "2026-12-27T14:13:15Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "7d8cabb58ba486e291c43f6deb85d951525f1588",
+        "478d8ab802331eeaf4fa0db0fdc46ca8479f8c1e"
+      ],
+      "fingerprints": [
+        "7c407012d31a",
+        "98e3cf4074a7"
+      ],
+      "head_after": "478d8ab802331eeaf4fa0db0fdc46ca8479f8c1e",
+      "head_before": "e0a05c9c15360c13aec6196f3af9b7a90a1d54ab",
+      "pass": 2,
+      "recorded": "2026-12-27T14:18:58Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
