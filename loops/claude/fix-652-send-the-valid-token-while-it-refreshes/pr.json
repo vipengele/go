@@ -154,16 +154,66 @@
       "severity": "AMBER",
       "test": "TestOAuth2MaximalMarginDoesNotRefreshEveryRequest",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpclient/oauth2.go:329-333",
+        "source/httpclient/doc.go:197"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A caller sends a POST with a streamed body (Body set, GetBody nil) through Client.RoundTrip (source/httpclient/client.go:201), a documented public entry point. The Client has been idle, and the stored token expires in 5 ms, or the API server's clock runs slightly ahead. In tokenOnce, now is past refreshAt but before Expiry, so join starts the refresh and lines 491-493 return the old token at once. The request reaches the API after the token expired and is answered 401. replay (oauth2.go:329-333) sees a body with no GetBody, marks the token rejected and returns the 401 to the caller. At the origin base the same request waited on flight.done and was sent with the new token, so it succeeded. The same happens with any remaining lifetime inside the 30 s margin when the authorization server revokes the previous access token on issuing a new one, because the refresh now runs while the request is in flight.",
+        "fingerprint": "5bbef739a005",
+        "issue": "Inside the refresh margin, a request is now sent with the old token however little life that token has left, even when the Filter cannot replay the request after a 401. The margin used to ensure that a request sent in that window waited for a fresh token whenever the refresh succeeded. Now a token with milliseconds left, or one the authorization server invalidates when the concurrent refresh issues its successor, can be dead by the time the API checks it. A replayable request recovers through the 401 replay, at the cost of a second send. A request with a one-shot body or declared trailers gets the 401 returned to its caller, although a good token was being obtained at that moment. The doc comments on OAuth2 and WithOAuth2RefreshMargin do not mention this consequence.",
+        "origin": "introduced",
+        "path": "source/httpclient/oauth2.go",
+        "roots": [
+          5067253769
+        ],
+        "severity": "AMBER",
+        "start_line": 491
+      },
+      "fingerprint": "5bbef739a005",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 491,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "the token dies in flight: this request is the first of the margin and comes just before the expiry, or the server revokes the old token on issuing the next and the refresh overtakes the request",
+          "line": "source/httpclient/oauth2.go:491"
+        },
+        {
+          "condition": "the request cannot be sent again: a body without GetBody, or declared trailers, given to RoundTrip",
+          "line": "source/httpclient/oauth2.go:329"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/httpclient/oauth2.go",
+      "reachable_by": null,
+      "reason": "The bug is real and small: a replayable request recovers by the forced refresh and replay, so the caller gets a 401 only when both conditions in needs hold. The OAuth2 contract says that a 401 to a request that cannot be sent again is returned as it is.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 2,
-  "open": {
-    "head": "b2a4dc715a26ba955a3df7269c5af10d7a1ff92d",
-    "pass": 2,
-    "review_base": "6715f775858b55957e80146e8af93022fb50338c",
-    "started": "2026-12-27T16:18:07Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "b7b55c7063577e52a74e41fb4a84aadccf955f31",
   "phase": "pr",
   "steps": [
@@ -193,6 +243,19 @@
       ],
       "pass": 1,
       "recorded": "2026-12-27T16:15:16Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "5bbef739a005"
+      ],
+      "head_after": "b2a4dc715a26ba955a3df7269c5af10d7a1ff92d",
+      "head_before": "b2a4dc715a26ba955a3df7269c5af10d7a1ff92d",
+      "pass": 2,
+      "recorded": "2026-12-27T16:18:10Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
