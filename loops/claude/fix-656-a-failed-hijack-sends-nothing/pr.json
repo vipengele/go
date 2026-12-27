@@ -1,17 +1,145 @@
 {
   "branch": "claude/fix-656-a-failed-hijack-sends-nothing",
   "created": "2026-12-27T17:00:19Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "5f4b7c1cbbbe2a04926bed38b61003158c57ef75",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/validate.go:822"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "**Fails when:** An application registers openapi.Raw(\"GET\", \"/events\", httpserver.Handler(fn)), with 200 declared as text/event-stream, and serves the API behind http.TimeoutHandler, whose writer has neither Flush nor Unwrap. The new test TestAnUnsupportedFlushLeavesTheResponseToBeAnswered uses the same outer writer, without openapi. No production caller that combines the two was found in the tree; both are public API. fn sets Content-Type: text/event-stream, calls http.NewResponseController(w).Flush() to send the headers, and returns the error. recoverWriter.FlushError calls response.FlushError (validate.go:816). Its mode is undecided, so decide(200) calls stream(), which sends 200 to the outer writer and sets mode=streamed. The outer Flush then returns ErrNotSupported. mayHaveFlushed is false, so rw.written stays false and Handler (handler.go:38) goes on to Reject. Reject's WriteHeader(500) is ignored because the mode is no longer undecided, but its Write reaches w.outer.Write. The client gets a 200 text/event-stream whose body is the JSON internal_error envelope. With Recover in place of Handler and a panic after the flush, the client gets the same complete-looking 200 instead of an aborted connection.",
+        "fingerprint": "ececa23285f3",
+        "issue": "mayHaveFlushed treats any flush error matching http.ErrNotSupported as proof that nothing was sent. The repository's own openapi `response.FlushError` breaks that: with no status decided, it first sends the status through decide -> stream -> outer.WriteHeader(200), and only then returns the outer writer's ErrNotSupported. recoverWriter therefore leaves `written` false on a response that has begun. Handler and Recover then write an error envelope into the body of a 200, and the client receives a corrupted response that looks complete. This breaks Recover's documented contract that a response whose status is already sent 'must not look complete', and Handler's contract that after a flush 'nothing more is written'. A Log inside the operation also records the envelope's 500 instead of the 200 sent. At the origin base, FlushError set written=true before flushing, so Recover aborted and Handler only logged. The doc comment and the added memory note acknowledge the case, but nothing in the code prevents it.",
+        "origin": "introduced",
+        "path": "source/httpserver/middleware.go",
+        "roots": [
+          5067381968
+        ],
+        "severity": "RED",
+        "start_line": 92
+      },
+      "fingerprint": "ececa23285f3",
+      "fix_files": [
+        "source/httpserver/openapi/validate.go",
+        "source/httpserver/middleware.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 92,
+      "loses": "the client reads an error envelope inside a complete 200",
+      "needs": [
+        {
+          "condition": "the outer writer supports no flush although the operation streams",
+          "line": "source/httpserver/openapi/validate.go:822"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/httpserver/middleware.go",
+      "reachable_by": "source/httpserver/openapi/operation.go:163",
+      "reason": "Reproduced by test: the openapi writer sends the status and passes on ErrNotSupported.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestResponseBeginsWithAnUnsupportedFlush",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:fail-open-status",
+      "commit": "5f4b7c1cbbbe2a04926bed38b61003158c57ef75",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/httpserver/openapi/validate.go:822"
+      ],
+      "finding": {
+        "category": "security:fail-open-status",
+        "failure_scenario": "**Fails when:** A server is wrapped in http.TimeoutHandler, whose writer supports no flush and has no Unwrap; this change's own test uses the same wrapper. It serves an openapi `Raw(\"GET\", \"/a\", httpserver.Recover(l)(h))` operation whose 200 is declared as text/plain or text/event-stream. A client requests GET /a. h sets the Content-Type and calls http.NewResponseController(w).Flush(). recoverWriter.FlushError calls response.FlushError (openapi/validate.go:816), which runs decide(200) -> stream() -> outer.WriteHeader(200), then gets ErrNotSupported from the outer flush. mayHaveFlushed returns false, so written stays false. h then panics before its first Write, on request data for example. Recover sees written == false and calls Reject. Its WriteHeader(500) is ignored because response.mode is already streamed, and the envelope is written into the 200 body. TimeoutHandler sends a normal, complete 200 containing the internal_error JSON, where the base re-panicked with ErrAbortHandler and the client saw an aborted response. With RequireAuth inside the Raw operation, a responder that flushes and returns false yields the 401 envelope under status 200, with no usable 401 or WWW-Authenticate. I found no non-test code in the tree that builds this composition; it is documented public API use (Raw accepts any http.Handler).",
+        "fingerprint": "aaccd598e824",
+        "issue": "recoverWriter treats a flush that fails with http.ErrNotSupported as proof that nothing was sent. The repository's own openapi `response.FlushError` breaks that assumption: when undecided it calls decide(200), which reaches stream() and outer.WriteHeader(200), and only then flushes the writer below and passes its ErrNotSupported up. `written` therefore stays false although the 200 is committed. Recover then calls Reject instead of panicking with http.ErrAbortHandler. RequireAuth's respond returns false and Handler answers its error the same way. The failure or refusal reaches the client as a complete 200 whose body is the error envelope. This breaks Recover's documented contract that a response whose status is already sent 'must not look complete'. A client or cache that keys on the status takes a crashed or unauthenticated request as success. At the origin base, `written` was set before the flush, so Recover aborted, and Handler and RequireAuth logged the error and wrote nothing more. The comment above the function and the added memory note acknowledge the gap but do not close it. Overlaps the correctness axis.",
+        "origin": "introduced",
+        "path": "source/httpserver/middleware.go",
+        "roots": [
+          5067381973
+        ],
+        "severity": "RED",
+        "start_line": 92
+      },
+      "fingerprint": "aaccd598e824",
+      "fix_files": [
+        "source/httpserver/openapi/validate.go",
+        "source/httpserver/middleware.go"
+      ],
+      "harm": "silent",
+      "issue": null,
+      "line": 92,
+      "loses": "the client reads an error envelope inside a complete 200",
+      "needs": [
+        {
+          "condition": "the outer writer supports no flush although the operation streams",
+          "line": "source/httpserver/openapi/validate.go:822"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/httpserver/middleware.go",
+      "reachable_by": "source/httpserver/openapi/operation.go:163",
+      "reason": "Reproduced by test: the openapi writer sends the status and passes on ErrNotSupported.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestResponseBeginsWithAnUnsupportedFlush",
+      "tracked": null
+    }
+  ],
   "max": 2,
-  "open": {
-    "head": "9f4e7086cca224a50f264a974bb01b0019d6be16",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T17:00:19Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "b2a4dc715a26ba955a3df7269c5af10d7a1ff92d",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "5f4b7c1cbbbe2a04926bed38b61003158c57ef75",
+        "75ab09a911b80a17ef2733db3cac8b4d1f0a7253"
+      ],
+      "fingerprints": [
+        "aaccd598e824",
+        "ececa23285f3"
+      ],
+      "head_after": "75ab09a911b80a17ef2733db3cac8b4d1f0a7253",
+      "head_before": "9f4e7086cca224a50f264a974bb01b0019d6be16",
+      "other_commits": [
+        {
+          "commit": "75ab09a911b80a17ef2733db3cac8b4d1f0a7253",
+          "reason": "the memory candidate describes the fix"
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-27T17:02:16Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
