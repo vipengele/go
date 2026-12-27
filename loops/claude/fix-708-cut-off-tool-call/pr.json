@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both conditions are independent and cited: the refusal must interrupt the reply, and must do so before the first input of a call. The response still says StopRefusal, and a refused call with full input reaches the caller in the same way, so no data or access is lost.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/ai/anthropic/stream.go:369",
@@ -61,13 +62,7 @@
     }
   ],
   "max": 2,
-  "open": {
-    "head": "9a299198770598f9d2287f260043d5394750c469",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T14:55:37Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "bdc45770e3576f13d442e8d8037865776a66f723",
   "phase": "pr",
   "steps": [
@@ -81,6 +76,19 @@
       "pass": 1,
       "recorded": "2026-12-27T14:55:34Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "b5cbedef7a9b"
+      ],
+      "head_after": "9a299198770598f9d2287f260043d5394750c469",
+      "head_before": "9a299198770598f9d2287f260043d5394750c469",
+      "pass": 1,
+      "recorded": "2026-12-27T14:55:56Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
