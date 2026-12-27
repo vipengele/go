@@ -30,7 +30,7 @@ var errStagedReplaced = errors.New("another file took the staged binary's place"
 // Install replaces the executable [Config.Target] names with the staged binary, keeping the
 // previous binary as a backup until the returned [*Installed] settles it. Install owns staged: it
 // settles it whether it succeeds or fails, and on every failure the staged file is removed, with an
-// error removing it joined onto the error returned.
+// error removing it joined onto the error returned. A staged binary already settled is a failure.
 //
 // The steps run in this order, and each failure stops the ones after it:
 //

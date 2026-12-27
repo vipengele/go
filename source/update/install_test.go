@@ -608,6 +608,25 @@ func TestInstallFailingKeepRemovesTheStagedFile(t *testing.T) {
 	assertMissing(t, fx.exe+".old")
 }
 
+func TestInstallRefusesASettledStagedFile(t *testing.T) {
+	t.Parallel()
+
+	fx := newInstallFixture(t)
+	if err := fx.staged.Keep(); err != nil {
+		t.Fatalf("Keep: %v", err)
+	}
+
+	if _, err := fx.config.Install(fx.staged); err == nil {
+		t.Error("Install = nil, want a refusal")
+	}
+
+	if got := readFile(t, fx.exe); got != "old" {
+		t.Errorf("executable holds %q, want %q", got, "old")
+	}
+
+	assertMissing(t, fx.staged.Name())
+}
+
 func TestInstallSymlinkedExecutable(t *testing.T) {
 	t.Parallel()
 
