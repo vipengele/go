@@ -361,9 +361,10 @@ _Avoid_: acknowledge, commit, accept
 
 **Rollback**:
 Putting the previous **Managed binary** back in place of an updated one that did not **Confirm**,
-and then recording that it was done. It happens when the **Boot attempt**s run out or when the build
-reports its own failure, never after a **Confirm**: a later failure is an ordinary crash. It does not
-lower the **Watermark** (ADR-0027, ADR-0033).
+and then recording that it was done. It happens when the **Boot attempt**s run out, when the build
+reports its own failure, when the service does not run at the end of the update command's wait, or when an
+operator runs `update-rollback` (ADR-0100), never after a **Confirm**: a later failure is an ordinary
+crash. It does not lower the **Watermark** (ADR-0027, ADR-0033).
 _Avoid_: revert, downgrade (a downgrade is a chosen older version), undo
 
 **Update status**:
