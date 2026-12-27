@@ -298,7 +298,8 @@ func (u *updater) follow(ctx context.Context, inv *spec.Invocation, mgr service.
 		return err
 	}
 	if rec.RestoreNeeded {
-		return u.restoreUpdate(ctx, inv, mgr, a, fmt.Sprintf("the service asks for a rollback: %q", rec.Reason))
+		reason := fmt.Sprintf("the service asks for a rollback: %q", rec.Reason)
+		return u.restoreUpdate(ctx, inv, mgr, a, reason, reason)
 	}
 	if err := ctx.Err(); err != nil {
 		return u.unconfirmed(a, "the wait for the service was interrupted", err)
@@ -309,11 +310,14 @@ func (u *updater) follow(ctx context.Context, inv *spec.Invocation, mgr service.
 	case st.State == service.StateUnknown:
 		return u.unconfirmed(a, "the state of the service is "+describe(st), err)
 	case st.State != service.StateRunning:
-		reason := fmt.Sprintf("the service is %s %s after the restart", describe(st), u.timeout)
+		// The record's reason is served over HTTP, where the details of a service manager, which may name
+		// paths and accounts, are not reported.
+		reason := fmt.Sprintf("the service is %s %s after the restart", st.State, u.timeout)
+		detail := fmt.Sprintf("the service is %s %s after the restart", describe(st), u.timeout)
 		if restartErr != nil {
-			reason += fmt.Sprintf(", which failed: %v", restartErr)
+			detail += fmt.Sprintf(", which failed: %v", restartErr)
 		}
-		return u.restoreUpdate(ctx, inv, mgr, a, reason)
+		return u.restoreUpdate(ctx, inv, mgr, a, reason, detail)
 	case restartErr != nil:
 		return u.unconfirmed(a, fmt.Sprintf("restarting the service failed: %v", restartErr), restartErr)
 	}
@@ -356,9 +360,9 @@ func outcome(inv *spec.Invocation, a updatecmd.Applied, rec selfupdate.Record) (
 	}
 }
 
-// restoreUpdate puts the binary a replaced back, for reason, and returns the error the command then
-// fails with. An update the service settles before it is stopped is left as the service settled it.
-func (u *updater) restoreUpdate(ctx context.Context, inv *spec.Invocation, mgr service.Manager, a updatecmd.Applied, reason string) error {
+// restoreUpdate puts the binary a replaced back, records reason, and returns the error the command then
+// fails with, which gives detail in its place. An update the service settles before it is stopped is left as the service settled it.
+func (u *updater) restoreUpdate(ctx context.Context, inv *spec.Invocation, mgr service.Manager, a updatecmd.Applied, reason, detail string) error {
 	settled, err := u.restore(ctx, mgr, a.Installed.Path(), a.Installed.Backup(), reason)
 	if settled {
 		rec, _ := u.state(ctx)
@@ -371,9 +375,9 @@ func (u *updater) restoreUpdate(ctx context.Context, inv *spec.Invocation, mgr s
 		return fmt.Errorf("%s is installed, but the record no longer says what became of it", a.To)
 	}
 	if err != nil {
-		return &messageError{msg: fmt.Sprintf("%s does not work: %s; %v", a.To, reason, err), err: err}
+		return &messageError{msg: fmt.Sprintf("%s does not work: %s; %v", a.To, detail, err), err: err}
 	}
-	return fmt.Errorf("%s does not work, and the previous version is back: %s", a.To, reason)
+	return fmt.Errorf("%s does not work, and the previous version is back: %s", a.To, detail)
 }
 
 // rollback runs update-rollback.

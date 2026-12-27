@@ -420,13 +420,17 @@ func TestUpdateRestoresWhenTheServiceDoesNotRunAtTheTimeLimit(t *testing.T) {
 			if r.err == nil {
 				t.Fatal("Run error = nil, want one")
 			}
-			want := "the service is " + state.String() + " 2m0s after the restart, which failed: systemctl: exit 1"
-			assertContains(t, "error", r.err.Error(), toVersion+" does not work, and the previous version is back", want)
+			want := "the service is " + state.String() + " 2m0s after the restart"
+			assertContains(t, "error", r.err.Error(), toVersion+" does not work, and the previous version is back",
+				want+", which failed: systemctl: exit 1")
 			if waited := f.clock.Now().Sub(start); waited != 2*time.Minute {
 				t.Errorf("waited %s, want 2m", waited)
 			}
 			assertCalls(t, mgr.fakeManager, "manager", "Status", "Restart", "Status", "Stop", "Start")
 			assertRestored(t, f, want)
+			if rec, err := f.machine.State(t.Context()); err != nil || strings.Contains(rec.Reason, "systemctl") {
+				t.Errorf("record = %+v, %v, want a reason without the error of the service manager", rec, err)
+			}
 		})
 	}
 }
