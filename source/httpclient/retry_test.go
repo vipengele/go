@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -648,6 +649,160 @@ func TestRetryFilterSendsARequestDeclaringTrailersOnceThroughComposedRetries(t *
 	if resp.StatusCode != http.StatusServiceUnavailable || engine.Calls() != 1 || !ok || attempts != 1 {
 		t.Errorf("status %d after %d calls, Attempts = %d, %t; want 503 after 1, 1, true",
 			resp.StatusCode, engine.Calls(), attempts, ok)
+	}
+}
+
+// composeRetries returns a policy whose outer retry of outer attempts runs an inner one of inner
+// attempts, which decides by its own predicate.
+func composeRetries(t *testing.T, outer, inner int) resilience.Policy {
+	t.Helper()
+
+	_, first := newRetryHarness(t, outer, 0)
+	_, second := newRetryHarness(t, inner, 0)
+
+	composed, err := resilience.Compose(first, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return composed
+}
+
+func TestRetryFilterHoldsItsRulesOnAPostThroughComposedRetries(t *testing.T) {
+	t.Parallel()
+
+	for name, opts := range map[string][]RetryOption{
+		"not idempotent":            nil,
+		"a classifier's DoNotRetry": {decide(DoNotRetry())},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			engine := &closeTrackedEngine{statuses: slices.Repeat([]int{http.StatusServiceUnavailable}, 9)}
+			req := newRetryRequest(t, WithAttributes(t.Context()), http.MethodPost, strings.NewReader("x"))
+
+			resp, err := retryChain(t, composeRetries(t, 3, 3), engine, opts...).RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if closed := engine.closed(); len(closed) != 1 || closed[0] {
+				t.Errorf("closed = %v; want the one response open", closed)
+			}
+
+			body, err := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusServiceUnavailable || string(body) != "body" || err != nil {
+				t.Errorf("status %d, body %q, %v; want 503, %q", resp.StatusCode, body, err, "body")
+			}
+
+			if attempts, ok := Attempts(AttributesFrom(req.Context())); !ok || attempts != 1 {
+				t.Errorf("Attempts = %d, %t; want 1, true", attempts, ok)
+			}
+		})
+	}
+}
+
+func TestRetryFilterSendsARefusedRedirectOnceThroughComposedRetries(t *testing.T) {
+	t.Parallel()
+
+	refused := &RedirectHostError{}
+	engine := httpclienttest.New(t, httpclienttest.Fail(refused))
+
+	resp, err := retryChain(t, composeRetries(t, 3, 3), engine).
+		RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if !errors.Is(err, refused) || resp != nil || engine.Calls() != 1 {
+		t.Errorf("RoundTrip = %v, %v after %d calls; want %v after 1", resp, err, engine.Calls(), refused)
+	}
+}
+
+func TestRetryFilterRetriesThroughEachOfComposedRetries(t *testing.T) {
+	t.Parallel()
+
+	engine := &closeTrackedEngine{statuses: slices.Repeat([]int{http.StatusServiceUnavailable}, 6)}
+
+	resp, err := retryChain(t, composeRetries(t, 2, 3), engine).
+		RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("RoundTrip = %v, %v; want the last 503", resp, err)
+	}
+
+	if closed := engine.closed(); !slices.Equal(closed, []bool{true, true, true, true, true, false}) {
+		t.Errorf("closed = %v; want 2 times 3 responses, the last one open", closed)
+	}
+}
+
+// policyFunc is a policy whose Do is the function.
+type policyFunc func(ctx context.Context, op func(context.Context) error) error
+
+func (policyFunc) Name() string { return "func" }
+
+func (f policyFunc) Do(ctx context.Context, op func(context.Context) error) error { return f(ctx, op) }
+
+func TestRetryClassifierDecisionIsDroppedWithTheErrorATimeoutReplaces(t *testing.T) {
+	t.Parallel()
+
+	h, retryTimeout := composeRetryTimeout(t, 2, time.Second)
+
+	// The deadline passes between the end of the attempt and the timeout's own check.
+	late := policyFunc(func(ctx context.Context, op func(context.Context) error) error {
+		err := op(ctx)
+		h.clock.Advance(2 * time.Second)
+
+		return err
+	})
+
+	composed, err := resilience.Compose(retryTimeout, late)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	engine := &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable}}
+
+	resp, err := retryChain(t, composed, engine, decide(DoNotRetry())).
+		RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+
+	var refusal *resilience.RefusalError
+	if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want a timeout refusal", resp, err)
+	}
+
+	if closed := engine.closed(); len(closed) != 2 {
+		t.Errorf("sent %d times; want 2", len(closed))
+	}
+}
+
+func TestRetryFilterSendsARequestDeclaringTrailersOnceDuringAnAttemptAndAfterASuccess(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	sending, release := make(chan struct{}), make(chan struct{})
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			sending <- struct{}{}
+			<-release
+		}
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+	})
+
+	p := policyFunc(func(ctx context.Context, op func(context.Context) error) error {
+		first := make(chan error, 1)
+
+		go func() { first <- op(ctx) }()
+
+		<-sending
+
+		during := op(ctx)
+
+		close(release)
+
+		return errors.Join(during, <-first, op(ctx))
+	})
+
+	resp, err := retryChain(t, p, engine).RoundTrip(newRetryTrailerRequest(t, t.Context()))
+	if err != nil || resp == nil || resp.StatusCode != http.StatusOK || calls.Load() != 1 {
+		t.Errorf("RoundTrip = %v, %v after %d calls; want the 200 after 1", resp, err, calls.Load())
 	}
 }
 

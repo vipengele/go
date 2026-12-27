@@ -192,7 +192,8 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 // the Filter's clock (WithRetryClock), a date in the past counting as no wait; without one it is
 // p's backoff. Retry-After and its ceiling apply to an attempt that failed with the response's
 // status; an attempt whose error the policy replaced, such as with a composed timeout's refusal,
-// waits p's backoff.
+// waits p's backoff. The rules above bind a retry policy composed inside p too, but it waits its own
+// backoff, not Retry-After or a classifier's wait.
 //
 // Each attempt is a clone of the request whose context records its number (Attempt), with a body
 // from GetBody after the first. The send of an attempt is bounded by the context p passes to its
@@ -333,8 +334,8 @@ type retryCall struct {
 	attempts int
 	held     *http.Response
 	done     bool
-	// firstErr is the error the first attempt of a request declaring trailers returned.
-	firstErr error
+	// lastErr is the error the latest attempt returned, nil once retry has approved another.
+	lastErr error
 }
 
 // run sends the request through p and returns the outcome.
@@ -379,10 +380,20 @@ func (c *retryCall) run(p resilience.Policy) (*http.Response, error) {
 // response body outlives the policy's Do, which ends opCtx as it returns. The derived context is
 // released when the response body is closed, or at once on an error or a response without a body.
 //
-// A request declaring trailers is sent once whatever the policy decides: a retry policy composed
-// inside p runs its own predicate rather than the call's, so every attempt after the first
-// returns the first one's error without sending, and the first response stays held.
+// A retry policy composed inside p runs its own predicate rather than the call's, so an attempt
+// that follows an error retry has not approved asks retry itself: when it refuses, the attempt
+// returns that error without sending, and the response stays held. A request declaring trailers is
+// sent once whatever the policy decides, after a success too.
 func (c *retryCall) attempt(opCtx context.Context) (err error) {
+	c.mu.Lock()
+	last := c.lastErr
+	c.mu.Unlock()
+
+	// retry takes the mutex itself.
+	if last != nil && !c.retry(resilience.Attempt{Err: last}) {
+		return last
+	}
+
 	c.mu.Lock()
 	if c.done {
 		c.mu.Unlock()
@@ -390,20 +401,18 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 		return context.Canceled
 	}
 
-	if c.trailers {
-		if c.attempts > 0 {
-			first := c.firstErr
-			c.mu.Unlock()
+	// Checked under the lock that counts the attempt, so of concurrent attempts one is sent.
+	if c.trailers && c.attempts > 0 {
+		defer c.mu.Unlock()
 
-			return first
-		}
-
-		defer func() {
-			c.mu.Lock()
-			c.firstErr = err
-			c.mu.Unlock()
-		}()
+		return c.lastErr
 	}
+
+	defer func() {
+		c.mu.Lock()
+		c.lastErr = err
+		c.mu.Unlock()
+	}()
 
 	c.attempts++
 	n, prev := c.attempts, c.held
@@ -537,8 +546,17 @@ func (c *retryCall) classified(resp *http.Response, err error, n int) error {
 }
 
 // retry is the predicate of the call. It closes nothing: the policy may return as soon as it
-// answers.
-func (c *retryCall) retry(a resilience.Attempt) bool {
+// answers. Approving another attempt clears lastErr, so a decision the attempt's error carries is
+// dropped when the policy put its own error in place of it.
+func (c *retryCall) retry(a resilience.Attempt) (again bool) {
+	defer func() {
+		if again {
+			c.mu.Lock()
+			c.lastErr = nil
+			c.mu.Unlock()
+		}
+	}()
+
 	var (
 		classified *classifiedError
 		refusal    *resilience.RefusalError
