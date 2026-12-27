@@ -33,7 +33,8 @@ reasons to change and its release cadence are GitHub's, not HTTP's (the test of 
 - **A GraphQL query is exported, a mutation is not.** The caller supplies everything after the
   operation's name; the library writes the `query` keyword and names that operation in the request, so
   GitHub runs that one and a mutation in the text is never run.
-- **It reads no environment variable.** Which token and which API URL apply is the tool's precedence.
+- **Neither the token nor the API URL comes from the environment.** Which apply is the tool's precedence.
+  The proxy does, as for any `httpclient`, unless the caller's own client sets a Transport.
 
 ## Considered options
 
