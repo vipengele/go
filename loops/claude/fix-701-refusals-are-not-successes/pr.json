@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-701-refusals-are-not-successes",
+  "created": "2026-12-27T15:17:28Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "1c12438a31feb53a2cd3ea5913b30caeb6689fbc",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T15:17:28Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
