@@ -9,8 +9,8 @@ description: >-
 
 # Cut a release
 
-Every project under `source/` except `source/examples` is released by toleo (ADR-0053). Its pipeline
-creates the tag `source/<path>/vX.Y.Z`; nobody pushes a release tag by hand. A release is its own
+Every project under `source/` is released by toleo (ADR-0053), except those the `exclude` list of
+`.toleo.yaml` names: leave that list as it is, since a tag is permanent. Its pipeline creates the tag `source/<path>/vX.Y.Z`; nobody pushes a release tag by hand. A release is its own
 pull request, opened by `toleo release` and carrying nothing else.
 
 ## 1 — Start from an up-to-date `main`
