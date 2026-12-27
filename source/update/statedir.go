@@ -32,8 +32,8 @@ func makeStateDirAs(dir string, euid int, ownerOf func(path string) (int, error)
 
 // loadStateFile returns the content of the JSON file name in dir, and the zero T when it is missing
 // or corrupt. Every reader of the StateDir calls it: as root it opens nothing and returns the zero T
-// where [checkStateDirOwner] refuses dir. A file that cannot be read, and an owner that cannot be
-// found, are errors.
+// where [checkStateDirOwner] refuses dir over its owner. A file that cannot be read is an error, and so
+// is any other error of that check.
 func loadStateFile[T any](dir, name string) (T, error) {
 	return loadStateFileAs[T](dir, name, os.Geteuid(), ownerOf)
 }

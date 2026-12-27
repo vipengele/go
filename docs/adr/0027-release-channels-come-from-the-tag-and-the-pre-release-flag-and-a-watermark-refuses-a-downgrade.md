@@ -55,7 +55,8 @@ install without being asked.
 - **Root does not read a state another account owns.** Where root does not own the `StateDir` or a
   directory above it, the state loads as the zero State and the floor is the running `Version`. The
   account that owns the directory could delete the file for the same floor, and reading it would let
-  that account block root or fill its memory. An owner that cannot be found still refuses.
+  that account block root or fill its memory. An owner that cannot be found still refuses,
+  unless a directory above belongs to another account.
 - **An explicit ask lifts the guard.** `update.AllowDowngrade()` on `Apply` and `--allow-downgrade`
   on the command. `--to` alone does not: naming a version is how a user updates to a release that
   is not the latest, and it must not also mean going back.
