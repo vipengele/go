@@ -738,7 +738,7 @@ func (policyFunc) Name() string { return "func" }
 
 func (f policyFunc) Do(ctx context.Context, op func(context.Context) error) error { return f(ctx, op) }
 
-func TestRetryClassifierDecisionIsDroppedWithTheErrorATimeoutReplaces(t *testing.T) {
+func TestRetryClassifierDoNotRetryHoldsWhenATimeoutReplacesTheAttemptsError(t *testing.T) {
 	t.Parallel()
 
 	h, retryTimeout := composeRetryTimeout(t, 2, time.Second)
@@ -766,20 +766,20 @@ func TestRetryClassifierDecisionIsDroppedWithTheErrorATimeoutReplaces(t *testing
 		t.Errorf("RoundTrip = %v, %v; want a timeout refusal", resp, err)
 	}
 
-	if closed := engine.closed(); len(closed) != 2 {
-		t.Errorf("sent %d times; want 2", len(closed))
+	if closed := engine.closed(); !slices.Equal(closed, []bool{true}) {
+		t.Errorf("closed = %v; want the one response closed", closed)
 	}
 }
 
-func TestRetryClassifierIsNotAskedAboutASendThePolicyEnded(t *testing.T) {
+func TestRetryClassifierIsAskedAboutASendATimeoutEnded(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
-		beneath     bool
-		sent, asked int32
+		beneath, composed bool
 	}{
-		"a timeout composed into the policy": {sent: 2, asked: 0},
-		"a TimeoutFilter beneath the Filter": {beneath: true, sent: 1, asked: 1},
+		"a timeout composed into the policy":  {},
+		"a timeout composed into two retries": {composed: true},
+		"a TimeoutFilter beneath the Filter":  {beneath: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -794,6 +794,15 @@ func TestRetryClassifierIsNotAskedAboutASendThePolicyEnded(t *testing.T) {
 
 				return nil, req.Context().Err()
 			})
+
+			if tc.composed {
+				_, outer := newRetryHarness(t, 2, 0)
+
+				var err error
+				if p, err = resilience.Compose(outer, p); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			var beneath []Filter
 
@@ -813,10 +822,10 @@ func TestRetryClassifierIsNotAskedAboutASendThePolicyEnded(t *testing.T) {
 				beneath = []Filter{f}
 			}
 
-			retry, err := RetryFilter(p, WithRetryClassifier(func(RetryOutcome) (RetryDecision, bool) {
+			retry, err := RetryFilter(p, WithRetryClassifier(func(o RetryOutcome) (RetryDecision, bool) {
 				asked.Add(1)
 
-				return DoNotRetry(), true
+				return DoNotRetry(), errors.Is(o.Err, context.DeadlineExceeded)
 			}))
 			if err != nil {
 				t.Fatal(err)
@@ -834,8 +843,8 @@ func TestRetryClassifierIsNotAskedAboutASendThePolicyEnded(t *testing.T) {
 				t.Fatalf("RoundTrip = %v, %v; want a timeout refusal", resp, err)
 			}
 
-			if sent.Load() != tc.sent || asked.Load() != tc.asked {
-				t.Errorf("sent %d times, classifier asked %d times; want %d, %d", sent.Load(), asked.Load(), tc.sent, tc.asked)
+			if sent.Load() != 1 || asked.Load() != 1 {
+				t.Errorf("sent %d times, classifier asked %d times; want 1, 1", sent.Load(), asked.Load())
 			}
 		})
 	}
@@ -1034,44 +1043,130 @@ func TestRetryCallAttemptAfterARefusalOfAnotherPolicySendsNothing(t *testing.T) 
 	}
 }
 
-// hookedContext is a context whose Err first runs hook, once, when it is set.
-type hookedContext struct {
-	context.Context
-
-	hook func()
-}
-
-func (c *hookedContext) Err() error {
-	if hook := c.hook; hook != nil {
-		c.hook = nil
-
-		hook()
-	}
-
-	return c.Context.Err()
-}
-
-func TestRetryCallAttemptOvertakenWhileItAsksTheRulesAsksThemAgain(t *testing.T) {
+func TestRetryCallADecisionToRetryAPostIsSpentWhileItsAttemptIsSent(t *testing.T) {
 	t.Parallel()
 
-	var cfg retryConfig
+	var (
+		cfg  retryConfig
+		call *retryCall
+	)
+
 	decideStatus(http.StatusServiceUnavailable, RetryAfter(0))(&cfg)
 
 	engine := &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable, http.StatusCreated, http.StatusCreated}}
-	ctx := &hookedContext{Context: t.Context()}
-	call := &retryCall{cfg: cfg, next: engine, req: newRetryRequest(t, ctx, http.MethodPost, nil)}
+	next := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		if Attempt(req.Context()) == 2 {
+			if err := call.attempt(t.Context()); err == nil {
+				t.Error("an attempt refused while another is in flight = nil; want an error")
+			}
+		}
+
+		return engine.RoundTrip(req)
+	})
+	call = &retryCall{cfg: cfg, next: next, req: newRetryRequest(t, t.Context(), http.MethodPost, nil)}
 
 	_ = call.attempt(t.Context())
 
-	// The rules read the request's context, so the hook runs an attempt while they are asked.
-	ctx.hook = func() { _ = call.attempt(t.Context()) }
-
 	if err := call.attempt(t.Context()); err != nil {
-		t.Errorf("attempt = %v; want nil, the result of the attempt that overtook it", err)
+		t.Errorf("attempt = %v; want nil", err)
 	}
 
 	if closed := engine.closed(); !slices.Equal(closed, []bool{true, false}) {
 		t.Errorf("closed = %v; want the 503 closed and one 201 open", closed)
+	}
+}
+
+func TestRetryCallAttemptAfterTheRequestContextEndedSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	engine := httpclienttest.New(t, httpclienttest.Fail(errors.New("reset")))
+	call := &retryCall{next: engine, req: newRetryRequest(t, ctx, http.MethodGet, nil), retryable: true}
+
+	_ = call.attempt(t.Context())
+
+	cancel()
+
+	if err := call.attempt(t.Context()); err != context.Canceled || engine.Calls() != 1 {
+		t.Errorf("attempt = %v after %d sends; want context.Canceled after 1", err, engine.Calls())
+	}
+
+	if call.retry(resilience.Attempt{Err: errors.New("reset")}) {
+		t.Error("retry = true for a request whose context has ended; want false")
+	}
+}
+
+// A policy that fails without an attempt is retried by the rules on the request, after its backoff.
+func TestRetryFilterWaitsTheBackoffForAPolicyThatFailsWithoutAnAttempt(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		method string
+		fails  int
+		delays []time.Duration
+		sent   int
+	}{
+		"before the first attempt":           {http.MethodGet, 1, []time.Duration{time.Minute}, 1},
+		"before the first attempt of a POST": {http.MethodPost, 1, nil, 0},
+		"after a Retry-After":                {http.MethodGet, 2, []time.Duration{7 * time.Second, time.Minute}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h, retry := newRetryHarness(t, 3, time.Minute)
+			calls := 0
+			flaky := policyFunc(func(ctx context.Context, op func(context.Context) error) error {
+				if calls++; calls == tc.fails {
+					return errors.New("flaky")
+				}
+
+				return op(ctx)
+			})
+
+			p, err := resilience.Compose(retry, flaky)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			engine := &closeTrackedEngine{
+				statuses: []int{http.StatusServiceUnavailable, http.StatusOK},
+				headers:  []http.Header{retryAfterHeader("7")},
+			}
+			if tc.fails == 1 {
+				engine.statuses[0] = http.StatusOK
+			}
+
+			resp, err := h.roundTrip(retryChain(t, p, engine), newRetryRequest(t, t.Context(), tc.method, nil), time.Minute)
+			if (err == nil) != (tc.sent > 0) {
+				t.Fatalf("RoundTrip = %v, %v; want a response %t", resp, err, tc.sent > 0)
+			}
+
+			if got := h.recordedDelays(); !slices.Equal(got, tc.delays) || len(engine.closed()) != tc.sent {
+				t.Errorf("delays = %v, sent %d; want %v, %d", got, len(engine.closed()), tc.delays, tc.sent)
+			}
+		})
+	}
+}
+
+func TestRetryFilterDoesNotRetryAConfigurationErrorOfAComposedPolicy(t *testing.T) {
+	t.Parallel()
+
+	_, retry := newRetryHarness(t, 3, 0)
+	bad := resilience.NewConfigError("api", "permits", "bad")
+	calls := 0
+
+	p, err := resilience.Compose(retry, policyFunc(func(context.Context, func(context.Context) error) error {
+		calls++
+
+		return bad
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := retryChain(t, p, httpclienttest.New(t)).RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != bad || resp != nil || calls != 1 {
+		t.Errorf("RoundTrip = %v, %v after %d calls of the policy; want %v after 1", resp, err, calls, bad)
 	}
 }
 
@@ -1295,34 +1390,20 @@ func TestRetryFilterStopsWhenTheContextEndsDuringTheWait(t *testing.T) {
 	}
 }
 
-// cancellingClock is a manual clock whose Now ends a context, so the context ends while the
-// predicate of a retry Filter runs, after it has checked the context.
-type cancellingClock struct {
-	*clocktest.Manual
-
-	cancel context.CancelFunc
-}
-
-func (c *cancellingClock) Now() time.Time {
-	c.cancel()
-
-	return c.Manual.Now()
-}
-
-func TestRetryFilterClosesTheHeldResponseWhenTheContextEndsAfterTheRetryDecision(t *testing.T) {
+func TestRetryFilterClosesTheHeldResponseWhenThePolicyReturnsTheContextsError(t *testing.T) {
 	t.Parallel()
 
-	_, p := newRetryHarness(t, 3, 0)
-	engine := &closeTrackedEngine{
-		statuses: []int{http.StatusServiceUnavailable},
-		headers:  []http.Header{retryAfterHeader("1")},
-	}
-
 	ctx, cancel := context.WithCancel(t.Context())
-	clk := &cancellingClock{Manual: clocktest.New(retryStart()), cancel: cancel}
-	tr := retryChain(t, p, engine, WithRetryClock(clk))
+	p := policyFunc(func(opCtx context.Context, op func(context.Context) error) error {
+		_ = op(opCtx)
 
-	resp, err := tr.RoundTrip(newRetryRequest(t, ctx, http.MethodGet, nil))
+		cancel()
+
+		return ctx.Err()
+	})
+	engine := &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable}}
+
+	resp, err := retryChain(t, p, engine).RoundTrip(newRetryRequest(t, ctx, http.MethodGet, nil))
 	if !errors.Is(err, context.Canceled) || resp != nil {
 		t.Errorf("RoundTrip = %v, %v; want context.Canceled", resp, err)
 	}
@@ -1816,7 +1897,7 @@ func TestRetryCallAttemptReleasesTheRequestAndOperationContexts(t *testing.T) {
 			call := &retryCall{next: tc.next, req: newRetryRequest(t, reqCtx, http.MethodPut, nil)}
 
 			if tc.getBody {
-				call.attempts, call.approved = 1, true
+				call.attempts, call.verdict = 1, retryVerdict{again: true}
 				call.req.GetBody = func() (io.ReadCloser, error) { return nil, errors.New("reopen") }
 			}
 
@@ -1984,12 +2065,12 @@ func TestRetryCallWithAZeroCeilingDoesNotRetryAnyWait(t *testing.T) {
 
 	call := &retryCall{
 		cfg:       retryConfig{clock: clocktest.New(retryStart())},
+		next:      &closeTrackedEngine{statuses: []int{http.StatusServiceUnavailable}, headers: []http.Header{retryAfterHeader("1")}},
 		req:       newRetryRequest(t, t.Context(), http.MethodGet, nil),
 		retryable: true,
-		held:      &http.Response{StatusCode: http.StatusServiceUnavailable, Header: retryAfterHeader("1")},
 	}
 
-	if call.retry(resilience.Attempt{Number: 1, Err: attemptStatusError{code: http.StatusServiceUnavailable}}) {
+	if call.retry(resilience.Attempt{Number: 1, Err: call.attempt(t.Context())}) {
 		t.Error("retry = true for a Retry-After of 1s under a ceiling of 0; want false")
 	}
 
@@ -2014,47 +2095,46 @@ func TestRetryCallFollowsAWaitOfExactlyTheTimeLeft(t *testing.T) {
 	})
 }
 
-func TestRetryCallDelayWithoutAHeldResponseIsNoWait(t *testing.T) {
+// The verdict on an attempt is settled by what the attempt itself ended with, whatever error the policy
+// hands the predicate and the delay hook in its place.
+func TestRetryCallHoldsTheVerdictOfTheAttemptWhateverThePolicyReports(t *testing.T) {
 	t.Parallel()
-
-	call := &retryCall{cfg: retryConfig{clock: clocktest.New(retryStart())}}
-
-	if d, ok := call.delay(resilience.Attempt{Number: 1, Err: errors.New("reset")}); d != 0 || ok {
-		t.Errorf("delay = %v, %t; want 0, false", d, ok)
-	}
-}
-
-func TestRetryCallDelayTakesRetryAfterOnlyFromAFailedStatus(t *testing.T) {
-	t.Parallel()
-
-	status := attemptStatusError{code: http.StatusServiceUnavailable}
 
 	for name, tc := range map[string]struct {
-		err  error
-		wait time.Duration
-		ok   bool
+		status int
+		after  string
+		again  bool
+		wait   time.Duration
+		waits  bool
 	}{
-		"a timeout refusal":      {err: &resilience.RefusalError{Reason: resilience.ReasonTimeout}},
-		"a context error":        {err: context.DeadlineExceeded},
-		"a foreign error":        {err: errors.New("reset")},
-		"a status error":         {err: status, wait: 7 * time.Second, ok: true},
-		"a wrapped status error": {err: fmt.Errorf("wrapped: %w", status), wait: 7 * time.Second, ok: true},
+		"a failed status":                         {http.StatusServiceUnavailable, "7", true, 7 * time.Second, true},
+		"a failed status asking beyond a ceiling": {http.StatusServiceUnavailable, "86400", false, 0, false},
+		"a success carrying a Retry-After":        {http.StatusOK, "86400", true, 0, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			body := &closeTrackedBody{Reader: strings.NewReader("busy")}
+			engine := &closeTrackedEngine{statuses: []int{tc.status}, headers: []http.Header{retryAfterHeader(tc.after)}}
 			call := &retryCall{
-				cfg:  retryConfig{clock: clocktest.New(retryStart())},
-				held: &http.Response{StatusCode: status.code, Header: retryAfterHeader("7"), Body: body},
+				cfg:       retryConfig{clock: clocktest.New(retryStart()), ceiling: defaultRetryAfterCeiling},
+				next:      engine,
+				req:       newRetryRequest(t, t.Context(), http.MethodGet, nil),
+				retryable: true,
 			}
 
-			if d, ok := call.delay(resilience.Attempt{Number: 1, Err: tc.err}); d != tc.wait || ok != tc.ok {
-				t.Errorf("delay = %v, %t; want %v, %t", d, ok, tc.wait, tc.ok)
+			_ = call.attempt(t.Context())
+
+			replaced := resilience.Attempt{Number: 1, Err: resilience.NewRefusal("api", resilience.ReasonTimeout)}
+			if again := call.retry(replaced); again != tc.again {
+				t.Errorf("retry = %t; want %t", again, tc.again)
 			}
 
-			if !body.closed.Load() || call.held != nil {
-				t.Errorf("body closed %t, held %v; want true, nil", body.closed.Load(), call.held)
+			if d, ok := call.delay(replaced); d != tc.wait || ok != tc.waits {
+				t.Errorf("delay = %v, %t; want %v, %t", d, ok, tc.wait, tc.waits)
+			}
+
+			if closed := engine.closed(); !closed[0] || call.held != nil {
+				t.Errorf("closed = %v, held %v; want the response closed and not held", closed, call.held)
 			}
 		})
 	}
@@ -2686,6 +2766,10 @@ func TestRetryClassifierIsBoundedByATimeoutComposedIntoThePolicy(t *testing.T) {
 	})
 
 	tr := retryChain(t, p, engine, WithRetryClassifier(func(o RetryOutcome) (RetryDecision, bool) {
+		if o.Response == nil {
+			return RetryDecision{}, false
+		}
+
 		if _, err := o.Body(10); err == nil {
 			t.Error("Body of a stalled response succeeded")
 		}
@@ -2703,6 +2787,53 @@ func TestRetryClassifierIsBoundedByATimeoutComposedIntoThePolicy(t *testing.T) {
 	// The decision belongs to the answer the timeout replaced, so the POST is not sent again.
 	if calls.Load() != 1 || !body.closed.Load() {
 		t.Errorf("calls %d, body closed %t; want 1, true", calls.Load(), body.closed.Load())
+	}
+}
+
+func TestRetryClassifierDoNotRetryHoldsWhenATimeoutEndsTheAttemptWhileItDecides(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		decides func(RetryOutcome) bool
+		asked   int32
+	}{
+		"decided on the response": {func(o RetryOutcome) bool { return o.Response != nil }, 1},
+		"decided on the timeout":  {func(o RetryOutcome) bool { return errors.Is(o.Err, context.DeadlineExceeded) }, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h, p := composeRetryTimeout(t, 3, time.Second)
+
+			var sent, asked atomic.Int32
+
+			engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+				sent.Add(1)
+
+				body := &closeTrackedBody{Reader: &stalledReader{ctx: req.Context()}}
+
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: req}, nil
+			})
+
+			tr := retryChain(t, p, engine, WithRetryClassifier(func(o RetryOutcome) (RetryDecision, bool) {
+				asked.Add(1)
+
+				_, _ = o.Body(10)
+
+				return DoNotRetry(), tc.decides(o)
+			}))
+
+			resp, err := h.roundTrip(tr, newRetryRequest(t, t.Context(), http.MethodGet, nil), time.Second)
+
+			var refusal *resilience.RefusalError
+			if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout || resp != nil {
+				t.Fatalf("RoundTrip = %v, %v; want a timeout refusal", resp, err)
+			}
+
+			if sent.Load() != 1 || asked.Load() != tc.asked {
+				t.Errorf("sent %d times, classifier asked %d times; want 1, %d", sent.Load(), asked.Load(), tc.asked)
+			}
+		})
 	}
 }
 

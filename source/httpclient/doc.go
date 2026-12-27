@@ -139,9 +139,9 @@
 // so the terminals report its status. The Attempts attribute holds the number of attempts made, and
 // CircuitState the state of the circuit the breaker consulted.
 //
-// WithRetryClassifier lets the caller decide for each attempt, except one the retry policy ended,
-// such as by a timeout composed into it, in place of the rules on the status, the method and
-// Retry-After: RetryAfter, RetryWithBackoff or DoNotRetry. A policy set option builds
+// WithRetryClassifier lets the caller decide for each attempt, one a timeout composed into the retry
+// policy ended included, in place of the rules on the status, the method and Retry-After:
+// RetryAfter, RetryWithBackoff or DoNotRetry. A policy set option builds
 // its retry Filter with no options, so a caller who wants a classifier adds the Filter with
 // WithFilter after that option, which replaces the set's Filter of the same name. For
 // WithPolicySet(set, name) it is RetryFilter on the policy resilience.Get[resilience.RetryConfig]

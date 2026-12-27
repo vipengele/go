@@ -155,7 +155,9 @@ go mod tidy
   `RedirectLimitError`) is never retried. `WithRetryClassifier` decides per attempt in place of the
   status, method and `Retry-After` rules, but cannot override those refusals, policy and config
   errors, an ended context, replayability, trailers or the attempt limit. It runs inside the attempt
-  under the policy's context, and its decision travels in the attempt's error (`classifiedError`).
+  under the policy's context, and settles, with the Filter's rules, one
+  verdict per attempt (`retryVerdict`). The call keeps it, not the attempt's error, which a policy can
+  replace, and `attempt` sends nothing against it whichever policy asks for another.
   `RetryOutcome.Body` returns nothing for a 101, whose upgraded connection no context interrupts:
   the classifier decides on it by status and headers.
   An answer it retries is a failure to a breaker composed into the retry policy; a
