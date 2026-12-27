@@ -275,6 +275,10 @@ func ExampleNewEngineWithRedirects() {
 
 	engine := httpclient.NewEngineWithRedirects(func(req *http.Request, via []*http.Request) error {
 		if req.URL.Path == "/login" {
+			if req.Body != nil {
+				_ = req.Body.Close() // net/http builds a 307 or 308 replay body before the rule and leaves it open
+			}
+
 			return http.ErrUseLastResponse
 		}
 
