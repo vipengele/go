@@ -45,15 +45,17 @@ type callKey struct{}
 // A write is sent again only after a rate limit, which GitHub answers without doing the work. After
 // any other failure it may have been done, and is reported.
 func (c *Client) classify(o httpclient.RetryOutcome) (httpclient.RetryDecision, bool) {
-	call := o.Request.Context().Value(callKey{}).(*call)
+	return c.decide(o, o.Request.Context().Value(callKey{}).(*call)), true
+}
 
+func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryDecision {
 	if o.Err != nil {
 		var refused *redirectRefusedError
 		if errors.As(o.Err, &refused) {
-			return httpclient.DoNotRetry(), true
+			return httpclient.DoNotRetry()
 		}
 
-		return call.retryRead(), true
+		return call.retryRead()
 	}
 
 	code, header, now := o.Response.StatusCode, o.Response.Header, c.clock.Now()
@@ -63,7 +65,7 @@ func (c *Client) classify(o httpclient.RetryOutcome) (httpclient.RetryDecision, 
 		if err != nil {
 			call.err = call.failed(err)
 
-			return call.retryRead(), true
+			return call.retryRead()
 		}
 
 		call.body, call.err = body, nil
@@ -71,7 +73,7 @@ func (c *Client) classify(o httpclient.RetryOutcome) (httpclient.RetryDecision, 
 			call.err = call.failed(&httpclient.ResponseTooLargeError{Limit: c.maxResponseBytes})
 		}
 
-		return httpclient.DoNotRetry(), true
+		return httpclient.DoNotRetry()
 	}
 
 	// The status is the error, so a body that fails to read is used as far as it goes.
@@ -84,7 +86,7 @@ func (c *Client) classify(o httpclient.RetryOutcome) (httpclient.RetryDecision, 
 		limit.Authenticated = c.authenticated
 		call.err = limit
 
-		return c.wait(call, limit.RetryAt.Sub(now)), true
+		return c.wait(call, limit.RetryAt.Sub(now))
 	}
 
 	switch {
@@ -92,13 +94,13 @@ func (c *Client) classify(o httpclient.RetryOutcome) (httpclient.RetryDecision, 
 		call.err = &TokenRejectedError{Status: status}
 	case code >= http.StatusInternalServerError, code == http.StatusRequestTimeout:
 		if d, ok := retryAfter(header, now); ok && call.reads {
-			return c.wait(call, d), true
+			return c.wait(call, d)
 		}
 
-		return call.retryRead(), true
+		return call.retryRead()
 	}
 
-	return httpclient.DoNotRetry(), true
+	return httpclient.DoNotRetry()
 }
 
 // retryRead returns the decision after an attempt whose work may have been done.
@@ -175,11 +177,8 @@ func retryAfter(h http.Header, now time.Time) (time.Duration, bool) {
 	}
 
 	at, err := http.ParseTime(value)
-	if err != nil {
-		return 0, false
-	}
 
-	return waitUntil(at, h, now), true
+	return waitUntil(at, h, now), err == nil
 }
 
 // waitUntil returns the wait until at, a time on GitHub's clock that the answer with the headers h

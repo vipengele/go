@@ -92,6 +92,9 @@ func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Clie
 	switch {
 	case userAgent == "":
 		return nil, errors.New("github: the user agent is empty")
+	case o.apiURL == "":
+		// httpclient takes an empty base URL as none, and then sends a request to any origin.
+		return nil, errors.New("github: the API URL names no origin")
 	case o.maxResponseBytes <= 0:
 		return nil, fmt.Errorf("github: the response cap of %d bytes is not positive", o.maxResponseBytes)
 	}

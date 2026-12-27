@@ -52,6 +52,15 @@ func TestStatusErrorMessage(t *testing.T) {
 				t.Errorf("status = %+v", status)
 			}
 
+			text := tt.message
+			if text == "" {
+				text = "Unprocessable Entity"
+			}
+
+			if got, want := err.Error(), "github: POST /repos/o/r: status 422: "+text; got != want {
+				t.Errorf("Error() = %q, want %q", got, want)
+			}
+
 			if status.Message != tt.message || !slices.Equal(status.Details, tt.details) {
 				t.Errorf("message = %q, details = %+v", status.Message, status.Details)
 			}
@@ -64,6 +73,7 @@ func TestErrorKinds(t *testing.T) {
 		answer                                     http.HandlerFunc
 		notFound, forbidden, rejected, rateLimited bool
 	}{
+		"300":              {answer: answer(300, "")},
 		"404":              {answer: answer(404, ""), notFound: true},
 		"403":              {answer: answer(403, ""), forbidden: true},
 		"rate-limited 403": {answer: answer(403, "", "Retry-After", "5"), rateLimited: true},

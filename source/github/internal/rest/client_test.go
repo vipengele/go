@@ -199,10 +199,11 @@ func TestNewRefuses(t *testing.T) {
 		userAgent string
 		opts      []Option
 	}{
-		"an empty user agent":  {"", nil},
-		"a relative API URL":   {"a", []Option{WithAPIURL("api.github.com")}},
-		"no response bytes":    {"a", []Option{WithMaxResponseBytes(0)}},
-		"a timeout of nothing": {"a", []Option{WithTimeout(0)}},
+		"an empty user agent":   {"", nil},
+		"a relative API URL":    {"a", []Option{WithAPIURL("api.github.com")}},
+		"an API URL of slashes": {"a", []Option{WithAPIURL("//")}},
+		"no response bytes":     {"a", []Option{WithMaxResponseBytes(0)}},
+		"a timeout of nothing":  {"a", []Option{WithTimeout(0)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := New(tt.userAgent, nil, tt.opts...); err == nil {

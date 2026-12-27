@@ -135,27 +135,16 @@ func TestATokenIsNeverWritten(t *testing.T) {
 	}
 }
 
-// Each write is listed here, so that none reaches a ReadClient or a Client unnoticed.
+// Each method is listed here as a read or a write, so that no write reaches a ReadClient unnoticed.
 func TestOnlyAClientHasTheWrites(t *testing.T) {
-	want := []string{}
+	reading, writing := []string{}, []string{}
 
-	readClient := methodNames(&ReadClient{})
-
-	if got := methodNames(&writes{}); !slices.Equal(got, want) {
-		t.Errorf("the methods of writes are %v, want %v", got, want)
+	if got := methodNames(&ReadClient{}); !slices.Equal(got, reading) {
+		t.Errorf("the methods of ReadClient are %v, want the reads %v", got, reading)
 	}
 
-	beyondReads := slices.DeleteFunc(methodNames(&Client{}), func(name string) bool {
-		return slices.Contains(readClient, name)
-	})
-	if !slices.Equal(beyondReads, want) {
-		t.Errorf("the methods only Client has are %v, want %v", beyondReads, want)
-	}
-
-	for _, name := range want {
-		if slices.Contains(readClient, name) {
-			t.Errorf("ReadClient has the write %s", name)
-		}
+	if got, want := methodNames(&Client{}), slices.Sorted(slices.Values(append(writing, reading...))); !slices.Equal(got, want) {
+		t.Errorf("the methods of Client are %v, want the reads and the writes %v", got, want)
 	}
 }
 
