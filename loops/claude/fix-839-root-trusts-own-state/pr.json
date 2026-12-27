@@ -1,17 +1,221 @@
 {
   "branch": "claude/fix-839-root-trusts-own-state",
   "created": "2026-12-27T07:01:35Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/downgrade.go:47",
+        "source/update/statedir.go:70"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A user's own run of Apply records HighestApplied v1.5.0 in ~/.local/state/<tool>/update-state.json (source/update/apply.go:204). The update is later rolled back, so the running Version is v1.4.0. ADR-0027 says a rollback never lowers the watermark. The user then runs `sudo -E tool update --to v1.4.5`. updatecmd (source/update/updatecmd/updatecmd.go:191 and :237) and Apply (source/update/apply.go:136) call CheckDowngrade, and fileStore.read calls loadStateFile. checkStateDirOwner returns errNotRoots because the home directory is the user's, so the State is zero and the floor is v1.4.0. v1.4.5 is installed without --allow-downgrade and without a message. At the origin base the same command read v1.5.0 and returned a *DowngradeError.",
+        "fingerprint": "97f472298122",
+        "issue": "For root over a StateDir another account owns, the recorded HighestApplied is dropped silently. CheckDowngrade then floors on the running Version alone and gives no error or message. The lost behaviour is the watermark's protection against a mistaken or stale update after a rollback. The person hurt is the honest user who runs the update with sudo and keeps their own HOME. The ADR text accepting this is added by the same change, and its reason ('the account that owns the directory could delete the file') covers only a hostile owner. The accepted risk in docs/THREAT_MODEL.md likewise covers only someone who writes the state directory in order to downgrade.",
+        "origin": "introduced",
+        "path": "source/update/statedir.go",
+        "roots": [
+          5064992175
+        ],
+        "severity": "AMBER",
+        "start_line": 46
+      },
+      "fingerprint": "97f472298122",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 46,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "the installed binary is older than the recorded watermark, after a rollback or a reinstall",
+          "line": "source/update/downgrade.go:47"
+        },
+        {
+          "condition": "the release offered lies between the installed version and the watermark, from a --to or a stale source",
+          "line": "source/update/updatecmd/updatecmd.go:64"
+        },
+        {
+          "condition": "the command runs as root over a state directory another account owns",
+          "line": "source/update/statedir.go:70"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/update/statedir.go",
+      "reachable_by": null,
+      "reason": "Not worth fixing: the scenario holds and is the trade-off the change settles on. It needs a rolled-back binary, a release between it and the watermark, and a root run over another account's home. The running Version still floors that run, so nothing older than the installed binary is installed.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:downgrade-protection",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/downgrade.go:47",
+        "source/update/statedir.go:70"
+      ],
+      "finding": {
+        "category": "security:downgrade-protection",
+        "failure_scenario": "The user applied v2.0.0, so HighestApplied is v2.0.0 in ~/.local/state/<tool>/update-state.json, and the binary was later rolled back to v1.0.0 (a rollback never lowers the watermark). The user runs `sudo -E tool update` while the release source or a mirror serves an older, validly signed v1.5.0, or runs `sudo -E tool update --to v1.5.0`. CheckDowngrade calls fileStore.Load, then loadStateFile. checkStateDirOwner returns errNotRoots because the home belongs to the user, so the zero State and a nil error come back. The floor becomes v1.0.0 and v1.5.0 installs as root without --allow-downgrade and without a message. At the origin base root read the file and returned a DowngradeError with floor v2.0.0.",
+        "fingerprint": "833312ec3531",
+        "issue": "For root over a StateDir under another account's directory, the recorded downgrade watermark is dropped silently. Only the running Version is then the floor. The justification in ADR-0027 and downgrade.go is that the directory's owner could delete the file anyway. That covers only the owner as attacker. It does not cover a stale or replayed release source, or a mistaken --to, which are the cases the watermark exists for and which need no write access to the state directory. docs/THREAT_MODEL.md accepts watermark bypass only 'by someone who can write the state directory', so this widens the accepted risk. The guard neither fails closed nor tells the operator that the recorded floor was ignored. The ADR edit that records this is the owner's to confirm.",
+        "origin": "introduced",
+        "path": "source/update/statedir.go",
+        "roots": [
+          5064992180
+        ],
+        "severity": "AMBER",
+        "start_line": 46
+      },
+      "fingerprint": "833312ec3531",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 46,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "the installed binary is older than the recorded watermark, after a rollback or a reinstall",
+          "line": "source/update/downgrade.go:47"
+        },
+        {
+          "condition": "the release offered lies between the installed version and the watermark, from a --to or a stale source",
+          "line": "source/update/updatecmd/updatecmd.go:64"
+        },
+        {
+          "condition": "the command runs as root over a state directory another account owns",
+          "line": "source/update/statedir.go:70"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/update/statedir.go",
+      "reachable_by": null,
+      "reason": "Not worth fixing: the scenario holds and is the trade-off the change settles on. It needs a rolled-back binary, a release between it and the watermark, and a root run over another account's home. The running Version still floors that run, so nothing older than the installed binary is installed. The release still has to verify against the trusted key.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/statedir.go:93",
+        "source/update/owner_unix.go:14"
+      ],
+      "finding": {
+        "category": "security:denial-of-service",
+        "failure_scenario": "An unprivileged user on Linux with fusermount available mounts their own FUSE filesystem over their home directory, /home/u, without allow_other. The kernel then denies every other uid, root included, with EACCES on stat of the mount root and everything below it. Root runs `sudo -E tool update`, so StateDir is /home/u/.local/state/tool. ownerOf returns EACCES for each path up to and including /home/u, each time setting ownerErr. /home and / are uid 0, so the loop ends at `return ownerErr`. loadStateFileAs returns that error, fileStore.Load fails, and CheckDowngrade (downgrade.go:29-32) refuses the install for as long as the mount stays. The test 'a link to itself' breaks only the StateDir and leaves the home readable, so it does not cover this.",
+        "fingerprint": "8b3f649e57b1",
+        "issue": "The guard is meant to ensure the account owning the path 'cannot stop root by breaking the path', but it relies on some directory above still being stat-able with that account's uid. If the account makes its topmost owned directory (its home) un-stat-able for root, every remaining ancestor is root's. ownerErr is then returned, loadStateFile reports an error, and CheckDowngrade refuses the update. An unprivileged account can therefore still block root's update. The failure is loud and --allow-downgrade gets round it. The step not run here is the FUSE behaviour.",
+        "origin": "preexisting",
+        "path": "source/update/statedir.go",
+        "roots": [
+          5064992235
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "8b3f649e57b1",
+      "fix_files": [],
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "the account's topmost directory is a mount that denies root a stat, such as FUSE without allow_other over the home",
+          "line": "source/update/owner_unix.go:14"
+        },
+        {
+          "condition": "root runs the update with that account's home kept",
+          "line": "source/update/statedir.go:70"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "preexisting",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/update/statedir.go",
+      "reachable_by": null,
+      "reason": "Not worth fixing: the refusal is loud, --allow-downgrade gets past it, and a root run with a home of its own is not affected. An owner that cannot be read refuses on purpose, because the downgrade guard fails closed.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "security:availability",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "aa2c43336f86",
+      "fix_files": [],
+      "line": 64,
+      "origin": "preexisting",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/update/statedir.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 2,
-  "open": {
-    "head": "cf4f54032c162e64f2388bed6e9a69f6232fc588",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T07:01:35Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "843b90f30b66dfef0cfe0ca1a2ee25c1d7742a2d",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [],
+      "fingerprints": [
+        "833312ec3531",
+        "8b3f649e57b1",
+        "97f472298122"
+      ],
+      "head_after": "cf4f54032c162e64f2388bed6e9a69f6232fc588",
+      "head_before": "cf4f54032c162e64f2388bed6e9a69f6232fc588",
+      "pass": 1,
+      "recorded": "2026-12-27T07:31:01Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
