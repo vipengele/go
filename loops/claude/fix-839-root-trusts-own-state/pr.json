@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-839-root-trusts-own-state",
+  "created": "2026-12-27T07:01:35Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "cf4f54032c162e64f2388bed6e9a69f6232fc588",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T07:01:35Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
