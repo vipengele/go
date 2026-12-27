@@ -11,12 +11,21 @@ back if the replacement fails.
 
 ## The rules
 
-- **Order.** Resolve the executable with `filepath.EvalSymlinks` and `filepath.Abs`; read its mode;
-  require the staged file to be in the executable's directory, so both renames stay on one
-  filesystem; `Keep` the staged file; chmod it by path to the executable's permission bits (setuid,
-  setgid and sticky are dropped), so a 0700 file is never exposed at the real path; rename the
-  executable to its backup; rename the staged file into place. Everything before the first rename
-  fails without touching the executable.
+- **Order.** Resolve the executable with `filepath.EvalSymlinks` and `filepath.Abs`; read its owner,
+  group and mode; require the staged file to be in the executable's directory, so both renames stay
+  on one filesystem; `Keep` the staged file; give it the executable's owner and group; chmod it by
+  path to the executable's permission bits (setuid, setgid and sticky are dropped), so a 0700 file is
+  never exposed at the real path; rename the executable to its backup; rename the staged file into
+  place. Everything before the first rename fails without touching the executable.
+- **The owner and group are kept, on Unix.** An executable of mode 0750 or 0700 replaced by a file of
+  root's could not be run by the account it was installed for. When they differ, the staged file takes
+  the executable's uid and gid before the chmod and the first rename. For effective uid 0 a refusal
+  fails the install. Any other user can update an executable they do not own when they can write to
+  its directory, and only root can give a file away, so they keep the group alone and a refusal for
+  lack of permission is ignored; any other error fails the install. The change is by path with
+  `Lchown`, never through a symbolic link: the staged descriptor is already closed, and another
+  account may be able to write to the directory. A rollback renames the old binary, which keeps its
+  owner.
 - **Two renames, never one.** On Windows a running `.exe` can be renamed but not overwritten or
   deleted. The old binary moves aside first, then the new one moves in. A single rename over the
   executable, or a copy onto it, fails there.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -31,14 +32,17 @@ var errNoStaged = errors.New("update: no staged binary to install")
 //
 //  1. The Config is resolved and the executable located as Target does. A symbolic link leading
 //     nowhere, or a path that does not exist, returns the wrapped [filepath.EvalSymlinks] error.
-//  2. The executable's mode is read.
+//  2. The executable's owner, group and mode are read.
 //  3. The staged file's directory, its symbolic links resolved, must be the executable's
 //     directory, so that both renames stay in one directory on one filesystem. Extract it into the
 //     directory of Target.
 //  4. staged is kept: closed and left on disk.
-//  5. The staged file takes the executable's permission bits; setuid, setgid and sticky are not
-//     copied. This happens before any rename, so the binary never sits at the executable's path
-//     with the staged mode.
+//  5. On Unix the staged file takes the executable's owner and group where they differ, so an
+//     account that could run the executable still can after an update run as root, for which a
+//     refusal fails the install. Any other user keeps the group alone, and only where the system
+//     lets them: a refusal for lack of permission is ignored. The staged file then takes the
+//     executable's permission bits; setuid, setgid and sticky are not copied. This happens before
+//     any rename, so the binary never sits at the executable's path with the staged owner or mode.
 //  6. [Config.BackupGuard], when set, is asked whether the backup is in use, with a background
 //     context. A backup in use refuses the install with [ErrBackupInUse], and a guard that fails
 //     refuses it with the guard's error, wrapped.
@@ -119,6 +123,10 @@ func (c Config) installWithin(ctx context.Context, staged *Staged, s fsSteps) (*
 		return nil, abandon(err)
 	}
 
+	if err := keepOwner(name, info, s); err != nil {
+		return nil, abandon(err)
+	}
+
 	if err := s.chmod(name, info.Mode().Perm()); err != nil {
 		return nil, abandon(fsError("chmod", name, err))
 	}
@@ -149,6 +157,36 @@ func (c Config) installWithin(ctx context.Context, staged *Staged, s fsSteps) (*
 	}
 
 	return &Installed{path: target, backup: backup, goos: r.GOOS, steps: s}, nil
+}
+
+// keepOwner gives the staged file name the uid and gid of the executable exe describes, where they
+// differ. Only root can give a file to another account, so any other user changes the group alone,
+// and is not failed when the system refuses that. It never follows a symbolic link: an account that
+// can write to the directory could put one at name and have root give it the file the link leads to.
+func keepOwner(name string, exe fs.FileInfo, s fsSteps) error {
+	staged, err := s.lstat(name)
+	if err != nil {
+		return fsError("stat", name, err)
+	}
+
+	root := s.geteuid() == 0
+	uid, gid := idsOf(exe)
+	stagedUID, stagedGID := idsOf(staged)
+
+	if !root {
+		uid = stagedUID
+	}
+
+	if uid == stagedUID && gid == stagedGID {
+		return nil
+	}
+
+	err = s.lchown(name, uid, gid)
+	if err == nil || !root && errors.Is(err, fs.ErrPermission) {
+		return nil
+	}
+
+	return fsError("chown", name, err)
 }
 
 // checkBackupGuard returns nil when c has no [Config.BackupGuard] or the guard reports the backup

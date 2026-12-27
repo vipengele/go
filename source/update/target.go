@@ -24,7 +24,8 @@ const readOnlyHint = "the directory is read-only to this process: when a service
 // executable, one field each, and run, the exec seam through which [Config.CheckStaged] runs the
 // staged binary. [defaultSteps] returns the ones that act on the real filesystem and start a real
 // process; an in-package test substitutes a field to produce a failure the real filesystem cannot,
-// such as a permission error while running as root, or an answer from a binary it never builds.
+// such as a permission error while running as root or another account's file while not, or an answer
+// from a binary it never builds.
 type fsSteps struct {
 	createTemp   func(dir, pattern string) (*os.File, error)
 	remove       func(name string) error
@@ -32,6 +33,9 @@ type fsSteps struct {
 	rename       func(oldpath, newpath string) error
 	evalSymlinks func(path string) (string, error)
 	stat         func(name string) (os.FileInfo, error)
+	lstat        func(name string) (os.FileInfo, error)
+	lchown       func(name string, uid, gid int) error
+	geteuid      func() int
 	abs          func(path string) (string, error)
 	run          func(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error
 }
@@ -45,6 +49,9 @@ func defaultSteps() fsSteps {
 		rename:       os.Rename,
 		evalSymlinks: filepath.EvalSymlinks,
 		stat:         os.Stat,
+		lstat:        os.Lstat,
+		lchown:       os.Lchown,
+		geteuid:      os.Geteuid,
 		abs:          filepath.Abs,
 		run:          runCommand,
 	}

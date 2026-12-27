@@ -3,6 +3,7 @@
 package update
 
 import (
+	"io/fs"
 	"os"
 	"syscall"
 )
@@ -14,5 +15,14 @@ func ownerOf(path string) (int, error) {
 		return 0, err // [lydite:exclude_from_mutation][the caller reads no uid beside an error]
 	}
 
-	return int(info.Sys().(*syscall.Stat_t).Uid), nil
+	uid, _ := idsOf(info)
+
+	return uid, nil
+}
+
+// idsOf returns the uid and gid of the file info describes.
+func idsOf(info fs.FileInfo) (uid, gid int) {
+	st := info.Sys().(*syscall.Stat_t)
+
+	return int(st.Uid), int(st.Gid)
 }
