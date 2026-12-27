@@ -424,7 +424,15 @@ func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 	if !abandoned {
 		o, ok := receive(stopped, l.expiry(ctx))
 		if !ok {
-			return []error{e.failed(ctx, l, timeout)}
+			if l.state == starting {
+				// ctx is done, so this does not wait: a Start that has returned may hold a failure.
+				_, problem = e.finish(ctx, l)
+			}
+			problems = append(problems, e.failed(ctx, l, timeout))
+			if problem != nil {
+				problems = append(problems, e.failed(ctx, l, problem))
+			}
+			return problems
 		}
 		switch {
 		case o.err == nil || o.isStop():

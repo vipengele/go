@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 )
 
 // netCancelled is a leaf that says it is a cancellation through its Is method, as the errors of the net
@@ -194,6 +195,19 @@ func TestAStartTimeoutKeepsTheFailureJoinedWithIt(t *testing.T) {
 			wantErrors(t, b.returned(), ErrStartTimeout, errBoom)
 		})
 	}
+}
+
+func TestAStopThatHangsKeepsTheFailureOfTheStart(t *testing.T) {
+	inBubble(t, func(t *testing.T, b *bench) {
+		release := make(chan struct{})
+		defer close(release)
+		f := b.fake("f")
+		f.onStart = func(ctx context.Context) error { <-ctx.Done(); return errors.Join(ctx.Err(), errBoom) }
+		f.onStop = func(context.Context) error { b.clock.Advance(time.Minute); <-release; return nil }
+		b.run([]Option{WithGrace(time.Minute)}, f)
+		b.cancel()
+		wantErrors(t, b.returned(), ErrStopTimeout, errBoom)
+	})
 }
 
 func TestAStopTimeoutKeepsTheFailureJoinedWithIt(t *testing.T) {
