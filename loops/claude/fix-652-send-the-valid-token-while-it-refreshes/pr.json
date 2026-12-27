@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-652-send-the-valid-token-while-it-refreshes",
+  "created": "2026-12-27T16:14:13Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "6715f775858b55957e80146e8af93022fb50338c",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T16:14:13Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
