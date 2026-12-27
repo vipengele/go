@@ -21,6 +21,7 @@ func TestWhatIsARateLimit(t *testing.T) {
 
 	at := func(d time.Duration) string { return strconv.FormatInt(testStart().Add(d).Unix(), 10) }
 	date := testStart().Add(90 * time.Second).Format(http.TimeFormat)
+	past := testStart().Add(-90 * time.Second).Format(http.TimeFormat)
 
 	tests := map[string]struct {
 		answer http.HandlerFunc
@@ -36,6 +37,7 @@ func TestWhatIsARateLimit(t *testing.T) {
 		"403 naming a secondary limit":        {answer(403, secondary, remaining, "50", reset, at(time.Hour)), time.Minute, true},
 		"403 with both times":                 {answer(403, "", "Retry-After", "30", remaining, "0", reset, at(time.Hour)), 30 * time.Second, false},
 		"403 with a broken Retry-After":       {answer(403, "", "Retry-After", "soon", remaining, "0", reset, at(time.Hour)), time.Hour, false},
+		"403 with a past Retry-After date":    {answer(403, "", "Retry-After", past), time.Minute, true},
 		"429 alone":                           {answer(429, ""), time.Minute, true},
 		"429 with a broken Retry-After":       {answer(429, "", "Retry-After", "-5"), time.Minute, true},
 		"429 with nothing remaining":          {answer(429, "", remaining, "0", reset, at(time.Hour)), time.Hour, false},
@@ -88,6 +90,8 @@ func TestRateLimitWaits(t *testing.T) {
 	after := func(secs string) http.HandlerFunc { return answer(429, "", "Retry-After", secs) }
 	unnamed := answer(429, "")
 	ok := answer(200, `{}`)
+	reset := strconv.FormatInt(testStart().Add(-time.Hour).Unix(), 10)
+	pastReset := answer(403, "", "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", reset)
 
 	tests := map[string]struct {
 		ceiling time.Duration
@@ -98,6 +102,7 @@ func TestRateLimitWaits(t *testing.T) {
 	}{
 		"no time named":                {time.Minute, []http.HandlerFunc{unnamed}, []time.Duration{time.Minute}, 2 * time.Minute},
 		"no time named, doubled":       {3 * time.Minute, []http.HandlerFunc{unnamed, unnamed, ok}, []time.Duration{time.Minute, 2 * time.Minute}, 0},
+		"a reset already past":         {time.Minute, []http.HandlerFunc{pastReset, ok}, []time.Duration{time.Minute}, 0},
 		"together at the ceiling":      {time.Minute, []http.HandlerFunc{after("20"), after("40"), ok}, []time.Duration{20 * second, 40 * second}, 0},
 		"together past the ceiling":    {time.Minute, []http.HandlerFunc{after("20"), after("41")}, []time.Duration{20 * second}, 41 * second},
 		"a 503 counts to the ceiling":  {time.Minute, []http.HandlerFunc{answer(503, "", "Retry-After", "20"), after("41")}, []time.Duration{20 * second}, 41 * second},

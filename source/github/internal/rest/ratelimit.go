@@ -11,7 +11,7 @@ import (
 	"go.vipengele.org/httpclient"
 )
 
-// unnamedWait is the wait after a first attempt that met a rate limit naming no time.
+// unnamedWait is the wait after a first attempt that met a rate limit naming no time still to come.
 const unnamedWait = time.Minute
 
 // call is the state of one call. The retry Filter hands the classifier nothing of a call but its
@@ -138,7 +138,9 @@ func rateLimit(status *StatusError, header http.Header, now time.Time, attempt i
 		}
 	}
 
-	if !timed {
+	// A named time is on GitHub's clock. One before now, as on a host whose clock runs ahead, would
+	// spend every attempt at once on the limit.
+	if !timed || at.Before(now) {
 		at = now.Add(unnamedWait << (attempt - 1))
 	}
 
