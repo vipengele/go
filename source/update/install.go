@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -43,6 +44,8 @@ var errNoStaged = errors.New("update: no staged binary to install")
 //     lets them: a refusal for lack of permission is ignored. The staged file then takes the
 //     executable's permission bits; setuid, setgid and sticky are not copied. This happens before
 //     any rename, so the binary never sits at the executable's path with the staged owner or mode.
+//     A file or a symbolic link that took the staged file's place is left unchanged and fails the
+//     install.
 //  6. [Config.BackupGuard], when set, is asked whether the backup is in use, with a background
 //     context. A backup in use refuses the install with [ErrBackupInUse], and a guard that fails
 //     refuses it with the guard's error, wrapped.
@@ -123,12 +126,8 @@ func (c Config) installWithin(ctx context.Context, staged *Staged, s fsSteps) (*
 		return nil, abandon(err)
 	}
 
-	if err := keepOwner(name, info, s); err != nil {
+	if err := takeAttributes(staged, info, s); err != nil {
 		return nil, abandon(err)
-	}
-
-	if err := s.chmod(name, info.Mode().Perm()); err != nil {
-		return nil, abandon(fsError("chmod", name, err))
 	}
 
 	backup := target + backupSuffix
@@ -159,19 +158,46 @@ func (c Config) installWithin(ctx context.Context, staged *Staged, s fsSteps) (*
 	return &Installed{path: target, backup: backup, goos: r.GOOS, steps: s}, nil
 }
 
-// keepOwner gives the staged file name the uid and gid of the executable exe describes, where they
-// differ. Only root can give a file to another account, so any other user changes the group alone,
-// and is not failed when the system refuses that. It never follows a symbolic link: an account that
-// can write to the directory could put one at name and have root give it the file the link leads to.
-func keepOwner(name string, exe fs.FileInfo, s fsSteps) error {
-	staged, err := s.lstat(name)
+// takeAttributes gives the kept staged binary the owner, group and permission bits of the executable
+// exe describes. An account that can write to the directory can put another file or a link at the
+// staged binary's path at any moment, and by path it could make root change a file of its choosing.
+// So both change through a handle, and only once it is known to be of the file that was staged.
+func takeAttributes(staged *Staged, exe fs.FileInfo, s fsSteps) error {
+	name := staged.Name()
+
+	f, err := s.openStaged(name)
 	if err != nil {
-		return fsError("stat", name, err)
+		return fsError("open", name, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return fsError("stat", name, err) // [lydite:exclude_from_mutation][no open file fails to stat]
 	}
 
+	if !os.SameFile(info, staged.info) {
+		return fmt.Errorf("update: %q is not the staged binary: another file took its place", name)
+	}
+
+	if err := keepOwner(f, info, exe, s); err != nil {
+		return err
+	}
+
+	if err := s.chmod(f, exe.Mode().Perm()); err != nil {
+		return fsError("chmod", name, err)
+	}
+
+	return nil
+}
+
+// keepOwner gives the staged file f, which info describes, the uid and gid of the executable exe
+// describes, where they differ. Only root can give a file to another account, so any other user
+// changes the group alone, and is not failed when the system refuses that.
+func keepOwner(f *os.File, info, exe fs.FileInfo, s fsSteps) error {
 	root := s.geteuid() == 0
-	uid, gid := idsOf(exe)
-	stagedUID, stagedGID := idsOf(staged)
+	uid, gid := s.ownerIDs(exe)
+	stagedUID, stagedGID := s.ownerIDs(info)
 
 	if !root {
 		uid = stagedUID
@@ -181,12 +207,12 @@ func keepOwner(name string, exe fs.FileInfo, s fsSteps) error {
 		return nil
 	}
 
-	err = s.lchown(name, uid, gid)
+	err := s.chown(f, uid, gid)
 	if err == nil || !root && errors.Is(err, fs.ErrPermission) {
 		return nil
 	}
 
-	return fsError("chown", name, err)
+	return fsError("chown", f.Name(), err)
 }
 
 // checkBackupGuard returns nil when c has no [Config.BackupGuard] or the guard reports the backup

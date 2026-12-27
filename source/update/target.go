@@ -29,13 +29,14 @@ const readOnlyHint = "the directory is read-only to this process: when a service
 type fsSteps struct {
 	createTemp   func(dir, pattern string) (*os.File, error)
 	remove       func(name string) error
-	chmod        func(name string, mode os.FileMode) error
+	openStaged   func(name string) (*os.File, error)
+	ownerIDs     func(info os.FileInfo) (uid, gid int)
+	geteuid      func() int
+	chown        func(f *os.File, uid, gid int) error
+	chmod        func(f *os.File, mode os.FileMode) error
 	rename       func(oldpath, newpath string) error
 	evalSymlinks func(path string) (string, error)
 	stat         func(name string) (os.FileInfo, error)
-	lstat        func(name string) (os.FileInfo, error)
-	lchown       func(name string, uid, gid int) error
-	geteuid      func() int
 	abs          func(path string) (string, error)
 	run          func(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error
 }
@@ -45,13 +46,14 @@ func defaultSteps() fsSteps {
 	return fsSteps{
 		createTemp:   os.CreateTemp,
 		remove:       os.Remove,
-		chmod:        os.Chmod,
+		openStaged:   openStaged,
+		ownerIDs:     ownerIDs,
+		geteuid:      os.Geteuid,
+		chown:        (*os.File).Chown,
+		chmod:        chmodStaged,
 		rename:       os.Rename,
 		evalSymlinks: filepath.EvalSymlinks,
 		stat:         os.Stat,
-		lstat:        os.Lstat,
-		lchown:       os.Lchown,
-		geteuid:      os.Geteuid,
 		abs:          filepath.Abs,
 		run:          runCommand,
 	}

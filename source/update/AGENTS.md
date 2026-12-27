@@ -308,11 +308,12 @@ golangci-lint run
 - `extract_zip.go` — the zip extractor and its entry policy (`zipEntryCheck`).
 - `target.go` — `Config.Target` (the executable with symlinks resolved, absolute), `Config.CheckWritable`
   (create and remove a temp file in the target's directory), `fsSteps` (the unexported filesystem
-  seam: createTemp, remove, chmod, rename, evalSymlinks, stat, lstat, lchown, geteuid, abs, run), `defaultSteps` and `fsError`,
+  seam: createTemp, remove, openStaged, ownerIDs, geteuid, chown, chmod, rename, evalSymlinks, stat,
+  abs, run), `defaultSteps` and `fsError`,
   which maps a permission failure and a read-only file system (EROFS), each with its own hint, to
   `*PermissionError`.
 - `install.go` — `Config.Install`, `Installed` (`Path`, `Backup`, `Discard`, `Rollback`),
-  `keepOwner`, `checkBackupGuard` (shared by `Apply` and `Install`) and `backupLocked`. `install_windows_test.go` replaces a running executable on Windows.
+  `takeAttributes`, `checkBackupGuard` (shared by `Apply` and `Install`) and `backupLocked`. `install_windows_test.go` replaces a running executable on Windows.
 - `release.go` — `Config.CheckRelease`: refuses a development build with a `*DevBuildError`.
 - `preflight.go` — `Preflight` (a tool's hook over a `StagedBinary`; an error vetoes the install),
   `StagedBinary` and `Config.CheckStaged(ctx, s, sel)`: runs the staged binary with `version --json`
@@ -457,10 +458,12 @@ golangci-lint run
 
 - `Install` order (ADR-0022): reject a nil `*Staged`; `resolve` the `Config`; resolve the target
   (`Executable`, `filepath.EvalSymlinks`, `filepath.Abs`); stat it for its owner, group and mode; check the staged
-  file's directory is the target's; `Keep` the staged file; `keepOwner` gives it the target's
-  uid and gid where they differ, by `Lchown` (Unix only: as root a refusal fails the install; any
-  other user tries the group alone and a permission refusal is ignored); chmod it by path to the
-  target's `Mode().Perm()` (setuid, setgid and sticky are dropped); ask `Config.BackupGuard`, when set, and
+  file's directory is the target's; `Keep` the staged file; `takeAttributes` reopens it
+  without following a symbolic link, refuses it unless it is the file `Staged.closeFile` closed
+  (another account may write to the directory), and through that handle gives it the target's uid
+  and gid where they differ (Unix only: as root a refusal fails the install; any other user tries
+  the group alone and a permission refusal is ignored) and then the target's `Mode().Perm()` (setuid,
+  setgid and sticky are dropped); ask `Config.BackupGuard`, when set, and
   refuse with `ErrBackupInUse` when it reports the backup in use (a failing guard refuses with its
   error wrapped); rename the target to `<target>.old`; rename the staged file to the target.
   Nothing at the target or its backup changes before the first rename. The public `Install` asks

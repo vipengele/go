@@ -14,23 +14,13 @@ import (
 	"testing"
 )
 
-// ownedInfo is a FileInfo whose file belongs to uid and gid.
-type ownedInfo struct {
-	os.FileInfo
-	uid, gid int
-}
-
-func (i ownedInfo) Sys() any {
-	return &syscall.Stat_t{Uid: uint32(i.uid), Gid: uint32(i.gid)}
-}
-
 // TestInstallKeepsTheOwner installs over an executable of uid 1000 and gid 1000 through a chown that
 // changes nothing.
 func TestInstallKeepsTheOwner(t *testing.T) {
 	t.Parallel()
 
 	errOther := errors.New("chown failed")
-	refused := &os.PathError{Op: "lchown", Path: "staged", Err: syscall.EPERM}
+	refused := &os.PathError{Op: "chown", Path: "staged", Err: syscall.EPERM}
 
 	tests := []struct {
 		name string
@@ -67,16 +57,15 @@ func TestInstallKeepsTheOwner(t *testing.T) {
 			s := loggedSteps(log)
 
 			s.geteuid = func() int { return tt.euid }
-			s.stat = func(path string) (os.FileInfo, error) {
-				info, err := os.Stat(path)
-				return ownedInfo{info, 1000, 1000}, err
+			s.ownerIDs = func(info os.FileInfo) (uid, gid int) {
+				if info.Name() == filepath.Base(fx.exe) {
+					return 1000, 1000
+				}
+
+				return tt.uid, tt.gid
 			}
-			s.lstat = func(path string) (os.FileInfo, error) {
-				info, err := os.Lstat(path)
-				return ownedInfo{info, tt.uid, tt.gid}, err
-			}
-			s.lchown = func(path string, uid, gid int) error {
-				log.add(fmt.Sprintf("chown %s %d:%d", filepath.Base(path), uid, gid))
+			s.chown = func(f *os.File, uid, gid int) error {
+				log.add(fmt.Sprintf("chown %s %d:%d", filepath.Base(f.Name()), uid, gid))
 				return tt.chownErr
 			}
 
@@ -125,56 +114,60 @@ func TestInstallKeepsTheOwner(t *testing.T) {
 	}
 }
 
-func TestInstallStagedOwnerUnreadable(t *testing.T) {
+// TestInstallRefusesAFileInTheStagedPlace puts a link to another file at the staged file's path just
+// before Install opens it, as an account that can write to the directory could.
+func TestInstallRefusesAFileInTheStagedPlace(t *testing.T) {
 	t.Parallel()
 
-	errLstat := errors.New("lstat failed")
-	fx := newInstallFixture(t)
-	name := fx.staged.Name()
+	for name, link := range map[string]func(oldname, newname string) error{
+		"symbolic link": os.Symlink, "hard link": os.Link,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	s := defaultSteps()
-	s.lstat = func(string) (os.FileInfo, error) { return nil, errLstat }
+			fx := newInstallFixture(t)
+			staged := fx.staged.Name()
+			victim := filepath.Join(fx.dir, "victim")
 
-	if _, err := fx.config.install(fx.staged, s); !errors.Is(err, errLstat) {
-		t.Errorf("install = %v, want it to wrap %v", err, errLstat)
-	}
+			if err := os.WriteFile(victim, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
 
-	if got := readFile(t, fx.exe); got != "old" {
-		t.Errorf("executable holds %q, want %q", got, "old")
-	}
+			log := &stepLog{}
+			s := loggedSteps(log)
+			// Root would give the victim away.
+			s.geteuid = func() int { return 0 }
+			s.ownerIDs = func(info os.FileInfo) (uid, gid int) { return len(info.Name()), 0 }
+			s.chown = func(*os.File, int, int) error {
+				log.add("chown")
+				return nil
+			}
+			s.openStaged = func(path string) (*os.File, error) {
+				if err := errors.Join(os.Remove(path), link(victim, path)); err != nil {
+					t.Error(err)
+				}
 
-	assertMissing(t, name)
-}
+				return openStaged(path)
+			}
 
-// TestRootGivesNoLinkTargetAway puts a symbolic link to a file of root's at the staged file's path
-// just before Install changes its owner.
-func TestRootGivesNoLinkTargetAway(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("needs root, to give a file to another account")
-	}
+			if _, err := fx.config.install(fx.staged, s); err == nil {
+				t.Error("install = nil, want a refusal")
+			}
 
-	fx := newInstallFixture(t)
-	name := fx.staged.Name()
-	victim := filepath.Join(t.TempDir(), "victim")
+			if got, want := log.list(), []string{"remove " + filepath.Base(staged)}; !slices.Equal(got, want) {
+				t.Errorf("steps = %q, want %q", got, want)
+			}
 
-	if err := errors.Join(os.WriteFile(victim, nil, 0o600), os.Chown(fx.exe, userID, userID)); err != nil {
-		t.Fatal(err)
-	}
+			if info, err := os.Stat(victim); err != nil || info.Mode() != 0o600 {
+				t.Errorf("the link's target = %v, %v, want mode 0600", info, err)
+			}
 
-	s := defaultSteps()
-	chowned := false
-	lchown := s.lchown
-	s.lchown = func(path string, uid, gid int) error {
-		chowned = true
-		return errors.Join(os.Remove(name), os.Symlink(victim, name), lchown(path, uid, gid))
-	}
+			if got := readFile(t, fx.exe); got != "old" {
+				t.Errorf("executable holds %q, want %q", got, "old")
+			}
 
-	if _, err := fx.config.install(fx.staged, s); err != nil || !chowned {
-		t.Fatalf("install = %v, chown called %t", err, chowned)
-	}
-
-	if uid, err := ownerOf(victim); err != nil || uid != 0 {
-		t.Errorf("the link's target belongs to uid %d, %v, want 0", uid, err)
+			assertMissing(t, staged)
+		})
 	}
 }
 

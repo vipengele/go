@@ -34,6 +34,9 @@ type Staged struct {
 	// Keep and Discard comes first.
 	closed  bool
 	settled bool
+	// info describes f when it was closed. It is nil when f could not be read then, which no file
+	// matches, so that Install refuses the staged binary.
+	info os.FileInfo
 }
 
 // Name is the path of the staged binary.
@@ -75,6 +78,7 @@ func (s *Staged) closeFile() error {
 		return nil
 	}
 	s.closed = true
+	s.info, _ = s.f.Stat()
 	return wrapNonNil("update: closing staged binary", s.f.Close())
 }
 
