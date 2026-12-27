@@ -11,7 +11,6 @@ an inner `json.Unmarshal` gives a `*json.UnmarshalTypeError` whose `Field` start
 `{"span":{"from":1}}` reports `from`, and a decoder of a plain string reports an empty `Field`.
 
 So `decodeError` (`source/ai/conversational/core/tool.go`) finds the field by decoding each top-level member
-alone (`refusedMembers`), and uses the type error's path and type only when the path starts at a member that
-fails. `TestToolRunNamesTheFieldOfARefusedValue` (`source/ai/conversational/core/tool_test.go`) holds the cases.
+alone (`refusedMember`), takes the error of the first that fails, and uses its path and type only when the path starts at that member. `TestToolRunNamesTheFieldOfARefusedValue` (`source/ai/conversational/core/tool_test.go`) holds the cases.
 Nested members are not decoded alone: a type that decodes itself may refuse a part only because the others are
 missing.

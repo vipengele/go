@@ -74,7 +74,7 @@ func NewTool[In any](name, description string, fn func(ctx context.Context, in I
 			return []ai.Content{ai.Text{Text: "invalid input: expected an object"}}, true
 		}
 		if err := json.Unmarshal(input, &in); err != nil {
-			return []ai.Content{ai.Text{Text: decodeError[In](input, err)}}, true
+			return []ai.Content{ai.Text{Text: decodeError[In](input)}}, true
 		}
 		res, err := fn(ctx, in)
 		if err != nil {
@@ -141,48 +141,45 @@ func validToolName(name string) bool {
 }
 
 // decodeError describes why input did not decode into In by the field at fault and, when known, the type it
-// expects. It never holds a value of the input or the text of err, which may quote one.
+// expects. It never holds a value of the input or the text of a decode error, which may quote one.
 //
 // A field is named only when decoding it alone fails, since a wrong name misleads the model and a general
-// answer does not. A type error's Field is a path from where its decoder began, which is not the top of input
-// when a field decodes itself, so it is believed only when it starts at such a member; a path from inside a
-// member that starts with the member's own name is believed too.
-func decodeError[In any](input json.RawMessage, err error) string {
+// answer does not. A type error's Field is a path from where its decoder began, which is inside the member when
+// the member decodes itself, so it is believed only when it starts at the member; a path from inside that
+// starts with the member's own name is believed too.
+func decodeError[In any](input json.RawMessage) string {
 	if !json.Valid(input) {
 		return "invalid input: not a valid JSON document"
 	}
-	refused := refusedMembers[In](input)
+	name, err := refusedMember[In](input)
+	if err == nil {
+		return "invalid input: a value has the wrong format"
+	}
 	var typ *json.UnmarshalTypeError
-	if errors.As(err, &typ) {
-		starts := func(name string) bool { return typ.Field == name || strings.HasPrefix(typ.Field, name+".") }
-		if slices.ContainsFunc(refused, starts) {
-			return fmt.Sprintf("invalid input: field %q: expected %s", typ.Field, typ.Type)
-		}
+	if errors.As(err, &typ) && (typ.Field == name || strings.HasPrefix(typ.Field, name+".")) {
+		return fmt.Sprintf("invalid input: field %q: expected %s", typ.Field, typ.Type)
 	}
-	if len(refused) > 0 {
-		return fmt.Sprintf("invalid input: field %q: the value has the wrong format", refused[0])
-	}
-	return "invalid input: a value has the wrong format"
+	return fmt.Sprintf("invalid input: field %q: the value has the wrong format", name)
 }
 
-// refusedMembers returns the names of the top-level members of input that do not decode into an In by
-// themselves, sorted. A type that decodes itself may refuse a member only because the others are missing, so
-// an In that does has none, and a nested object is decoded whole.
-func refusedMembers[In any](input json.RawMessage) []string {
+// refusedMember returns the first top-level member of input, in the order of the names, that does not decode
+// into an In by itself, with the error of decoding it, or a nil error when there is none. A type that decodes
+// itself may refuse a member only because the others are missing, so an In that does has none, and a nested
+// object is decoded whole.
+func refusedMember[In any](input json.RawMessage) (string, error) {
 	var in In
 	if decodesItself(in) || decodesItself(&in) {
-		return nil
+		return "", nil
 	}
 	var members map[string]json.RawMessage
 	_ = json.Unmarshal(input, &members) // input is a valid object, so it always decodes
-	var refused []string
 	for _, name := range slices.Sorted(maps.Keys(members)) {
 		key, _ := json.Marshal(name) // a string always encodes
-		if json.Unmarshal(fmt.Appendf(nil, "{%s:%s}", key, members[name]), new(In)) != nil {
-			refused = append(refused, name)
+		if err := json.Unmarshal(fmt.Appendf(nil, "{%s:%s}", key, members[name]), new(In)); err != nil {
+			return name, err
 		}
 	}
-	return refused
+	return "", nil
 }
 
 // decodesItself reports whether encoding/json hands v its JSON to decode.

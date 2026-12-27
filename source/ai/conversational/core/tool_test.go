@@ -261,6 +261,8 @@ func TestToolRunNamesTheFieldOfARefusedValue(t *testing.T) {
 		{"UnmarshalJSON returning a type error of the value", booking, `{"plain":["secret-value"]}`, field("plain")},
 		{"type error named like a sound member", booking, `{"span":{"days":1},"days":1}`, field("span")},
 		{"type error beside a refused value", booking, `{"days":"secret-value","when":"secret-value"}`, typed("days", "int")},
+		{"type error after a refused value", booking, `{"when":"secret-value","days":"secret-value"}`, typed("days", "int")},
+		{"type error of another field at the same path", booking, `{"span":{"days":1},"days":"secret-value"}`, typed("days", "int")},
 		{"nested type error", booking, `{"leg":{"n":"secret-value"}}`, typed("leg.n", "int")},
 		{"repeated member of the wrong type", booking, `{"days":"secret-value","days":1}`, anyValue},
 		{"repeated member with a type error inside", booking, `{"span":{"from":1},"span":{"from":"a","to":"b"}}`, anyValue},
