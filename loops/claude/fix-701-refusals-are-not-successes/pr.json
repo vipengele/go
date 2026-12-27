@@ -3,15 +3,22 @@
   "created": "2026-12-27T15:17:28Z",
   "entries": [],
   "max": 2,
-  "open": {
-    "head": "1c12438a31feb53a2cd3ea5913b30caeb6689fbc",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T15:17:28Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "9a299198770598f9d2287f260043d5394750c469",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [],
+      "fingerprints": [],
+      "head_after": "1c12438a31feb53a2cd3ea5913b30caeb6689fbc",
+      "head_before": "1c12438a31feb53a2cd3ea5913b30caeb6689fbc",
+      "pass": 1,
+      "recorded": "2026-12-27T15:17:32Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
