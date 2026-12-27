@@ -17,6 +17,9 @@ golangci-lint run
 
 ## Gotchas
 
+- `ReadClient` and `Client` share methods by embedding: a method that reads goes on `reads` and sends
+  through `rest.Client.Read`, one that writes goes on `writes` and sends through `rest.Client.Write`.
+  The choice is by effect, not HTTP method, and decides what is sent again after a failure.
 - `depguard` in `.golangci.yml` allows the standard library and the packages it names, each ending in
   `$`: an entry without it matches by prefix, so `go.vipengele.org/github` would admit
   `go.vipengele.org/github/app`. A new package, of this module or a sibling, needs its own entry.

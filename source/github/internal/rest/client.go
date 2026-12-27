@@ -1,7 +1,7 @@
 // Package rest sends requests to GitHub's REST API: it sets the headers GitHub asks for, waits out
 // rate limits, sends again what may be sent again, and returns a refusal as a typed error (ADR-0101).
 //
-// It holds what the packages github and github/app share, and is where every request of both is sent.
+// Every request of the module is sent here.
 package rest
 
 import (
