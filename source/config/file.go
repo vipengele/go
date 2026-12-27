@@ -133,6 +133,10 @@ type FileProvider struct {
 // map key written twice, and, for a list merged by a key (Field.Merge), an element whose merge key
 // is missing or empty or holds the same value as an earlier element's.
 //
+// A mapping under a key that leads to a removed key, such as "log:" when "log.level" is removed, is
+// reported by the keys below it, even where the field of that key holds a single value or is not
+// one the file may set.
+//
 // Each origin and each problem names the base name of the file and a line, "config.yaml:12": the
 // base name keeps messages the same wherever the program runs from. A problem within a collection
 // also names the path of the value within the file, its list indexes counted in that file, such as
