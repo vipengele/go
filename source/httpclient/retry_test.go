@@ -3,6 +3,7 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -1361,8 +1362,71 @@ func TestRetryCallAttemptEndedWithTheOperationContextFailsWithItsCause(t *testin
 		req: newRetryRequest(t, t.Context(), http.MethodGet, nil),
 	}
 
-	if err := call.attempt(opCtx); !errors.Is(err, stopped) {
-		t.Errorf("attempt = %v; want the operation context's cause", err)
+	if err := call.attempt(opCtx); err != stopped {
+		t.Errorf("attempt = %v; want the operation context's cause itself", err)
+	}
+}
+
+func TestRetryCallAttemptEndedBeforeTheRequestContextFailsWithThePlainCause(t *testing.T) {
+	t.Parallel()
+
+	stopped := errors.New("operation ended")
+	opCtx, cancelOp := context.WithCancelCause(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
+	call := &retryCall{
+		next: TransportFunc(func(req *http.Request) (*http.Response, error) {
+			cancelOp(stopped)
+			<-req.Context().Done()
+			cancel()
+
+			return nil, fmt.Errorf("send: %w", context.Cause(req.Context()))
+		}),
+		req: newRetryRequest(t, ctx, http.MethodGet, nil),
+	}
+
+	if err := call.attempt(opCtx); err != stopped {
+		t.Errorf("attempt = %v; want the operation context's cause itself", err)
+	}
+}
+
+// endedContext is a context that has ended without telling the contexts derived from it.
+type endedContext struct {
+	context.Context
+
+	ended atomic.Bool
+}
+
+func (c *endedContext) Err() error {
+	if c.ended.Load() {
+		return context.Canceled
+	}
+
+	return c.Context.Err()
+}
+
+func TestRetryCallAttemptDoesNotMarkARequestEndThatReachesTheOperationContextFirst(t *testing.T) {
+	t.Parallel()
+
+	userLeft := errors.New("user left")
+	opCtx, cancelOp := context.WithCancelCause(t.Context())
+	ctx := &endedContext{Context: t.Context()}
+	call := &retryCall{
+		next: TransportFunc(func(req *http.Request) (*http.Response, error) {
+			ctx.ended.Store(true)
+			cancelOp(userLeft)
+			<-req.Context().Done()
+
+			if cause := context.Cause(req.Context()); cause != userLeft {
+				t.Errorf("cause = %#v; want the request's cause itself", cause)
+			}
+
+			return nil, userLeft
+		}),
+		req: newRetryRequest(t, ctx, http.MethodGet, nil),
+	}
+
+	if err := call.attempt(opCtx); !errors.Is(err, userLeft) {
+		t.Errorf("attempt = %v; want the send's error", err)
 	}
 }
 

@@ -167,8 +167,11 @@ go mod tidy
 - A circuit breaker leaves a caller's cancellation uncounted only when the error matches
   `ctx.Err()`, and net/http fails a send whose context has a cause with the cause alone. So the
   breaker Filter and the retry attempt pass a send's error through `withContextError`, which adds
-  `ctx.Err()` to it, except on an error carrying a timeout's refusal, which a breaker judges by
-  itself.
+  `ctx.Err()` to it, except when the context's cause is an `*attemptEnd`: the retry attempt cancels
+  its context with one when its own policy, such as a composed timeout, ended the attempt, and a
+  breaker beneath judges that error by itself. The error cannot tell the two apart, since a caller's
+  cancellation can carry a sibling request's timeout refusal. The attempt returns the plain cause, so
+  an `*attemptEnd` never leaves the retry Filter.
 - The timeout and bulkhead Filters use `Deadline` and `Acquire` rather than `Do`, because `Do`
   ends the context or frees the place when the call returns, with the body still unread. The
   deadline and the place are released when the response body is closed, or at once on an error or

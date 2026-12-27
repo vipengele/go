@@ -3,6 +3,7 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -35,10 +36,16 @@ func TestWithContextErrorReturnsAnyOtherErrorUnchanged(t *testing.T) {
 	caused, cancelCause := context.WithCancelCause(t.Context())
 	cancelCause(userLeft)
 
+	refusal := resilience.NewRefusal("api", resilience.ReasonTimeout)
+
+	attemptEnded, endAttempt := context.WithCancelCause(t.Context())
+	endAttempt(&attemptEnd{cause: refusal})
+
 	for name, tc := range map[string]struct {
 		ctx context.Context
 		err error
 	}{
+		"ended by the retry policy":   {attemptEnded, context.Cause(attemptEnded)},
 		"live context":                {t.Context(), userLeft},
 		"cancelled without a cause":   {plain, context.Canceled},
 		"unrelated to the cause":      {caused, errors.New("reset")},
@@ -47,6 +54,19 @@ func TestWithContextErrorReturnsAnyOtherErrorUnchanged(t *testing.T) {
 		if got := withContextError(tc.ctx, tc.err); got != tc.err {
 			t.Errorf("%s: withContextError = %v; want %v itself", name, got, tc.err)
 		}
+	}
+}
+
+func TestWithContextErrorIgnoresAnAttemptEndInsideAnotherCause(t *testing.T) {
+	t.Parallel()
+
+	sibling := fmt.Errorf("sibling: %w", &attemptEnd{cause: errors.New("timed out")})
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(sibling)
+
+	if got := withContextError(ctx, sibling); !errors.Is(got, context.Canceled) || !errors.Is(got, sibling) {
+		t.Errorf("withContextError = %v; want one matching context.Canceled and %v", got, sibling)
 	}
 }
 

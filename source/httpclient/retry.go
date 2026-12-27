@@ -303,6 +303,17 @@ func (e *classifiedError) Error() string { return e.err.Error() }
 
 func (e *classifiedError) Unwrap() error { return e.err }
 
+// attemptEnd is the cause an attempt's context ends with when the policy ended the attempt while the
+// request's own context was live. It tells the Filters beneath that end from a caller's cancellation,
+// and stays beneath the Filter, which returns cause.
+type attemptEnd struct {
+	cause error
+}
+
+func (e *attemptEnd) Error() string { return e.cause.Error() }
+
+func (e *attemptEnd) Unwrap() error { return e.cause }
+
 // retryCall is the state of one request through a retry Filter. The response of the latest
 // attempt is held until the next attempt starts, the delay before it runs, or the call ends.
 type retryCall struct {
@@ -396,7 +407,16 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 	discard(prev)
 
 	actx, cancel := context.WithCancelCause(c.req.Context())
-	stop := context.AfterFunc(opCtx, func() { cancel(context.Cause(opCtx)) })
+	stop := context.AfterFunc(opCtx, func() {
+		cause := context.Cause(opCtx)
+
+		// The end of the request's context can reach opCtx before actx.
+		if c.req.Context().Err() == nil {
+			cause = &attemptEnd{cause: cause}
+		}
+
+		cancel(cause)
+	})
 
 	areq, err := attemptRequest(actx, c.req, n)
 	if err != nil {
@@ -425,9 +445,10 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 		cancel(nil)
 
 		// The send ended because opCtx did: its cause, a timeout's refusal, is the attempt's error,
-		// which is the policy's and not the classifier's to decide on.
-		if cause != nil && c.req.Context().Err() == nil {
-			return cause
+		// which is the policy's and not the classifier's to decide on. That holds when the request's
+		// context has ended since, as err can carry the attemptEnd.
+		if end, ok := cause.(*attemptEnd); ok {
+			return end.cause
 		}
 
 		return c.classified(nil, withContextError(c.req.Context(), err), n)

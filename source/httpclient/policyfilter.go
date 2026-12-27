@@ -42,16 +42,16 @@ func errNilResponse() error {
 // withContextError returns err, the error of a send under ctx, wrapped so that it also matches
 // ctx.Err() when it reports the cause ctx ended with: net/http fails such a send with the cause
 // alone, and a circuit breaker leaves a caller's cancellation uncounted only by ctx.Err(). Any other
-// err is returned unchanged, and so is one carrying a timeout's refusal, so that a breaker judges an
-// outer timeout's refusal that ended ctx by the refusal itself.
+// err is returned unchanged, and so is every err once a retry Filter's policy ended ctx, so that a
+// breaker judges it by itself. Only the cause of ctx tells the two apart: err can carry the refusal of
+// another request.
 func withContextError(ctx context.Context, err error) error {
 	ended := ctx.Err()
 	if ended == nil || errors.Is(err, ended) || !errors.Is(err, context.Cause(ctx)) {
 		return err
 	}
 
-	var refusal *resilience.RefusalError
-	if errors.As(err, &refusal) && refusal.Reason == resilience.ReasonTimeout {
+	if _, ok := context.Cause(ctx).(*attemptEnd); ok {
 		return err
 	}
 

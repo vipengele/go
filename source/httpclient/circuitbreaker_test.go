@@ -3,7 +3,9 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -175,24 +177,58 @@ func TestCircuitBreakerFilterDoesNotCountACallerCancellationInFlight(t *testing.
 	}
 }
 
-// An outer timeout on a clock other than the system's cancels the request's context with its refusal
-// as the cause.
-func TestCircuitBreakerFilterCountsAnOuterTimeoutInFlight(t *testing.T) {
+// The policy of a retry Filter ends an attempt by cancelling its context, which on any clock reads as
+// a cancellation beneath the Filter, though the timeout is the host's failure.
+func TestCircuitBreakerFilterCountsATimeoutComposedIntoTheRetryPolicy(t *testing.T) {
 	t.Parallel()
 
-	b := newBreaker(t, breakerConfig())
-	tr := breakerChain(t, b, NewEngine(RedirectPolicy{}))
-	timedOut := resilience.NewRefusal("outer", resilience.ReasonTimeout)
+	for _, system := range []bool{true, false} {
+		t.Run(fmt.Sprintf("system clock %t", system), func(t *testing.T) {
+			t.Parallel()
 
-	for range 2 {
-		var refusal *resilience.RefusalError
-		if err := cancelInFlight(t, tr, timedOut); !errors.As(err, &refusal) || errors.Is(err, context.Canceled) {
-			t.Errorf("err = %v; want the timeout refusal alone", err)
-		}
-	}
+			h, retry := newRetryHarness(t, 2, 0)
 
-	if s := b.State(); s != resilience.StateOpen {
-		t.Errorf("State = %s; want open after two timeouts", s)
+			var opts []resilience.Option
+			if !system {
+				opts = append(opts, resilience.WithClock(h.clock))
+			}
+
+			timeout, err := resilience.NewTimeout("api", 50*time.Millisecond, opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			composed, err := resilience.Compose(retry, timeout)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			retrying, err := RetryFilter(composed)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done()
+			}))
+			defer srv.Close()
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			b := newBreaker(t, breakerConfig())
+
+			resp, err := h.roundTrip(breakerChain(t, b, NewEngine(RedirectPolicy{}), retrying), req, time.Second)
+			if refusal, ok := err.(*resilience.RefusalError); !ok || refusal.Reason != resilience.ReasonTimeout || resp != nil {
+				t.Errorf("RoundTrip = %v, %v; want the timeout refusal itself", resp, err)
+			}
+
+			if s := b.State(); s != resilience.StateOpen {
+				t.Errorf("State = %s; want open after two timeouts", s)
+			}
+		})
 	}
 }
 
@@ -201,31 +237,44 @@ func TestCircuitBreakerFilterCountsAnOuterTimeoutInFlight(t *testing.T) {
 func TestCircuitBreakerFilterDoesNotCountACancellationCausedByARefusal(t *testing.T) {
 	t.Parallel()
 
-	clk := clocktest.New(retryStart())
+	for _, reason := range []resilience.Reason{resilience.ReasonCircuitOpen, resilience.ReasonTimeout} {
+		for _, state := range []resilience.State{resilience.StateClosed, resilience.StateHalfOpen} {
+			t.Run(fmt.Sprintf("%s, %s", reason, state), func(t *testing.T) {
+				t.Parallel()
 
-	b, err := resilience.NewCircuitBreaker("api", breakerConfig(), resilience.WithClock(clk))
-	if err != nil {
-		t.Fatal(err)
-	}
+				clk := clocktest.New(retryStart())
 
-	for range 2 {
-		_ = b.Do(t.Context(), func(context.Context) error { return errors.New("down") })
-	}
+				b, err := resilience.NewCircuitBreaker("api", breakerConfig(), resilience.WithClock(clk))
+				if err != nil {
+					t.Fatal(err)
+				}
 
-	clk.Advance(breakerConfig().OpenFor)
+				if state == resilience.StateHalfOpen {
+					for range 2 {
+						_ = b.Do(t.Context(), func(context.Context) error { return errors.New("down") })
+					}
 
-	tr := breakerChain(t, b, NewEngine(RedirectPolicy{}))
-	sibling := resilience.NewRefusal("other", resilience.ReasonCircuitOpen)
+					clk.Advance(breakerConfig().OpenFor)
+				}
 
-	var refusal *resilience.RefusalError
+				tr := breakerChain(t, b, NewEngine(RedirectPolicy{}))
+				sibling := resilience.NewRefusal("other", reason)
 
-	err = cancelInFlight(t, tr, sibling)
-	if !errors.Is(err, context.Canceled) || !errors.As(err, &refusal) || refusal != sibling {
-		t.Errorf("err = %v; want one matching context.Canceled and carrying %v", err, sibling)
-	}
+				// As many cancelled requests as a closed breaker needs to open, were they counted.
+				for range 2 {
+					var refusal *resilience.RefusalError
 
-	if s := b.State(); s != resilience.StateHalfOpen {
-		t.Errorf("State = %s; want half-open after a cancelled trial", s)
+					err := cancelInFlight(t, tr, sibling)
+					if !errors.Is(err, context.Canceled) || !errors.As(err, &refusal) || refusal != sibling {
+						t.Errorf("err = %v; want one matching context.Canceled and carrying %v", err, sibling)
+					}
+				}
+
+				if s := b.State(); s != state {
+					t.Errorf("State = %s; want %s after cancelled requests", s, state)
+				}
+			})
+		}
 	}
 }
 
