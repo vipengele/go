@@ -3,7 +3,13 @@
   "created": "2026-12-27T14:12:26Z",
   "entries": [],
   "max": 2,
-  "open": null,
+  "open": {
+    "head": "e0a05c9c15360c13aec6196f3af9b7a90a1d54ab",
+    "pass": 2,
+    "review_base": "9ee120f0d5a30e93631aa7023b2d1ad8672b277f",
+    "started": "2026-12-27T14:13:22Z",
+    "step": "pass"
+  },
   "origin_base": "ff5871bb4778086992f357197b7acf19b9ef8102",
   "phase": "pr",
   "steps": [
