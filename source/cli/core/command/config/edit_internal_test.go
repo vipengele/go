@@ -30,3 +30,14 @@ func TestPrepareCopyReadsTheResolvedFileOnceTheLinkLeadsElsewhere(t *testing.T) 
 		t.Errorf("prepareCopy returned %q and wrote %q, want %q twice", start, copied, want)
 	}
 }
+
+func TestPrepareCopyReportsAFileItCannotRead(t *testing.T) {
+	dir := t.TempDir()
+	temp := filepath.Join(dir, "copy.yaml")
+	if _, err := prepareCopy(Options[struct{ Name string }]{}, dir, temp); err == nil {
+		t.Error("prepareCopy of a directory succeeded, want the read error")
+	}
+	if _, err := os.Stat(temp); !os.IsNotExist(err) {
+		t.Errorf("Stat of the copy = %v, want none made", err)
+	}
+}

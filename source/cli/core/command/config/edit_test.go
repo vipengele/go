@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -49,9 +51,7 @@ func (f *fakeEditor) edit(_ context.Context, _ *spec.Env, path string) error {
 	return nil
 }
 
-// runEdit runs "config edit" for opts against env, with colour off, and returns what it wrote. The
-// system's temporary directory is a new one until t ends, and runEdit fails t unless the run leaves
-// it empty.
+// runEdit runs "config edit" for opts against env, with colour off, and returns what it wrote.
 func runEdit(t *testing.T, opts config.Options[testConfig], env *spec.Env) result {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -63,20 +63,8 @@ func runEdit(t *testing.T, opts config.Options[testConfig], env *spec.Env) resul
 	}
 	inv := spec.NewInvocation(env, nil, nil)
 	inv.Output = spec.NewOutput(spec.OutputOptions{NoColorStdout: true, NoColorStderr: true})
-	system := t.TempDir()
-	setTempDir(t, system)
 	err := subcommand(t, config.New(opts), "edit").Run(context.Background(), inv)
-	if left, readErr := os.ReadDir(system); readErr != nil || len(left) != 0 {
-		t.Errorf("temporary directory after the run holds %v, %v; want nothing", left, readErr)
-	}
 	return result{stdout: out.String(), stderr: errOut.String(), err: err}
-}
-
-// setTempDir makes dir what os.TempDir returns until t ends.
-func setTempDir(t *testing.T, dir string) {
-	t.Helper()
-	t.Setenv("TMPDIR", dir)
-	t.Setenv("TMP", dir)
 }
 
 // editWith returns the Options of a file holding content, or no file when content is "", edited
@@ -539,15 +527,45 @@ func TestEditFailsWhenTheDirectoryCannotBeCreated(t *testing.T) {
 	assertContent(t, parent, "x")
 }
 
-func TestEditFailsWhenNoTemporaryDirectoryCanBeMade(t *testing.T) {
-	opts := options(t, "name: tool\n")
-	opts.Editor = neverCalled(t)
-	setTempDir(t, filepath.Join(t.TempDir(), "missing"))
-	err := subcommand(t, config.New(opts), "edit").Run(context.Background(), spec.NewInvocation(terminalEnv(""), nil, nil))
-	if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "config edit: ") {
-		t.Errorf("Run = %v, want the temporary directory error, starting with %q", err, "config edit: ")
+// TestEditFailsBeforeTheEditorWhereItCannotWrite uses /proc/self, whose directories exist and take no
+// new file or directory, whoever runs the test.
+func TestEditFailsBeforeTheEditorWhereItCannotWrite(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs the Linux /proc filesystem")
 	}
-	assertContent(t, opts.Path, "name: tool\n")
+	const original = "name: tool\n"
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "config.yaml"), filepath.Join(dir, "link.yaml")
+	if err := os.WriteFile(file, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/proc/self/status", link); err != nil {
+		t.Fatal(err)
+	}
+	open, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = open.Close() }()
+	tests := []struct{ name, path string }{
+		{"no directory can be made", "/proc/self/sub/config.yaml"},
+		{"a missing file", "/proc/self/config.yaml"},
+		{"a link to a file there", link},
+		// The directory of the file can be written, the one of the link cannot.
+		{"a link there", fmt.Sprintf("/proc/self/fd/%d", open.Fd())},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := runEdit(t, config.Options[testConfig]{Path: tt.path, Defaults: defaults(), Editor: neverCalled(t)}, terminalEnv(""))
+			if r.err == nil || !strings.HasPrefix(r.err.Error(), "config edit: ") {
+				t.Errorf("Run = %v, want an error starting with %q", r.err, "config edit: ")
+			}
+			assertContent(t, file, original)
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+				t.Errorf("directory holds %v, %v; want the file and the link alone", entries, err)
+			}
+		})
+	}
 }
 
 func TestEditFailsWhenTheFileCannotBeRead(t *testing.T) {
@@ -612,34 +630,29 @@ func TestEditFailsWhenTheEditorRemovesTheCopy(t *testing.T) {
 	assertNoTempDir(t, opts.Path)
 }
 
-// TestEditReportsAFailedReplace has the editor turn the configuration file into a non-empty
-// directory, which a valid copy cannot replace.
-func TestEditReportsAFailedReplace(t *testing.T) {
+// TestEditKeepsTheCopyItCannotWrite has the editor turn the configuration file into a non-empty
+// directory, which nothing can replace.
+func TestEditKeepsTheCopyItCannotWrite(t *testing.T) {
 	opts := options(t, "name: tool\n")
+	var copied string
 	opts.Editor = func(_ context.Context, _ *spec.Env, path string) error {
-		if err := os.WriteFile(path, []byte(validEdit), 0o600); err != nil {
-			return err
-		}
-		if err := os.Remove(opts.Path); err != nil {
-			return err
-		}
-		if err := os.Mkdir(opts.Path, 0o700); err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(opts.Path, "inside"), []byte("x"), 0o600)
+		copied = path
+		return errors.Join(
+			os.WriteFile(path, []byte(validEdit), 0o600),
+			os.Remove(opts.Path),
+			os.Mkdir(opts.Path, 0o700),
+			os.WriteFile(filepath.Join(opts.Path, "inside"), []byte("x"), 0o600),
+		)
 	}
 	r := runEdit(t, opts, terminalEnv(""))
-	if r.err == nil {
-		t.Fatal("Run succeeded, want the replace error")
-	}
-	if want := "config edit: state: "; !strings.HasPrefix(r.err.Error(), want) {
-		t.Errorf("error %q does not start with %q", r.err, want)
+	if want := "config edit: the edit is kept in " + copied + ": state: "; r.err == nil || !strings.HasPrefix(r.err.Error(), want) {
+		t.Errorf("Run = %v, want an error starting with %q", r.err, want)
 	}
 	if strings.Contains(r.stderr, "updated") {
 		t.Errorf("stderr = %q, want no update reported", r.stderr)
 	}
 	assertContent(t, filepath.Join(opts.Path, "inside"), "x")
-	assertNoTempDir(t, opts.Path)
+	assertContent(t, copied, validEdit)
 }
 
 func TestEditReportsAPromptItCannotWrite(t *testing.T) {
@@ -734,8 +747,8 @@ func TestEditWritesTheFileALinkLeadsTo(t *testing.T) {
 			if got, want := filepath.Base(opened), filepath.Base(opts.Path); got != want {
 				t.Errorf("editor opened a copy named %q, want %q", got, want)
 			}
-			if got, want := filepath.Dir(filepath.Dir(opened)), filepath.Clean(os.TempDir()); got != want {
-				t.Errorf("temporary directory made in %q, want %q", got, want)
+			if got, want := filepath.Dir(filepath.Dir(opened)), filepath.Dir(opts.Path); got != want {
+				t.Errorf("temporary directory made in %q, want %q, beside the link", got, want)
 			}
 			if want := opts.Path + " updated"; !strings.Contains(r.stderr, want) {
 				t.Errorf("stderr = %q, want %q", r.stderr, want)

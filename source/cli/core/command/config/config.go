@@ -17,8 +17,9 @@
 //     that runs before it loads it.
 //   - "edit" opens a copy of the file in an editor and replaces the file only once the copy
 //     is valid, checked as "validate" checks the file; the file it writes has mode 0600. A
-//     symbolic link stays, and the file it leads to is written. It needs a terminal on the
-//     standard input and carries [spec.SkipConfig], so it repairs a broken file.
+//     symbolic link stays, and the file it leads to is written. Root is refused a file
+//     below a directory of another account. It needs a terminal on the standard input and carries
+//     [spec.SkipConfig], so it repairs a broken file.
 //
 // "path" and "show" write JSON when [spec.Output.Format] is [spec.FormatJSON], as it is under
 // the standard --json or --output json of a cli.App; neither declares a flag of its own.
