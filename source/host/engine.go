@@ -239,15 +239,16 @@ func (e *engine) launch(ctx context.Context, l *launched) (ok bool, failure erro
 				e.tree.observe(context.WithoutCancel(ctx), Event{Kind: EventMemberStarted, Member: l.name})
 				return true, nil
 			}
-			l.state = failed
-			switch {
-			case ctx.Err() != nil && o.isContextEnd():
+			if ctx.Err() != nil && o.holdsContextEnd() {
+				// What else the error holds is for finish to report, as for a Start that returns later.
+				l.result <- o
 				return false, e.interrupted(ctx, l)
-			case o.isStop():
-				return false, l.wrap(o)
-			default:
-				return false, e.failed(context.WithoutCancel(ctx), l, l.wrap(o))
 			}
+			l.state = failed
+			if o.isStop() {
+				return false, l.wrap(o)
+			}
+			return false, e.failed(context.WithoutCancel(ctx), l, l.wrap(o))
 		case x := <-e.exits:
 			if failure := e.exit(ctx, x); failure != nil {
 				return false, failure
@@ -429,7 +430,7 @@ func (e *engine) stopMember(ctx context.Context, l *launched) []error {
 		case o.err == nil || o.isStop():
 		case o.panicked:
 			problems = append(problems, e.failed(ctx, l, o.err))
-		case !l.group && ctx.Err() != nil && o.isContextEnd():
+		case !l.group && ctx.Err() != nil && o.holdsContextEnd():
 			problems = append(problems, e.failed(ctx, l, fmt.Errorf("%w: %w", timeout, o.err)))
 		default:
 			problems = append(problems, e.failed(ctx, l, fmt.Errorf("host: stop %q: %w", l.name, o.err)))
@@ -476,7 +477,7 @@ func (e *engine) finish(ctx context.Context, l *launched) (finished bool, proble
 		return false, nil
 	}
 	o := guard(l.name, l.service.Err)
-	if o.err == nil || o.isStop() || !o.isPanic() && errors.Is(o.err, context.Canceled) {
+	if o.err == nil || o.isStop() || o.isCancellation() {
 		return true, nil
 	}
 	return true, l.wrap(o)

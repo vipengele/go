@@ -24,6 +24,10 @@
 //
 // An error of the first four returns from Run with nothing started.
 //
+// ErrStop, and the context.Canceled of a member that is being stopped, are no failures, themselves
+// or wrapped. An error that joins either with any other error is one, whether errors.Join or a
+// fmt.Errorf with several %w joined them, so a failed flush or close beside it is reported.
+//
 // Members run with the values of the context given to Run, under the root and with no Correlation
 // ID: a member that serves many operations starts a unit of work for each. The members of a Group
 // have its name as their service name.
