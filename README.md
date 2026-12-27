@@ -25,7 +25,7 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/jsonschema`](source/jsonschema) | `go.vipengele.org/jsonschema` |
 | [`source/httpclient`](source/httpclient) | `go.vipengele.org/httpclient` |
 | [`source/httpclient/telemetry`](source/httpclient/telemetry) | `go.vipengele.org/httpclient/telemetry` |
-| [`source/github`](source/github) | `go.vipengele.org/github` |
+| [`source/github`](source/github) | `go.vipengele.org/github`; excluded from releases, so it has no version to `go get` |
 | [`source/httpserver`](source/httpserver) | `go.vipengele.org/httpserver` |
 | [`source/httpserver/telemetry`](source/httpserver/telemetry) | `go.vipengele.org/httpserver/telemetry` |
 | [`source/httpserver/openapi`](source/httpserver/openapi) | `go.vipengele.org/httpserver/openapi` |

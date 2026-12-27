@@ -6,5 +6,6 @@
 //
 // A rate-limited call waits for the time Retry-After gives when the answer
 // carries it, else until X-RateLimit-Reset when no requests remain, else one
-// minute, doubled on each further attempt (ADR-0101).
+// minute, doubled for each further rate limit of the call (ADR-0101). A time already past counts as
+// none given.
 package github

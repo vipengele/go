@@ -28,8 +28,8 @@ type writes struct {
 }
 
 // NewReadClient returns a ReadClient that names itself userAgent, which GitHub requires and
-// NewReadClient refuses empty. The empty token builds an anonymous client. It reads no environment
-// variable.
+// NewReadClient refuses empty. The empty token builds an anonymous client. Neither the token nor the
+// API URL comes from the environment; the proxy does, unless WithHTTPClient sets a Transport.
 func NewReadClient(userAgent string, token Token, opts ...Option) (*ReadClient, error) {
 	c, err := connect(userAgent, token, opts)
 	if err != nil {
@@ -41,7 +41,8 @@ func NewReadClient(userAgent string, token Token, opts ...Option) (*ReadClient, 
 
 // NewClient returns a Client that names itself userAgent, which GitHub requires and NewClient
 // refuses empty, and authenticates with credential, which is not nil. Token("") builds an anonymous
-// client. It reads no environment variable.
+// client. Neither the credential nor the API URL comes from the environment; the proxy does, unless
+// WithHTTPClient sets a Transport.
 func NewClient(userAgent string, credential Credential, opts ...Option) (*Client, error) {
 	c, err := connect(userAgent, credential, opts)
 	if err != nil {

@@ -84,7 +84,8 @@ func resolve(opts []Option) options {
 
 // New returns a Client that names itself userAgent, which GitHub requires and New refuses empty.
 // credentials is the Filter that authenticates each request; nil sends requests without credentials.
-// It reads no environment variable.
+// Neither the credentials nor the API URL comes from the environment; the proxy does, unless
+// WithHTTPClient sets a Transport.
 func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Client, error) {
 	o := resolve(opts)
 
