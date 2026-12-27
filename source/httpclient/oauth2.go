@@ -54,8 +54,9 @@ func WithOAuth2Store(s TokenStore) OAuth2Option {
 	}
 }
 
-// WithOAuth2RefreshMargin sets how long before its expiry a token is replaced, 30 seconds by
-// default. A d of zero or less is a *ConfigError.
+// WithOAuth2RefreshMargin sets how long before its expiry the Filter starts to replace a token, 30
+// seconds by default. A request sent before the replacement is obtained carries the old token, and
+// waits for the replacement only once the old one has expired. A d of zero or less is a *ConfigError.
 func WithOAuth2RefreshMargin(d time.Duration) OAuth2Option {
 	return func(cfg *oauth2Config) {
 		if d <= 0 {
@@ -140,14 +141,18 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // A request to the bound origin is sent as a clone with its Authorization header, under any key
 // that canonicalises to it, replaced by "Bearer <token>". The clone shares the request's Trailer
 // map, as the Engine's own clone does, so trailer values the body sets at its end reach the wire.
-// The token comes from the store (WithOAuth2Store) and is used until its Expiry less the refresh margin (WithOAuth2RefreshMargin);
+// The token comes from the store (WithOAuth2Store) and is due for replacement from its Expiry less
+// the refresh margin (WithOAuth2RefreshMargin);
 // a token with a zero Expiry never expires and is replaced only after a 401. A token the Filter
 // obtained whose lifetime, its Expiry less the time it was obtained, is not longer than twice the
-// margin is replaced from half its lifetime instead. A store's Load error fails the request with
+// margin is due from half its lifetime instead. A store's Load error fails the request with
 // that error.
 //
 // When the store holds no token, or one due for replacement, the Filter refreshes it: one call of
-// source.Token, whose token is then saved to the store, however many requests need it at once. The
+// source.Token, whose token is then saved to the store, however many requests need it at once. A
+// request that finds a token due for replacement that has neither expired nor been rejected by a 401
+// is sent with that token at once, and the refresh's outcome does not reach it. A request waits for
+// the refresh only when the store holds no such token. The
 // refresh runs apart from the request that starts it, bounded by the refresh timeout
 // (WithOAuth2RefreshTimeout) on the Filter's clock and not by any request's context: its context is
 // detached from the starting request's cancellation and keeps that context's values, for tracing
@@ -165,12 +170,11 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // it stopped waiting for earlier is still running, so a second source call that never returns while
 // the first is still running stops every later refresh, as a Save that never returns does; a refresh
 // that has called Save is always waited for. The source and every Save must
-// therefore return promptly once their context is done. A failed refresh is not kept: the next request that
-// needs a token tries again. A refresh of a token due for replacement that fails leaves the request
-// the stored token while it has not expired; with no unexpired token the request fails with the
-// refresh's error and a nil response.
+// therefore return promptly once their context is done. A failed refresh is not kept: a request
+// waiting for it fails with its error and a nil response, and the next request that finds no token,
+// or one due for replacement or rejected, tries again.
 // The store is the only record of the current token: a request that finds it empty, or holding a
-// token due for replacement or rejected, waits for the refresh in progress, reads the store again
+// token due for replacement or rejected, joins the refresh in progress, reads the store again
 // when a refresh succeeded after its read and none is in progress, and otherwise refreshes, even
 // when the Filter obtained another token earlier.
 //
@@ -430,8 +434,8 @@ func withBearer(req *http.Request, tok Token) *http.Request {
 }
 
 // token returns the token to send a request with. With a nil rejected it is the stored token while
-// it is not due for replacement, and otherwise one from a refresh, or the stored token while it has
-// not expired when that refresh fails. With rejected set, the token a 401 answered, it is a stored
+// it has not expired, starting a refresh without waiting for it once that token is due for
+// replacement, and otherwise one from a refresh. With rejected set, the token a 401 answered, it is a stored
 // token other than rejected that has not expired, and otherwise one from a forced refresh. A stored
 // token marked rejected is treated as rejected.
 func (a *oauth2Auth) token(ctx context.Context, rejected *Token) (Token, error) {
@@ -444,7 +448,8 @@ func (a *oauth2Auth) token(ctx context.Context, rejected *Token) (Token, error) 
 }
 
 // tokenOnce reads the store once and answers as token does, joining or starting a refresh when the
-// stored token does not serve. It reports false when a refresh succeeded after the store was read
+// stored token is due for replacement or does not serve, and waiting for it only when it does not
+// serve. It reports false when a refresh succeeded after the store was read
 // and none is in progress, so the caller reads the store again.
 func (a *oauth2Auth) tokenOnce(ctx context.Context, rejected *Token) (Token, bool, error) {
 	a.mu.Lock()
@@ -480,21 +485,16 @@ func (a *oauth2Auth) tokenOnce(ctx context.Context, rejected *Token) (Token, boo
 		return Token{}, false, nil
 	}
 
-	select {
-	case <-flight.done:
-	case <-ctx.Done():
-		return Token{}, true, ctx.Err()
-	}
-
-	if flight.err == nil {
-		return flight.token, true, nil
-	}
-
-	if rejected == nil && ok && unexpired(stored, a.cfg.clock.Now()) {
+	if rejected == nil && ok && unexpired(stored, now) {
 		return stored, true, nil
 	}
 
-	return Token{}, true, flight.err
+	select {
+	case <-flight.done:
+		return flight.token, true, flight.err
+	case <-ctx.Done():
+		return Token{}, true, ctx.Err()
+	}
 }
 
 // join returns the refresh in progress, starting one when none is. When none is and a refresh has

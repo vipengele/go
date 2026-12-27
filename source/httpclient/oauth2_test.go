@@ -219,47 +219,62 @@ func TestOAuth2RefusesConfiguration(t *testing.T) {
 func TestOAuth2ReusesTheTokenUntilTheMargin(t *testing.T) {
 	t.Parallel()
 
-	clk := clocktest.New(retryStart())
-	src := &fakeSource{clock: clk, lifetime: 10 * time.Minute}
-	tr, wire := newAuth(t, src, clk, nil,
-		httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		src := &fakeSource{clock: clk, lifetime: 10 * time.Minute}
+		tr, wire := newAuth(t, src, clk, nil,
+			httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
 
-	roundTripStatus(t, tr, authOrigin+"/a")
+		roundTripStatus(t, tr, authOrigin+"/a")
 
-	clk.Advance(10*time.Minute - 30*time.Second - time.Nanosecond)
-	roundTripStatus(t, tr, authOrigin+"/b")
+		clk.Advance(10*time.Minute - 30*time.Second - time.Nanosecond)
+		roundTripStatus(t, tr, authOrigin+"/b")
+		synctest.Wait()
 
-	if src.count() != 1 {
-		t.Fatalf("token calls before the margin = %d, want 1", src.count())
-	}
+		if src.count() != 1 {
+			t.Fatalf("token calls before the margin = %d, want 1", src.count())
+		}
 
-	clk.Advance(time.Nanosecond)
-	roundTripStatus(t, tr, authOrigin+"/c")
+		clk.Advance(time.Nanosecond)
+		roundTripStatus(t, tr, authOrigin+"/c")
+		synctest.Wait()
 
-	if src.count() != 2 {
-		t.Fatalf("token calls inside the margin = %d, want 2", src.count())
-	}
+		if src.count() != 2 {
+			t.Fatalf("token calls inside the margin = %d, want 2", src.count())
+		}
 
-	assertSent(t, wire, "Bearer tok-1", "Bearer tok-1", "Bearer tok-2")
+		roundTripStatus(t, tr, authOrigin+"/d")
+
+		assertSent(t, wire, "Bearer tok-1", "Bearer tok-1", "Bearer tok-1", "Bearer tok-2")
+	})
 }
 
 func TestOAuth2RefreshesAShortLivedTokenAtHalfItsLifetime(t *testing.T) {
 	t.Parallel()
 
-	clk := clocktest.New(retryStart())
-	src := &fakeSource{clock: clk, lifetime: 50 * time.Second}
-	tr, wire := newAuth(t, src, clk, nil,
-		httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		src := &fakeSource{clock: clk, lifetime: 50 * time.Second}
+		tr, wire := newAuth(t, src, clk, nil,
+			httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
 
-	roundTripStatus(t, tr, authOrigin+"/a")
+		roundTripStatus(t, tr, authOrigin+"/a")
 
-	clk.Advance(25*time.Second - time.Nanosecond)
-	roundTripStatus(t, tr, authOrigin+"/b")
+		clk.Advance(25*time.Second - time.Nanosecond)
+		roundTripStatus(t, tr, authOrigin+"/b")
+		synctest.Wait()
 
-	clk.Advance(time.Nanosecond)
-	roundTripStatus(t, tr, authOrigin+"/c")
+		if src.count() != 1 {
+			t.Fatalf("token calls before half the lifetime = %d, want 1", src.count())
+		}
 
-	assertSent(t, wire, "Bearer tok-1", "Bearer tok-1", "Bearer tok-2")
+		clk.Advance(time.Nanosecond)
+		roundTripStatus(t, tr, authOrigin+"/c")
+		synctest.Wait()
+		roundTripStatus(t, tr, authOrigin+"/d")
+
+		assertSent(t, wire, "Bearer tok-1", "Bearer tok-1", "Bearer tok-1", "Bearer tok-2")
+	})
 }
 
 func TestOAuth2NeverRefreshesATokenWithoutExpiryBeforeA401(t *testing.T) {
@@ -1043,37 +1058,181 @@ func TestOAuth2MaximalMarginDoesNotRefreshEveryRequest(t *testing.T) {
 	assertSent(t, wire, "Bearer tok-1", "Bearer tok-1")
 }
 
-func TestOAuth2FailedEarlyRefreshFallsBackToTheValidToken(t *testing.T) {
+func TestOAuth2FailedRefreshInsideTheMarginLeavesRequestsTheValidToken(t *testing.T) {
 	t.Parallel()
 
-	clk := clocktest.New(retryStart())
-	refused := &TokenRefusedError{Endpoint: "https://auth.test/token", StatusCode: 400, Code: "invalid_grant"}
-	src := &fakeSource{clock: clk, lifetime: 10 * time.Minute, errs: []error{nil, refused, refused}}
-	tr, wire := newAuth(t, src, clk, nil,
-		httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		refused := &TokenRefusedError{Endpoint: "https://auth.test/token", StatusCode: 400, Code: "invalid_grant"}
+		src := &fakeSource{clock: clk, lifetime: 10 * time.Minute, errs: []error{nil, refused, refused, refused}}
+		tr, wire := newAuth(t, src, clk, nil,
+			httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
 
-	roundTripStatus(t, tr, authOrigin+"/a")
+		roundTripStatus(t, tr, authOrigin+"/a")
 
-	clk.Advance(10*time.Minute - 15*time.Second)
-	roundTripStatus(t, tr, authOrigin+"/b")
+		clk.Advance(10*time.Minute - 15*time.Second)
 
-	if src.count() != 2 {
-		t.Fatalf("token calls inside the margin = %d, want 2", src.count())
-	}
+		// A failed refresh is not kept: each request inside the margin starts another.
+		for want := 2; want <= 3; want++ {
+			roundTripStatus(t, tr, authOrigin+"/b")
+			synctest.Wait()
 
-	clk.Advance(15 * time.Second)
+			if src.count() != want {
+				t.Fatalf("token calls inside the margin = %d, want %d", src.count(), want)
+			}
+		}
 
-	resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/c", nil))
+		clk.Advance(15 * time.Second)
 
-	var got *TokenRefusedError
-	if resp != nil || !errors.As(err, &got) {
-		t.Fatalf("RoundTrip at expiry = %v, %v, want a nil response and a *TokenRefusedError", resp, err)
-	}
+		resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodGet, authOrigin+"/c", nil))
 
-	// A failed refresh is not kept: the next request asks again.
-	roundTripStatus(t, tr, authOrigin+"/d")
+		var got *TokenRefusedError
+		if resp != nil || !errors.As(err, &got) {
+			t.Fatalf("RoundTrip at expiry = %v, %v, want a nil response and a *TokenRefusedError", resp, err)
+		}
 
-	assertSent(t, wire, "Bearer tok-1", "Bearer tok-1", "Bearer tok-4")
+		roundTripStatus(t, tr, authOrigin+"/d")
+
+		assertSent(t, wire, "Bearer tok-1", "Bearer tok-1", "Bearer tok-1", "Bearer tok-5")
+	})
+}
+
+func TestOAuth2RequestsInsideTheMarginShareARefreshWithoutWaiting(t *testing.T) {
+	t.Parallel()
+
+	const n = 20
+
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		src := &fakeSource{clock: clk, lifetime: time.Hour, gate: make(chan struct{})}
+		store := &swappableStore{}
+		store.put(Token{AccessToken: "stored", Expiry: clk.Now().Add(29 * time.Second)})
+
+		steps := make([]httpclienttest.Step, n+1)
+		want := make([]string, n+1)
+		for i := range steps {
+			steps[i], want[i] = httpclienttest.Respond(200, ""), "Bearer stored"
+		}
+		want[n] = "Bearer tok-1"
+
+		tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store)}, steps...)
+
+		var errcs []<-chan error
+		for range n {
+			errcs = append(errcs, sendAuth(t, tr, authOrigin+"/a"))
+		}
+
+		synctest.Wait()
+
+		sent, calls := wire.Calls(), src.count()
+		close(src.gate)
+
+		for _, errc := range errcs {
+			if err := <-errc; err != nil {
+				t.Fatalf("RoundTrip = %v, want it to succeed", err)
+			}
+		}
+
+		if sent != n || calls != 1 {
+			t.Fatalf("sends, token calls while the refresh is held = %d, %d, want %d, 1", sent, calls, n)
+		}
+
+		synctest.Wait()
+		roundTripStatus(t, tr, authOrigin+"/b")
+
+		if src.count() != 1 {
+			t.Fatalf("token calls = %d, want 1", src.count())
+		}
+
+		assertSent(t, wire, want...)
+	})
+}
+
+func TestOAuth2RequestsWaitForAHungRefreshOnlyOnceTheTokenExpires(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		src := &fakeSource{clock: clk, gate: make(chan struct{})}
+		store := &swappableStore{}
+		store.put(Token{AccessToken: "stored", Expiry: clk.Now().Add(29 * time.Second)})
+		tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store)},
+			httpclienttest.Respond(200, ""), httpclienttest.Respond(200, ""))
+
+		first := sendAuth(t, tr, authOrigin+"/a")
+		synctest.Wait()
+
+		clk.Advance(29*time.Second - time.Nanosecond)
+
+		second := sendAuth(t, tr, authOrigin+"/b")
+		synctest.Wait()
+
+		clk.Advance(time.Nanosecond)
+
+		// The token has expired, so this request waits for the refresh the first one started, which
+		// times out a second later.
+		third := sendAuth(t, tr, authOrigin+"/c")
+		synctest.Wait()
+
+		select {
+		case err := <-third:
+			t.Errorf("RoundTrip at expiry = %v before the refresh ended, want it to wait", err)
+		default:
+			clk.Advance(time.Second)
+			expectTimeout(t, "third", third)
+		}
+
+		for _, errc := range []<-chan error{first, second} {
+			if err := <-errc; err != nil {
+				t.Errorf("RoundTrip before the expiry = %v, want it to succeed", err)
+			}
+		}
+
+		if src.count() != 1 {
+			t.Errorf("token calls = %d, want 1", src.count())
+		}
+
+		assertSent(t, wire, "Bearer stored", "Bearer stored")
+	})
+}
+
+func TestOAuth2ARejectedTokenInsideTheMarginWaitsForTheRefresh(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		src := &fakeSource{clock: clk, gate: make(chan struct{})}
+		store := &swappableStore{}
+		store.put(Token{AccessToken: "stored", Expiry: clk.Now().Add(time.Hour)})
+		tr, wire := newAuth(t, src, clk, []OAuth2Option{WithOAuth2Store(store)},
+			httpclienttest.Respond(401, ""), httpclienttest.Respond(200, ""))
+
+		// The body cannot be sent again, so the 401 marks the token rejected.
+		resp, err := tr.RoundTrip(newAuthRequest(t, context.Background(), http.MethodPost, authOrigin+"/a", io.NopCloser(strings.NewReader("payload"))))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_ = resp.Body.Close()
+
+		clk.Advance(time.Hour - 10*time.Second)
+
+		errc := sendAuth(t, tr, authOrigin+"/b")
+		synctest.Wait()
+
+		sent := wire.Calls()
+		close(src.gate)
+
+		if err := <-errc; err != nil {
+			t.Fatalf("RoundTrip = %v, want it to succeed", err)
+		}
+
+		if sent != 1 {
+			t.Fatalf("sends while the refresh is held = %d, want 1", sent)
+		}
+
+		assertSent(t, wire, "Bearer stored", "Bearer tok-1")
+	})
 }
 
 func TestOAuth2StoreErrorsFailTheRequest(t *testing.T) {
