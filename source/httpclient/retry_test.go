@@ -1091,6 +1091,12 @@ func TestRetryCallAttemptAfterTheRequestContextEndedSendsNothing(t *testing.T) {
 		t.Errorf("attempt = %v after %d sends; want context.Canceled after 1", err, engine.Calls())
 	}
 
+	if !call.mu.TryLock() {
+		t.Fatal("the call's mutex is held after attempt returned; want it released")
+	}
+
+	call.mu.Unlock()
+
 	if call.retry(resilience.Attempt{Err: errors.New("reset")}) {
 		t.Error("retry = true for a request whose context has ended; want false")
 	}
