@@ -104,7 +104,7 @@ func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], edi
 	defer func() { _ = os.RemoveAll(tempDir) }()
 
 	temp := filepath.Join(tempDir, filepath.Base(opts.Path))
-	start, err := prepareCopy(opts, temp)
+	start, err := prepareCopy(opts, file, temp)
 	if err != nil {
 		return fmt.Errorf("config edit: %w", err)
 	}
@@ -150,11 +150,12 @@ func resolve(path string) (string, error) {
 	return filepath.EvalSymlinks(path)
 }
 
-// prepareCopy writes the copy the editor opens at temp, which does not exist yet: the bytes of the
-// file at opts.Path, or the default [cfg.Seed] writes when there is none. It returns the copy's
-// content, against which the edited copy is compared.
-func prepareCopy[T any](opts Options[T], temp string) ([]byte, error) {
-	data, err := os.ReadFile(opts.Path)
+// prepareCopy writes the copy the editor opens at temp, which does not exist yet: the bytes of file,
+// or the default [cfg.Seed] writes when there is none. It returns the copy's content, against which
+// the edited copy is compared. file is what [resolve] returned, so that the file read is the one the
+// edit replaces, wherever the link leads by now.
+func prepareCopy[T any](opts Options[T], file, temp string) ([]byte, error) {
+	data, err := os.ReadFile(filepath.Clean(file))
 	switch {
 	case err == nil:
 		return data, state.WriteFile(temp, data, editMode)
