@@ -11,8 +11,13 @@ import (
 	"go.vipengele.org/httpclient"
 )
 
-// unnamedWait is the wait after the first rate limit of a call when it names no time still to come.
-const unnamedWait = time.Minute
+const (
+	// unnamedWait is the wait after the first rate limit of a call when it names no time.
+	unnamedWait = time.Minute
+	// minTimedWait is the shortest wait for a named time. Such times have a resolution of one second,
+	// so one already reached would otherwise spend every attempt at once.
+	minTimedWait = time.Second
+)
 
 // call is the state of one call. The retry Filter hands the classifier nothing of a call but its
 // request, so it travels in the request's context.
@@ -86,8 +91,8 @@ func (c *Client) classify(o httpclient.RetryOutcome) (httpclient.RetryDecision, 
 	case code == http.StatusUnauthorized && c.authenticated:
 		call.err = &TokenRejectedError{Status: status}
 	case code >= http.StatusInternalServerError, code == http.StatusRequestTimeout:
-		if at, ok := retryAfter(header, now); ok && call.reads {
-			return c.wait(call, at.Sub(now)), true
+		if d, ok := retryAfter(header, now); ok && call.reads {
+			return c.wait(call, d), true
 		}
 
 		return call.retryRead(), true
@@ -108,7 +113,6 @@ func (c *call) retryRead() httpclient.RetryDecision {
 // wait returns the decision to send call's request again after d, or not at all when d would take the
 // waits of the call past the ceiling. The retry Filter compares d with the context's deadline.
 func (c *Client) wait(call *call, d time.Duration) httpclient.RetryDecision {
-	d = max(d, 0)
 	if c.rateLimitCeiling <= 0 || d > c.rateLimitCeiling-call.waited {
 		return httpclient.DoNotRetry()
 	}
@@ -130,7 +134,7 @@ func rateLimit(status *StatusError, header http.Header, now time.Time, met int) 
 	remaining, err := strconv.Atoi(header.Get("X-RateLimit-Remaining"))
 	spent := err == nil && remaining == 0
 	named := strings.Contains(strings.ToLower(status.Message), "secondary rate limit")
-	at, timed := retryAfter(header, now)
+	wait, timed := retryAfter(header, now)
 
 	if status.StatusCode == http.StatusForbidden && !timed && !spent && !named {
 		return nil
@@ -138,20 +142,20 @@ func rateLimit(status *StatusError, header http.Header, now time.Time, met int) 
 
 	if !timed && spent {
 		if unix, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
-			at, timed = time.Unix(unix, 0), true
+			// time.Unix wraps around to the past for the largest values.
+			at := time.Unix(min(unix, math.MaxInt64/int64(time.Second)), 0)
+			wait, timed = waitUntil(at, header, now), true
 		}
 	}
 
-	// A named time is on GitHub's clock. One before now, as on a host whose clock runs ahead, would
-	// spend every attempt at once on the limit.
-	if !timed || at.Before(now) {
-		at = now.Add(unnamedWait << met)
+	if !timed {
+		wait = unnamedWait << met
 	}
 
 	status.rateLimited = true
 
 	return &RateLimitError{
-		RetryAt:   at.UTC(),
+		RetryAt:   now.Add(wait).UTC(),
 		Limit:     limit,
 		Remaining: remaining,
 		Secondary: named || !spent,
@@ -159,18 +163,32 @@ func rateLimit(status *StatusError, header http.Header, now time.Time, met int) 
 	}
 }
 
-// retryAfter returns the time the Retry-After of h names, in seconds from now or as an HTTP date, and
-// false when h has none that parses.
-func retryAfter(h http.Header, now time.Time) (time.Time, bool) {
+// retryAfter returns the wait the Retry-After of h names, in seconds or as an HTTP date, and false
+// when h has none that parses. Seconds are used as given, 0 included.
+func retryAfter(h http.Header, now time.Time) (time.Duration, bool) {
 	value := strings.TrimSpace(h.Get("Retry-After"))
 
 	// ParseUint returns the largest value with ErrRange, which it reports only for a run of digits.
 	secs, err := strconv.ParseUint(value, 10, 64)
 	if err == nil || errors.Is(err, strconv.ErrRange) {
-		return now.Add(time.Duration(min(secs, math.MaxInt64/uint64(time.Second))) * time.Second), true
+		return time.Duration(min(secs, math.MaxInt64/uint64(time.Second))) * time.Second, true
 	}
 
 	at, err := http.ParseTime(value)
+	if err != nil {
+		return 0, false
+	}
 
-	return at, err == nil
+	return waitUntil(at, h, now), true
+}
+
+// waitUntil returns the wait until at, a time on GitHub's clock that the answer with the headers h
+// names. It counts from the Date of h, which is on the same clock, so that the skew of the local one
+// does not change the wait. Without a Date that parses it counts from now, the local time.
+func waitUntil(at time.Time, h http.Header, now time.Time) time.Duration {
+	if date, err := http.ParseTime(h.Get("Date")); err == nil {
+		now = date
+	}
+
+	return max(at.Sub(now), minTimedWait)
 }

@@ -37,7 +37,8 @@ func TestWhatIsARateLimit(t *testing.T) {
 		"403 naming a secondary limit":        {answer(403, secondary, remaining, "50", reset, at(time.Hour)), time.Minute, true},
 		"403 with both times":                 {answer(403, "", "Retry-After", "30", remaining, "0", reset, at(time.Hour)), 30 * time.Second, false},
 		"403 with a broken Retry-After":       {answer(403, "", "Retry-After", "soon", remaining, "0", reset, at(time.Hour)), time.Hour, false},
-		"403 with a past Retry-After date":    {answer(403, "", "Retry-After", past), time.Minute, true},
+		"403 with a past Retry-After date":    {answer(403, "", "Retry-After", past), time.Second, true},
+		"403 with a huge reset":               {answer(403, "", remaining, "0", reset, "9223372036854775807"), time.Unix(9223372036, 0).Sub(testStart()), false},
 		"429 alone":                           {answer(429, ""), time.Minute, true},
 		"429 with a broken Retry-After":       {answer(429, "", "Retry-After", "-5"), time.Minute, true},
 		"429 with nothing remaining":          {answer(429, "", remaining, "0", reset, at(time.Hour)), time.Hour, false},
@@ -51,7 +52,7 @@ func TestWhatIsARateLimit(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			s := newServer(t, tt.answer)
+			s := newServer(t, dated(testStart(), tt.answer))
 			c := newClient(t, s.URL, WithClock(newSleepClock()), WithRateLimitCeiling(0))
 
 			_, err := c.Write(t.Context(), Request{Method: "POST", Path: "/x"})
@@ -63,6 +64,87 @@ func TestWhatIsARateLimit(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			case isLimit && (!limit.RetryAt.Equal(testStart().Add(tt.wait)) || limit.Secondary != tt.secondary):
 				t.Errorf("limit = %+v, want the wait %v", limit, tt.wait)
+			}
+		})
+	}
+}
+
+// dated responds as next does, with at as the Date. A zero at sends no Date.
+func dated(at time.Time, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if at.IsZero() {
+			w.Header()["Date"] = nil
+		} else {
+			w.Header().Set("Date", at.Format(http.TimeFormat))
+		}
+
+		next(w, r)
+	}
+}
+
+func TestNamedTimeCountsFromTheDateOfTheAnswer(t *testing.T) {
+	reset := func(at time.Time) http.HandlerFunc {
+		return answer(403, "", "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", strconv.FormatInt(at.Unix(), 10))
+	}
+	after := func(code int, at time.Time) http.HandlerFunc {
+		return answer(code, "", "Retry-After", at.Format(http.TimeFormat))
+	}
+	start := testStart()
+	behind, ahead := start.Add(-5*time.Minute), start.Add(5*time.Minute)
+
+	tests := map[string]struct {
+		answer http.HandlerFunc
+		wait   time.Duration
+	}{
+		"reset, host clock ahead":        {dated(behind, reset(behind.Add(30*time.Second))), 30 * time.Second},
+		"reset, host clock behind":       {dated(ahead, reset(ahead.Add(30*time.Second))), 30 * time.Second},
+		"Retry-After, host clock ahead":  {dated(behind, after(429, behind.Add(30*time.Second))), 30 * time.Second},
+		"Retry-After, host clock behind": {dated(ahead, after(429, ahead.Add(30*time.Second))), 30 * time.Second},
+		"reset at the Date":              {dated(start, reset(start)), time.Second},
+		"reset before the Date":          {dated(start, reset(start.Add(-time.Hour))), time.Second},
+		"503, host clock ahead":          {dated(behind, after(503, behind.Add(30*time.Second))), 30 * time.Second},
+		"503 with a past Retry-After":    {dated(start, after(503, start.Add(-time.Hour))), time.Second},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, tt.answer)
+			clk := newSleepClock()
+			// The ceiling allows one wait, so the second answer is the error.
+			c := newClient(t, s.URL, WithClock(clk), WithRateLimitCeiling(tt.wait))
+
+			_, err := c.Read(t.Context(), Request{Method: "GET", Path: "/x"})
+			if err == nil {
+				t.Fatal("no error")
+			}
+
+			var limit *RateLimitError
+			if errors.As(err, &limit) && !limit.RetryAt.Equal(clk.Now().Add(tt.wait)) {
+				t.Errorf("RetryAt = %v, want %v after the local time %v", limit.RetryAt, tt.wait, clk.Now())
+			}
+
+			if got := clk.slept(); !slices.Equal(got, []time.Duration{tt.wait}) {
+				t.Errorf("slept %v, want one wait of %v", got, tt.wait)
+			}
+		})
+	}
+}
+
+func TestNamedTimeWithoutADateCountsFromTheLocalClock(t *testing.T) {
+	limited := answer(429, "", "Retry-After", testStart().Add(30*time.Second).Format(http.TimeFormat))
+	brokenDate := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Date", "today")
+		limited(w, r)
+	}
+
+	for name, first := range map[string]http.HandlerFunc{"none": dated(time.Time{}, limited), "broken": brokenDate} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, first, answer(200, `{}`))
+			clk := newSleepClock()
+
+			_, err := newClient(t, s.URL, WithClock(clk)).Read(t.Context(), Request{Method: "GET", Path: "/x"})
+			if got := clk.slept(); err != nil || !slices.Equal(got, []time.Duration{30 * time.Second}) {
+				t.Errorf("err = %v, slept %v", err, got)
 			}
 		})
 	}
@@ -91,7 +173,7 @@ func TestRateLimitWaits(t *testing.T) {
 	unnamed := answer(429, "")
 	ok := answer(200, `{}`)
 	reset := strconv.FormatInt(testStart().Add(-time.Hour).Unix(), 10)
-	pastReset := answer(403, "", "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", reset)
+	pastReset := dated(testStart(), answer(403, "", "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", reset))
 
 	tests := map[string]struct {
 		ceiling time.Duration
@@ -103,7 +185,9 @@ func TestRateLimitWaits(t *testing.T) {
 		"no time named":                {time.Minute, []http.HandlerFunc{unnamed}, []time.Duration{time.Minute}, 2 * time.Minute},
 		"no time named, doubled":       {3 * time.Minute, []http.HandlerFunc{unnamed, unnamed, ok}, []time.Duration{time.Minute, 2 * time.Minute}, 0},
 		"a 502, then no time named":    {time.Minute, []http.HandlerFunc{answer(502, ""), unnamed, ok}, []time.Duration{second / 2, time.Minute}, 0},
-		"a reset already past":         {time.Minute, []http.HandlerFunc{pastReset, ok}, []time.Duration{time.Minute}, 0},
+		"a past reset, then no time":   {3 * time.Minute, []http.HandlerFunc{pastReset, unnamed, ok}, []time.Duration{second, 2 * time.Minute}, 0},
+		"no wait named":                {time.Minute, []http.HandlerFunc{after("0"), ok}, []time.Duration{0}, 0},
+		"a 503 with no wait named":     {time.Minute, []http.HandlerFunc{answer(503, "", "Retry-After", "0"), ok}, []time.Duration{0}, 0},
 		"together at the ceiling":      {time.Minute, []http.HandlerFunc{after("20"), after("40"), ok}, []time.Duration{20 * second, 40 * second}, 0},
 		"together past the ceiling":    {time.Minute, []http.HandlerFunc{after("20"), after("41")}, []time.Duration{20 * second}, 41 * second},
 		"a 503 counts to the ceiling":  {time.Minute, []http.HandlerFunc{answer(503, "", "Retry-After", "20"), after("41")}, []time.Duration{20 * second}, 41 * second},
