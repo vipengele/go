@@ -144,7 +144,7 @@ func NewInstall(m ManagerFunc, opts ...ServiceOption) *spec.Command {
 			if err := runHooks(ctx, inv, mgr, s.after); err != nil {
 				return &messageError{
 					msg: "the service is installed, but a step after installing it failed: " + err.Error(),
-					err: errors.Join(errAfterInstall, err),
+					err: besideCancellation(errAfterInstall, err),
 				}
 			}
 			st, err := mgr.Status(ctx)
@@ -357,10 +357,19 @@ func renderServiceStatus(w io.Writer, styler spec.Styler, st service.Status) err
 	return t.Render(w, styler)
 }
 
-// errAfterInstall is what the error of a failed step after the install holds beside the step's own, since
-// an app writes nothing for an interrupted command whose error is only a cancellation, and the
-// operator needs to know that the service is installed.
+// errAfterInstall is what the error of a step cancelled after the install holds beside the step's own:
+// the operator needs to know that the service is installed.
 var errAfterInstall = errors.New("step after installing the service failed")
+
+// besideCancellation returns err joined with other when it holds a cancellation, since an app writes
+// nothing for an interrupted command whose error is only that. Any other err it returns as it is,
+// which lets the app print the errors err wraps.
+func besideCancellation(other, err error) error {
+	if errors.Is(err, context.Canceled) {
+		return errors.Join(other, err)
+	}
+	return err
+}
 
 // messageError is an error whose message replaces the one of the error it wraps, which errors.Is
 // and errors.As still see.

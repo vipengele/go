@@ -326,6 +326,23 @@ func TestInstallAbortsAtTheFirstFailure(t *testing.T) {
 	}
 }
 
+// An app prints a wrapped error under the text of the one that wraps it only when that text ends in the
+// message of what Unwrap returns.
+func TestAFailedAfterInstallHookIsWrappedAsItIs(t *testing.T) {
+	want := errors.Join(errors.New("one"), errors.New("two"))
+	f := &fakeManager{status: runningStatus()}
+	cmd := daemoncmd.NewInstall(f.managerFunc(), daemoncmd.WithAfterInstall(f.hook("after", want)))
+
+	_, _, err := runOutput(t, cmd, spec.OutputOptions{}, nil)
+	if err == nil {
+		t.Fatal("Run error = nil, want one")
+	}
+	inner := errors.Unwrap(err)
+	if inner == nil || inner.Error() != want.Error() || !strings.HasSuffix(err.Error(), ": "+want.Error()) {
+		t.Errorf("Run error = %q wrapping %q, want it to end in %q and wrap that", err, inner, want)
+	}
+}
+
 func TestAnInterruptedAfterInstallHookSaysTheServiceIsInstalled(t *testing.T) {
 	f := &fakeManager{status: runningStatus()}
 	cmd := daemoncmd.NewInstall(f.managerFunc(), daemoncmd.WithAfterInstall(f.hook("after", context.Canceled)))

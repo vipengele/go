@@ -495,7 +495,7 @@ func (u *updater) bounded(ctx context.Context, do func(context.Context) error) e
 		// The limit cancels, but the error is no cancellation the operator asked for.
 		return &messageError{
 			msg: fmt.Sprintf("gave up after %s: %v", u.timeout, err),
-			err: errors.Join(context.DeadlineExceeded, err),
+			err: besideCancellation(context.DeadlineExceeded, err),
 		}
 	}
 	return err
