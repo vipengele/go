@@ -17,8 +17,12 @@ type Credential interface {
 }
 
 // A Token is a GitHub access token. The empty Token is anonymous. A non-empty Token is refused by
-// the constructors, since no origin check keeps it on the API origin. Formatting or marshalling a
-// Token writes a placeholder in its place.
+// the constructors, since no origin check keeps it on the API origin.
+//
+// Formatting or marshalling a Token, alone or in an exported field, writes a placeholder in its place.
+// The token itself is written where the standard library does not call the methods of a value: a
+// Token in an unexported field of a struct that is formatted or logged, one formatted with %p, and one
+// that is a key of a map encoded as JSON.
 type Token string
 
 // Filter returns a nil Filter for the empty Token and an error for any other.
@@ -32,7 +36,7 @@ func (t Token) Filter(string) (httpclient.Filter, error) {
 
 const redacted = "[REDACTED:credential]"
 
-// Format writes a placeholder under every verb.
+// Format writes a placeholder under every verb fmt passes to it, which is each but %p and %T.
 func (Token) Format(f fmt.State, _ rune) {
 	_, _ = f.Write([]byte(redacted))
 }
