@@ -309,6 +309,16 @@ func (l *fileLoader) mapping(s *scope, n *yaml.Node, prefix string) {
 // pair records in s the value v of key, written as key and at the line of key node k.
 func (l *fileLoader) pair(s *scope, key string, k, v *yaml.Node) {
 	field, ok := s.schema.Lookup(key)
+	full := s.removedKey(key)
+	hint, removed := l.schema.Removed(full)
+	// A mapping that leads to a removed key is read for the keys below it, also under a field of
+	// single values, which takes no mapping. A mapping under a collection holds its elements instead,
+	// and an empty one has no key to report.
+	collection := ok && field.kind != KindValue
+	if v.Kind == yaml.MappingNode && len(v.Content) != 0 && !removed && !collection && l.schema.leadsToRemoved(full) {
+		l.mapping(s, v, key)
+		return
+	}
 	if !ok {
 		_, group := s.groups[matchKey(key)]
 		switch {
@@ -317,14 +327,8 @@ func (l *fileLoader) pair(s *scope, key string, k, v *yaml.Node) {
 		case group:
 			l.failIn(s.path, k.Line, "key %q names a group of keys, not a value; it takes a mapping, not %s", key, kindName(v))
 		default:
-			full := s.removedKey(key)
-			if hint, removed := l.schema.Removed(full); removed {
+			if removed {
 				l.failIn(s.path, k.Line, "key %q was removed: %s", key, hint)
-				return
-			}
-			// An empty mapping holds no key to report, so it is the unknown key itself.
-			if v.Kind == yaml.MappingNode && len(v.Content) != 0 && l.schema.leadsToRemoved(full) {
-				l.mapping(s, v, key)
 				return
 			}
 			l.failIn(s.path, k.Line, "unknown key %q", key)

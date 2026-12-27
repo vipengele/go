@@ -323,6 +323,9 @@ type fileRemovedGroups struct {
 	Name     string
 	Server   fileServer
 	Profiles []fileRemovedProfile
+	Log      string
+	Outputs  []string
+	Env      map[string]string
 }
 
 func (fileRemovedGroups) RemovedKeys() map[string]string {
@@ -332,6 +335,9 @@ func (fileRemovedGroups) RemovedKeys() map[string]string {
 		"store":                 "store moved",
 		"store.path":            "use server.host",
 		"server.pool.max_conns": "use server.max_retries",
+		"log.level":             "use log",
+		"outputs.file":          "use outputs",
+		"env.path":              "use name",
 		"profiles.auth.cert":    "use addr",
 		"profiles.tls.cert":     "use tls.mode",
 	}
@@ -378,6 +384,25 @@ func TestFileGroupOfRemovedKeys(t *testing.T) {
 		{"live group with a single value", "server: 1\n", []string{
 			`config.yaml:1: key "server" names a group of keys, not a value; it takes a mapping, not the value "1"`,
 		}},
+		{"below a live value", "log:\n  level: debug\n  other: 1\n", []string{
+			`config.yaml:2: key "log.level" was removed: use log`,
+			`config.yaml:3: unknown key "log.other"`,
+		}},
+		{"below a live list of values", "outputs:\n  file: a\n", []string{
+			`config.yaml:2: key "outputs.file" was removed: use outputs`,
+		}},
+		{"live value with an empty mapping", "log: {}\n", []string{
+			`config.yaml:1: key "log" is a mapping, but it holds a single string`,
+		}},
+		{"live value without removed keys", "name:\n  level: debug\n", []string{
+			`config.yaml:2: key "name" is a mapping, but it holds a single string`,
+		}},
+		{"map field", "env:\n  path: [a]\n", []string{
+			`config.yaml:2: env["path"] is a list, but it holds a single string`,
+		}},
+		{"mapping under a list of structs", "profiles:\n  auth:\n    cert: a\n", []string{
+			`config.yaml:2: profiles is a mapping, but it holds a list of config.fileRemovedProfile`,
+		}},
 		{"element", "profiles:\n  - auth:\n      cert: a\n      other: b\n    tls:\n      cert: a\n", []string{
 			`config.yaml:3: profiles[0]: key "auth.cert" was removed: use addr`,
 			`config.yaml:4: profiles[0]: unknown key "auth.other"`,
@@ -399,6 +424,35 @@ func TestFileGroupOfRemovedKeys(t *testing.T) {
 				t.Errorf("problems:\n got %s\nwant %s", strings.Join(got, "\n     "), strings.Join(tt.want, "\n     "))
 			}
 		})
+	}
+}
+
+func TestFileLiveKeysBesideRemovedKeysLoad(t *testing.T) {
+	t.Parallel()
+	got, err := Load(fileRemovedGroups{}, File(writeFile(t, "config.yaml", "log: debug\nenv:\n  path: a\n")))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if v := got.Value(); v.Log != "debug" || !reflect.DeepEqual(v.Env, map[string]string{"path": "a"}) {
+		t.Errorf("value = %+v, want log debug and env path a", v)
+	}
+}
+
+func TestFileRemovedKeyBelowANotSettableKey(t *testing.T) {
+	t.Parallel()
+	schema, err := NewSchema(fileRemovedGroups{}, "APP")
+	if err != nil {
+		t.Fatalf("NewSchema: %v", err)
+	}
+	for body, want := range map[string]string{
+		"log.level: debug\n":     `config.yaml:1: key "log.level" was removed: use log`,
+		"log:\n  level: debug\n": `config.yaml:2: key "log.level" was removed: use log`,
+		"log: debug\n":           `config.yaml:1: key "log" is not settable in config.yaml`,
+	} {
+		_, err := File(writeFile(t, "config.yaml", body)).Allow("name").Load(schema)
+		if got := fileProblems(err); !reflect.DeepEqual(got, []string{want}) {
+			t.Errorf("Load(%q) problems = %q, want %q", body, got, want)
+		}
 	}
 }
 
