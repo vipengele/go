@@ -170,6 +170,34 @@ func (c *closeNotifier) Close() error {
 	return err
 }
 
+// An errorReader is a reader whose every Read fails with err.
+type errorReader struct {
+	err error
+}
+
+func (r errorReader) Read([]byte) (int, error) { return 0, r.err }
+
+// peekBody reads up to limit bytes of body and returns them with a body that yields them again in
+// front of the rest. When reading fails it returns the bytes read before the error, and the body
+// yields the same error after them. The returned body closes body and keeps the Write and
+// CloseWrite methods it implements. A limit of 0 or less reads nothing.
+func peekBody(body io.ReadCloser, limit int64) ([]byte, io.ReadCloser, error) {
+	head, err := io.ReadAll(io.LimitReader(body, limit))
+
+	var rest io.Reader = body
+	if err != nil {
+		rest = errorReader{err: err}
+	}
+
+	// The body holds its own copy of the bytes, so a caller changing head leaves it whole.
+	joined := struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(strings.NewReader(string(head)), rest), body}
+
+	return head, withWriteSide(joined, body), err
+}
+
 // attemptRequest returns a clone of req for attempt n, counted from 1, under ctx extended with the
 // attempt. The first attempt keeps req's body; a later one gets a fresh body from GetBody, which
 // is an error when GetBody fails. req is left unchanged.

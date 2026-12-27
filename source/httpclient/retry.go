@@ -20,8 +20,9 @@ const defaultRetryAfterCeiling = 30 * time.Second
 
 // retryConfig holds the settings RetryOptions change.
 type retryConfig struct {
-	clock   clock.Clock
-	ceiling time.Duration
+	clock    clock.Clock
+	ceiling  time.Duration
+	classify func(RetryOutcome) (RetryDecision, bool)
 }
 
 // A RetryOption adjusts a retry Filter.
@@ -38,7 +39,8 @@ func WithRetryClock(c clock.Clock) RetryOption {
 }
 
 // WithRetryAfterCeiling sets the longest Retry-After a retry Filter waits. A response asking for a
-// longer wait is not retried and is returned as it is. A d of 0 selects the default, 30 seconds,
+// longer wait is not retried and is returned as it is. The ceiling holds for a RetryAfter decision
+// of a classifier too (WithRetryClassifier). A d of 0 selects the default, 30 seconds,
 // and a negative d sets no ceiling.
 func WithRetryAfterCeiling(d time.Duration) RetryOption {
 	return func(cfg *retryConfig) {
@@ -47,6 +49,98 @@ func WithRetryAfterCeiling(d time.Duration) RetryOption {
 		}
 
 		cfg.ceiling = d
+	}
+}
+
+// A RetryOutcome is what one attempt of a request ended with, as a retry Filter shows it to the
+// classifier of WithRetryClassifier. It is valid until the classifier returns.
+type RetryOutcome struct {
+	// Request is the request the Filter received. The classifier must not modify it or read its
+	// body.
+	Request *http.Request
+
+	// Response is the response of the attempt, nil when Err is set. The classifier reads its body
+	// through Body alone, and must not close it.
+	Response *http.Response
+
+	// Err is the error of the attempt, nil when Response is set.
+	Err error
+
+	// Attempt is the number of the attempt, counted from 1.
+	Attempt int
+}
+
+// Body returns the first limit bytes of the response body, or all of it when it is shorter. It
+// reads them when called and joins them back in front of the rest, so whoever reads the body
+// afterwards gets it whole, and a further call starts again at the first byte. When reading fails
+// it returns the bytes read before the error and the error, which the body yields again after
+// those bytes. It returns nothing when there is no response, the response has no body, or limit is
+// 0 or less.
+func (o RetryOutcome) Body(limit int64) ([]byte, error) {
+	if o.Response == nil || o.Response.Body == nil {
+		return nil, nil
+	}
+
+	head, body, err := peekBody(o.Response.Body, limit)
+	o.Response.Body = body
+
+	return head, err
+}
+
+// A RetryDecision says whether an attempt is followed by another, and after which wait. RetryAfter,
+// RetryWithBackoff and DoNotRetry return one; the zero RetryDecision is DoNotRetry's.
+type RetryDecision struct {
+	retry   bool
+	backoff bool
+	wait    time.Duration
+}
+
+// RetryAfter returns the decision to send the request again after d. A d of 0 or less sends it at
+// once.
+func RetryAfter(d time.Duration) RetryDecision {
+	return RetryDecision{retry: true, wait: max(d, 0)}
+}
+
+// RetryWithBackoff returns the decision to send the request again after the policy's own delay.
+func RetryWithBackoff() RetryDecision {
+	return RetryDecision{retry: true, backoff: true}
+}
+
+// DoNotRetry returns the decision to send the request no more, whatever the attempt ended with.
+func DoNotRetry() RetryDecision {
+	return RetryDecision{}
+}
+
+// WithRetryClassifier sets the function that decides whether an attempt is followed by another. The
+// Filter asks classify about every response, one of status 200 included, and about every error of
+// the Transport it wraps. A decision returned with true replaces the Filter's rules on the status,
+// on the method and on Retry-After for that attempt; false keeps them. A nil classify leaves the
+// Filter unchanged. Requests sent at once call classify concurrently.
+//
+// A decision to retry also overrides the rule that only an idempotent request is sent again: it is
+// the caller's statement that the server did nothing with the request, so a POST the server may
+// have carried out must not get one.
+//
+// A decision cannot cause a retry after a *resilience.RefusalError other than a timeout, a
+// *resilience.ConfigError or a *ConfigError, once the request's context has ended, for a request
+// whose body cannot be opened again or that declares trailers, or beyond the policy's attempts.
+//
+// The Filter does not wait for a RetryAfter longer than the ceiling (WithRetryAfterCeiling), or
+// longer than the time left, on the system clock whatever the Filter's clock, until the deadline of
+// the request's context: it returns the response or the error it has at once. The delay of a
+// RetryWithBackoff is not compared with either.
+//
+// A policy retries only a failed attempt, so an answer decided to be retried is a failure to the
+// policy whatever its status, and counts as one for a circuit breaker composed into it. DoNotRetry
+// does not make a failed status a success: a 503 still counts as a failure. When the attempts run
+// out on such an answer, the Filter returns the response with a nil error.
+//
+// classify runs within the attempt, so a timeout composed into the policy bounds what it reads with
+// RetryOutcome.Body. When the attempt's context ends before classify returns, the decision is
+// dropped, the response discarded, and the attempt fails with the cause.
+func WithRetryClassifier(classify func(RetryOutcome) (RetryDecision, bool)) RetryOption {
+	return func(cfg *retryConfig) {
+		cfg.classify = classify
 	}
 }
 
@@ -80,6 +174,9 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 //   - the request's context has not ended;
 //   - the response asks, with Retry-After, for no wait longer than the ceiling
 //     (WithRetryAfterCeiling).
+//
+// WithRetryClassifier lets the caller decide for an attempt in place of the rules on the status, the
+// method and Retry-After.
 //
 // The wait before a retry is the failed response's Retry-After, in seconds or as an HTTP date on
 // the Filter's clock (WithRetryClock), a date in the past counting as no wait; without one it is
@@ -175,8 +272,9 @@ func newRetryFilter(name string, policy retryPolicy, opts []RetryOption) Filter 
 	})
 }
 
-// attemptStatusError is the error of an attempt that received a response of a failed status. It
-// stays inside the Filter: the response itself is what the Filter returns.
+// attemptStatusError is the error of an attempt that received a response of a failed status, or one
+// the classifier decided to retry. It stays inside the Filter: the response itself is what the
+// Filter returns.
 type attemptStatusError struct {
 	code int
 }
@@ -184,6 +282,18 @@ type attemptStatusError struct {
 func (e attemptStatusError) Error() string {
 	return fmt.Sprintf("httpclient: attempt received status %d", e.code)
 }
+
+// classifiedError is the error of an attempt the classifier decided on. It carries the decision, so
+// the decision holds for that attempt alone and is lost with an error the policy puts in its
+// place. It stays inside the Filter, which returns err or the response.
+type classifiedError struct {
+	decision RetryDecision
+	err      error
+}
+
+func (e *classifiedError) Error() string { return e.err.Error() }
+
+func (e *classifiedError) Unwrap() error { return e.err }
 
 // retryCall is the state of one request through a retry Filter. The response of the latest
 // attempt is held until the next attempt starts, the delay before it runs, or the call ends.
@@ -228,17 +338,21 @@ func (c *retryCall) run(p resilience.Policy) (*http.Response, error) {
 
 	discard(resp)
 
+	if classified, ok := err.(*classifiedError); ok {
+		err = classified.err
+	}
+
 	return nil, err
 }
 
-// attempt sends the next attempt. A response of a failed status is held and reported as an
-// attemptStatusError; any other response is held as the result.
+// attempt sends the next attempt. A response of a failed status, or one the classifier decided to
+// retry, is held and reported as an attemptStatusError; any other response is held as the result.
 //
 // The attempt is sent under a context derived from the request's, which hears the end of opCtx,
-// the context the policy passes to the operation, only while the send is in flight: a policy
-// composed with a timeout bounds the send, and the response body outlives the policy's Do, which
-// ends opCtx as it returns. The derived context is released when the response body is closed, or
-// at once on an error or a response without a body.
+// the context the policy passes to the operation, only while the send is in flight and the
+// classifier decides on its response: a policy composed with a timeout bounds both, and the
+// response body outlives the policy's Do, which ends opCtx as it returns. The derived context is
+// released when the response body is closed, or at once on an error or a response without a body.
 //
 // A request declaring trailers is sent once whatever the policy decides: a retry policy composed
 // inside p runs its own predicate rather than the call's, so every attempt after the first
@@ -294,29 +408,51 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 
 	resp, err := c.next.RoundTrip(areq)
 
-	stop()
+	if err != nil || resp == nil || c.cfg.classify == nil {
+		stop()
+	}
 
 	if err != nil {
-		// The send ended because opCtx did: its cause, a timeout's refusal, is the attempt's error.
+		// The send ended because opCtx did: its cause, a timeout's refusal, is the attempt's error,
+		// which is the policy's and not the classifier's to decide on.
 		if actx.Err() != nil && c.req.Context().Err() == nil {
 			err = context.Cause(actx)
+			cancel(nil)
+
+			return err
 		}
 
 		cancel(nil)
 
-		return err
+		return c.classified(nil, err, n)
 	}
 
 	if resp == nil {
 		cancel(nil)
 
-		return errNilResponse()
+		return c.classified(nil, errNilResponse(), n)
 	}
 
 	if resp.Body == nil {
 		cancel(nil)
 	} else {
 		resp.Body = onClose(resp.Body, func() { cancel(nil) })
+	}
+
+	var failure error
+	if failedStatus(resp.StatusCode) {
+		failure = attemptStatusError{code: resp.StatusCode}
+	}
+
+	if c.cfg.classify != nil {
+		failure = c.classified(resp, failure, n)
+
+		// opCtx ended before the classifier returned, which cut off the response body.
+		if !stop() {
+			discard(resp)
+
+			return context.Cause(opCtx)
+		}
 	}
 
 	c.mu.Lock()
@@ -330,32 +466,63 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 	}
 
 	c.held = resp
-	if failedStatus(resp.StatusCode) {
-		return attemptStatusError{code: resp.StatusCode}
+
+	return failure
+}
+
+// classified returns the error of attempt n, which ended with resp or with err: err is the error of
+// the send, the attemptStatusError of a failed status, or nil. The result is a *classifiedError when
+// the classifier decided on the attempt, and err when it did not or when it wants no retry of a
+// success. It is called without the mutex, since the classifier is the caller's code and may block.
+func (c *retryCall) classified(resp *http.Response, err error, n int) error {
+	if c.cfg.classify == nil {
+		return err
 	}
 
-	return nil
+	outcome := RetryOutcome{Request: c.req, Response: resp, Attempt: n}
+	if resp == nil {
+		outcome.Err = err
+	}
+
+	decision, ok := c.cfg.classify(outcome)
+	if !ok || err == nil && !decision.retry {
+		return err
+	}
+
+	if err == nil {
+		err = attemptStatusError{code: resp.StatusCode}
+	}
+
+	return &classifiedError{decision: decision, err: err}
 }
 
 // retry is the predicate of the call. It closes nothing: the policy may return as soon as it
 // answers.
 func (c *retryCall) retry(a resilience.Attempt) bool {
-	if !c.retryable || c.req.Context().Err() != nil {
-		return false
+	var (
+		classified *classifiedError
+		refusal    *resilience.RefusalError
+		policyCfg  *resilience.ConfigError
+		clientCfg  *ConfigError
+		status     attemptStatusError
+	)
+
+	retryable := c.retryable
+	if errors.As(a.Err, &classified) {
+		retryable = !c.trailers && replayable(c.req)
 	}
 
-	var (
-		refusal   *resilience.RefusalError
-		policyCfg *resilience.ConfigError
-		clientCfg *ConfigError
-		status    attemptStatusError
-	)
+	if !retryable || c.req.Context().Err() != nil {
+		return false
+	}
 
 	switch {
 	case errors.As(a.Err, &refusal) && refusal.Reason != resilience.ReasonTimeout:
 		return false
 	case errors.As(a.Err, &policyCfg), errors.As(a.Err, &clientCfg):
 		return false
+	case classified != nil:
+		return c.follows(classified.decision)
 	case errors.As(a.Err, &status):
 		c.mu.Lock()
 		resp := c.held
@@ -373,19 +540,42 @@ func (c *retryCall) retry(a resilience.Attempt) bool {
 	}
 }
 
+// follows reports whether the Filter carries out d: it is a retry, and a wait it names is within the
+// ceiling and the time left to the deadline of the request's context, which is a time of the system
+// clock.
+func (c *retryCall) follows(d RetryDecision) bool {
+	if !d.retry || d.backoff {
+		return d.retry
+	}
+
+	if c.cfg.ceiling >= 0 && d.wait > c.cfg.ceiling {
+		return false
+	}
+
+	deadline, ok := c.req.Context().Deadline()
+
+	return !ok || d.wait <= time.Until(deadline)
+}
+
 // delay is the delay hook of the call. It runs only for an attempt that is retried, so it closes
-// the held response, and returns that response's Retry-After when it has one.
-func (c *retryCall) delay(resilience.Attempt) (time.Duration, bool) {
+// the held response, and returns the wait the classifier decided on or else that response's
+// Retry-After when it has one.
+func (c *retryCall) delay(a resilience.Attempt) (time.Duration, bool) {
 	c.mu.Lock()
 	resp := c.held
 	c.held = nil
 	c.mu.Unlock()
 
+	defer discard(resp)
+
+	var classified *classifiedError
+	if errors.As(a.Err, &classified) {
+		return classified.decision.wait, !classified.decision.backoff
+	}
+
 	if resp == nil {
 		return 0, false
 	}
-
-	defer discard(resp)
 
 	return retryAfter(resp.Header, c.cfg.clock.Now())
 }
@@ -393,8 +583,7 @@ func (c *retryCall) delay(resilience.Attempt) (time.Duration, bool) {
 // retryableRequest reports whether req may be sent again: its method is idempotent or the caller
 // marked it so, and its body is absent or can be opened again.
 func retryableRequest(req *http.Request) bool {
-	replayable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
-	if !replayable {
+	if !replayable(req) {
 		return false
 	}
 
@@ -404,6 +593,11 @@ func retryableRequest(req *http.Request) bool {
 	}
 
 	return hasIdempotencyKey(req.Header) || idempotent(AttributesFrom(req.Context()))
+}
+
+// replayable reports whether the body of req is absent or can be opened again.
+func replayable(req *http.Request) bool {
+	return req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
 }
 
 // hasIdempotencyKey reports whether h carries a non-empty Idempotency-Key under any key that
