@@ -12,10 +12,6 @@ import (
 	"go.vipengele.org/resilience"
 )
 
-// drainLimit bounds how much of a discarded response body is read before it is closed, so a
-// connection with a short remainder is reused and one with a long remainder is not held up.
-const drainLimit = 4 << 10
-
 // failedStatus reports whether a response status marks a failed attempt: any 5xx, 408 Request
 // Timeout and 429 Too Many Requests.
 func failedStatus(code int) bool {
@@ -216,16 +212,13 @@ func attemptRequest(ctx context.Context, req *http.Request, n int) (*http.Reques
 	return clone, nil
 }
 
-// discard reads a bounded part of resp's body and closes it, so the connection can be reused. It
-// does nothing for a nil resp or one without a body. The body of a 101 Switching Protocols response
-// is closed unread: an upgraded connection is never reused, and reading it blocks on a silent peer.
+// discard closes resp's body without reading it, since a read blocks on a peer that stalls and may
+// have no deadline to end it. It does nothing for a nil resp or one without a body. To reuse an
+// HTTP/1 connection, net/http reads a short remainder itself after the close, in the background and
+// for a bounded time.
 func discard(resp *http.Response) {
 	if resp == nil || resp.Body == nil {
 		return
-	}
-
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		_, _ = io.CopyN(io.Discard, resp.Body, drainLimit)
 	}
 
 	_ = resp.Body.Close()

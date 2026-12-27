@@ -60,7 +60,9 @@ type RetryOutcome struct {
 	Request *http.Request
 
 	// Response is the response of the attempt, nil when Err is set. The classifier reads its body
-	// through Body alone, and must not close it.
+	// through Body alone, and must not close it. The body of a 101 Switching Protocols response is
+	// the upgraded connection, which the classifier leaves unread and decides on by the status and
+	// the headers.
 	Response *http.Response
 
 	// Err is the error of the attempt, nil when Response is set.
@@ -75,9 +77,11 @@ type RetryOutcome struct {
 // afterwards gets it whole, and a further call starts again at the first byte. When reading fails
 // it returns the bytes read before the error and an error that quotes nothing the server sent; the
 // body yields the original error after those bytes. It returns nothing when there is no response,
-// the response has no body, or limit is 0 or less.
+// the response has no body, or limit is 0 or less, and nothing for a 101 Switching Protocols
+// response, whose upgraded connection it leaves unread: no context interrupts a read of one, so a
+// silent peer would block it for good.
 func (o RetryOutcome) Body(limit int64) ([]byte, error) {
-	if o.Response == nil || o.Response.Body == nil {
+	if o.Response == nil || o.Response.Body == nil || o.Response.StatusCode == http.StatusSwitchingProtocols {
 		return nil, nil
 	}
 
@@ -192,9 +196,9 @@ type retryPolicy func(req *http.Request) (resilience.Policy, error)
 //
 // When the attempts run out, or a failed response is not retried, the Filter returns that response
 // with a nil error, so the terminals report its status. Otherwise it returns the response of the
-// attempt that succeeded, or the error and a nil response; every other response it received is
-// drained and closed. It records the number of attempts it made under Attempts in the request's
-// Attributes.
+// attempt that succeeded, or the error and a nil response; it closes the body of every other
+// response it received without reading the rest. It records the number of attempts it made under
+// Attempts in the request's Attributes.
 func RetryFilter(p resilience.Policy, opts ...RetryOption) (Filter, error) {
 	p, err := asRetryPolicy(p)
 	if err != nil {
@@ -440,12 +444,6 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 	if resp.Body == nil {
 		cancel(nil)
 	} else {
-		// net/http stops watching actx once it hands over an upgraded connection, so without this
-		// RetryOutcome.Body blocks on a silent peer past the request's deadline and opCtx's end.
-		if c.cfg.classify != nil && resp.StatusCode == http.StatusSwitchingProtocols {
-			resp.Body = closeWhenDone(actx, resp.Body)
-		}
-
 		resp.Body = onClose(resp.Body, func() { cancel(nil) })
 	}
 
@@ -458,9 +456,9 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 		failure = c.classified(resp, failure, n)
 
 		// opCtx or the request's context, which reaches opCtx in no set order, ended before the
-		// classifier returned, which cut off the response body. An ended
-		// request context is reported as its own error, which a composed policy tells apart from a
-		// failure; otherwise the cause, a timeout's refusal, is the attempt's error.
+		// classifier returned, which cut off the response body. An ended request context is
+		// reported as its own error, which a composed policy tells apart from a failure; otherwise
+		// the cause, a timeout's refusal, is the attempt's error.
 		if !stop() || c.req.Context().Err() != nil {
 			discard(resp)
 

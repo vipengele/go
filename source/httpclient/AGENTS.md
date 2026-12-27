@@ -156,8 +156,14 @@ go mod tidy
   status, method and `Retry-After` rules, but cannot override those refusals, policy and config
   errors, an ended context, replayability, trailers or the attempt limit. It runs inside the attempt
   under the policy's context, and its decision travels in the attempt's error (`classifiedError`).
+  `RetryOutcome.Body` returns nothing for a 101, whose upgraded connection no context interrupts:
+  the classifier decides on it by status and headers.
   An answer it retries is a failure to a breaker composed into the retry policy; a
-  `CircuitBreakerFilter` beneath judges the response by itself, without the decision.
+  `CircuitBreakerFilter` beneath judges the response by itself, without the decision. A response
+  the Filter does not return is closed unread (`discard`), never drained: a read can block on a
+  stalled peer with no deadline to end it, and net/http reads a short remainder in the background
+  after the close, so an HTTP/1 connection is still reused, though a retry sent with no wait can
+  start before the connection is back in the pool.
 - The timeout and bulkhead Filters use `Deadline` and `Acquire` rather than `Do`, because `Do`
   ends the context or frees the place when the call returns, with the body still unread. The
   deadline and the place are released when the response body is closed, or at once on an error or

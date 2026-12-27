@@ -145,17 +145,18 @@ func TestAttemptRequest(t *testing.T) {
 	}
 }
 
-func TestDiscard(t *testing.T) {
+func TestDiscardClosesTheBodyUnread(t *testing.T) {
 	t.Parallel()
 
 	discard(nil)
 	discard(&http.Response{})
 
-	body := &closeErrBody{Reader: strings.NewReader(strings.Repeat("x", 10<<10))}
+	content := strings.NewReader("busy")
+	body := &closeErrBody{Reader: content}
 	discard(&http.Response{Body: body})
 
-	if body.calls != 1 {
-		t.Errorf("closed %d times; want 1", body.calls)
+	if body.calls != 1 || content.Len() != 4 {
+		t.Errorf("closed %d times with %d bytes unread; want 1 with 4", body.calls, content.Len())
 	}
 }
 

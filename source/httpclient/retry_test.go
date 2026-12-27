@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
@@ -2046,6 +2047,27 @@ func TestRetryCallAttemptWhoseOperationEndsDuringClassificationFailsWithItsCause
 	}
 }
 
+func TestRetryCallAttemptWhoseRequestEndsDuringClassificationFailsWithItsError(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	engine := &closeTrackedEngine{statuses: []int{http.StatusOK}}
+	call := &retryCall{
+		cfg: retryConfig{classify: func(RetryOutcome) (RetryDecision, bool) {
+			cancel()
+
+			return RetryAfter(0), true
+		}},
+		next: engine,
+		req:  newRetryRequest(t, ctx, http.MethodGet, nil),
+	}
+
+	// The operation's context has not heard of the end of the request's.
+	if err := call.attempt(t.Context()); err != context.Canceled || call.held != nil || !engine.closed()[0] {
+		t.Errorf("attempt = %v, held %v, closed %v; want context.Canceled and the response closed", err, call.held, engine.closed())
+	}
+}
+
 func TestRetryClassifierCallerCancellationIsNotAFailureToAComposedBreaker(t *testing.T) {
 	t.Parallel()
 
@@ -2084,9 +2106,9 @@ func TestRetryClassifierCallerCancellationIsNotAFailureToAComposedBreaker(t *tes
 	}
 }
 
-// roundTripUpgrade sends a GET of url under ctx through the retry Filter of p over net/http, and
-// fails the test when that takes longer than a silent peer can excuse.
-func roundTripUpgrade(t *testing.T, ctx context.Context, p resilience.Policy, url string, opt RetryOption) (*http.Response, error) {
+// roundTripPromptly sends a GET of url under ctx through tr, and fails the test when that takes longer
+// than a silent peer can excuse.
+func roundTripPromptly(t *testing.T, ctx context.Context, tr Transport, url string) (*http.Response, error) {
 	t.Helper()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -2094,23 +2116,23 @@ func roundTripUpgrade(t *testing.T, ctx context.Context, p resilience.Policy, ur
 		t.Fatal(err)
 	}
 
-	tr := retryChain(t, p, NewClientEngine(&http.Client{}), opt)
+	type result struct {
+		resp *http.Response
+		err  error
+	}
 
-	var resp *http.Response
-
-	done := make(chan struct{})
+	done := make(chan result, 1)
 
 	go func() {
-		defer close(done)
-
-		resp, err = tr.RoundTrip(req)
+		resp, err := tr.RoundTrip(req)
+		done <- result{resp, err}
 	}()
 
 	select {
-	case <-done:
-		return resp, err
+	case r := <-done:
+		return r.resp, r.err
 	case <-time.After(2 * time.Second):
-		t.Fatal("RoundTrip blocked on a silent upgraded connection")
+		t.Fatal("RoundTrip blocked on a silent peer")
 
 		return nil, nil
 	}
@@ -2127,59 +2149,69 @@ func awaitClosed(t *testing.T, closed <-chan struct{}) {
 	}
 }
 
-func TestRetryClassifierBodyOfASilentUpgradeEndsAtTheRequestDeadline(t *testing.T) {
+func TestRetryClassifierReadsNothingOfASilentUpgrade(t *testing.T) {
 	t.Parallel()
 
-	url, closed := upgradeServer(t)
-	_, p := newRetryHarness(t, 3, 0)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-
-	var readErr error
-
-	resp, err := roundTripUpgrade(t, ctx, p, url, WithRetryClassifier(func(o RetryOutcome) (RetryDecision, bool) {
-		_, readErr = o.Body(10)
-
-		return RetryAfter(0), true
-	}))
-	if !errors.Is(err, context.DeadlineExceeded) || resp != nil {
-		t.Errorf("RoundTrip = %v, %v; want context.DeadlineExceeded", resp, err)
+	timeout, err := resilience.NewTimeout("api", time.Second)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	if readErr == nil {
-		t.Error("Body of a silent upgraded connection returned no error")
+	inner, err := TimeoutFilter(timeout)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	awaitClosed(t, closed)
-}
+	_, retry := newRetryHarness(t, 1, 0)
 
-func TestRetryClassifierBodyOfASilentUpgradeEndsAtATimeoutComposedIntoThePolicy(t *testing.T) {
-	t.Parallel()
-
-	url, closed := upgradeServer(t)
-	h, p := composeRetryTimeout(t, 1, time.Second)
-
-	var readErr error
-
-	resp, err := roundTripUpgrade(t, t.Context(), p, url, WithRetryClassifier(func(o RetryOutcome) (RetryDecision, bool) {
-		time.AfterFunc(20*time.Millisecond, func() { h.clock.Advance(time.Second) })
-
-		_, readErr = o.Body(10)
-
-		return DoNotRetry(), true
-	}))
-
-	var refusal *resilience.RefusalError
-	if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout || resp != nil {
-		t.Errorf("RoundTrip = %v, %v; want a timeout refusal", resp, err)
+	composed, err := resilience.Compose(retry, timeout)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	if readErr == nil {
-		t.Error("Body of a silent upgraded connection returned no error")
-	}
+	for name, tc := range map[string]struct {
+		policy  resilience.Policy
+		filters []Filter
+	}{
+		"no timeout":                         {policy: retry},
+		"a TimeoutFilter inside":             {policy: retry, filters: []Filter{inner}},
+		"a timeout composed into the policy": {policy: composed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	awaitClosed(t, closed)
+			url, closed := upgradeServer(t)
+
+			engine, err := NewChain(NewClientEngine(&http.Client{}), tc.filters...)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var (
+				head    []byte
+				readErr error
+			)
+
+			tr := retryChain(t, tc.policy, engine, WithRetryClassifier(func(o RetryOutcome) (RetryDecision, bool) {
+				head, readErr = o.Body(10)
+
+				return DoNotRetry(), true
+			}))
+
+			// The request has no deadline, so a Body that reads the connection blocks for good.
+			resp, err := roundTripPromptly(t, t.Context(), tr, url)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if resp.StatusCode != http.StatusSwitchingProtocols || head != nil || readErr != nil {
+				t.Errorf("status %d, Body = %q, %v; want 101 and nothing read", resp.StatusCode, head, readErr)
+			}
+
+			closeQuietly(resp.Body)
+			awaitClosed(t, closed)
+		})
+	}
 }
 
 func TestRetryClassifierRetriesASilentUpgradeItDidNotRead(t *testing.T) {
@@ -2188,7 +2220,7 @@ func TestRetryClassifierRetriesASilentUpgradeItDidNotRead(t *testing.T) {
 	url, closed := upgradeServer(t)
 	_, p := newRetryHarness(t, 2, 0)
 
-	resp, err := roundTripUpgrade(t, t.Context(), p, url, decide(RetryAfter(0)))
+	resp, err := roundTripPromptly(t, t.Context(), retryChain(t, p, NewClientEngine(&http.Client{}), decide(RetryAfter(0))), url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2212,9 +2244,11 @@ func TestRetryClassifierLeavesAnUpgradeUsableAfterThePolicyReturns(t *testing.T)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 
-	resp, err := roundTripUpgrade(t, ctx, p, halfCloseServer(t), WithRetryClassifier(func(RetryOutcome) (RetryDecision, bool) {
+	tr := retryChain(t, p, NewClientEngine(&http.Client{}), WithRetryClassifier(func(RetryOutcome) (RetryDecision, bool) {
 		return RetryDecision{}, false
 	}))
+
+	resp, err := roundTripPromptly(t, ctx, tr, halfCloseServer(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2242,6 +2276,117 @@ func TestRetryClassifierLeavesAnUpgradeUsableAfterThePolicyReturns(t *testing.T)
 
 	if got, err := io.ReadAll(body); err != nil || string(got) != "got ping" {
 		t.Errorf("read %q, %v; want %q", got, err, "got ping")
+	}
+}
+
+func TestRetryFilterRetriesPastAStalledBody(t *testing.T) {
+	t.Parallel()
+
+	timeout, err := resilience.NewTimeout("api", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, retry := newRetryHarness(t, 2, 0)
+
+	composed, err := resilience.Compose(retry, timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tc := range map[string]struct {
+		policy resilience.Policy
+		opts   []RetryOption
+	}{
+		"no timeout":                         {policy: retry},
+		"a timeout composed into the policy": {policy: composed},
+		"a classifier": {
+			policy: composed,
+			opts:   []RetryOption{decideStatus(http.StatusServiceUnavailable, RetryAfter(0))},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls atomic.Int32
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) > 1 {
+					return
+				}
+
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = http.NewResponseController(w).Flush()
+
+				// The body never comes; the handler ends when the client closes the connection.
+				<-r.Context().Done()
+			}))
+			t.Cleanup(srv.Close)
+
+			resp, err := roundTripPromptly(t, t.Context(), retryChain(t, tc.policy, NewClientEngine(srv.Client()), tc.opts...), srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			defer closeQuietly(resp.Body)
+
+			if resp.StatusCode != http.StatusOK || calls.Load() != 2 {
+				t.Errorf("status %d after %d calls; want 200 after 2", resp.StatusCode, calls.Load())
+			}
+		})
+	}
+}
+
+func TestRetryFilterReusesTheConnectionOfADiscardedResponse(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, "busy")
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	idle := make(chan error, 2)
+	reused := make(chan bool, 2)
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		PutIdleConn: func(err error) { idle <- err },
+		GotConn:     func(info httptrace.GotConnInfo) { reused <- info.Reused },
+	})
+
+	engine := NewClientEngine(srv.Client())
+	_, p := newRetryHarness(t, 2, 0)
+
+	// net/http returns the connection to its pool in the background after the close, so the second
+	// attempt waits for that, as a backoff would.
+	tr := retryChain(t, p, TransportFunc(func(req *http.Request) (*http.Response, error) {
+		if Attempt(req.Context()) == 2 {
+			select {
+			case err := <-idle:
+				if err != nil {
+					t.Errorf("PutIdleConn = %v; want the connection kept", err)
+				}
+			case <-time.After(time.Second):
+				t.Error("the connection of the discarded response was not kept")
+			}
+		}
+
+		return engine.RoundTrip(req)
+	}))
+
+	resp, err := roundTripPromptly(t, ctx, tr, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	if first, second := <-reused, <-reused; resp.StatusCode != http.StatusOK || first || !second {
+		t.Errorf("status %d, connections reused %t, %t; want 200, false, true", resp.StatusCode, first, second)
 	}
 }
 
