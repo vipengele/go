@@ -1,0 +1,37 @@
+{
+  "branch": "claude/fix-678-config-edit-keeps-the-edit",
+  "carried_in": [
+    {
+      "finding": {
+        "category": "correctness",
+        "confidence": "high",
+        "corroboration": 1,
+        "end_line": 127,
+        "evidence": "\t\t\tif err := state.Replace(temp, file, editMode); err != nil {",
+        "failure_scenario": "The user runs `config edit` in terminal A (entry point: newEdit's Run, edit.go:73), and the copy is taken at edit.go:107. While that editor is open, terminal B runs `config edit`, changes key X and saves, or a dotfile sync updates the link's target. The user then saves a change to key Y in A. bytes.Equal(edited, start) is false and cfg.Load passes, so state.Replace renames A's copy over the file. B's change to X is gone and A prints \"updated\".",
+        "fingerprint": "0a14ecbe4c35",
+        "id": "f1",
+        "issue": "The rename over `file` never checks that the file still holds what the copy started from. `start` is compared only with the edited copy, so any change written to the configuration file while the editor is open is silently overwritten, and the command reports success. The user loses the other writer's configuration changes with no warning. This change makes `file` the file that is both read and replaced, but still not the version that was read.",
+        "origin": "preexisting",
+        "path": "source/cli/core/command/config/edit.go",
+        "reviewer": "unified",
+        "severity": "AMBER",
+        "start_line": 127,
+        "suggestion": "Before Replace, re-read `file` and compare it with the bytes originally read (or with its absence, when the copy was seeded). If it differs, tell the user and refuse or prompt rather than overwrite.",
+        "unverified": false
+      },
+      "fingerprint": "0a14ecbe4c35",
+      "outcome": "unfixed",
+      "reason": "Pre-existing and recorded in issue #681, outside issues #678 and #680. What to do with an edit whose file changed is a decision of its own. It is not deferred, because the issue lacks the deferral labels and only a person sets them.",
+      "tried": []
+    }
+  ],
+  "created": "2026-12-27T21:46:49Z",
+  "entries": [],
+  "max": 5,
+  "open": null,
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
