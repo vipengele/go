@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -140,43 +141,48 @@ func validToolName(name string) bool {
 
 // decodeError describes why input did not decode into In by the field at fault and, when known, the type it
 // expects. It never holds a value of the input or the text of err, which may quote one.
+//
+// A type error's Field is a path from where its decoder began, which is the top of input unless a field
+// decodes itself. So it is believed only when the member it starts at is one that does not decode; a path
+// from inside that member that starts with the member's own name is believed too.
 func decodeError[In any](input json.RawMessage, err error) string {
-	// A type error inside err is one a field's own decoder wrapped, and says nothing of where the field is.
-	if typ, ok := err.(*json.UnmarshalTypeError); ok {
-		if typ.Field == "" {
-			return fmt.Sprintf("invalid input: expected %s", typ.Type)
-		}
-		return fmt.Sprintf("invalid input: field %q: expected %s", typ.Field, typ.Type)
-	}
 	if !json.Valid(input) {
 		return "invalid input: not a valid JSON document"
 	}
-	if name := refusedMember[In](input); name != "" {
-		return fmt.Sprintf("invalid input: field %q: the value has the wrong format", name)
+	refused := refusedMembers[In](input)
+	var typ *json.UnmarshalTypeError
+	if errors.As(err, &typ) && typ.Field != "" {
+		starts := func(name string) bool { return typ.Field == name || strings.HasPrefix(typ.Field, name+".") }
+		if len(refused) == 0 || slices.ContainsFunc(refused, starts) {
+			return fmt.Sprintf("invalid input: field %q: expected %s", typ.Field, typ.Type)
+		}
+	}
+	if len(refused) > 0 {
+		return fmt.Sprintf("invalid input: field %q: the value has the wrong format", refused[0])
 	}
 	return "invalid input: a value has the wrong format"
 }
 
-// refusedMember returns the first top-level member of input, in the order of the names, that does not
-// decode into an In by itself, or "" when there is none. A type that decodes itself may refuse a member only
-// because the others are missing, so an In that does has no member to name, and a nested object is decoded
-// whole.
-func refusedMember[In any](input json.RawMessage) string {
+// refusedMembers returns the names of the top-level members of input that do not decode into an In by
+// themselves, sorted. A type that decodes itself may refuse a member only because the others are missing, so
+// an In that does has none, and a nested object is decoded whole.
+func refusedMembers[In any](input json.RawMessage) []string {
 	var in In
 	_, value := any(in).(json.Unmarshaler)
 	_, pointer := any(&in).(json.Unmarshaler)
 	if value || pointer {
-		return ""
+		return nil
 	}
 	var members map[string]json.RawMessage
 	_ = json.Unmarshal(input, &members) // input is a valid object, so it always decodes
+	var refused []string
 	for _, name := range slices.Sorted(maps.Keys(members)) {
 		key, _ := json.Marshal(name) // a string always encodes
 		if json.Unmarshal(fmt.Appendf(nil, "{%s:%s}", key, members[name]), new(In)) != nil {
-			return name
+			refused = append(refused, name)
 		}
 	}
-	return ""
+	return refused
 }
 
 // resultContent copies a handler's content without cacheable marks, or reports an error result when it
