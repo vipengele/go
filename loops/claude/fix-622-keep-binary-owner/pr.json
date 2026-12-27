@@ -1,0 +1,37 @@
+{
+  "branch": "claude/fix-622-keep-binary-owner",
+  "carried_in": [
+    {
+      "finding": {
+        "category": "correctness:regression",
+        "confidence": "medium",
+        "corroboration": 1,
+        "end_line": 185,
+        "evidence": "\tif err == nil || !root && errors.Is(err, fs.ErrPermission) {",
+        "failure_scenario": "A tool runs as uid 1000 in a user namespace that maps only its own ids (systemd PrivateUsers=, bubblewrap, a single-id rootless container). The executable is in a directory uid 1000 can write to, but its group is a host group that is not mapped, so stat reports the overflow gid 65534. The staged file has gid 1000. keepOwner calls lchown(name, 1000, 65534), and the kernel returns EINVAL because 65534 has no mapping. errors.Is(EINVAL, fs.ErrPermission) is false, so Install removes the staged file and returns 'update: chown ...: invalid argument'. Before this change only chmod and the renames ran, and they succeed there. The kernel's EINVAL was not reproduced here.",
+        "fingerprint": "c988c410a191",
+        "id": "f3",
+        "issue": "For a user who is not root, keeping the group is best effort, but only fs.ErrPermission (EPERM, EACCES, ErrPermission) is tolerated. Other ways a system says the group cannot be given fail the whole install. Linux chown returns EINVAL when the gid is not mapped in the caller's user namespace, and some filesystems return ENOSYS. Self-update then fails every time for users whose updates succeeded before this change, although the group is not needed for the update.",
+        "origin": "introduced",
+        "path": "source/update/install.go",
+        "reviewer": "unified",
+        "severity": "AMBER",
+        "start_line": 185,
+        "suggestion": "For a user who is not root, also treat EINVAL, ENOSYS and ENOTSUP from the chown as 'the system does not allow it' and carry on, and add those cases to TestInstallKeepsTheOwner.",
+        "unverified": false
+      },
+      "fingerprint": "c988c410a191",
+      "outcome": "unfixed",
+      "reason": "Real and reproduced (EINVAL for a group the user namespace does not map). Not fixed here: the maintainer's settled design makes every error but a permission refusal fail the install, so tolerating EINVAL is the maintainer's decision.",
+      "tried": []
+    }
+  ],
+  "created": "2026-12-27T04:49:29Z",
+  "entries": [],
+  "max": 5,
+  "open": null,
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
