@@ -48,6 +48,14 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
   the editor the invocation's standard streams as they are and so requires all three to be
   `*os.File`, because `exec.Cmd` copies any other reader or writer through a pipe and the editor
   then has no terminal; tests inject an `Editor` instead.
+- **Interrupts while the editor is open.** They belong to the editor, as under `git`: the terminal
+  sends Ctrl-C to the run and to the editor, and an editor may go on after it. The default launcher
+  holds the run's interrupts (`internal/interrupt`) from just before the process starts until it has
+  exited. A held value neither cancels the run nor counts toward the second one, which abandons it
+  (ADR-0070). SIGTERM arrives as the same value, so it is ignored too: ending the tool then takes
+  ending the editor first. Any other cancellation of the run's context still kills the editor. An
+  injected `Editor` holds nothing; its contract is the run's context. A run under a `host.Host` has
+  no `Interrupts` to hold, so there a signal stops the Host and kills the editor.
 - **Skips.** `path`, `validate`, `edit` and the App's `version` carry `spec.SkipConfig`. Annotations
   belong to one command and are not inherited, so each says so. `show` is not skipped: it reads the
   loaded configuration and fails on a broken file, and `validate` is the diagnostic.
@@ -94,6 +102,10 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
 - **Validating the full stack, environment included, in `validate` and `edit`.** A variable set in
   the shell would make a file look broken, or hide that it is, and `edit` would refuse a valid file
   because of the environment of whoever runs it.
+- **Running the editor under `context.WithoutCancel`.** A second Ctrl-C would still abandon the run and
+  leave the editor on a terminal the shell has taken back.
+- **Running the editor in a process group of its own.** Ctrl-Z would no longer suspend the tool with
+  its editor.
 - **A groups-only option.** Returning the group for the tool to add leaves the loading to every
   tool, and the hook order, the skip annotations and the context storage would be reimplemented in
   each `main`.

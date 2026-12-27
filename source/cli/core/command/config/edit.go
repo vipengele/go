@@ -15,6 +15,7 @@ import (
 
 	cfg "go.vipengele.org/config"
 
+	"go.vipengele.org/cli/core/internal/interrupt"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/state"
 )
@@ -197,6 +198,10 @@ func editorCommand(lookup func(string) (string, bool)) ([]string, error) {
 // this process. Each of env's standard streams must be an *os.File, handed to the editor as it
 // is so that the editor reaches the terminal; otherwise the Editor returns an error matching
 // [ErrNotFileStdio] and runs nothing. An exit status other than 0 is an error.
+//
+// The interrupts of the run are the editor's until it has exited: the run holds them, because the
+// terminal sends Ctrl-C to the editor too, which may go on after it. The run cannot tell SIGTERM
+// from SIGINT, so it ignores both. Any other cancellation of ctx kills the editor.
 func launcher(argv []string) Editor {
 	return func(ctx context.Context, env *spec.Env, path string) error {
 		stdin, inOK := env.Stdin.(*os.File)
@@ -210,6 +215,7 @@ func launcher(argv []string) Editor {
 		cmd := exec.CommandContext(ctx, argv[0], args...) // #nosec G204 -- argv is the editor the invoking user named in $VISUAL or $EDITOR, run without a shell, with the file path as its own argument; launching it is the purpose of config edit
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 		cmd.Dir = env.WorkDir
+		defer interrupt.Hold(ctx)()
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("%s: %w", argv[0], err)
 		}

@@ -171,7 +171,8 @@
 // on, and the error it returns is mapped by the rules above, so [context.Canceled] exits 130 with
 // nothing written and any other error is written and keeps the code rules 2 to 5 give it. The
 // second value returns 130 at once, without waiting for the run, which is abandoned. [Execute] and
-// [App.Execute] deliver SIGINT and SIGTERM as those values.
+// [App.Execute] deliver SIGINT and SIGTERM as those values. While "config edit" has the editor of
+// $VISUAL or $EDITOR open, the values are ignored, SIGTERM included.
 //
 // The registrations belong to the [App] and are read-only after [New]. The package-level
 // [Execute] and [ExecuteArgs] have none, so for them rules 1, 2, 4 and 5 apply.

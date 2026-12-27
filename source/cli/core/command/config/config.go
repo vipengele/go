@@ -68,7 +68,8 @@ type Options[T any] struct {
 	// $VISUAL names, else the one $EDITOR names, as the invocation's Env looks them up, split on
 	// whitespace and given the copy's path as its last argument, with the invocation's standard
 	// streams, each of which must then be an *os.File; with neither variable set, "config edit"
-	// fails.
+	// fails. While that program runs, the run ignores its interrupts, SIGTERM included; an Editor
+	// given here gets the run's context, which an interrupt cancels.
 	Editor Editor
 }
 

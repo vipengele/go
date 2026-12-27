@@ -1272,7 +1272,7 @@ func TestWatchInterruptsStopJoinsTheWatcher(t *testing.T) {
 				// A plain variable: only stop waiting for the watcher orders its write before
 				// the read below.
 				cancelled := false
-				second, stop := cli.WatchInterrupts(interrupts, func() { cancelled = true })
+				second, _, stop := cli.WatchInterrupts(interrupts, func() { cancelled = true })
 				tt.feed(interrupts, second)
 				stop()
 				if got := runtime.NumGoroutine(); got > baseline {
@@ -1283,6 +1283,21 @@ func TestWatchInterruptsStopJoinsTheWatcher(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWatchInterruptsHoldAfterStopDoesNothing(t *testing.T) {
+	_, hold, stop := cli.WatchInterrupts(make(chan struct{}), func() {})
+	stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		hold()()
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("hold or its release waits for a watcher that has exited")
 	}
 }
 

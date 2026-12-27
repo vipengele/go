@@ -254,7 +254,8 @@ func (a *App) Add(cmd *spec.Command) {
 // of the process: its standard streams, working directory and environment variables. It
 // returns the exit code, which a tool's main passes to os.Exit. It behaves as [App.ExecuteArgs]
 // does, with SIGINT and SIGTERM as the values of [spec.Env.Interrupts]: the first cancels the
-// run's context and the second returns [ExitInterrupted].
+// run's context and the second returns [ExitInterrupted]. Both signals are ignored while
+// "config edit" has an editor open, as [ExecuteArgs] describes.
 //
 // It starts the static root of the process as [Execute] does, named by the identity's Name, and
 // runs the initialisers of [WithInitialiser], so main calls it once and does not call
