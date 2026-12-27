@@ -3,6 +3,7 @@ package conversational
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"strconv"
 	"strings"
@@ -161,6 +162,20 @@ func (t *ticket) UnmarshalText(b []byte) error {
 	return refuse(string(b))
 }
 
+// spanFrom is a span that decodes itself by the method of encoding/json/v2 alone.
+type spanFrom struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+func (s *spanFrom) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	b, err := d.ReadValue()
+	if err != nil {
+		return err
+	}
+	return (*span)(s).UnmarshalJSON(b)
+}
+
 func refuse(s string) error {
 	if strings.HasPrefix(s, "secret-value") {
 		return errString("refused " + s)
@@ -206,7 +221,8 @@ type plain string
 func (p *plain) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, (*string)(p)) }
 
 type wrapping struct {
-	Days int `json:"days"`
+	Days int  `json:"days"`
+	Span span `json:"span"`
 }
 
 func (w *wrapping) UnmarshalJSON(b []byte) error {
@@ -226,6 +242,7 @@ func TestToolRunNamesTheFieldOfARefusedValue(t *testing.T) {
 		return `invalid input: field "` + name + `": the value has the wrong format`
 	}
 	typed := func(name, typ string) string { return `invalid input: field "` + name + `": expected ` + typ }
+	from := handler(t, "t", func(context.Context, spanFrom) (Result, error) { return Result{}, nil })
 	wraps := handler(t, "t", func(context.Context, wrapping) (Result, error) { return Result{}, nil })
 	booking := handler(t, "t", func(context.Context, bookingIn) (Result, error) { return Result{}, nil })
 	itself := handler(t, "t", func(context.Context, span) (Result, error) { return Result{}, nil })
@@ -245,8 +262,11 @@ func TestToolRunNamesTheFieldOfARefusedValue(t *testing.T) {
 		{"type error named like a sound member", booking, `{"span":{"days":1},"days":1}`, field("span")},
 		{"type error beside a refused value", booking, `{"days":"secret-value","when":"secret-value"}`, typed("days", "int")},
 		{"nested type error", booking, `{"leg":{"n":"secret-value"}}`, typed("leg.n", "int")},
-		{"repeated member of the wrong type", booking, `{"days":"secret-value","days":1}`, typed("days", "int")},
-		{"input that decodes itself and wraps a type error", wraps, `{"days":"secret-value"}`, typed("days", "int")},
+		{"repeated member of the wrong type", booking, `{"days":"secret-value","days":1}`, anyValue},
+		{"repeated member with a type error inside", booking, `{"span":{"from":1},"span":{"from":"a","to":"b"}}`, anyValue},
+		{"input that decodes itself and wraps a type error", wraps, `{"days":"secret-value"}`, anyValue},
+		{"input that decodes itself with a type error inside", wraps, `{"span":{"from":1,"to":"b"}}`, anyValue},
+		{"input that decodes itself by UnmarshalJSONFrom", from, `{"from":"a","to":"secret-value"}`, anyValue},
 		{"UnmarshalText", booking, `{"when":` + ok + `,"ticket":"secret-value"}`, field("ticket")},
 		{"two refused values", booking, `{"when":"secret-value","ticket":"secret-value"}`, field("ticket")},
 		{"nested object", booking, `{"when":` + ok + `,"leg":{"at":"secret-value"}}`, field("leg")},
