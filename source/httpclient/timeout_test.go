@@ -409,27 +409,46 @@ func TestTimeoutFilterClosesAnUpgradedConnectionAtTheDeadline(t *testing.T) {
 	}
 }
 
-// A peer over TLS can answer the close_notify of the deadline's close with its own before the
+// A peer over TLS can answer the close_notify of the context's close with its own before the
 // connection is closed, which ends the blocked read with io.EOF.
-func TestTimeoutFilterRefusesAnUpgradedReadThatEndsInEOFAtTheDeadline(t *testing.T) {
+func TestTimeoutFilterDoesNotEndAnUpgradedReadInEOFWhenTheContextEnds(t *testing.T) {
 	t.Parallel()
 
-	clk := clocktest.New(retryStart())
-	body := &blockingDuplexBody{done: make(chan struct{})}
+	for name, end := range map[string]struct {
+		refused bool
+		by      func(clk *clocktest.Manual, cancel func())
+	}{
+		"at the deadline":            {true, func(clk *clocktest.Manual, _ func()) { clk.Advance(time.Second) }},
+		"by the caller's own cancel": {false, func(_ *clocktest.Manual, cancel func()) { cancel() }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	resp, err := timeoutChain(t, newTimeout(t, clk), switchingProtocols(body)).
-		RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 
-	defer func() { _ = resp.Body.Close() }()
+			clk := clocktest.New(retryStart())
+			body := &blockingDuplexBody{done: make(chan struct{})}
 
-	err = readEndedBy(t, resp.Body, func() { clk.Advance(time.Second) })
+			resp, err := timeoutChain(t, newTimeout(t, clk), switchingProtocols(body)).
+				RoundTrip(newRetryRequest(t, ctx, http.MethodGet, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	var refusal *resilience.RefusalError
-	if !errors.As(err, &refusal) || errors.Is(err, io.EOF) {
-		t.Errorf("read err = %v; want the timeout refusal without io.EOF", err)
+			defer func() { _ = resp.Body.Close() }()
+
+			err = readEndedBy(t, resp.Body, func() { end.by(clk, cancel) })
+
+			var refusal *resilience.RefusalError
+			if err == nil || errors.Is(err, io.EOF) || errors.As(err, &refusal) != end.refused {
+				t.Errorf("read err = %v; want no io.EOF, and the timeout refusal %t", err, end.refused)
+			}
+
+			if !end.refused && !errors.Is(err, context.Canceled) {
+				t.Errorf("read err = %v; want context.Canceled", err)
+			}
+		})
 	}
 }
 
