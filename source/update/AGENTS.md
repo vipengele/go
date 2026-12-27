@@ -461,10 +461,11 @@ golangci-lint run
   file's directory is the target's; `Staged.pinFile` closes the staged file for
   writing (`CheckStaged` may have done so) and keeps a read-only handle to it, so no other file gets
   its inode number; `takeAttributes` refuses another file at the staged path (another account may
-  write to the directory) and through that handle gives the staged file the target's uid
-  and gid where they differ (Unix only: as root a refusal fails the install; any other user tries
-  the group alone and a failure is ignored) and then the target's `Mode().Perm()` (setuid,
-  setgid and sticky are dropped); `Keep` it; ask `Config.BackupGuard`, when set, and
+  write to the directory) and through that handle gives the staged file the target's gid,
+  its `Mode().Perm()` (setuid, setgid and sticky are dropped) and then its uid, the ids on Unix only
+  and where they differ. As root a refusal fails the install, but for EINVAL, an id the user namespace
+  does not map; any other user tries the group alone and a failure is ignored. A group not kept
+  leaves the file's own group the bits of everybody else; `Keep` it; ask `Config.BackupGuard`, when set, and
   refuse with `ErrBackupInUse` when it reports the backup in use (a failing guard refuses with its
   error wrapped); rename the target to `<target>.old`; rename the staged file to the target.
   Nothing at the target or its backup changes before the first rename. The public `Install` asks

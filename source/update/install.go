@@ -41,12 +41,13 @@ var errStagedReplaced = errors.New("another file took the staged binary's place"
 //     directory, so that both renames stay in one directory on one filesystem. Extract it into the
 //     directory of Target.
 //  4. staged is closed for writing.
-//  5. On Unix the staged file takes the executable's owner and group where they differ, so an
-//     account that could run the executable still can after an update run as root, for which a
-//     refusal fails the install. Any other user keeps the group alone, and only where the system
-//     lets them: a failure to change it is ignored. The staged file then takes the
-//     executable's permission bits; setuid, setgid and sticky are not copied. This happens before
-//     any rename, so the binary never sits at the executable's path with the staged owner or mode.
+//  5. The staged file takes the executable's group, permission bits and owner, the group and the
+//     owner on Unix alone and where they differ, so an account that could run the executable still
+//     can after an update run as root, for which a refusal fails the install. Any other user keeps
+//     the group alone, and only where the system lets them, and so does uid 0 of a user namespace
+//     that does not map the ids. Where the group is not kept, the staged file's own group gets the
+//     bits of everybody else. setuid, setgid and sticky are not copied. This happens before any
+//     rename, so the binary never sits at the executable's path with the staged owner or mode.
 //     Another file or a symbolic link in the staged file's place fails the install: it is removed,
 //     and the owner and mode of the file it is or leads to are not changed. staged is then kept:
 //     closed and left on disk.
@@ -178,43 +179,62 @@ func takeAttributes(staged *Staged, exe fs.FileInfo, s fsSteps) error {
 		return fsError("stat", name, err)
 	}
 
-	if err := keepOwner(staged.pin, info, exe, s); err != nil {
-		return err
-	}
-
-	if err := s.chmod(staged.pin, exe.Mode().Perm()); err != nil {
-		return fsError("chmod", name, err)
-	}
-
-	return nil
+	return giveAttributes(staged.pin, info, exe, s)
 }
 
-// keepOwner gives the staged file f, which info describes, the uid and gid of the executable exe
-// describes, where they differ. Only root can give a file to another account, so any other user
-// changes the group alone, and is not failed when that fails, whatever the error: a user namespace
-// that does not map the group answers EINVAL, not a permission refusal.
-func keepOwner(f *os.File, info, exe fs.FileInfo, s fsSteps) error {
-	root := s.geteuid() == 0
+// giveAttributes gives the staged file f, which info describes, the group, the permission bits and
+// the owner of the executable exe describes, the first and the last where they differ. The owner
+// comes last, since changing the mode of another account's file takes a right of its own
+// (CAP_FOWNER on Linux). Only root can give a file to another account, so any other user leaves the
+// owner alone.
+//
+// Where the group cannot be kept, the one f has gets no more than everybody else: the group bits
+// were meant for the executable's group.
+func giveAttributes(f *os.File, info, exe fs.FileInfo, s fsSteps) error {
 	uid, gid := s.ownerIDs(exe)
 	stagedUID, stagedGID := s.ownerIDs(info)
+	mode := exe.Mode().Perm()
 
-	if !root {
-		uid = stagedUID
+	if gid != stagedGID {
+		kept, err := changeOwner(f, stagedUID, gid, s)
+		if err != nil {
+			return err
+		}
+
+		if !kept {
+			gid = stagedGID
+			mode = mode&^0o070 | mode&0o007<<3
+		}
 	}
 
-	if uid == stagedUID && gid == stagedGID {
+	if err := s.chmod(f, mode); err != nil {
+		return fsError("chmod", f.Name(), err)
+	}
+
+	if uid == stagedUID || s.geteuid() != 0 {
 		return nil
 	}
 
+	_, err := changeOwner(f, uid, gid, s)
+
+	return err
+}
+
+// changeOwner gives f to uid and gid and reports whether the system allowed it. A refusal is an
+// error for root alone, and not where it is EINVAL: a user namespace that does not map the id
+// answers that, and uid 0 there is an ordinary user outside it.
+func changeOwner(f *os.File, uid, gid int, s fsSteps) (bool, error) {
 	err := s.chown(f, uid, gid)
 
 	switch {
-	case err == nil || !root:
-		return nil
+	case err == nil:
+		return true, nil
+	case s.geteuid() != 0 || errors.Is(err, syscall.EINVAL):
+		return false, nil
 	case errors.Is(err, fs.ErrPermission):
-		return &PermissionError{Path: f.Name(), Op: "chown", Hint: ownerHint, Err: err}
+		return false, &PermissionError{Path: f.Name(), Op: "chown", Hint: ownerHint, Err: err}
 	default:
-		return fsError("chown", f.Name(), err)
+		return false, fsError("chown", f.Name(), err)
 	}
 }
 

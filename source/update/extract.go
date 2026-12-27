@@ -73,11 +73,12 @@ func (s *Staged) Discard() error {
 
 // pinFile closes the staged binary's write descriptor as closeFile does, leaving the file open as
 // s.pin, for reading alone, until Keep or Discard. Another account may be able to write to the
-// directory, so a file at the staged path that is not the one f created is an error. Once the
-// descriptor is closed, pinFile does nothing and returns nil.
+// directory, so a file at the staged path that is not the one f created is an error, which every
+// later call returns too. Once the file is pinned, pinFile does nothing and returns nil.
 func (s *Staged) pinFile() error {
 	if s.closed {
-		return nil
+		_, err := s.pin.Stat()
+		return wrapNonNil("update: staged binary is settled or was refused", err)
 	}
 
 	created, err := s.f.Stat()
@@ -87,6 +88,10 @@ func (s *Staged) pinFile() error {
 
 	if err == nil {
 		err = s.checkPinned(created)
+	}
+
+	if err != nil {
+		_ = s.pin.Close()
 	}
 
 	return errors.Join(wrapNonNil("update: reopening staged binary", err), s.closeFile())

@@ -28,23 +28,37 @@ func TestInstallKeepsTheOwner(t *testing.T) {
 		// uid and gid are the staged file's.
 		uid, gid int
 		chownErr error
-		// chown is the owner the staged file is given, empty when none is.
-		chown string
+		// given is what the staged file is given, in order.
+		given []string
 		// want is the error of the install, nil when it succeeds.
 		want error
 	}{
-		{name: "root", chown: "1000:1000"},
-		{name: "root, the group alone differs", uid: 1000, chown: "1000:1000"},
-		{name: "root, the uid alone differs", gid: 1000, chown: "1000:1000"},
-		{name: "root, the same owner", uid: 1000, gid: 1000},
-		{name: "root refused", chownErr: refused, chown: "1000:1000", want: refused},
-		{name: "root, another failure", chownErr: errOther, chown: "1000:1000", want: errOther},
-		{name: "a user, the group differs", euid: 1001, uid: 1001, gid: 1001, chown: "1001:1000"},
-		{name: "a user, the uid alone differs", euid: 1001, uid: 1001, gid: 1000},
-		{name: "a user refused", euid: 1001, uid: 1001, gid: 1001, chownErr: refused, chown: "1001:1000"},
+		{name: "root", given: []string{"chown 0:1000", "chmod 775", "chown 1000:1000"}},
+		{name: "root, the group alone differs", uid: 1000, given: []string{"chown 1000:1000", "chmod 775"}},
+		{name: "root, the uid alone differs", gid: 1000, given: []string{"chmod 775", "chown 1000:1000"}},
+		{name: "root, the same owner", uid: 1000, gid: 1000, given: []string{"chmod 775"}},
+		{name: "root refused the group", chownErr: refused, given: []string{"chown 0:1000"}, want: refused},
 		{
-			name: "a user, a group the user namespace does not map", euid: 1001, uid: 1001, gid: 1001,
-			chownErr: syscall.EINVAL, chown: "1001:1000",
+			name: "root refused the uid", gid: 1000, chownErr: refused,
+			given: []string{"chmod 775", "chown 1000:1000"}, want: refused,
+		},
+		{name: "root, another failure", chownErr: errOther, given: []string{"chown 0:1000"}, want: errOther},
+		{
+			name: "root of a user namespace that does not map the ids", chownErr: syscall.EINVAL,
+			given: []string{"chown 0:1000", "chmod 755", "chown 1000:0"},
+		},
+		{
+			name: "a user, the group differs", euid: 1001, uid: 1001, gid: 1001,
+			given: []string{"chown 1001:1000", "chmod 775"},
+		},
+		{name: "a user, the uid alone differs", euid: 1001, uid: 1001, gid: 1000, given: []string{"chmod 775"}},
+		{
+			name: "a user refused", euid: 1001, uid: 1001, gid: 1001, chownErr: refused,
+			given: []string{"chown 1001:1000", "chmod 755"},
+		},
+		{
+			name: "a user of a user namespace that does not map the group", euid: 1001, uid: 1001, gid: 1001,
+			chownErr: syscall.EINVAL, given: []string{"chown 1001:1000", "chmod 755"},
 		},
 	}
 
@@ -57,6 +71,10 @@ func TestInstallKeepsTheOwner(t *testing.T) {
 			log := &stepLog{}
 			s := loggedSteps(log)
 
+			if err := os.Chmod(fx.exe, 0o775); err != nil {
+				t.Fatal(err)
+			}
+
 			s.geteuid = func() int { return tt.euid }
 			s.ownerIDs = func(info os.FileInfo) (uid, gid int) {
 				if info.Name() == filepath.Base(fx.exe) {
@@ -65,22 +83,22 @@ func TestInstallKeepsTheOwner(t *testing.T) {
 
 				return tt.uid, tt.gid
 			}
-			s.chown = func(f *os.File, uid, gid int) error {
-				log.add(fmt.Sprintf("chown %s %d:%d", filepath.Base(f.Name()), uid, gid))
+			s.chown = func(_ *os.File, uid, gid int) error {
+				log.add(fmt.Sprintf("chown %d:%d", uid, gid))
 				return tt.chownErr
+			}
+			s.chmod = func(_ *os.File, mode os.FileMode) error {
+				log.add(fmt.Sprintf("chmod %o", mode))
+				return nil
 			}
 
 			_, err := fx.config.install(fx.staged, s)
 
 			staged := filepath.Base(name)
 
-			var want []string
-			if tt.chown != "" {
-				want = append(want, "chown "+staged+" "+tt.chown)
-			}
-
+			want := slices.Clone(tt.given)
 			if tt.want == nil {
-				want = append(want, "chmod "+staged, "rename atk atk.old", "rename "+staged+" atk")
+				want = append(want, "rename atk atk.old", "rename "+staged+" atk")
 			} else {
 				want = append(want, "remove "+staged)
 			}
@@ -118,8 +136,8 @@ func TestInstallKeepsTheOwner(t *testing.T) {
 }
 
 // TestInstallRefusesAFileInTheStagedPlace puts another file at the staged file's path, as an account
-// that can write to the directory could, before Install or once a preflight has closed the staged
-// file. The new file never has the inode number of the staged one, which a file system that reuses
+// that can write to the directory could, before a preflight that refuses it, once a preflight has
+// closed the staged file, or with no preflight at all. The new file never has the inode number of the staged one, which a file system that reuses
 // numbers would give it were the staged file not still open.
 func TestInstallRefusesAFileInTheStagedPlace(t *testing.T) {
 	t.Parallel()
@@ -132,8 +150,8 @@ func TestInstallRefusesAFileInTheStagedPlace(t *testing.T) {
 	}
 
 	for name, put := range replace {
-		for _, preflighted := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, preflighted %t", name, preflighted), func(t *testing.T) {
+		for _, preflight := range []string{"none", "before", "after"} {
+			t.Run(fmt.Sprintf("%s, preflight %s", name, preflight), func(t *testing.T) {
 				t.Parallel()
 
 				fx := newInstallFixture(t)
@@ -144,7 +162,7 @@ func TestInstallRefusesAFileInTheStagedPlace(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				if preflighted {
+				if preflight == "before" {
 					if err := fx.staged.pinFile(); err != nil {
 						t.Fatal(err)
 					}
@@ -152,6 +170,12 @@ func TestInstallRefusesAFileInTheStagedPlace(t *testing.T) {
 
 				if err := errors.Join(os.Remove(staged), put(victim, staged)); err != nil {
 					t.Fatal(err)
+				}
+
+				if preflight == "after" {
+					if err := fx.staged.pinFile(); err == nil {
+						t.Error("pinFile = nil, want a refusal")
+					}
 				}
 
 				log := &stepLog{}
