@@ -196,6 +196,39 @@ func TestCircuitBreakerFilterCountsAnOuterTimeoutInFlight(t *testing.T) {
 	}
 }
 
+// A context cancelled with another request's refusal as its cause, as an errgroup cancels one, is
+// still a cancellation: it says nothing about the host this request was sent to.
+func TestCircuitBreakerFilterDoesNotCountACancellationCausedByARefusal(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+
+	b, err := resilience.NewCircuitBreaker("api", breakerConfig(), resilience.WithClock(clk))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		_ = b.Do(t.Context(), func(context.Context) error { return errors.New("down") })
+	}
+
+	clk.Advance(breakerConfig().OpenFor)
+
+	tr := breakerChain(t, b, NewEngine(RedirectPolicy{}))
+	sibling := resilience.NewRefusal("other", resilience.ReasonCircuitOpen)
+
+	var refusal *resilience.RefusalError
+
+	err = cancelInFlight(t, tr, sibling)
+	if !errors.Is(err, context.Canceled) || !errors.As(err, &refusal) || refusal != sibling {
+		t.Errorf("err = %v; want one matching context.Canceled and carrying %v", err, sibling)
+	}
+
+	if s := b.State(); s != resilience.StateHalfOpen {
+		t.Errorf("State = %s; want half-open after a cancelled trial", s)
+	}
+}
+
 func TestCircuitBreakerFilterRecordsTheStateForAnOuterFilter(t *testing.T) {
 	t.Parallel()
 
