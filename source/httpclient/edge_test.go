@@ -38,12 +38,12 @@ func TestRedactSendErrorKeepsAnErrorWithoutACause(t *testing.T) {
 	t.Parallel()
 
 	want := errors.New("plain")
-	if got := redactSendError(want); got != want {
+	if got := redactSendError(t.Context(), want); got != want {
 		t.Errorf("redactSendError = %v, want the error itself", got)
 	}
 
 	noCause := &url.Error{Op: "Get", URL: "https://example.test/"}
-	if got := redactSendError(noCause); got != noCause || noCause.Err != nil {
+	if got := redactSendError(t.Context(), noCause); got != noCause || noCause.Err != nil {
 		t.Errorf("redactSendError left the cause %v, want the error itself with none", noCause.Err)
 	}
 }

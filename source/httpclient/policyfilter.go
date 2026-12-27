@@ -39,23 +39,31 @@ func errNilResponse() error {
 	return errors.New("httpclient: transport returned a nil response and a nil error")
 }
 
-// withContextError returns err, the error of a send under ctx, wrapped so that it also matches
-// ctx.Err() when it reports the cause ctx ended with: net/http fails such a send with the cause
-// alone, and a circuit breaker leaves a caller's cancellation uncounted only by ctx.Err(). Any other
-// err is returned unchanged, and so is every err once a retry Filter's policy ended ctx, so that a
-// breaker judges it by itself. Only the cause of ctx tells the two apart: err can carry the refusal of
+// endedByCaller reports whether err, the error of a send under ctx, reports the cause the caller
+// ended ctx with. It is false for every err once a retry Filter's policy ended ctx, so that a breaker
+// judges err by itself. Only the cause of ctx tells the two apart: err can carry the refusal of
 // another request.
+func endedByCaller(ctx context.Context, err error) bool {
+	if ctx.Err() == nil || !errors.Is(err, context.Cause(ctx)) {
+		return false
+	}
+
+	_, ended := context.Cause(ctx).(*attemptEnd)
+
+	return !ended
+}
+
+// withContextError returns err, the error of a send under ctx, wrapped so that it also matches
+// ctx.Err() when the caller ended ctx with the cause err reports (endedByCaller): net/http fails such
+// a send with the cause alone, and a circuit breaker leaves a caller's cancellation uncounted only by
+// ctx.Err(). Any other err is returned unchanged, and so is one that already matches ctx.Err(), such
+// as an Engine's error whose cause redactSendError replaced.
 func withContextError(ctx context.Context, err error) error {
-	ended := ctx.Err()
-	if ended == nil || errors.Is(err, ended) || !errors.Is(err, context.Cause(ctx)) {
+	if errors.Is(err, ctx.Err()) || !endedByCaller(ctx, err) {
 		return err
 	}
 
-	if _, ok := context.Cause(ctx).(*attemptEnd); ok {
-		return err
-	}
-
-	return fmt.Errorf("%w: %w", ended, err)
+	return fmt.Errorf("%w: %w", ctx.Err(), err)
 }
 
 func attemptsKey() Key[int] {

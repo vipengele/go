@@ -535,7 +535,7 @@ func TestRedactSendErrorKeepsTheURLAndTheCause(t *testing.T) {
 	const target = "http://user@example.test/p?q=1#f"
 
 	cause := errors.New("cause")
-	err := redactSendError(&url.Error{Op: "Get", URL: target, Err: cause})
+	err := redactSendError(t.Context(), &url.Error{Op: "Get", URL: target, Err: cause})
 
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) || urlErr.URL != target {
@@ -806,7 +806,7 @@ func TestRedactSendErrorKeepsTheTimeoutOfAReplacedCause(t *testing.T) {
 	const secret = "secret-timeout-goaway-marker"
 
 	cause := &timeoutCause{text: "http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=" + secret}
-	err := redactSendError(&url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
+	err := redactSendError(t.Context(), &url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
 
 	if strings.Contains(err.Error(), secret) {
 		t.Errorf("err = %q, carries the GOAWAY debug data", err)
@@ -826,7 +826,7 @@ func TestRedactSendErrorKeepsTheCancellationOfAReplacedCause(t *testing.T) {
 	t.Parallel()
 
 	cause := fmt.Errorf("http2: server sent GOAWAY and closed the connection; debug=secret: %w", context.Canceled)
-	err := redactSendError(&url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
+	err := redactSendError(t.Context(), &url.Error{Op: "Get", URL: "https://example.test/", Err: cause})
 
 	if strings.Contains(err.Error(), "secret") {
 		t.Errorf("err = %q, carries the GOAWAY debug data", err)
@@ -839,6 +839,91 @@ func TestRedactSendErrorKeepsTheCancellationOfAReplacedCause(t *testing.T) {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) || urlErr.Timeout() {
 		t.Errorf("err = %v, want a *url.Error reporting no timeout", err)
+	}
+}
+
+// checkRedactedChain fails the test when the text of err, or of an error in its chain, contains
+// marker.
+func checkRedactedChain(t *testing.T, err error, marker string) {
+	t.Helper()
+
+	if strings.Contains(err.Error(), marker) {
+		t.Errorf("%T in the chain reads %q, which carries the replaced text", err, err)
+	}
+
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		if inner := e.Unwrap(); inner != nil {
+			checkRedactedChain(t, inner, marker)
+		}
+	case interface{ Unwrap() []error }:
+		for _, inner := range e.Unwrap() {
+			checkRedactedChain(t, inner, marker)
+		}
+	}
+}
+
+// Only a cause its caller ended the context with makes a replaced error a cancellation: a server's
+// GOAWAY and an attempt the retry policy ended stay failures.
+func TestRedactSendErrorMatchesTheContextErrorOnlyForTheCallersCause(t *testing.T) {
+	t.Parallel()
+
+	const marker = "secret-cause-marker"
+
+	text := "http2: server sent GOAWAY and closed the connection; debug=" + marker
+	plain := errors.New(text)
+	timedOut := &timeoutCause{text: text}
+	ended := &attemptEnd{cause: plain}
+
+	for name, tc := range map[string]struct {
+		cancelled error
+		cause     error
+		canceled  bool
+		deadline  bool
+	}{
+		"live context":                  {cause: plain},
+		"the caller's cause":            {cancelled: plain, cause: plain, canceled: true},
+		"the caller's cause, a timeout": {cancelled: timedOut, cause: timedOut, canceled: true, deadline: true},
+		"another error than the cause":  {cancelled: errors.New("user left"), cause: plain},
+		"an attempt the policy ended":   {cancelled: ended, cause: ended},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+
+			if tc.cancelled != nil {
+				cancel(tc.cancelled)
+			}
+
+			err := redactSendError(ctx, &url.Error{Op: "Get", URL: "https://example.test/", Err: tc.cause})
+
+			for stage, err := range map[string]error{"redacted": err, "redacted again": loggedError(err)} {
+				checkRedactedChain(t, err, marker)
+
+				if !strings.HasSuffix(err.Error(), goAwayText) {
+					t.Errorf("%s: err = %q; want it to end with %q", stage, err, goAwayText)
+				}
+
+				if got := errors.Is(err, context.Canceled); got != tc.canceled {
+					t.Errorf("%s: matches context.Canceled = %t; want %t", stage, got, tc.canceled)
+				}
+
+				if got := errors.Is(err, context.DeadlineExceeded); got != tc.deadline {
+					t.Errorf("%s: matches context.DeadlineExceeded = %t; want %t", stage, got, tc.deadline)
+				}
+
+				var urlErr *url.Error
+				if !errors.As(err, &urlErr) || urlErr.Timeout() != tc.deadline {
+					t.Errorf("%s: err = %v; want a *url.Error with Timeout() %t", stage, err, tc.deadline)
+				}
+
+				if errors.Is(err, tc.cause) {
+					t.Errorf("%s: the chain keeps the replaced cause", stage)
+				}
+			}
+		})
 	}
 }
 

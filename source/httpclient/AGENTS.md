@@ -107,9 +107,9 @@ go mod tidy
   `invalid empty Content-Length`, `multiple Content-Length headers`), a Transfer-Encoding (`unsupported transfer encoding`,
   `too many transfer encodings`) or an HTTP/2 GOAWAY's debug data
   (`server sent GOAWAY and closed the connection`) are replaced. A replacement keeps the cause's
-  `Timeout()` and its match of `context.DeadlineExceeded` or `context.Canceled` (an unexported
-  error type; `http.Client.Do` gives a request its `Timeout` ends both), so `url.Error.Timeout()`
-  and `errors.Is` still answer. The default Engine's transport
+  `Timeout()` and its matches of `context.DeadlineExceeded` and `context.Canceled` (an unexported
+  error type; `http.Client.Do` gives a request its `Timeout` ends the first two), so
+  `url.Error.Timeout()` and `errors.Is` still answer. The default Engine's transport
   answers a CONNECT the proxy refuses with an error naming only the status
   (`OnProxyConnectResponse`), since net/http reports the proxy's reason phrase as the error text;
   a `NewClientEngine` client's Transport reports it unless its own `OnProxyConnectResponse` fails
@@ -167,7 +167,9 @@ go mod tidy
 - A circuit breaker leaves a caller's cancellation uncounted only when the error matches
   `ctx.Err()`, and net/http fails a send whose context has a cause with the cause alone. So the
   breaker Filter and the retry attempt pass a send's error through `withContextError`, which adds
-  `ctx.Err()` to it, except when the context's cause is an `*attemptEnd`: the retry attempt cancels
+  `ctx.Err()` to it. A cause the Engine replaces (`fixedCause`) is gone from the chain by then, so
+  `redactSendError` makes the replacement match `ctx.Err()` itself, by the same test
+  (`endedByCaller`). Neither does so when the context's cause is an `*attemptEnd`: the retry attempt cancels
   its context with one when its own policy, such as a composed timeout, ended the attempt, and a
   breaker beneath judges that error by itself. The error cannot tell the two apart, since a caller's
   cancellation can carry a sibling request's timeout refusal. The attempt returns the plain cause, so

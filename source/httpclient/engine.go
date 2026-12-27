@@ -186,7 +186,7 @@ func (e *Engine) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		// http.Client.Do returns the last response, its body already closed, when CheckRedirect
 		// refuses a redirect. A Transport returns no response with an error.
-		return nil, redactSendError(err)
+		return nil, redactSendError(ctx, err)
 	}
 
 	return resp, nil
@@ -211,10 +211,18 @@ func (e *Engine) CloseIdleConnections() {
 // redactSendError replaces the cause of the *url.Error in err's chain with the one fixedCause
 // gives, when its text quotes what a header, a trailer, a status line or a GOAWAY held, any of which
 // can hold a credential. The *url.Error otherwise keeps its cause, which errors.As still finds.
-func redactSendError(err error) error {
+//
+// ctx is the context of the send err failed. The replacement of a cause the caller ended ctx with also
+// matches ctx.Err(): the cause leaves the chain here, and with it all that tells a circuit breaker
+// above the caller's cancellation from a failure of the host.
+func redactSendError(ctx context.Context, err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
 		if fixed := fixedCause(urlErr.Err); fixed != nil {
+			if endedByCaller(ctx, urlErr.Err) {
+				fixed.sentinel = errors.Join(fixed.sentinel, ctx.Err())
+			}
+
 			urlErr.Err = fixed
 		}
 	}
@@ -228,10 +236,10 @@ func redactSendError(err error) error {
 // malformed line over HTTP/1, an invalid field name or value or an invalid pseudo-header over
 // HTTP/2), an unparsable status line, an unparsable or repeated Content-Length, an unsupported or
 // repeated Transfer-Encoding or an HTTP/2 GOAWAY: its text quotes the header, the line or the
-// GOAWAY's debug data. A replacement keeps the cause's Timeout() and its match of
-// context.DeadlineExceeded or context.Canceled, which http.Client.Do gives the error of a request
+// GOAWAY's debug data. A replacement keeps the cause's Timeout() and its matches of
+// context.DeadlineExceeded and context.Canceled, which http.Client.Do gives the error of a request
 // its Timeout ends.
-func fixedCause(cause error) error {
+func fixedCause(cause error) *redactedError {
 	if cause == nil {
 		return nil
 	}
@@ -272,11 +280,10 @@ func fixedCause(cause error) error {
 
 // replaceCause returns an error with the text fixed in place of cause. http.Client.Do wraps the
 // error of a request its Timeout ends in one that keeps the text, reports Timeout() true and
-// matches context.DeadlineExceeded, so a replacement of a cause that matches
-// context.DeadlineExceeded or context.Canceled, or reports Timeout() true, is a *redactedError
-// that keeps both; a replacement by errors.New would leave url.Error.Timeout() and errors.Is
-// false.
-func replaceCause(cause error, fixed string) error {
+// matches context.DeadlineExceeded, so the replacement keeps cause's Timeout() and its matches of
+// context.DeadlineExceeded and context.Canceled; without them url.Error.Timeout() and errors.Is
+// answer false. It keeps both matches when cause has both, as a replacement replaced again can.
+func replaceCause(cause error, fixed string) *redactedError {
 	replaced := &redactedError{text: fixed}
 
 	var timeout interface{ Timeout() bool }
@@ -286,21 +293,15 @@ func replaceCause(cause error, fixed string) error {
 
 	for _, sentinel := range []error{context.DeadlineExceeded, context.Canceled} {
 		if errors.Is(cause, sentinel) {
-			replaced.sentinel = sentinel
-
-			break
+			replaced.sentinel = errors.Join(replaced.sentinel, sentinel)
 		}
-	}
-
-	if !replaced.timeout && replaced.sentinel == nil {
-		return errors.New(fixed)
 	}
 
 	return replaced
 }
 
-// A redactedError is a fixed error text in place of a cause that reports a timeout or matches a
-// context error. It reports the cause's Timeout() and unwraps to the context error it matches.
+// A redactedError is a fixed error text in place of a cause that can quote what it must not. It
+// reports the cause's Timeout() and unwraps to the context errors it matches, never to the cause.
 type redactedError struct {
 	text     string
 	timeout  bool
@@ -312,8 +313,9 @@ func (e *redactedError) Error() string { return e.text }
 // Timeout reports whether the replaced cause reported a timeout.
 func (e *redactedError) Timeout() bool { return e.timeout }
 
-// Unwrap returns context.DeadlineExceeded or context.Canceled when the replaced cause matched it,
-// and nil otherwise.
+// Unwrap returns an error matching each of context.DeadlineExceeded and context.Canceled that the
+// replaced cause matched, and the error of the send's context when the caller ended it with that
+// cause. It returns nil when there is none.
 func (e *redactedError) Unwrap() error { return e.sentinel }
 
 // quotesConnectionHeader reports whether text is that of the error net/http's HTTP/2 transport

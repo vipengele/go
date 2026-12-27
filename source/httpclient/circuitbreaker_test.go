@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -275,6 +276,110 @@ func TestCircuitBreakerFilterDoesNotCountACancellationCausedByARefusal(t *testin
 				}
 			})
 		}
+	}
+}
+
+// The Engine replaces a cause whose text quotes what a server sent, so the error of a cancelled send
+// carries the end of its context and not the cause.
+func TestCircuitBreakerFilterDoesNotCountACancellationWhoseCauseIsRedacted(t *testing.T) {
+	t.Parallel()
+
+	const marker = "secret-sibling-marker"
+
+	for name, sibling := range map[string]error{
+		"redacted sibling error": &url.Error{Op: "Get", URL: "https://example.test/" + marker, Err: errors.New(goAwayText)},
+		"unredacted GOAWAY":      errors.New("http2: server sent GOAWAY and closed the connection; debug=" + marker),
+	} {
+		for _, state := range []resilience.State{resilience.StateClosed, resilience.StateHalfOpen} {
+			t.Run(fmt.Sprintf("%s, %s", name, state), func(t *testing.T) {
+				t.Parallel()
+
+				clk := clocktest.New(retryStart())
+
+				b, err := resilience.NewCircuitBreaker("api", breakerConfig(), resilience.WithClock(clk))
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if state == resilience.StateHalfOpen {
+					for range 2 {
+						_ = b.Do(t.Context(), func(context.Context) error { return errors.New("down") })
+					}
+
+					clk.Advance(breakerConfig().OpenFor)
+				}
+
+				tr := breakerChain(t, b, NewEngine(RedirectPolicy{}))
+
+				// As many cancelled requests as a closed breaker needs to open, were they counted.
+				for range 2 {
+					err := cancelInFlight(t, tr, sibling)
+					if !errors.Is(err, context.Canceled) || !strings.HasSuffix(err.Error(), goAwayText) {
+						t.Errorf("err = %v; want one matching context.Canceled and ending with %q", err, goAwayText)
+					}
+
+					checkRedactedChain(t, err, marker)
+				}
+
+				if s := b.State(); s != state {
+					t.Errorf("State = %s; want %s after cancelled requests", s, state)
+				}
+			})
+		}
+	}
+}
+
+// A timeout's refusal quotes the policy's name, so a name can make the Engine replace its text. The
+// attempt stays the host's failure.
+func TestCircuitBreakerFilterCountsATimeoutWhoseRefusalIsRedacted(t *testing.T) {
+	t.Parallel()
+
+	h, retry := newRetryHarness(t, 2, 0)
+
+	timeout, err := resilience.NewTimeout("server sent GOAWAY and closed the connection", 50*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	composed, err := resilience.Compose(retry, timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	retrying, err := RetryFilter(composed)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	engine := NewEngine(RedirectPolicy{})
+	observed := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		resp, err := engine.RoundTrip(req)
+		if err == nil || !strings.HasSuffix(err.Error(), goAwayText) || errors.Is(err, context.Canceled) {
+			t.Errorf("Engine error = %v; want the replaced text, not matching context.Canceled", err)
+		}
+
+		return resp, err
+	})
+
+	b := newBreaker(t, breakerConfig())
+
+	resp, err := h.roundTrip(breakerChain(t, b, observed, retrying), req, time.Second)
+	if refusal, ok := err.(*resilience.RefusalError); !ok || refusal.Reason != resilience.ReasonTimeout || resp != nil {
+		t.Errorf("RoundTrip = %v, %v; want the timeout refusal itself", resp, err)
+	}
+
+	if s := b.State(); s != resilience.StateOpen {
+		t.Errorf("State = %s; want open after two timeouts", s)
 	}
 }
 
