@@ -480,9 +480,12 @@ type stuckManager struct {
 	*sequenceManager
 	method string
 	elapse func()
+	// restart is the context of the last Restart.
+	restart context.Context
 }
 
 func (m *stuckManager) Restart(ctx context.Context) error {
+	m.restart = ctx
 	return errors.Join(m.sequenceManager.Restart(ctx), m.hang(ctx, "Restart"))
 }
 
@@ -525,6 +528,20 @@ func TestAServiceManagerThatDoesNotAnswerHangsNoUpdate(t *testing.T) {
 			assertContains(t, "error", r.err.Error(), want, "stays pending")
 			assertPending(t, f)
 		})
+	}
+}
+
+func TestTheContextOfAStepEndsWithIt(t *testing.T) {
+	f := newUpdateFixture(t)
+	mgr := &stuckManager{sequenceManager: newSequence(nil, service.StateRunning)}
+	mgr.on = map[string]func(){"Restart": f.record(t, func(rec *selfupdate.Record) { rec.Status = selfupdate.StatusConfirmed })}
+	cfg := f.config(func(context.Context, *spec.Invocation) (service.Manager, error) { return mgr, nil })
+
+	if r := runUpdate(t, cfg, f.clock); r.err != nil {
+		t.Fatalf("Run error = %v, want nil", r.err)
+	}
+	if mgr.restart.Err() == nil {
+		t.Error("the context of the restart outlives it")
 	}
 }
 
