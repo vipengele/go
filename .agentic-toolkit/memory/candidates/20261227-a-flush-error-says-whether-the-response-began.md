@@ -8,7 +8,7 @@ saw:
 `mayHaveFlushed` (`source/httpserver/middleware.go`) takes a flush error matching
 `http.ErrNotSupported` as proof that nothing of the response was sent, so `Handler`, `Recover` and
 `RequireAuth` still answer their error and `Log` records no status. An error in whose chain
-`errors.As` finds a `ResponseBegun()` method says the opposite.
+`errors.As` finds a `ResponseBegun() bool` method that returns true says the opposite.
 
 A writer that sends the status before the writer below it refuses the flush has to return such an
 error. `response.FlushError` (`source/httpserver/openapi/validate.go`) does, with `begunError`; without
