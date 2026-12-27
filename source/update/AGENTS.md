@@ -52,7 +52,8 @@ golangci-lint run
 - `downgrade.go` — `Config.CheckDowngrade(ctx, tag)` and `downgradeFloor`. The floor is the higher of
   `State.HighestApplied` and the running `Version`, each ignored when not a release version. A tag
   strictly below it is a `*DowngradeError`; equal passes; a tag that is not a release version is
-  below every floor. It fails closed: an invalid `Config` or a `StateStore.Load` error is returned
+  below every floor. Where root does not read the state the floor is the running `Version`
+  (`statedir.go`). It fails closed: an invalid `Config` or a `StateStore.Load` error is returned
   as it is, never guessed around.
 - `state.go` — `State` (four keys, each omitted when zero: `last_attempt`, `latest_version`,
   `latest_channel`, `highest_applied`; a reader ignores unknown keys, so an older build rewriting the
@@ -60,16 +61,20 @@ golangci-lint run
   channel reads as empty), the `StateStore` interface and `fileStore`,
   the default store: `update-state.json` in the state dir through `go.vipengele.org/cli/state`
   (ADR-0081). `Save` creates the directory 0700 and writes the file 0600; a missing or corrupt file
-  loads as the zero `State`, an unreadable one is an error. It takes no lock. `StateStore.Load` and
+  loads as the zero `State`, as does any file where root reads nothing (`loadStateFile`); an
+  unreadable one is an error. It takes no lock. `StateStore.Load` and
   `Save` honour `ctx`: the background check's bound depends on it. `fileStore` returns `ctx.Err()`
   at once for a done `ctx` and runs its I/O on a goroutine otherwise, abandoning it when `ctx` ends
   (the write is atomic); the unexported `readFile` and `writeFile` fields are the test seam.
 - `statedir.go` — `makeStateDir`, the one way the StateDir is created: `dirLocker`, `fileStore` and
-  `fileCache` call it before they write. With effective uid 0 it creates nothing and returns an error
-  unless root owns the directory and every directory above it (missing ones are passed over), because
-  what root creates in a user's directory under `sudo -E` the user cannot read. Every caller ignores
-  that error, so such a run updates but records no `HighestApplied`, caches no response and abandons
-  its background check; reads are not affected. `state.WithInheritedOwner` and
+  `fileCache` call it before they write. `loadStateFile`, the one way a file in it is read. Both ask
+  `checkStateDirOwner`, which with effective uid 0 refuses unless root owns the directory and every
+  directory above it (missing ones are passed over): what root creates in a user's directory under
+  `sudo -E` the user cannot read, and what root reads there the user wrote. A refused `makeStateDir`
+  creates nothing and returns an error every caller ignores; a refused `loadStateFile` opens nothing
+  and returns the zero value. So such a run updates but records no `HighestApplied`, takes the running
+  `Version` as the downgrade floor, sends unconditional requests and abandons its background check at
+  the lock. An owner that cannot be found is an error for both. `state.WithInheritedOwner` and
   `filelock.WithInheritedOwner` do not fit here: they are safe only where every directory above is
   root's. `ownerOf` (`owner_unix.go`, `owner_other.go`) reads the owner. The tests gated on uid 0 run
   in the `test as root` step of `ci-test.yml`, whose list names each.
@@ -557,8 +562,8 @@ golangci-lint run
   is wall-clock time, while `Now` stamps state only. The fourth is the `runtime.GOOS` the
   `UpdateCheckHooks` pre-run hook passes to `removeStaleBackupOnHost`: it is the host's, which
   decides whether a backup can be removed while open, while `Config.GOOS` is the target platform's.
-  The fifth is the effective uid and the directory owners `makeStateDir` reads, which
-  `makeStateDirAs` takes as arguments for its test.
+  The fifth is the effective uid and the directory owners `makeStateDir` and `loadStateFile` read,
+  which `makeStateDirAs` and `loadStateFileAs` take as arguments for their tests.
 - A test that executes a staged file (any real `Apply` or `CheckStaged`, `updatecmd` tests included)
   does not call `t.Parallel()`: a process forked by a parallel test inherits the staged file's
   write descriptor until it execs, and the exec then fails with `ETXTBSY` ("text file busy").

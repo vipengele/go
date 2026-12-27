@@ -52,6 +52,10 @@ install without being asked.
   be read, rather than guess at the floor. Recording the watermark after `Install` ignores a failed
   lock, load or save: the update has happened, and the new binary's `Version` floors the next run.
   `AllowDowngrade` skips the guard and its read.
+- **Root does not read a state another account owns.** Where root does not own the `StateDir` or a
+  directory above it, the state loads as the zero State and the floor is the running `Version`. The
+  account that owns the directory could delete the file for the same floor, and reading it would let
+  that account block root or fill its memory. An owner that cannot be found still refuses.
 - **An explicit ask lifts the guard.** `update.AllowDowngrade()` on `Apply` and `--allow-downgrade`
   on the command. `--to` alone does not: naming a version is how a user updates to a release that
   is not the latest, and it must not also mean going back.

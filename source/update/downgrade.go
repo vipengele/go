@@ -18,7 +18,8 @@ import (
 // The check fails closed: it returns c's validation error for an invalid Config, and the
 // StateStore's error when the State cannot be loaded, rather than guess at the floor. A missing or
 // corrupt state file loads as the zero State, so deleting or damaging it resets the watermark and
-// the floor falls back to the running Version.
+// the floor falls back to the running Version. So it does for root over a [Config.StateDir] root does
+// not read: the account that owns that directory could delete the file, so it gains nothing by this.
 func (c Config) CheckDowngrade(ctx context.Context, tag string) error {
 	r, err := c.resolve()
 	if err != nil {

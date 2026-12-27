@@ -120,7 +120,7 @@ jobs:
             cli/state) pkg=. tests="TestRootGivesTheFileAway TestRootLeavesTheTargetOfALinkAlone" ;;
             filelock) pkg=. tests=TestRootGivesTheLockFileAway ;;
             daemon) pkg=./selfupdate tests=TestServiceBootsAfterAnUpdateRootRecorded ;;
-            update) pkg=. tests="TestRootLeavesTheUsersStateUsable TestRootRecordsInItsOwnHome TestRootLeavesTheBinaryRunnable" ;;
+            update) pkg=. tests="TestRootLeavesTheUsersStateUsable TestRootRecordsInItsOwnHome TestRootReadsNoStateOfTheUser TestRootLeavesTheBinaryRunnable" ;;
           esac
           go test -race -v -exec sudo -run "^(${tests// /|})\$" "$pkg" 2>&1 | tee root.log
           if grep -q -- '--- SKIP' root.log; then

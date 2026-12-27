@@ -86,9 +86,10 @@ type UpdateConfig struct {
 // The [update.Config] StateDir of a command root runs must be a directory of root's that no other
 // account can write in, not inside the record's, and so must every directory above it: the command
 // trusts what it reads there, and an account that can write there could make root write to other
-// files. Nothing refuses a StateDir that breaks this: in a directory another account owns, or below
-// one, the command keeps nothing, so the highest version applied is not recorded and no response is
-// cached, but it still updates and still trusts what is there.
+// files. In a directory another account owns, or below one, the command keeps and reads nothing, so
+// the highest version applied is neither recorded nor held against a downgrade and no response is
+// cached, but it still updates. Nothing refuses a directory of root's that another account can write
+// in, and the command trusts what is there.
 //
 // The backup a pending update keeps is protected only through the BackupGuard of every
 // [update.Config] that can remove it. On Windows the pre-run hooks of

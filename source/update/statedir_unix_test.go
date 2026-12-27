@@ -12,10 +12,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"go.vipengele.org/cli/state"
 	"go.vipengele.org/filelock"
 )
 
@@ -206,6 +209,91 @@ func TestRootRecordsInItsOwnHome(t *testing.T) {
 	}
 }
 
+// TestRootReadsNoStateOfTheUser runs as root over a StateDir the user owns and has written in. It is
+// not parallel, for the reason TestRootLeavesTheUsersStateUsable gives.
+func TestRootReadsNoStateOfTheUser(t *testing.T) {
+	const poisoned = "v9.9.9"
+
+	t.Run("a cached body under the ETag of the server's own", func(t *testing.T) {
+		f, asUser := rootFixture(t, userID)
+		asUser()
+
+		h := &etagHandler{etag: `"one"`, body: apiReleaseJSON(dlTag)}
+		gh := newFakeGitHub(t, respond(http.StatusOK, ""), h.ServeHTTP)
+		src := gh.source()
+		src.Cache = NewFileResponseCache(f.stateDir(t))
+
+		if err := state.SaveJSON(filepath.Join(f.stateDir(t), cacheFileName), cacheFile{
+			Entries: map[string]CachedResponse{
+				gh.server.URL + apiPath: {ETag: h.etag, Body: []byte(apiReleaseJSON(poisoned))},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if rel, err := src.Latest(t.Context(), Stable); err != nil || rel.Tag != dlTag {
+			t.Errorf("Latest = %q, %v, want %q", rel.Tag, err, dlTag)
+		}
+
+		if got := h.ifNoneMatch(); !slices.Equal(got, []string{""}) {
+			t.Errorf("If-None-Match = %q, want one request without it", got)
+		}
+	})
+
+	t.Run("named pipes", func(t *testing.T) {
+		f, asUser := rootFixture(t, userID)
+		asUser()
+
+		for _, name := range []string{stateFileName, cacheFileName} {
+			path := filepath.Join(f.stateDir(t), name)
+			if err := errors.Join(os.Remove(path), syscall.Mkfifo(path, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+
+		f.cfg.Version = dlTag
+
+		var down *DowngradeError
+		if err := f.cfg.CheckDowngrade(ctx, "v0.0.1"); !errors.As(err, &down) || down.Floor != dlTag {
+			t.Errorf("CheckDowngrade = %v, want *DowngradeError with Floor %s", err, dlTag)
+		}
+
+		if _, ok := NewFileResponseCache(f.stateDir(t)).Get(ctx, "https://a.test"); ok || ctx.Err() != nil {
+			t.Errorf("Get = %t, context: %v, want a miss that does not wait", ok, ctx.Err())
+		}
+	})
+
+	t.Run("a release to announce", func(t *testing.T) {
+		f, asUser := rootFixture(t, userID)
+		asUser()
+
+		c := bgConfig(t, f.srv, nil)
+		c.StateStore, c.Locker, c.StateDir = nil, nil, f.stateDir(t)
+
+		if err := state.SaveJSON(filepath.Join(c.StateDir, stateFileName), State{LatestVersion: poisoned}); err != nil {
+			t.Fatal(err)
+		}
+
+		k, err := c.Start(t.Context())
+		if err != nil || k == nil {
+			t.Fatalf("Start = %v, %v, want a check", k, err)
+		}
+
+		k.Finish()
+
+		if n, ok := k.Notice(); ok {
+			t.Errorf("Notice = %v, want none", n)
+		}
+
+		if got := f.requests(); got != 0 {
+			t.Errorf("requests = %d, want none", got)
+		}
+	})
+}
+
 // TestMakeStateDirAs makes the directory state under a temporary directory, by a relative path when
 // relative is set, with an owner given to each directory.
 func TestMakeStateDirAs(t *testing.T) {
@@ -288,6 +376,47 @@ func TestMakeStateDirAsPassesOverAMissingDirectory(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(parent, "a")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("refused directory: %v, want it missing", err)
+	}
+}
+
+// TestLoadStateFileAs loads a state file that is there, so a zero State is one that was not read.
+func TestLoadStateFileAs(t *testing.T) {
+	t.Parallel()
+
+	dir := resolvedDir(t, t.TempDir())
+	want := State{LatestVersion: dlTag}
+
+	if err := state.SaveJSON(filepath.Join(dir, stateFileName), want); err != nil {
+		t.Fatal(err)
+	}
+
+	errStat := errors.New("stat failed")
+
+	tests := []struct {
+		name string
+		euid int
+		// owner and ownerErr are what the owner of every directory reads as.
+		owner    int
+		ownerErr error
+		want     State
+	}{
+		{name: "root's own", want: want},
+		{name: "the user's", owner: userID},
+		{name: "the user's as the user", euid: userID, owner: userID, want: want},
+		{name: "an owner that cannot be read", ownerErr: errStat},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := loadStateFileAs[State](dir, stateFileName, tt.euid, func(string) (int, error) {
+				return tt.owner, tt.ownerErr
+			})
+			if got != tt.want || !errors.Is(err, tt.ownerErr) {
+				t.Errorf("loadStateFileAs = %+v, %v, want %+v, %v", got, err, tt.want, tt.ownerErr)
+			}
+		})
 	}
 }
 
