@@ -138,7 +138,8 @@ func DoNotRetry() RetryDecision {
 //
 // classify runs within the attempt, so a timeout composed into the policy bounds what it reads with
 // RetryOutcome.Body. When the attempt's context ends before classify returns, the decision is
-// dropped, the response discarded, and the attempt fails with the cause.
+// dropped and the response discarded, and the attempt fails with the error of the request's context
+// when that has ended, and with the cause of the attempt's context otherwise.
 func WithRetryClassifier(classify func(RetryOutcome) (RetryDecision, bool)) RetryOption {
 	return func(cfg *retryConfig) {
 		cfg.classify = classify
@@ -450,9 +451,15 @@ func (c *retryCall) attempt(opCtx context.Context) (err error) {
 	if c.cfg.classify != nil {
 		failure = c.classified(resp, failure, n)
 
-		// opCtx ended before the classifier returned, which cut off the response body.
+		// opCtx ended before the classifier returned, which cut off the response body. An ended
+		// request context is reported as its own error, which a composed policy tells apart from a
+		// failure; otherwise the cause, a timeout's refusal, is the attempt's error.
 		if !stop() {
 			discard(resp)
+
+			if err := c.req.Context().Err(); err != nil {
+				return err
+			}
 
 			return context.Cause(opCtx)
 		}

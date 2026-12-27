@@ -2030,6 +2030,44 @@ func TestRetryCallAttemptWhoseOperationEndsDuringClassificationFailsWithItsCause
 	}
 }
 
+func TestRetryClassifierCallerCancellationIsNotAFailureToAComposedBreaker(t *testing.T) {
+	t.Parallel()
+
+	_, retry := newRetryHarness(t, 3, 0)
+	breaker := newBreaker(t, breakerConfig())
+
+	composed, err := resilience.Compose(retry, breaker)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	engine := &closeTrackedEngine{statuses: []int{http.StatusOK, http.StatusOK}}
+	userLeft := errors.New("user left")
+
+	// As many cancelled requests as the breaker needs to open, were they counted as failures.
+	for i := range 2 {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		tr := retryChain(t, composed, engine, WithRetryClassifier(func(RetryOutcome) (RetryDecision, bool) {
+			cancel(userLeft)
+
+			return RetryAfter(0), true
+		}))
+
+		resp, err := tr.RoundTrip(newRetryRequest(t, ctx, http.MethodGet, nil))
+		if !errors.Is(err, context.Canceled) || resp != nil {
+			t.Errorf("RoundTrip = %v, %v; want context.Canceled", resp, err)
+		}
+
+		if closed := engine.closed(); len(closed) != i+1 || !closed[i] {
+			t.Errorf("closed = %v; want every response closed", closed)
+		}
+	}
+
+	if breaker.State() != resilience.StateClosed {
+		t.Errorf("circuit = %v; want closed after cancelled requests", breaker.State())
+	}
+}
+
 func TestRetryFilterSendsARefusedRedirectOnce(t *testing.T) {
 	t.Parallel()
 
