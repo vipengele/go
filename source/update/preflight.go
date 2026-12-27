@@ -89,7 +89,7 @@ func (c Config) checkStaged(ctx context.Context, s *Staged, sel Selection, steps
 		return StagedBinary{}, errNoStaged
 	}
 
-	if err := s.closeFile(); err != nil {
+	if err := s.pinFile(); err != nil {
 		return StagedBinary{}, err
 	}
 

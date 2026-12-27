@@ -34,7 +34,7 @@ const ownerHint = "this process may not change a file's owner (on Linux it lacks
 type fsSteps struct {
 	createTemp   func(dir, pattern string) (*os.File, error)
 	remove       func(name string) error
-	openStaged   func(name string) (*os.File, error)
+	lstat        func(name string) (os.FileInfo, error)
 	ownerIDs     func(info os.FileInfo) (uid, gid int)
 	geteuid      func() int
 	chown        func(f *os.File, uid, gid int) error
@@ -51,7 +51,7 @@ func defaultSteps() fsSteps {
 	return fsSteps{
 		createTemp:   os.CreateTemp,
 		remove:       os.Remove,
-		openStaged:   openStaged,
+		lstat:        os.Lstat,
 		ownerIDs:     ownerIDs,
 		geteuid:      os.Geteuid,
 		chown:        (*os.File).Chown,

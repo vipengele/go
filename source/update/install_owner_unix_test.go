@@ -116,59 +116,90 @@ func TestInstallKeepsTheOwner(t *testing.T) {
 	}
 }
 
-// TestInstallRefusesAFileInTheStagedPlace puts a link to another file at the staged file's path just
-// before Install opens it, as an account that can write to the directory could.
+// TestInstallRefusesAFileInTheStagedPlace puts another file at the staged file's path, as an account
+// that can write to the directory could, before Install or once a preflight has closed the staged
+// file. The new file never has the inode number of the staged one, which a file system that reuses
+// numbers would give it were the staged file not still open.
 func TestInstallRefusesAFileInTheStagedPlace(t *testing.T) {
 	t.Parallel()
 
-	for name, link := range map[string]func(oldname, newname string) error{
-		"symbolic link": os.Symlink, "hard link": os.Link,
-	} {
+	replace := map[string]func(victim, path string) error{
+		"symbolic link": os.Symlink,
+		"hard link":     os.Link,
+		"new file":      func(_, path string) error { return os.WriteFile(path, nil, 0o600) },
+		"nothing":       func(string, string) error { return nil },
+	}
+
+	for name, put := range replace {
+		for _, preflighted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, preflighted %t", name, preflighted), func(t *testing.T) {
+				t.Parallel()
+
+				fx := newInstallFixture(t)
+				staged := fx.staged.Name()
+				victim := filepath.Join(fx.dir, "victim")
+
+				if err := os.WriteFile(victim, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+
+				if preflighted {
+					if err := fx.staged.pinFile(); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				if err := errors.Join(os.Remove(staged), put(victim, staged)); err != nil {
+					t.Fatal(err)
+				}
+
+				log := &stepLog{}
+				s := loggedSteps(log)
+				s.geteuid = func() int { return 0 }
+				s.ownerIDs = func(info os.FileInfo) (uid, gid int) { return len(info.Name()), 0 }
+				s.chown = func(*os.File, int, int) error {
+					log.add("chown")
+					return nil
+				}
+
+				if _, err := fx.config.install(fx.staged, s); err == nil {
+					t.Error("install = nil, want a refusal")
+				}
+
+				if got, want := log.list(), []string{"remove " + filepath.Base(staged)}; !slices.Equal(got, want) {
+					t.Errorf("steps = %q, want %q", got, want)
+				}
+
+				if info, err := os.Stat(victim); err != nil || info.Mode() != 0o600 {
+					t.Errorf("the link's target = %v, %v, want mode 0600", info, err)
+				}
+
+				if got := readFile(t, fx.exe); got != "old" {
+					t.Errorf("executable holds %q, want %q", got, "old")
+				}
+
+				assertMissing(t, staged)
+			})
+		}
+	}
+}
+
+// TestStagedPinIsClosed checks that settling a pinned staged file leaves no descriptor open.
+func TestStagedPinIsClosed(t *testing.T) {
+	t.Parallel()
+
+	for name, settle := range map[string]func(*Staged) error{"Keep": (*Staged).Keep, "Discard": (*Staged).Discard} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			fx := newInstallFixture(t)
-			staged := fx.staged.Name()
-			victim := filepath.Join(fx.dir, "victim")
-
-			if err := os.WriteFile(victim, nil, 0o600); err != nil {
+			s := stageBinary(t, t.TempDir(), "new")
+			if err := errors.Join(s.pinFile(), settle(s)); err != nil {
 				t.Fatal(err)
 			}
 
-			log := &stepLog{}
-			s := loggedSteps(log)
-			// Root would give the victim away.
-			s.geteuid = func() int { return 0 }
-			s.ownerIDs = func(info os.FileInfo) (uid, gid int) { return len(info.Name()), 0 }
-			s.chown = func(*os.File, int, int) error {
-				log.add("chown")
-				return nil
+			if _, err := s.pin.Stat(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("pin: %v, want it closed", err)
 			}
-			s.openStaged = func(path string) (*os.File, error) {
-				if err := errors.Join(os.Remove(path), link(victim, path)); err != nil {
-					t.Error(err)
-				}
-
-				return openStaged(path)
-			}
-
-			if _, err := fx.config.install(fx.staged, s); err == nil {
-				t.Error("install = nil, want a refusal")
-			}
-
-			if got, want := log.list(), []string{"remove " + filepath.Base(staged)}; !slices.Equal(got, want) {
-				t.Errorf("steps = %q, want %q", got, want)
-			}
-
-			if info, err := os.Stat(victim); err != nil || info.Mode() != 0o600 {
-				t.Errorf("the link's target = %v, %v, want mode 0600", info, err)
-			}
-
-			if got := readFile(t, fx.exe); got != "old" {
-				t.Errorf("executable holds %q, want %q", got, "old")
-			}
-
-			assertMissing(t, staged)
 		})
 	}
 }

@@ -24,6 +24,9 @@ const (
 // errNoStaged reports a nil [*Staged] passed to [Config.Install] or [Config.CheckStaged].
 var errNoStaged = errors.New("update: no staged binary to install")
 
+// errStagedReplaced reports a file at the staged binary's path that is not the one extracted.
+var errStagedReplaced = errors.New("another file took the staged binary's place")
+
 // Install replaces the executable [Config.Target] names with the staged binary, keeping the
 // previous binary as a backup until the returned [*Installed] settles it. Install owns staged: it
 // settles it whether it succeeds or fails, and on every failure the staged file is removed, with an
@@ -37,15 +40,16 @@ var errNoStaged = errors.New("update: no staged binary to install")
 //  3. The staged file's directory, its symbolic links resolved, must be the executable's
 //     directory, so that both renames stay in one directory on one filesystem. Extract it into the
 //     directory of Target.
-//  4. staged is kept: closed and left on disk.
+//  4. staged is closed for writing.
 //  5. On Unix the staged file takes the executable's owner and group where they differ, so an
 //     account that could run the executable still can after an update run as root, for which a
 //     refusal fails the install. Any other user keeps the group alone, and only where the system
 //     lets them: a refusal for lack of permission is ignored. The staged file then takes the
 //     executable's permission bits; setuid, setgid and sticky are not copied. This happens before
 //     any rename, so the binary never sits at the executable's path with the staged owner or mode.
-//     A file or a symbolic link that took the staged file's place is left unchanged and fails the
-//     install.
+//     Another file or a symbolic link in the staged file's place fails the install: it is removed,
+//     and the owner and mode of the file it is or leads to are not changed. staged is then kept:
+//     closed and left on disk.
 //  6. [Config.BackupGuard], when set, is asked whether the backup is in use, with a background
 //     context. A backup in use refuses the install with [ErrBackupInUse], and a guard that fails
 //     refuses it with the guard's error, wrapped.
@@ -122,11 +126,11 @@ func (c Config) installWithin(ctx context.Context, staged *Staged, s fsSteps) (*
 		return nil, abandon(err)
 	}
 
-	if err := staged.Keep(); err != nil {
+	if err := staged.pinFile(); err != nil {
 		return nil, abandon(err)
 	}
 
-	if err := takeAttributes(staged, info, s); err != nil {
+	if err := errors.Join(takeAttributes(staged, info, s), staged.Keep()); err != nil {
 		return nil, abandon(err)
 	}
 
@@ -158,33 +162,27 @@ func (c Config) installWithin(ctx context.Context, staged *Staged, s fsSteps) (*
 	return &Installed{path: target, backup: backup, goos: r.GOOS, steps: s}, nil
 }
 
-// takeAttributes gives the kept staged binary the owner, group and permission bits of the executable
+// takeAttributes gives the pinned staged binary the owner, group and permission bits of the executable
 // exe describes. An account that can write to the directory can put another file or a link at the
 // staged binary's path at any moment, and by path it could make root change a file of its choosing.
-// So both change through a handle, and only once it is known to be of the file that was staged.
+// So both change through the pinned handle, and another file at the path fails the install.
 func takeAttributes(staged *Staged, exe fs.FileInfo, s fsSteps) error {
 	name := staged.Name()
 
-	f, err := s.openStaged(name)
+	info, err := s.lstat(name)
+	if err == nil {
+		err = staged.checkPinned(info)
+	}
+
 	if err != nil {
-		return fsError("open", name, err)
-	}
-	defer func() { _ = f.Close() }()
-
-	info, err := f.Stat()
-	if err != nil {
-		return fsError("stat", name, err) // [lydite:exclude_from_mutation][no open file fails to stat]
+		return fsError("stat", name, err)
 	}
 
-	if !os.SameFile(info, staged.info) {
-		return fmt.Errorf("update: %q is not the staged binary: another file took its place", name)
-	}
-
-	if err := keepOwner(f, info, exe, s); err != nil {
+	if err := keepOwner(staged.pin, info, exe, s); err != nil {
 		return err
 	}
 
-	if err := s.chmod(f, exe.Mode().Perm()); err != nil {
+	if err := s.chmod(staged.pin, exe.Mode().Perm()); err != nil {
 		return fsError("chmod", name, err)
 	}
 
