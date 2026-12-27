@@ -310,6 +310,98 @@ func TestFileRemovedKeyDottedAndMapped(t *testing.T) {
 	}
 }
 
+type fileRemovedTLS struct {
+	Mode string
+}
+
+type fileRemovedProfile struct {
+	Addr string
+	TLS  fileRemovedTLS
+}
+
+type fileRemovedGroups struct {
+	Name     string
+	Server   fileServer
+	Profiles []fileRemovedProfile
+}
+
+func (fileRemovedGroups) RemovedKeys() map[string]string {
+	return map[string]string{
+		"cache.size":            "use name",
+		"cache.deep.x":          "use server.host",
+		"store":                 "store moved",
+		"store.path":            "use server.host",
+		"server.pool.max_conns": "use server.max_retries",
+		"profiles.auth.cert":    "use addr",
+		"profiles.tls.cert":     "use tls.mode",
+	}
+}
+
+func TestFileGroupOfRemovedKeys(t *testing.T) {
+	t.Parallel()
+	schema, err := NewSchema(fileRemovedGroups{}, "APP")
+	if err != nil {
+		t.Fatalf("NewSchema: %v", err)
+	}
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"mapping", "cache:\n  size: 1\n", []string{
+			`config.yaml:2: key "cache.size" was removed: use name`,
+		}},
+		{"other spelling", "CACHE:\n  Si-ze: 1\n", []string{
+			`config.yaml:2: key "CACHE.Si-ze" was removed: use name`,
+		}},
+		{"other keys below", "cache:\n  other: 1\n  size: 1\n  deep:\n    x: 1\n    y: 1\n", []string{
+			`config.yaml:2: unknown key "cache.other"`,
+			`config.yaml:3: key "cache.size" was removed: use name`,
+			`config.yaml:5: key "cache.deep.x" was removed: use server.host`,
+			`config.yaml:6: unknown key "cache.deep.y"`,
+		}},
+		{"dotted prefix", "cache.deep:\n  x: 1\n", []string{
+			`config.yaml:2: key "cache.deep.x" was removed: use server.host`,
+		}},
+		{"parent listed as removed", "store:\n  path: 1\n", []string{
+			`config.yaml:1: key "store" was removed: store moved`,
+		}},
+		{"single value", "cache: 1\n", []string{`config.yaml:1: unknown key "cache"`}},
+		{"list", "cache: [size]\n", []string{`config.yaml:1: unknown key "cache"`}},
+		{"null", "cache:\n", []string{`config.yaml:1: unknown key "cache"`}},
+		{"empty mapping", "cache: {}\n", []string{`config.yaml:1: unknown key "cache"`}},
+		{"nested empty mapping", "cache:\n  deep: {}\n", []string{`config.yaml:2: unknown key "cache.deep"`}},
+		{"prefix of a segment", "cach:\n  size: 1\n", []string{`config.yaml:1: unknown key "cach"`}},
+		{"below a live group", "server:\n  pool:\n    max-conns: 1\n", []string{
+			`config.yaml:3: key "server.pool.max-conns" was removed: use server.max_retries`,
+		}},
+		{"live group with a single value", "server: 1\n", []string{
+			`config.yaml:1: key "server" names a group of keys, not a value; it takes a mapping, not the value "1"`,
+		}},
+		{"element", "profiles:\n  - auth:\n      cert: a\n      other: b\n    tls:\n      cert: a\n", []string{
+			`config.yaml:3: profiles[0]: key "auth.cert" was removed: use addr`,
+			`config.yaml:4: profiles[0]: unknown key "auth.other"`,
+			`config.yaml:6: profiles[0]: key "tls.cert" was removed: use tls.mode`,
+		}},
+		{"prefix is relative to the collection", "auth:\n  cert: a\nprofiles:\n  - cache:\n      size: 1\n", []string{
+			`config.yaml:1: unknown key "auth"`,
+			`config.yaml:4: profiles[0]: unknown key "cache"`,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			entries, err := File(writeFile(t, "config.yaml", tt.body)).Load(schema)
+			if entries != nil {
+				t.Errorf("Load entries = %+v alongside an error, want none", entries)
+			}
+			if got := fileProblems(err); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("problems:\n got %s\nwant %s", strings.Join(got, "\n     "), strings.Join(tt.want, "\n     "))
+			}
+		})
+	}
+}
+
 func TestEnvIgnoresRemovedKey(t *testing.T) {
 	t.Parallel()
 	env := mapLookup(map[string]string{"APP_LEGACY": "1", "APP_SERVER_MAX_CONNS": "4", "APP_NAME": "n"})

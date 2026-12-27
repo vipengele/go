@@ -317,8 +317,14 @@ func (l *fileLoader) pair(s *scope, key string, k, v *yaml.Node) {
 		case group:
 			l.failIn(s.path, k.Line, "key %q names a group of keys, not a value; it takes a mapping, not %s", key, kindName(v))
 		default:
-			if hint, removed := l.schema.Removed(s.removedKey(key)); removed {
+			full := s.removedKey(key)
+			if hint, removed := l.schema.Removed(full); removed {
 				l.failIn(s.path, k.Line, "key %q was removed: %s", key, hint)
+				return
+			}
+			// An empty mapping holds no key to report, so it is the unknown key itself.
+			if v.Kind == yaml.MappingNode && len(v.Content) != 0 && l.schema.leadsToRemoved(full) {
+				l.mapping(s, v, key)
 				return
 			}
 			l.failIn(s.path, k.Line, "unknown key %q", key)
