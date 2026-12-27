@@ -47,9 +47,11 @@ type Store interface {
 //
 // Reading and writing the record is all this gives the service. A rollback at boot also moves files
 // in the directory of the binary, so an account that cannot write there cannot restore the backup:
-// Boot then returns the error, and an operator has to restore it by hand. Starting the service as
-// root to do it would move whatever files a record of the service's names. Confirm removes the backup
-// there too, so it stores the confirmation and returns a *BackupRemovalError, and the backup stays.
+// Boot then returns the error and stores RestoreNeeded, and the update command root runs, or its
+// update-rollback, restores it (daemoncmd.NewUpdate). Starting the service as root to do it would
+// move whatever files a record of the service's names. Confirm removes the backup there too, so it
+// stores the confirmation and returns a *BackupRemovalError; the update command removes the backup
+// while it waits for the confirmation, and otherwise it stays until the next update replaces it.
 //
 // The store creates no directory: the directory of path must exist. A missing file is idle. A
 // file that does not decode, an empty one included, is an error that matches state.ErrCorrupt,

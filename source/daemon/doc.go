@@ -86,7 +86,8 @@
 // none. "reload waits until the host is ready", at Warn, is for a SIGHUP received before then.
 //
 // The update guard logs "update rollback not recorded" at Warn, for a rollback that could not be
-// recorded, "update confirm failed" and "update boot attempt not taken back" at Error, and "member
+// recorded, "update confirmed, backup not removed" at Warn, for an update that is confirmed all the
+// same, "update confirm failed" and "update boot attempt not taken back" at Error, and "member
 // panicked" at Error, under the member "update-confirm" for a Confirm that panicked and "update-guard"
 // for an UncountBoot. UseSystemd logs "systemd notify failed", with the
 // state not sent under "state", and "systemd watchdog disabled", both at Warn.
@@ -147,7 +148,8 @@
 //
 // A daemon that updates its own binary builds one go.vipengele.org/update Config with BackupGuard
 // set to a *selfupdate.Machine, and shares it. The update command, daemoncmd.NewUpdate, installs a
-// release, records it with Machine.Begin and restarts the service. A member that updates in process
+// release, records it with Machine.Begin, restarts the service and waits for the outcome, putting the
+// previous binary back where the service may not. A member that updates in process
 // calls Machine.Apply and returns its error, which wraps ErrRestartRequired, so the process exits 0
 // for its service supervisor to start the installed binary. UseUpdateGuard(h, machine) has Boot
 // judge each boot of the updated build, rolling it back when it is out of attempts, and Confirm the
@@ -164,8 +166,9 @@
 //     meanwhile uses up no attempt, but for a process that is killed or loses power. Nothing limits the
 //     wait, so a build that waits for what never comes, such as a database at a wrong address, is
 //     neither confirmed nor rolled back. No other release is installed over it meanwhile, by a check
-//     or by the update command, and a restart changes nothing: Machine.MarkFailed, called by that
-//     build, puts the previous binary back, so a tool whose members wait offers it to its operator.
+//     or by the update command, and a restart changes nothing. An operator puts the previous binary
+//     back with the update-rollback command of daemoncmd.NewUpdate, and the build itself with
+//     Machine.MarkFailed.
 //   - An error returned before host.Running() is a failed attempt. A member returns one for what the
 //     build itself has wrong, and to give up waiting.
 //

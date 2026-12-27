@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -17,12 +18,18 @@ import (
 	"go.vipengele.org/update/updatecmd"
 )
 
-// DefaultStartTimeout is how long the update command waits for a restarted service to run when
-// [UpdateConfig.StartTimeout] is not set.
-const DefaultStartTimeout = 15 * time.Second
+// DefaultConfirmTimeout is how long the update command waits for a restarted service to confirm the
+// update when [UpdateConfig.ConfirmTimeout] is not set.
+const DefaultConfirmTimeout = 2 * time.Minute
 
-// pollInterval is how often the update command reads the state of a restarted service.
+// pollInterval is how often the update command reads the record of the update.
 const pollInterval = 500 * time.Millisecond
+
+// rollbackName is the name of the command that rolls a pending update back.
+const rollbackName = "update-rollback"
+
+// backupSuffix names the backup of a binary, <binary>.old, as [update.Installed.Backup] does.
+const backupSuffix = ".old"
 
 // UpdateConfig is what [NewUpdate] builds the update command of a daemon from.
 type UpdateConfig struct {
@@ -35,26 +42,29 @@ type UpdateConfig struct {
 	// Manager returns the service manager that runs the daemon, called once per installed
 	// update. It is required.
 	Manager ManagerFunc
-	// ServiceBinary is the path the service is installed to run. The command restarts the
-	// service only when it resolves, symbolic links followed, to the installed binary.
+	// ServiceBinary is the path the service is installed to run. The update command restarts the
+	// service only when it resolves, symbolic links followed, to the installed binary, and
+	// update-rollback puts the previous binary back at the path it resolves to.
 	ServiceBinary string
-	// StartTimeout bounds the wait for a restarted service to run. Zero or less is
-	// [DefaultStartTimeout].
-	StartTimeout time.Duration
-	// Clock times the wait for a restarted service. Nil is clock.System().
+	// ConfirmTimeout bounds how long the update command waits for a restarted service to confirm the
+	// update. It also bounds each step that reads the record or acts on the service. Zero or less is
+	// [DefaultConfirmTimeout].
+	ConfirmTimeout time.Duration
+	// Clock times those waits. Nil is clock.System().
 	Clock clock.Clock
 }
 
-// NewUpdate returns the update command of a daemon: [updatecmd.Commands] for cfg.Update with
-// cfg.Machine as its [update.BackupGuard], so an update is refused with [update.ErrBackupInUse]
-// before any download while an earlier one is pending. It panics when cfg.Machine or cfg.Manager
+// NewUpdate returns the commands that update a daemon: "update", which is [updatecmd.Commands] for
+// cfg.Update with cfg.Machine as its [update.BackupGuard], so an update is refused with
+// [update.ErrBackupInUse] before any download while an earlier one is pending, and "update-rollback",
+// which puts the previous binary of a pending update back. It panics when cfg.Machine or cfg.Manager
 // is nil.
 //
-// Once a release is installed and the Config's post-update hooks have run, the command records
-// the update with [selfupdate.Machine.Begin], from the running version to the installed one, with
-// the installed path and its backup, which it keeps for a rollback. When Begin fails, it rolls the
-// install back and fails; when the rollback fails too, the error names both failures and the
-// backup the previous binary stays at.
+// Once a release is installed and the Config's post-update hooks have run, update records it with
+// [selfupdate.Machine.Begin], from the running version to the installed one, with the installed path
+// and its backup, which it keeps for a rollback. When Begin fails, it rolls the install back and
+// fails; when the rollback fails too, the error names both failures and the backup the previous
+// binary stays at.
 //
 // The command then brings the service onto the new binary. When the installed binary is not
 // [UpdateConfig.ServiceBinary], both resolved with their symbolic links followed, or the service
@@ -62,13 +72,7 @@ type UpdateConfig struct {
 // or the service is not installed, the command says no service manager runs the binary and
 // succeeds. Otherwise it acts on the state the service manager reports:
 //
-//   - running: it restarts the service and reads its state every 500ms until it runs. A restart
-//     that fails, a service that fails or is not installed, and one still not running after
-//     [UpdateConfig.StartTimeout] fail the command, with an error naming the version and the
-//     state. Running means the process is up, not that the new build has confirmed itself: a
-//     build that starts and then crashes in a loop before all its members run is the daemon's to
-//     catch, which restores the previous binary once the build reaches its boot-attempt limit, when
-//     its account can write in the directory of the binary.
+//   - running: it restarts the service and follows the update, as below.
 //   - stopped: it says the service runs the new version when next started.
 //   - starting: it says the next launch runs the new binary.
 //   - failed: it says the service must be started by hand.
@@ -78,11 +82,62 @@ type UpdateConfig struct {
 // Only a running service is restarted: in every other state the command calls neither Start nor
 // Restart, and succeeds.
 //
+// # Following the update
+//
+// The daemon judges its own update: [selfupdate.Machine.Boot] rolls it back and
+// [selfupdate.Machine.Confirm] confirms it, through daemon.UseUpdateGuard. The command reads the
+// record every 500ms until the outcome is known, for at most [UpdateConfig.ConfirmTimeout]:
+//
+//   - confirmed: it removes the backup when the service has not, and succeeds.
+//   - rolled back by the service: it fails and says why.
+//   - pending, and the service may not put the previous binary back
+//     ([selfupdate.Record.RestoreNeeded]): it stops the service, puts the previous binary back with
+//     [selfupdate.Machine.Restore], starts the service and fails with the reason.
+//   - still pending at the end of the wait, and the service does not run, as with a build that
+//     crashes before it can record anything: the same. A service that fails before then is left to its
+//     service manager, which starts it again.
+//   - still pending at the end of the wait, and the service runs, as while it waits for a database:
+//     it warns that the update is not confirmed and names update-rollback, and succeeds. The update
+//     and its backup stay as they are, for the service to settle.
+//
+// An interrupted wait also leaves the update pending, and fails. So do a wait that ends with the state
+// of the service unknown and a restart the command has no privileges for. Any other restart that fails
+// is followed like one that did not, since a service manager may report the first failed start of a
+// build that comes up at the next; when the service runs at the end without a confirmation, the
+// command fails with the error of the restart.
+//
+// A service that confirms after the command has stopped waiting removes the backup itself. When its
+// account may not, the backup stays until the next update replaces it, and the daemon logs that the
+// update is confirmed and the backup was not removed.
+//
+// # update-rollback
+//
+// update-rollback does the same stop, restore, record and start for an update that is still pending,
+// such as one whose build waits for something that never comes. It refuses when none is
+// ([selfupdate.ErrNoPendingUpdate]), and needs the privileges to control the service. Any build of the
+// tool can run it, the one it removes included. It puts <ServiceBinary>.old back at ServiceBinary,
+// with symbolic links followed, and refuses a record of an update to another path. It starts the
+// service also when it was stopped before.
+//
+// When either command cannot put the previous binary back, it starts the service again and the error
+// names the backup and the binary, so that an operator can move the file by hand.
+//
+// # A service that runs as another account
+//
 // The command may run as root while the service runs as an unprivileged [service.Config.User]: a
 // [selfupdate.FileStore] then keeps the record readable by the account that owns its directory,
 // which must be the service's. Such a service cannot restore the backup by itself, because it cannot
-// write in the directory of the binary, and it must not be given that access while root runs the
-// command: an account that can replace the binary has its own code run as root at the next update.
+// write in the directory of the binary, so the command does it. The service must not be given that
+// access while root runs the command: an account that can replace the binary has its own code run as
+// root at the next update. The record belongs to the service's account, which can write anything in
+// it, so the commands take from it only what became of the update. They move no file it names, and give
+// up on one they cannot read.
+//
+// A service whose account may write there, root's included, rolls back by itself. Under systemd the
+// sandbox of the unit makes /usr and the home directories read-only to every account, so this also
+// needs [service.WithSelfUpdate]; without it the command restores the backup, as long as it is still
+// waiting.
+//
 // The [update.Config] StateDir of a command root runs must be a directory of root's that no other
 // account can write in, not inside the record's, and so must every directory above it: the command
 // trusts what it reads there, and an account that can write there could make root write to other
@@ -90,6 +145,8 @@ type UpdateConfig struct {
 // the highest version applied is neither recorded nor held against a downgrade and no response is
 // cached, but it still updates. Nothing refuses a directory of root's that another account can write
 // in, and the command trusts what is there.
+//
+// # The guard of the backup
 //
 // The backup a pending update keeps is protected only through the BackupGuard of every
 // [update.Config] that can remove it. On Windows the pre-run hooks of
@@ -109,11 +166,11 @@ func NewUpdate(cfg UpdateConfig) []*spec.Command {
 		machine: cfg.Machine,
 		manager: cfg.Manager,
 		binary:  cfg.ServiceBinary,
-		timeout: cfg.StartTimeout,
+		timeout: cfg.ConfirmTimeout,
 		clock:   cfg.Clock,
 	}
 	if u.timeout <= 0 {
-		u.timeout = DefaultStartTimeout
+		u.timeout = DefaultConfirmTimeout
 	}
 	if u.clock == nil {
 		u.clock = clock.System()
@@ -121,10 +178,18 @@ func NewUpdate(cfg UpdateConfig) []*spec.Command {
 
 	ucfg := cfg.Update
 	ucfg.BackupGuard = cfg.Machine
-	return updatecmd.Commands(ucfg, updatecmd.WithInstalled(u.installed))
+	return append(updatecmd.Commands(ucfg, updatecmd.WithInstalled(u.installed)), &spec.Command{
+		Name:    rollbackName,
+		Summary: "Put the previous binary back while an update is not confirmed",
+		Description: "Stop the service, put back the binary the last update replaced and start the " +
+			"service again. Refused once the update is confirmed or rolled back.",
+		Args:        spec.NoArgs(),
+		Run:         u.rollback,
+		Annotations: map[string]string{spec.SkipUpdateCheck: ""},
+	})
 }
 
-// updater is the hook [NewUpdate] hands every installed update to.
+// updater runs what the commands of [NewUpdate] do to the service and the record.
 type updater struct {
 	machine *selfupdate.Machine
 	manager ManagerFunc
@@ -143,7 +208,8 @@ func (u *updater) installed(ctx context.Context, inv *spec.Invocation, a updatec
 	}
 
 	// An installed binary with no record is never judged, so a cancelled run still records it.
-	if err := u.machine.Begin(context.WithoutCancel(ctx), p); err != nil {
+	err := u.bounded(context.WithoutCancel(ctx), func(ctx context.Context) error { return u.machine.Begin(ctx, p) })
+	if err != nil {
 		if rbErr := a.Installed.Rollback(); rbErr != nil {
 			return &messageError{
 				msg: fmt.Sprintf("%s is installed, but recording the update failed: %v; rolling it back "+
@@ -157,12 +223,13 @@ func (u *updater) installed(ctx context.Context, inv *spec.Invocation, a updatec
 		}
 	}
 
-	return u.restart(ctx, inv, a.To, p.Target)
+	return u.restart(ctx, inv, a)
 }
 
-// restart brings the service onto the binary at target, which runs version, as the state the
-// service manager reports allows.
-func (u *updater) restart(ctx context.Context, inv *spec.Invocation, version, target string) error {
+// restart brings the service onto the binary a installed, as the state the service manager reports
+// allows.
+func (u *updater) restart(ctx context.Context, inv *spec.Invocation, a updatecmd.Applied) error {
+	version, target := a.To, a.Installed.Path()
 	if !samePath(target, u.binary) {
 		unmanaged(inv, target)
 		return nil
@@ -189,7 +256,11 @@ func (u *updater) restart(ctx context.Context, inv *spec.Invocation, version, ta
 	case service.StateNotInstalled:
 		unmanaged(inv, target)
 	case service.StateRunning:
-		return u.restartRunning(ctx, inv, mgr, version)
+		err := mgr.Restart(ctx)
+		if errors.Is(err, service.ErrPrivilegesRequired) {
+			return u.unconfirmed(a, fmt.Sprintf("the service was not restarted: %v", err), err)
+		}
+		return u.follow(ctx, inv, mgr, a, err)
 	case service.StateStopped:
 		inv.Info("the service is stopped; it runs %s when next started", version)
 	case service.StateStarting:
@@ -202,32 +273,190 @@ func (u *updater) restart(ctx context.Context, inv *spec.Invocation, version, ta
 	return nil
 }
 
-// restartRunning restarts the running service and waits until it runs again, for at most the
-// start timeout.
-func (u *updater) restartRunning(ctx context.Context, inv *spec.Invocation, mgr service.Manager, version string) error {
-	if err := mgr.Restart(ctx); err != nil {
-		return notRunning(version, fmt.Sprintf("restarting it failed while it was running: %v", err), err)
+// follow waits until the outcome of the update a is known and acts on it, as [NewUpdate] describes.
+// restartErr is the error of the restart, which may be nil.
+func (u *updater) follow(ctx context.Context, inv *spec.Invocation, mgr service.Manager, a updatecmd.Applied, restartErr error) error {
+	rec := u.await(ctx)
+	if done, err := outcome(inv, a, rec); done {
+		return err
+	}
+	if rec.RestoreNeeded {
+		return u.restoreUpdate(ctx, inv, mgr, a, fmt.Sprintf("the service asks for a rollback: %q", rec.Reason))
+	}
+	if err := ctx.Err(); err != nil {
+		return u.unconfirmed(a, "the wait for the service was interrupted", err)
 	}
 
-	deadline := u.clock.Now().Add(u.timeout)
-	for {
-		st, err := readStatus(ctx, mgr)
-		switch st.State {
-		case service.StateRunning:
-			inv.Info("the service is restarted and runs %s", version)
-			return nil
-		case service.StateFailed, service.StateNotInstalled:
-			return notRunning(version, "it is "+describe(st)+" after the restart", nil)
-		}
+	st, err := readStatus(ctx, mgr)
+	switch {
+	case st.State == service.StateUnknown:
+		return u.unconfirmed(a, "the state of the service is "+describe(st), err)
+	case st.State != service.StateRunning:
+		return u.restoreUpdate(ctx, inv, mgr, a, fmt.Sprintf("the service is %s %s after the restart", describe(st), u.timeout))
+	case restartErr != nil:
+		return u.unconfirmed(a, fmt.Sprintf("restarting the service failed: %v", restartErr), restartErr)
+	}
+	inv.Warning("%v", u.unconfirmed(a, fmt.Sprintf("the service runs but has not confirmed the update %s after the restart", u.timeout), nil))
+	return nil
+}
 
-		if !u.clock.Now().Before(deadline) {
-			return notRunning(version,
-				fmt.Sprintf("it is still %s %s after the restart", describe(st), u.timeout), err)
+// await reads the record until it says what became of the update or that a restore is needed, and
+// returns it. It returns the zero Record when ctx ends or the time limit passes first. A record that
+// cannot be read says nothing.
+func (u *updater) await(ctx context.Context) selfupdate.Record {
+	ctx, stop := u.limit(ctx)
+	defer stop()
+	for {
+		rec, _ := u.machine.State(ctx)
+		if rec.Status == selfupdate.StatusConfirmed || rec.Status == selfupdate.StatusRolledBack || rec.RestoreNeeded {
+			return rec
 		}
-		if err := u.sleep(ctx, pollInterval); err != nil {
-			return notRunning(version,
-				fmt.Sprintf("the wait for it ended while it was %s: %v", describe(st), err), err)
+		if u.clock.Sleep(ctx, pollInterval) != nil {
+			return selfupdate.Record{}
 		}
+	}
+}
+
+// outcome reports whether rec says that the update a is over, and the error the command then
+// returns. It removes the backup of a confirmed update. The reason of a rollback is quoted: the
+// service's account writes it, and it reaches the operator's terminal.
+func outcome(inv *spec.Invocation, a updatecmd.Applied, rec selfupdate.Record) (bool, error) {
+	switch rec.Status {
+	case selfupdate.StatusConfirmed:
+		if err := a.Installed.Discard(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			inv.Warning("the previous binary is left at %s: %v", a.Installed.Backup(), err)
+		}
+		inv.Info("the service is restarted and runs %s", a.To)
+		return true, nil
+	case selfupdate.StatusRolledBack:
+		return true, fmt.Errorf("%s does not work, and the service has put the previous version back: %q", a.To, rec.Reason)
+	default:
+		return false, nil
+	}
+}
+
+// restoreUpdate puts the binary a replaced back, for reason, and returns the error the command then
+// fails with. An update the service settles before it is stopped is left as the service settled it.
+func (u *updater) restoreUpdate(ctx context.Context, inv *spec.Invocation, mgr service.Manager, a updatecmd.Applied, reason string) error {
+	settled, err := u.restore(ctx, mgr, a.Installed.Path(), a.Installed.Backup(), reason)
+	if err != nil {
+		return &messageError{msg: fmt.Sprintf("%s does not work: %s; %v", a.To, reason, err), err: err}
+	}
+	if settled {
+		rec, _ := u.state(ctx)
+		if done, err := outcome(inv, a, rec); done {
+			return err
+		}
+		return fmt.Errorf("%s is installed, but the record no longer says what became of it", a.To)
+	}
+	return fmt.Errorf("%s does not work, and the previous version is back: %s", a.To, reason)
+}
+
+// rollback runs update-rollback.
+func (u *updater) rollback(ctx context.Context, inv *spec.Invocation) error {
+	mgr, err := privileged(ctx, u.manager, inv)
+	if err != nil {
+		return err
+	}
+	rec, err := u.state(ctx)
+	if err != nil {
+		return err
+	}
+	if rec.Status != selfupdate.StatusPending {
+		return selfupdate.ErrNoPendingUpdate
+	}
+
+	// The record belongs to the service's account, so its paths are only compared.
+	target := resolvePath(u.binary)
+	backup := target + backupSuffix
+	if rec.Target != target || rec.Backup != backup {
+		return fmt.Errorf("the pending update is not one of the service's binary: the record names %q with the backup %q, "+
+			"and the service runs %s", rec.Target, rec.Backup, target)
+	}
+
+	settled, err := u.restore(ctx, mgr, target, backup, "rolled back by an operator with "+rollbackName)
+	if err != nil {
+		return err
+	}
+	if settled {
+		return selfupdate.ErrNoPendingUpdate
+	}
+	inv.Success("the previous binary is back at %s, and the service is started", target)
+	return nil
+}
+
+// restore stops the service, puts backup back over target, records the pending update rolled back
+// with reason and starts the service, whatever became of the steps after the stop. A cancelled ctx
+// does not cut it short, which would leave the service stopped. It reports whether the service had
+// settled the update by the time it stopped, so that nothing was put back.
+func (u *updater) restore(ctx context.Context, mgr service.Manager, target, backup, reason string) (settled bool, err error) {
+	ctx = context.WithoutCancel(ctx)
+	byHand := fmt.Sprintf("the previous binary is kept at %s: stop the service, move that file to %s and start the service", backup, target)
+	if err := u.bounded(ctx, mgr.Stop); err != nil {
+		return false, &messageError{msg: fmt.Sprintf("stopping the service failed: %v; %s", err, byHand), err: err}
+	}
+
+	var restored bool
+	err = u.bounded(ctx, func(ctx context.Context) (err error) {
+		restored, err = u.machine.Restore(ctx, target, backup, reason)
+		return err
+	})
+	switch {
+	case errors.Is(err, selfupdate.ErrNoPendingUpdate):
+		settled, err = true, nil
+	case restored && err != nil:
+		err = &messageError{
+			msg: fmt.Sprintf("the previous binary is back at %s, and its next start records the rollback, which could not be recorded: %v", target, err),
+			err: err,
+		}
+	case err != nil:
+		err = &messageError{msg: fmt.Sprintf("putting the previous binary back failed: %v; %s", err, byHand), err: err}
+	}
+
+	if startErr := u.bounded(ctx, mgr.Start); startErr != nil {
+		err = errors.Join(err, fmt.Errorf("starting the service failed: %w", startErr))
+	}
+	return settled, err
+}
+
+// state reads the record, for at most the time limit.
+func (u *updater) state(ctx context.Context) (rec selfupdate.Record, err error) {
+	err = u.bounded(ctx, func(ctx context.Context) (err error) {
+		rec, err = u.machine.State(ctx)
+		return err
+	})
+	return rec, err
+}
+
+// bounded runs do with a context that ends with ctx or after the time limit.
+func (u *updater) bounded(ctx context.Context, do func(context.Context) error) error {
+	limited, stop := u.limit(ctx)
+	defer stop()
+	err := do(limited)
+	if err != nil && limited.Err() != nil && ctx.Err() == nil {
+		return fmt.Errorf("gave up after %s: %w", u.timeout, err)
+	}
+	return err
+}
+
+// limit returns a context that ends with ctx or after the time limit on the clock, and the function
+// that releases it.
+func (u *updater) limit(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := u.clock.AfterFunc(u.timeout, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+// unconfirmed is the error of an update left pending: what says what was observed, and err, which may
+// be nil, is the error it came with.
+func (u *updater) unconfirmed(a updatecmd.Applied, what string, err error) error {
+	return &messageError{
+		msg: fmt.Sprintf("%s is installed, but %s; the update stays pending and the previous binary stays at %s; "+
+			"when the service does not work, %s puts it back", a.To, what, a.Installed.Backup(), rollbackName),
+		err: err,
 	}
 }
 
@@ -239,30 +468,6 @@ func readStatus(ctx context.Context, mgr service.Manager) (service.Status, error
 		return service.Status{State: service.StateUnknown, Detail: err.Error()}, err
 	}
 	return st, nil
-}
-
-// sleep waits d on the clock, or until ctx is done.
-func (u *updater) sleep(ctx context.Context, d time.Duration) error {
-	fired := make(chan struct{})
-	stop := u.clock.AfterFunc(d, func() { close(fired) })
-	select {
-	case <-fired:
-		return nil
-	case <-ctx.Done():
-		stop()
-		return ctx.Err()
-	}
-}
-
-// notRunning is the error of a restarted service that does not run version: what describes what
-// was observed, and err, which may be nil, is the error it came with.
-func notRunning(version, what string, err error) error {
-	return &messageError{
-		msg: fmt.Sprintf("%s is installed, but the service does not run it: %s; when the new build "+
-			"keeps failing to start, the daemon restores the previous binary once it reaches its "+
-			"boot-attempt limit, if its account can write in the directory of the binary", version, what),
-		err: err,
-	}
 }
 
 // unmanaged says that no service manager restarts the binary at path.

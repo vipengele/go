@@ -20,15 +20,20 @@ import (
 )
 
 // fakeManager is a service.Manager that records every call, the ManagerFunc's and the hooks'
-// included, and fails a method when errs holds an error under its name.
+// included, runs the function on holds under its name and fails a method when errs holds an error
+// under it.
 type fakeManager struct {
 	calls  []string
+	on     map[string]func()
 	errs   map[string]error
 	status service.Status
 }
 
 func (f *fakeManager) call(name string) error {
 	f.calls = append(f.calls, name)
+	if act := f.on[name]; act != nil {
+		act()
+	}
 	return f.errs[name]
 }
 

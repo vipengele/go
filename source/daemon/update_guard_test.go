@@ -96,7 +96,7 @@ func checkCount(t *testing.T, what string, n *atomic.Int32, want int32) {
 func guardRecords(log *capturedLog) []logged {
 	var out []logged
 	for _, r := range log.all() {
-		if r.msg == msgUpdateRollbackUnrecorded || r.msg == msgUpdateConfirmFailed || r.msg == msgUpdateUncountFailed {
+		if r.msg == msgUpdateRollbackUnrecorded || r.msg == msgUpdateConfirmFailed || r.msg == msgUpdateBackupKept || r.msg == msgUpdateUncountFailed {
 			out = append(out, r)
 		}
 	}

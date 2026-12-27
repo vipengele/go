@@ -13,7 +13,9 @@
 // which daemon.UseUpdateGuard calls, so an outage does not roll a good build back. A process that is
 // killed takes nothing back. A
 // rollback restores the backup binary over the target before it records rolled_back: a record
-// never says rolled back while the new binary is still in place.
+// never says rolled back while the new binary is still in place. A service that may not write in the
+// directory of the binary cannot make that restore. It sets Record.RestoreNeeded, and another process,
+// such as the update command root runs, calls Machine.Restore with the paths it knows itself.
 //
 // Machine.Apply installs a release through go.vipengele.org/update and writes the Record pending
 // before the executable is swapped: Machine.Begin runs from an update.BeforeInstall hook of
@@ -85,7 +87,7 @@
 //   - service.WithSelfUpdate. The unit's sandbox makes /usr and the home directories read-only, and
 //     the option keeps the directory of the binary writable. Without it, an update there fails with an
 //     *update.PermissionError. A Boot cannot restore the backup either, which is a *RestoreError and
-//     leaves the update pending, and Confirm cannot remove it, which is a *BackupRemovalError.
+//     leaves the update pending with RestoreNeeded set, and Confirm cannot remove it, which is a *BackupRemovalError.
 //   - A binary in a directory of its own, such as /opt/mytool, and not in /usr/local/bin: the option
 //     makes the whole directory writable to the service.
 //   - A state directory the service can resolve and write to: update.Config.StateDir, for example below
@@ -102,7 +104,8 @@
 // The option gives no file permission, so a service with an unprivileged User cannot replace a binary
 // in a directory of root's. Do not give its account write access there while root runs that binary, be
 // it to install or to update the service: whoever can replace the binary has its own code run as root.
-// Update such a service with a command root runs, as daemoncmd.NewUpdate describes.
+// Update such a service with a command root runs, as daemoncmd.NewUpdate describes; the command also
+// restores the previous binary when the update fails.
 //
 // # Record and report
 //

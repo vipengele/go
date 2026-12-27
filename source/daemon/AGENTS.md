@@ -35,7 +35,8 @@ golangci-lint run
   satisfies, so the root `daemon` never imports `selfupdate`, and the steps of `useupdate.go`:
   `bootUpdate`, which returns Boot's error or, for a rollback, an error wrapping
   `ErrRestartRequired` alone (an error beside a rollback is logged, never joined, since a join
-  makes `RestartRequested` false), and `confirmUpdate` and `uncountBoot`, whose errors are logged.
+  makes `RestartRequested` false), and `confirmUpdate` and `uncountBoot`, whose errors are logged; a
+  Confirm error matching `ErrBackupKept` is logged as a confirmed update whose backup stays.
   Tests: `useupdate_test.go`, helpers in `update_guard_test.go`.
 - An error is logged, served on `/status` and returned as it is, URLs included; the logger's
   `Redaction` decides what is redacted from a record. The check of a `HealthChecker` member
@@ -112,13 +113,19 @@ golangci-lint run
   `updatecmd.Commands` with the `Machine` as the Config's `BackupGuard` and an
   `updatecmd.WithInstalled` hook that records the update with `Machine.Begin` (rolling the install
   back when that fails), then, when the installed path and `ServiceBinary` resolve to the same file
-  and the service is running, calls `Restart` and polls `Status` every 500ms on `UpdateConfig.Clock` (a `clock.Clock`, nil meaning `clock.System()`) until
-  running or `StartTimeout` (default `DefaultStartTimeout`, 15s); a restart error, failed, not
-  installed or a timeout fails the command. Every other state, an unmanaged binary
+  and the service is running, calls `Restart` and reads the record every 500ms on `UpdateConfig.Clock`
+  (a `clock.Clock`, nil meaning `clock.System()`) for at most `ConfirmTimeout` (default
+  `DefaultConfirmTimeout`, 2m). The outcome decides (ADR-0100): confirmed discards the backup;
+  rolled back fails; `RestoreNeeded`, or a service not running at the limit, stops the service, calls
+  `Machine.Restore` with the paths of the install and starts it; a running, unconfirmed one stays
+  pending with a warning. `update-rollback`, the second command it returns, does that restore for a
+  pending update. Neither uses a path of the record, which the service's account can write, and
+  every read of it has the time limit. Every other state, an unmanaged binary
   (`ErrNotInstalled`, `ErrContainer`, `ErrUnsupported`, not installed, another path) and a
   `ManagerFunc` error are messages with exit 0. Its tests (`update_test.go`, the symlink case in
   `update_unix_test.go`) run a real update against `updatetest`, never with `t.Parallel`, and drive
-  the poll with `clocktest.Manual`.
+  the poll with `clocktest.Manual`. `update_root_unix_test.go` updates as root a service that boots as
+  an unprivileged account, and skips unless it runs as root; `ci-test.yml` names it.
 - `selfupdate/` — package `go.vipengele.org/daemon/selfupdate`, the state machine of a daemon's
   update of its own binary (idle, pending, confirmed, rolled_back) over a `Store`, with `FileStore`
   as the locked JSON-file implementation; read its `doc.go` and ADR-0033. `FileStore` passes
@@ -126,7 +133,8 @@ golangci-lint run
   run as root creates stays usable by the unprivileged account of the service.
   `store_owner_unix_test.go` boots as that account in a child process and skips unless it runs as
   root, as the `test as root` step of `ci-test.yml` does, which names it. A rollback restores the
-  backup binary before it records `rolled_back`; `rollback_windows.go` moves the running binary
+  backup binary before it records `rolled_back`; one the process may not make sets
+  `Record.RestoreNeeded`, for another process to call `Machine.Restore`; `rollback_windows.go` moves the running binary
   aside instead of overwriting it. Versions compare with a leading `v` ignored on both sides.
   `apply.go` holds `(*Machine).Apply`, the one apply path, which the Service's cycle calls too: it
   records the update pending with `Begin` from an `update.BeforeInstall` hook (ADR-0035), before
