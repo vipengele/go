@@ -472,6 +472,60 @@ func TestUpdateLeavesAnUpdateTheRunningServiceHasNotConfirmed(t *testing.T) {
 	}
 }
 
+// stuckManager is a sequenceManager whose Restart, or Status after it, returns only once its context is
+// done, after letting the time limit pass.
+type stuckManager struct {
+	*sequenceManager
+	method string
+	elapse func()
+}
+
+func (m *stuckManager) Restart(ctx context.Context) error {
+	return errors.Join(m.sequenceManager.Restart(ctx), m.hang(ctx, "Restart"))
+}
+
+func (m *stuckManager) Status(ctx context.Context) (service.Status, error) {
+	st, err := m.sequenceManager.Status(ctx)
+	if slices.Contains(m.calls, "Restart") {
+		err = errors.Join(err, m.hang(ctx, "Status"))
+	}
+	return st, err
+}
+
+func (m *stuckManager) hang(ctx context.Context, method string) error {
+	if m.method != method {
+		return nil
+	}
+	m.elapse()
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestAServiceManagerThatDoesNotAnswerHangsNoUpdate(t *testing.T) {
+	for method, want := range map[string]string{
+		"Restart": "restarting the service failed: gave up after 1s",
+		"Status":  "the state of the service is unknown (gave up after 1s",
+	} {
+		t.Run(method, func(t *testing.T) {
+			f := newUpdateFixture(t)
+			mgr := &stuckManager{
+				sequenceManager: newSequence(nil, service.StateRunning),
+				method:          method,
+				elapse:          func() { f.clock.Advance(time.Second) },
+			}
+			cfg := f.config(func(context.Context, *spec.Invocation) (service.Manager, error) { return mgr, nil })
+			cfg.ConfirmTimeout = time.Second
+
+			r := runUpdate(t, cfg, f.clock)
+			if !errors.Is(r.err, context.Canceled) {
+				t.Fatalf("Run error = %v, want one matching context.Canceled", r.err)
+			}
+			assertContains(t, "error", r.err.Error(), want, "stays pending")
+			assertPending(t, f)
+		})
+	}
+}
+
 func TestUpdateFailsAtOnceWithoutThePrivilegesToRestart(t *testing.T) {
 	f := newUpdateFixture(t)
 	mgr := newSequence(map[string]error{"Restart": service.ErrPrivilegesRequired}, service.StateRunning)

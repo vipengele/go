@@ -47,7 +47,8 @@ type UpdateConfig struct {
 	// update-rollback puts the previous binary back at the path it resolves to.
 	ServiceBinary string
 	// ConfirmTimeout bounds how long the update command waits for a restarted service to confirm the
-	// update. It also bounds each step that reads the record or acts on the service. Zero or less is
+	// update, from the end of the restart. It also bounds, one by one, the restart and every other step
+	// that reads the record or asks something of the service manager. Zero or less is
 	// [DefaultConfirmTimeout].
 	ConfirmTimeout time.Duration
 	// Clock times those waits. Nil is clock.System().
@@ -259,7 +260,7 @@ func (u *updater) restart(ctx context.Context, inv *spec.Invocation, a updatecmd
 		return nil
 	}
 
-	st, err := readStatus(ctx, mgr)
+	st, err := u.readStatus(ctx, mgr)
 	if unmanagedError(err) {
 		unmanaged(inv, target)
 		return nil
@@ -269,7 +270,7 @@ func (u *updater) restart(ctx context.Context, inv *spec.Invocation, a updatecmd
 	case service.StateNotInstalled:
 		unmanaged(inv, target)
 	case service.StateRunning:
-		err := mgr.Restart(ctx)
+		err := u.bounded(ctx, mgr.Restart)
 		if errors.Is(err, service.ErrPrivilegesRequired) {
 			return u.unconfirmed(a, fmt.Sprintf("the service was not restarted: %v", err), err)
 		}
@@ -300,7 +301,7 @@ func (u *updater) follow(ctx context.Context, inv *spec.Invocation, mgr service.
 		return u.unconfirmed(a, "the wait for the service was interrupted", err)
 	}
 
-	st, err := readStatus(ctx, mgr)
+	st, err := u.readStatus(ctx, mgr)
 	switch {
 	case st.State == service.StateUnknown:
 		return u.unconfirmed(a, "the state of the service is "+describe(st), err)
@@ -475,8 +476,11 @@ func (u *updater) unconfirmed(a updatecmd.Applied, what string, err error) error
 
 // readStatus returns the status mgr reports. When mgr fails, it returns an unknown status whose
 // detail is the error, together with that error, and never the status mgr returned beside it.
-func readStatus(ctx context.Context, mgr service.Manager) (service.Status, error) {
-	st, err := mgr.Status(ctx)
+func (u *updater) readStatus(ctx context.Context, mgr service.Manager) (st service.Status, err error) {
+	err = u.bounded(ctx, func(ctx context.Context) (err error) {
+		st, err = mgr.Status(ctx)
+		return err
+	})
 	if err != nil {
 		return service.Status{State: service.StateUnknown, Detail: err.Error()}, err
 	}
