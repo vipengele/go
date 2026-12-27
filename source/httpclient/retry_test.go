@@ -343,6 +343,46 @@ func TestRetryFilterBoundsEachAttemptByATimeoutComposedIntoThePolicy(t *testing.
 	}
 }
 
+func TestRetryFilterWaitsTheBackoffForAResponseATimeoutRefused(t *testing.T) {
+	t.Parallel()
+
+	h, p := composeRetryTimeout(t, 2, time.Second)
+
+	var calls atomic.Int32
+
+	first := &closeTrackedBody{Reader: strings.NewReader("busy")}
+	engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+		if calls.Add(1) > 1 {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+		}
+
+		h.clock.Advance(2 * time.Second)
+
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     retryAfterHeader("86400"),
+			Body:       first,
+			Request:    req,
+		}, nil
+	})
+
+	// The step covers the server's wait, so a call that sleeps it still returns.
+	resp, err := h.roundTrip(retryChain(t, p, engine), newRetryRequest(t, t.Context(), http.MethodGet, nil), 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer closeQuietly(resp.Body)
+
+	if resp.StatusCode != http.StatusOK || calls.Load() != 2 || !first.closed.Load() {
+		t.Errorf("status %d, calls %d, first body closed %t; want 200, 2, true", resp.StatusCode, calls.Load(), first.closed.Load())
+	}
+
+	if got := h.recordedDelays(); len(got) != 1 || got[0] != 0 {
+		t.Errorf("delays = %v; want the policy's backoff of 0", got)
+	}
+}
+
 func TestRetryFilterKeepsTheBodyReadableAfterATimeoutComposedIntoThePolicyReturns(t *testing.T) {
 	t.Parallel()
 
@@ -1494,6 +1534,42 @@ func TestRetryCallDelayWithoutAHeldResponseIsNoWait(t *testing.T) {
 
 	if d, ok := call.delay(resilience.Attempt{Number: 1, Err: errors.New("reset")}); d != 0 || ok {
 		t.Errorf("delay = %v, %t; want 0, false", d, ok)
+	}
+}
+
+func TestRetryCallDelayTakesRetryAfterOnlyFromAFailedStatus(t *testing.T) {
+	t.Parallel()
+
+	status := attemptStatusError{code: http.StatusServiceUnavailable}
+
+	for name, tc := range map[string]struct {
+		err  error
+		wait time.Duration
+		ok   bool
+	}{
+		"a timeout refusal":      {err: &resilience.RefusalError{Reason: resilience.ReasonTimeout}},
+		"a context error":        {err: context.DeadlineExceeded},
+		"a foreign error":        {err: errors.New("reset")},
+		"a status error":         {err: status, wait: 7 * time.Second, ok: true},
+		"a wrapped status error": {err: fmt.Errorf("wrapped: %w", status), wait: 7 * time.Second, ok: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			body := &closeTrackedBody{Reader: strings.NewReader("busy")}
+			call := &retryCall{
+				cfg:  retryConfig{clock: clocktest.New(retryStart())},
+				held: &http.Response{StatusCode: status.code, Header: retryAfterHeader("7"), Body: body},
+			}
+
+			if d, ok := call.delay(resilience.Attempt{Number: 1, Err: tc.err}); d != tc.wait || ok != tc.ok {
+				t.Errorf("delay = %v, %t; want %v, %t", d, ok, tc.wait, tc.ok)
+			}
+
+			if !body.closed.Load() || call.held != nil {
+				t.Errorf("body closed %t, held %v; want true, nil", body.closed.Load(), call.held)
+			}
+		})
 	}
 }
 
