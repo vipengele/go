@@ -206,6 +206,34 @@ func TestFileStoreCorruptRecordIsAnError(t *testing.T) {
 	}
 }
 
+func TestFileStoreCutsAReasonThatWouldNotLoad(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ reason, want string }{
+		"at the limit":      {reason: strings.Repeat("a", 4096), want: strings.Repeat("a", 4096)},
+		"over the limit":    {reason: strings.Repeat("a", 2<<20), want: strings.Repeat("a", 4096)},
+		"within a sequence": {reason: strings.Repeat("a", 4095) + "é", want: strings.Repeat("a", 4095)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := NewFileStore(recordPath(t))
+
+			err := store.Update(t.Context(), func(rec Record) (Record, error) {
+				rec.Status, rec.Reason = StatusPending, tc.reason
+				return rec, nil
+			})
+			if err != nil {
+				t.Fatalf("Update: %v", err)
+			}
+
+			if got := load(t, store).Reason; got != tc.want {
+				t.Errorf("Reason holds %d bytes, want %d", len(got), len(tc.want))
+			}
+		})
+	}
+}
+
 func TestFileStoreFollowsNoLinkOutOfItsDirectory(t *testing.T) {
 	t.Parallel()
 

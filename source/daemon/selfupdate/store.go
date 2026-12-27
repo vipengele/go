@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"go.vipengele.org/cli/state"
 	"go.vipengele.org/filelock"
@@ -60,10 +61,11 @@ type Store interface {
 // while it waits for the confirmation, and otherwise it stays until the next update replaces it.
 //
 // The store creates no directory: the directory of path must exist. A symbolic link at path that leads
-// out of it is an error. A missing file is idle. A
-// file that does not decode, an empty one and one over 1 MiB included, is an error that matches state.ErrCorrupt,
-// and it stays an error until an operator deletes the file, which returns the store to idle. A
-// corrupt record never reads as idle, because a pending update read as idle is never rolled back.
+// out of it is an error. A missing file is idle. A file that does not decode, an empty one and one whose
+// record does not end within 1 MiB included, is an error that matches state.ErrCorrupt, and it stays an
+// error until an operator deletes the file, which returns the store to idle. A corrupt record never
+// reads as idle, because a pending update read as idle is never rolled back. An Update keeps the first
+// 4 KiB of the Reason.
 //
 // The file I/O has no cancellation of its own, so it runs on a goroutine and Load and Update
 // return ctx.Err() when ctx is done first. An abandoned read or write finishes on its own, and
@@ -205,8 +207,13 @@ func (s *FileStore) writer() func(Record) error {
 	return s.write
 }
 
-// maxRecordBytes is how much of the file a read takes. A longer one does not decode.
-const maxRecordBytes = 1 << 20
+const (
+	// maxRecordBytes is how much of the file a read takes. A longer one does not decode.
+	maxRecordBytes = 1 << 20
+	// maxReasonBytes is how much of a Reason, which a caller may give any length, a write keeps, so that
+	// a read takes the whole record.
+	maxReasonBytes = 4 << 10
+)
 
 // read reads the record. The file belongs to the service's account, which could put a link or a file
 // that never ends in its place for a command root runs, so a link out of the directory is refused and
@@ -237,6 +244,8 @@ func (s *FileStore) read() (Record, error) {
 func (s *FileStore) write(rec Record) error {
 	rec.StartedAt = rec.StartedAt.UTC()
 	rec.UpdatedAt = rec.UpdatedAt.UTC()
+	// The cut may fall within a character, whose bytes are then dropped.
+	rec.Reason = strings.ToValidUTF8(rec.Reason[:min(len(rec.Reason), maxReasonBytes)], "")
 
 	if err := state.SaveJSON(s.path, rec, state.WithInheritedOwner()); err != nil {
 		return fmt.Errorf("selfupdate: save record: %w", err)
