@@ -409,6 +409,30 @@ func TestTimeoutFilterClosesAnUpgradedConnectionAtTheDeadline(t *testing.T) {
 	}
 }
 
+// A peer over TLS can answer the close_notify of the deadline's close with its own before the
+// connection is closed, which ends the blocked read with io.EOF.
+func TestTimeoutFilterRefusesAnUpgradedReadThatEndsInEOFAtTheDeadline(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	body := &blockingDuplexBody{done: make(chan struct{})}
+
+	resp, err := timeoutChain(t, newTimeout(t, clk), switchingProtocols(body)).
+		RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	err = readEndedBy(t, resp.Body, func() { clk.Advance(time.Second) })
+
+	var refusal *resilience.RefusalError
+	if !errors.As(err, &refusal) || errors.Is(err, io.EOF) {
+		t.Errorf("read err = %v; want the timeout refusal without io.EOF", err)
+	}
+}
+
 func TestTimeoutFilterDoesNotReadTheCallersCancellationOfAnUpgradeAsATimeout(t *testing.T) {
 	t.Parallel()
 
@@ -468,7 +492,7 @@ func TestTimeoutFilterEndsTheDeadlineWhenAnUpgradedBodyIsClosed(t *testing.T) {
 	})
 }
 
-func TestTimeoutFilterLeavesAnOrdinaryBodyOpenAtTheDeadline(t *testing.T) {
+func TestTimeoutFilterLeavesAnOrdinaryBodyAndItsEOFAloneAtTheDeadline(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -489,6 +513,10 @@ func TestTimeoutFilterLeavesAnOrdinaryBodyOpenAtTheDeadline(t *testing.T) {
 
 		if got := body.closes.Load(); got != 0 {
 			t.Errorf("body closed %d times at the deadline; want it left to the caller", got)
+		}
+
+		if _, err := resp.Body.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Errorf("read err after the deadline = %v; want io.EOF", err)
 		}
 
 		_ = resp.Body.Close()

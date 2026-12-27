@@ -119,11 +119,12 @@ func newTimeoutFilter(name string, policy deadlinePolicy) Filter {
 
 			// net/http stops watching opCtx once it hands the upgraded connection over, so without the
 			// close a read on a silent peer blocks past the deadline.
-			if resp.StatusCode == http.StatusSwitchingProtocols {
+			upgraded := resp.StatusCode == http.StatusSwitchingProtocols
+			if upgraded {
 				resp.Body = closeWhenDone(opCtx, resp.Body)
 			}
 
-			body := &deadlineBody{ReadCloser: resp.Body, ctx: req.Context(), opCtx: opCtx}
+			body := &deadlineBody{ReadCloser: resp.Body, ctx: req.Context(), opCtx: opCtx, upgraded: upgraded}
 			resp.Body = withWriteSide(onClose(body, func() { _ = done(nil) }), resp.Body)
 
 			return resp, nil
@@ -132,19 +133,24 @@ func newTimeoutFilter(name string, policy deadlinePolicy) Filter {
 }
 
 // A deadlineBody is a response body read under a timeout policy's deadline. ctx is the caller's
-// context and opCtx the one the deadline derived from it.
+// context and opCtx the one the deadline derived from it. upgraded says that the body is the
+// connection of a 101 Switching Protocols response, which the deadline closes.
 type deadlineBody struct {
 	io.ReadCloser
 
 	ctx   context.Context
 	opCtx context.Context
+
+	upgraded bool
 }
 
 // Read reads from the body. A read that fails once the deadline has passed, while ctx is still
-// live, returns the timeout refusal in place of the error.
+// live, returns the timeout refusal in place of the error. io.EOF, which reports a complete body,
+// is kept, except on an upgraded connection: over TLS the peer can answer the close_notify of the
+// deadline's close, which ends the read with io.EOF.
 func (b *deadlineBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if err != nil && (b.upgraded || !errors.Is(err, io.EOF)) {
 		err = b.timeoutError(err)
 	}
 
@@ -154,7 +160,7 @@ func (b *deadlineBody) Read(p []byte) (int, error) {
 // timeoutError returns the refusal that is opCtx's cause when the deadline ended opCtx, and err
 // otherwise. A ctx that has ended ends opCtx with its own cause, which is never this deadline's
 // refusal even when it is a refusal of an outer timeout, so ctx is tested first. An err that only
-// reports the end of opCtx is replaced by the refusal; any other is kept beside it.
+// reports the end of opCtx, or is io.EOF, is replaced by the refusal; any other is kept beside it.
 func (b *deadlineBody) timeoutError(err error) error {
 	if b.ctx.Err() != nil {
 		return err
@@ -165,7 +171,7 @@ func (b *deadlineBody) timeoutError(err error) error {
 		return err
 	}
 
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) {
 		return refusal
 	}
 
