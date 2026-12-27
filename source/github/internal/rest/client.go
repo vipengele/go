@@ -49,7 +49,8 @@ type Request struct {
 	Path string
 	// Query is added to the query of Path.
 	Query url.Values
-	// Header is added to the headers every request carries, replacing one of the same name.
+	// Header is added to the headers every request carries, replacing one of the same name. A
+	// name is matched whatever its case, and its values are sent as one, joined by commas.
 	Header http.Header
 	// Body is sent as JSON. Nil sends no body.
 	Body any
@@ -194,8 +195,9 @@ func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, er
 		}
 	}
 
-	for key := range r.Header {
-		req = req.Header(key, r.Header.Get(key))
+	// httpclient's Header replaces the value of a name, so the values of one go in a single call.
+	for key, values := range r.Header {
+		req = req.Header(key, strings.Join(values, ", "))
 	}
 
 	if r.Body != nil {

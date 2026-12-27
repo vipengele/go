@@ -176,6 +176,24 @@ func TestHeadersAndURL(t *testing.T) {
 	}
 }
 
+func TestHeaderNameInAnyCaseSendsEveryValue(t *testing.T) {
+	s := newServer(t, answer(200, `{}`))
+	c := newClient(t, s.URL)
+
+	_, err := c.Read(t.Context(), Request{
+		Method: http.MethodGet,
+		Path:   "/user",
+		Header: http.Header{"if-none-match": {`"a"`, `"b"`}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := s.received()[0].header.Values("If-None-Match"), []string{`"a", "b"`}; !slices.Equal(got, want) {
+		t.Errorf("If-None-Match = %q, want %q", got, want)
+	}
+}
+
 func TestNewRefuses(t *testing.T) {
 	for name, tt := range map[string]struct {
 		userAgent string
