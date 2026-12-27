@@ -66,7 +66,8 @@ type UpdateConfig struct {
 // [selfupdate.Machine.Begin], from the running version to the installed one, with the installed path
 // and its backup, which it keeps for a rollback. When Begin fails, it rolls the install back and
 // fails; when the rollback fails too, the error names both failures and the backup the previous
-// binary stays at.
+// binary stays at. A Begin that ran out of time may still be stored, so the command settles that record
+// with [selfupdate.Machine.Abandon].
 //
 // The command then brings the service onto the new binary. When the installed binary is not
 // [UpdateConfig.ServiceBinary], both resolved with their symbolic links followed, or the service
@@ -236,10 +237,18 @@ func (u *updater) installed(ctx context.Context, inv *spec.Invocation, a updatec
 				err: errors.Join(err, rbErr),
 			}
 		}
-		return &messageError{
-			msg: fmt.Sprintf("recording the update to %s failed, and it is rolled back: %v", a.To, err),
-			err: err,
+		msg := fmt.Sprintf("recording the update to %s failed, and it is rolled back: %v", a.To, err)
+		if errors.Is(err, context.Canceled) {
+			// The store may write the record after Begin gave up on it. Abandon waits for that write.
+			abandonErr := u.bounded(context.WithoutCancel(ctx), func(ctx context.Context) error {
+				return u.machine.Abandon(ctx, "the update was rolled back, since it was not recorded in time")
+			})
+			if abandonErr != nil && !errors.Is(abandonErr, selfupdate.ErrNoPendingUpdate) {
+				msg += fmt.Sprintf("; settling its record failed too, and until the service next starts the record may refuse another update: %v", abandonErr)
+				err = errors.Join(err, abandonErr)
+			}
 		}
+		return &messageError{msg: msg, err: err}
 	}
 
 	return u.restart(ctx, inv, a)

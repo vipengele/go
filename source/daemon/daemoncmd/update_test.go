@@ -834,11 +834,56 @@ func (s stuckStore) Update(ctx context.Context, fn func(selfupdate.Record) (self
 	return s.Store.Update(ctx, fn)
 }
 
+// lateStore is a Store whose first Update after the install stores the record and then reports that its
+// time ran out, as a FileStore does when its write outlasts the context.
+type lateStore struct {
+	selfupdate.Store
+	late func() bool
+}
+
+func (s lateStore) Update(ctx context.Context, fn func(selfupdate.Record) (selfupdate.Record, error)) error {
+	late := s.late()
+	err := s.Store.Update(ctx, fn)
+	if err == nil && late {
+		return context.Canceled
+	}
+	return err
+}
+
+func TestARecordStoredTooLateIsSettled(t *testing.T) {
+	f := newUpdateFixture(t)
+	mgr := newSequence(nil, service.StateRunning)
+	updates := 0
+	m, err := selfupdate.New(lateStore{Store: f.store, late: func() bool {
+		updates++
+		return updates == 1
+	}}, fromVersion)
+	if err != nil {
+		t.Fatalf("selfupdate.New: %v", err)
+	}
+	cfg := f.config(mgr.managerFunc())
+	cfg.Machine = m
+
+	r := runUpdate(t, cfg, f.clock)
+	if !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("Run error = %v, want one matching context.Canceled", r.err)
+	}
+	if strings.Contains(r.err.Error(), "settling its record failed") {
+		t.Errorf("error = %q, want no word of a record that was settled", r.err)
+	}
+	assertOld(t, f.exe)
+	if rec, err := f.machine.State(t.Context()); err != nil || rec.Status != selfupdate.StatusRolledBack || rec.FailedRounds != 0 {
+		t.Errorf("record = %+v, %v, want it rolled back with no failed round", rec, err)
+	}
+	assertCalls(t, mgr.fakeManager)
+}
+
 func TestARecordThatCannotBeReadHangsNoCommand(t *testing.T) {
 	update := func(t *testing.T, f updateFixture, cfg daemoncmd.UpdateConfig) result {
 		t.Helper()
 		return runUpdate(t, cfg, f.clock)
 	}
+	installed := false
 	tests := map[string]struct {
 		run   func(*testing.T, updateFixture, daemoncmd.UpdateConfig) result
 		stuck func(f updateFixture, calls []string) bool
@@ -855,9 +900,10 @@ func TestARecordThatCannotBeReadHangsNoCommand(t *testing.T) {
 			// Before the install it is the guard of the backup that reads the record.
 			stuck: func(f updateFixture, _ []string) bool {
 				_, err := os.Lstat(f.exe + ".old")
-				return err == nil
+				installed = installed || err == nil
+				return installed
 			},
-			want: "it is rolled back: gave up after 1s",
+			want: "settling its record failed too, and until the service next starts the record may refuse another update: gave up after 1s",
 		},
 		"following it": {
 			run:   update,
