@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go.vipengele.org/ai/core"
 )
@@ -135,6 +136,104 @@ func TestToolRun(t *testing.T) {
 			for _, c := range content {
 				if ai.IsCacheable(c) {
 					t.Fatalf("content %+v keeps its cacheable mark", c)
+				}
+			}
+		})
+	}
+}
+
+// version decodes itself from JSON, ticket from text; each refuses a value starting with "secret-value"
+// with an error that quotes it.
+type version string
+
+func (v *version) UnmarshalJSON(b []byte) error {
+	if err := json.Unmarshal(b, (*string)(v)); err != nil {
+		return err
+	}
+	return refuse(string(*v))
+}
+
+type ticket string
+
+func (t *ticket) UnmarshalText(b []byte) error {
+	*t = ticket(b)
+	return refuse(string(b))
+}
+
+func refuse(s string) error {
+	if strings.HasPrefix(s, "secret-value") {
+		return errString("refused " + s)
+	}
+	return nil
+}
+
+// span decodes itself as a whole: it needs both of its members, so neither decodes alone.
+type span struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+func (s *span) UnmarshalJSON(b []byte) error {
+	var m map[string]string
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	if m["from"] == "" || m["to"] == "" {
+		return errString("a member is missing")
+	}
+	s.From, s.To = m["from"], m["to"]
+	return refuse(s.To)
+}
+
+type bookingIn struct {
+	When    time.Time `json:"when"`
+	Version version   `json:"version"`
+	Ticket  ticket    `json:"ticket"`
+	Leg     struct {
+		At time.Time `json:"at"`
+	} `json:"leg"`
+	Stops []time.Time `json:"stops"`
+	Span  span        `json:"span"`
+}
+
+func TestToolRunNamesTheFieldOfARefusedValue(t *testing.T) {
+	const (
+		anyValue = "invalid input: a value has the wrong format"
+		notJSON  = "invalid input: not a valid JSON document"
+	)
+	field := func(name string) string {
+		return `invalid input: field "` + name + `": the value has the wrong format`
+	}
+	booking := handler(t, "t", func(context.Context, bookingIn) (Result, error) { return Result{}, nil })
+	itself := handler(t, "t", func(context.Context, span) (Result, error) { return Result{}, nil })
+	pointer := handler(t, "t", func(context.Context, *span) (Result, error) { return Result{}, nil })
+	const ok = `"2026-01-02T03:04:05Z"`
+	tests := []struct {
+		name  string
+		tool  Tool
+		input string
+		want  string
+	}{
+		{"time.Time", booking, `{"ticket":"a","when":"secret-value"}`, field("when")},
+		{"UnmarshalJSON", booking, `{"when":` + ok + `,"version":"secret-value"}`, field("version")},
+		{"UnmarshalText", booking, `{"when":` + ok + `,"ticket":"secret-value"}`, field("ticket")},
+		{"two refused values", booking, `{"when":"secret-value","ticket":"secret-value"}`, field("ticket")},
+		{"nested object", booking, `{"when":` + ok + `,"leg":{"at":"secret-value"}}`, field("leg")},
+		{"slice", booking, `{"when":` + ok + `,"stops":[` + ok + `,"secret-value"]}`, field("stops")},
+		{"field that needs all its members", booking, `{"span":{"from":"a","to":"secret-value"}}`, field("span")},
+		{"repeated member", booking, `{"when":"secret-value","when":` + ok + `}`, anyValue},
+		{"input that decodes itself", itself, `{"from":"a","to":"secret-value"}`, anyValue},
+		{"pointer to an input that decodes itself", pointer, `{"from":"a","to":"secret-value"}`, anyValue},
+		{"truncated", booking, `{"when":"secret-value"`, notJSON},
+		{"trailing data", booking, `{"when":"secret-value"} secret-value`, notJSON},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Repeated, since a field picked in map order would differ between runs.
+			for range 20 {
+				content, isError := tc.tool.run(t.Context(), json.RawMessage(tc.input))
+				if text := content[0].(ai.Text).Text; !isError || text != tc.want {
+					t.Fatalf("run() = %q, %v, want the error %q", text, isError, tc.want)
 				}
 			}
 		})

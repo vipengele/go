@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"go.vipengele.org/ai/core"
@@ -45,9 +46,9 @@ type Tool struct {
 //
 // The input must be a JSON object, an empty input counting as {}; required fields and other schema
 // constraints are checked by the handler. The tool decodes the input into In before calling fn. Input that
-// is not an object or does not decode is answered with an error result naming the field at fault, never
-// quoting the input. An error from fn is answered with an error result holding the error's text, so that
-// text is the handler's own output to the model.
+// is not an object or does not decode is answered with an error result naming the field at fault when one
+// can be told, never quoting a value of the input. An error from fn is answered with an error result
+// holding the error's text, so that text is the handler's own output to the model.
 func NewTool[In any](name, description string, fn func(ctx context.Context, in In) (Result, error)) (Tool, error) {
 	if !validToolName(name) {
 		return Tool{}, fmt.Errorf("conversational: tool name %q does not match ^[a-zA-Z0-9_-]{1,64}$", name)
@@ -72,7 +73,7 @@ func NewTool[In any](name, description string, fn func(ctx context.Context, in I
 			return []ai.Content{ai.Text{Text: "invalid input: expected an object"}}, true
 		}
 		if err := json.Unmarshal(input, &in); err != nil {
-			return []ai.Content{ai.Text{Text: decodeError(err)}}, true
+			return []ai.Content{ai.Text{Text: decodeError[In](input, err)}}, true
 		}
 		res, err := fn(ctx, in)
 		if err != nil {
@@ -138,9 +139,9 @@ func validToolName(name string) bool {
 	return true
 }
 
-// decodeError describes why the input did not decode by the field at fault and the type it expects, never
-// by the input itself, which the model wrote and may quote anything.
-func decodeError(err error) string {
+// decodeError describes why input did not decode into In by the field at fault and, when known, the type it
+// expects. It never holds a value of the input or the text of err, which may quote one.
+func decodeError[In any](input json.RawMessage, err error) string {
 	var typ *json.UnmarshalTypeError
 	if errors.As(err, &typ) {
 		if typ.Field == "" {
@@ -148,7 +149,35 @@ func decodeError(err error) string {
 		}
 		return fmt.Sprintf("invalid input: field %q: expected %s", typ.Field, typ.Type)
 	}
-	return "invalid input: not a valid JSON document"
+	if !json.Valid(input) {
+		return "invalid input: not a valid JSON document"
+	}
+	if name := refusedMember[In](input); name != "" {
+		return fmt.Sprintf("invalid input: field %q: the value has the wrong format", name)
+	}
+	return "invalid input: a value has the wrong format"
+}
+
+// refusedMember returns the first top-level member of input, in the order of the names, that does not
+// decode into an In by itself, or "" when there is none. A type that decodes itself may refuse a member only
+// because the others are missing, so an In that does has no member to name, and a nested object is decoded
+// whole.
+func refusedMember[In any](input json.RawMessage) string {
+	var in In
+	_, value := any(in).(json.Unmarshaler)
+	_, pointer := any(&in).(json.Unmarshaler)
+	if value || pointer {
+		return ""
+	}
+	var members map[string]json.RawMessage
+	_ = json.Unmarshal(input, &members) // input is a valid object, so it always decodes
+	for _, name := range slices.Sorted(maps.Keys(members)) {
+		key, _ := json.Marshal(name) // a string always encodes
+		if json.Unmarshal(fmt.Appendf(nil, "{%s:%s}", key, members[name]), new(In)) != nil {
+			return name
+		}
+	}
+	return ""
 }
 
 // resultContent copies a handler's content without cacheable marks, or reports an error result when it

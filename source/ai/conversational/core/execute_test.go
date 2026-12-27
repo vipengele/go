@@ -29,7 +29,7 @@ func toolSet(t *testing.T, tools ...Tool) ToolSet {
 	return s
 }
 
-func handler(t *testing.T, name string, fn func(context.Context, sleepIn) (Result, error)) Tool {
+func handler[In any](t *testing.T, name string, fn func(context.Context, In) (Result, error)) Tool {
 	t.Helper()
 	tool, err := NewTool(name, "", fn)
 	if err != nil {
