@@ -70,7 +70,8 @@ type Options[T any] struct {
 	// whitespace and given the copy's path as its last argument, with the invocation's standard
 	// streams, each of which must then be an *os.File; with neither variable set, "config edit"
 	// fails. While that program runs, the run ignores its interrupts, SIGTERM included; an Editor
-	// given here gets the run's context, which an interrupt cancels.
+	// given here gets the run's context, which an interrupt cancels. A command run under a
+	// host.Host has no interrupts to ignore: there a signal stops the Host and ends the program.
 	Editor Editor
 }
 
