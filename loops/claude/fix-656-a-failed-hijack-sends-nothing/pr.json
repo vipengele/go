@@ -1,0 +1,17 @@
+{
+  "branch": "claude/fix-656-a-failed-hijack-sends-nothing",
+  "created": "2026-12-27T17:00:19Z",
+  "entries": [],
+  "max": 2,
+  "open": {
+    "head": "9f4e7086cca224a50f264a974bb01b0019d6be16",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T17:00:19Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
