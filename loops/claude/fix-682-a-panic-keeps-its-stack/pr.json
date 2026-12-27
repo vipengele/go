@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The base has the same goroutine and select, so the same run hangs there. Issue 684 is open and describes this scenario, its cause and the direction of a fix, which is a separate behaviour from the stack of a panic.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/cli/core/execute.go:301-308"
@@ -55,13 +56,7 @@
     }
   ],
   "max": 2,
-  "open": {
-    "head": "eec27b9673b24f865385c3a389964151bca42ab4",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T18:32:55Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "ca9407de01451364a8876ebac46f350586dc3f20",
   "phase": "pr",
   "steps": [
@@ -75,6 +70,19 @@
       "pass": 1,
       "recorded": "2026-12-27T18:32:53Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "6cb50d6aa911"
+      ],
+      "head_after": "eec27b9673b24f865385c3a389964151bca42ab4",
+      "head_before": "eec27b9673b24f865385c3a389964151bca42ab4",
+      "pass": 1,
+      "recorded": "2026-12-27T18:33:04Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
