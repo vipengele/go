@@ -142,7 +142,11 @@ func Target(shell Shell, name string, env Env) (loc Location, reason Reason, ok 
 			dir = path.Join(base, "powershell", "Completions")
 		}
 		file := path.Join(dir, name+".ps1")
-		escaped := strings.ReplaceAll(file, "'", "''")
+		// PowerShell treats the four typographic single quotes as apostrophes too.
+		escaped := file
+		for _, quote := range []string{"'", "\u2018", "\u2019", "\u201a", "\u201b"} {
+			escaped = strings.ReplaceAll(escaped, quote, quote+quote)
+		}
 		return Location{
 			Path: file,
 			Note: fmt.Sprintf("dot-source %s from $PROFILE, as in . '%s'", file, escaped),

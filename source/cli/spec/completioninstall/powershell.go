@@ -37,7 +37,7 @@ try {
 	Set-Content -LiteralPath $ciFile -Value $ciOut -Encoding UTF8
 	Write-Host ('Installed the PowerShell completion of ` + snippetName + ` at ' + $ciFile)
 	Write-Host 'To load it, add this line to your $PROFILE:'
-	Write-Host ('. ''' + $ciFile.Replace("'", "''") + '''')
+	Write-Host ('. ''' + ($ciFile -replace '[\u0027\u2018-\u201B]', '$&$&') + '''')
 } catch {
 	Write-Warning ('skipping the shell completion: ' + $_.Exception.Message)
 }

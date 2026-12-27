@@ -156,6 +156,16 @@ func TestTarget(t *testing.T) {
 			},
 		},
 		{
+			name:  "powershell doubles typographic quotes in the profile line only",
+			shell: completioninstall.PowerShell,
+			env:   completioninstall.Env{GOOS: "windows", Home: "C:/Users/Pat O\u2019Brien \u2018x\u201a\u201b"},
+			want: completioninstall.Location{
+				Path: "C:/Users/Pat O\u2019Brien \u2018x\u201a\u201b/Documents/PowerShell/Completions/atk.ps1",
+				Note: "dot-source C:/Users/Pat O\u2019Brien \u2018x\u201a\u201b/Documents/PowerShell/Completions/atk.ps1 from $PROFILE, " +
+					"as in . 'C:/Users/Pat O\u2019\u2019Brien \u2018\u2018x\u201a\u201a\u201b\u201b/Documents/PowerShell/Completions/atk.ps1'",
+			},
+		},
+		{
 			name:   "powershell on Windows needs a home even with XDG_CONFIG_HOME",
 			shell:  completioninstall.PowerShell,
 			env:    completioninstall.Env{GOOS: "windows", XDGConfigHome: "/xdg/config"},

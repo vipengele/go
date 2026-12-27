@@ -47,7 +47,7 @@ func TestPowerShellSnippetPrintsTheProfileLineAndNeverEditsTheProfile(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(s, `Write-Host ('. ''' + $ciFile.Replace("'", "''") + '''')`) {
+	if !strings.Contains(s, `Write-Host ('. ''' + ($ciFile -replace '[\u0027\u2018-\u201B]', '$&$&') + '''')`) {
 		t.Error("snippet does not print the dot-source line")
 	}
 	for _, line := range strings.Split(s, "\n") {
