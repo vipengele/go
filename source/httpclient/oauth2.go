@@ -157,7 +157,9 @@ func WithOAuth2Clock(c clock.Clock) OAuth2Option {
 // refresh runs apart from the request that starts it, bounded by the refresh timeout
 // (WithOAuth2RefreshTimeout) on the Filter's clock and not by any request's context: its context is
 // detached from the starting request's cancellation and keeps that context's values, for tracing
-// only, except its Attributes, in place of which it has a set of its own, while the token it obtains serves every request through the Filter. Each waiting request returns its own context's error when its
+// only, except its Attributes, in place of which it has a set of its own, while the token it obtains
+// serves every request through the Filter. An httptrace.ClientTrace among those values therefore sees
+// the token call too, possibly while the request is sent. Each waiting request returns its own context's error when its
 // context ends first, and the refresh goes on for the others. A source or Save error fails the
 // refresh. A refresh still running when the timeout elapses fails at that moment, even when the
 // source or Save ignores its context, with a *TokenEndpointError whose Err is the timeout's cause,
