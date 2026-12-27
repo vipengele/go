@@ -492,7 +492,11 @@ func (u *updater) bounded(ctx context.Context, do func(context.Context) error) e
 	defer stop()
 	err := do(limited)
 	if err != nil && limited.Err() != nil && ctx.Err() == nil {
-		return fmt.Errorf("gave up after %s: %w", u.timeout, err)
+		// The limit cancels, but the error is no cancellation the operator asked for.
+		return &messageError{
+			msg: fmt.Sprintf("gave up after %s: %v", u.timeout, err),
+			err: errors.Join(context.DeadlineExceeded, err),
+		}
 	}
 	return err
 }
@@ -508,13 +512,17 @@ func (u *updater) limit(ctx context.Context) (context.Context, func()) {
 	}
 }
 
+// errUnconfirmed is what the error of an update left pending holds beside the error it came with.
+var errUnconfirmed = errors.New("update not confirmed")
+
 // unconfirmed is the error of an update left pending: what says what was observed, and err, which may
-// be nil, is the error it came with.
+// be nil, is the error it came with. It holds errUnconfirmed too, since an app writes nothing for an
+// interrupted command whose error is only a cancellation, and the operator needs what it says.
 func (u *updater) unconfirmed(a updatecmd.Applied, what string, err error) error {
 	return &messageError{
 		msg: fmt.Sprintf("%s is installed, but %s; the update stays pending and the previous binary stays at %s; "+
 			"when the service does not work, %s puts it back", a.To, what, a.Installed.Backup(), rollbackName),
-		err: err,
+		err: errors.Join(errUnconfirmed, err),
 	}
 }
 

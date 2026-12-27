@@ -586,6 +586,7 @@ func TestAServiceManagerThatDoesNotAnswerHangsNoUpdate(t *testing.T) {
 				t.Fatalf("Run error = %v, want one matching context.Canceled", r.err)
 			}
 			assertContains(t, "error", r.err.Error(), want, "stays pending")
+			assertNotOnlyCancelled(t, r.err)
 			assertPending(t, f)
 		})
 	}
@@ -619,6 +620,24 @@ func TestUpdateFailsAtOnceWithoutThePrivilegesToRestart(t *testing.T) {
 	assertPending(t, f)
 }
 
+// onlyCancelled reports whether every leaf of err is context.Canceled: an app writes nothing for an
+// interrupted command that returns such an error.
+func onlyCancelled(err error) bool {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if joined, ok := e.(interface{ Unwrap() []error }); ok {
+			return !slices.ContainsFunc(joined.Unwrap(), func(err error) bool { return !onlyCancelled(err) })
+		}
+	}
+	return errors.Is(err, context.Canceled)
+}
+
+func assertNotOnlyCancelled(t *testing.T, err error) {
+	t.Helper()
+	if onlyCancelled(err) {
+		t.Errorf("error = %v, want it to hold more than a cancellation", err)
+	}
+}
+
 func TestUpdateLeavesTheUpdatePendingWhenTheWaitIsInterrupted(t *testing.T) {
 	f := newUpdateFixture(t)
 	mgr := newSequence(nil, service.StateRunning, service.StateFailed)
@@ -641,6 +660,7 @@ func TestUpdateLeavesTheUpdatePendingWhenTheWaitIsInterrupted(t *testing.T) {
 		t.Fatalf("Run error = %v, want one matching context.Canceled", err)
 	}
 	assertContains(t, "error", err.Error(), toVersion+" is installed", "interrupted", "stays pending", "update-rollback")
+	assertNotOnlyCancelled(t, err)
 	assertCalls(t, mgr.fakeManager, "manager", "Status", "Restart")
 	if n := f.clock.Pending(); n != 0 {
 		t.Errorf("%d timers pending after the command, want none", n)
@@ -941,6 +961,7 @@ func TestARecordThatCannotBeReadHangsNoCommand(t *testing.T) {
 				t.Fatal("Run error = nil, want one")
 			}
 			assertContains(t, "error", r.err.Error(), tc.want)
+			assertNotOnlyCancelled(t, r.err)
 			assertCalls(t, mgr.fakeManager, tc.calls...)
 		})
 	}
