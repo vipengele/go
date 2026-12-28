@@ -41,7 +41,9 @@ func WithTimeout(d time.Duration) Option { return rest.WithTimeout(d) }
 
 // WithRateLimitCeiling sets how long one call may wait, all its waits together, for a rate limit to
 // end or for the time a Retry-After names, one minute by default. A call whose next wait would pass
-// d returns its error at once. Zero or less turns waiting off.
+// d returns its error at once. Zero or less turns waiting off: a rate limit returns its error at
+// once, and a read that met a 5xx or a 408 is sent again after the ordinary backoff, whatever its
+// Retry-After.
 func WithRateLimitCeiling(d time.Duration) Option { return rest.WithRateLimitCeiling(d) }
 
 // WithMaxResponseBytes caps the body of a successful response, 32 MiB by default. A longer body

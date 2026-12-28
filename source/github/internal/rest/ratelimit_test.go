@@ -225,6 +225,49 @@ func TestRateLimitWaits(t *testing.T) {
 	}
 }
 
+func TestARetryAfterOfAFailureAndTheCeiling(t *testing.T) {
+	const backoff = 500 * time.Millisecond
+
+	for name, tt := range map[string]struct {
+		ceiling time.Duration
+		status  int
+		reads   bool
+		sleeps  []time.Duration
+	}{
+		"a read of a 503, waiting off":            {0, 503, true, []time.Duration{backoff}},
+		"a read of a 408, waiting off":            {0, 408, true, []time.Duration{backoff}},
+		"a read of a 503, a negative ceiling":     {-1, 503, true, []time.Duration{backoff}},
+		"a write of a 503, waiting off":           {0, 503, false, nil},
+		"a read of a 503 past a positive ceiling": {1, 503, true, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, answer(tt.status, "", "Retry-After", "1"), answer(200, `{}`))
+			clk := newSleepClock()
+			c := newClient(t, s.URL, WithClock(clk), WithRateLimitCeiling(tt.ceiling))
+
+			call := c.Write
+			if tt.reads {
+				call = c.Read
+			}
+
+			_, err := call(t.Context(), Request{Method: "GET", Path: "/x"})
+
+			var status *StatusError
+			if tt.sleeps != nil && err != nil || tt.sleeps == nil && (!errors.As(err, &status) || status.StatusCode != tt.status) {
+				t.Errorf("err = %v", err)
+			}
+
+			if got := clk.slept(); !slices.Equal(got, tt.sleeps) {
+				t.Errorf("slept %v, want %v", got, tt.sleeps)
+			}
+
+			if got := len(s.received()); got != len(tt.sleeps)+1 {
+				t.Errorf("server got %d requests, want %d", got, len(tt.sleeps)+1)
+			}
+		})
+	}
+}
+
 func TestZeroWaitWithWaitingOff(t *testing.T) {
 	s := newServer(t, answer(429, "", "Retry-After", "0"))
 

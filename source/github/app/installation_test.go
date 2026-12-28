@@ -258,6 +258,34 @@ func TestATokenLostOnTheWayIsAskedForAgain(t *testing.T) {
 	}
 }
 
+func TestAnExchangeSendsAReadAgainAfterAnUnavailableAnswerThatNamesATime(t *testing.T) {
+	for name, line := range map[string]string{"the lookup": lookupLine, "the token": tokenLine} {
+		var failed atomic.Bool
+
+		handlers := map[string]http.HandlerFunc{
+			lookupLine: answer(200, `{"id":7}`),
+			tokenLine:  answer(201, tokenBody),
+		}
+		succeeds := handlers[line]
+		handlers[line] = func(w http.ResponseWriter, r *http.Request) {
+			if !failed.Swap(true) {
+				w.Header().Set("Retry-After", "1")
+				answer(503, "")(w, r)
+
+				return
+			}
+
+			succeeds(w, r)
+		}
+		s := newAPI(t, handlers)
+
+		got, err := newInstallation(t, newApp(t, newKey(t), s.URL)).exchange(t.Context())
+		if err != nil || got.AccessToken != secretToken || count(s.lines(), line) != 2 {
+			t.Errorf("%s: err = %v after %q", name, err, s.lines())
+		}
+	}
+}
+
 func TestAMalformedAnswerIsAnErrorThatQuotesNoToken(t *testing.T) {
 	for _, body := range []string{
 		``,
