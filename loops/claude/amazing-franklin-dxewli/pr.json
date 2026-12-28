@@ -635,30 +635,119 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:cleartext-credential",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/options.go:12",
+        "source/github/options.go:15-21",
+        "source/github/example_test.go:14",
+        "README.md:28"
+      ],
+      "finding": {
+        "category": "security:cleartext-credential",
+        "end_line": 18,
+        "failure_scenario": "The API URL enters through github.WithAPIURL (source/github/options.go), a public option. No production caller in this tree passes it, so the trigger is its documented use for GitHub Enterprise Server. An operator configures http://github.example.com/api/v3 instead of https. NewClient, or app.New, builds without an error. The first request matches sameOrigin because both sides are http, and it carries 'Authorization: Bearer <token>' in cleartext. If the server answers with its usual redirect to https, checkRedirect refuses it as another origin, so the call fails only after the credential has been sent. Anyone on the path can replay the PAT or installation token, or use the App JWT for up to nine minutes to mint installation tokens.",
+        "fingerprint": "ca8de8966d9e",
+        "issue": "Bearer accepts an http API URL on any host, so a Token, an App's JWT and an installation token can be sent in cleartext to a remote server. The only control is a doc comment on WithAPIURL saying it is for a server on the local machine. At the base every non-empty Token was refused, so no GitHub credential could travel this way. docs/THREAT_MODEL.md accepts unencrypted connections only for Postgres, an S3-compatible store and a telemetry collector. This change edits that document for GitHub credentials but does not record this risk, so it widens an accepted risk without the owner's confirmation. The URL is chosen by the application or its operator, who already holds the credential, so this is AMBER: the question is whether the gap should be closed or accepted at the API URL option. The party who gains is an observer on the network path.",
+        "origin": "introduced",
+        "other_threads_text": [],
+        "path": "source/github/internal/rest/bearer.go",
+        "reviewed_head": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
+        "roots": [
+          5071398168
+        ],
+        "severity": "AMBER",
+        "start_line": 18,
+        "suggestion": "Have the owner decide. Either refuse, with the *httpclient.ConfigError for BaseURL already used here, an http API URL whose host is not loopback when a credential is set, for both rest.Bearer and App.Installation. Or add the GitHub API connection to the unencrypted-connection row under Accepted risks in docs/THREAT_MODEL.md, whose condition (the package documentation says so) the new doc comments already meet."
+      },
+      "fingerprint": "ca8de8966d9e",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 18,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched source/ (.go and .md files) for WithAPIURL: apart from its two definitions, the only callers are tests and the example, and the example passes https://github.example.com/api/v3. Searched every go.mod under source/ for go.vipengele.org/github: no other project requires it, and README.md says it is excluded from releases. rest.Bearer and App.Installation take their URL from that option or its https default, and ADR-0101 says the API URL is never read from the environment. No shipped caller, configuration or documented use supplies an http URL on a remote host.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/github/internal/rest/bearer.go",
+      "reachable_by": null,
+      "reason": "The code does accept http://<remote host> and would send the credential in cleartext; nothing makes that impossible. But nothing in the code as it ships supplies such a URL. The default is https, every GitHub Enterprise Server URL the documentation and the runnable example show is https, and the option's documentation limits http to a server on the local machine, where no network observer exists. The scenario needs an operator or author to write a remote http URL against that documentation, which the contract calls possible, not reached. This does not rest on docs/THREAT_MODEL.md: its unencrypted-connection row does not name GitHub, and the change edits that file.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:cleartext-credential",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/options.go:12",
+        "source/github/internal/rest/options.go:41-53",
+        "source/github/options.go:15-21",
+        "source/github/example_test.go:14",
+        "README.md:28"
+      ],
+      "finding": {
+        "category": "security:cleartext-credential",
+        "end_line": 46,
+        "failure_scenario": "A tool takes its GitHub Enterprise URL from operator configuration and passes it to github.WithAPIURL. No in-tree caller does this; the trigger is the public option at source/github/options.go:21. The operator writes http://github.example.com/api/v3 by mistake. NewClient(\"tool\", Token(...)) and app.New both succeed. rest.Bearer and httpclient.OAuth2 accept http as the bound origin, so the first request sends 'Authorization: Bearer <token>' in clear text. Even if the server redirects to https, the header has already been sent, and checkRedirect only refuses the second hop. Anyone on the network path can read the token. At the origin base, a non-empty Token was refused, so no credential could take this path.",
+        "fingerprint": "c241d7a41bdb",
+        "issue": "The change makes a non-empty Token, an App's JWT and an installation token sendable to an http API URL on any host. Only a doc comment limits this to a server on the local machine. No code refuses it or warns, so the credential is exposed silently. docs/THREAT_MODEL.md accepts unencrypted connections only for 'Postgres, an S3-compatible store or a telemetry collector'. The change edits that document without adding GitHub's API, so the risk is outside what the owner has accepted. The person who sets the API URL is the tool's author or operator (trusted), who already holds the token or private key. That access covers what the failure yields, hence AMBER. The question for the owner is whether to close this gap or accept it.",
+        "origin": "introduced",
+        "other_threads_text": [],
+        "path": "source/github/internal/rest/options.go",
+        "reviewed_head": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
+        "roots": [
+          5071398174
+        ],
+        "severity": "AMBER",
+        "start_line": 45,
+        "suggestion": "Have the owner decide. Either add GitHub's API to the 'may be configured to run unencrypted' row of the accepted risks in docs/THREAT_MODEL.md, since the package docs already state it, or decide that credentials over http to a non-local host are not accepted."
+      },
+      "fingerprint": "c241d7a41bdb",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 45,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched source/ (.go and .md files) for WithAPIURL: apart from its two definitions, the only callers are tests and the example, and the example passes https://github.example.com/api/v3. Searched every go.mod under source/ for go.vipengele.org/github: no other project requires it, and README.md says it is excluded from releases. No shipped caller, configuration or documented use supplies an http URL on a remote host.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/github/internal/rest/options.go",
+      "reachable_by": null,
+      "reason": "The option does accept http://<remote host> without a refusal or warning, and the first request would carry the credential in cleartext; nothing makes that impossible. But the trigger is a tool or operator configuration that does not exist in the tree and that the documentation advises against: the default is https, the documented GitHub Enterprise Server URL is https, and http is documented only for a server on the local machine. The finding itself says no in-tree caller does this. A value the code would accept, but nobody ships or documents, does not reach the scenario. This does not rest on docs/THREAT_MODEL.md: its unencrypted-connection row does not name GitHub, and the change edits that file.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
-    "opened_by": "run",
-    "pass": 4,
-    "review_base": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
-    "reviewed": {
-      "already_reviewed": false,
-      "at": "2026-12-28T07:30:38Z",
-      "available": true,
-      "cost_usd": 2.7245546,
-      "docs_base": "6b0ec7dadaef3655ccdc346603db872766b83ae9",
-      "fingerprints": [
-        "c241d7a41bdb",
-        "ca8de8966d9e"
-      ],
-      "head": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
-      "scope": "full change (no earlier review by this installation reached a verdict)"
-    },
-    "started": "2026-12-28T07:27:34Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -765,6 +854,33 @@
           "f3928bdd3555"
         ],
         "head": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
+        "scope": "full change (no earlier review by this installation reached a verdict)"
+      },
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "c241d7a41bdb",
+        "ca8de8966d9e"
+      ],
+      "head_after": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
+      "head_before": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
+      "pass": 4,
+      "recorded": "2026-12-28T07:31:34Z",
+      "reviewed": {
+        "already_reviewed": false,
+        "at": "2026-12-28T07:30:38Z",
+        "available": true,
+        "cost_usd": 2.7245546,
+        "docs_base": "6b0ec7dadaef3655ccdc346603db872766b83ae9",
+        "fingerprints": [
+          "c241d7a41bdb",
+          "ca8de8966d9e"
+        ],
+        "head": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
         "scope": "full change (no earlier review by this installation reached a verdict)"
       },
       "step": "pass",
