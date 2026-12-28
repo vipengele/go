@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 
+	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/github"
 	"go.vipengele.org/github/internal/rest"
 	"go.vipengele.org/httpclient"
@@ -22,6 +23,8 @@ type App struct {
 	rest *rest.Client
 	// exchanges sends the requests that end in an installation token. It never waits on a rate limit.
 	exchanges *rest.Client
+	apiURL    string
+	clock     clock.Clock
 }
 
 // New returns the App whose id is its App id or its client id, which GitHub recommends. userAgent
@@ -40,10 +43,10 @@ func New(userAgent, id string, key []byte, opts ...github.Option) (*App, error) 
 		return nil, err
 	}
 
-	clock := rest.Clock(opts...)
+	apiURL, clk := rest.APIURL(opts...), rest.Clock(opts...)
 
-	bearer, err := rest.Bearer(rest.APIURL(opts...), func() (string, error) {
-		return signJWT(private, id, clock.Now())
+	bearer, err := rest.Bearer(apiURL, func() (string, error) {
+		return signJWT(private, id, clk.Now())
 	})
 	if err != nil {
 		return nil, err
@@ -59,7 +62,7 @@ func New(userAgent, id string, key []byte, opts ...github.Option) (*App, error) 
 		return nil, err
 	}
 
-	return &App{rest: client, exchanges: exchanges}, nil
+	return &App{rest: client, exchanges: exchanges, apiURL: apiURL, clock: clk}, nil
 }
 
 // Slug returns the App's name in URLs. The App acts under the login "<slug>[bot]".

@@ -22,7 +22,21 @@ import (
 // same for a repository that does not exist. The error wraps the *github.StatusError.
 var ErrNotInstalled = errors.New("github: the App is not installed on the repository")
 
+const (
+	// renewalMargin is how long before its expiry a token is replaced. Every attempt of a call carries
+	// the token the call started with, so it is longer than the waits of a call under the default
+	// rate-limit ceiling. A call that waits past it can meet a 401, which exchanges once more.
+	renewalMargin = 5 * time.Minute
+	// exchangeTimeout bounds one exchange, both its requests and what is sent again of them.
+	exchangeTimeout = 2 * time.Minute
+)
+
+var _ github.Credential = (*Installation)(nil)
+
 // An Installation is the installation of an App on a repository. It is safe for concurrent use.
+//
+// It is the github.Credential of the clients on the API URL of its App. They share one token, which
+// is replaced five minutes before it expires, or when GitHub rejects it.
 //
 // Formatting or marshalling an Installation writes a placeholder in its place.
 type Installation struct {
@@ -34,6 +48,8 @@ type Installation struct {
 	// id is the installation's id, 0 while it is not known. A copy of the Installation shares it.
 	id     *atomic.Int64
 	narrow narrowing
+	// filter holds the token. A copy of the Installation shares it.
+	filter httpclient.Filter
 }
 
 // narrowing is the body of the request for a token. GitHub reads a field left out as everything the
@@ -113,13 +129,76 @@ func (a *App) Installation(owner, repo string, opts ...InstallationOption) (*Ins
 		}
 	}
 
+	filter, err := httpclient.OAuth2(tokenSource{i},
+		httpclient.WithOAuth2BoundOrigin(a.apiURL),
+		httpclient.WithOAuth2RefreshMargin(renewalMargin),
+		httpclient.WithOAuth2RefreshTimeout(exchangeTimeout),
+		httpclient.WithOAuth2Clock(a.clock))
+	if err != nil {
+		return nil, fmt.Errorf("github: %w", err)
+	}
+
+	i.filter = filter
+
 	return i, nil
+}
+
+// Filter returns the Filter that sends the installation's token to the origin of apiURL, the same one
+// at each call. An apiURL other than the App's, spelled as github.WithAPIURL was given it but for a
+// trailing slash, is a *httpclient.ConfigError.
+//
+// A request that needs a new token waits for one exchange, shared by every request waiting and not
+// ended by the context of any. A failed exchange fails the request with ErrNotInstalled or an error of
+// package github, and one that takes two minutes with a *httpclient.TokenEndpointError. The error for
+// a repository without the App matches github.ErrNotFound too, so ErrNotInstalled is asked for first.
+//
+// A 401 has the request, a write included, sent once more with another token. A second 401 is a
+// *github.TokenRejectedError.
+func (i *Installation) Filter(apiURL string) (httpclient.Filter, error) {
+	// The Filter sends a request to another origin without a token and without an error.
+	if apiURL != i.app.apiURL {
+		return nil, refused("BaseURL", "is not the API URL of the App")
+	}
+
+	return i.filter, nil
 }
 
 // isSegment reports whether name, once escaped, is one segment of a path. A server or proxy can
 // resolve a dot segment, or a slash that is escaped, to the path of another endpoint.
 func isSegment(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.Contains(name, "/")
+}
+
+// tokenSource is the httpclient.TokenSource that exchanges for the token of an Installation.
+type tokenSource struct {
+	installation *Installation
+}
+
+// Token returns a new installation token. ctx holds the values of the request that started the
+// exchange, whose error the caller of any waiting request gets.
+func (s tokenSource) Token(ctx context.Context) (httpclient.Token, error) {
+	token, err := s.installation.exchange(withoutAttributes{ctx})
+	if err != nil {
+		return httpclient.Token{}, fmt.Errorf("no installation token: %w", err)
+	}
+
+	return token, nil
+}
+
+// withoutAttributes is its parent context with the httpclient.Attributes hidden. httpclient adds to the
+// Attributes a context already carries, so without it the requests of an exchange read those of the
+// caller's request and write their own into them.
+type withoutAttributes struct {
+	context.Context
+}
+
+func (c withoutAttributes) Value(key any) any {
+	value := c.Context.Value(key)
+	if _, ok := value.(*httpclient.Attributes); ok {
+		return nil
+	}
+
+	return value
 }
 
 // exchange returns a new installation token. Its errors quote no token.
