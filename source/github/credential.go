@@ -1,9 +1,9 @@
 package github
 
 import (
-	"errors"
 	"fmt"
 
+	"go.vipengele.org/github/internal/rest"
 	"go.vipengele.org/httpclient"
 )
 
@@ -16,8 +16,8 @@ type Credential interface {
 	Filter(apiURL string) (httpclient.Filter, error)
 }
 
-// A Token is a GitHub access token. The empty Token is anonymous. A non-empty Token is refused by
-// the constructors, since no origin check keeps it on the API origin.
+// A Token is a GitHub access token. It is sent as a bearer token to the origin of the API URL,
+// its scheme, host and port, and to no other. The empty Token is anonymous.
 //
 // Formatting or marshalling a Token, alone or in an exported field, writes a placeholder in its place.
 // The token itself is written where the standard library does not call the methods of a value: a
@@ -25,13 +25,13 @@ type Credential interface {
 // that is a key of a map encoded as JSON.
 type Token string
 
-// Filter returns a nil Filter for the empty Token and an error for any other.
-func (t Token) Filter(string) (httpclient.Filter, error) {
-	if t != "" {
-		return nil, errors.New("github: a non-empty token is refused: no origin check keeps it on the API origin")
+// Filter returns the Filter that sends t to the origin of apiURL, and a nil Filter for the empty Token.
+func (t Token) Filter(apiURL string) (httpclient.Filter, error) {
+	if t == "" {
+		return nil, nil
 	}
 
-	return nil, nil
+	return rest.Bearer(apiURL, func() (string, error) { return string(t), nil })
 }
 
 const redacted = "[REDACTED:credential]"
