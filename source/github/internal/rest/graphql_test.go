@@ -101,6 +101,11 @@ func TestQueryFailsWhole(t *testing.T) {
 			[]GraphQLErrorEntry{{Type: "NOT_FOUND", Message: "no repository 'rate limit'"}},
 			"github: query Q: NOT_FOUND no repository 'rate limit'",
 		},
+		"an untyped entry quoting a rate limit": {
+			`{"errors":[{"message":"Variable $state of type IssueState! was provided invalid value (Expected \"rate limit\" to be one of: OPEN, CLOSED)"}]}`,
+			[]GraphQLErrorEntry{{Message: `Variable $state of type IssueState! was provided invalid value (Expected "rate limit" to be one of: OPEN, CLOSED)`}},
+			`github: query Q: Variable $state of type IssueState! was provided invalid value (Expected "rate limit" to be one of: OPEN, CLOSED)`,
+		},
 		"an entry of another form": {
 			`{"data":{"n":2},"errors":["text",{"type":7,"path":"a","message":"bad"}]}`,
 			[]GraphQLErrorEntry{{}, {Message: "bad"}},
@@ -141,7 +146,8 @@ func TestQueryWaitsOutARateLimit(t *testing.T) {
 	const second = time.Second
 
 	byType := `{"data":null,"errors":[{"type":"RATE_LIMITED","message":"slow down"}]}`
-	byMessage := `{"data":{"x":"` + strings.Repeat("x", 100<<10) + `"},"errors":[{"message":"You exceeded a secondary Rate Limit"}]}`
+	byMessage := `{"data":{"x":"` + strings.Repeat("x", 100<<10) + `"},"errors":[{"message":"You have exceeded a secondary Rate Limit"}]}`
+	byQuota := `{"errors":[{"message":"API rate limit exceeded for user ID 1"}]}`
 	ok := answer(200, `{"data":{"n":2}}`)
 	reset := dated(testStart(), answer(200, byType, "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", "1893553475"))
 
@@ -157,9 +163,10 @@ func TestQueryWaitsOutARateLimit(t *testing.T) {
 			[]time.Duration{7 * second}, "",
 		},
 		"by message":           {[]http.HandlerFunc{answer(200, byMessage), ok}, []time.Duration{time.Minute}, ""},
+		"by the quota message": {[]http.HandlerFunc{answer(200, byQuota), ok}, []time.Duration{time.Minute}, ""},
 		"until the reset":      {[]http.HandlerFunc{reset, ok}, []time.Duration{30 * second}, ""},
 		"past the ceiling":     {[]http.HandlerFunc{answer(200, byType, "Retry-After", "61")}, nil, "slow down"},
-		"doubled past it":      {[]http.HandlerFunc{answer(200, byMessage)}, []time.Duration{time.Minute}, "You exceeded a secondary Rate Limit"},
+		"doubled past it":      {[]http.HandlerFunc{answer(200, byMessage)}, []time.Duration{time.Minute}, "You have exceeded a secondary Rate Limit"},
 		"after a 502":          {[]http.HandlerFunc{answer(502, ""), answer(200, byType), ok}, []time.Duration{second / 2, time.Minute}, ""},
 		"last call of a quota": {[]http.HandlerFunc{answer(200, `{"data":{"n":2}}`, "X-RateLimit-Remaining", "0")}, nil, ""},
 	}
