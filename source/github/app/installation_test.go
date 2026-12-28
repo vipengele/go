@@ -558,7 +558,137 @@ func TestAFailedExchangeReachesTheCallerAtOnce(t *testing.T) {
 			if got := s.lines()[before:]; !slices.Equal(got, []string{lookupLine}) {
 				t.Errorf("%s, %s: requests = %q", name, line, got)
 			}
+
+			// Only a rate limit is kept while no token is held, so only it needs the clock to move.
+			if isA[*github.RateLimitError](err) {
+				clk.Advance(time.Second)
+			}
 		}
+	}
+}
+
+func TestARateLimitedFirstExchangeIsNotRepeatedBeforeItsRetryAt(t *testing.T) {
+	clk := clocktest.New(start())
+	s := newAPI(t, map[string]http.HandlerFunc{lookupLine: func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		answer(429, "")(w, r)
+	}})
+	c := newClient(t, newInstallation(t, newApp(t, newKey(t), s.URL, github.WithClock(clk))))
+
+	for _, step := range []struct {
+		advance  time.Duration
+		requests int
+		retryAt  time.Time
+	}{
+		{0, 1, start().Add(time.Minute)},
+		{time.Minute - time.Nanosecond, 1, start().Add(time.Minute)},
+		{time.Nanosecond, 2, start().Add(2 * time.Minute)},
+	} {
+		clk.Advance(step.advance)
+
+		err := read(t.Context(), c)
+
+		limit, ok := errors.AsType[*github.RateLimitError](err)
+		if !ok || !limit.RetryAt.Equal(step.retryAt) || len(s.lines()) != step.requests {
+			t.Errorf("at %v: err = %v after %q", clk.Now(), err, s.lines())
+		}
+	}
+}
+
+func TestAFailedRenewalIsNotRepeatedAtOnceWhileATokenIsHeld(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hangs    bool
+		kept     time.Duration
+		rejected func(error) bool
+	}{
+		"a rate limit": {false, time.Minute, isA[*github.RateLimitError]},
+		"a timeout": {true, 30 * time.Second, func(err error) bool {
+			return isA[*httpclient.TokenEndpointError](err) && errors.Is(err, context.DeadlineExceeded) &&
+				!errors.Is(err, context.Canceled)
+		}},
+	} {
+		var failing, revoked atomic.Bool
+
+		arrived := make(chan struct{}, 1)
+		clk := clocktest.New(start())
+		issued := issue(clk)
+		s := newAPI(t, map[string]http.HandlerFunc{
+			lookupLine: answer(200, `{"id":7}`),
+			tokenLine: func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case !failing.Load():
+					issued(w, r)
+				case tc.hangs:
+					arrived <- struct{}{}
+
+					<-r.Context().Done()
+				default:
+					w.Header().Set("Retry-After", "60")
+					answer(429, "")(w, r)
+				}
+			},
+			readLine: func(w http.ResponseWriter, r *http.Request) {
+				if revoked.Load() {
+					answer(401, "")(w, r)
+
+					return
+				}
+
+				answer(200, "{}")(w, r)
+			},
+		})
+		c := newClient(t, newInstallation(t, newApp(t, newKey(t), s.URL, github.WithClock(clk), github.WithTimeout(time.Hour))))
+
+		// expect reads and checks the token of the request and the exchanges made so far.
+		expect := func(token string, exchanges int) {
+			t.Helper()
+
+			result := make(chan error, 1)
+
+			go func() { result <- read(t.Context(), c) }()
+
+			select {
+			case err := <-result:
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+			case <-arrived:
+				clk.Advance(2 * time.Minute)
+
+				if err := <-result; err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+			}
+
+			s.mu.Lock()
+			got := s.requests[len(s.requests)-1].jwt
+			s.mu.Unlock()
+
+			if n := count(s.lines(), tokenLine); got != token || n != exchanges {
+				t.Errorf("%s: at %v the call carries %q after %d exchanges, want %q after %d",
+					name, clk.Now(), got, n, token, exchanges)
+			}
+		}
+
+		expect(secretToken+"1", 1)
+		clk.Advance(55 * time.Minute)
+		failing.Store(true)
+		expect(secretToken+"1", 2)
+		expect(secretToken+"1", 2)
+
+		// A 401 meets the kept error too.
+		revoked.Store(true)
+
+		if err := read(t.Context(), c); !tc.rejected(err) || count(s.lines(), tokenLine) != 2 {
+			t.Errorf("%s: a rejected token: err = %v after %q", name, err, s.lines())
+		}
+
+		revoked.Store(false)
+		failing.Store(false)
+		clk.Advance(tc.kept - time.Nanosecond)
+		expect(secretToken+"1", 2)
+		clk.Advance(time.Nanosecond)
+		expect(secretToken+"2", 3)
 	}
 }
 

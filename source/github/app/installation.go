@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -29,6 +30,9 @@ const (
 	renewalMargin = 5 * time.Minute
 	// exchangeTimeout bounds one exchange, all its requests and what is sent again of them.
 	exchangeTimeout = 2 * time.Minute
+	// failureKept is how long a failed exchange other than a rate-limited one is not repeated while
+	// the last token is unexpired.
+	failureKept = 30 * time.Second
 )
 
 var _ github.Credential = (*Installation)(nil)
@@ -129,7 +133,7 @@ func (a *App) Installation(owner, repo string, opts ...InstallationOption) (*Ins
 		}
 	}
 
-	filter, err := httpclient.OAuth2(tokenSource{i},
+	filter, err := httpclient.OAuth2(&tokenSource{installation: i},
 		httpclient.WithOAuth2BoundOrigin(a.apiURL),
 		httpclient.WithOAuth2RefreshMargin(renewalMargin),
 		httpclient.WithOAuth2RefreshTimeout(exchangeTimeout),
@@ -148,12 +152,16 @@ func (a *App) Installation(owner, repo string, opts ...InstallationOption) (*Ins
 // trailing slash, is a *httpclient.ConfigError.
 //
 // A request that needs a new token waits for one exchange, shared by every request waiting and not
-// ended by the context of any. A failed exchange fails the request with ErrNotInstalled or an error of
-// package github, and one that takes two minutes with a *httpclient.TokenEndpointError. The error for
-// a repository without the App matches github.ErrNotFound too, so ErrNotInstalled is asked for first.
+// ended by the context of any. When the exchange fails, the request is sent with the token held while
+// that is unexpired. With none, the request fails with ErrNotInstalled or an error of package github,
+// or with a *httpclient.TokenEndpointError when the exchange took two minutes. The error for a
+// repository without the App matches github.ErrNotFound too, so ErrNotInstalled is asked for first.
 //
-// A 401 has the request, a write included, sent once more with another token. A second 401 is a
-// *github.TokenRejectedError.
+// A failed exchange is not repeated at once: a rate-limited one not before its RetryAt, and any other
+// not for 30 seconds while the last token is unexpired. Until then its error stands for the exchange.
+//
+// A 401 has the request, a write included, sent once more with another token, and fails it with the
+// error of the exchange when that gives none. A second 401 is a *github.TokenRejectedError.
 func (i *Installation) Filter(apiURL string) (httpclient.Filter, error) {
 	// The Filter sends a request to another origin without a token and without an error.
 	if apiURL != i.app.apiURL {
@@ -169,20 +177,79 @@ func isSegment(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.Contains(name, "/")
 }
 
-// tokenSource is the httpclient.TokenSource that exchanges for the token of an Installation.
+// tokenSource is the httpclient.TokenSource that exchanges for the token of an Installation. It keeps
+// the error of a failed exchange, since httpclient asks it again at each request while a token is due
+// for renewal.
 type tokenSource struct {
 	installation *Installation
+
+	// mu is not held during an exchange: httpclient can start one while another still hangs.
+	mu sync.Mutex
+	// failure is the error that stands for an exchange before retryAt.
+	failure error
+	retryAt time.Time
+	// expiry is that of the last token returned, zero before the first.
+	expiry time.Time
 }
 
-// Token returns a new installation token. ctx holds the values of the request that started the
-// exchange, whose error the caller of any waiting request gets.
-func (s tokenSource) Token(ctx context.Context) (httpclient.Token, error) {
-	token, err := s.installation.exchange(withoutAttributes{ctx})
-	if err != nil {
-		return httpclient.Token{}, fmt.Errorf("no installation token: %w", err)
+// Token returns a new installation token, or the error kept of a failed exchange. ctx holds the values
+// of the request that started the exchange, whose error the caller of any waiting request gets.
+func (s *tokenSource) Token(ctx context.Context) (httpclient.Token, error) {
+	if err := s.kept(); err != nil {
+		return httpclient.Token{}, err
 	}
 
+	token, err := s.installation.exchange(withoutAttributes{ctx})
+	// Only the refresh timeout ends ctx, and httpclient then drops a token too. The exchange can report
+	// that as context.Canceled, which a later caller would take for the end of its own context.
+	if _, limited := errors.AsType[*github.RateLimitError](err); ctx.Err() != nil && !limited {
+		err = &httpclient.TokenEndpointError{Err: context.Cause(ctx)}
+	}
+
+	if err != nil {
+		err = fmt.Errorf("no installation token: %w", err)
+		s.keep(err)
+
+		return httpclient.Token{}, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.failure, s.expiry = nil, token.Expiry
+
 	return token, nil
+}
+
+// kept returns the error that stands for an exchange now, nil when one is to be made.
+func (s *tokenSource) kept() error {
+	now := s.installation.app.clock.Now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if now.Before(s.retryAt) {
+		return s.failure
+	}
+
+	return nil
+}
+
+// keep has err stand for the exchanges until GitHub's rate limit ends, or for failureKept but not past
+// the expiry of the last token.
+func (s *tokenSource) keep(err error) {
+	retryAt := s.installation.app.clock.Now().Add(failureKept)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if limit, ok := errors.AsType[*github.RateLimitError](err); ok {
+		retryAt = limit.RetryAt
+	} else if s.expiry.Before(retryAt) {
+		retryAt = s.expiry
+	}
+
+	s.failure, s.retryAt = err, retryAt
 }
 
 // withoutAttributes is its parent context with the httpclient.Attributes hidden. httpclient adds to the
