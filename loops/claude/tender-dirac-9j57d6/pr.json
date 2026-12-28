@@ -593,9 +593,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The mechanism is real, but paginate is reached only through List and ListWrapped, which only tests call; the package is internal and no exported function takes a ListOptions.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/page.go:53-56",
@@ -647,9 +648,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The mechanism is real, but only tests call List and ListWrapped; QueryPages has its own loop, which ends on HasNextPage, so it cannot fail this way.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/page.go:53-56",
@@ -732,13 +734,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "0fc13306f40d90a212b714bf75316d85939c668a",
-    "pass": 4,
-    "review_base": null,
-    "started": "2026-12-28T07:33:15Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -832,6 +828,20 @@
       "pass": 4,
       "recorded": "2026-12-28T07:33:12Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "085f7d6f9cc7",
+        "4ede4b800f21"
+      ],
+      "head_after": "0fc13306f40d90a212b714bf75316d85939c668a",
+      "head_before": "0fc13306f40d90a212b714bf75316d85939c668a",
+      "pass": 4,
+      "recorded": "2026-12-28T07:33:44Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
