@@ -1,4 +1,4 @@
-// Package rest sends requests to GitHub's REST API: it sets the headers GitHub asks for, waits out
+// Package rest sends requests to GitHub's REST and GraphQL APIs: it sets the headers GitHub asks for, waits out
 // rate limits, sends again what may be sent again, and returns a refusal as a typed error (ADR-0101).
 //
 // Every request of the module is sent here.
