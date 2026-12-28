@@ -2,9 +2,9 @@ package config_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -206,6 +206,72 @@ func TestEditDeclinedLeavesTheOriginalUntouched(t *testing.T) {
 			assertNoTempDir(t, opts.Path)
 		})
 	}
+}
+
+func TestEditRefusesALink(t *testing.T) {
+	const original = "name: tool\n"
+	for _, tt := range []struct {
+		name string
+		// relative is what the link holds, or empty for the absolute path of the target.
+		relative string
+		missing  bool
+	}{
+		{name: "absolute"},
+		{name: "relative", relative: filepath.Join("..", "dotfiles", "dot.yaml")},
+		{name: "dangling", missing: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(dir, "dotfiles", "dot.yaml")
+			path := filepath.Join(dir, "tool", "config.yaml")
+			if err := errors.Join(os.Mkdir(filepath.Dir(target), 0o700), os.Mkdir(filepath.Dir(path), 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.missing {
+				if err := os.WriteFile(target, []byte(original), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(cmp.Or(tt.relative, target), path); err != nil {
+				t.Skipf("no symbolic links: %v", err)
+			}
+			r := runEdit(t, config.Options[testConfig]{Path: path, Defaults: defaults(), Editor: neverCalled(t)}, terminalEnv(""))
+			want := "config edit: " + path + " is a symbolic link to " + target +
+				`: edit that file, then run "config validate"`
+			if r.err == nil || r.err.Error() != want {
+				t.Errorf("Run = %v, want %q", r.err, want)
+			}
+			assertNoTempDir(t, path)
+			if info, err := os.Lstat(path); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+				t.Errorf("Lstat = %v, %v; want the link kept", info, err)
+			}
+			if tt.missing {
+				if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("Lstat of the target = %v, want it not made", err)
+				}
+				return
+			}
+			assertFile(t, target, original)
+			assertNoTempDir(t, target)
+		})
+	}
+}
+
+func TestEditFollowsALinkedDirectory(t *testing.T) {
+	opts, _ := editWith(t, "name: tool\n", validEdit)
+	file, link := opts.Path, filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(file), link); err != nil {
+		t.Skipf("no symbolic links: %v", err)
+	}
+	opts.Path = filepath.Join(link, filepath.Base(file))
+	if r := runEdit(t, opts, terminalEnv("")); r.err != nil {
+		t.Fatalf("Run: %v", r.err)
+	}
+	assertFile(t, file, validEdit)
+	assertNoTempDir(t, file)
 }
 
 func TestEditReadsEveryAnswerFromOneReader(t *testing.T) {
@@ -527,44 +593,26 @@ func TestEditFailsWhenTheDirectoryCannotBeCreated(t *testing.T) {
 	assertContent(t, parent, "x")
 }
 
-// TestEditFailsBeforeTheEditorWhereItCannotWrite uses /proc/self, whose directories exist and take no
-// new file or directory, whoever runs the test.
-func TestEditFailsBeforeTheEditorWhereItCannotWrite(t *testing.T) {
+// TestEditFailsWhenNoTemporaryDirectoryCanBeMade uses /proc/self, a directory that exists and in
+// which no directory can be created, whoever runs the test.
+func TestEditFailsWhenNoTemporaryDirectoryCanBeMade(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("needs the Linux /proc filesystem")
 	}
-	const original = "name: tool\n"
-	dir := t.TempDir()
-	file, link := filepath.Join(dir, "config.yaml"), filepath.Join(dir, "link.yaml")
-	if err := os.WriteFile(file, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
+	if info, err := os.Stat("/proc/self"); err != nil || !info.IsDir() {
+		t.Skip("no /proc/self directory")
 	}
-	if err := os.Symlink("/proc/self/status", link); err != nil {
-		t.Fatal(err)
+	opts := config.Options[testConfig]{
+		Path:     "/proc/self/config.yaml",
+		Defaults: defaults(),
+		Editor:   neverCalled(t),
 	}
-	open, err := os.Open(file)
-	if err != nil {
-		t.Fatal(err)
+	r := runEdit(t, opts, terminalEnv(""))
+	if r.err == nil {
+		t.Fatal("Run succeeded, want the temporary directory error")
 	}
-	defer func() { _ = open.Close() }()
-	tests := []struct{ name, path string }{
-		{"no directory can be made", "/proc/self/sub/config.yaml"},
-		{"a missing file", "/proc/self/config.yaml"},
-		{"a link to a file there", link},
-		// The directory of the file can be written, the one of the link cannot.
-		{"a link there", fmt.Sprintf("/proc/self/fd/%d", open.Fd())},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := runEdit(t, config.Options[testConfig]{Path: tt.path, Defaults: defaults(), Editor: neverCalled(t)}, terminalEnv(""))
-			if r.err == nil || !strings.HasPrefix(r.err.Error(), "config edit: ") {
-				t.Errorf("Run = %v, want an error starting with %q", r.err, "config edit: ")
-			}
-			assertContent(t, file, original)
-			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
-				t.Errorf("directory holds %v, %v; want the file and the link alone", entries, err)
-			}
-		})
+	if !strings.HasPrefix(r.err.Error(), "config edit: ") {
+		t.Errorf("error %q does not start with %q", r.err, "config edit: ")
 	}
 }
 
@@ -630,29 +678,34 @@ func TestEditFailsWhenTheEditorRemovesTheCopy(t *testing.T) {
 	assertNoTempDir(t, opts.Path)
 }
 
-// TestEditKeepsTheCopyItCannotWrite has the editor turn the configuration file into a non-empty
-// directory, which nothing can replace.
-func TestEditKeepsTheCopyItCannotWrite(t *testing.T) {
+// TestEditReportsAFailedReplace has the editor turn the configuration file into a non-empty
+// directory, which a valid copy cannot be renamed over.
+func TestEditReportsAFailedReplace(t *testing.T) {
 	opts := options(t, "name: tool\n")
-	var copied string
 	opts.Editor = func(_ context.Context, _ *spec.Env, path string) error {
-		copied = path
-		return errors.Join(
-			os.WriteFile(path, []byte(validEdit), 0o600),
-			os.Remove(opts.Path),
-			os.Mkdir(opts.Path, 0o700),
-			os.WriteFile(filepath.Join(opts.Path, "inside"), []byte("x"), 0o600),
-		)
+		if err := os.WriteFile(path, []byte(validEdit), 0o600); err != nil {
+			return err
+		}
+		if err := os.Remove(opts.Path); err != nil {
+			return err
+		}
+		if err := os.Mkdir(opts.Path, 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(opts.Path, "inside"), []byte("x"), 0o600)
 	}
 	r := runEdit(t, opts, terminalEnv(""))
-	if want := "config edit: the edit is kept in " + copied + ": state: "; r.err == nil || !strings.HasPrefix(r.err.Error(), want) {
-		t.Errorf("Run = %v, want an error starting with %q", r.err, want)
+	if r.err == nil {
+		t.Fatal("Run succeeded, want the replace error")
+	}
+	if want := "config edit: state: rename "; !strings.HasPrefix(r.err.Error(), want) {
+		t.Errorf("error %q does not start with %q", r.err, want)
 	}
 	if strings.Contains(r.stderr, "updated") {
 		t.Errorf("stderr = %q, want no update reported", r.stderr)
 	}
 	assertContent(t, filepath.Join(opts.Path, "inside"), "x")
-	assertContent(t, copied, validEdit)
+	assertNoTempDir(t, opts.Path)
 }
 
 func TestEditReportsAPromptItCannotWrite(t *testing.T) {
@@ -695,146 +748,4 @@ func TestEditReportsAnAnswerItCannotRead(t *testing.T) {
 	}
 	assertContent(t, opts.Path, original)
 	assertNoTempDir(t, opts.Path)
-}
-
-func TestEditWritesTheFileALinkLeadsTo(t *testing.T) {
-	tests := []struct {
-		name string
-		// link makes a link at path that leads to target.
-		link func(path, target string) error
-	}{
-		{"absolute", func(path, target string) error { return os.Symlink(target, path) }},
-		{"relative", func(path, target string) error {
-			rel, err := filepath.Rel(filepath.Dir(path), target)
-			return errors.Join(err, os.Symlink(rel, path))
-		}},
-		{"through a link", func(path, target string) error {
-			second := path + ".link"
-			return errors.Join(os.Symlink(target, second), os.Symlink(second, path))
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			opts, fake := editWith(t, "", validEdit)
-			target := filepath.Join(t.TempDir(), "dot.yaml")
-			if err := os.WriteFile(target, []byte("name: tool\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := tt.link(opts.Path, target); err != nil {
-				t.Skipf("cannot link: %v", err)
-			}
-			link, err := os.Readlink(opts.Path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var opened string
-			opts.Editor = func(ctx context.Context, env *spec.Env, path string) error {
-				opened = path
-				return fake.edit(ctx, env, path)
-			}
-			r := runEdit(t, opts, terminalEnv(""))
-			if r.err != nil {
-				t.Fatalf("Run: %v", r.err)
-			}
-			if got, err := os.Readlink(opts.Path); err != nil || got != link {
-				t.Errorf("link after the edit = %q, %v; want %q", got, err, link)
-			}
-			assertFile(t, target, validEdit)
-			assertNoTempDir(t, target)
-			if got := fake.seen[0]; got != "name: tool\n" {
-				t.Errorf("editor opened %q, want the target's content", got)
-			}
-			if got, want := filepath.Base(opened), filepath.Base(opts.Path); got != want {
-				t.Errorf("editor opened a copy named %q, want %q", got, want)
-			}
-			if got, want := filepath.Dir(filepath.Dir(opened)), filepath.Dir(opts.Path); got != want {
-				t.Errorf("temporary directory made in %q, want %q, beside the link", got, want)
-			}
-			if want := opts.Path + " updated"; !strings.Contains(r.stderr, want) {
-				t.Errorf("stderr = %q, want %q", r.stderr, want)
-			}
-		})
-	}
-}
-
-func TestEditRefusesALinkToAMissingFile(t *testing.T) {
-	opts := options(t, "")
-	opts.Editor = neverCalled(t)
-	target := filepath.Join(t.TempDir(), "missing.yaml")
-	if err := os.Symlink(target, opts.Path); err != nil {
-		t.Skipf("cannot link: %v", err)
-	}
-	r := runEdit(t, opts, terminalEnv(""))
-	if !errors.Is(r.err, fs.ErrNotExist) {
-		t.Fatalf("Run = %v, want an error matching fs.ErrNotExist", r.err)
-	}
-	for _, want := range []string{opts.Path, filepath.Base(target)} {
-		if !strings.Contains(r.err.Error(), want) {
-			t.Errorf("error %q does not name %q", r.err, want)
-		}
-	}
-	if got, err := os.Readlink(opts.Path); err != nil || got != target {
-		t.Errorf("link after the refusal = %q, %v; want %q", got, err, target)
-	}
-	assertNoTempDir(t, opts.Path)
-	assertNoTempDir(t, target)
-}
-
-func TestEditRefusesALinkToADirectory(t *testing.T) {
-	opts := options(t, "")
-	opts.Editor = neverCalled(t)
-	target := t.TempDir()
-	if err := os.Symlink(target, opts.Path); err != nil {
-		t.Skipf("cannot link: %v", err)
-	}
-	r := runEdit(t, opts, terminalEnv(""))
-	if r.err == nil || !strings.Contains(r.err.Error(), "is not a regular file") {
-		t.Errorf("Run = %v, want the refusal of what is not a regular file", r.err)
-	}
-}
-
-// lateSave is a configuration whose check saves the content of late over the file at path, once, as
-// an editor still running does.
-type lateSave struct {
-	Name string
-	Port int
-}
-
-var late struct{ path, content string } //nolint:gochecknoglobals // cfg.Load hands Validate nothing but the values of the configuration
-
-func (lateSave) Validate() error {
-	path := late.path
-	if path == "" {
-		return nil
-	}
-	late.path = ""
-	return os.WriteFile(path, []byte(late.content), 0o600)
-}
-
-func TestEditChecksACopyThatChangesDuringTheCheckAgain(t *testing.T) {
-	tests := []struct {
-		name, content, want string
-		fails               bool
-	}{
-		{"valid", "name: late\n", "name: late\n", false},
-		{"invalid", "bogus: 1\n", "name: tool\n", true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.yaml")
-			if err := os.WriteFile(path, []byte("name: tool\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			late.content = tt.content
-			opts := config.Options[lateSave]{Path: path, Editor: func(_ context.Context, _ *spec.Env, copied string) error {
-				late.path = copied
-				return os.WriteFile(copied, []byte(validEdit), 0o600)
-			}}
-			err := subcommand(t, config.New(opts), "edit").Run(context.Background(), spec.NewInvocation(terminalEnv("n\n"), nil, nil))
-			if tt.fails != errors.Is(err, config.ErrEditAbandoned) || (!tt.fails && err != nil) {
-				t.Errorf("Run = %v, want the edit abandoned: %t", err, tt.fails)
-			}
-			assertContent(t, path, tt.want)
-		})
-	}
 }

@@ -113,8 +113,7 @@ func Replace(tmp, final string, mode os.FileMode) error {
 // temporary file in path's directory and moves it over path with Replace. The temporary file
 // never remains after WriteFile returns, whether it succeeds or fails. The directory must
 // exist. The file belongs to the account that writes it, whoever owned the file it replaces,
-// unless WithInheritedOwner is given. A symbolic link at path is itself replaced, and the file it
-// leads to keeps its content.
+// unless WithInheritedOwner is given.
 func WriteFile(path string, data []byte, mode os.FileMode, opts ...Option) error {
 	s := newSteps()
 	for _, opt := range opts {

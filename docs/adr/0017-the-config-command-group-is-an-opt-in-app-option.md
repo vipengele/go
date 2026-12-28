@@ -38,27 +38,20 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
   and line, or the environment variable.
 - **`edit`.** The editor is `$VISUAL`, then `$EDITOR`, read through `inv.Env.LookupEnv` and split on
   whitespace so `code -w` works; with neither, it fails. It needs a terminal on the standard input.
-  It makes a temporary directory `.edit-*` of mode 0700 beside `config.yaml` and edits a copy there,
-  named `config.yaml` so problems read `config.yaml:3`; a missing file is seeded with the commented
-  default. An invalid result prints its problems and prompts `re-edit? [Y/n]` on the same copy;
-  declining, or leaving the copy unchanged, leaves the original untouched. The bytes that were checked
-  replace the file at 0600 by `state.WriteFile` of `go.vipengele.org/cli/state`, which syncs the file
-  and its directory. When `config.yaml` is a symbolic link, as a dotfile manager makes it, "the file"
-  is the one the link leads to, and the link stays. A link that leads to no file, and anything but a
-  regular file, is an error before any editor opens.
-- **An edit is not lost to a failed write.** A directory of the file that cannot be written, as behind
-  a link into a read-only store, is an error before the editor opens. When the write fails all the
-  same, the temporary directory stays and the error names the copy. In every other case it is removed.
-- **Root edits only below its own directories.** For the effective uid 0, `edit` ends before it creates
-  anything when the path of `config.yaml` passes through a directory another account owns, directly or
-  behind a link. That account can change the directory while the editor is open, and so choose which
-  file root reads and overwrites. The rule is the one `update` holds the `StateDir` to (ADR-0027): the
-  owner decides, not the mode. So `sudo` with a kept `HOME` is refused; the error names the directory
-  and its owner and says to run the command as that account.
-- **The editor's streams.** The default launcher hands
-  the editor the invocation's standard streams as they are and so requires all three to be
-  `*os.File`, because `exec.Cmd` copies any other reader or writer through a pipe and the editor
-  then has no terminal; tests inject an `Editor` instead.
+  It makes a temporary directory beside the file and edits a copy there, named `config.yaml` so
+  problems read `config.yaml:3`; a missing file is seeded with the commented default. An invalid
+  result prints its problems and prompts `re-edit? [Y/n]` on the same copy; declining, or leaving
+  the copy unchanged, leaves the original untouched. A valid result is chmodded 0600 and renamed
+  over the file by `state.Replace` of `go.vipengele.org/cli/state`, which syncs the file and its
+  directory; the chmod follows the editor because an editor that saves by rename leaves a new inode
+  at the umask default. The temporary directory is removed on every exit but a cancelled re-edit,
+  described below. The default launcher hands the editor the invocation's standard streams as
+  they are and so requires all three to be `*os.File`, because `exec.Cmd` copies any other reader or
+  writer through a pipe and the editor then has no terminal; tests inject an `Editor` instead.
+- **A linked file is not edited.** When `config.yaml` is itself a symbolic link, as a dotfile manager
+  makes it, dangling or not, `edit` ends before it creates anything; the error names what the link
+  leads to and says to edit that file and run `config validate`. The rename would replace the link and
+  leave the file behind it as it was. A linked directory above the file is followed.
 - **Interrupts while the editor is open.** They belong to the editor, as under `git`: the terminal
   sends Ctrl-C to the run and to the editor, and an editor may go on after it. The default launcher
   holds the run's interrupts (`internal/interrupt`) from just before the process starts until it has
@@ -67,6 +60,10 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
   ending the editor first. Any other cancellation of the run's context still kills the editor. An
   injected `Editor` holds nothing; its contract is the run's context. A run under a `host.Host` has
   no `Interrupts` to hold, so there a signal stops the Host and kills the editor.
+- **A cancelled re-edit keeps the copy.** The re-edit prompt does not hold interrupts and does not end
+  on one. When the run is cancelled by the time the user answers to edit again, no editor can start, so
+  the temporary directory stays and `edit` writes the copy's path on stderr itself: the run then exits
+  130, which writes no error.
 - **Skips.** `path`, `validate`, `edit` and the App's `version` carry `spec.SkipConfig`. Annotations
   belong to one command and are not inherited, so each says so. `show` is not skipped: it reads the
   loaded configuration and fails on a broken file, and `validate` is the diagnostic.
@@ -113,13 +110,8 @@ The group is made of `*spec.Command` values (ADR-0005), not cobra commands: cobr
 - **Validating the full stack, environment included, in `validate` and `edit`.** A variable set in
   the shell would make a file look broken, or hide that it is, and `edit` would refuse a valid file
   because of the environment of whoever runs it.
-- **Editing the copy beside the file a link leads to.** Another account may be able to write to that
-  directory and could put a directory of its own in the place of the copy's.
-- **Editing the copy in the system's temporary directory.** `$TMPDIR` can name a directory of another
-  account, as under `sudo -E`, with the same result.
-- **Letting root edit in another account's tree and giving the file to that account.** Holding every
-  directory of the path open from the first read to the write would be needed to be safe, for a command
-  the account can run itself.
+- **Writing the file a link leads to.** It may be in a directory another account can write, and that
+  account could then choose which file the write reaches.
 - **Running the editor under `context.WithoutCancel`.** A second Ctrl-C would still abandon the run and
   leave the editor on a terminal the shell has taken back.
 - **Running the editor in a process group of its own.** Ctrl-Z would no longer suspend the tool with

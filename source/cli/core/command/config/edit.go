@@ -40,36 +40,34 @@ var ErrNotFileStdio = errors.New("the editor needs the standard streams to be fi
 const editMode = 0o600
 
 // newEdit returns "config edit", which opens a copy of the file at opts.Path in an editor and
-// replaces that file with it once the editor leaves it valid.
+// moves it over opts.Path once the editor leaves it valid.
 //
-// The file is the one opts.Path leads to when it is a symbolic link, which stays as it is. A link
-// that leads to no file, and anything there but a regular file, is an error, and no editor is opened.
+// An opts.Path that is itself a symbolic link, dangling or not, is an error naming what it leads to,
+// and the command creates nothing: the rename would replace the link and leave the file behind it as
+// it was. A link among the directories above opts.Path is followed.
 //
 // The standard input must be a terminal, as [spec.Env.IsTerminal] reports it; otherwise the
 // command returns an error matching [ErrNoTerminal] and creates nothing. The editor is
 // opts.Editor, or with a nil opts.Editor the program $VISUAL names, else $EDITOR, as the
 // invocation's Env looks them up; with neither the error matches [ErrNoEditor].
 //
-// Run by root, the command refuses an opts.Path that passes through a directory of another account,
-// itself or behind a link, and creates nothing: that account could choose what root reads and
-// writes. The error says to run the command as that account.
-//
 // The copy is a file with the base name of opts.Path, so that problems name "config.yaml:3", in a
-// new directory ".edit-*" of mode 0700 beside opts.Path. The directory of opts.Path is created with
-// mode 0700 when it is missing. A directory of the file that cannot be written is an error before the
-// editor opens. When the write fails all the same, the temporary directory stays and the error names
-// the copy in it; however else the command ends, the directory is removed. The copy holds the bytes
-// of the file, or the commented default [cfg.Seed] writes when there is no file.
+// new directory ".edit-*" beside opts.Path. The directory of opts.Path is created with mode 0700
+// when it is missing, and the temporary directory is removed however the command ends, but for a
+// cancelled re-edit. The copy holds the bytes of the file, or the commented default [cfg.Seed]
+// writes when there is no file.
 //
 // Once the editor returns, the copy is checked as "config validate" checks the file: the defaults
 // under the copy, parsed strictly, and the result checked by T's Validator; the environment is not
 // read. A copy whose bytes equal what it started with is no change: the command writes "no
 // changes" on stderr and leaves opts.Path as it is, which for a missing file means no file is
-// created. The bytes of a valid changed copy replace the file by [state.WriteFile], with mode 0600.
-// An invalid copy has its problems written on stderr, followed by the prompt "re-edit? [Y/n]" answered by a line of the standard input: an empty
-// answer, "y" or "yes" opens the same copy again, and "n", "no" or the end of the input declines,
-// returning an error matching [ErrEditAbandoned] with opts.Path untouched. Any other answer asks
-// again.
+// created. A valid changed copy is given mode 0600 and renamed over opts.Path. An invalid copy has
+// its problems written on stderr, followed by the prompt "re-edit? [Y/n]" answered by a line of
+// the standard input: an empty answer, "y" or "yes" opens the same copy again, and "n", "no" or
+// the end of the input declines, returning an error matching [ErrEditAbandoned] with opts.Path
+// untouched. Any other answer asks again. When ctx is done by the time the answer is to edit again,
+// no editor can start: the copy stays, and its path is written on stderr and is in the error, which
+// wraps that of ctx. The error alone would not show it, as an interrupted run writes none.
 func newEdit[T any](opts Options[T]) *spec.Command {
 	return &spec.Command{
 		Name:        "edit",
@@ -88,25 +86,18 @@ func newEdit[T any](opts Options[T]) *spec.Command {
 				}
 				editor = launcher(argv)
 			}
-			return edit(ctx, inv, opts, editor, currentAccount())
+			return edit(ctx, inv, opts, editor)
 		},
 	}
 }
 
-// edit runs "config edit" for opts with editor as who, once the terminal and the editor are settled.
-func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], editor Editor, who account) error {
-	file, err := resolve(opts.Path)
-	if err == nil {
-		err = who.checkPath(opts.Path)
-	}
-	if err != nil {
-		return fmt.Errorf("config edit: %s: %w", opts.Path, err)
+// edit runs "config edit" for opts with editor, once the terminal and the editor are settled.
+func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], editor Editor) error {
+	if err := refuseLink(opts.Path); err != nil {
+		return fmt.Errorf("config edit: %w", err)
 	}
 	dir := filepath.Dir(opts.Path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("config edit: %w", err)
-	}
-	if err := checkWritable(filepath.Dir(file)); err != nil {
 		return fmt.Errorf("config edit: %w", err)
 	}
 	tempDir, err := os.MkdirTemp(dir, ".edit-*")
@@ -121,7 +112,7 @@ func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], edi
 	}()
 
 	temp := filepath.Join(tempDir, filepath.Base(opts.Path))
-	start, err := prepareCopy(opts, file, temp)
+	start, err := prepareCopy(opts, temp)
 	if err != nil {
 		return fmt.Errorf("config edit: %w", err)
 	}
@@ -131,7 +122,7 @@ func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], edi
 		if err := editor(ctx, inv.Env, temp); err != nil {
 			return fmt.Errorf("config edit: editor: %w", err)
 		}
-		edited, problems, err := check(opts, temp)
+		edited, err := os.ReadFile(filepath.Clean(temp))
 		if err != nil {
 			return fmt.Errorf("config edit: %w", err)
 		}
@@ -139,15 +130,15 @@ func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], edi
 			inv.Success("no changes: %s is unchanged", opts.Path)
 			return nil
 		}
-		if problems == nil {
-			if err := state.WriteFile(file, edited, editMode); err != nil {
-				keep = true
-				return fmt.Errorf("config edit: the edit is kept in %s: %w", temp, err)
+		_, loadErr := cfg.Load(opts.Defaults, cfg.File(temp))
+		if loadErr == nil {
+			if err := state.Replace(temp, opts.Path, editMode); err != nil {
+				return fmt.Errorf("config edit: %w", err)
 			}
 			inv.Success("%s updated", opts.Path)
 			return nil
 		}
-		inv.Error("%s", problems)
+		inv.Error("%s", loadErr)
 		again, err := askReEdit(inv.Env.Stderr, answers)
 		if err != nil {
 			return fmt.Errorf("config edit: %w", err)
@@ -155,56 +146,32 @@ func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], edi
 		if !again {
 			return fmt.Errorf("config edit: %w: %s unchanged", ErrEditAbandoned, opts.Path)
 		}
-	}
-}
-
-// resolve returns the file path leads to through symbolic links, and path itself when nothing is
-// there. A link that leads to no file is an error, and so is anything but a regular file.
-func resolve(path string) (string, error) {
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		return path, nil
-	}
-	file, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return file, err
-	}
-	info, err := os.Stat(file)
-	if err == nil && !info.Mode().IsRegular() {
-		err = fmt.Errorf("%s is not a regular file", file)
-	}
-	return file, err
-}
-
-// checkWritable returns an error when no file can be created in dir and removed again.
-func checkWritable(dir string) error {
-	f, err := os.CreateTemp(dir, ".edit-*")
-	if err != nil {
-		return err
-	}
-	return errors.Join(f.Close(), os.Remove(f.Name()))
-}
-
-// check returns the content of the copy at temp and the problems [cfg.Load] finds in exactly that
-// content. The loader reads the copy itself, so a copy that changes meanwhile is checked again.
-func check[T any](opts Options[T], temp string) (edited []byte, problems, err error) {
-	edited, err = os.ReadFile(filepath.Clean(temp))
-	for err == nil {
-		_, problems = cfg.Load(opts.Defaults, cfg.File(temp))
-		loaded := edited
-		edited, err = os.ReadFile(filepath.Clean(temp))
-		if bytes.Equal(edited, loaded) {
-			break
+		if err := ctx.Err(); err != nil {
+			keep = true
+			inv.Error("the edit is kept in %s", temp)
+			return fmt.Errorf("config edit: the edit is kept in %s: %w", temp, err)
 		}
 	}
-	return edited, problems, err
 }
 
-// prepareCopy writes the copy the editor opens at temp, which does not exist yet: the bytes of file,
-// or the default [cfg.Seed] writes when there is none. It returns the copy's content, against which
-// the edited copy is compared. file is what [resolve] returned, so that the file read is the one the
-// edit replaces, wherever the link leads by now.
-func prepareCopy[T any](opts Options[T], file, temp string) ([]byte, error) {
-	data, err := os.ReadFile(filepath.Clean(file))
+// refuseLink returns an error when path is itself a symbolic link, naming the file it leads to, or
+// what the link holds when it leads to none.
+func refuseLink(path string) error {
+	link, err := os.Readlink(path)
+	if err != nil {
+		return nil // Not a link: what else is wrong with path, reading it reports.
+	}
+	if file, err := filepath.EvalSymlinks(path); err == nil {
+		link = file
+	}
+	return fmt.Errorf("%s is a symbolic link to %s: edit that file, then run \"config validate\"", path, link)
+}
+
+// prepareCopy writes the copy the editor opens at temp, which does not exist yet: the bytes of the
+// file at opts.Path, or the default [cfg.Seed] writes when there is none. It returns the copy's
+// content, against which the edited copy is compared.
+func prepareCopy[T any](opts Options[T], temp string) ([]byte, error) {
+	data, err := os.ReadFile(opts.Path)
 	switch {
 	case err == nil:
 		return data, state.WriteFile(temp, data, editMode)

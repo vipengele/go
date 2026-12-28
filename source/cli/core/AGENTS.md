@@ -197,12 +197,10 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   is present and lists each file it covered on stderr on success, `show` prints a header naming each
   layer (defaults, file, overlay, env) and key / value / origin of the full stack from the context
   (`ErrNotLoaded` without one; JSON keeps `path` and adds `layers [{name, path}]`), `edit` edits a
-  copy in a 0700 directory `.edit-*` beside `config.yaml` (the link, not its target) and replaces the
-  file at 0600 only when the copy validates (user file only, so it cannot see a problem that appears only once the overlay is
-  merged; `path` is the user file too), writing the file a symbolic link leads to and keeping the
-  link (one that leads to no file, or anything but a regular file, is an error, and so is a directory
-  it cannot write, before the editor opens), refusing root a path through a directory of another account (`owner.go`), keeping
-  the copy when the write fails, with a `re-edit? [Y/n]` prompt; editor `$VISUAL` then
+  copy in a `.edit-*` directory beside the file and replaces the file at 0600 only when the copy
+  validates (user file only, so it cannot see a problem that appears only once the overlay is
+  merged; `path` is the user file too), with a `re-edit? [Y/n]` prompt, refusing a file that is itself
+  a symbolic link and keeping the copy when the run is cancelled at the prompt; editor `$VISUAL` then
   `$EDITOR`, via `Options.Editor` in tests, else the default launcher, which needs `*os.File` stdio
   and holds the run's interrupts while the editor runs; an `Options.Editor` holds nothing.
   `path`, `validate` and `edit` carry `SkipConfig`; `show` does not. JSON follows
@@ -219,8 +217,8 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   code is in `cli/core`. `ParseLevel(s)` reads `debug|info|warn|error` in any letter case. A leaf
   package that never imports `cli`; `cli.WithLogging` drives it from the flags. Redaction is
   asserted through `Setup`'s writer (`Options.Writer`), not through a `logtest` recorder.
-- `edit` replaces the file with `WriteFile` from `go.vipengele.org/cli/state`,
-  given exactly the bytes that were checked.
+- `edit` replaces the file with `Replace` from `go.vipengele.org/cli/state`, which chmods, syncs and
+  renames the validated copy and syncs the directory.
 
 ## Gotchas
 

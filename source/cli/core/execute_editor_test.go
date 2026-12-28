@@ -2,10 +2,13 @@ package cli_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -227,5 +230,69 @@ func TestCancellingTheParentContextEndsTheEditor(t *testing.T) {
 	r.wantCode(cli.ExitError)
 	if _, err := os.Stat(r.path); !os.IsNotExist(err) {
 		t.Errorf("Stat of the configuration file = %v, want none written", err)
+	}
+}
+
+// readerFunc is an io.Reader that calls itself.
+type readerFunc func(p []byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// TestAnInterruptAtTheReEditPromptKeepsTheEdit interrupts the run while the prompt waits for the
+// answer, which is then to edit again.
+func TestAnInterruptAtTheReEditPromptKeepsTheEdit(t *testing.T) {
+	const invalid = "bogus: 1\n"
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	interrupts := make(chan struct{})
+	var (
+		runCtx context.Context
+		opened []string
+		stderr bytes.Buffer
+	)
+	group := config.New(config.Options[editorConfig]{
+		Path: path,
+		Editor: func(ctx context.Context, _ *spec.Env, temp string) error {
+			runCtx, opened = ctx, append(opened, temp)
+			return os.WriteFile(temp, []byte(invalid), 0o600)
+		},
+	})
+	env := &spec.Env{
+		Stdin: readerFunc(func(p []byte) (int, error) {
+			interrupts <- struct{}{}
+			await(t, runCtx.Done(), "the interrupt to cancel the run")
+			return copy(p, "\n"), nil
+		}),
+		Stdout: io.Discard, Stderr: &stderr,
+		Terminal:   func(spec.Stream) bool { return true },
+		Interrupts: interrupts,
+	}
+	root := &spec.Command{Name: "tool", Commands: []*spec.Command{group}}
+	var err error
+	for _, c := range group.Commands {
+		if run := c.Run; c.Name == "edit" {
+			c.Run = func(ctx context.Context, inv *spec.Invocation) error {
+				err = run(ctx, inv)
+				return err
+			}
+		}
+	}
+	if code := cli.ExecuteArgs(env, root, []string{"config", "edit"}); code != cli.ExitInterrupted {
+		t.Errorf("code %d, want %d", code, cli.ExitInterrupted)
+	}
+	if len(opened) != 1 {
+		t.Fatalf("editor opened %d times, want once", len(opened))
+	}
+	if got, readErr := os.ReadFile(opened[0]); readErr != nil || string(got) != invalid {
+		t.Errorf("copy holds %q, %v; want the edit", got, readErr)
+	}
+	want := "the edit is kept in " + opened[0]
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want context.Canceled with %q", err, want)
+	}
+	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+		t.Errorf("Stat of the configuration file = %v, want none written", statErr)
 	}
 }
