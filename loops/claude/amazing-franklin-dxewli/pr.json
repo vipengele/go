@@ -297,9 +297,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:cleartext-credential",
+      "check_reason": "My own search finds nothing that supplies a remote http API URL. The default is https (source/github/internal/rest/options.go:12). WithAPIURL's only callers are tests and the example at source/github/example_test.go:14, which is https. source/github/app/app.go only passes the caller's options on. No other project in the tree imports the module, and .toleo.yaml:6-7 excludes it from releases. ADR-0101:36 says the API URL never comes from the environment. The documented GitHub Enterprise URL is https, and http is documented only for a server on the local machine (source/github/options.go:15-20). The code accepts the value, but nobody ships or documents it, so the security harm is not reached.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:15-21",
@@ -353,9 +354,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model",
+      "check_reason": "The finding calls a remote http URL the option's documented public use. It is not: source/github/options.go:15-20 gives an https Enterprise URL and keeps http for a local server. No non-test caller, workflow or configuration supplies an http URL, no other project imports the module, and it is excluded from releases (.toleo.yaml:6-7). The missing threat-model row concerns an exposure nothing reaches. The dismissal correctly does not rest on docs/THREAT_MODEL.md, which the change edits.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:15-21",
@@ -409,9 +411,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:cleartext-credential",
+      "check_reason": "The scenario needs an operator config with a mistyped scheme that an application passes to WithAPIURL. No such application or config exists in the tree: the only callers are tests and the https example at source/github/example_test.go:14. The default is https (source/github/internal/rest/options.go:12), and no document shows a remote http URL. This is possible, not reached.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:15-21",
@@ -529,9 +532,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security",
+      "check_reason": "The cleartext send is real for a remote http URL, but nothing supplies one. The default is https (source/github/internal/rest/options.go:12), every WithAPIURL call is in source/github's own tests or its https example, and the documented http use is a local server (source/github/internal/rest/options.go:41-46). source/github/app/example_test.go:19-35 sets no API URL, so it supports only the default. That does not weaken the reason.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/options.go:12",
@@ -584,9 +588,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:cleartext-credential",
+      "check_reason": "This holds for both threads. Each needs a tool that passes an operator's remote http URL to WithAPIURL, and no such tool exists in the tree. No other project imports source/github, and rest.New takes no API URL from the environment (source/github/internal/rest/client.go:92-97, ADR-0101:36). The default and the documented Enterprise URL are https (source/github/internal/rest/options.go:12, source/github/options.go:15-20). source/github/app/example_test.go shows no Enterprise URL, contrary to the first reason's wording, but source/github/example_test.go:14 does and it is https.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/options.go:12",
@@ -640,9 +645,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:cleartext-credential",
+      "check_reason": "rest.Bearer gets its URL only from the resolved WithAPIURL option or its https default (source/github/internal/rest/options.go:12, source/github/internal/rest/client.go:81-90). No non-test caller sets the option. The documented Enterprise Server use, which the finding names as the trigger, is https (source/github/options.go:15-16, source/github/example_test.go:14), and http is documented only for a server on the local machine. A remote http URL is accepted by the code, but nobody ships or documents it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/options.go:12",
@@ -694,9 +700,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:cleartext-credential",
+      "check_reason": "This holds for both threads. Each needs a tool that passes an operator's remote http URL to WithAPIURL, and no such tool exists in the tree. No other project imports source/github, and rest.New takes no API URL from the environment (source/github/internal/rest/client.go:92-97, ADR-0101:36). The default and the documented Enterprise URL are https (source/github/internal/rest/options.go:12, source/github/options.go:15-20). source/github/app/example_test.go shows no Enterprise URL, contrary to the first reason's wording, but source/github/example_test.go:14 does and it is https.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/options.go:12",
@@ -747,13 +754,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
-    "pass": 4,
-    "review_base": null,
-    "started": "2026-12-28T07:31:36Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -890,6 +891,24 @@
         "scope": "full change (no earlier review by this installation reached a verdict)"
       },
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "0a2a4f58636a",
+        "9128695a00f7",
+        "9fb84386ed15",
+        "c241d7a41bdb",
+        "ca8de8966d9e",
+        "f3928bdd3555"
+      ],
+      "head_after": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
+      "head_before": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
+      "pass": 4,
+      "recorded": "2026-12-28T07:32:32Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
