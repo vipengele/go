@@ -73,6 +73,11 @@ func APIURL(opts ...Option) string {
 	return resolve(opts).apiURL
 }
 
+// Clock returns the clock a Client built with opts reads.
+func Clock(opts ...Option) clock.Clock {
+	return resolve(opts).clock
+}
+
 func resolve(opts []Option) options {
 	o := defaultOptions()
 	for _, opt := range opts {
