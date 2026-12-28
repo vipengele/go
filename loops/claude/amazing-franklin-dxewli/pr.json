@@ -223,30 +223,247 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/app/app.go:60",
+        "source/github/internal/rest/ratelimit.go:95-101",
+        "source/github/internal/rest/ratelimit.go:117-120",
+        "source/github/app/installation.go:308",
+        "source/github/app/installation.go:328"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 61,
+        "failure_scenario": "A tool builds app.New and Installation, passes it to github.NewClient (source/github/client.go:46) and sends its first request, so no token is held. GitHub answers GET /repos/o/r/installation or POST /app/installations/N/access_tokens with 503 and `Retry-After: 1`. In decide (source/github/internal/rest/ratelimit.go:95-98) retryAfter parses and call.reads is true, so it returns c.wait(call, 1s). wait (ratelimit.go:118) sees rateLimitCeiling <= 0 and returns DoNotRetry. Token returns the StatusError, tokenOnce has no stored token, and the caller's request fails after one attempt. A plain Token client on the same answer waits one second and succeeds, and an exchange answered 503 without the header is retried with backoff.",
+        "fingerprint": "5052d11a7d8d",
+        "issue": "The exchange client is built with a rate-limit ceiling of 0. In internal/rest that ceiling also governs a 5xx or 408 that carries Retry-After, not only rate limits. An exchange that meets a transient 503 with Retry-After therefore fails on its first attempt, while the same 503 without the header is retried up to three times. The Installation's OAuth2 Filter sits outside the caller's retry Filter, so nothing else retries it. With no unexpired token held, the caller's request fails on an outage GitHub said would last a second. New's doc comment names only the *RateLimitError as the effect of the disabled ceiling.",
+        "origin": "introduced",
+        "other_threads_text": [
+          "**AMBER \u2014 correctness**\n\nThe exchange client is built with a rate-limit ceiling of 0 so that it never waits on a rate limit. rest.Client applies the same ceiling to the Retry-After of a 5xx or 408 on a read. As a result, a transient 503 that carries Retry-After ends the token exchange after one attempt, while the same 503 without the header is retried with backoff up to three attempts. OAuth2 sits outside the caller's retry Filter, so the failed exchange is not retried by the call either, and every request waiting on that exchange fails. The docs of New mention only the RateLimitError case.\n\n**Fails when:** A github.Client is built with an Installation that holds no token yet (first call, or the token has expired). A Read calls Installation.exchange (source/github/app/installation.go, lookUpID and tokenOf through i.app.exchanges.Read). GitHub, or a proxy in front of a GitHub Enterprise Server, answers 503 with `Retry-After: 1`. In source/github/internal/rest/ratelimit.go:95-98, decide takes the `retryAfter(header, now); ok && call.reads` branch and calls c.wait. At line 118, `c.rateLimitCeiling <= 0` returns DoNotRetry, so the exchange returns the 503 StatusError after one request. Every concurrent request sharing the refresh fails with it, although Read is documented to be sent again after a 5xx and the caller's own ceiling is one minute. The same 503 without Retry-After would have been retried and succeeded.\n\nKeep the exchange from waiting on 403/429 rate limits without turning off the 5xx/408 retry. For example, when the ceiling forbids waiting for a 5xx Retry-After, fall back to call.retryRead() for reads, or separate the rate-limit ceiling from the 5xx Retry-After handling in internal/rest. Add a test with a 503 plus Retry-After on the lookup and on the token request.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 5052d11a7d8d -->\n"
+        ],
+        "path": "source/github/app/app.go",
+        "reviewed_head": "8a778e51a6e800cbadcb0ebab8cdfe59bbcbc8f5",
+        "roots": [
+          5071257312,
+          5071282636
+        ],
+        "severity": "AMBER",
+        "start_line": 61,
+        "suggestion": "Keep retrying a read's 5xx or 408 when waiting is off, for example by falling back to call.retryRead() when the ceiling is zero, or give the exchange client a separate small bound for a non-rate-limit Retry-After. Add a test that answers an exchange with 503 and Retry-After. If failing at once is intended, say so in New's doc comment."
+      },
+      "fingerprint": "5052d11a7d8d",
+      "fix_files": [
+        "source/github/internal/rest/ratelimit.go",
+        "source/github/internal/rest/options.go",
+        "source/github/internal/rest/ratelimit_test.go",
+        "source/github/options.go",
+        "source/github/app/installation_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 61,
+      "loses": "The user of a tool built on an Installation: their request, and every request waiting on the same exchange, fails on a brief GitHub outage that the module's read retry is documented to ride out.",
+      "needs": [
+        {
+          "condition": "GitHub, or a proxy in front of it, answers an exchange request with a 5xx or 408 that carries a Retry-After",
+          "line": "source/github/internal/rest/ratelimit.go:96"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/github/app/app.go",
+      "reachable_by": "source/github/app/installation.go:328",
+      "reason": "The scenario follows from the code, for both threads. New builds the exchange client with WithRateLimitCeiling(0) (app.go:60). Both exchange requests go through Read, so call.reads is true. For a 5xx or 408 with a Retry-After that parses, decide returns c.wait (ratelimit.go:95-98), and wait returns DoNotRetry whenever the ceiling is <= 0 (ratelimit.go:118). The same status without the header goes to call.retryRead() and is retried with backoff. The OAuth2 Filter is outside the caller's retry Filter, so the call does not retry the failed exchange, and with no unexpired token held the request fails. New's doc comment promises the immediate return only for a *github.RateLimitError. A first request, which holds no token, is normal use, so the only unlikely condition is the 5xx answer that names a time.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAnExchangeSendsAReadAgainAfterAnUnavailableAnswerThatNamesATime",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:cleartext-credential",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/options.go:15-21",
+        "source/github/internal/rest/options.go:12",
+        "source/github/example_test.go:14",
+        "source/github/doc.go:7-9",
+        ".toleo.yaml:6-7",
+        "README.md:28"
+      ],
+      "finding": {
+        "category": "security:cleartext-credential",
+        "end_line": 34,
+        "failure_scenario": "An application passes an operator's GitHub Enterprise URL, `http://github.example.com/api/v3`, to github.WithAPIURL (public entry point, source/github/options.go:21; no non-test caller in the tree was found). NewClient calls Token.Filter, and rest.Bearer accepts the URL because it only checks that it parses. httpclient's parseBaseURL also accepts http. The first request then carries `Authorization: Bearer <token>` in cleartext to a remote host, with no error or warning. If the server redirects http to https, the redirect is refused as off-origin, but only after the token has been sent. With app.New on the same URL, the App's JWT goes out the same way, and the installation token is returned in a cleartext response body.",
+        "fingerprint": "9128695a00f7",
+        "issue": "A non-empty Token is now sent over a plaintext http API URL. So are an App's JWT and installation token (`rest.Bearer(apiURL, ...)` in app/app.go and `WithOAuth2BoundOrigin(a.apiURL)` in app/installation.go). No code limits this to loopback, although the doc comment says an http URL 'is for a server on the local machine'. At the base, a non-empty Token was refused outright. The only accepted-risk row in docs/THREAT_MODEL.md for unencrypted connections names Postgres, S3-compatible stores and telemetry collectors, not GitHub, and this change edits that document without adding GitHub. The URL is set by the application or operator through WithAPIURL (source/github/options.go:21). That party already holds the credential, so this is AMBER: the owner should decide whether to close the gap at the option or record it as accepted. The harm is that anyone on the network path can read a write-capable token, or a JWT that can mint installation tokens until it expires.",
+        "origin": "introduced",
+        "other_threads_text": [],
+        "path": "source/github/credential.go",
+        "reviewed_head": "8a778e51a6e800cbadcb0ebab8cdfe59bbcbc8f5",
+        "roots": [
+          5071257317
+        ],
+        "severity": "AMBER",
+        "start_line": 34,
+        "suggestion": "Have the owner choose one. Either refuse a credential on an http API URL whose host is not loopback, where the API URL is resolved in internal/rest, so that Token, App and Installation share one check. Or add GitHub to the 'may be configured to run unencrypted' row of the accepted risks in docs/THREAT_MODEL.md, since the package documentation already states the consequence."
+      },
+      "fingerprint": "9128695a00f7",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 34,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched the repository for every use of WithAPIURL and every import of go.vipengele.org/github and go.vipengele.org/github/app. Outside the module's own code, tests and examples there is no importer. No non-test caller passes an API URL, and the only example passes https://github.example.com/api/v3. The http URLs in the tests are local test servers. The project is excluded from releases, so no version exists to `go get`. No caller, shipped configuration or documented use sends a credential to a remote host over http.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/github/credential.go",
+      "reachable_by": null,
+      "reason": "The code does send a credential to an http API URL, but nothing that ships or is documented supplies an http URL for a remote host. The default is https. The only documented GitHub Enterprise URL is https. The option documents http only for a server on the local machine and says the credential is then readable on the network path. An http URL for a remote host is therefore a configuration the code accepts but nobody ships or recommends.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/options.go:15-21",
+        "source/github/internal/rest/options.go:12",
+        "source/github/example_test.go:14",
+        "source/github/doc.go:7-9",
+        ".toleo.yaml:6-7",
+        "README.md:28"
+      ],
+      "finding": {
+        "category": "security:threat-model",
+        "end_line": 20,
+        "failure_scenario": "An operator configures a GitHub Enterprise URL as `http://github.example.com/api/v3` and the application passes it to github.WithAPIURL (source/github/options.go:21). I found no caller in the tree outside tests; this is the option's documented public use. NewClient accepts it, and Bearer (source/github/internal/rest/bearer.go) or OAuth2 matches the http origin and sets the Authorization header on the first request. Even if the server answers with a redirect to https, which the client refuses, the token has already crossed the network in clear text and anyone on the path can read and reuse it. No log record or error says so.",
+        "fingerprint": "9fb84386ed15",
+        "issue": "The change makes non-empty Tokens, App JWTs and installation tokens usable, and sends them in clear text when the API URL is http. Only a doc comment mentions it. docs/THREAT_MODEL.md accepts unencrypted connections for Postgres, S3-compatible stores and telemetry collectors only. The change edits that document's GitHub credential rules but does not record this risk, so a credential is exposed under a risk the owner has not accepted. The writer of the value is the application or operator, who already holds the credential, so this is AMBER. The question for the owner is whether to accept the risk in the threat model or to close the gap where the URL is taken.",
+        "origin": "introduced",
+        "other_threads_text": [],
+        "path": "source/github/options.go",
+        "reviewed_head": "8a778e51a6e800cbadcb0ebab8cdfe59bbcbc8f5",
+        "roots": [
+          5071257323
+        ],
+        "severity": "AMBER",
+        "start_line": 19,
+        "suggestion": "Have the owner decide. Either add GitHub to the accepted-risk row on unencrypted connections in docs/THREAT_MODEL.md, with its condition, or refuse a credential on a non-loopback http API URL where the URL is resolved."
+      },
+      "fingerprint": "9fb84386ed15",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 19,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched the repository for every use of WithAPIURL and every importer of the module. There is no importer outside source/github, no non-test caller sets an API URL, and the only example uses https. The tests' http URLs are local servers, and the project is excluded from releases. No caller, shipped configuration or documented use reaches the clear-text exposure on a network that the threat model is said to omit.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/github/options.go",
+      "reachable_by": null,
+      "reason": "The harm this finding wants recorded needs an http API URL for a remote host, and nothing that ships or is documented supplies one. The option's documented public use, which the finding cites as the way in, is https for a GitHub Enterprise Server and http only for a server on the local machine, with the consequence stated. This dismissal does not rest on docs/THREAT_MODEL.md, which the change edits and which does not name GitHub in its row on unencrypted connections. Adding GitHub to that row would accept a risk, which is the owner's choice and not a defect fix.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:cleartext-credential",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/options.go:15-21",
+        "source/github/internal/rest/options.go:12",
+        "source/github/example_test.go:14",
+        "source/github/doc.go:7-9",
+        ".toleo.yaml:6-7",
+        "README.md:28"
+      ],
+      "finding": {
+        "category": "security:cleartext-credential",
+        "end_line": 20,
+        "failure_scenario": "An application passes github.WithAPIURL(\"http://github.example.com/api/v3\") for a GitHub Enterprise Server, for example from an operator's config with a mistyped scheme (WithAPIURL, source/github/options.go:21; no in-tree production caller found). NewClient accepts it. Bearer (source/github/internal/rest/bearer.go) and httpclient.OAuth2 both treat the http origin as the bound origin and send the Authorization header in clear text on every request, with no error or warning. Anyone on the network path can read the token or JWT. At the origin base a non-empty Token was refused, so no credential could take this path.",
+        "fingerprint": "0a2a4f58636a",
+        "issue": "The change makes non-empty Tokens, App JWTs and installation tokens usable, and it sends them over plain http when the API URL is http. The package docs record this as a chosen risk. docs/THREAT_MODEL.md does not: its accepted-risk row on unencrypted connections names only Postgres, an S3-compatible store and a telemetry collector, and the new 'GitHub credentials' section does not mention http. The API URL is set by the application or operator, who already holds the credential, so the question is whether this gap should be closed or accepted by the owner where it starts. No extra guard around it is asked for.",
+        "origin": "introduced",
+        "other_threads_text": [],
+        "path": "source/github/options.go",
+        "reviewed_head": "8a778e51a6e800cbadcb0ebab8cdfe59bbcbc8f5",
+        "roots": [
+          5071282643
+        ],
+        "severity": "AMBER",
+        "start_line": 19,
+        "suggestion": "Have the owner decide. Either add GitHub API connections to the accepted-risk row on unencrypted connections in docs/THREAT_MODEL.md, with its condition, or refuse an http API URL off loopback where the URL is resolved."
+      },
+      "fingerprint": "0a2a4f58636a",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 19,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched the repository for every use of WithAPIURL and every import of go.vipengele.org/github and go.vipengele.org/github/app. The only uses are the module's own code, its tests against local servers and an example with an https URL. No application or configuration here feeds the option from operator input, and the project is excluded from releases, so no version exists to `go get`.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/github/options.go",
+      "reachable_by": null,
+      "reason": "The scenario needs an application to pass http://github.example.com/api/v3, a remote host over http, for example from a mistyped scheme. Nothing in the tree supplies such a value and no documentation shows it. The documented GitHub Enterprise URL is https, the default is https, and the option limits http to a server on the local machine and says the credential is sent unencrypted. The code would accept the value, but that alone does not make the scenario reached.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "8a778e51a6e800cbadcb0ebab8cdfe59bbcbc8f5",
-    "opened_by": "run",
-    "pass": 2,
-    "review_base": "b0f395d401ae0300ecb36b91945f8272c84ec042",
-    "reviewed": {
-      "already_reviewed": false,
-      "at": "2026-12-28T07:13:05Z",
-      "available": true,
-      "cost_usd": 2.6552056,
-      "docs_base": "acbd8417660855638c905aa7feac1567649d59f0",
-      "fingerprints": [
-        "0a2a4f58636a",
-        "5052d11a7d8d"
-      ],
-      "head": "8a778e51a6e800cbadcb0ebab8cdfe59bbcbc8f5",
-      "scope": "full change (no earlier review by this installation reached a verdict)"
-    },
-    "started": "2026-12-28T07:05:42Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -294,6 +511,37 @@
       "pass": 1,
       "recorded": "2026-12-28T06:23:07Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425"
+      ],
+      "fingerprints": [
+        "0a2a4f58636a",
+        "5052d11a7d8d",
+        "9128695a00f7",
+        "9fb84386ed15"
+      ],
+      "head_after": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
+      "head_before": "8a778e51a6e800cbadcb0ebab8cdfe59bbcbc8f5",
+      "pass": 2,
+      "recorded": "2026-12-28T07:15:47Z",
+      "reviewed": {
+        "already_reviewed": false,
+        "at": "2026-12-28T07:13:05Z",
+        "available": true,
+        "cost_usd": 2.6552056,
+        "docs_base": "acbd8417660855638c905aa7feac1567649d59f0",
+        "fingerprints": [
+          "0a2a4f58636a",
+          "5052d11a7d8d"
+        ],
+        "head": "8a778e51a6e800cbadcb0ebab8cdfe59bbcbc8f5",
+        "scope": "full change (no earlier review by this installation reached a verdict)"
+      },
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
