@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "performance",
+      "check_reason": "The mechanism is real (source/httpclient/oauth2.go:483-487), but no exported call sends a request with the Installation's Filter: Client and ReadClient have no methods. It becomes reachable with the first endpoint method.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/client.go:9-28",
@@ -60,9 +61,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The comment omits the redirected-hop case of source/httpclient/oauth2.go:322-327, but no shipped call sends a request with the Installation's Filter. It becomes reachable with the first endpoint method.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/client.go:9-28",
@@ -114,9 +116,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:cleartext-credential",
+      "check_reason": "Nothing supplies a remote http URL: the default and the documented Enterprise URL are https, and http is documented only for a server on the local machine. Possible is not reached. The dismissal does not rest on docs/THREAT_MODEL.md.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/options.go:12",
@@ -169,9 +172,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security",
+      "check_reason": "Same trigger as 9128695a00f7: no production caller of WithAPIURL, no import by another project, https documented. Possible is not reached.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:15-21",
@@ -222,13 +226,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "b0f395d401ae0300ecb36b91945f8272c84ec042",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-28T06:22:17Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -260,6 +258,22 @@
         "scope": "full change (no earlier review by this installation reached a verdict)"
       },
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "1febf3410019",
+        "4047387d0b0a",
+        "9128695a00f7",
+        "e656e439ddfe"
+      ],
+      "head_after": "b0f395d401ae0300ecb36b91945f8272c84ec042",
+      "head_before": "b0f395d401ae0300ecb36b91945f8272c84ec042",
+      "pass": 1,
+      "recorded": "2026-12-28T06:23:07Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
