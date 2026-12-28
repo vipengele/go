@@ -197,6 +197,23 @@ func TestListWrapped(t *testing.T) {
 	}
 }
 
+func TestDecodeWrappedFailsEmpty(t *testing.T) {
+	for name, body := range map[string]string{
+		"a body that is no object": `[]`,
+		"no total":                 `{"runs":[]}`,
+		"no list":                  `{"total_count":1}`,
+		"items of another type":    `{"total_count":1,"runs":["a"]}`,
+		"a null list":              `{"total_count":1,"runs":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			items, count, err := decodeWrapped[int]([]byte(body), "runs")
+			if items != nil || count != 0 || err == nil {
+				t.Errorf("items = %#v, count = %d, err = %v, want nil, 0 and an error", items, count, err)
+			}
+		})
+	}
+}
+
 func TestHasNext(t *testing.T) {
 	for value, want := range map[string]bool{
 		`<u>; rel="next"`:                        true,

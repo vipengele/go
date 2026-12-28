@@ -118,3 +118,27 @@ func TestErrorKinds(t *testing.T) {
 		})
 	}
 }
+
+func TestPageLimitErrorMessage(t *testing.T) {
+	tests := map[string]struct {
+		err  *PageLimitError
+		want string
+	}{
+		"no page size": {
+			&PageLimitError{Path: "/graphql", MaxPages: 3},
+			"github: list /graphql: more to read after 3 pages",
+		},
+		"a page size": {
+			&PageLimitError{Path: "/x", PageSize: 2, MaxPages: 3},
+			"github: list /x: more to read after 3 pages of 2 items",
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := tt.err.Error(); got != tt.want {
+				t.Errorf("Error() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
