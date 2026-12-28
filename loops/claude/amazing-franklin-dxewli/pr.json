@@ -756,9 +756,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:cleartext-credentials",
+      "check_reason": "Nothing that ships or is documented supplies a remote http API URL: the default (source/github/internal/rest/options.go:12) and the documented Enterprise URL (source/github/example_test.go:14) are https, the URL is never read from the environment, and a redirect to another scheme is refused (source/github/internal/rest/redirect.go:46-53). Possible is not reached. The dismissal does not rely on docs/THREAT_MODEL.md.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/options.go:12",
@@ -814,13 +815,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "ddbe63a02d312974e8697e49b9cae2ee746e8b6f",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-28T08:24:23Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -1000,6 +995,19 @@
         "scope": "full change (no earlier review by this installation reached a verdict)"
       },
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "0473d94260d8"
+      ],
+      "head_after": "ddbe63a02d312974e8697e49b9cae2ee746e8b6f",
+      "head_before": "ddbe63a02d312974e8697e49b9cae2ee746e8b6f",
+      "pass": 5,
+      "recorded": "2026-12-28T08:25:01Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
