@@ -244,9 +244,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing shipped reaches the mechanism: paginate is called only by List and ListWrapped, and those only by tests; QueryPages has its own cursor loop.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/cache.go:74",
@@ -297,9 +298,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Judged once for passes 2 and 3. A revalidated short page does end the list silently, but only inside List and ListWrapped, which only tests call; the package is internal and no list method ships.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/page.go:172-176",
@@ -464,9 +466,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Judged once for passes 2 and 3. A revalidated short page does end the list silently, but only inside List and ListWrapped, which only tests call; the package is internal and no list method ships.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/graphql.go:23-36",
@@ -518,9 +521,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both cases follow from the pager, but it is entered only through List and ListWrapped, which only tests call; QueryPages returns when HasNextPage is false.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/graphql.go:23-36",
@@ -587,13 +591,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "3d417f5262ad0b7594d2c7627a3e61cdd4dec7a1",
-    "pass": 3,
-    "review_base": null,
-    "started": "2026-12-28T07:15:13Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -658,6 +656,21 @@
       "pass": 3,
       "recorded": "2026-12-28T07:15:10Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "4ede4b800f21",
+        "dcb980177d54",
+        "f8029fd98b1c"
+      ],
+      "head_after": "3d417f5262ad0b7594d2c7627a3e61cdd4dec7a1",
+      "head_before": "3d417f5262ad0b7594d2c7627a3e61cdd4dec7a1",
+      "pass": 3,
+      "recorded": "2026-12-28T07:15:48Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
