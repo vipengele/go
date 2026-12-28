@@ -112,6 +112,35 @@ func (e *TokenRejectedError) Error() string {
 // Unwrap returns the answer.
 func (e *TokenRejectedError) Unwrap() error { return e.Status }
 
+// A PageLimitError is a list with more to read after the MaxPages pages of its ListOptions.
+type PageLimitError struct {
+	// Path is the path of the list below the API URL, without its query.
+	Path     string
+	PageSize int
+	MaxPages int
+}
+
+// Error names the path and the limit.
+func (e *PageLimitError) Error() string {
+	return fmt.Sprintf("github: list %s: more to read after %d pages of %d items", e.Path, e.MaxPages, e.PageSize)
+}
+
+// An IncompleteListError is a list whose items are not as many as its total_count says, as happens
+// when the list changes while it is read.
+type IncompleteListError struct {
+	// Path is the path of the list below the API URL, without its query.
+	Path string
+	// Want is the total_count of the first page.
+	Want int
+	// Got is the number of items read, or the total_count of a later page that differs from Want.
+	Got int
+}
+
+// Error names the path and the two numbers.
+func (e *IncompleteListError) Error() string {
+	return fmt.Sprintf("github: list %s: incomplete: want %d items, got %d", e.Path, e.Want, e.Got)
+}
+
 // newStatusError returns the error for an answer of status code with body.
 func newStatusError(method, path string, code int, body []byte) *StatusError {
 	var answer struct {

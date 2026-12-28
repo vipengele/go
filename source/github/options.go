@@ -12,6 +12,12 @@ import (
 // An Option adjusts a client NewClient or NewReadClient builds.
 type Option = rest.Option
 
+// ListOptions says how a list is read. A list call returns the whole list or an error, never a part
+// of it. PageSize is how many items one request asks for, 100 when zero, and MaxPages how many pages
+// the call reads before it fails with a *PageLimitError, 40 when zero. A call refuses a field below
+// zero, and a PageSize above 100, the most GitHub answers, before anything is sent.
+type ListOptions = rest.ListOptions
+
 // WithAPIURL sets the URL request paths are appended to, https://api.github.com by default. The URL
 // of a GitHub Enterprise Server carries a path, such as https://github.example.com/api/v3. An empty
 // apiURL keeps the default.

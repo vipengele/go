@@ -23,3 +23,10 @@ type RateLimitError = rest.RateLimitError
 // A TokenRejectedError is a 401 to a request sent with credentials: they are wrong, expired or
 // revoked. It wraps a *StatusError.
 type TokenRejectedError = rest.TokenRejectedError
+
+// A PageLimitError is a list with more to read after the MaxPages pages of its ListOptions.
+type PageLimitError = rest.PageLimitError
+
+// An IncompleteListError is a list whose items are not as many as its total_count says, as happens
+// when the list changes while it is read.
+type IncompleteListError = rest.IncompleteListError
