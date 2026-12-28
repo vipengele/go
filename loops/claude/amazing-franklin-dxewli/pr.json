@@ -751,29 +751,70 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:cleartext-credentials",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/options.go:12",
+        "source/github/internal/rest/client.go:94-95",
+        "source/github/internal/rest/redirect.go:49-53",
+        "source/github/options.go:19-21",
+        "source/github/example_test.go:13-14",
+        "source/github/app/example_test.go:19",
+        "source/github/app/example_test.go:35",
+        "source/httpclient/clientcredentials.go:146-148",
+        "source/filestore/s3/config.go:34"
+      ],
+      "finding": {
+        "body": "**AMBER \u2014 security:cleartext-credentials**\n\nAn http:// API URL to any host, not only the local machine, is accepted, and the new credential Filters put the bearer secret on it: a static Token, the App's JWT or an installation token. The comment says http 'is for a server on the local machine', but no code enforces it. rest.Bearer (source/github/internal/rest/bearer.go) and httpclient.OAuth2 check only that the request has the same origin as the API URL, and httpclient.parseBaseURL allows http. docs/THREAT_MODEL.md accepts unencrypted connections only for 'A connection to Postgres, an S3-compatible store or a telemetry collector'. This change edits that document's GitHub credential rules without listing cleartext GitHub credentials as an accepted risk, so the repository's risk decision does not cover it. The API URL is set by the application or operator, who already holds the credential, so this is AMBER. The question for the owner is whether to close the gap at the option or accept it explicitly. The party that gains is anyone on the network path, who does not hold the credential.\n\n**Fails when:** An operator of a tool that passes its configured GitHub Enterprise URL to github.WithAPIURL enters http://github.example.com/api/v3 instead of https (WithAPIURL is the public entry point, source/github/options.go:21; no in-tree production caller found). NewClient/NewReadClient with a Token, or app.New, succeeds without error or warning. The first request goes out with 'Authorization: Bearer <secret>' in cleartext, even if the server only answers with a redirect to https, which checkRedirect then refuses after the secret has been sent. An observer on the network path, or an HTTP proxy from the environment, reads the token and can use it until it expires or is revoked. For an App they read a JWT valid for about 9 minutes, which can mint installation tokens without the narrowing the tool asked for. At the origin base a non-empty Token was refused, so the built-in credentials could not leak this way.\n\nHave the owner decide. Either refuse a non-loopback http API URL when a credential is set, with the *httpclient.ConfigError for BaseURL that rest.Bearer and app.New already return, or add GitHub API connections to the existing unencrypted-connection row under 'Accepted risks' in docs/THREAT_MODEL.md, whose condition (the package documentation says so) the new comments already meet.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 0473d94260d8 -->\n",
+        "category": "security:cleartext-credentials",
+        "end_line": 1,
+        "failure_scenario": "An operator of a tool that passes its configured GitHub Enterprise URL to github.WithAPIURL enters http://github.example.com/api/v3 instead of https (WithAPIURL is the public entry point, source/github/options.go:21; no in-tree production caller found). NewClient/NewReadClient with a Token, or app.New, succeeds without error or warning. The first request goes out with 'Authorization: Bearer <secret>' in cleartext, even if the server only answers with a redirect to https, which checkRedirect then refuses after the secret has been sent. An observer on the network path, or an HTTP proxy from the environment, reads the token and can use it until it expires or is revoked. For an App they read a JWT valid for about 9 minutes, which can mint installation tokens without the narrowing the tool asked for. At the origin base a non-empty Token was refused, so the built-in credentials could not leak this way.",
+        "fingerprint": "0473d94260d8",
+        "issue": "An http:// API URL to any host, not only the local machine, is accepted, and the new credential Filters put the bearer secret on it: a static Token, the App's JWT or an installation token. The comment says http 'is for a server on the local machine', but no code enforces it. rest.Bearer (source/github/internal/rest/bearer.go) and httpclient.OAuth2 check only that the request has the same origin as the API URL, and httpclient.parseBaseURL allows http. docs/THREAT_MODEL.md accepts unencrypted connections only for 'A connection to Postgres, an S3-compatible store or a telemetry collector'. This change edits that document's GitHub credential rules without listing cleartext GitHub credentials as an accepted risk, so the repository's risk decision does not cover it. The API URL is set by the application or operator, who already holds the credential, so this is AMBER. The question for the owner is whether to close the gap at the option or accept it explicitly. The party that gains is anyone on the network path, who does not hold the credential.",
+        "origin": "introduced",
+        "other_threads_text": [],
+        "path": "source/github/internal/rest/options.go",
+        "reviewed_head": "ddbe63a02d312974e8697e49b9cae2ee746e8b6f",
+        "roots": [
+          5071792265
+        ],
+        "severity": "AMBER",
+        "start_line": 1,
+        "suggestion": "Have the owner decide. Either refuse a non-loopback http API URL when a credential is set, with the *httpclient.ConfigError for BaseURL that rest.Bearer and app.New already return, or add GitHub API connections to the existing unencrypted-connection row under 'Accepted risks' in docs/THREAT_MODEL.md, whose condition (the package documentation says so) the new comments already meet."
+      },
+      "fingerprint": "0473d94260d8",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched every .go and .md file in the repository for WithAPIURL, NewClient, NewReadClient, app.New, rest.New and rest.Bearer. Outside tests and examples there is no caller that sets an API URL. The examples use the https default or https://github.example.com/api/v3, and the http URLs passed to the option are those of local test servers, plus one in a test that expects a refusal. No documentation shows or recommends http to a remote host; the option's documentation warns against it. The repository also has no mechanism that refuses http to a non-loopback host for an outbound credential: httpclient.ClientCredentials and filestore/s3 accept http endpoints too, so a refusal here would be a new guard against a value the caller chose against the documentation.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/github/internal/rest/options.go",
+      "reachable_by": null,
+      "reason": "The mechanism is as described: an http API URL to a remote host is accepted, and rest.Bearer sends the secret to it. Nothing in the code as it ships supplies such a URL, though. The default is https, the API URL is never read from the environment, and no request or response can change it: a redirect to another scheme, host or port is refused. The only source is an application or operator who explicitly passes a remote http URL to WithAPIURL, against that option's own documentation, which says the credential then travels unencrypted and that http is for a server on the local machine. By the contract's 'Possible is not reached', a configuration the code accepts but nobody ships or documents does not reach the scenario. This does not rest on docs/THREAT_MODEL.md, which the change edits and whose unencrypted-connection row does not name GitHub.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "ddbe63a02d312974e8697e49b9cae2ee746e8b6f",
-    "opened_by": "run",
-    "pass": 5,
-    "review_base": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
-    "reviewed": {
-      "already_reviewed": false,
-      "at": "2026-12-28T08:23:27Z",
-      "available": true,
-      "cost_usd": 2.6222956,
-      "docs_base": "6b0ec7dadaef3655ccdc346603db872766b83ae9",
-      "fingerprints": [
-        "0473d94260d8"
-      ],
-      "head": "ddbe63a02d312974e8697e49b9cae2ee746e8b6f",
-      "scope": "full change (no earlier review by this installation reached a verdict)"
-    },
-    "started": "2026-12-28T08:20:23Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -928,6 +969,31 @@
       "pass": 4,
       "recorded": "2026-12-28T07:32:32Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "0473d94260d8"
+      ],
+      "head_after": "ddbe63a02d312974e8697e49b9cae2ee746e8b6f",
+      "head_before": "ddbe63a02d312974e8697e49b9cae2ee746e8b6f",
+      "pass": 5,
+      "recorded": "2026-12-28T08:24:21Z",
+      "reviewed": {
+        "already_reviewed": false,
+        "at": "2026-12-28T08:23:27Z",
+        "available": true,
+        "cost_usd": 2.6222956,
+        "docs_base": "6b0ec7dadaef3655ccdc346603db872766b83ae9",
+        "fingerprints": [
+          "0473d94260d8"
+        ],
+        "head": "ddbe63a02d312974e8697e49b9cae2ee746e8b6f",
+        "scope": "full change (no earlier review by this installation reached a verdict)"
+      },
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
