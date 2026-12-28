@@ -34,6 +34,8 @@ root. It depends on nothing but `commons` and `config` (`depguard` in `.golangci
   Service or Group that run starts by itself neither reports as the member nor joins the Host.
 - `EventStopping` carries the failure everything stops for, that of a Group whose `Done` closed before it
   included (`tree.stopFor`). `UseUpdateGuard` takes a boot attempt back only when there is none.
+- An error is a stop request, or the cancellation a stop caused, only when every leaf of it is one
+  (`isOnly` in `errors.go`); `errors.Is` would drop a failure joined with it.
 - A member that returned `ErrStop` keeps its status until it is stopped, so what reads the statuses at
   `EventStopping` sees whether it was waiting.
 - Stopping everything is ending `tree.live`, never cancelling it with a failure as the cause: every

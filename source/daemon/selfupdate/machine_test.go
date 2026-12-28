@@ -6,8 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -668,6 +670,163 @@ func TestRestoreFailureLeavesThePendingRecord(t *testing.T) {
 				t.Errorf("after MarkFailed: status = %v, want pending", got.Status)
 			}
 		})
+	}
+}
+
+func TestARestoreTheServiceMayNotMakeIsRecorded(t *testing.T) {
+	t.Parallel()
+
+	for name, cause := range map[string]error{"permission denied": fs.ErrPermission, "read-only file system": syscall.EROFS} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := pendingRecord()
+			rec.BootAttempts = 3
+			store := storeWith(t, rec)
+			m, ops := newMachine(t, store, newVersion)
+			ops.restoreErr = &RestoreError{Backup: rec.Backup, Target: rec.Target, Err: cause}
+
+			if rolledBack, err := m.Boot(t.Context()); rolledBack || !errors.Is(err, ops.restoreErr) {
+				t.Errorf("Boot = %v, %v, want false and the restore error", rolledBack, err)
+			}
+
+			want := rec
+			want.BootAttempts = 4
+			want.RestoreNeeded = true
+			want.Reason = "boot attempt 4 of v1.1.0 exceeds the limit of 3; the service cannot put the previous binary back: " + cause.Error()
+			want.UpdatedAt = testTime()
+
+			if got := load(t, store); got != want {
+				t.Errorf("record = %+v, want %+v", got, want)
+			}
+
+			if inUse, err := m.BackupInUse(t.Context()); !inUse || err != nil {
+				t.Errorf("BackupInUse = %v, %v, want true and nil", inUse, err)
+			}
+
+			// A later start that may write there rolls back as usual.
+			ops.restoreErr = nil
+
+			if rolledBack, err := m.Boot(t.Context()); !rolledBack || err != nil {
+				t.Errorf("Boot = %v, %v, want true and nil", rolledBack, err)
+			}
+
+			if got := load(t, store); got.Status != StatusRolledBack || got.RestoreNeeded || got.FailedRounds != 1 {
+				t.Errorf("record = %+v, want it rolled back with nothing left to restore", got)
+			}
+		})
+	}
+}
+
+func TestARestoreThatIsNeededAndCannotBeRecordedReturnsBothErrors(t *testing.T) {
+	t.Parallel()
+
+	errSave := errors.New("disk full")
+	m, ops := newMachine(t, &fakeStore{rec: pendingRecord(), updateErr: errSave}, newVersion)
+	ops.restoreErr = fs.ErrPermission
+
+	rolledBack, err := m.MarkFailed(t.Context(), "broken")
+	if rolledBack || !errors.Is(err, errSave) || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("MarkFailed = %v, %v, want false, the restore error and the save error", rolledBack, err)
+	}
+}
+
+func TestConfirmClearsARestoreThatWasNeeded(t *testing.T) {
+	t.Parallel()
+
+	rec := pendingRecord()
+	rec.RestoreNeeded = true
+	rec.Reason = "broken"
+	store := storeWith(t, rec)
+	m, _ := newMachine(t, store, newVersion)
+
+	if err := m.Confirm(t.Context()); err != nil {
+		t.Fatalf("Confirm = %v, want nil", err)
+	}
+
+	if got := load(t, store); got.RestoreNeeded || got.Reason != "" {
+		t.Errorf("record = %+v, want no restore needed and no reason", got)
+	}
+}
+
+func TestRestoreSettlesAPendingUpdateFromTheCallersPaths(t *testing.T) {
+	t.Parallel()
+
+	for name, version := range map[string]string{"previous build": oldVersion, "new build": newVersion} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := pendingRecord()
+			rec.RestoreNeeded = true
+			store := storeWith(t, rec)
+			m, ops := newMachine(t, store, version)
+
+			restored, err := m.Restore(t.Context(), "/srv/tool", "/srv/tool.old", "broken")
+			if !restored || err != nil {
+				t.Fatalf("Restore = %v, %v, want true and nil", restored, err)
+			}
+
+			if want := []Record{{Target: "/srv/tool", Backup: "/srv/tool.old"}}; !slices.Equal(ops.restores, want) {
+				t.Errorf("restores = %+v, want %+v", ops.restores, want)
+			}
+
+			want := rec
+			want.Status = StatusRolledBack
+			want.RestoreNeeded = false
+			want.FailedRounds = 1
+			want.Reason = "broken"
+			want.UpdatedAt = testTime()
+
+			if got := load(t, store); got != want {
+				t.Errorf("record = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestRestoreRefusesAnUpdateThatIsNotPending(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []Status{StatusIdle, StatusConfirmed, StatusRolledBack} {
+		rec := pendingRecord()
+		rec.Status = status
+		m, ops := newMachine(t, storeWith(t, rec), oldVersion)
+
+		restored, err := m.Restore(t.Context(), rec.Target, rec.Backup, "broken")
+		if restored || !errors.Is(err, ErrNoPendingUpdate) || ops.restoreCount() != 0 {
+			t.Errorf("%s: Restore = %v, %v with %d restores, want false, ErrNoPendingUpdate and none",
+				status, restored, err, ops.restoreCount())
+		}
+	}
+}
+
+func TestRestoreThatFailsLeavesTheRecord(t *testing.T) {
+	t.Parallel()
+
+	store := storeWith(t, pendingRecord())
+	before := load(t, store)
+	m, ops := newMachine(t, store, oldVersion)
+	ops.restoreErr = fs.ErrPermission
+
+	restored, err := m.Restore(t.Context(), before.Target, before.Backup, "broken")
+	if restored || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("Restore = %v, %v, want false and the restore error", restored, err)
+	}
+
+	if got := load(t, store); got != before {
+		t.Errorf("record = %+v, want it as it was, %+v", got, before)
+	}
+}
+
+func TestRestoreThatIsNotRecordedReportsTheRestore(t *testing.T) {
+	t.Parallel()
+
+	errSave := errors.New("disk full")
+	m, _ := newMachine(t, &fakeStore{rec: pendingRecord(), updateErr: errSave}, oldVersion)
+
+	restored, err := m.Restore(t.Context(), "t", "b", "broken")
+	if !restored || !errors.Is(err, errSave) {
+		t.Errorf("Restore = %v, %v, want true and the save error", restored, err)
 	}
 }
 

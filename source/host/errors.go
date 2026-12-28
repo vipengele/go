@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 )
 
 // ErrServiceExited reports that a Service exited, with a nil Err, before it was told to stop. It is
@@ -28,6 +29,9 @@ var ErrInterrupted = errors.New("host: interrupted by a second signal")
 
 // ErrStop is what a member returns, itself or wrapped, to ask for everything to stop. The stop it
 // begins is not a failure: the error is not reported. A panic with ErrStop is a panic.
+//
+// An error that holds anything else beside ErrStop, other than context.Canceled, is a failure and is
+// reported whole, as errors.Join(err, ErrStop) is. fmt.Errorf with several %w joins its errors too.
 var ErrStop = errors.New("host: stop requested")
 
 // ErrNilFunc is the failure of a Service or Task built with a nil function: the Service fails to
@@ -86,14 +90,43 @@ func (o outcome) isPanic() bool {
 	return o.panicked || errors.As(o.err, &pe)
 }
 
-// isStop reports whether the outcome asks for everything to stop.
+// isStop reports whether the outcome asks for everything to stop and holds nothing else but
+// cancellations.
 func (o outcome) isStop() bool {
-	return errors.Is(o.err, ErrStop) && !o.isPanic()
+	return !o.isPanic() && errors.Is(o.err, ErrStop) && isOnly(o.err, ErrStop, context.Canceled)
+}
+
+// isCancellation reports whether the outcome only reports the cancellation of a context.
+func (o outcome) isCancellation() bool {
+	return !o.isPanic() && isOnly(o.err, context.Canceled)
 }
 
 // isContextEnd reports whether the outcome only reports the end of a context.
 func (o outcome) isContextEnd() bool {
-	return !o.isPanic() && (errors.Is(o.err, context.Canceled) || errors.Is(o.err, context.DeadlineExceeded))
+	return !o.isPanic() && isOnly(o.err, context.Canceled, context.DeadlineExceeded)
+}
+
+// holdsContextEnd reports whether the outcome reports the end of a context, alone or beside other
+// errors.
+func (o outcome) holdsContextEnd() bool {
+	return !o.isPanic() && isAny(o.err, context.Canceled, context.DeadlineExceeded)
+}
+
+// isOnly reports whether every leaf of err, which may be joined, is one of targets. An error that
+// joins nothing is a leaf together with what it wraps, so the Is method of any of them counts.
+func isOnly(err error, targets ...error) bool {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if joined, ok := e.(interface{ Unwrap() []error }); ok {
+			errs := joined.Unwrap()
+			return len(errs) > 0 && !slices.ContainsFunc(errs, func(err error) bool { return !isOnly(err, targets...) })
+		}
+	}
+	return isAny(err, targets...)
+}
+
+// isAny reports whether err is one of targets, as errors.Is does.
+func isAny(err error, targets ...error) bool {
+	return slices.ContainsFunc(targets, func(target error) bool { return errors.Is(err, target) })
 }
 
 // stoppedBeforeStart is what Start returns on a member Stop reached first. It wraps

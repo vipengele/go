@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.vipengele.org/commons/clock/clocktest"
@@ -325,6 +328,264 @@ func TestTimeoutFilterKeepsTheWriteSideOfTheBody(t *testing.T) {
 
 	if _, ok := resp.Body.(closeWriter); !ok {
 		t.Error("body does not half-close")
+	}
+}
+
+// sendUpgrade sends an upgrade request under ctx to a real server that answers 101 Switching
+// Protocols and stays silent, through the timeout Filter of a one-second policy on clk. It returns
+// the upgraded connection and a channel that receives once the server sees it closed.
+func sendUpgrade(t *testing.T, ctx context.Context, clk *clocktest.Manual) (io.ReadWriteCloser, <-chan struct{}) {
+	t.Helper()
+
+	url, closed := upgradeServer(t)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "x")
+
+	resp, err := timeoutChain(t, newTimeout(t, clk), NewEngine(RedirectPolicy{})).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	conn, ok := resp.Body.(io.ReadWriteCloser)
+	if !ok {
+		t.Fatalf("body %T is not an io.ReadWriteCloser", resp.Body)
+	}
+
+	return conn, closed
+}
+
+// readEndedBy starts a read of conn, calls end, and returns the error the read ends with.
+func readEndedBy(t *testing.T, conn io.Reader, end func()) error {
+	t.Helper()
+
+	read := make(chan error, 1)
+
+	go func() {
+		_, err := conn.Read(make([]byte, 1))
+		read <- err
+	}()
+
+	end()
+
+	select {
+	case err := <-read:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read of the silent upgraded connection stayed blocked")
+
+		return nil
+	}
+}
+
+func TestTimeoutFilterClosesAnUpgradedConnectionAtTheDeadline(t *testing.T) {
+	t.Parallel()
+
+	clk := clocktest.New(retryStart())
+	conn, closed := sendUpgrade(t, t.Context(), clk)
+
+	err := readEndedBy(t, conn, func() { clk.Advance(time.Second) })
+
+	var refusal *resilience.RefusalError
+	if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout {
+		t.Errorf("read err = %v; want the timeout refusal", err)
+	}
+
+	if _, err := conn.Write([]byte("ping")); !errors.Is(err, net.ErrClosed) || errors.As(err, &refusal) {
+		t.Errorf("write err after the deadline = %v; want net.ErrClosed and no refusal", err)
+	}
+
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Error("the upgraded connection was not closed at the deadline")
+	}
+}
+
+// A peer over TLS can answer the close_notify of the context's close with its own before the
+// connection is closed, which ends the blocked read with io.EOF.
+func TestTimeoutFilterDoesNotEndAnUpgradedReadInEOFWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+
+	for name, end := range map[string]struct {
+		refused bool
+		by      func(clk *clocktest.Manual, cancel func())
+	}{
+		"at the deadline":            {true, func(clk *clocktest.Manual, _ func()) { clk.Advance(time.Second) }},
+		"by the caller's own cancel": {false, func(_ *clocktest.Manual, cancel func()) { cancel() }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			clk := clocktest.New(retryStart())
+			body := &blockingDuplexBody{done: make(chan struct{})}
+
+			resp, err := timeoutChain(t, newTimeout(t, clk), switchingProtocols(body)).
+				RoundTrip(newRetryRequest(t, ctx, http.MethodGet, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			defer func() { _ = resp.Body.Close() }()
+
+			err = readEndedBy(t, resp.Body, func() { end.by(clk, cancel) })
+
+			var refusal *resilience.RefusalError
+			if err == nil || errors.Is(err, io.EOF) || errors.As(err, &refusal) != end.refused {
+				t.Errorf("read err = %v; want no io.EOF, and the timeout refusal %t", err, end.refused)
+			}
+
+			if !end.refused && !errors.Is(err, context.Canceled) {
+				t.Errorf("read err = %v; want context.Canceled", err)
+			}
+		})
+	}
+}
+
+func TestTimeoutFilterDoesNotReadTheCallersCancellationOfAnUpgradeAsATimeout(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	conn, _ := sendUpgrade(t, ctx, clocktest.New(retryStart()))
+
+	err := readEndedBy(t, conn, cancel)
+
+	var refusal *resilience.RefusalError
+	if err == nil || errors.As(err, &refusal) {
+		t.Errorf("read err = %v; want an error and no refusal", err)
+	}
+}
+
+func TestTimeoutFilterEndsTheDeadlineWhenAnUpgradedBodyIsClosed(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		var events []resilience.EventKind
+
+		clk := clocktest.New(retryStart())
+
+		p, err := resilience.NewTimeout("deadline", time.Second, resilience.WithClock(clk),
+			resilience.WithListener(func(e resilience.Event) { events = append(events, e.Kind) }))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		body := &countingBody{}
+
+		resp, err := timeoutChain(t, p, switchingProtocols(body)).
+			RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if err := resp.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		if clk.Pending() != 0 {
+			t.Errorf("pending = %d after Close; want the deadline ended", clk.Pending())
+		}
+
+		clk.Advance(time.Second)
+		synctest.Wait()
+
+		if got := body.closes.Load(); got != 1 {
+			t.Errorf("body closed %d times; want 1", got)
+		}
+
+		if want := []resilience.EventKind{resilience.EventAttemptStarted, resilience.EventAttemptFinished}; !slices.Equal(events, want) {
+			t.Errorf("events = %v; want %v", events, want)
+		}
+	})
+}
+
+func TestTimeoutFilterLeavesAnOrdinaryBodyAndItsEOFAloneAtTheDeadline(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		clk := clocktest.New(retryStart())
+		body := &countingBody{}
+		engine := TransportFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: body, Request: req}, nil
+		})
+
+		resp, err := timeoutChain(t, newTimeout(t, clk), engine).
+			RoundTrip(newRetryRequest(t, t.Context(), http.MethodGet, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		clk.Advance(time.Second)
+		synctest.Wait()
+
+		if got := body.closes.Load(); got != 0 {
+			t.Errorf("body closed %d times at the deadline; want it left to the caller", got)
+		}
+
+		if _, err := resp.Body.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Errorf("read err after the deadline = %v; want io.EOF", err)
+		}
+
+		_ = resp.Body.Close()
+	})
+}
+
+func TestTimeoutFilterKeepsTrailerValuesTheBodySetsAtEOF(t *testing.T) {
+	t.Parallel()
+
+	_, retry := newRetryHarness(t, 2, 0)
+
+	retryFilter, err := RetryFilter(retry)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, filters := range map[string][]Filter{"alone": nil, "behind a retry": {retryFilter}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			checksum := make(chan string, 1)
+			server := newServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				checksum <- r.Trailer.Get("X-Checksum")
+			}))
+
+			trailer := http.Header{"X-Checksum": nil}
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, server.URL,
+				&trailerBody{data: strings.NewReader("payload"), trailer: trailer})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			req.ContentLength = -1
+			req.Trailer = trailer
+
+			p := newTimeout(t, clocktest.New(retryStart()))
+
+			resp, err := timeoutChain(t, p, NewEngine(RedirectPolicy{}), filters...).RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_ = resp.Body.Close()
+
+			if got := <-checksum; got != "sum" {
+				t.Errorf("trailer X-Checksum received = %q; want %q", got, "sum")
+			}
+		})
 	}
 }
 

@@ -58,8 +58,9 @@ func (st State) latestVersionOn(ch Channel) string {
 // [Config.Start] calls both on its goroutine, and [Check.Finish] bounds the command's exit only
 // while they return once it cancels them.
 type StateStore interface {
-	// Load returns the stored State. Nothing stored yet, or content that cannot be read as a
-	// State, is the zero State and a nil error; an error means the store itself failed.
+	// Load returns the stored State. Nothing stored yet, or content that cannot be read as a State,
+	// is the zero State and a nil error, as is any content the store of [Config.StateDir] does not
+	// read as root; an error means the store itself failed.
 	Load(ctx context.Context) (State, error)
 	// Save replaces the stored State with st.
 	Save(ctx context.Context, st State) error
@@ -120,8 +121,11 @@ func within[T any](ctx context.Context, fn func() (T, error)) (T, error) {
 }
 
 // Load implements [StateStore]. A missing file and a corrupt one are the zero State; a file that
-// cannot be read is an error. It creates nothing. A done ctx returns ctx.Err() without reading,
-// and a ctx done during the read returns ctx.Err() while the read finishes unobserved.
+// cannot be read is an error. As root it opens no file and returns the zero State where
+// [Config.StateDir] says root reads nothing, and an owner that cannot be found is an error when no
+// directory above belongs to another account. It creates nothing. A done ctx
+// returns ctx.Err() without reading, and a ctx done during the read returns ctx.Err() while the read
+// finishes unobserved.
 func (s *fileStore) Load(ctx context.Context) (State, error) {
 	read := s.readFile
 	if read == nil {
@@ -148,8 +152,8 @@ func (s *fileStore) Save(ctx context.Context, st State) error {
 }
 
 func (s *fileStore) read() (State, error) {
-	st, status, err := state.LoadJSON[State](s.path())
-	if status == state.Unreadable {
+	st, err := loadStateFile[State](s.dir, stateFileName)
+	if err != nil {
 		return State{}, fmt.Errorf("update: load state: %w", err)
 	}
 

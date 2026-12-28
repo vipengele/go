@@ -154,8 +154,11 @@
 //
 // The exit code of an error is, first match wins:
 //  1. 130, with nothing written, when the run's context is cancelled and the error is
-//     [context.Canceled]. A run function that cancels or times out a context it derived itself
-//     while the run's context is live is not interrupted;
+//     [context.Canceled], itself or wrapped. One that joins it with any other error is not an
+//     interruption, whether [errors.Join] or a [fmt.Errorf] with several %w joined them: rules 2
+//     to 5 give its code and it is written whole, so a failed cleanup is not lost. A run function
+//     that cancels or times out a context it derived itself while the run's context is live is not
+//     interrupted;
 //  2. the code of the first [spec.CodedError] the error carries, when it is 1 or 3 through 125,
 //     or 2 on a command annotated [spec.ExitsTwo]; any other code is ignored;
 //  3. the code of the first match among the [WithExitCode] and [WithExitCodeAs] registrations, in
@@ -168,7 +171,8 @@
 // on, and the error it returns is mapped by the rules above, so [context.Canceled] exits 130 with
 // nothing written and any other error is written and keeps the code rules 2 to 5 give it. The
 // second value returns 130 at once, without waiting for the run, which is abandoned. [Execute] and
-// [App.Execute] deliver SIGINT and SIGTERM as those values.
+// [App.Execute] deliver SIGINT and SIGTERM as those values. While "config edit" has the editor of
+// $VISUAL or $EDITOR open, the values are ignored, SIGTERM included.
 //
 // The registrations belong to the [App] and are read-only after [New]. The package-level
 // [Execute] and [ExecuteArgs] have none, so for them rules 1, 2, 4 and 5 apply.

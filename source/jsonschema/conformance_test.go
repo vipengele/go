@@ -210,3 +210,46 @@ func TestConformanceCatchesAWrongSchema(t *testing.T) {
 		t.Fatal("a missing required field was accepted")
 	}
 }
+
+// zeroSlice and zeroMap answer omitzero themselves, one on the value and one
+// on the pointer, and never call a value zero, so a nil one is written.
+type zeroSlice []int
+
+func (zeroSlice) IsZero() bool { return false }
+
+type zeroMap map[string]int
+
+func (*zeroMap) IsZero() bool { return false }
+
+func TestConformanceOfNullUnderOmitOptions(t *testing.T) {
+	type values struct {
+		SliceOE  *[]int          `json:",omitempty"`
+		SliceOZ  *[]int          `json:",omitzero"`
+		MapOE    *map[string]int `json:",omitempty"`
+		PtrOE    **int           `json:",omitempty"`
+		PtrOZ    **rootStruct    `json:",omitzero"`
+		PtrBoth  **int           `json:",omitempty,omitzero"`
+		ZeroS    zeroSlice       `json:",omitzero"`
+		ZeroM    zeroMap         `json:",omitzero"`
+		ZeroPtr  *zeroSlice      `json:",omitzero"`
+		ZeroBoth zeroSlice       `json:",omitempty,omitzero"`
+	}
+	one, s, m := 1, []int(nil), map[string]int(nil)
+	set, list := &one, []int{1}
+	var p *int
+	var r *rootStruct
+	var z zeroSlice
+	conforms(t,
+		values{},
+		values{SliceOE: &s, SliceOZ: &s, MapOE: &m, PtrOE: &p, PtrOZ: &r, PtrBoth: &p, ZeroPtr: &z},
+		values{SliceOE: &list, PtrOE: &set, ZeroS: zeroSlice{1}, ZeroM: zeroMap{"a": 1}, ZeroBoth: zeroSlice{1}},
+	)
+}
+
+func TestConformanceOfNullForAnUnnamedStructEmbeddingASchemer(t *testing.T) {
+	type point = struct{ schemerPoint }
+	p := &point{schemerPoint{1, 2}}
+	conforms(t, struct{ P *point }{}, struct{ P *point }{p})
+	conforms(t, []*point{nil, p})
+	conforms(t, map[string]*point{"nil": nil, "set": p})
+}

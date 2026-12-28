@@ -20,15 +20,20 @@ import (
 )
 
 // fakeManager is a service.Manager that records every call, the ManagerFunc's and the hooks'
-// included, and fails a method when errs holds an error under its name.
+// included, runs the function on holds under its name and fails a method when errs holds an error
+// under it.
 type fakeManager struct {
 	calls  []string
+	on     map[string]func()
 	errs   map[string]error
 	status service.Status
 }
 
 func (f *fakeManager) call(name string) error {
 	f.calls = append(f.calls, name)
+	if act := f.on[name]; act != nil {
+		act()
+	}
 	return f.errs[name]
 }
 
@@ -319,6 +324,35 @@ func TestInstallAbortsAtTheFirstFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An app prints a wrapped error under the text of the one that wraps it only when that text ends in the
+// message of what Unwrap returns.
+func TestAFailedAfterInstallHookIsWrappedAsItIs(t *testing.T) {
+	want := errors.Join(errors.New("one"), errors.New("two"))
+	f := &fakeManager{status: runningStatus()}
+	cmd := daemoncmd.NewInstall(f.managerFunc(), daemoncmd.WithAfterInstall(f.hook("after", want)))
+
+	_, _, err := runOutput(t, cmd, spec.OutputOptions{}, nil)
+	if err == nil {
+		t.Fatal("Run error = nil, want one")
+	}
+	inner := errors.Unwrap(err)
+	if inner == nil || inner.Error() != want.Error() || !strings.HasSuffix(err.Error(), ": "+want.Error()) {
+		t.Errorf("Run error = %q wrapping %q, want it to end in %q and wrap that", err, inner, want)
+	}
+}
+
+func TestAnInterruptedAfterInstallHookSaysTheServiceIsInstalled(t *testing.T) {
+	f := &fakeManager{status: runningStatus()}
+	cmd := daemoncmd.NewInstall(f.managerFunc(), daemoncmd.WithAfterInstall(f.hook("after", context.Canceled)))
+
+	_, _, err := runOutput(t, cmd, spec.OutputOptions{}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run error = %v, want one matching context.Canceled", err)
+	}
+	assertContains(t, "error", err.Error(), "the service is installed")
+	assertNotOnlyCancelled(t, err)
 }
 
 func TestInstallWithAnUnreadableStatusWarnsAndSucceeds(t *testing.T) {

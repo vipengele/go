@@ -64,5 +64,6 @@ So the service states its status, the Host keeps the latest one, and anything ca
   pending and is not rolled back. Its service tells the two apart, or gives up after a time of its own.
 - A pending update refuses every other one, so while a build waits no release is installed over it, the
   one that would mend it included. Restarting it does not help, since a stop during a wait is no attempt.
-  The way out is `selfupdate.Machine.MarkFailed` called by the waiting build, which puts the previous
-  binary back; a tool offers it to its operator as a command or a control of the daemon.
+  The way out is the `update-rollback` command
+  (`0100-the-update-command-follows-the-update-and-restores-what-the-service-cannot.md`), or
+  `selfupdate.Machine.MarkFailed` called by the waiting build; both put the previous binary back.

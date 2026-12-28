@@ -26,8 +26,11 @@ decides from a Go struct, so this project writes them once and tests them.
   and an embedded struct is flattened the way `encoding/json` flattens it.
 - **A field is required unless it is a pointer or carries `omitempty`.** A value `encoding/json` can
   write as `null` accepts `null`: a pointer without `omitempty` is optional and nullable, and a slice
-  or map without `omitempty` is required and nullable. With `omitempty` or `omitzero` none of them
-  accepts `null`, since a nil is then omitted. The rule holds at every position, not only at a
+  or map without `omitempty` is required and nullable. `omitempty` and `omitzero` withhold `null`
+  where they omit every nil. A pointer whose element can itself be `null` still accepts it, since a
+  pointer to a nil is written, and so does a slice or map with its own `IsZero` under `omitzero`
+  alone: `encoding/json` then asks `IsZero` in place of looking for a nil, and the schema allows for
+  either answer, since it is not part of the type. The rule holds at every position, not only at a
   field: an element or a map value of pointer, slice or map type accepts `null`. A field promoted
   through an embedded pointer is optional, since a nil pointer omits all of them.
 - **A map with dynamic keys becomes `additionalProperties`** carrying its value's schema. A struct
@@ -45,7 +48,9 @@ decides from a Go struct, so this project writes them once and tests them.
   `JSONSchema() json.RawMessage`, returning a JSON object with no `$ref` or `$defs`. Generation
   fails, naming the type and the field, for any other. A schema is never guessed, and the schema
   method is refused on a type with no marshaler, whose reflected shape is already what
-  `encoding/json` writes.
+  `encoding/json` writes. A marshaler with a pointer receiver is described as if it always ran, while
+  `encoding/json` calls it only on an addressable value, so not on a map value or in a struct
+  marshaled by value.
 - **Only the `json` tag is read.** The tag keys of other libraries (`yaml`, `config`, `doc`,
   `validate`) are ignored. A `json` option the project does not know, such as `omitemtpy`, fails
   generation, since a tag is not checked at compile time and a typo would otherwise be silent.
@@ -64,8 +69,8 @@ decides from a Go struct, so this project writes them once and tests them.
   `Page[Item]`. The root is a `$ref` to its def, and is never nullable: a pointer root is
   dereferenced, and a root with no def is inlined beside `$schema`. A byte slice is any slice of a
   `uint8` kind whose element has no marshaler, as in `encoding/json`. A nullable named type is `anyOf` of the `$ref` and
-  `null`; a nullable scalar is a `type` array. `[]byte` is a base64 string, `time.Duration` an
-  integer. A sized integer carries its exact range, every unsigned integer a `minimum` of 0, and an
+  `null`, a nullable unnamed struct with a promoted `JSONSchema()` `anyOf` of that schema and `null`,
+  and a nullable scalar a `type` array. `[]byte` is a base64 string, `time.Duration` an integer. A sized integer carries its exact range, every unsigned integer a `minimum` of 0, and an
   `int`, `uint` or `uintptr` no maximum, since its width is the platform's. A map key of a defined
   string type is described by `propertyNames` with its `$ref`, an integer key by a pattern for its
   decimal form. An integer-kind key with a `TextMarshaler` fails, since `encoding/json` writes the

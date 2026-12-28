@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"slices"
 	"syscall"
 
 	"go.vipengele.org/cli/core/internal/cobra"
 	"go.vipengele.org/cli/core/internal/errrender"
+	"go.vipengele.org/cli/core/internal/interrupt"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/terminal"
 	"go.vipengele.org/commons/execctx"
@@ -43,7 +45,8 @@ const (
 //
 // It behaves as [ExecuteArgs] does, with SIGINT and SIGTERM as the values of
 // [spec.Env.Interrupts]: the first cancels the run's context and the second returns
-// [ExitInterrupted].
+// [ExitInterrupted]. Both signals are ignored while "config edit" has an editor open, as
+// [ExecuteArgs] describes.
 //
 // It starts the static root of the process with [execctx.Start], named by root's Name, and the
 // command's unit of work is a child of it, so main calls neither [execctx.Start] nor Execute a
@@ -166,13 +169,16 @@ func processEnv() (*spec.Env, error) {
 // returns [ExitOK], and any other error is written and keeps its code. The second value returns
 // [ExitInterrupted] at once, without waiting for the run: the abandoned run goes on in the
 // background until its run function returns, and may still call its PostRun hooks and write to
-// env's streams, though ExecuteArgs writes nothing more for it. A nil env.Interrupts watches
-// nothing and starts no goroutine.
+// env's streams, though ExecuteArgs writes nothing more for it. While "config edit" has the editor
+// of $VISUAL or $EDITOR open, the values are taken and ignored, and count as neither the first nor
+// the second. A nil env.Interrupts watches nothing and starts no goroutine.
 //
 // A panic in a run function or a hook propagates to the caller of ExecuteArgs with the same
 // value, whether env.Interrupts is nil or not, after ExecuteArgs has stopped watching
-// env.Interrupts. The panic of a run abandoned on a second interrupt is recovered and dropped:
-// nothing waits for that run any more.
+// env.Interrupts. With a non-nil env.Interrupts the run has a goroutine of its own, which the trace
+// of that panic does not show, so ExecuteArgs first writes the stack the run panicked with to
+// env.Stderr. The panic of a run abandoned on a second interrupt is recovered and dropped, and its
+// stack written nowhere: nothing waits for that run any more.
 //
 // It checks root with [spec.Command.Validate] on every call, and returns [ExitError] after
 // writing "<name>: invalid command tree" to env.Stderr, followed by one row per problem found,
@@ -200,7 +206,7 @@ func processEnv() (*spec.Env, error) {
 // as "<name>: <error>". An [App] can render an error of its own type in its own way with
 // [WithErrorRenderer]. The exit code of an error is, first match wins:
 //   - [ExitInterrupted], written nowhere, when an interrupt cancelled the run's context and the
-//     error is [context.Canceled];
+//     error is [context.Canceled], itself or wrapped, joined with no other error;
 //   - the code of a [spec.CodedError] the error carries, when it is 1 or 3 through 125; a code
 //     outside that range is ignored, except 2 on a command annotated [spec.ExitsTwo], which that
 //     annotation describes;
@@ -230,11 +236,12 @@ func executeArgs(ctx context.Context, env *spec.Env, root *spec.Command, args []
 
 // executeArgsCtx is [ExecuteArgs] with the adapter configured by cfg, every run function
 // receiving the run's context, derived from ctx, which the first value of env.Interrupts
-// cancels, the matchers of registry giving exit codes to errors, and renderers offered each error
+// that [interrupt.Hold] does not hold cancels, the matchers of registry giving exit codes to errors, and renderers offered each error
 // of the tree it writes, in order. The exit code of an error is, first match wins:
 //  1. [ExitInterrupted], written nowhere, when the run's context is done, because ctx is done or
-//     an interrupt cancelled it, and the error is [context.Canceled]. A run function that cancels
-//     or times out a context of its own while the run's context is not done is not interrupted;
+//     an interrupt cancelled it, and the error is [context.Canceled], by the rule of
+//     [isCancellation]. A run function that cancels or times out a context of its own while the
+//     run's context is not done is not interrupted;
 //  2. the code of a [spec.CodedError] the error carries, when [registrableExitCode] accepts it,
 //     and [ExitUsage] for a [*cobra.ExitTwoError]: the error of a command annotated
 //     [spec.ExitsTwo], from its run function or a PreRun, whose first [spec.CodedError] has code 2;
@@ -292,12 +299,13 @@ func executeArgsEnded(ctx context.Context, env *spec.Env, root *spec.Command, ar
 		return report(runCtx, env, root, runThenEnd(runCtx, env, root, args, cfg, ended), registry, renderers)
 	}
 
-	second, stop := watchInterrupts(env.Interrupts, cancel)
+	second, hold, stop := watchInterrupts(env.Interrupts, cancel)
+	runCtx = interrupt.With(runCtx, hold)
 	done := make(chan outcome, 1)
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
-				done <- outcome{panicked: true, value: v}
+				done <- outcome{panicked: true, value: v, stack: debug.Stack()}
 			}
 		}()
 		done <- outcome{err: runThenEnd(runCtx, env, root, args, cfg, ended)}
@@ -306,6 +314,7 @@ func executeArgsEnded(ctx context.Context, env *spec.Env, root *spec.Command, ar
 	case out := <-done:
 		stop()
 		if out.panicked {
+			_, _ = fmt.Fprintf(env.Stderr, "cli: the command panicked with this stack:\n%s\n", out.stack)
 			panic(out.value)
 		}
 		return report(runCtx, env, root, out.err, registry, renderers)
@@ -332,11 +341,13 @@ func runThenEnd(ctx context.Context, env *spec.Env, root *spec.Command, args []s
 	}, execctx.WithServiceName(name(root)))
 }
 
-// outcome is how a run on its own goroutine ended: it returned err, or it panicked with value.
+// outcome is how a run on its own goroutine ended: it returned err, or it panicked with value on
+// stack.
 type outcome struct {
 	err      error
 	panicked bool
 	value    any
+	stack    []byte
 }
 
 // report writes err to env.Stderr and returns its exit code by the rules of [executeArgsCtx],
@@ -348,7 +359,7 @@ func report(runCtx context.Context, env *spec.Env, root *spec.Command, err error
 	if err == nil {
 		return ExitOK
 	}
-	if runCtx.Err() != nil && errors.Is(err, context.Canceled) {
+	if runCtx.Err() != nil && isCancellation(err) {
 		return ExitInterrupted
 	}
 	var reported *spec.ReportedError
@@ -356,6 +367,19 @@ func report(runCtx context.Context, env *spec.Env, root *spec.Command, err error
 		errrender.Render(env.Stderr, name(root), err, renderers)
 	}
 	return exitCode(err, registry)
+}
+
+// isCancellation reports whether every leaf of err, which may be joined, is [context.Canceled]. An
+// error that joins nothing is a leaf together with what it wraps, so the Is method of any of them
+// counts.
+func isCancellation(err error) bool {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if joined, ok := e.(interface{ Unwrap() []error }); ok {
+			errs := joined.Unwrap()
+			return len(errs) > 0 && !slices.ContainsFunc(errs, func(err error) bool { return !isCancellation(err) })
+		}
+	}
+	return errors.Is(err, context.Canceled)
 }
 
 // exitCode returns the exit code of err, which is not an interruption, by rules 2 to 5 of
@@ -387,20 +411,29 @@ func exitCode(err error, registry exitMatchers) int {
 // the first value and closes second on the next one, then exits. stop asks it to exit and waits
 // until it has, so every cancel it makes happens before stop returns. stop is called at most
 // once. A closed interrupts delivers no more values.
+//
+// Between hold and the release it returns, the goroutine takes each value and ignores it. The
+// goroutine itself starts and ends a hold, in turn with the values, so a value it has taken is
+// settled before hold or release returns. Once the goroutine has exited, both do nothing.
 func watchInterrupts(interrupts <-chan struct{}, cancel context.CancelFunc) (
-	second <-chan struct{}, stop func(),
+	second <-chan struct{}, hold func() (release func()), stop func(),
 ) {
 	secondc := make(chan struct{})
+	holdc := make(chan bool)
 	stopc := make(chan struct{})
 	exited := make(chan struct{})
 	go func() {
 		defer close(exited)
-		seen := false
+		seen, held := false, false
 		for {
 			select {
+			case held = <-holdc:
 			case _, ok := <-interrupts:
 				if !ok {
 					interrupts = nil
+					continue
+				}
+				if held {
 					continue
 				}
 				if seen {
@@ -414,7 +447,17 @@ func watchInterrupts(interrupts <-chan struct{}, cancel context.CancelFunc) (
 			}
 		}
 	}()
-	return secondc, func() {
+	set := func(held bool) {
+		select {
+		case holdc <- held:
+		case <-exited:
+		}
+	}
+	hold = func() func() {
+		set(true)
+		return func() { set(false) }
+	}
+	return secondc, hold, func() {
 		close(stopc)
 		<-exited
 	}

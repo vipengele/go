@@ -99,7 +99,8 @@ func WithInheritedOwner() Option {
 // is opened for both before it takes mode.
 //
 // tmp and final must be in the same directory, or at least on the same filesystem; a rename
-// across filesystems fails and that failure is returned.
+// across filesystems fails and that failure is returned. A symbolic link at final is itself
+// replaced, and the file it leads to keeps its content.
 //
 // On any failure before the rename, tmp is removed (best effort) and the error returned. Once
 // the rename has succeeded tmp no longer exists, so a failure to sync the directory leaves

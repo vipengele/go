@@ -254,7 +254,8 @@ func (a *App) Add(cmd *spec.Command) {
 // of the process: its standard streams, working directory and environment variables. It
 // returns the exit code, which a tool's main passes to os.Exit. It behaves as [App.ExecuteArgs]
 // does, with SIGINT and SIGTERM as the values of [spec.Env.Interrupts]: the first cancels the
-// run's context and the second returns [ExitInterrupted].
+// run's context and the second returns [ExitInterrupted]. Both signals are ignored while
+// "config edit" has an editor open, as [ExecuteArgs] describes.
 //
 // It starts the static root of the process as [Execute] does, named by the identity's Name, and
 // runs the initialisers of [WithInitialiser], so main calls it once and does not call
@@ -300,9 +301,9 @@ func (a *App) Execute() int {
 //
 // Interrupts are handled as [ExecuteArgs] handles them. The exit code of an error is, first match
 // wins: [ExitInterrupted], written nowhere, when an interrupt cancelled the run's context and the
-// error is [context.Canceled]; the code of a [spec.CodedError] the error carries, when it is 1 or
-// 3 through 125, or 2 on a command annotated [spec.ExitsTwo] as that annotation describes; the
-// code of the first registered [WithExitCode] or
+// error is [context.Canceled], itself or wrapped, joined with no other error; the code of a
+// [spec.CodedError] the error carries, when it is 1 or 3 through 125, or 2 on a command annotated
+// [spec.ExitsTwo] as that annotation describes; the code of the first registered [WithExitCode] or
 // [WithExitCodeAs] that matches; [ExitUsage] for a command line the tree does not accept, and for
 // an error that carries a [spec.UsageError]; [ExitError] otherwise.
 func (a *App) ExecuteArgs(env *spec.Env, args []string) int {

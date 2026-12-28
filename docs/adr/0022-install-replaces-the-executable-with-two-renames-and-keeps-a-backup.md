@@ -11,12 +11,28 @@ back if the replacement fails.
 
 ## The rules
 
-- **Order.** Resolve the executable with `filepath.EvalSymlinks` and `filepath.Abs`; read its mode;
-  require the staged file to be in the executable's directory, so both renames stay on one
-  filesystem; `Keep` the staged file; chmod it by path to the executable's permission bits (setuid,
-  setgid and sticky are dropped), so a 0700 file is never exposed at the real path; rename the
-  executable to its backup; rename the staged file into place. Everything before the first rename
-  fails without touching the executable.
+- **Order.** Resolve the executable with `filepath.EvalSymlinks` and `filepath.Abs`; read its owner,
+  group and mode; require the staged file to be in the executable's directory, so both renames stay
+  on one filesystem; close the staged file for writing; give it the executable's group, its
+  permission bits (setuid, setgid and sticky are dropped) and its owner, so a 0700 file is never
+  exposed at the real path; `Keep` it; rename the executable to its backup; rename the
+  staged file into place. Everything before the first rename fails without touching the executable.
+- **The owner and group are kept, on Unix.** An executable of mode 0750 or 0700 replaced by a file of
+  root's could not be run by the account it was installed for. When they differ, the staged file takes
+  the executable's gid, then its mode, then its uid: changing the mode of another account's file takes
+  a right of its own (CAP_FOWNER), which root may lack. For effective uid 0 a refusal fails the
+  install. Any other user can update an executable they do not own when they can write to its
+  directory, and only root can give a file away, so they keep the group alone and a failure to change
+  it is ignored. So is EINVAL for uid 0: a user namespace that does not map the id answers that, and
+  uid 0 there is an ordinary user outside it. When the group is not kept, the group the file has gets
+  the bits of everybody else, since the group bits were meant for another group. A rollback renames
+  the old binary, which keeps its owner.
+- **The staged file's owner and mode change through a handle.** Another account may be able to write to
+  the directory, and could put a symbolic or hard link at the staged path to make root change a file of
+  its choosing. The staged file is closed for writing before the preflight, which could not run it
+  otherwise, so a read-only handle to it is opened first and stays open until both have changed: the
+  file system cannot give its inode number to another file meanwhile. Another file at the staged path
+  fails the install. Windows has no owner to change and sets the mode by path.
 - **Two renames, never one.** On Windows a running `.exe` can be renamed but not overwritten or
   deleted. The old binary moves aside first, then the new one moves in. A single rename over the
   executable, or a copy onto it, fails there.

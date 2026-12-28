@@ -3,6 +3,8 @@ package selfupdate
 import (
 	"errors"
 	"fmt"
+
+	"go.vipengele.org/daemon"
 )
 
 // ErrUpdatePending reports a new update begun while the stored record is still pending: the
@@ -13,8 +15,8 @@ var ErrUpdatePending = errors.New("selfupdate: an update is already pending")
 // so this process is not the build the update installed.
 var ErrNotUpdatedBuild = errors.New("selfupdate: running version is not the pending update's")
 
-// ErrNoPendingUpdate reports an update abandoned while the stored record is not pending: there is
-// no update to abandon.
+// ErrNoPendingUpdate reports an update abandoned or restored while the stored record is not pending:
+// there is no update to settle.
 var ErrNoPendingUpdate = errors.New("selfupdate: no update is pending")
 
 // ErrUpdateRunning reports an update abandoned while the running version is the ToVersion of the
@@ -35,7 +37,8 @@ func (e *NoBackupError) Error() string {
 }
 
 // BackupRemovalError reports that an update was recorded as confirmed but its backup at Path could
-// not be removed. The confirmation stands; the backup stays on disk. Under systemd, a read-only file
+// not be removed. The confirmation stands; the backup stays on disk until the next update replaces it.
+// It matches daemon.ErrBackupKept. Under systemd, a read-only file
 // system in Err means that the unit lacks service.WithSelfUpdate, or that a symbolic link to the
 // binary led to another directory when the service was installed; installing it again with the option
 // solves both.
@@ -56,8 +59,14 @@ func (e *BackupRemovalError) Unwrap() error {
 	return e.Err
 }
 
+// Is reports whether target is daemon.ErrBackupKept.
+func (*BackupRemovalError) Is(target error) bool {
+	return target == daemon.ErrBackupKept
+}
+
 // RestoreError reports that a rollback could not rename the backup at Backup over the target at
-// Target. The record is not marked rolled back. Under systemd, a read-only file system in Err means
+// Target. The record is not marked rolled back, and says that a restore is needed when Err is one of a
+// missing right or a read-only file system. Under systemd, a read-only file system in Err means
 // that the unit lacks service.WithSelfUpdate, or that a symbolic link to the binary led to another
 // directory when the service was installed; installing it again with the option solves both.
 type RestoreError struct {

@@ -22,7 +22,7 @@ type CircuitConfig struct {
 	WindowTime time.Duration
 
 	// MinCalls is the number of calls the window must hold before the breaker may open. It is at
-	// least 1.
+	// least 1 and, unless WindowTime is set, at most WindowCalls: a count window never holds more.
 	MinCalls int
 
 	// OpenFor is how long the breaker stays open before it admits trial calls. It is above 0.
@@ -35,7 +35,8 @@ type CircuitConfig struct {
 	// FailurePredicate says whether an attempt that returned an error counts as a failure. A nil
 	// FailurePredicate counts every such attempt except a *RefusalError for a reason other than
 	// ReasonTimeout, so the local refusals of a pipeline never open the circuit and a timeout
-	// does. It never sees a success or an outcome the breaker ignores.
+	// does. An attempt it rejects is a success, or is ignored when its error is, or wraps, such a
+	// refusal. It never sees a success or the error of a caller's ended context.
 	FailurePredicate func(Attempt) bool
 }
 
@@ -99,7 +100,10 @@ type CircuitBreaker struct {
 // An outcome the breaker ignores is recorded as neither a success nor a failure, and a trial
 // whose outcome is ignored gives its slot back. The outcome of a call whose caller's context ended,
 // and whose error is, or wraps, that context's error, is ignored. Any other error is a failure
-// when the failure predicate says so and a success when it does not, and a panic in the operation is a failure that propagates.
+// when the failure predicate says so. When it does not, whichever predicate that is, an error that
+// is, or wraps, a *RefusalError for a reason other than ReasonTimeout is ignored, since a refused
+// call says nothing about the operation, and any other error is a success. A panic in the
+// operation is a failure that propagates.
 // A trial that never returns leaves the breaker half-open, so bound the operation, as the timeout
 // policy does in a pipeline. The failure predicate can be replaced for one call with
 // WithFailurePredicate.
@@ -145,6 +149,8 @@ func validateCircuitConfig(name string, cfg CircuitConfig) error {
 		return NewConfigError(name, "WindowCalls", "window calls is below 1 and no window time is set")
 	case cfg.MinCalls < 1:
 		return NewConfigError(name, "MinCalls", "min calls is below 1")
+	case cfg.WindowTime == 0 && cfg.MinCalls > cfg.WindowCalls:
+		return NewConfigError(name, "MinCalls", "min calls is above window calls and no window time is set")
 	case cfg.OpenFor <= 0:
 		return NewConfigError(name, "OpenFor", "open for is not positive")
 	case cfg.HalfOpenCalls < 1:
@@ -264,6 +270,8 @@ func (b *CircuitBreaker) Do(ctx context.Context, op func(context.Context) error)
 		outcome = outcomeIgnored
 	case predicate(attempt):
 		outcome = outcomeFailure
+	case !retryable(err): // a refusal other than a timeout
+		outcome = outcomeIgnored
 	default:
 		outcome = outcomeSuccess
 	}

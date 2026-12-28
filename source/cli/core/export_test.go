@@ -37,7 +37,7 @@ func NotifyInterrupts() (interrupts <-chan struct{}, stop func()) {
 
 // WatchInterrupts is [watchInterrupts].
 func WatchInterrupts(interrupts <-chan struct{}, cancel context.CancelFunc) (
-	second <-chan struct{}, stop func(),
+	second <-chan struct{}, hold func() (release func()), stop func(),
 ) {
 	return watchInterrupts(interrupts, cancel)
 }

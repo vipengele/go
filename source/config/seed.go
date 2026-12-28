@@ -171,8 +171,7 @@ func collectionNode(t reflect.Type, elem *Schema, v reflect.Value, docs bool) *y
 		keys := v.MapKeys()
 		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() }) // [lydite:exclude_from_mutation][the keys of a map are distinct strings, so < and <= order every pair of them alike]
 		for i, k := range keys {
-			key := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k.String()}
-			mapping.Content = append(mapping.Content, key, collectionNode(t.Elem(), elem, v.MapIndex(k), docs && i == 0))
+			mapping.Content = append(mapping.Content, stringNode(k.String()), collectionNode(t.Elem(), elem, v.MapIndex(k), docs && i == 0))
 		}
 		return mapping
 	case t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Struct:
@@ -250,13 +249,22 @@ func valueNode(v reflect.Value) *yaml.Node {
 	return list
 }
 
-// scalarNode returns the YAML scalar of v, a single value, as formatValue writes it. A string is
-// tagged as one, so that the encoder quotes any text YAML would resolve to another type or to null;
-// the file loader reads the text either way, but reads a null as no value at all.
+// scalarNode returns the YAML scalar of v, a single value, as formatValue writes it.
 func scalarNode(v reflect.Value) *yaml.Node {
-	n := &yaml.Node{Kind: yaml.ScalarNode, Value: formatValue(v)}
 	if v.Kind() == reflect.String {
-		n.Tag = "!!str"
+		return stringNode(v.String())
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Value: formatValue(v)}
+}
+
+// stringNode returns the YAML scalar of the string text. It is tagged as one, so that the encoder
+// quotes any text YAML would resolve to another type or to null; the file loader reads the text
+// either way, but reads a null as no value at all. Text of several lines that starts with a tab is
+// double-quoted, because the encoder writes it as a literal block the parser rejects.
+func stringNode(text string) *yaml.Node {
+	n := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: text}
+	if strings.HasPrefix(text, "\t") && strings.Contains(text, "\n") {
+		n.Style = yaml.DoubleQuotedStyle
 	}
 	return n
 }

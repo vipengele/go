@@ -21,6 +21,9 @@ run, and unregister when it returns. Each signal reaches the run as a value of
   other error keeps the code coded errors, the registry and the usage rule give it: a usage error
   is 2, else 1. A nil error is 0, so a run that finishes cleanly despite the interrupt reports
   success. SIGTERM is mapped to 130 like SIGINT; the framework does not tell the two apart.
+- **Held values.** While `config edit` has the user's editor open (ADR-0017), the run holds its
+  interrupts: a value is taken and ignored, and counts as neither the first nor the second. The hold
+  is internal to `cli/core`.
 - **Nil `Interrupts`.** The run is inline on the calling goroutine, with no watcher and no extra
   goroutine. A non-nil channel costs one watcher goroutine and one run goroutine, both joined on
   every path but the abandoning one.

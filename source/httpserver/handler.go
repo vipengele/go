@@ -24,7 +24,10 @@ import (
 // reaches the error response; the headers the request carried in on the writer, set by outer
 // middleware, stay. When fn has already sent part of the response, its status, a byte of its body,
 // a flush or a hijack, the error is logged and nothing more is written: the response cannot be
-// corrected. A nil error writes nothing. The logger is the one of the server the request came
+// corrected. A flush whose error matches http.ErrNotSupported counts as having sent nothing, so a
+// caller's own ResponseWriter that sends the status before the writer below it refuses the flush
+// returns an error whose method ResponseBegun() bool returns true; Recover, RequireAuth and Log go by
+// the same rule. A nil error writes nothing. The logger is the one of the server the request came
 // through; a request that did not come through a server Build built logs nowhere.
 func Handler(fn func(w http.ResponseWriter, r *http.Request) error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

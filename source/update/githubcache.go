@@ -35,10 +35,10 @@ type CachedResponse struct {
 // NewFileResponseCache returns a [ResponseCache] over the file "github-cache.json" in dir, written
 // through go.vipengele.org/cli/state. Put creates dir with mode 0700 when it is missing and
 // replaces the file atomically, mode 0600; it takes no lock, so of two concurrent writers the last
-// rename wins. As root, Put fails and creates nothing unless root owns dir and every directory above
-// it, as [Config.StateDir] describes. A missing, unreadable or corrupt file is a miss. A done ctx
-// makes Get a miss and Put return ctx.Err() without touching the disk; a ctx done during the I/O
-// returns at once while the I/O finishes unobserved.
+// rename wins. As root, Put fails and creates nothing, and Get is a miss that opens no file,
+// unless root owns dir and every directory above it, as [Config.StateDir] describes. A missing,
+// unreadable or corrupt file is a miss. A done ctx makes Get a miss and Put return ctx.Err() without
+// touching the disk; a ctx done during the I/O returns at once while the I/O finishes unobserved.
 //
 // The default Source of a [Config] uses this cache in its resolved StateDir. A [GitHubSource]
 // built any other way has no cache unless its Cache field is set, for which this constructor is
@@ -119,11 +119,11 @@ func (c *fileCache) writer() func(cacheFile) error {
 	return c.write
 }
 
-// read loads the cache file. A missing or corrupt file is an empty one; an unreadable file is an
-// error.
+// read loads the cache file. A missing or corrupt file, and one root does not read, is an empty one;
+// an unreadable file is an error.
 func (c *fileCache) read() (cacheFile, error) {
-	f, status, err := state.LoadJSON[cacheFile](c.path())
-	if status == state.Unreadable {
+	f, err := loadStateFile[cacheFile](c.dir, cacheFileName)
+	if err != nil {
 		return cacheFile{}, fmt.Errorf("update: load GitHub response cache: %w", err)
 	}
 

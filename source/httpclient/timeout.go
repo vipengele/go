@@ -30,6 +30,10 @@ type deadlinePolicy func(req *http.Request) (resilience.Deadliner, error)
 // returns that refusal and a nil response; one that fails for any other reason, the end of the
 // caller's own context included, returns its error unchanged. Behind a retry Filter the deadline
 // bounds each attempt; without one it bounds the request.
+//
+// The body of a 101 Switching Protocols response, the upgraded connection, is closed at the
+// deadline, or when the caller's context ends first. A blocked read then fails as above, and a write
+// with the connection's own error.
 func TimeoutFilter(p resilience.Policy) (Filter, error) {
 	d, err := asDeadliner(p)
 	if err != nil {
@@ -91,7 +95,12 @@ func newTimeoutFilter(name string, policy deadlinePolicy) Filter {
 
 			opCtx, done := d.Deadline(req.Context())
 
-			resp, err := next.RoundTrip(req.Clone(opCtx))
+			out := req.Clone(opCtx)
+			// Clone copies Trailer, and the body sets the trailer values at its end on req's map, so
+			// the clone shares that map.
+			out.Trailer = req.Trailer
+
+			resp, err := next.RoundTrip(out)
 			if err != nil {
 				// done tells the deadline from any other end of opCtx by its cause, so the end of
 				// the caller's own context is never reported as a refusal.
@@ -106,6 +115,12 @@ func newTimeoutFilter(name string, policy deadlinePolicy) Filter {
 				_ = done(nil)
 
 				return resp, nil
+			}
+
+			// net/http stops watching opCtx once it hands the upgraded connection over, so without the
+			// close a read on a silent peer blocks past the deadline.
+			if resp.StatusCode == http.StatusSwitchingProtocols {
+				resp.Body = closeWhenDone(opCtx, resp.Body)
 			}
 
 			body := &deadlineBody{ReadCloser: resp.Body, ctx: req.Context(), opCtx: opCtx}

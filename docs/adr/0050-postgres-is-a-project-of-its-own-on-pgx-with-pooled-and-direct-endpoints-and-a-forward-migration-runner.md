@@ -39,8 +39,9 @@ behind a connection pooler and scales to zero, and a runner that applies its sch
   `httpserver`. It owns no **Runner**, and the caller closes the pool. It retries no connection; a
   caller wraps `Connect` in a `resilience` policy when it wants one.
 - **A transaction helper.** `InTx` commits when its function returns nil, rolls back on an error or
-  a panic and re-raises the panic, and joins a failed rollback to the original error. It retries
-  nothing and uses no savepoints.
+  a panic and re-raises the panic, and joins a failed rollback to the original error, but
+  for one that a cancelled context left without a connection. It retries nothing and uses no
+  savepoints.
 - **Migrations are forward only.** A **Migration** is a file `<version>_<name>.sql` in an `fs.FS`
   the caller passes, the version a zero-padded integer. It runs in one transaction together with its
   **Migration ledger** entry, or, marked `-- migrate:no-transaction`, outside one and is recorded

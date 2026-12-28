@@ -16,8 +16,9 @@
 //     that set it. It reads the configuration the context carries, stored by [With], so the code
 //     that runs before it loads it.
 //   - "edit" opens a copy of the file in an editor and moves it over the file only once the copy
-//     is valid, checked as "validate" checks the file; the file it writes has mode 0600. It needs
-//     a terminal on the standard input and carries [spec.SkipConfig], so it repairs a broken file.
+//     is valid, checked as "validate" checks the file; the file it writes has mode 0600. It refuses
+//     a file that is itself a symbolic link. It needs a terminal on the standard input and carries
+//     [spec.SkipConfig], so it repairs a broken file.
 //
 // "path" and "show" write JSON when [spec.Output.Format] is [spec.FormatJSON], as it is under
 // the standard --json or --output json of a cli.App; neither declares a flag of its own.
@@ -68,7 +69,9 @@ type Options[T any] struct {
 	// $VISUAL names, else the one $EDITOR names, as the invocation's Env looks them up, split on
 	// whitespace and given the copy's path as its last argument, with the invocation's standard
 	// streams, each of which must then be an *os.File; with neither variable set, "config edit"
-	// fails.
+	// fails. While that program runs, the run ignores its interrupts, SIGTERM included; an Editor
+	// given here gets the run's context, which an interrupt cancels. A command run under a
+	// host.Host has no interrupts to ignore: there a signal stops the Host and ends the program.
 	Editor Editor
 }
 

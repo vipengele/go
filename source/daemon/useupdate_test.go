@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync/atomic"
@@ -61,6 +62,13 @@ func TestUseUpdateGuardBootsBeforeAnyStartAndConfirmsOnceReady(t *testing.T) {
 			t.Errorf("update confirmed err = %v, want %v", e.Err, boom)
 		}
 	})
+}
+
+func TestAConfirmationWhoseBackupStaysIsNotLoggedAsAFailure(t *testing.T) {
+	kept := fmt.Errorf("remove tool.old: %w", ErrBackupKept)
+	logs, logger := newCapture()
+	confirmUpdate(t.Context(), &fakeGuard{confirmErr: kept}, logger)
+	checkGuardRecord(t, guardRecords(logs), slog.LevelWarn, msgUpdateBackupKept, kept)
 }
 
 func TestUseUpdateGuardABootErrorStartsNothing(t *testing.T) {

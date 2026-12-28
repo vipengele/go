@@ -94,12 +94,17 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   is ignored. The renderers are per-`App`, read-only after `New`; the package-level `Execute` /
   `ExecuteArgs` have none. Three sites write to stderr: the run error and the invalid-tree error
   (both with the App's renderers), and a failed `os.Getwd` in `Execute` before any run (default
-  rendering only). Errors are always written on the calling goroutine.
+  rendering only). Errors are always written on the calling goroutine. So is the stack of a run that
+  panicked with `Interrupts` set, just before its panic is raised again there: the run's goroutine has
+  ended, and the crash trace does not name the function that failed.
   `spec.Env.Interrupts` drives interruption (`execute.go`): the first value only cancels the run's
   context, which every hook and run function receives, and the error the run then returns is mapped
   by the order above (rule 1 reads the run's context, so a run returning `context.Canceled` exits
-  130 silently; any other error keeps its code and is printed). The second returns 130 at once and
-  abandons the run, which may still run its PostRun hooks and write to the Env's streams. Nil runs `cobra.Run` inline with
+  130 silently; any other error, one joined to a cancellation included, keeps its code and is
+  printed, so a label joined to it, `fmt.Errorf("%w: %w", ErrLabel, ctx.Err())`, is an error too). The second returns 130 at once and
+  abandons the run, which may still run its PostRun hooks and write to the Env's streams. While
+  `interrupt.Hold(ctx)` (`internal/interrupt`) is in effect, a value is taken and does neither, SIGTERM
+  included; only the default editor launcher of `config edit` holds. Nil runs `cobra.Run` inline with
   no goroutine; otherwise one watcher goroutine and one run goroutine, both joined on every path
   but the abandoning one. `ExecuteArgs` registers no OS signal handler; `Execute` and
   `App.Execute` register SIGINT and SIGTERM once, in `executeProcess`, forward them as `Interrupts`
@@ -194,8 +199,10 @@ library. The `version --json` output is a contract owned by the `cli` project (A
   (`ErrNotLoaded` without one; JSON keeps `path` and adds `layers [{name, path}]`), `edit` edits a
   copy in a `.edit-*` directory beside the file and replaces the file at 0600 only when the copy
   validates (user file only, so it cannot see a problem that appears only once the overlay is
-  merged; `path` is the user file too), with a `re-edit? [Y/n]` prompt; editor `$VISUAL` then
-  `$EDITOR`, via `Options.Editor` in tests, else the default launcher, which needs `*os.File` stdio.
+  merged; `path` is the user file too), with a `re-edit? [Y/n]` prompt, refusing a file that is itself
+  a symbolic link and keeping the copy when the run is cancelled at the prompt; editor `$VISUAL` then
+  `$EDITOR`, via `Options.Editor` in tests, else the default launcher, which needs `*os.File` stdio
+  and holds the run's interrupts while the editor runs; an `Options.Editor` holds nothing.
   `path`, `validate` and `edit` carry `SkipConfig`; `show` does not. JSON follows
   `inv.Output.Format()` (no flag of its own), so `show --json` needs `WithJSON` or `WithOutput`.
   Errors are plain (exit 1), including the non-terminal refusal of `edit`: the usage-error type is

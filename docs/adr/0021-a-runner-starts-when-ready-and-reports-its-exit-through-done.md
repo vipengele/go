@@ -36,8 +36,8 @@ is ready, and `Done` and `Err` report the exit that follows.
   Runner having exited.
 - **Exit.** A Runner that exits before shutdown is the failure that begins it:
   `ErrRunnerExited` when `Err` is nil, otherwise `Err` naming the Runner. During shutdown an
-  `Err` wrapping `context.Canceled` reports only that the Runner was stopped and is dropped; any
-  other `Err` is a stop problem.
+  `Err` whose every leaf is `context.Canceled` reports only that the Runner was stopped and is
+  dropped; any other `Err`, one joined with it included, is a stop problem.
 - **Panics.** A panic in `Start` is always a start failure. `PanicIsolate` applies only to a
   Runner that has started and exits with a `*PanicError`; `PanicFail` stays the default.
 - **`Func`.** `daemon.Func(name, run, opts...)` adapts a function to a Runner. `Start` launches

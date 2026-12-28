@@ -15,6 +15,7 @@ import (
 
 	cfg "go.vipengele.org/config"
 
+	"go.vipengele.org/cli/core/internal/interrupt"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/state"
 )
@@ -41,6 +42,10 @@ const editMode = 0o600
 // newEdit returns "config edit", which opens a copy of the file at opts.Path in an editor and
 // moves it over opts.Path once the editor leaves it valid.
 //
+// An opts.Path that is itself a symbolic link, dangling or not, is an error naming what it leads to,
+// and the command creates nothing: the rename would replace the link and leave the file behind it as
+// it was. A link among the directories above opts.Path is followed.
+//
 // The standard input must be a terminal, as [spec.Env.IsTerminal] reports it; otherwise the
 // command returns an error matching [ErrNoTerminal] and creates nothing. The editor is
 // opts.Editor, or with a nil opts.Editor the program $VISUAL names, else $EDITOR, as the
@@ -48,8 +53,9 @@ const editMode = 0o600
 //
 // The copy is a file with the base name of opts.Path, so that problems name "config.yaml:3", in a
 // new directory ".edit-*" beside opts.Path. The directory of opts.Path is created with mode 0700
-// when it is missing, and the temporary directory is removed however the command ends. The copy
-// holds the bytes of the file, or the commented default [cfg.Seed] writes when there is no file.
+// when it is missing, and the temporary directory is removed however the command ends, but for a
+// cancelled re-edit. The copy holds the bytes of the file, or the commented default [cfg.Seed]
+// writes when there is no file.
 //
 // Once the editor returns, the copy is checked as "config validate" checks the file: the defaults
 // under the copy, parsed strictly, and the result checked by T's Validator; the environment is not
@@ -59,7 +65,9 @@ const editMode = 0o600
 // its problems written on stderr, followed by the prompt "re-edit? [Y/n]" answered by a line of
 // the standard input: an empty answer, "y" or "yes" opens the same copy again, and "n", "no" or
 // the end of the input declines, returning an error matching [ErrEditAbandoned] with opts.Path
-// untouched. Any other answer asks again.
+// untouched. Any other answer asks again. When ctx is done by the time the answer is to edit again,
+// no editor can start: the copy stays, and its path is written on stderr and is in the error, which
+// wraps that of ctx. The error alone would not show it, as an interrupted run writes none.
 func newEdit[T any](opts Options[T]) *spec.Command {
 	return &spec.Command{
 		Name:        "edit",
@@ -85,6 +93,9 @@ func newEdit[T any](opts Options[T]) *spec.Command {
 
 // edit runs "config edit" for opts with editor, once the terminal and the editor are settled.
 func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], editor Editor) error {
+	if err := refuseLink(opts.Path); err != nil {
+		return fmt.Errorf("config edit: %w", err)
+	}
 	dir := filepath.Dir(opts.Path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("config edit: %w", err)
@@ -93,7 +104,12 @@ func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], edi
 	if err != nil {
 		return fmt.Errorf("config edit: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(tempDir) }()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.RemoveAll(tempDir)
+		}
+	}()
 
 	temp := filepath.Join(tempDir, filepath.Base(opts.Path))
 	start, err := prepareCopy(opts, temp)
@@ -130,7 +146,25 @@ func edit[T any](ctx context.Context, inv *spec.Invocation, opts Options[T], edi
 		if !again {
 			return fmt.Errorf("config edit: %w: %s unchanged", ErrEditAbandoned, opts.Path)
 		}
+		if err := ctx.Err(); err != nil {
+			keep = true
+			inv.Error("the edit is kept in %s", temp)
+			return fmt.Errorf("config edit: the edit is kept in %s: %w", temp, err)
+		}
 	}
+}
+
+// refuseLink returns an error when path is itself a symbolic link, naming the file it leads to, or
+// what the link holds when it leads to none.
+func refuseLink(path string) error {
+	link, err := os.Readlink(path)
+	if err != nil {
+		return nil // Not a link: what else is wrong with path, reading it reports.
+	}
+	if file, err := filepath.EvalSymlinks(path); err == nil {
+		link = file
+	}
+	return fmt.Errorf("%s is a symbolic link to %s: edit that file, then run \"config validate\"", path, link)
 }
 
 // prepareCopy writes the copy the editor opens at temp, which does not exist yet: the bytes of the
@@ -197,6 +231,10 @@ func editorCommand(lookup func(string) (string, bool)) ([]string, error) {
 // this process. Each of env's standard streams must be an *os.File, handed to the editor as it
 // is so that the editor reaches the terminal; otherwise the Editor returns an error matching
 // [ErrNotFileStdio] and runs nothing. An exit status other than 0 is an error.
+//
+// The interrupts of the run are the editor's until it has exited: the run holds them, because the
+// terminal sends Ctrl-C to the editor too, which may go on after it. The run cannot tell SIGTERM
+// from SIGINT, so it ignores both. Any other cancellation of ctx kills the editor.
 func launcher(argv []string) Editor {
 	return func(ctx context.Context, env *spec.Env, path string) error {
 		stdin, inOK := env.Stdin.(*os.File)
@@ -210,6 +248,7 @@ func launcher(argv []string) Editor {
 		cmd := exec.CommandContext(ctx, argv[0], args...) // #nosec G204 -- argv is the editor the invoking user named in $VISUAL or $EDITOR, run without a shell, with the file path as its own argument; launching it is the purpose of config edit
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 		cmd.Dir = env.WorkDir
+		defer interrupt.Hold(ctx)()
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("%s: %w", argv[0], err)
 		}

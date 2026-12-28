@@ -104,9 +104,9 @@ func loggedSteps(log *stepLog) fsSteps {
 	s := defaultSteps()
 	chmod, rename, remove := s.chmod, s.rename, s.remove
 
-	s.chmod = func(name string, mode os.FileMode) error {
-		log.add("chmod " + filepath.Base(name))
-		return chmod(name, mode)
+	s.chmod = func(f *os.File, mode os.FileMode) error {
+		log.add("chmod " + filepath.Base(f.Name()))
+		return chmod(f, mode)
 	}
 	s.rename = func(oldpath, newpath string) error {
 		log.add("rename " + filepath.Base(oldpath) + " " + filepath.Base(newpath))
@@ -342,7 +342,7 @@ func TestInstallPermissionRefused(t *testing.T) {
 		{
 			name: "chmod",
 			steps: func(s *fsSteps, _, _ string) {
-				s.chmod = func(string, os.FileMode) error { return fs.ErrPermission }
+				s.chmod = func(*os.File, os.FileMode) error { return fs.ErrPermission }
 			},
 			op:   "chmod",
 			path: "staged",
@@ -606,6 +606,25 @@ func TestInstallFailingKeepRemovesTheStagedFile(t *testing.T) {
 
 	assertMissing(t, name)
 	assertMissing(t, fx.exe+".old")
+}
+
+func TestInstallRefusesASettledStagedFile(t *testing.T) {
+	t.Parallel()
+
+	fx := newInstallFixture(t)
+	if err := fx.staged.Keep(); err != nil {
+		t.Fatalf("Keep: %v", err)
+	}
+
+	if _, err := fx.config.Install(fx.staged); err == nil {
+		t.Error("Install = nil, want a refusal")
+	}
+
+	if got := readFile(t, fx.exe); got != "old" {
+		t.Errorf("executable holds %q, want %q", got, "old")
+	}
+
+	assertMissing(t, fx.staged.Name())
 }
 
 func TestInstallSymlinkedExecutable(t *testing.T) {

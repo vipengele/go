@@ -46,12 +46,28 @@ func canBeNull(t reflect.Type) bool {
 	return false
 }
 
-// withNull returns s widened to accept null: a $ref becomes an anyOf of the
-// reference and null, a schema with a type gains null in its type array, and
+// canBeNull reports whether encoding/json can write the field as null.
+// omitempty and omitzero omit a nil, but not a pointer to one, and omitzero
+// alone leaves a nil slice or map with its own IsZero to that method, whose
+// answer is not known from the type.
+func (f field) canBeNull() bool {
+	switch {
+	case !f.omitEmpty && !f.omitZero:
+		return canBeNull(f.typ)
+	case f.typ.Kind() == reflect.Pointer:
+		return canBeNull(f.typ.Elem())
+	case f.omitEmpty:
+		return false
+	}
+	return canBeNull(f.typ) && reflect.PointerTo(f.typ).Implements(reflect.TypeFor[interface{ IsZero() bool }]())
+}
+
+// withNull returns s widened to accept null: a $ref or a raw schema becomes an
+// anyOf of it and null, a schema with a type gains null in its type array, and
 // a schema that constrains nothing already accepts it.
 func withNull(s *schema) *schema {
 	switch {
-	case s.ref != nil:
+	case s.ref != nil, s.raw != nil:
 		return &schema{anyOf: []*schema{s, {types: []string{"null"}}}}
 	case len(s.types) > 0:
 		out := *s
@@ -203,8 +219,7 @@ func (g *generator) structShape(t reflect.Type, path string) (*schema, error) {
 		if err != nil {
 			return nil, err
 		}
-		omitted := f.omitEmpty || f.omitZero
-		if canBeNull(f.typ) && !omitted {
+		if f.canBeNull() {
 			fs = withNull(fs)
 		}
 		if f.description != "" {

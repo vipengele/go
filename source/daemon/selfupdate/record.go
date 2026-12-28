@@ -63,8 +63,8 @@ func (s *Status) UnmarshalText(text []byte) error {
 // Record is the stored state of a self-update. The zero Record is idle.
 //
 // It is stored as JSON with the keys "status", always written, and "from_version", "to_version",
-// "target", "backup", "boot_attempts", "failed_rounds", "reason", "started_at" and "updated_at",
-// each omitted when zero.
+// "target", "backup", "boot_attempts", "failed_rounds", "restore_needed", "reason", "started_at" and
+// "updated_at", each omitted when zero.
 type Record struct {
 	// Status is the update's stage.
 	Status Status `json:"status"`
@@ -83,7 +83,12 @@ type Record struct {
 	// back. An install that failed and was settled by Abandon adds none. A Service waits longer after each before
 	// it installs ToVersion again.
 	FailedRounds int `json:"failed_rounds,omitzero"`
-	// Reason says why the record reached its Status, such as the cause of a rollback.
+	// RestoreNeeded says that the pending update has to be rolled back and that the service may not
+	// write in the directory of the binary, so another process has to call Machine.Restore. It is
+	// false in every other Status.
+	RestoreNeeded bool `json:"restore_needed,omitzero"`
+	// Reason says why the record reached its Status, such as the cause of a rollback, or, while it is
+	// pending, why RestoreNeeded is set.
 	Reason string `json:"reason,omitzero"`
 	// StartedAt is when the update began.
 	StartedAt time.Time `json:"started_at,omitzero"`

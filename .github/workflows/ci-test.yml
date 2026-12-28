@@ -117,12 +117,12 @@ jobs:
         run: |
           set -euo pipefail
           case "$PROJECT" in
-            cli/state) pkg=. tests="TestRootGivesTheFileAway TestRootLeavesTheTargetOfALinkAlone" ;;
-            filelock) pkg=. tests=TestRootGivesTheLockFileAway ;;
-            daemon) pkg=./selfupdate tests=TestServiceBootsAfterAnUpdateRootRecorded ;;
-            update) pkg=. tests="TestRootLeavesTheUsersStateUsable TestRootRecordsInItsOwnHome" ;;
+            cli/state) pkgs=(.) tests="TestRootGivesTheFileAway TestRootLeavesTheTargetOfALinkAlone" ;;
+            filelock) pkgs=(.) tests=TestRootGivesTheLockFileAway ;;
+            daemon) pkgs=(./selfupdate ./daemoncmd) tests="TestServiceBootsAfterAnUpdateRootRecorded TestRootSettlesTheUpdateOfAnUnprivilegedService" ;;
+            update) pkgs=(.) tests="TestRootLeavesTheUsersStateUsable TestRootRecordsInItsOwnHome TestRootReadsNoStateOfTheUser TestRootLeavesTheBinaryRunnable" ;;
           esac
-          go test -race -v -exec sudo -run "^(${tests// /|})\$" "$pkg" 2>&1 | tee root.log
+          go test -race -v -exec sudo -run "^(${tests// /|})\$" "${pkgs[@]}" 2>&1 | tee root.log
           if grep -q -- '--- SKIP' root.log; then
             echo "::error::a test skipped as root"
             exit 1

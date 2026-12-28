@@ -36,6 +36,7 @@ func writeAll(t *testing.T, w io.Writer, chunks ...string) {
 func filler(n int) string { return strings.Repeat("#", n) }
 
 func TestRedactingWriterSplitAtEveryOffset(t *testing.T) {
+	t.Parallel()
 	r := testRedactor()
 	tests := []struct {
 		name string
@@ -70,6 +71,7 @@ func TestRedactingWriterSplitAtEveryOffset(t *testing.T) {
 }
 
 func TestRedactingWriterIdentitySplitAtEveryOffset(t *testing.T) {
+	t.Parallel()
 	r := New(NewRedaction().HTTP().Identity())
 	in := "git@github.com: Permission denied (publickey).\nserver listen address: 0.0.0.0:8080\n" +
 		"Address: 1 Main St\ncontact bob@example.org today\n" + `{"address":"1 Main St","msg":"IP address: 10.0.0.1"}` + "\n"
@@ -246,6 +248,7 @@ func TestRedactingWriterOverflowKeepsTokenInWindow(t *testing.T) {
 }
 
 func TestRedactingWriterOverflowTokenStraddlingCut(t *testing.T) {
+	t.Parallel()
 	r := testRedactor()
 	cut := maxBuffered + 1 - overflowWindow
 	tests := []struct {
@@ -296,6 +299,7 @@ func TestRedactingWriterOverflowTokenStraddlingCut(t *testing.T) {
 }
 
 func TestRedactingWriterOverflowJSONTrailingEscape(t *testing.T) {
+	t.Parallel()
 	// The buffer ends on the backslash of an escape inside a header value, so the quote it
 	// escapes arrives with the next write and does not end the value.
 	r := testRedactor()
@@ -325,6 +329,7 @@ func TestRedactingWriterOverflowJSONTrailingEscape(t *testing.T) {
 }
 
 func TestRedactingWriterOverflowKeepsRunesWhole(t *testing.T) {
+	t.Parallel()
 	cut := maxBuffered + 1 - overflowWindow
 	for _, r := range []string{"é", "€", "😀"} {
 		for back := 1; back < len(r); back++ {
@@ -373,6 +378,7 @@ func TestRedactingWriterOverflowBacksUpAtMostARune(t *testing.T) {
 // of the retained window is left whole in the window: the overflow flush writes nothing past it,
 // and the line is redacted whole when it ends.
 func TestRedactingWriterOverflowSecretAtTheCut(t *testing.T) {
+	t.Parallel()
 	r := testRedactor()
 	cut := maxBuffered + 1 - overflowWindow
 	tests := []struct {
@@ -440,6 +446,7 @@ func TestRedactingWriterOverflowEarlierRuleMatchStraddlingCut(t *testing.T) {
 // after a `foo` marker, is redacted in a piece the same way it is in the whole line. The pieces
 // concatenate to the line redacted whole.
 func TestRedactingWriterOverflowCutsAtLineRedactionSpans(t *testing.T) {
+	t.Parallel()
 	cut := maxBuffered + 1 - overflowWindow
 	tests := []struct {
 		name   string
@@ -495,6 +502,7 @@ func TestRedactingWriterOverflowCutsAtLineRedactionSpans(t *testing.T) {
 // and the bytes retained past the cut no longer match on their own. The pieces concatenate to the
 // line redacted whole, and none of them holds a byte of the secret.
 func TestRedactingWriterOverflowCutsOutsideRecognisedMatches(t *testing.T) {
+	t.Parallel()
 	cut := maxBuffered + 1 - overflowWindow
 	short, long := regexp.MustCompile(`foo`), regexp.MustCompile(`foobar`)
 	tests := []struct {
@@ -879,6 +887,7 @@ func TestRedactorJSONHeaderValueOfAnyType(t *testing.T) {
 }
 
 func TestRedactingWriterJSONHeaderValueSplitAtEveryOffset(t *testing.T) {
+	t.Parallel()
 	r := testRedactor()
 	in := `{"Cookie":["sid=abc","x\"]"],"n":1}` + "\n" +
 		`{"h":{"Cookie":{"a":{"b":"c"}},"X-Api-Key":12345}}` + "\n" +
@@ -900,6 +909,7 @@ func TestRedactingWriterJSONHeaderValueSplitAtEveryOffset(t *testing.T) {
 }
 
 func TestRedactingWriterOverflowJSONHeaderValueStraddlingCut(t *testing.T) {
+	t.Parallel()
 	r := testRedactor()
 	cut := maxBuffered + 1 - overflowWindow
 	tests := []struct {
@@ -1052,6 +1062,7 @@ func checkPiecedLine(t *testing.T, red Redaction, secret string, chunks ...strin
 }
 
 func TestRedactingWriterPieceStartsInsideString(t *testing.T) {
+	t.Parallel()
 	// The piece after an overflow starts inside the string value, so a value pattern match in it
 	// is inside a string although no quote of that piece opens one.
 	for _, tt := range []struct {
@@ -1082,6 +1093,7 @@ func TestRedactingWriterPieceStartsInsideString(t *testing.T) {
 }
 
 func TestRedactingWriterPieceStartsAfterBackslash(t *testing.T) {
+	t.Parallel()
 	// The overflow cut falls right after a backslash inside a string that holds no secret, so the
 	// next piece starts with the byte that backslash escapes.
 	red := NewRedaction().Identity()
@@ -1101,6 +1113,7 @@ func TestRedactingWriterPieceStartsAfterBackslash(t *testing.T) {
 }
 
 func TestRedactingWriterPieceCutInsideUnicodeEscape(t *testing.T) {
+	t.Parallel()
 	// A cut anywhere inside a "\u0041" escape, by overflow or by Flush, leaves the escape whole: the
 	// hex digits at the start of the next piece belong to it, not to the address that follows.
 	red := NewRedaction().Identity()
@@ -1134,6 +1147,7 @@ func TestRedactingWriterPieceCutInsideUnicodeEscape(t *testing.T) {
 }
 
 func TestRedactingWriterReleasesOversizedBufferAfterLargeBatch(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	w := NewWriter(&out, testRedactor())
 	writeAll(t, w, strings.Repeat("short line\n", 1<<20/11)+"tail")
@@ -1167,6 +1181,7 @@ func TestRedactingWriterBackslashKeyNameSplitAtEveryOffset(t *testing.T) {
 // escape is redacted through the writer as line redaction redacts it, whole, when the line is
 // split anywhere and when an overflow cut falls inside the value.
 func TestRedactingWriterEscapedJSONKeyName(t *testing.T) {
+	t.Parallel()
 	r := testRedactor()
 	in := `{"Coo\u006bie":"session\"value","\u0041uthorization":"Bearer abc","n":1}` + "\n" +
 		`{"X-Api-\u004bey":[1,"two"],"n":2}` + "\n"
@@ -1259,6 +1274,7 @@ func writePieced(t *testing.T, r *Redactor, overflow bool, head, rest string) (l
 // it, as line redaction does, whether the piece ends at the token, inside the marker or after it,
 // and that text which turns out not to be a marker is kept as line redaction keeps it.
 func TestRedactingWriterTokenContinuesAcrossMarker(t *testing.T) {
+	t.Parallel()
 	r := markerChainRedactor()
 	tests := []struct{ name, head, rest string }{
 		{"before marker", "x ghp_abc", "[REDACTED:n]secret end\n"},
@@ -1293,6 +1309,7 @@ func TestRedactingWriterTokenContinuesAcrossMarker(t *testing.T) {
 // that runs across a marker is redacted as line redaction redacts it, wherever a Flush or an
 // overflow cut that ends inside the token chain falls.
 func TestRedactingWriterTokenAcrossMarkerSplitAtEveryOffset(t *testing.T) {
+	t.Parallel()
 	r := markerChainRedactor()
 	in := "x ghp_abc[REDACTED:n]se[x[REDACTED]cr[REDACTED:a]et [y\n"
 	// A Flush that ends before the first token character leaves a prefix the rest cannot complete.

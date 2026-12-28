@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"syscall"
 
 	"go.vipengele.org/commons/clock"
 	"go.vipengele.org/commons/logging"
@@ -156,7 +157,10 @@ func (m *Machine) Begin(ctx context.Context, p Pending) error {
 // has restored the backup, and Boot returns true without restoring it again.
 //
 // A rollback restores the backup before it records rolled_back. A restore that fails, a missing
-// backup included, is returned and leaves the record pending. When the restore succeeds and the
+// backup included, is returned and leaves the record pending. When it fails because the process may
+// not write in the directory of the binary, or the file system is read-only, the record also says so
+// in RestoreNeeded and Reason, for a process that may to call Restore; the next boot still tries.
+// When the restore succeeds and the
 // record cannot be stored, Boot returns true with the error: the backup is in place, and the next
 // boot, running the restored version, records rolled_back.
 func (m *Machine) Boot(ctx context.Context) (bool, error) {
@@ -172,12 +176,7 @@ func (m *Machine) Boot(ctx context.Context) (bool, error) {
 			target = rec.Target
 			return nil, nil
 		case !sameVersion(rec.ToVersion, m.running):
-			rec.Status = StatusRolledBack
-			rec.Reason = m.notRunningReason(rec)
-			rec.FailedRounds++
-			rec.UpdatedAt = m.clock.Now()
-
-			return &rec, nil
+			return m.rolledBack(rec, m.notRunningReason(rec)), nil
 		}
 
 		pending = true
@@ -240,6 +239,7 @@ func (m *Machine) Confirm(ctx context.Context) error {
 		confirmed = true
 		backup = rec.Backup
 		rec.Status = StatusConfirmed
+		rec.Reason = ""
 		rec.UpdatedAt = m.clock.Now()
 
 		return &rec, nil
@@ -253,6 +253,36 @@ func (m *Machine) Confirm(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// Restore puts the previous binary back for a service that cannot, and records the pending update
+// rolled_back with reason and one more failed round, both under one Store.Update. It renames backup
+// over target and never reads either path from the record, which belongs to the service's account and
+// could name any file. It asks nothing of the running version, so the caller may be any build of the
+// tool, and it neither stops nor starts the service.
+//
+// It reports whether the backup is in place. An update that is not pending is ErrNoPendingUpdate, with
+// nothing touched. A failed restore is returned and leaves the record as it is. When the restore
+// succeeds and the record cannot be stored, Restore returns true with the error, and the next Boot of
+// the restored build records rolled_back.
+func (m *Machine) Restore(ctx context.Context, target, backup, reason string) (bool, error) {
+	restored := false
+
+	err := m.change(ctx, "restore", func(rec Record) (*Record, error) {
+		if rec.Status != StatusPending {
+			return nil, ErrNoPendingUpdate
+		}
+
+		if err := m.restore(Record{Target: target, Backup: backup}); err != nil {
+			return nil, err
+		}
+
+		restored = true
+
+		return m.rolledBack(rec, reason), nil
+	})
+
+	return restored, err
 }
 
 // UncountBoot takes back the boot attempt Boot counted, for a run that ended with the build neither
@@ -303,11 +333,15 @@ func (m *Machine) Abandon(ctx context.Context, reason string) error {
 // rollBack restores the backup of the update pending for the running version and records it
 // rolled_back with reason and one more failed round, both under one Store.Update, and reports
 // whether the update the running build belongs to is rolled back, by this call or by another caller
-// before it. A record already rolled_back for the running version is reported true with nothing
+// before it. A restore this process has no right to make is recorded with RestoreNeeded and returned. A
+// record already rolled_back for the running version is reported true with nothing
 // restored or written. Any other record that is not pending is reported false with a nil error; an
 // update pending for another version is ErrNotUpdatedBuild.
 func (m *Machine) rollBack(ctx context.Context, op, reason string) (bool, error) {
-	rolledBack := false
+	var (
+		rolledBack bool
+		refused    error
+	)
 
 	err := m.change(ctx, op, func(rec Record) (*Record, error) {
 		switch {
@@ -321,19 +355,51 @@ func (m *Machine) rollBack(ctx context.Context, op, reason string) (bool, error)
 		}
 
 		if err := m.restore(rec); err != nil {
-			return nil, err
+			cause := noWriteAccess(err)
+			if cause == nil {
+				return nil, err
+			}
+
+			refused = err
+			rec.RestoreNeeded = true
+			rec.Reason = fmt.Sprintf("%s; the service cannot put the previous binary back: %v", reason, cause)
+			rec.UpdatedAt = m.clock.Now()
+
+			return &rec, nil
 		}
 
 		rolledBack = true
-		rec.Status = StatusRolledBack
-		rec.FailedRounds++
-		rec.Reason = reason
-		rec.UpdatedAt = m.clock.Now()
 
-		return &rec, nil
+		return m.rolledBack(rec, reason), nil
 	})
+	if refused != nil {
+		return false, errors.Join(refused, err)
+	}
 
 	return rolledBack, err
+}
+
+// rolledBack returns rec settled as rolled back for reason, with one more failed round.
+func (m *Machine) rolledBack(rec Record, reason string) *Record {
+	rec.Status = StatusRolledBack
+	rec.FailedRounds++
+	rec.Reason = reason
+	rec.UpdatedAt = m.clock.Now()
+
+	return &rec
+}
+
+// noWriteAccess returns the error that says why a file operation was refused when err is one of a
+// missing right or a read-only file system, and nil otherwise. It names no path: a Record's Reason is
+// served over HTTP, where the paths are not reported.
+func noWriteAccess(err error) error {
+	for _, cause := range []error{fs.ErrPermission, syscall.EROFS} {
+		if errors.Is(err, cause) {
+			return cause
+		}
+	}
+
+	return nil
 }
 
 // notRunningReason says why a record pending for another version than the running one is rolled
@@ -356,7 +422,8 @@ func sameVersion(a, b string) bool {
 }
 
 // change applies fn to the stored record under one Store.Update. fn returns the record to store,
-// nil to store nothing, and an error that aborts the update. change returns fn's error as it is
+// nil to store nothing, and an error that aborts the update. RestoreNeeded is stored only with a
+// pending record. change returns fn's error as it is
 // and wraps any error of the store with op.
 func (m *Machine) change(ctx context.Context, op string, fn func(Record) (*Record, error)) error {
 	// unchanged aborts the Update without a write: an fn error is the only way to make a Store
@@ -375,6 +442,7 @@ func (m *Machine) change(ctx context.Context, op string, fn func(Record) (*Recor
 		case next == nil:
 			return rec, unchanged
 		default:
+			next.RestoreNeeded = next.RestoreNeeded && next.Status == StatusPending
 			return *next, nil
 		}
 	})

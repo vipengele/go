@@ -398,6 +398,7 @@ func randomCardLine(rng *rand.Rand) string {
 }
 
 func TestRedactionRandomCardRunsAreIdempotentAndLeaveNoCard(t *testing.T) {
+	t.Parallel()
 	red := NewRedaction().Payment()
 	r := New(red)
 	rng := rand.New(rand.NewPCG(397, 1))

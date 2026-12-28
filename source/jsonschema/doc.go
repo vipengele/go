@@ -45,9 +45,13 @@
 // A value encoding/json writes as null accepts null at every position, not only at a field: a
 // pointer, slice, map or any, as a field, an element or a map value. A pointer without omitempty is
 // optional and nullable; a slice or map without omitempty is required and nullable. omitempty and
-// omitzero withhold null, since a nil is then omitted; an empty non-nil slice under omitzero alone
-// is still written, as []. A nullable named type is an anyOf of its $ref and null, and a nullable
-// scalar is a type array.
+// omitzero withhold null where they omit every nil. A pointer to a nil slice, map or pointer is not
+// nil itself, so it is written as null and stays nullable, and so does a slice or map with its own
+// IsZero under omitzero alone: encoding/json then asks IsZero in place of looking for a nil, and
+// the schema allows for either answer, since it is not part of the type. An empty non-nil slice
+// under omitzero alone is still written, as []. A nullable named type is an anyOf of its $ref and
+// null, a nullable unnamed struct with a promoted JSONSchema an anyOf of that schema and null, and
+// a nullable scalar is a type array.
 //
 // # Scalars and containers
 //
@@ -89,6 +93,10 @@
 // the type, and the type stays a named $def holding it. A string-kind type with an Enum source and a
 // marshaler still needs JSONSchema, since a marshaler can write something other than the enum's
 // strings. A slice or map with a marshaler is not nullable, since its marshaler writes it when nil.
+//
+// A type whose marshaler has a pointer receiver is described as that marshaler writes it.
+// encoding/json calls it only on an addressable value, so the schema does not describe such a type
+// as a map value or in a struct marshaled by value.
 //
 // A type without a marshaler must not implement Schemer: its JSON form is the reflected shape, and
 // a second description could only diverge from it. A string-kind map key type with a marshaler
