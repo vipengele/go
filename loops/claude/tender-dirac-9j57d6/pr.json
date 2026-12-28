@@ -1,0 +1,17 @@
+{
+  "branch": "claude/tender-dirac-9j57d6",
+  "created": "2026-12-28T05:58:44Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "9aff5235190288988a605223db8dcad55a8deb0c",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-28T05:58:44Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
