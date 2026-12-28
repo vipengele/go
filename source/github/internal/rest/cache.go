@@ -68,8 +68,10 @@ func (c *Client) cachedAnswer(ctx context.Context, call *call, resp *Response) *
 	case resp.StatusCode == http.StatusNotModified && call.cached != nil:
 		resp.StatusCode, resp.Body = http.StatusOK, bytes.Clone(call.cached.Body)
 
-		// The pager reads the Link header, which a 304 may leave out.
-		if len(resp.Header.Values("Link")) == 0 && call.cached.Link != "" {
+		// The pager reads the Link header, which a 304 may leave out. A cached next relation is
+		// restored. A cached Link without one is not: it says where the list ended, and the list
+		// grows while the page stays the same. Without a Link the size of the page decides.
+		if len(resp.Header.Values("Link")) == 0 && hasNext([]string{call.cached.Link}) {
 			resp.Header.Set("Link", call.cached.Link)
 		}
 	case resp.StatusCode == http.StatusOK && resp.Header.Get("ETag") != "" && ctx.Err() == nil:

@@ -6,8 +6,9 @@
 //
 // A list or a paged query is read to its end or fails: with a *PageLimitError
 // past its page limit, with an *IncompleteListError when a list does not hold
-// as many items as its total_count says. A GraphQL answer with partial data is a
-// *GraphQLError.
+// as many items as its total_count says. A list that changes between two pages
+// can miss or repeat an item, which only a total_count can reveal. A GraphQL
+// answer with partial data is a *GraphQLError.
 //
 // Query takes the name of a query and the text after the name. The library
 // writes the query keyword and asks for the operation of that name, so a

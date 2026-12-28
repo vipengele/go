@@ -240,21 +240,35 @@ func TestCacheSharesNoBody(t *testing.T) {
 	}
 }
 
-func TestCachedListEndsWhereItEnded(t *testing.T) {
-	s := newServer(t,
-		answer(200, `[1,2]`, "ETag", `"a"`, "Link", `<u>; rel="next"`),
-		answer(200, `[3,4]`, "ETag", `"b"`, "Link", `<u>; rel="prev"`),
-		answer(304, ""))
-	c := newClient(t, s.URL, WithCache(newMapCache()))
+// A cached page that ends the list is full and names no next page, so a 304 to it says nothing of
+// what has been added after it.
+func TestCachedListIsReadPastAFullLastPage(t *testing.T) {
+	for name, test := range map[string]struct {
+		third string
+		want  []int
+	}{
+		"unchanged": {`[]`, []int{1, 2, 3, 4}},
+		"grown":     {`[5]`, []int{1, 2, 3, 4, 5}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t,
+				answer(200, `[1,2]`, "ETag", `"a"`, "Link", `<u>; rel="next"`),
+				answer(200, `[3,4]`, "ETag", `"b"`, "Link", `<u>; rel="prev"`),
+				answer(304, ""),
+				answer(304, ""),
+				answer(200, test.third))
+			c := newClient(t, s.URL, WithCache(newMapCache()))
 
-	for range 2 {
-		got, err := List[int](t.Context(), c, Request{Method: http.MethodGet, Path: "/x"}, ListOptions{PageSize: 2})
-		if err != nil || !slices.Equal(got, []int{1, 2, 3, 4}) {
-			t.Fatalf("list = %v, %v", got, err)
-		}
-	}
+			for _, want := range [][]int{{1, 2, 3, 4}, test.want} {
+				got, err := List[int](t.Context(), c, Request{Method: http.MethodGet, Path: "/x"}, ListOptions{PageSize: 2})
+				if err != nil || !slices.Equal(got, want) {
+					t.Fatalf("list = %v, %v, want %v", got, err, want)
+				}
+			}
 
-	if got := conditions(s); !slices.Equal(got, []string{"", "", `"a"`, `"b"`}) {
-		t.Errorf("If-None-Match = %q", got)
+			if got := conditions(s); !slices.Equal(got, []string{"", "", `"a"`, `"b"`, ""}) {
+				t.Errorf("If-None-Match = %q", got)
+			}
+		})
 	}
 }

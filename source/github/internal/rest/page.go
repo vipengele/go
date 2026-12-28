@@ -18,8 +18,10 @@ const (
 	defaultMaxPages = 40
 )
 
-// ListOptions says how a list is read. A list call returns the whole list or an error, never a part
-// of it. It refuses a field below zero, and a PageSize above 100, before anything is sent.
+// ListOptions says how a list is read. A list call reads every page or fails. A list that changes
+// between two pages can miss or repeat an item; where GitHub gives a total_count, a number of items
+// that does not match it fails the call. A call refuses a field below zero, and a PageSize above
+// 100, before anything is sent.
 type ListOptions struct {
 	// PageSize is how many items one request asks for. Zero means 100.
 	PageSize int
